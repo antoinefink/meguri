@@ -458,7 +458,7 @@ struct AppCommands: Commands {
             Button("New Note") { context?.newNote() }
                 .keyboardShortcut("n", modifiers: .command)
                 .disabled(context?.canNewNote != true)
-            Button("New Deck…") { context?.newDeck() }
+            Button("New Deck") { context?.newDeck() }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(context?.canNewDeck != true)
         }
@@ -469,24 +469,24 @@ struct AppCommands: Commands {
             Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
                 .keyboardShortcut("w", modifiers: .command)
             #endif
-            Button(LocalizedStringKey(context?.noteTypeSaveAsks == true ? "Save…" : "Save")) { context?.saveNoteType() }
+            Button("Save") { context?.saveNoteType() }
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(context?.canSaveNoteType != true)
         }
         CommandGroup(replacing: .importExport) {
             // U162: one Import… for deck and collection packages; the file decides the flow.
-            Button("Import…") { context?.present(.deckImport) }
+            Button("Import") { context?.present(.deckImport) }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
                 .disabled(context?.fileActionsAvailable != true || context?.collection.intake.canChoose != true)
             Button("Back Up Now") { context?.collection.backups.create() }
                 .disabled(context?.collection.backups.canCreate != true || context?.fileActionsAvailable != true)
                 .accessibilityIdentifier("settings.backups.create")
-            Button("Restore from Backup…") { context?.present(.backupRestore) }
+            Button("Restore from Backup") { context?.present(.backupRestore) }
                 .disabled(context?.collection.backups.canOpenRestore != true || context?.fileActionsAvailable != true)
                 .accessibilityIdentifier("settings.backups.restore")
             Button("Export Deck") { context?.exportShownDeck() }
                 .disabled(context?.canExportShownDeck != true)
-            Button("Export Collection…") { context?.present(.collectionExport) }
+            Button("Export Collection") { context?.present(.collectionExport) }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(context?.fileActionsAvailable != true || context?.collection.collectionExport.canPresent != true)
         }
@@ -568,7 +568,7 @@ struct AppCommands: Commands {
                 .disabled(context?.canSelectSiblings != true)
         }
         CommandGroup(before: .textEditing) {
-            Button("Find…") { context?.find() }
+            Button("Find") { context?.find() }
                 .keyboardShortcut("f", modifiers: .command)
                 .disabled(context?.canFind != true)
             // N21.8: their sheets (U277), also with no selection.

@@ -73,6 +73,7 @@ Supporting requirements: R131, R134, R135, R1975, R1976, R1980–R1982.
 ## N4. Native commands and keyboard ownership
 
 - Put shortcuts beside actual native menu commands. Do not add prominent key badges to review buttons.
+- **Action-label punctuation (owner, 2026-11-28):** app-owned action labels omit trailing typographic ellipses and three full stops across macOS, iOS and iPadOS, including menus, buttons, actionable rows/links, keyboard discoverability and accessibility names. This includes the Mac Browse multiple-selection inspector and every use of its shared actions. Preserve routing, shortcut ownership, accessibility identifiers, enablement, confirmations, plurals and translations. Preserve More symbols, truncation, placeholders, running/progress text, OS-provided commands and the frozen legacy AnkiWeb interface. The owner requested plain action titles; this is a narrow wording exception to native command punctuation, with no layout or behavior change. This rule supersedes N20.6's older instruction to keep ellipses on other form commands and takes precedence over historical action-label examples throughout this contract and other design records.
 - Provide menu commands for import/export, Study, Show Answer, ratings, undo, redo and Back to Decks.
 - Disable commands when their action is unavailable, busy, paused or outside its context.
 - Route each command through the same coordinator action and guard as its visible control.
@@ -941,7 +942,7 @@ The English text of the screens above. "New" marks text not used before this rou
 | Undo, Redo, Undo <step name>, Redo <step name> | Edit menu; <step name> is the core's undo step name until S5's keys exist (R173) | |
 | Find… | Edit menu | new |
 | Deck Options… | the Deck menu, the deck menu | N20.9 |
-| Custom Study, Create Filtered Deck | Custom Study: the deck menu, the Deck menu and the finished deck page (owner, 2026-11-28; N16.5); Create Filtered Deck: the Add menu, the Deck menu | changed 2026-11-27 (owner, chat): no ellipsis, an exception for these two only; every other item that opens a form keeps its ellipsis |
+| Custom Study, Create Filtered Deck | Custom Study: the deck menu, the Deck menu and the finished deck page (owner, 2026-11-28; N16.5); Create Filtered Deck: the Add menu, the Deck menu | changed 2026-11-27 (owner, chat): no ellipsis; the former exception for these two only, with other form commands retaining ellipses, is superseded by N4 (owner, 2026-11-28) |
 | Show Answer, Again, Hard, Good, Easy, Back to Decks | Card menu; Back to Decks also the touch close button | |
 | Edit Note | the Note menu (moved from Card by N21.8), the card's context menu (Mac), the touch review's More menu, the form's title | N20.8, N21.8 |
 

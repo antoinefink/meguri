@@ -53,7 +53,7 @@
     },
     "browse.notetype.delete": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Delete Note Type…" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Delete Note Type" } }
       }
     },
     "browse.addTags.add": {
@@ -481,7 +481,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Edit Note Type…"
+            "value": "Edit Note Type"
           }
         }
       }
@@ -593,7 +593,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add Tags…"
+            "value": "Add Tags"
           }
         }
       }
@@ -635,7 +635,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Change Deck…"
+            "value": "Change Deck"
           }
         }
       }
@@ -645,7 +645,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Change Note Type…"
+            "value": "Change Note Type"
           }
         }
       }
@@ -676,13 +676,13 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "Delete Note…"
+                      "value": "Delete Note"
                     }
                   },
                   "other": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "Delete %2$@ Notes…"
+                      "value": "Delete %2$@ Notes"
                     }
                   }
                 }
@@ -707,7 +707,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Find Duplicates…"
+            "value": "Find Duplicates"
           }
         }
       }
@@ -717,7 +717,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Find and Replace…"
+            "value": "Find and Replace"
           }
         }
       }
@@ -737,7 +737,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Forget…"
+            "value": "Forget"
           }
         }
       }
@@ -747,7 +747,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remove Tags…"
+            "value": "Remove Tags"
           }
         }
       }
@@ -777,7 +777,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Set Due Date…"
+            "value": "Set Due Date"
           }
         }
       }
@@ -3015,7 +3015,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rename…"
+            "value": "Rename"
           }
         }
       }
@@ -3087,7 +3087,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Save Search…"
+            "value": "Save Search"
           }
         }
       }
@@ -3736,7 +3736,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Show All %@…"
+            "value": "Show All %@"
           }
         }
       }
@@ -3756,7 +3756,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add Another %@…"
+            "value": "Add Another %@"
           }
         }
       }
@@ -3776,7 +3776,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Contains…"
+            "value": "Contains"
           }
         }
       }

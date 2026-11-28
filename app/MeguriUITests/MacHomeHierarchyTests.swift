@@ -344,7 +344,7 @@ final class MacHomeHierarchyTests: XCTestCase {
             _ = unique(accountPage, "settings.sync.meguri.account.username")
             let signOut = unique(accountPage, "settings.sync.meguri.signOut")
             XCTAssertEqual(signOut.elementType, .button)
-            XCTAssertEqual(signOut.label, "Sign Out…")
+            XCTAssertEqual(signOut.label, "Sign Out")
             actionable(signOut)
             try click(signOut, app: app, bundle: bundle)
             XCTAssertTrue(offSheet.waitForExistence(timeout: 10))

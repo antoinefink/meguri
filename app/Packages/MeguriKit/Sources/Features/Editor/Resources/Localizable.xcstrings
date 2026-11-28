@@ -64,12 +64,12 @@
         }
       }
     },
-    "Change Image…": {
+    "Change Image": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Change Image…"
+            "value": "Change Image"
           }
         }
       }

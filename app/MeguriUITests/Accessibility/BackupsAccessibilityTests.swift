@@ -108,7 +108,7 @@ final class BackupsAccessibilityTests: XCTestCase {
                             }
                             if state == "typical" || state == "overflow" {
                                 let link = settings.descendants(matching: .any).matching(identifier: "settings.backups.server").firstMatch
-                                try check(link, "server") { XCTAssertEqual($0.label, "Server Backups in Browser…") }
+                                try check(link, "server") { XCTAssertEqual($0.label, "Server Backups in Browser") }
                                 let disclosure = settings.staticTexts["settings.backups.serverExplanation"].firstMatch
                                 try check(disclosure, "serverExplanation", passive: true) {
                                     self.assertStaticText($0, contains: "Scheduled server backups include media")
@@ -139,7 +139,7 @@ final class BackupsAccessibilityTests: XCTestCase {
                             #endif
                             let applyQuery = restoreScope.buttons["settings.backups.apply"].firstMatch
                             let apply = try XCTUnwrap(applyQuery.exists ? applyQuery : nil, "Expected the native Restore action")
-                            XCTAssertEqual(apply.label, "Restore…")
+                            XCTAssertEqual(apply.label, "Restore")
                             XCTAssertEqual(apply.isEnabled, state == "typical" || state == "overflow")
                             let cancelQuery = restoreScope.buttons["settings.backups.cancel"].firstMatch
                             let cancelAction = try XCTUnwrap(cancelQuery.exists ? cancelQuery : nil, "Expected the native Cancel action")
@@ -241,7 +241,7 @@ final class BackupsAccessibilityTests: XCTestCase {
                                 // date and the provider's publication/media decision. No restore runs.
                                 try app.bringToFront(bundleIdentifier: self.bundle)
                                 XCTAssertTrue(apply.exists, "Restore action must remain available after history audits")
-                                XCTAssertEqual(apply.label, "Restore…")
+                                XCTAssertEqual(apply.label, "Restore")
                                 XCTAssertTrue(apply.isEnabled && apply.isHittable)
                                 apply.clickOrTap()
                                 var calendar = Calendar(identifier: .gregorian)

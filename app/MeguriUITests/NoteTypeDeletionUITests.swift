@@ -31,7 +31,7 @@ final class NoteTypeDeletionUITests: XCTestCase {
         capture(app.windows.firstMatch, "note-type-delete-list-before")
 
         let action = try openDeleteMenu(app, row: target, identifier: "noteTypes.list.delete",
-                                        title: "Delete…", captureName: "note-type-delete-native-row-menu")
+                                        title: "Delete", captureName: "note-type-delete-native-row-menu")
         action.click()
         assertCounts(app)
         captureConfirmation(app, "note-type-delete-list-confirmation")
@@ -41,7 +41,7 @@ final class NoteTypeDeletionUITests: XCTestCase {
         XCTAssertTrue(confirmation(app).waitForNonExistence(timeout: 10))
         XCTAssertTrue(target.exists, "Return must preserve the target note type")
         XCTAssertEqual(listRows(app).count, 3)
-        try openDeleteMenu(app, row: target, identifier: "noteTypes.list.delete", title: "Delete…").click()
+        try openDeleteMenu(app, row: target, identifier: "noteTypes.list.delete", title: "Delete").click()
         // Fresh counts after a Return dismissal also prove that it did not
         // delete notes or cards while leaving the type behind.
         assertCounts(app)
@@ -50,7 +50,7 @@ final class NoteTypeDeletionUITests: XCTestCase {
         XCTAssertTrue(element(app, identifier).exists, "Escape keeps the type and its notes")
         XCTAssertEqual(listRows(app).count, 3)
 
-        try openDeleteMenu(app, row: target, identifier: "noteTypes.list.delete", title: "Delete…").click()
+        try openDeleteMenu(app, row: target, identifier: "noteTypes.list.delete", title: "Delete").click()
         assertCounts(app) // Escape preserved the notes and cards too.
         confirmation(app).buttons["Cancel"].click()
         XCTAssertTrue(confirmation(app).waitForNonExistence(timeout: 10))
@@ -58,7 +58,7 @@ final class NoteTypeDeletionUITests: XCTestCase {
         XCTAssertEqual(listRows(app).count, 3)
         capture(app.windows.firstMatch, "note-type-delete-cancelled")
 
-        try openDeleteMenu(app, row: target, identifier: "noteTypes.list.delete", title: "Delete…").click()
+        try openDeleteMenu(app, row: target, identifier: "noteTypes.list.delete", title: "Delete").click()
         assertCounts(app)
         confirmation(app).buttons["Delete"].click()
         XCTAssertTrue(confirmation(app).waitForNonExistence(timeout: 20))
@@ -79,7 +79,7 @@ final class NoteTypeDeletionUITests: XCTestCase {
         XCTAssertTrue(element(app, identifier).waitForExistence(timeout: 30))
         XCTAssertEqual(listRows(app).count, 3)
         select(target, in: app, windowTitle: reverseWindowTitle)
-        try openDeleteMenu(app, row: target, identifier: "noteTypes.list.delete", title: "Delete…").click()
+        try openDeleteMenu(app, row: target, identifier: "noteTypes.list.delete", title: "Delete").click()
         assertCounts(app) // Undo restored both notes and their cards.
         capture(app.windows.firstMatch, "note-type-delete-undo-restored-counts")
         confirmation(app).buttons["Cancel"].click()
@@ -102,7 +102,7 @@ final class NoteTypeDeletionUITests: XCTestCase {
         // Filtering removes the preceding sections that placed this row below
         // the viewport (y=997.5 in the VM evidence). Never click it offscreen.
         let action = try openDeleteMenu(app, row: row, identifier: "browse.sidebar.notetype.delete",
-                                        title: "Delete Note Type…", captureName: "browse-note-type-native-delete-menu")
+                                        title: "Delete Note Type", captureName: "browse-note-type-native-delete-menu")
         action.click()
         assertCounts(app)
         captureConfirmation(app, "browse-note-type-delete-confirmation")
@@ -115,7 +115,7 @@ final class NoteTypeDeletionUITests: XCTestCase {
         XCTAssertEqual(listRows(app).count, 3)
         select(target, in: app, windowTitle: reverseWindowTitle)
         // Reopen here to read fresh counts after Cancel, then leave without a write.
-        try openDeleteMenu(app, row: target, identifier: "noteTypes.list.delete", title: "Delete…").click()
+        try openDeleteMenu(app, row: target, identifier: "noteTypes.list.delete", title: "Delete").click()
         assertCounts(app)
         confirmation(app).buttons["Cancel"].click()
         XCTAssertTrue(confirmation(app).waitForNonExistence(timeout: 10))

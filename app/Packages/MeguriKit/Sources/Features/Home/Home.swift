@@ -327,7 +327,7 @@ public struct HomeView: View {
                 #if DEBUG
                 .debugRetryAccessibilityValue(collection.openFailureDiagnosticValue ?? "")
                 #endif
-                Button { collection.presentBackupRestore() } label: { Text("Restore from Backup…", bundle: .module) }
+                Button { collection.presentBackupRestore() } label: { Text("Restore from Backup", bundle: .module) }
                     .disabled(!collection.backups.canOpenRestore)
                     .accessibilityIdentifier("settings.backups.restore")
             }
@@ -1381,7 +1381,7 @@ public struct HomeAddMenu: View {
                 .disabled(!collection.addNotePresentation.canPresent(presetDeck: preset))
                 .accessibilityIdentifier(deckID == nil ? "home.collection.addNote" : "home.deck.addNote")
                 Button { collection.deckActions.present(.create) } label: {
-                    Label { Text("New Deck…", bundle: .module) } icon: { Image(systemName: "folder.badge.plus") }
+                    Label { Text("New Deck", bundle: .module) } icon: { Image(systemName: "folder.badge.plus") }
                 }
                 .disabled(!collection.deckActions.canPresent(.create))
                 .accessibilityIdentifier("home.collection.createDeck")

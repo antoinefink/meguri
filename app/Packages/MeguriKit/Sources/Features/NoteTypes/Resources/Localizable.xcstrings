@@ -17,7 +17,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Delete…"
+            "value": "Delete"
           }
         }
       }
@@ -2065,7 +2065,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Upload your earlier note type changes first, with Upload… in the sync status."
+            "value": "Upload your earlier note type changes first, with Upload in the sync status."
           }
         }
       }
@@ -2075,7 +2075,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Save…"
+            "value": "Save"
           }
         }
       }
