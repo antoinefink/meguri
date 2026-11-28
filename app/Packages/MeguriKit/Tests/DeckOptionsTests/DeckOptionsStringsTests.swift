@@ -63,7 +63,7 @@ import Testing
             "deckOptions.section.displayOrder": "Display Order",
             "deckOptions.option.newGatherPriority": "New card gather order", "deckOptions.option.newSortOrder": "New card sort order",
             "deckOptions.option.newMix": "New/review order", "deckOptions.option.interdayLearningMix": "Interday learning/review order",
-            "deckOptions.option.reviewOrder": "Review sort order", "deckOptions.preset.new": "New Preset…",
+            "deckOptions.option.reviewOrder": "Review sort order", "deckOptions.preset.new": "New Preset",
             "deckOptions.preset.newTitle": "New Preset", "deckOptions.preset.name": "Name", "deckOptions.preset.create": "Create",
             "deckOptions.preset.createFailed": "The preset could not be prepared. Cancel to return to your options.",
             "deckOptions.preset.validationFailed": "The preset was prepared, but its options could not be checked. Save to try again.",

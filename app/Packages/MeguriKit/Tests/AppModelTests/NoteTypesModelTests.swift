@@ -276,7 +276,7 @@ import Testing
         model.presentQuestion = { presented += 1; return true }
         model.deleteField(7, row: 1)
         await model.settle()
-        #expect(model.saveAsks(7), "Save… while the sheet will show")
+        #expect(model.saveAsks(7), "Save while the sheet will show")
         model.save()
         await model.settle()
         #expect(presented == 1 && model.question?.decision.destructive == true && model.question?.decision.syncParagraph == false)

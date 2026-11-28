@@ -71,16 +71,6 @@
         }
       }
     },
-    "Restore from Backup…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restore from Backup…"
-          }
-        }
-      }
-    },
     "Show in Finder": {
       "localizations": {
         "en": {
@@ -101,12 +91,12 @@
         }
       }
     },
-    "Export Collection with Media…": {
+    "Export Collection with Media": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Export Collection with Media…"
+            "value": "Export Collection with Media"
           }
         }
       }
@@ -201,12 +191,12 @@
         }
       }
     },
-    "Server Backups in Browser…": {
+    "Server Backups in Browser": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Server Backups in Browser…"
+            "value": "Server Backups in Browser"
           }
         }
       }
@@ -317,16 +307,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Restore from Backup"
-          }
-        }
-      }
-    },
-    "Restore…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restore…"
           }
         }
       }
@@ -973,26 +953,6 @@
         }
       }
     },
-    "Import Collection…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Import Collection…"
-          }
-        }
-      }
-    },
-    "Export Collection…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Export Collection…"
-          }
-        }
-      }
-    },
     "In progress": {
       "localizations": {
         "en": {
@@ -1449,6 +1409,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "A transfer replaces the destination collection. Review preparation and media decisions before continuing."
+          }
+        }
+      }
+    },
+    "Import": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import"
           }
         }
       }

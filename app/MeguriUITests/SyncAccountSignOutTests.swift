@@ -54,7 +54,7 @@ final class SyncAccountSignOutTests: XCTestCase {
         }
         let signOut = unique(settings, "settings.sync.meguri.signOut")
         XCTAssertEqual(signOut.elementType, .button)
-        XCTAssertEqual(signOut.label, "Sign Out…")
+        XCTAssertEqual(signOut.label, "Sign Out")
         capture(settings, "sync-account-signed-in")
 
         try press(signOut)

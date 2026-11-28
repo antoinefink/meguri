@@ -69,7 +69,7 @@ final class BackupRecoveryJourneyTests: XCTestCase {
         // Settings regains focus: its File command must reopen the same scene.
         try act(app.menuBars.menuBarItems["File"], app)
         try act(app.menuItems.matching(NSPredicate(format: "title == %@ OR label == %@",
-            "Restore from Backup…", "Restore from Backup…")).firstMatch, app)
+            "Restore from Backup", "Restore from Backup")).firstMatch, app)
         try waitForHistory(app)
         XCTAssertEqual(entryNames(app), beforeWindowClose, "Cmd-W must not restore or create a backup")
         let reopened = try captureWindow(app, anchor: historyAnchor)
@@ -118,7 +118,7 @@ final class BackupRecoveryJourneyTests: XCTestCase {
         let newer = try createdFilename(app)
         XCTAssertNotEqual(newer, older)
         try closeSettings(app)
-        try fileCommand("Restore from Backup…", app)
+        try fileCommand("Restore from Backup", app)
         try waitForHistory(app)
         #else
         try openBackups(app)

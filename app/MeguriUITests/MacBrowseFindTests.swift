@@ -70,9 +70,9 @@ final class MacBrowseFindTests: XCTestCase {
         // Find Duplicates… (Edit menu): it starts on the Sort Field, Front, which the three notes now share.
         try app.bringToFront(bundleIdentifier: bundle)
         press(table.outlineRows.element(boundBy: 0))
-        menuItem(app, "Find Duplicates…").click()
+        menuItem(app, "Find Duplicates").click()
         let duplicates = element(app, "browse.sheet.findDuplicates")
-        XCTAssertTrue(duplicates.waitForExistence(timeout: 10), "Edit › Find Duplicates… opens its sheet")
+        XCTAssertTrue(duplicates.waitForExistence(timeout: 10), "Edit › Find Duplicates opens its sheet")
         let field = element(app, "browse.sheet.findDuplicates.field")
         XCTAssertTrue(waitUntil { self.label(field).contains("Front") }, "starts on the Sort Field: \(self.label(field))")
         sheetCapture(app, "find-duplicates-open-\(appearance)")
@@ -86,7 +86,7 @@ final class MacBrowseFindTests: XCTestCase {
         // On the three notes' Back (All 3 Found): no group, and the sheet says so.
         try app.bringToFront(bundleIdentifier: bundle)
         press(table.outlineRows.element(boundBy: 0))
-        menuItem(app, "Find Duplicates…").click()
+        menuItem(app, "Find Duplicates").click()
         XCTAssertTrue(duplicates.waitForExistence(timeout: 10))
         XCTAssertTrue(waitUntil { self.label(field).contains("Front") })
         field.click()

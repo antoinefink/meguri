@@ -132,7 +132,7 @@ final class MacBrowseSheetsTests: XCTestCase {
         XCTAssertTrue(header.waitForExistence(timeout: 10), "the sidebar's Saved Searches section")
         header.rightClick()
         let item = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH 'Save Search'")).firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "Save Search… in the section's menu")
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "Save Search in the section's menu")
         item.click()
         let sheet = element(app, "browse.saveSearch")
         XCTAssertTrue(sheet.waitForExistence(timeout: 10))

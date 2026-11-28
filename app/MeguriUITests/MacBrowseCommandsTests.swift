@@ -62,8 +62,8 @@ final class MacBrowseCommandsTests: XCTestCase {
         let one = try contextMenu(app)
         XCTAssertEqual(one["Unsuspend Card"], true)
         XCTAssertNil(one["Suspend Card"], "V8.1: Suspend is not shown for a suspended card: \(one.keys.sorted())")
-        XCTAssertEqual(one["Change Deck…"], true, "Change Deck… opens its sheet (U276)")
-        XCTAssertEqual(one["Find and Replace…"], true, "Find and Replace… opens its sheet (U277)")
+        XCTAssertEqual(one["Change Deck"], true, "Change Deck opens its sheet (U276)")
+        XCTAssertEqual(one["Find and Replace"], true, "Find and Replace opens its sheet (U277)")
         XCTAssertEqual(one["Bury Card"], true)
         screen(app, "context-menu-one-row-cards-\(appearance)")
         app.typeKey(.escape, modifierFlags: [])
@@ -79,12 +79,12 @@ final class MacBrowseCommandsTests: XCTestCase {
         XCTAssertTrue(waitUntil { (try? self.contextMenu(app))?["Unsuspend 2 Cards"] != nil },
                       "\((try? contextMenu(app))?.keys.sorted() ?? [])")
         // One rule for the menu and the inspector's summary: Find Duplicates… opens its sheet (U277).
-        XCTAssertEqual(try contextMenu(app)["Find Duplicates…"], true)
+        XCTAssertEqual(try contextMenu(app)["Find Duplicates"], true)
         screen(app, "context-menu-two-rows-cards-\(appearance)")
         app.typeKey(.escape, modifierFlags: [])
         let inspectorFind = element(app, "browse.inspector.command.findDuplicates")
         XCTAssertTrue(inspectorFind.waitForExistence(timeout: 5))
-        XCTAssertTrue(inspectorFind.isEnabled, "the inspector's Find Duplicates… is enabled as in the menu")
+        XCTAssertTrue(inspectorFind.isEnabled, "the inspector's Find Duplicates is enabled as in the menu")
 
         // Notes mode: the notes' cards.
         try app.bringToFront(bundleIdentifier: bundle)
@@ -162,14 +162,14 @@ final class MacBrowseCommandsTests: XCTestCase {
         XCTAssertNotNil(note, "\(titles)")
         if let deck, let note, let card { XCTAssertTrue(deck < note && note < card, "\(titles)") }
         bar["Note"].click()
-        for title in ["Edit Note", "Add Tags…", "Remove Tags…", "Change Note Type…", "Edit Note Type…", "Delete Note"] {
+        for title in ["Edit Note", "Add Tags", "Remove Tags", "Change Note Type", "Edit Note Type", "Delete Note"] {
             XCTAssertTrue(app.menuItems[title].exists, "Note › \(title)")
         }
-        XCTAssertTrue(app.menuItems["Edit Note Type…"].isEnabled)
+        XCTAssertTrue(app.menuItems["Edit Note Type"].isEnabled)
         screen(app, "note-menu")
         app.typeKey(.escape, modifierFlags: [])
         bar["Card"].click()
-        for title in ["Change Deck…", "Flag", "Bury Card", "Unbury", "Suspend Card", "Unsuspend", "Set Due Date…", "Forget…"] {
+        for title in ["Change Deck", "Flag", "Bury Card", "Unbury", "Suspend Card", "Unsuspend", "Set Due Date", "Forget"] {
             XCTAssertTrue(app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", title)).firstMatch.exists, "Card › \(title)")
         }
         screen(app, "card-menu")

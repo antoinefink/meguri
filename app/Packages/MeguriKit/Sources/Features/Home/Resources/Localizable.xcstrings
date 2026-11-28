@@ -34,12 +34,12 @@
         }
       }
     },
-    "Restore from Backup…": {
+    "Restore from Backup": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Restore from Backup…"
+            "value": "Restore from Backup"
           }
         }
       }
@@ -588,16 +588,6 @@
         }
       }
     },
-    "New Deck…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New Deck…"
-          }
-        }
-      }
-    },
     "Add": {
       "localizations": {
         "en": {
@@ -992,16 +982,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Go to Deck"
-          }
-        }
-      }
-    },
-    "Go to Deck…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Go to Deck…"
           }
         }
       }

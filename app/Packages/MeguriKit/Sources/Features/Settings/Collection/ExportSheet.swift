@@ -109,7 +109,7 @@ struct CollectionExportContent: View {
             .toolbar {
                 if presentation.confirmsEmptyDeck {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button(action: choose) { Text("Save…", bundle: .module) }
+                        Button(action: choose) { Text("Save", bundle: .module) }
                             .keyboardShortcut(.defaultAction)
                             .accessibilityIdentifier("\(presentation.identifierPrefix).save")
                     }

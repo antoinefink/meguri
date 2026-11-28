@@ -262,7 +262,7 @@ public struct OcclusionNoteEditor: View {
         } icon: { Image(systemName: "photo") }
     }
     private var changeImageButton: some View {
-        Button { changeImage = true } label: { Text("Change Image…", bundle: .module) }
+        Button { changeImage = true } label: { Text("Change Image", bundle: .module) }
             .disabled(!host.acceptsOcclusionImageInput || session.busy)
             .accessibilityIdentifier("io.editor.changeImage")
     }

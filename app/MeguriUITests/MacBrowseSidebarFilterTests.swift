@@ -30,7 +30,7 @@ final class MacBrowseSidebarFilterTests: XCTestCase {
         let token = element(app, "browse.search.token.0")
         XCTAssertTrue(token.waitForExistence(timeout: 10), "the Card State token in the filter bar")
         XCTAssertTrue(element(app, "browse.filterBar.add").exists && element(app, "browse.filterBar.save").exists
-            && element(app, "browse.filterBar.clear").exists, "Filter, Save Search… and Clear")
+            && element(app, "browse.filterBar.clear").exists, "Filter, Save Search and Clear")
         let table = app.outlines.matching(identifier: "browse.results.table").firstMatch
         XCTAssertLessThanOrEqual(token.frame.maxY, table.frame.minY + 1, "the bar is over the table: \(token.frame) \(table.frame)")
         capture(app, "sidebar-new-selected")
