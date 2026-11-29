@@ -33,7 +33,7 @@ extension TestHooks {
     /// - `browse/search/save-search`: Save Search… asking for a name (T13).
     /// - `browse/search/contains`: a Field token's Contains… asking for its
     ///   text (T10).
-    /// - `browse/filterPicker/deck`: on touch, the filter picker of Decks
+    /// - `browse/filter-picker/deck`: on touch, the filter picker of Decks
     ///   (V14.3, option D of 2026-11-29) over the list, for the query Deck:
     ///   Languages › Español, so Languages starts open with Español checked.
     ///   On the Mac, which has no picker, the list alone.
@@ -52,7 +52,7 @@ extension TestHooks {
             registry.registerShell("browse/search/tokens") { _ in launch(.tokens) }
             registry.registerShell("browse/search/save-search") { _ in launch(.saveSearch) }
             registry.registerShell("browse/search/contains") { _ in launch(.contains) }
-            registry.registerShell("browse/filterPicker/deck") { _ in launch(.filterPicker) }
+            registry.registerShell("browse/filter-picker/deck") { _ in launch(.filterPicker) }
         }
 
         enum State {

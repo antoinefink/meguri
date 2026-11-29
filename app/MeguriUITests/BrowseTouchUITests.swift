@@ -84,7 +84,7 @@ final class BrowseTouchUITests: XCTestCase {
 
     /// Option D: a long kind's picker sheet, Done writing its token.
     func testTheDeckPickerChoosesDecksAndDoneWritesTheToken() throws {
-        let app = launch(route: "browse/filterPicker/deck")
+        let app = launch(route: "browse/filter-picker/deck")
         XCTAssertTrue(element(app, "browse.filterPicker.deck").waitForExistence(timeout: 20), "The Deck picker")
         XCTAssertTrue(element(app, "browse.filterPicker.negated").exists, "Is / Is Not")
         XCTAssertTrue(element(app, "browse.filterPicker.row.currentDeck").exists, "Current Deck first")
@@ -104,7 +104,7 @@ final class BrowseTouchUITests: XCTestCase {
     }
 
     func testCancelLeavesTheQueryAsItWas() throws {
-        let app = launch(route: "browse/filterPicker/deck")
+        let app = launch(route: "browse/filter-picker/deck")
         XCTAssertTrue(element(app, "browse.filterPicker.deck").waitForExistence(timeout: 20))
         let music = element(app, "browse.filterPicker.row.deck-5")
         XCTAssertTrue(music.waitForExistence(timeout: 10))
