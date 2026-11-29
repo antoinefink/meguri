@@ -97,7 +97,7 @@ final class DeckOptionsUITests: XCTestCase {
         }
     }
 
-    func testExpandedDisplayOrderAndNewPresetThroughNativeDeckMenu() throws {
+    func testDisplayOrderPageAndNewPresetThroughNativeDeckMenu() throws {
         // Use the guest's available screen so the native panel's row labels
         // and all five pickers fit together in the evidence attachment.
         let (app, bundle) = try launch(extra: ["-MeguriWindowSize", "large"])
@@ -110,42 +110,30 @@ final class DeckOptionsUITests: XCTestCase {
         options.click()
         let save = element(app, "deckOptions.options.save")
         XCTAssertTrue(save.waitForExistence(timeout: 20))
-        let gather = app.popUpButtons["deckOptions.options.order.newGatherPriority"]
-        XCTAssertFalse(gather.exists, "Display Order is collapsed whenever the page opens")
+        let gather = app.popUpButtons["deckOptions.options.option.newGatherPriority"]
+        XCTAssertFalse(gather.exists, "Display Order is its own page (3B)")
         try app.bringToFront(bundleIdentifier: bundle)
-        let disclosure = app.buttons["deckOptions.options.displayOrder"]
-        XCTAssertTrue(disclosure.waitForExistence(timeout: 10))
-        XCTAssertEqual(disclosure.label, "Display Order", "The disclosure is named for its content")
-        XCTAssertTrue(waitForValue(disclosure, "Collapsed"))
-        XCTAssertTrue(disclosure.isHittable)
-        XCTAssertFalse(app.buttons["deckOptions.options.advanced"].exists, "No Advanced wrapper remains")
-        capture(app, "deck-options-display-order-collapsed")
-        // One row's pitch inside one box, measured before anything scrolls.
-        let newPerDay = element(app, "deckOptions.options.option.newPerDay")
-        let reviewsPerDay = element(app, "deckOptions.options.option.reviewsPerDay")
-        XCTAssertTrue(newPerDay.exists && reviewsPerDay.exists)
-        let rowPitch = reviewsPerDay.frame.midY - newPerDay.frame.midY
-        disclosure.click()
-        XCTAssertTrue(waitForValue(disclosure, "Expanded"))
-        XCTAssertTrue(gather.waitForExistence(timeout: 10))
-        // N20.9 (2026-11-27): the first picker is the next row of the disclosure's
-        // own box, not the first row of a second section under its own header.
-        let disclosurePitch = gather.frame.midY - disclosure.frame.midY
-        XCTAssertTrue(rowPitch > 0 && disclosurePitch > 0 && disclosurePitch <= rowPitch * 1.5,
-                      "The pickers open in the disclosure's box (pitch \(disclosurePitch), row pitch \(rowPitch))")
-        XCTAssertFalse(app.staticTexts["deckOptions.options.displayOrderFooter"].exists, "The gathering footer is gone")
+        let section = element(app, "deckOptions.options.section.displayOrder")
+        XCTAssertTrue(section.waitForExistence(timeout: 10) && section.isHittable)
+        XCTAssertTrue(app.staticTexts["Descending retrievability"].exists || app.staticTexts["Due date, then random"].exists,
+                      "The row summarises Review sort order")
+        XCTAssertFalse(app.buttons["deckOptions.options.displayOrder"].exists, "No disclosure remains")
+        capture(app, "deck-options-main-page")
+        section.click()
+        XCTAssertTrue(gather.waitForExistence(timeout: 10), "The section row pushes its page")
+        XCTAssertFalse(save.exists, "Save stays on the main page")
         let orderRows = ["newGatherPriority", "newSortOrder", "newMix", "interdayLearningMix", "reviewOrder"]
-        let review = app.popUpButtons["deckOptions.options.order.reviewOrder"]
-        let scroll = app.scrollViews.containing(.popUpButton, identifier: "deckOptions.options.order.reviewOrder").firstMatch
+        let review = app.popUpButtons["deckOptions.options.option.reviewOrder"]
+        let scroll = app.scrollViews.containing(.popUpButton, identifier: "deckOptions.options.option.reviewOrder").firstMatch
         XCTAssertTrue(bringIntoView(review, in: scroll, app: app))
         for row in orderRows {
-            let picker = app.popUpButtons["deckOptions.options.order." + row]
+            let picker = app.popUpButtons["deckOptions.options.option." + row]
             XCTAssertTrue(picker.waitForExistence(timeout: 10),
                           "Advanced exposes the actual native picker for \(row)")
         }
         capture(app, "deck-options-five-native-pickers")
         for row in orderRows {
-            let picker = app.popUpButtons["deckOptions.options.order." + row]
+            let picker = app.popUpButtons["deckOptions.options.option." + row]
             XCTAssertTrue(picker.isHittable && app.windows.firstMatch.frame.contains(picker.frame),
                           "The native panel screenshot shows the picker for \(row)")
         }
@@ -156,8 +144,8 @@ final class DeckOptionsUITests: XCTestCase {
             XCTAssertTrue(text.exists && app.windows.firstMatch.frame.contains(text.frame),
                           "The native panel screenshot shows the row label \(label)")
             // The info button follows the label and keeps clear of the picker.
-            let help = app.buttons["deckOptions.options.orderHelp.\(row)"]
-            let picker = app.popUpButtons["deckOptions.options.order." + row]
+            let help = app.buttons["deckOptions.options.option.\(row).help"]
+            let picker = app.popUpButtons["deckOptions.options.option." + row]
             XCTAssertTrue(help.exists && help.isHittable, "\(row) has its help button")
             XCTAssertEqual(help.label, "Help: \(label)", "The help button names its row")
             XCTAssertGreaterThanOrEqual(help.frame.minX, text.frame.maxX - 1, "\(row)'s help button follows its label")
@@ -165,17 +153,16 @@ final class DeckOptionsUITests: XCTestCase {
             XCTAssertTrue(help.frame.midY > picker.frame.minY && help.frame.midY < picker.frame.maxY,
                           "\(row)'s help button sits in the picker's row")
         }
-        XCTAssertFalse(save.isEnabled, "Expanding the disclosure never changes the draft")
 
         // The help popover: the row's name, what it does, then each choice in the menu's order.
-        let gatherHelp = app.buttons["deckOptions.options.orderHelp.newGatherPriority"]
+        let gatherHelp = app.buttons["deckOptions.options.option.newGatherPriority.help"]
         try app.bringToFront(bundleIdentifier: bundle)
         gatherHelp.click()
         let popover = app.popovers.firstMatch
-        let helpTitle = popover.staticTexts["deckOptions.options.orderHelpTitle.newGatherPriority"]
+        let helpTitle = popover.staticTexts["deckOptions.options.option.newGatherPriority.helpTitle"]
         XCTAssertTrue(helpTitle.waitForExistence(timeout: 10), "The help opens in a popover on the Mac")
         XCTAssertEqual(text(of: helpTitle), "New card gather order")
-        let helpLines = [0, 5, 1, 2, 3, 4].map { popover.staticTexts["deckOptions.options.orderHelpChoice.newGatherPriority-\($0)"] }
+        let helpLines = [0, 5, 1, 2, 3, 4].map { popover.staticTexts["deckOptions.options.option.newGatherPriority.helpChoice.\($0)"] }
         XCTAssertTrue(helpLines.allSatisfy(\.exists), "One line per choice the menu offers")
         XCTAssertEqual(text(of: helpLines[1]),
                        "Deck, then random notes: Takes one deck at a time, in deck list order. In each deck, the notes are in random order.")
@@ -186,13 +173,12 @@ final class DeckOptionsUITests: XCTestCase {
         try app.bringToFront(bundleIdentifier: bundle)
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(helpTitle.waitForNonExistence(timeout: 10), "Esc closes the help")
-        XCTAssertTrue(save.exists, "Esc in the help leaves the page open")
-        XCTAssertFalse(save.isEnabled, "Reading the help never changes the draft")
+        XCTAssertTrue(gather.exists, "Esc in the help leaves the page open")
 
         // A short help keeps its own height: every line shows, with no empty space below the last.
         try app.bringToFront(bundleIdentifier: bundle)
-        app.buttons["deckOptions.options.orderHelp.newMix"].click()
-        let mixLines = [0, 1, 2].map { popover.staticTexts["deckOptions.options.orderHelpChoice.newMix-\($0)"] }
+        app.buttons["deckOptions.options.option.newMix.help"].click()
+        let mixLines = [0, 1, 2].map { popover.staticTexts["deckOptions.options.option.newMix.helpChoice.\($0)"] }
         XCTAssertTrue(mixLines[2].waitForExistence(timeout: 10), "The New/review order help opens")
         XCTAssertTrue(mixLines.allSatisfy(\.isHittable), "A short help needs no scrolling")
         XCTAssertLessThan(popover.frame.maxY - mixLines[2].frame.maxY, mixLines[2].frame.height * 2,
@@ -204,8 +190,8 @@ final class DeckOptionsUITests: XCTestCase {
 
         // The longest help, Review sort order, stays on the screen and scrolls to its last choice.
         try app.bringToFront(bundleIdentifier: bundle)
-        app.buttons["deckOptions.options.orderHelp.reviewOrder"].click()
-        let reviewTitle = popover.staticTexts["deckOptions.options.orderHelpTitle.reviewOrder"]
+        app.buttons["deckOptions.options.option.reviewOrder.help"].click()
+        let reviewTitle = popover.staticTexts["deckOptions.options.option.reviewOrder.helpTitle"]
         XCTAssertTrue(reviewTitle.waitForExistence(timeout: 10), "The Review sort order help opens")
         let visible = try XCTUnwrap(Self.visibleFrame(around: popover.frame), "no display holds the help")
         XCTAssertTrue(visible.insetBy(dx: -1, dy: -1).contains(popover.frame),
@@ -213,7 +199,7 @@ final class DeckOptionsUITests: XCTestCase {
         XCTAssertTrue(reviewTitle.isHittable, "The help opens at its top")
         capture(popover, "deck-options-help-popover-review")
         // Value 10, Latest added first, is the menu's last choice.
-        let lastLine = popover.staticTexts["deckOptions.options.orderHelpChoice.reviewOrder-10"]
+        let lastLine = popover.staticTexts["deckOptions.options.option.reviewOrder.helpChoice.10"]
         XCTAssertTrue(lastLine.exists)
         if !lastLine.isHittable {
             popover.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -popover.frame.height * 4)
@@ -223,23 +209,13 @@ final class DeckOptionsUITests: XCTestCase {
         try app.bringToFront(bundleIdentifier: bundle)
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(reviewTitle.waitForNonExistence(timeout: 10))
-        XCTAssertTrue(save.exists && !save.isEnabled, "Reading the help never changes the draft")
-        XCTAssertTrue(bringIntoView(disclosure, in: scroll, app: app))
-        disclosure.click()
-        XCTAssertTrue(waitForValue(disclosure, "Collapsed"))
-        for row in orderRows {
-            XCTAssertFalse(app.popUpButtons["deckOptions.options.order." + row].exists)
-        }
-        XCTAssertFalse(save.isEnabled, "Collapsing the disclosure never changes the draft")
-        disclosure.click()
-        XCTAssertTrue(gather.waitForExistence(timeout: 10))
         XCTAssertTrue(bringIntoView(gather, in: scroll, app: app))
         // This is the native menu's spec order, including the nonsequential value 5.
         let gatherLabels = ["Deck", "Deck, then random notes", "Ascending position", "Descending position", "Random notes", "Random cards"]
         let gatherMenu = openPopupMenu(gather, containing: "Deck, then random notes")
         XCTAssertEqual(popupTitles(gatherMenu), gatherLabels)
         popupItem(gatherMenu, titled: "Deck, then random notes").click()
-        XCTAssertTrue(waitForEnabled(save))
+        XCTAssertTrue(waitForValue(gather, "Deck, then random notes"))
         XCTAssertTrue(bringIntoView(review, in: scroll, app: app))
         let reviewMenu = openPopupMenu(review, containing: "Descending intervals")
         XCTAssertEqual(popupTitles(reviewMenu),
@@ -249,7 +225,15 @@ final class DeckOptionsUITests: XCTestCase {
         popupItem(reviewMenu, titled: "Descending intervals").click()
         XCTAssertTrue(waitForValue(review, "Descending intervals"))
         XCTAssertTrue(bringIntoView(review, in: scroll, app: app))
-        capture(app, "deck-options-expanded")
+        capture(app, "deck-options-display-order-page")
+        // Back to the main page: the one Save covers the section page's picks.
+        try app.bringToFront(bundleIdentifier: bundle)
+        let back = app.windows.firstMatch.toolbars.buttons["Back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
+        back.click()
+        XCTAssertTrue(save.waitForExistence(timeout: 10) && waitForEnabled(save), "A pick on a section page enables Save")
+        XCTAssertTrue(app.staticTexts["Descending intervals"].waitForExistence(timeout: 10), "The row's summary follows the pick")
+        XCTAssertTrue(element(app, "deckOptions.options.cancel").exists, "Cancel replaces Back while the draft differs")
         let newPreset = app.buttons["deckOptions.options.newPreset"]
         XCTAssertTrue(bringIntoView(newPreset, in: scroll, app: app))
         XCTAssertTrue(waitForEnabled(newPreset))
@@ -277,7 +261,7 @@ final class DeckOptionsUITests: XCTestCase {
         try app.bringToFront(bundleIdentifier: bundle)
         app.typeKey("o", modifierFlags: []) // The deck-page O route opens the same saved draft.
         XCTAssertTrue(save.waitForExistence(timeout: 20))
-        XCTAssertFalse(gather.exists, "The disclosure opens collapsed after Save too")
+        XCTAssertFalse(gather.exists, "The page opens on its main page after Save too")
         let footer = app.staticTexts["deckOptions.options.presetFooter"]
         let savedPresetTitle = "Native Options (used by 1 deck)"
         XCTAssertFalse(save.isEnabled)

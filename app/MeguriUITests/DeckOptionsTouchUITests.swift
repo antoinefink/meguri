@@ -1,0 +1,228 @@
+#if os(iOS)
+import Foundation
+import UIKit
+import XCTest
+
+/// Deck Options on iPhone and iPad (N20.9, owner's picks 1B, 2C, 3B and 4A)
+/// over the same MG recipe as the other touch journeys: the main page, a
+/// section page, a choice list at compact width and its menu at regular width,
+/// the scope menu, the save-unavailable row, Save and Cancel.
+@MainActor final class DeckOptionsTouchUITests: XCTestCase {
+    /// Compact on iPhone and iPad: a choice setting pushes its list.
+    func testCompactChoiceListScopeMenuAndSave() throws {
+        let app = try launch(sizeClass: "compact")
+        defer { app.terminate() }
+        let prefix = "deck-options-" + (UIDevice.current.userInterfaceIdiom == .pad ? "ipad-compact" : "iphone")
+        let deck = try openDeckOptions(app)
+        let save = element(app, "deckOptions.options.save")
+        XCTAssertFalse(save.isEnabled, "A page that opens has nothing to save")
+        XCTAssertFalse(element(app, "deckOptions.options.cancel").exists)
+        XCTAssertTrue(element(app, "deckOptions.options.scope.newPerDay").exists, "The limit states its scope")
+        capture(app, prefix + "-main")
+
+        // 1B: Display Order's page, then Review sort order's list of choices.
+        try tap("deckOptions.options.section.displayOrder", app: app)
+        try tap("deckOptions.options.option.reviewOrder", app: app)
+        let choice = try visible("deckOptions.options.choice.reviewOrder.4", app: app)
+        XCTAssertFalse(element(app, "deckOptions.options.option.reviewOrder.help").exists, "No help button on the list")
+        capture(app, prefix + "-choice-list")
+        choice.tap()
+        XCTAssertTrue(wait { choice.isSelected }, "The checkmark moves to the chosen order")
+        try back(app)
+        XCTAssertTrue(wait { (self.element(app, "deckOptions.options.option.reviewOrder").value as? String)?.contains("Descending intervals") == true
+            || app.staticTexts["Descending intervals"].exists }, "The row shows the chosen order")
+        try back(app)
+
+        // The one Save covers the section page; Cancel replaces Back.
+        XCTAssertTrue(wait { save.exists && save.isEnabled }, "A pick on a section page enables Save")
+        XCTAssertTrue(element(app, "deckOptions.options.cancel").exists, "Cancel replaces Back while the draft differs")
+        XCTAssertTrue(app.staticTexts["Descending intervals"].exists, "The section row's summary follows the pick")
+        capture(app, prefix + "-changed")
+
+        // 2C: This deck only, from the scope menu under the label.
+        try tap("deckOptions.options.scope.newPerDay", app: app)
+        let thisDeck = app.buttons.matching(NSPredicate(format: "label == %@", "This deck only")).firstMatch
+        XCTAssertTrue(thisDeck.waitForExistence(timeout: 10))
+        thisDeck.tap()
+        XCTAssertTrue(wait { self.element(app, "deckOptions.options.scope.newPerDay").label.contains("This deck only") })
+        capture(app, prefix + "-this-deck-only")
+
+        // 4A: an error disables Save and the top row says why.
+        try replace("deckOptions.options.option.newPerDay", with: "10000", app: app)
+        try tap("deckOptions.options.option.reviewsPerDay", app: app)
+        XCTAssertTrue(element(app, "deckOptions.options.saveBlocked").waitForExistence(timeout: 10), "The row says why")
+        XCTAssertTrue(app.staticTexts["Correct the errors to save."].exists)
+        XCTAssertFalse(save.isEnabled)
+        dismissKeyboard(app)
+        capture(app, prefix + "-save-blocked")
+        try replace("deckOptions.options.option.newPerDay", with: "25", app: app)
+        dismissKeyboard(app)
+        XCTAssertTrue(wait { save.isEnabled && !self.element(app, "deckOptions.options.saveBlocked").exists })
+
+        // Burying, for the record of a toggle page.
+        try tap("deckOptions.options.section.burying", app: app)
+        _ = try visible("deckOptions.options.option.buryNew", app: app)
+        capture(app, prefix + "-burying")
+        try back(app)
+
+        try tap("deckOptions.options.save", app: app)
+        XCTAssertTrue(save.waitForNonExistence(timeout: 20), "Save returns to the deck page")
+        XCTAssertTrue(element(app, "home.deck.page." + deck).waitForExistence(timeout: 15))
+        _ = try openDeckOptions(app, deck: deck)
+        XCTAssertTrue(app.staticTexts["Descending intervals"].waitForExistence(timeout: 10), "The saved order reads back")
+        XCTAssertTrue(element(app, "deckOptions.options.scope.newPerDay").label.contains("This deck only"),
+                      "The deck's own limit reads back")
+        XCTAssertTrue(waitForValue(element(app, "deckOptions.options.option.newPerDay"), "25"))
+    }
+
+    /// Regular-width iPad: a choice setting is a trailing menu with its help button.
+    func testIPadRegularChoiceMenuAndHelp() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Wide iPad") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try launch(sizeClass: "regular")
+        defer { app.terminate() }
+        _ = try openDeckOptions(app)
+        capture(app, "deck-options-ipad-regular-main")
+        try tap("deckOptions.options.section.displayOrder", app: app)
+        let picker = try visible("deckOptions.options.option.reviewOrder", app: app)
+        let help = try visible("deckOptions.options.option.reviewOrder.help", app: app)
+        XCTAssertFalse(help.frame.intersects(picker.frame), "The help button takes none of the menu's area")
+        XCTAssertEqual(help.frame.midY, picker.frame.midY, accuracy: picker.frame.height / 2, "Label, help and menu share one line")
+        capture(app, "deck-options-ipad-regular-display-order")
+        picker.tap()
+        let item = app.buttons.matching(NSPredicate(format: "label == %@", "Descending intervals")).firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 10))
+        item.tap()
+        try back(app)
+        XCTAssertTrue(wait { self.element(app, "deckOptions.options.save").isEnabled }, "The menu pick enables Save")
+        try tap("deckOptions.options.cancel", app: app)
+        let discard = app.buttons["Discard"].firstMatch
+        XCTAssertTrue(discard.waitForExistence(timeout: 10))
+        discard.tap()
+        XCTAssertTrue(element(app, "deckOptions.options.save").waitForNonExistence(timeout: 15), "Discard leaves the page")
+    }
+
+    // MARK: Helpers
+
+    @discardableResult
+    private func openDeckOptions(_ app: XCUIApplication, deck known: String? = nil) throws -> String {
+        let deck = try known ?? selectDeck("Preview Source", app: app)
+        let pageMenu = element(app, "home.deck.actions")
+        if pageMenu.waitForExistence(timeout: 10) {
+            try tap("home.deck.actions", app: app)
+        } else {
+            let rows = HomeControls.deckRows(app, deckID: deck)
+            XCTAssertTrue(wait { HomeControls.hittable(rows) != nil })
+            try XCTUnwrap(HomeControls.hittable(rows)).press(forDuration: 1.2)
+        }
+        let options = app.descendants(matching: .any).matching(identifier: "home.deckMenu.options." + deck).firstMatch
+        XCTAssertTrue(options.waitForExistence(timeout: 10))
+        options.tap()
+        XCTAssertTrue(element(app, "deckOptions.options.save").waitForExistence(timeout: 20))
+        XCTAssertTrue(wait { self.element(app, "deckOptions.options.option.newPerDay").exists })
+        return deck
+    }
+
+    private func selectDeck(_ name: String, app: XCUIApplication) throws -> String {
+        let home = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@",
+            ["shell.root.tab.decks", "shell.root.sidebar.home"]))
+        let decksTab = app.tabBars.buttons["Decks"].firstMatch
+        if HomeControls.hittable(home) == nil && !decksTab.isHittable {
+            let toggle = app.buttons["Toggle Sidebar"].firstMatch
+            if toggle.exists && toggle.isHittable { toggle.tap() }
+        }
+        XCTAssertTrue(wait { HomeControls.hittable(home) != nil || decksTab.isHittable })
+        try XCTUnwrap(HomeControls.hittable(home) ?? (decksTab.isHittable ? decksTab : nil)).tap()
+        let rows = HomeControls.deckRows(app, labelContaining: name).matching(NSPredicate(
+            format: "label == %@ OR label BEGINSWITH %@", name, name + ","))
+        XCTAssertTrue(wait { HomeControls.hittable(rows) != nil })
+        let row = try XCTUnwrap(HomeControls.hittable(rows))
+        let id = try XCTUnwrap(HomeControls.deckID(row.identifier))
+        row.tap()
+        XCTAssertTrue(element(app, "home.deck.page." + id).waitForExistence(timeout: 15))
+        return id
+    }
+
+    private func back(_ app: XCUIApplication) throws {
+        let button = app.navigationBars.buttons.element(boundBy: 0)
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        button.tap()
+    }
+
+    private func visible(_ id: String, app: XCUIApplication) throws -> XCUIElement {
+        let target = element(app, id)
+        if target.exists && target.isHittable { return target }
+        let scroll = app.collectionViews.firstMatch
+        for up in [false, true] {
+            for _ in 0..<8 where !(target.exists && target.isHittable) {
+                if up { scroll.swipeDown() } else { scroll.swipeUp() }
+            }
+        }
+        XCTAssertTrue(wait { target.exists && target.isHittable }, id)
+        return target
+    }
+
+    private func tap(_ id: String, app: XCUIApplication) throws {
+        let target = try visible(id, app: app)
+        XCTAssertTrue(wait { target.isEnabled }, id)
+        target.tap()
+    }
+
+    private func replace(_ id: String, with text: String, app: XCUIApplication) throws {
+        let target = try visible(id, app: app)
+        target.tap()
+        let current = (target.value as? String) ?? ""
+        target.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count + 2) + text)
+        XCTAssertTrue(waitForValue(target, text), id)
+    }
+
+    private func dismissKeyboard(_ app: XCUIApplication) {
+        guard app.keyboards.firstMatch.exists else { return }
+        // The Deck Options title is outside every field.
+        app.navigationBars.firstMatch.staticTexts.firstMatch.tap()
+        _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 5)
+    }
+
+    private func launch(sizeClass: String) throws -> XCUIApplication {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("MG stages the generated recipe in the simulator VM")
+        #endif
+        continueAfterFailure = false
+        let build = try BuildUnderTest.current()
+        guard build.hasHooks, try build.bundleIdentifier.hasSuffix(".dev") else { throw XCTSkip("Synthetic development container required") }
+        let app = XCUIApplication()
+        app.launchArguments = MeguriLaunch(fixture: build.repositoryRoot.appending(path: "build/fixtures/recipes/filtered-study-1"),
+            now: "2030-01-15T10:00:00+01:00", timeZone: "Europe/Paris", locale: "en_US", animations: false,
+            extra: ["-MeguriSizeClass", sizeClass]).arguments
+        app.launch()
+        XCTAssertTrue(element(app, "home.collection.add").waitForExistence(timeout: 25))
+        return app
+    }
+
+    private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        let matches = app.descendants(matching: .any).matching(identifier: id)
+        return HomeControls.hittable(matches) ?? matches.firstMatch
+    }
+
+    private func capture(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func wait(_ condition: @MainActor () throws -> Bool) rethrows -> Bool {
+        let deadline = Date().addingTimeInterval(15)
+        while try !condition() {
+            if Date() > deadline { return false }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        return true
+    }
+
+    private func waitForValue(_ target: XCUIElement, _ value: String) -> Bool {
+        wait { (target.value as? String) == value }
+    }
+}
+#endif
