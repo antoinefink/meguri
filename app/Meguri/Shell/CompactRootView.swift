@@ -22,6 +22,8 @@ struct CompactRootView: View {
     @State private var lastBesideDetail = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var isUpright = false
+    /// The fold across the opened Duo's Browse, when there is one.
+    @State private var browseFold: ClosedRange<CGFloat>?
 
     var body: some View {
         // The setter also runs when the selected tab is tapped again: that
@@ -87,20 +89,17 @@ struct CompactRootView: View {
 
     @ViewBuilder private func tabStack(_ tab: CompactTab) -> some View {
         if tab == .browse, browseBesideNote {
-            NavigationSplitView(columnVisibility: .constant(.doubleColumn)) {
+            // Each half of the inner display (KD3): the list fills the leading half up to
+            // the fold and the note page the trailing one; nothing sits on the fold (R9).
+            // A split view's leading column stops short of the fold, so this is two stacks.
+            FoldAvoidingRow(fold: browseFold, spacing: 0) {
                 browseList
-                    // The list's trailing edge stays clear of the fold (R9): at most the
-                    // leading half of the inner display, which ends where the fold begins.
-                    .navigationSplitViewColumnWidth(min: 280, ideal: 440, max: 440)
-                    .toolbar(removing: .sidebarToggle)
-            } detail: {
                 NavigationStack {
                     features.browseNote(navigation)
                 }
                 .environment(\.browseBesideNote, true)
-                .modifier(FoldClearance())
             }
-            .navigationSplitViewStyle(.balanced)
+            .onGeometryChange(for: ClosedRange<CGFloat>?.self) { FoldGeometry($0).acrossWidth } action: { browseFold = $0 }
         } else if tab == .decks, listBesideDetail {
             NavigationSplitView(columnVisibility: .constant(.doubleColumn)) {
                 decksList
@@ -190,21 +189,6 @@ struct CompactRootView: View {
         // to the bottom when the large title scrolled away. Statistics puts it first in
         // its trailing group too, before the Jump menu (N25.2, as on the iPad and the Mac).
         .environment(\.syncStatusItem, tab == .decks || tab == .stats ? features.syncStatus?() : nil)
-    }
-}
-
-/// Keeps a column's content off a fold that runs through its leading part (R9): the
-/// content starts where the fold ends. With no fold, nothing changes.
-private struct FoldClearance: ViewModifier {
-    @State private var inset: CGFloat = 0
-
-    func body(content: Content) -> some View {
-        content
-            .safeAreaPadding(.leading, inset)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                guard let fold = FoldGeometry(proxy).acrossWidth, fold.lowerBound < proxy.size.width / 2 else { return 0 }
-                return max(0, fold.upperBound)
-            } action: { inset = $0 }
     }
 }
 
