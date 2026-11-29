@@ -186,14 +186,16 @@ public struct DeckOptionsPage: View {
                 LabeledContent {
                     HStack {
                         if error { IssueSymbol(severity: .error).accessibilityHidden(true) }
-                        Text(verbatim: summary)
+                        // Advanced has no summary: the chevron alone.
+                        if !summary.isEmpty { Text(verbatim: summary) }
                     }
                 } label: {
                     Text(DeckOptionsStrings.sectionKey(section), bundle: .module)
                 }
             }
             // O17.1: the row's value says first that its page holds an error.
-            .accessibilityValue(Text(verbatim: error ? DeckOptionsStrings.hasError(locale: locale) + ", " + summary : summary))
+            .accessibilityValue(Text(verbatim: [error ? DeckOptionsStrings.hasError(locale: locale) : "", summary]
+                .filter { !$0.isEmpty }.joined(separator: ", ")))
             .accessibilityIdentifier("deckOptions.options.section.\(section.rawValue)")
         }
     }

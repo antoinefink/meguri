@@ -1,6 +1,36 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "deckOptions.allDecks.footer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These three apply to every deck, not only to decks that use this preset."
+          }
+        }
+      }
+    },
+    "deckOptions.allDecks.header": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All Decks"
+          }
+        }
+      }
+    },
+    "deckOptions.allDecks.hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to every deck."
+          }
+        }
+      }
+    },
     "deckOptions.answerAction.answerAgain": {
       "localizations": {
         "en": {
@@ -191,6 +221,66 @@
         }
       }
     },
+    "deckOptions.description.applyAllParentLimits": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When on, the limits of parent decks also apply when you study a subdeck."
+          }
+        }
+      }
+    },
+    "deckOptions.description.historicalRetention": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The share of cards you remembered in the past. Meguri uses it only where a card’s early reviews are missing or ignored."
+          }
+        }
+      }
+    },
+    "deckOptions.description.ignoreRevlogsBefore": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meguri ignores reviews from before this date when it works out how well you remember each card."
+          }
+        }
+      }
+    },
+    "deckOptions.description.loadBalancer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spreads your reviews more evenly over the days. When you answer a card, Meguri picks a nearby day with fewer cards due."
+          }
+        }
+      }
+    },
+    "deckOptions.description.maximumInterval": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The longest time Meguri sets between two reviews of a card."
+          }
+        }
+      }
+    },
+    "deckOptions.description.newCardsIgnoreReviewLimit": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When off, new cards count toward Maximum Reviews per Day."
+          }
+        }
+      }
+    },
     "deckOptions.discard.discard": {
       "localizations": {
         "en": {
@@ -287,16 +377,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Random notes"
-          }
-        }
-      }
-    },
-    "deckOptions.global": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Global"
           }
         }
       }
@@ -1233,16 +1313,6 @@
         }
       }
     },
-    "deckOptions.option.global %@ %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ %2$@"
-          }
-        }
-      }
-    },
     "deckOptions.option.historicalRetention": {
       "localizations": {
         "en": {
@@ -1915,38 +1985,6 @@
         }
       }
     },
-    "deckOptions.summary.days": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%#@days@"
-          },
-          "substitutions": {
-            "days": {
-              "argNum": 1,
-              "formatSpecifier": "lld",
-              "variations": {
-                "plural": {
-                  "one": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "%2$@ day"
-                    }
-                  },
-                  "other": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "%2$@ days"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "deckOptions.summary.hasError": {
       "localizations": {
         "en": {
@@ -2043,6 +2081,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "Try Again"
+          }
+        }
+      }
+    },
+    "deckOptions.unit.days": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@days@"
+          },
+          "substitutions": {
+            "days": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "day"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "days"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

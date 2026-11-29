@@ -855,9 +855,15 @@ screens:
       in force with a small scope menu under the label ("Preset value", "This deck only · preset is 20",
       "Today only"); its items are "Use Preset Value (20)" and "This deck only"; no Today-only limit can
       be created and an active one is shown read-only and kept. Then one group of section rows (3B: New
-      Cards, Lapses, Display Order, Burying, Audio, Auto Advance, Advanced), each with a short summary and
-      an error symbol when its page holds an error, pushing its page with O3's options (K3 names, K5
-      choices; Advanced ends with the three Global options). 1B: a choice setting is a navigation row to
+      Cards, Lapses, Display Order, Burying, Audio, Auto Advance, Advanced), each with a short summary
+      (none on Advanced, its chevron alone) and an error symbol when its page holds an error, pushing
+      its page with O3's options (K3 names, K5 choices). Follow-up 2026-11-29 (option A): the scope
+      captions start on their labels' leading edge; on Advanced each option has a secondary line under
+      its label saying what it does, Maximum interval shows the unit "days" after its field, and the
+      page ends with the three global options under the header "All Decks" with the footer "These
+      three apply to every deck, not only to decks that use this preset.", in place of each row's
+      "Global" (the header names that group for VoiceOver, each of the three toggles has the hint
+      "Applies to every deck.", and a toggle's label includes its description). 1B: a choice setting is a navigation row to
       a checkmarked list with one-line explanations at compact width, a trailing menu picker with its help
       button on the Mac and at regular width. Save is the main page's confirmation action (⌘↩, and ⌘S
       through File › Save) and covers every section page in one step; leaving with a change asks "Discard
@@ -922,7 +928,8 @@ screens:
       settings.diagnostics. Decided 2026-10-27: no notice for an unsupported preset
       (sched/fsrs-policy U1) here, since the snapshot has no such fact; its parameter lists are hidden
       options that a save keeps (sched/presets V8), and the study refusal (U51) names it. Every option
-      row: the label; "Global" in secondary text after it for the three global options (R735); the
+      row: the label; "Global" in secondary text after it for the three global options (R735; superseded
+      2026-11-29 by the All Decks group above); the
       control (a number field with a stepper, a text field for steps, a menu picker, a toggle or a
       date picker); a Restore Default button (arrow.counterclockwise) only while the draft value
       differs from O2's default (O6.6); a help button (info.circle) whose popover holds Meguri's help
@@ -966,8 +973,8 @@ screens:
       through the controls in order; ⌘S and ⌘↩
       save; Esc and ⌘[ go back, asking first when the draft differs; ↑ and ↓ step a focused number
       field on Mac. VoiceOver: each option's control is its element, never a row combined into one,
-      so text editing and the stepper stay available: its label is the option's label with "Global"
-      when it applies, its value the control's, and its issue text its hint; the row's "Global"
+      so text editing and the stepper stay available: its label is the option's label (with "Global"
+      when it applies, until 2026-11-29's All Decks group), its value the control's, and its issue text its hint; the row's "Global"
       text and issue line are hidden from VoiceOver; Restore Default and Help are also custom
       actions on the control, and their buttons stay reachable for Full Keyboard Access; an issue that
       appears after an edit is announced once; each section is a container named by its header.
