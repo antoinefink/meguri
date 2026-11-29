@@ -362,9 +362,11 @@ private struct BrowseTouchHost: View {
             .onChange(of: navigation.browseSearch) { _, search in
                 if !search.isEmpty, navigation.compactTab == .browse { collection.browse.appear() }
             }
-            // BrowseView's onAppear reads again when the tab comes back.
+            // Leaving saves the shown note; coming back reads again even when a pushed
+            // note page covers the list, whose onAppear then does not run.
             .onChange(of: navigation.compactTab) { old, new in
                 if old == .browse, new != .browse { collection.browse.disappear() }
+                if new == .browse, old != .browse { collection.browse.appear() }
             }
     }
 }
