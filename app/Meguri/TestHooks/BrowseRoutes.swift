@@ -33,6 +33,10 @@ extension TestHooks {
     /// - `browse/search/save-search`: Save Search… asking for a name (T13).
     /// - `browse/search/contains`: a Field token's Contains… asking for its
     ///   text (T10).
+    /// - `browse/filterPicker/deck`: on touch, the filter picker of Decks
+    ///   (V14.3, option D of 2026-11-29) over the list, for the query Deck:
+    ///   Languages › Español, so Languages starts open with Español checked.
+    ///   On the Mac, which has no picker, the list alone.
     enum BrowseRoutes {
         static func register(in registry: inout RouteRegistry) {
             registry.registerShell("browse/sidebar/typical") { _ in launch(.typical) }
@@ -48,9 +52,13 @@ extension TestHooks {
             registry.registerShell("browse/search/tokens") { _ in launch(.tokens) }
             registry.registerShell("browse/search/save-search") { _ in launch(.saveSearch) }
             registry.registerShell("browse/search/contains") { _ in launch(.contains) }
+            registry.registerShell("browse/filterPicker/deck") { _ in launch(.filterPicker) }
         }
 
-        enum State { case typical, filtered, today, keyboardTarget, table, notes, noResults, emptyCollection, error, large, tokens, saveSearch, contains }
+        enum State {
+            case typical, filtered, today, keyboardTarget, table, notes, noResults, emptyCollection, error, large, tokens, saveSearch, contains
+            case filterPicker
+        }
 
         @MainActor static func launch(_ state: State) -> ShellLaunch {
             let cards = switch state {
@@ -84,6 +92,11 @@ extension TestHooks {
             #if os(iOS)
             features.browseNote = { navigation in AnyView(BrowseNotePage(model: model, close: { navigation.closeBrowseNote() })) }
             features.browseTab = { AnyView($0.modifier(BrowseCommandFeedback(model: model))) }
+            let sheets = features.sheet
+            features.sheet = { route, navigation in
+                route == .browseFilterPicker ? AnyView(BrowseFilterPickerSheet(model: model, close: navigation.dismissSheet))
+                    : sheets(route, navigation)
+            }
             #endif
             features.browseSidebar = { navigation, header in
                 AnyView(BrowseSidebar(model: model, decks: HomeSidebarPreview.nodes, deckExpanded: { node in
@@ -97,6 +110,7 @@ extension TestHooks {
             case .typical, .filtered, .today:
                 FilterQuery(tokens: [.value([SampleBrowseBackend.deck(1)], negated: false), .value([.state(.suspended)], negated: false)])
             case .table, .notes, .error: FilterQuery(tokens: [.value([SampleBrowseBackend.deck(1)], negated: false)])
+            case .filterPicker: FilterQuery(tokens: [.value([SampleBrowseBackend.deck(2)], negated: false)])
             case .noResults: FilterQuery(tokens: [.value([SampleBrowseBackend.deck(7)], negated: false), .value([.state(.learning)], negated: false)])
             case .emptyCollection, .large, .keyboardTarget: FilterQuery()
             case .saveSearch: FilterQuery(tokens: [.value([SampleBrowseBackend.deck(1)], negated: false)])
@@ -107,6 +121,9 @@ extension TestHooks {
                                      .value([.flag(1)], negated: false), .advanced("prop:ivl>30")], text: "plimb")
             }
             return ShellLaunch(features: features, probe: false) { navigation in
+                #if os(iOS)
+                model.presentFilterPicker = { navigation.present(.browseFilterPicker) }
+                #endif
                 navigation.select(.section(state == .today ? .home : .browse))
                 if state == .filtered { model.filter = "voc" }
                 if state == .keyboardTarget { model.filter = "Suspended" }
@@ -115,6 +132,9 @@ extension TestHooks {
                     await model.prepareForTestHooks(query: query)
                     if state == .saveSearch { model.startSavingSearch() }
                     if state == .contains { model.editContains(in: 0) }
+                    #if os(iOS)
+                    if state == .filterPicker { model.startFilterPicker(.decks) }
+                    #endif
                     guard state == .table || state == .notes else { return }
                     // One row chosen, as after a click.
                     for _ in 0..<200 where model.results.list == nil { try? await Task.sleep(for: .milliseconds(10)) }
@@ -232,7 +252,17 @@ extension TestHooks {
             switch section {
             case .savedSearches:
                 FilterBuiltIn.allCases.map { .builtIn($0) } + [.savedSearch(name: "Brask to Review", text: "tag:brask is:due")]
-            case .decks: Self.deckCounts.keys.sorted().map { .value(Self.deck($0)) }
+            case .decks: [.value(.currentDeck)] + Self.deckCounts.keys.sorted().map { .value(Self.deck($0)) }
+            case .tags: [.value(.untagged)] + Self.tagCounts.keys.sorted().map { .value(.tag($0)) }
+            case .notetypes:
+                Self.notetypeCounts.enumerated().map { .value(.notetype(id: 1_700_000_100_001 + Int64($0.offset), name: $0.element.0)) }
+            case .cardTypes:
+                [.cardType(.cardType("Card 1"), notetypes: [1_700_000_100_001, 1_700_000_100_002, 1_700_000_100_004]),
+                 .cardType(.cardType("Card 2"), notetypes: [1_700_000_100_002])]
+            case .fields:
+                [.field(name: "Front", notetypes: [1_700_000_100_001, 1_700_000_100_002]),
+                 .field(name: "Back", notetypes: [1_700_000_100_001, 1_700_000_100_002]),
+                 .field(name: "Text", notetypes: [1_700_000_100_003])]
             default: []
             }
         }

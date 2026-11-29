@@ -19,6 +19,7 @@ private let expectedBackupsRestorePresentation: InitialPresentation.Style = .she
     // Sync window routes also exist on iOS, where they show the Settings page.
     static let standardRoutes: String = {
         var routes = [
+            "browse/filterPicker/deck",
             "browse/search/contains",
             "browse/search/save-search",
             "browse/search/tokens",

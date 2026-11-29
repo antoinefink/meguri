@@ -4,7 +4,8 @@ import XCTest
 /// Browse on the iPhone (`browser/workspace` V14.3; contract N21.10), over the sample
 /// collection's routes: the Browse tab after Statistics, the two-line rows under the filter
 /// bar with its Filter button, the More menu, a tap that pushes the note page and Back to
-/// the list, and Select mode starting with no row selected.
+/// the list, Select mode starting with no row selected, and the Filter menu and picker of
+/// option D (2026-11-29).
 @MainActor
 final class BrowseTouchUITests: XCTestCase {
     override func setUp() async throws {
@@ -61,6 +62,57 @@ final class BrowseTouchUITests: XCTestCase {
         XCTAssertEqual(title.label, "0 Selected", "Select starts with no row selected")
         element(app, "browse.toolbar.done").tap()
         XCTAssertTrue(element(app, "browse.toolbar.more").waitForExistence(timeout: 5), "Done leaves Select mode")
+    }
+
+    /// Option D (2026-11-29): Filter ▸ Flag is a submenu of the flags; choosing one adds a
+    /// Flag token to the bar without the search field taking the focus.
+    func testAFlagFromTheFilterMenuAddsATokenWithoutTheKeyboard() throws {
+        let app = launch(route: "browse/table/typical")
+        XCTAssertTrue(element(app, "browse.touch.list").waitForExistence(timeout: 20))
+        XCTAssertFalse(element(app, "browse.search.token.1").exists, "Only the Deck token at first")
+        element(app, "browse.filterBar.add").tap()
+        // A system menu's items carry no identifier on iOS: reach them by their labels.
+        let flag = app.buttons["Flag"]
+        XCTAssertTrue(flag.waitForExistence(timeout: 5), "Flag in Filter")
+        flag.tap()
+        let red = app.buttons["Red"]
+        XCTAssertTrue(red.waitForExistence(timeout: 5), "The flags in Flag's submenu")
+        red.tap()
+        XCTAssertTrue(element(app, "browse.search.token.1").waitForExistence(timeout: 5), "A Flag token in the bar")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "No keyboard")
+    }
+
+    /// Option D: a long kind's picker sheet, Done writing its token.
+    func testTheDeckPickerChoosesDecksAndDoneWritesTheToken() throws {
+        let app = launch(route: "browse/filterPicker/deck")
+        XCTAssertTrue(element(app, "browse.filterPicker.deck").waitForExistence(timeout: 20), "The Deck picker")
+        XCTAssertTrue(element(app, "browse.filterPicker.negated").exists, "Is / Is Not")
+        XCTAssertTrue(element(app, "browse.filterPicker.row.currentDeck").exists, "Current Deck first")
+        let spanish = element(app, "browse.filterPicker.row.deck-2")
+        XCTAssertTrue(spanish.waitForExistence(timeout: 10), "Español, under Languages, open because it is chosen")
+        XCTAssertTrue(spanish.isSelected, "The token's deck checked")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "The search field does not take the focus")
+        let music = element(app, "browse.filterPicker.row.deck-5")
+        XCTAssertTrue(music.exists, "Music Theory")
+        music.tap()
+        XCTAssertTrue(music.isSelected, "A tap checks a row")
+        element(app, "browse.filterPicker.done").tap()
+        XCTAssertTrue(element(app, "browse.touch.list").waitForExistence(timeout: 10))
+        XCTAssertFalse(element(app, "browse.filterPicker.deck").exists, "Done closes the sheet")
+        let deck = element(app, "browse.search.token.0")
+        XCTAssertTrue(deck.waitForExistence(timeout: 5) && deck.label.contains("Music Theory"), "The Deck token holds both decks")
+    }
+
+    func testCancelLeavesTheQueryAsItWas() throws {
+        let app = launch(route: "browse/filterPicker/deck")
+        XCTAssertTrue(element(app, "browse.filterPicker.deck").waitForExistence(timeout: 20))
+        let music = element(app, "browse.filterPicker.row.deck-5")
+        XCTAssertTrue(music.waitForExistence(timeout: 10))
+        music.tap()
+        element(app, "browse.filterPicker.cancel").tap()
+        let deck = element(app, "browse.search.token.0")
+        XCTAssertTrue(deck.waitForExistence(timeout: 10))
+        XCTAssertFalse(deck.label.contains("Music Theory"), "Cancel changes nothing")
     }
 
     // MARK: Support

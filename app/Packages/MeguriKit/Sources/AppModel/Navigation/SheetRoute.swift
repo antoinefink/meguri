@@ -24,6 +24,9 @@ nonisolated public enum SheetRoute: Hashable, Identifiable, Sendable {
     case noteTypeSave
     /// Card Info for the card the touch note page shows (`browser/workspace` V14.3).
     case browseCardInfo
+    /// The touch filter picker of one long kind (`browser/workspace` V14.3),
+    /// for the picker `BrowseModel.filterPicker` holds.
+    case browseFilterPicker
 
     public var id: Self { self }
 }

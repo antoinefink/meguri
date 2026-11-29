@@ -170,6 +170,10 @@ public final class BrowseModel {
     public var renamingSearch: RenamingSearch?
     /// A Field token's (or Field suggestion's) Contains… is asking for its text (T10).
     public var editingContains: EditingContains?
+    /// The touch filter picker the sheet shows (V14.3, option D), until Done or Cancel.
+    public internal(set) var filterPicker: BrowseFilterPicker?
+    /// Shows the picker's sheet (`SheetRoute.browseFilterPicker`); set by the shell.
+    @ObservationIgnored public var presentFilterPicker: (@MainActor () -> Void)?
     /// Saved searches' suggestions read again after a Save Search.
     @ObservationIgnored var suggestionsToken: UInt64 = 0
     /// The text and the scope the suggestions shown were read for.

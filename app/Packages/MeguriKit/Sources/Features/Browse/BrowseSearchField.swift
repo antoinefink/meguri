@@ -130,6 +130,7 @@ struct BrowseTokenMenu: View {
     let model: BrowseModel
     let index: Int
     let token: FilterToken
+    @Environment(\.browseBesideNote) private var besideNote
 
     var body: some View {
         switch token {
@@ -156,9 +157,19 @@ struct BrowseTokenMenu: View {
             } else if let kind = token.kind {
                 ForEach(values, id: \.self) { value in toggle(value, on: true) }
                 ForEach(model.offeredValues(index), id: \.self) { value in toggle(value, on: false) }
+                #if os(iOS)
+                // Touch (option D of 2026-11-29): a long kind's Add Another opens its picker;
+                // a short kind's menu already lists every value, so it has none.
+                if let section = kind.section, BrowseFilterPicker.sections.contains(section) {
+                    Button { model.startFilterPicker(section, wide: besideNote) } label: {
+                        Text(verbatim: BrowseStrings.addAnother(kind))
+                    }
+                }
+                #else
                 if kind.section != nil {
                     Button { model.addAnother(to: index) } label: { Text(verbatim: BrowseStrings.addAnother(kind)) }
                 }
+                #endif
             }
             if case .tag? = token.kind {
                 let names = values.compactMap { value -> String? in
