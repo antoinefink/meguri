@@ -214,7 +214,9 @@ extension TestHooks {
             return range.map { index in
                 let number = self.number(at: Int(index), in: entry)
                 let first = entry.mode == .cards ? number / 2 * 2 : number * 2
-                return .cells(question: nil, answer: .text("Back of \(sortField(first))"))
+                let question: ExcerptQuestion? = which == .answer ? nil : .text(sortField(first))
+                let answer: BrowseAnswer? = which == .question ? nil : .text("Back of \(sortField(first))")
+                return .cells(question: question, answer: answer)
             }
         }
 

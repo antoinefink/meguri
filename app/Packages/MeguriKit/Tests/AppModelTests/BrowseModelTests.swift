@@ -787,6 +787,18 @@ import Testing
         #expect(model.results.selection == [0])
     }
 
+    @Test func aReplacedCollectionEndsSelectMode() async {
+        let core = FakeBrowseBackend()
+        core.searchSession.results[""] = [1, 2]
+        let model = BrowseModel(backend: core)
+        model.results.progressDelay = .seconds(60)
+        model.appear()
+        await until { model.results.list?.count == 2 }
+        model.startSelecting()
+        model.collectionReplaced()
+        #expect(!model.selecting)
+    }
+
     /// V14.1: beside the list, the note page shows the first result until a row is chosen.
     @Test func besideTheListTheFirstResultShowsUntilARowIsChosen() async {
         let core = FakeBrowseBackend()

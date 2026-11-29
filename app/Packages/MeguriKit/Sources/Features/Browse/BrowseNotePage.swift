@@ -150,6 +150,8 @@ public struct BrowseNotePage: View {
 private struct BrowseNoteBody: View {
     let model: BrowseModel
     let note: BrowseInspectorNote
+    /// The page's visible height: the mask editor takes it while it shows.
+    @State private var pageHeight: CGFloat = 0
 
     private var inspector: BrowseInspector { model.inspector }
 
@@ -165,7 +167,7 @@ private struct BrowseNoteBody: View {
                     Divider().padding(.horizontal)
                     BrowseNoteSelectionRows(model: model, note: note)
                     Divider().padding(.horizontal)
-                    if let host = note.runtime as? FieldEditorHost { BrowseNoteFields(host: host) }
+                    if let host = note.runtime as? FieldEditorHost { BrowseNoteFields(host: host, pageHeight: pageHeight) }
                     BrowseEmptyFieldsRow(inspector: inspector, note: note, place: "browse.note")
                     Divider().padding(.horizontal)
                     // A field per note: what was typed for one note never reaches the next.
@@ -175,6 +177,7 @@ private struct BrowseNoteBody: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in pageHeight = height }
         .accessibilityIdentifier("browse.note.scroll")
     }
 }
@@ -252,6 +255,7 @@ private struct BrowseNoteSelectionRows: View {
 
 private struct BrowseNoteFields: View {
     let host: FieldEditorHost
+    let pageHeight: CGFloat
 
     var body: some View {
         OcclusionNoteEditor(host: host)
@@ -259,7 +263,10 @@ private struct BrowseNoteFields: View {
             .id(ObjectIdentifier(host.webView))
             // As tall as its fields: the page never scrolls, the page around it does.
             .frame(maxWidth: .infinity)
-            .frame(height: max(BrowseNotePageMetrics.fieldsMinimumHeight, host.contentHeight))
+            // As the Mac's Note tab: the mask canvas gets the page's height, not the fields'.
+            .frame(height: host.maskEditorVisible
+                   ? max(BrowseNotePageMetrics.maskEditorMinimumHeight, pageHeight)
+                   : max(BrowseNotePageMetrics.fieldsMinimumHeight, host.contentHeight))
             .accessibilityIdentifier("browse.note.fields")
     }
 }
@@ -317,5 +324,7 @@ enum BrowseNotePageMetrics {
     static let previewHeight: CGFloat = 220
     /// The fields' page before it reports its height.
     static let fieldsMinimumHeight: CGFloat = 44
+    /// The mask editor before the page reports its height.
+    static let maskEditorMinimumHeight: CGFloat = 180
 }
 #endif

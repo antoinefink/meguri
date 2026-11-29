@@ -342,8 +342,11 @@ public final class BrowseModel {
         selecting = false
         let count = results.list?.count ?? 0
         // The viewed row where it is now: rows a command removed move it, and one removed is gone.
-        let viewed = viewedBeforeSelecting.flatMap { viewed in
-            viewed.id.map { results.index(ofRow: $0) } ?? (viewed.index < count ? viewed.index : nil)
+        let viewed = viewedBeforeSelecting.flatMap { viewed -> Int? in
+            if let id = viewed.id, let index = results.index(ofRow: id) { return index }
+            // Not among the rows read: gone when its page is still read, else still in its place.
+            guard viewed.index < count, results.row(at: viewed.index) == nil else { return nil }
+            return viewed.index
         }
         if let viewed { results.select([viewed]) }
         else if count > 0 { results.select([0]) }
@@ -816,6 +819,8 @@ public final class BrowseModel {
         countsTask?.cancel()
         opened = false
         openInFlight = false
+        selecting = false
+        viewedBeforeSelecting = nil
         mode = .cards
         unwrittenMode = nil
         replacements &+= 1

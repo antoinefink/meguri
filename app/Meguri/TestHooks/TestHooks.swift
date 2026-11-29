@@ -62,6 +62,7 @@ enum TestHooks {
                     switch browse.screen {
                     case .open: break
                     case .note:
+                        guard (model.results.list?.count ?? 0) > 0 else { break }
                         model.results.select([0])
                         navigation.openBrowseNote()
                     case .select:
