@@ -2,11 +2,12 @@
 
 **2026-11-29 Browse image occlusion preview editing:** In the Mac Browse
 inspector the Preview's pencil swaps the rendered card for the mask canvas
-while the fields stay editable. Both Mac VM journeys (light, dark) and 60
-focused Swift Testing cases passed. `FieldEditorTests` stalled as a group
-on a loaded Mac and passed when its affected cases ran alone; the [unit
-review log](review-log/browse-occlusion-preview-20261129.md) records the
-receipts and the open recheck.
+while the fields stay editable. Both Mac VM journeys (light, dark;
+`ui-test/20261129T113937Z-5571`) and 94 focused Swift Testing cases passed
+after review fixes. `FieldEditorTests` stalled as a group on a loaded Mac
+and passed when its affected cases ran alone; the [unit review
+log](review-log/browse-occlusion-preview-20261129.md) records the receipts
+and the open recheck.
 
 **2026-11-27 iCloud retirement:** The removal supersedes the former pause
 and retires the CloudKit account, adoption, recovery and signed test paths.

@@ -38,7 +38,7 @@ Today an image occlusion note in Browse shows the image twice: once in the card 
 - R2. Turning the pencil on replaces the card preview with the mask canvas in the same area and puts keyboard focus in the canvas; Front | Back stays visible and is disabled. Turning it off, or Esc when no polygon or label edit is in progress, returns to the rendered card on the side that was showing and moves focus to the Browse table.
 - R3. Mac Browse opens an image occlusion note on the rendered card, pencil off. Changing rows turns the pencil off. Note › Edit Note focuses the first editable field, as for other notes.
 - R4. A folded Preview unfolds when the pencil turns on. Folding the Preview while the pencil is on turns the pencil off first; turning the pencil off never refolds it.
-- R12. While the pencil is on, the card part grows so the canvas gets the space above the editor's 180-point minimum, up to about 280 points as N28 gives the Add/Edit canvas; turning it off restores the card part's earlier height.
+- R12. While the pencil is on, the card part grows so the canvas gets the space above the editor's 180-point minimum, up to about 280 points as N28 gives the Add/Edit canvas; turning it off lowers the card part's minimum again, and the native divider stays where it is until the person drags it (the contract's wording; restoring it by force would override the person's own divider position).
 
 **The editing area**
 

@@ -90,6 +90,8 @@
 - Accessibility identifiers: `area.screen.element[.id]`, element names lowerCamel (R1964).
 - System alerts drop the identifiers of their buttons, on iOS and on the Mac. Tests reach them through the alert (`app.alerts` on iOS, `app.sheets` on the Mac) and the button's label; identifier audits must accept them.
 - Run any UI test class with `tools/mg ui-test --platform iphone|ipad|mac --suite <Class>` (in the test VM).
+- `tools/mg swift-test` WebKit-hosted suites (`FieldEditorTests`) can stall with an idle main run loop while other sessions load the Mac; re-run the case alone before judging it. A timed-out run can leave an orphaned `swiftpm-testing-helper` that blocks later runs in that worktree: kill only that worktree's helper PIDs (its command line names the worktree), never `pkill -f swiftpm-testing-help`, which stops other sessions' runs.
+- Mac AX: a SwiftUI identifier on an `accessibilityElement(children: .contain)` container may not surface (`io.editor.maskEditor` does not; `io.canvas` does), and the field page reports a field's value with a trailing newline: match fields by label and trim.
 - `XCUIApplication.open(_:)` relaunches the app before opening a URL: open deep links with `XCUIDevice.shared.system.open` (iOS) or `NSWorkspace` (Mac) to reach the running app.
 - `MeguriSnapshotTests` is the app-hosted bundle: snapshots and in-process tests of app code (`@testable import Meguri`, Debug only). Swift Testing runs main-actor tests inside a main-queue block: wait for a notification suspended (`Task.sleep`), never by running the run loop, which then delivers nothing.
 

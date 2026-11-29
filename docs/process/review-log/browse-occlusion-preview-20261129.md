@@ -40,16 +40,46 @@ worktree. It read no `refs/`, `oracle/`, `local-data/` or Anki source.
   edit the text and leave the selected mask in place; a Header edit and a tag
   added while the masks show are saved; Esc returns to the card.
 - iOS Simulator app and UI test bundle built (`build-app/20261129T105507Z-58493`).
+- After simplification and review fixes: 94 Swift Testing cases passed
+  (`MaskEditorCommandTests`, `BrowseInspectorTests` with the new same-note row
+  and Edit Note cases, the ImageOcclusion suites, and the two changed
+  `FieldEditorTests` cases alone); both VM journeys passed again with the fold,
+  unfold and ⌥⇧⌘M-off steps (`ui-test/20261129T113937Z-5571`); `lint-ui` and the
+  private scan of the changed files passed apart from the inherited stale
+  digests listed below.
 
 The four screenshots in the PR come from that VM run with a generated
 diagram.
 
 ## Notes for review
 
-- A row change to another card of the same note (Cards mode) keeps mask
-  editing and selects that card's mask; a row change to another note leaves
-  it, because each note mounts a new draft.
+- Any table row change leaves mask editing (N21.4), including one onto another
+  card of the same note in Cards mode; a new list that keeps the selection does
+  not. Moving the card counter or clicking a mask changes the shown card, not
+  the table row, so editing continues.
 - The card part grows to about 320 points while masks are edited (tool row
   plus N28's 280-point canvas, capped so the editor keeps 180 points). Turning
   the pencil off drops the minimum back to 96 points; the native split keeps
   its divider where it was, so the card part may stay taller until dragged.
+  The contract states this deliberately: restoring the divider by force would
+  override the person's own divider position.
+- Edit Note on an image occlusion note with no text in any of its fields
+  turns the pencil on, since there is no text field to focus.
+
+## Privacy admissions
+
+This branch edited three files whose whole-file digests in
+`tools/scripts/private-scan/private_scan.py` matched master. Independent
+non-author reviewer `s-20261129T114101Z-4b450e58` read each complete file,
+verified its bytes and classified it as public Meguri source with synthetic
+test data (decision: admit). The digests were refreshed to:
+
+| Path | Bytes | SHA-256 |
+|---|---:|---|
+| `app/Packages/MeguriKit/Tests/AppModelTests/BrowseInspectorTests.swift` | 42,407 | `c67fe891a4c4c2503d20ac8fc2635b525c2c45ac498389f312e416085e43c13e` |
+| `app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Model/MaskEditorSession.swift` | 19,087 | `8d893577d0f6af47e59de02267d7a1dcd08a5f4eb63d5698cc1fe812e98e939a` |
+| `app/Packages/MeguriKit/Tests/ImageOcclusionTests/MaskEditorCommandTests.swift` | 5,700 | `f49d8e7bba4c269018b381bd67d868346b0cc0e01e2f9227fe4b9dac7e398761` |
+
+`OcclusionNoteFlowTests.swift`, `native-interface-contract.md`,
+`screen-inventory.yaml` and `screens.md` already had stale digests on master
+(`99e316860`); their flagged lines predate this branch, which adds none.
