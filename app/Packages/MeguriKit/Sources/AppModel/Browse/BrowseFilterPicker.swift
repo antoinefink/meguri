@@ -351,13 +351,21 @@ extension BrowseModel {
         guard BrowseFilterPicker.sections.contains(section) else { return }
         let picker = BrowseFilterPicker(section: section, query: query)
         filterPicker = picker
+        readRows(of: picker)
+        presentFilterPicker?()
+    }
+
+    /// The picker's rows. A read that lands after the collection changed (a
+    /// new epoch) is of the old one: the rows are read again for the current
+    /// one while the sheet still shows that picker, so it never stays loading.
+    private func readRows(of picker: BrowseFilterPicker) {
         let epoch = epoch, backend = backend
         Task {
-            let rows = try? await backend.values(section)
-            guard self.epoch == epoch, filterPicker === picker else { return }
+            let rows = try? await backend.values(picker.section)
+            guard filterPicker === picker else { return }
+            guard self.epoch == epoch else { return readRows(of: picker) }
             if let rows { picker.load(rows) } else { picker.loadFailed() }
         }
-        presentFilterPicker?()
     }
 
     /// The picker's Field page for `name`; `joiner` joins its Contains values as shown.

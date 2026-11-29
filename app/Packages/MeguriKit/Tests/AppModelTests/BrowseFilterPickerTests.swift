@@ -190,6 +190,22 @@ import Testing
         #expect(model.filterPicker === second && second.fixedRows.map(\.value) == [.untagged])
     }
 
+    /// The collection changing while the rows are read: the late read is the old collection's,
+    /// so the rows are read again for the new one and the sheet leaves its loading state.
+    @Test func aPickerWhoseReadOutlivesTheCollectionReadsAgain() async throws {
+        let (model, core) = await makeModel()
+        core.holdSidebarNames = true
+        model.startFilterPicker(.decks)
+        let picker = try #require(model.filterPicker)
+        await until { core.heldSidebarNameCount >= 1 }
+        let reads = core.sidebarNameReads
+        model.collectionReady()
+        core.releaseSidebarNames()
+        await until { picker.loaded }
+        #expect(core.sidebarNameReads > reads && !picker.failed && model.filterPicker === picker)
+        #expect(picker.fixedRows.map(\.value) == [.currentDeck] && !picker.rows.isEmpty)
+    }
+
     /// V8.1 on touch: in Select mode a selected row's menu acts on the selection.
     @Test func aTouchAndHoldInSelectModeActsOnTheSelection() async {
         let (model, _) = await makeModel()

@@ -150,6 +150,30 @@ import Testing
         #expect(!results.isDimmed)
     }
 
+    /// The older query's search still reporting after the deferral: its rows stay dimmed and
+    /// no command takes them until the waiting query's own list replaces them.
+    @Test func anOlderSearchReportingAfterADeferralKeepsItsRowsDimmed() async throws {
+        let session = FakeSearchSession()
+        session.results[""] = [1, 2]
+        let results = results(session)
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.list?.isComplete == true }
+        let shown = try #require(results.list)
+        results.ready = { false }
+        results.run(Self.deckQuery, mode: .cards)
+        #expect(results.isDimmed)
+        // A progress of the older search arrives: the rows are its, not the waiting query's.
+        session.emit(.progress(seq: 1, matched: 2, scanned: 2, revision: shown.revision))
+        session.emit(.complete(seq: 1, handle: shown.handle, count: 2, revision: shown.revision))
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(results.isDimmed && results.target([0]) == nil && results.allRowsTarget() == nil)
+        results.ready = { true }
+        session.results["run:1"] = [2]
+        results.run(Self.deckQuery, mode: .cards)
+        try await until { results.list?.count == 1 }
+        #expect(!results.isDimmed && results.target([0]) != nil)
+    }
+
     @Test func aFailureAfterAnEmptyResultShowsTryAgain() async throws {
         let session = FakeSearchSession()
         session.results[""] = []
