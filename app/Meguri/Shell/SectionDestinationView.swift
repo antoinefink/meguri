@@ -80,6 +80,10 @@ struct ShellFeatures {
     /// N22.7: a note type's page pushed over the Note Types list (iPad).
     var noteType: (Int64, AppNavigation) -> AnyView = { _, _ in AnyView(EmptyView()) }
     var tags: () -> AnyView = { AnyView(EmptyView()) }
+    /// N21.10: Browse's note page, pushed on the Browse tab or beside its list (the opened Duo).
+    var browseNote: (AppNavigation) -> AnyView = { _ in AnyView(EmptyView()) }
+    /// The whole Browse tab's command questions and sheets (V8.2), asked once above its stack.
+    var browseTab: (AnyView) -> AnyView = { $0 }
     var addPanel: () -> AnyView = { AnyView(EmptyView()) }
     /// N17.2: Import opens the file picker on the presenting window, before any sheet.
     var collectionEntry: CollectionEntryCoordinator?
@@ -147,6 +151,10 @@ struct ShellFeatures {
             case .stats:
                 statsPage.map { AnyView(StatisticsView(page: $0, navigation: navigation)) }
                     ?? AnyView(HomeView(collection: collection))
+            #if os(iOS)
+            case .browse:
+                AnyView(BrowseTouchHost(collection: collection, navigation: navigation))
+            #endif
             #if os(macOS)
             case .browse:
                 AnyView(BrowseView(model: collection.browse, addNote: {
@@ -179,6 +187,11 @@ struct ShellFeatures {
         #if os(iOS)
         features.noteType = { id, _ in AnyView(NoteTypePage(model: collection.noteTypes, id: id)) }
         features.tags = { AnyView(CollectionTagsView(collection: collection)) }
+        features.browseNote = { navigation in
+            AnyView(BrowseNotePage(model: collection.browse, close: { navigation.closeBrowseNote() },
+                                   undo: AnyView(BrowseUndoButton(history: collection.collectionUndo))))
+        }
+        features.browseTab = { AnyView($0.modifier(BrowseTabFeedback(model: collection.browse))) }
         #endif
         features.deckOptions = { deck, navigation in
             AnyView(DeckOptionsPage(model: collection.deckOptions) { navigation.popDeckOptions(deck) })
@@ -254,6 +267,7 @@ struct SectionDestinationView: View {
         case deckOptions(DeckID)
         case noteType(Int64)
         case tags
+        case browseNote
         case settingsPage(SettingsPage)
 
         /// The screen a pushed destination shows.
@@ -263,6 +277,7 @@ struct SectionDestinationView: View {
             case let .deckOptions(deck): self = .deckOptions(deck)
             case .noteTypes: self = .root(.noteTypes)
             case .tags: self = .tags
+            case .browseNote: self = .browseNote
             case .noteType(let id): self = .noteType(id)
             case .settingsPage(let page): self = .settingsPage(page)
             }
@@ -280,6 +295,7 @@ struct SectionDestinationView: View {
         case let .deckOptions(deck): features.deckOptions(deck, navigation)
         case let .noteType(id): features.noteType(id, navigation)
         case .tags: features.tags()
+        case .browseNote: features.browseNote(navigation)
         case let .settingsPage(page): features.settingsPage(page)
         }
     }
@@ -309,6 +325,52 @@ private struct BrowseSidebarHost: View {
         }
     }
 }
+
+#if os(iOS)
+/// Browse's tab (N21.10): the touch list over the app's collection. It reads once the
+/// collection can answer, takes a search handed to Browse (T14), and saves the shown note
+/// when the tab is left, as the Mac's sidebar does when Browse is.
+private struct BrowseTouchHost: View {
+    let collection: ReviewCollection
+    let navigation: AppNavigation
+
+    var body: some View {
+        BrowseView(model: collection.browse, addNote: { navigation.present(.add(deck: nil)) }, editNoteType: { id in
+            collection.noteTypes.selection = id
+            navigation.push(.noteTypes)
+        }, addMenu: AnyView(HomeAddMenu(collection: collection, fromBrowse: true)),
+            openNote: { navigation.openBrowseNote() }, showNoteTypes: { navigation.push(.noteTypes) },
+            undo: AnyView(BrowseUndoButton(history: collection.collectionUndo)))
+            .modifier(FilteredStudyFeedback(model: collection.filteredStudy))
+            .onChange(of: collection.browseReadable) { _, readable in
+                if readable { collection.browse.appear() }
+            }
+            .onChange(of: navigation.browseSearch) { _, search in
+                if !search.isEmpty { collection.browse.appear() }
+            }
+            .onChange(of: navigation.compactTab) { old, new in
+                if old == .browse, new != .browse { collection.browse.disappear() }
+                if new == .browse, old != .browse { collection.browse.appear() }
+            }
+    }
+}
+#endif
+
+#if os(iOS)
+/// The touch Browse tab's Undo (V8.3): icon-only, named after the step it undoes.
+private struct BrowseUndoButton: View {
+    let history: CollectionUndoModel
+
+    var body: some View {
+        Button { history.undo() } label: {
+            Label("Undo \(history.undoName ?? "Change")", systemImage: "arrow.uturn.backward")
+        }
+        .labelStyle(.iconOnly)
+        .disabled(!history.canUndo)
+        .accessibilityIdentifier("browse.toolbar.undo")
+    }
+}
+#endif
 
 // MARK: Names and symbols
 

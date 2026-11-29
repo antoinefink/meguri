@@ -1,5 +1,7 @@
 #if os(iOS)
 import AppModel
+import Browse
+import DesignSystem
 import SwiftUI
 
 /// The tab layout (R3, R18, R19, R23), at compact width: Decks, Statistics,
@@ -69,8 +71,37 @@ struct CompactRootView: View {
         navigation.compactTab == .decks && sizeClass == .regular && !isUpright && (besideDetail ?? lastBesideDetail)
     }
 
+    /// Unfolded and held wide, Browse shows its list beside the note page (N21.7); held
+    /// tall it keeps the iPhone's stack, as Decks does.
+    private var browseBesideNote: Bool {
+        sizeClass == .regular && !isUpright
+    }
+
     @ViewBuilder private func stack(_ tab: CompactTab) -> some View {
-        if tab == .decks, listBesideDetail {
+        if tab == .browse {
+            features.browseTab(AnyView(tabStack(tab)))
+        } else {
+            tabStack(tab)
+        }
+    }
+
+    @ViewBuilder private func tabStack(_ tab: CompactTab) -> some View {
+        if tab == .browse, browseBesideNote {
+            NavigationSplitView(columnVisibility: .constant(.doubleColumn)) {
+                browseList
+                    // The list's trailing edge stays clear of the fold (R9): at most the
+                    // leading half of the inner display, which ends where the fold begins.
+                    .navigationSplitViewColumnWidth(min: 280, ideal: 440, max: 440)
+                    .toolbar(removing: .sidebarToggle)
+            } detail: {
+                NavigationStack {
+                    features.browseNote(navigation)
+                }
+                .environment(\.browseBesideNote, true)
+                .modifier(FoldClearance())
+            }
+            .navigationSplitViewStyle(.balanced)
+        } else if tab == .decks, listBesideDetail {
             NavigationSplitView(columnVisibility: .constant(.doubleColumn)) {
                 decksList
                     .navigationSplitViewColumnWidth(min: 280, ideal: 475, max: 475)
@@ -82,6 +113,17 @@ struct CompactRootView: View {
         } else {
             singleStack(tab)
         }
+    }
+
+    /// Browse's list column: the tab's own stack without the note page, which shows beside it.
+    private var browseList: some View {
+        NavigationStack(path: Binding(get: { navigation.path(.browse) }, set: { navigation.setPath($0, for: .browse) })) {
+            SectionDestinationView(screen: .root(.browse), navigation: navigation, features: features)
+                .navigationDestination(for: Destination.self) { destination in
+                    SectionDestinationView(screen: .init(destination), navigation: navigation, features: features)
+                }
+        }
+        .environment(\.browseBesideNote, true)
     }
 
     private var decksList: some View {
@@ -148,6 +190,21 @@ struct CompactRootView: View {
         // to the bottom when the large title scrolled away. Statistics puts it first in
         // its trailing group too, before the Jump menu (N25.2, as on the iPad and the Mac).
         .environment(\.syncStatusItem, tab == .decks || tab == .stats ? features.syncStatus?() : nil)
+    }
+}
+
+/// Keeps a column's content off a fold that runs through its leading part (R9): the
+/// content starts where the fold ends. With no fold, nothing changes.
+private struct FoldClearance: ViewModifier {
+    @State private var inset: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaPadding(.leading, inset)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                guard let fold = FoldGeometry(proxy).acrossWidth, fold.lowerBound < proxy.size.width / 2 else { return 0 }
+                return max(0, fold.upperBound)
+            } action: { inset = $0 }
     }
 }
 
