@@ -1740,6 +1740,8 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         case .rolledOver, .timeZoneChanged:
             refreshCounts()
             studyWarmup.invalidate()
+            // A Today-only limit the page shows may no longer be in force.
+            if event.generation == generation { deckOptionsOwner?.dayChanged() }
             // Day values (Due Today, Added in Last 7 Days) count another day now.
             browseOwner?.dayChanged()
         case .changes(let changes):

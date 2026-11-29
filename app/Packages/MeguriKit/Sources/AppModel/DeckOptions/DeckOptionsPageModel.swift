@@ -134,7 +134,7 @@ public final class DeckOptionsPageModel {
         let current = revision
         session = nil; opening = nil; presets = []; issues = []; fieldText = [:]
         globals = [:]; deckValues = [:]; todayValues = [:]; rememberedDeckValues = [:]; presetMissing = false
-        ignoreCounts = [:]; ignoreCountRequests = []; silentReload = false; deferredEdits = []; reloadPending = false
+        ignoreCounts = [:]; ignoreCountRequests = []; silentReload = false; deferredEdits = []; reloadPending = false; canonicalSteps = [:]
         changedElsewhere = false; draftOutOfStep = false; confirmingDiscard = false; saveFailure = nil; outcome = nil
         presetName = ""; addingPreset = false; selectingPreset = false; presetCreationFailed = false
         presetValidationFailed = false
@@ -168,7 +168,8 @@ public final class DeckOptionsPageModel {
             adopt(opened, issues: issues)
         } catch {
             guard current == revision else { return }
-            silentReload = false; deferredEdits = []
+            // Picks deferred by a silent read wait for Try Again's draft (`adopt`).
+            silentReload = false
             let failure: ReadFailure
             switch error as? BridgeError {
             case .notFound?: failure = .notFound
@@ -197,10 +198,14 @@ public final class DeckOptionsPageModel {
         // A pick made while the clean draft was read again is applied to the
         // new draft; one that no longer applies shows N11.9's row, so no
         // pick is lost unseen.
+        applyDeferredEdits()
+        if changedWhileLoading { changedWhileLoading = false; readAgainAfterChange() }
+    }
+
+    private func applyDeferredEdits() {
         let deferred = deferredEdits
         silentReload = false; deferredEdits = []
         for edit in deferred where !edit() { changedElsewhere = true }
-        if changedWhileLoading { changedWhileLoading = false; readAgainAfterChange() }
     }
 
     private func resetFieldText() {
@@ -358,7 +363,7 @@ public final class DeckOptionsPageModel {
                 // so the new text is never replaced by the other preset's.
                 guard let self, self.revision == current, self.selectionRequest == request else { return }
                 self.selectingPreset = false
-                guard self.fieldText == typed else { return }
+                guard self.typedSince(typed) == false else { return }
                 self.switchPreset(to: id)
             }
             return
@@ -368,6 +373,16 @@ public final class DeckOptionsPageModel {
     }
 
     private var selectionRequest: UInt64 = 0
+    /// Steps texts the core rewrote as O5.2's text after a commit (typed, written).
+    private var canonicalSteps: [DeckOptionsPageRow: (typed: String, written: String)] = [:]
+
+    /// Whether something was typed since `typed` was taken; the core writing a
+    /// committed steps text in its own form is not typing.
+    private func typedSince(_ typed: [DeckOptionsPageRow: String]) -> Bool {
+        fieldText.contains { row, text in
+            text != typed[row] && !(canonicalSteps[row].map { $0.typed == typed[row] && $0.written == text } ?? false)
+        } || typed.contains { row, _ in fieldText[row] == nil }
+    }
 
     private func switchPreset(to id: Int64) {
         guard id != selectedPreset, presets.contains(where: { $0.id == id }),
@@ -533,7 +548,13 @@ public final class DeckOptionsPageModel {
         guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
               let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]),
               (1...12).contains(month), (1...31).contains(day) else { return nil }
-        return DateComponents(year: year, month: month, day: day)
+        // A day the month does not have (2029-02-30) is no date the picker can show.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let components = DateComponents(year: year, month: month, day: day)
+        guard let date = calendar.date(from: components),
+              calendar.dateComponents([.year, .month, .day], from: date) == components else { return nil }
+        return components
     }
 
     private static func isAfterToday(_ day: DateComponents, _ opening: DeckOptionsPageSnapshot?) -> Bool {
@@ -554,7 +575,7 @@ public final class DeckOptionsPageModel {
                 await pending?.value
                 guard let self, self.revision == current, self.selectionRequest == request else { return }
                 self.selectingPreset = false
-                guard self.fieldText == typed else { return }
+                guard self.typedSince(typed) == false else { return }
                 self.presentNewPreset()
             }
             return
@@ -603,7 +624,14 @@ public final class DeckOptionsPageModel {
             }
             let updated: DeckOptionsPageSnapshot
             do { updated = try await session.addPreset(name: name) }
-            catch {
+            catch DeckOptionsPageAddError.committedUnread {
+                // The core staged the preset but its options could not be read:
+                // only a fresh read shows the draft as the core holds it.
+                guard current == revision else { return }
+                addingPreset = false; finishNamingPreset()
+                changedElsewhere = true; draftOutOfStep = true
+                return
+            } catch {
                 guard current == revision else { return }
                 addingPreset = false; presetCreationFailed = true
                 // A rejected Add leaves the core draft, including earlier edits, intact.
@@ -710,7 +738,10 @@ public final class DeckOptionsPageModel {
             // unless something else was typed meanwhile.
             presets[index].values[field] = .steps(parsed.minutes)
             presets[index].stepsText[field] = parsed.text
-            if preset == selectedPreset, fieldText[row] == text { fieldText[row] = parsed.text }
+            if preset == selectedPreset, fieldText[row] == text {
+                fieldText[row] = parsed.text
+                canonicalSteps[row] = (text, parsed.text)
+            }
         }
         return true
     }
@@ -852,9 +883,85 @@ public final class DeckOptionsPageModel {
 
     /// N11.9's row: Keep Editing keeps this draft over the change made
     /// elsewhere; Save then writes it.
+    /// The core save refuses a draft read before the change (O7's tables
+    /// untouched since its read), so the page's own edits move to a fresh
+    /// core draft: the options it did not change take their new values, and
+    /// the save checks again from there. A draft whose presets no longer
+    /// exist, or whose edits the fresh draft refuses, can only be read again.
     public func keepDraftOverChange() {
-        guard !draftOutOfStep else { return }
-        changedElsewhere = false
+        guard changedElsewhere, !draftOutOfStep, phase == .editing, !addingPreset, !namingPreset, !selectingPreset,
+              let deckID, let opening, let owner, owner.generation == generation, owner.deckOptionsAllowed else { return }
+        commitAll()
+        revision &+= 1
+        let current = revision, previous = session, pending = editTask
+        let draft = (presets: presets, selected: selectedPreset, globals: globals, deckValues: deckValues,
+                     todayValues: todayValues, stepsText: Dictionary(uniqueKeysWithValues: presets.map { ($0.id, $0.stepsText) }))
+        session = nil; phase = .loading; silentReload = true; pendingNumericValidations = 0
+        task = Task {
+            await pending?.value
+            await previous?.cancel()
+            do {
+                let fresh = try await openSession(deckID)
+                guard current == revision, owner.generation == generation else { await fresh.cancel(); return }
+                let base = fresh.snapshot
+                var live = base
+                for staged in draft.presets.filter({ $0.id < 0 }).sorted(by: { $0.id > $1.id }) {
+                    live = try await fresh.addPreset(name: staged.name)
+                    guard live.openingPreset == staged.id else { throw DeckOptionsPageAddError.committedUnread }
+                }
+                var rebased: [DeckOptionsPagePreset] = []
+                for var preset in live.presets {
+                    let mine = draft.presets.first { $0.id == preset.id }
+                    // Staged presets start from the defaults; existing ones from the old read.
+                    let before = mine.flatMap { mine in opening.presets.first { $0.id == mine.id } } ?? preset
+                    for (field, value) in mine?.values ?? [:] where !value.same(as: before.values[field]) {
+                        try await fresh.set(field, preset: preset.id, value: value)
+                        preset.values[field] = value
+                        if let text = draft.stepsText[preset.id]?[field] { preset.stepsText[field] = text }
+                    }
+                    rebased.append(preset)
+                }
+                guard draft.presets.allSatisfy({ mine in rebased.contains { $0.id == mine.id } }) else {
+                    throw DeckOptionsPageAddError.committedUnread
+                }
+                var deckValues = base.deckValues, todayValues = base.todayValues
+                for row in DeckOptionsPageRow.scoped {
+                    if draft.deckValues[row] != opening.deckValues[row], let field = row.deckField {
+                        let value = draft.deckValues[row]
+                        try await fresh.set(field, preset: nil, value: value.map(OptionValue.number) ?? .none)
+                        deckValues[row] = value
+                    }
+                    // Ending an active Today-only limit is the one Today-only edit the page makes.
+                    if draft.todayValues[row] == nil, opening.todayValues[row] != nil, let field = row.todayField {
+                        try await fresh.set(field, preset: nil, value: .none)
+                        todayValues[row] = nil
+                    }
+                }
+                var globals = base.globals
+                for (field, value) in draft.globals where !value.same(as: opening.globals[field]) {
+                    try await fresh.set(field, preset: nil, value: value)
+                    globals[field] = value
+                }
+                if draft.selected != live.openingPreset { try await fresh.select(draft.selected) }
+                let checked = try await fresh.issues()
+                guard current == revision else { await fresh.cancel(); return }
+                session = fresh; self.opening = base
+                presets = rebased; selectedPreset = draft.selected
+                self.globals = globals; self.deckValues = deckValues; self.todayValues = todayValues
+                presetMissing = base.presetMissing; issues = checked
+                changedElsewhere = false; draftOutOfStep = false; presetValidationFailed = false
+                ignoreCounts = [:]; ignoreCountRequests = []
+                resetFieldText()
+                phase = .editing
+                applyDeferredEdits()
+                if changedWhileLoading { changedWhileLoading = false; readAgainAfterChange() }
+            } catch {
+                guard current == revision else { return }
+                // The edits could not move: the row stays, with Reload only.
+                silentReload = false; deferredEdits = []
+                phase = .editing; changedElsewhere = true; draftOutOfStep = true
+            }
+        }
     }
 
     /// The shell acknowledges an outcome once it has returned to the deck page.
@@ -865,7 +972,7 @@ public final class DeckOptionsPageModel {
         let previous = session, closing = deckID
         session = nil; opening = nil; presets = []; issues = []; fieldText = [:]
         globals = [:]; deckValues = [:]; todayValues = [:]; rememberedDeckValues = [:]
-        ignoreCounts = [:]; ignoreCountRequests = []; silentReload = false; deferredEdits = []; reloadPending = false
+        ignoreCounts = [:]; ignoreCountRequests = []; silentReload = false; deferredEdits = []; reloadPending = false; canonicalSteps = [:]
         changedElsewhere = false; draftOutOfStep = false; confirmingDiscard = false
         presetValidationFailed = false
         finishNamingPreset(); addingPreset = false; selectingPreset = false
@@ -940,6 +1047,13 @@ public final class DeckOptionsPageModel {
     /// The three global options' collection keys (O2 item 4).
     private static let globalKeys: Set<String> = ["newCardsIgnoreReviewLimit", "applyAllParentLimits", "loadBalancerEnabled"]
 
+    /// The study day changed: a Today-only limit the page shows may have
+    /// ended, so the draft is read again (a changed one shows N11.9's row).
+    func dayChanged() {
+        guard phase == .editing, !todayValues.isEmpty else { return }
+        readAgainAfterChange()
+    }
+
     /// The collection's generation ended or it is no longer ready.
     func invalidate() {
         guard phase != .closed else { return }
@@ -963,6 +1077,9 @@ public final class DeckOptionsPageModel {
         await ignoreTask?.value
     }
 }
+
+/// The core staged a preset whose page could not then be read.
+enum DeckOptionsPageAddError: Error { case committedUnread }
 
 /// The production session: the core draft, whose five deck values stay as
 /// stored until the page changes one (O17.3).
@@ -999,7 +1116,8 @@ final class CoreDeckOptionsPageSession: DeckOptionsPageSession {
 
     func addPreset(name: String) async throws -> DeckOptionsPageSnapshot {
         let raw = try await editor.edit(.add(name: name))
-        snapshot = try await Self.page(raw)
+        // From here the Add is in the core draft: a failure only reading it is not a refused Add.
+        do { snapshot = try await Self.page(raw) } catch { throw DeckOptionsPageAddError.committedUnread }
         return snapshot
     }
 

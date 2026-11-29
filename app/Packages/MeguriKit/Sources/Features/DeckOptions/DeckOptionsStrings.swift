@@ -172,7 +172,8 @@ public enum DeckOptionsStrings {
             return off ? DeckOptionsStrings.summaryOff(locale) : on()
         case .advanced:
             guard let days = model.value(.maximumInterval) else { return "" }
-            let count = Int(days)
+            // A typed value far out of range stays in the draft; its summary is left empty.
+            guard let count = Int(exactly: days.rounded(.towardZero)) else { return "" }
             return String(localized: "deckOptions.summary.days",
                           defaultValue: "\(count) \(count.formatted(.number.locale(locale)))", bundle: .module, locale: locale)
         }
