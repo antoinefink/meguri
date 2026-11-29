@@ -261,10 +261,13 @@ struct BrowseTouchList: View {
         })
     }
 
-    @ViewBuilder private func row(_ index: Int, list: BrowseResults.List?) -> some View {
+    private func row(_ index: Int, list: BrowseResults.List?) -> some View {
         let content = BrowseTouchRowView(results: results, index: index, columns: list?.columns ?? [],
                                          mode: list?.mode ?? .cards, dimmed: results.isDimmed)
-        Group {
+        // One view per row, whichever branch shows: a list makes only the rows on screen
+        // when each element is one view whatever its state. A bare conditional made it
+        // build every row of the collection to count them, at each open and each rebuild.
+        return ZStack {
             if model.selecting || besideNote {
                 content
             } else {

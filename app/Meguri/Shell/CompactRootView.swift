@@ -43,7 +43,11 @@ struct CompactRootView: View {
                 .accessibilityIdentifier("shell.root.tab.\(tab.rawValue)")
             }
         }
-        .onGeometryChange(for: Bool.self) { $0.size.height > $0.size.width } action: { isUpright = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.height > $0.size.width } action: { heldTall in
+            // The rotation animates the screen itself: the layouts it switches (Decks' split
+            // view or stack, Browse's note page beside the list or pushed) follow without a push.
+            withTransaction(\.disablesAnimations, true) { isUpright = heldTall }
+        }
         // N23.1: the status panel's sheet opens at its measured height; the panel is
         // measured here, out of sight, not in the toolbar item (N23.6).
         .background { features.syncPanelMeasure?() }
@@ -89,27 +93,82 @@ struct CompactRootView: View {
 
     @ViewBuilder private func stack(_ tab: CompactTab) -> some View {
         if tab == .browse {
-            features.browseTab(AnyView(tabStack(tab)))
+            features.browseTab(AnyView(browseStack))
         } else {
             tabStack(tab)
         }
     }
 
-    @ViewBuilder private func tabStack(_ tab: CompactTab) -> some View {
-        if tab == .browse, browseBesideNote {
-            // Opened 1 (Antoine, 2026-11-29): the held-tall Browse screen fills the leading half
-            // up to the fold and the note page the trailing half; nothing sits on the fold (R9).
-            // A split view's sidebar column stops well short of the fold, so this is two stacks.
-            FoldAvoidingRow(fold: browseFold, spacing: 0) {
-                browseList
+    /// Browse keeps one stack, and with it one list, however the Duo is held: turning it
+    /// or opening it only adds or removes the note page beside the list. Two separate
+    /// layouts rebuilt the whole list over the collection at every turn, even while
+    /// another tab showed (the tab bar keeps a visited tab's screens).
+    /// Opened 1 (Antoine, 2026-11-29): held wide, the held-tall Browse screen fills the
+    /// leading half up to the fold and the note page the trailing half; nothing sits on
+    /// the fold (R9). A split view's sidebar column stops well short of the fold, so this
+    /// is two stacks.
+    private var browseStack: some View {
+        let beside = browseBesideNote
+        return BrowseTabColumns(fold: browseFold) {
+            NavigationStack(path: browsePath(besideNote: beside)) {
+                SectionDestinationView(screen: .root(.browse), navigation: navigation, features: features)
+                    .navigationDestination(for: Destination.self) { destination in
+                        SectionDestinationView(screen: .init(destination), navigation: navigation, features: features)
+                    }
+            }
+            .environment(\.browseBesideNote, beside)
+            if beside {
                 NavigationStack {
                     features.browseNote(navigation)
                 }
                 .environment(\.browseBesideNote, true)
             }
-            .onGeometryChange(for: ClosedRange<CGFloat>?.self) { FoldGeometry($0).acrossWidth } action: { browseFold = $0 }
-        } else if tab == .settings, settingsBesideSection, let sections = features.settingsSections,
-                  let sectionDetail = features.settingsSectionDetail {
+        }
+        .onGeometryChange(for: ClosedRange<CGFloat>?.self) { FoldGeometry($0).acrossWidth } action: { browseFold = $0 }
+    }
+
+    /// The Browse stack's path: beside the note page the list's own stack, without the
+    /// note page; in one column the tab's, the note page pushed over the list.
+    private func browsePath(besideNote: Bool) -> Binding<[Destination]> {
+        guard !besideNote else {
+            // The stack outlives the switch from one column: a write-back of the path it showed
+            // there must not push the note page over the list it now shows beside.
+            return Binding(get: { navigation.path(.browse) }, set: { path in
+                navigation.setPath(path.first == .browseNote ? Array(path.dropFirst()) : path, for: .browse)
+            })
+        }
+        return compactPathBinding(.browse)
+    }
+
+    /// The Settings detail column's path. A section page pushed on the flat page is the
+    /// list's selection here, so this stack leaves it out and keeps it for the flat page.
+    /// As `compactPathBinding`, a write-back of a path it no longer shows is ignored.
+    private func settingsDetailPath() -> Binding<[Destination]> {
+        let displayedPath = navigation.compactPath(.settings)
+        return Binding(get: {
+            let path = navigation.compactPath(.settings)
+            return SettingsSectionList.pushedSection(in: path) == nil ? path : Array(path.dropFirst())
+        }, set: { rest in
+            let path = navigation.compactPath(.settings)
+            guard path == displayedPath else { return }
+            navigation.setCompactPath(SettingsSectionList.pushedSection(in: path) == nil ? rest : [path[0]] + rest,
+                                      for: .settings)
+        })
+    }
+
+    /// A tab's stack path, ignoring SwiftUI's write-back of a path it no longer shows.
+    private func compactPathBinding(_ tab: CompactTab) -> Binding<[Destination]> {
+        let displayedPath = navigation.compactPath(tab)
+        let pendingSelection = navigation.pendingDeckSelectionID
+        return Binding(get: { navigation.compactPath(tab) }, set: { path in
+            guard navigation.pendingDeckSelectionID == pendingSelection, navigation.compactPath(tab) == displayedPath else { return }
+            navigation.setCompactPath(path, for: tab)
+        })
+    }
+
+    @ViewBuilder private func tabStack(_ tab: CompactTab) -> some View {
+        if tab == .settings, settingsBesideSection, let sections = features.settingsSections,
+           let sectionDetail = features.settingsSectionDetail {
             // N15.1 and decisions.md (settings.root, 2026-11-29): the sections in the split
             // view's sidebar column, the system's sidebar list with its own selection; the
             // selected section in the detail column, whose stack its value links push on.
@@ -118,16 +177,7 @@ struct CompactRootView: View {
                     .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 320)
                     .toolbar(removing: .sidebarToggle)
             } detail: {
-                // A section page pushed on the flat page is the list's selection here, so
-                // this stack leaves it out and keeps it for the flat page.
-                NavigationStack(path: Binding(get: {
-                    let path = navigation.compactPath(.settings)
-                    return SettingsSectionList.pushedSection(in: path) == nil ? path : Array(path.dropFirst())
-                }, set: { rest in
-                    let path = navigation.compactPath(.settings)
-                    navigation.setCompactPath(SettingsSectionList.pushedSection(in: path) == nil ? rest : [path[0]] + rest,
-                                              for: .settings)
-                })) {
+                NavigationStack(path: settingsDetailPath()) {
                     sectionDetail()
                         .navigationDestination(for: Destination.self) { destination in
                             SectionDestinationView(screen: .init(destination), navigation: navigation, features: features)
@@ -147,17 +197,6 @@ struct CompactRootView: View {
         } else {
             singleStack(tab)
         }
-    }
-
-    /// Browse's list column: the tab's own stack without the note page, which shows beside it.
-    private var browseList: some View {
-        NavigationStack(path: Binding(get: { navigation.path(.browse) }, set: { navigation.setPath($0, for: .browse) })) {
-            SectionDestinationView(screen: .root(.browse), navigation: navigation, features: features)
-                .navigationDestination(for: Destination.self) { destination in
-                    SectionDestinationView(screen: .init(destination), navigation: navigation, features: features)
-                }
-        }
-        .environment(\.browseBesideNote, true)
     }
 
     private var decksList: some View {
@@ -207,12 +246,7 @@ struct CompactRootView: View {
     }
 
     private func singleStack(_ tab: CompactTab) -> some View {
-        let displayedPath = navigation.compactPath(tab)
-        let pendingSelection = navigation.pendingDeckSelectionID
-        return NavigationStack(path: Binding(get: { navigation.compactPath(tab) }, set: { path in
-            guard navigation.pendingDeckSelectionID == pendingSelection, navigation.compactPath(tab) == displayedPath else { return }
-            navigation.setCompactPath(path, for: tab)
-        })) {
+        NavigationStack(path: compactPathBinding(tab)) {
             SectionDestinationView(screen: .root(tab.section), navigation: navigation, features: features)
                 .navigationDestination(for: Destination.self) { destination in
                     SectionDestinationView(screen: .init(destination), navigation: navigation, features: features)
@@ -224,6 +258,25 @@ struct CompactRootView: View {
         // to the bottom when the large title scrolled away. Statistics puts it first in
         // its trailing group too, before the Jump menu (N25.2, as on the iPad and the Mac).
         .environment(\.syncStatusItem, tab == .decks || tab == .stats ? features.syncStatus?() : nil)
+    }
+}
+
+/// Browse's stack alone across the whole width, or with the note page's stack
+/// beside it: then each in its column of `FoldAvoidingRow`, clear of the fold.
+nonisolated private struct BrowseTabColumns: Layout {
+    var fold: ClosedRange<CGFloat>?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count > 1 else { return subviews.first?.sizeThatFits(proposal) ?? .zero }
+        return FoldAvoidingRow(fold: fold, spacing: 0).sizeThatFits(proposal: proposal, subviews: subviews, cache: &cache)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count > 1 else {
+            subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+            return
+        }
+        FoldAvoidingRow(fold: fold, spacing: 0).placeSubviews(in: bounds, proposal: proposal, subviews: subviews, cache: &cache)
     }
 }
 
