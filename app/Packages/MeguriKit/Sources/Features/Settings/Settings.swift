@@ -175,7 +175,7 @@ struct SettingsCollectionFilesSection: View {
         Section {
             #if os(macOS)
             CollectionActionRow {
-                Button(action: importCollection) { Text("Import…", bundle: .module) }
+                Button(action: importCollection) { Text("Import", bundle: .module) }
                     .buttonStyle(.bordered)
                     .controlSize(.regular)
                     .frame(minWidth: ControlMetrics.minimumTarget, minHeight: ControlMetrics.minimumTarget)
@@ -208,10 +208,10 @@ struct SettingsCollectionFilesSection: View {
                 .accessibilityIdentifier("settings.root.tags")
             }
             // N15.1: plain rows, as the system's Settings has for an action that opens a sheet.
-            Button(action: importCollection) { Text("Import…", bundle: .module) }
+            Button(action: importCollection) { Text("Import", bundle: .module) }
                 .disabled(!canImport)
                 .accessibilityIdentifier("settings.root.importCollection")
-            Button(action: exportCollection) { Text("Export Collection…", bundle: .module) }
+            Button(action: exportCollection) { Text("Export Collection", bundle: .module) }
                 .disabled(!canExport)
                 .accessibilityIdentifier("settings.root.exportCollection")
             #endif

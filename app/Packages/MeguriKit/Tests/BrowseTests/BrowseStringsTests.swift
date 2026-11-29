@@ -14,8 +14,8 @@ import Testing
         #expect(FilterBuiltIn.allCases.map { BrowseStrings.builtIn($0, locale: english) } == ["Due Today", "Added in Last 7 Days", "Leeches"])
         #expect(BrowseStrings.text("browse.flag.none", locale: english) == "No Flag")
         #expect(BrowseStrings.text("browse.title", locale: english) == "Browse")
-        #expect(BrowseStrings.showAll(46, locale: english) == "Show All 46…")
-        #expect(BrowseStrings.showAll(1_204, locale: english) == "Show All 1,204…")
+        #expect(BrowseStrings.showAll(46, locale: english) == "Show All 46")
+        #expect(BrowseStrings.showAll(1_204, locale: english) == "Show All 1,204")
     }
 
     /// V8.1's titles; with nothing suspended or buried, the menu bar's
@@ -28,8 +28,8 @@ import Testing
         #expect(title(.unsuspend, 1) == "Unsuspend Card" && title(.unsuspend, 2) == "Unsuspend 2 Cards")
         #expect(title(.unsuspend, 0) == "Unsuspend" && title(.unbury, 0) == "Unbury")
         #expect(title(.unsuspend, nil) == "Unsuspend Cards")
-        #expect(title(.delete, 1) == "Delete Note" && title(.delete, 3, asks: true) == "Delete 3 Notes…")
-        #expect(title(.delete, 1, asks: true) == "Delete Note…")
+        #expect(title(.delete, 1) == "Delete Note" && title(.delete, 3, asks: true) == "Delete 3 Notes")
+        #expect(title(.delete, 1, asks: true) == "Delete Note")
     }
 
     @Test func countsReadAloudWithPlurals() {

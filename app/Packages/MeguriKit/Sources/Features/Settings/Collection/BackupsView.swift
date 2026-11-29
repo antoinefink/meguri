@@ -80,7 +80,7 @@ struct BackupsContent: View {
                 }
             }
             Section {
-                Button(action: actions.restore) { Text("Restore from Backup…", bundle: .module) }
+                Button(action: actions.restore) { Text("Restore from Backup", bundle: .module) }
                     .backupFormActionTint()
                     .disabled(!presentation.canOpenRestore)
                     .accessibilityIdentifier("settings.backups.restore")
@@ -93,7 +93,7 @@ struct BackupsContent: View {
                 }
                 .backupFormActionTint()
                 .accessibilityIdentifier("settings.backups.folder")
-                Button(action: actions.export) { Text("Export Collection with Media…", bundle: .module) }
+                Button(action: actions.export) { Text("Export Collection with Media", bundle: .module) }
                     .backupFormActionTint()
                     .disabled(!presentation.canExport)
                     .accessibilityIdentifier("settings.backups.export")
@@ -125,7 +125,7 @@ struct BackupsContent: View {
             }
             if let url = presentation.serverBackupsURL {
                 Section {
-                    Link(destination: url) { Text("Server Backups in Browser…", bundle: .module) }
+                    Link(destination: url) { Text("Server Backups in Browser", bundle: .module) }
                         .backupFormActionTint()
                         .accessibilityIdentifier("settings.backups.server")
                 } footer: {
@@ -639,7 +639,7 @@ struct BackupRestoreContent: View {
     private var restoreButton: some View {
         Button {
             confirmedEntry = selectedEntry; confirmation = confirmedEntry != nil
-        } label: { Text("Restore…", bundle: .module) }
+        } label: { Text("Restore", bundle: .module) }
             .disabled(!presentation.canOpenRestore || presentation.loading || selectedEntry == nil)
             .accessibilityIdentifier("settings.backups.apply")
     }

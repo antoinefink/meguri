@@ -6,12 +6,12 @@ public enum IONoteText {
     public static var pickerTitle: String { String(localized: "io.picker.title", defaultValue: "Choose an Image", bundle: .module) }
     public static var photoLibrary: String { String(localized: "io.picker.photoLibrary", defaultValue: "Photo Library", bundle: .module) }
     public static var takePhoto: String { String(localized: "io.picker.takePhoto", defaultValue: "Take Photo", bundle: .module) }
-    public static var chooseFile: String { String(localized: "io.picker.chooseFile", defaultValue: "Choose File…", bundle: .module) }
+    public static var chooseFile: String { String(localized: "io.picker.chooseFile", defaultValue: "Choose File", bundle: .module) }
     public static var paste: String { String(localized: "io.picker.paste", defaultValue: "Paste Image", bundle: .module) }
     public static var dropHint: String { String(localized: "io.picker.dropHint", defaultValue: "Drop an image here.", bundle: .module) }
     public static var noPasteImage: String { String(localized: "io.picker.noImageOnPasteboard", defaultValue: "There’s no image to paste.", bundle: .module) }
     public static var maskEditor: String { String(localized: "io.maskEditor.toggle", defaultValue: "Mask Editor", bundle: .module) }
-    public static var changeImage: String { String(localized: "io.changeImage", defaultValue: "Change Image…", bundle: .module) }
+    public static var changeImage: String { String(localized: "io.changeImage", defaultValue: "Change Image", bundle: .module) }
     public static var changeTitle: String { String(localized: "io.changeImage.confirm.title", defaultValue: "Change the image?", bundle: .module) }
     public static var changeMessage: String { String(localized: "io.changeImage.confirm.message", defaultValue: "The masks keep their positions on the new image.", bundle: .module) }
     public static var confirmChange: String { String(localized: "io.changeImage.confirm.change", defaultValue: "Change Image", bundle: .module) }

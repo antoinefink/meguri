@@ -11,12 +11,12 @@
         }
       }
     },
-    "Restore from Backup…": {
+    "Restore from Backup": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Restore from Backup…"
+            "value": "Restore from Backup"
           }
         }
       }

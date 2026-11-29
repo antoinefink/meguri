@@ -270,7 +270,7 @@ import Testing
         model.accept(FilterSuggestion(section: .fields, row: .field(name: "Back", notetypes: [8]), key: nil))
         model.acceptFieldTest(.contains(""))
         guard let editing = model.editingContains else {
-            Issue.record("Contains… did not ask for its text")
+            Issue.record("Contains did not ask for its text")
             return
         }
         // The alert takes the focus, then clears its binding before its button runs.

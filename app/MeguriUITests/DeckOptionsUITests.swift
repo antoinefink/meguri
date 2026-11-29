@@ -363,8 +363,8 @@ final class DeckOptionsUITests: XCTestCase {
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         let file = app.menuBars.menuBarItems["File"]
         file.click()
-        let importItem = menuItem(file, titled: "Import…")
-        let exportItem = menuItem(file, titled: "Export Collection…")
+        let importItem = menuItem(file, titled: "Import")
+        let exportItem = menuItem(file, titled: "Export Collection")
         XCTAssertTrue(importItem.waitForExistence(timeout: 10) && exportItem.exists)
         XCTAssertFalse(importItem.isEnabled)
         XCTAssertFalse(exportItem.isEnabled)

@@ -541,7 +541,7 @@ import XCTest
             if changes.count == 1 {
                 let change = changes.firstMatch
                 check(change.isEnabled && change.isHittable, "Change Image is enabled and hittable")
-                check(change.label == "Change Image…", "Change Image retains its native label: \(change.label)")
+                check(change.label == "Change Image", "Change Image retains its native label: \(change.label)")
                 check(footerFrame.contains(change.frame), "Change Image belongs to the visible image footer")
             }
         } else {
@@ -550,7 +550,7 @@ import XCTest
             check(!element(window, "io.canvas").exists, "no-image form has no canvas")
             // AppKit may omit the picker's outer stack from AX. Its native
             // source buttons still belong to the meaningful Image field group.
-            for caption in ["Choose File…", "Paste Image"] {
+            for caption in ["Choose File", "Paste Image"] {
                 let buttons = field.buttons.matching(NSPredicate(
                     format: "title == %@ OR label == %@", caption, caption))
                 check(buttons.count == 1, "empty Image contains one native \(caption) picker button")

@@ -51,7 +51,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cancel Replacement…"
+            "value": "Cancel Replacement"
           }
         }
       }
@@ -464,7 +464,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose…"
+            "value": "Choose"
           }
         }
       }
@@ -1493,7 +1493,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Keep on This Device Only…"
+            "value": "Keep on This Device Only"
           }
         }
       }
@@ -2441,7 +2441,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Continue Setup…"
+            "value": "Continue Setup"
           }
         }
       }
@@ -2948,7 +2948,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Set Up Again…"
+            "value": "Set Up Again"
           }
         }
       }
@@ -3091,7 +3091,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Upload…"
+            "value": "Upload"
           }
         }
       }
@@ -3113,7 +3113,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sign Out…"
+            "value": "Sign Out"
           }
         }
       }
@@ -3135,7 +3135,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Replace This Device’s Collection…"
+            "value": "Replace This Device’s Collection"
           }
         }
       }
@@ -3157,7 +3157,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Replace the Meguri Sync Collection…"
+            "value": "Replace the Meguri Sync Collection"
           }
         }
       }
@@ -3256,7 +3256,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check Database…"
+            "value": "Check Database"
           }
         }
       }
@@ -3267,7 +3267,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Abandon Change…"
+            "value": "Abandon Change"
           }
         }
       }
@@ -3379,7 +3379,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sign In…"
+            "value": "Sign In"
           }
         }
       }
