@@ -22,8 +22,8 @@ struct CompactRootView: View {
     @State private var lastBesideDetail = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var isUpright = false
-    /// The fold across the opened Duo's Browse, when there is one.
-    @State private var browseFold: ClosedRange<CGFloat>?
+    /// The opened Duo's Browse list column: toward the fold.
+    @State private var browseListWidth: CGFloat = 320
 
     var body: some View {
         // The setter also runs when the selected tab is tapped again: that
@@ -89,17 +89,24 @@ struct CompactRootView: View {
 
     @ViewBuilder private func tabStack(_ tab: CompactTab) -> some View {
         if tab == .browse, browseBesideNote {
-            // Each half of the inner display (KD3): the list fills the leading half up to
-            // the fold and the note page the trailing one; nothing sits on the fold (R9).
-            // A split view's leading column stops short of the fold, so this is two stacks.
-            FoldAvoidingRow(fold: browseFold, spacing: 0) {
+            // Option B (Antoine, 2026-11-29): the list in the split view's sidebar column, the
+            // system's sidebar list with its rounded tinted selection (N26.1), as wide as the
+            // system lets it go toward the fold; the note page beside it, clear of the fold (R9).
+            NavigationSplitView(columnVisibility: .constant(.doubleColumn)) {
                 browseList
+                    .navigationSplitViewColumnWidth(min: 320, ideal: browseListWidth, max: browseListWidth)
+                    .toolbar(removing: .sidebarToggle)
+            } detail: {
                 NavigationStack {
                     features.browseNote(navigation)
                 }
                 .environment(\.browseBesideNote, true)
+                .modifier(FoldClearance())
             }
-            .onGeometryChange(for: ClosedRange<CGFloat>?.self) { FoldGeometry($0).acrossWidth } action: { browseFold = $0 }
+            .navigationSplitViewStyle(.balanced)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                FoldGeometry(proxy).acrossWidth?.lowerBound ?? proxy.size.width / 2
+            } action: { browseListWidth = max(320, $0) }
         } else if tab == .decks, listBesideDetail {
             NavigationSplitView(columnVisibility: .constant(.doubleColumn)) {
                 decksList
@@ -189,6 +196,21 @@ struct CompactRootView: View {
         // to the bottom when the large title scrolled away. Statistics puts it first in
         // its trailing group too, before the Jump menu (N25.2, as on the iPad and the Mac).
         .environment(\.syncStatusItem, tab == .decks || tab == .stats ? features.syncStatus?() : nil)
+    }
+}
+
+/// Keeps a column's content off a fold that runs through its leading part (R9): the
+/// content starts where the fold ends. With no fold, nothing changes.
+private struct FoldClearance: ViewModifier {
+    @State private var inset: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaPadding(.leading, inset)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                guard let fold = FoldGeometry(proxy).acrossWidth, fold.lowerBound < proxy.size.width / 2 else { return 0 }
+                return max(0, fold.upperBound)
+            } action: { inset = $0 }
     }
 }
 

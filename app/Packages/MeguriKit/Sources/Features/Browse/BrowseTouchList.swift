@@ -301,13 +301,14 @@ struct BrowseTouchList: View {
 }
 
 /// One column (the iPhone, the Duo held tall): the system's inset grouped list.
-/// Beside the note page (the Duo opened wide): a plain list, edge to edge in its
-/// column, as Apple's split views draw the list beside a detail.
+/// Beside the note page (the Duo opened wide, option B, Antoine 2026-11-29): the
+/// system's sidebar list in the split view's sidebar column, its rounded tinted
+/// selection the system's own (N26.1), as Notes and Mail draw it.
 private struct BrowseTouchListStyle: ViewModifier {
     let besideNote: Bool
 
     func body(content: Content) -> some View {
-        if besideNote { content.listStyle(.plain) } else { content.listStyle(.insetGrouped) }
+        if besideNote { content.listStyle(.sidebar) } else { content.listStyle(.insetGrouped) }
     }
 }
 
