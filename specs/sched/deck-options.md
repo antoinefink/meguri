@@ -481,6 +481,8 @@ Added 2026-11-20 (`docs/design/native-interface-contract.md` N20.9, decided by A
 
 Changed 2026-11-29: the owner's chat picks "1B 2C 3B 4A" (N20.9) replace the 2026-11-20 rows and the 2026-11-25/27 Advanced disclosure. The page now has a main page and one sub-page per section (3B), choice rows that fit the width (1B), a scope menu on the three rows a deck can override (2C) and one explicit Save for everything (4A). This section states the page as it is now. The core of this file is unchanged except for O17.3: the save input and the warnings with kept deck values (also O4.3).
 
+Changed 2026-11-29 (follow-up, the owner's chat after he reviewed the merged page on macOS): the Advanced section row has no summary (O17.1). The Advanced page explains each option under its label, shows the unit after Maximum interval and groups the three global options under "All Decks" (O17.6). The core is unchanged.
+
 The subsections are in reading order: O17.1, O17.5, O17.6, O17.7, O17.2, O17.3, O17.4.
 
 ### O17.1 The main page
@@ -494,11 +496,11 @@ Top to bottom, on every platform:
 | Daily Limits | New Cards per Day | `new_per_day`, deck `new_limit` and `new_limit_today` (O17.5) | integer 0 to 9999 | `out_of_range`, `not_whole` |
 | Daily Limits | Maximum Reviews per Day | `reviews_per_day`, deck `review_limit` and `review_limit_today` (O17.5) | integer 0 to 9999 | `out_of_range`, `not_whole`, `reviews_below_ten_times_new` |
 | Memory | Desired Retention | `desired_retention`, deck `desired_retention` (O17.5) | 70 % to 99 %, whole percent, stepper 1 % (O3) | `out_of_range`, `retention_low`, `retention_high` |
-| Sections | New Cards, Lapses, Display Order, Burying, Audio, Auto Advance, Advanced | the sub-pages (O17.6) | a navigation row with a summary value | the error symbol (below) |
+| Sections | New Cards, Lapses, Display Order, Burying, Audio, Auto Advance, Advanced | the sub-pages (O17.6) | a navigation row with a summary value (none on Advanced) | the error symbol (below) |
 
 - The preset footer is O6.1's use count of the selected preset. When O2's `preset_missing` holds, the footer adds that the deck's preset is missing and that saving gives the deck the selected preset. The footer only says what a save will do: an untouched page on such a deck has no unsaved change (O6.6), so Save stays disabled until the user changes something.
 - Daily Limits has no footer. Memory's footer is the desired-retention sentence alone. The 2026-11-20 "own value" footers are removed: the scope captions (O17.5) now show those facts.
-- The section rows are one grouped list. Each pushes its sub-page and shows a short summary of the selected preset's draft values:
+- The section rows are one grouped list. Each pushes its sub-page. Every row except Advanced shows a short summary of the selected preset's draft values:
 
 | Row | Summary |
 |---|---|
@@ -508,10 +510,10 @@ Top to bottom, on every platform:
 | Burying | "Off" when the three options are off, "On" when the three are on, "Some" otherwise |
 | Audio | "On" when audio plays automatically (`disable_autoplay` false), "Off" when it is true |
 | Auto Advance | "Off" when both times are 0, else "On" |
-| Advanced | Maximum interval in days, the count written with grouping ("36,500 days", "1 day") |
+| Advanced | none: only the system chevron. Changed 2026-11-29 (follow-up): the row showed Maximum interval in days ("36,500 days"). |
 
 - On iOS, while the draft has unsaved changes, Back on a section or choice page goes up one page only, with no back-history menu (O17.6).
-- A section row whose sub-page holds an O4 error shows the error symbol (`xmark.octagon`, system red) before its summary. VoiceOver reads its value as "Contains an error".
+- A section row whose sub-page holds an O4 error shows the error symbol (`xmark.octagon`, system red) before its summary, or on Advanced before the chevron. VoiceOver reads its value as "Contains an error". With no error, the Advanced row's VoiceOver value is empty.
 - An emptied field or text that is not a number changes nothing, and the field shows its value again when committed. A committed value outside the range is kept in the draft and gives O4's error, which disables Save. O17.6 gives the one exception (the Auto Advance times).
 - There are no limit tabs: O14 does not apply. The scope menu of O17.5 takes their place.
 - Changed 2026-11-29: the warnings compare the values the rows show, kept deck values included (O17.3, O4.3). `reviews_below_ten_times_new` compares the two limit rows, and the retention warnings the Desired Retention row. This replaces the 2026-11-20 rule that the deck's own values play no part in them, which held while the rows showed only preset values.
@@ -579,7 +581,7 @@ Each section row pushes a page titled with its K2 section name. Option names are
 | Burying | Bury new siblings; Bury review siblings; Bury interday learning siblings | toggles | what a sibling is, and that a buried sibling returns the next day |
 | Audio | Don't play audio automatically; Skip question when replaying answer | toggles | |
 | Auto Advance | Seconds to show question for; Seconds to show answer for; Wait for audio; Question action; Answer action | seconds (below); seconds; toggle; choice; choice | |
-| Advanced | Maximum interval; Historical retention; Ignore cards reviewed before; then the global options New cards ignore review limit, Limits start from top and Load balancer | integer 1 to 36500; 70 % to 97 %, whole percent, stepper 1 %; toggle and date (below); toggles | |
+| Advanced | Maximum interval; Historical retention; Ignore cards reviewed before; then, as the last group under the header "All Decks", the global options New cards ignore review limit, Limits start from top and Load balancer | integer 1 to 36500, with the unit "days" after the field (below); 70 % to 97 %, whole percent, stepper 1 %; toggle and date (below); toggles | under the All Decks group: these three apply to every deck, not only to decks that use this preset |
 
 - **Steps.** A step text is checked when the field commits (focus loss, Return). A valid text is then shown as O5.2 writes its steps. The step issues of O4 show under the row.
 - **Issues.** Every numeric and steps field shows its O4 issues under its row. An error disables Save and marks the section row (O17.1).
@@ -589,7 +591,9 @@ Each section row pushes a page titled with its K2 section name. Option names are
   - Turning it on starts at today's date, because the core has no read of the collection's creation date.
   - Turning it off sets the empty text, or sets the stored text again when that was `1970-01-01`.
   - A stored text that is not a date on or before today's date shows as read-only secondary text. It stays as stored until the user picks a date (O4.1 checks only changed values).
-- **Global options.** Each shows "Global" as secondary text after its label (R735). The Load balancer label is Meguri's (K7). The values are the draft's (O2 item 4), and the save writes those that changed (O17.3).
+- **Global options.** Changed 2026-11-29 (follow-up): the three are the Advanced page's last group, under the section header "All Decks", with a footer saying that they apply to every deck, not only to decks that use this preset (K10). On this page the group replaces R735's "Global" text: no label shows "Global". VoiceOver learns from the group that they are global: it reads the header as a heading before the three and the footer after them. The Load balancer label is Meguri's (K7). The values are the draft's (O2 item 4), and the save writes those that changed (O17.3).
+- **Descriptions.** Added 2026-11-29 (follow-up): each of the six Advanced options has a one-line description under its label, which wraps when needed, in the system's secondary subtitle style, as System Settings explains a row (K10). The controls stay trailing. Under Ignore cards reviewed before, the count line and the issue lines follow the description; the issues of the other options also show under it.
+- **Maximum interval's unit.** Added 2026-11-29 (follow-up): the unit follows the field in secondary text, "days", or "day" when the field's draft value is 1 (K10, K1's plural rule).
 - **Choice rows.** Insertion order, Leech action, the five Display Order lists, Question action and Answer action:
   - Compact width (iPhone, narrow iPad, and any accessibility text size on iOS): a navigation row with the label, the current value as secondary text, and a chevron. It pushes a page titled with the option's name. The page lists every choice of O2 item 5 in O3's menu order, with a checkmark on the current one and a one-line explanation under each (Meguri's help strings). It has no info button and no footer. Picking a choice moves the checkmark and stays on the page, as Settings does.
   - Mac and regular-width iPad: one row with the label, a small `info.circle` help button right after it, and a native menu picker trailing at its own width. The help opens N20.9's popover or sheet: a title, an intro and one line per choice. Never `LabeledContent` with a custom stacked label and a menu of unbounded width.
@@ -663,3 +667,5 @@ Selecting another preset makes it the target preset (O6.1). The rows on Preset v
 | Changed elsewhere: Reload; again with Keep Editing, then Save | While the row shows: Save disabled, no save-unavailable row. Reload: the new snapshot, the draft lost. Keep Editing: the row hidden; Save enabled when the usual conditions pass, else the save-unavailable row (for example, an O4 error or sync running); Save writes the page's edits over the fresh read. |
 | A deck whose preset is missing; untouched, then one change and Save | Untouched: the preset footer adds the missing-preset sentence, and Save is disabled. After the change, the save assigns the selected preset. |
 | A This-deck limit of 5; edit to 8, Use Preset Value, then This deck only | The row starts from 8, the draft's earlier This-deck value. |
+| The main page's Advanced row, untouched; then 0 committed in Maximum interval | Untouched: no summary, only the chevron, and an empty VoiceOver value; every other section row keeps its summary. With 0: the error symbol before the chevron, and VoiceOver reads "Contains an error". |
+| Open the Advanced page; set Maximum interval to 1, then 2; turn on Ignore cards reviewed before | Each of the six options shows its K10 description under its label. The unit reads "day" for 1 and "days" for 2. The last group has the header "All Decks", the three global options and the All Decks footer; no row shows "Global". The count line shows under the ignore date's description. |

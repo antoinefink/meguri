@@ -143,9 +143,11 @@ Each list in the menu order of `sched/deck-options` O3, as value → label.
 
 ## K7. Meguri's texts (not listed here)
 
-These are Meguri's own (R734, R1959, `sched/deck-options` O11) and take their wording from Meguri's String Catalog, not from Anki: the screen's title, the Essentials section, the Advanced disclosure, the "Global" text (R735), every help popover (R734, R747), the restore-default control, the warnings and errors of `sched/deck-options` O4 (R739 "Anki's warning" is the condition, not the wording), the Discard / Keep editing prompt, the preset menu items and name prompt (R732), the removal confirmation (R733), the scope captions and menu of the rows a deck can override (`sched/deck-options` O17.5), the save-unavailable ("Waiting for …") and changed-elsewhere status rows (U232), the Load balancer label (R751), `Off` for a zero Auto Advance time (U234), the percentage form of desired retention (R742), and the ignore-date count line (`sched/deck-options` O2 item 7). The save's undo step name, `Deck Options`, is `sched/deck-options` O7's (`conformance/undo-ops` V4).
+These are Meguri's own (R734, R1959, `sched/deck-options` O11) and take their wording from Meguri's String Catalog, not from Anki: the screen's title, the Essentials section, the Advanced disclosure, the marking of the global options (R735: on the native page, the All Decks header and footer, K10), the descriptions under the Advanced options and the unit after Maximum interval (`sched/deck-options` O17.6), every help popover (R734, R747), the restore-default control, the warnings and errors of `sched/deck-options` O4 (R739 "Anki's warning" is the condition, not the wording), the Discard / Keep editing prompt, the preset menu items and name prompt (R732), the removal confirmation (R733), the scope captions and menu of the rows a deck can override (`sched/deck-options` O17.5), the save-unavailable ("Waiting for …") and changed-elsewhere status rows (U232), the Load balancer label (R751), `Off` for a zero Auto Advance time (U234), the percentage form of desired retention (R742), and the ignore-date count line (`sched/deck-options` O2 item 7). The save's undo step name, `Deck Options`, is `sched/deck-options` O7's (`conformance/undo-ops` V4).
 
-Changed 2026-11-29: the native page (`sched/deck-options` O17) now shows several of these texts, and K10 gives their keys and English: the scope captions and menu items, the status rows, "Global", the Load balancer label, `Off` for a zero time, the ignore-date count line, the help of Insertion order, Leech action, Question action and Answer action, and the O4 issue texts the sub-pages add.
+Changed 2026-11-29: the native page (`sched/deck-options` O17) now shows several of these texts, and K10 gives their keys and English: the scope captions and menu items, the status rows, the Load balancer label, `Off` for a zero time, the ignore-date count line, the help of Insertion order, Leech action, Question action and Answer action, and the O4 issue texts the sub-pages add.
+
+Changed 2026-11-29 (follow-up): the page no longer shows "Global" after the labels of the global options. The All Decks group of the Advanced page replaces it on this page (R735 named the "Global" text). The Advanced page also shows a description under each option and the unit after Maximum interval. K10 gives their keys and English.
 
 ## K8. Differences from Anki
 
@@ -237,14 +239,14 @@ Section row summaries (O17.1).
 | `deckOptions.summary.off` | Off | |
 | `deckOptions.summary.some` | Some | |
 | `deckOptions.summary.none` | None | |
-| `deckOptions.summary.days` | `%2$@ days` / one: `%2$@ day` | `%1$lld` the number of days, which chooses the form and is not shown; `%2$@` that number in the locale's integer format with grouping (K6's convention) |
+| `deckOptions.summary.days` | withdrawn 2026-11-29 (follow-up, O17.1): not in the catalog, not shown, the key not reused | (was the Advanced row's summary; that row has none) |
 | `deckOptions.summary.hasError` | Contains an error | VoiceOver value of a section row with an error |
 
 Sub-pages (O17.6).
 
 | Key | English | Shown |
 |---|---|---|
-| `deckOptions.global` | Global | secondary text after a global option's label |
+| `deckOptions.global` | withdrawn 2026-11-29 (follow-up, O17.6): not in the catalog, not shown, the key not reused | (was secondary text after a global option's label; the All Decks group replaces it) |
 | `deckOptions.option.loadBalancer` | Load balancer | the Load balancer toggle (K3 has no name for it) |
 | `deckOptions.seconds.off` | Off | placeholder of an Auto Advance time of 0 |
 | `deckOptions.ignoreDate` | Date | the ignore date's date picker |
@@ -287,6 +289,20 @@ Help for the four new choice rows (O17.6): an intro, then one line per choice.
 | `deckOptions.help.answerAction.answerHard` | Answers Hard and moves to the next card. |
 | `deckOptions.help.answerAction.showReminder` | Shows a reminder and waits for you to answer. |
 
-Withdrawn 2026-11-29, not in the catalog and never reused: `deckOptions.v1.ownLimits`, `deckOptions.v1.ownRetention` (the "own value" footers; the scope captions replace them), `deckOptions.disclosure.advanced` (the disclosure's label, out of the catalog since 2026-11-27), `deckOptions.displayOrder.footer` (the Display Order footer, removed by the owner 2026-11-27), `deckOptions.disclosure.expanded` and `deckOptions.disclosure.collapsed` (the disclosure's state texts of 2026-11-27; the page has no disclosure).
+Added 2026-11-29 (follow-up, the owner's chat after he reviewed the merged page; O17.6): the Advanced page's descriptions, the unit after Maximum interval and the All Decks group. A description shows under its option's label, in the system's secondary subtitle style.
+
+| Key | English | Shown |
+|---|---|---|
+| `deckOptions.description.maximumInterval` | The longest time Meguri sets between two reviews of a card. | under Maximum interval |
+| `deckOptions.description.historicalRetention` | The share of cards you remembered in the past. Meguri uses it only where a card’s early reviews are missing or ignored. | under Historical retention |
+| `deckOptions.description.ignoreRevlogsBefore` | Meguri ignores reviews from before this date when it works out how well you remember each card. | under Ignore cards reviewed before, above the count line and the issue lines |
+| `deckOptions.description.newCardsIgnoreReviewLimit` | When off, new cards count toward Maximum Reviews per Day. | under New cards ignore review limit |
+| `deckOptions.description.applyAllParentLimits` | When on, the limits of parent decks also apply when you study a subdeck. | under Limits start from top |
+| `deckOptions.description.loadBalancer` | Spreads your reviews more evenly over the days. When you answer a card, Meguri picks a nearby day with fewer cards due. | under Load balancer |
+| `deckOptions.unit.days` | `days` / one: `day` | secondary text after the Maximum interval field; `%lld` the field's draft value in whole days, which chooses the form and is not shown |
+| `deckOptions.allDecks.header` | All Decks | header of the Advanced page's last group, which holds the three global options |
+| `deckOptions.allDecks.footer` | These three apply to every deck, not only to decks that use this preset. | that group's footer |
+
+Withdrawn 2026-11-29, not in the catalog and never reused: `deckOptions.v1.ownLimits`, `deckOptions.v1.ownRetention` (the "own value" footers; the scope captions replace them), `deckOptions.disclosure.advanced` (the disclosure's label, out of the catalog since 2026-11-27), `deckOptions.displayOrder.footer` (the Display Order footer, removed by the owner 2026-11-27), `deckOptions.disclosure.expanded` and `deckOptions.disclosure.collapsed` (the disclosure's state texts of 2026-11-27; the page has no disclosure), and, in the follow-up, `deckOptions.summary.days` (the Advanced row's summary; the row has none) and `deckOptions.global` (the "Global" text after a global option's label; the All Decks group replaces it).
 
 - Test (K9's): U232's String Catalog test also compares the English of every K10 key, both plural forms included, with these tables, and checks that no withdrawn key is in the catalog.
