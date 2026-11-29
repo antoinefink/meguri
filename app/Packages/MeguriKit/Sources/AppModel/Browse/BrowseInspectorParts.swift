@@ -107,6 +107,12 @@ public final class BrowseInspectorNote {
     }
 
     public var card: NoteCard? { cards.indices.contains(cardIndex) ? cards[cardIndex] : nil }
+    /// Image occlusion: mask number n makes the card of ordinal n − 1.
+    public func cardIndex(forOcclusionNumber number: Int) -> Int? {
+        cards.firstIndex { Int($0.ord) + 1 == number }
+    }
+    /// The mask number of the card the preview shows.
+    public var occlusionNumber: Int? { card.map { Int($0.ord) + 1 } }
     /// V12's Cloze control: a cloze note type with a field the page shows.
     public var isCloze: Bool { notetype.kind == 1 && !notetype.clozeFields.isEmpty }
 }

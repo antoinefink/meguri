@@ -84,4 +84,32 @@ import Testing
         for _ in 0..<4 { session.undo() }
         #expect(session.document == original && session.field == source && !session.canUndo)
     }
+
+    /// N21.4 (2026-11-29): Browse's card counter selects a card's masks, and
+    /// a selection of one card's masks names that card.
+    @Test func selectingByNumberTakesTheWholeCardAndNamesOnlyOneCard() throws {
+        let mask = { (number: Int, left: String) in
+            "{{c\(number)::image-occlusion:rect:left=\(left):top=.1:width=.1:height=.1:oi=1}}"
+        }
+        let label = "{{c1::image-occlusion:text:left=.7:top=.7:text=label:scale=1:fs=.04}}"
+        let source = [mask(1, ".1"), mask(2, ".3"), mask(2, ".5"), label].joined(separator: "<br>")
+        let session = OcclusionDocumentTests().session(source, editing: true)
+        let twos = Set(session.document.shapes.filter { !$0.isLabel && $0.data.number == 2 }.map(\.id))
+        #expect(twos.count == 2)
+        #expect(session.selectedNumber == nil)
+        session.select(number: 2)
+        #expect(session.selection == twos && session.selectedNumber == 2)
+        session.select(number: 9)
+        #expect(session.selection == twos)
+        session.select(number: 0)
+        #expect(session.selection == twos)
+        session.select(number: 1)
+        #expect(session.selectedNumber == 1)
+        session.selectAll()
+        #expect(session.selectedNumber == nil)
+        let labelID = try #require(session.document.shapes.first { $0.isLabel }).id
+        session.selection = [labelID]
+        #expect(session.selectedNumber == nil)
+        #expect(session.field == source && !session.canUndo)
+    }
 }
