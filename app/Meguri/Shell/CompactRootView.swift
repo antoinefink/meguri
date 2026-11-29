@@ -42,11 +42,9 @@ struct CompactRootView: View {
             }
         }
         .onGeometryChange(for: Bool.self) { $0.size.height > $0.size.width } action: { heldTall in
-            // The rotation animates the screen itself: Browse's note page leaving its
-            // column for the stack, or coming back beside it, follows without a push.
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { isUpright = heldTall }
+            // The rotation animates the screen itself: the layouts it switches (Decks' split
+            // view or stack, Browse's note page beside the list or pushed) follow without a push.
+            withTransaction(\.disablesAnimations, true) { isUpright = heldTall }
         }
         // N23.1: the status panel's sheet opens at its measured height; the panel is
         // measured here, out of sight, not in the toolbar item (N23.6).
@@ -125,12 +123,22 @@ struct CompactRootView: View {
     /// note page; in one column the tab's, the note page pushed over the list.
     private func browsePath(besideNote: Bool) -> Binding<[Destination]> {
         guard !besideNote else {
-            return Binding(get: { navigation.path(.browse) }, set: { navigation.setPath($0, for: .browse) })
+            // The stack outlives the switch from one column: a write-back of the path it showed
+            // there must not push the note page over the list it now shows beside.
+            return Binding(get: { navigation.path(.browse) }, set: { path in
+                navigation.setPath(path.first == .browseNote ? Array(path.dropFirst()) : path, for: .browse)
+            })
         }
-        let displayedPath = navigation.compactPath(.browse)
-        return Binding(get: { navigation.compactPath(.browse) }, set: { path in
-            guard navigation.compactPath(.browse) == displayedPath else { return }
-            navigation.setCompactPath(path, for: .browse)
+        return compactPathBinding(.browse)
+    }
+
+    /// A tab's stack path, ignoring SwiftUI's write-back of a path it no longer shows.
+    private func compactPathBinding(_ tab: CompactTab) -> Binding<[Destination]> {
+        let displayedPath = navigation.compactPath(tab)
+        let pendingSelection = navigation.pendingDeckSelectionID
+        return Binding(get: { navigation.compactPath(tab) }, set: { path in
+            guard navigation.pendingDeckSelectionID == pendingSelection, navigation.compactPath(tab) == displayedPath else { return }
+            navigation.setCompactPath(path, for: tab)
         })
     }
 
@@ -196,12 +204,7 @@ struct CompactRootView: View {
     }
 
     private func singleStack(_ tab: CompactTab) -> some View {
-        let displayedPath = navigation.compactPath(tab)
-        let pendingSelection = navigation.pendingDeckSelectionID
-        return NavigationStack(path: Binding(get: { navigation.compactPath(tab) }, set: { path in
-            guard navigation.pendingDeckSelectionID == pendingSelection, navigation.compactPath(tab) == displayedPath else { return }
-            navigation.setCompactPath(path, for: tab)
-        })) {
+        NavigationStack(path: compactPathBinding(tab)) {
             SectionDestinationView(screen: .root(tab.section), navigation: navigation, features: features)
                 .navigationDestination(for: Destination.self) { destination in
                     SectionDestinationView(screen: .init(destination), navigation: navigation, features: features)
