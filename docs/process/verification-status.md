@@ -1,5 +1,14 @@
 # Verification status
 
+**2026-11-29 Browse image occlusion preview editing:** In the Mac Browse
+inspector the Preview's pencil swaps the rendered card for the mask canvas
+while the fields stay editable. Both Mac VM journeys (light, dark;
+`ui-test/20261129T113937Z-5571`) and 94 focused Swift Testing cases passed
+after review fixes. `FieldEditorTests` stalled as a group on a loaded Mac
+and passed when its affected cases ran alone; the [unit review
+log](review-log/browse-occlusion-preview-20261129.md) records the receipts
+and the open recheck.
+
 **2026-11-27 iCloud retirement:** The removal supersedes the former pause
 and retires the CloudKit account, adoption, recovery and signed test paths.
 The iCloud migration, local recovery and Meguri Sync paths passed 252
@@ -12,6 +21,14 @@ subsequent Swift, simulator and hosted verification. Shared collection,
 media, hold-back and Meguri Sync requirements remain active.
 
 **Integration status: failed.** No current passing full gate is established.
+
+Deck Options redesign (owner's picks 1B, 2C, 3B, 4A) and its Save fixes:
+- 25 focused Rust tests passed, including a descending-retrievability order test that saves through the page's draft.
+- 54 model tests and 6 string tests passed, and 211 neighbouring MeguriKit tests passed.
+- The Mac, iPhone and iPad Deck Options journeys passed in the test VM.
+- `FieldEditorTests` `preparedAddDraftFlushFeedsOneDurableU27WriteAndExistingStudy` stalls in the same way with master's resume logic, so it is recorded as inherited.
+
+The [review log](review-log/deck-options-redesign-20261129.md) holds the receipts. [PR #262](https://github.com/antoinefink/meguri/pull/262) carries the screenshots.
 
 The main navigation change is tracked in [PR #245](https://github.com/antoinefink/meguri/pull/245). The [navigation review log](review-log/instant-navigation-20261126.md) records focused test results, native rendering checks and their scope.
 

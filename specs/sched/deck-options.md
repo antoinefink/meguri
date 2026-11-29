@@ -127,6 +127,7 @@ Each step token gives at most one error, the first that applies in the order `st
 | `answer_seconds_high` | `cap_answer_time_to_secs` | warning | the value is above 600 (R749) |
 
 - **Tabbed rows.** `reviews_below_ten_times_new`, `retention_low` and `retention_high` belong to a row, not to a tab. Their `field` is the preset option's name (`reviews_per_day` or `desired_retention`) whichever tab is active, and it names no preset. The screen shows the issue under that row (Maximum reviews/day or Desired retention) on every tab, as Anki shows one warning under the row. Errors on deck values keep their own field (`new_limit_today`, deck `desired_retention`, O4.2).
+- **Kept deck values** (O17.3). Changed 2026-11-29: a deck value that the save input gives as `keep` counts as the value the deck stores. A kept This-deck value counts, and a kept Today-only limit counts when it is active (O2 item 3). Before, a kept value played no part.
 - **Rounding the retention.** Take the exact decimal value of the `f32` the draft holds and round it to 2 decimal places, a tie going up. Both the warning and the strong-warning thresholds compare that result. Scaling by 100 in `f32` first gives other results at the band edges. Examples: 0.955 is stored as 0.95499998…, which rounds to 0.95, so there is no `retention_high`. 0.695 is stored as 0.69499999…, which rounds to 0.69, so `retention_low` is `strong_warning`. 0.70 rounds to 0.70 and gives `retention_low` as `warning`.
 
 The ignore-date count's warning (R690) is part of the count (O2 item 7), not of this list.
@@ -474,49 +475,164 @@ The save rebuilds the study queue (O7.2). The review continues by `sched/review-
 
 Added 2026-11-10. Anki's FSRS screen hides the SM-2 options that R752 hides. It also hides Minimum interval (Lapses), which R745 keeps in Meguri. FSRS never reads that value (`sched/fsrs-transitions#T2.5`). The control only edits the stored `lapse.minInt` that SM-2 clients use. Anki shows the relearning-steps warning against Minimum interval only without FSRS, so Meguri has no such warning. O12 records the difference. R745 keeps the row.
 
-## O17. The first version of the screen (Meguri UI)
+## O17. The native deck options page (Meguri UI)
 
-Added 2026-11-20 (`docs/design/native-interface-contract.md` N20.9, decided by Antoine, option 6B). The first version of the deck options screen shows a part of O3. The core of this file is unchanged except for O17.3's input.
+Added 2026-11-20 (`docs/design/native-interface-contract.md` N20.9, decided by Antoine, option 6B). Extended 2026-11-25 at the user's request: Display Order under a collapsed Advanced disclosure, and New Preset… beside Preset.
 
-Extended 2026-11-25 at the user's request: the native page adds Display Order under a collapsed Advanced disclosure and Add from built-in defaults beside Preset. Other Advanced sections remain deferred.
+Changed 2026-11-29: the owner's chat picks "1B 2C 3B 4A" (N20.9) replace the 2026-11-20 rows and the 2026-11-25/27 Advanced disclosure. The page now has a main page and one sub-page per section (3B), choice rows that fit the width (1B), a scope menu on the three rows a deck can override (2C) and one explicit Save for everything (4A). This section states the page as it is now. The core of this file is unchanged except for O17.3: the save input and the warnings with kept deck values (also O4.3).
 
-### O17.1 What it shows
+The subsections are in reading order: O17.1, O17.5, O17.6, O17.7, O17.2, O17.3, O17.4.
 
-| Row | Option (O3) | Editor | Checks (O4) |
-|---|---|---|---|
-| Preset | the target preset (O6.1) | a menu of the snapshot's presets in O2's order | |
-| New Cards per Day | `new_per_day` of the selected preset | integer 0 to 9999 | `out_of_range`, `not_whole` |
-| Maximum Reviews per Day | `reviews_per_day` of the selected preset | integer 0 to 9999 | `out_of_range`, `not_whole`, `reviews_below_ten_times_new` |
-| Desired Retention | `desired_retention` of the selected preset | 70 % to 99 %, whole percent, stepper 1 % (O3) | `out_of_range`, `retention_low`, `retention_high` |
-| Advanced → Display Order | the five Display Order preset fields of O3, in that order | native menu pickers, values and ordered choices from O2 item 5; exact labels K3/K5 | `invalid_choice` |
+### O17.1 The main page
 
-- Advanced sits beneath Memory and starts collapsed each time the page opens. Expanding it changes no draft value. A short localized footer distinguishes gathering (which new cards enter the daily limit) from sorting (the order they appear). Every picker shows the selected preset's actual draft value.
+Top to bottom, on every platform:
 
-- The rows edit the selected preset's values: there are no limit tabs, so O14 does not apply. An emptied field or text that is not a number changes nothing, and the field shows its value again when committed. A committed value outside the range is kept in the draft and gives O4's error, which disables Save.
-- The warnings compare the values the rows show (O14.6): `reviews_below_ten_times_new` the two limit rows, the retention warnings the Desired Retention row. The deck's own values (O2 item 3) play no part in them.
-- Not shown, and so not changed: every other option of O3, the hidden options, the deck values, the global options. No Clone, Rename, Remove or Save to All Subdecks; "Save to all subdecks" is off.
+| Group | Row | Option (O3) | Editor | Checks (O4) |
+|---|---|---|---|---|
+| Status | the status rows, only when they apply (O17.7) | | | |
+| Preset | Preset | the target preset (O6.1) | a menu of the snapshot's presets in O2's order, and New Preset… | |
+| Daily Limits | New Cards per Day | `new_per_day`, deck `new_limit` and `new_limit_today` (O17.5) | integer 0 to 9999 | `out_of_range`, `not_whole` |
+| Daily Limits | Maximum Reviews per Day | `reviews_per_day`, deck `review_limit` and `review_limit_today` (O17.5) | integer 0 to 9999 | `out_of_range`, `not_whole`, `reviews_below_ten_times_new` |
+| Memory | Desired Retention | `desired_retention`, deck `desired_retention` (O17.5) | 70 % to 99 %, whole percent, stepper 1 % (O3) | `out_of_range`, `retention_low`, `retention_high` |
+| Sections | New Cards, Lapses, Display Order, Burying, Audio, Auto Advance, Advanced | the sub-pages (O17.6) | a navigation row with a summary value | the error symbol (below) |
+
+- The preset footer is O6.1's use count of the selected preset. When O2's `preset_missing` holds, the footer adds that the deck's preset is missing and that saving gives the deck the selected preset. The footer only says what a save will do: an untouched page on such a deck has no unsaved change (O6.6), so Save stays disabled until the user changes something.
+- Daily Limits has no footer. Memory's footer is the desired-retention sentence alone. The 2026-11-20 "own value" footers are removed: the scope captions (O17.5) now show those facts.
+- The section rows are one grouped list. Each pushes its sub-page and shows a short summary of the selected preset's draft values:
+
+| Row | Summary |
+|---|---|
+| New Cards | the Learning steps text as the field shows it, or "None" for no steps |
+| Lapses | the Relearning steps text, or "None" |
+| Display Order | the K5 label of Review sort order |
+| Burying | "Off" when the three options are off, "On" when the three are on, "Some" otherwise |
+| Audio | "On" when audio plays automatically (`disable_autoplay` false), "Off" when it is true |
+| Auto Advance | "Off" when both times are 0, else "On" |
+| Advanced | Maximum interval in days, the count written with grouping ("36,500 days", "1 day") |
+
+- On iOS, while the draft has unsaved changes, Back on a section or choice page goes up one page only, with no back-history menu (O17.6).
+- A section row whose sub-page holds an O4 error shows the error symbol (`xmark.octagon`, system red) before its summary. VoiceOver reads its value as "Contains an error".
+- An emptied field or text that is not a number changes nothing, and the field shows its value again when committed. A committed value outside the range is kept in the draft and gives O4's error, which disables Save. O17.6 gives the one exception (the Auto Advance times).
+- There are no limit tabs: O14 does not apply. The scope menu of O17.5 takes their place.
+- Changed 2026-11-29: the warnings compare the values the rows show, kept deck values included (O17.3, O4.3). `reviews_below_ten_times_new` compares the two limit rows, and the retention warnings the Desired Retention row. This replaces the 2026-11-20 rule that the deck's own values play no part in them, which held while the rows showed only preset values.
+- Not shown, and so not changed: the hidden options (O3, R752: the FSRS switch and parameters, Easy Days, the SM-2 options, the graduating intervals), the Timers section (`cap_answer_time_to_secs`, so `answer_seconds_high` never shows) and the on-screen timer options. No Clone, Rename, Remove or Save to All Subdecks ("save to all subdecks" is off), no restore-default controls, no review-time sheet, no two-column layout.
 - **New Preset…**, beside the picker (stacking at compact width as needed), prompts for a name in a native form. Trim surrounding whitespace; a blank name cannot be submitted. The existing core draft Add applies O6.3/P7's canonical naming, stages built-in defaults and selects the returned preset. Its use count is 0 until saved (O6.3). Save creates all staged presets and assigns the currently selected preset to this deck. Cancel name entry changes nothing; discarding the page creates nothing. No UI naming or scheduler rules replace the core's.
 - Edits, selections and Add are serialized. While Add is in flight, further edits, selection, submission and Save are disabled. Save waits for pending edits; obsolete completions cannot replace a newer draft. Switching between existing and staged presets keeps every preset's draft values and O6.1/O6.3's use counts.
 - During a review the screen is not offered in this version (N20.9); O15.1's review rows apply once it is.
-- The footer count is O6.1's use count of the selected preset. The facts for the "own value" footers of N20.9 are O2 item 3: a This-deck limit set, a Today-only limit active, or the deck's own desired retention set.
+
+### O17.5 The three rows a deck can override (2C)
+
+| Row | Preset field | This deck | Today only |
+|---|---|---|---|
+| New Cards per Day | `new_per_day` | `new_limit` | `new_limit_today` |
+| Maximum Reviews per Day | `reviews_per_day` | `review_limit` | `review_limit_today` |
+| Desired Retention | `desired_retention` | deck `desired_retention` | none |
+
+- **Value shown.** The row always shows the value in force: an active Today-only limit (its stored day is today, O2 item 3), else the This-deck value, else the selected preset's draft value.
+- **Scope caption.** Under the label, a small menu states the scope:
+  - "Preset value": the row shows the preset's value.
+  - "This deck only": a This-deck value is in force. When it differs from the selected preset's draft value, the caption adds that value: "This deck only · preset is 20".
+  - "Today only": an active Today-only limit is in force (limit rows only). It adds the preset's value in the same way: "Today only · preset is 20".
+  - The number in a caption is the preset's value written as the row writes it: an integer for a limit, a whole percent for the retention.
+- **Menu items.**
+  - "Use Preset Value (20)", with the selected preset's draft value: drops the deck's own value, that is the This-deck value and an active Today-only limit. The row then shows and edits the preset's value.
+  - "This deck only": the number now edits the deck's own value. It starts from the deck's This-deck value when the draft holds one; else from the This-deck value the row had earlier in this draft, before a Use Preset Value; else from the value the row showed. An active Today-only limit is dropped. The preset's draft value does not change: an edit made earlier on Preset value stays in the draft and is saved (unlike O14.2's tab rule).
+  - The current scope has a checkmark. While Today only is in force, no item has one.
+- **Editing.** On Preset value, an edit changes the selected preset's draft value, which every deck that uses the preset shares (O17.3). On This deck only, an edit changes the deck's value. On Today only, the number is read-only.
+- **Today only.** Nothing on the page creates a Today-only limit. An active one (for example, synced from Anki) is shown as the value in force, with the Today only caption. The save keeps it byte for byte unless the user picks one of the two menu items. A stored one that is not active (a past or a future day) is never shown, and the save always keeps it byte for byte.
+- **A new study day.** When the day changes (`sched/day-clock`) while the page is open:
+  - A draft with no unsaved change is read again silently, so today's date, and with it the ignore date's bound, follows the new day.
+  - A changed draft is asked about only when a row shows a Today-only limit: the changed-elsewhere row shows (O17.7). While that row shows, the scope menu is disabled until Reload or Keep Editing. Keep Editing's fresh read gives the Today-only state in force on the new day.
+  - A day change during a read is handled once the read lands: the page reads again.
+  - So a Today-only limit that has ended is never shown as in force, nor used as the start of This deck only.
+- **Preset switch.** The captions and Use Preset Value's number name the selected preset's draft value, so they follow a preset switch (O17.2). On Preset value, the row then shows the new preset's value.
+- **Issues.** Errors on the deck fields (`new_limit`, `new_limit_today`, `review_limit`, `review_limit_today`, deck `desired_retention`) show under their row. So do the row's warnings (O4.3's tabbed-row rule: `field` is `reviews_per_day` or `desired_retention`).
+
+Examples for New Cards per Day. The preset value is 20 and today is day 100. "Save sends" is O17.3's input; O9 then writes it.
+
+| Stored deck values | User actions | Row shows | Save sends (This deck, Today only) |
+|---|---|---|---|
+| none | open | Preset value, 20 | keep, keep |
+| none | This deck only, edit to 30 | This deck only · preset is 20, 30 | 30, keep |
+| none | This deck only, then Use Preset Value (20) | Preset value, 20 | none, keep: nothing written |
+| This deck 5 | open | This deck only · preset is 20, 5 | keep, keep |
+| This deck 5 | Use Preset Value (20) | Preset value, 20 | none, keep: `new_limit` removed |
+| This deck 5, Today only 10 for day 100 | open | Today only · preset is 20, 10, read-only | keep, keep |
+| This deck 5, Today only 10 for day 100 | This deck only | This deck only · preset is 20, 5 | 5, none: the Today-only limit kept with day 99 |
+| Today only 10 for day 100 | This deck only | This deck only · preset is 20, 10 | 10, none: the Today-only limit kept with day 99 |
+| This deck 5, Today only 10 for day 100 | Use Preset Value (20) | Preset value, 20 | none, none: `new_limit` removed, the Today-only limit kept with day 99 |
+| This deck 5 | edit to 8, Use Preset Value (20), then This deck only | This deck only · preset is 20, 8 | 8, keep |
+| none | edit Preset value to 30, then This deck only | This deck only, 30 | 30, keep; the preset's 30 is saved too |
+| This deck 5, Today only 10 for day 103 | open, then Use Preset Value (20) | This deck only · preset is 20, 5; then Preset value, 20 | none, keep: `new_limit` removed, the future limit kept byte for byte |
+
+On the collection's first day (today is 0), a dropped Today-only limit is removed (O9).
+
+### O17.6 Sub-pages and choice rows (1B, 3B)
+
+Each section row pushes a page titled with its K2 section name. Option names are K3's, in its sentence case; choice labels are K5's, in O3's menu order. The main page keeps K10's title case. Every value is the selected preset's draft value, except the global options. Sub-pages have only Back. Leaving a sub-page keeps the draft. On iOS, while the draft has unsaved changes, Back on a section page or a choice page goes up one page only: there is no back-history menu, which could close the draft without asking (O6.6).
+
+| Page | Options (O3), in order | Editor | Footer |
+|---|---|---|---|
+| New Cards | Learning steps; Insertion order | step text; choice | under Insertion order: saving a new insertion order re-sorts the new cards of every deck that uses the preset (R744, O8) |
+| Lapses | Relearning steps; Minimum interval; Leech threshold; Leech action | step text; integer 1 to 9999; integer 1 to 9999; choice | |
+| Display Order | the five Display Order options | choices | |
+| Burying | Bury new siblings; Bury review siblings; Bury interday learning siblings | toggles | what a sibling is, and that a buried sibling returns the next day |
+| Audio | Don't play audio automatically; Skip question when replaying answer | toggles | |
+| Auto Advance | Seconds to show question for; Seconds to show answer for; Wait for audio; Question action; Answer action | seconds (below); seconds; toggle; choice; choice | |
+| Advanced | Maximum interval; Historical retention; Ignore cards reviewed before; then the global options New cards ignore review limit, Limits start from top and Load balancer | integer 1 to 36500; 70 % to 97 %, whole percent, stepper 1 %; toggle and date (below); toggles | |
+
+- **Steps.** A step text is checked when the field commits (focus loss, Return). A valid text is then shown as O5.2 writes its steps. The step issues of O4 show under the row.
+- **Issues.** Every numeric and steps field shows its O4 issues under its row. An error disables Save and marks the section row (O17.1).
+- **Auto Advance times.** 0 to 9999 seconds. The field shows one decimal place, and 0 shows as the placeholder "Off". An emptied field means 0 (the exception to O17.1's rule). A value with more decimals is stored as typed (O3).
+- **Ignore cards reviewed before.** A toggle. It is off when the stored text is empty or `1970-01-01` (both mean no cutoff, `sched/fsrs-items#I1.3`).
+  - When it is on, a date picker up to today's date (O1) and the line "<included> of <total> cards included" (O2 item 7: M5 is asked again for each date picked). The line has the warning symbol when M5's flag is set.
+  - Turning it on starts at today's date, because the core has no read of the collection's creation date.
+  - Turning it off sets the empty text, or sets the stored text again when that was `1970-01-01`.
+  - A stored text that is not a date on or before today's date shows as read-only secondary text. It stays as stored until the user picks a date (O4.1 checks only changed values).
+- **Global options.** Each shows "Global" as secondary text after its label (R735). The Load balancer label is Meguri's (K7). The values are the draft's (O2 item 4), and the save writes those that changed (O17.3).
+- **Choice rows.** Insertion order, Leech action, the five Display Order lists, Question action and Answer action:
+  - Compact width (iPhone, narrow iPad, and any accessibility text size on iOS): a navigation row with the label, the current value as secondary text, and a chevron. It pushes a page titled with the option's name. The page lists every choice of O2 item 5 in O3's menu order, with a checkmark on the current one and a one-line explanation under each (Meguri's help strings). It has no info button and no footer. Picking a choice moves the checkmark and stays on the page, as Settings does.
+  - Mac and regular-width iPad: one row with the label, a small `info.circle` help button right after it, and a native menu picker trailing at its own width. The help opens N20.9's popover or sheet: a title, an intro and one line per choice. Never `LabeledContent` with a custom stacked label and a menu of unbounded width.
+
+### O17.7 Status rows, Save and refusals (4A)
+
+- **Status rows.** Plain native rows in their own first group, shown only when they apply:
+  - Changed elsewhere: the draft has unsaved changes (O6.6) and the target deck, a preset or the collection config changed outside the page. The row says the options were changed elsewhere and has Reload and Keep Editing. While the row shows, Save is disabled; the row explains why, and no save-unavailable row is added. Reload reads a new snapshot (O2); the draft is lost.
+  - Keep Editing keeps the page's own edits, not the stale draft. O7's save refuses a draft read before a change elsewhere (the decks, presets and config must be untouched since its read), so Keep Editing moves the page's edits onto a freshly read core draft. Options the page did not change take their new values. Applied again: the preset options the page edited, the deck values it changed through the scope menu or a This-deck edit, a Today-only limit it ended, the global options it changed, its staged presets (staged again, in their order) and the selected preset. The row then hides. Save is then available only when the usual conditions pass: no O4 error and the collection admits the change (for example, no sync running); otherwise the save-unavailable row shows. The save checks against the fresh read. A deck value still at keep (O17.3) keeps what the deck holds then.
+  - When the edits cannot be applied (a preset is gone, or the core refuses an edit), the row stays, with Reload only. The same Reload-only row shows when the core refuses an edit the page made.
+  - Save unavailable: the draft has unsaved changes, Save is disabled and the changed-elsewhere row is not shown. One line gives the reason, from the first condition that holds, in this order: an O4 error in the draft (on a sub-page too); sync running; the collection not ready; a review in progress; Undo running; an export running; a transfer running; any other collection work. The conditions after the first mirror the collection's general admission of a change, so "a review in progress" is shown only when that condition holds; it does not make the page reachable during a review (O17.1).
+- **Save.** Save stays on the main page's toolbar, as its confirmation button. ⌘S works through File › Save and the toolbar; ⌘↩ through the toolbar button. File › Save (⌘S) saves only while the main Deck Options page is the top page, so its refusals show there; a section page offers only Back. The field being edited is committed first (O15.3). One Save covers the main page and every sub-page: one draft, one O7 save, one "Deck Options" undo step.
+- **Refusals.** A refused save always explains itself: the issues show under their rows (O4), the section row of a sub-page that holds one shows the error symbol (O17.1), and, when none of the refusal's issues belongs to a row the page shows, an alert says that some options are not valid, so nothing was saved. Nothing is written (O7.1), and the draft stays as it was.
 
 ### O17.2 Switching the preset
 
-Selecting another preset makes it the target preset (O6.1); the rows then show its draft values (an edit made to the first preset stays in the draft and is saved too, O6.2). A save that only switches the preset writes the deck's `config_id` (O7.2 step 3) and no preset row (step 2 writes a preset only when it differs from the preset as read). It still applies O7.2 steps 4 to 6, which follow from the change of preset as in Anki: new cards are re-sorted when the two insertion orders differ, the remaining learning steps are translated, and memory states are recomputed when the desired retention in force changes.
+Selecting another preset makes it the target preset (O6.1). The rows on Preset value, the captions (O17.5), the section summaries and every sub-page then show its draft values (an edit made to the first preset stays in the draft and is saved too, O6.2). A save that only switches the preset writes the deck's `config_id` (O7.2 step 3) and no preset row (step 2 writes a preset only when it differs from the preset as read). It still applies O7.2 steps 4 to 6, which follow from the change of preset as in Anki: new cards are re-sorted when the two insertion orders differ, the remaining learning steps are translated, and memory states are recomputed when the desired retention in force changes.
 
 ### O17.3 The save
 
-- O7's save, with: the draft's presets (including staged presets and edits to previously selected presets), no removals, "save to all subdecks" off, the three global options as the snapshot read them (step 7 writes none), and the five deck values as **keep**.
-- **Keep** is a new value of O7's deck-value input, used only by this screen: O9 writes nothing for that field and the deck record keeps it byte for byte. O9's "value given" and "value none" would rewrite a Today-only limit's day (or remove a future one), which the page does not show. The target deck is then written only when its `config_id` changes.
+- O7's save, with: the draft's presets (including staged presets and edits to previously selected presets, from the main page and every sub-page), no removals, "save to all subdecks" off, the three global options as the draft holds them (O7.2 step 7 writes each one that changed), and the five deck values below.
+- **Keep** is a value of O7's deck-value input, used only by this page: O9 writes nothing for that field and the deck record keeps it byte for byte. O9's "value given" and "value none" would rewrite a Today-only limit's day (or remove a future one).
+- Changed 2026-11-29: the five deck values are keep when the page opens. A value becomes a real O9 value only when the user changes it through the scope menu or by an edit on This deck only (O17.5). The core's edit of a deck field ends its keep. An edit on Preset value leaves the deck values as they are.
+
+| User action on a row | This-deck field | Today-only field (limit rows) |
+|---|---|---|
+| none, or edits on Preset value | keep | keep |
+| Use Preset Value | none | none when an active Today-only limit was in force, else keep |
+| This deck only | its start value (O17.5) | none when an active Today-only limit was in force, else keep |
+| an edit on This deck only | the edited number | as the menu item left it |
+
+- O9 then writes the real values: none removes a This-deck value; none on an active Today-only limit keeps it with day today − 1, so it is no longer in force (on day 0 it is removed). A Today-only limit that is not active is always keep.
+- The target deck is written only when its `config_id` changes or a real deck value changes its record (O7.2 step 3).
+- **Warnings with kept values.** Changed 2026-11-29, a core change: O4.3's warnings compare the values the rows show, kept deck values included. A kept This-deck value counts as stored, and a kept Today-only limit counts when it is active (O2 item 3). Before, a kept value played no part, because the 2026-11-20 rows showed only preset values.
 - A preset that the save writes keeps every field the page does not show as read, with the read bounds applied (O3's hidden-options rule, as Anki writes it): a field only another client could have stored out of bounds is written as its V3 replacement. Every preset the save does not write keeps its stored bytes.
 - A change to a preset applies to every deck that uses it: the save writes the preset row, not the decks.
-- Refusals and the undo step are O7.1's and O7's ("Deck Options"). After a save the screen closes (N20.9).
+- Refusals and the undo step are O7.1's and O7's ("Deck Options"); the page explains a refusal by O17.7. After a save the screen closes (N20.9).
 
 ### O17.4 Tests
 
 | Case | Required result |
 |---|---|
-| Open on a deck with a This-deck limit, an active Today-only limit and its own desired retention; change New Cards per Day; save | The preset's `new_per_day` changes; the deck's three values and their stored days are unchanged byte for byte; the "own value" footers show. |
+| Open on a deck with a This-deck new limit, an active Today-only review limit and its own desired retention; change Leech threshold; save | The preset's `leech_threshold` changes; the deck's values and their stored days are unchanged byte for byte. The rows show This deck only, Today only (read-only) and This deck only, each with "preset is N" when it differs. |
 | A future Today-only limit (stored day after today); switch preset; save | `config_id` changes; the Today-only limit stays as stored (keep), unlike O9's none. |
 | Switch to a preset with another insertion order and save | `config_id` written, no preset row written, new cards re-sorted (O8). |
 | Edit a shared preset used by 3 decks; save | One preset row written; all 3 decks use the new value; the footer read "Used by 3 decks. Changes apply to all of them." |
@@ -525,5 +641,25 @@ Selecting another preset makes it the target preset (O6.1); the rows then show i
 | Add a name equal to an existing name; switch existing/staged; Save | Core P7 name, built-in defaults; draft edits and counts preserved; creation and target assignment in one undoable save. |
 | Add, edit Display Order, then discard; reopen | No preset or edits persisted. |
 | Change each Display Order choice, including gather 5 and review 6, 5, 11, 12; save and reopen | Exact values round-trip; labels and order are K3/K5; all other preset, deck and global values preserved. |
-| Untouched page; expand/collapse Advanced; back | Nothing written, no step, no prompt. |
+| Untouched page; open and leave every sub-page; back | Nothing written, no step, no prompt. |
 | A change, then Cancel (it replaces back) or another sidebar row | "Discard changes?"; Keep Editing keeps the draft; Discard leaves with nothing written. |
+| No deck values stored; on New Cards per Day pick This deck only, then Use Preset Value; save | Nothing written, no step. |
+| An active Today-only new limit; edit Maximum Reviews per Day on Preset value; save | The preset row written; the Today-only limit unchanged byte for byte, its day included. |
+| A This-deck new limit of 5 and an active Today-only new limit of 10; pick Use Preset Value; save. Again from the same state with This deck only | Use Preset Value: `new_limit` removed, the Today-only limit kept with day today − 1; the preset's limit is in force. This deck only: the row edits the This-deck value 5; `new_limit` as stored, the Today-only limit kept with day today − 1; the This-deck limit of 5 is in force and the Today-only limit no longer is. |
+| Changed elsewhere with page edits; Keep Editing; Save | The page's edits are applied to a freshly read draft; options the page did not change take their new values; the save succeeds. |
+| Changed elsewhere after the page's edited preset was removed elsewhere; Keep Editing | The edits cannot be applied: the row stays with Reload only. |
+| The study day changes while the page shows an active Today-only limit; once untouched, once with a change | Untouched: the options are read again silently and the row no longer shows the limit. Changed: the changed-elsewhere row shows and the scope menu is disabled until Reload or Keep Editing. In neither case does This deck only start from the ended limit. |
+| The study day changes on an untouched page without a Today-only limit; again with a change | Untouched: read again silently; the ignore date's bound is the new today's date. Changed: no row; the draft stays. |
+| The study day changes while a read is in progress | The page reads again once that read lands. |
+| A This-deck new limit and a Today-only new limit for a future day; pick Use Preset Value; save | `new_limit` removed; the future Today-only limit unchanged byte for byte. |
+| Edit Learning steps on New Cards and New Cards per Day on the main page; save; undo | One save and one "Deck Options" step writing both; undo restores both. |
+| `5x` in Learning steps, committed | `step_malformed` under the row; the New Cards row shows the error symbol; Save disabled; the status row "Correct the errors to save." |
+| A refusal whose issues all name fields no row shows (a test double, for example on `cap_answer_time_to_secs`) | The alert "Some options are not valid, so nothing was saved."; nothing written; the draft kept. |
+| A kept This-deck new limit of 50, preset reviews 200; a kept deck desired retention of 0.75; untouched page | `reviews_below_ten_times_new` under Maximum Reviews per Day; `retention_low` under Desired Retention (kept values count, O17.3). |
+| Toggle Load balancer; save | Only `loadBalancerEnabled` written (O7.2 step 7). |
+| Ignore cards reviewed before: turn on, then off, on a preset storing the empty text, then on one storing `1970-01-01` | On: today's date and the count line. Off: the empty text, then `1970-01-01` again; no unsaved change for either preset. |
+| Empty Seconds to show question for | 0 stored; the field shows "Off"; the Auto Advance summary follows. |
+| Compact width: pick a choice on a choice page | The checkmark moves; the page stays; the row's secondary text follows. |
+| Changed elsewhere: Reload; again with Keep Editing, then Save | While the row shows: Save disabled, no save-unavailable row. Reload: the new snapshot, the draft lost. Keep Editing: the row hidden; Save enabled when the usual conditions pass, else the save-unavailable row (for example, an O4 error or sync running); Save writes the page's edits over the fresh read. |
+| A deck whose preset is missing; untouched, then one change and Save | Untouched: the preset footer adds the missing-preset sentence, and Save is disabled. After the change, the save assigns the selected preset. |
+| A This-deck limit of 5; edit to 8, Use Preset Value, then This deck only | The row starts from 8, the draft's earlier This-deck value. |

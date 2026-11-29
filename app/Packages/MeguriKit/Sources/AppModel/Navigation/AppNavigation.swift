@@ -270,12 +270,14 @@ public final class AppNavigation {
     }
 
     /// N20.9: back from Deck Options to its deck page, once.
-    /// Pops the Deck Options page from whichever stack holds it, so a draft
-    /// that ends while another section is current leaves no stale page.
+    /// Pops the Deck Options page, with any of its section and choice pages
+    /// above it, from whichever stack holds it, so a draft that ends while
+    /// another section is current leaves no stale page.
     public func popDeckOptions(_ deck: DeckID) {
         for (stack, path) in paths {
-            guard case .deckOptions(deck)? = path.last else { continue }
-            setPath(Array(path.dropLast()), for: stack)
+            guard let index = path.lastIndex(of: .deckOptions(deck)),
+                  path[(index + 1)...].allSatisfy({ $0.isDeckOptionsPage(of: deck) }) else { continue }
+            setPath(Array(path[..<index]), for: stack)
         }
     }
 
@@ -684,5 +686,15 @@ private struct NavigationScrollPosition<ID: Hashable & Sendable>: ViewModifier {
                     position.scrollTo(edge: .top)
                 }
             }
+    }
+}
+
+extension Destination {
+    /// A section or choice page of the deck's Deck Options page.
+    nonisolated func isDeckOptionsPage(of deck: DeckID) -> Bool {
+        switch self {
+        case .deckOptionsSection(deck, _), .deckOptionsChoice(deck, _): true
+        default: false
+        }
     }
 }

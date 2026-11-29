@@ -4166,6 +4166,26 @@
           }
         }
       }
+    },
+    "browse.inspector.preview.editMasks": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Masks"
+          }
+        }
+      }
+    },
+    "browse.inspector.preview.editMasks.help": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Masks (⌥⇧⌘M)"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

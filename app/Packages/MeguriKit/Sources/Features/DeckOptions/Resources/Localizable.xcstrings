@@ -1,12 +1,192 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "deckOptions.answerAction.answerAgain": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer Again"
+          }
+        }
+      }
+    },
+    "deckOptions.answerAction.answerGood": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer Good"
+          }
+        }
+      }
+    },
+    "deckOptions.answerAction.answerHard": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer Hard"
+          }
+        }
+      }
+    },
+    "deckOptions.answerAction.buryCard": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bury Card"
+          }
+        }
+      }
+    },
+    "deckOptions.answerAction.showReminder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Reminder"
+          }
+        }
+      }
+    },
+    "deckOptions.back": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back"
+          }
+        }
+      }
+    },
+    "deckOptions.blocked.collection": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the collection to be ready."
+          }
+        }
+      }
+    },
+    "deckOptions.blocked.errors": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Correct the errors to save."
+          }
+        }
+      }
+    },
+    "deckOptions.blocked.export": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the export to finish."
+          }
+        }
+      }
+    },
+    "deckOptions.blocked.otherChange": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for another change to finish."
+          }
+        }
+      }
+    },
+    "deckOptions.blocked.review": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the review to end."
+          }
+        }
+      }
+    },
+    "deckOptions.blocked.sync": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for sync to finish."
+          }
+        }
+      }
+    },
+    "deckOptions.blocked.transfer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the transfer to finish."
+          }
+        }
+      }
+    },
+    "deckOptions.blocked.undo": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for Undo to finish."
+          }
+        }
+      }
+    },
+    "deckOptions.burying.footer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Siblings are other cards made from the same note. A buried sibling returns the next day."
+          }
+        }
+      }
+    },
     "deckOptions.cancel": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Cancel"
+          }
+        }
+      }
+    },
+    "deckOptions.changed.keepEditing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Editing"
+          }
+        }
+      }
+    },
+    "deckOptions.changed.reload": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reload"
+          }
+        }
+      }
+    },
+    "deckOptions.changed.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These options were changed elsewhere."
           }
         }
       }
@@ -37,26 +217,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Discard changes?"
-          }
-        }
-      }
-    },
-    "deckOptions.disclosure.collapsed": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Collapsed"
-          }
-        }
-      }
-    },
-    "deckOptions.disclosure.expanded": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Expanded"
           }
         }
       }
@@ -131,12 +291,112 @@
         }
       }
     },
+    "deckOptions.global": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Global"
+          }
+        }
+      }
+    },
+    "deckOptions.help.answerAction": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sets what happens when the time to show the answer is up."
+          }
+        }
+      }
+    },
+    "deckOptions.help.answerAction.answerAgain": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answers Again and moves to the next card."
+          }
+        }
+      }
+    },
+    "deckOptions.help.answerAction.answerGood": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answers Good and moves to the next card."
+          }
+        }
+      }
+    },
+    "deckOptions.help.answerAction.answerHard": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answers Hard and moves to the next card."
+          }
+        }
+      }
+    },
+    "deckOptions.help.answerAction.buryCard": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buries the card until tomorrow and moves to the next card."
+          }
+        }
+      }
+    },
+    "deckOptions.help.answerAction.showReminder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows a reminder and waits for you to answer."
+          }
+        }
+      }
+    },
     "deckOptions.help.choice %@ %@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "%1$@: %2$@"
+          }
+        }
+      }
+    },
+    "deckOptions.help.insertOrder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sets the order that new cards get when they are added."
+          }
+        }
+      }
+    },
+    "deckOptions.help.insertOrder.random": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New cards are put in a random order."
+          }
+        }
+      }
+    },
+    "deckOptions.help.insertOrder.sequential": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New cards keep the order in which they were added."
           }
         }
       }
@@ -187,6 +447,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Help: %@"
+          }
+        }
+      }
+    },
+    "deckOptions.help.leechAction": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sets what happens to a card once you have forgotten it as many times as the leech threshold."
+          }
+        }
+      }
+    },
+    "deckOptions.help.leechAction.suspend": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tags the note as a leech and suspends the card, so it leaves your reviews."
+          }
+        }
+      }
+    },
+    "deckOptions.help.leechAction.tagOnly": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tags the note as a leech and keeps the card in your reviews."
           }
         }
       }
@@ -361,6 +651,36 @@
         }
       }
     },
+    "deckOptions.help.questionAction": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sets what happens when the time to show the question is up."
+          }
+        }
+      }
+    },
+    "deckOptions.help.questionAction.showAnswer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turns the card over to its answer."
+          }
+        }
+      }
+    },
+    "deckOptions.help.questionAction.showReminder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows a reminder and waits for you."
+          }
+        }
+      }
+    },
     "deckOptions.help.reviewOrder": {
       "localizations": {
         "en": {
@@ -501,6 +821,128 @@
         }
       }
     },
+    "deckOptions.ignoreCount": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@cards@"
+          },
+          "substitutions": {
+            "cards": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%1$@ of %3$@ card included"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%1$@ of %3$@ cards included"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "deckOptions.ignoreDate": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Date"
+          }
+        }
+      }
+    },
+    "deckOptions.insertOrder.footer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When you save a new insertion order, the new cards of every deck that uses this preset are sorted again."
+          }
+        }
+      }
+    },
+    "deckOptions.insertOrder.random": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Random"
+          }
+        }
+      }
+    },
+    "deckOptions.insertOrder.sequential": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sequential (oldest cards first)"
+          }
+        }
+      }
+    },
+    "deckOptions.issue.dateInFuture": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose today or an earlier date."
+          }
+        }
+      }
+    },
+    "deckOptions.issue.invalidChoice": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose one of the listed options."
+          }
+        }
+      }
+    },
+    "deckOptions.issue.invalidDate": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a valid date."
+          }
+        }
+      }
+    },
+    "deckOptions.issue.maxIntervalShort": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A short maximum interval brings cards back more often than needed."
+          }
+        }
+      }
+    },
+    "deckOptions.issue.maxIntervalShort.strong": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A maximum interval this short brings cards back much more often than needed."
+          }
+        }
+      }
+    },
     "deckOptions.issue.notWhole": {
       "localizations": {
         "en": {
@@ -577,6 +1019,76 @@
           "stringUnit": {
             "state": "translated",
             "value": "Use %@ or more reviews per day to keep up with your new cards."
+          }
+        }
+      }
+    },
+    "deckOptions.issue.stepMalformed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” is not a step. Use a whole number with s, m, h or d, such as 10m."
+          }
+        }
+      }
+    },
+    "deckOptions.issue.stepNegative": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” is not a step: a step can’t be negative."
+          }
+        }
+      }
+    },
+    "deckOptions.issue.stepTooLong": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” is too long for a step."
+          }
+        }
+      }
+    },
+    "deckOptions.issue.stepZero": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” is not a step: a step can’t be zero."
+          }
+        }
+      }
+    },
+    "deckOptions.issue.stepsOneDayOrMore": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A step of a day or more keeps the card in learning until a later day."
+          }
+        }
+      }
+    },
+    "deckOptions.leechAction.suspend": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suspend Card"
+          }
+        }
+      }
+    },
+    "deckOptions.leechAction.tagOnly": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tag Only"
           }
         }
       }
@@ -661,12 +1173,182 @@
         }
       }
     },
+    "deckOptions.option.answerAction": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer action"
+          }
+        }
+      }
+    },
+    "deckOptions.option.applyAllParentLimits": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limits start from top"
+          }
+        }
+      }
+    },
+    "deckOptions.option.buryInterdayLearning": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bury interday learning siblings"
+          }
+        }
+      }
+    },
+    "deckOptions.option.buryNew": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bury new siblings"
+          }
+        }
+      }
+    },
+    "deckOptions.option.buryReviews": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bury review siblings"
+          }
+        }
+      }
+    },
+    "deckOptions.option.disableAutoplay": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Don’t play audio automatically"
+          }
+        }
+      }
+    },
+    "deckOptions.option.global %@ %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ %2$@"
+          }
+        }
+      }
+    },
+    "deckOptions.option.historicalRetention": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Historical retention"
+          }
+        }
+      }
+    },
+    "deckOptions.option.ignoreRevlogsBefore": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignore cards reviewed before"
+          }
+        }
+      }
+    },
+    "deckOptions.option.insertOrder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insertion order"
+          }
+        }
+      }
+    },
     "deckOptions.option.interdayLearningMix": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Interday learning/review order"
+          }
+        }
+      }
+    },
+    "deckOptions.option.learnSteps": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Learning steps"
+          }
+        }
+      }
+    },
+    "deckOptions.option.leechAction": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leech action"
+          }
+        }
+      }
+    },
+    "deckOptions.option.leechThreshold": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leech threshold"
+          }
+        }
+      }
+    },
+    "deckOptions.option.loadBalancer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Load balancer"
+          }
+        }
+      }
+    },
+    "deckOptions.option.maximumInterval": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maximum interval"
+          }
+        }
+      }
+    },
+    "deckOptions.option.minimumLapseInterval": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimum interval"
+          }
+        }
+      }
+    },
+    "deckOptions.option.newCardsIgnoreReviewLimit": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New cards ignore review limit"
           }
         }
       }
@@ -701,12 +1383,72 @@
         }
       }
     },
+    "deckOptions.option.questionAction": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Question action"
+          }
+        }
+      }
+    },
+    "deckOptions.option.relearnSteps": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Relearning steps"
+          }
+        }
+      }
+    },
     "deckOptions.option.reviewOrder": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Review sort order"
+          }
+        }
+      }
+    },
+    "deckOptions.option.secondsToShowAnswer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seconds to show answer for"
+          }
+        }
+      }
+    },
+    "deckOptions.option.secondsToShowQuestion": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seconds to show question for"
+          }
+        }
+      }
+    },
+    "deckOptions.option.skipQuestionWhenReplayingAnswer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip question when replaying answer"
+          }
+        }
+      }
+    },
+    "deckOptions.option.waitForAudio": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wait for audio"
           }
         }
       }
@@ -727,6 +1469,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The preset could not be prepared. Cancel to return to your options."
+          }
+        }
+      }
+    },
+    "deckOptions.preset.missing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This deck’s preset is missing. Saving gives it the selected preset."
           }
         }
       }
@@ -809,6 +1561,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "The preset was prepared, but its options could not be checked. Save to try again."
+          }
+        }
+      }
+    },
+    "deckOptions.questionAction.showAnswer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Answer"
+          }
+        }
+      }
+    },
+    "deckOptions.questionAction.showReminder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Reminder"
           }
         }
       }
@@ -963,6 +1735,16 @@
         }
       }
     },
+    "deckOptions.saveFailed.invalid": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some options are not valid, so nothing was saved."
+          }
+        }
+      }
+    },
     "deckOptions.saveFailed.ok": {
       "localizations": {
         "en": {
@@ -983,12 +1765,234 @@
         }
       }
     },
+    "deckOptions.scope.preset": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preset value"
+          }
+        }
+      }
+    },
+    "deckOptions.scope.thisDeck": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This deck only"
+          }
+        }
+      }
+    },
+    "deckOptions.scope.thisDeck.differs": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This deck only · preset is %@"
+          }
+        }
+      }
+    },
+    "deckOptions.scope.todayOnly": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today only"
+          }
+        }
+      }
+    },
+    "deckOptions.scope.todayOnly.differs": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today only · preset is %@"
+          }
+        }
+      }
+    },
+    "deckOptions.scope.usePreset": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Preset Value (%@)"
+          }
+        }
+      }
+    },
+    "deckOptions.scope.useThisDeck": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This deck only"
+          }
+        }
+      }
+    },
+    "deckOptions.seconds.off": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        }
+      }
+    },
+    "deckOptions.section.advanced": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Advanced"
+          }
+        }
+      }
+    },
+    "deckOptions.section.audio": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio"
+          }
+        }
+      }
+    },
+    "deckOptions.section.autoAdvance": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto Advance"
+          }
+        }
+      }
+    },
+    "deckOptions.section.burying": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Burying"
+          }
+        }
+      }
+    },
     "deckOptions.section.displayOrder": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Display Order"
+          }
+        }
+      }
+    },
+    "deckOptions.section.lapses": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lapses"
+          }
+        }
+      }
+    },
+    "deckOptions.section.newCards": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Cards"
+          }
+        }
+      }
+    },
+    "deckOptions.summary.days": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@days@"
+          },
+          "substitutions": {
+            "days": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%2$@ day"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%2$@ days"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "deckOptions.summary.hasError": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contains an error"
+          }
+        }
+      }
+    },
+    "deckOptions.summary.none": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None"
+          }
+        }
+      }
+    },
+    "deckOptions.summary.off": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        }
+      }
+    },
+    "deckOptions.summary.on": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On"
+          }
+        }
+      }
+    },
+    "deckOptions.summary.some": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some"
           }
         }
       }
@@ -1069,26 +2073,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "New Cards per Day"
-          }
-        }
-      }
-    },
-    "deckOptions.v1.ownLimits": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This deck has its own limits, which stay in force."
-          }
-        }
-      }
-    },
-    "deckOptions.v1.ownRetention": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This deck has its own desired retention, which stays in force."
           }
         }
       }

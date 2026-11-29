@@ -558,7 +558,9 @@ screens:
       undo and redo, card mode, zoom and actions. Below it are the filename, mask and card
       counts, and Change Image. An empty Image field offers image sources. The canvas
       grows with the window. The window's existing title, note type, deck and bottom
-      actions keep their positions.
+      actions keep their positions. In the Mac Browse inspector (chosen 2026-11-29), a
+      pencil toggle at the end of the Preview header swaps the rendered card for the mask
+      canvas and one tool row; the fields and tags stay visible and editable below the split.
 
   - id: browse.browser
     title: Browser
@@ -849,24 +851,27 @@ screens:
     variants: full
     references: [grouped-form, sheet-form, confirmation-dialog]
     purpose: >-
-      First version (native-interface-contract N20.9, sched/deck-options O17; decided 2026-11-20):
-      one grouped page pushed in place of the deck page, titled "Deck Options": Preset (a menu,
-      footer "Used by N decks. Changes apply to all of them." or "Used by this deck only."), Daily
-      Limits (New Cards per Day, Maximum Reviews per Day; the preset's values, no tabs) and Memory
-      (Desired Retention, footer "How likely you are to remember a card when it comes back."); Save
-      is the confirmation action (⌘S); leaving with a change asks "Discard changes?". Extended
-      2026-11-25 at the user's request: Display Order's five native preset pickers (O3, exact K3/K5
-      labels and order) beneath Memory. New Preset… beside Preset opens native name entry and stages
-      core built-in defaults; Save creates all staged presets and assigns the currently selected
-      preset to this deck in one operation, Discard creates nothing. Changed 2026-11-27 (Antoine in
-      chat, N20.9): no Advanced wrapper and no gathering footer; one grouped box whose first row is
-      the collapsed "Display Order" disclosure (leading chevron, collapsed each time the page opens)
-      and whose further rows are the five pickers, each with a small info.circle help button after
-      its label that opens Meguri's help (the row's name, what it does, one line per choice: a
-      popover on Mac and at regular width, a sheet at compact width). Later Advanced sections each
-      get their own collapsed box. No clone, rename, delete, tabs or restore-default controls yet,
-      and help only on the five Display Order rows; the rest of this purpose applies as those parts
-      land.
+      Built now (native-interface-contract N20.9, sched/deck-options O17; decided 2026-11-20, extended
+      2026-11-25, changed 2026-11-29 by Antoine's picks 1B 2C 3B 4A, superseding the 2026-11-27 Display
+      Order disclosure box): one grouped page pushed in place of the deck page, titled "Deck Options".
+      Top status rows when they apply (4A): "These options were changed elsewhere." with Reload and Keep
+      Editing, or why Save is unavailable ("Waiting for sync to finish.", "Correct the errors to save."
+      and the others of N20.9). Preset (a menu with New Preset… beside it; footer "Used by N decks.
+      Changes apply to all of them." or "Used by this deck only.", plus the missing-preset sentence),
+      Daily Limits (New Cards per Day, Maximum Reviews per Day) and Memory (Desired Retention, footer
+      "How likely you are to remember a card when it comes back."). 2C: those three rows show the value
+      in force with a small scope menu under the label ("Preset value", "This deck only · preset is 20",
+      "Today only"); its items are "Use Preset Value (20)" and "This deck only"; no Today-only limit can
+      be created and an active one is shown read-only and kept. Then one group of section rows (3B: New
+      Cards, Lapses, Display Order, Burying, Audio, Auto Advance, Advanced), each with a short summary and
+      an error symbol when its page holds an error, pushing its page with O3's options (K3 names, K5
+      choices; Advanced ends with the three Global options). 1B: a choice setting is a navigation row to
+      a checkmarked list with one-line explanations at compact width, a trailing menu picker with its help
+      button on the Mac and at regular width. Save is the main page's confirmation action (⌘↩, and ⌘S
+      through File › Save) and covers every section page in one step; leaving with a change asks "Discard
+      changes?". No clone, rename, delete, Save to All Subdecks, tabs, restore-default controls, two
+      columns or review-time sheet yet; FSRS, Easy Days, SM-2 options, graduating intervals and Timers
+      stay hidden. The rest of this purpose applies as those parts land.
       A normal deck's options: its preset, the Essentials, the Advanced sections and the one undoable
       save (U232: shell, presets and save; U233: Essentials and Daily Limits; U234: the other
       Advanced sections; sched/deck-options O2 to O9; R730–R753; native-interface-contract N11.9).

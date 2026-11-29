@@ -94,6 +94,7 @@ struct BrowseTable: View {
                 proxy.scrollTo(target.index)
             }
             .onChange(of: focused, initial: true) { _, focused in results.tableFocused = focused }
+            .onChange(of: results.tableFocusRequest) { focused = true }
             .onAppear {
                 // V1: back at the row it showed when Browse was left; else at the
                 // row a new list brought into view.

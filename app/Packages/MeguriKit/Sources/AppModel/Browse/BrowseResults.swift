@@ -102,6 +102,10 @@ public final class BrowseResults {
     public private(set) var scrollTarget: ScrollTarget?
     /// The table has the keyboard focus: ⌘⌫ is Note › Delete then (N21.8).
     public var tableFocused = false
+    /// A new value moves the keyboard focus to the table (the inspector's
+    /// image occlusion Preview hands it back there, N21.4).
+    public private(set) var tableFocusRequest = 0
+    public func requestTableFocus() { tableFocusRequest &+= 1 }
     @ObservationIgnored private var scrollSerial: UInt64 = 0
 
     public var content: Content {

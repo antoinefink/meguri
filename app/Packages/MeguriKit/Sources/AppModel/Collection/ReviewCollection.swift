@@ -15,7 +15,12 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     #if DEBUG
     public private(set) var openFailureDiagnosticValue: String?
     #endif
-    public private(set) var generation: UInt64 = 0
+    public private(set) var generation: UInt64 = 0 {
+        // A Deck Options draft can save only in the generation it read (O17):
+        // wherever the generation is replaced, its page ends rather than
+        // staying open with a Save that can never be admitted.
+        didSet { if generation != oldValue { deckOptionsOwner?.invalidate() } }
+    }
     public private(set) var decks: [CountedDeckNode] = [] {
         // A write changes the tree's counts or names: Edit › Undo's step may have changed.
         didSet {
@@ -188,6 +193,16 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     public private(set) var deferredSuspend: UInt64?
     public private(set) var foreground = true
     public private(set) var resuming = false
+    /// Counts `setForeground` calls, so a lifecycle task ends only its own `resuming`.
+    @ObservationIgnored private var resumeRequest: UInt64 = 0
+    /// After a thrown resume too: admissions then meet the core's own
+    /// refusals, rather than a flag that never clears.
+    private func endResuming(_ request: UInt64) {
+        if request == resumeRequest, foreground { resuming = false }
+    }
+    /// This foreground return's collection resume and lifecycle read succeeded
+    /// (the review resumed too); sync and the opening backup may still run.
+    private var localResumeDone = false
     /// Tests may substitute the journal query; production uses CoreBridge.
     @ObservationIgnored
     public var loadMediaIndex: @MainActor () async throws -> MediaNameSnapshot
@@ -472,6 +487,20 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     var deckOptionsAllowed: Bool {
         deckNamesAllowed(host: .main, route: nil) && deckNamesOwner?.busy != true
     }
+    /// 4A: why `deckOptionsAllowed` is false, from the first of
+    /// `deckNamesAllowed`'s conditions that fails, in the person's terms.
+    var deckOptionsSaveBlocker: DeckOptionsSaveBlocker? {
+        guard !deckOptionsAllowed else { return nil }
+        if sync.providerHandoffInProgress || sync.meguriCollectionWorkHeld { return .sync }
+        if !foreground || (resuming && !localResumeDone) || closed || closing { return .collection }
+        if opening || starting || state != .ready { return .collection }
+        guard case .ready(let current) = lifecycle, current == generation else { return .collection }
+        if review != nil || navigation.review != nil { return .review }
+        if undoOwner?.busy == true { return .undo }
+        if exportOwner?.busy == true || exportOwner?.artifact != nil || exportOwner?.providerLease != nil { return .export }
+        if manualOwner?.busy == true || manualOwner?.preview != nil || manualOwner?.mediaPreview != nil { return .transfer }
+        return .otherChange
+    }
 
     var browseMutationBusy: Bool { browseOwner?.tagDeletion.busy == true || browseOwner?.commands.busy == true }
     private var browseOwner: BrowseModel?
@@ -643,7 +672,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     }
     func collectionUndoFailed() { error = "Couldn’t undo or redo that change. Try again." }
     func deckNamesAllowed(host: AppNavigation.SheetHost, route: SheetRoute?, ignoringUndoReservation: Bool = false) -> Bool {
-        guard host == .main, foreground, !resuming, !closed, !closing, !sync.providerHandoffInProgress,
+        guard host == .main, foreground, !resuming || localResumeDone, !closed, !closing, !sync.providerHandoffInProgress,
               !sync.meguriCollectionWorkHeld,
               !opening, !starting, state == .ready,
               case .ready(let current) = lifecycle, current == generation,
@@ -1711,6 +1740,8 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         case .rolledOver, .timeZoneChanged:
             refreshCounts()
             studyWarmup.invalidate()
+            // A Today-only limit the page shows may no longer be in force.
+            if event.generation == generation { deckOptionsOwner?.dayChanged() }
             // Day values (Due Today, Added in Last 7 Days) count another day now.
             browseOwner?.dayChanged()
         case .changes(let changes):
@@ -2845,10 +2876,18 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         let cancelledEditor = active ? nil : cancelPendingEditorReplacement()
         if !active { syncPresentation.cancelStatusHandoff(); meguriSignInPreparationTask?.cancel() }
         resuming = active
+        localResumeDone = false
+        resumeRequest &+= 1
+        let request = resumeRequest
         if !active { review?.beginPause(); day?.pause(); backupTrigger.pauseTimer(); countTimer?.invalidate(); studyWarmup.release() }
         let lease = backgroundLease
         let previous = lifecycleTask
         lifecycleTask = Task {
+            // Every way out of a foreground return ends `resuming`, a thrown
+            // resume included: it gates the deck writers (deckNamesAllowed),
+            // so a stuck flag would leave their Save disabled for good. Only
+            // this request's flag: a later background or foreground owns its own.
+            defer { endResuming(request) }
             await cancelledEditor?.waitForFinish()
             await previous?.value
             if !active {
@@ -2858,7 +2897,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
                 await filteredStudyOwner?.waitForOperation(); await deckNamesOwner?.cancelAndDrain(); await deckOptionsOwner?.cancelAndDrain(); await noteTypesOwner?.cancelAndDrain(); await deckDeletionOwner?.cancelAndDrain(); await manualOwner?.cancelAndDrain(); await entryOwner?.cancelAndDrain(); await exportOwner?.cancelAndDrain(); await deckImportOwner?.cancelAndDrain()
             }
             await openTask?.value
-            guard !closed, state != .unopened else { resuming = false; return }
+            guard !closed, state != .unopened else { return }
             if state == .creationRecovery || backupRecoveryRequired {
                 // There may be no writer to resume/suspend. Preserve the bounded
                 // create error and retained resources until the drained close.
@@ -2866,7 +2905,6 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
                     if !backupRecoveryRequired, case .ready? = try? await collection.lifecycle() { try? await collection.flushForBackground() }
                     _ = await sync.cancelAndDrain()
                 }
-                resuming = false
                 return
             }
             if state == .noFile {
@@ -2876,7 +2914,6 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
                     if active { await sync.foregroundAfterLocalResume() }
                     else { _ = await sync.backgroundAfterLocalFlush(deadlineMilliseconds: backgroundLeaseExpired || lease != backgroundLease ? nil : deadlineMilliseconds) }
                 }
-                resuming = false
                 return
             }
             do {
@@ -2891,10 +2928,15 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
                     }
                     await refreshMedia()
                     if reviewIsActive, resolver != nil { try await review?.resume() }
+                    // The collection and the review are back: the deck writers
+                    // (Deck Options' Save among them) may start again while sync
+                    // and the opening backup still run. Other admissions keep
+                    // waiting for `resuming` to end below, after that maintenance.
+                    if request == resumeRequest { localResumeDone = true }
                     await sync.foregroundAfterLocalResume()
                     if !closing, !backupRecoveryRequired { await backupTrigger.run(.opened) }
                     await addFlowOwner?.resumeInput()
-                    resuming = false
+                    endResuming(request)
                     deferredSuspend = nil
                     #if os(macOS)
                     miningBackgroundGeneration = nil

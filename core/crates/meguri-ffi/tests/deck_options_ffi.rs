@@ -132,8 +132,21 @@ fn keep_leaves_the_deck_values_as_stored_while_the_page_saves_a_preset_value() {
         })
         .unwrap();
     assert!(snapshot.unsaved_changes);
-    // The kept This-deck limit of 50 plays no part in the warnings (O17.1).
-    assert!(editor.validate().unwrap().is_empty());
+    // The kept This-deck limit of 50 is the limit in force, so 10 x 50 against
+    // the preset's 200 reviews warns (O17.1, O4.3); a warning does not refuse
+    // the save.
+    let issues = editor.validate().unwrap();
+    assert_eq!(
+        issues
+            .iter()
+            .map(|i| (i.code, i.severity, i.params.get("expected").cloned()))
+            .collect::<Vec<_>>(),
+        [(
+            OptionIssueCode::ReviewsBelowTenTimesNew,
+            OptionSeverity::Warning,
+            Some("500".to_string())
+        )]
+    );
     assert_eq!(save(&rx, &editor), JobOutcome::Succeeded);
     let snapshot = read(&rx).snapshot().unwrap();
     assert_eq!(value(&snapshot, OptionField::NewLimit), OptionValue::Number { value: 50. });
