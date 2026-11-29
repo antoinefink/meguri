@@ -85,9 +85,10 @@ struct SyncSettingsSections: View {
     }
 }
 
-/// What the person typed into the Meguri Sync sign-in fields. The Settings page
-/// owns it, so a layout change that rebuilds the section keeps the text. The
-/// password leaves it at submission and when the page goes away.
+/// What the person typed into the Meguri Sync sign-in fields. AppNavigation holds
+/// it above the layout switch, so a layout change that rebuilds the section (the
+/// Duo turned between the flat page and the section list) keeps the text. The
+/// password leaves it at submission and when Settings goes away.
 @Observable public final class MeguriSignInDraft {
     public var address = ""
     public var username = ""
@@ -95,7 +96,20 @@ struct SyncSettingsSections: View {
     /// A Sign In made in the fields continues into setup (MP6.3). Kept here, not
     /// in the view, so a layout change between Sign In and setup does not lose it.
     public var setupAfterSignIn = false
+    /// The Settings pages showing the fields now: a layout change shows the next
+    /// page before or just after the last one goes.
+    @ObservationIgnored private var shownPages = 0
     public init() {}
+    public func pageAppeared() { shownPages += 1 }
+    /// Clears the password once no Settings page shows the fields, a moment later,
+    /// so the page a layout change brings in can appear first.
+    public func pageDisappeared() {
+        shownPages = max(0, shownPages - 1)
+        Task { @MainActor [weak self] in
+            guard let self, self.shownPages == 0 else { return }
+            self.password = ""
+        }
+    }
 }
 
 /// The selected service, or Off.

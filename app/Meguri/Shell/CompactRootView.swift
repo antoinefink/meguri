@@ -2,6 +2,7 @@
 import AppModel
 import Browse
 import DesignSystem
+import Settings
 import SwiftUI
 
 /// The tab layout (R3, R18, R19, R23), at compact width: Decks, Statistics,
@@ -21,6 +22,7 @@ struct CompactRootView: View {
     var besideDetail: Bool? = true
     @State private var lastBesideDetail = false
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var isUpright = false
     /// The fold across the opened Duo's Browse, when there is one.
     @State private var browseFold: ClosedRange<CGFloat>?
@@ -83,6 +85,12 @@ struct CompactRootView: View {
         sizeClass == .regular && !isUpright
     }
 
+    /// Unfolded and held wide, Settings shows its sections beside the selected one (N15.1).
+    /// A phone in landscape has a compact height and keeps the flat page.
+    private var settingsBesideSection: Bool {
+        sizeClass == .regular && verticalSizeClass == .regular && !isUpright
+    }
+
     @ViewBuilder private func stack(_ tab: CompactTab) -> some View {
         if tab == .browse {
             features.browseTab(AnyView(browseStack))
@@ -132,6 +140,22 @@ struct CompactRootView: View {
         return compactPathBinding(.browse)
     }
 
+    /// The Settings detail column's path. A section page pushed on the flat page is the
+    /// list's selection here, so this stack leaves it out and keeps it for the flat page.
+    /// As `compactPathBinding`, a write-back of a path it no longer shows is ignored.
+    private func settingsDetailPath() -> Binding<[Destination]> {
+        let displayedPath = navigation.compactPath(.settings)
+        return Binding(get: {
+            let path = navigation.compactPath(.settings)
+            return SettingsSectionList.pushedSection(in: path) == nil ? path : Array(path.dropFirst())
+        }, set: { rest in
+            let path = navigation.compactPath(.settings)
+            guard path == displayedPath else { return }
+            navigation.setCompactPath(SettingsSectionList.pushedSection(in: path) == nil ? rest : [path[0]] + rest,
+                                      for: .settings)
+        })
+    }
+
     /// A tab's stack path, ignoring SwiftUI's write-back of a path it no longer shows.
     private func compactPathBinding(_ tab: CompactTab) -> Binding<[Destination]> {
         let displayedPath = navigation.compactPath(tab)
@@ -143,7 +167,25 @@ struct CompactRootView: View {
     }
 
     @ViewBuilder private func tabStack(_ tab: CompactTab) -> some View {
-        if tab == .decks, listBesideDetail {
+        if tab == .settings, settingsBesideSection, let sections = features.settingsSections,
+           let sectionDetail = features.settingsSectionDetail {
+            // N15.1 and decisions.md (settings.root, 2026-11-29): the sections in the split
+            // view's sidebar column, the system's sidebar list with its own selection; the
+            // selected section in the detail column, whose stack its value links push on.
+            NavigationSplitView(columnVisibility: .constant(.doubleColumn)) {
+                sections()
+                    .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 320)
+                    .toolbar(removing: .sidebarToggle)
+            } detail: {
+                NavigationStack(path: settingsDetailPath()) {
+                    sectionDetail()
+                        .navigationDestination(for: Destination.self) { destination in
+                            SectionDestinationView(screen: .init(destination), navigation: navigation, features: features)
+                        }
+                }
+            }
+            .navigationSplitViewStyle(.balanced)
+        } else if tab == .decks, listBesideDetail {
             NavigationSplitView(columnVisibility: .constant(.doubleColumn)) {
                 decksList
                     .navigationSplitViewColumnWidth(min: 280, ideal: 475, max: 475)

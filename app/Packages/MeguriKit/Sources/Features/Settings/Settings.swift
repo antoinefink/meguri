@@ -4,22 +4,20 @@ import DesignSystem
 import SwiftUI
 
 /// N15.1: Settings is one flat page, a grouped form with Sync then Collection.
-/// Where there is room beside it (an unfolded iPhone held wide), the sections
-/// are a list next to the selected section, as in the system's Settings.
+/// Where there is room beside it (an unfolded iPhone held wide), the shell shows
+/// `SettingsSectionList` beside `SettingsSectionDetail` instead, as in the
+/// system's Settings.
 public struct SettingsView: View {
     private let collection: ReviewCollection
     #if !os(macOS)
     @Environment(\.shellLayout) private var shellLayout
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @AppStorage("settings.selectedSection") private var selectedSection = "accountSync"
-    /// Wider than tall, measured without the keyboard: a focused field must not change the layout.
-    @State private var wide = false
     #endif
-    @State private var draft = MeguriSignInDraft()
+    /// Held above the layout switch, so turning the Duo keeps what was typed.
+    private var draft: MeguriSignInDraft { collection.navigation.featureState { MeguriSignInDraft() } }
     public init(collection: ReviewCollection) { self.collection = collection }
     public var body: some View {
-        content
+        flat
             .navigationTitle(Text("Settings", bundle: .module))
             #if !os(macOS)
             // As the Decks tab's root (N14.8).
@@ -27,60 +25,15 @@ public struct SettingsView: View {
             #endif
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("settings.root.content")
-            .onDisappear { draft.password = "" }
+            .onAppear { draft.pageAppeared() }
+            .onDisappear { draft.pageDisappeared() }
             #if !os(macOS)
-            .background {
-                GeometryReader { proxy in
-                    Color.clear.onChange(of: proxy.size, initial: true) { _, size in wide = size.width > size.height }
-                }
-                .ignoresSafeArea(.keyboard)
+            .onAppear { SettingsSectionList.consumeSyncRequest(collection) { selectedSection = $0 } }
+            .onChange(of: collection.syncPresentation.settingsRequest) { _, _ in
+                SettingsSectionList.consumeSyncRequest(collection) { selectedSection = $0 }
             }
-            .onAppear(perform: consumeSyncRequest)
-            .onChange(of: collection.syncPresentation.settingsRequest) { _, _ in consumeSyncRequest() }
             #endif
     }
-    @ViewBuilder private var content: some View {
-        #if os(macOS)
-        flat
-        #else
-        // The tab layout at regular width and height, wider than tall: an unfolded
-        // iPhone held wide. A phone in landscape has a compact height and stays flat.
-        GeometryReader { proxy in
-            if shellLayout == .compact, sizeClass == .regular, verticalSizeClass == .regular, wide {
-                HStack {
-                    List(selection: Binding<String?>(get: { section }, set: { if let value = $0 { selectedSection = value } })) {
-                        ForEach([SettingsPage.accountSync, .collection, .backups], id: \.self) { page in
-                            SettingsPageLabel(page: page)
-                                .tag(page.rawValue)
-                                .accessibilityIdentifier(page.rowIdentifier)
-                        }
-                    }
-                    .frame(width: proxy.size.width / 3)
-                    // Value links use the shell's stack and AppNavigation, including
-                    // when the window changes between the tab and sidebar layouts.
-                    if section == "backups" { BackupsView(collection: collection) }
-                    else {
-                        Form {
-                            if section == "collection" { SettingsCollectionFilesSection(collection: collection) }
-                            else { SyncSettingsSections(collection: collection, draft: draft) }
-                        }
-                        .formStyle(.grouped)
-                    }
-                }
-                .background(Color(uiColor: .systemGroupedBackground))
-            } else { flat }
-        }
-        #endif
-    }
-    #if !os(macOS)
-    private var section: String { ["collection", "backups"].contains(selectedSection) ? selectedSection : "accountSync" }
-    /// A request to show the Sync section selects it where sections are a list.
-    private func consumeSyncRequest() {
-        guard collection.syncPresentation.settingsRequest != nil else { return }
-        selectedSection = "accountSync"
-        collection.syncPresentation.settingsRequest = nil
-    }
-    #endif
     private var flat: some View {
         Form {
             SyncSettingsSections(collection: collection, draft: draft)
@@ -107,16 +60,152 @@ public struct SettingsView: View {
     }
 }
 
+#if !os(macOS)
+/// The opened Duo held wide (decisions.md, settings.root, 2026-11-29): Settings'
+/// sections in the shell's split view sidebar column. The system's sidebar list
+/// with its own rounded selection, which iOS draws only in that column, and each
+/// section's symbol in a Settings-app icon tile.
+public struct SettingsSectionList: View {
+    private let collection: ReviewCollection
+    @AppStorage("settings.selectedSection") private var selectedSection = "accountSync"
+    public init(collection: ReviewCollection) { self.collection = collection }
+    public var body: some View {
+        List(selection: Binding<String?>(get: { SettingsSectionDetail.section(selectedSection) },
+                                         set: { if let value = $0 { select(value) } })) {
+            ForEach([SettingsPage.accountSync, .collection, .backups], id: \.self) { page in
+                SettingsPageLabel(page: page, tiled: true)
+                    .tag(page.rawValue)
+                    .accessibilityIdentifier(page.rowIdentifier)
+            }
+        }
+        .listStyle(.sidebar)
+        .navigationTitle(Text("Settings", bundle: .module))
+        // The large leading title, as the flat page and the Decks list beside a deck (N14.8).
+        .toolbarTitleDisplayMode(.inlineLarge)
+        .accessibilityIdentifier("settings.root.content")
+        .onAppear {
+            adoptPushedSection()
+            Self.consumeSyncRequest(collection) { select($0) }
+        }
+        .onChange(of: collection.syncPresentation.settingsRequest) { _, _ in
+            Self.consumeSyncRequest(collection) { select($0) }
+        }
+    }
+    /// A section chosen in the list shows from its own root, as in the system's
+    /// Settings: a page pushed in the detail column goes.
+    private func select(_ value: String) {
+        selectedSection = value
+        collection.navigation.setCompactPath([], for: .settings)
+    }
+    /// Turned wide with a section's page pushed on the flat page (Backups): the list
+    /// selects that section, which the detail column shows at its root. The path keeps
+    /// the page (the shell's detail stack leaves it out), so turning tall again shows it.
+    private func adoptPushedSection() {
+        if let page = Self.pushedSection(in: collection.navigation.compactPath(.settings)) {
+            selectedSection = page.rawValue
+        }
+    }
+    /// The section page at the bottom of the Settings path, pushed on the flat page.
+    public static func pushedSection(in path: [Destination]) -> SettingsPage? {
+        guard case let .settingsPage(page)? = path.first, [.accountSync, .collection, .backups].contains(page) else { return nil }
+        return page
+    }
+    /// A request to show the Sync section selects it where sections are a list.
+    static func consumeSyncRequest(_ collection: ReviewCollection, select: (String) -> Void) {
+        guard collection.syncPresentation.settingsRequest != nil else { return }
+        select("accountSync")
+        collection.syncPresentation.settingsRequest = nil
+    }
+}
+
+/// The section selected in `SettingsSectionList`, at the root of the detail
+/// column's stack: its value links push there (AppNavigation's Settings path).
+public struct SettingsSectionDetail: View {
+    private let collection: ReviewCollection
+    @AppStorage("settings.selectedSection") private var selectedSection = "accountSync"
+    /// The flat page's draft, held above the layout switch (`SettingsView`).
+    private var draft: MeguriSignInDraft { collection.navigation.featureState { MeguriSignInDraft() } }
+    public init(collection: ReviewCollection) { self.collection = collection }
+    public var body: some View {
+        Group {
+            switch Self.section(selectedSection) {
+            case "backups": BackupsView(collection: collection)
+            case "collection": Form { SettingsCollectionFilesSection(collection: collection) }.formStyle(.grouped)
+            default: Form { SyncSettingsSections(collection: collection, draft: draft) }.formStyle(.grouped)
+            }
+        }
+        .onAppear { draft.pageAppeared() }
+        .onDisappear { draft.pageDisappeared() }
+    }
+    static func section(_ stored: String) -> String {
+        ["collection", "backups"].contains(stored) ? stored : "accountSync"
+    }
+}
+#endif
+
 struct SettingsPageLabel: View {
     let page: SettingsPage
+    /// The section list beside the selected section on the opened Duo draws each
+    /// symbol in its coloured tile, as the system's Settings does.
+    var tiled = false
     var body: some View {
-        switch page {
-        case .accountSync: Label(SyncText.value("sync.settings.sync.section"), systemImage: "arrow.trianglehead.2.clockwise.rotate.90")
-        case .backups: Label { Text("Backups", bundle: .module) } icon: { Image(systemName: "clock.arrow.circlepath") }
-        case .collection: Label { Text("Collection", bundle: .module) } icon: { Image(systemName: "rectangle.stack") }
-        case .integrations: Label("Integrations", systemImage: "puzzlepiece.extension")
-        case .ankiServer: Label { Text("Anki Server", bundle: .module) } icon: { Image(systemName: "network") }
+        if tiled {
+            // Not a Label: a sidebar draws a Label's icon with vibrancy, which in dark
+            // mode lightens the tile's colour. One element: the row reads its name.
+            HStack {
+                SettingsIconTile(systemImage: symbol, color: tint)
+                title
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            Label { title } icon: { Image(systemName: symbol) }
         }
+    }
+    private var title: Text {
+        switch page {
+        case .accountSync: Text(SyncText.value("sync.settings.sync.section"))
+        case .backups: Text("Backups", bundle: .module)
+        case .collection: Text("Collection", bundle: .module)
+        case .integrations: Text("Integrations")
+        case .ankiServer: Text("Anki Server", bundle: .module)
+        }
+    }
+    private var symbol: String {
+        switch page {
+        case .accountSync: "arrow.trianglehead.2.clockwise.rotate.90"
+        case .backups: "clock.arrow.circlepath"
+        case .collection: "rectangle.stack"
+        case .integrations: "puzzlepiece.extension"
+        case .ankiServer: "network"
+        }
+    }
+    /// Each section's tile colour, from the system palette.
+    private var tint: Color {
+        switch page {
+        case .accountSync: .green
+        case .collection: .orange
+        case .backups, .ankiServer: .gray
+        case .integrations: .blue
+        }
+    }
+}
+
+/// A Settings-app icon tile: the white symbol on a rounded square of the section's
+/// colour. Its side follows the body text size, so the tile grows with Dynamic Type.
+struct SettingsIconTile: View {
+    let systemImage: String
+    let color: Color
+    @ScaledMetric(relativeTo: .body) private var side = 29
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .frame(width: side, height: side)
+            .background(color, in: .rect(cornerRadius: side * 0.24, style: .continuous))
+            // A sidebar's material blends its content vibrantly, which in dark mode
+            // lightens the tile; the system's Settings keeps its tiles' colours.
+            .environment(\.backgroundMaterial, nil)
+            .accessibilityHidden(true)
     }
 }
 
