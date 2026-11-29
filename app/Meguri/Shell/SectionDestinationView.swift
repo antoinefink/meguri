@@ -77,6 +77,9 @@ struct ShellFeatures {
     var settingsPage: (SettingsPage) -> AnyView = { _ in AnyView(EmptyView()) }
     /// N20.9: the Deck Options page pushed on a deck page.
     var deckOptions: (DeckID, AppNavigation) -> AnyView = { _, _ in AnyView(EmptyView()) }
+    /// 3B and 1B: a Deck Options section page, and a choice list at compact width.
+    var deckOptionsSection: (DeckID, DeckOptionsSection) -> AnyView = { _, _ in AnyView(EmptyView()) }
+    var deckOptionsChoice: (DeckID, DeckOptionsPageRow) -> AnyView = { _, _ in AnyView(EmptyView()) }
     /// N22.7: a note type's page pushed over the Note Types list (iPad).
     var noteType: (Int64, AppNavigation) -> AnyView = { _, _ in AnyView(EmptyView()) }
     var tags: () -> AnyView = { AnyView(EmptyView()) }
@@ -183,6 +186,10 @@ struct ShellFeatures {
         features.deckOptions = { deck, navigation in
             AnyView(DeckOptionsPage(model: collection.deckOptions) { navigation.popDeckOptions(deck) })
         }
+        features.deckOptionsSection = { _, section in
+            AnyView(DeckOptionsSectionPage(model: collection.deckOptions, section: section))
+        }
+        features.deckOptionsChoice = { _, row in AnyView(DeckOptionsChoicePage(model: collection.deckOptions, row: row)) }
         features.sidebarDecks = { _ in AnyView(HomeSidebarDecks(collection: collection)) }
         features.sidebarSearch = { list in AnyView(HomeSidebarDeckSearch(collection: collection) { list }) }
         features.sidebarStudy = { item in
@@ -252,6 +259,8 @@ struct SectionDestinationView: View {
         case root(AppSection)
         case deckPage(DeckID)
         case deckOptions(DeckID)
+        case deckOptionsSection(DeckID, DeckOptionsSection)
+        case deckOptionsChoice(DeckID, DeckOptionsPageRow)
         case noteType(Int64)
         case tags
         case settingsPage(SettingsPage)
@@ -261,6 +270,8 @@ struct SectionDestinationView: View {
             switch destination {
             case let .deckPage(deck): self = .deckPage(deck)
             case let .deckOptions(deck): self = .deckOptions(deck)
+            case let .deckOptionsSection(deck, section): self = .deckOptionsSection(deck, section)
+            case let .deckOptionsChoice(deck, row): self = .deckOptionsChoice(deck, row)
             case .noteTypes: self = .root(.noteTypes)
             case .tags: self = .tags
             case .noteType(let id): self = .noteType(id)
@@ -278,6 +289,8 @@ struct SectionDestinationView: View {
         case let .root(section): features.sectionRoot(section, navigation)
         case let .deckPage(deck): features.deckPage(deck, navigation)
         case let .deckOptions(deck): features.deckOptions(deck, navigation)
+        case let .deckOptionsSection(deck, section): features.deckOptionsSection(deck, section)
+        case let .deckOptionsChoice(deck, row): features.deckOptionsChoice(deck, row)
         case let .noteType(id): features.noteType(id, navigation)
         case .tags: features.tags()
         case let .settingsPage(page): features.settingsPage(page)

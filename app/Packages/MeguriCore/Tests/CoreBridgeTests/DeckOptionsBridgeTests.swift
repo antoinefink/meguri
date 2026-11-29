@@ -63,7 +63,8 @@ extension EventTests {
             #expect(kept.keptDeckValues == Set(DeckOptionsEdit.deckValues) && !kept.unsavedChanges)
             let selected = kept.selectedPreset
             _ = try await page.edit(.set(preset: selected, field: .newPerDay, value: .number(15)))
-            #expect(try await page.validate().isEmpty)
+            // The kept This-deck limit of 50 is the value in force: the reviews warn against it (O17).
+            #expect(try await page.validate().map(\.code) == [.reviewsBelowTenTimesNew])
             #expect(try await (try await page.startSave()).value().summary.changes.decks.isEmpty)
             let after = try await (try await options.startRead(deck: 1)).value().snapshot()
             #expect(after.deckValues[.newLimit] == .number(50))
