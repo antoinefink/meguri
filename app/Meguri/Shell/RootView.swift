@@ -117,6 +117,7 @@ struct RootView: View {
         }
         #endif
         #if os(iOS)
+        .modifier(IOSUITransitionDiagnostics(section: navigation.section))
         .onPreferenceChange(DeckNameBesideListKey.self) { deckNameBesideList = $0 }
         #endif
         .modifier(FileIntakeDrop(collection: collection))
