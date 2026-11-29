@@ -336,9 +336,16 @@ public final class DeckOptionsPageModel {
 
     /// 4A: why Save is unavailable while the draft has changes; nil when it is
     /// available, or when another row or a running step already explains it.
+    /// The errors reason holds while an error is shown, also while its
+    /// correction is being typed (Save is then available): the row leaves when
+    /// the correction commits, not under the person's typing, which it would move.
     public var saveBlocker: DeckOptionsSaveBlocker? {
-        guard phase == .editing, hasChanges, !canSave, !changedElsewhere, !addingPreset, !selectingPreset, !namingPreset
+        guard phase == .editing, hasChanges, !changedElsewhere, !addingPreset, !selectingPreset, !namingPreset
         else { return nil }
+        if !presetValidationFailed, issues.contains(where: { $0.severity == .error && ($0.preset == nil || $0.preset == selectedPreset) }) {
+            return .errors
+        }
+        guard !canSave else { return nil }
         if blockingError && !presetValidationFailed { return .errors }
         guard let owner, owner.generation == generation else { return .collection }
         return owner.deckOptionsSaveBlocker ?? .otherChange

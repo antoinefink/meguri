@@ -115,8 +115,11 @@ final class DeckOptionsUITests: XCTestCase {
         try app.bringToFront(bundleIdentifier: bundle)
         let section = element(app, "deckOptions.options.section.displayOrder")
         XCTAssertTrue(section.waitForExistence(timeout: 10) && section.isHittable)
-        XCTAssertTrue(app.staticTexts["Descending retrievability"].exists || app.staticTexts["Due date, then random"].exists,
-                      "The row summarises Review sort order")
+        let reviewLabels = ["Due date, then random", "Due date, then deck", "Deck, then due date", "Ascending intervals",
+                            "Descending intervals", "Easy cards first", "Difficult cards first", "Ascending retrievability",
+                            "Descending retrievability", "Relative overdueness", "Random", "Order added", "Latest added first"]
+        func summary() -> String { [section.label, section.value as? String ?? ""].joined(separator: " ") }
+        XCTAssertTrue(reviewLabels.contains { summary().contains($0) }, "The row summarises Review sort order: \(summary())")
         XCTAssertFalse(app.buttons["deckOptions.options.displayOrder"].exists, "No disclosure remains")
         capture(app, "deck-options-main-page")
         section.click()
@@ -232,7 +235,9 @@ final class DeckOptionsUITests: XCTestCase {
         XCTAssertTrue(back.waitForExistence(timeout: 10))
         back.click()
         XCTAssertTrue(save.waitForExistence(timeout: 10) && waitForEnabled(save), "A pick on a section page enables Save")
-        XCTAssertTrue(app.staticTexts["Descending intervals"].waitForExistence(timeout: 10), "The row's summary follows the pick")
+        XCTAssertTrue(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(block: { _, _ in
+            summary().contains("Descending intervals") }), object: nil)], timeout: 10) == .completed,
+                      "The row's summary follows the pick: \(summary())")
         XCTAssertTrue(element(app, "deckOptions.options.cancel").exists, "Cancel replaces Back while the draft differs")
         let newPreset = app.buttons["deckOptions.options.newPreset"]
         XCTAssertTrue(bringIntoView(newPreset, in: scroll, app: app))

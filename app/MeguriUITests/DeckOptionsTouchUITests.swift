@@ -36,7 +36,7 @@ import XCTest
         // The one Save covers the section page; Cancel replaces Back.
         XCTAssertTrue(wait { save.exists && save.isEnabled }, "A pick on a section page enables Save")
         XCTAssertTrue(element(app, "deckOptions.options.cancel").exists, "Cancel replaces Back while the draft differs")
-        XCTAssertTrue(app.staticTexts["Descending intervals"].exists, "The section row's summary follows the pick")
+        XCTAssertTrue(summary(app, .displayOrder).contains("Descending intervals"), "The section row's summary follows the pick")
         capture(app, prefix + "-changed")
 
         // 2C: This deck only, from the scope menu under the label.
@@ -69,7 +69,7 @@ import XCTest
         XCTAssertTrue(save.waitForNonExistence(timeout: 20), "Save returns to the deck page")
         XCTAssertTrue(element(app, "home.deck.page." + deck).waitForExistence(timeout: 15))
         _ = try openDeckOptions(app, deck: deck)
-        XCTAssertTrue(app.staticTexts["Descending intervals"].waitForExistence(timeout: 10), "The saved order reads back")
+        XCTAssertTrue(wait { self.summary(app, .displayOrder).contains("Descending intervals") }, "The saved order reads back")
         XCTAssertTrue(element(app, "deckOptions.options.scope.newPerDay").label.contains("This deck only"),
                       "The deck's own limit reads back")
         XCTAssertTrue(waitForValue(element(app, "deckOptions.options.option.newPerDay"), "25"))
@@ -142,6 +142,13 @@ import XCTest
         row.tap()
         XCTAssertTrue(element(app, "home.deck.page." + id).waitForExistence(timeout: 15))
         return id
+    }
+
+    private enum Section: String { case displayOrder }
+    /// A section row's label and value: its summary is part of the row's element.
+    private func summary(_ app: XCUIApplication, _ section: Section) -> String {
+        let row = element(app, "deckOptions.options.section." + section.rawValue)
+        return [row.label, row.value as? String ?? ""].joined(separator: " ")
     }
 
     private func back(_ app: XCUIApplication) throws {

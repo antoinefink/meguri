@@ -128,7 +128,8 @@ import Testing
         #expect(!model.canSave)
         // The correction is still in the field: Save commits and validates it first.
         model.fieldText[.desiredRetention] = "85%"
-        #expect(model.canSave)
+        // The errors row stays while the correction is typed, so nothing moves under the typing.
+        #expect(model.canSave && model.saveBlocker == .errors)
         // The page's ⌘S, ⌘↩ and Save may run after the field committed itself
         // (focus left it): the old error still shows until validation, and
         // Save checks only after it.
