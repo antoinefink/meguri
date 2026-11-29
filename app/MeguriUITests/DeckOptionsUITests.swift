@@ -328,7 +328,7 @@ final class DeckOptionsUITests: XCTestCase {
     /// page says what each option does, gives Maximum interval its unit and
     /// puts the three global options under All Decks instead of "Global".
     func testScopeCaptionsAlignAndTheAdvancedPageExplainsItsOptions() throws {
-        let (app, bundle) = try launch(extra: ["-MeguriWindowSize", "large"])
+        let (app, bundle) = try launch(extra: ["-MeguriWindowSize", "large", "-AppleKeyboardUIMode", "3"])
         defer { app.terminate() }
         try app.bringToFront(bundleIdentifier: bundle)
         app.typeKey("o", modifierFlags: [.command, .option])
@@ -348,10 +348,24 @@ final class DeckOptionsUITests: XCTestCase {
             let caption = try XCTUnwrap(inkMinX(scope), row), name = try XCTUnwrap(inkMinX(title), row)
             XCTAssertEqual(caption, name, accuracy: 1.5, "\(row)'s caption is drawn where its label starts")
         }
+        // Full keyboard access: Tab from the first limit's field reaches the next
+        // row's caption, and Space opens its menu (the plain style keeps the menu
+        // in the key loop).
+        try app.bringToFront(bundleIdentifier: bundle)
+        element(app, "deckOptions.options.option.newPerDay").click()
+        app.typeKey("\t", modifierFlags: [])
+        capture(app, "deck-options-scope-keyboard-focus")
+        app.typeKey(" ", modifierFlags: [])
+        let usePreset = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Use Preset Value")).firstMatch
+        XCTAssertTrue(usePreset.waitForExistence(timeout: 10), "Tab and Space reach the caption's menu")
+        capture(app, "deck-options-scope-menu-open")
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        XCTAssertTrue(usePreset.waitForNonExistence(timeout: 10))
         let advancedText = [advanced.label, advanced.value as? String ?? ""].joined(separator: " ")
         XCTAssertFalse(advancedText.contains("day"), "The Advanced row has no summary: \(advancedText)")
         XCTAssertTrue(shows(app, "Advanced"), "The row keeps its name")
 
+        try app.bringToFront(bundleIdentifier: bundle)
         advanced.click()
         let interval = element(app, "deckOptions.options.option.maximumInterval")
         XCTAssertTrue(interval.waitForExistence(timeout: 10), "The Advanced row pushes its page")

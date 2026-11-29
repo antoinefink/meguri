@@ -155,17 +155,25 @@ private struct ScopedNumberRow: View {
             }
             .accessibilityIdentifier("deckOptions.options.scope.\(row.rawValue).thisDeck")
         } label: {
-            Text(verbatim: DeckOptionsStrings.scopeCaption(scope, value: model.value(row), presetValue: model.presetValue(row),
-                                                           kind: row.kind, locale: locale))
+            let caption = Text(verbatim: DeckOptionsStrings.scopeCaption(scope, value: model.value(row),
+                presetValue: model.presetValue(row), kind: row.kind, locale: locale))
+            #if os(macOS)
+            // Exception (N20.9): the plain style draws no menu indicator, so the
+            // label carries the chevron a borderless pop-up button shows.
+            HStack(spacing: Spacing.xxSmall) {
+                caption
+                Image(systemName: "chevron.down").imageScale(.small).fontWeight(.semibold).accessibilityHidden(true)
+            }
+            #else
+            caption
+            #endif
         }
         .menuStyle(.button)
         #if os(macOS)
         // The caption starts on the label's leading edge. A borderless pop-up
         // button insets its title from its frame (owner, 2026-11-29: "Not fully
-        // aligned to the left"); the plain style draws the label as it is, with
-        // the system's menu indicator after it.
+        // aligned to the left"); the plain style draws the label where it is.
         .buttonStyle(.plain)
-        .menuIndicator(.visible)
         #else
         .buttonStyle(.borderless)
         #endif
