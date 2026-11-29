@@ -1,8 +1,15 @@
-#if os(macOS)
 import AppModel
 import CoreBridge
 import DesignSystem
 import SwiftUI
+
+/// Filter's kinds, in Filter By's order (T12.1), for the Mac's filter bar and the touch one.
+enum BrowseFilterKinds {
+    static let all: [FilterSection] = [.decks, .tags, .notetypes, .cardTypes, .cardState, .flag, .due, .added, .edited,
+                                       .studied, .fields]
+}
+
+#if os(macOS)
 
 /// The filter bar (N21.2 of 2026-11-24; `search/filter-tokens` T1, T10): the
 /// query's tokens in their order, each a menu button with T10's menu, across
@@ -16,10 +23,6 @@ import SwiftUI
 /// prompt and its suggestions stay the system's.
 struct BrowseFilterBar: View {
     let model: BrowseModel
-
-    /// Filter's kinds, in Filter By's order (T12.1).
-    private static let kinds: [FilterSection] = [.decks, .tags, .notetypes, .cardTypes, .cardState, .flag, .due, .added, .edited,
-                                                 .studied, .fields]
 
     var body: some View {
         if !model.query.tokens.isEmpty {
@@ -52,7 +55,7 @@ struct BrowseFilterBar: View {
 
     private var addMenu: some View {
         Menu {
-            ForEach(Self.kinds, id: \.self) { section in
+            ForEach(BrowseFilterKinds.all, id: \.self) { section in
                 Button { model.startFilter(section) } label: {
                     Label { Text(verbatim: BrowseStrings.filterBy(section)) } icon: { Image(systemName: section.symbol) }
                 }
@@ -68,10 +71,12 @@ struct BrowseFilterBar: View {
     }
 }
 
+#endif
+
 /// One token as a menu button: the kind, "is not" after it when negated, then
 /// the values; a flag's colour dot; an advanced token's text. Its menu is the
 /// token's (T10).
-private struct BrowseFilterChip: View {
+struct BrowseFilterChip: View {
     let model: BrowseModel
     let index: Int
     let token: FilterToken
@@ -128,6 +133,7 @@ private struct BrowseFilterChip: View {
     }
 }
 
+#if os(macOS)
 /// Lays its subviews out leading to trailing and onto a new line when the
 /// width is used up; each line's views share its vertical centre.
 private struct FlowLayout: Layout {

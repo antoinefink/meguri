@@ -20,6 +20,9 @@ public struct BrowseView: View {
     private let addNote: () -> Void
     private let editNoteType: (Int64) -> Void
     private let addMenu: AnyView?
+    private let openNote: () -> Void
+    private let showNoteTypes: () -> Void
+    private let undo: AnyView?
     @Environment(\.locale) private var locale
     @Environment(\.timeZone) private var timeZone
     @Environment(\.appClock) private var clock
@@ -27,13 +30,19 @@ public struct BrowseView: View {
 
     /// `addNote` opens Add (the empty collection's action); `editNoteType`
     /// opens Note Types on a type (V2.2, `notetypes/workspace` W14);
-    /// `addMenu` is round 6's Add menu, for the toolbar (N21.3).
+    /// `addMenu` is round 6's Add menu, for the toolbar (N21.3). Touch
+    /// (N21.10): `openNote` shows the note page of the row just tapped,
+    /// `showNoteTypes` pushes the Note Types list, `undo` is the bar's Undo.
     public init(model: BrowseModel, addNote: @escaping () -> Void = {}, editNoteType: @escaping (Int64) -> Void = { _ in },
-                addMenu: AnyView? = nil) {
+                addMenu: AnyView? = nil, openNote: @escaping () -> Void = {}, showNoteTypes: @escaping () -> Void = {},
+                undo: AnyView? = nil) {
         self.model = model
         self.addNote = addNote
         self.editNoteType = editNoteType
         self.addMenu = addMenu
+        self.openNote = openNote
+        self.showNoteTypes = showNoteTypes
+        self.undo = undo
     }
 
     private var results: BrowseResults { model.results }
@@ -54,30 +63,26 @@ public struct BrowseView: View {
                 // N21.3: the inspector toggle, last.
                 ToolbarItem(placement: .primaryAction) { inspectorToggle }
                 #else
-                ToolbarItem(placement: .principal) { modePicker }
+                BrowseTouchToolbar(model: model, addMenu: addMenu, undo: undo, showNoteTypes: showNoteTypes)
                 #endif
             }
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            // V14.2: Select mode's bar takes the tab bar's place.
+            .toolbar(model.selecting ? .hidden : .automatic, for: .tabBar)
+            #endif
             .browseSearchField(model)
-            .modifier(BrowseCommandFeedback(model: model))
             #if os(macOS)
+            .modifier(BrowseCommandFeedback(model: model))
             .background { BrowseKeys(model: model) }
             #endif
             .onChange(of: formatterKey) { setFormatter() }
             .onAppear {
                 setFormatter()
-                #if os(macOS)
-                if model.inspector.makeRuntime == nil {
-                    // Weak references: the inspector owns this factory and the hosts it makes.
-                    // When it has gone the page edits on, with no media.
-                    model.inspector.makeRuntime = { [weak inspector = model.inspector] draft, current in
-                        let host = try FieldEditorHost(draft: draft, isCurrent: current)
-                        // `browser/inspector` I3: a row change opens the note with no field focused.
-                        host.browsing = true
-                        // Option A: the fields' thumbnails and sound chips.
-                        host.show(media: inspector?.media)
-                        return host
-                    }
-                }
+                model.installFieldEditor()
+                #if os(iOS)
+                // V14.3: the two-line rows read their own columns, never the set's.
+                model.results.rowColumns = BrowseTouchColumns.rows
                 #endif
                 model.appear()
             }
@@ -113,7 +118,10 @@ public struct BrowseView: View {
             }
             .onGeometryChange(for: Double.self) { Double($0.frame(in: .global).maxX) } action: { inspector.widthChanged($0) }
         #else
-        content
+        VStack(spacing: 0) {
+            BrowseTouchFilterBar(model: model)
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
         #endif
     }
 
@@ -133,11 +141,15 @@ public struct BrowseView: View {
     @ViewBuilder private var content: some View {
         switch results.content {
         case .starting, .table:
+            #if os(macOS)
             VStack(spacing: 0) {
                 BrowseTable(model: model)
                 Divider()
                 BrowseStatusLine(model: model, editNoteType: editNoteType)
             }
+            #else
+            BrowseTouchList(model: model, openNote: openNote)
+            #endif
         case .emptyCollection:
             ContentUnavailableView {
                 Label { Text(mode == .notes ? "browse.empty.notes" : "browse.empty.cards", bundle: .module) }
@@ -173,6 +185,7 @@ public struct BrowseView: View {
 
     private var mode: BrowseMode { model.mode }
 
+    #if os(macOS)
     /// V2.1: Cards / Notes.
     private var modePicker: some View {
         Picker(selection: Binding(get: { model.mode }, set: { model.setMode($0) })) {
@@ -186,6 +199,7 @@ public struct BrowseView: View {
         .fixedSize()
         .accessibilityIdentifier("browse.toolbar.mode")
     }
+    #endif
 
     private var formatterKey: String {
         "\(locale.identifier)|\(timeZone.identifier)"
@@ -204,6 +218,22 @@ enum BrowseViewMetrics {
 }
 
 extension BrowseModel {
+    /// The inspector's field editor (V12): the page that shows the note's fields
+    /// as a plain list and edits one when it is clicked or tapped. Installed once.
+    func installFieldEditor() {
+        guard inspector.makeRuntime == nil else { return }
+        // Weak references: the inspector owns this factory and the hosts it makes.
+        // When it has gone the page edits on, with no media.
+        inspector.makeRuntime = { [weak inspector] draft, current in
+            let host = try FieldEditorHost(draft: draft, isCurrent: current)
+            // `browser/inspector` I3: a row change opens the note with no field focused.
+            host.browsing = true
+            // Option A: the fields' thumbnails and sound chips.
+            host.show(media: inspector?.media)
+            return host
+        }
+    }
+
     /// The table's cells take the device's locale and time zone; set before
     /// the first search, so its rows never show unformatted.
     func useFormatter(locale: Locale, timeZone: TimeZone, clock: AppClock) {

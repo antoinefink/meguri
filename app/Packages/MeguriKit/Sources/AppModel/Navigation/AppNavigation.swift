@@ -29,6 +29,10 @@ public final class AppNavigation {
     /// its own root. Only a relaunch in the tab layout hides the page of a
     /// selected deck; leaving the page (Home, a pop) deselects the deck.
     private var showsDeckPage = false
+    /// Whether the Browse tab shows its note page over the list (N21.10). A
+    /// row's tap sets it; the first row selected on its own does not, so the
+    /// opened Duo's default note is never pushed when it folds (V14.1).
+    public private(set) var showsBrowseNote = false
     public enum SheetHost: Equatable { case main, settings }
     private var presentedSheetHost: SheetHost = .main
     public var sheetHost: SheetHost {
@@ -335,7 +339,9 @@ public final class AppNavigation {
             return homeDeckPage.map { [.deckPage($0)] + path(.home) } ?? path(.home)
         case .settings:
             return settingsTabSection == .noteTypes ? [.noteTypes] + path(.noteTypes) : path(.settings)
-        case .browse, .stats:
+        case .browse:
+            return showsBrowseNote ? [.browseNote] + path(.browse) : path(.browse)
+        case .stats:
             return path(tab.section)
         }
     }
@@ -373,9 +379,27 @@ public final class AppNavigation {
             if section.tab == .settings {
                 section = tabSection
             }
-        case .browse, .stats:
+        case .browse:
+            showsBrowseNote = newPath.first == .browseNote
+            setPath(Array(showsBrowseNote ? newPath.dropFirst() : newPath[...]), for: .browse)
+        case .stats:
             setPath(newPath, for: tab.section)
         }
+    }
+
+    /// A row's tap in the Browse tab: its note page shows over the list.
+    public func openBrowseNote() {
+        guard !showsBrowseNote else { return }
+        intentRevision &+= 1
+        showsBrowseNote = true
+    }
+
+    /// Back to Browse's list, as a pop does (its stack goes with it).
+    public func closeBrowseNote() {
+        guard showsBrowseNote else { return }
+        intentRevision &+= 1
+        showsBrowseNote = false
+        setPath([], for: .browse)
     }
 
     /// A tap on a tab. On the selected tab it pops the stack to its root, or,
@@ -467,7 +491,7 @@ public final class AppNavigation {
     public func collectionReplaced(keepingEntrySheet: Bool = false) {
         intentRevision &+= 1
         endReview()
-        selectedDeck = nil; showsDeckPage = false; restoredDeckPagePending = false
+        selectedDeck = nil; showsDeckPage = false; restoredDeckPagePending = false; showsBrowseNote = false
         paths.removeAll(); scrollPositions.removeAll(); featureStates.removeAll()
         browseSearch = ""; section = .home; settingsTabSection = .settings
         if sheet != .manualTransfer, sheet != .backupRestore, !keepingEntrySheet || sheet != .collectionEntry { dismissSheet() }

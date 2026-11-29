@@ -159,10 +159,39 @@ import AppModel
         #expect(AppSection.statisticsShown(on: .phone))
         #expect(AppSection.productSidebar(on: .mac, statistics: true) == [.home, .stats, .browse, .noteTypes])
         #expect(AppSection.productSidebar(on: .pad, statistics: true) == [.home, .stats, .noteTypes, .settings])
-        #expect(AppSection.productSidebar(on: .phone, statistics: false) == [.home, .noteTypes, .settings])
+        // The iPhone and the Duo have Browse's touch layout (N21.10); the iPad's waits for its own.
+        #expect(AppSection.productSidebar(on: .phone, statistics: true) == [.home, .stats, .browse, .noteTypes, .settings])
+        #expect(AppSection.productSidebar(on: .phone, statistics: false) == [.home, .browse, .noteTypes, .settings])
         // The flag off (`-MeguriStatsRollout off`) gives the rows Statistics had joined.
         #expect(AppSection.productSidebar(on: .mac, statistics: false) == [.home, .browse, .noteTypes])
         #expect(AppSection.productSidebar(on: .pad, statistics: false) == [.home, .noteTypes, .settings])
+    }
+
+    /// Browse's note page in the tab layout follows the deck page's pattern: a flag the row's
+    /// tap sets, put in front of the tab's stack, cleared by a pop (N21.10, V14.1).
+    @Test func browsesNotePageIsInFrontOfTheBrowseStackWhileItShows() {
+        let navigation = AppNavigation()
+        navigation.show(.browse)
+        #expect(navigation.compactPath(.browse).isEmpty && !navigation.showsBrowseNote)
+        navigation.openBrowseNote()
+        #expect(navigation.compactPath(.browse) == [.browseNote])
+        navigation.setPath([.noteTypes], for: .browse)
+        #expect(navigation.compactPath(.browse) == [.browseNote, .noteTypes])
+        // A pop off the note page clears it; the rest of the stack goes with it.
+        navigation.setCompactPath([], for: .browse)
+        #expect(!navigation.showsBrowseNote && navigation.compactPath(.browse).isEmpty)
+        // A push written back by the stack shows it again.
+        navigation.setCompactPath([.browseNote], for: .browse)
+        #expect(navigation.showsBrowseNote)
+        navigation.closeBrowseNote()
+        #expect(navigation.compactPath(.browse).isEmpty)
+    }
+
+    @Test func aReplacedCollectionClosesBrowsesNotePage() {
+        let navigation = AppNavigation()
+        navigation.openBrowseNote()
+        navigation.collectionReplaced()
+        #expect(!navigation.showsBrowseNote)
     }
 
     @Test func aNewNavigationOpensOnHomeWithTheSidebarShown() {

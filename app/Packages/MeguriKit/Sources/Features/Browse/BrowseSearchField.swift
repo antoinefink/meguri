@@ -3,30 +3,30 @@ import CoreBridge
 import SwiftUI
 
 /// Browse's search field (U271; N21.2, `search/filter-tokens` T8, T10,
-/// T12, T13): the system's search field in the window toolbar with its
-/// standard prompt and the system's suggestions list in sections. On touch
-/// it holds the query's tokens as the system's search tokens, each with its
-/// menu. On the Mac it holds the text only: the tokens are the filter bar's
-/// (`BrowseFilterBar`, N21.2 of 2026-11-24), since the system fixes the
-/// toolbar field's width and two tokens fill it.
+/// T12, T13): the system's search field with its standard prompt and the
+/// system's suggestions list in sections. It holds the text only: the tokens
+/// are the filter bar's (N21.2 of 2026-11-24 on the Mac; N21.10 of 2026-11-29
+/// on touch), since two tokens fill the field.
 struct BrowseSearchField: ViewModifier {
     let model: BrowseModel
-    /// The toolbar's. On the Mac the principal placement would put the field
+    /// The Mac's: the toolbar's. The principal placement would put the field
     /// after the title and Cards / Notes, wide, but shows no search
     /// suggestions there (VM, 2026-11-23), and T12 needs them: macOS then
-    /// draws the field at the toolbar's trailing end.
+    /// draws the field at the toolbar's trailing end. Touch: always under the
+    /// navigation bar, with the filter bar under it (N21.10), as Home's deck
+    /// search (a toolbar placement would put it at the bottom of an iPhone).
+    #if os(macOS)
     static let placement: SearchFieldPlacement = .toolbar
+    #else
+    static let placement: SearchFieldPlacement = .navigationBarDrawer(displayMode: .always)
+    #endif
     @FocusState private var focused: Bool
     @Environment(\.locale) private var locale
 
-    /// The field's tokens. The Mac's field shows none; the system still hands
-    /// it a suggestion it took as a token, which the model accepts.
+    /// The field's tokens: none; the system still hands it a suggestion it
+    /// took as a token, which the model accepts.
     private var tokens: Binding<[BrowseFieldToken]> {
-        #if os(macOS)
         Binding(get: { [] }, set: { model.acceptFieldTokens($0) })
-        #else
-        Binding(get: { model.fieldTokens }, set: { model.setFieldTokens($0) })
-        #endif
     }
 
     func body(content: Content) -> some View {

@@ -345,6 +345,17 @@ private let expectedBackupsRestorePresentation: InitialPresentation.Style = .she
         return routes.sorted().joined(separator: ", ")
     }()
 
+    /// `-MeguriBrowse`: open, note or select, optionally with a search after a colon; anything else
+    /// refuses the launch.
+    @Test func theBrowseOptionParses() throws {
+        #expect(try TestHooks.LaunchOptions(arguments: []).browse == nil)
+        #expect(try TestHooks.LaunchOptions(arguments: ["-MeguriBrowse", "open"]).browse == .init(screen: .open, search: nil))
+        #expect(try TestHooks.LaunchOptions(arguments: ["-MeguriBrowse", "note:deck:Default"]).browse
+            == .init(screen: .note, search: "deck:Default"))
+        #expect(try TestHooks.LaunchOptions(arguments: ["-MeguriBrowse", "select"]).browse?.screen == .select)
+        #expect(throws: TestHookError.self) { try TestHooks.LaunchOptions(arguments: ["-MeguriBrowse", "table"]) }
+    }
+
     /// `-MeguriStatsRollout` (U296): off, on or open; anything else refuses the launch. Off hides
     /// Statistics, which shows by default on the Mac and the iPad.
     @Test func theStatsRolloutOptionParses() throws {

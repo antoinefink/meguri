@@ -501,6 +501,97 @@ import Testing
         }
     }
 
+    // MARK: The touch list's own columns
+
+    private static let touchColumns: [BrowseMode: [String]] = [.cards: ["noteFld", "answer", "template", "cardDue"],
+                                                               .notes: ["noteFld", "note", "template", "cardDue"]]
+
+    @Test func theTouchListsColumnsAreAskedForWithoutWritingTheSet() async throws {
+        let session = FakeSearchSession()
+        session.results[""] = [1, 2]
+        session.deferredColumns = ["answer"]
+        let backend = FakeBrowseBackend()
+        let results = results(session, backend: backend)
+        results.rowColumns = Self.touchColumns
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.row(at: 1) != nil }
+        #expect(results.list?.columns == ["noteFld", "answer", "template", "cardDue"])
+        #expect(results.row(at: 0)?.cells.count == 4)
+        // The answer is read with the question cells, after the other cells, into its own column.
+        try await until { results.row(at: 0)?.cells[1] == .text("a") }
+        #expect(results.row(at: 0)?.cells[0] == .text("noteFld 1"))
+        #expect(backend.columnChangeSets.isEmpty)
+    }
+
+    @Test func withoutTheTouchColumnsTheSetsColumnsAreShown() async throws {
+        let session = FakeSearchSession()
+        session.results[""] = [1]
+        let results = results(session)
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.list != nil }
+        #expect(results.list?.columns == FakeBrowseBackend.standard.cards)
+    }
+
+    @Test func notesTakeTheTouchListsNotesColumns() async throws {
+        let session = FakeSearchSession()
+        session.results[""] = [10, 11]
+        session.notesOf = [10: 100, 11: 101]
+        let results = results(session)
+        results.rowColumns = Self.touchColumns
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.list != nil }
+        results.setMode(.notes, query: FilterQuery())
+        try await until { results.list?.mode == .notes }
+        #expect(results.list?.columns == ["noteFld", "note", "template", "cardDue"])
+    }
+
+    @Test func theTouchColumnsStayAfterTheSetIsReadAgain() async throws {
+        let session = FakeSearchSession()
+        session.results[""] = [1, 2]
+        let backend = FakeBrowseBackend()
+        let results = results(session, backend: backend)
+        results.rowColumns = Self.touchColumns
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.row(at: 1) != nil }
+        // A whole-collection change reads the set again; the list keeps its own columns.
+        results.changesCommitted(ChangeSet(wholeCollection: true, source: .userUndoable, cards: [], notes: [], notetypes: [],
+                                           decks: [], deckConfigs: [], configKeys: [], tags: [], revlogAdded: [],
+                                           revlogRemoved: [], mediaAdded: [], mediaRemoved: [], skippedIncomingCards: [],
+                                           skippedIncomingNotes: [], skippedIncomingDecks: [], collectionRow: false), seq: 3)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(results.list?.columns == ["noteFld", "answer", "template", "cardDue"])
+    }
+
+    @Test func settingTheTouchColumnsOnAShownListShowsThem() async throws {
+        let session = FakeSearchSession()
+        session.results[""] = [1, 2]
+        let results = results(session)
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.row(at: 1) != nil }
+        results.rowColumns = Self.touchColumns
+        #expect(results.list?.columns == ["noteFld", "answer", "template", "cardDue"])
+    }
+
+    /// V14.3: the note page's Previous and Next stop at either end of the results.
+    @Test func previousAndNextStepThroughTheResultsAndStopAtTheEnds() async throws {
+        let session = FakeSearchSession()
+        session.results[""] = Array(1...10)
+        let results = results(session)
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.list?.count == 10 }
+        results.select([3])
+        results.step(by: 1)
+        #expect(results.currentIndex == 4 && results.selection == [4])
+        results.select([9])
+        #expect(!results.canStep(by: 1) && results.canStep(by: -1))
+        results.step(by: 1)
+        #expect(results.currentIndex == 9)
+        results.select([0])
+        #expect(!results.canStep(by: -1) && results.canStep(by: 1))
+        results.select([])
+        #expect(!results.canStep(by: 1) && !results.canStep(by: -1))
+    }
+
     static func changes(removing card: Int64) -> ChangeSet {
         ChangeSet(wholeCollection: false, source: .userUndoable,
                   cards: [ChangeSet.Card(id: card, noteID: card * 10, change: .removed, memoryStateOnly: false)],
@@ -553,6 +644,9 @@ nonisolated final class FakeSearchSession: BrowseSearching, @unchecked Sendable 
     private var _qaFail = false
     private(set) var qaCalls: Int { get { locked { _qaCalls } } set { locked { _qaCalls = newValue } } }
     private var _qaCalls = 0
+    /// Columns whose cells the rows leave for `qaCells` (Question, Answer: H7).
+    var deferredColumns: Set<String> { get { locked { _deferred } } set { locked { _deferred = newValue } } }
+    private var _deferred: Set<String> = []
     /// Resorts and toggles find their handle gone (H6).
     var forgetsHandles: Bool { get { locked { _forgets } } set { locked { _forgets = newValue } } }
     private var _forgets = false
@@ -663,11 +757,12 @@ nonisolated final class FakeSearchSession: BrowseSearching, @unchecked Sendable 
                 guard Int(index) < entry.ids.count else { return nil }
                 let id = entry.ids[Int(index)]
                 if let error = _errors[id] { return error }
+                let deferred = _deferred
                 return .row(BrowseRow(id: id, noteID: entry.mode == .cards ? note(id) : id,
                                       state: BrowseRowState(flag: 0, marked: false, leech: false, suspended: false,
                                                             buried: false, filtered: false),
                                       tint: .none, font: BrowseFont(name: nil, size: nil), sortFieldRightToLeft: false,
-                                      cells: columns.map { .text("\($0) \(id)") }))
+                                      cells: columns.map { deferred.contains($0) ? .deferred : .text("\($0) \(id)") }))
             }
         }
     }

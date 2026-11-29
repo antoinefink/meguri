@@ -152,6 +152,8 @@ struct BrowseInspectorPane: View {
     }
 }
 
+#endif
+
 /// N21.5: several rows: the title, one secondary line, then V8's commands as
 /// plain buttons in one column, each with its key at the trailing edge,
 /// grouped as the row's context menu groups them, Delete last in red.
@@ -237,12 +239,7 @@ struct BrowseSelectionSummaryView: View {
         Menu {
             ForEach(Array(UInt8(0)...7), id: \.self) { flag in
                 Button { commands.perform(.flag(flag)) } label: {
-                    if flag == 0 {
-                        Text(verbatim: BrowseCommandText.flag(0, names: model.flagNames, locale: locale))
-                    } else {
-                        Label { Text(verbatim: BrowseCommandText.flag(flag, names: model.flagNames, locale: locale)) }
-                            icon: { BrowseFlagSymbol(flag: flag) }
-                    }
+                    BrowseFlagLabel(flag: flag, names: model.flagNames, locale: locale)
                 }
                 .disabled(!commands.state(.flag(flag)).enabled)
                 if flag == 0 { Divider() }
@@ -263,7 +260,6 @@ struct BrowseSelectionSummaryView: View {
     }
 }
 
-#endif
 
 /// The identifiers of the commands' controls (`browse.<place>.<command>`).
 enum BrowseCommandIdentifier {

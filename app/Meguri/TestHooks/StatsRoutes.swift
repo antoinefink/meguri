@@ -212,7 +212,7 @@ extension TestHooks {
             features.nativeMacWorkspace = true
             features.availableSections = [.home, .stats, .browse, .noteTypes]
             #else
-            features.availableSections = [.home, .stats, .noteTypes, .settings]
+            features.availableSections = AppSection.productSidebar(on: .current, statistics: true)
             #endif
             features.statsPage = statsPage
             features.sidebarDecks = { _ in AnyView(HomeSidebarPreview.decks(StatsSampleService.decks, selection: nil)) }

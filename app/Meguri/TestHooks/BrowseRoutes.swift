@@ -78,8 +78,13 @@ extension TestHooks {
             features.sidebarDecks = { _ in AnyView(HomeSidebarPreview.decks(selection: nil)) }
             let placeholder = features.sectionRoot
             features.sectionRoot = { section, navigation in
-                section == .browse ? AnyView(BrowseView(model: model)) : placeholder(section, navigation)
+                section == .browse ? AnyView(BrowseView(model: model, openNote: { navigation.openBrowseNote() }))
+                    : placeholder(section, navigation)
             }
+            #if os(iOS)
+            features.browseNote = { navigation in AnyView(BrowseNotePage(model: model, close: { navigation.closeBrowseNote() })) }
+            features.browseTab = { AnyView($0.modifier(BrowseCommandFeedback(model: model))) }
+            #endif
             features.browseSidebar = { navigation, header in
                 AnyView(BrowseSidebar(model: model, decks: HomeSidebarPreview.nodes, deckExpanded: { node in
                     let id = node.id

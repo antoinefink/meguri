@@ -171,6 +171,7 @@ extension TestHooks {
                 case "note": .text(Self.notetypes[(card / 2) % Self.notetypes.count])
                 case "noteTags": .text(Self.tags[(card / 2) % Self.tags.count])
                 case "noteCrt": .dateTime(seconds: seconds(days: -((card / 2 * 7) % 700)))
+                case "question", "answer": .deferred
                 default: .empty
                 }
             }
@@ -188,6 +189,7 @@ extension TestHooks {
                 case "noteTags": .text(Self.tags[note % Self.tags.count])
                 case "noteCrt": .dateTime(seconds: seconds(days: -((note * 7) % 700)))
                 case "deck": .text(Self.deckNames[Self.deck(first)] ?? "Default")
+                case "question", "answer": .deferred
                 default: .empty
                 }
             }
@@ -208,7 +210,14 @@ extension TestHooks {
 
         func qaCells(_ handle: BrowseHandle, revision: UInt64, range: Range<UInt64>, which: BrowseQAWhich) async throws
             -> [BrowseQAResult] {
-            range.map { _ in .cells(question: nil, answer: nil) }
+            guard let entry = state.withLock({ $0.handles[handle.rawValue] }) else { throw BridgeError.browse(.unknownHandle) }
+            return range.map { index in
+                let number = self.number(at: Int(index), in: entry)
+                let first = entry.mode == .cards ? number / 2 * 2 : number * 2
+                let question: ExcerptQuestion? = which == .answer ? nil : .text(sortField(first))
+                let answer: BrowseAnswer? = which == .question ? nil : .text("Back of \(sortField(first))")
+                return .cells(question: question, answer: answer)
+            }
         }
 
         func invalidatedRows(_ handle: BrowseHandle, revision: UInt64, changes: [SequencedChangeSet]) async throws

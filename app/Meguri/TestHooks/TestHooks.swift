@@ -51,6 +51,27 @@ enum TestHooks {
                     StatsHooks.shared.page?.go(to: section)
                 }
             }
+            #if os(iOS)
+            if let browse = options.browse, let collection {
+                // After the app's own launch selection, once the shell starts and the collection reads.
+                Task { @MainActor in
+                    if let search = browse.search { navigation.browseSearch = search }
+                    navigation.select(.section(.browse))
+                    let model = collection.browse
+                    for _ in 0..<300 where (model.results.list?.count ?? 0) == 0 { try? await Task.sleep(for: .milliseconds(100)) }
+                    switch browse.screen {
+                    case .open: break
+                    case .note:
+                        guard (model.results.list?.count ?? 0) > 0 else { break }
+                        model.results.select([0])
+                        navigation.openBrowseNote()
+                    case .select:
+                        model.startSelecting()
+                        model.results.select(Set(0..<min(2, model.results.list?.count ?? 0)))
+                    }
+                }
+            }
+            #endif
             if let render = options.syncRender, let collection {
                 SyncRoutes.showRender(render, over: collection, clock: collection.configuration.clock)
             }

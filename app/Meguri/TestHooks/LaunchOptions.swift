@@ -35,6 +35,7 @@ extension TestHooks {
     /// | `-MeguriHomeSnapshot` | `on` or `off` (default): `on` keeps Home's last read between launches (`HomeSnapshotStore`, N27.2) as a launch with no hook option does; a hook launch otherwise keeps none |
     /// | `-MeguriHomeTrace` | `on` or `off` (default): a strip below the shell gives every Home phase shown since launch, in order (`HomePhase`, N27.1), as `testhooks.home.phases` |
     /// | `-MeguriStatsRollout` | `off`, `on` or `open`: `off` hides Statistics where it shows by default (the Mac, the iPad; U307's part), `on` turns `StatsRollout` on (U296) wherever the app runs, so the sidebar's Statistics row and View › Statistics (⇧⌘S) show; `open` also opens the window on Statistics once the shell starts (captures and performance tests over `-MeguriFixture`); `open:<section>` then scrolls the page to that section (`knowledge`, `reviews`, `cards`, `comingUp`, `answering`, `memory`, `decks`), for Mac captures, which cannot scroll. A `stats/…` route turns it on by itself |
+    /// | `-MeguriBrowse` | iOS only: `open`, `note` or `select`, optionally `:<search>` (`note:deck:Default`): with `-MeguriFixture`, once the shell starts the Browse tab shows that search (or the kept one); `note` then opens the first result's note page, `select` starts Select mode with the first two results selected (captures of the touch Browse screens) |
     /// | `-MeguriSyncRender` | a `SyncCoordinator.RenderState` name (`meguriConnected`, `meguriSyncing`, …), optionally followed by `+justFinished`: with `-MeguriFixture`, once the collection opens the shell shows that synthetic sync status in place of the real one; with a shell route, the shell gets the sync button over that status (captures of the sync button; nothing syncs) |
     struct LaunchOptions: Equatable {
         enum WindowSize: Equatable {
@@ -80,6 +81,14 @@ extension TestHooks {
         var statsRolloutOff = false
         /// The section `open:<section>` scrolls to (a `StatsSectionID` raw value).
         var statsSection: String?
+        /// `-MeguriBrowse`: the touch Browse screen to open over the fixture, and its search.
+        var browse: BrowseOpen?
+
+        struct BrowseOpen: Equatable {
+            enum Screen: String { case open, note, select }
+            var screen: Screen
+            var search: String?
+        }
 
         /// `-MeguriStatsRollout`'s values beyond `off`.
         enum StatsRolloutOption: String, Equatable {
@@ -102,7 +111,7 @@ extension TestHooks {
             "Fixture", "FixtureRunID", "Now", "TimeZone", "Locale", "Animations", "ReduceMotion",
             "ReduceTransparency", "WindowSize", "Appearance", "AnkiConnectPort", "MigakuPort", "SizeClass",
             "Integrations", "Route", "BackgroundLaunch", "ImportSource", "OwnedProviderFixture", "StudyTimings", "SyncRender", "StatsRollout",
-            "HomeSnapshot", "HomeTrace",
+            "HomeSnapshot", "HomeTrace", "Browse",
             "NativeReviewRoot", "NativeReviewCase", "NativeReviewPlatform", "NativeReviewFreezeSHA256", "NativeReviewFreezeBytes",
         ]
 
@@ -283,6 +292,13 @@ extension TestHooks {
                 }
                 statsRollout = option
                 statsSection = parts.count == 2 ? parts[1] : nil
+            }
+            if let value = values["Browse"] {
+                let parts = value.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+                guard let screen = BrowseOpen.Screen(rawValue: parts[0]) else {
+                    throw TestHookError("-MeguriBrowse takes open, note or select, optionally :<search>, got '\(value)'")
+                }
+                browse = BrowseOpen(screen: screen, search: parts.count == 2 ? parts[1] : nil)
             }
             if let value = values["SyncRender"] {
                 let parts = value.split(separator: "+", maxSplits: 1).map(String.init)

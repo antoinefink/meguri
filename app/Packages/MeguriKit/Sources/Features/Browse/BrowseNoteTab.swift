@@ -66,10 +66,10 @@ struct BrowseNoteTab: View {
                         selectionRows
                         Divider().padding(.horizontal)
                         fields
-                        emptyFieldsRow
+                        BrowseEmptyFieldsRow(inspector: inspector, note: note, place: "browse.inspector")
                         Divider().padding(.horizontal)
                         tagsSection
-                        if let failure = note.saveFailure { saveFailure(failure) }
+                        if let failure = note.saveFailure { BrowseSaveFailureLabel(failure: failure, place: "browse.inspector") }
                     }
                 }
                 .coordinateSpace(.named(Self.content))
@@ -114,27 +114,17 @@ struct BrowseNoteTab: View {
         VStack(alignment: .leading, spacing: Spacing.small) {
             HStack(spacing: Spacing.small) {
                 label("browse.inspector.deck")
-                #if os(macOS)
                 // Both controls fill the row to the pane's trailing inset (BrowseFillingPopUp).
+                let decks = inspector.deckChoices(for: note)
                 BrowseFillingPopUp(
-                    items: deckChoices.map { deck in
-                        .init(title: Self.deckName(deck, home: homeDeck(for: deck))) { inspector.chooseDeck(deck.id) }
+                    items: decks.map { deck in
+                        .init(title: inspector.deckName(deck, for: note)) { inspector.chooseDeck(deck.id) }
                     },
-                    selected: deckChoices.firstIndex { $0.id == note.card?.deckId },
+                    selected: decks.firstIndex { $0.id == note.card?.deckId },
                     label: String(localized: "browse.inspector.deck", bundle: .module), identifier: "browse.inspector.deck")
-                #else
-                Picker(selection: Binding(get: { note.card?.deckId ?? 0 }, set: { inspector.chooseDeck($0) })) {
-                    ForEach(deckChoices, id: \.id) { deck in
-                        Text(verbatim: Self.deckName(deck, home: homeDeck(for: deck))).tag(deck.id)
-                    }
-                } label: { Text("browse.inspector.deck", bundle: .module) }
-                .labelsHidden()
-                .accessibilityIdentifier("browse.inspector.deck")
-                #endif
             }
             HStack(spacing: Spacing.small) {
                 label("browse.inspector.type")
-                #if os(macOS)
                 BrowseFillingPopUp(
                     // Choosing another type opens Change Note Type… on this note (U284).
                     items: model.notetypes.filter { $0.id != note.notetype.id }.map { type in
@@ -145,48 +135,11 @@ struct BrowseNoteTab: View {
                     }],
                     pullDownTitle: note.notetype.name,
                     label: String(localized: "browse.inspector.type", bundle: .module), identifier: "browse.inspector.type")
-                #else
-                Menu {
-                    // Choosing another type opens Change Note Type… on this note (U284).
-                    ForEach(model.notetypes.filter { $0.id != note.notetype.id }, id: \.id) { type in
-                        Button {} label: { Text(verbatim: type.name) }.disabled(true)
-                    }
-                    if model.notetypes.count > 1 { Divider() }
-                    Button { model.commands.openNoteType(note.notetype.id) } label: {
-                        Text(verbatim: BrowseCommandText.title(.editNoteType, .of(.editNoteType, facts: nil, available: true), locale: locale))
-                    }
-                    .accessibilityIdentifier("browse.inspector.type.editNoteType")
-                } label: { Text(verbatim: note.notetype.name) }
-                .accessibilityLabel(Text("browse.inspector.type", bundle: .module))
-                .accessibilityIdentifier("browse.inspector.type")
-                #endif
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal)
         .padding(.vertical, Spacing.small)
-    }
-
-    /// Normal decks by name; the card's own deck too when it is a filtered one.
-    private var deckChoices: [DeckNameEntry] {
-        var decks = inspector.decks.filter { !$0.filtered }.sorted { $0.fullName.localizedStandardCompare($1.fullName) == .orderedAscending }
-        if let id = note.card?.deckId, !decks.contains(where: { $0.id == id }) {
-            decks.insert(inspector.deckEntry(id) ?? DeckNameEntry(id: id, fullName: "", filtered: true), at: 0)
-        }
-        return decks
-    }
-
-    private func homeDeck(for deck: DeckNameEntry) -> DeckNameEntry? {
-        guard deck.filtered, let card = note.card, card.deckId == deck.id, card.originalDeckId != 0 else { return nil }
-        return inspector.deckEntry(card.originalDeckId)
-    }
-
-    /// V5.1's words: the path joined with " › "; a filtered deck with its
-    /// home deck's last component in brackets.
-    static func deckName(_ deck: DeckNameEntry, home: DeckNameEntry?) -> String {
-        let path = deck.fullName.components(separatedBy: "::").joined(separator: " › ")
-        guard let home, let last = home.fullName.components(separatedBy: "::").last else { return path }
-        return "\(path) (\(last))"
     }
 
     // MARK: Fields
@@ -200,28 +153,6 @@ struct BrowseNoteTab: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: max(BrowseInspectorMetrics.fieldsMinimum, host.contentHeight))
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.content)).minY } action: { fieldsTop = $0 }
-        }
-    }
-
-    /// V12: "<e> Empty Fields", a disclosure; open, every field shows.
-    @ViewBuilder private var emptyFieldsRow: some View {
-        if !note.emptyFields.isEmpty {
-            let open = inspector.emptyFieldsOpen(note.notetype.id)
-            Button { inspector.setEmptyFieldsOpen(!open) } label: {
-                Label {
-                    Text(verbatim: BrowseInspectorText.counted("browse.inspector.emptyFields", UInt64(note.emptyFields.count), locale: locale))
-                } icon: {
-                    Image(systemName: "chevron.right").rotationEffect(.degrees(open ? 90 : 0)).imageScale(.small)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal)
-            .padding(.vertical, Spacing.xSmall)
-            .accessibilityValue(Text(verbatim: open ? "expanded" : "collapsed"))
-            .accessibilityIdentifier("browse.inspector.emptyFields")
         }
     }
 
@@ -250,20 +181,6 @@ struct BrowseNoteTab: View {
         walk(model.tags)
         return names
     }
-
-    private func saveFailure(_ failure: EditNoteFlow.SaveFailure) -> some View {
-        Label {
-            switch failure {
-            case .checkDatabase: Text("browse.inspector.saveFailed.checkDatabase", bundle: .module)
-            case .notSaved: Text("browse.inspector.saveFailed.notSaved", bundle: .module)
-            }
-        } icon: { Image(systemName: "exclamationmark.triangle") }
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal)
-        .padding(.bottom, Spacing.xSmall)
-        .accessibilityIdentifier("browse.inspector.saveFailed")
-    }
 }
 
 /// V12's preview: the shown card as review renders it; its header folds it
@@ -275,7 +192,6 @@ struct BrowsePreviewSection: View {
     let note: BrowseInspectorNote
     let part: Part
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.locale) private var locale
 
     private var host: FieldEditorHost? { note.runtime as? FieldEditorHost }
     /// N21.4 (2026-11-29): the pencil is offered for an image occlusion note.
@@ -331,15 +247,7 @@ struct BrowsePreviewSection: View {
     }
 
     private var sidePicker: some View {
-        Picker(selection: Binding(get: { inspector.preview.side }, set: { inspector.preview.selectSide($0) })) {
-            Text("browse.inspector.preview.front", bundle: .module).tag(CardRenderSide.question)
-            Text("browse.inspector.preview.back", bundle: .module).tag(CardRenderSide.answer)
-        } label: { Text("browse.inspector.preview.side", bundle: .module) }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
-        .disabled(!inspector.preview.hasRequestedCard || editingMasks)
-        .accessibilityIdentifier("browse.inspector.preview.side")
+        BrowsePreviewSidePicker(preview: inspector.preview, place: "browse.inspector").disabled(editingMasks)
     }
 
     /// N21.4 (2026-11-29): Edit Masks swaps the card for the mask canvas.
@@ -365,27 +273,7 @@ struct BrowsePreviewSection: View {
         if !on { inspector.focusTable() }
     }
 
-    @ViewBuilder private var cardControls: some View {
-        if inspector.preview.hasAudio {
-            Button { inspector.preview.replay() } label: {
-                Label { Text("browse.inspector.preview.play", bundle: .module) } icon: { Image(systemName: "speaker.wave.2") }
-            }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .help(Text("browse.inspector.preview.play", bundle: .module))
-            .accessibilityIdentifier("browse.inspector.preview.play")
-        }
-        if note.cards.count > 1 {
-            Button { inspector.showCard((note.cardIndex + 1) % note.cards.count) } label: {
-                HStack(spacing: Spacing.xxSmall) {
-                    Text(verbatim: BrowseInspectorText.card(note.cardIndex, of: note.cards.count, locale: locale))
-                    Image(systemName: "chevron.right").imageScale(.small)
-                }
-            }
-            .buttonStyle(.borderless)
-            .accessibilityIdentifier("browse.inspector.preview.nextCard")
-        }
-    }
+    private var cardControls: some View { BrowsePreviewCardControls(inspector: inspector, note: note, place: "browse.inspector") }
 
     @ViewBuilder private var card: some View {
         if !inspector.previewFolded, editingMasks, let host {

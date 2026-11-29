@@ -40,6 +40,11 @@ public final class BrowseModel {
     /// Browse has opened in this launch (T14's first open has run).
     public private(set) var opened = false
     public private(set) var savedSearches: [SavedSearch] = []
+    /// V14.2: touch's Select mode, which starts with no row selected; Done
+    /// returns to the row viewed before it, or to the first result.
+    public private(set) var selecting = false
+    /// The row being read when Select mode started: its card or note, and its place then.
+    @ObservationIgnored private var viewedBeforeSelecting: (id: Int64?, index: Int)?
     /// The query each user saved search set when last clicked (T7's reading
     /// of its text): its row shows selected while the query equals it.
     public private(set) var savedReadings: [SavedSearch: FilterQuery] = [:]
@@ -321,6 +326,39 @@ public final class BrowseModel {
             duplicates?.previous = nil
         }
         return next
+    }
+
+    // MARK: Select mode (V14.2)
+
+    public func startSelecting() {
+        guard !selecting else { return }
+        viewedBeforeSelecting = results.currentIndex.map { (results.row(at: $0)?.id, $0) }
+        selecting = true
+        results.select([])
+    }
+
+    public func stopSelecting() {
+        guard selecting else { return }
+        selecting = false
+        let count = results.list?.count ?? 0
+        // The viewed row where it is now: rows a command removed move it, and one removed is gone.
+        let viewed = viewedBeforeSelecting.flatMap { viewed -> Int? in
+            if let id = viewed.id, let index = results.index(ofRow: id) { return index }
+            // Not among the rows read: gone when its page is still read, else still in its place.
+            guard viewed.index < count, results.row(at: viewed.index) == nil else { return nil }
+            return viewed.index
+        }
+        if let viewed { results.select([viewed]) }
+        else if count > 0 { results.select([0]) }
+        else { results.select([]) }
+        viewedBeforeSelecting = nil
+    }
+
+    /// The opened Duo (V14.1): with no row chosen, the note page beside the
+    /// list shows the first result. Nothing is pushed: folding shows the list.
+    public func showFirstResultBesideTheList() {
+        guard !selecting, results.selection.isEmpty, (results.list?.count ?? 0) > 0 else { return }
+        results.select([0])
     }
 
     // MARK: Showing
@@ -781,6 +819,8 @@ public final class BrowseModel {
         countsTask?.cancel()
         opened = false
         openInFlight = false
+        selecting = false
+        viewedBeforeSelecting = nil
         mode = .cards
         unwrittenMode = nil
         replacements &+= 1
