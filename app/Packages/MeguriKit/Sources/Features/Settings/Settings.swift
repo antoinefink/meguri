@@ -80,6 +80,8 @@ public struct SettingsSectionList: View {
         }
         .listStyle(.sidebar)
         .navigationTitle(Text("Settings", bundle: .module))
+        // The large leading title, as the flat page and the Decks list beside a deck (N14.8).
+        .toolbarTitleDisplayMode(.inlineLarge)
         .accessibilityIdentifier("settings.root.content")
         .onAppear {
             adoptPushedSection()
@@ -96,12 +98,17 @@ public struct SettingsSectionList: View {
         collection.navigation.setCompactPath([], for: .settings)
     }
     /// Turned wide with a section's page pushed on the flat page (Backups): the list
-    /// selects that section, which the detail column shows at its root.
+    /// selects that section, which the detail column shows at its root. The path keeps
+    /// the page (the shell's detail stack leaves it out), so turning tall again shows it.
     private func adoptPushedSection() {
-        let path = collection.navigation.compactPath(.settings)
-        guard case let .settingsPage(page)? = path.first, [.accountSync, .collection, .backups].contains(page) else { return }
-        selectedSection = page.rawValue
-        collection.navigation.setCompactPath(Array(path.dropFirst()), for: .settings)
+        if let page = Self.pushedSection(in: collection.navigation.compactPath(.settings)) {
+            selectedSection = page.rawValue
+        }
+    }
+    /// The section page at the bottom of the Settings path, pushed on the flat page.
+    public static func pushedSection(in path: [Destination]) -> SettingsPage? {
+        guard case let .settingsPage(page)? = path.first, [.accountSync, .collection, .backups].contains(page) else { return nil }
+        return page
     }
     /// A request to show the Sync section selects it where sections are a list.
     static func consumeSyncRequest(_ collection: ReviewCollection, select: (String) -> Void) {

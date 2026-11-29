@@ -2,6 +2,7 @@
 import AppModel
 import Browse
 import DesignSystem
+import Settings
 import SwiftUI
 
 /// The tab layout (R3, R18, R19, R23), at compact width: Decks, Statistics,
@@ -117,8 +118,16 @@ struct CompactRootView: View {
                     .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 320)
                     .toolbar(removing: .sidebarToggle)
             } detail: {
-                NavigationStack(path: Binding(get: { navigation.compactPath(.settings) },
-                                              set: { navigation.setCompactPath($0, for: .settings) })) {
+                // A section page pushed on the flat page is the list's selection here, so
+                // this stack leaves it out and keeps it for the flat page.
+                NavigationStack(path: Binding(get: {
+                    let path = navigation.compactPath(.settings)
+                    return SettingsSectionList.pushedSection(in: path) == nil ? path : Array(path.dropFirst())
+                }, set: { rest in
+                    let path = navigation.compactPath(.settings)
+                    navigation.setCompactPath(SettingsSectionList.pushedSection(in: path) == nil ? rest : [path[0]] + rest,
+                                              for: .settings)
+                })) {
                     sectionDetail()
                         .navigationDestination(for: Destination.self) { destination in
                             SectionDestinationView(screen: .init(destination), navigation: navigation, features: features)
