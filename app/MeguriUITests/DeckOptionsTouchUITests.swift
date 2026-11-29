@@ -149,7 +149,9 @@ import XCTest
             XCTAssertFalse(shows(app, "Global"), "No text on the page says Global")
             if !large {
                 // The count line stays under the ignore date's description.
-                try tap("deckOptions.options.option.ignoreRevlogsBefore", app: app)
+                // The switch trails its row; the middle of the row is its label.
+                let ignore = try visible("deckOptions.options.option.ignoreRevlogsBefore", app: app)
+                ignore.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
                 _ = try visible("deckOptions.options.ignoreCount", app: app)
                 capture(app, name + "-advanced-ignore-on")
             }
@@ -182,7 +184,13 @@ import XCTest
             try XCTUnwrap(HomeControls.hittable(rows)).press(forDuration: 1.2)
         }
         let options = app.descendants(matching: .any).matching(identifier: "home.deckMenu.options." + deck).firstMatch
-        XCTAssertTrue(options.waitForExistence(timeout: 10))
+        // At accessibility text sizes the menu scrolls: Deck Options is further down.
+        for _ in 0..<6 where !options.waitForExistence(timeout: 3) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
+        }
+        if !options.exists { capture(app, "deck-menu-without-deck-options") }
+        XCTAssertTrue(options.exists)
         options.tap()
         XCTAssertTrue(element(app, "deckOptions.options.save").waitForExistence(timeout: 20))
         XCTAssertTrue(wait { self.element(app, "deckOptions.options.option.newPerDay").exists })

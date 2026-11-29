@@ -19,19 +19,15 @@ struct DeckOptionRow: View {
             if row.isScoped {
                 ScopedNumberRow(model: model, row: row, focus: focus)
             } else {
-                LabeledContent {
-                    HStack {
-                        DeckOptionTextField(model: model, row: row, focus: focus)
-                        if row.kind == .percent { PercentStepper(model: model, row: row) }
-                        if let unit = DeckOptionsStrings.unit(row, value: model.value(row), locale: locale) {
-                            Text(verbatim: unit)
-                                .foregroundStyle(.secondary)
-                                .accessibilityIdentifier("deckOptions.options.option.\(row.rawValue).unit")
-                        }
-                    }
-                } label: {
-                    optionLabel(row)
+                #if os(iOS)
+                if DeckOptionsStrings.descriptionCatalogKey(row) != nil {
+                    DescribedFieldRow(row: row) { fieldContent }
+                } else {
+                    LabeledContent { fieldContent } label: { optionLabel(row) }
                 }
+                #else
+                LabeledContent { fieldContent } label: { optionLabel(row) }
+                #endif
             }
             IssueLines(model: model, row: row)
         case .choice:
@@ -49,6 +45,53 @@ struct DeckOptionRow: View {
         }
     }
 }
+
+extension DeckOptionRow {
+    /// A field row's control: the field, the percentage's stepper, the unit.
+    @ViewBuilder fileprivate var fieldContent: some View {
+        HStack {
+            DeckOptionTextField(model: model, row: row, focus: focus)
+            if row.kind == .percent { PercentStepper(model: model, row: row) }
+            if let unit = DeckOptionsStrings.unit(row, value: model.value(row), locale: locale) {
+                Text(verbatim: unit)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("deckOptions.options.option.\(row.rawValue).unit")
+            }
+        }
+    }
+}
+
+#if os(iOS)
+/// A field row with a description at compact width. `LabeledContent` puts
+/// its value under a label that wraps, so the field would leave the trailing
+/// edge where the toggles of the same page keep theirs; this row keeps the
+/// label and its description leading and the control trailing, centred as
+/// a toggle's switch is, and stacks them only at accessibility text sizes,
+/// as the system's rows do.
+private struct DescribedFieldRow<Content: View>: View {
+    let row: DeckOptionsPageRow
+    @ViewBuilder let content: Content
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        layout {
+            VStack(alignment: .leading) {
+                Text(DeckOptionsStrings.optionKey(row), bundle: .module)
+                if let description = DeckOptionsStrings.descriptionCatalogKey(row) {
+                    Text(LocalizedStringKey(description), bundle: .module)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("deckOptions.options.option.\(row.rawValue).description")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            content
+        }
+    }
+}
+#endif
 
 /// An option's name and, on the Advanced page, the line under it that says
 /// what the option does. A second text in a form row's label is the system's

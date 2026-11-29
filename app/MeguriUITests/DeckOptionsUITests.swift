@@ -353,12 +353,15 @@ final class DeckOptionsUITests: XCTestCase {
         // in the key loop).
         try app.bringToFront(bundleIdentifier: bundle)
         element(app, "deckOptions.options.option.newPerDay").click()
+        try app.bringToFront(bundleIdentifier: bundle)
         app.typeKey("\t", modifierFlags: [])
         capture(app, "deck-options-scope-keyboard-focus")
+        try app.bringToFront(bundleIdentifier: bundle)
         app.typeKey(" ", modifierFlags: [])
         let usePreset = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Use Preset Value")).firstMatch
         XCTAssertTrue(usePreset.waitForExistence(timeout: 10), "Tab and Space reach the caption's menu")
         capture(app, "deck-options-scope-menu-open")
+        try app.bringToFront(bundleIdentifier: bundle)
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(usePreset.waitForNonExistence(timeout: 10))
         let advancedText = [advanced.label, advanced.value as? String ?? ""].joined(separator: " ")
