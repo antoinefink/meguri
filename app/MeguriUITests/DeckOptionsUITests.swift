@@ -323,6 +323,78 @@ final class DeckOptionsUITests: XCTestCase {
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
     }
 
+    /// The owner's follow-up of 2026-11-29: each scope caption starts on its
+    /// label's leading edge, the Advanced row shows no summary, and the Advanced
+    /// page says what each option does, gives Maximum interval its unit and
+    /// puts the three global options under All Decks instead of "Global".
+    func testScopeCaptionsAlignAndTheAdvancedPageExplainsItsOptions() throws {
+        let (app, bundle) = try launch(extra: ["-MeguriWindowSize", "large"])
+        defer { app.terminate() }
+        try app.bringToFront(bundleIdentifier: bundle)
+        app.typeKey("o", modifierFlags: [.command, .option])
+        let save = element(app, "deckOptions.options.save")
+        XCTAssertTrue(save.waitForExistence(timeout: 20))
+        for (row, label) in [("newPerDay", "New Cards per Day"), ("reviewsPerDay", "Maximum Reviews per Day"),
+                             ("desiredRetention", "Desired Retention")] {
+            let scope = element(app, "deckOptions.options.scope." + row)
+            let title = app.staticTexts[label].firstMatch
+            XCTAssertTrue(scope.waitForExistence(timeout: 10) && title.exists, row)
+            XCTAssertEqual(scope.frame.minX, title.frame.minX, accuracy: 0.5, "\(row)'s caption starts where its label starts")
+            XCTAssertGreaterThanOrEqual(scope.frame.minY, title.frame.maxY - 1, "\(row)'s caption is under its label")
+        }
+        let advanced = element(app, "deckOptions.options.section.advanced")
+        XCTAssertTrue(advanced.waitForExistence(timeout: 10) && advanced.isHittable)
+        let advancedText = [advanced.label, advanced.value as? String ?? ""].joined(separator: " ")
+        XCTAssertFalse(advancedText.contains("day"), "The Advanced row has no summary: \(advancedText)")
+        XCTAssertTrue(app.staticTexts["Advanced"].firstMatch.exists, "The row keeps its name")
+        capture(app, "deck-options-main-page-follow-up")
+
+        advanced.click()
+        let interval = element(app, "deckOptions.options.option.maximumInterval")
+        XCTAssertTrue(interval.waitForExistence(timeout: 10), "The Advanced row pushes its page")
+        let unit = element(app, "deckOptions.options.option.maximumInterval.unit")
+        XCTAssertTrue(unit.exists, "Maximum interval shows its unit")
+        XCTAssertEqual(text(of: unit), (interval.value as? String) == "1" ? "day" : "days")
+        XCTAssertGreaterThanOrEqual(unit.frame.minX, interval.frame.maxX - 1, "The unit follows the field")
+        XCTAssertTrue(unit.frame.midY > interval.frame.minY && unit.frame.midY < interval.frame.maxY, "The unit shares the field's line")
+        let descriptions = [
+            "The longest time Meguri sets between two reviews of a card.",
+            "The share of cards you remembered in the past. Meguri uses it only where a card’s early reviews are missing or ignored.",
+            "Meguri ignores reviews from before this date when it works out how well you remember each card.",
+            "When off, new cards count toward Maximum Reviews per Day.",
+            "When on, the limits of parent decks also apply when you study a subdeck.",
+            "Spreads your reviews more evenly over the days. When you answer a card, Meguri picks a nearby day with fewer cards due.",
+        ]
+        for line in descriptions {
+            XCTAssertTrue(shows(app, line), "The page explains the option: \(line)")
+        }
+        let header = element(app, "deckOptions.options.allDecksHeader")
+        XCTAssertTrue(header.exists && text(of: header) == "All Decks", "The global options sit under All Decks")
+        let footer = element(app, "deckOptions.options.allDecksFooter")
+        XCTAssertTrue(footer.exists)
+        XCTAssertEqual(text(of: footer), "These three apply to every deck, not only to decks that use this preset.")
+        let balancer = element(app, "deckOptions.options.option.loadBalancer")
+        XCTAssertTrue(balancer.exists && header.frame.maxY <= balancer.frame.minY + 1, "The header leads the group")
+        XCTAssertTrue(footer.frame.minY >= balancer.frame.maxY - 1, "The footer ends it")
+        XCTAssertFalse(shows(app, "Global", exactly: true), "No row says Global any more")
+        capture(app, "deck-options-advanced-page")
+
+        // The count line and the date stay under the ignore date's description.
+        let ignore = element(app, "deckOptions.options.option.ignoreRevlogsBefore")
+        try app.bringToFront(bundleIdentifier: bundle)
+        ignore.click()
+        let count = element(app, "deckOptions.options.ignoreCount")
+        XCTAssertTrue(count.waitForExistence(timeout: 15), "Turning the date on shows the count line")
+        XCTAssertTrue(element(app, "deckOptions.options.option.ignoreRevlogsBefore.date").exists)
+        capture(app, "deck-options-advanced-page-ignore-on")
+    }
+
+    /// Whether the page shows a text, as a Mac static text's value or any element's label.
+    private func shows(_ app: XCUIApplication, _ text: String, exactly: Bool = false) -> Bool {
+        let format = exactly ? "label == %@ OR value == %@" : "label CONTAINS %@ OR value CONTAINS %@"
+        return app.descendants(matching: .any).matching(NSPredicate(format: format, text, text)).firstMatch.exists
+    }
+
     func testNewPresetBlocksWindowCommandsAndKeepsNativeTextUndo() throws {
         let (app, bundle) = try launch(extra: ["-AppleKeyboardUIMode", "3"])
         defer { app.terminate() }
