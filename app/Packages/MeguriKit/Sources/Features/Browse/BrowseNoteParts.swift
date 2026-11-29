@@ -176,9 +176,10 @@ public struct BrowseCardInfoSheet: View {
                     }
                 }
         }
-        .onAppear {
+        // The inspector's card, whichever tab the inspector keeps: a replaced card moves the sheet too.
+        .onChange(of: inspector.infoCard, initial: true) { _, card in
             inspector.cardInfo.active = true
-            inspector.cardInfo.show(card: inspector.infoCard)
+            inspector.cardInfo.show(card: card)
         }
         .onDisappear { inspector.cardInfo.active = inspector.tab == .info }
     }
