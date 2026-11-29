@@ -307,6 +307,7 @@ extension TestHooks {
                     case let .noteType(id): "noteType:\(id)"
                     case .noteTypes: "noteTypes"
                     case .tags: "tags"
+                    case .browseNote: "browseNote"
                     case .settingsPage(let page): "settings.\(page.rawValue)"
                     }
                 }.joined(separator: ",")

@@ -722,6 +722,36 @@ import Testing
         #expect(store.load() == BrowseDeviceState(runText: nil, notesMode: nil, folded: [.flags, .decks], showsAllTags: true))
     }
 
+    // MARK: Select mode on touch (V14.2)
+
+    @Test func selectStartsWithNoRowAndDoneReturnsToTheRowViewedBefore() async {
+        let core = FakeBrowseBackend()
+        core.searchSession.results[""] = [1, 2, 3, 4]
+        let model = BrowseModel(backend: core)
+        model.results.progressDelay = .seconds(60)
+        model.appear()
+        await until { model.results.list?.count == 4 }
+        model.results.select([2])
+        model.startSelecting()
+        #expect(model.selecting && model.results.selection.isEmpty)
+        model.results.select([0, 3])
+        model.stopSelecting()
+        #expect(!model.selecting && model.results.selection == [2] && model.results.currentIndex == 2)
+    }
+
+    @Test func doneReturnsToTheFirstResultWhenTheViewedRowIsGone() async {
+        let core = FakeBrowseBackend()
+        core.searchSession.results[""] = [1, 2]
+        let model = BrowseModel(backend: core)
+        model.results.progressDelay = .seconds(60)
+        model.appear()
+        await until { model.results.list?.count == 2 }
+        model.results.select([])
+        model.startSelecting()
+        model.stopSelecting()
+        #expect(model.results.selection == [0])
+    }
+
     @Test func nothingIsReadBeforeTheCollectionIsReady() async {
         let core = FakeBrowseBackend()
         let model = BrowseModel(backend: core)

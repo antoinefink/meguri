@@ -40,6 +40,10 @@ public final class BrowseModel {
     /// Browse has opened in this launch (T14's first open has run).
     public private(set) var opened = false
     public private(set) var savedSearches: [SavedSearch] = []
+    /// V14.2: touch's Select mode, which starts with no row selected; Done
+    /// returns to the row viewed before it, or to the first result.
+    public private(set) var selecting = false
+    @ObservationIgnored private var viewedBeforeSelecting: Int?
     /// The query each user saved search set when last clicked (T7's reading
     /// of its text): its row shows selected while the query equals it.
     public private(set) var savedReadings: [SavedSearch: FilterQuery] = [:]
@@ -328,6 +332,25 @@ public final class BrowseModel {
     /// Browse's sidebar appeared: the first open of the launch runs T14,
     /// then the rows and counts are read, at once and without waiting for
     /// each other.
+    /// V14.2: Select mode starts with no row selected.
+    public func startSelecting() {
+        guard !selecting else { return }
+        viewedBeforeSelecting = results.currentIndex
+        selecting = true
+        results.select([])
+    }
+
+    /// Done: back to the row viewed before Select mode, or to the first result when it is gone.
+    public func stopSelecting() {
+        guard selecting else { return }
+        selecting = false
+        let count = results.list?.count ?? 0
+        if let viewed = viewedBeforeSelecting, viewed < count { results.select([viewed]) }
+        else if count > 0 { results.select([0]) }
+        else { results.select([]) }
+        viewedBeforeSelecting = nil
+    }
+
     public func appear() {
         visible = true
         guard ready() else { return }

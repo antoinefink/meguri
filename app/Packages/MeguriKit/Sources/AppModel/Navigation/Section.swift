@@ -31,11 +31,16 @@ nonisolated public enum AppSection: String, CaseIterable, Codable, Sendable {
     public static func statisticsShown(on family: DeviceFamily) -> Bool { true }
 
     /// The product sidebar's section rows on a device family, top to bottom (N21.1, N22.1,
-    /// N25.1): Today, Statistics when it is shown, then Browse and Note Types on the Mac, Note
-    /// Types and Settings elsewhere (the iPad's Browse row waits for its own layout; the Mac's
-    /// Settings is its own window).
+    /// N25.1): Today, Statistics when it is shown, then Browse and Note Types on the Mac, Browse,
+    /// Note Types and Settings on the iPhone and the Duo (Browse's tab, N21.10), Note Types and
+    /// Settings on the iPad (its Browse row waits for its own layout; the Mac's Settings is its
+    /// own window).
     public static func productSidebar(on family: DeviceFamily, statistics: Bool) -> [AppSection] {
-        let rest: [AppSection] = family == .mac ? [.browse, .noteTypes] : [.noteTypes, .settings]
+        let rest: [AppSection] = switch family {
+        case .mac: [.browse, .noteTypes]
+        case .phone: [.browse, .noteTypes, .settings]
+        case .pad: [.noteTypes, .settings]
+        }
         return [.home] + (statistics ? [.stats] : []) + rest
     }
 
@@ -81,9 +86,12 @@ nonisolated public enum Destination: Hashable, Codable, Sendable {
     case deckPage(DeckID)
     /// The deck's Deck Options page (N20.9), pushed on its deck page.
     case deckOptions(DeckID)
-    /// Note Types, pushed from Settings or from Browse's ⋯ menu in the tab
+    /// Note Types, pushed from Settings or from Browse's More menu in the tab
     /// layout (R18).
     case noteTypes
+    /// Browse's note page in the tab layout (N21.10): the note of the current
+    /// result, pushed on the Browse tab by a tap on a row.
+    case browseNote
     /// Touch collection management, reached from Settings alongside Note Types.
     case tags
     /// iPad: one note type's page, pushed over the Note Types list (N22.7).
