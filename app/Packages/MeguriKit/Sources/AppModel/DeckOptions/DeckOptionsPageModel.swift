@@ -422,7 +422,9 @@ public final class DeckOptionsPageModel {
     public func useScope(_ scope: DeckOptionsScope, for row: DeckOptionsPageRow) {
         if deferIfReloading(row, apply: { [weak self] in self?.useScope(scope, for: row) },
                             holds: { [weak self] in self?.scope(row) == scope }) { return }
-        guard phase == .editing, !addingPreset, !namingPreset, row.isScoped, scope != .todayOnly,
+        // While the row says the options changed elsewhere, a shown Today-only
+        // limit may have ended: the scope waits for Reload or Keep Editing.
+        guard phase == .editing, !addingPreset, !namingPreset, !changedElsewhere, row.isScoped, scope != .todayOnly,
               scope != self.scope(row), let deckField = row.deckField else { return }
         commit(row)
         let hadToday = todayValues[row] != nil
@@ -1049,8 +1051,12 @@ public final class DeckOptionsPageModel {
 
     /// The study day changed: a Today-only limit the page shows may have
     /// ended, so the draft is read again (a changed one shows N11.9's row).
+    /// A clean draft is read again on every day change, so today's date (the
+    /// ignore date's bound) follows too; a changed one only when it shows a
+    /// Today-only limit, which then waits for Reload or Keep Editing.
     func dayChanged() {
-        guard phase == .editing, !todayValues.isEmpty else { return }
+        if phase == .loading { changedWhileLoading = true; return }
+        guard phase == .editing, !todayValues.isEmpty || !hasChanges else { return }
         readAgainAfterChange()
     }
 

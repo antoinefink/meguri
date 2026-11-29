@@ -976,6 +976,17 @@ import Testing
         core.nextTodayValues = [:]
         model.dayChanged(); await model.waitForCompletion()
         #expect(core.opens == 2 && model.scope(.newPerDay) == .preset && model.value(.newPerDay) == 20)
+        // A changed draft that shows a Today-only limit asks, and its scope waits.
+        core.nextTodayValues = [.newPerDay: 50]
+        model.reload(); await model.waitForCompletion()
+        model.setValue(.reviewsPerDay, 300)
+        model.dayChanged()
+        #expect(model.changedElsewhere && core.opens == 3)
+        model.useScope(.thisDeck, for: .newPerDay)
+        #expect(model.scope(.newPerDay) == .todayOnly)
+        // A day change during a read is read again once it lands.
+        model.reload(); model.dayChanged(); await model.waitForCompletion(); await model.waitForCompletion()
+        #expect(core.opens == 5)
     }
 
     @Test func aCanonicalStepsTextDoesNotCancelAWaitingPresetSwitch() async throws {

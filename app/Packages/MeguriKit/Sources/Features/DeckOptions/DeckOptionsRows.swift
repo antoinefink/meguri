@@ -157,6 +157,7 @@ private struct ScopedNumberRow: View {
         }
         .menuStyle(.button)
         .buttonStyle(.borderless)
+        .disabled(model.changedElsewhere)
         .controlSize(.small)
         .font(.footnote)
         .fixedSize()
