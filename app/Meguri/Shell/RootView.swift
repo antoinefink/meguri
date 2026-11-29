@@ -118,6 +118,7 @@ struct RootView: View {
         }
         #endif
         #if os(iOS)
+        .modifier(IOSUITransitionDiagnostics(section: navigation.section))
         .onPreferenceChange(DeckNameBesideListKey.self) { deckNameBesideList = $0 }
         .onPreferenceChange(BrowseBesideNoteKey.self) { browseBesideNote = $0 }
         #endif

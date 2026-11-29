@@ -48,6 +48,9 @@ struct CompactRootView: View {
             // view or stack, Browse's note page beside the list or pushed) follow without a push.
             withTransaction(\.disablesAnimations, true) { isUpright = heldTall }
         }
+        .onChange(of: isUpright) { previous, current in
+            IOSUITransitionDiagnostics.compactRootOrientationChanged(from: previous, to: current)
+        }
         // N23.1: the status panel's sheet opens at its measured height; the panel is
         // measured here, out of sight, not in the toolbar item (N23.6).
         .background { features.syncPanelMeasure?() }
