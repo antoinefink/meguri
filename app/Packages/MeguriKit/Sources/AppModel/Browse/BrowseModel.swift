@@ -211,6 +211,9 @@ public final class BrowseModel {
     /// The model ended the search: until it is presented again, the field
     /// emptying its text is the dismissal's, not the person's.
     @ObservationIgnored var endingSearch = false
+    /// A row ended the search while the field had the focus: the loss of the
+    /// focus that follows commits nothing (`setFieldFocused`).
+    @ObservationIgnored var searchEndedByRow = false
     /// A focus request is on its way to the field: a loss of the focus
     /// reported meanwhile (the view resetting a stuck focus) keeps the list.
     @ObservationIgnored var focusRequested = false

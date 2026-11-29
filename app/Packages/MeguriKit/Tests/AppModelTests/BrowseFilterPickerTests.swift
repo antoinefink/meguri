@@ -51,7 +51,7 @@ import Testing
         picker.setNegated(true)
         // Nothing changes before Done.
         #expect(model.query.tokens[1] == token(Self.spanish))
-        model.finishFilterPicker()
+        model.finishFilterPicker(picker)
         #expect(model.query == FilterQuery(tokens: [token(.state(.new)), token(Self.spanish, Self.japanese, negated: true),
                                                     token(.flag(1))], text: "plimb"))
         #expect(model.filterPicker == nil)
@@ -62,12 +62,12 @@ import Testing
         model.setFieldTokensForTests(FilterQuery(tokens: [token(.state(.new))]))
         var picker = try #require(await open(model, .decks))
         picker.toggle(.currentDeck)
-        model.finishFilterPicker()
+        model.finishFilterPicker(picker)
         #expect(model.query.tokens == [token(.state(.new)), token(.currentDeck)])
         // Unchecking every value removes the token.
         picker = try #require(await open(model, .decks))
         picker.toggle(.currentDeck)
-        model.finishFilterPicker()
+        model.finishFilterPicker(picker)
         #expect(model.query.tokens == [token(.state(.new))])
     }
 
@@ -78,10 +78,10 @@ import Testing
         picker.toggle(Self.spanish)
         picker.toggle(Self.japanese)
         picker.setNegated(true)
-        model.cancelFilterPicker()
+        model.cancelFilterPicker(picker)
         #expect(model.query.tokens == [token(Self.spanish)] && model.filterPicker == nil)
         // A late Done after Cancel writes nothing either.
-        model.finishFilterPicker()
+        model.finishFilterPicker(picker)
         #expect(model.query.tokens == [token(Self.spanish)])
     }
 
@@ -102,7 +102,7 @@ import Testing
         picker.toggle(.untagged)
         #expect(!picker.isSelected(.untagged))
         picker.toggle(.tag("brask"))
-        model.finishFilterPicker()
+        model.finishFilterPicker(picker)
         #expect(model.query.tokens == [token(.tag("brask"), negated: true)])
     }
 
@@ -145,7 +145,7 @@ import Testing
         picker.containsText = "apple"
         picker.isEmpty = false
         picker.hasContent = true
-        model.finishFilterPicker()
+        model.finishFilterPicker(picker)
         #expect(model.query.tokens == [token(.field("Back", .contains("apple")), .field("Back", .hasContent), negated: true)])
         // Another field gets a token of its own; an empty Contains adds nothing.
         let next = try #require(await open(model, .fields))
@@ -153,7 +153,7 @@ import Testing
         #expect(next.containsText.isEmpty && !next.negated)
         next.containsText = " "
         next.isEmpty = true
-        model.finishFilterPicker()
+        model.finishFilterPicker(next)
         #expect(model.query.tokens.last == token(.field("Front", .empty)) && model.query.tokens.count == 2)
     }
 
@@ -166,12 +166,12 @@ import Testing
         model.openPickerField("Back", joiner: " or ")
         #expect(picker.containsText == "pear or plum" && picker.isEmpty)
         // Unedited, Done keeps both values as they are.
-        model.finishFilterPicker()
+        model.finishFilterPicker(picker)
         #expect(model.query == both)
         picker = try #require(await open(model, .fields))
         model.openPickerField("Back", joiner: " or ")
         picker.containsText = "fig"
-        model.finishFilterPicker()
+        model.finishFilterPicker(picker)
         #expect(model.query.tokens == [token(.field("Back", .contains("fig")), .field("Back", .empty))])
     }
 
@@ -204,6 +204,33 @@ import Testing
         await until { picker.loaded }
         #expect(core.sidebarNameReads > reads && !picker.failed && model.filterPicker === picker)
         #expect(picker.fixedRows.map(\.value) == [.currentDeck] && !picker.rows.isEmpty)
+    }
+
+    /// A deck chosen is written as the core reads it now: a token's value read before its
+    /// subdecks changed takes the reloaded row's, by id; one no row offers stays as it was.
+    @Test func chosenDecksTakeTheReloadedRowsValues() async throws {
+        let (model, _) = await makeModel()
+        let staleSpanish = FilterValue.deck(id: 10, native: "Languages\u{1F}Español", tree: [10])
+        let gone = FilterValue.deck(id: 99, native: "Gone", tree: [99])
+        model.setFieldTokensForTests(FilterQuery(tokens: [token(staleSpanish, gone)]))
+        let picker = try #require(await open(model, .decks))
+        #expect(picker.selected == [Self.spanish, gone])
+        model.finishFilterPicker(picker)
+        #expect(model.query.tokens == [token(Self.spanish, gone)])
+    }
+
+    /// Done or Cancel on a sheet whose picker the model no longer holds acts on nothing.
+    @Test func aStaleSheetsDoneOrCancelLeavesTheCurrentPickerAlone() async throws {
+        let (model, _) = await makeModel()
+        let stale = try #require(await open(model, .decks))
+        stale.toggle(Self.japanese)
+        let current = try #require(await open(model, .tags))
+        model.finishFilterPicker(stale)
+        model.cancelFilterPicker(stale)
+        #expect(model.query.isEmpty && model.filterPicker === current)
+        current.toggle(.tag("brask"))
+        model.finishFilterPicker(current)
+        #expect(model.query.tokens == [token(.tag("brask"))] && model.filterPicker == nil)
     }
 
     /// V8.1 on touch: in Select mode a selected row's menu acts on the selection.

@@ -303,12 +303,18 @@ extension BrowseModel {
         fieldFocused = focused
         if focused {
             focusRequested = false
+            searchEndedByRow = false
             refreshSuggestions()
         } else {
             // A focus request on its way: the view let go of a stale focus to
             // take it again, and the list it asked for stays.
             let requested = focusRequested
             focusRequested = false
+            // The row that ended the search did its own work (a saved search's read, a
+            // value's commit): the loss of the focus it causes commits nothing, so no
+            // commit of the query before it can land after that work and undo it.
+            let endedByRow = searchEndedByRow
+            searchEndedByRow = false
             // Contains… or Save Search took the focus: the Field suggestion
             // they finish stays. Otherwise the list closes a turn later: the
             // system can hand over a row it took after it reports the loss.
@@ -322,7 +328,7 @@ extension BrowseModel {
             }
             // A loss reported while a request is on its way is the view taking the
             // focus again, not the person leaving the field: nothing commits.
-            if !requested, !query.text.isEmpty { commitText() }
+            if !requested, !endedByRow, !query.text.isEmpty { commitText() }
         }
     }
 
@@ -450,11 +456,19 @@ extension BrowseModel {
             }
             suggestedField = nil
             setQuery(field.dropping(query).adding(.field(field.name, .contains(text))))
-            return endSearch()
+            return finishTouchRow()
         }
         // The word found the field; only Contains… takes it as its text (T12.1).
         suggestedField = nil
         setQuery(field.dropping(query).adding(.field(field.name, test)))
+        finishTouchRow()
+    }
+
+    /// Touch: a row that made a token and ended the search commits the text
+    /// left (T8) itself, as a value row does: the loss of the focus that
+    /// follows commits nothing.
+    private func finishTouchRow() {
+        if touchField, !query.text.isEmpty { commitText() }
         endSearch()
     }
 
@@ -477,6 +491,8 @@ extension BrowseModel {
         // Ending a search can empty the field's text: the text stays (see `edit`).
         endingSearch = true
         searchPresented = false
+        // The field drops the focus for this: that loss is the row's, not the person's.
+        if fieldFocused { searchEndedByRow = true }
         searchEnds &+= 1
         // A dismissal that empties the text does so as the field goes; a clear after
         // that is the person's, even when none was absorbed.
@@ -680,7 +696,7 @@ extension BrowseModel {
             let base = suggestedFieldWordTyped ? query.droppingWord() : query
             suggestedField = nil
             setQuery(base.adding(value))
-            return endSearch()
+            return finishTouchRow()
         }
         guard query.tokens.indices.contains(index), case .value(var values, let negated) = query.tokens[index],
               query.tokens[index].kind == .field(editing.field) else { return }

@@ -436,6 +436,34 @@ import Testing
         await until { core.commits.last?.text == "plimb" }
     }
 
+    /// Touch: a saved search accepted with text in the field ends the search, and the loss of
+    /// the focus that follows commits nothing, so no commit of the earlier query can land
+    /// before the saved search's reading and discard it.
+    @Test func onTouchASavedSearchIsNotUndoneByTheCommitOfTheFocusLoss() async {
+        let (model, core) = await makeModel()
+        model.touchField = true
+        model.setSearchPresented(true)
+        model.setFieldFocused(true)
+        type(model, "plimb")
+        // A commit, were there one, would change the query and land at once.
+        core.committed[FilterQuery(text: "plimb")] = FilterQuery(tokens: [token(.state(.new))])
+        let reading = FilterQuery(tokens: [token(.tag("x"))])
+        core.reads["tag:x"] = reading
+        core.holdReads = true
+        model.accept(FilterSuggestion(section: .savedSearches, row: .savedSearch(name: "X", text: "tag:x"), key: nil))
+        // The view drops the focus as the search ends.
+        model.setFieldFocused(false)
+        try? await Task.sleep(for: .milliseconds(30))
+        core.releaseReads()
+        await until { model.query == reading }
+        #expect(core.commits.isEmpty)
+        // A loss of the focus the person makes later commits as before.
+        model.setFieldFocused(true)
+        type(model, " plimb")
+        model.setFieldFocused(false)
+        await until { core.commits.last?.text == " plimb" }
+    }
+
     /// The Mac's field keeps its own presentation: accepting a row ends nothing.
     @Test func theMacsFieldIsNotEndedByAnAcceptedRow() async {
         let (model, _) = await makeModel()

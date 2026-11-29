@@ -114,6 +114,13 @@ public final class BrowseFilterPicker {
         }
         fixedRows = fixed
         rows = Self.tree(named)
+        // A deck or note type chosen is the value as the core reads it now (a deck's
+        // subdecks and name, a note type's name), by its id; one no row offers stays.
+        var current: [String: FilterValue] = [:]
+        for row in fixed + named.map(\.row) {
+            if let value = row.value { current[Self.id(value)] = value }
+        }
+        selected = selected.map { current[Self.id($0)] ?? $0 }
         // The values chosen stay in sight: their nodes' parents start open.
         let parents = Dictionary(rows.map { ($0.id, $0.parent) }, uniquingKeysWith: { first, _ in first })
         for value in selected {
@@ -373,17 +380,21 @@ extension BrowseModel {
         filterPicker?.openField(name, in: query, joiner: joiner)
     }
 
-    /// Done: the picker's kind's token written as it says.
-    public func finishFilterPicker() {
-        guard let picker = filterPicker else { return }
+    /// Done on the sheet of `picker`: its kind's token written as it says.
+    /// A sheet whose picker is no longer the model's (another one opened, the
+    /// collection replaced) writes nothing.
+    public func finishFilterPicker(_ picker: BrowseFilterPicker) {
+        guard filterPicker === picker else { return }
         filterPicker = nil
         pendingSearch = nil
         let next = picker.applied(to: query)
         if next != query { setQuery(next) }
     }
 
-    /// Cancel, or the sheet swiped away: nothing changes.
-    public func cancelFilterPicker() {
+    /// Cancel, or the sheet swiped away: nothing changes. Only the sheet of
+    /// the model's own picker lets it go.
+    public func cancelFilterPicker(_ picker: BrowseFilterPicker) {
+        guard filterPicker === picker else { return }
         filterPicker = nil
     }
 }

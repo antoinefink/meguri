@@ -32,7 +32,7 @@ public struct BrowseFilterPickerSheet: View {
         if let picker {
             BrowseFilterPickerView(model: model, picker: picker, close: close)
                 // Swiped away: nothing changes, as with Cancel.
-                .onDisappear { if model.filterPicker === picker { model.cancelFilterPicker() } }
+                .onDisappear { model.cancelFilterPicker(picker) }
         } else {
             Color.clear.onAppear(perform: close)
         }
@@ -55,7 +55,7 @@ private struct BrowseFilterPickerView: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(role: .cancel) {
-                            model.cancelFilterPicker()
+                            model.cancelFilterPicker(picker)
                             close()
                         } label: {
                             Label { Text("browse.sheet.cancel", bundle: .module) } icon: { Image(systemName: "xmark") }
@@ -77,7 +77,7 @@ private struct BrowseFilterPickerView: View {
     private var done: some ToolbarContent {
         ToolbarItem(placement: .confirmationAction) {
             Button(role: .confirm) {
-                model.finishFilterPicker()
+                model.finishFilterPicker(picker)
                 close()
             } label: {
                 Label { Text("browse.touch.done", bundle: .module) } icon: { Image(systemName: "checkmark") }
