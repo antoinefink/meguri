@@ -27,6 +27,9 @@ public struct BrowseView: View {
     @Environment(\.timeZone) private var timeZone
     @Environment(\.appClock) private var clock
     @Environment(\.syncStatusItem) private var syncStatusItem
+    #if os(iOS)
+    @Environment(\.browseBesideNote) private var besideNote
+    #endif
 
     /// `addNote` opens Add (the empty collection's action); `editNoteType`
     /// opens Note Types on a type (V2.2, `notetypes/workspace` W14);
@@ -67,9 +70,12 @@ public struct BrowseView: View {
                 #endif
             }
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+            // Held tall 1 (Antoine, 2026-11-29): the large title beside the bar's buttons, as the
+            // Decks and Settings tabs show theirs, over one grouped surface.
+            .toolbarTitleDisplayMode(.inlineLarge)
             // V14.2: Select mode's bar takes the tab bar's place.
-            .toolbar(model.selecting ? .hidden : .automatic, for: .tabBar)
+            // Beside the note page there is no bar to make room for (the summary holds the commands).
+            .toolbar(model.selecting && !besideNote ? .hidden : .automatic, for: .tabBar)
             #endif
             .browseSearchField(model)
             #if os(macOS)
@@ -118,10 +124,16 @@ public struct BrowseView: View {
             }
             .onGeometryChange(for: Double.self) { Double($0.frame(in: .global).maxX) } action: { inspector.widthChanged($0) }
         #else
+        // One grouped surface from the title to the list (Held tall 1): the search field and
+        // the filter bar sit on the list's own background, not on a white band above it.
         VStack(spacing: 0) {
             BrowseTouchFilterBar(model: model)
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        // Opened 1: beside the note page, ignore the trailing inset of the tab bar, which
+        // is on the other side of the note page, so the list fills its column.
+        .ignoresSafeArea(.container, edges: besideNote ? .trailing : [])
+        .background { Color(uiColor: .systemGroupedBackground).ignoresSafeArea() }
         #endif
     }
 
