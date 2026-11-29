@@ -3,7 +3,7 @@ import XCTest
 
 /// The narrow Statistics page (plan U304; `stats/statistics-page` S5, S6, S8.3, S12.1, S13;
 /// contract N25.1, N25.2, N25.6) on the iPhone, over the sample collection's routes: the tab
-/// between Decks and Settings (Browse has no compact layout yet), no tab on first run, the inline
+/// after Decks (Decks, Statistics, Browse, Settings), no tab on first run, the inline
 /// title with the deck pop-up, the pinned period, the Jump menu, the four strip tiles, Count and
 /// Time in Reviews Over Time's menu, a short hold that selects while a swipe still scrolls, and
 /// the no-collection state with its controls disabled; then the launch option that opens the
@@ -32,8 +32,8 @@ final class StatisticsCompactUITests: XCTestCase {
         // The order, by the tab buttons' titles (en_US). Their identifiers are the shell's
         // (R1964, NavigationLayoutTests): on this route iOS 27 gave the buttons none.
         let labels = { tabBar.buttons.allElementsBoundByIndex.map(\.label) }
-        XCTAssertTrue(waitUntil { labels() == ["Decks", "Statistics", "Settings"] },
-                      "Decks, Statistics, Settings (Browse has no compact layout): \(labels())")
+        XCTAssertTrue(waitUntil { labels() == ["Decks", "Statistics", "Browse", "Settings"] },
+                      "Decks, Statistics, Browse, Settings (N25.1, N21.10): \(labels())")
         XCTAssertTrue(element(app, "stats.page.content").waitForExistence(timeout: 20), "The route reaches the page on the iPhone")
         XCTAssertTrue(tabBar.buttons["Statistics"].isSelected, "The Statistics tab is selected")
         // A second tab and back keeps the page (its own stack).
