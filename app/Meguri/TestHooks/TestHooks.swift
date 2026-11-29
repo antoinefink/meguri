@@ -69,6 +69,7 @@ enum TestHooks {
                         model.startSelecting()
                         // Pick the rows a moment later, after the list has entered Select mode.
                         try? await Task.sleep(for: .seconds(1))
+                        guard model.selecting else { break }
                         model.results.select(Set(0..<min(2, model.results.list?.count ?? 0)))
                     }
                 }
