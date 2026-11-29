@@ -482,7 +482,7 @@ screens:
       then the selected type's detail with Fields and Cards tabs and Save. New Note Type… is a
       sheet of the six stock kinds with one explained line each; Duplicate is direct; Delete
       asks with the notes and cards it removes. iPhone and the folded Duo: pushed pages from
-      Settings › Collection and Browse's Filters menu (W13). Identifiers noteTypes.list.*. This
+      Settings › Collection and Browse's More menu (W13). Identifiers noteTypes.list.*. This
       replaces the earlier list with Fields… and Cards… sheets and the Add/Clone sheet.
   - id: noteTypes.templates
     title: Card templates
@@ -575,9 +575,17 @@ screens:
       is a native Table with the state column and the column set of V2, a status line under it
       (V11) and the inspector (Note and Info tabs, V12, V13); the toolbar holds the title, Cards
       / Notes, the search field with filter tokens and suggestions (T1 to T12) and the Add menu.
-      Several rows selected: the inspector lists the commands (V7, V8). iPad in portrait, the Duo
-      opened, the iPhone and the folded Duo: V14 (Select mode, the list and inspector halves,
-      the Browse tab with two-line rows, the Filters sheet, swipes). Entry points: V15. States:
+      Several rows selected: the inspector lists the commands (V7, V8). iPad in portrait: V14.1
+      (the iPad keeps Browse hidden for now). The iPhone and the Duo (V14, N21.7, N21.10;
+      changed 2026-11-29, Antoine's touch options 1C, 2B, 3A, 4A): Browse is the tab after
+      Statistics; the search field under the navigation bar holds the text only; under it a
+      filter bar of system menu buttons, one per token, then Filter and Clear; an icon-only Undo
+      and a More menu (Cards / Notes, Sort By, Select, Note Types); one list of two-line rows;
+      a tap pushes a read-first note page (the preview, Deck and Type, the fields as plain text
+      that becomes editable on a tap, Tags; Previous and Next). The Duo opened and held wide
+      shows the list beside the note page; held tall, one column as the iPhone. Select mode,
+      swipes and touch and hold as V14. This replaces the Filters sheet and the tap that opened
+      Edit Note. Entry points: V15. States:
       empty (no cards in the collection: content-unavailable with Add; a query with no rows: "No
       Cards" with Clear Search), typical, overflow (150,000 rows at display rate, long names,
       many columns), error (a search that fails for storage reasons: content-unavailable with
