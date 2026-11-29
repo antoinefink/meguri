@@ -56,6 +56,9 @@ import XCTest
         dismissKeyboard(app)
         capture(app, prefix + "-save-blocked")
         try replace("deckOptions.options.option.newPerDay", with: "25", app: app)
+        // Save is available at once; the errors row leaves when the correction commits (focus moves on).
+        XCTAssertTrue(wait { save.isEnabled })
+        try tap("deckOptions.options.option.reviewsPerDay", app: app)
         dismissKeyboard(app)
         XCTAssertTrue(wait { save.isEnabled && !self.element(app, "deckOptions.options.saveBlocked").exists })
 
