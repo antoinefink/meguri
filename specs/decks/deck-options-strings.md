@@ -183,7 +183,7 @@ Changed 2026-11-29 (the owner's chat picks "1B 2C 3B 4A", N20.9; `sched/deck-opt
 
 | Key | English |
 |---|---|
-| `deckOptions.disclosure.advanced` | Advanced |
+| `deckOptions.disclosure.advanced` | withdrawn (left the catalog 2026-11-27): not shown, the key not reused |
 | `deckOptions.displayOrder.footer` | Gathering chooses which new cards enter the daily limit. Sorting sets the order in which they appear. |
 | `deckOptions.preset.new` | New Preset… |
 | `deckOptions.preset.newTitle` | New Preset |
@@ -287,6 +287,6 @@ Help for the four new choice rows (O17.6): an intro, then one line per choice.
 | `deckOptions.help.answerAction.answerHard` | Answers Hard and moves to the next card. |
 | `deckOptions.help.answerAction.showReminder` | Shows a reminder and waits for you to answer. |
 
-Withdrawn 2026-11-29, not in the catalog and never reused: `deckOptions.v1.ownLimits`, `deckOptions.v1.ownRetention` (the "own value" footers; the scope captions replace them), `deckOptions.disclosure.expanded` and `deckOptions.disclosure.collapsed` (the disclosure's state texts of 2026-11-27; the page has no disclosure).
+Withdrawn 2026-11-29, not in the catalog and never reused: `deckOptions.v1.ownLimits`, `deckOptions.v1.ownRetention` (the "own value" footers; the scope captions replace them), `deckOptions.disclosure.advanced` (the disclosure's label, out of the catalog since 2026-11-27), `deckOptions.disclosure.expanded` and `deckOptions.disclosure.collapsed` (the disclosure's state texts of 2026-11-27; the page has no disclosure).
 
 - Test (K9's): U232's String Catalog test also compares the English of every K10 key, both plural forms included, with these tables, and checks that no withdrawn key is in the catalog.

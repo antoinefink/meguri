@@ -496,7 +496,7 @@ Top to bottom, on every platform:
 | Memory | Desired Retention | `desired_retention`, deck `desired_retention` (O17.5) | 70 % to 99 %, whole percent, stepper 1 % (O3) | `out_of_range`, `retention_low`, `retention_high` |
 | Sections | New Cards, Lapses, Display Order, Burying, Audio, Auto Advance, Advanced | the sub-pages (O17.6) | a navigation row with a summary value | the error symbol (below) |
 
-- The preset footer is O6.1's use count of the selected preset. When O2's `preset_missing` holds, the footer adds that the deck's preset is missing and that saving gives the deck the selected preset.
+- The preset footer is O6.1's use count of the selected preset. When O2's `preset_missing` holds, the footer adds that the deck's preset is missing and that saving gives the deck the selected preset. The footer only says what a save will do: an untouched page on such a deck has no unsaved change (O6.6), so Save stays disabled until the user changes something.
 - Daily Limits has no footer. Memory's footer is the desired-retention sentence alone. The 2026-11-20 "own value" footers are removed: the scope captions (O17.5) now show those facts.
 - The section rows are one grouped list. Each pushes its sub-page and shows a short summary of the selected preset's draft values:
 
@@ -535,7 +535,7 @@ Top to bottom, on every platform:
   - The number in a caption is the preset's value written as the row writes it: an integer for a limit, a whole percent for the retention.
 - **Menu items.**
   - "Use Preset Value (20)", with the selected preset's draft value: drops the deck's own value, that is the This-deck value and an active Today-only limit. The row then shows and edits the preset's value.
-  - "This deck only": the number now edits the deck's own value. It starts from the deck's This-deck value when the draft holds one, else from the value the row showed. An active Today-only limit is dropped. The preset's draft value does not change.
+  - "This deck only": the number now edits the deck's own value. It starts from the deck's This-deck value when the draft holds one; else from the This-deck value the row had earlier in this draft, before a Use Preset Value; else from the value the row showed. An active Today-only limit is dropped. The preset's draft value does not change: an edit made earlier on Preset value stays in the draft and is saved (unlike O14.2's tab rule).
   - The current scope has a checkmark. While Today only is in force, no item has one.
 - **Editing.** On Preset value, an edit changes the selected preset's draft value, which every deck that uses the preset shares (O17.3). On This deck only, an edit changes the deck's value. On Today only, the number is read-only.
 - **Today only.** Nothing on the page creates a Today-only limit. An active one (for example, synced from Anki) is shown as the value in force, with the Today only caption. The save keeps it byte for byte unless the user picks one of the two menu items. A stored one that is not active (a past or a future day) is never shown, and the save always keeps it byte for byte.
@@ -555,6 +555,8 @@ Examples for New Cards per Day. The preset value is 20 and today is day 100. "Sa
 | This deck 5, Today only 10 for day 100 | This deck only | This deck only · preset is 20, 5 | 5, none: the Today-only limit kept with day 99 |
 | Today only 10 for day 100 | This deck only | This deck only · preset is 20, 10 | 10, none: the Today-only limit kept with day 99 |
 | This deck 5, Today only 10 for day 100 | Use Preset Value (20) | Preset value, 20 | none, none: `new_limit` removed, the Today-only limit kept with day 99 |
+| This deck 5 | edit to 8, Use Preset Value (20), then This deck only | This deck only · preset is 20, 8 | 8, keep |
+| none | edit Preset value to 30, then This deck only | This deck only, 30 | 30, keep; the preset's 30 is saved too |
 | This deck 5, Today only 10 for day 103 | open, then Use Preset Value (20) | This deck only · preset is 20, 5; then Preset value, 20 | none, keep: `new_limit` removed, the future limit kept byte for byte |
 
 On the collection's first day (today is 0), a dropped Today-only limit is removed (O9).
@@ -589,8 +591,8 @@ Each section row pushes a page titled with its K2 section name. Option names are
 ### O17.7 Status rows, Save and refusals (4A)
 
 - **Status rows.** Plain native rows in their own first group, shown only when they apply:
-  - Changed elsewhere: the draft has unsaved changes (O6.6) and the target deck, a preset or the collection config changed outside the page. The row says the options were changed elsewhere and has Reload and Keep Editing. Reload reads a new snapshot (O2); the draft is lost. Keep Editing hides the row and keeps the draft; a later Save then writes the draft. The core has no stale check: the user chose to keep their version. A deck value still at keep (O17.3) keeps what the deck holds at the save.
-  - Save unavailable: the draft has unsaved changes but Save is disabled. One line gives the reason, from the first condition that holds, in this order: an O4 error in the draft (on a sub-page too); sync running; the collection not ready; a review in progress; Undo running; an export running; a transfer running; any other collection work.
+  - Changed elsewhere: the draft has unsaved changes (O6.6) and the target deck, a preset or the collection config changed outside the page. The row says the options were changed elsewhere and has Reload and Keep Editing. While the row shows, Save is disabled; the row explains why, and no save-unavailable row is added. Reload reads a new snapshot (O2); the draft is lost. Keep Editing hides the row, keeps the draft and enables Save; a later Save then writes the draft. The core has no stale check: the user chose to keep their version. A deck value still at keep (O17.3) keeps what the deck holds at the save.
+  - Save unavailable: the draft has unsaved changes, Save is disabled and the changed-elsewhere row is not shown. One line gives the reason, from the first condition that holds, in this order: an O4 error in the draft (on a sub-page too); sync running; the collection not ready; a review in progress; Undo running; an export running; a transfer running; any other collection work. The conditions after the first mirror the collection's general admission of a change, so "a review in progress" is shown only when that condition holds; it does not make the page reachable during a review (O17.1).
 - **Save.** Save stays on the main page's toolbar, as its confirmation button. ⌘S works through File › Save and the toolbar; ⌘↩ through the toolbar button. The field being edited is committed first (O15.3). One Save covers the main page and every sub-page: one draft, one O7 save, one "Deck Options" undo step.
 - **Refusals.** A refused save always explains itself: the issues show under their rows (O4), the section row of a sub-page that holds one shows the error symbol (O17.1), and, when none of the refusal's issues belongs to a row the page shows, an alert says that some options are not valid, so nothing was saved. Nothing is written (O7.1), and the draft stays as it was.
 
@@ -645,5 +647,6 @@ Selecting another preset makes it the target preset (O6.1). The rows on Preset v
 | Ignore cards reviewed before: turn on, then off, on a preset storing the empty text, then on one storing `1970-01-01` | On: today's date and the count line. Off: the empty text, then `1970-01-01` again; no unsaved change for either preset. |
 | Empty Seconds to show question for | 0 stored; the field shows "Off"; the Auto Advance summary follows. |
 | Compact width: pick a choice on a choice page | The checkmark moves; the page stays; the row's secondary text follows. |
-| Changed elsewhere: Reload; again with Keep Editing, then Save | Reload: the new snapshot, the draft lost. Keep Editing: the row hidden; Save writes the draft. |
-| A deck whose preset is missing | The preset footer adds the missing-preset sentence; a save assigns the selected preset. |
+| Changed elsewhere: Reload; again with Keep Editing, then Save | While the row shows: Save disabled, no save-unavailable row. Reload: the new snapshot, the draft lost. Keep Editing: the row hidden, Save enabled; Save writes the draft. |
+| A deck whose preset is missing; untouched, then one change and Save | Untouched: the preset footer adds the missing-preset sentence, and Save is disabled. After the change, the save assigns the selected preset. |
+| A This-deck limit of 5; edit to 8, Use Preset Value, then This deck only | The row starts from 8, the draft's earlier This-deck value. |
