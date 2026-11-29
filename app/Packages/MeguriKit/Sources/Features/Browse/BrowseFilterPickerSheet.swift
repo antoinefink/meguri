@@ -101,29 +101,35 @@ private struct BrowseFilterPickerView: View {
     @ViewBuilder private var list: some View {
         let matches = picker.matches { BrowseStrings.value($0, flagNames: model.flagNames, locale: locale) }
         List {
-            if picker.section != .fields {
-                Section { BrowseFilterPickerNegation(picker: picker) }
-            }
+            // Is / Is Not heads the first group, with no card of its own, so the rows start
+            // right under it.
             if !picker.loaded {
-                ProgressView().frame(maxWidth: .infinity)
+                Section {
+                    ProgressView().frame(maxWidth: .infinity)
+                } header: { negation }
             } else if picker.isSearching {
                 Section {
                     ForEach(matches) { row in BrowseFilterPickerRow(model: model, picker: picker, row: row, searching: true) }
-                } footer: { footer }
-            } else {
-                if !picker.fixedRows.isEmpty {
-                    Section {
-                        ForEach(picker.fixedRows) { row in BrowseFilterPickerRow(model: model, picker: picker, row: row, searching: false) }
-                    }
-                }
+                } header: { negation } footer: { footer }
+            } else if !picker.fixedRows.isEmpty {
+                Section {
+                    ForEach(picker.fixedRows) { row in BrowseFilterPickerRow(model: model, picker: picker, row: row, searching: false) }
+                } header: { negation }
                 Section {
                     ForEach(picker.visibleRows) { row in
                         BrowseFilterPickerRow(model: model, picker: picker, row: row, searching: false)
                     }
                 } footer: { footer }
+            } else {
+                Section {
+                    ForEach(picker.visibleRows) { row in
+                        BrowseFilterPickerRow(model: model, picker: picker, row: row, searching: false)
+                    }
+                } header: { negation } footer: { footer }
             }
         }
         .listStyle(.insetGrouped)
+        .listSectionSpacing(.compact)
         // On one leaf: on the stack, the identifier would reach the controls inside it.
         .accessibilityIdentifier("browse.filterPicker.\(BrowseFilterPickerText.kindIdentifier(picker.section))")
         .overlay {
@@ -140,6 +146,17 @@ private struct BrowseFilterPickerView: View {
                         icon: { Image(systemName: picker.section.symbol) }
                 } description: { Text("browse.filterPicker.empty", bundle: .module) }
             }
+        }
+    }
+
+    /// Is / Is Not as the first group's header, across the group's width; the
+    /// list of fields has none (each field's page has its own).
+    @ViewBuilder private var negation: some View {
+        if picker.section != .fields {
+            BrowseFilterPickerNegation(picker: picker)
+                .textCase(nil)
+                .listRowInsets(EdgeInsets())
+                .padding(.bottom, Spacing.xSmall)
         }
     }
 
@@ -339,17 +356,19 @@ private struct BrowseFilterPickerFieldPage: View {
     }
 }
 
-/// N21.10: a half-height sheet that grows to full height on the iPhone; a
-/// centred form-size sheet beside the note page (the opened Duo), where the
-/// half-height sheet would span both halves and the fold.
+/// N21.10: on the iPhone a full-height sheet, which can be lowered to half
+/// height to see the list under it; a centred form-size sheet beside the
+/// note page (the opened Duo), where a bottom sheet would span both halves
+/// and the fold.
 private struct BrowseFilterPickerSizing: ViewModifier {
     let wide: Bool
+    @State private var detent: PresentationDetent = .large
 
     func body(content: Content) -> some View {
         if wide {
             content.presentationSizing(.form)
         } else {
-            content.presentationDetents([.medium, .large])
+            content.presentationDetents([.medium, .large], selection: $detent)
         }
     }
 }

@@ -129,7 +129,12 @@ public struct BrowseFlagSymbol: View {
             Image(nsImage: Self.untemplated(image))
         }
         #else
-        Image(systemName: "flag.fill").foregroundStyle(BrowseStrings.flagColor(flag))
+        // A UIKit menu draws a symbol as a template in the text colour too: the
+        // symbol is tinted with its colour and drawn as it is.
+        if let image = UIImage(systemName: "flag.fill")?
+            .withTintColor(UIColor(BrowseStrings.flagColor(flag)), renderingMode: .alwaysOriginal) {
+            Image(uiImage: image)
+        }
         #endif
     }
 
