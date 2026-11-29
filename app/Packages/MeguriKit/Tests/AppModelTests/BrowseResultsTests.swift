@@ -501,6 +501,75 @@ import Testing
         }
     }
 
+    // MARK: The touch list's own columns
+
+    private static let touchColumns: [BrowseMode: [String]] = [.cards: ["noteFld", "answer", "template", "cardDue"],
+                                                               .notes: ["noteFld", "note", "template", "cardDue"]]
+
+    @Test func theTouchListsColumnsAreAskedForWithoutWritingTheSet() async throws {
+        let session = FakeSearchSession()
+        session.results[""] = [1, 2]
+        let backend = FakeBrowseBackend()
+        let results = results(session, backend: backend)
+        results.rowColumns = Self.touchColumns
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.row(at: 1) != nil }
+        #expect(results.list?.columns == ["noteFld", "answer", "template", "cardDue"])
+        #expect(results.row(at: 0)?.cells.count == 4)
+        // The answer is read with the question cells, after the other cells.
+        try await until { session.qaCalls > 0 }
+        #expect(backend.columnChangeSets.isEmpty)
+    }
+
+    @Test func withoutTheTouchColumnsTheSetsColumnsAreShown() async throws {
+        let session = FakeSearchSession()
+        session.results[""] = [1]
+        let results = results(session)
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.list != nil }
+        #expect(results.list?.columns == FakeBrowseBackend.standard.cards)
+    }
+
+    @Test func notesTakeTheTouchListsNotesColumns() async throws {
+        let session = FakeSearchSession()
+        session.results[""] = [10, 11]
+        session.notesOf = [10: 100, 11: 101]
+        let results = results(session)
+        results.rowColumns = Self.touchColumns
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.list != nil }
+        results.setMode(.notes, query: FilterQuery())
+        try await until { results.list?.mode == .notes }
+        #expect(results.list?.columns == ["noteFld", "note", "template", "cardDue"])
+    }
+
+    @Test func theTouchColumnsStayAfterTheSetIsReadAgain() async throws {
+        let session = FakeSearchSession()
+        session.results[""] = [1, 2]
+        let backend = FakeBrowseBackend()
+        let results = results(session, backend: backend)
+        results.rowColumns = Self.touchColumns
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.row(at: 1) != nil }
+        // A whole-collection change reads the set again; the list keeps its own columns.
+        results.changesCommitted(ChangeSet(wholeCollection: true, source: .userUndoable, cards: [], notes: [], notetypes: [],
+                                           decks: [], deckConfigs: [], configKeys: [], tags: [], revlogAdded: [],
+                                           revlogRemoved: [], mediaAdded: [], mediaRemoved: [], skippedIncomingCards: [],
+                                           skippedIncomingNotes: [], skippedIncomingDecks: [], collectionRow: false), seq: 3)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(results.list?.columns == ["noteFld", "answer", "template", "cardDue"])
+    }
+
+    @Test func settingTheTouchColumnsOnAShownListShowsThem() async throws {
+        let session = FakeSearchSession()
+        session.results[""] = [1, 2]
+        let results = results(session)
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.row(at: 1) != nil }
+        results.rowColumns = Self.touchColumns
+        #expect(results.list?.columns == ["noteFld", "answer", "template", "cardDue"])
+    }
+
     static func changes(removing card: Int64) -> ChangeSet {
         ChangeSet(wholeCollection: false, source: .userUndoable,
                   cards: [ChangeSet.Card(id: card, noteID: card * 10, change: .removed, memoryStateOnly: false)],

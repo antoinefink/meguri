@@ -1127,9 +1127,19 @@ public final class BrowseResults {
     /// A header click while the Duplicates field shows (display only).
     private var displaySort: BrowseSort?
 
-    /// The set's columns, with the Duplicates field's first while it shows.
+    /// The columns a layout reads for its rows in each mode, in place of the
+    /// set's (the touch list's two-line rows, V14.3). The set itself, its sort
+    /// and its stored columns are unchanged; nil shows the set's columns.
+    public var rowColumns: [BrowseMode: [String]]? {
+        didSet {
+            guard rowColumns != oldValue, !runPending, let set = columnSet, let list else { return }
+            showColumns(shownColumns(set, list.mode))
+        }
+    }
+
+    /// The set's columns (or the layout's own), with the Duplicates field's first while it shows.
     private func shownColumns(_ set: ColumnSetShown, _ mode: BrowseMode) -> [String] {
-        let columns = set.columns(mode)
+        let columns = rowColumns?[mode] ?? set.columns(mode)
         guard let field = displayField else { return columns }
         let key = "fld:" + field
         return [key] + columns.filter { $0 != key }
