@@ -41,6 +41,8 @@ struct DeckOptionRow: View {
             Toggle(isOn: Binding(get: { model.isOn(row) }, set: { model.setOn(row, $0) })) {
                 optionLabel(row)
             }
+            // Reached by the controls rotor or by Tab, a global option still says so (K10).
+            .accessibilityHint(row.global ? Text("deckOptions.allDecks.hint", bundle: .module) : Text(verbatim: ""))
             .accessibilityIdentifier("deckOptions.options.option.\(row.rawValue)")
         case .date:
             IgnoreDateRows(model: model)

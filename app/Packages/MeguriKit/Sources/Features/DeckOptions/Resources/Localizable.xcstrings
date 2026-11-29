@@ -21,6 +21,16 @@
         }
       }
     },
+    "deckOptions.allDecks.hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to every deck."
+          }
+        }
+      }
+    },
     "deckOptions.answerAction.answerAgain": {
       "localizations": {
         "en": {

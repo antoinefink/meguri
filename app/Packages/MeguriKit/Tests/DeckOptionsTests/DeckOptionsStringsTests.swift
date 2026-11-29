@@ -250,6 +250,7 @@ import Testing
         #expect(DeckOptionsStrings.unit(.minimumLapseInterval, value: 1, locale: english) == nil, "Only Maximum interval shows a unit")
         #expect(text("deckOptions.allDecks.header") == "All Decks")
         #expect(text("deckOptions.allDecks.footer") == "These three apply to every deck, not only to decks that use this preset.")
+        #expect(text("deckOptions.allDecks.hint") == "Applies to every deck.")
         // Withdrawn 2026-11-29: the Advanced row's summary and the per-row "Global" text.
         for key in ["deckOptions.summary.days", "deckOptions.global", "deckOptions.option.global %@ %@"] {
             #expect(text(key) == "missing", "\(key) left the catalog")

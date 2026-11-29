@@ -117,11 +117,14 @@ import XCTest
                 ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] : [])
             let name = prefix + (large ? "-largest-text" : "")
             _ = try openDeckOptions(app)
+            capture(app, name + "-main-follow-up")
             if !large {
+                // The drawn caption, not its frame, starts where the label is drawn.
                 let scope = element(app, "deckOptions.options.scope.newPerDay")
                 let title = app.staticTexts["New Cards per Day"].firstMatch
                 XCTAssertTrue(scope.exists && title.exists)
-                XCTAssertEqual(scope.frame.minX, title.frame.minX, accuracy: 0.5, "The caption starts where its label starts")
+                let caption = try XCTUnwrap(inkMinX(scope)), label = try XCTUnwrap(inkMinX(title))
+                XCTAssertEqual(caption, label, accuracy: 1.5, "The caption is drawn where its label starts")
             }
             let advanced = try visible("deckOptions.options.section.advanced", app: app)
             let advancedText = [advanced.label, advanced.value as? String ?? ""].joined(separator: " ")
@@ -129,17 +132,21 @@ import XCTest
             capture(app, name + "-advanced-row")
             advanced.tap()
             let unit = try visible("deckOptions.options.option.maximumInterval.unit", app: app)
-            XCTAssertTrue(unit.label == "days" || unit.label == "day", "Maximum interval shows its unit: \(unit.label)")
-            for line in ["The longest time Meguri sets between two reviews of a card.",
-                         "Meguri ignores reviews from before this date when it works out how well you remember each card."] {
-                XCTAssertTrue(shows(app, line), line)
-            }
             capture(app, name + "-advanced")
-            _ = try visible("deckOptions.options.allDecksFooter", app: app)
-            XCTAssertTrue(element(app, "deckOptions.options.allDecksHeader").exists, "The global options sit under All Decks")
+            let interval = element(app, "deckOptions.options.option.maximumInterval")
+            XCTAssertEqual(unit.label, (interval.value as? String) == "1" ? "day" : "days", "Maximum interval shows its unit")
+            XCTAssertTrue(shows(app, "The longest time Meguri sets between two reviews of a card."))
+            _ = try visible("deckOptions.options.option.ignoreRevlogsBefore", app: app)
+            XCTAssertTrue(shows(app, "Meguri ignores reviews from before this date when it works out how well you remember each card."))
+            _ = try visible("deckOptions.options.allDecksHeader", app: app)
+            for row in ["newCardsIgnoreReviewLimit", "applyAllParentLimits", "loadBalancer"] {
+                let toggle = try visible("deckOptions.options.option." + row, app: app)
+                XCTAssertFalse(toggle.label.contains("Global"), "\(row) no longer says Global: \(toggle.label)")
+            }
             XCTAssertTrue(shows(app, "Spreads your reviews more evenly over the days."))
-            XCTAssertFalse(shows(app, "Global", exactly: true), "No row says Global any more")
+            _ = try visible("deckOptions.options.allDecksFooter", app: app)
             capture(app, name + "-advanced-all-decks")
+            XCTAssertFalse(shows(app, "Global"), "No text on the page says Global")
             if !large {
                 // The count line stays under the ignore date's description.
                 try tap("deckOptions.options.option.ignoreRevlogsBefore", app: app)
@@ -152,10 +159,15 @@ import XCTest
 
     // MARK: Helpers
 
-    /// Whether the page shows a text, in any element's label or value.
-    private func shows(_ app: XCUIApplication, _ text: String, exactly: Bool = false) -> Bool {
-        let format = exactly ? "label == %@ OR value == %@" : "label CONTAINS %@ OR value CONTAINS %@"
-        return app.descendants(matching: .any).matching(NSPredicate(format: format, text, text)).firstMatch.exists
+    /// Whether the page shows a text, in any element's label (a toggle's label holds its description).
+    private func shows(_ app: XCUIApplication, _ text: String) -> Bool {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists
+    }
+
+    /// Where an element's drawing starts, in screen points.
+    private func inkMinX(_ element: XCUIElement) -> CGFloat? {
+        guard let cgImage = element.screenshot().image.cgImage, let column = InkScan.firstColumn(cgImage) else { return nil }
+        return element.frame.minX + CGFloat(column) * element.frame.width / CGFloat(cgImage.width)
     }
 
     @discardableResult

@@ -334,24 +334,28 @@ final class DeckOptionsUITests: XCTestCase {
         app.typeKey("o", modifierFlags: [.command, .option])
         let save = element(app, "deckOptions.options.save")
         XCTAssertTrue(save.waitForExistence(timeout: 20))
+        let advanced = element(app, "deckOptions.options.section.advanced")
+        XCTAssertTrue(advanced.waitForExistence(timeout: 10) && advanced.isHittable)
+        capture(app, "deck-options-main-page-follow-up")
         for (row, label) in [("newPerDay", "New Cards per Day"), ("reviewsPerDay", "Maximum Reviews per Day"),
                              ("desiredRetention", "Desired Retention")] {
             let scope = element(app, "deckOptions.options.scope." + row)
             let title = app.staticTexts[label].firstMatch
             XCTAssertTrue(scope.waitForExistence(timeout: 10) && title.exists, row)
-            XCTAssertEqual(scope.frame.minX, title.frame.minX, accuracy: 0.5, "\(row)'s caption starts where its label starts")
             XCTAssertGreaterThanOrEqual(scope.frame.minY, title.frame.maxY - 1, "\(row)'s caption is under its label")
+            // The drawn caption, not its frame: a borderless pop-up button's frame
+            // starts on the edge while its title is drawn a few points in.
+            let caption = try XCTUnwrap(inkMinX(scope), row), name = try XCTUnwrap(inkMinX(title), row)
+            XCTAssertEqual(caption, name, accuracy: 1.5, "\(row)'s caption is drawn where its label starts")
         }
-        let advanced = element(app, "deckOptions.options.section.advanced")
-        XCTAssertTrue(advanced.waitForExistence(timeout: 10) && advanced.isHittable)
         let advancedText = [advanced.label, advanced.value as? String ?? ""].joined(separator: " ")
         XCTAssertFalse(advancedText.contains("day"), "The Advanced row has no summary: \(advancedText)")
-        XCTAssertTrue(app.staticTexts["Advanced"].firstMatch.exists, "The row keeps its name")
-        capture(app, "deck-options-main-page-follow-up")
+        XCTAssertTrue(shows(app, "Advanced"), "The row keeps its name")
 
         advanced.click()
         let interval = element(app, "deckOptions.options.option.maximumInterval")
         XCTAssertTrue(interval.waitForExistence(timeout: 10), "The Advanced row pushes its page")
+        capture(app, "deck-options-advanced-page")
         let unit = element(app, "deckOptions.options.option.maximumInterval.unit")
         XCTAssertTrue(unit.exists, "Maximum interval shows its unit")
         XCTAssertEqual(text(of: unit), (interval.value as? String) == "1" ? "day" : "days")
@@ -376,8 +380,12 @@ final class DeckOptionsUITests: XCTestCase {
         let balancer = element(app, "deckOptions.options.option.loadBalancer")
         XCTAssertTrue(balancer.exists && header.frame.maxY <= balancer.frame.minY + 1, "The header leads the group")
         XCTAssertTrue(footer.frame.minY >= balancer.frame.maxY - 1, "The footer ends it")
-        XCTAssertFalse(shows(app, "Global", exactly: true), "No row says Global any more")
-        capture(app, "deck-options-advanced-page")
+        for row in ["newCardsIgnoreReviewLimit", "applyAllParentLimits", "loadBalancer"] {
+            let toggle = element(app, "deckOptions.options.option." + row)
+            XCTAssertTrue(toggle.exists, row)
+            XCTAssertFalse([toggle.label, toggle.title].joined(separator: " ").contains("Global"), "\(row) no longer says Global")
+        }
+        XCTAssertFalse(shows(app, "Global"), "No text on the page says Global")
 
         // The count line and the date stay under the ignore date's description.
         let ignore = element(app, "deckOptions.options.option.ignoreRevlogsBefore")
@@ -389,10 +397,22 @@ final class DeckOptionsUITests: XCTestCase {
         capture(app, "deck-options-advanced-page-ignore-on")
     }
 
-    /// Whether the page shows a text, as a Mac static text's value or any element's label.
-    private func shows(_ app: XCUIApplication, _ text: String, exactly: Bool = false) -> Bool {
-        let format = exactly ? "label == %@ OR value == %@" : "label CONTAINS %@ OR value CONTAINS %@"
-        return app.descendants(matching: .any).matching(NSPredicate(format: format, text, text)).firstMatch.exists
+    /// Whether the page shows a text: a Mac static text holds it as its value,
+    /// a control (a toggle with its description) in its label or title. Only
+    /// static texts are asked for a value: a toggle's value is a number.
+    private func shows(_ app: XCUIApplication, _ text: String) -> Bool {
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)).firstMatch.exists
+            || app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", text, text))
+                .firstMatch.exists
+    }
+
+    /// Where an element's drawing starts, in screen points: the first column of
+    /// its screenshot that differs from the background in its top-left corner.
+    private func inkMinX(_ element: XCUIElement) -> CGFloat? {
+        let image = element.screenshot().image
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let column = InkScan.firstColumn(cgImage) else { return nil }
+        return element.frame.minX + CGFloat(column) * element.frame.width / CGFloat(cgImage.width)
     }
 
     func testNewPresetBlocksWindowCommandsAndKeepsNativeTextUndo() throws {
