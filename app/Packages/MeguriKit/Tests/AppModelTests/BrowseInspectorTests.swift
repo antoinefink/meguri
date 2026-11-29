@@ -559,6 +559,26 @@ import Testing
     }
     #endif
 
+    /// A save that adds a card to the shown note (an image occlusion mask's
+    /// new card) reads the note's cards again, so the counter can show it.
+    @Test func aNewCardOfTheShownNoteJoinsItsCards() async throws {
+        let fixture = try await Fixture()
+        fixture.backend.cards[10] = [NoteCard(id: 1, ord: 0, deckId: 1, originalDeckId: 0)]
+        fixture.select([0])
+        try await pollUntil { fixture.inspector.note?.runtime?.editable == true }
+        fixture.backend.cards[10] = [NoteCard(id: 1, ord: 0, deckId: 1, originalDeckId: 0),
+                                     NoteCard(id: 7, ord: 1, deckId: 1, originalDeckId: 0)]
+        // Only the card: the note's own fields did not change, so no reload runs.
+        let added = ChangeSet(wholeCollection: false, source: .userUndoable,
+            cards: [ChangeSet.Card(id: 7, noteID: 10, change: .added, memoryStateOnly: false)],
+            notes: [], notetypes: [], decks: [], deckConfigs: [], configKeys: [], tags: [], revlogAdded: [], revlogRemoved: [],
+            mediaAdded: [], mediaRemoved: [], skippedIncomingCards: [], skippedIncomingNotes: [], skippedIncomingDecks: [],
+            collectionRow: false)
+        fixture.model.changesCommitted(added, seq: 950)
+        try await pollUntil { fixture.inspector.note?.cards.count == 2 }
+        #expect(fixture.inspector.note?.card?.id == 1, "the shown card stays")
+    }
+
     /// N21.4's counter link: mask number n is the card of ordinal n - 1.
     @Test func occlusionNumbersMapToTheCardsOfTheirOrdinals() throws {
         let note = BrowseInspectorNote(noteID: 1, notetype: OcclusionFieldFlowTests.type(), draft: try NoteEditorDraft.placeholder(),

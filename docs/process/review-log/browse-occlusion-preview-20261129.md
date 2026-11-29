@@ -72,11 +72,12 @@ This branch edited three files whose whole-file digests in
 `tools/scripts/private-scan/private_scan.py` matched master. Independent
 non-author reviewer `s-20261129T114101Z-4b450e58` read each complete file,
 verified its bytes and classified it as public Meguri source with synthetic
-test data (decision: admit). The digests were refreshed to:
+test data (decision: admit); `BrowseInspectorTests.swift` was reviewed again
+in full after the review-feedback test was added. The digests were refreshed to:
 
 | Path | Bytes | SHA-256 |
 |---|---:|---|
-| `app/Packages/MeguriKit/Tests/AppModelTests/BrowseInspectorTests.swift` | 42,407 | `c67fe891a4c4c2503d20ac8fc2635b525c2c45ac498389f312e416085e43c13e` |
+| `app/Packages/MeguriKit/Tests/AppModelTests/BrowseInspectorTests.swift` | 43,813 | `acda9b6dd067f25466761458379bee01de21573786cdb365e6b99152f9f477b7` |
 | `app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Model/MaskEditorSession.swift` | 19,087 | `8d893577d0f6af47e59de02267d7a1dcd08a5f4eb63d5698cc1fe812e98e939a` |
 | `app/Packages/MeguriKit/Tests/ImageOcclusionTests/MaskEditorCommandTests.swift` | 5,700 | `f49d8e7bba4c269018b381bd67d868346b0cc0e01e2f9227fe4b9dac7e398761` |
 

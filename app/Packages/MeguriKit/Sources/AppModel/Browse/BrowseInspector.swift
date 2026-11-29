@@ -655,7 +655,8 @@ public final class BrowseInspector {
         guard let note else { return }
         let touchesNote = changes.wholeCollection || changes.notes.contains { $0.id == note.noteID }
             || changes.notetypes.contains { $0.id == note.notetype.id }
-        let touchesCards = changes.wholeCollection || changes.cards.contains { card in note.cards.contains { $0.id == card.id } }
+        let touchesCards = changes.wholeCollection || changes.cards.contains { card in
+            card.noteID == note.noteID || note.cards.contains { $0.id == card.id } }
         guard touchesNote || touchesCards else { return }
         heldChanges.append((seq, changes))
         if !patchInFlight, saving == nil { handleHeldChanges() }
@@ -673,9 +674,10 @@ public final class BrowseInspector {
             event.changes.wholeCollection || event.changes.notes.contains { $0.id == note.noteID }
                 || event.changes.notetypes.contains { $0.id == note.notetype.id }
         }) { reloadWanted = true }
-        // The note's cards (their deck, suspension, flags) changed, own saves included.
+        // The note's cards (their deck, suspension, flags) changed, or it has a new
+        // one (an image occlusion mask's save adds its card), own saves included.
         if events.contains(where: { event in event.changes.wholeCollection || event.changes.cards.contains { card in
-            note.cards.contains { $0.id == card.id } } }) { cardsWanted = true }
+            card.noteID == note.noteID || note.cards.contains { $0.id == card.id } } }) { cardsWanted = true }
         guard reloadWanted || cardsWanted, note.runtime?.editable == true, loop == nil, saving == nil else { return }
         let reload = reloadWanted
         reloadWanted = false

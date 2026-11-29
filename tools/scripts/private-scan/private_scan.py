@@ -862,7 +862,7 @@ PUBLIC_ARTIFACTS = {
     "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Model/MaskEditorSession.swift": "8d893577d0f6af47e59de02267d7a1dcd08a5f4eb63d5698cc1fe812e98e939a",
     "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Canvas/MaskAppearance.swift": "305387de7825b84b44734164254ff42482f184a2a2ba3b5bcc54b35ff6639988",
     "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/AGENTS.md": "0a18dd5cafe468b6c92183a5c3dc4a4ee2a130071b3fbec1f203b2687dcf56c6",
-    "app/Packages/MeguriKit/Tests/AppModelTests/BrowseInspectorTests.swift": "c67fe891a4c4c2503d20ac8fc2635b525c2c45ac498389f312e416085e43c13e",
+    "app/Packages/MeguriKit/Tests/AppModelTests/BrowseInspectorTests.swift": "acda9b6dd067f25466761458379bee01de21573786cdb365e6b99152f9f477b7",
     "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Canvas/CanvasNavigationInput.swift": "7aac7f43d09803cfadfbaae3cb2ef0188379db9f370d658c38a586fd69e06f71",
     "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Canvas/MaskCanvas.swift": "cbf1759e81c4c3ed80e3483342852c01c2707c2de2539a8a47f0a029de301387",
     "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Canvas/MaskCanvasInteraction.swift": "8e19a1ae38b62cbfe56e8a3f6fdeb10a63cd83b628a0fb9d2f6eae1825330d7a",
