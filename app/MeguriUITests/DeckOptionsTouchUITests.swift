@@ -106,7 +106,71 @@ import XCTest
         XCTAssertTrue(element(app, "deckOptions.options.save").waitForNonExistence(timeout: 15), "Discard leaves the page")
     }
 
+    /// The owner's follow-up of 2026-11-29 at compact width, at the default and
+    /// the largest text size: the scope caption starts on its label's edge, the
+    /// Advanced row has no summary, and the Advanced page explains each option,
+    /// gives Maximum interval its unit and groups the global ones under All Decks.
+    func testCompactAdvancedPageExplainsItsOptions() throws {
+        let prefix = "deck-options-" + (UIDevice.current.userInterfaceIdiom == .pad ? "ipad-compact" : "iphone")
+        for large in [false, true] {
+            let app = try launch(sizeClass: "compact", extra: large
+                ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] : [])
+            let name = prefix + (large ? "-largest-text" : "")
+            _ = try openDeckOptions(app)
+            capture(app, name + "-main-follow-up")
+            if !large {
+                // The drawn caption, not its frame, starts where the label is drawn.
+                let scope = element(app, "deckOptions.options.scope.newPerDay")
+                let title = app.staticTexts["New Cards per Day"].firstMatch
+                XCTAssertTrue(scope.exists && title.exists)
+                let caption = try XCTUnwrap(inkMinX(scope)), label = try XCTUnwrap(inkMinX(title))
+                XCTAssertEqual(caption, label, accuracy: 1.5, "The caption is drawn where its label starts")
+            }
+            let advanced = try visible("deckOptions.options.section.advanced", app: app)
+            let advancedText = [advanced.label, advanced.value as? String ?? ""].joined(separator: " ")
+            XCTAssertFalse(advancedText.contains("day"), "The Advanced row has no summary: \(advancedText)")
+            capture(app, name + "-advanced-row")
+            advanced.tap()
+            let unit = try visible("deckOptions.options.option.maximumInterval.unit", app: app)
+            capture(app, name + "-advanced")
+            let interval = element(app, "deckOptions.options.option.maximumInterval")
+            XCTAssertEqual(unit.label, (interval.value as? String) == "1" ? "day" : "days", "Maximum interval shows its unit")
+            XCTAssertTrue(shows(app, "The longest time Meguri sets between two reviews of a card."))
+            _ = try visible("deckOptions.options.option.ignoreRevlogsBefore", app: app)
+            XCTAssertTrue(shows(app, "Meguri ignores reviews from before this date when it works out how well you remember each card."))
+            _ = try visible("deckOptions.options.allDecksHeader", app: app)
+            for row in ["newCardsIgnoreReviewLimit", "applyAllParentLimits", "loadBalancer"] {
+                let toggle = try visible("deckOptions.options.option." + row, app: app)
+                XCTAssertFalse(toggle.label.contains("Global"), "\(row) no longer says Global: \(toggle.label)")
+            }
+            XCTAssertTrue(shows(app, "Spreads your reviews more evenly over the days."))
+            _ = try visible("deckOptions.options.allDecksFooter", app: app)
+            capture(app, name + "-advanced-all-decks")
+            XCTAssertFalse(shows(app, "Global"), "No text on the page says Global")
+            if !large {
+                // The count line stays under the ignore date's description.
+                // The switch trails its row; the middle of the row is its label.
+                let ignore = try visible("deckOptions.options.option.ignoreRevlogsBefore", app: app)
+                ignore.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+                _ = try visible("deckOptions.options.ignoreCount", app: app)
+                capture(app, name + "-advanced-ignore-on")
+            }
+            app.terminate()
+        }
+    }
+
     // MARK: Helpers
+
+    /// Whether the page shows a text, in any element's label (a toggle's label holds its description).
+    private func shows(_ app: XCUIApplication, _ text: String) -> Bool {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists
+    }
+
+    /// Where an element's drawing starts, in screen points.
+    private func inkMinX(_ element: XCUIElement) -> CGFloat? {
+        guard let cgImage = element.screenshot().image.cgImage, let column = InkScan.firstColumn(cgImage) else { return nil }
+        return element.frame.minX + CGFloat(column) * element.frame.width / CGFloat(cgImage.width)
+    }
 
     @discardableResult
     private func openDeckOptions(_ app: XCUIApplication, deck known: String? = nil) throws -> String {
@@ -120,7 +184,13 @@ import XCTest
             try XCTUnwrap(HomeControls.hittable(rows)).press(forDuration: 1.2)
         }
         let options = app.descendants(matching: .any).matching(identifier: "home.deckMenu.options." + deck).firstMatch
-        XCTAssertTrue(options.waitForExistence(timeout: 10))
+        // At accessibility text sizes the menu scrolls: Deck Options is further down.
+        for _ in 0..<6 where !options.waitForExistence(timeout: 3) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
+        }
+        if !options.exists { capture(app, "deck-menu-without-deck-options") }
+        XCTAssertTrue(options.exists)
         options.tap()
         XCTAssertTrue(element(app, "deckOptions.options.save").waitForExistence(timeout: 20))
         XCTAssertTrue(wait { self.element(app, "deckOptions.options.option.newPerDay").exists })
@@ -198,7 +268,7 @@ import XCTest
         _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 5)
     }
 
-    private func launch(sizeClass: String) throws -> XCUIApplication {
+    private func launch(sizeClass: String, extra: [String] = []) throws -> XCUIApplication {
         #if !targetEnvironment(simulator)
         throw XCTSkip("MG stages the generated recipe in the simulator VM")
         #endif
@@ -208,7 +278,7 @@ import XCTest
         let app = XCUIApplication()
         app.launchArguments = MeguriLaunch(fixture: build.repositoryRoot.appending(path: "build/fixtures/recipes/filtered-study-1"),
             now: "2030-01-15T10:00:00+01:00", timeZone: "Europe/Paris", locale: "en_US", animations: false,
-            extra: ["-MeguriSizeClass", sizeClass]).arguments
+            extra: ["-MeguriSizeClass", sizeClass] + extra).arguments
         app.launch()
         XCTAssertTrue(element(app, "home.collection.add").waitForExistence(timeout: 25))
         return app

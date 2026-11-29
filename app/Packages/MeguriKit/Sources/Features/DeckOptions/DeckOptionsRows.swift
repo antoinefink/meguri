@@ -11,6 +11,7 @@ struct DeckOptionRow: View {
     @Bindable var model: DeckOptionsPageModel
     let row: DeckOptionsPageRow
     let focus: FocusState<DeckOptionsPageRow?>.Binding
+    @Environment(\.locale) private var locale
 
     var body: some View {
         switch row.kind {
@@ -18,14 +19,15 @@ struct DeckOptionRow: View {
             if row.isScoped {
                 ScopedNumberRow(model: model, row: row, focus: focus)
             } else {
-                LabeledContent {
-                    HStack {
-                        DeckOptionTextField(model: model, row: row, focus: focus)
-                        if row.kind == .percent { PercentStepper(model: model, row: row) }
-                    }
-                } label: {
-                    Text(DeckOptionsStrings.optionKey(row), bundle: .module)
+                #if os(iOS)
+                if DeckOptionsStrings.descriptionCatalogKey(row) != nil {
+                    DescribedFieldRow(row: row) { fieldContent }
+                } else {
+                    LabeledContent { fieldContent } label: { optionLabel(row) }
                 }
+                #else
+                LabeledContent { fieldContent } label: { optionLabel(row) }
+                #endif
             }
             IssueLines(model: model, row: row)
         case .choice:
@@ -33,8 +35,10 @@ struct DeckOptionRow: View {
             IssueLines(model: model, row: row)
         case .toggle:
             Toggle(isOn: Binding(get: { model.isOn(row) }, set: { model.setOn(row, $0) })) {
-                OptionLabel(row: row)
+                optionLabel(row)
             }
+            // Reached by the controls rotor or by Tab, a global option still says so (K10).
+            .accessibilityHint(row.global ? Text("deckOptions.allDecks.hint", bundle: .module) : Text(verbatim: ""))
             .accessibilityIdentifier("deckOptions.options.option.\(row.rawValue)")
         case .date:
             IgnoreDateRows(model: model)
@@ -42,19 +46,61 @@ struct DeckOptionRow: View {
     }
 }
 
-/// An option's name, with "Global" in secondary text after it for the three
-/// collection-wide options (R735, N11.9).
-private struct OptionLabel: View {
-    let row: DeckOptionsPageRow
-    var body: some View {
-        if row.global {
-            let name = Text(DeckOptionsStrings.optionKey(row), bundle: .module)
-            let global = Text("deckOptions.global", bundle: .module).foregroundStyle(.secondary)
-            // "Name Global" (`deckOptions.option.global %@ %@`).
-            Text("deckOptions.option.global \(name) \(global)", bundle: .module)
-        } else {
-            Text(DeckOptionsStrings.optionKey(row), bundle: .module)
+extension DeckOptionRow {
+    /// A field row's control: the field, the percentage's stepper, the unit.
+    @ViewBuilder fileprivate var fieldContent: some View {
+        HStack {
+            DeckOptionTextField(model: model, row: row, focus: focus)
+            if row.kind == .percent { PercentStepper(model: model, row: row) }
+            if let unit = DeckOptionsStrings.unit(row, value: model.value(row), locale: locale) {
+                Text(verbatim: unit)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("deckOptions.options.option.\(row.rawValue).unit")
+            }
         }
+    }
+}
+
+#if os(iOS)
+/// A field row with a description at compact width. `LabeledContent` puts
+/// its value under a label that wraps, so the field would leave the trailing
+/// edge where the toggles of the same page keep theirs; this row keeps the
+/// label and its description leading and the control trailing, centred as
+/// a toggle's switch is, and stacks them only at accessibility text sizes,
+/// as the system's rows do.
+private struct DescribedFieldRow<Content: View>: View {
+    let row: DeckOptionsPageRow
+    @ViewBuilder let content: Content
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        layout {
+            VStack(alignment: .leading) {
+                Text(DeckOptionsStrings.optionKey(row), bundle: .module)
+                if let description = DeckOptionsStrings.descriptionCatalogKey(row) {
+                    Text(LocalizedStringKey(description), bundle: .module)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("deckOptions.options.option.\(row.rawValue).description")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            content
+        }
+    }
+}
+#endif
+
+/// An option's name and, on the Advanced page, the line under it that says
+/// what the option does. A second text in a form row's label is the system's
+/// subtitle, in the secondary style, as System Settings explains a row.
+@ViewBuilder private func optionLabel(_ row: DeckOptionsPageRow) -> some View {
+    Text(DeckOptionsStrings.optionKey(row), bundle: .module)
+    if let description = DeckOptionsStrings.descriptionCatalogKey(row) {
+        Text(LocalizedStringKey(description), bundle: .module)
+            .accessibilityIdentifier("deckOptions.options.option.\(row.rawValue).description")
     }
 }
 
@@ -152,11 +198,28 @@ private struct ScopedNumberRow: View {
             }
             .accessibilityIdentifier("deckOptions.options.scope.\(row.rawValue).thisDeck")
         } label: {
-            Text(verbatim: DeckOptionsStrings.scopeCaption(scope, value: model.value(row), presetValue: model.presetValue(row),
-                                                           kind: row.kind, locale: locale))
+            let caption = Text(verbatim: DeckOptionsStrings.scopeCaption(scope, value: model.value(row),
+                presetValue: model.presetValue(row), kind: row.kind, locale: locale))
+            #if os(macOS)
+            // Exception (N20.9): the plain style draws no menu indicator, so the
+            // label carries the chevron a borderless pop-up button shows.
+            HStack(spacing: Spacing.xxSmall) {
+                caption
+                Image(systemName: "chevron.down").imageScale(.small).fontWeight(.semibold).accessibilityHidden(true)
+            }
+            #else
+            caption
+            #endif
         }
         .menuStyle(.button)
+        #if os(macOS)
+        // The caption starts on the label's leading edge. A borderless pop-up
+        // button insets its title from its frame (owner, 2026-11-29: "Not fully
+        // aligned to the left"); the plain style draws the label where it is.
+        .buttonStyle(.plain)
+        #else
         .buttonStyle(.borderless)
+        #endif
         .disabled(model.changedElsewhere)
         .controlSize(.small)
         .font(.footnote)
@@ -288,7 +351,16 @@ public struct DeckOptionsSectionPage: View {
             case .advanced:
                 Section { rows([.maximumInterval, .historicalRetention]) }
                 Section { row(.ignoreRevlogsBefore) }
-                Section { rows([.newCardsIgnoreReviewLimit, .applyAllParentLimits, .loadBalancer]) }
+                // The collection's options, in a group of their own; its header is
+                // what tells VoiceOver too that they apply to every deck.
+                Section { rows([.newCardsIgnoreReviewLimit, .applyAllParentLimits, .loadBalancer]) } header: {
+                    Text("deckOptions.allDecks.header", bundle: .module)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("deckOptions.options.allDecksHeader")
+                } footer: {
+                    Text("deckOptions.allDecks.footer", bundle: .module)
+                        .accessibilityIdentifier("deckOptions.options.allDecksFooter")
+                }
             default:
                 Section { rows(section.rows) }
             }
@@ -365,7 +437,7 @@ private struct IgnoreDateRows: View {
 
     var body: some View {
         Toggle(isOn: Binding(get: { model.ignoreEnabled }, set: { model.setIgnoreEnabled($0) })) {
-            Text(DeckOptionsStrings.optionKey(.ignoreRevlogsBefore), bundle: .module)
+            optionLabel(.ignoreRevlogsBefore)
         }
         .accessibilityIdentifier("deckOptions.options.option.ignoreRevlogsBefore")
         if model.ignoreEnabled {
