@@ -199,6 +199,16 @@ public final class BrowseModel {
     @ObservationIgnored var scopeTakesWord = false
     /// Raised each time the field hands over a suggestion or a test it took.
     @ObservationIgnored var acceptances: UInt64 = 0
+    /// Touch: accepting a row that finishes a filter ends the search
+    /// (`endSearch`). The touch view sets it; the Mac's field keeps its own.
+    @ObservationIgnored public var acceptEndsSearch = false
+    /// Touch: whether the search field is presented (`searchable`'s `isPresented`).
+    public internal(set) var searchPresented = false
+    /// Raised each time an accepted row ends the search.
+    public internal(set) var searchEnds: UInt64 = 0
+    /// The model ended the search: until it is presented again, the field
+    /// emptying its text is the dismissal's, not the person's.
+    @ObservationIgnored var endingSearch = false
     /// A focus request is on its way to the field: a loss of the focus
     /// reported meanwhile (the view resetting a stuck focus) keeps the list.
     @ObservationIgnored var focusRequested = false

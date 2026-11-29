@@ -230,6 +230,8 @@ extension BrowseModel {
         if text.isEmpty, !before.isEmpty {
             // The field emptying its text after it took a suggestion: the text stays.
             if acceptedThisTurn { return }
+            // The search this model ended clearing its field: the text stays.
+            if endingSearch, !searchPresented { return }
             clearedThisTurn = before
             clearedScopeThisTurn = suggestionScope
             clearedScopeTakesWordThisTurn = scopeTakesWord
@@ -321,6 +323,7 @@ extension BrowseModel {
     public func focusField() {
         focusRequested = true
         focusRequests &+= 1
+        presentSearch()
     }
 
     /// The clear button, and Esc a second time (T10, R1092): the empty query.
@@ -374,20 +377,27 @@ extension BrowseModel {
         switch suggestion.row {
         case .contains:
             commitText()
+            endSearch()
         case .builtIn(let search):
             leaveLists()
             setQuery(search.query)
+            endSearch()
         case .savedSearch(_, let text):
             leaveLists()
             replace(byReading: text)
+            endSearch()
         case .filterBy(let section):
             openValueList(section, takesWord: false)
+            presentSearch()
         case .showAll(let section):
             // The section was cut short for the typed word: its list is that word's.
             openValueList(section, takesWord: true)
+            presentSearch()
         case .value(let value), .cardType(let value, _):
             add(value)
+            endSearch()
         case .field(let name, _):
+            presentSearch()
             // A read still on its way must not fill the list under the tests.
             suggestionsToken &+= 1
             // From Filter ▸ Field the field was not found by a word.
@@ -430,16 +440,45 @@ extension BrowseModel {
             }
             suggestedField = nil
             setQuery(field.dropping(query).adding(.field(field.name, .contains(text))))
-            return
+            return endSearch()
         }
         // The word found the field; only Contains… takes it as its text (T12.1).
         suggestedField = nil
         setQuery(field.dropping(query).adding(.field(field.name, test)))
+        endSearch()
+    }
+
+    // MARK: Ending the search (touch)
+
+    /// Touch: the search field's presentation (`searchable`'s `isPresented`),
+    /// which the model drives. A row that finishes a filter ends the search,
+    /// so the field and the keyboard go and the filtered rows show; a row
+    /// that opens another list (Filter By, Show All, a field's tests) keeps
+    /// it presented with that list.
+    public func setSearchPresented(_ presented: Bool) {
+        guard presented != searchPresented else { return }
+        searchPresented = presented
+        if presented { endingSearch = false }
+    }
+
+    /// The search ends after an accepted row (touch only: `acceptEndsSearch`).
+    func endSearch() {
+        guard acceptEndsSearch else { return }
+        // Ending a search can empty the field's text: the text stays (see `edit`).
+        endingSearch = true
+        searchPresented = false
+        searchEnds &+= 1
+    }
+
+    /// The search stays presented, for the list a row opened.
+    func presentSearch() {
+        guard acceptEndsSearch else { return }
+        setSearchPresented(true)
     }
 
     /// The suggestions shown were read for the text and the scope the field
     /// holds now.
-    var suggestionsCurrent: Bool {
+    public var suggestionsCurrent: Bool {
         suggestionsText == query.text && suggestionsReadScope == suggestionScope
     }
 
@@ -619,7 +658,8 @@ extension BrowseModel {
         guard let index = editing.token else {
             let base = suggestedFieldWordTyped ? query.droppingWord() : query
             suggestedField = nil
-            return setQuery(base.adding(value))
+            setQuery(base.adding(value))
+            return endSearch()
         }
         guard query.tokens.indices.contains(index), case .value(var values, let negated) = query.tokens[index],
               query.tokens[index].kind == .field(editing.field) else { return }

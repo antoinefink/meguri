@@ -336,6 +336,58 @@ import Testing
         await until { model.suggestionScope == nil }
     }
 
+    /// Touch: a row that finishes a filter ends the search, so the field and the keyboard go
+    /// and the filtered rows show; the field emptying its text as it is dismissed keeps it.
+    @Test func onTouchAValueRowEndsTheSearchAndKeepsTheText() async {
+        let (model, _) = await makeModel()
+        model.acceptEndsSearch = true
+        model.setSearchPresented(true)
+        model.setFieldFocused(true)
+        type(model, "plimb jap")
+        model.accept(FilterSuggestion(section: .decks, row: .value(Self.japanese), key: nil))
+        #expect(!model.searchPresented && model.searchEnds == 1)
+        #expect(model.query == FilterQuery(tokens: [token(Self.japanese)], text: "plimb "))
+        model.editText("")
+        #expect(model.query.text == "plimb ")
+        // Presented again by the person, the clear button empties the text as before.
+        model.setSearchPresented(true)
+        model.editText("")
+        #expect(model.query.text.isEmpty)
+        // Saved searches and a field's tests end it too.
+        model.accept(FilterSuggestion(section: .savedSearches, row: .builtIn(.leeches), key: nil))
+        #expect(!model.searchPresented && model.searchEnds == 2)
+    }
+
+    /// Touch: a row that opens another list keeps the search presented with that list.
+    @Test func onTouchRowsThatOpenAListKeepTheSearchPresented() async {
+        let (model, _) = await makeModel()
+        model.acceptEndsSearch = true
+        model.setFieldFocused(true)
+        model.accept(FilterSuggestion(section: .filterBy, row: .filterBy(.decks), key: nil))
+        #expect(model.searchPresented && model.suggestionScope == .decks)
+        type(model, "vor")
+        model.accept(FilterSuggestion(section: .decks, row: .showAll(.decks), key: nil))
+        #expect(model.searchPresented && model.suggestionScope == .decks)
+        model.accept(FilterSuggestion(section: .fields, row: .field(name: "Vorrel", notetypes: [8]), key: nil))
+        #expect(model.searchPresented && model.suggestedField?.name == "Vorrel" && model.searchEnds == 0)
+        model.acceptFieldTest(.hasContent)
+        #expect(!model.searchPresented && model.searchEnds == 1)
+        #expect(model.query.tokens == [token(.field("Vorrel", .hasContent))])
+        // A focus request presents the search again.
+        model.focusField()
+        #expect(model.searchPresented)
+    }
+
+    /// The Mac's field keeps its own presentation: accepting a row ends nothing.
+    @Test func theMacsFieldIsNotEndedByAnAcceptedRow() async {
+        let (model, _) = await makeModel()
+        type(model, "plimb jap")
+        model.accept(FilterSuggestion(section: .decks, row: .value(Self.japanese), key: nil))
+        #expect(model.searchEnds == 0 && !model.searchPresented)
+        model.editText("")
+        #expect(model.query.text.isEmpty)
+    }
+
     /// The view lets go of a stale focus to take it again for a request: that loss keeps
     /// the value list the request opened.
     @Test func aLossOfFocusWhileARequestIsOnItsWayKeepsTheList() async {
