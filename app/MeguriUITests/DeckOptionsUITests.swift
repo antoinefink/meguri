@@ -231,7 +231,7 @@ final class DeckOptionsUITests: XCTestCase {
         capture(app, "deck-options-display-order-page")
         // Back to the main page: the one Save covers the section page's picks.
         try app.bringToFront(bundleIdentifier: bundle)
-        let back = app.windows.firstMatch.toolbars.buttons["Back"].firstMatch
+        let back = app.buttons["deckOptions.options.back"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 10))
         back.click()
         XCTAssertTrue(save.waitForExistence(timeout: 10) && waitForEnabled(save), "A pick on a section page enables Save")

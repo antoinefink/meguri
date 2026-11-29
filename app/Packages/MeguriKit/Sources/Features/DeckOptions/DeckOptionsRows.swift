@@ -312,7 +312,9 @@ public struct DeckOptionsSectionPage: View {
 /// A section or choice page above the main page. On iOS the system back
 /// button's long press lists the deck page, which would close the whole
 /// draft without asking (N20.9): while the draft differs, Back goes one page
-/// up only, as the system's button does with a tap.
+/// up only, as the system's button does with a tap. The Mac's detail stack
+/// shows no system back button at this depth (seen in the VM run of
+/// 2026-11-29), so it gets the shell's own Back with ⌘[ (`PendingDeckDetail`).
 private struct DraftBackButton: ViewModifier {
     @Bindable var model: DeckOptionsPageModel
     @Environment(\.dismiss) private var dismiss
@@ -333,6 +335,16 @@ private struct DraftBackButton: ViewModifier {
             }
         #else
         content
+            .navigationBarBackButtonHidden(true)
+            .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    Button { dismiss() } label: {
+                        Label { Text("deckOptions.back", bundle: .module) } icon: { Image(systemName: "chevron.backward") }
+                    }
+                    .keyboardShortcut("[", modifiers: .command)
+                    .accessibilityIdentifier("deckOptions.options.back")
+                }
+            }
         #endif
     }
 }
