@@ -20,9 +20,20 @@ struct BrowseNoteTab: View {
     @State private var fieldsTop: CGFloat = 0
     /// Deck and Type: the longer label's width, the labels' column.
     @State private var labelWidth: CGFloat = 0
+    /// The split's height, so mask editing can give the card part the rest.
+    @State private var splitHeight: CGFloat = 0
 
     private var inspector: BrowseInspector { model.inspector }
     private var host: FieldEditorHost? { note.runtime as? FieldEditorHost }
+    /// N21.4 (2026-11-29): the Preview shows the mask canvas (the pencil is on).
+    private var editingMasks: Bool { host?.editsMasksInPreview == true && host?.draft.showsMaskEditor == true }
+    /// The card part's minimum: while masks are edited, room for the tool row
+    /// and the canvas, leaving the editor its own minimum.
+    private var cardMinimum: CGFloat {
+        guard editingMasks else { return BrowseInspectorMetrics.previewMinimum }
+        let available = splitHeight - BrowseInspectorMetrics.editorMinimum
+        return max(BrowseInspectorMetrics.previewMinimum, min(BrowseInspectorMetrics.maskEditingHeight, available))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -30,13 +41,14 @@ struct BrowseNoteTab: View {
             BrowsePreviewSection(inspector: inspector, note: note, part: .header)
             VSplitView {
                 BrowsePreviewSection(inspector: inspector, note: note, part: .card)
-                    .frame(minHeight: inspector.previewFolded ? 0 : BrowseInspectorMetrics.previewMinimum,
+                    .frame(minHeight: inspector.previewFolded ? 0 : cardMinimum,
                            idealHeight: inspector.previewFolded ? 0 : BrowseInspectorMetrics.previewHeight,
                            maxHeight: inspector.previewFolded ? 0 : .infinity)
                     .clipped()
                 editor
                     .frame(minHeight: BrowseInspectorMetrics.editorMinimum)
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { splitHeight = $0 }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("browse.inspector.note")
@@ -54,7 +66,7 @@ struct BrowseNoteTab: View {
                         selectionRows
                         Divider().padding(.horizontal)
                         fields
-                        if host?.maskEditorVisible != true {
+                        if host?.maskEditorVisible != true || host?.editsMasksInPreview == true {
                             emptyFieldsRow
                             Divider().padding(.horizontal)
                             tagsSection
@@ -183,12 +195,13 @@ struct BrowseNoteTab: View {
 
     @ViewBuilder private var fields: some View {
         if let host {
-            OcclusionNoteEditor(host: host)
+            // An image occlusion note's masks show in the Preview (N21.4): here only its fields.
+            OcclusionNoteEditor(host: host, part: host.editsMasksInPreview ? .fields : .whole)
                 // The page, not the note: the next note opens in the same web view.
                 .id(ObjectIdentifier(host.webView))
                 // As tall as its fields: the page never scrolls, the pane does.
                 .frame(maxWidth: .infinity)
-                .frame(height: host.maskEditorVisible
+                .frame(height: host.maskEditorVisible && !host.editsMasksInPreview
                        ? max(BrowseInspectorMetrics.editorMinimum, visible.height)
                        : max(BrowseInspectorMetrics.fieldsMinimum, host.contentHeight))
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.content)).minY } action: { fieldsTop = $0 }
@@ -269,6 +282,11 @@ struct BrowsePreviewSection: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.locale) private var locale
 
+    private var host: FieldEditorHost? { note.runtime as? FieldEditorHost }
+    /// N21.4 (2026-11-29): the pencil is offered for an image occlusion note.
+    private var offersMasks: Bool { host?.editsMasksInPreview == true }
+    private var editingMasks: Bool { offersMasks && host?.draft.showsMaskEditor == true }
+
     var body: some View {
         switch part {
         case .header:
@@ -287,9 +305,10 @@ struct BrowsePreviewSection: View {
                 sidePicker
                 Spacer()
                 cardControls
+                pencil
             }
             VStack(alignment: .leading) {
-                HStack { disclosure; Spacer(); cardControls }
+                HStack { disclosure; Spacer(); cardControls; pencil }
                 sidePicker
             }
         }
@@ -298,7 +317,11 @@ struct BrowsePreviewSection: View {
     }
 
     private var disclosure: some View {
-        Button { inspector.previewFolded.toggle() } label: {
+        Button {
+            // Folding while the masks show leaves mask editing first (N21.4).
+            if !inspector.previewFolded, editingMasks { setEditingMasks(false) }
+            inspector.previewFolded.toggle()
+        } label: {
             Label {
                 Text("browse.inspector.preview", bundle: .module)
             } icon: {
@@ -320,8 +343,31 @@ struct BrowsePreviewSection: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .fixedSize()
-        .disabled(!inspector.preview.hasRequestedCard)
+        .disabled(!inspector.preview.hasRequestedCard || editingMasks)
         .accessibilityIdentifier("browse.inspector.preview.side")
+    }
+
+    /// N21.4 (2026-11-29): Edit Masks swaps the card for the mask canvas.
+    @ViewBuilder private var pencil: some View {
+        if offersMasks, let host {
+            Toggle(isOn: Binding(get: { editingMasks }, set: { setEditingMasks($0) })) {
+                Label { Text("browse.inspector.preview.editMasks", bundle: .module) } icon: { Image(systemName: "pencil") }
+            }
+            .toggleStyle(.button)
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .keyboardShortcut("m", modifiers: [.command, .option, .shift])
+            .disabled(!host.acceptsHostInput)
+            .help(Text("browse.inspector.preview.editMasks.help", bundle: .module))
+            .accessibilityIdentifier("browse.inspector.preview.editMasks")
+        }
+    }
+
+    private func setEditingMasks(_ on: Bool) {
+        guard let host, host.editsMasksInPreview, host.draft.showsMaskEditor != on else { return }
+        if on, inspector.previewFolded { inspector.previewFolded = false }
+        host.draft.showsMaskEditor = on
+        if !on { inspector.focusTable() }
     }
 
     @ViewBuilder private var cardControls: some View {
@@ -347,7 +393,12 @@ struct BrowsePreviewSection: View {
     }
 
     @ViewBuilder private var card: some View {
-        if !inspector.previewFolded {
+        if !inspector.previewFolded, editingMasks, let host {
+            OcclusionNoteEditor(host: host, part: .masks, cardNumber: note.occlusionNumber, showCardNumber: { number in
+                if let index = note.cardIndex(forOcclusionNumber: number) { inspector.showCard(index) }
+            }, focusRequest: 1, leave: { setEditingMasks(false) })
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if !inspector.previewFolded {
             Group {
                 if let pair = inspector.preview.pair {
                     BrowsePreviewCard(pair: pair) { inspector.preview.flip() }
@@ -368,6 +419,9 @@ enum BrowseInspectorMetrics {
     /// Keep a useful card viewport and space for field editing plus its formatting bar.
     static let previewMinimum: CGFloat = 96
     static let editorMinimum: CGFloat = 180
+    /// Image occlusion mask editing (N21.4): the tool row and a canvas of
+    /// about N28's 280 points.
+    static let maskEditingHeight: CGFloat = 320
     /// The fields' page before it reports its height.
     static let fieldsMinimum: CGFloat = 44
 }

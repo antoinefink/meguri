@@ -119,7 +119,7 @@ public final class FieldEditorHost: NSObject, WKNavigationDelegate, AddNoteField
     /// an image in the background cannot interrupt typing in this form.
     func preserveTextFocusForMaskActivation() {
         #if os(macOS)
-        guard usesOcclusionForm, let responder = webView.window?.firstResponder as? NSView,
+        guard keepsFieldsBesideMasks, let responder = webView.window?.firstResponder as? NSView,
               responder is NSTextView || responder === webView || responder.isDescendant(of: webView) else { return }
         // AppKit's shared field editor can detach when the canvas focuses.
         // Restore its owning token control so editing is attached correctly.
@@ -135,7 +135,7 @@ public final class FieldEditorHost: NSObject, WKNavigationDelegate, AddNoteField
         maskActivationFocus = nil
         Task { @MainActor [weak self] in
             await Task.yield()
-            guard let self, self.usesOcclusionForm, self.acceptsMaskInput,
+            guard let self, self.keepsFieldsBesideMasks, self.acceptsMaskInput,
                   let responder = focus.responder, let window = self.webView.window,
                   responder.window === window, NSApp.currentEvent === focus.event else { return }
             // A deliberate click/key since capture supersedes this restoration.
@@ -165,6 +165,19 @@ public final class FieldEditorHost: NSObject, WKNavigationDelegate, AddNoteField
         false
         #endif
     }
+    /// Mac Browse (N21.4, 2026-11-29): masks are edited in the Preview area
+    /// and `draft.showsMaskEditor` is its pencil. The fields stay beside it.
+    public var editsMasksInPreview: Bool {
+        #if os(macOS)
+        browsing && draft.occlusionRoles != nil
+        #else
+        false
+        #endif
+    }
+    /// The field page stays shown and focusable while the canvas is live.
+    var keepsFieldsBesideMasks: Bool { usesOcclusionForm || editsMasksInPreview }
+    /// The legacy switch: showing the masks hides the fields.
+    var masksHideFields: Bool { !keepsFieldsBesideMasks && draft.occlusionRoles != nil && draft.showsMaskEditor }
     public var maskEditorVisible: Bool {
         if usesOcclusionForm { return true }
         guard draft.occlusionRoles != nil, draft.showsMaskEditor else { return false }
@@ -356,7 +369,7 @@ public final class FieldEditorHost: NSObject, WKNavigationDelegate, AddNoteField
     public var modeField: Int? {
         guard editable, let ord = draft.focusedField, draft.fields.indices.contains(ord),
               (browsing || !draft.fields[ord].collapsed), !draft.hiddenFields.contains(ord),
-              !draft.hostFields.contains(ord), (usesOcclusionForm || !(draft.occlusionRoles != nil && draft.showsMaskEditor)) else { return nil }
+              !draft.hostFields.contains(ord), !masksHideFields else { return nil }
         return ord
     }
     public var focusedMode: NoteEditorDraft.Mode? { modeField.map { draft.fields[$0].mode } }
@@ -461,7 +474,7 @@ public final class FieldEditorHost: NSObject, WKNavigationDelegate, AddNoteField
         }
         let shownFocus = draft.focusedField.flatMap { draft.hostFields.contains($0) ? nil : $0 }
         let defaultFocus = usesOcclusionForm ? draft.occlusionRoles?.header : nil
-        let focus = !browsing && (usesOcclusionForm || !(draft.occlusionRoles != nil && draft.showsMaskEditor)) ? shownFocus ?? defaultFocus ?? draft.fields.indices.first(where: {
+        let focus = !browsing && !masksHideFields ? shownFocus ?? defaultFocus ?? draft.fields.indices.first(where: {
             !draft.fields[$0].collapsed && !draft.hiddenFields.contains($0) && !draft.hostFields.contains($0)
         }) : nil
         #if os(macOS)

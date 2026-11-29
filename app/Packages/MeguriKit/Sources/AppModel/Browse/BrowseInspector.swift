@@ -349,6 +349,11 @@ public final class BrowseInspector {
         }
         let empty = loaded.note.fields.indices.filter { !draft.hostFields.contains($0) && FieldEmptiness.isEmpty(loaded.note.fields[$0]) }
         if !emptyFieldsOpen(loaded.notetype.id) { draft.hiddenFields = Set(empty) }
+        #if os(macOS)
+        // N21.4 (2026-11-29): an image occlusion note opens on its rendered
+        // card; the Preview header's pencil shows the masks in its place.
+        if draft.occlusionRoles != nil { draft.showsMaskEditor = false }
+        #endif
         let shown = BrowseInspectorNote(noteID: loaded.note.id, notetype: loaded.notetype, draft: draft, cards: loaded.cards,
                                         cardIndex: loaded.cardIndex, emptyFields: empty)
         // The page stays current while it shows this draft, and while it waits,
@@ -572,6 +577,10 @@ public final class BrowseInspector {
         }
     }
 
+    /// N21.4 (2026-11-29): leaving image occlusion mask editing returns the
+    /// keyboard focus to the table, where Browse's Esc sends it.
+    public func focusTable() { results.requestTableFocus() }
+
     /// N21.8: Note › Edit Note in Browse: the pane shows, its first field
     /// takes the focus.
     public var canEditNote: Bool { content == .note && note?.runtime?.editable == true }
@@ -579,7 +588,9 @@ public final class BrowseInspector {
     public func editNote() {
         guard canEditNote, let note, let runtime = note.runtime else { return }
         show()
+        #if !os(macOS)
         if note.draft.occlusionRoles != nil { note.draft.showsMaskEditor = true; return }
+        #endif
         let first = note.draft.fields.indices.first { !note.draft.hiddenFields.contains($0) && !note.draft.hostFields.contains($0) } ?? 0
         Task { try? await runtime.focusField(first) }
     }

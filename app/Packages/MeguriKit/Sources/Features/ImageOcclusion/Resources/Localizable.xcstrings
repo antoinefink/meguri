@@ -654,6 +654,16 @@
           }
         }
       }
+    },
+    "io.command.changeImage": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Image"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -1,4 +1,5 @@
 import CoreBridge
+import DesignSystem
 import SwiftUI
 #if os(macOS)
 import AppKit
@@ -6,6 +7,12 @@ import WebKit
 #else
 import UIKit
 #endif
+
+/// Where the canvas sits. `form` is macOS Add/Edit's Option B field (N28);
+/// `preview` is the Mac Browse Preview area (N21.4, 2026-11-29). Both keep
+/// the field page live beside the canvas, so they share its keyboard and
+/// focus guards; they differ only in the tool row.
+public enum MaskEditorLayout: Sendable { case standard, form, preview }
 
 /// Native mask canvas. The caller owns image acquisition and the surrounding
 /// note workflow. Every completed change writes the binding before returning.
@@ -16,27 +23,33 @@ public struct MaskEditorView: View {
     @Binding private var occlusions: String
     @State private var retainedSession: MaskEditorSession?
     private let suppliedSession: MaskEditorSession?
-    private let formStyle: Bool
+    private let layout: MaskEditorLayout
+    private let changeImage: (() -> Void)?
+    private let focusRequest: Int
     public init(image: Image, imageSize: CGSize, occlusions: Binding<String>, isEditing: Bool) {
         self.init(image: image, imageSize: imageSize, occlusions: occlusions, isEditing: isEditing, session: nil)
     }
 
     /// Use an externally retained session when switching between fields and
     /// masks removes the view. A new image needs a new session/reference size.
-    /// `formStyle` opts macOS Add/Edit into the inline Option B toolbar/canvas;
-    /// other callers and platforms retain their existing layout.
+    /// `layout` places macOS canvases beside live fields (`form`, `preview`);
+    /// other callers and platforms retain the standard layout. `preview` lists
+    /// `changeImage` in its actions menu; a new `focusRequest` value focuses
+    /// the canvas.
     public init(image: Image, imageSize: CGSize, occlusions: Binding<String>, isEditing: Bool,
-                session: MaskEditorSession?, formStyle: Bool = false) {
+                session: MaskEditorSession?, layout: MaskEditorLayout = .standard,
+                changeImage: (() -> Void)? = nil, focusRequest: Int = 0) {
         self.image = image; self.imageSize = imageSize; self._occlusions = occlusions; self.isEditing = isEditing
         suppliedSession = session
-        self.formStyle = formStyle
+        self.layout = layout; self.changeImage = changeImage; self.focusRequest = focusRequest
     }
 
     public var body: some View {
         Group {
             if let session = suppliedSession ?? retainedSession {
                 MaskEditorContent(image: image, imageSize: imageSize, isEditing: isEditing,
-                                  occlusions: $occlusions, session: session, formStyle: formStyle)
+                                  occlusions: $occlusions, session: session, layout: layout,
+                                  changeImage: changeImage, focusRequest: focusRequest)
                     .id(ObjectIdentifier(session))
             } else {
                 ProgressView()
@@ -56,7 +69,9 @@ private struct MaskEditorContent: View {
     let isEditing: Bool
     @Binding var occlusions: String
     @Bindable var session: MaskEditorSession
-    let formStyle: Bool
+    let layout: MaskEditorLayout
+    let changeImage: (() -> Void)?
+    let focusRequest: Int
     @State private var viewport = CanvasViewport()
     @State private var showInspector = false
     @State private var labelEdit: LabelEdit?
@@ -132,6 +147,8 @@ private struct MaskEditorContent: View {
             if !usesFormStyle || !enabled { canvasFocused = enabled }
         }
         .onChange(of: occlusions) { _, field in session.receive(field, isEditing: isEditing) }
+        // A host's request (Browse's pencil turned on), also when it mounts the canvas.
+        .onChange(of: focusRequest, initial: true) { _, request in if request > 0, isEnabled { canvasFocused = true } }
         .inspector(isPresented: Binding(get: { !usesFormStyle && showInspector }, set: { showInspector = $0 })) { inspector }
         .sheet(item: $labelEdit, onDismiss: { canvasFocused = true }) { edit in
             TextLabelEditor(initial: edit.text, reject: session.rejectLabelBraces) { text in
@@ -149,9 +166,10 @@ private struct MaskEditorContent: View {
         false
         #endif
     }
+    /// The canvas sits beside a live field page (`form`, `preview`).
     private var usesFormStyle: Bool {
         #if os(macOS)
-        formStyle
+        layout != .standard
         #else
         false
         #endif
@@ -171,7 +189,11 @@ private struct MaskEditorContent: View {
 
     @ViewBuilder private var toolRow: some View {
         #if os(macOS)
-        if usesFormStyle { formToolbar } else { legacyToolRow }
+        switch layout {
+        case .form: formToolbar
+        case .preview: previewToolbar
+        case .standard: legacyToolRow
+        }
         #else
         legacyToolRow
         #endif
@@ -292,6 +314,81 @@ private struct MaskEditorContent: View {
             .accessibilityValue(ioString(session.document.hideAll ? "io.mode.hideAll" : "io.mode.hideOne"))
             .accessibilityIdentifier("io.mode")
         }
+    }
+
+    /// N21.4 (2026-11-29): one row under Browse's Preview header. History, the
+    /// card mode and Change Image wait in the actions menu.
+    private var previewToolbar: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                formToolPicker
+                formFillPicker
+                Spacer()
+                zoomMenu
+                previewActionsMenu
+            }
+            // The inspector's 320-point default: the tools stay a segmented
+            // control; the fill well and zoom take a second row.
+            VStack(alignment: .leading) {
+                HStack {
+                    formToolPicker
+                    Spacer()
+                    previewActionsMenu
+                }
+                HStack {
+                    formFillPicker
+                    Spacer()
+                    zoomMenu
+                }
+            }
+            VStack(alignment: .leading) {
+                HStack {
+                    Menu {
+                        ForEach(formTools) { tool in
+                            Button { chooseTool(tool) } label: { Label(ioString(tool.key), systemImage: tool.symbol) }
+                                .accessibilityIdentifier("io.tool.\(tool.rawValue)")
+                        }
+                    } label: { Label(ioString(session.tool.key), systemImage: session.tool.symbol) }
+                    Spacer()
+                    zoomMenu
+                    previewActionsMenu
+                }
+                formFillPicker
+            }
+        }
+        .padding(.horizontal)
+        .padding(.vertical, Spacing.xSmall)
+        .disabled(!session.isReadable)
+    }
+    private var previewActionsMenu: some View {
+        Menu {
+            Button(ioString("io.command.undo"), action: session.undo).disabled(!session.canUndo)
+            Button(ioString("io.command.redo"), action: session.redo).disabled(!session.canRedo)
+            Divider()
+            modeChoices
+            Divider()
+            Button(ioString("io.command.selectAll"), action: session.selectAll).disabled(session.document.shapes.isEmpty)
+            Button(ioString("io.command.duplicate"), action: session.duplicate).disabled(session.selection.isEmpty)
+            Button(ioString("io.command.group"), action: session.group).disabled(!session.canGroup)
+            Button(ioString("io.command.ungroup"), action: session.ungroup).disabled(!session.canUngroup)
+            Menu(ioString("io.command.align")) {
+                ForEach(MaskAlignment.allCases, id: \.self) { alignment in
+                    Button(ioString(alignment.key)) { session.align(alignment) }
+                }
+            }.disabled(session.selection.isEmpty)
+            Button(ioString("io.command.closePolygon"), action: session.closePolygon).disabled(session.polygon.count < 3)
+            Toggle(ioString("io.command.translucent"), isOn: $translucent)
+            if let changeImage {
+                Divider()
+                Button(ioString("io.command.changeImage"), action: changeImage)
+                    .accessibilityIdentifier("io.editor.changeImage")
+            }
+            Divider()
+            Button(ioString("io.command.delete"), role: .destructive, action: session.deleteSelection).disabled(session.selection.isEmpty)
+        } label: { Label(ioString("io.commands"), systemImage: "ellipsis.circle") }
+        .accessibilityIdentifier("io.commands")
+        .labelStyle(.iconOnly)
+        .fixedSize()
     }
     #endif
     private var modeChoices: some View {

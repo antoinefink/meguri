@@ -190,6 +190,22 @@ enum MaskAlignment: String, CaseIterable {
         } else if !item.isSubset(of: selection) { selection = item }
     }
     func selectAll() { selection = Set(document.shapes.map(\.id)) }
+    /// The card of mask number `number`: every numbered mask with that number,
+    /// a group included. An unknown number leaves the selection as it is.
+    public func select(number: Int) {
+        let ids = document.shapes.filter { !$0.isLabel && Int($0.data.number) == number && number > 0 }.map(\.id)
+        guard !ids.isEmpty else { return }
+        selection = Set(ids)
+    }
+    /// The one card number the selection's masks share; nil when nothing is
+    /// selected, a label is selected or the masks make different cards.
+    public var selectedNumber: Int? {
+        let selected = document.shapes.filter { selection.contains($0.id) }
+        guard !selected.isEmpty, !selected.contains(where: \.isLabel) else { return nil }
+        let numbers = Set(selected.map(\.data.number))
+        guard numbers.count == 1, let number = numbers.first, number > 0 else { return nil }
+        return Int(number)
+    }
 
     func canGroup(including ids: [UUID]) -> Bool {
         guard document.shapes.contains(where: { ids.contains($0.id) && !$0.isLabel }) else { return false }
