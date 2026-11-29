@@ -13,6 +13,14 @@ media, hold-back and Meguri Sync requirements remain active.
 
 **Integration status: failed.** No current passing full gate is established.
 
+Deck Options redesign (owner's picks 1B, 2C, 3B, 4A) and its Save fixes:
+- 25 focused Rust tests passed, including a descending-retrievability order test that saves through the page's draft.
+- 54 model tests and 6 string tests passed, and 211 neighbouring MeguriKit tests passed.
+- The Mac, iPhone and iPad Deck Options journeys passed in the test VM.
+- `FieldEditorTests` `preparedAddDraftFlushFeedsOneDurableU27WriteAndExistingStudy` stalls in the same way with master's resume logic, so it is recorded as inherited.
+
+The [review log](review-log/deck-options-redesign-20261129.md) holds the receipts. [PR #262](https://github.com/antoinefink/meguri/pull/262) carries the screenshots.
+
 The main navigation change is tracked in [PR #245](https://github.com/antoinefink/meguri/pull/245). The [navigation review log](review-log/instant-navigation-20261126.md) records focused test results, native rendering checks and their scope.
 
 Filtered decks and Custom Study passed 239 focused Rust tests, 152 Swift

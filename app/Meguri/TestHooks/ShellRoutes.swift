@@ -304,6 +304,8 @@ extension TestHooks {
                     switch destination {
                     case let .deckPage(deck): "deck:\(deck.rawValue)"
                     case let .deckOptions(deck): "deckOptions:\(deck.rawValue)"
+                    case let .deckOptionsSection(deck, section): "deckOptions:\(deck.rawValue).\(section.rawValue)"
+                    case let .deckOptionsChoice(deck, row): "deckOptions:\(deck.rawValue).choice.\(row.rawValue)"
                     case let .noteType(id): "noteType:\(id)"
                     case .noteTypes: "noteTypes"
                     case .tags: "tags"

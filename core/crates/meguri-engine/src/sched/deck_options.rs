@@ -342,7 +342,9 @@ impl Draft {
         Ok(())
     }
     /// O17.3: the save writes nothing for this deck value; an edit of the
-    /// field afterwards gives it a value again.
+    /// field afterwards gives it a value again. The draft holds the value as
+    /// the snapshot read it (a Today-only limit only while it is active), so
+    /// `validate`'s warnings read it like any other deck value (O17.1, O4.3).
     pub fn keep(&mut self, field: Field) -> Result<(), EngineError> {
         if !Field::DECK.contains(&field) {
             return Err(invalid("not a deck value"));
@@ -351,14 +353,6 @@ impl Draft {
         self.deck_values.insert(field, stored);
         self.kept.insert(field);
         Ok(())
-    }
-    /// The deck values the editor shows: a kept value plays no part (O17.1).
-    fn shown_deck_values(&self) -> BTreeMap<Field, Value> {
-        let mut values = self.deck_values.clone();
-        for field in &self.kept {
-            values.insert(*field, Value::None);
-        }
-        values
     }
     /// O6.2: selecting a less specific tab clears the more specific values.
     pub fn set_limit(&mut self, review: bool, scope: LimitScope, value: f64) -> Result<(), EngineError> {
@@ -532,11 +526,13 @@ impl Draft {
                 issues.extend(options::validate::field(field, None, value, base.get(&field), today));
             }
         }
+        // O4.3: the warnings compare the values in force, kept deck values
+        // included (O17.1).
         if let Ok(p) = self.preset(self.selected) {
             issues.extend(options::validate::effective_warnings(
                 p.key,
                 &p.values,
-                &self.shown_deck_values(),
+                &self.deck_values,
             ));
         }
         issues
