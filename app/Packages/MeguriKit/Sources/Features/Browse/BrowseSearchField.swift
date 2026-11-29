@@ -40,8 +40,16 @@ struct BrowseSearchField: ViewModifier {
             .searchSuggestions { BrowseSuggestionList(model: model) }
             .searchFocused($focused)
             .onSubmit(of: .search) { model.commitText() }
-            .onChange(of: focused) { _, focused in model.setFieldFocused(focused) }
-            .onChange(of: model.focusRequests) { focused = true }
+            // A rebuilt view's focus starts false with no change to report: the model
+            // learns it at once.
+            .onChange(of: focused, initial: true) { _, focused in model.setFieldFocused(focused) }
+            // Each request is an edge: a focus state stuck true while the field is not
+            // the first responder would make a level-triggered request do nothing.
+            .onChange(of: model.focusRequests) {
+                guard focused else { focused = true; return }
+                focused = false
+                Task { @MainActor in focused = true }
+            }
             .sheet(isPresented: Binding(get: { model.savingSearch != nil }, set: { if !$0 { model.cancelSavingSearch() } })) {
                 SaveSearchSheet(model: model)
             }

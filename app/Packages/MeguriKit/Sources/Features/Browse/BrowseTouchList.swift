@@ -143,6 +143,8 @@ struct BrowseTouchFilterBar: View {
                 filterMenu
                 if !model.query.tokens.isEmpty {
                     Button { model.clearField() } label: { Text("browse.filterBar.clear", bundle: .module) }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
                         .accessibilityIdentifier("browse.filterBar.clear")
                 }
             }
@@ -169,11 +171,11 @@ struct BrowseTouchFilterBar: View {
             Section {
                 Menu {
                     ForEach(FilterBuiltIn.allCases, id: \.self) { search in
-                        Button { model.activate(.builtIn(search)) } label: { Text(verbatim: BrowseStrings.builtIn(search)) }
+                        Button { model.applySavedSearch(.builtIn(search)) } label: { Text(verbatim: BrowseStrings.builtIn(search)) }
                     }
                     if !model.savedSearches.isEmpty { Divider() }
                     ForEach(model.savedSearches, id: \.name) { search in
-                        Button { model.activate(.saved(search.name)) } label: { Text(verbatim: search.name) }
+                        Button { model.applySavedSearch(.saved(search.name)) } label: { Text(verbatim: search.name) }
                     }
                 } label: {
                     Label { Text("browse.section.savedSearches", bundle: .module) } icon: { Image(systemName: "magnifyingglass") }
@@ -278,10 +280,17 @@ struct BrowseTouchList: View {
                 .buttonStyle(.plain)
             }
         }
-        .contextMenu { BrowseRowMenu(model: model, rows: [index]) }
+        // V8.1: in Select mode a selected row's menu acts on the selection, as the Mac's does.
+        .contextMenu { BrowseRowMenu(model: model, rows: Self.menuRows(index, selecting: model.selecting, selection: results.selection)) }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             if !model.selecting { swipes(index) }
         }
+    }
+
+    /// The rows a touch and hold's menu acts on: the selection in Select mode
+    /// when the row pressed is in it, else that row alone.
+    static func menuRows(_ index: Int, selecting: Bool, selection: Set<Int>) -> Set<Int> {
+        selecting && selection.contains(index) ? selection : [index]
     }
 
     /// V14.3's swipe: Suspend or Unsuspend first (a full swipe does it), Flag, Delete.

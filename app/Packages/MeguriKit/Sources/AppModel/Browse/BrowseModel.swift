@@ -186,7 +186,18 @@ public final class BrowseModel {
     /// The value list the suggestions were scoped to when the field emptied
     /// its text this turn: it comes back with the text.
     @ObservationIgnored var clearedScopeThisTurn: FilterSection?
+    @ObservationIgnored var clearedScopeTakesWordThisTurn = false
     @ObservationIgnored var acceptedThisTurn = false
+    /// The open value list came from Show All, so it is the typed word's
+    /// list (T12.3 step 3): the core narrows it by the word, and accepting a
+    /// row drops the word. Lists opened by Filter, Filter By or Add Another
+    /// show the kind's values whatever text is left in the field (V14.3, T12.1).
+    @ObservationIgnored var scopeTakesWord = false
+    /// Raised each time the field hands over a suggestion or a test it took.
+    @ObservationIgnored var acceptances: UInt64 = 0
+    /// A focus request is on its way to the field: a loss of the focus
+    /// reported meanwhile (the view resetting a stuck focus) keeps the list.
+    @ObservationIgnored var focusRequested = false
     @ObservationIgnored var savingPresentations: UInt64 = 0
     /// The text a commit left, which D5's incomplete rule no longer holds (T8).
     @ObservationIgnored var committedText: String?
@@ -569,6 +580,22 @@ public final class BrowseModel {
             case .command: setQuery(query.commandClicking(value))
             case .option: setQuery(query.optionClicking(value))
             }
+        }
+    }
+
+    /// A saved search chosen from a menu (V14.3's Filter ▸ Saved Searches):
+    /// the query becomes what it sets, also when it already holds it. Only
+    /// the sidebar's row toggles (T9).
+    public func applySavedSearch(_ row: BrowseSidebarTag) {
+        pendingSearch = nil
+        switch row {
+        case .builtIn(let search):
+            setQuery(search.query)
+        case .saved(let name):
+            guard let saved = savedSearches.first(where: { $0.name == name }) else { return }
+            replace(byReading: saved.text, savedAs: name)
+        default:
+            return
         }
     }
 

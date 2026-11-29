@@ -262,7 +262,12 @@ public final class BrowseResults {
         lastMode = mode
         hasRun = true
         queryRevision &+= 1
-        guard ready() else { return }
+        guard ready() else {
+            // A long operation holds the collection: the rows shown are no longer
+            // the query's, so they dim until the next list (H12, R1108).
+            if list != nil { isDimmed = true }
+            return
+        }
         runPending = true
         let revision = queryRevision, epoch = epoch, backend = backend
         let notetype = Self.notetype(of: query)

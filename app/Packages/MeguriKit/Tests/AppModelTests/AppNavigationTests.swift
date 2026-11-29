@@ -187,6 +187,20 @@ import AppModel
         #expect(navigation.compactPath(.browse).isEmpty)
     }
 
+    /// Note Types from the list beside the note page (the opened Duo): the note is let go, so
+    /// a fold shows the list and Note Types, never the note under it.
+    @Test func noteTypesPushedFromTheListBesideTheNoteLeavesTheNoteOffTheStack() {
+        let navigation = AppNavigation()
+        navigation.show(.browse)
+        navigation.openBrowseNote()
+        navigation.pushFromBrowseList(.noteTypes)
+        #expect(!navigation.showsBrowseNote && navigation.compactPath(.browse) == [.noteTypes])
+        // From the list alone it is an ordinary push.
+        navigation.setCompactPath([], for: .browse)
+        navigation.pushFromBrowseList(.noteTypes)
+        #expect(navigation.compactPath(.browse) == [.noteTypes])
+    }
+
     @Test func aReplacedCollectionClosesBrowsesNotePage() {
         let navigation = AppNavigation()
         navigation.openBrowseNote()

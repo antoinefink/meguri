@@ -362,7 +362,7 @@ private struct BrowseTouchHost: View {
     var body: some View {
         BrowseView(model: collection.browse, addNote: { navigation.present(.add(deck: nil)) },
                    addMenu: AnyView(HomeAddMenu(collection: collection, fromBrowse: true)),
-                   openNote: { navigation.openBrowseNote() }, showNoteTypes: { navigation.push(.noteTypes) },
+                   openNote: { navigation.openBrowseNote() }, showNoteTypes: { navigation.pushFromBrowseList(.noteTypes) },
                    undo: AnyView(BrowseUndoButton(history: collection.collectionUndo)))
             .modifier(FilteredStudyFeedback(model: collection.filteredStudy))
             // The tab stays built once visited: only the shown tab reads, so a

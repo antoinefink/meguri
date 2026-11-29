@@ -29,6 +29,12 @@ public nonisolated struct SuggestedField: Hashable, Sendable {
     public var containsText: String? {
         word.isEmpty || word.lowercased() == name.lowercased() ? nil : word
     }
+
+    /// `query` without the word that found the field; a field chosen from
+    /// a kind's value list was found by none, and the text stays.
+    nonisolated func dropping(_ query: FilterQuery) -> FilterQuery {
+        word.isEmpty ? query : query.droppingWord()
+    }
 }
 
 /// Save Search… asking for a name (T13), then, for a name already saved,
@@ -161,8 +167,12 @@ extension BrowseModel {
                 queryRevision &+= 1
                 query.text = cleared
                 // The row was read in that text's scope (a kind's value list).
-                if suggestionScope == nil { suggestionScope = clearedScopeThisTurn }
+                if suggestionScope == nil, let scope = clearedScopeThisTurn {
+                    suggestionScope = scope
+                    scopeTakesWord = clearedScopeTakesWordThisTurn
+                }
             }
+            acceptances &+= 1
             acceptedThisTurn = true
             Task { acceptedThisTurn = false }
         }
@@ -187,12 +197,21 @@ extension BrowseModel {
         setFieldTokens(fieldTokens + taken)
     }
 
-    /// The filter bar's Filter menu (N21.2): the field takes the focus with
-    /// the kind's value list as its suggestions, as Add Another does (T10).
+    /// The Mac filter bar's Filter menu (N21.2): the field takes the focus
+    /// with the kind's value list as its suggestions, as Add Another does
+    /// (T10). The list is the kind's values: text left in the field neither
+    /// narrows it nor goes when a value is accepted.
     public func startFilter(_ section: FilterSection) {
+        openValueList(section, takesWord: false)
+        focusField()
+    }
+
+    /// The suggestions show `section`'s value list; `takesWord` for Show
+    /// All's, which is the typed word's.
+    private func openValueList(_ section: FilterSection, takesWord: Bool) {
         suggestedField = nil
         suggestionScope = section
-        focusField()
+        scopeTakesWord = takesWord
         refreshSuggestions()
     }
 
@@ -213,9 +232,11 @@ extension BrowseModel {
             if acceptedThisTurn { return }
             clearedThisTurn = before
             clearedScopeThisTurn = suggestionScope
+            clearedScopeTakesWordThisTurn = scopeTakesWord
             Task {
                 clearedThisTurn = nil
                 clearedScopeThisTurn = nil
+                clearedScopeTakesWordThisTurn = false
             }
         }
         pendingSearch = nil
@@ -223,8 +244,7 @@ extension BrowseModel {
         query.text = text
         // V10: any change of the query but the Duplicates token's removal drops the previous query.
         duplicates?.previous = nil
-        suggestionScope = nil
-        suggestedField = nil
+        leaveLists()
         if fieldFocused { refreshSuggestions() }
         // A paste: two or more characters arrive in one change (T8), also
         // over a selection the paste replaces.
@@ -276,13 +296,22 @@ extension BrowseModel {
         guard focused != fieldFocused else { return }
         fieldFocused = focused
         if focused {
+            focusRequested = false
             refreshSuggestions()
         } else {
+            // A focus request on its way: the view let go of a stale focus to
+            // take it again, and the list it asked for stays.
+            let requested = focusRequested
+            focusRequested = false
             // Contains… or Save Search took the focus: the Field suggestion
-            // they finish stays.
-            if editingContains == nil {
-                suggestionScope = nil
-                suggestedField = nil
+            // they finish stays. Otherwise the list closes a turn later: the
+            // system can hand over a row it took after it reports the loss.
+            if editingContains == nil, !requested {
+                let acceptances = acceptances
+                Task {
+                    guard !fieldFocused, self.acceptances == acceptances, editingContains == nil else { return }
+                    leaveLists()
+                }
             }
             if !query.text.isEmpty { commitText() }
         }
@@ -290,15 +319,17 @@ extension BrowseModel {
 
     /// Find… (⌘F, N21.8): the field takes the focus (T10).
     public func focusField() {
+        focusRequested = true
         focusRequests &+= 1
     }
 
     /// The clear button, and Esc a second time (T10, R1092): the empty query.
     public func clearField() {
         pendingSearch = nil
-        suggestionScope = nil
-        suggestedField = nil
+        leaveLists()
         committedText = nil
+        // Clear empties the query; it does not restore the one before Find Duplicates (V10).
+        duplicates?.previous = nil
         setQuery(FilterQuery())
     }
 
@@ -306,8 +337,7 @@ extension BrowseModel {
     /// to the suggestions of the text.
     public func leaveSuggestionList() -> Bool {
         guard suggestionScope != nil || suggestedField != nil else { return false }
-        suggestionScope = nil
-        suggestedField = nil
+        leaveLists()
         refreshSuggestions()
         return true
     }
@@ -316,7 +346,8 @@ extension BrowseModel {
 
     /// The suggestions for the query and the caret (its text's end), or the
     /// open value list; one core call on the interactive lane, a newer one
-    /// superseding it.
+    /// superseding it. A value list not reached through Show All is read
+    /// with the caret before the text, so no word narrows it (V14.3, T12.1).
     func refreshSuggestions() {
         suggestionsToken &+= 1
         guard ready(), suggestedField == nil else {
@@ -324,9 +355,10 @@ extension BrowseModel {
             return
         }
         let token = suggestionsToken, epoch = epoch, query = query, scope = suggestionScope, backend = backend
+        let caret = scope != nil && !scopeTakesWord ? 0 : query.text.utf16.count
         let recent = device.recentSuggestions ?? []
         Task {
-            let rows = try? await backend.suggestions(for: query, caret: query.text.utf16.count, scope: scope, recent: recent)
+            let rows = try? await backend.suggestions(for: query, caret: caret, scope: scope, recent: recent)
             guard token == suggestionsToken, self.epoch == epoch else { return }
             // A failed read leaves no rows of an older text behind.
             suggestions = rows ?? []
@@ -348,17 +380,20 @@ extension BrowseModel {
         case .savedSearch(_, let text):
             leaveLists()
             replace(byReading: text)
-        case .filterBy(let section), .showAll(let section):
-            suggestedField = nil
-            suggestionScope = section
-            refreshSuggestions()
+        case .filterBy(let section):
+            openValueList(section, takesWord: false)
+        case .showAll(let section):
+            // The section was cut short for the typed word: its list is that word's.
+            openValueList(section, takesWord: true)
         case .value(let value), .cardType(let value, _):
             add(value)
         case .field(let name, _):
             // A read still on its way must not fill the list under the tests.
             suggestionsToken &+= 1
-            suggestionScope = nil
-            suggestedField = SuggestedField(name: name, word: String(FilterQuery.word(of: query.text)))
+            // From Filter ▸ Field the field was not found by a word.
+            let word = suggestionScope != nil && !scopeTakesWord ? "" : String(FilterQuery.word(of: query.text))
+            leaveLists()
+            suggestedField = SuggestedField(name: name, word: word)
             suggestions = []
         case .saveSearch:
             startSavingSearch()
@@ -369,16 +404,19 @@ extension BrowseModel {
 
     /// A value from the suggestions or a value list: added to its kind's
     /// token (T8: never a second token of a kind), the typed word gone.
-    /// The typed word goes in a value list too: the core filters that list
-    /// by it. Accepting is a commit (T8): syntax left in the text reads now.
+    /// Show All's list was narrowed by the word, so the word goes there too;
+    /// a list opened by Filter, Filter By or Add Another leaves the text as
+    /// it is. Accepting is a commit (T8): syntax left in the text reads now.
     private func add(_ value: FilterValue) {
+        let keepsText = suggestionScope != nil && !scopeTakesWord
         leaveLists()
-        setQuery(query.droppingWord().adding(value))
+        setQuery((keepsText ? query : query.droppingWord()).adding(value))
         if !query.text.isEmpty { commitText() }
     }
 
-    private func leaveLists() {
+    func leaveLists() {
         suggestionScope = nil
+        scopeTakesWord = false
         suggestedField = nil
     }
 
@@ -391,12 +429,12 @@ extension BrowseModel {
                 return
             }
             suggestedField = nil
-            setQuery(query.droppingWord().adding(.field(field.name, .contains(text))))
+            setQuery(field.dropping(query).adding(.field(field.name, .contains(text))))
             return
         }
         // The word found the field; only Contains… takes it as its text (T12.1).
         suggestedField = nil
-        setQuery(query.droppingWord().adding(.field(field.name, test)))
+        setQuery(field.dropping(query).adding(.field(field.name, test)))
     }
 
     /// The suggestions shown were read for the text and the scope the field
@@ -520,10 +558,8 @@ extension BrowseModel {
     /// Add Another <kind>… (T10): the suggestions scoped to that kind.
     public func addAnother(to index: Int) {
         guard query.tokens.indices.contains(index), let section = query.tokens[index].kind?.section else { return }
-        suggestedField = nil
-        suggestionScope = section
+        openValueList(section, takesWord: false)
         focusField()
-        refreshSuggestions()
     }
 
     /// Remove Filter (⌫).
