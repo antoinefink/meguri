@@ -990,6 +990,21 @@ import Testing
         #expect(core.opens == 5)
     }
 
+    @Test func aScopePickDeferredAcrossADayChangeMeetsTheDraftReadAfterIt() async throws {
+        let (owner, core) = await makeOwner(todayValues: [.newPerDay: 50])
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        model.changesCommitted(Self.changes(decks: [1]), generation: 11)
+        // An open scope menu delivers This deck only, then the day changes during the read.
+        model.useScope(.thisDeck, for: .newPerDay)
+        model.dayChanged()
+        core.nextTodayValues = [:]
+        await model.waitForCompletion(); await model.waitForCompletion(); await model.waitForCompletion()
+        // The pick met the draft read after the day change: the ended 50 never became the deck's limit.
+        #expect(core.opens >= 3 && model.deckValues[.newPerDay] == nil && model.todayValues.isEmpty)
+        #expect(model.changedElsewhere && model.value(.newPerDay) == 20)
+    }
+
     @Test func aCanonicalStepsTextDoesNotCancelAWaitingPresetSwitch() async throws {
         let (owner, _) = await makeOwner()
         let model = owner.deckOptions

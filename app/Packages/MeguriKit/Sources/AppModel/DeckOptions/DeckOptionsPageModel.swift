@@ -198,8 +198,26 @@ public final class DeckOptionsPageModel {
         // A pick made while the clean draft was read again is applied to the
         // new draft; one that no longer applies shows N11.9's row, so no
         // pick is lost unseen.
+        if changedWhileLoading {
+            // The read predates a change (a new day, a sync): picks deferred
+            // meanwhile wait for the draft read after it, so one is never
+            // applied to a Today-only limit that has ended.
+            changedWhileLoading = false
+            if !deferredEdits.isEmpty || !hasChanges {
+                if owner?.deckOptionsAllowed == true {
+                    reload()
+                    silentReload = phase == .loading
+                    if silentReload { return }
+                } else {
+                    reloadPending = true
+                    return
+                }
+            }
+            applyDeferredEdits()
+            readAgainAfterChange()
+            return
+        }
         applyDeferredEdits()
-        if changedWhileLoading { changedWhileLoading = false; readAgainAfterChange() }
     }
 
     private func applyDeferredEdits() {
