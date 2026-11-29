@@ -44,6 +44,8 @@ private struct BrowseFilterPickerView: View {
     @Bindable var picker: BrowseFilterPicker
     let close: () -> Void
     @Environment(\.locale) private var locale
+    /// The opened Duo held wide, as the shell sees it now: it follows a fold or an unfold.
+    @Environment(\.browseBesideNote) private var besideNote
 
     var body: some View {
         NavigationStack(path: fieldPath) {
@@ -68,8 +70,7 @@ private struct BrowseFilterPickerView: View {
                         .toolbar { done }
                 }
         }
-        .modifier(BrowseFilterPickerSizing(wide: picker.wide))
-        .accessibilityIdentifier("browse.filterPicker.\(BrowseFilterPickerText.kindIdentifier(picker.section))")
+        .modifier(BrowseFilterPickerSizing(wide: besideNote))
     }
 
     /// Done: the kind's token written; on the list of fields it waits for a field.
@@ -89,7 +90,11 @@ private struct BrowseFilterPickerView: View {
     /// The Field kind's page: pushed for a field name, popped back to the list of fields.
     private var fieldPath: Binding<[String]> {
         Binding(get: { picker.field.map { [$0] } ?? [] }, set: { path in
-            if let name = path.last { model.openPickerField(name) } else { picker.closeField() }
+            if let name = path.last {
+                model.openPickerField(name, joiner: " " + BrowseStrings.text("browse.token.or", locale: locale) + " ")
+            } else {
+                picker.closeField()
+            }
         })
     }
 
@@ -103,20 +108,24 @@ private struct BrowseFilterPickerView: View {
                 ProgressView().frame(maxWidth: .infinity)
             } else if picker.isSearching {
                 Section {
-                    ForEach(matches) { row in rowView(row, searching: true) }
+                    ForEach(matches) { row in BrowseFilterPickerRow(model: model, picker: picker, row: row, searching: true) }
                 } footer: { footer }
             } else {
                 if !picker.fixedRows.isEmpty {
                     Section {
-                        ForEach(picker.fixedRows) { row in rowView(row, searching: false) }
+                        ForEach(picker.fixedRows) { row in BrowseFilterPickerRow(model: model, picker: picker, row: row, searching: false) }
                     }
                 }
                 Section {
-                    ForEach(picker.visibleRows) { row in rowView(row, searching: false) }
+                    ForEach(picker.visibleRows) { row in
+                        BrowseFilterPickerRow(model: model, picker: picker, row: row, searching: false)
+                    }
                 } footer: { footer }
             }
         }
         .listStyle(.insetGrouped)
+        // On one leaf: on the stack, the identifier would reach the controls inside it.
+        .accessibilityIdentifier("browse.filterPicker.\(BrowseFilterPickerText.kindIdentifier(picker.section))")
         .overlay {
             if picker.failed {
                 ContentUnavailableView {
@@ -141,8 +150,20 @@ private struct BrowseFilterPickerView: View {
                 .accessibilityIdentifier("browse.filterPicker.selectedCount")
         }
     }
+}
 
-    @ViewBuilder private func rowView(_ row: BrowseFilterPicker.Row, searching: Bool) -> some View {
+/// One row of the picker, whatever it shows: a list stays lazy only when
+/// each `ForEach` element is statically one view (app/AGENTS.md), so the
+/// `if` is inside this type. A field name opens that field's page; a tap on
+/// a value toggles it, with the disclosure beside it in the deck and tag trees.
+private struct BrowseFilterPickerRow: View {
+    let model: BrowseModel
+    let picker: BrowseFilterPicker
+    let row: BrowseFilterPicker.Row
+    let searching: Bool
+    @Environment(\.locale) private var locale
+
+    var body: some View {
         if let field = row.field {
             NavigationLink(value: field) {
                 BrowseFilterPickerLabel(title: field, detail: BrowseStrings.notetypesDetail(row.notetypes, names: model.notetypes,
@@ -157,19 +178,19 @@ private struct BrowseFilterPickerView: View {
                     BrowseFilterPickerDisclosure(picker: picker, row: row)
                 }
                 BrowseFilterPickerValueRow(model: model, picker: picker, row: row, value: value,
-                                           title: title(row, value), detail: detail(row, searching: searching))
+                                           title: title(value), detail: detail)
             }
             // Search results are flat: their depth in the tree is not drawn.
             .padding(.leading, CGFloat(tree ? row.depth : 0) * Spacing.medium)
         }
     }
 
-    private func title(_ row: BrowseFilterPicker.Row, _ value: FilterValue) -> String {
+    private func title(_ value: FilterValue) -> String {
         row.path.isEmpty ? BrowseStrings.value(value, flagNames: model.flagNames, locale: locale) : row.name
     }
 
     /// A card type's note types; in search results, a deck's or tag's path.
-    private func detail(_ row: BrowseFilterPicker.Row, searching: Bool) -> String? {
+    private var detail: String? {
         if !row.notetypes.isEmpty { return BrowseStrings.notetypesDetail(row.notetypes, names: model.notetypes, locale: locale) }
         guard searching, row.path.count > 1 else { return nil }
         return row.path.joined(separator: " › ")
@@ -262,23 +283,25 @@ private struct BrowseFilterPickerDisclosure: View {
         Binding(get: { picker.isExpanded(row) }, set: { picker.setExpanded(row, $0) })
     }
 
+    /// The target's own width in the layout, with or without children, so it
+    /// covers no name and every name starts at the same place.
     var body: some View {
-        if row.hasChildren {
-            triangle
-                .overlay {
-                    Button { expanded.wrappedValue.toggle() } label: { Color.clear }
-                        .buttonStyle(.plain)
-                        .frame(width: ControlMetrics.minimumTarget, height: ControlMetrics.minimumTarget)
-                        .contentShape(Rectangle())
-                        .accessibilityLabel(Text(verbatim: row.path.joined(separator: " › ")))
-                        .accessibilityValue(expanded.wrappedValue ? Text("browse.filterPicker.expanded", bundle: .module)
-                            : Text("browse.filterPicker.collapsed", bundle: .module))
-                        .accessibilityIdentifier("browse.filterPicker.disclosure.\(BrowseFilterPickerText.rowIdentifier(row))")
-                }
-                .zIndex(1)
-        } else {
-            triangle.hidden()
+        ZStack {
+            if row.hasChildren {
+                triangle
+                Button { expanded.wrappedValue.toggle() } label: { Color.clear }
+                    .buttonStyle(.plain)
+                    .frame(width: ControlMetrics.minimumTarget, height: ControlMetrics.minimumTarget)
+                    .contentShape(Rectangle())
+                    .accessibilityLabel(Text(verbatim: row.path.joined(separator: " › ")))
+                    .accessibilityValue(expanded.wrappedValue ? Text("browse.filterPicker.expanded", bundle: .module)
+                        : Text("browse.filterPicker.collapsed", bundle: .module))
+                    .accessibilityIdentifier("browse.filterPicker.disclosure.\(BrowseFilterPickerText.rowIdentifier(row))")
+            } else {
+                triangle.hidden()
+            }
         }
+        .frame(width: ControlMetrics.minimumTarget, height: ControlMetrics.minimumTarget)
     }
 
     private var triangle: some View {
@@ -337,13 +360,18 @@ enum BrowseFilterPickerText {
     /// The kind in the sheet's identifier: `browse.filterPicker.deck`.
     static func kindIdentifier(_ section: FilterSection) -> String { BrowseFilterMenuText.kindIdentifier(section) }
 
-    /// A row's identifier part: letters, digits, `_` and `-` only (`deck-12`, `tag-orrin--tavel`).
-    static func rowIdentifier(_ row: BrowseFilterPicker.Row) -> String {
-        String(row.id.unicodeScalars.map { scalar -> Character in
-            if scalar == ":" { return "-" }
-            let allowed = ("a"..."z").contains(scalar) || ("A"..."Z").contains(scalar) || ("0"..."9").contains(scalar)
-                || scalar == "_" || scalar == "-"
-            return allowed ? Character(scalar) : "_"
-        })
+    /// A row's identifier part (`deck-12`, `tag-orrin_3a__3a_tavel`): the
+    /// kind, `-`, then the name with ASCII letters, digits and `-` as they
+    /// are and every other scalar as `_<hex>_`, so two names never share one.
+    static func rowIdentifier(_ row: BrowseFilterPicker.Row) -> String { rowIdentifier(row.id) }
+
+    static func rowIdentifier(_ id: String) -> String {
+        let kind = id.firstIndex(of: ":")
+        let prefix = kind.map { String(id[..<$0]) + "-" } ?? ""
+        let name = kind.map { id[id.index(after: $0)...] } ?? id[...]
+        return prefix + name.unicodeScalars.map { scalar -> String in
+            let kept = ("a"..."z").contains(scalar) || ("A"..."Z").contains(scalar) || ("0"..."9").contains(scalar) || scalar == "-"
+            return kept ? String(scalar) : "_" + String(scalar.value, radix: 16) + "_"
+        }.joined()
     }
 }

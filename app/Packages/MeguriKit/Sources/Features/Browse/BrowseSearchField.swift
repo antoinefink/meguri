@@ -38,16 +38,23 @@ struct BrowseSearchField: ViewModifier {
             .searchSuggestions { BrowseSuggestionList(model: model) }
             .searchFocused($focused)
             .onSubmit(of: .search) { model.commitText() }
+            #if os(iOS)
             // A rebuilt view's focus starts false with no change to report: the model
             // learns it at once.
             .onChange(of: focused, initial: true) { _, focused in model.setFieldFocused(focused) }
             // Each request is an edge: a focus state stuck true while the field is not
-            // the first responder would make a level-triggered request do nothing.
+            // the first responder would make a level-triggered request do nothing. The
+            // model takes the loss reported meanwhile as no commit and no closed list.
             .onChange(of: model.focusRequests) {
                 guard focused else { focused = true; return }
                 focused = false
                 Task { @MainActor in focused = true }
             }
+            #else
+            // The Mac's field reports its focus itself; ⌘F in a focused field keeps its text as typed.
+            .onChange(of: focused) { _, focused in model.setFieldFocused(focused) }
+            .onChange(of: model.focusRequests) { focused = true }
+            #endif
             // Touch: a row that finished a filter ended the search; the keyboard goes with it.
             .onChange(of: model.searchEnds) { focused = false }
             .sheet(isPresented: Binding(get: { model.savingSearch != nil }, set: { if !$0 { model.cancelSavingSearch() } })) {
@@ -74,7 +81,7 @@ extension BrowseSearchField {
                         placement: Self.placement) { $token in
                 BrowseTokenView(model: model, token: token)
             }
-            .onAppear { model.acceptEndsSearch = true }
+            .onAppear { model.touchField = true }
         #else
         content
             .searchable(text: text, editableTokens: tokens, placement: Self.placement) { $token in
@@ -153,7 +160,6 @@ struct BrowseTokenMenu: View {
     let model: BrowseModel
     let index: Int
     let token: FilterToken
-    @Environment(\.browseBesideNote) private var besideNote
 
     var body: some View {
         switch token {
@@ -184,7 +190,7 @@ struct BrowseTokenMenu: View {
                 // Touch (option D of 2026-11-29): a long kind's Add Another opens its picker;
                 // a short kind's menu already lists every value, so it has none.
                 if let section = kind.section, BrowseFilterPicker.sections.contains(section) {
-                    Button { model.startFilterPicker(section, wide: besideNote) } label: {
+                    Button { model.startFilterPicker(section) } label: {
                         Text(verbatim: BrowseStrings.addAnother(kind))
                     }
                 }

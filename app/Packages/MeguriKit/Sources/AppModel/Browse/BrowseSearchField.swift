@@ -231,7 +231,11 @@ extension BrowseModel {
             // The field emptying its text after it took a suggestion: the text stays.
             if acceptedThisTurn { return }
             // The search this model ended clearing its field: the text stays.
-            if endingSearch, !searchPresented { return }
+            // Once: a later clear is the person's.
+            if endingSearch, !searchPresented {
+                endingSearch = false
+                return
+            }
             clearedThisTurn = before
             clearedScopeThisTurn = suggestionScope
             clearedScopeTakesWordThisTurn = scopeTakesWord
@@ -311,17 +315,21 @@ extension BrowseModel {
             if editingContains == nil, !requested {
                 let acceptances = acceptances
                 Task {
-                    guard !fieldFocused, self.acceptances == acceptances, editingContains == nil else { return }
+                    // A request made meanwhile opened the list it wants.
+                    guard !fieldFocused, !focusRequested, self.acceptances == acceptances, editingContains == nil else { return }
                     leaveLists()
                 }
             }
-            if !query.text.isEmpty { commitText() }
+            // A loss reported while a request is on its way is the view taking the
+            // focus again, not the person leaving the field: nothing commits.
+            if !requested, !query.text.isEmpty { commitText() }
         }
     }
 
     /// Find… (⌘F, N21.8): the field takes the focus (T10).
     public func focusField() {
-        focusRequested = true
+        // Touch: the view lets go of the focus to take it again (see `touchField`).
+        if touchField { focusRequested = true }
         focusRequests &+= 1
         presentSearch()
     }
@@ -428,6 +436,8 @@ extension BrowseModel {
         suggestionScope = nil
         scopeTakesWord = false
         suggestedField = nil
+        // A focus request that never reached the field does not outlive the list it opened.
+        focusRequested = false
     }
 
     /// A Field suggestion's test (T12.1): Contains takes the word, or asks.
@@ -461,18 +471,29 @@ extension BrowseModel {
         if presented { endingSearch = false }
     }
 
-    /// The search ends after an accepted row (touch only: `acceptEndsSearch`).
+    /// The search ends after an accepted row (touch only: `touchField`).
     func endSearch() {
-        guard acceptEndsSearch else { return }
+        guard touchField else { return }
         // Ending a search can empty the field's text: the text stays (see `edit`).
         endingSearch = true
         searchPresented = false
         searchEnds &+= 1
+        // A dismissal that empties the text does so as the field goes; a clear after
+        // that is the person's, even when none was absorbed.
+        let ends = searchEnds
+        Task {
+            try? await Task.sleep(for: Self.dismissalWindow)
+            if searchEnds == ends { endingSearch = false }
+        }
     }
+
+    /// How long after the model ends a search the field emptying its text is
+    /// taken as the dismissal's.
+    static let dismissalWindow: Duration = .milliseconds(500)
 
     /// The search stays presented, for the list a row opened.
     func presentSearch() {
-        guard acceptEndsSearch else { return }
+        guard touchField else { return }
         setSearchPresented(true)
     }
 

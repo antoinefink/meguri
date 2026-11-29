@@ -199,9 +199,11 @@ public final class BrowseModel {
     @ObservationIgnored var scopeTakesWord = false
     /// Raised each time the field hands over a suggestion or a test it took.
     @ObservationIgnored var acceptances: UInt64 = 0
-    /// Touch: accepting a row that finishes a filter ends the search
-    /// (`endSearch`). The touch view sets it; the Mac's field keeps its own.
-    @ObservationIgnored public var acceptEndsSearch = false
+    /// The touch search field, which its view sets. Accepting a row that
+    /// finishes a filter ends the search (`endSearch`), and a focus request
+    /// drops and retakes the focus, so the loss reported meanwhile neither
+    /// commits nor closes the list. The Mac's field keeps its own behaviour.
+    @ObservationIgnored public var touchField = false
     /// Touch: whether the search field is presented (`searchable`'s `isPresented`).
     public internal(set) var searchPresented = false
     /// Raised each time an accepted row ends the search.
@@ -379,6 +381,12 @@ public final class BrowseModel {
         viewedBeforeSelecting = nil
     }
 
+    /// The rows a touch and hold's menu acts on (V8.1): in Select mode, the
+    /// selection when the pressed row is in it; otherwise that row alone.
+    public func menuRows(pressed index: Int) -> Set<Int> {
+        selecting && results.selection.contains(index) ? results.selection : [index]
+    }
+
     /// The opened Duo (V14.1): with no row chosen, the note page beside the
     /// list shows the first result. Nothing is pushed: folding shows the list.
     public func showFirstResultBesideTheList() {
@@ -465,6 +473,8 @@ public final class BrowseModel {
     // MARK: The query
 
     func setQuery(_ nextQuery: FilterQuery, duplicates arriving: Duplicates? = nil) {
+        // A focus request that never reached the field is not kept past a change of the query.
+        focusRequested = false
         let next: FilterQuery
         if let arriving {
             duplicates = arriving

@@ -33,8 +33,6 @@ public final class BrowseFilterPicker {
     public nonisolated static let sections: [FilterSection] = [.decks, .tags, .notetypes, .cardTypes, .fields]
 
     public let section: FilterSection
-    /// Shown as a centred form beside the note page (the opened Duo).
-    public let wide: Bool
     /// Current Deck, Untagged: first, in their own group.
     public private(set) var fixedRows: [Row] = []
     /// The names, in the tree's order (each node before its children).
@@ -50,14 +48,17 @@ public final class BrowseFilterPicker {
     // The Field kind's page.
     /// The field whose page shows; nil on the list of fields.
     public private(set) var field: String?
+    /// The field's Contains text: its token's Contains values joined as
+    /// shown; Done replaces them all with it once it is edited.
     public var containsText = ""
+    /// What `containsText` showed when the page opened.
+    @ObservationIgnored private var containsShown = ""
     public var isEmpty = false
     public var hasContent = false
     @ObservationIgnored private var fieldValues: [FilterValue] = []
 
-    init(section: FilterSection, query: FilterQuery, wide: Bool) {
+    init(section: FilterSection, query: FilterQuery) {
         self.section = section
-        self.wide = wide
         let token = Self.kind(of: section).flatMap { kind in query.tokens.first { $0.kind == kind } }
         if case .value(let values, let negated)? = token {
             selected = values
@@ -248,8 +249,8 @@ public final class BrowseFilterPicker {
     }
 
     /// The Field kind: the page of `name`, filled from its token when the
-    /// query has one.
-    public func openField(_ name: String, in query: FilterQuery) {
+    /// query has one; its Contains values show joined by `joiner` (" or ").
+    public func openField(_ name: String, in query: FilterQuery, joiner: String) {
         field = name
         if case .value(let values, let negated)? = query.tokens.first(where: { $0.kind == .field(name) }) {
             fieldValues = values
@@ -258,9 +259,10 @@ public final class BrowseFilterPicker {
             fieldValues = []
             negated = false
         }
-        containsText = fieldValues.lazy.compactMap { value -> String? in
+        containsText = fieldValues.compactMap { value -> String? in
             if case .field(_, .contains(let text)) = value { text } else { nil }
-        }.first ?? ""
+        }.joined(separator: joiner)
+        containsShown = containsText
         isEmpty = fieldValues.contains(.field(name, .empty))
         hasContent = fieldValues.contains(.field(name, .hasContent))
     }
@@ -276,18 +278,19 @@ public final class BrowseFilterPicker {
     /// nothing chosen yet.
     public var canFinish: Bool { kind != nil }
 
-    /// The values Done writes for the shown field: its token's, with the
-    /// first Contains replaced (an empty text removes it) and Is Empty and
-    /// Has Content as the toggles say; values the token had stay in place.
+    /// The values Done writes for the shown field: its token's, with Is Empty
+    /// and Has Content as the toggles say. Contains: the token's own values
+    /// while the text is as it showed them; once edited, the text replaces
+    /// them all, as one Contains where the first stood (an empty text, which
+    /// T3.1 refuses, removes them).
     private func fieldTokenValues(_ name: String) -> [FilterValue] {
         var values = fieldValues
-        let text = containsText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : containsText
-        let contains = values.firstIndex { if case .field(_, .contains) = $0 { true } else { false } }
-        switch (contains, text.isEmpty) {
-        case (let index?, true): values.remove(at: index)
-        case (let index?, false): values[index] = .field(name, .contains(text))
-        case (nil, false): values.append(.field(name, .contains(text)))
-        case (nil, true): break
+        if containsText != containsShown {
+            let text = containsText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : containsText
+            let isContains: (FilterValue) -> Bool = { if case .field(_, .contains) = $0 { true } else { false } }
+            let first = values.firstIndex(where: isContains)
+            values.removeAll(where: isContains)
+            if !text.isEmpty { values.insert(.field(name, .contains(text)), at: min(first ?? values.count, values.count)) }
         }
         for (test, on) in [(FilterFieldTest.empty, isEmpty), (.hasContent, hasContent)] {
             let value = FilterValue.field(name, test)
@@ -344,9 +347,9 @@ extension BrowseModel {
 
     /// A long kind from Filter, or a chip's Add Another: the picker opens on
     /// the query's token of that kind, and its rows are read.
-    public func startFilterPicker(_ section: FilterSection, wide: Bool = false) {
+    public func startFilterPicker(_ section: FilterSection) {
         guard BrowseFilterPicker.sections.contains(section) else { return }
-        let picker = BrowseFilterPicker(section: section, query: query, wide: wide)
+        let picker = BrowseFilterPicker(section: section, query: query)
         filterPicker = picker
         let epoch = epoch, backend = backend
         Task {
@@ -357,9 +360,9 @@ extension BrowseModel {
         presentFilterPicker?()
     }
 
-    /// The picker's Field page for `name`.
-    public func openPickerField(_ name: String) {
-        filterPicker?.openField(name, in: query)
+    /// The picker's Field page for `name`; `joiner` joins its Contains values as shown.
+    public func openPickerField(_ name: String, joiner: String = ", ") {
+        filterPicker?.openField(name, in: query, joiner: joiner)
     }
 
     /// Done: the picker's kind's token written as it says.

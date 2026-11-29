@@ -112,7 +112,9 @@ final class BrowseTouchUITests: XCTestCase {
         element(app, "browse.filterPicker.cancel").tap()
         let deck = element(app, "browse.search.token.0")
         XCTAssertTrue(deck.waitForExistence(timeout: 10))
-        XCTAssertFalse(deck.label.contains("Music Theory"), "Cancel changes nothing")
+        XCTAssertFalse(element(app, "browse.filterPicker.deck").exists, "Cancel closes the sheet")
+        XCTAssertEqual(deck.label, "Deck Languages › Español", "Cancel leaves the Deck token as it was")
+        XCTAssertFalse(element(app, "browse.search.token.1").exists, "and adds no token")
     }
 
     // MARK: Support

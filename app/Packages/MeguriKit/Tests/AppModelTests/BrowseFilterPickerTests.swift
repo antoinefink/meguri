@@ -157,6 +157,49 @@ import Testing
         #expect(model.query.tokens.last == token(.field("Front", .empty)) && model.query.tokens.count == 2)
     }
 
+    @Test func aFieldsSeveralContainsValuesShowJoinedAndAnEditReplacesThemAll() async throws {
+        let (model, _) = await makeModel()
+        let both = FilterQuery(tokens: [token(.field("Back", .contains("pear")), .field("Back", .empty),
+                                              .field("Back", .contains("plum")))])
+        model.setFieldTokensForTests(both)
+        var picker = try #require(await open(model, .fields))
+        model.openPickerField("Back", joiner: " or ")
+        #expect(picker.containsText == "pear or plum" && picker.isEmpty)
+        // Unedited, Done keeps both values as they are.
+        model.finishFilterPicker()
+        #expect(model.query == both)
+        picker = try #require(await open(model, .fields))
+        model.openPickerField("Back", joiner: " or ")
+        picker.containsText = "fig"
+        model.finishFilterPicker()
+        #expect(model.query.tokens == [token(.field("Back", .contains("fig")), .field("Back", .empty))])
+    }
+
+    /// Opened again before the first read lands: only the newer picker takes rows.
+    @Test func aPickerOpenedAgainBeforeItsRowsLandTakesOnlyItsOwn() async throws {
+        let (model, core) = await makeModel()
+        core.holdSidebarNames = true
+        model.startFilterPicker(.decks)
+        let first = try #require(model.filterPicker)
+        model.startFilterPicker(.tags)
+        let second = try #require(model.filterPicker)
+        await until { core.heldSidebarNameCount == 2 }
+        core.releaseSidebarNames()
+        await until { second.loaded }
+        #expect(!first.loaded && first.rows.isEmpty)
+        #expect(model.filterPicker === second && second.fixedRows.map(\.value) == [.untagged])
+    }
+
+    /// V8.1 on touch: in Select mode a selected row's menu acts on the selection.
+    @Test func aTouchAndHoldInSelectModeActsOnTheSelection() async {
+        let (model, _) = await makeModel()
+        #expect(model.menuRows(pressed: 2) == [2])
+        model.startSelecting()
+        model.results.select([1, 3])
+        #expect(model.menuRows(pressed: 3) == [1, 3])
+        #expect(model.menuRows(pressed: 2) == [2])
+    }
+
     // MARK: The Filter menu's short kinds
 
     @Test func aShortKindsMenuValueJoinsOrLeavesItsKindsToken() async {

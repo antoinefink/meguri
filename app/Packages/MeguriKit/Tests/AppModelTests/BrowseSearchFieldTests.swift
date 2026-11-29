@@ -318,6 +318,7 @@ import Testing
         let (model, core) = await makeModel()
         let row = FilterSuggestion(section: .decks, row: .value(Self.spanish), key: nil)
         core.suggestionRows[.decks] = [row]
+        model.touchField = true
         model.setFieldFocused(true)
         model.startFilter(.decks)
         await until { model.suggestionsCurrent && model.suggestions == [row] }
@@ -340,7 +341,7 @@ import Testing
     /// and the filtered rows show; the field emptying its text as it is dismissed keeps it.
     @Test func onTouchAValueRowEndsTheSearchAndKeepsTheText() async {
         let (model, _) = await makeModel()
-        model.acceptEndsSearch = true
+        model.touchField = true
         model.setSearchPresented(true)
         model.setFieldFocused(true)
         type(model, "plimb jap")
@@ -361,7 +362,7 @@ import Testing
     /// Touch: a row that opens another list keeps the search presented with that list.
     @Test func onTouchRowsThatOpenAListKeepTheSearchPresented() async {
         let (model, _) = await makeModel()
-        model.acceptEndsSearch = true
+        model.touchField = true
         model.setFieldFocused(true)
         model.accept(FilterSuggestion(section: .filterBy, row: .filterBy(.decks), key: nil))
         #expect(model.searchPresented && model.suggestionScope == .decks)
@@ -378,6 +379,63 @@ import Testing
         #expect(model.searchPresented)
     }
 
+    /// The field emptying its text as the model ends the search is absorbed once: a later
+    /// clear is the person's, and so is one after the dismissal's moment has passed.
+    @Test func onlyTheDismissalsEmptyingOfTheTextIsAbsorbed() async {
+        let (model, _) = await makeModel()
+        model.touchField = true
+        model.setFieldFocused(true)
+        type(model, "plimb jap")
+        model.accept(FilterSuggestion(section: .decks, row: .value(Self.japanese), key: nil))
+        model.editText("")
+        #expect(model.query.text == "plimb ")
+        model.editText("")
+        #expect(model.query.text.isEmpty)
+        // Nothing absorbed: once the moment has passed, the clear button is the person's.
+        type(model, "plimb new")
+        model.accept(FilterSuggestion(section: .cardState, row: .value(.state(.new)), key: nil))
+        try? await Task.sleep(for: BrowseModel.dismissalWindow + .milliseconds(200))
+        model.editText("")
+        #expect(model.query.text.isEmpty)
+    }
+
+    /// The Mac: ⌘F in a focused field changes nothing (no commit mid-word), and leaving the
+    /// field commits as before; on touch, the focus going and coming back for the request commits nothing.
+    @Test func aFocusRequestInAFocusedFieldCommitsNothing() async {
+        let (model, core) = await makeModel()
+        model.setFieldFocused(true)
+        type(model, "deck:Spa")
+        model.focusField()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(core.commits.isEmpty)
+        model.setFieldFocused(false)
+        await until { core.commits.last?.text == "deck:Spa" }
+        // Touch: the loss reported while the request is on its way is no commit.
+        let (touch, touchCore) = await makeModel()
+        touch.touchField = true
+        touch.setFieldFocused(true)
+        type(touch, "deck:Spa")
+        touch.focusField()
+        touch.setFieldFocused(false)
+        touch.setFieldFocused(true)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(touchCore.commits.isEmpty)
+    }
+
+    /// A focus request that never reaches the field does not keep the next loss from
+    /// committing: a change of the query lets it go.
+    @Test func aFocusRequestThatNeverLandsIsLetGo() async {
+        let (model, core) = await makeModel()
+        model.touchField = true
+        model.setFieldFocused(true)
+        type(model, "plimb")
+        // The view's handling of the request never reaches the model.
+        model.focusField()
+        model.activate(.state(.new))
+        model.setFieldFocused(false)
+        await until { core.commits.last?.text == "plimb" }
+    }
+
     /// The Mac's field keeps its own presentation: accepting a row ends nothing.
     @Test func theMacsFieldIsNotEndedByAnAcceptedRow() async {
         let (model, _) = await makeModel()
@@ -392,6 +450,7 @@ import Testing
     /// the value list the request opened.
     @Test func aLossOfFocusWhileARequestIsOnItsWayKeepsTheList() async {
         let (model, _) = await makeModel()
+        model.touchField = true
         model.setFieldFocused(true)
         model.startFilter(.tags)
         model.setFieldFocused(false)

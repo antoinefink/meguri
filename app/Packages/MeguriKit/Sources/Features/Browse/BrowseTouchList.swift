@@ -133,7 +133,6 @@ private struct BrowseMoreMenu: View {
 /// menus and the field stay the system's.
 struct BrowseTouchFilterBar: View {
     let model: BrowseModel
-    @Environment(\.browseBesideNote) private var besideNote
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -168,7 +167,7 @@ struct BrowseTouchFilterBar: View {
             Section {
                 ForEach(BrowseFilterKinds.all, id: \.self) { section in
                     if BrowseFilterPicker.sections.contains(section) {
-                        Button { model.startFilterPicker(section, wide: besideNote) } label: {
+                        Button { model.startFilterPicker(section) } label: {
                             Label { Text(verbatim: BrowseStrings.filterBy(section)) } icon: { Image(systemName: section.symbol) }
                         }
                         .accessibilityIdentifier("browse.filterBar.kind.\(BrowseFilterMenuText.kindIdentifier(section))")
@@ -330,16 +329,10 @@ struct BrowseTouchList: View {
             }
         }
         // V8.1: in Select mode a selected row's menu acts on the selection, as the Mac's does.
-        .contextMenu { BrowseRowMenu(model: model, rows: Self.menuRows(index, selecting: model.selecting, selection: results.selection)) }
+        .contextMenu { BrowseRowMenu(model: model, rows: model.menuRows(pressed: index)) }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             if !model.selecting { swipes(index) }
         }
-    }
-
-    /// The rows a touch and hold's menu acts on: the selection in Select mode
-    /// when the row pressed is in it, else that row alone.
-    static func menuRows(_ index: Int, selecting: Bool, selection: Set<Int>) -> Set<Int> {
-        selecting && selection.contains(index) ? selection : [index]
     }
 
     /// V14.3's swipe: Suspend or Unsuspend first (a full swipe does it), Flag, Delete.
