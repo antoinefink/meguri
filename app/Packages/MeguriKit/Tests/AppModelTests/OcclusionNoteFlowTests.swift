@@ -422,6 +422,33 @@ extension FieldEditorTests {
         #expect(host.occlusionReadingError == readingError && !host.acceptsMaskInput)
         #expect(host.maskEditorVisible == host.usesOcclusionForm)
     }
+    #if os(macOS)
+    /// N21.4 (2026-11-29): in Mac Browse the masks show in the Preview while
+    /// the field page stays shown and editable.
+    @Test func macBrowseKeepsTheFieldsEditableWhileTheMasksShow() async throws {
+        let type = OcclusionFieldFlowTests.type()
+        let draft = try NoteEditorDraft(editing: .init(id: 7, notetypeId: type.id,
+            fields: [OcclusionFieldFlowTests.first, "", "header", "extra", "comments"], tags: [], guid: "g"),
+            notetype: type, deck: OcclusionFieldFlowTests.deck, generation: 1)
+        let host = try FieldEditorHost(draft: draft, isCurrent: { true })
+        host.browsing = true
+        defer { host.shutDown() }
+        try await host.start()
+        #expect(host.editsMasksInPreview && host.keepsFieldsBesideMasks && !host.usesOcclusionForm)
+        draft.showsMaskEditor = true
+        #expect(host.maskEditorVisible && !host.masksHideFields)
+        host.showFields(host.keepsFieldsBesideMasks || !host.maskEditorVisible)
+        #expect(!host.webView.isHidden && host.acceptsHostInput)
+        try await host.setMode(.html, ord: 2)
+        try #require(try await Self.replaceSource(host, ord: 2, value: "new header"))
+        try await host.flush(hold: false)
+        #expect(draft.patch()?.fields == [2: "new header"])
+        #expect(host.maskSession?.field == OcclusionFieldFlowTests.first && draft.values[0] == OcclusionFieldFlowTests.first)
+        host.browsing = false
+        #expect(!host.editsMasksInPreview && host.usesOcclusionForm && !host.masksHideFields)
+    }
+    #endif
+
     @Test(arguments: [false, true])
     func hostCachesStrictReadingAcrossUnrelatedEditsAndRefreshesOnActualReload(browsing: Bool) async throws {
         let type = OcclusionFieldFlowTests.type()

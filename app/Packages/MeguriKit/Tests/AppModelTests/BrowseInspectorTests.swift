@@ -25,7 +25,14 @@ import Testing
         fixture.select([0])
         try await pollUntil { fixture.inspector.note?.runtime?.editable == true }
         let first = try #require(fixture.inspector.note), runtime = try #require(fixture.runtime)
+        #if os(macOS)
+        // N21.4 (2026-11-29): the Mac opens it on the rendered card; the
+        // Preview's pencil shows the masks there.
+        #expect(!first.draft.showsMaskEditor && first.draft.hostFields == [2, 3])
+        first.draft.showsMaskEditor = true
+        #else
         #expect(first.draft.showsMaskEditor && first.draft.hostFields == [2, 3])
+        #endif
         #expect(first.emptyFields == [4])
         first.draft.acceptHostField(OcclusionFieldFlowTests.first, at: 3)
         runtime.typeWithoutCommit(1, "edited header")
@@ -41,6 +48,9 @@ import Testing
         fixture.select([0])
         try await pollUntil { fixture.inspector.note?.noteID == 10 }
         let reopened = try #require(fixture.inspector.note)
+        #if os(macOS)
+        #expect(!reopened.draft.showsMaskEditor, "a row change leaves mask editing")
+        #endif
         #expect(reopened.draft.values[3] == OcclusionFieldFlowTests.first && reopened.draft.values[1] == "edited header")
         #expect(reopened.draft.values[0] == "extra 10" && reopened.draft.values[2] == "<img src=\"missing.png\">" && reopened.draft.tags == ["edited"])
         fixture.select([])
@@ -491,6 +501,92 @@ import Testing
         commands.perform(.editNote)
         try await pollUntil { fixture.runtime?.focused == 0 }
         #expect(fixture.inspector.shown, "Edit Note shows the pane")
+    }
+
+    #if os(macOS)
+    /// N21.4 (2026-11-29): Edit Note treats an image occlusion note as any
+    /// other on the Mac: its first field takes the focus; the masks stay off.
+    @Test func editNoteOnAnOcclusionNoteFocusesItsFirstFieldAndLeavesTheMasksOff() async throws {
+        let fixture = try await Fixture()
+        let type = OcclusionFieldFlowTests.type(tags: [3, 2, 1, 0, 4])
+        fixture.backend.customNotetype = type
+        fixture.backend.notes[10] = .init(id: 10, notetypeId: type.id,
+            fields: ["extra", "header", "<img src=\"missing.png\">", OcclusionFieldFlowTests.first, ""], tags: [], guid: "g10")
+        fixture.select([0])
+        try await pollUntil { fixture.inspector.canEditNote }
+        fixture.model.commands.perform(.editNote)
+        try await pollUntil { fixture.runtime?.focused == 0 }
+        #expect(fixture.inspector.note?.draft.showsMaskEditor == false)
+    }
+    #endif
+
+    #if os(macOS)
+    /// N21.4: a row change onto another card of the same image occlusion note
+    /// leaves mask editing, as a change onto another note does.
+    @Test func aRowOntoAnotherCardOfTheSameOcclusionNoteLeavesMaskEditing() async throws {
+        let fixture = try await Fixture(notesOf: [1: 10, 2: 10])
+        let type = OcclusionFieldFlowTests.type(tags: [3, 2, 1, 0, 4])
+        fixture.backend.customNotetype = type
+        fixture.backend.notes[10] = .init(id: 10, notetypeId: type.id,
+            fields: ["extra", "header", "<img src=\"missing.png\">", OcclusionFieldFlowTests.first, ""], tags: [], guid: "g10")
+        fixture.backend.cards[10] = [NoteCard(id: 1, ord: 0, deckId: 1, originalDeckId: 0),
+                                     NoteCard(id: 2, ord: 1, deckId: 1, originalDeckId: 0)]
+        fixture.select([0])
+        try await pollUntil { fixture.inspector.note?.runtime?.editable == true }
+        let note = try #require(fixture.inspector.note)
+        note.draft.showsMaskEditor = true
+        fixture.select([1])
+        try await pollUntil { fixture.inspector.note?.card?.id == 2 }
+        await fixture.inspector.settled()
+        #expect(fixture.inspector.note === note && !note.draft.showsMaskEditor)
+        #expect(fixture.page.opened == [10], "the same note: no reopen")
+    }
+
+    /// An image occlusion note with every text field empty has nothing to
+    /// focus: Edit Note shows its masks instead.
+    @Test func editNoteOnAnOcclusionNoteWithNoTextShowsItsMasks() async throws {
+        let fixture = try await Fixture()
+        let type = OcclusionFieldFlowTests.type(tags: [3, 2, 1, 0, 4])
+        fixture.backend.customNotetype = type
+        fixture.backend.notes[10] = .init(id: 10, notetypeId: type.id,
+            fields: ["", "", "<img src=\"missing.png\">", OcclusionFieldFlowTests.first, ""], tags: [], guid: "g10")
+        fixture.inspector.previewFolded = true
+        fixture.select([0])
+        try await pollUntil { fixture.inspector.canEditNote }
+        fixture.model.commands.perform(.editNote)
+        try await pollUntil { fixture.inspector.note?.draft.showsMaskEditor == true }
+        #expect(!fixture.inspector.previewFolded && fixture.runtime?.focused == nil)
+    }
+    #endif
+
+    /// A save that adds a card to the shown note (an image occlusion mask's
+    /// new card) reads the note's cards again, so the counter can show it.
+    @Test func aNewCardOfTheShownNoteJoinsItsCards() async throws {
+        let fixture = try await Fixture()
+        fixture.backend.cards[10] = [NoteCard(id: 1, ord: 0, deckId: 1, originalDeckId: 0)]
+        fixture.select([0])
+        try await pollUntil { fixture.inspector.note?.runtime?.editable == true }
+        fixture.backend.cards[10] = [NoteCard(id: 1, ord: 0, deckId: 1, originalDeckId: 0),
+                                     NoteCard(id: 7, ord: 1, deckId: 1, originalDeckId: 0)]
+        // Only the card: the note's own fields did not change, so no reload runs.
+        let added = ChangeSet(wholeCollection: false, source: .userUndoable,
+            cards: [ChangeSet.Card(id: 7, noteID: 10, change: .added, memoryStateOnly: false)],
+            notes: [], notetypes: [], decks: [], deckConfigs: [], configKeys: [], tags: [], revlogAdded: [], revlogRemoved: [],
+            mediaAdded: [], mediaRemoved: [], skippedIncomingCards: [], skippedIncomingNotes: [], skippedIncomingDecks: [],
+            collectionRow: false)
+        fixture.model.changesCommitted(added, seq: 950)
+        try await pollUntil { fixture.inspector.note?.cards.count == 2 }
+        #expect(fixture.inspector.note?.card?.id == 1, "the shown card stays")
+    }
+
+    /// N21.4's counter link: mask number n is the card of ordinal n - 1.
+    @Test func occlusionNumbersMapToTheCardsOfTheirOrdinals() throws {
+        let note = BrowseInspectorNote(noteID: 1, notetype: OcclusionFieldFlowTests.type(), draft: try NoteEditorDraft.placeholder(),
+            cards: [NoteCard(id: 5, ord: 0, deckId: 1, originalDeckId: 0), NoteCard(id: 6, ord: 2, deckId: 1, originalDeckId: 0)],
+            cardIndex: 1, emptyFields: [])
+        #expect(note.occlusionNumber == 3)
+        #expect(note.cardIndex(forOcclusionNumber: 1) == 0 && note.cardIndex(forOcclusionNumber: 3) == 1)
+        #expect(note.cardIndex(forOcclusionNumber: 2) == nil && note.cardIndex(forOcclusionNumber: 0) == nil)
     }
 
     @Test func theDeckRowRunsChangeDeckOnTheShownRow() async throws {

@@ -558,7 +558,9 @@ screens:
       undo and redo, card mode, zoom and actions. Below it are the filename, mask and card
       counts, and Change Image. An empty Image field offers image sources. The canvas
       grows with the window. The window's existing title, note type, deck and bottom
-      actions keep their positions.
+      actions keep their positions. In the Mac Browse inspector (chosen 2026-11-29), a
+      pencil toggle at the end of the Preview header swaps the rendered card for the mask
+      canvas and one tool row; the fields and tags stay visible and editable below the split.
 
   - id: browse.browser
     title: Browser

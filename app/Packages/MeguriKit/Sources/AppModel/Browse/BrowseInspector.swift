@@ -131,6 +131,8 @@ public final class BrowseInspector {
     @ObservationIgnored private var saving: Task<SaveOutcome, Never>?
     /// The selection the note shown was read for, to go back to when its save fails.
     @ObservationIgnored private var shownFor: (token: UInt64, revision: UInt64, selection: Set<Int>)?
+    /// The card of the row shown last (Cards mode), to tell a row change from a re-sort.
+    @ObservationIgnored private var shownRowCard: Int64?
     /// The mode the note shown was read in.
     @ObservationIgnored private var shownMode: BrowseMode = .cards
     /// A field page that shows no note now, kept to show the next one in.
@@ -277,8 +279,17 @@ public final class BrowseInspector {
             return
         }
         guard turn == wanted else { return }
+        let previousRowCard = shownRowCard
+        shownRowCard = ids.card
         // The same note (another of its cards, a new list or mode that keeps it): no save, no reopen.
         if let note, note.noteID == ids.note, note.runtime != nil {
+            #if os(macOS)
+            // N21.4: a row change leaves mask editing, also onto another card of
+            // this note. A new list or order that keeps the selected card does not.
+            if note.draft.occlusionRoles != nil, let card = ids.card, let previousRowCard, card != previousRowCard {
+                note.draft.showsMaskEditor = false
+            }
+            #endif
             await readDecksOnce()
             if let card = ids.card {
                 // Cards mode: the row's card.
@@ -349,6 +360,11 @@ public final class BrowseInspector {
         }
         let empty = loaded.note.fields.indices.filter { !draft.hostFields.contains($0) && FieldEmptiness.isEmpty(loaded.note.fields[$0]) }
         if !emptyFieldsOpen(loaded.notetype.id) { draft.hiddenFields = Set(empty) }
+        #if os(macOS)
+        // N21.4 (2026-11-29): an image occlusion note opens on its rendered
+        // card; the Preview header's pencil shows the masks in its place.
+        if draft.occlusionRoles != nil { draft.showsMaskEditor = false }
+        #endif
         let shown = BrowseInspectorNote(noteID: loaded.note.id, notetype: loaded.notetype, draft: draft, cards: loaded.cards,
                                         cardIndex: loaded.cardIndex, emptyFields: empty)
         // The page stays current while it shows this draft, and while it waits,
@@ -572,6 +588,10 @@ public final class BrowseInspector {
         }
     }
 
+    /// N21.4 (2026-11-29): leaving image occlusion mask editing returns the
+    /// keyboard focus to the table, where Browse's Esc sends it.
+    public func focusTable() { results.requestTableFocus() }
+
     /// N21.8: Note › Edit Note in Browse: the pane shows, its first field
     /// takes the focus.
     public var canEditNote: Bool { content == .note && note?.runtime?.editable == true }
@@ -579,8 +599,16 @@ public final class BrowseInspector {
     public func editNote() {
         guard canEditNote, let note, let runtime = note.runtime else { return }
         show()
+        #if !os(macOS)
         if note.draft.occlusionRoles != nil { note.draft.showsMaskEditor = true; return }
-        let first = note.draft.fields.indices.first { !note.draft.hiddenFields.contains($0) && !note.draft.hostFields.contains($0) } ?? 0
+        #endif
+        guard let first = note.draft.fields.indices.first(where: { !note.draft.hiddenFields.contains($0) && !note.draft.hostFields.contains($0) }) else {
+            // An image occlusion note whose text fields are all empty and folded
+            // away: its masks are what there is to edit (N21.4's pencil).
+            if note.draft.occlusionRoles != nil { previewFolded = false; note.draft.showsMaskEditor = true }
+            else { Task { try? await runtime.focusField(0) } }
+            return
+        }
         Task { try? await runtime.focusField(first) }
     }
 
@@ -627,7 +655,8 @@ public final class BrowseInspector {
         guard let note else { return }
         let touchesNote = changes.wholeCollection || changes.notes.contains { $0.id == note.noteID }
             || changes.notetypes.contains { $0.id == note.notetype.id }
-        let touchesCards = changes.wholeCollection || changes.cards.contains { card in note.cards.contains { $0.id == card.id } }
+        let touchesCards = changes.wholeCollection || changes.cards.contains { card in
+            card.noteID == note.noteID || note.cards.contains { $0.id == card.id } }
         guard touchesNote || touchesCards else { return }
         heldChanges.append((seq, changes))
         if !patchInFlight, saving == nil { handleHeldChanges() }
@@ -645,9 +674,10 @@ public final class BrowseInspector {
             event.changes.wholeCollection || event.changes.notes.contains { $0.id == note.noteID }
                 || event.changes.notetypes.contains { $0.id == note.notetype.id }
         }) { reloadWanted = true }
-        // The note's cards (their deck, suspension, flags) changed, own saves included.
+        // The note's cards (their deck, suspension, flags) changed, or it has a new
+        // one (an image occlusion mask's save adds its card), own saves included.
         if events.contains(where: { event in event.changes.wholeCollection || event.changes.cards.contains { card in
-            note.cards.contains { $0.id == card.id } } }) { cardsWanted = true }
+            card.noteID == note.noteID || note.cards.contains { $0.id == card.id } } }) { cardsWanted = true }
         guard reloadWanted || cardsWanted, note.runtime?.editable == true, loop == nil, saving == nil else { return }
         let reload = reloadWanted
         reloadWanted = false

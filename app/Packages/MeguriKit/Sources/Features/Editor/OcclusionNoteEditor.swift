@@ -11,11 +11,30 @@ import PhotosUI
 import UIKit
 #endif
 
-/// Add/Edit use the integrated Mac form. Browse and touch retain their
-/// existing fields/masks presentation and the same generation-bound host.
+/// Add/Edit use the integrated Mac form. Touch retains its fields/masks
+/// presentation. Mac Browse (N21.4, 2026-11-29) mounts two parts of one
+/// generation-bound host: the fields in the editor, the masks in the Preview.
 public struct OcclusionNoteEditor: View {
+    /// `whole` is the complete editor. Mac Browse shows `fields` (the field
+    /// page, image loading and alerts) and, while its pencil is on, `masks`
+    /// (the canvas, picker and image messages) in the Preview area.
+    public enum Part: Sendable { case whole, fields, masks }
     public let host: FieldEditorHost
-    public init(host: FieldEditorHost) { self.host = host }
+    let part: Part
+    /// `masks`: the mask number of the card the Preview shows, and the card to
+    /// show for a selected mask number (N21.4's counter link).
+    let cardNumber: Int?
+    let showCardNumber: ((Int) -> Void)?
+    /// `masks`: the mask numbers that have a card now (a new mask's card
+    /// exists only once its save has added it).
+    let cardNumbers: Set<Int>
+    /// `masks`: Esc turns the pencil off through `leave`.
+    let leave: (() -> Void)?
+    public init(host: FieldEditorHost, part: Part = .whole, cardNumber: Int? = nil, showCardNumber: ((Int) -> Void)? = nil,
+                cardNumbers: Set<Int> = [], leave: (() -> Void)? = nil) {
+        self.host = host; self.part = part; self.cardNumber = cardNumber; self.showCardNumber = showCardNumber
+        self.cardNumbers = cardNumbers; self.leave = leave
+    }
     @State private var filePicker = false
     @State private var changeImage = false
     @State private var fileTicket: UUID?
@@ -31,6 +50,14 @@ public struct OcclusionNoteEditor: View {
     private var masksShown: Bool { host.maskEditorVisible }
 
     public var body: some View {
+        switch part {
+        case .whole: sources(loading(wholeEditor))
+        case .fields: loading(fieldPage)
+        case .masks: sources(masksArea)
+        }
+    }
+
+    private var wholeEditor: some View {
         Group {
             #if os(macOS)
             if host.usesOcclusionForm { integratedForm }
@@ -41,7 +68,65 @@ public struct OcclusionNoteEditor: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(draft.notetype.originalStockKind == 6 ? "io.editor.container" : "editor.fields")
-        .onChange(of: masksShown, initial: true) { _, shown in host.showFields(host.usesOcclusionForm || !shown) }
+    }
+
+    /// Mac Browse's editor: the field page alone, always shown.
+    private var fieldPage: some View {
+        FieldEditorView(host: host)
+            .id(ObjectIdentifier(host.webView))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("editor.fields")
+    }
+
+    /// Mac Browse's Preview area while its pencil is on.
+    private var masksArea: some View {
+        Group {
+            // Browse offers the pencil only for a note with image occlusion roles.
+            if let error = readingError, draft.noteID != nil, !session.startsNewMasks {
+                Text(verbatim: IONoteText.unreadableMasks(error, copying: false))
+                    .padding().accessibilityIdentifier("io.editor.unreadable")
+            } else {
+                VStack(spacing: 0) {
+                    maskContent
+                    inlineAddRefusal
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The canvas keeps Esc for an unfinished polygon (M7.1); otherwise
+        // Esc leaves mask editing (N21.4).
+        .onKeyPress(.escape) {
+            guard let leave else { return .ignored }
+            leave(); return .handled
+        }
+        .onChange(of: host.maskSession?.selectedNumber) { _, number in
+            guard let number, number != cardNumber else { return }
+            showCardNumber?(number)
+        }
+        // A new mask's card appears after its save: the counter follows then.
+        .onChange(of: cardNumbers) { _, numbers in
+            guard let number = host.maskSession?.selectedNumber, number != cardNumber, numbers.contains(number) else { return }
+            showCardNumber?(number)
+        }
+        .onChange(of: cardNumber, initial: true) { _, number in
+            guard let number, let masks = host.maskSession, masks.selectedNumber != number else { return }
+            masks.select(number: number)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("io.editor.container")
+    }
+    @ViewBuilder private var inlineAddRefusal: some View {
+        if draft.occlusionAddRefused {
+            Text(verbatim: IONoteText.noOcclusions).padding()
+                .accessibilityIdentifier("io.add.noOcclusions")
+        }
+    }
+
+    /// Image loading, the mask session's refresh and the media alerts: the part
+    /// that is always mounted owns them.
+    private func loading<Content: View>(_ content: Content) -> some View {
+        content
+        .onChange(of: masksShown, initial: true) { _, shown in host.showFields(host.keepsFieldsBesideMasks || !shown) }
         .onChange(of: host.acceptsMaskInput, initial: true) { _, enabled in
             if enabled { host.restoreTextFocusAfterMaskActivation() }
         }
@@ -57,6 +142,26 @@ public struct OcclusionNoteEditor: View {
         )) {
             Button { host.maskSession?.retainedCardNotice = nil } label: { Text("OK", bundle: .module) }
         }
+        .alert(Text("Couldn't Get Media", bundle: .module), isPresented: Binding(
+            get: { !host.usesOcclusionForm && session.fetchFailure != nil }, set: { if !$0 { session.fetchFailure = nil } }
+        )) {
+            Button { session.fetchFailure = nil } label: { Text("OK", bundle: .module) }
+        } message: { Text(verbatim: session.fetchFailure ?? "") }
+        .alert(Text("This File Won't Sync", bundle: .module), isPresented: Binding(
+            get: { !host.usesOcclusionForm && session.sizeWarning != nil }, set: { if !$0 { session.answerSize(false) } }
+        )) {
+            Button { session.answerSize(true) } label: { Text("Add Anyway", bundle: .module) }
+            Button(role: .cancel) { session.answerSize(false) } label: { Text("Cancel", bundle: .module) }
+        } message: {
+            let size = ByteCountFormatter.string(fromByteCount: Int64(session.sizeWarningBytes), countStyle: .file)
+            Text("“\(session.sizeWarning ?? "")” is \(size). Files this size don't sync to your other devices.", bundle: .module)
+        }
+    }
+
+    /// The image sources and Change Image's question: the part that shows the
+    /// picker owns them.
+    private func sources<Content: View>(_ content: Content) -> some View {
+        content
         .fileImporter(isPresented: $filePicker, allowedContentTypes: [.image], allowsMultipleSelection: false,
             onCompletion: { [ticket = fileTicket] result in
                 guard let ticket else { return }
@@ -79,20 +184,6 @@ public struct OcclusionNoteEditor: View {
             } label: { Text(verbatim: IONoteText.confirmChange) }
             Button(role: .cancel) {} label: { Text("Cancel", bundle: .module) }
         } message: { Text(verbatim: IONoteText.changeMessage) }
-        .alert(Text("Couldn't Get Media", bundle: .module), isPresented: Binding(
-            get: { !host.usesOcclusionForm && session.fetchFailure != nil }, set: { if !$0 { session.fetchFailure = nil } }
-        )) {
-            Button { session.fetchFailure = nil } label: { Text("OK", bundle: .module) }
-        } message: { Text(verbatim: session.fetchFailure ?? "") }
-        .alert(Text("This File Won't Sync", bundle: .module), isPresented: Binding(
-            get: { !host.usesOcclusionForm && session.sizeWarning != nil }, set: { if !$0 { session.answerSize(false) } }
-        )) {
-            Button { session.answerSize(true) } label: { Text("Add Anyway", bundle: .module) }
-            Button(role: .cancel) { session.answerSize(false) } label: { Text("Cancel", bundle: .module) }
-        } message: {
-            let size = ByteCountFormatter.string(fromByteCount: Int64(session.sizeWarningBytes), countStyle: .file)
-            Text("“\(session.sizeWarning ?? "")” is \(size). Files this size don't sync to your other devices.", bundle: .module)
-        }
         #if os(iOS)
         .onChange(of: photo) { _, item in
             guard let item, let ticket = session.reserveSource(host: host) else { return }
@@ -138,10 +229,7 @@ public struct OcclusionNoteEditor: View {
                         .accessibilityHidden(!masksShown)
                 }
             }
-            if draft.occlusionAddRefused {
-                Text(verbatim: IONoteText.noOcclusions).padding()
-                    .accessibilityIdentifier("io.add.noOcclusions")
-            }
+            inlineAddRefusal
         }
     }
 
@@ -314,6 +402,13 @@ public struct OcclusionNoteEditor: View {
         } else if !host.usesOcclusionForm, !session.replacing, draft.noteID != nil || roles.map({ !draft.values[$0.image].isEmpty }) == true {
             ContentUnavailableView {
                 Label { Text(verbatim: session.error ?? IONoteText.noImage) } icon: { Image(systemName: "photo") }
+            } actions: {
+                // Browse has no other place to replace a missing image (N21.4).
+                if host.editsMasksInPreview {
+                    Button { changeImage = true } label: { Text(verbatim: IONoteText.confirmChange) }
+                        .disabled(!host.acceptsOcclusionImageInput || session.busy)
+                        .accessibilityIdentifier("io.editor.changeImage")
+                }
             }
             .accessibilityIdentifier("io.editor.imageUnavailable")
         } else {
@@ -328,13 +423,10 @@ public struct OcclusionNoteEditor: View {
                 host.setHostField(value, at: roles.occlusions); session.startsNewMasks = false
             })
         #if os(macOS)
-        if host.usesOcclusionForm {
-            MaskEditorView(image: Image(decorative: image.pixels, scale: 1), imageSize: image.size,
-                occlusions: binding, isEditing: draft.noteID != nil, session: host.maskSession, formStyle: true)
-        } else {
-            MaskEditorView(image: Image(decorative: image.pixels, scale: 1), imageSize: image.size,
-                occlusions: binding, isEditing: draft.noteID != nil, session: host.maskSession)
-        }
+        let layout: MaskEditorLayout = host.usesOcclusionForm ? .form : host.editsMasksInPreview ? .preview : .standard
+        MaskEditorView(image: Image(decorative: image.pixels, scale: 1), imageSize: image.size,
+            occlusions: binding, isEditing: draft.noteID != nil, session: host.maskSession, layout: layout,
+            changeImage: layout == .preview && host.acceptsOcclusionImageInput && !session.busy ? { changeImage = true } : nil)
         #else
         MaskEditorView(image: Image(decorative: image.pixels, scale: 1), imageSize: image.size,
             occlusions: binding, isEditing: draft.noteID != nil, session: host.maskSession)
@@ -360,7 +452,8 @@ public struct OcclusionNoteEditor: View {
                 } label: { Text(verbatim: IONoteText.chooseFile) }
                     .accessibilityIdentifier("io.picker.chooseFile")
                 Button(action: paste) { Text(verbatim: IONoteText.paste) }
-                    .keyboardShortcut(masksShown && !host.usesOcclusionForm ? KeyboardShortcut("v", modifiers: .command) : nil)
+                    // Beside live fields, ⌘V belongs to the focused field.
+                    .keyboardShortcut(masksShown && !host.keepsFieldsBesideMasks ? KeyboardShortcut("v", modifiers: .command) : nil)
                     .accessibilityIdentifier("io.picker.paste")
                 #if os(iOS)
                 PhotosPicker(selection: $photo, matching: .images) { Text(verbatim: IONoteText.photoLibrary) }
