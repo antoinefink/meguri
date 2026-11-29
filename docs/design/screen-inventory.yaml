@@ -860,7 +860,8 @@ screens:
       its label saying what it does, Maximum interval shows the unit "days" after its field, and the
       page ends with the three global options under the header "All Decks" with the footer "These
       three apply to every deck, not only to decks that use this preset.", in place of each row's
-      "Global" (the header names that group for VoiceOver). 1B: a choice setting is a navigation row to
+      "Global" (the header names that group for VoiceOver, each of the three toggles has the hint
+      "Applies to every deck.", and a toggle's label includes its description). 1B: a choice setting is a navigation row to
       a checkmarked list with one-line explanations at compact width, a trailing menu picker with its help
       button on the Mac and at regular width. Save is the main page's confirmation action (⌘↩, and ⌘S
       through File › Save) and covers every section page in one step; leaving with a change asks "Discard
