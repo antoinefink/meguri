@@ -149,7 +149,7 @@ struct BrowseTouchFilterBar: View {
         .disabled(model.selecting)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("browse.filterBar.label", bundle: .module))
-        .accessibilityIdentifier("browse.filterBar")
+        .accessibilityIdentifier("browse.touch.filterBar")
     }
 
     /// Filter: the kinds in Filter By's order, then the saved searches.

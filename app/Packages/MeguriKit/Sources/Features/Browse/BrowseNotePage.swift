@@ -50,7 +50,7 @@ public struct BrowseNotePage: View {
                 if count == 0, !besideNote { close() }
             }
             .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("browse.note")
+            .accessibilityIdentifier("browse.note.page")
     }
 
     @ViewBuilder private var content: some View {
@@ -216,7 +216,8 @@ private struct BrowseNoteSelectionRows: View {
     private var inspector: BrowseInspector { model.inspector }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        // One line each: a long deck path is shortened in its middle, never drawn over Type.
+        VStack(alignment: .leading, spacing: Spacing.small) {
             LabeledContent {
                 Picker(selection: Binding(get: { note.card?.deckId ?? 0 }, set: { inspector.chooseDeck($0) })) {
                     ForEach(inspector.deckChoices(for: note), id: \.id) { deck in
@@ -224,6 +225,8 @@ private struct BrowseNoteSelectionRows: View {
                     }
                 } label: { Text("browse.inspector.deck", bundle: .module) }
                 .labelsHidden()
+                .lineLimit(1)
+                .truncationMode(.middle)
                 .accessibilityIdentifier("browse.note.deck")
             } label: { Text("browse.inspector.deck", bundle: .module) }
             LabeledContent {
@@ -237,7 +240,7 @@ private struct BrowseNoteSelectionRows: View {
                         Text(verbatim: BrowseCommandText.title(.editNoteType, .of(.editNoteType, facts: nil, available: true), locale: locale))
                     }
                     .accessibilityIdentifier("browse.note.type.editNoteType")
-                } label: { Text(verbatim: note.notetype.name) }
+                } label: { Text(verbatim: note.notetype.name).lineLimit(1) }
                 .accessibilityLabel(Text("browse.inspector.type", bundle: .module))
                 .accessibilityIdentifier("browse.note.type")
             } label: { Text("browse.inspector.type", bundle: .module) }
