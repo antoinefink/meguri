@@ -508,9 +508,8 @@ Top to bottom, on every platform:
 | Burying | "Off" when the three options are off, "On" when the three are on, "Some" otherwise |
 | Audio | "On" when audio plays automatically (`disable_autoplay` false), "Off" when it is true |
 | Auto Advance | "Off" when both times are 0, else "On" |
-| Advanced | Maximum interval in days, the count written with grouping ("36,500 days", "1 day") |
+| Advanced | Maximum interval in days ("36500 days") |
 
-- On iOS, while the draft has unsaved changes, Back on a section or choice page goes up one page only, with no back-history menu (O17.6).
 - A section row whose sub-page holds an O4 error shows the error symbol (`xmark.octagon`, system red) before its summary. VoiceOver reads its value as "Contains an error".
 - An emptied field or text that is not a number changes nothing, and the field shows its value again when committed. A committed value outside the range is kept in the draft and gives O4's error, which disables Save. O17.6 gives the one exception (the Auto Advance times).
 - There are no limit tabs: O14 does not apply. The scope menu of O17.5 takes their place.
@@ -564,13 +563,13 @@ On the collection's first day (today is 0), a dropped Today-only limit is remove
 
 ### O17.6 Sub-pages and choice rows (1B, 3B)
 
-Each section row pushes a page titled with its K2 section name. Option names are K3's, in its sentence case; choice labels are K5's, in O3's menu order. The main page keeps K10's title case. Every value is the selected preset's draft value, except the global options. Sub-pages have only Back. Leaving a sub-page keeps the draft. On iOS, while the draft has unsaved changes, Back on a section page or a choice page goes up one page only: there is no back-history menu, which could close the draft without asking (O6.6).
+Each section row pushes a page titled with its K2 section name. Option names are K3's, in its sentence case; choice labels are K5's, in O3's menu order. The main page keeps K10's title case. Every value is the selected preset's draft value, except the global options. Sub-pages have only Back. Leaving a sub-page keeps the draft.
 
 | Page | Options (O3), in order | Editor | Footer |
 |---|---|---|---|
 | New Cards | Learning steps; Insertion order | step text; choice | under Insertion order: saving a new insertion order re-sorts the new cards of every deck that uses the preset (R744, O8) |
 | Lapses | Relearning steps; Minimum interval; Leech threshold; Leech action | step text; integer 1 to 9999; integer 1 to 9999; choice | |
-| Display Order | the five Display Order options | choices | |
+| Display Order | the five Display Order options | choices | the 2026-11-25 footer: gathering chooses which new cards enter the daily limit, sorting the order they appear in |
 | Burying | Bury new siblings; Bury review siblings; Bury interday learning siblings | toggles | what a sibling is, and that a buried sibling returns the next day |
 | Audio | Don't play audio automatically; Skip question when replaying answer | toggles | |
 | Auto Advance | Seconds to show question for; Seconds to show answer for; Wait for audio; Question action; Answer action | seconds (below); seconds; toggle; choice; choice | |
@@ -594,7 +593,7 @@ Each section row pushes a page titled with its K2 section name. Option names are
 - **Status rows.** Plain native rows in their own first group, shown only when they apply:
   - Changed elsewhere: the draft has unsaved changes (O6.6) and the target deck, a preset or the collection config changed outside the page. The row says the options were changed elsewhere and has Reload and Keep Editing. While the row shows, Save is disabled; the row explains why, and no save-unavailable row is added. Reload reads a new snapshot (O2); the draft is lost. Keep Editing hides the row, keeps the draft and enables Save; a later Save then writes the draft. The core has no stale check: the user chose to keep their version. A deck value still at keep (O17.3) keeps what the deck holds at the save.
   - Save unavailable: the draft has unsaved changes, Save is disabled and the changed-elsewhere row is not shown. One line gives the reason, from the first condition that holds, in this order: an O4 error in the draft (on a sub-page too); sync running; the collection not ready; a review in progress; Undo running; an export running; a transfer running; any other collection work. The conditions after the first mirror the collection's general admission of a change, so "a review in progress" is shown only when that condition holds; it does not make the page reachable during a review (O17.1).
-- **Save.** Save stays on the main page's toolbar, as its confirmation button. ⌘S works through File › Save and the toolbar; ⌘↩ through the toolbar button. File › Save (⌘S) saves only while the main Deck Options page is the top page, so its refusals show there; a section page offers only Back. The field being edited is committed first (O15.3). One Save covers the main page and every sub-page: one draft, one O7 save, one "Deck Options" undo step.
+- **Save.** Save stays on the main page's toolbar, as its confirmation button. ⌘S works through File › Save and the toolbar; ⌘↩ through the toolbar button. The field being edited is committed first (O15.3). One Save covers the main page and every sub-page: one draft, one O7 save, one "Deck Options" undo step.
 - **Refusals.** A refused save always explains itself: the issues show under their rows (O4), the section row of a sub-page that holds one shows the error symbol (O17.1), and, when none of the refusal's issues belongs to a row the page shows, an alert says that some options are not valid, so nothing was saved. Nothing is written (O7.1), and the draft stays as it was.
 
 ### O17.2 Switching the preset
