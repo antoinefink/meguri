@@ -216,7 +216,7 @@ struct BrowseTouchList: View {
                     }
                 }
             }
-            .modifier(BrowseTouchListStyle(besideNote: besideNote))
+            .listStyle(.insetGrouped)
             .environment(\.editMode, .constant(model.selecting ? .active : .inactive))
             .id(list?.token ?? 0)
             .accessibilityIdentifier("browse.touch.list")
@@ -297,18 +297,6 @@ struct BrowseTouchList: View {
             Label { Text("browse.delete.delete", bundle: .module) } icon: { Image(systemName: "trash") }
         }
         .accessibilityIdentifier("browse.swipe.delete")
-    }
-}
-
-/// One column (the iPhone, the Duo held tall): the system's inset grouped list.
-/// Beside the note page (the Duo opened wide, option B, Antoine 2026-11-29): the
-/// system's sidebar list in the split view's sidebar column, its rounded tinted
-/// selection the system's own (N26.1), as Notes and Mail draw it.
-private struct BrowseTouchListStyle: ViewModifier {
-    let besideNote: Bool
-
-    func body(content: Content) -> some View {
-        if besideNote { content.listStyle(.sidebar) } else { content.listStyle(.insetGrouped) }
     }
 }
 
