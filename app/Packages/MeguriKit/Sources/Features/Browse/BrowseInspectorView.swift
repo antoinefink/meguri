@@ -152,6 +152,8 @@ struct BrowseInspectorPane: View {
     }
 }
 
+#endif
+
 /// N21.5: several rows: the title, one secondary line, then V8's commands as
 /// plain buttons in one column, each with its key at the trailing edge,
 /// grouped as the row's context menu groups them, Delete last in red.
@@ -263,7 +265,6 @@ struct BrowseSelectionSummaryView: View {
     }
 }
 
-#endif
 
 /// The identifiers of the commands' controls (`browse.<place>.<command>`).
 enum BrowseCommandIdentifier {

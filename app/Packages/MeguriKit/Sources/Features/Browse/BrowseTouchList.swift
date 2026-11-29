@@ -1,0 +1,430 @@
+import AppModel
+import CoreBridge
+import DesignSystem
+import SwiftUI
+
+extension EnvironmentValues {
+    /// The opened Duo held wide (N21.7): Browse's list shows beside the note
+    /// page, so a tap selects a row instead of pushing its page.
+    @Entry public var browseBesideNote = false
+}
+
+#if os(iOS)
+/// The touch Browse tab's bar (N21.10): Undo, the More menu (Cards / Notes,
+/// Sort By, Select, Note Types) and the Add menu; in Select mode, Select All
+/// and Done, with the selected count as the title (V14.2).
+struct BrowseTouchToolbar: ToolbarContent {
+    let model: BrowseModel
+    let addMenu: AnyView?
+    let undo: AnyView?
+    let showNoteTypes: () -> Void
+
+    var body: some ToolbarContent {
+        if model.selecting {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { model.commands.selectAll() } label: { Text("browse.command.selectAll", bundle: .module) }
+                    .disabled(!model.commands.canSelectAll)
+                    .accessibilityIdentifier("browse.toolbar.selectAll")
+            }
+            ToolbarItem(placement: .principal) {
+                Text(verbatim: BrowseTouchText.selected(model.results.selection.count)).font(.headline)
+                    .accessibilityIdentifier("browse.toolbar.selected")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { model.stopSelecting() } label: { Text("browse.touch.done", bundle: .module) }
+                    .fontWeight(.semibold)
+                    .accessibilityIdentifier("browse.toolbar.done")
+            }
+            // V14.2's bar under the list, in the system's bottom toolbar.
+            ToolbarItemGroup(placement: .bottomBar) {
+                BrowseSelectBar(model: model).items
+            }
+        } else {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if let undo { undo }
+                BrowseMoreMenu(model: model, showNoteTypes: showNoteTypes)
+                if let addMenu { addMenu }
+            }
+        }
+    }
+}
+
+/// N21.10: More (`ellipsis.circle`): Cards / Notes, Sort By, Select, Note Types.
+private struct BrowseMoreMenu: View {
+    let model: BrowseModel
+    let showNoteTypes: () -> Void
+
+    private var results: BrowseResults { model.results }
+
+    var body: some View {
+        Menu {
+            Picker(selection: Binding(get: { model.mode }, set: { model.setMode($0) })) {
+                Text("browse.mode.cards", bundle: .module).tag(BrowseMode.cards)
+                Text("browse.mode.notes", bundle: .module).tag(BrowseMode.notes)
+            } label: { Text("browse.mode.label", bundle: .module) }
+            .pickerStyle(.inline)
+            sortMenu
+            Section {
+                Button { model.startSelecting() } label: {
+                    Label { Text("browse.touch.select", bundle: .module) } icon: { Image(systemName: "checkmark.circle") }
+                }
+                .disabled((results.list?.count ?? 0) == 0)
+                .accessibilityIdentifier("browse.toolbar.select")
+                Button(action: showNoteTypes) {
+                    Label { Text("browse.touch.noteTypes", bundle: .module) } icon: { Image(systemName: "rectangle.stack") }
+                }
+                .accessibilityIdentifier("browse.toolbar.noteTypes")
+            }
+        } label: {
+            Label { Text("browse.touch.more", bundle: .module) } icon: { Image(systemName: "ellipsis.circle") }
+        }
+        .accessibilityIdentifier("browse.toolbar.more")
+    }
+
+    /// Sort By: the sortable columns of the shown set, then Ascending and Descending.
+    private var sortMenu: some View {
+        let mode = results.list?.mode ?? model.mode
+        let sort = results.list?.sort
+        let keys = Self.sortKeys(set: results.columnSet?.columns(mode) ?? [], mode: mode)
+        return Menu {
+            Picker(selection: Binding(get: { sort?.key ?? "" }, set: { results.sort(by: $0) })) {
+                ForEach(keys, id: \.self) { key in
+                    Text(verbatim: BrowseStrings.column(key, mode: mode)).tag(key)
+                }
+            } label: { Text("browse.touch.sortBy", bundle: .module) }
+            .pickerStyle(.inline)
+            Picker(selection: Binding(get: { sort?.direction ?? .ascending }, set: { direction in
+                guard let sort, sort.direction != direction else { return }
+                // The same column again reverses it (V4.1).
+                results.sort(by: sort.key)
+            })) {
+                Text("browse.touch.ascending", bundle: .module).tag(BrowseSortDirection.ascending)
+                Text("browse.touch.descending", bundle: .module).tag(BrowseSortDirection.descending)
+            } label: { Text("browse.touch.direction", bundle: .module) }
+            .pickerStyle(.inline)
+        } label: {
+            Label { Text("browse.touch.sortBy", bundle: .module) } icon: { Image(systemName: "arrow.up.arrow.down") }
+        }
+        .accessibilityIdentifier("browse.toolbar.sortBy")
+    }
+
+    /// The set's sortable columns, and the touch rows' own (the due date) after them.
+    static func sortKeys(set: [String], mode: BrowseMode) -> [String] {
+        var keys: [String] = []
+        for key in set + (BrowseTouchColumns.rows[mode] ?? []) where !keys.contains(key) && BrowseColumns.sortable(key, mode: mode) {
+            keys.append(key)
+        }
+        return keys
+    }
+}
+
+/// The filter bar on touch (N21.10): the query's tokens as the Mac bar's menu
+/// buttons in one row that scrolls sideways, then Filter, which lists the
+/// kinds and the saved searches, then Clear while the query has a token. It
+/// always shows: with no sidebar, Filter is how a filter is added.
+///
+/// Exception to the native contract, for a functional need: the touch search
+/// field leaves little room for text once it holds two tokens, so a query of
+/// several filters could not be read or changed in place. The buttons, their
+/// menus and the field stay the system's.
+struct BrowseTouchFilterBar: View {
+    let model: BrowseModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView(.horizontal) {
+                HStack(spacing: Spacing.xSmall) {
+                    ForEach(Array(model.query.tokens.enumerated()), id: \.offset) { index, token in
+                        BrowseFilterChip(model: model, index: index, token: token)
+                    }
+                    filterMenu
+                    if !model.query.tokens.isEmpty {
+                        Button { model.clearField() } label: { Text("browse.filterBar.clear", bundle: .module) }
+                            .accessibilityIdentifier("browse.filterBar.clear")
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.vertical, Spacing.xSmall)
+            }
+            .scrollIndicators(.hidden)
+            .disabled(model.selecting)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text("browse.filterBar.label", bundle: .module))
+        .accessibilityIdentifier("browse.filterBar")
+    }
+
+    /// Filter: the kinds in Filter By's order, then the saved searches.
+    private var filterMenu: some View {
+        Menu {
+            Section {
+                ForEach(BrowseFilterKinds.all, id: \.self) { section in
+                    Button { model.startFilter(section) } label: {
+                        Label { Text(verbatim: BrowseStrings.filterBy(section)) } icon: { Image(systemName: section.symbol) }
+                    }
+                }
+            }
+            Section {
+                Menu {
+                    ForEach(FilterBuiltIn.allCases, id: \.self) { search in
+                        Button { model.activate(.builtIn(search)) } label: { Text(verbatim: BrowseStrings.builtIn(search)) }
+                    }
+                    if !model.savedSearches.isEmpty { Divider() }
+                    ForEach(model.savedSearches, id: \.name) { search in
+                        Button { model.activate(.saved(search.name)) } label: { Text(verbatim: search.name) }
+                    }
+                } label: {
+                    Label { Text("browse.section.savedSearches", bundle: .module) } icon: { Image(systemName: "magnifyingglass") }
+                }
+                .accessibilityIdentifier("browse.filterBar.savedSearches")
+            }
+        } label: {
+            Label { Text("browse.filterBar.add", bundle: .module) } icon: { Image(systemName: "plus") }
+                .labelStyle(.titleAndIcon)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .accessibilityIdentifier("browse.filterBar.add")
+    }
+}
+
+/// The touch results (V14.3): one list of two-line rows in the system's inset
+/// grouped style, the count in its footer. A tap opens the row's note page;
+/// beside the note page (the opened Duo) it selects the row. Swipe left:
+/// Suspend or Unsuspend, Flag, Delete; touch and hold: the row's menu. Select
+/// mode (V14.2) uses the list's own multiple selection.
+struct BrowseTouchList: View {
+    let model: BrowseModel
+    let openNote: () -> Void
+    @Environment(\.browseBesideNote) private var besideNote
+    @Environment(\.locale) private var locale
+
+    private var results: BrowseResults { model.results }
+
+    var body: some View {
+        let list = results.list
+        ScrollViewReader { proxy in
+            List(selection: selection) {
+                Section {
+                    ForEach(0..<(list?.count ?? 0), id: \.self) { index in
+                        row(index)
+                            .tag(index)
+                    }
+                } footer: {
+                    if let list {
+                        Text(verbatim: BrowseStrings.count(UInt64(list.count), mode: list.mode, locale: locale))
+                            .frame(maxWidth: .infinity)
+                            .accessibilityIdentifier("browse.touch.count")
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .environment(\.editMode, .constant(model.selecting ? .active : .inactive))
+            .id(list?.token ?? 0)
+            .accessibilityIdentifier("browse.touch.list")
+            .onChange(of: results.scrollTarget) {
+                guard let target = results.scrollTarget, target.token == list?.token else { return }
+                proxy.scrollTo(target.index)
+            }
+            .onAppear {
+                if let kept = results.tableAppeared(), kept > 0 { proxy.scrollTo(kept, anchor: .center) }
+                results.tableSettled()
+            }
+            .onDisappear { results.tableDisappeared() }
+        }
+    }
+
+    /// The list's selection: Select mode's several rows, the current row beside
+    /// the note page; none in one column, where a tap opens the page.
+    private var selection: Binding<Set<Int>>? {
+        guard model.selecting || besideNote else { return nil }
+        return Binding(get: { results.selection }, set: { next in
+            if model.selecting {
+                results.select(next)
+            } else if let chosen = next.subtracting(results.selection).first ?? next.first {
+                results.select([chosen])
+                // Chosen beside the note page: pushed when the Duo folds (V14.1).
+                openNote()
+            }
+        })
+    }
+
+    @ViewBuilder private func row(_ index: Int) -> some View {
+        let content = BrowseTouchRowView(results: results, index: index, mode: results.list?.mode ?? .cards)
+        Group {
+            if model.selecting || besideNote {
+                content
+            } else {
+                Button {
+                    results.select([index])
+                    openNote()
+                } label: { content }
+                .buttonStyle(.plain)
+            }
+        }
+        .contextMenu { BrowseRowMenu(model: model, rows: [index]) }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            if !model.selecting { swipes(index) }
+        }
+    }
+
+    /// V14.3's swipe: Suspend or Unsuspend first (a full swipe does it), Flag, Delete.
+    @ViewBuilder private func swipes(_ index: Int) -> some View {
+        let commands = model.commands, rows: Set<Int> = [index]
+        let suspend = BrowseTouchSwipe.suspendCommand(suspend: commands.state(.suspend, rows: rows),
+                                                      unsuspend: commands.state(.unsuspend, rows: rows))
+        Button { commands.perform(suspend, rows: rows) } label: {
+            Label { Text(verbatim: BrowseCommandText.title(suspend, commands.state(suspend, rows: rows), locale: locale)) }
+                icon: { Image(systemName: suspend == .suspend ? "pause.circle" : "play.circle") }
+        }
+        .tint(.gray)
+        .accessibilityIdentifier("browse.swipe.\(suspend == .suspend ? "suspend" : "unsuspend")")
+        let flagged = (results.row(at: index)?.state?.flag ?? 0) != 0
+        Button { commands.perform(.flag(flagged ? 0 : 1), rows: rows) } label: {
+            Label { Text("browse.command.flag", bundle: .module) } icon: { Image(systemName: flagged ? "flag.slash" : "flag") }
+        }
+        .tint(.orange)
+        .accessibilityIdentifier("browse.swipe.flag")
+        Button(role: .destructive) { commands.perform(.delete, rows: rows) } label: {
+            Label { Text("browse.delete.delete", bundle: .module) } icon: { Image(systemName: "trash") }
+        }
+        .accessibilityIdentifier("browse.swipe.delete")
+    }
+}
+
+/// One two-line row (V14.3), reading its row from the results when it has
+/// been read, and asking for its page when it appears (H7).
+private struct BrowseTouchRowView: View {
+    let results: BrowseResults
+    let index: Int
+    let mode: BrowseMode
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        let row = results.row(at: index)
+        let text = row.map { BrowseTouchRowText(row: $0, columns: results.list?.columns ?? [], mode: mode,
+                                                cardCount: { BrowseTouchText.cards($0, locale: locale) }) }
+        let symbol = BrowseStateCell.symbol(row)
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
+            VStack(alignment: .leading, spacing: Spacing.xxSmall) {
+                Text(verbatim: text?.title ?? " ")
+                    .foregroundStyle(text?.dimmed == true || results.isDimmed ? .secondary : .primary)
+                    .environment(\.layoutDirection, row?.sortFieldRightToLeft == true ? .rightToLeft : .leftToRight)
+                Text(verbatim: text?.subtitle ?? " ")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: Spacing.xxSmall) {
+                if let symbol {
+                    Image(systemName: symbol.name).foregroundStyle(symbol.color).imageScale(.small)
+                        .accessibilityLabel(Text(verbatim: symbol.label))
+                }
+                Text(verbatim: text?.trailing ?? "").monospacedDigit()
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(row?.id.map { "browse.touch.row.\($0)" } ?? "browse.touch.placeholder.\(index)")
+        .onAppear { results.rowAppeared(index) }
+        .onDisappear { results.rowDisappeared(index) }
+    }
+}
+
+/// V14.2's bar under the list in Select mode: Change Deck, Tags (Add Tags,
+/// Remove Tags), Suspend (Unsuspend when every target is suspended), Flag,
+/// and More with the other commands.
+private struct BrowseSelectBar {
+    let model: BrowseModel
+    var locale: Locale = .current
+
+    private var commands: BrowseCommands { model.commands }
+
+    @ViewBuilder var items: some View {
+        let suspend = BrowseTouchSwipe.suspendCommand(suspend: commands.state(.suspend), unsuspend: commands.state(.unsuspend))
+        Group {
+            command(.changeDeck, symbol: "folder")
+            Spacer()
+            Menu {
+                command(.addTags, symbol: "tag")
+                command(.removeTags, symbol: "tag.slash")
+            } label: {
+                Label { Text("browse.inspector.tags", bundle: .module) } icon: { Image(systemName: "tag") }
+            }
+            .disabled(!commands.state(.addTags).enabled && !commands.state(.removeTags).enabled)
+            .accessibilityIdentifier("browse.selectBar.tags")
+            Spacer()
+            command(suspend, symbol: suspend == .suspend ? "pause.circle" : "play.circle")
+            Spacer()
+            Menu {
+                ForEach(Array(UInt8(0)...7), id: \.self) { flag in
+                    Button { commands.perform(.flag(flag)) } label: {
+                        if flag == 0 {
+                            Text(verbatim: BrowseCommandText.flag(0, names: model.flagNames, locale: locale))
+                        } else {
+                            Label { Text(verbatim: BrowseCommandText.flag(flag, names: model.flagNames, locale: locale)) }
+                                icon: { BrowseFlagSymbol(flag: flag) }
+                        }
+                    }
+                    .disabled(!commands.state(.flag(flag)).enabled)
+                }
+            } label: {
+                Label { Text("browse.command.flag", bundle: .module) } icon: { Image(systemName: "flag") }
+            }
+            .disabled(!commands.state(.flag(1)).enabled)
+            .accessibilityIdentifier("browse.selectBar.flag")
+            Spacer()
+            Menu {
+                ForEach([BrowseCommand.bury, .unbury, .setDueDate, .forget, .findReplace, .delete], id: \.self) { command in
+                    let state = commands.state(command)
+                    if state.shown {
+                        Button(role: command == .delete ? .destructive : nil) { commands.perform(command) } label: {
+                            Text(verbatim: BrowseCommandText.title(command, state, locale: locale))
+                        }
+                        .disabled(!state.enabled)
+                    }
+                }
+            } label: {
+                Label { Text("browse.touch.more", bundle: .module) } icon: { Image(systemName: "ellipsis.circle") }
+            }
+            .accessibilityIdentifier("browse.selectBar.more")
+        }
+        .labelStyle(.iconOnly)
+    }
+
+    private func command(_ command: BrowseCommand, symbol: String) -> some View {
+        let state = commands.state(command)
+        return Button { commands.perform(command) } label: {
+            Label { Text(verbatim: BrowseCommandText.title(command, state, locale: locale)) } icon: { Image(systemName: symbol) }
+        }
+        .disabled(!state.enabled)
+        .accessibilityIdentifier("browse.selectBar.\(BrowseCommandIdentifier.of(command))")
+    }
+}
+#endif
+
+/// The touch screens' words (V16).
+enum BrowseTouchText {
+    /// "2 cards" on a Notes row.
+    static func cards(_ count: Int, locale: Locale = .current) -> String {
+        let shown = count.formatted(.number.locale(locale))
+        return String(localized: "browse.touch.cardCount", defaultValue: "\(count) \(shown)", bundle: .module, locale: locale)
+    }
+
+    /// "3 Selected", Select mode's title.
+    static func selected(_ count: Int, locale: Locale = .current) -> String {
+        let shown = count.formatted(.number.locale(locale))
+        return String(localized: "browse.touch.selected", defaultValue: "\(shown) Selected", bundle: .module, locale: locale)
+    }
+}
+
+/// The swipe's and the Select bar's first command (V14.3): Unsuspend when
+/// every target is suspended, Suspend otherwise.
+enum BrowseTouchSwipe {
+    static func suspendCommand(suspend: BrowseCommandState, unsuspend: BrowseCommandState) -> BrowseCommand {
+        unsuspend.shown && !suspend.shown ? .unsuspend : .suspend
+    }
+}
