@@ -152,7 +152,10 @@ import XCTest
     }
 
     private func back(_ app: XCUIApplication) throws {
-        let button = app.navigationBars.buttons.element(boundBy: 0)
+        // While the draft differs a section page shows its own Back (no history menu).
+        let own = element(app, "deckOptions.options.back")
+        if own.exists { own.tap(); return }
+        let button = app.navigationBars.buttons.matching(NSPredicate(format: "label == %@", "Back")).firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 10))
         button.tap()
     }
@@ -178,7 +181,8 @@ import XCTest
 
     private func replace(_ id: String, with text: String, app: XCUIApplication) throws {
         let target = try visible(id, app: app)
-        target.tap()
+        // The value trails the field: a tap at its end puts the cursor after the text.
+        target.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
         let current = (target.value as? String) ?? ""
         target.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count + 2) + text)
         XCTAssertTrue(waitForValue(target, text), id)
