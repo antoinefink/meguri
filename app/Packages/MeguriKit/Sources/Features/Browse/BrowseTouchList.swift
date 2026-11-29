@@ -19,6 +19,7 @@ struct BrowseTouchToolbar: ToolbarContent {
     let undo: AnyView?
     let showNoteTypes: () -> Void
     @Environment(\.locale) private var locale
+    @Environment(\.browseBesideNote) private var besideNote
 
     var body: some ToolbarContent {
         if model.selecting {
@@ -36,8 +37,11 @@ struct BrowseTouchToolbar: ToolbarContent {
                     .fontWeight(.semibold)
                     .accessibilityIdentifier("browse.toolbar.done")
             }
-            ToolbarItemGroup(placement: .bottomBar) {
-                BrowseSelectBar(model: model, locale: locale).items
+            // Beside the note page the selected rows' commands are in the page's summary (V7, R13).
+            if !besideNote {
+                ToolbarItemGroup(placement: .bottomBar) {
+                    BrowseSelectBar(model: model, locale: locale).items
+                }
             }
         } else {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -217,6 +221,8 @@ struct BrowseTouchList: View {
                 }
             }
             .listStyle(.insetGrouped)
+            // The card starts just under the filter bar (Held tall 1).
+            .contentMargins(.top, Spacing.xSmall, for: .scrollContent)
             .environment(\.editMode, .constant(model.selecting ? .active : .inactive))
             .id(list?.token ?? 0)
             .accessibilityIdentifier("browse.touch.list")

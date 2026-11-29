@@ -27,6 +27,9 @@ public struct BrowseView: View {
     @Environment(\.timeZone) private var timeZone
     @Environment(\.appClock) private var clock
     @Environment(\.syncStatusItem) private var syncStatusItem
+    #if os(iOS)
+    @Environment(\.browseBesideNote) private var besideNote
+    #endif
 
     /// `addNote` opens Add (the empty collection's action); `editNoteType`
     /// opens Note Types on a type (V2.2, `notetypes/workspace` W14);
@@ -71,7 +74,8 @@ public struct BrowseView: View {
             // Decks and Settings tabs show theirs, over one grouped surface.
             .toolbarTitleDisplayMode(.inlineLarge)
             // V14.2: Select mode's bar takes the tab bar's place.
-            .toolbar(model.selecting ? .hidden : .automatic, for: .tabBar)
+            // Beside the note page there is no bar to make room for (the summary holds the commands).
+            .toolbar(model.selecting && !besideNote ? .hidden : .automatic, for: .tabBar)
             #endif
             .browseSearchField(model)
             #if os(macOS)

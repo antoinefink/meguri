@@ -67,6 +67,8 @@ enum TestHooks {
                         navigation.openBrowseNote()
                     case .select:
                         model.startSelecting()
+                        // Pick the rows a moment later, after the list has entered Select mode.
+                        try? await Task.sleep(for: .seconds(1))
                         model.results.select(Set(0..<min(2, model.results.list?.count ?? 0)))
                     }
                 }
