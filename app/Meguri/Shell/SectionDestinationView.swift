@@ -75,6 +75,13 @@ struct ShellFeatures {
     /// iPhone: measures the status panel for its sheet (N23.1), behind the shell's root.
     var syncPanelMeasure: (() -> AnyView)?
     var settingsPage: (SettingsPage) -> AnyView = { _ in AnyView(EmptyView()) }
+    #if os(iOS)
+    /// The opened Duo held wide: Settings' sections in the split view's sidebar column, and
+    /// the selected section at the root of its detail column (N15.1). Nil (sample shells): the
+    /// Settings tab keeps its single stack.
+    var settingsSections: (() -> AnyView)?
+    var settingsSectionDetail: (() -> AnyView)?
+    #endif
     /// N20.9: the Deck Options page pushed on a deck page.
     var deckOptions: (DeckID, AppNavigation) -> AnyView = { _, _ in AnyView(EmptyView()) }
     /// 3B and 1B: a Deck Options section page, and a choice list at compact width.
@@ -182,6 +189,10 @@ struct ShellFeatures {
         features.syncPanelMeasure = { AnyView(SyncPanelMeasure(collection: collection)) }
         #endif
         features.settingsPage = { AnyView(SettingsPageView(collection: collection, page: $0)) }
+        #if os(iOS)
+        features.settingsSections = { AnyView(SettingsSectionList(collection: collection)) }
+        features.settingsSectionDetail = { AnyView(SettingsSectionDetail(collection: collection)) }
+        #endif
         collection.showDeckStatistics = statsPage.map { page in
             { deck in page.selectDeck(deck); collection.navigation.select(.section(.stats)) }
         }

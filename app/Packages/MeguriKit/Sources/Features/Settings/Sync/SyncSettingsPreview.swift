@@ -48,8 +48,20 @@ private struct SyncSettingsPreviewScreen: View {
         case .settings:
             NavigationStack { SettingsView(collection: collection) }
         case .settingsInTabLayout:
+            #if os(macOS)
             NavigationStack { SettingsView(collection: collection) }
                 .environment(\.shellLayout, .compact)
+            #else
+            // As the shell shows the Settings tab on the opened Duo held wide.
+            NavigationSplitView(columnVisibility: .constant(.doubleColumn)) {
+                SettingsSectionList(collection: collection)
+                    .toolbar(removing: .sidebarToggle)
+            } detail: {
+                NavigationStack { SettingsSectionDetail(collection: collection) }
+            }
+            .navigationSplitViewStyle(.balanced)
+            .environment(\.shellLayout, .compact)
+            #endif
         case .troubleshooting:
             NavigationStack { SyncTroubleshootingPage(collection: collection) }
         case .keepCollection:

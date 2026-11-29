@@ -21,6 +21,7 @@ struct CompactRootView: View {
     var besideDetail: Bool? = true
     @State private var lastBesideDetail = false
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var isUpright = false
     /// The fold across the opened Duo's Browse, when there is one.
     @State private var browseFold: ClosedRange<CGFloat>?
@@ -79,6 +80,12 @@ struct CompactRootView: View {
         sizeClass == .regular && !isUpright
     }
 
+    /// Unfolded and held wide, Settings shows its sections beside the selected one (N15.1).
+    /// A phone in landscape has a compact height and keeps the flat page.
+    private var settingsBesideSection: Bool {
+        sizeClass == .regular && verticalSizeClass == .regular && !isUpright
+    }
+
     @ViewBuilder private func stack(_ tab: CompactTab) -> some View {
         if tab == .browse {
             features.browseTab(AnyView(tabStack(tab)))
@@ -100,6 +107,25 @@ struct CompactRootView: View {
                 .environment(\.browseBesideNote, true)
             }
             .onGeometryChange(for: ClosedRange<CGFloat>?.self) { FoldGeometry($0).acrossWidth } action: { browseFold = $0 }
+        } else if tab == .settings, settingsBesideSection, let sections = features.settingsSections,
+                  let sectionDetail = features.settingsSectionDetail {
+            // N15.1 and decisions.md (settings.root, 2026-11-29): the sections in the split
+            // view's sidebar column, the system's sidebar list with its own selection; the
+            // selected section in the detail column, whose stack its value links push on.
+            NavigationSplitView(columnVisibility: .constant(.doubleColumn)) {
+                sections()
+                    .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 320)
+                    .toolbar(removing: .sidebarToggle)
+            } detail: {
+                NavigationStack(path: Binding(get: { navigation.compactPath(.settings) },
+                                              set: { navigation.setCompactPath($0, for: .settings) })) {
+                    sectionDetail()
+                        .navigationDestination(for: Destination.self) { destination in
+                            SectionDestinationView(screen: .init(destination), navigation: navigation, features: features)
+                        }
+                }
+            }
+            .navigationSplitViewStyle(.balanced)
         } else if tab == .decks, listBesideDetail {
             NavigationSplitView(columnVisibility: .constant(.doubleColumn)) {
                 decksList
