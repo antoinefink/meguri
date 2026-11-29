@@ -103,10 +103,17 @@ public struct DeckOptionsPage: View {
         Form {
             statusRows
             Section {
+                #if os(macOS)
                 ViewThatFits(in: .horizontal) {
                     HStack { presetPicker; newPresetButton }
                     VStack(alignment: .leading) { presetPicker; newPresetButton }
                 }
+                #else
+                // On touch the menu's value and New Preset sat flush on one line:
+                // New Preset is a row of its own, as Settings lists an action.
+                presetPicker
+                newPresetButton
+                #endif
             } footer: {
                 Text(DeckOptionsStrings.presetFooter(count: model.selectedUseCount, locale: locale))
                     .accessibilityIdentifier("deckOptions.options.presetFooter")

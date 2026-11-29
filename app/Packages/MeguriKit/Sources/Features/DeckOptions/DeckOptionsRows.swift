@@ -244,12 +244,15 @@ public struct DeckOptionsChoicePage: View {
                             Spacer()
                             if model.choice(row) == choice {
                                 Image(systemName: "checkmark")
-                                    .foregroundStyle(.tint)
+                                    .foregroundStyle(Color.accentColor)
                                     .accessibilityHidden(true)
                             }
                         }
                         .contentShape(Rectangle())
                     }
+                    // A list of choices reads as text with a checkmark, as Settings' lists do,
+                    // not as a column of tinted buttons.
+                    .tint(.primary)
                     .accessibilityAddTraits(model.choice(row) == choice ? .isSelected : [])
                     .accessibilityIdentifier("deckOptions.options.choice.\(row.rawValue).\(choice)")
                 }
