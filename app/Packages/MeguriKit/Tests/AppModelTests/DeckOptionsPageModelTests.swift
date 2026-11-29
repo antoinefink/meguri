@@ -14,8 +14,9 @@ import Testing
         #expect(model.phase == .loading && model.deckName == "Parent")
         await model.waitForCompletion()
         #expect(model.phase == .editing && model.selectedPreset == 1 && !model.hasChanges)
-        #expect(model.fieldText == [.newPerDay: "20", .reviewsPerDay: "200", .desiredRetention: "90%"])
-        #expect(model.ownLimits && model.ownRetention)
+        #expect(model.fieldText[.newPerDay] == "20" && model.fieldText[.reviewsPerDay] == "200" && model.fieldText[.desiredRetention] == "90%")
+        #expect(model.fieldText[.learnSteps] == "1m 10m" && model.fieldText[.secondsToShowQuestion] == "")
+        #expect(model.scope(.newPerDay) == .preset && model.scope(.desiredRetention) == .preset && !model.presetMissing)
         // O6.1: Default is stored by 6 decks, this one included; Solo by one other deck.
         let presets = model.presets
         #expect(presets.map(model.useCount) == [6, 1])
@@ -26,10 +27,10 @@ import Testing
         await model.waitForCompletion()
         #expect(core.session?.calls == ["select 2"])
         // A deck alone in its preset: the footer's N is 1.
-        let alone = await makeOwner(stored: [1, 0], ownValues: false)
+        let alone = await makeOwner(stored: [1, 0])
         alone.0.deckOptions.open(deckID: 1); await alone.0.deckOptions.waitForCompletion()
         #expect(alone.0.deckOptions.selectedUseCount == 1)
-        #expect(!alone.0.deckOptions.ownLimits && !alone.0.deckOptions.ownRetention)
+        #expect(alone.0.deckOptions.deckValues.isEmpty && alone.0.deckOptions.todayValues.isEmpty)
     }
 
     @Test func outOfRangeValuesStayInTheDraftAndDisableSave() async throws {
@@ -127,7 +128,8 @@ import Testing
         #expect(!model.canSave)
         // The correction is still in the field: Save commits and validates it first.
         model.fieldText[.desiredRetention] = "85%"
-        #expect(model.canSave)
+        // The errors row stays while the correction is typed, so nothing moves under the typing.
+        #expect(model.canSave && model.saveBlocker == .errors)
         // The page's ⌘S, ⌘↩ and Save may run after the field committed itself
         // (focus left it): the old error still shows until validation, and
         // Save checks only after it.
@@ -267,14 +269,28 @@ import Testing
         model.setValue(.newPerDay, 25)
         model.changesCommitted(Self.changes(decks: [1]), generation: 11)
         #expect(model.changedElsewhere && model.value(.newPerDay) == 25 && core.opens == 2)
-        // N20.9 has no reload row: Save is refused, says nothing was changed and reads anew.
+        // 4A: the row asks; Save waits for Reload or Keep Editing and changes nothing meanwhile.
+        #expect(!model.canSave && model.saveBlocker == nil)
         model.save(); await model.waitForCompletion()
-        #expect(core.opens == 3 && model.saveFailure == .failed && !model.changedElsewhere && !model.hasChanges)
-        // A save the core refuses as stale does the same.
+        #expect(core.opens == 2 && model.changedElsewhere && model.hasChanges && core.session?.calls.contains("save") == false)
+        // Reload reads the options anew; the draft goes.
+        model.reload(); await model.waitForCompletion()
+        #expect(core.opens == 3 && !model.changedElsewhere && !model.hasChanges)
+        // Keep Editing keeps the draft over the change, and Save then writes it.
+        model.setValue(.newPerDay, 27)
+        model.changesCommitted(Self.changes(decks: [1]), generation: 11)
+        model.keepDraftOverChange(); await model.waitForCompletion()
+        // The edit moves to a fresh core draft, which the save checks from.
+        #expect(!model.changedElsewhere && model.canSave && model.value(.newPerDay) == 27 && core.opens == 4)
+        #expect(core.session?.calls == ["set newPerDay 1 27.0"])
+        model.save(); await model.waitForCompletion()
+        #expect(model.outcome == .saved && core.opens == 4)
+        // A save the core refuses as stale says nothing was changed and reads anew.
+        model.open(deckID: 1); await model.waitForCompletion()
         model.setValue(.newPerDay, 26)
         core.saveResult = .failure(.stale(table: .deckConfig, key: "1"))
         model.save(); await model.waitForCompletion()
-        #expect(core.opens == 4 && model.saveFailure == .failed && model.outcome == nil && !model.hasChanges)
+        #expect(core.opens == 6 && model.saveFailure == .failed && model.outcome == nil && !model.hasChanges)
     }
 
     @Test func thePageEndsWhenItLeavesItsStackAndAReopenKeepsAnOpenDraft() async throws {
@@ -367,25 +383,21 @@ import Testing
         let (owner, core) = await makeOwner()
         let model = owner.deckOptions
         model.open(deckID: 1); await model.waitForCompletion()
-        #expect(!model.displayOrderExpanded)
-        #expect(model.selected?.displayOrder[.reviewOrder] == 11)
+        #expect(model.selected?.choice(.reviewOrder) == 11)
         #expect(model.choices(.newGatherPriority) == [0, 5, 1, 2, 3, 4])
-        model.displayOrderExpanded = true
-        model.setDisplayOrder(.reviewOrder, 12)
-        model.setDisplayOrder(.newGatherPriority, 5)
+        model.setChoice(.reviewOrder, 12)
+        model.setChoice(.newGatherPriority, 5)
         model.selectPreset(2)
-        model.setDisplayOrder(.newSortOrder, 4)
+        model.setChoice(.newSortOrder, 4)
         model.selectPreset(1)
-        #expect(model.selected?.displayOrder[.reviewOrder] == 12)
-        model.setDisplayOrder(.reviewOrder, 999) // Only the core's choices are offered.
+        #expect(model.selected?.choice(.reviewOrder) == 12)
+        model.setChoice(.reviewOrder, 999) // Only the core's choices are offered.
         model.save(); model.save()
-        model.setDisplayOrder(.newMix, 2); model.selectPreset(2)
+        model.setChoice(.newMix, 2); model.selectPreset(2)
         await model.waitForCompletion()
-        #expect(core.session?.calls == ["order reviewOrder 1 12", "order newGatherPriority 1 5",
-            "select 2", "order newSortOrder 2 4", "select 1", "save"])
+        #expect(core.session?.calls == ["set reviewOrder 1 12.0", "set newGatherPriority 1 5.0",
+            "select 2", "set newSortOrder 2 4.0", "select 1", "save"])
         #expect(model.outcome == .saved)
-        model.open(deckID: 1); await model.waitForCompletion()
-        #expect(!model.displayOrderExpanded)
     }
 
     @Test(arguments: [false, true])
@@ -459,7 +471,7 @@ import Testing
         let model = owner.deckOptions
         model.open(deckID: 1); await model.waitForCompletion()
         model.setValue(.newPerDay, 31)
-        model.setDisplayOrder(.reviewOrder, 12)
+        model.setChoice(.reviewOrder, 12)
         await model.waitForCompletion()
         model.beginNewPreset()
         model.presetName = " \n "
@@ -473,16 +485,16 @@ import Testing
         #expect(owner.navigation.sheet == nil && !model.namingPreset && owner.deckOptionsAllowed)
         #expect(model.selectedPreset == -1 && model.selected?.name == "Default1894701600")
         #expect(model.selectedUseCount == 0 && model.value(.newPerDay) == 20)
-        #expect(model.selected?.displayOrder[.reviewOrder] == 0)
-        model.setDisplayOrder(.reviewOrder, 6)
+        #expect(model.selected?.choice(.reviewOrder) == 0)
+        model.setChoice(.reviewOrder, 6)
         model.selectPreset(1)
-        #expect(model.value(.newPerDay) == 31 && model.selected?.displayOrder[.reviewOrder] == 12)
+        #expect(model.value(.newPerDay) == 31 && model.selected?.choice(.reviewOrder) == 12)
         #expect(model.selectedUseCount == 6)
         model.selectPreset(-1)
-        #expect(model.selectedUseCount == 0 && model.selected?.displayOrder[.reviewOrder] == 6)
+        #expect(model.selectedUseCount == 0 && model.selected?.choice(.reviewOrder) == 6)
         model.save(); await model.waitForCompletion()
-        #expect(core.session?.calls == ["set newPerDay 1 31.0", "order reviewOrder 1 12", "add Default",
-            "order reviewOrder -1 6", "select 1", "select -1", "save"])
+        #expect(core.session?.calls == ["set newPerDay 1 31.0", "set reviewOrder 1 12.0", "add Default",
+            "set reviewOrder -1 6.0", "select 1", "select -1", "save"])
         #expect(model.outcome == .saved)
     }
 
@@ -507,7 +519,7 @@ import Testing
         let (owner, core) = await makeOwner()
         let model = owner.deckOptions
         model.open(deckID: 1); await model.waitForCompletion()
-        model.setValue(.newPerDay, 31); model.setDisplayOrder(.reviewOrder, 12)
+        model.setValue(.newPerDay, 31); model.setChoice(.reviewOrder, 12)
         await model.waitForCompletion()
         let draft = model.presets
         model.beginNewPreset(); model.presetName = "Temporary"
@@ -529,7 +541,7 @@ import Testing
         model.save(); await model.waitForCompletion()
         let saved = try #require(core.session?.savedPresets)
         #expect(saved.first { $0.id == 1 }?.newPerDay == 31)
-        #expect(saved.first { $0.id == 1 }?.displayOrder[.reviewOrder] == 12)
+        #expect(saved.first { $0.id == 1 }?.choice(.reviewOrder) == 12)
         #expect(saved.filter { $0.id < 0 }.count == (retry ? 1 : 0))
         #expect(core.session?.savedSelection == (retry ? -1 : 1))
         #expect(core.opens == 1 && model.outcome == .saved)
@@ -541,7 +553,7 @@ import Testing
         let (owner, core) = await makeOwner()
         let model = owner.deckOptions
         model.open(deckID: 1); await model.waitForCompletion()
-        model.setValue(.newPerDay, 31); model.setDisplayOrder(.reviewOrder, 12)
+        model.setValue(.newPerDay, 31); model.setChoice(.reviewOrder, 12)
         await model.waitForCompletion()
         model.beginNewPreset(); model.presetName = "Default"
         let gate = PageGate(); core.issuesGate = gate
@@ -558,12 +570,12 @@ import Testing
         #expect(model.selectedPreset == -1 && !model.namingPreset)
         core.issuesFailure = .cancelled
         if numeric { model.setValue(.newPerDay, 42) }
-        else { model.setDisplayOrder(.reviewOrder, 6) }
+        else { model.setChoice(.reviewOrder, 6) }
         await model.waitForCompletion()
         #expect(model.presetValidationFailed && !model.changedElsewhere && model.canSave && !model.canSwitchPreset)
         let staged = try #require(model.selected)
         #expect(staged.id == -1 && staged.name == "Default1894701600")
-        #expect(staged.newPerDay == (numeric ? 42 : 20) && staged.displayOrder[.reviewOrder] == (numeric ? 0 : 6))
+        #expect(staged.newPerDay == (numeric ? 42 : 20) && staged.choice(.reviewOrder) == (numeric ? 0 : 6))
         core.saveResult = .failure(.sessionActive)
         model.save(); await model.waitForCompletion()
         #expect(model.phase == .editing && model.saveFailure == .busy && model.canSave)
@@ -574,9 +586,9 @@ import Testing
         #expect(saved.filter { $0.id < 0 }.count == 1 && core.session?.savedSelection == -1)
         #expect(saved.first { $0.id == -1 } == staged)
         #expect(saved.first { $0.id == 1 }?.newPerDay == 31)
-        #expect(saved.first { $0.id == 1 }?.displayOrder[.reviewOrder] == 12)
-        #expect(core.session?.calls == ["set newPerDay 1 31.0", "order reviewOrder 1 12", "add Default",
-            numeric ? "set newPerDay -1 42.0" : "order reviewOrder -1 6", "save", "save"])
+        #expect(saved.first { $0.id == 1 }?.choice(.reviewOrder) == 12)
+        #expect(core.session?.calls == ["set newPerDay 1 31.0", "set reviewOrder 1 12.0", "add Default",
+            numeric ? "set newPerDay -1 42.0" : "set reviewOrder -1 6.0", "save", "save"])
         #expect(core.opens == 1 && model.outcome == .saved)
     }
 
@@ -650,7 +662,7 @@ import Testing
             model.save(); await model.waitForCompletion()
         }
         let saved = try #require(core.session?.savedPresets)
-        var expected = staged; expected.newPerDay = 21
+        var expected = staged; expected.values[.newPerDay] = .number(21)
         #expect(saved.first { $0.id == staged.id } == expected)
         #expect(saved.count == 3 && saved.filter { $0.id < 0 }.count == 1 && core.session?.savedSelection == staged.id)
         #expect(core.session?.calls.filter { $0 == "add Staged" }.count == 1)
@@ -671,9 +683,12 @@ import Testing
         #expect(model.changedElsewhere && !model.canCreatePreset)
         let session = try #require(core.session)
         model.cancelNewPreset()
+        // The row explains; Save writes nothing until Reload or Keep Editing.
         model.save(); await model.waitForCompletion()
-        #expect(core.opens == 2 && model.saveFailure == .failed && !model.hasChanges)
+        #expect(core.opens == 1 && model.changedElsewhere && !model.canSave)
         #expect(session.savedPresets == nil && !session.calls.contains("save"))
+        model.reload(); await model.waitForCompletion()
+        #expect(core.opens == 2 && !model.hasChanges && !model.changedElsewhere)
     }
 
     @Test(arguments: [false, true])
@@ -741,17 +756,350 @@ import Testing
         #expect(core.session?.calls == ["add Held"])
     }
 
+    // MARK: 2C: the rows a deck can override
+
+    @Test func aScopeRoundTripFromPresetToThisDeckAndBackChangesNothing() async throws {
+        let (owner, core) = await makeOwner()
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        #expect(model.scope(.newPerDay) == .preset && model.value(.newPerDay) == 20 && model.canEdit(.newPerDay))
+        model.useScope(.thisDeck, for: .newPerDay)
+        #expect(model.scope(.newPerDay) == .thisDeck && model.value(.newPerDay) == 20 && model.hasChanges)
+        // The number now edits the deck's own value; the shared preset stays.
+        model.fieldText[.newPerDay] = "25"; model.commit(.newPerDay)
+        #expect(model.value(.newPerDay) == 25 && model.presetValue(.newPerDay) == 20)
+        model.useScope(.preset, for: .newPerDay)
+        #expect(model.scope(.newPerDay) == .preset && model.value(.newPerDay) == 20 && !model.hasChanges)
+        // This deck only again offers the deck's value from before.
+        model.useScope(.thisDeck, for: .newPerDay)
+        #expect(model.value(.newPerDay) == 25)
+        model.useScope(.preset, for: .newPerDay)
+        // Editing on Preset value changes the shared preset, as before.
+        model.useScope(.thisDeck, for: .desiredRetention); model.step(.desiredRetention, by: 1)
+        #expect(model.value(.desiredRetention) == 0.91 && model.presetValue(.desiredRetention) == 0.9)
+        model.useScope(.preset, for: .desiredRetention)
+        await model.waitForCompletion()
+        #expect(!model.hasChanges)
+        #expect(core.session?.calls == ["set newLimit deck 20.0", "set newLimit deck 25.0", "set newLimit deck none",
+            "set newLimit deck 25.0", "set newLimit deck none", "set deckDesiredRetention deck 0.9",
+            "set deckDesiredRetention deck 0.91", "set deckDesiredRetention deck none"])
+    }
+
+    @Test func anActiveTodayOnlyLimitIsShownReadOnlyAndKeptUnlessAMenuItemIsChosen() async throws {
+        let (owner, core) = await makeOwner(deckValues: [.newPerDay: 5, .desiredRetention: 0.85], todayValues: [.newPerDay: 50])
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        #expect(model.scope(.newPerDay) == .todayOnly && model.value(.newPerDay) == 50 && !model.canEdit(.newPerDay))
+        #expect(model.fieldText[.newPerDay] == "50" && model.scope(.desiredRetention) == .thisDeck)
+        #expect(model.value(.desiredRetention) == 0.85 && model.presetValue(.desiredRetention) == 0.9)
+        // The shown limit cannot be edited; an unrelated edit leaves it as it is.
+        model.fieldText[.newPerDay] = "60"; model.commit(.newPerDay)
+        #expect(model.value(.newPerDay) == 50 && model.fieldText[.newPerDay] == "50" && !model.hasChanges)
+        model.setValue(.reviewsPerDay, 300)
+        model.save(); await model.waitForCompletion()
+        #expect(core.session?.calls == ["set reviewsPerDay 1 300.0", "save"])
+        // This deck only ends the Today-only limit and shows the deck's own value.
+        model.open(deckID: 1); await model.waitForCompletion()
+        model.useScope(.thisDeck, for: .newPerDay)
+        #expect(model.scope(.newPerDay) == .thisDeck && model.value(.newPerDay) == 5 && model.canEdit(.newPerDay))
+        await model.waitForCompletion()
+        #expect(core.session?.calls == ["set newLimit deck 5.0", "set newLimitToday deck none"])
+        // Use Preset Value from Today only ends both.
+        model.requestLeave(); model.discardChanges()
+        model.open(deckID: 1); await model.waitForCompletion()
+        model.useScope(.preset, for: .newPerDay)
+        #expect(model.value(.newPerDay) == 20 && model.todayValues.isEmpty && model.deckValues[.newPerDay] == nil)
+        await model.waitForCompletion()
+        #expect(core.session?.calls == ["set newLimit deck none", "set newLimitToday deck none"])
+    }
+
+    @Test func warningsAndDeckValueIssuesShowUnderTheScopedRow() async throws {
+        let (owner, _) = await makeOwner(deckValues: [.newPerDay: 50])
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        // The warning compares the values the rows show: the deck's own 50.
+        #expect(model.issues(for: .reviewsPerDay).map(\.code) == [.reviewsBelowTenTimesNew])
+        model.fieldText[.newPerDay] = "10000"; model.commit(.newPerDay)
+        await model.waitForCompletion()
+        #expect(model.issues(for: .newPerDay).map(\.code) == [.outOfRange] && !model.canSave)
+        #expect(model.saveBlocker == .errors && model.presetValue(.newPerDay) == 20)
+    }
+
+    // MARK: 3B: the section pages
+
+    @Test func sectionOptionsEditTheSelectedPresetOrTheGlobalsAndSaveInOneStep() async throws {
+        let (owner, core) = await makeOwner()
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        model.setChoice(.leechAction, 0)
+        model.setOn(.buryNew, true)
+        model.setOn(.loadBalancer, false)
+        model.fieldText[.maximumInterval] = "365"; model.commit(.maximumInterval)
+        model.fieldText[.secondsToShowAnswer] = "2.5"; model.commit(.secondsToShowAnswer)
+        model.fieldText[.historicalRetention] = "85%"; model.commit(.historicalRetention)
+        model.setValue(.newPerDay, 30)
+        #expect(model.isOn(.buryNew) && !model.isOn(.loadBalancer) && model.choice(.leechAction) == 0)
+        #expect(model.fieldText[.secondsToShowAnswer] == "2.5" && model.value(.maximumInterval) == 365)
+        // An emptied Auto Advance time is 0, which shows as Off.
+        model.fieldText[.secondsToShowAnswer] = ""; model.commit(.secondsToShowAnswer)
+        #expect(model.value(.secondsToShowAnswer) == 0 && model.fieldText[.secondsToShowAnswer] == "")
+        model.save(); await model.waitForCompletion()
+        #expect(core.session?.calls == ["set leechAction 1 0.0", "set buryNew 1 true", "set loadBalancer deck false",
+            "set maximumInterval 1 365.0", "set secondsToShowAnswer 1 2.5", "set historicalRetention 1 0.85",
+            "set newPerDay 1 30.0", "set secondsToShowAnswer 1 0.0", "save"])
+        #expect(model.outcome == .saved)
+    }
+
+    @Test func pickingADisplayOrderAloneEnablesSave() async throws {
+        let (owner, _) = await makeOwner()
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        #expect(!model.canSave)
+        model.setChoice(.reviewOrder, 12)
+        #expect(model.hasChanges && model.canSave && model.saveBlocker == nil)
+        model.setChoice(.reviewOrder, 11)
+        #expect(!model.hasChanges && !model.canSave)
+    }
+
+    @Test func stepsAreReadByTheCoreAndAnErrorMarksItsSectionAndBlocksSave() async throws {
+        let (owner, core) = await makeOwner()
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        model.fieldText[.learnSteps] = "1m  5x"; model.commit(.learnSteps)
+        await model.waitForCompletion()
+        #expect(model.issues(for: .learnSteps).map(\.code) == [.stepMalformed])
+        #expect(model.issues(for: .learnSteps).first?.params["token"] == "5x")
+        #expect(model.hasError(in: .newCards) && !model.hasError(in: .lapses))
+        #expect(!model.canSave && model.saveBlocker == .errors && !model.canSwitchPreset)
+        // A valid text shows O5.2's text once the core reads it.
+        model.fieldText[.learnSteps] = "2m  1h"; model.commit(.learnSteps)
+        await model.waitForCompletion()
+        #expect(model.fieldText[.learnSteps] == "2m 1h" && model.issues.isEmpty && model.canSave)
+        #expect(model.selected?.values[.learnSteps] == .steps([2, 60]) && !model.hasError(in: .newCards))
+        // Text that reads back to the stored steps is no change.
+        model.fieldText[.learnSteps] = "1m   10m"; model.commit(.learnSteps)
+        await model.waitForCompletion()
+        #expect(model.fieldText[.learnSteps] == "1m 10m" && !model.hasChanges)
+        #expect(core.session?.calls == ["steps learnSteps 1 1m  5x", "steps learnSteps 1 2m  1h", "steps learnSteps 1 1m   10m"])
+    }
+
+    @Test func numericIssuesShowUnderEverySectionField() async throws {
+        let (owner, _) = await makeOwner()
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        model.fieldText[.minimumLapseInterval] = "0"; model.commit(.minimumLapseInterval)
+        model.fieldText[.historicalRetention] = "50%"; model.commit(.historicalRetention)
+        await model.waitForCompletion()
+        #expect(model.issues(for: .minimumLapseInterval).map(\.code) == [.outOfRange])
+        #expect(model.issues(for: .historicalRetention).map(\.code) == [.outOfRange])
+        #expect(model.hasError(in: .lapses) && model.hasError(in: .advanced) && !model.hasError(in: .newCards))
+        #expect(model.saveBlocker == .errors)
+    }
+
+    @Test func theIgnoreDateToggleStartsAtTodayAndReadsItsCount() async throws {
+        let (owner, core) = await makeOwner()
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        #expect(!model.ignoreEnabled && model.ignoreCount == nil)
+        model.setIgnoreEnabled(true)
+        #expect(model.ignoreDateText == "2030-01-15" && model.ignoreDate == DateComponents(year: 2030, month: 1, day: 15))
+        await model.waitForCompletion(); await Task.yield(); await model.waitForCompletion()
+        model.setIgnoreDate(DateComponents(year: 2029, month: 6, day: 1))
+        await model.waitForCompletion(); await Task.yield(); await model.waitForCompletion()
+        #expect(model.ignoreDateText == "2029-06-01" && model.ignoreCount == DeckOptionsIgnoreCount(included: 7, total: 10, warning: false))
+        model.setIgnoreEnabled(false)
+        #expect(model.ignoreDateText.isEmpty && !model.hasChanges)
+        await model.waitForCompletion()
+        #expect(core.session?.calls.filter { $0.hasPrefix("count") } == ["count 1 2030-01-15", "count 1 2029-06-01"])
+    }
+
+    // MARK: Bug fixes
+
+    @Test func aPickWhileACleanDraftReloadsIsAppliedToTheNewDraft() async throws {
+        let (owner, core) = await makeOwner()
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        model.changesCommitted(Self.changes(decks: [1]), generation: 11)
+        #expect(model.phase == .loading)
+        // A menu that was open when the reload started delivers its pick.
+        model.setChoice(.reviewOrder, 12)
+        model.setChoice(.newMix, 7) // not a choice the core offers: the row says so
+        await model.waitForCompletion(); await model.waitForCompletion()
+        #expect(core.opens == 2 && model.phase == .editing && model.choice(.reviewOrder) == 12 && model.canSave == false)
+        #expect(model.changedElsewhere)
+        model.keepDraftOverChange(); await model.waitForCompletion()
+        #expect(model.canSave && core.opens == 3 && core.session?.calls == ["set reviewOrder 1 12.0"])
+    }
+
+    @Test func aRefusalForAnOptionThePageDoesNotShowSaysNothingWasSaved() async throws {
+        let (owner, core) = await makeOwner()
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        model.setValue(.newPerDay, 40)
+        let hidden = OptionIssue(field: .capAnswerTimeToSecs, preset: 1, code: .outOfRange, severity: .error, params: [:])
+        core.saveResult = .failure(.deckOptionsInvalid([hidden]))
+        model.save(); await model.waitForCompletion()
+        // The refusal explains itself; the warning the draft had stays under its row.
+        #expect(model.phase == .editing && model.saveFailure == .invalid)
+        #expect(model.issues.map(\.code) == [.reviewsBelowTenTimesNew])
+    }
+
+    @Test func keepEditingMovesThePagesOwnEditsToAFreshDraft() async throws {
+        let (owner, core) = await makeOwner()
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        model.setValue(.newPerDay, 27)
+        model.useScope(.thisDeck, for: .reviewsPerDay)
+        model.setChoice(.leechAction, 0)
+        model.selectPreset(2)
+        await model.waitForCompletion()
+        let first = try #require(core.session)
+        model.changesCommitted(Self.changes(decks: [1]), generation: 11)
+        #expect(model.changedElsewhere && !model.canSave)
+        model.keepDraftOverChange()
+        await model.waitForCompletion()
+        // A fresh core draft holds the page's own edits only, in its order.
+        let fresh = try #require(core.session)
+        #expect(fresh !== first && core.opens == 2)
+        #expect(Set(fresh.calls.prefix(2)) == ["set newPerDay 1 27.0", "set leechAction 1 0.0"])
+        #expect(fresh.calls.dropFirst(2) == ["set reviewLimit deck 200.0", "select 2"])
+        #expect(!model.changedElsewhere && model.canSave && model.selectedPreset == 2 && model.hasChanges)
+        model.selectPreset(1)
+        #expect(model.value(.newPerDay) == 27 && model.scope(.reviewsPerDay) == .thisDeck)
+        model.save(); await model.waitForCompletion()
+        #expect(model.outcome == .saved && fresh.calls.last == "save" && !first.calls.contains("save"))
+    }
+
+    @Test func aDayChangeReadsAShownTodayOnlyLimitAgain() async throws {
+        let (owner, core) = await makeOwner(todayValues: [.newPerDay: 50])
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        core.nextTodayValues = [:]
+        model.dayChanged(); await model.waitForCompletion()
+        #expect(core.opens == 2 && model.scope(.newPerDay) == .preset && model.value(.newPerDay) == 20)
+        // A changed draft that shows a Today-only limit asks, and its scope waits.
+        core.nextTodayValues = [.newPerDay: 50]
+        model.reload(); await model.waitForCompletion()
+        model.setValue(.reviewsPerDay, 300)
+        model.dayChanged()
+        #expect(model.changedElsewhere && core.opens == 3)
+        model.useScope(.thisDeck, for: .newPerDay)
+        #expect(model.scope(.newPerDay) == .todayOnly)
+        // A day change during a read is read again once it lands.
+        model.reload(); model.dayChanged(); await model.waitForCompletion(); await model.waitForCompletion()
+        #expect(core.opens == 5)
+    }
+
+    @Test func aScopePickDeferredAcrossADayChangeMeetsTheDraftReadAfterIt() async throws {
+        let (owner, core) = await makeOwner(todayValues: [.newPerDay: 50])
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        model.changesCommitted(Self.changes(decks: [1]), generation: 11)
+        // An open scope menu delivers This deck only, then the day changes during the read.
+        model.useScope(.thisDeck, for: .newPerDay)
+        model.dayChanged()
+        core.nextTodayValues = [:]
+        await model.waitForCompletion(); await model.waitForCompletion(); await model.waitForCompletion()
+        // The pick met the draft read after the day change: the ended 50 never became the deck's limit.
+        #expect(core.opens >= 3 && model.deckValues[.newPerDay] == nil && model.todayValues.isEmpty)
+        #expect(model.changedElsewhere && model.value(.newPerDay) == 20)
+    }
+
+    @Test func aCanonicalStepsTextDoesNotCancelAWaitingPresetSwitch() async throws {
+        let (owner, _) = await makeOwner()
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        model.fieldText[.learnSteps] = "2m   1h"
+        model.selectPreset(2)
+        #expect(model.selectingPreset)
+        await model.waitForCompletion(); await Task.yield(); await model.waitForCompletion()
+        #expect(model.selectedPreset == 2 && !model.selectingPreset)
+    }
+
+    @Test func aRefusedEditOffersOnlyReloadAndUnrelatedConfigKeysChangeNothing() async throws {
+        let (owner, core) = await makeOwner()
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        // A note added elsewhere moves nextPos: not a scheduling key of this page.
+        model.changesCommitted(Self.changes(decks: [], configKeys: ["nextPos", "curDeck"]), generation: 11)
+        #expect(core.opens == 1 && model.phase == .editing)
+        model.changesCommitted(Self.changes(decks: [], configKeys: ["loadBalancerEnabled"]), generation: 11)
+        await model.waitForCompletion()
+        #expect(core.opens == 2)
+        // The core refuses an edit: the draft is out of step, and Keep Editing cannot keep it.
+        core.session?.setFailure = .stale(table: .deckConfig, key: "1")
+        model.setValue(.newPerDay, 30); await model.waitForCompletion()
+        #expect(model.changedElsewhere && model.draftOutOfStep && !model.canSave)
+        model.keepDraftOverChange()
+        #expect(model.changedElsewhere && !model.canSave)
+        model.reload(); await model.waitForCompletion()
+        #expect(!model.changedElsewhere && !model.draftOutOfStep && !model.hasChanges && core.opens == 3)
+    }
+
+    @Test func aCleanDraftChangedWhileTheCollectionIsBusyIsReadAgainOnceItIsFree() async throws {
+        let (owner, core) = await makeOwner()
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        owner.navigation.present(.collectionExport)
+        #expect(!owner.deckOptionsAllowed && !model.canReload)
+        model.changesCommitted(Self.changes(decks: [1]), generation: 11)
+        // No row on a clean draft: the read waits for the collection.
+        #expect(!model.changedElsewhere && core.opens == 1 && !model.pendingReloadAdmitted)
+        owner.navigation.dismissSheet()
+        #expect(model.pendingReloadAdmitted)
+        model.reloadIfPending(); await model.waitForCompletion()
+        #expect(core.opens == 2 && !model.pendingReloadAdmitted && model.phase == .editing)
+    }
+
+    @Test func aDeferredPickMadeOnAnotherPresetOrScopeShowsTheRow() async throws {
+        let (owner, core) = await makeOwner()
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        model.changesCommitted(Self.changes(decks: [1]), generation: 11)
+        // The new draft has a This-deck limit: a Preset-value pick no longer applies to it.
+        core.nextDeckValues = [.newPerDay: 5]
+        model.setValue(.newPerDay, 30)
+        await model.waitForCompletion(); await model.waitForCompletion()
+        #expect(model.changedElsewhere && model.value(.newPerDay) == 5 && model.presetValue(.newPerDay) == 20)
+    }
+
+    @Test func aFailedResumeEndsResumingAndSaveComesBack() async throws {
+        let (owner, _) = await makeOwner()
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        model.setValue(.newPerDay, 30); await model.waitForCompletion()
+        owner.setForeground(false)
+        #expect(!model.canSave && model.saveBlocker == .collection)
+        owner.setForeground(true)
+        #expect(owner.resuming)
+        // No collection is open here, so the resume throws: `resuming` ends anyway.
+        await owner.waitForLifecycle()
+        #expect(owner.error != nil, "the resume threw")
+        #expect(!owner.resuming && model.canSave && model.saveBlocker == nil)
+    }
+
+    @Test func popDeckOptionsRemovesItsSectionAndChoicePages() {
+        let navigation = AppNavigation()
+        let deck = DeckID(1)
+        navigation.setPath([.deckPage(deck), .deckOptions(deck), .deckOptionsSection(deck, .displayOrder),
+                            .deckOptionsChoice(deck, .reviewOrder)], for: .home)
+        navigation.popDeckOptions(deck)
+        #expect(navigation.path(.home) == [.deckPage(deck)])
+    }
+
     // MARK: Fixtures
 
-    private static func changes(decks: [Int64]) -> ChangeSet {
+    private static func changes(decks: [Int64], configKeys: [String] = []) -> ChangeSet {
         ChangeSet(wholeCollection: false, source: .userUndoable, cards: [], notes: [], notetypes: [],
-            decks: decks.map { .init(id: $0, change: .updated) }, deckConfigs: [], configKeys: [], tags: [],
+            decks: decks.map { .init(id: $0, change: .updated) }, deckConfigs: [],
+            configKeys: configKeys.map { .init(name: $0, change: .updated) }, tags: [],
             revlogAdded: [], revlogRemoved: [], mediaAdded: [], mediaRemoved: [], skippedIncomingCards: [],
             skippedIncomingNotes: [], skippedIncomingDecks: [], collectionRow: false)
     }
 
-    private func makeOwner(stored: [UInt64] = [6, 1], ownValues: Bool = true,
-                           retention: Double = 0.9) async -> (ReviewCollection, FakePageCore) {
+    private func makeOwner(stored: [UInt64] = [6, 1], retention: Double = 0.9,
+                           deckValues: [DeckOptionsPageRow: Double] = [:],
+                           todayValues: [DeckOptionsPageRow: Double] = [:]) async -> (ReviewCollection, FakePageCore) {
         var configuration = LaunchConfiguration()
         configuration.clock = .fixed(Date(timeIntervalSince1970: 1_894_701_600))
         let owner = ReviewCollection(configuration: configuration, navigation: AppNavigation())
@@ -767,13 +1115,15 @@ import Testing
         let snapshot = DeckOptionsPageSnapshot(deckID: 1, deckName: "Parent", assignedPreset: 1, openingPreset: 1,
             presets: [
                 .init(id: 1, name: "Default", storedUseCount: stored[0], newPerDay: 20, reviewsPerDay: 200, desiredRetention: retention,
-                    displayOrder: [.newGatherPriority: 3, .newSortOrder: 2, .newMix: 1, .interdayLearningMix: 2, .reviewOrder: 11]),
+                    displayOrder: [.newGatherPriority: 3, .newSortOrder: 2, .newMix: 1, .interdayLearningMix: 2, .reviewOrder: 11],
+                    values: pageSectionValues, stepsText: [.learnSteps: "1m 10m", .relearnSteps: "10m"]),
                 .init(id: 2, name: "Solo", storedUseCount: stored[1], newPerDay: 10, reviewsPerDay: 100, desiredRetention: 0.85,
-                    displayOrder: [.newGatherPriority: 4, .newSortOrder: 1, .newMix: 2, .interdayLearningMix: 1, .reviewOrder: 6]),
+                    displayOrder: [.newGatherPriority: 4, .newSortOrder: 1, .newMix: 2, .interdayLearningMix: 1, .reviewOrder: 6],
+                    values: pageSectionValues, stepsText: [.learnSteps: "1m 10m", .relearnSteps: "10m"]),
             ],
-            ownLimits: ownValues, ownRetention: ownValues,
-            ranges: [.newPerDay: 0...9999, .reviewsPerDay: 0...9999, .desiredRetention: 0.7...0.99],
-            displayOrderChoices: pageOrderChoices)
+            globals: [.newCardsIgnoreReviewLimit: .boolean(false), .applyAllParentLimits: .boolean(false), .loadBalancerEnabled: .boolean(true)],
+            deckValues: deckValues, todayValues: todayValues,
+            ranges: pageRanges, choices: pageChoices, todayDate: "2030-01-15")
         let core = FakePageCore(snapshot: snapshot)
         owner.deckOptions.locale = Locale(identifier: "en_US")
         owner.deckOptions.openSession = { [core] _ in try core.open() }
@@ -809,18 +1159,21 @@ final class FakePageCore {
     var issuesGate: PageGate?
     var addFailure: BridgeError?
     var issuesFailure: BridgeError?
+    /// The deck's This-deck values and active Today-only limits the next opened session reads.
+    var nextDeckValues: [DeckOptionsPageRow: Double]?
+    var nextTodayValues: [DeckOptionsPageRow: Double]?
     private(set) var session: FakePageSession?
     init(snapshot: DeckOptionsPageSnapshot) { self.snapshot = snapshot }
     func open() throws -> FakePageSession {
         opens += 1
         if let openFailure { throw openFailure }
-        let value = FakePageSession(core: self)
+        let value = FakePageSession(core: self, deckValues: nextDeckValues, todayValues: nextTodayValues)
         session = value
         return value
     }
 }
 
-/// A scripted core draft: it records every edit and validates as O4 does for the three rows.
+/// A scripted core draft: it records every edit and validates the way O4 does for what the tests use.
 @MainActor
 final class FakePageSession: DeckOptionsPageSession {
     private(set) var snapshot: DeckOptionsPageSnapshot
@@ -829,19 +1182,53 @@ final class FakePageSession: DeckOptionsPageSession {
     private(set) var savedPresets: [DeckOptionsPagePreset]?
     private(set) var savedSelection: Int64?
     private var values: [Int64: DeckOptionsPagePreset]
+    private var deck: [OptionField: Double] = [:]
     private var selected: Int64
-    init(core: FakePageCore) {
-        self.core = core; snapshot = core.snapshot
-        values = Dictionary(uniqueKeysWithValues: core.snapshot.presets.map { ($0.id, $0) })
-        selected = core.snapshot.openingPreset
+    var setFailure: BridgeError?
+    init(core: FakePageCore, deckValues: [DeckOptionsPageRow: Double]? = nil, todayValues: [DeckOptionsPageRow: Double]? = nil) {
+        self.core = core
+        let base = core.snapshot
+        snapshot = DeckOptionsPageSnapshot(deckID: base.deckID, deckName: base.deckName,
+            assignedPreset: base.assignedPreset, openingPreset: base.openingPreset, presets: base.presets, globals: base.globals,
+            deckValues: deckValues ?? base.deckValues, todayValues: todayValues ?? base.todayValues, ranges: base.ranges,
+            choices: base.choices, todayDate: base.todayDate)
+        values = Dictionary(uniqueKeysWithValues: snapshot.presets.map { ($0.id, $0) })
+        selected = snapshot.openingPreset
+        for (row, value) in snapshot.deckValues { deck[row.deckField!] = value }
+        for (row, value) in snapshot.todayValues { deck[row.todayField!] = value }
+    }
+    private static func name(_ field: OptionField) -> String {
+        DeckOptionsPageRow.allCases.first { $0.field == field }?.rawValue ?? String(describing: field)
     }
     func select(_ preset: Int64) async throws { calls.append("select \(preset)"); selected = preset }
-    func set(_ row: DeckOptionsPageRow, preset: Int64, value: Double) async throws {
-        calls.append("set \(row.rawValue) \(preset) \(value)"); values[preset]?[row] = value
+    func set(_ field: OptionField, preset: Int64?, value: OptionValue) async throws {
+        let shown: String
+        switch value {
+        case .number(let v): shown = "\(v)"
+        case .boolean(let b): shown = "\(b)"
+        case .text(let t): shown = t
+        case .steps(let m): shown = "\(m)"
+        case .none: shown = "none"
+        }
+        calls.append("set \(Self.name(field)) \(preset.map(String.init) ?? "deck") \(shown)")
+        if let failure = setFailure { setFailure = nil; throw failure }
+        if let preset { values[preset]?.values[field] = value }
+        else if case .number(let v) = value { deck[field] = v }
+        else if case .none = value { deck[field] = nil }
     }
-    func setDisplayOrder(_ row: DeckOptionsDisplayOrder, preset: Int64, value: Int32) async throws {
-        calls.append("order \(row.rawValue) \(preset) \(value)")
-        values[preset]?.displayOrder[row] = value
+    func setSteps(_ field: OptionField, preset: Int64, text: String) async throws -> (minutes: [Float], text: String)? {
+        calls.append("steps \(Self.name(field)) \(preset) \(text)")
+        let tokens = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        var minutes: [Float] = []
+        for token in tokens {
+            let unit = token.last.flatMap { "smhd".contains($0) ? $0 : nil }
+            guard let number = Float(unit == nil ? token : String(token.dropLast())), number > 0 else {
+                values[preset]?.values[field] = .text(text); return nil
+            }
+            minutes.append(number * ["s": 1 / 60, "m": 1, "h": 60, "d": 1440][unit ?? "m"]!)
+        }
+        values[preset]?.values[field] = .steps(minutes)
+        return (minutes, tokens.joined(separator: " "))
     }
     func addPreset(name: String) async throws -> DeckOptionsPageSnapshot {
         calls.append("add \(name)")
@@ -851,12 +1238,14 @@ final class FakePageSession: DeckOptionsPageSession {
         let canonical = values.values.contains { $0.name == name } ? name + "1894701600" : name
         values[id] = DeckOptionsPagePreset(id: id, name: canonical, storedUseCount: 0,
             newPerDay: 20, reviewsPerDay: 200, desiredRetention: 0.9,
-            displayOrder: Dictionary(uniqueKeysWithValues: DeckOptionsDisplayOrder.allCases.map { ($0, Int32(0)) }))
+            displayOrder: Dictionary(uniqueKeysWithValues: DeckOptionsSection.displayOrder.rows.map { ($0, Int32(0)) }),
+            values: pageSectionValues, stepsText: [.learnSteps: "1m 10m", .relearnSteps: "10m"])
         selected = id
         snapshot = DeckOptionsPageSnapshot(deckID: snapshot.deckID, deckName: snapshot.deckName,
             assignedPreset: snapshot.assignedPreset, openingPreset: id,
-            presets: values.values.sorted { $0.name < $1.name }, ownLimits: snapshot.ownLimits,
-            ownRetention: snapshot.ownRetention, ranges: snapshot.ranges, displayOrderChoices: snapshot.displayOrderChoices)
+            presets: values.values.sorted { $0.name < $1.name }, globals: snapshot.globals,
+            deckValues: snapshot.deckValues, todayValues: snapshot.todayValues, ranges: snapshot.ranges,
+            choices: snapshot.choices, todayDate: snapshot.todayDate)
         return snapshot
     }
     func issues() async throws -> [DeckOptionsPageIssue] {
@@ -865,26 +1254,51 @@ final class FakePageSession: DeckOptionsPageSession {
         var issues: [DeckOptionsPageIssue] = []
         for preset in values.values.sorted(by: { $0.id < $1.id }) {
             for row in DeckOptionsPageRow.allCases {
-                let value = preset[row], range = snapshot.ranges[row]!
+                if case .text(let text)? = preset.values[row.field], row.kind == .steps {
+                    let bad = text.split(whereSeparator: \.isWhitespace).first { !Self.isStep(String($0)) }
+                    issues.append(.init(row: row, preset: preset.id, code: .stepMalformed, severity: .error,
+                                        params: ["token": bad.map(String.init) ?? ""]))
+                }
+                guard let value = preset.number(row), let range = snapshot.ranges[row] else { continue }
                 if !range.contains(value) {
                     issues.append(.init(row: row, preset: preset.id, code: .outOfRange, severity: .error))
-                } else if row != .desiredRetention, value.rounded() != value {
+                } else if row.kind == .integer, value.rounded() != value {
                     issues.append(.init(row: row, preset: preset.id, code: .notWhole, severity: .error))
                 }
             }
         }
+        for row in DeckOptionsPageRow.scoped {
+            if let field = row.deckField, let value = deck[field], !snapshot.ranges[row]!.contains(value),
+               snapshot.deckValues[row] != value {
+                issues.append(.init(row: row, preset: nil, code: .outOfRange, severity: .error))
+            }
+        }
         if let preset = values[selected] {
-            let expected = min(9999, 10 * preset.newPerDay)
-            if preset.reviewsPerDay < expected {
-                issues.append(.init(row: .reviewsPerDay, preset: selected, code: .reviewsBelowTenTimesNew,
+            // The values the rows show (O4.3, O14.6), deck values included.
+            func shown(_ row: DeckOptionsPageRow) -> Double {
+                row.todayField.flatMap { deck[$0] } ?? row.deckField.flatMap { deck[$0] } ?? preset.number(row) ?? 0
+            }
+            let expected = min(9999, 10 * shown(.newPerDay))
+            if shown(.reviewsPerDay) < expected {
+                issues.append(.init(row: .reviewsPerDay, preset: nil, code: .reviewsBelowTenTimesNew,
                     severity: .warning, params: ["expected": String(Int(expected))]))
             }
-            if preset.desiredRetention < 0.8 {
-                issues.append(.init(row: .desiredRetention, preset: selected, code: .retentionLow,
-                    severity: preset.desiredRetention < 0.7 ? .strongWarning : .warning))
+            if shown(.desiredRetention) < 0.8 {
+                issues.append(.init(row: .desiredRetention, preset: nil, code: .retentionLow,
+                    severity: shown(.desiredRetention) < 0.7 ? .strongWarning : .warning))
             }
         }
         return issues
+    }
+    /// O5.1, as far as these tests need it: digits and an optional unit letter.
+    private static func isStep(_ token: String) -> Bool {
+        var digits = token
+        if let last = digits.last, "smhd".contains(last) { digits.removeLast() }
+        return !digits.isEmpty && digits.allSatisfy(\.isNumber)
+    }
+    func ignoreCount(preset: Int64, date: String) async throws -> DeckOptionsIgnoreCount {
+        calls.append("count \(preset) \(date)")
+        return DeckOptionsIgnoreCount(included: 7, total: 10, warning: false)
     }
     func save() async throws -> UInt64 {
         calls.append("save")
@@ -916,8 +1330,26 @@ final class PageGate {
     func release() { continuation?.resume(); continuation = nil }
 }
 
-private let pageOrderChoices: [DeckOptionsDisplayOrder: [Int32]] = [
+private let pageChoices: [DeckOptionsPageRow: [Int32]] = [
     .newGatherPriority: [0, 5, 1, 2, 3, 4], .newSortOrder: [0, 1, 2, 3, 4],
     .newMix: [0, 1, 2], .interdayLearningMix: [0, 1, 2],
     .reviewOrder: [0, 1, 2, 3, 4, 6, 5, 7, 11, 12, 8, 9, 10],
+    .insertOrder: [0, 1], .leechAction: [0, 1], .questionAction: [0, 1], .answerAction: [0, 1, 2, 3, 4],
+]
+
+private let pageRanges: [DeckOptionsPageRow: ClosedRange<Double>] = [
+    .newPerDay: 0...9999, .reviewsPerDay: 0...9999, .desiredRetention: 0.7...0.99,
+    .minimumLapseInterval: 1...9999, .leechThreshold: 1...9999, .maximumInterval: 1...36500,
+    .historicalRetention: 0.7...0.97, .secondsToShowQuestion: 0...9999, .secondsToShowAnswer: 0...9999,
+]
+
+/// O3's defaults for the section pages' options.
+private let pageSectionValues: [OptionField: OptionValue] = [
+    .learnSteps: .steps([1, 10]), .relearnSteps: .steps([10]), .newCardInsertOrder: .number(0),
+    .minimumLapseInterval: .number(1), .leechThreshold: .number(8), .leechAction: .number(1),
+    .buryNew: .boolean(false), .buryReviews: .boolean(false), .buryInterdayLearning: .boolean(false),
+    .disableAutoplay: .boolean(false), .skipQuestionWhenReplayingAnswer: .boolean(false),
+    .secondsToShowQuestion: .number(0), .secondsToShowAnswer: .number(0), .waitForAudio: .boolean(true),
+    .questionAction: .number(0), .answerAction: .number(0), .maximumReviewInterval: .number(36500),
+    .historicalRetention: .number(0.9), .ignoreRevlogsBeforeDate: .text(""),
 ]

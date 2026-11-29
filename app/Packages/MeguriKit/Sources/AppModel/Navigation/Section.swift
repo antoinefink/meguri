@@ -81,6 +81,10 @@ nonisolated public enum Destination: Hashable, Codable, Sendable {
     case deckPage(DeckID)
     /// The deck's Deck Options page (N20.9), pushed on its deck page.
     case deckOptions(DeckID)
+    /// One section page of that Deck Options page (owner's pick 3B), pushed on it.
+    case deckOptionsSection(DeckID, DeckOptionsSection)
+    /// A choice setting's list of choices at compact width (owner's pick 1B).
+    case deckOptionsChoice(DeckID, DeckOptionsPageRow)
     /// Note Types, pushed from Settings or from Browse's ⋯ menu in the tab
     /// layout (R18).
     case noteTypes

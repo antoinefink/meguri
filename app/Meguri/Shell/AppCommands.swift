@@ -324,6 +324,20 @@ struct NativeCommandContext {
         collection.noteTypes.save()
     }
 
+    /// O15.3: File › Save (⌘S) saves the Deck Options draft while its page or
+    /// one of its section pages is shown; the toolbar's Save takes ⌘↩.
+    var deckOptionsSaveShown: Bool {
+        host == .main && collection.navigation.destinationActionsAvailable && collection.navigation.section == .home
+            && collection.navigation.sheet == nil
+            // The main page, where Save and its refusals show (not a section page).
+            && { if case .deckOptions? = collection.navigation.path(.home).last { true } else { false } }()
+    }
+    var canSaveFileItem: Bool { canSaveNoteType || (deckOptionsSaveShown && collection.deckOptions.canSave) }
+    func saveFileItem() {
+        if canSaveNoteType { saveNoteType() }
+        else if deckOptionsSaveShown, collection.deckOptions.canSave { collection.deckOptions.save() }
+    }
+
     // MARK: Card
 
     var review: ReviewCoordinator? {
@@ -469,9 +483,9 @@ struct AppCommands: Commands {
             Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
                 .keyboardShortcut("w", modifiers: .command)
             #endif
-            Button("Save") { context?.saveNoteType() }
+            Button("Save") { context?.saveFileItem() }
                 .keyboardShortcut("s", modifiers: .command)
-                .disabled(context?.canSaveNoteType != true)
+                .disabled(context?.canSaveFileItem != true)
         }
         CommandGroup(replacing: .importExport) {
             // U162: one Import… for deck and collection packages; the file decides the flow.

@@ -143,7 +143,9 @@ Each list in the menu order of `sched/deck-options` O3, as value → label.
 
 ## K7. Meguri's texts (not listed here)
 
-These are Meguri's own (R734, R1959, `sched/deck-options` O11) and take their wording from Meguri's String Catalog, not from Anki: the screen's title, the Essentials section, the Advanced disclosure, the "Global" badge (R735), every help popover (R734, R747), the restore-default control, the warnings and errors of `sched/deck-options` O4 (R739 "Anki's warning" is the condition, not the wording), the Discard / Keep editing prompt, the preset menu items and name prompt (R732), the removal confirmation (R733), the "Waiting for" banner and the reload banner (U232), the Load balancer label (R751), `Off` for a zero Auto Advance time (U234), the percentage form of desired retention (R742), and the ignore-date count line (`sched/deck-options` O2 item 7). The save's undo step name, `Deck Options`, is `sched/deck-options` O7's (`conformance/undo-ops` V4).
+These are Meguri's own (R734, R1959, `sched/deck-options` O11) and take their wording from Meguri's String Catalog, not from Anki: the screen's title, the Essentials section, the Advanced disclosure, the "Global" text (R735), every help popover (R734, R747), the restore-default control, the warnings and errors of `sched/deck-options` O4 (R739 "Anki's warning" is the condition, not the wording), the Discard / Keep editing prompt, the preset menu items and name prompt (R732), the removal confirmation (R733), the scope captions and menu of the rows a deck can override (`sched/deck-options` O17.5), the save-unavailable ("Waiting for …") and changed-elsewhere status rows (U232), the Load balancer label (R751), `Off` for a zero Auto Advance time (U234), the percentage form of desired retention (R742), and the ignore-date count line (`sched/deck-options` O2 item 7). The save's undo step name, `Deck Options`, is `sched/deck-options` O7's (`conformance/undo-ops` V4).
+
+Changed 2026-11-29: the native page (`sched/deck-options` O17) now shows several of these texts, and K10 gives their keys and English: the scope captions and menu items, the status rows, "Global", the Load balancer label, `Off` for a zero time, the ignore-date count line, the help of Insertion order, Leech action, Question action and Answer action, and the O4 issue texts the sub-pages add.
 
 ## K8. Differences from Anki
 
@@ -155,9 +157,11 @@ These are Meguri's own (R734, R1959, `sched/deck-options` O11) and take their wo
 
 No scenario: these texts are not core output. U232's String Catalog test compares the English value of every key in K2 to K6 with these tables, and U234's test of each picker compares its labels and their order with K5.
 
-## K10. The first version's page (Meguri, 2026-11-20)
+## K10. The native page (Meguri, 2026-11-20)
 
-The page of `sched/deck-options` O17 (`docs/design/native-interface-contract.md` N20.9). Decided 2026-11-20 (option 6B): its row labels use Apple's title case over Anki's wording, so for these three options K3's English is not shown on this page; K3 stays for the Advanced page. These texts are Meguri's.
+The page of `sched/deck-options` O17 (`docs/design/native-interface-contract.md` N20.9). Decided 2026-11-20 (option 6B): its row labels use Apple's title case over Anki's wording, so for these three options K3's English is not shown on the main page. These texts are Meguri's.
+
+Changed 2026-11-29 (the owner's chat picks "1B 2C 3B 4A", N20.9; `sched/deck-options` O17): the main page keeps K10's title case. The sub-pages show K2's section names as their titles, K3's option names in K3's sentence case, and K5's choice labels; a choice page's title is the option's K3 name. The main page's section rows show K2's names. The new texts are in the tables after the 2026-11-25 ones.
 
 | Key | English | Shown |
 |---|---|---|
@@ -170,8 +174,8 @@ The page of `sched/deck-options` O17 (`docs/design/native-interface-contract.md`
 | `deckOptions.v1.section.memory` | Memory | section header |
 | `deckOptions.v1.desiredRetention` | Desired Retention | row |
 | `deckOptions.v1.desiredRetentionFooter` | How likely you are to remember a card when it comes back. | Memory's footer |
-| `deckOptions.v1.ownLimits` | This deck has its own limits, which stay in force. | Daily Limits' footer, when the deck holds its own limit (O17.1) |
-| `deckOptions.v1.ownRetention` | This deck has its own desired retention, which stays in force. | added to Memory's footer, when the deck holds its own desired retention |
+| `deckOptions.v1.ownLimits` | withdrawn 2026-11-29 (O17.1): not in the catalog, not shown, the key not reused | (was Daily Limits' footer) |
+| `deckOptions.v1.ownRetention` | withdrawn 2026-11-29 (O17.1): not in the catalog, not shown, the key not reused | (was added to Memory's footer) |
 | `deckOptions.v1.save` | Save | the confirmation button |
 
 - The preset menu's items keep K6's `deckOptions.preset.usedBy`.
@@ -179,8 +183,8 @@ The page of `sched/deck-options` O17 (`docs/design/native-interface-contract.md`
 
 | Key | English |
 |---|---|
-| `deckOptions.disclosure.advanced` | Advanced |
-| `deckOptions.displayOrder.footer` | Gathering chooses which new cards enter the daily limit. Sorting sets the order in which they appear. |
+| `deckOptions.disclosure.advanced` | withdrawn (left the catalog 2026-11-27): not shown, the key not reused |
+| `deckOptions.displayOrder.footer` | withdrawn (removed by the owner 2026-11-27): not in the catalog, not shown, the key not reused |
 | `deckOptions.preset.new` | New Preset… |
 | `deckOptions.preset.newTitle` | New Preset |
 | `deckOptions.preset.name` | Name |
@@ -191,3 +195,98 @@ The page of `sched/deck-options` O17 (`docs/design/native-interface-contract.md`
 
 - Cancel reuses `deckOptions.cancel`. These entries follow the catalog's current English localization and fallback support; no translated language is introduced by this extension.
 - The Discard prompt uses the editor's "Discard changes?", Discard and Keep Editing (`editor/editing-strings`).
+- Changed 2026-11-29: Display Order is now its own sub-page (O17.6), not a part of a disclosure. It has no footer.
+
+Added 2026-11-29 (O17). Plural entries follow K1: **one** for exactly 1, **other** for every other value.
+
+Scope of the three rows a deck can override (O17.5). `%@` is the selected preset's value, written as the row writes it.
+
+| Key | English | Shown |
+|---|---|---|
+| `deckOptions.scope.preset` | Preset value | caption: the row shows the preset's value |
+| `deckOptions.scope.thisDeck` | This deck only | caption: a This-deck value equal to the preset's |
+| `deckOptions.scope.thisDeck.differs` | This deck only · preset is %@ | caption: a This-deck value that differs from the preset's |
+| `deckOptions.scope.todayOnly` | Today only | caption: an active Today-only limit equal to the preset's |
+| `deckOptions.scope.todayOnly.differs` | Today only · preset is %@ | caption: an active Today-only limit that differs from the preset's |
+| `deckOptions.scope.usePreset` | Use Preset Value (%@) | menu item |
+| `deckOptions.scope.useThisDeck` | This deck only | menu item |
+
+Status rows, the preset footer and Save (O17.1, O17.7).
+
+| Key | English | Shown |
+|---|---|---|
+| `deckOptions.preset.missing` | This deck’s preset is missing. Saving gives it the selected preset. | added to the preset footer when `preset_missing` holds |
+| `deckOptions.blocked.errors` | Correct the errors to save. | save unavailable: an O4 error in the draft |
+| `deckOptions.blocked.sync` | Waiting for sync to finish. | save unavailable: sync running |
+| `deckOptions.blocked.collection` | Waiting for the collection to be ready. | save unavailable: the collection not ready |
+| `deckOptions.blocked.review` | Waiting for the review to end. | save unavailable: a review in progress |
+| `deckOptions.blocked.undo` | Waiting for Undo to finish. | save unavailable: Undo running |
+| `deckOptions.blocked.export` | Waiting for the export to finish. | save unavailable: an export running |
+| `deckOptions.blocked.transfer` | Waiting for the transfer to finish. | save unavailable: a transfer running |
+| `deckOptions.blocked.otherChange` | Waiting for another change to finish. | save unavailable: any other collection work |
+| `deckOptions.changed.title` | These options were changed elsewhere. | changed-elsewhere row |
+| `deckOptions.changed.reload` | Reload | its button |
+| `deckOptions.changed.keepEditing` | Keep Editing | its button |
+| `deckOptions.saveFailed.invalid` | Some options are not valid, so nothing was saved. | alert: a refusal with no issue on a shown row |
+
+Section row summaries (O17.1).
+
+| Key | English | Arguments |
+|---|---|---|
+| `deckOptions.summary.on` | On | |
+| `deckOptions.summary.off` | Off | |
+| `deckOptions.summary.some` | Some | |
+| `deckOptions.summary.none` | None | |
+| `deckOptions.summary.days` | `%2$@ days` / one: `%2$@ day` | `%1$lld` the number of days, which chooses the form and is not shown; `%2$@` that number in the locale's integer format with grouping (K6's convention) |
+| `deckOptions.summary.hasError` | Contains an error | VoiceOver value of a section row with an error |
+
+Sub-pages (O17.6).
+
+| Key | English | Shown |
+|---|---|---|
+| `deckOptions.global` | Global | secondary text after a global option's label |
+| `deckOptions.option.loadBalancer` | Load balancer | the Load balancer toggle (K3 has no name for it) |
+| `deckOptions.seconds.off` | Off | placeholder of an Auto Advance time of 0 |
+| `deckOptions.ignoreDate` | Date | the ignore date's date picker |
+| `deckOptions.ignoreCount` | `%1$@ of %3$@ cards included` / one: `%1$@ of %3$@ card included` | the count line; `%1$@` `included` and `%3$@` `total` (O2 item 7) in the locale's integer format with grouping; `%2$lld` `total`, which chooses the form and is not shown |
+| `deckOptions.insertOrder.footer` | When you save a new insertion order, the new cards of every deck that uses this preset are sorted again. | New Cards, under Insertion order (R744) |
+| `deckOptions.burying.footer` | Siblings are other cards made from the same note. A buried sibling returns the next day. | Burying's footer |
+
+Issues of `sched/deck-options` O4 that the sub-pages add. `%@` is the issue's `token`.
+
+| Key | English | Code |
+|---|---|---|
+| `deckOptions.issue.stepMalformed` | “%@” is not a step. Use a whole number with s, m, h or d, such as 10m. | `step_malformed` |
+| `deckOptions.issue.stepZero` | “%@” is not a step: a step can’t be zero. | `step_zero` |
+| `deckOptions.issue.stepNegative` | “%@” is not a step: a step can’t be negative. | `step_negative` |
+| `deckOptions.issue.stepTooLong` | “%@” is too long for a step. | `step_too_long` |
+| `deckOptions.issue.stepsOneDayOrMore` | A step of a day or more keeps the card in learning until a later day. | `steps_one_day_or_more` |
+| `deckOptions.issue.maxIntervalShort` | A short maximum interval brings cards back more often than needed. | `max_interval_short`, warning |
+| `deckOptions.issue.maxIntervalShort.strong` | A maximum interval this short brings cards back much more often than needed. | `max_interval_short`, strong_warning |
+| `deckOptions.issue.invalidDate` | Choose a valid date. | `invalid_date` |
+| `deckOptions.issue.dateInFuture` | Choose today or an earlier date. | `date_in_future` |
+| `deckOptions.issue.invalidChoice` | Choose one of the listed options. | `invalid_choice` |
+
+Help for the four new choice rows (O17.6): an intro, then one line per choice.
+
+| Key | English |
+|---|---|
+| `deckOptions.help.insertOrder` | Sets the order that new cards get when they are added. |
+| `deckOptions.help.insertOrder.sequential` | New cards keep the order in which they were added. |
+| `deckOptions.help.insertOrder.random` | New cards are put in a random order. |
+| `deckOptions.help.leechAction` | Sets what happens to a card once you have forgotten it as many times as the leech threshold. |
+| `deckOptions.help.leechAction.suspend` | Tags the note as a leech and suspends the card, so it leaves your reviews. |
+| `deckOptions.help.leechAction.tagOnly` | Tags the note as a leech and keeps the card in your reviews. |
+| `deckOptions.help.questionAction` | Sets what happens when the time to show the question is up. |
+| `deckOptions.help.questionAction.showAnswer` | Turns the card over to its answer. |
+| `deckOptions.help.questionAction.showReminder` | Shows a reminder and waits for you. |
+| `deckOptions.help.answerAction` | Sets what happens when the time to show the answer is up. |
+| `deckOptions.help.answerAction.buryCard` | Buries the card until tomorrow and moves to the next card. |
+| `deckOptions.help.answerAction.answerAgain` | Answers Again and moves to the next card. |
+| `deckOptions.help.answerAction.answerGood` | Answers Good and moves to the next card. |
+| `deckOptions.help.answerAction.answerHard` | Answers Hard and moves to the next card. |
+| `deckOptions.help.answerAction.showReminder` | Shows a reminder and waits for you to answer. |
+
+Withdrawn 2026-11-29, not in the catalog and never reused: `deckOptions.v1.ownLimits`, `deckOptions.v1.ownRetention` (the "own value" footers; the scope captions replace them), `deckOptions.disclosure.advanced` (the disclosure's label, out of the catalog since 2026-11-27), `deckOptions.displayOrder.footer` (the Display Order footer, removed by the owner 2026-11-27), `deckOptions.disclosure.expanded` and `deckOptions.disclosure.collapsed` (the disclosure's state texts of 2026-11-27; the page has no disclosure).
+
+- Test (K9's): U232's String Catalog test also compares the English of every K10 key, both plural forms included, with these tables, and checks that no withdrawn key is in the catalog.

@@ -25,21 +25,17 @@ import Testing
             "deckOptions.v1.reviewsPerDay": "Maximum Reviews per Day", "deckOptions.v1.section.memory": "Memory",
             "deckOptions.v1.desiredRetention": "Desired Retention",
             "deckOptions.v1.desiredRetentionFooter": "How likely you are to remember a card when it comes back.",
-            "deckOptions.v1.ownLimits": "This deck has its own limits, which stay in force.",
-            "deckOptions.v1.ownRetention": "This deck has its own desired retention, which stays in force.",
             "deckOptions.v1.save": "Save", "deckOptions.discard.title": "Discard changes?",
             "deckOptions.discard.discard": "Discard", "deckOptions.discard.keepEditing": "Keep Editing",
         ]
         for (key, value) in expected {
             #expect(bundle.localizedString(forKey: key, value: "missing", table: nil) == value, "\(key)")
         }
-        #expect(DeckOptionsStrings.memoryFooter(ownRetention: true, locale: english)
-            == "How likely you are to remember a card when it comes back. This deck has its own desired retention, which stays in force.")
         #expect(DeckOptionsStrings.path("Languages::Japanese::Kanji") == "Languages › Japanese › Kanji")
     }
 
     @Test func displayOrderLabelsAndChoiceMappingMatchK3AndK5() {
-        let lists: [(DeckOptionsDisplayOrder, [Int32], [String])] = [
+        let lists: [(DeckOptionsPageRow, [Int32], [String])] = [
             (.newGatherPriority, [0, 5, 1, 2, 3, 4],
              ["Deck", "Deck, then random notes", "Ascending position", "Descending position", "Random notes", "Random cards"]),
             (.newSortOrder, [0, 1, 2, 3, 4],
@@ -51,7 +47,7 @@ import Testing
               "Easy cards first", "Difficult cards first", "Ascending retrievability", "Descending retrievability",
               "Relative overdueness", "Random", "Order added", "Latest added first"]),
         ]
-        #expect(lists.map { $0.0 } == DeckOptionsDisplayOrder.allCases)
+        #expect(lists.map { $0.0 } == DeckOptionsSection.displayOrder.rows)
         for (row, values, expected) in lists {
             let labels = values.map { value in
                 DeckOptionsStrings.bundle.localizedString(forKey: DeckOptionsStrings.choiceCatalogKey(row, value: value),
@@ -71,8 +67,10 @@ import Testing
         for (key, text) in expected {
             #expect(DeckOptionsStrings.bundle.localizedString(forKey: key, value: "missing", table: nil) == text)
         }
-        // N20.9 (changed 2026-11-27): the Advanced wrapper and the gathering footer are gone.
-        for key in ["deckOptions.disclosure.advanced", "deckOptions.displayOrder.footer"] {
+        // N20.9 (changed 2026-11-27 and 2026-11-29): the disclosure, its wrapper, the gathering
+        // footer and the "own value" footers are gone.
+        for key in ["deckOptions.disclosure.advanced", "deckOptions.displayOrder.footer", "deckOptions.disclosure.expanded",
+                    "deckOptions.disclosure.collapsed", "deckOptions.v1.ownLimits", "deckOptions.v1.ownRetention"] {
             #expect(DeckOptionsStrings.bundle.localizedString(forKey: key, value: "missing", table: nil) == "missing", "\(key)")
         }
     }
@@ -82,7 +80,7 @@ import Testing
     @Test func displayOrderHelpCoversEveryChoiceOfEveryRow() {
         let bundle = DeckOptionsStrings.bundle
         func text(_ key: String) -> String { bundle.localizedString(forKey: key, value: "missing", table: nil) }
-        let intros: [DeckOptionsDisplayOrder: String] = [
+        let intros: [DeckOptionsPageRow: String] = [
             .newGatherPriority: "Sets which new cards go into the daily limit. Cards added earlier usually have a lower position.",
             .newSortOrder: "Sets the order in which the gathered new cards appear.",
             .newMix: "Sets where new cards appear among the reviews. Interday learning cards count as reviews here.",
@@ -90,7 +88,7 @@ import Testing
                 + "This option sets where these cards appear among the reviews.",
             .reviewOrder: "Sets the order of the reviews. Interday learning cards use the same order.",
         ]
-        let lines: [(DeckOptionsDisplayOrder, [Int32: String])] = [
+        let lines: [(DeckOptionsPageRow, [Int32: String])] = [
             (.newGatherPriority, [
                 0: "Takes one deck at a time, in deck list order. In each deck, the lowest position comes first.",
                 5: "Takes one deck at a time, in deck list order. In each deck, the notes are in random order.",
@@ -127,7 +125,7 @@ import Testing
                 9: "Shows the cards of the oldest notes first.",
                 10: "Shows the cards of the newest notes first."]),
         ]
-        #expect(lines.map { $0.0 } == DeckOptionsDisplayOrder.allCases)
+        #expect(lines.map { $0.0 } == DeckOptionsSection.displayOrder.rows)
         for (row, explanations) in lines {
             #expect(text(DeckOptionsStrings.helpIntroKey(row)) == intros[row], "\(row)")
             for (value, explanation) in explanations {
@@ -151,5 +149,81 @@ import Testing
             severity: .warning, params: ["expected": "500"])
         #expect(DeckOptionsStrings.issue(reviews, range: nil, locale: english)
             == "Use 500 or more reviews per day to keep up with your new cards.")
+    }
+
+    /// K10 (2026-11-29): the scope captions, status rows, summaries and the section pages' texts.
+    @Test func redesignTextsAreK10sAndTheSectionPagesUseK2K3AndK5() {
+        func text(_ key: String) -> String { DeckOptionsStrings.bundle.localizedString(forKey: key, value: "missing", table: nil) }
+        #expect(DeckOptionsStrings.scopeCaption(.preset, value: 20, presetValue: 20, kind: .integer, locale: english) == "Preset value")
+        #expect(DeckOptionsStrings.scopeCaption(.thisDeck, value: 20, presetValue: 20, kind: .integer, locale: english) == "This deck only")
+        #expect(DeckOptionsStrings.scopeCaption(.thisDeck, value: 5, presetValue: 1234, kind: .integer, locale: english)
+            == "This deck only · preset is 1,234")
+        #expect(DeckOptionsStrings.scopeCaption(.todayOnly, value: 50, presetValue: 20, kind: .integer, locale: english)
+            == "Today only · preset is 20")
+        #expect(DeckOptionsStrings.scopeCaption(.thisDeck, value: 0.85, presetValue: 0.9, kind: .percent, locale: english)
+            == "This deck only · preset is 90%")
+        #expect(DeckOptionsStrings.usePreset(20, kind: .integer, locale: english) == "Use Preset Value (20)")
+        #expect(text("deckOptions.scope.useThisDeck") == "This deck only")
+        let blockers: [DeckOptionsSaveBlocker: String] = [.errors: "Correct the errors to save.", .sync: "Waiting for sync to finish.",
+            .collection: "Waiting for the collection to be ready.", .review: "Waiting for the review to end.",
+            .undo: "Waiting for Undo to finish.", .export: "Waiting for the export to finish.",
+            .transfer: "Waiting for the transfer to finish.", .otherChange: "Waiting for another change to finish."]
+        for (blocker, line) in blockers { #expect(DeckOptionsStrings.blocker(blocker, locale: english) == line) }
+        let plain = ["deckOptions.scope.preset": "Preset value", "deckOptions.scope.todayOnly": "Today only",
+            "deckOptions.changed.reload": "Reload", "deckOptions.changed.keepEditing": "Keep Editing",
+            "deckOptions.saveFailed.invalid": "Some options are not valid, so nothing was saved.",
+            "deckOptions.summary.on": "On", "deckOptions.summary.off": "Off", "deckOptions.summary.some": "Some",
+            "deckOptions.summary.none": "None", "deckOptions.summary.hasError": "Contains an error", "deckOptions.global": "Global",
+            "deckOptions.seconds.off": "Off", "deckOptions.ignoreDate": "Date",
+            "deckOptions.insertOrder.footer": "When you save a new insertion order, the new cards of every deck that uses this preset are sorted again.",
+            "deckOptions.burying.footer": "Siblings are other cards made from the same note. A buried sibling returns the next day.",
+            "deckOptions.issue.stepsOneDayOrMore": "A step of a day or more keeps the card in learning until a later day.",
+            "deckOptions.issue.maxIntervalShort": "A short maximum interval brings cards back more often than needed.",
+            "deckOptions.issue.maxIntervalShort.strong": "A maximum interval this short brings cards back much more often than needed.",
+            "deckOptions.issue.invalidDate": "Choose a valid date.", "deckOptions.issue.dateInFuture": "Choose today or an earlier date.",
+            "deckOptions.issue.invalidChoice": "Choose one of the listed options."]
+        for (key, value) in plain { #expect(text(key) == value, "\(key)") }
+        let zero = DeckOptionsPageIssue(row: .relearnSteps, preset: 1, code: .stepZero, severity: .error, params: ["token": "0m"])
+        let negative = DeckOptionsPageIssue(row: .relearnSteps, preset: 1, code: .stepNegative, severity: .error, params: ["token": "-5"])
+        let long = DeckOptionsPageIssue(row: .relearnSteps, preset: 1, code: .stepTooLong, severity: .error, params: ["token": "99999999d"])
+        #expect(DeckOptionsStrings.issue(zero, range: nil, locale: english) == "“0m” is not a step: a step can’t be zero.")
+        #expect(DeckOptionsStrings.issue(negative, range: nil, locale: english) == "“-5” is not a step: a step can’t be negative.")
+        #expect(DeckOptionsStrings.issue(long, range: nil, locale: english) == "“99999999d” is too long for a step.")
+        #expect(text("deckOptions.changed.title") == "These options were changed elsewhere.")
+        #expect(text("deckOptions.preset.missing") == "This deck’s preset is missing. Saving gives it the selected preset.")
+        #expect(DeckOptionsStrings.ignoreCount(.init(included: 1200, total: 4000, warning: false), locale: english)
+            == "1,200 of 4,000 cards included")
+        #expect(DeckOptionsStrings.ignoreCount(.init(included: 1, total: 1, warning: false), locale: english) == "1 of 1 card included")
+        func days(_ count: Int) -> String {
+            String(localized: "deckOptions.summary.days", defaultValue: "\(count) \(count.formatted(.number.locale(english)))",
+                   bundle: DeckOptionsStrings.bundle, locale: english)
+        }
+        #expect(days(1) == "1 day" && days(36500) == "36,500 days")
+        let sections: [DeckOptionsSection: String] = [.newCards: "New Cards", .lapses: "Lapses", .displayOrder: "Display Order",
+            .burying: "Burying", .audio: "Audio", .autoAdvance: "Auto Advance", .advanced: "Advanced"]
+        for (section, name) in sections { #expect(text("deckOptions.section." + section.rawValue) == name) }
+        // Every option and choice of the section pages has its name, and every choice row its help.
+        for section in DeckOptionsSection.allCases {
+            for row in section.rows {
+                #expect(text(DeckOptionsStrings.optionCatalogKey(row)) != "missing", "\(row)")
+            }
+        }
+        #expect(text("deckOptions.option.disableAutoplay") == "Don’t play audio automatically")
+        #expect(text("deckOptions.option.loadBalancer") == "Load balancer")
+        let choices: [DeckOptionsPageRow: [Int32: String]] = [
+            .insertOrder: [0: "Sequential (oldest cards first)", 1: "Random"], .leechAction: [0: "Suspend Card", 1: "Tag Only"],
+            .questionAction: [0: "Show Answer", 1: "Show Reminder"],
+            .answerAction: [0: "Bury Card", 1: "Answer Again", 2: "Answer Good", 3: "Answer Hard", 4: "Show Reminder"],
+        ]
+        for (row, labels) in choices {
+            #expect(text(DeckOptionsStrings.helpIntroKey(row)) != "missing", "\(row)")
+            for (value, label) in labels {
+                #expect(text(DeckOptionsStrings.choiceCatalogKey(row, value: value)) == label)
+                #expect(DeckOptionsStrings.helpChoiceKey(row, value: value).map(text).map { $0 != "missing" } == true, "\(row) \(value)")
+            }
+        }
+        let steps = DeckOptionsPageIssue(row: .learnSteps, preset: 1, code: .stepMalformed, severity: .error, params: ["token": "5x"])
+        #expect(DeckOptionsStrings.issue(steps, range: nil, locale: english)
+            == "“5x” is not a step. Use a whole number with s, m, h or d, such as 10m.")
     }
 }

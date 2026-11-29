@@ -1,5 +1,6 @@
 //! U49 transactions on real storage and the real scheduler memory path.
 mod common;
+mod session_support;
 use meguri_engine::{
     EngineError, OpSource, OpSpec, UndoScope, deck_config, decks, sched::deck_options as options, tags::RunOptions,
 };
@@ -772,7 +773,19 @@ fn page_save_changes_only_the_shown_preset_value_and_keeps_every_deck_value() {
     assert_eq!(d.base.deck_values[&Field::DeckDesiredRetention], Value::Number(f64::from(0.85f32)));
     d.edit(Some(1), Field::NewPerDay, Value::Number(15.)).unwrap();
     assert!(d.has_changes());
-    assert!(d.validate(&d.base.today_date.clone()).is_empty());
+    // O4.3 with the values in force: the active Today-only 10 new cards
+    // against the This-deck 50 reviews (the Today-only 70 is not active).
+    let issues = d.validate(&d.base.today_date.clone());
+    assert_eq!(
+        issues
+            .into_iter()
+            .map(|i| (i.code, i.params.get("expected").cloned()))
+            .collect::<Vec<_>>(),
+        [(
+            meguri_sched::options::Code::ReviewsBelowTenTimesNew,
+            Some("100".to_string())
+        )]
+    );
     let saved = options::save(&h.collection, d, &Default::default()).unwrap();
     assert_eq!(saved.undo.as_ref().unwrap().name, "Deck Options");
     assert!(saved.changes.decks.is_empty());
@@ -867,7 +880,7 @@ fn page_edit_of_a_shared_preset_writes_one_preset_row_for_every_deck() {
     }
 }
 #[test]
-fn page_validation_refuses_out_of_range_values_and_ignores_kept_deck_values_in_warnings() {
+fn page_validation_refuses_out_of_range_values_and_warns_with_the_kept_deck_values_in_force() {
     use meguri_sched::options::{Code, Severity};
     let h = common::fresh();
     let before = dump(&h);
@@ -890,15 +903,43 @@ fn page_validation_refuses_out_of_range_values_and_ignores_kept_deck_values_in_w
         Err(EngineError::DeckOptionsInvalid(_))
     ));
     assert_eq!(dump(&h), before);
-    // O17.1: the deck's own values play no part in the page's warnings.
+    // O17.1, O4.3: the page shows the values in force, so the kept This-deck
+    // limit of 50 (10 x 50 = 500 > 200 reviews) and the kept deck desired
+    // retention of 0.75 give the warnings, on the page draft as on the full one.
     set_deck(&h, DeckId(1), |n| {
         n.new_limit = Some(50);
         n.desired_retention = Some(0.75);
     });
-    let codes = |d: &options::Draft| d.validate(&today).into_iter().map(|i| i.code).collect::<Vec<_>>();
-    let full = codes(&draft(&h, DeckId(1)));
-    assert!(full.contains(&Code::ReviewsBelowTenTimesNew) && full.contains(&Code::RetentionLow));
-    assert!(codes(&page_draft(&h, DeckId(1))).is_empty());
+    let issues = |d: &options::Draft| {
+        d.validate(&today)
+            .into_iter()
+            .map(|i| (i.code, i.severity, i.params.get("expected").cloned()))
+            .collect::<Vec<_>>()
+    };
+    let expected = vec![
+        (
+            Code::ReviewsBelowTenTimesNew,
+            Severity::Warning,
+            Some("500".to_string()),
+        ),
+        (Code::RetentionLow, Severity::Warning, None),
+    ];
+    assert_eq!(issues(&draft(&h, DeckId(1))), expected);
+    assert_eq!(issues(&page_draft(&h, DeckId(1))), expected);
+    // A kept Today-only limit that is not active today is none in the draft
+    // (O14.3), so the This-deck limit below it is the one in force: no warning.
+    h.clock.step_ms(3 * 86400000);
+    let day = h.collection.today().unwrap();
+    set_deck(&h, DeckId(1), move |n| {
+        n.new_limit = None;
+        n.desired_retention = None;
+        n.new_limit_today = Some(DayLimit::new(50, day - 1));
+        n.review_limit_today = Some(DayLimit::new(5, day - 2));
+    });
+    let d = page_draft(&h, DeckId(1));
+    assert_eq!(d.deck_values[&Field::NewLimitToday], Value::None);
+    assert_eq!(d.deck_values[&Field::ReviewLimitToday], Value::None);
+    assert!(issues(&d).is_empty());
 }
 #[test]
 fn untouched_page_writes_nothing_and_an_edit_after_keep_writes_the_value() {
@@ -920,4 +961,83 @@ fn untouched_page_writes_nothing_and_an_edit_after_keep_writes_the_value() {
     assert!(!d.kept.contains(&Field::NewLimit));
     options::save(&h.collection, d, &Default::default()).unwrap();
     assert_eq!(normal(&h, DeckId(1)).new_limit, Some(9));
+}
+// Regression: Review sort order 11 ("descending retrievability",
+// `sched/presets#V4`) saved through the page's draft orders the reviews by
+// descending retrievability (`sched/orders#O4`), in the running session after
+// the save's rebuild (O15.2, `sched/review-session#C4`) and in a new session.
+#[test]
+fn page_save_of_descending_retrievability_reorders_the_running_and_the_next_session() {
+    use meguri_model::card_data::MemoryState;
+    let h = session_support::Harness::new(4);
+    h.clock.step_ms(30 * 86_400_000);
+    let today = h.collection.today().unwrap() as i32;
+    // (days before today the card is due, stability). Interval 10 and no
+    // `lrt`, so the elapsed time is 10 days plus that offset
+    // (`search/card-extractors#X5` step 2). Ascending due (order 0) shows the
+    // cards in this order; card 0 has the lowest retrievability.
+    let shape = [(3, 1.0f32), (2, 100.0), (1, 5.0), (0, 20.0)];
+    let cards = h.cards.clone();
+    h.collection
+        .run(
+            OpSpec::named("reviews with memory states", OpSource::Maintenance),
+            move |ctx| {
+                for (id, (before, stability)) in cards.iter().zip(shape) {
+                    let mut c = ctx.scope().card(*id)?.unwrap();
+                    c.card_type = CardType::Review;
+                    c.queue = CardQueue::Review;
+                    c.due = today - before;
+                    c.interval = 10;
+                    c.ease_factor = 2500;
+                    c.reps = 3;
+                    c.data.memory_state = Some(MemoryState {
+                        stability,
+                        difficulty: 5.0,
+                    });
+                    ctx.scope().put(&c)?;
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+    let ids = |head: &meguri_engine::session::Head| head.items.iter().map(|i| i.card_id).collect::<Vec<_>>();
+    let (session, _) = h.start();
+    let initial = ids(&h.review.head(session, 4).unwrap());
+    assert_eq!(initial, h.cards, "order 0: ascending due");
+    // R = (t / s x factor + 1)^-decay falls as t / s grows (X5 step 5), so
+    // descending retrievability is descending s / t.
+    let mut by_retrievability = h.cards.iter().copied().zip(shape).collect::<Vec<_>>();
+    by_retrievability.sort_by(|(_, (a_days, a_s)), (_, (b_days, b_s))| {
+        let ratio = |days: i32, s: f32| f64::from(s) / f64::from(10 + days);
+        ratio(*b_days, *b_s).total_cmp(&ratio(*a_days, *a_s))
+    });
+    let descending = by_retrievability.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+    assert_eq!(descending, [h.cards[1], h.cards[3], h.cards[2], h.cards[0]]);
+    // The page's save: every deck value kept, one preset edit.
+    let mut d = options::Draft::new(options::snapshot(&h.collection, DeckId(1)).unwrap());
+    for field in DECK_VALUES {
+        d.keep(field).unwrap();
+    }
+    d.edit(Some(d.selected), Field::ReviewOrder, Value::Number(11.))
+        .unwrap();
+    assert!(d.validate(&d.base.today_date.clone()).is_empty());
+    let saved = options::save(&h.collection, d, &Default::default()).unwrap();
+    assert_eq!(saved.changes.deck_configs.len(), 1);
+    let stored = h
+        .collection
+        .reader(ReaderRole::Query)
+        .unwrap()
+        .deck_config(DeckConfigId(1))
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.config.review_order, 11);
+    h.settle();
+    // C4: the shown card (card 0) stays first; the others follow the new order.
+    let running = ids(&h.review.head(session, 4).unwrap());
+    let mut expected = vec![h.cards[0]];
+    expected.extend(descending.iter().copied().filter(|id| *id != h.cards[0]));
+    assert_eq!(running, expected);
+    h.review.end(session).unwrap();
+    let (next, _) = h.start();
+    assert_eq!(ids(&h.review.head(next, 4).unwrap()), descending);
 }
