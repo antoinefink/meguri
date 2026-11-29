@@ -157,7 +157,8 @@ public final class FieldEditorHost: NSObject, WKNavigationDelegate, AddNoteField
         acceptsOcclusionImageInput && maskEditorVisible && occlusionImage.image != nil &&
             !occlusionImage.busy && !occlusionImage.replacing
     }
-    /// Option B applies only to macOS Add/Edit; Browse keeps its legacy switch.
+    /// Option B applies only to macOS Add/Edit. Mac Browse edits masks in its
+    /// Preview (`editsMasksInPreview`); touch keeps the legacy switch.
     var usesOcclusionForm: Bool {
         #if os(macOS)
         !browsing && draft.occlusionRoles != nil
@@ -174,6 +175,8 @@ public final class FieldEditorHost: NSObject, WKNavigationDelegate, AddNoteField
         false
         #endif
     }
+    /// Mac Browse's pencil is on: the Preview shows the mask canvas.
+    public var editingMasksInPreview: Bool { editsMasksInPreview && draft.showsMaskEditor }
     /// The field page stays shown and focusable while the canvas is live.
     var keepsFieldsBesideMasks: Bool { usesOcclusionForm || editsMasksInPreview }
     /// The legacy switch: showing the masks hides the fields.

@@ -109,8 +109,7 @@ public final class BrowseInspectorNote {
     public var card: NoteCard? { cards.indices.contains(cardIndex) ? cards[cardIndex] : nil }
     /// Image occlusion: mask number n makes the card of ordinal n − 1.
     public func cardIndex(forOcclusionNumber number: Int) -> Int? {
-        guard number > 0 else { return nil }
-        return cards.firstIndex { Int($0.ord) + 1 == number }
+        cards.firstIndex { Int($0.ord) + 1 == number }
     }
     /// The mask number of the card the preview shows.
     public var occlusionNumber: Int? { card.map { Int($0.ord) + 1 } }

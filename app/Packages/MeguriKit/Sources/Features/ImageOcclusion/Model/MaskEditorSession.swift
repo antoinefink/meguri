@@ -193,9 +193,8 @@ enum MaskAlignment: String, CaseIterable {
     /// The card of mask number `number`: every numbered mask with that number,
     /// a group included. An unknown number leaves the selection as it is.
     public func select(number: Int) {
-        let ids = document.shapes.filter { !$0.isLabel && Int($0.data.number) == number && number > 0 }.map(\.id)
-        guard !ids.isEmpty else { return }
-        selection = Set(ids)
+        guard number > 0, let shape = document.shapes.first(where: { !$0.isLabel && Int($0.data.number) == number }) else { return }
+        selection = Set(document.item(containing: shape.id))
     }
     /// The one card number the selection's masks share; nil when nothing is
     /// selected, a label is selected or the masks make different cards.

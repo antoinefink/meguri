@@ -26,7 +26,7 @@ struct BrowseNoteTab: View {
     private var inspector: BrowseInspector { model.inspector }
     private var host: FieldEditorHost? { note.runtime as? FieldEditorHost }
     /// N21.4 (2026-11-29): the Preview shows the mask canvas (the pencil is on).
-    private var editingMasks: Bool { host?.editsMasksInPreview == true && host?.draft.showsMaskEditor == true }
+    private var editingMasks: Bool { host?.editingMasksInPreview == true }
     /// The card part's minimum: while masks are edited, room for the tool row
     /// and the canvas, leaving the editor its own minimum.
     private var cardMinimum: CGFloat {
@@ -66,11 +66,9 @@ struct BrowseNoteTab: View {
                         selectionRows
                         Divider().padding(.horizontal)
                         fields
-                        if host?.maskEditorVisible != true || host?.editsMasksInPreview == true {
-                            emptyFieldsRow
-                            Divider().padding(.horizontal)
-                            tagsSection
-                        }
+                        emptyFieldsRow
+                        Divider().padding(.horizontal)
+                        tagsSection
                         if let failure = note.saveFailure { saveFailure(failure) }
                     }
                 }
@@ -195,15 +193,12 @@ struct BrowseNoteTab: View {
 
     @ViewBuilder private var fields: some View {
         if let host {
-            // An image occlusion note's masks show in the Preview (N21.4): here only its fields.
             OcclusionNoteEditor(host: host, part: host.editsMasksInPreview ? .fields : .whole)
                 // The page, not the note: the next note opens in the same web view.
                 .id(ObjectIdentifier(host.webView))
                 // As tall as its fields: the page never scrolls, the pane does.
                 .frame(maxWidth: .infinity)
-                .frame(height: host.maskEditorVisible && !host.editsMasksInPreview
-                       ? max(BrowseInspectorMetrics.editorMinimum, visible.height)
-                       : max(BrowseInspectorMetrics.fieldsMinimum, host.contentHeight))
+                .frame(height: max(BrowseInspectorMetrics.fieldsMinimum, host.contentHeight))
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.content)).minY } action: { fieldsTop = $0 }
         }
     }
@@ -285,7 +280,7 @@ struct BrowsePreviewSection: View {
     private var host: FieldEditorHost? { note.runtime as? FieldEditorHost }
     /// N21.4 (2026-11-29): the pencil is offered for an image occlusion note.
     private var offersMasks: Bool { host?.editsMasksInPreview == true }
-    private var editingMasks: Bool { offersMasks && host?.draft.showsMaskEditor == true }
+    private var editingMasks: Bool { host?.editingMasksInPreview == true }
 
     var body: some View {
         switch part {
@@ -396,7 +391,7 @@ struct BrowsePreviewSection: View {
         if !inspector.previewFolded, editingMasks, let host {
             OcclusionNoteEditor(host: host, part: .masks, cardNumber: note.occlusionNumber, showCardNumber: { number in
                 if let index = note.cardIndex(forOcclusionNumber: number) { inspector.showCard(index) }
-            }, focusRequest: 1, leave: { setEditingMasks(false) })
+            }, leave: { setEditingMasks(false) })
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if !inspector.previewFolded {
             Group {

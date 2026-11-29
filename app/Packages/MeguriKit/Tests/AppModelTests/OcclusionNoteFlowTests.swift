@@ -444,7 +444,6 @@ extension FieldEditorTests {
         try await host.flush(hold: false)
         #expect(draft.patch()?.fields == [2: "new header"])
         #expect(host.maskSession?.field == OcclusionFieldFlowTests.first && draft.values[0] == OcclusionFieldFlowTests.first)
-        // Outside Browse the Mac shows the Option B form, which never hides them either.
         host.browsing = false
         #expect(!host.editsMasksInPreview && host.usesOcclusionForm && !host.masksHideFields)
     }

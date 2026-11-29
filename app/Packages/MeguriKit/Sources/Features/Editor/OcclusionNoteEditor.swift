@@ -25,16 +25,12 @@ public struct OcclusionNoteEditor: View {
     /// show for a selected mask number (N21.4's counter link).
     let cardNumber: Int?
     let showCardNumber: ((Int) -> Void)?
-    /// `masks`: a new value focuses the canvas; `leave` turns the pencil off.
-    let focusRequest: Int
+    /// `masks`: Esc turns the pencil off through `leave`.
     let leave: (() -> Void)?
-    public init(host: FieldEditorHost) {
-        self.init(host: host, part: .whole)
-    }
-    public init(host: FieldEditorHost, part: Part, cardNumber: Int? = nil, showCardNumber: ((Int) -> Void)? = nil,
-                focusRequest: Int = 0, leave: (() -> Void)? = nil) {
+    public init(host: FieldEditorHost, part: Part = .whole, cardNumber: Int? = nil, showCardNumber: ((Int) -> Void)? = nil,
+                leave: (() -> Void)? = nil) {
         self.host = host; self.part = part; self.cardNumber = cardNumber; self.showCardNumber = showCardNumber
-        self.focusRequest = focusRequest; self.leave = leave
+        self.leave = leave
     }
     @State private var filePicker = false
     @State private var changeImage = false
@@ -82,10 +78,8 @@ public struct OcclusionNoteEditor: View {
     /// Mac Browse's Preview area while its pencil is on.
     private var masksArea: some View {
         Group {
-            if roles == nil {
-                Text(verbatim: IONoteText.noRoles)
-                    .padding().accessibilityIdentifier("io.editor.noRoles")
-            } else if let error = readingError, draft.noteID != nil, !session.startsNewMasks {
+            // Browse offers the pencil only for a note with image occlusion roles.
+            if let error = readingError, draft.noteID != nil, !session.startsNewMasks {
                 Text(verbatim: IONoteText.unreadableMasks(error, copying: false))
                     .padding().accessibilityIdentifier("io.editor.unreadable")
             } else {
@@ -227,10 +221,7 @@ public struct OcclusionNoteEditor: View {
                         .accessibilityHidden(!masksShown)
                 }
             }
-            if draft.occlusionAddRefused {
-                Text(verbatim: IONoteText.noOcclusions).padding()
-                    .accessibilityIdentifier("io.add.noOcclusions")
-            }
+            inlineAddRefusal
         }
     }
 
@@ -417,18 +408,10 @@ public struct OcclusionNoteEditor: View {
                 host.setHostField(value, at: roles.occlusions); session.startsNewMasks = false
             })
         #if os(macOS)
-        if host.usesOcclusionForm {
-            MaskEditorView(image: Image(decorative: image.pixels, scale: 1), imageSize: image.size,
-                occlusions: binding, isEditing: draft.noteID != nil, session: host.maskSession, layout: .form)
-        } else if host.editsMasksInPreview {
-            MaskEditorView(image: Image(decorative: image.pixels, scale: 1), imageSize: image.size,
-                occlusions: binding, isEditing: draft.noteID != nil, session: host.maskSession, layout: .preview,
-                changeImage: host.acceptsOcclusionImageInput && !session.busy ? { changeImage = true } : nil,
-                focusRequest: focusRequest)
-        } else {
-            MaskEditorView(image: Image(decorative: image.pixels, scale: 1), imageSize: image.size,
-                occlusions: binding, isEditing: draft.noteID != nil, session: host.maskSession)
-        }
+        let layout: MaskEditorLayout = host.usesOcclusionForm ? .form : host.editsMasksInPreview ? .preview : .standard
+        MaskEditorView(image: Image(decorative: image.pixels, scale: 1), imageSize: image.size,
+            occlusions: binding, isEditing: draft.noteID != nil, session: host.maskSession, layout: layout,
+            changeImage: layout == .preview && host.acceptsOcclusionImageInput && !session.busy ? { changeImage = true } : nil)
         #else
         MaskEditorView(image: Image(decorative: image.pixels, scale: 1), imageSize: image.size,
             occlusions: binding, isEditing: draft.noteID != nil, session: host.maskSession)

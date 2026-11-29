@@ -279,6 +279,13 @@ public final class BrowseInspector {
         guard turn == wanted else { return }
         // The same note (another of its cards, a new list or mode that keeps it): no save, no reopen.
         if let note, note.noteID == ids.note, note.runtime != nil {
+            #if os(macOS)
+            // N21.4: a row change leaves mask editing, also onto another card of
+            // this note. A new list that keeps the selection does not.
+            if note.draft.occlusionRoles != nil, let shownFor, shownFor.selection != selection.selection {
+                note.draft.showsMaskEditor = false
+            }
+            #endif
             await readDecksOnce()
             if let card = ids.card {
                 // Cards mode: the row's card.
@@ -591,7 +598,13 @@ public final class BrowseInspector {
         #if !os(macOS)
         if note.draft.occlusionRoles != nil { note.draft.showsMaskEditor = true; return }
         #endif
-        let first = note.draft.fields.indices.first { !note.draft.hiddenFields.contains($0) && !note.draft.hostFields.contains($0) } ?? 0
+        guard let first = note.draft.fields.indices.first(where: { !note.draft.hiddenFields.contains($0) && !note.draft.hostFields.contains($0) }) else {
+            // An image occlusion note whose text fields are all empty and folded
+            // away: its masks are what there is to edit (N21.4's pencil).
+            if note.draft.occlusionRoles != nil { previewFolded = false; note.draft.showsMaskEditor = true }
+            else { Task { try? await runtime.focusField(0) } }
+            return
+        }
         Task { try? await runtime.focusField(first) }
     }
 

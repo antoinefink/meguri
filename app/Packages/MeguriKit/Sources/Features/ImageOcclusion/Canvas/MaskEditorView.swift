@@ -25,7 +25,6 @@ public struct MaskEditorView: View {
     private let suppliedSession: MaskEditorSession?
     private let layout: MaskEditorLayout
     private let changeImage: (() -> Void)?
-    private let focusRequest: Int
     public init(image: Image, imageSize: CGSize, occlusions: Binding<String>, isEditing: Bool) {
         self.init(image: image, imageSize: imageSize, occlusions: occlusions, isEditing: isEditing, session: nil)
     }
@@ -34,14 +33,13 @@ public struct MaskEditorView: View {
     /// masks removes the view. A new image needs a new session/reference size.
     /// `layout` places macOS canvases beside live fields (`form`, `preview`);
     /// other callers and platforms retain the standard layout. `preview` lists
-    /// `changeImage` in its actions menu; a new `focusRequest` value focuses
-    /// the canvas.
+    /// `changeImage` in its actions menu and focuses the canvas when it appears.
     public init(image: Image, imageSize: CGSize, occlusions: Binding<String>, isEditing: Bool,
                 session: MaskEditorSession?, layout: MaskEditorLayout = .standard,
-                changeImage: (() -> Void)? = nil, focusRequest: Int = 0) {
+                changeImage: (() -> Void)? = nil) {
         self.image = image; self.imageSize = imageSize; self._occlusions = occlusions; self.isEditing = isEditing
         suppliedSession = session
-        self.layout = layout; self.changeImage = changeImage; self.focusRequest = focusRequest
+        self.layout = layout; self.changeImage = changeImage
     }
 
     public var body: some View {
@@ -49,7 +47,7 @@ public struct MaskEditorView: View {
             if let session = suppliedSession ?? retainedSession {
                 MaskEditorContent(image: image, imageSize: imageSize, isEditing: isEditing,
                                   occlusions: $occlusions, session: session, layout: layout,
-                                  changeImage: changeImage, focusRequest: focusRequest)
+                                  changeImage: changeImage)
                     .id(ObjectIdentifier(session))
             } else {
                 ProgressView()
@@ -71,7 +69,6 @@ private struct MaskEditorContent: View {
     @Bindable var session: MaskEditorSession
     let layout: MaskEditorLayout
     let changeImage: (() -> Void)?
-    let focusRequest: Int
     @State private var viewport = CanvasViewport()
     @State private var showInspector = false
     @State private var labelEdit: LabelEdit?
@@ -147,8 +144,8 @@ private struct MaskEditorContent: View {
             if !usesFormStyle || !enabled { canvasFocused = enabled }
         }
         .onChange(of: occlusions) { _, field in session.receive(field, isEditing: isEditing) }
-        // A host's request (Browse's pencil turned on), also when it mounts the canvas.
-        .onChange(of: focusRequest, initial: true) { _, request in if request > 0, isEnabled { canvasFocused = true } }
+        // Browse mounts this canvas when its pencil turns on (N21.4).
+        .onAppear { if layout == .preview, isEnabled { canvasFocused = true } }
         .inspector(isPresented: Binding(get: { !usesFormStyle && showInspector }, set: { showInspector = $0 })) { inspector }
         .sheet(item: $labelEdit, onDismiss: { canvasFocused = true }) { edit in
             TextLabelEditor(initial: edit.text, reject: session.rejectLabelBraces) { text in
@@ -261,12 +258,7 @@ private struct MaskEditorContent: View {
             }
             VStack {
                 HStack {
-                    Menu {
-                        ForEach(formTools) { tool in
-                            Button { chooseTool(tool) } label: { Label(ioString(tool.key), systemImage: tool.symbol) }
-                                .accessibilityIdentifier("io.tool.\(tool.rawValue)")
-                        }
-                    } label: { Label(ioString(session.tool.key), systemImage: session.tool.symbol) }
+                    formToolMenu
                     formFillPicker
                     Spacer()
                     historyButtons
@@ -287,6 +279,14 @@ private struct MaskEditorContent: View {
         }
         .pickerStyle(.segmented).labelsHidden().labelStyle(.iconOnly)
         .fixedSize(horizontal: true, vertical: false)
+    }
+    private var formToolMenu: some View {
+        Menu {
+            ForEach(formTools) { tool in
+                Button { chooseTool(tool) } label: { Label(ioString(tool.key), systemImage: tool.symbol) }
+                    .accessibilityIdentifier("io.tool.\(tool.rawValue)")
+            }
+        } label: { Label(ioString(session.tool.key), systemImage: session.tool.symbol) }
     }
     private var formFillPicker: some View {
         HStack {
@@ -316,8 +316,9 @@ private struct MaskEditorContent: View {
         }
     }
 
-    /// N21.4 (2026-11-29): one row under Browse's Preview header. History, the
-    /// card mode and Change Image wait in the actions menu.
+    /// N21.4 (2026-11-29): the tool row under Browse's Preview header, on one
+    /// row when it fits. History, the card mode and Change Image wait in the
+    /// actions menu.
     private var previewToolbar: some View {
         ViewThatFits(in: .horizontal) {
             HStack {
@@ -343,12 +344,7 @@ private struct MaskEditorContent: View {
             }
             VStack(alignment: .leading) {
                 HStack {
-                    Menu {
-                        ForEach(formTools) { tool in
-                            Button { chooseTool(tool) } label: { Label(ioString(tool.key), systemImage: tool.symbol) }
-                                .accessibilityIdentifier("io.tool.\(tool.rawValue)")
-                        }
-                    } label: { Label(ioString(session.tool.key), systemImage: session.tool.symbol) }
+                    formToolMenu
                     Spacer()
                     zoomMenu
                     previewActionsMenu
@@ -367,24 +363,14 @@ private struct MaskEditorContent: View {
             Divider()
             modeChoices
             Divider()
-            Button(ioString("io.command.selectAll"), action: session.selectAll).disabled(session.document.shapes.isEmpty)
-            Button(ioString("io.command.duplicate"), action: session.duplicate).disabled(session.selection.isEmpty)
-            Button(ioString("io.command.group"), action: session.group).disabled(!session.canGroup)
-            Button(ioString("io.command.ungroup"), action: session.ungroup).disabled(!session.canUngroup)
-            Menu(ioString("io.command.align")) {
-                ForEach(MaskAlignment.allCases, id: \.self) { alignment in
-                    Button(ioString(alignment.key)) { session.align(alignment) }
-                }
-            }.disabled(session.selection.isEmpty)
-            Button(ioString("io.command.closePolygon"), action: session.closePolygon).disabled(session.polygon.count < 3)
-            Toggle(ioString("io.command.translucent"), isOn: $translucent)
+            selectionCommands
             if let changeImage {
                 Divider()
                 Button(ioString("io.command.changeImage"), action: changeImage)
                     .accessibilityIdentifier("io.editor.changeImage")
             }
             Divider()
-            Button(ioString("io.command.delete"), role: .destructive, action: session.deleteSelection).disabled(session.selection.isEmpty)
+            deleteCommand
         } label: { Label(ioString("io.commands"), systemImage: "ellipsis.circle") }
         .accessibilityIdentifier("io.commands")
         .labelStyle(.iconOnly)
@@ -422,8 +408,8 @@ private struct MaskEditorContent: View {
                 .disabled(!session.canRedo).accessibilityIdentifier("io.command.redo")
         }.labelStyle(.iconOnly)
     }
-    private var actionsMenu: some View {
-        Menu {
+    /// The commands both actions menus list, Select All to Translucent Masks.
+    @ViewBuilder private var selectionCommands: some View {
             Button(ioString("io.command.selectAll"), action: session.selectAll).disabled(session.document.shapes.isEmpty)
             Button(ioString("io.command.duplicate"), action: session.duplicate).disabled(session.selection.isEmpty)
             Button(ioString("io.command.group"), action: session.group).disabled(!session.canGroup)
@@ -435,8 +421,15 @@ private struct MaskEditorContent: View {
             }.disabled(session.selection.isEmpty)
             Button(ioString("io.command.closePolygon"), action: session.closePolygon).disabled(session.polygon.count < 3)
             Toggle(ioString("io.command.translucent"), isOn: $translucent)
+    }
+    private var deleteCommand: some View {
+        Button(ioString("io.command.delete"), role: .destructive, action: session.deleteSelection).disabled(session.selection.isEmpty)
+    }
+    private var actionsMenu: some View {
+        Menu {
+            selectionCommands
             Divider()
-            Button(ioString("io.command.delete"), role: .destructive, action: session.deleteSelection).disabled(session.selection.isEmpty)
+            deleteCommand
         } label: { Label(ioString("io.commands"), systemImage: "ellipsis.circle") }
         .accessibilityIdentifier("io.commands")
         .labelStyle(.iconOnly)
