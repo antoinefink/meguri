@@ -130,6 +130,9 @@ public struct BrowseView: View {
             BrowseTouchFilterBar(model: model)
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        // Opened 1: beside the note page, ignore the trailing inset of the tab bar, which
+        // is on the other side of the note page, so the list fills its column.
+        .ignoresSafeArea(.container, edges: besideNote ? .trailing : [])
         .background { Color(uiColor: .systemGroupedBackground).ignoresSafeArea() }
         #endif
     }
