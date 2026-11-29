@@ -131,6 +131,8 @@ public final class BrowseInspector {
     @ObservationIgnored private var saving: Task<SaveOutcome, Never>?
     /// The selection the note shown was read for, to go back to when its save fails.
     @ObservationIgnored private var shownFor: (token: UInt64, revision: UInt64, selection: Set<Int>)?
+    /// The card of the row shown last (Cards mode), to tell a row change from a re-sort.
+    @ObservationIgnored private var shownRowCard: Int64?
     /// The mode the note shown was read in.
     @ObservationIgnored private var shownMode: BrowseMode = .cards
     /// A field page that shows no note now, kept to show the next one in.
@@ -277,12 +279,14 @@ public final class BrowseInspector {
             return
         }
         guard turn == wanted else { return }
+        let previousRowCard = shownRowCard
+        shownRowCard = ids.card
         // The same note (another of its cards, a new list or mode that keeps it): no save, no reopen.
         if let note, note.noteID == ids.note, note.runtime != nil {
             #if os(macOS)
             // N21.4: a row change leaves mask editing, also onto another card of
-            // this note. A new list that keeps the selection does not.
-            if note.draft.occlusionRoles != nil, let shownFor, shownFor.selection != selection.selection {
+            // this note. A new list or order that keeps the selected card does not.
+            if note.draft.occlusionRoles != nil, let card = ids.card, let previousRowCard, card != previousRowCard {
                 note.draft.showsMaskEditor = false
             }
             #endif

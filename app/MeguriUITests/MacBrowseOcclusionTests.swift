@@ -142,8 +142,12 @@ import XCTest
         XCTAssertTrue(wait { !viewport.exists }, "Esc leaves mask editing")
         XCTAssertTrue(element(app, "browse.inspector.preview.side").isEnabled)
 
-        // Saved: another row, then back.
-        try select(table.outlineRows.element(boundBy: 1))
+        // Saved: deselect (the inspector leaves and saves the note), then open it again.
+        try prepareInput()
+        XCUIElement.perform(withKeyModifiers: .command) {
+            table.outlineRows.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).click()
+        }
+        XCTAssertTrue(wait { !fields.exists }, "no row selected: the note is left")
         try select(table.outlineRows.element(boundBy: 0))
         XCTAssertTrue(shows(fields, headerText + " edited"), "the Header edit was saved: \(values(fields))")
         XCTAssertTrue(wait { tags.descendants(matching: .any).matching(NSPredicate(

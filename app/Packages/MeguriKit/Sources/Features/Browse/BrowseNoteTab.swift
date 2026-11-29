@@ -391,7 +391,7 @@ struct BrowsePreviewSection: View {
         if !inspector.previewFolded, editingMasks, let host {
             OcclusionNoteEditor(host: host, part: .masks, cardNumber: note.occlusionNumber, showCardNumber: { number in
                 if let index = note.cardIndex(forOcclusionNumber: number) { inspector.showCard(index) }
-            }, leave: { setEditingMasks(false) })
+            }, cardNumbers: Set(note.cards.map { Int($0.ord) + 1 }), leave: { setEditingMasks(false) })
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if !inspector.previewFolded {
             Group {

@@ -25,12 +25,15 @@ public struct OcclusionNoteEditor: View {
     /// show for a selected mask number (N21.4's counter link).
     let cardNumber: Int?
     let showCardNumber: ((Int) -> Void)?
+    /// `masks`: the mask numbers that have a card now (a new mask's card
+    /// exists only once its save has added it).
+    let cardNumbers: Set<Int>
     /// `masks`: Esc turns the pencil off through `leave`.
     let leave: (() -> Void)?
     public init(host: FieldEditorHost, part: Part = .whole, cardNumber: Int? = nil, showCardNumber: ((Int) -> Void)? = nil,
-                leave: (() -> Void)? = nil) {
+                cardNumbers: Set<Int> = [], leave: (() -> Void)? = nil) {
         self.host = host; self.part = part; self.cardNumber = cardNumber; self.showCardNumber = showCardNumber
-        self.leave = leave
+        self.cardNumbers = cardNumbers; self.leave = leave
     }
     @State private var filePicker = false
     @State private var changeImage = false
@@ -98,6 +101,11 @@ public struct OcclusionNoteEditor: View {
         }
         .onChange(of: host.maskSession?.selectedNumber) { _, number in
             guard let number, number != cardNumber else { return }
+            showCardNumber?(number)
+        }
+        // A new mask's card appears after its save: the counter follows then.
+        .onChange(of: cardNumbers) { _, numbers in
+            guard let number = host.maskSession?.selectedNumber, number != cardNumber, numbers.contains(number) else { return }
             showCardNumber?(number)
         }
         .onChange(of: cardNumber, initial: true) { _, number in
@@ -394,6 +402,13 @@ public struct OcclusionNoteEditor: View {
         } else if !host.usesOcclusionForm, !session.replacing, draft.noteID != nil || roles.map({ !draft.values[$0.image].isEmpty }) == true {
             ContentUnavailableView {
                 Label { Text(verbatim: session.error ?? IONoteText.noImage) } icon: { Image(systemName: "photo") }
+            } actions: {
+                // Browse has no other place to replace a missing image (N21.4).
+                if host.editsMasksInPreview {
+                    Button { changeImage = true } label: { Text(verbatim: IONoteText.confirmChange) }
+                        .disabled(!host.acceptsOcclusionImageInput || session.busy)
+                        .accessibilityIdentifier("io.editor.changeImage")
+                }
             }
             .accessibilityIdentifier("io.editor.imageUnavailable")
         } else {
