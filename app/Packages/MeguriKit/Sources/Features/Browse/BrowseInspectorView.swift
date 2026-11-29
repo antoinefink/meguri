@@ -239,12 +239,7 @@ struct BrowseSelectionSummaryView: View {
         Menu {
             ForEach(Array(UInt8(0)...7), id: \.self) { flag in
                 Button { commands.perform(.flag(flag)) } label: {
-                    if flag == 0 {
-                        Text(verbatim: BrowseCommandText.flag(0, names: model.flagNames, locale: locale))
-                    } else {
-                        Label { Text(verbatim: BrowseCommandText.flag(flag, names: model.flagNames, locale: locale)) }
-                            icon: { BrowseFlagSymbol(flag: flag) }
-                    }
+                    BrowseFlagLabel(flag: flag, names: model.flagNames, locale: locale)
                 }
                 .disabled(!commands.state(.flag(flag)).enabled)
                 if flag == 0 { Divider() }

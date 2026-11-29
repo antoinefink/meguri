@@ -683,6 +683,23 @@ public final class BrowseResults {
         selectionRevision &+= 1
     }
 
+    /// The index of the read row for card or note `id`, when the list holds it.
+    public func index(ofRow id: Int64) -> Int? {
+        store.indexes(of: [id]).first
+    }
+
+    /// The touch note page's Previous and Next (V14.3): the result before or
+    /// after the current one, when there is one.
+    public func canStep(by offset: Int) -> Bool {
+        guard let current = currentIndex, let count = list?.count else { return false }
+        return (0..<count).contains(current + offset)
+    }
+
+    public func step(by offset: Int) {
+        guard canStep(by: offset), let current = currentIndex else { return }
+        select([current + offset])
+    }
+
     /// V7, R1153: Select All: every row of the results, rows not read yet
     /// included. The current row stays when it is one of them.
     public func selectAll() {
@@ -1129,17 +1146,16 @@ public final class BrowseResults {
 
     /// The columns a layout reads for its rows in each mode, in place of the
     /// set's (the touch list's two-line rows, V14.3). The set itself, its sort
-    /// and its stored columns are unchanged; nil shows the set's columns.
-    public var rowColumns: [BrowseMode: [String]]? {
+    /// and its stored columns are unchanged; a mode it leaves out shows the set's columns.
+    public var rowColumns: [BrowseMode: [String]] = [:] {
         didSet {
             guard rowColumns != oldValue, !runPending, let set = columnSet, let list else { return }
             showColumns(shownColumns(set, list.mode))
         }
     }
 
-    /// The set's columns (or the layout's own), with the Duplicates field's first while it shows.
     private func shownColumns(_ set: ColumnSetShown, _ mode: BrowseMode) -> [String] {
-        let columns = rowColumns?[mode] ?? set.columns(mode)
+        let columns = rowColumns[mode] ?? set.columns(mode)
         guard let field = displayField else { return columns }
         let key = "fld:" + field
         return [key] + columns.filter { $0 != key }

@@ -752,6 +752,60 @@ import Testing
         #expect(model.results.selection == [0])
     }
 
+    @Test func doneFindsTheViewedRowWhereCommandsMovedIt() async {
+        let core = FakeBrowseBackend()
+        core.searchSession.results[""] = [1, 2, 3, 4]
+        let model = BrowseModel(backend: core)
+        model.results.progressDelay = .seconds(60)
+        model.appear()
+        await until { model.results.row(at: 3) != nil }
+        model.results.select([2])
+        model.startSelecting()
+        // A command in Select mode deletes the first card: the viewed card (3) moves up one.
+        core.searchSession.invalidation = BrowseInvalidation(removed: [0], refetch: .rows([]), revision: 1, isComplete: true, count: 3)
+        core.searchSession.results[""] = [2, 3, 4]
+        model.results.changesCommitted(BrowseResultsTests.changes(removing: 1), seq: 1)
+        await until { model.results.list?.revision == 1 }
+        model.stopSelecting()
+        #expect(model.results.selection == [1] && model.results.row(at: 1)?.id == 3)
+    }
+
+    @Test func doneShowsTheFirstResultWhenTheViewedCardWasDeleted() async {
+        let core = FakeBrowseBackend()
+        core.searchSession.results[""] = [1, 2, 3, 4]
+        let model = BrowseModel(backend: core)
+        model.results.progressDelay = .seconds(60)
+        model.appear()
+        await until { model.results.row(at: 3) != nil }
+        model.results.select([2])
+        model.startSelecting()
+        core.searchSession.invalidation = BrowseInvalidation(removed: [2], refetch: .rows([]), revision: 1, isComplete: true, count: 3)
+        core.searchSession.results[""] = [1, 2, 4]
+        model.results.changesCommitted(BrowseResultsTests.changes(removing: 3), seq: 1)
+        await until { model.results.list?.revision == 1 }
+        model.stopSelecting()
+        #expect(model.results.selection == [0])
+    }
+
+    /// V14.1: beside the list, the note page shows the first result until a row is chosen.
+    @Test func besideTheListTheFirstResultShowsUntilARowIsChosen() async {
+        let core = FakeBrowseBackend()
+        core.searchSession.results[""] = [1, 2, 3]
+        let model = BrowseModel(backend: core)
+        model.results.progressDelay = .seconds(60)
+        model.appear()
+        await until { model.results.list?.count == 3 }
+        model.results.select([])
+        model.showFirstResultBesideTheList()
+        #expect(model.results.selection == [0] && model.results.currentIndex == 0)
+        model.results.select([2])
+        model.showFirstResultBesideTheList()
+        #expect(model.results.selection == [2])
+        model.startSelecting()
+        model.showFirstResultBesideTheList()
+        #expect(model.results.selection.isEmpty)
+    }
+
     @Test func nothingIsReadBeforeTheCollectionIsReady() async {
         let core = FakeBrowseBackend()
         let model = BrowseModel(backend: core)

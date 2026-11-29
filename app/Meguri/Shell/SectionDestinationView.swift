@@ -154,8 +154,7 @@ struct ShellFeatures {
             #if os(iOS)
             case .browse:
                 AnyView(BrowseTouchHost(collection: collection, navigation: navigation))
-            #endif
-            #if os(macOS)
+            #else
             case .browse:
                 AnyView(BrowseView(model: collection.browse, addNote: {
                     // Browse shows no deck: Add opens on its default deck.
@@ -189,9 +188,9 @@ struct ShellFeatures {
         features.tags = { AnyView(CollectionTagsView(collection: collection)) }
         features.browseNote = { navigation in
             AnyView(BrowseNotePage(model: collection.browse, close: { navigation.closeBrowseNote() },
-                                   undo: AnyView(BrowseUndoButton(history: collection.collectionUndo))))
+                                   undo: AnyView(BrowseUndoButton(history: collection.collectionUndo, inMenu: true))))
         }
-        features.browseTab = { AnyView($0.modifier(BrowseTabFeedback(model: collection.browse))) }
+        features.browseTab = { AnyView($0.modifier(BrowseCommandFeedback(model: collection.browse))) }
         #endif
         features.deckOptions = { deck, navigation in
             AnyView(DeckOptionsPage(model: collection.deckOptions) { navigation.popDeckOptions(deck) })
@@ -335,39 +334,41 @@ private struct BrowseTouchHost: View {
     let navigation: AppNavigation
 
     var body: some View {
-        BrowseView(model: collection.browse, addNote: { navigation.present(.add(deck: nil)) }, editNoteType: { id in
-            collection.noteTypes.selection = id
-            navigation.push(.noteTypes)
-        }, addMenu: AnyView(HomeAddMenu(collection: collection, fromBrowse: true)),
-            openNote: { navigation.openBrowseNote() }, showNoteTypes: { navigation.push(.noteTypes) },
-            undo: AnyView(BrowseUndoButton(history: collection.collectionUndo)))
+        BrowseView(model: collection.browse, addNote: { navigation.present(.add(deck: nil)) },
+                   addMenu: AnyView(HomeAddMenu(collection: collection, fromBrowse: true)),
+                   openNote: { navigation.openBrowseNote() }, showNoteTypes: { navigation.push(.noteTypes) },
+                   undo: AnyView(BrowseUndoButton(history: collection.collectionUndo)))
             .modifier(FilteredStudyFeedback(model: collection.filteredStudy))
+            // The tab stays built once visited: only the shown tab reads, so a
+            // collection that becomes readable behind another tab waits for it.
             .onChange(of: collection.browseReadable) { _, readable in
-                if readable { collection.browse.appear() }
+                if readable, navigation.compactTab == .browse { collection.browse.appear() }
             }
             .onChange(of: navigation.browseSearch) { _, search in
-                if !search.isEmpty { collection.browse.appear() }
+                if !search.isEmpty, navigation.compactTab == .browse { collection.browse.appear() }
             }
+            // BrowseView's onAppear reads again when the tab comes back.
             .onChange(of: navigation.compactTab) { old, new in
                 if old == .browse, new != .browse { collection.browse.disappear() }
-                if new == .browse, old != .browse { collection.browse.appear() }
             }
     }
 }
 #endif
 
 #if os(iOS)
-/// The touch Browse tab's Undo (V8.3): icon-only, named after the step it undoes.
+/// The touch Browse tab's Undo (V8.3), named after the step it undoes:
+/// icon-only in the list's bar, a menu item first in the note page's More.
 private struct BrowseUndoButton: View {
     let history: CollectionUndoModel
+    var inMenu = false
 
     var body: some View {
-        Button { history.undo() } label: {
+        let button = Button { history.undo() } label: {
             Label("Undo \(history.undoName ?? "Change")", systemImage: "arrow.uturn.backward")
         }
-        .labelStyle(.iconOnly)
         .disabled(!history.canUndo)
-        .accessibilityIdentifier("browse.toolbar.undo")
+        .accessibilityIdentifier(inMenu ? "browse.note.undo" : "browse.toolbar.undo")
+        if inMenu { button } else { button.labelStyle(.iconOnly) }
     }
 }
 #endif

@@ -570,6 +570,26 @@ import Testing
         #expect(results.list?.columns == ["noteFld", "answer", "template", "cardDue"])
     }
 
+    /// V14.3: the note page's Previous and Next stop at either end of the results.
+    @Test func previousAndNextStepThroughTheResultsAndStopAtTheEnds() async throws {
+        let session = FakeSearchSession()
+        session.results[""] = Array(1...10)
+        let results = results(session)
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.list?.count == 10 }
+        results.select([3])
+        results.step(by: 1)
+        #expect(results.currentIndex == 4 && results.selection == [4])
+        results.select([9])
+        #expect(!results.canStep(by: 1) && results.canStep(by: -1))
+        results.step(by: 1)
+        #expect(results.currentIndex == 9)
+        results.select([0])
+        #expect(!results.canStep(by: -1) && results.canStep(by: 1))
+        results.select([])
+        #expect(!results.canStep(by: 1) && !results.canStep(by: -1))
+    }
+
     static func changes(removing card: Int64) -> ChangeSet {
         ChangeSet(wholeCollection: false, source: .userUndoable,
                   cards: [ChangeSet.Card(id: card, noteID: card * 10, change: .removed, memoryStateOnly: false)],

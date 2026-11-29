@@ -208,7 +208,6 @@ extension TestHooks {
             Int64(now.timeIntervalSince1970) + Int64(days) * 86_400
         }
 
-        /// The Answer is "Back of" and the note's word (the touch list's second line, V14.3).
         func qaCells(_ handle: BrowseHandle, revision: UInt64, range: Range<UInt64>, which: BrowseQAWhich) async throws
             -> [BrowseQAResult] {
             guard let entry = state.withLock({ $0.handles[handle.rawValue] }) else { throw BridgeError.browse(.unknownHandle) }

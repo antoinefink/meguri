@@ -74,8 +74,6 @@ public struct BrowseView: View {
             .browseSearchField(model)
             #if os(macOS)
             .modifier(BrowseCommandFeedback(model: model))
-            #endif
-            #if os(macOS)
             .background { BrowseKeys(model: model) }
             #endif
             .onChange(of: formatterKey) { setFormatter() }
@@ -120,22 +118,12 @@ public struct BrowseView: View {
             }
             .onGeometryChange(for: Double.self) { Double($0.frame(in: .global).maxX) } action: { inspector.widthChanged($0) }
         #else
-        // N21.10: the filter bar under the search field, then the list.
         VStack(spacing: 0) {
             BrowseTouchFilterBar(model: model)
-            touchContent.frame(maxWidth: .infinity, maxHeight: .infinity)
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         #endif
     }
-
-    #if os(iOS)
-    @ViewBuilder private var touchContent: some View {
-        switch results.content {
-        case .starting, .table: BrowseTouchList(model: model, openNote: openNote)
-        default: content
-        }
-    }
-    #endif
 
     private var inspector: BrowseInspector { model.inspector }
 
@@ -153,11 +141,15 @@ public struct BrowseView: View {
     @ViewBuilder private var content: some View {
         switch results.content {
         case .starting, .table:
+            #if os(macOS)
             VStack(spacing: 0) {
                 BrowseTable(model: model)
                 Divider()
                 BrowseStatusLine(model: model, editNoteType: editNoteType)
             }
+            #else
+            BrowseTouchList(model: model, openNote: openNote)
+            #endif
         case .emptyCollection:
             ContentUnavailableView {
                 Label { Text(mode == .notes ? "browse.empty.notes" : "browse.empty.cards", bundle: .module) }
@@ -193,6 +185,7 @@ public struct BrowseView: View {
 
     private var mode: BrowseMode { model.mode }
 
+    #if os(macOS)
     /// V2.1: Cards / Notes.
     private var modePicker: some View {
         Picker(selection: Binding(get: { model.mode }, set: { model.setMode($0) })) {
@@ -206,6 +199,7 @@ public struct BrowseView: View {
         .fixedSize()
         .accessibilityIdentifier("browse.toolbar.mode")
     }
+    #endif
 
     private var formatterKey: String {
         "\(locale.identifier)|\(timeZone.identifier)"

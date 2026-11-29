@@ -18,7 +18,6 @@ nonisolated struct BrowseTouchRowText: Equatable {
     var title: String
     var subtitle: String
     var trailing: String
-    /// A suspended or buried row reads in the secondary colour.
     var dimmed: Bool
 
     init(row: BrowseShownRow, columns: [String], mode: BrowseMode, cardCount: (Int) -> String) {
@@ -40,8 +39,6 @@ nonisolated struct BrowseTouchRowText: Equatable {
         dimmed = row.isDimmed
     }
 
-    /// A cell's words: text and values as they are shown; nothing for a cell
-    /// with no words (media, pending, empty, no field).
     static func text(_ cell: BrowseShownCell?) -> String? {
         switch cell {
         case .text(let text), .value(let text): text

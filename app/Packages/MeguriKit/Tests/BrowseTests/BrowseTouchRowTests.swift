@@ -54,7 +54,6 @@ import Testing
         #expect(text.title == "Front A" && text.subtitle == "Card 1" && text.trailing == "Today")
     }
 
-    /// R15: a row's swipe starts with Unsuspend when only Unsuspend applies, Suspend otherwise.
     @Test func theSwipeOffersUnsuspendOnlyForASuspendedRow() {
         func state(_ shown: Bool) -> BrowseCommandState { BrowseCommandState(shown: shown, enabled: shown, count: 1, asks: false) }
         #expect(BrowseTouchSwipe.suspendCommand(suspend: state(false), unsuspend: state(true)) == .unsuspend)

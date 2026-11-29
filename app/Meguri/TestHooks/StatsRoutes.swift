@@ -212,7 +212,6 @@ extension TestHooks {
             features.nativeMacWorkspace = true
             features.availableSections = [.home, .stats, .browse, .noteTypes]
             #else
-            // The product's tabs: Browse on the iPhone and the Duo (N21.10), not on the iPad yet.
             features.availableSections = AppSection.productSidebar(on: .current, statistics: true)
             #endif
             features.statsPage = statsPage

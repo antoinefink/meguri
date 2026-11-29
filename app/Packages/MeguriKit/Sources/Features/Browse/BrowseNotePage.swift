@@ -21,9 +21,9 @@ public struct BrowseNotePage: View {
     @Environment(\.browseBesideNote) private var besideNote
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.locale) private var locale
-    @State private var showsCardInfo = false
 
-    /// `close` goes back to the list (the note gone, no results left); `undo` is the bar's Undo.
+    /// `close` goes back to the list (the note gone, no results left); `undo`
+    /// is More's first item (N21.10), drawn as a menu item.
     public init(model: BrowseModel, close: @escaping () -> Void = {}, undo: AnyView? = nil) {
         self.model = model
         self.close = close
@@ -38,13 +38,14 @@ public struct BrowseNotePage: View {
             .navigationTitle(Text(verbatim: ""))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
-            .sheet(isPresented: $showsCardInfo) { cardInfo }
+            .sheet(isPresented: Binding(get: { inspector.cardInfoSheetShown }, set: { inspector.cardInfoSheetShown = $0 })) {
+                cardInfo
+            }
             .onChange(of: colorScheme, initial: true) { _, scheme in
                 inspector.preview.setAppearance(scheme == .dark ? .dark : .light)
             }
             // V12: leaving the page saves the note it shows.
             .onDisappear { inspector.browseLeft() }
-            // The last result deleted: back to the list, which says there are none.
             .onChange(of: results.list?.count) { _, count in
                 if count == 0, !besideNote { close() }
             }
@@ -77,73 +78,50 @@ public struct BrowseNotePage: View {
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
-            if let undo { undo }
             if inspector.content == .note {
-                Button { step(-1) } label: {
+                Button { results.step(by: -1) } label: {
                     Label { Text("browse.touch.previous", bundle: .module) } icon: { Image(systemName: "chevron.up") }
                 }
-                .disabled(!canStep(-1))
+                .disabled(!results.canStep(by: -1))
                 .accessibilityIdentifier("browse.note.previous")
-                Button { step(1) } label: {
+                Button { results.step(by: 1) } label: {
                     Label { Text("browse.touch.next", bundle: .module) } icon: { Image(systemName: "chevron.down") }
                 }
-                .disabled(!canStep(1))
+                .disabled(!results.canStep(by: 1))
                 .accessibilityIdentifier("browse.note.next")
                 moreMenu
             }
         }
     }
 
-    // MARK: Previous and Next
-
-    private func canStep(_ by: Int) -> Bool {
-        guard let current = results.currentIndex, let count = results.list?.count else { return false }
-        return (0..<count).contains(current + by)
-    }
-
-    private func step(_ by: Int) {
-        guard canStep(by), let current = results.currentIndex else { return }
-        results.select([current + by])
-    }
-
     // MARK: More
 
-    /// Card Info, the shown card's commands (Suspend or Unsuspend, Flag,
-    /// Change Deck), then Delete Note in red (V8.2 asks when it must).
+    /// Undo, Card Info, the shown card's commands (Suspend or Unsuspend,
+    /// Flag, Change Deck), then Delete Note in red (V8.2 asks when it must).
     private var moreMenu: some View {
         let rows: Set<Int> = results.currentIndex.map { [$0] } ?? []
         let commands = model.commands
         let suspend = BrowseTouchSwipe.suspendCommand(suspend: commands.state(.suspend, rows: rows),
                                                       unsuspend: commands.state(.unsuspend, rows: rows))
+        let delete = commands.state(.delete, rows: rows)
         return Menu {
-            Button { showsCardInfo = true } label: {
+            if let undo { Section { undo } }
+            Button { inspector.cardInfoSheetShown = true } label: {
                 Label { Text("browse.touch.cardInfo", bundle: .module) } icon: { Image(systemName: "info.circle") }
             }
             .accessibilityIdentifier("browse.note.cardInfo")
             Section {
-                item(suspend, rows: rows, symbol: suspend == .suspend ? "pause.circle" : "play.circle")
-                Menu {
-                    ForEach(Array(UInt8(0)...7), id: \.self) { flag in
-                        Button { commands.perform(.flag(flag), rows: rows) } label: {
-                            if flag == 0 {
-                                Text(verbatim: BrowseCommandText.flag(0, names: model.flagNames, locale: locale))
-                            } else {
-                                Label { Text(verbatim: BrowseCommandText.flag(flag, names: model.flagNames, locale: locale)) }
-                                    icon: { BrowseFlagSymbol(flag: flag) }
-                            }
-                        }
-                    }
-                } label: {
-                    Label { Text("browse.command.flag", bundle: .module) } icon: { Image(systemName: "flag") }
-                }
-                item(.changeDeck, rows: rows, symbol: "folder")
+                BrowseTouchCommandButton(model: model, command: suspend, rows: rows,
+                                         symbol: BrowseTouchSwipe.symbol(suspend), place: "browse.note")
+                BrowseTouchFlagMenu(model: model, rows: rows)
+                BrowseTouchCommandButton(model: model, command: .changeDeck, rows: rows, symbol: "folder", place: "browse.note")
             }
             Section {
                 Button(role: .destructive) { commands.perform(.delete, rows: rows) } label: {
-                    Label { Text(verbatim: BrowseCommandText.title(.delete, commands.state(.delete, rows: rows), locale: locale)) }
+                    Label { Text(verbatim: BrowseCommandText.title(.delete, delete, locale: locale)) }
                         icon: { Image(systemName: "trash") }
                 }
-                .disabled(!commands.state(.delete, rows: rows).enabled)
+                .disabled(!delete.enabled)
                 .accessibilityIdentifier("browse.note.delete")
             }
         } label: {
@@ -152,23 +130,12 @@ public struct BrowseNotePage: View {
         .accessibilityIdentifier("browse.note.more")
     }
 
-    private func item(_ command: BrowseCommand, rows: Set<Int>, symbol: String) -> some View {
-        let state = model.commands.state(command, rows: rows)
-        return Button { model.commands.perform(command, rows: rows) } label: {
-            Label { Text(verbatim: BrowseCommandText.title(command, state, locale: locale)) } icon: { Image(systemName: symbol) }
-        }
-        .disabled(!state.enabled)
-        .accessibilityIdentifier("browse.note.\(BrowseCommandIdentifier.of(command))")
-    }
-
-    /// Card Info for the shown card: the model reads it while the sheet shows,
-    /// and the inspector's kept tab is left as it is.
     private var cardInfo: some View {
         NavigationStack {
             CardInfoView(model: inspector.cardInfo)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button { showsCardInfo = false } label: { Text("browse.touch.done", bundle: .module) }
+                        Button { inspector.cardInfoSheetShown = false } label: { Text("browse.touch.done", bundle: .module) }
                     }
                 }
         }
@@ -180,56 +147,43 @@ public struct BrowseNotePage: View {
     }
 }
 
-/// The commands' questions and sheets for the whole touch Browse tab: the
-/// list, the note page pushed over it, or both side by side ask once.
-public struct BrowseTabFeedback: ViewModifier {
-    let model: BrowseModel
-
-    public init(model: BrowseModel) { self.model = model }
-
-    public func body(content: Content) -> some View {
-        content.modifier(BrowseCommandFeedback(model: model))
-    }
-}
-
-/// One note, read first: the preview, Deck and Type, the fields, Tags.
 private struct BrowseNoteBody: View {
     let model: BrowseModel
     let note: BrowseInspectorNote
-    @Environment(\.locale) private var locale
-    @State private var tagsText = ""
-    @FocusState private var tagsFocused: Bool
 
     private var inspector: BrowseInspector { model.inspector }
-    private var host: FieldEditorHost? { note.runtime as? FieldEditorHost }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                preview
+                BrowseNotePreview(inspector: inspector, note: note)
                 if let error = note.error {
                     ContentUnavailableView {
                         Label { Text("browse.inspector.editorUnavailable", bundle: .module) } icon: { Image(systemName: "exclamationmark.triangle") }
                     } description: { Text(verbatim: error) }
                 } else {
                     Divider().padding(.horizontal)
-                    selectionRows
+                    BrowseNoteSelectionRows(model: model, note: note)
                     Divider().padding(.horizontal)
-                    fields
-                    emptyFieldsRow
+                    if let host = note.runtime as? FieldEditorHost { BrowseNoteFields(host: host) }
+                    BrowseEmptyFieldsRow(inspector: inspector, note: note, place: "browse.note")
                     Divider().padding(.horizontal)
-                    tags
-                    if let failure = note.saveFailure { saveFailure(failure) }
+                    // A field per note: what was typed for one note never reaches the next.
+                    BrowseNoteTags(inspector: inspector, note: note).id(ObjectIdentifier(note))
+                    if let failure = note.saveFailure { BrowseSaveFailureLabel(failure: failure, place: "browse.note") }
                 }
             }
         }
         .scrollDismissesKeyboard(.interactively)
         .accessibilityIdentifier("browse.note.scroll")
     }
+}
 
-    // MARK: Preview
+private struct BrowseNotePreview: View {
+    let inspector: BrowseInspector
+    let note: BrowseInspectorNote
 
-    private var preview: some View {
+    var body: some View {
         VStack(spacing: Spacing.small) {
             Group {
                 if let pair = inspector.preview.pair {
@@ -238,51 +192,35 @@ private struct BrowseNoteBody: View {
                     Color.clear
                 }
             }
-            .frame(height: BrowseNotePageMetrics.preview)
+            .frame(height: BrowseNotePageMetrics.previewHeight)
             .frame(maxWidth: .infinity)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("browse.note.preview")
             HStack {
-                Picker(selection: Binding(get: { inspector.preview.side }, set: { inspector.preview.selectSide($0) })) {
-                    Text("browse.inspector.preview.front", bundle: .module).tag(CardRenderSide.question)
-                    Text("browse.inspector.preview.back", bundle: .module).tag(CardRenderSide.answer)
-                } label: { Text("browse.inspector.preview.side", bundle: .module) }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .disabled(!inspector.preview.hasRequestedCard)
-                .accessibilityIdentifier("browse.note.preview.side")
+                BrowsePreviewSidePicker(preview: inspector.preview, place: "browse.note")
                 Spacer()
-                if inspector.preview.hasAudio {
-                    Button { inspector.preview.replay() } label: {
-                        Label { Text("browse.inspector.preview.play", bundle: .module) } icon: { Image(systemName: "speaker.wave.2") }
-                    }
-                    .labelStyle(.iconOnly)
-                    .accessibilityIdentifier("browse.note.preview.play")
-                }
-                if note.cards.count > 1 {
-                    Button { inspector.showCard((note.cardIndex + 1) % note.cards.count) } label: {
-                        HStack(spacing: Spacing.xxSmall) {
-                            Text(verbatim: BrowseInspectorText.card(note.cardIndex, of: note.cards.count, locale: locale))
-                            Image(systemName: "chevron.right").imageScale(.small)
-                        }
-                    }
-                    .accessibilityIdentifier("browse.note.preview.nextCard")
-                }
+                BrowsePreviewCardControls(inspector: inspector, note: note, place: "browse.note")
             }
             .padding(.horizontal)
         }
         .padding(.vertical, Spacing.small)
     }
+}
 
-    // MARK: Deck and Type
+/// Deck and Type, as the Mac inspector's rows (N17.1).
+private struct BrowseNoteSelectionRows: View {
+    let model: BrowseModel
+    let note: BrowseInspectorNote
+    @Environment(\.locale) private var locale
 
-    private var selectionRows: some View {
+    private var inspector: BrowseInspector { model.inspector }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             LabeledContent {
                 Picker(selection: Binding(get: { note.card?.deckId ?? 0 }, set: { inspector.chooseDeck($0) })) {
-                    ForEach(deckChoices, id: \.id) { deck in
-                        Text(verbatim: Self.deckName(deck)).tag(deck.id)
+                    ForEach(inspector.deckChoices(for: note), id: \.id) { deck in
+                        Text(verbatim: inspector.deckName(deck, for: note)).tag(deck.id)
                     }
                 } label: { Text("browse.inspector.deck", bundle: .module) }
                 .labelsHidden()
@@ -290,119 +228,91 @@ private struct BrowseNoteBody: View {
             } label: { Text("browse.inspector.deck", bundle: .module) }
             LabeledContent {
                 Menu {
+                    // Choosing another type opens Change Note Type… on this note (U284).
+                    ForEach(model.notetypes.filter { $0.id != note.notetype.id }, id: \.id) { type in
+                        Button {} label: { Text(verbatim: type.name) }.disabled(true)
+                    }
+                    if model.notetypes.count > 1 { Divider() }
                     Button { model.commands.openNoteType(note.notetype.id) } label: {
                         Text(verbatim: BrowseCommandText.title(.editNoteType, .of(.editNoteType, facts: nil, available: true), locale: locale))
                     }
                     .accessibilityIdentifier("browse.note.type.editNoteType")
                 } label: { Text(verbatim: note.notetype.name) }
+                .accessibilityLabel(Text("browse.inspector.type", bundle: .module))
                 .accessibilityIdentifier("browse.note.type")
             } label: { Text("browse.inspector.type", bundle: .module) }
         }
         .padding(.horizontal)
         .padding(.vertical, Spacing.xSmall)
     }
+}
 
-    /// Normal decks by name; the card's own deck too when it is a filtered one.
-    private var deckChoices: [DeckNameEntry] {
-        var decks = inspector.decks.filter { !$0.filtered }.sorted { $0.fullName.localizedStandardCompare($1.fullName) == .orderedAscending }
-        if let id = note.card?.deckId, !decks.contains(where: { $0.id == id }) {
-            decks.insert(inspector.deckEntry(id) ?? DeckNameEntry(id: id, fullName: "", filtered: true), at: 0)
-        }
-        return decks
+private struct BrowseNoteFields: View {
+    let host: FieldEditorHost
+
+    var body: some View {
+        OcclusionNoteEditor(host: host)
+            // The page, not the note: the next note opens in the same web view.
+            .id(ObjectIdentifier(host.webView))
+            // As tall as its fields: the page never scrolls, the page around it does.
+            .frame(maxWidth: .infinity)
+            .frame(height: max(BrowseNotePageMetrics.fieldsMinimumHeight, host.contentHeight))
+            .accessibilityIdentifier("browse.note.fields")
     }
+}
 
-    /// V5.1's words: the path joined with " › ".
-    static func deckName(_ deck: DeckNameEntry) -> String {
-        deck.fullName.components(separatedBy: "::").joined(separator: " › ")
-    }
+/// Tags in the Add Tags sheet's field: separated by spaces, saved when the
+/// field loses the focus or the page goes.
+private struct BrowseNoteTags: View {
+    let inspector: BrowseInspector
+    let note: BrowseInspectorNote
+    @State private var text = ""
+    @FocusState private var focused: Bool
 
-    // MARK: Fields
-
-    @ViewBuilder private var fields: some View {
-        if let host {
-            OcclusionNoteEditor(host: host)
-                // The page, not the note: the next note opens in the same web view.
-                .id(ObjectIdentifier(host.webView))
-                // As tall as its fields: the page never scrolls, the page around it does.
-                .frame(maxWidth: .infinity)
-                .frame(height: max(BrowseNotePageMetrics.fieldsMinimum, host.contentHeight))
-                .accessibilityIdentifier("browse.note.fields")
-        }
-    }
-
-    /// V12: "<e> Empty Fields", a disclosure; open, every field shows.
-    @ViewBuilder private var emptyFieldsRow: some View {
-        if !note.emptyFields.isEmpty {
-            let open = inspector.emptyFieldsOpen(note.notetype.id)
-            Button { inspector.setEmptyFieldsOpen(!open) } label: {
-                Label {
-                    Text(verbatim: BrowseInspectorText.counted("browse.inspector.emptyFields", UInt64(note.emptyFields.count), locale: locale))
-                } icon: {
-                    Image(systemName: "chevron.right").rotationEffect(.degrees(open ? 90 : 0)).imageScale(.small)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal)
-            .padding(.vertical, Spacing.xSmall)
-            .accessibilityIdentifier("browse.note.emptyFields")
-        }
-    }
-
-    // MARK: Tags
-
-    /// Tags as plain text until tapped, then the Add Tags sheet's field:
-    /// separated by spaces, saved when the field loses the focus.
-    private var tags: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xxSmall) {
             Text("browse.inspector.tags", bundle: .module)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            TextField(text: $tagsText, axis: .vertical) { Text("browse.tags.prompt", bundle: .module) }
+            TextField(text: $text, axis: .vertical) { Text("browse.tags.prompt", bundle: .module) }
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .focused($tagsFocused)
-                .onSubmit { saveTags() }
+                .focused($focused)
+                .onSubmit { save() }
                 .accessibilityIdentifier("browse.note.tags")
         }
         .padding(.horizontal)
         .padding(.vertical, Spacing.small)
         .onChange(of: note.draft.tags, initial: true) { _, tags in
-            if !tagsFocused { tagsText = tags.joined(separator: " ") }
+            if !focused { text = tags.joined(separator: " ") }
         }
-        .onChange(of: tagsFocused) { _, focused in
-            if !focused { saveTags() }
+        // In the note's draft as typed: leaving the note (Next, a row beside the
+        // page, Delete) saves them with it before the focus goes.
+        .onChange(of: text) { _, text in
+            let next = Self.tags(text)
+            if next != note.draft.tags { note.draft.setTags(next) }
         }
-        .onDisappear { saveTags() }
+        .onChange(of: focused) { _, focused in
+            if !focused { save() }
+        }
+        .onDisappear { save() }
     }
 
-    private func saveTags() {
-        let next = tagsText.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard next != note.draft.tags else { return }
-        inspector.setTags(next, for: note)
+    /// The tags are in the draft already: saving the note keeps them, as a
+    /// field's blur does. A note no longer shown was saved when it was left.
+    private func save() {
+        guard inspector.note === note else { return }
+        inspector.saveNow()
     }
 
-    private func saveFailure(_ failure: EditNoteFlow.SaveFailure) -> some View {
-        Label {
-            switch failure {
-            case .checkDatabase: Text("browse.inspector.saveFailed.checkDatabase", bundle: .module)
-            case .notSaved: Text("browse.inspector.saveFailed.notSaved", bundle: .module)
-            }
-        } icon: { Image(systemName: "exclamationmark.triangle") }
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal)
-        .padding(.bottom, Spacing.xSmall)
-        .accessibilityIdentifier("browse.note.saveFailed")
+    private static func tags(_ text: String) -> [String] {
+        text.split(whereSeparator: \.isWhitespace).map(String.init)
     }
 }
 
 enum BrowseNotePageMetrics {
-    /// The card preview's height: about a card's question and answer at the body size.
-    static let preview: CGFloat = 220
+    static let previewHeight: CGFloat = 220
     /// The fields' page before it reports its height.
-    static let fieldsMinimum: CGFloat = 44
+    static let fieldsMinimumHeight: CGFloat = 44
 }
 #endif

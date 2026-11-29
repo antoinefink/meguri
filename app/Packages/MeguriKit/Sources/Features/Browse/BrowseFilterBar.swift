@@ -75,7 +75,7 @@ struct BrowseFilterBar: View {
 
 /// One token as a menu button: the kind, "is not" after it when negated, then
 /// the values; a flag's colour dot; an advanced token's text. Its menu is the
-/// token's (T10). The Mac's filter bar and the touch one draw it.
+/// token's (T10).
 struct BrowseFilterChip: View {
     let model: BrowseModel
     let index: Int

@@ -224,12 +224,7 @@ private struct BrowseRowMenuItems: View {
             ForEach(Array(UInt8(0)...7), id: \.self) { flag in
                 let state = commands.state(.flag(flag), on: target)
                 Button { commands.perform(.flag(flag), on: target) } label: {
-                    if flag == 0 {
-                        Text(verbatim: BrowseCommandText.flag(0, names: model.flagNames, locale: locale))
-                    } else {
-                        Label { Text(verbatim: BrowseCommandText.flag(flag, names: model.flagNames, locale: locale)) }
-                            icon: { BrowseFlagSymbol(flag: flag) }
-                    }
+                    BrowseFlagLabel(flag: flag, names: model.flagNames, locale: locale)
                 }
                 .keyboardShortcut(KeyEquivalent(Character(String(flag))), modifiers: .command)
                 .disabled(!state.enabled)
@@ -264,29 +259,21 @@ private struct BrowseRowMenuItems: View {
     }
 }
 
-/// The commands' feedback (V8.2, V8.3, N20.7): the Delete question as the
-/// Mac's alert (Cancel and Delete; Delete destructive and never the
-/// default, so Return deletes nothing; Esc cancels), the alert when a
+/// The commands' feedback (V8.2, V8.3, N20.7): the Delete question (the
+/// Mac's alert, with Delete destructive and never the default, so Return
+/// deletes nothing and Esc cancels; on touch, the confirmation dialog), the alert when a
 /// command wrote nothing, and VoiceOver's result.
-struct BrowseCommandFeedback: ViewModifier {
+public struct BrowseCommandFeedback: ViewModifier {
     let model: BrowseModel
     @Environment(\.locale) private var locale
 
+    public init(model: BrowseModel) { self.model = model }
+
     private var commands: BrowseCommands { model.commands }
 
-    func body(content: Content) -> some View {
-        let question = commands.deleteQuestion, locale = locale
+    public func body(content: Content) -> some View {
         content
-            .alert(Text(verbatim: question.map { BrowseCommandText.deleteTitle($0, locale: locale) } ?? ""),
-                   isPresented: Binding(get: { commands.deleteQuestion != nil }, set: { if !$0 { commands.cancelDelete() } }),
-                   presenting: question) { question in
-                Button(role: .cancel) { commands.cancelDelete() } label: { Text("browse.delete.cancel", bundle: .module) }
-                Button(role: .destructive) { commands.confirmDelete(question) } label: {
-                    Text("browse.delete.delete", bundle: .module)
-                }
-            } message: { question in
-                if let message = BrowseCommandText.deleteMessage(question, locale: locale) { Text(verbatim: message) }
-            }
+            .modifier(BrowseDeleteQuestionPresentation(commands: commands, locale: locale))
             .alert(Text("browse.failed.command.title", bundle: .module),
                    isPresented: Binding(get: { commands.failed != nil }, set: { if !$0 { commands.dismissFailure() } })) {
                 Button { commands.dismissFailure() } label: { Text("browse.failed.command.ok", bundle: .module) }
@@ -310,5 +297,33 @@ struct BrowseCommandFeedback: ViewModifier {
                 guard let result else { return }
                 AccessibilityNotification.Announcement(BrowseCommandText.announcement(result, locale: locale)).post()
             }
+    }
+}
+
+/// V8.2's Delete question in N20.7's forms: the Mac's alert, the touch
+/// confirmation dialog (Delete Deck's).
+private struct BrowseDeleteQuestionPresentation: ViewModifier {
+    let commands: BrowseCommands
+    let locale: Locale
+
+    func body(content: Content) -> some View {
+        let question = commands.deleteQuestion
+        let title = Text(verbatim: question.map { BrowseCommandText.deleteTitle($0, locale: locale) } ?? "")
+        let shown = Binding(get: { commands.deleteQuestion != nil }, set: { if !$0 { commands.cancelDelete() } })
+        #if os(macOS)
+        content.alert(title, isPresented: shown, presenting: question) { actions($0) } message: { message($0) }
+        #else
+        content.confirmationDialog(title, isPresented: shown, titleVisibility: .visible, presenting: question) { actions($0) }
+            message: { message($0) }
+        #endif
+    }
+
+    @ViewBuilder private func actions(_ question: BrowseDeleteQuestion) -> some View {
+        Button(role: .cancel) { commands.cancelDelete() } label: { Text("browse.delete.cancel", bundle: .module) }
+        Button(role: .destructive) { commands.confirmDelete(question) } label: { Text("browse.delete.delete", bundle: .module) }
+    }
+
+    @ViewBuilder private func message(_ question: BrowseDeleteQuestion) -> some View {
+        if let message = BrowseCommandText.deleteMessage(question, locale: locale) { Text(verbatim: message) }
     }
 }

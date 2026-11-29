@@ -18,6 +18,7 @@ struct BrowseTouchToolbar: ToolbarContent {
     let addMenu: AnyView?
     let undo: AnyView?
     let showNoteTypes: () -> Void
+    @Environment(\.locale) private var locale
 
     var body: some ToolbarContent {
         if model.selecting {
@@ -27,7 +28,7 @@ struct BrowseTouchToolbar: ToolbarContent {
                     .accessibilityIdentifier("browse.toolbar.selectAll")
             }
             ToolbarItem(placement: .principal) {
-                Text(verbatim: BrowseTouchText.selected(model.results.selection.count)).font(.headline)
+                Text(verbatim: BrowseTouchText.selected(model.results.selection.count, locale: locale)).font(.headline)
                     .accessibilityIdentifier("browse.toolbar.selected")
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -35,9 +36,8 @@ struct BrowseTouchToolbar: ToolbarContent {
                     .fontWeight(.semibold)
                     .accessibilityIdentifier("browse.toolbar.done")
             }
-            // V14.2's bar under the list, in the system's bottom toolbar.
             ToolbarItemGroup(placement: .bottomBar) {
-                BrowseSelectBar(model: model).items
+                BrowseSelectBar(model: model, locale: locale).items
             }
         } else {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -131,24 +131,22 @@ struct BrowseTouchFilterBar: View {
     let model: BrowseModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollView(.horizontal) {
-                HStack(spacing: Spacing.xSmall) {
-                    ForEach(Array(model.query.tokens.enumerated()), id: \.offset) { index, token in
-                        BrowseFilterChip(model: model, index: index, token: token)
-                    }
-                    filterMenu
-                    if !model.query.tokens.isEmpty {
-                        Button { model.clearField() } label: { Text("browse.filterBar.clear", bundle: .module) }
-                            .accessibilityIdentifier("browse.filterBar.clear")
-                    }
+        ScrollView(.horizontal) {
+            HStack(spacing: Spacing.xSmall) {
+                ForEach(Array(model.query.tokens.enumerated()), id: \.offset) { index, token in
+                    BrowseFilterChip(model: model, index: index, token: token)
                 }
-                .padding(.horizontal)
-                .padding(.vertical, Spacing.xSmall)
+                filterMenu
+                if !model.query.tokens.isEmpty {
+                    Button { model.clearField() } label: { Text("browse.filterBar.clear", bundle: .module) }
+                        .accessibilityIdentifier("browse.filterBar.clear")
+                }
             }
-            .scrollIndicators(.hidden)
-            .disabled(model.selecting)
+            .padding(.horizontal)
+            .padding(.vertical, Spacing.xSmall)
         }
+        .scrollIndicators(.hidden)
+        .disabled(model.selecting)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("browse.filterBar.label", bundle: .module))
         .accessibilityIdentifier("browse.filterBar")
@@ -207,7 +205,7 @@ struct BrowseTouchList: View {
             List(selection: selection) {
                 Section {
                     ForEach(0..<(list?.count ?? 0), id: \.self) { index in
-                        row(index)
+                        row(index, list: list)
                             .tag(index)
                     }
                 } footer: {
@@ -231,7 +229,15 @@ struct BrowseTouchList: View {
                 results.tableSettled()
             }
             .onDisappear { results.tableDisappeared() }
+            .onChange(of: firstResultKey, initial: true) {
+                if besideNote { model.showFirstResultBesideTheList() }
+            }
         }
+    }
+
+    /// What decides whether the note page beside the list needs its default row.
+    private var firstResultKey: String {
+        "\(besideNote) \(model.selecting) \(results.list?.token ?? 0) \((results.list?.count ?? 0) > 0) \(results.selection.isEmpty)"
     }
 
     /// The list's selection: Select mode's several rows, the current row beside
@@ -249,8 +255,9 @@ struct BrowseTouchList: View {
         })
     }
 
-    @ViewBuilder private func row(_ index: Int) -> some View {
-        let content = BrowseTouchRowView(results: results, index: index, mode: results.list?.mode ?? .cards)
+    @ViewBuilder private func row(_ index: Int, list: BrowseResults.List?) -> some View {
+        let content = BrowseTouchRowView(results: results, index: index, columns: list?.columns ?? [],
+                                         mode: list?.mode ?? .cards, dimmed: results.isDimmed)
         Group {
             if model.selecting || besideNote {
                 content
@@ -271,14 +278,15 @@ struct BrowseTouchList: View {
     /// V14.3's swipe: Suspend or Unsuspend first (a full swipe does it), Flag, Delete.
     @ViewBuilder private func swipes(_ index: Int) -> some View {
         let commands = model.commands, rows: Set<Int> = [index]
-        let suspend = BrowseTouchSwipe.suspendCommand(suspend: commands.state(.suspend, rows: rows),
-                                                      unsuspend: commands.state(.unsuspend, rows: rows))
+        let target = commands.target(rows: rows)
+        let suspendState = commands.state(.suspend, on: target), unsuspendState = commands.state(.unsuspend, on: target)
+        let suspend = BrowseTouchSwipe.suspendCommand(suspend: suspendState, unsuspend: unsuspendState)
         Button { commands.perform(suspend, rows: rows) } label: {
-            Label { Text(verbatim: BrowseCommandText.title(suspend, commands.state(suspend, rows: rows), locale: locale)) }
-                icon: { Image(systemName: suspend == .suspend ? "pause.circle" : "play.circle") }
+            Label { Text(verbatim: BrowseCommandText.title(suspend, suspend == .suspend ? suspendState : unsuspendState, locale: locale)) }
+                icon: { Image(systemName: BrowseTouchSwipe.symbol(suspend)) }
         }
         .tint(.gray)
-        .accessibilityIdentifier("browse.swipe.\(suspend == .suspend ? "suspend" : "unsuspend")")
+        .accessibilityIdentifier("browse.swipe.\(BrowseCommandIdentifier.of(suspend))")
         let flagged = (results.row(at: index)?.state?.flag ?? 0) != 0
         Button { commands.perform(.flag(flagged ? 0 : 1), rows: rows) } label: {
             Label { Text("browse.command.flag", bundle: .module) } icon: { Image(systemName: flagged ? "flag.slash" : "flag") }
@@ -297,18 +305,20 @@ struct BrowseTouchList: View {
 private struct BrowseTouchRowView: View {
     let results: BrowseResults
     let index: Int
+    let columns: [String]
     let mode: BrowseMode
+    let dimmed: Bool
     @Environment(\.locale) private var locale
 
     var body: some View {
         let row = results.row(at: index)
-        let text = row.map { BrowseTouchRowText(row: $0, columns: results.list?.columns ?? [], mode: mode,
+        let text = row.map { BrowseTouchRowText(row: $0, columns: columns, mode: mode,
                                                 cardCount: { BrowseTouchText.cards($0, locale: locale) }) }
         let symbol = BrowseStateCell.symbol(row)
         HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
             VStack(alignment: .leading, spacing: Spacing.xxSmall) {
                 Text(verbatim: text?.title ?? " ")
-                    .foregroundStyle(text?.dimmed == true || results.isDimmed ? .secondary : .primary)
+                    .foregroundStyle(text?.dimmed == true || dimmed ? .secondary : .primary)
                     .environment(\.layoutDirection, row?.sortFieldRightToLeft == true ? .rightToLeft : .leftToRight)
                 Text(verbatim: text?.subtitle ?? " ")
                     .font(.subheadline)
@@ -339,7 +349,7 @@ private struct BrowseTouchRowView: View {
 /// and More with the other commands.
 private struct BrowseSelectBar {
     let model: BrowseModel
-    var locale: Locale = .current
+    let locale: Locale
 
     private var commands: BrowseCommands { model.commands }
 
@@ -357,25 +367,11 @@ private struct BrowseSelectBar {
             .disabled(!commands.state(.addTags).enabled && !commands.state(.removeTags).enabled)
             .accessibilityIdentifier("browse.selectBar.tags")
             Spacer()
-            command(suspend, symbol: suspend == .suspend ? "pause.circle" : "play.circle")
+            command(suspend, symbol: BrowseTouchSwipe.symbol(suspend))
             Spacer()
-            Menu {
-                ForEach(Array(UInt8(0)...7), id: \.self) { flag in
-                    Button { commands.perform(.flag(flag)) } label: {
-                        if flag == 0 {
-                            Text(verbatim: BrowseCommandText.flag(0, names: model.flagNames, locale: locale))
-                        } else {
-                            Label { Text(verbatim: BrowseCommandText.flag(flag, names: model.flagNames, locale: locale)) }
-                                icon: { BrowseFlagSymbol(flag: flag) }
-                        }
-                    }
-                    .disabled(!commands.state(.flag(flag)).enabled)
-                }
-            } label: {
-                Label { Text("browse.command.flag", bundle: .module) } icon: { Image(systemName: "flag") }
-            }
-            .disabled(!commands.state(.flag(1)).enabled)
-            .accessibilityIdentifier("browse.selectBar.flag")
+            BrowseTouchFlagMenu(model: model, rows: nil)
+                .disabled(!commands.state(.flag(1)).enabled)
+                .accessibilityIdentifier("browse.selectBar.flag")
             Spacer()
             Menu {
                 ForEach([BrowseCommand.bury, .unbury, .setDueDate, .forget, .findReplace, .delete], id: \.self) { command in
@@ -396,35 +392,69 @@ private struct BrowseSelectBar {
     }
 
     private func command(_ command: BrowseCommand, symbol: String) -> some View {
-        let state = commands.state(command)
-        return Button { commands.perform(command) } label: {
+        BrowseTouchCommandButton(model: model, command: command, rows: nil, symbol: symbol, place: "browse.selectBar")
+    }
+}
+
+/// A command as a touch menu or bar item, on `rows` (nil: the selection).
+struct BrowseTouchCommandButton: View {
+    let model: BrowseModel
+    let command: BrowseCommand
+    let rows: Set<Int>?
+    let symbol: String
+    let place: String
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        let state = model.commands.state(command, rows: rows)
+        Button { model.commands.perform(command, rows: rows) } label: {
             Label { Text(verbatim: BrowseCommandText.title(command, state, locale: locale)) } icon: { Image(systemName: symbol) }
         }
         .disabled(!state.enabled)
-        .accessibilityIdentifier("browse.selectBar.\(BrowseCommandIdentifier.of(command))")
+        .accessibilityIdentifier("\(place).\(BrowseCommandIdentifier.of(command))")
+    }
+}
+
+/// Flag ▸: No Flag, then the seven flags in their colours, on `rows` (nil: the selection).
+struct BrowseTouchFlagMenu: View {
+    let model: BrowseModel
+    let rows: Set<Int>?
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        Menu {
+            ForEach(Array(UInt8(0)...7), id: \.self) { flag in
+                Button { model.commands.perform(.flag(flag), rows: rows) } label: {
+                    BrowseFlagLabel(flag: flag, names: model.flagNames, locale: locale)
+                }
+                .disabled(!model.commands.state(.flag(flag), rows: rows).enabled)
+            }
+        } label: {
+            Label { Text("browse.command.flag", bundle: .module) } icon: { Image(systemName: "flag") }
+        }
     }
 }
 #endif
 
 /// The touch screens' words (V16).
 enum BrowseTouchText {
-    /// "2 cards" on a Notes row.
     static func cards(_ count: Int, locale: Locale = .current) -> String {
         let shown = count.formatted(.number.locale(locale))
         return String(localized: "browse.touch.cardCount", defaultValue: "\(count) \(shown)", bundle: .module, locale: locale)
     }
 
-    /// "3 Selected", Select mode's title.
     static func selected(_ count: Int, locale: Locale = .current) -> String {
         let shown = count.formatted(.number.locale(locale))
         return String(localized: "browse.touch.selected", defaultValue: "\(shown) Selected", bundle: .module, locale: locale)
     }
 }
 
-/// The swipe's and the Select bar's first command (V14.3): Unsuspend when
-/// every target is suspended, Suspend otherwise.
 enum BrowseTouchSwipe {
     static func suspendCommand(suspend: BrowseCommandState, unsuspend: BrowseCommandState) -> BrowseCommand {
         unsuspend.shown && !suspend.shown ? .unsuspend : .suspend
+    }
+
+    static func symbol(_ suspend: BrowseCommand) -> String {
+        suspend == .suspend ? "pause.circle" : "play.circle"
     }
 }

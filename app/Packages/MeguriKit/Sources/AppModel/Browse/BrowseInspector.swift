@@ -57,6 +57,9 @@ public final class BrowseInspector {
     public let preview = BrowseCardPreview()
     /// The Info tab's snapshot (U274, V13): the shown card's Card Info.
     public let cardInfo: CardInfoModel
+    /// The touch note page's Card Info sheet (V14.3). Kept here, not in the
+    /// page, so it stays open when the Duo moves the page between layouts.
+    public var cardInfoSheetShown = false
 
     /// N21.4: the tab the pane shows for one row (kept on the device).
     public var tab: BrowseInspectorTab {
