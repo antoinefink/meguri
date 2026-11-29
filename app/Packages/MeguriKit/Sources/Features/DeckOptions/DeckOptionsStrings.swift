@@ -32,6 +32,20 @@ public enum DeckOptionsStrings {
         LocalizedStringKey("deckOptions.section." + section.rawValue)
     }
 
+    /// K10's line under an Advanced option's label, saying what it does (the
+    /// owner's pick of 2026-11-29); nil for the options of the other pages.
+    static func descriptionCatalogKey(_ row: DeckOptionsPageRow) -> String? {
+        DeckOptionsSection.advanced.rows.contains(row) ? "deckOptions.description." + row.rawValue : nil
+    }
+
+    /// The unit after a field, chosen by the draft's value: "days" or "day" for Maximum interval (K10).
+    static func unit(_ row: DeckOptionsPageRow, value: Double?, locale: Locale) -> String? {
+        guard row == .maximumInterval else { return nil }
+        // Any value but exactly 1 takes "days"; a value too large for Int does too.
+        let count = value.flatMap { Int(exactly: $0.rounded(.towardZero)) } ?? 0
+        return String(localized: "deckOptions.unit.days", defaultValue: "\(count)", bundle: .module, locale: locale)
+    }
+
     /// Only label mapping lives here; the core supplies values and menu order.
     static func choiceKey(_ row: DeckOptionsPageRow, value: Int32) -> LocalizedStringKey {
         LocalizedStringKey(choiceCatalogKey(row, value: value))
@@ -149,7 +163,8 @@ public enum DeckOptionsStrings {
         }
     }
 
-    /// A section row's short summary on the main page (3B).
+    /// A section row's short summary on the main page (3B). Advanced has none:
+    /// one of its six values says little about the page (owner, 2026-11-29).
     @MainActor public static func summary(_ section: DeckOptionsSection, model: DeckOptionsPageModel, locale: Locale) -> String {
         func on() -> String { String(localized: "deckOptions.summary.on", bundle: .module, locale: locale) }
         func off() -> String { String(localized: "deckOptions.summary.off", bundle: .module, locale: locale) }
@@ -170,12 +185,7 @@ public enum DeckOptionsStrings {
         case .autoAdvance:
             let off = [DeckOptionsPageRow.secondsToShowQuestion, .secondsToShowAnswer].allSatisfy { (model.value($0) ?? 0) == 0 }
             return off ? DeckOptionsStrings.summaryOff(locale) : on()
-        case .advanced:
-            guard let days = model.value(.maximumInterval) else { return "" }
-            // A typed value far out of range stays in the draft; its summary is left empty.
-            guard let count = Int(exactly: days.rounded(.towardZero)) else { return "" }
-            return String(localized: "deckOptions.summary.days",
-                          defaultValue: "\(count) \(count.formatted(.number.locale(locale)))", bundle: .module, locale: locale)
+        case .advanced: return ""
         }
     }
     private static func summaryOff(_ locale: Locale) -> String {

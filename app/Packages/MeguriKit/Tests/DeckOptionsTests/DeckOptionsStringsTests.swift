@@ -173,7 +173,7 @@ import Testing
             "deckOptions.changed.reload": "Reload", "deckOptions.changed.keepEditing": "Keep Editing",
             "deckOptions.saveFailed.invalid": "Some options are not valid, so nothing was saved.",
             "deckOptions.summary.on": "On", "deckOptions.summary.off": "Off", "deckOptions.summary.some": "Some",
-            "deckOptions.summary.none": "None", "deckOptions.summary.hasError": "Contains an error", "deckOptions.global": "Global",
+            "deckOptions.summary.none": "None", "deckOptions.summary.hasError": "Contains an error",
             "deckOptions.seconds.off": "Off", "deckOptions.ignoreDate": "Date",
             "deckOptions.insertOrder.footer": "When you save a new insertion order, the new cards of every deck that uses this preset are sorted again.",
             "deckOptions.burying.footer": "Siblings are other cards made from the same note. A buried sibling returns the next day.",
@@ -194,11 +194,6 @@ import Testing
         #expect(DeckOptionsStrings.ignoreCount(.init(included: 1200, total: 4000, warning: false), locale: english)
             == "1,200 of 4,000 cards included")
         #expect(DeckOptionsStrings.ignoreCount(.init(included: 1, total: 1, warning: false), locale: english) == "1 of 1 card included")
-        func days(_ count: Int) -> String {
-            String(localized: "deckOptions.summary.days", defaultValue: "\(count) \(count.formatted(.number.locale(english)))",
-                   bundle: DeckOptionsStrings.bundle, locale: english)
-        }
-        #expect(days(1) == "1 day" && days(36500) == "36,500 days")
         let sections: [DeckOptionsSection: String] = [.newCards: "New Cards", .lapses: "Lapses", .displayOrder: "Display Order",
             .burying: "Burying", .audio: "Audio", .autoAdvance: "Auto Advance", .advanced: "Advanced"]
         for (section, name) in sections { #expect(text("deckOptions.section." + section.rawValue) == name) }
@@ -225,5 +220,39 @@ import Testing
         let steps = DeckOptionsPageIssue(row: .learnSteps, preset: 1, code: .stepMalformed, severity: .error, params: ["token": "5x"])
         #expect(DeckOptionsStrings.issue(steps, range: nil, locale: english)
             == "“5x” is not a step. Use a whole number with s, m, h or d, such as 10m.")
+    }
+
+    /// K10 (2026-11-29 follow-up): a line under each Advanced option, the unit
+    /// after Maximum interval, the All Decks group, and the withdrawn keys.
+    @Test func advancedDescriptionsUnitAndAllDecksGroupAreK10s() {
+        func text(_ key: String) -> String { DeckOptionsStrings.bundle.localizedString(forKey: key, value: "missing", table: nil) }
+        let descriptions: [DeckOptionsPageRow: String] = [
+            .maximumInterval: "The longest time Meguri sets between two reviews of a card.",
+            .historicalRetention: "The share of cards you remembered in the past. Meguri uses it only where a card’s early reviews are missing or ignored.",
+            .ignoreRevlogsBefore: "Meguri ignores reviews from before this date when it works out how well you remember each card.",
+            .newCardsIgnoreReviewLimit: "When off, new cards count toward Maximum Reviews per Day.",
+            .applyAllParentLimits: "When on, the limits of parent decks also apply when you study a subdeck.",
+            .loadBalancer: "Spreads your reviews more evenly over the days. When you answer a card, Meguri picks a nearby day with fewer cards due.",
+        ]
+        #expect(Set(descriptions.keys) == Set(DeckOptionsSection.advanced.rows), "Every Advanced option has its line")
+        for (row, line) in descriptions {
+            #expect(DeckOptionsStrings.descriptionCatalogKey(row).map(text) == line, "\(row)")
+        }
+        // The other pages keep their rows as they are.
+        for section in DeckOptionsSection.allCases where section != .advanced {
+            for row in section.rows { #expect(DeckOptionsStrings.descriptionCatalogKey(row) == nil, "\(row)") }
+        }
+        #expect(DeckOptionsStrings.unit(.maximumInterval, value: 1, locale: english) == "day")
+        #expect(DeckOptionsStrings.unit(.maximumInterval, value: 36500, locale: english) == "days")
+        #expect(DeckOptionsStrings.unit(.maximumInterval, value: 0, locale: english) == "days")
+        #expect(DeckOptionsStrings.unit(.maximumInterval, value: nil, locale: english) == "days")
+        #expect(DeckOptionsStrings.unit(.maximumInterval, value: 1e300, locale: english) == "days", "A value too large for Int")
+        #expect(DeckOptionsStrings.unit(.minimumLapseInterval, value: 1, locale: english) == nil, "Only Maximum interval shows a unit")
+        #expect(text("deckOptions.allDecks.header") == "All Decks")
+        #expect(text("deckOptions.allDecks.footer") == "These three apply to every deck, not only to decks that use this preset.")
+        // Withdrawn 2026-11-29: the Advanced row's summary and the per-row "Global" text.
+        for key in ["deckOptions.summary.days", "deckOptions.global", "deckOptions.option.global %@ %@"] {
+            #expect(text(key) == "missing", "\(key) left the catalog")
+        }
     }
 }
