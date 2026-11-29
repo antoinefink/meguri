@@ -1,6 +1,5 @@
 #if os(iOS)
 import AppModel
-import CardInfo
 import CardRendering
 import CoreBridge
 import DesignSystem
@@ -17,16 +16,20 @@ import SwiftUI
 public struct BrowseNotePage: View {
     private let model: BrowseModel
     private let close: () -> Void
+    private let showCardInfo: () -> Void
     private let undo: AnyView?
     @Environment(\.browseBesideNote) private var besideNote
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.locale) private var locale
 
-    /// `close` goes back to the list (the note gone, no results left); `undo`
-    /// is More's first item (N21.10), drawn as a menu item.
-    public init(model: BrowseModel, close: @escaping () -> Void = {}, undo: AnyView? = nil) {
+    /// `close` goes back to the list (the note gone, no results left);
+    /// `showCardInfo` presents `BrowseCardInfoSheet` through the shell's
+    /// sheet route; `undo` is More's first item (N21.10), drawn as a menu item.
+    public init(model: BrowseModel, close: @escaping () -> Void = {}, showCardInfo: @escaping () -> Void = {},
+                undo: AnyView? = nil) {
         self.model = model
         self.close = close
+        self.showCardInfo = showCardInfo
         self.undo = undo
     }
 
@@ -38,9 +41,6 @@ public struct BrowseNotePage: View {
             .navigationTitle(Text(verbatim: ""))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
-            .sheet(isPresented: Binding(get: { inspector.cardInfoSheetShown }, set: { inspector.cardInfoSheetShown = $0 })) {
-                cardInfo
-            }
             .onChange(of: colorScheme, initial: true) { _, scheme in
                 inspector.preview.setAppearance(scheme == .dark ? .dark : .light)
             }
@@ -106,7 +106,7 @@ public struct BrowseNotePage: View {
         let delete = commands.state(.delete, rows: rows)
         return Menu {
             if let undo { Section { undo } }
-            Button { inspector.cardInfoSheetShown = true } label: {
+            Button(action: showCardInfo) {
                 Label { Text("browse.touch.cardInfo", bundle: .module) } icon: { Image(systemName: "info.circle") }
             }
             .accessibilityIdentifier("browse.note.cardInfo")
@@ -128,22 +128,6 @@ public struct BrowseNotePage: View {
             Label { Text("browse.touch.more", bundle: .module) } icon: { Image(systemName: "ellipsis.circle") }
         }
         .accessibilityIdentifier("browse.note.more")
-    }
-
-    private var cardInfo: some View {
-        NavigationStack {
-            CardInfoView(model: inspector.cardInfo)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button { inspector.cardInfoSheetShown = false } label: { Text("browse.touch.done", bundle: .module) }
-                    }
-                }
-        }
-        .onAppear {
-            inspector.cardInfo.active = true
-            inspector.cardInfo.show(card: inspector.infoCard)
-        }
-        .onDisappear { inspector.cardInfo.active = inspector.tab == .info }
     }
 }
 

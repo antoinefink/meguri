@@ -22,6 +22,8 @@ nonisolated public enum SheetRoute: Hashable, Identifiable, Sendable {
     /// The Note Types section's Save sheet (`notetypes/draft-save` D4), for
     /// the question `ReviewCollection.noteTypes` holds.
     case noteTypeSave
+    /// Card Info for the card the touch note page shows (`browser/workspace` V14.3).
+    case browseCardInfo
 
     public var id: Self { self }
 }

@@ -509,6 +509,7 @@ import Testing
     @Test func theTouchListsColumnsAreAskedForWithoutWritingTheSet() async throws {
         let session = FakeSearchSession()
         session.results[""] = [1, 2]
+        session.deferredColumns = ["answer"]
         let backend = FakeBrowseBackend()
         let results = results(session, backend: backend)
         results.rowColumns = Self.touchColumns
@@ -516,8 +517,9 @@ import Testing
         try await until { results.row(at: 1) != nil }
         #expect(results.list?.columns == ["noteFld", "answer", "template", "cardDue"])
         #expect(results.row(at: 0)?.cells.count == 4)
-        // The answer is read with the question cells, after the other cells.
-        try await until { session.qaCalls > 0 }
+        // The answer is read with the question cells, after the other cells, into its own column.
+        try await until { results.row(at: 0)?.cells[1] == .text("a") }
+        #expect(results.row(at: 0)?.cells[0] == .text("noteFld 1"))
         #expect(backend.columnChangeSets.isEmpty)
     }
 
@@ -642,6 +644,9 @@ nonisolated final class FakeSearchSession: BrowseSearching, @unchecked Sendable 
     private var _qaFail = false
     private(set) var qaCalls: Int { get { locked { _qaCalls } } set { locked { _qaCalls = newValue } } }
     private var _qaCalls = 0
+    /// Columns whose cells the rows leave for `qaCells` (Question, Answer: H7).
+    var deferredColumns: Set<String> { get { locked { _deferred } } set { locked { _deferred = newValue } } }
+    private var _deferred: Set<String> = []
     /// Resorts and toggles find their handle gone (H6).
     var forgetsHandles: Bool { get { locked { _forgets } } set { locked { _forgets = newValue } } }
     private var _forgets = false
@@ -752,11 +757,12 @@ nonisolated final class FakeSearchSession: BrowseSearching, @unchecked Sendable 
                 guard Int(index) < entry.ids.count else { return nil }
                 let id = entry.ids[Int(index)]
                 if let error = _errors[id] { return error }
+                let deferred = _deferred
                 return .row(BrowseRow(id: id, noteID: entry.mode == .cards ? note(id) : id,
                                       state: BrowseRowState(flag: 0, marked: false, leech: false, suspended: false,
                                                             buried: false, filtered: false),
                                       tint: .none, font: BrowseFont(name: nil, size: nil), sortFieldRightToLeft: false,
-                                      cells: columns.map { .text("\($0) \(id)") }))
+                                      cells: columns.map { deferred.contains($0) ? .deferred : .text("\($0) \(id)") }))
             }
         }
     }

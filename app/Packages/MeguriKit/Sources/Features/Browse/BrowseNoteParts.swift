@@ -1,4 +1,5 @@
 import AppModel
+import CardInfo
 import CardRendering
 import CoreBridge
 import DesignSystem
@@ -149,5 +150,36 @@ struct BrowseFlagLabel: View {
         } else {
             Label { Text(verbatim: BrowseCommandText.flag(flag, names: names, locale: locale)) } icon: { BrowseFlagSymbol(flag: flag) }
         }
+    }
+}
+
+/// Card Info for the card the touch note page shows (V14.3), presented by the
+/// shell (`SheetRoute.browseCardInfo`). The model reads while the sheet shows;
+/// the inspector's kept tab is left as it is.
+public struct BrowseCardInfoSheet: View {
+    private let model: BrowseModel
+    private let close: () -> Void
+
+    public init(model: BrowseModel, close: @escaping () -> Void) {
+        self.model = model
+        self.close = close
+    }
+
+    private var inspector: BrowseInspector { model.inspector }
+
+    public var body: some View {
+        NavigationStack {
+            CardInfoView(model: inspector.cardInfo)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(action: close) { Text("browse.touch.done", bundle: .module) }
+                    }
+                }
+        }
+        .onAppear {
+            inspector.cardInfo.active = true
+            inspector.cardInfo.show(card: inspector.infoCard)
+        }
+        .onDisappear { inspector.cardInfo.active = inspector.tab == .info }
     }
 }

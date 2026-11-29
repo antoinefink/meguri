@@ -191,6 +191,7 @@ struct ShellFeatures {
         features.tags = { AnyView(CollectionTagsView(collection: collection)) }
         features.browseNote = { navigation in
             AnyView(BrowseNotePage(model: collection.browse, close: { navigation.closeBrowseNote() },
+                                   showCardInfo: { navigation.present(.browseCardInfo) },
                                    undo: AnyView(BrowseUndoButton(history: collection.collectionUndo, inMenu: true))))
         }
         features.browseTab = { AnyView($0.modifier(BrowseCommandFeedback(model: collection.browse))) }
@@ -240,6 +241,7 @@ struct ShellFeatures {
             case .accountSync: AnyView(AccountSyncSheet(collection: collection))
             case .add: AnyView(AddNoteView(collection: collection))
             case .noteTypeSave: AnyView(NoteTypeSaveSheet(model: collection.noteTypes))
+            case .browseCardInfo: AnyView(BrowseCardInfoSheet(model: collection.browse, close: navigation.dismissSheet))
             }
         }
         features.deckExists = { collection.deck($0.rawValue) != nil }
