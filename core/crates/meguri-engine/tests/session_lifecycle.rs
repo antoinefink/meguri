@@ -9,7 +9,7 @@ use meguri_engine::{
     executor::catalog,
     monotonic,
     sched::fsrs_policy::enable_fsrs,
-    session::{AnswerOutcome, Head, JournalStage, Refusal, SessionEvent, SessionStartHook, StartResult},
+    session::{AnswerOutcome, Head, JournalStage, PeekResult, Refusal, SessionEvent, SessionStartHook, StartResult},
 };
 use meguri_model::{
     card::{CardQueue, CardType},
@@ -207,6 +207,63 @@ fn c2_unused_invalid_easy_days_is_global_only_when_balancing_is_on() {
     let (session_key, _) = h.start();
     assert_eq!(starts.0.load(Ordering::SeqCst), 1);
     h.review.end(session_key).unwrap();
+}
+
+#[test]
+fn c3_empty_selected_deck_with_due_cards_elsewhere_keeps_global_easy_days_admission() {
+    let h = Harness::new(1);
+    let starts = Arc::new(Starts::default());
+    h.review.add_session_start_hook(starts.clone());
+    let day = h.collection.today().unwrap();
+    let card_id = h.cards[0];
+    h.collection
+        .run(OpSpec::named("empty peek fixture", OpSource::Maintenance), move |ctx| {
+            let mut empty = meguri_engine::decks::new_deck("Empty selected".into());
+            empty.id = DeckId(2);
+            ctx.scope().put(&empty)?;
+            let mut card = ctx.scope().card(card_id)?.unwrap();
+            card.card_type = CardType::Review;
+            card.queue = CardQueue::Review;
+            card.due = day as i32;
+            card.interval = 1;
+            ctx.scope().put(&card)?;
+            ctx.scope().set_config("loadBalancerEnabled", &ConfigValue::Bool(true))?;
+            Ok(())
+        })
+        .unwrap();
+
+    let before = common::steps::dump(&h.collection);
+    assert!(matches!(h.review.peek_first_card(DeckId(2)).unwrap(), PeekResult::Empty));
+    assert_eq!(common::steps::dump(&h.collection), before);
+    assert_eq!(h.review.active_session(), None);
+    assert_eq!(starts.0.load(Ordering::SeqCst), 0);
+
+    h.collection
+        .run(OpSpec::named("unused invalid Easy Days", OpSource::Maintenance), |ctx| {
+            let mut unused = ctx.scope().deck_config(DeckConfigId(1))?.unwrap();
+            unused.id = DeckConfigId(31);
+            unused.name = "Unused invalid Easy Days".into();
+            let mut fields = (*unused.config).clone();
+            fields.easy_days_percentages = vec![1.0, 1.0];
+            unused.config = ProtoBlob::new(fields);
+            ctx.scope().put(&unused)?;
+            Ok(())
+        })
+        .unwrap();
+
+    let before = common::steps::dump(&h.collection);
+    match h.review.peek_first_card(DeckId(2)).unwrap() {
+        PeekResult::Refused(reason) => assert_eq!(
+            reason,
+            Refusal::PresetUnsupported {
+                preset_ids: vec![DeckConfigId(31)],
+            }
+        ),
+        other => panic!("empty peek bypassed collection admission: {other:?}"),
+    }
+    assert_eq!(common::steps::dump(&h.collection), before);
+    assert_eq!(h.review.active_session(), None);
+    assert_eq!(starts.0.load(Ordering::SeqCst), 0);
 }
 
 struct AdmissionGate {
