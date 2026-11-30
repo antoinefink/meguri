@@ -78,4 +78,16 @@ import Testing
         #expect(text.noReviews == "No reviews yet")
         #expect(text.openMeguri == "Open Meguri to get started")
     }
+
+    /// The streak line's two short figures and what VoiceOver reads for the whole widget.
+    @Test func todayAndBestTexts() {
+        let text = ActivityWidgetText(locale: Locale(identifier: "en_US"))
+        #expect(text.today(48) == "48 today")
+        #expect(text.today(0) == "0 today")
+        #expect(text.today(1_204) == "1,204 today")
+        #expect(text.best(61) == "best 61")
+        #expect(text.activityValue(streak: 23, today: 48, best: 61)
+                == "Current streak: 23 days, 48 reviews today, longest streak: 61 days")
+        #expect(text.activityValue(streak: 1, today: 1, best: nil) == "Current streak: 1 day, 1 review today")
+    }
 }

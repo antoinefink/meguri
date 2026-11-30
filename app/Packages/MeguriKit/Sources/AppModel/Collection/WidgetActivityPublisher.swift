@@ -176,10 +176,12 @@ public final class WidgetActivityPublisher {
         // A review dated after today counts on today.
         let studiedToday = history.contains { $0.key <= 0 && $0.value > 0 }
         let streak = ActivityStreak.current { $0 == 0 ? studiedToday : (history[$0] ?? 0) > 0 }
+        let longest = ActivityStreak.longest(history.filter { $0.value > 0 }.keys.map { max($0, 0) })
         let today = days.today
         return WidgetActivitySnapshot(
             state: history.values.contains { $0 > 0 } ? .ready : .noHistory,
             today: .init(year: today.year, month: today.month, day: today.day, weekday: today.weekday),
-            firstWeekday: firstWeekday, nextDayAt: days.nextDayAt, counts: counts, streak: streak)
+            firstWeekday: firstWeekday, nextDayAt: days.nextDayAt, counts: counts, streak: streak,
+            longestStreak: longest)
     }
 }

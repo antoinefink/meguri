@@ -343,6 +343,10 @@ import Testing
         #expect(WidgetActivityPublisher.snapshot(from: days(Set(0..<400)), firstWeekday: 2).streak == 400)
         #expect(WidgetActivityPublisher.snapshot(from: days(Set(1..<6)), firstWeekday: 2).streak == 5)
         #expect(WidgetActivityPublisher.snapshot(from: days([-1, 1]), firstWeekday: 2).streak == 2)
+        // The longest streak also counts the whole history, a review dated after today on today.
+        #expect(WidgetActivityPublisher.snapshot(from: days(Set(0..<5).union(100..<161)), firstWeekday: 2).longestStreak == 61)
+        #expect(WidgetActivityPublisher.snapshot(from: days([-2, 1, 2]), firstWeekday: 2).longestStreak == 3)
+        #expect(WidgetActivityPublisher.snapshot(from: days([]), firstWeekday: 2).longestStreak == 0)
         let snapshot = WidgetActivityPublisher.snapshot(from: days([0]), firstWeekday: 2)
         #expect(snapshot.firstWeekday == 2 && snapshot.nextDayAt == 100 && snapshot.counts.count == 371)
     }
