@@ -6,9 +6,10 @@ so a direct Ready read can publish the current generation before
 those earlier events arrive. A late transition could replace Ready
 with Loading. Startup then returned with Browse unavailable.
 
-The owner now ignores Opening, Upgrading and Ready events from
-generations older than its current Core generation. The same-generation
-controls still enter Loading and return to Ready.
+The owner now ignores lifecycle events from earlier Core generations.
+Core stamps a normal close with the generation it closes. A reopen
+advances the generation, so a delayed close from the previous collection
+cannot put the new owner back into Unopened.
 
 The clean MeguriKit rerun in `swift-test/20261130T194221Z-98827` exposed
 Loading after provider attachment. The Backup Cancellation method
@@ -50,3 +51,20 @@ sessions and confirmed public content. The filtered export
 `a179ca8bee26ad9404631e17296dfde51fb51eeac8d93ec0ef0460300d3d71e0`.
 The fixer role record has SHA-256
 `a9288f4c1d56f5345dd9b4358dbace7a86b1da5bfbad7fdc4282b0982f5cd641`.
+
+The clean run on `731c419c` still found Unopened after provider attachment
+(`swift-test/20261130T212445Z-68459`). During startup, a stale NoCollection
+event can produce that state. The extended control introduced an older
+NoCollection before current Ready. With the earlier guard, it reproduced
+Unopened at the end of startup in `swift-test/20261130T213837Z-89695`.
+
+The complete guard passed all five focused methods in
+`swift-test/20261130T214010Z-92753`. Core's real close event carried the
+generation it closed. Reopening advanced it and restored Browse.
+The backup list, restore, cancellation and reattachment also passed.
+
+Separate Codex reviews covered the final source, tests and role record
+in full. The last filtered export `cleanroom/20261130T213627Z-87276`
+has SHA-256 `a69ee7e55eef44cd919ee33da7baac1bd9aec0d00390dc63402719d9636de73d`.
+The corresponding role record has SHA-256
+`053d06aa166bd508e886020f59d210c696fc7f88320fb0dba903ef72ab4b2f7d`.

@@ -14,7 +14,7 @@ import Testing
 // Owns the process's real collection; run this suite with a focused selector.
 @MainActor
 @Suite(.serialized) struct ReviewCollectionStartupTests {
-    @Test(.timeLimit(.minutes(1))) func predecessorOpenTransitionsCannotOverwritePublishedReadyDuringStartup() async throws {
+    @Test(.timeLimit(.minutes(1))) func predecessorLifecycleTransitionsCannotOverwritePublishedReadyDuringStartup() async throws {
         let fixture = try StartupActivityFixture()
         defer { try? FileManager.default.removeItem(at: fixture.directory) }
         let owner = fixture.owner
@@ -32,7 +32,7 @@ import Testing
             // The snapshot is published, but openCollection still owns startup.
             #expect(!owner.browseReadable)
             let predecessor = current - 1
-            let transitions: [CollectionLifecycle] = [.opening, .upgrading(from: 18, step: 1)]
+            let transitions: [CollectionLifecycle] = [.opening, .upgrading(from: 18, step: 1), .noCollection]
             for (index, transition) in transitions.enumerated() {
                 #expect(owner.state == .ready)
                 #expect(owner.lifecycle == ready)
@@ -42,7 +42,7 @@ import Testing
                 #expect(owner.lifecycle == ready)
                 #expect(owner.generation == current)
             }
-            owner.receive(CoreEvent(seq: 3, generation: current, kind: .lifecycle(ready)))
+            owner.receive(CoreEvent(seq: 4, generation: current, kind: .lifecycle(ready)))
             #expect(owner.state == .ready)
             #expect(owner.lifecycle == ready)
             #expect(owner.generation == current)
@@ -404,6 +404,11 @@ import Testing
                 if case .lifecycle(.noCollection) = event.kind { return true }
                 return false
             }
+            #expect(closedEvent.generation == generationA)
+            #expect(ownerA.state == .unopened)
+            #expect(ownerA.lifecycle == .noCollection)
+            #expect(ownerA.generation == generationA)
+            #expect(!ownerA.browseReadable)
             let closedDecks = ownerA.decks, closedInputs = cloudA.events
 
             // Same singleton, engine and collection file; startOpen still
