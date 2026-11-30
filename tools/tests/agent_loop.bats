@@ -69,6 +69,19 @@ bg_live() {
 # 3>&-: bats waits for whatever holds its fd 3.
 bg_track() { echo "$1" >>"$BATS_TEST_TMPDIR/bg.pids"; }
 
+# Wait for the exact handoff marker, with a watchdog for a stuck fixture.
+wait_for_lease_log() {
+  local pid="$1" log="$2" expected="$3" deadline=$((SECONDS + 30))
+  until grep -Fq -- "$expected" "$log"; do
+    if ! kill -0 "$pid" 2>/dev/null || [ "$SECONDS" -ge "$deadline" ]; then
+      echo "Did not observe '$expected' in $log"
+      cat "$log"
+      return 1
+    fi
+    sleep 0.1
+  done
+}
+
 stub() { printf '#!/bin/bash\n%s\n' "$2" >"$BIN/$1" && chmod +x "$BIN/$1"; }
 
 # mg <args>: run the sandbox's tools/mg. Sets status, output, stderr and
@@ -330,16 +343,23 @@ EOF
     "screenshot --route sample/sheet --device $u" "screenshot --device $u" "record start --device $u"; do
     n=$((n + 1))
     : >"$FX_LOG"
-    FX_UNTIL="$BATS_TEST_TMPDIR/free-$n" "$SB/tools/mg" fx-lease holder >/dev/null 2>&1 3>&- &
+    FX_UNTIL="$BATS_TEST_TMPDIR/free-$n" "$SB/tools/mg" fx-lease holder >"$BATS_TEST_TMPDIR/holder.out" 2>&1 3>&- &
     holder=$!
     bg_track "$holder"
-    for _ in $(seq 1 50); do [ -s "$FX_LOG" ] && break; sleep 0.1; done
+    wait_for_lease_log "$holder" "$FX_LOG" 'start holder ' || {
+      cat "$BATS_TEST_TMPDIR/holder.out"
+      return 1
+    }
+    : >"$BATS_TEST_TMPDIR/job.err"
     # shellcheck disable=SC2086
     "$SB/tools/mg" $args >"$BATS_TEST_TMPDIR/job.out" 2>"$BATS_TEST_TMPDIR/job.err" 3>&- &
     job=$!
     bg_track "$job"
-    for _ in $(seq 1 50); do grep -q 'host lease: waiting' "$BATS_TEST_TMPDIR/job.err" && break; sleep 0.1; done
-    grep -q 'host lease: waiting for fx-lease' "$BATS_TEST_TMPDIR/job.err" || { echo "tools/mg $args did not queue"; return 1; }
+    wait_for_lease_log "$job" "$BATS_TEST_TMPDIR/job.err" 'host lease: waiting for fx-lease' || {
+      echo "tools/mg $args did not queue"
+      cat "$BATS_TEST_TMPDIR/job.out"
+      return 1
+    }
     # While it queues, the device goes back to the pool and another checkout
     # leases it.
     "$POOL" release "$u" 2>/dev/null
