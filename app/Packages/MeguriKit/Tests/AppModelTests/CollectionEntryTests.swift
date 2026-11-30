@@ -8,6 +8,68 @@ import Testing
 // These tests share the production host with the existing serialized startup
 // suite. No launch hook creates the destination; it is absent at start().
 extension ReviewCollectionStartupTests {
+    @Test(.timeLimit(.minutes(1))) func deliveredCollectionCopyIsReleasedAfterRealHostCompletion() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? files.removeItem(at: root) }
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
+        let fixture = try #require(Bundle.module.url(forResource: "review", withExtension: "colpkg"))
+        let original = root.appending(path: "original.colpkg")
+        let delivered = root.appending(path: "delivered.colpkg")
+        try files.copyItem(at: fixture, to: original)
+        try files.copyItem(at: original, to: delivered)
+        let bytes = try Data(contentsOf: original)
+        var configuration = LaunchConfiguration()
+        configuration.collectionLocation = AppModel.CollectionLocation(directory: root.appending(path: "Collection"))
+        let owner = ReviewCollection(configuration: configuration, navigation: AppNavigation(),
+            providerDirectory: root.appending(path: "synthetic-installation"))
+        defer { owner.startupStep = nil }
+        await owner.start()
+        do {
+            try #require(owner.state == .noFile)
+            let entry = owner.entry
+            var releases = 0, dismissals = 0
+            // Capture and deliver the sheet change during awaited host setup,
+            // as RootView does. This does not exercise a physical Files delivery.
+            owner.startupStep = { step in
+                guard step == "recordLoaded" else { return }
+                dismissals += 1
+                #expect(owner.navigation.sheet == nil && entry.stage == .applyingPackage)
+                #expect(releases == 0 && entry.selectedFileName == delivered.lastPathComponent)
+                #expect((try? Data(contentsOf: delivered)) == bytes)
+                entry.presentationChanged()
+                #expect(releases == 0)
+                #expect((try? Data(contentsOf: delivered)) == bytes)
+            }
+            owner.intake.receive([delivered], release: {
+                releases += 1
+                do { try files.removeItem(at: delivered) }
+                catch { Issue.record(error) }
+            })
+            let deadline = ContinuousClock.now + .seconds(5)
+            while entry.preview == nil && entry.stage != .refused && owner.intake.message == nil,
+                  ContinuousClock.now < deadline { await Task.yield() }
+            try #require(entry.preview != nil, "\(entry.message ?? String(describing: owner.intake.message))")
+            #expect(owner.navigation.sheet == .collectionEntry && releases == 0)
+            #expect(try Data(contentsOf: delivered) == bytes)
+            entry.confirm(); await entry.waitForCompletion()
+            try #require(owner.state == .ready && entry.lastActivation != nil)
+            #expect(dismissals == 1 && releases == 1)
+            #expect(entry.stage == .awaitingFile && entry.selectedFileName == nil)
+            #expect(owner.navigation.sheet == nil)
+            #expect(!files.fileExists(atPath: delivered.path))
+            #expect(try Data(contentsOf: original) == bytes)
+            entry.presentationChanged()
+            #expect(releases == 1)
+            #expect(try Data(contentsOf: original) == bytes)
+            #expect(await owner.close())
+        } catch {
+            await owner.entry.cancelAndDrain()
+            _ = await owner.close()
+            throw error
+        }
+    }
+
     @Test(arguments: EntrySyncOutcome.allCases)
     func entryDrainsOldSyncBeforeActivationAndRestoresRetainedHost(outcome: EntrySyncOutcome) async throws {
         let files = FileManager.default
@@ -288,15 +350,19 @@ extension ReviewCollectionStartupTests {
         let service = EntryTerminalFailureService(afterActivation: afterActivation)
         let owner = ReviewCollection(configuration: configuration, navigation: AppNavigation(), entryService: service,
             providerDirectory: root.appending(path: "synthetic-installation"))
+        defer { owner.startupStep = nil }
         await owner.start()
         do {
             try #require(owner.state == .ready)
             let source = try #require(Bundle.module.url(forResource: "review", withExtension: "colpkg"))
             let entry = owner.entry
+            var releases = 0, dismissals = 0
+            entry.adoptRelease { releases += 1 }
             entry.present(); entry.inspect(source); await entry.waitForCompletion()
             try #require(entry.preview != nil)
             entry.confirm(); await entry.waitForCompletion()
             let failure = try #require(entry.failure)
+            #expect(releases == 0)
             #expect(entry.requiresRecovery && !entry.canChoose && !owner.canStudy)
             #expect(failure.media == .init(incoming: 0, decodedBytes: 0, reused: 0, added: 0, trashed: 0))
             #expect(failure.candidateActive == afterActivation)
@@ -312,15 +378,34 @@ extension ReviewCollectionStartupTests {
             await entry.dismiss()
             entry.present(); entry.inspect(source)
             #expect(entry.failure == failure && entry.preview == nil)
+            #expect(releases == 0)
+            // Install only after recovery exists, so the real activation's
+            // failure evidence above remains the cause of this continuation.
+            owner.startupStep = { step in
+                guard step == "recordLoaded" else { return }
+                dismissals += 1
+                #expect(owner.navigation.sheet == nil && entry.requiresRecovery)
+                #expect(releases == 0 && entry.selectedFileName == source.lastPathComponent)
+                entry.presentationChanged()
+                #expect(releases == 0 && entry.failure == failure)
+            }
             await entry.continueAfterActivation()
             if afterActivation {
                 #expect(!entry.requiresRecovery && owner.state == .ready)
                 // Recovery adopts the retained host. It retains the complete
                 // failure evidence and never starts another import.
                 #expect(entry.failure == failure)
+                #expect(dismissals == 1 && releases == 1)
+                #expect(entry.selectedFileName == nil && owner.navigation.sheet == nil)
+                let receipt = try #require(entry.failure?.backup)
+                #expect(files.fileExists(atPath: configuration.collectionLocation.backupsDirectory.appending(path: receipt.name).path))
             } else {
                 #expect(entry.requiresRecovery && !owner.canStudy && entry.failure == failure)
+                #expect(dismissals == 0 && releases == 0)
+                #expect(entry.selectedFileName == source.lastPathComponent)
             }
+            entry.presentationChanged()
+            #expect(releases == (afterActivation ? 1 : 0))
             #expect(await owner.close())
         } catch { _ = await owner.close(); try? await CoreCollectionService().close(); throw error }
     }
