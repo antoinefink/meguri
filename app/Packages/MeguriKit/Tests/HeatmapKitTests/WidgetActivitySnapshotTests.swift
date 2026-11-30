@@ -31,7 +31,8 @@ import Testing
         // A file written before the longest streak was added still decodes, without it.
         let text = String(decoding: Self.sample().encoded(), as: UTF8.self)
         #expect(!text.contains("longestStreak"))
-        #expect(WidgetActivitySnapshot.decode(Data(text.utf8))?.longestStreak == nil)
+        let older = try #require(WidgetActivitySnapshot.decode(Data(text.utf8)))
+        #expect(older.longestStreak == nil)
     }
 
     @Test func noHistoryIsWrittenAsItsSpecName() throws {
