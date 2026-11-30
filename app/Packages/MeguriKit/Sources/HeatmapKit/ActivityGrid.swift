@@ -99,6 +99,13 @@ public nonisolated struct ActivityGrid: Sendable, Equatable {
         return steps[level - 1]
     }
 
+    /// The Home Screen widget's accented and vibrant rendering modes, which draw in one colour:
+    /// an opacity for every level, the empty day's included (contract N31), each step apart
+    /// from the next.
+    public static func monochromeOpacity(level: Int) -> Double {
+        [0.14, 0.35, 0.55, 0.78, 1][min(4, max(0, level))]
+    }
+
     /// AH9: a month's name leading-aligned with its column.
     public nonisolated struct MonthLabel: Sendable, Equatable {
         public let column: Int

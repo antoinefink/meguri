@@ -1,0 +1,102 @@
+import Foundation
+
+/// The file the app writes to the App Group for the Home Screen widget
+/// (`stats/widget-families` F0, the interim file noted in `stats/widget-snapshot`):
+/// the Home scope's review counts, today's date and the current streak. Integers only and
+/// no wall-clock field, so unchanged data always gives the same bytes.
+public nonisolated struct WidgetActivitySnapshot: Codable, Sendable, Equatable {
+    public static let schemaVersion = 1
+    public static let fileName = "widget-activity.json"
+    /// The widget kind the app asks WidgetKit to reload after writing the file.
+    public static let widgetKind = "ReviewActivity"
+    /// Days of counts the file holds: 52 full weeks and the current one.
+    public static let dayCount = 371
+    /// One day of the heatmap, in seconds.
+    public static let dayLength: Int64 = 86_400
+
+    public nonisolated enum State: String, Codable, Sendable {
+        case ready
+        /// The Home scope has no review at all.
+        case noHistory = "no-history"
+    }
+
+    /// A Gregorian date and its weekday, 1 Sunday to 7 Saturday as `Calendar` numbers them.
+    public nonisolated struct Day: Codable, Sendable, Equatable {
+        public var year: Int
+        public var month: Int
+        public var day: Int
+        public var weekday: Int
+        public init(year: Int, month: Int, day: Int, weekday: Int) {
+            self.year = year; self.month = month; self.day = day; self.weekday = weekday
+        }
+    }
+
+    public var schema: Int
+    public var state: State
+    /// The heatmap's today when the file was written.
+    public var today: Day
+    /// The locale's first weekday, as `Calendar` numbers weekdays.
+    public var firstWeekday: Int
+    /// Epoch seconds at which the next day starts.
+    public var nextDayAt: Int64
+    /// Reviews per day; index = days before `today`.
+    public var counts: [UInt32]
+    /// The current streak on `today`.
+    public var streak: Int
+
+    public init(state: State, today: Day, firstWeekday: Int, nextDayAt: Int64, counts: [UInt32], streak: Int) {
+        schema = Self.schemaVersion
+        self.state = state; self.today = today; self.firstWeekday = firstWeekday
+        self.nextDayAt = nextDayAt; self.counts = counts; self.streak = streak
+    }
+
+    /// Compact JSON with sorted keys: the same snapshot always gives the same bytes.
+    public func encoded() -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        // A struct of strings and integers always encodes.
+        return (try? encoder.encode(self)) ?? Data()
+    }
+
+    /// The snapshot in `data`, or nil for a file this version cannot read.
+    public static func decode(_ data: Data) -> Self? {
+        guard let snapshot = try? JSONDecoder().decode(Self.self, from: data),
+              snapshot.schema == schemaVersion else { return nil }
+        return snapshot
+    }
+
+    /// How many days have started since the file was written, at `instant` (epoch seconds):
+    /// 0 before `nextDayAt`, then one more every `dayLength`.
+    public func boundariesPassed(at instant: Int64) -> Int {
+        guard instant >= nextDayAt else { return 0 }
+        return Int((instant - nextDayAt) / Self.dayLength) + 1
+    }
+
+    /// The snapshot as it reads `days` days later with no review meanwhile: the counts move
+    /// back, today and the next boundary move on, and the streak lasts as far as it can.
+    public func shifted(by days: Int) -> Self {
+        guard days > 0 else { return self }
+        var next = self
+        let kept = counts.prefix(max(0, Self.dayCount - days))
+        next.counts = [UInt32](repeating: 0, count: min(days, Self.dayCount)) + kept
+        next.today = today.adding(days)
+        next.nextDayAt = nextDayAt + Int64(days) * Self.dayLength
+        next.streak = ActivityStreak.after(boundaries: days, current: streak, studiedToday: (counts.first ?? 0) > 0)
+        return next
+    }
+}
+
+extension WidgetActivitySnapshot.Day {
+    /// The date `days` later, by the proleptic Gregorian calendar.
+    nonisolated func adding(_ days: Int) -> Self {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let weekday = ((weekday - 1 + days) % 7 + 7) % 7 + 1
+        guard let start = calendar.date(from: DateComponents(year: year, month: month, day: day)),
+              let later = calendar.date(byAdding: .day, value: days, to: start) else {
+            return Self(year: year, month: month, day: day, weekday: weekday)
+        }
+        let parts = calendar.dateComponents([.year, .month, .day], from: later)
+        return Self(year: parts.year ?? year, month: parts.month ?? month, day: parts.day ?? day, weekday: weekday)
+    }
+}

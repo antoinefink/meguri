@@ -1,5 +1,6 @@
 import CoreBridge
 import Foundation
+import HeatmapKit
 
 /// Writes one box's values from one set (`stats/statistics-page` S4, S7, S8.5, S8.7): the bins,
 /// the series, the figure and its sentence, the small figures and the footnote. Pure: the same
@@ -760,13 +761,7 @@ nonisolated struct StatsStreaks {
         for (key, value) in zip(map.keys, map.values) where value > 0 { counts[min(key, 0), default: 0] += value }
         self.counts = counts
         // Today not yet studied does not break the streak: it then ends yesterday.
-        var day = counts[0] != nil ? 0 : -1
-        var current = 0
-        while counts[day] != nil {
-            current += 1
-            day -= 1
-        }
-        self.current = current
+        current = ActivityStreak.current { counts[-$0] != nil }
         var longest = 0, run = 0, previous: Int?
         for day in counts.keys.sorted() {
             run = previous == day - 1 ? run + 1 : 1
