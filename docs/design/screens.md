@@ -204,6 +204,6 @@ the others use the pairwise set (U252).
 
 | Screen | Id | Units | Platforms | States | Variants | References |
 |---|---|---|---|---|---|---|
-| Heatmap widget | `widget.heatmap` | U165 | widget | empty, typical | pairwise set | `widget`, `calendar-grid` |
+| Heatmap widget | `widget.heatmap` | U165 | widget | empty, typical, error | pairwise set | `widget`, `calendar-grid` |
 
-- `widget.heatmap`: The study heatmap and streak in small and medium widgets.
+- `widget.heatmap`: The study heatmap and current streak in the medium widget (iPhone, iPad).

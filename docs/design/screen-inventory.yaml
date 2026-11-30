@@ -1831,7 +1831,7 @@ screens:
     units: [U165]
     signature: false
     platforms: [widget]
-    states: [empty, typical]
+    states: [empty, typical, error]
     variants: pairwise
     references: [widget, calendar-grid]
-    purpose: The study heatmap and streak in small and medium widgets.
+    purpose: The study heatmap and current streak in the medium widget (iPhone, iPad).

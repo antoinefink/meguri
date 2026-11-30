@@ -7,6 +7,19 @@ Scenarios: conformance/scenarios/stats/widget-today-count/ (F5's scope rule, thr
 
 What each family of the heatmap and streak widget (U165) draws from one state of the widget snapshot (`stats/widget-snapshot`). The snapshot already holds every count, level, streak value and date, computed by the Home heatmap's rules (R1431), so the widget runs no date, count, level or streak logic (R1435). This file binds those values to the add-on's grid and streak stats in the widget, so the widget looks and reads as the Home activity section does. The widget's layout, typography, the look of its rendering modes, its timeline, its staleness line and its deep link are U165's design and are not specified here.
 
+## F0. The medium widget, layout A (decided 2026-11-30)
+
+Antoine chose one widget first, the medium family, in layout A of the 2026-11-30 design draft (plan `docs/plans/2026-11-30-2052-feat-home-screen-streak-widget-plan.md`). Until the other families are built, this section governs the medium widget and wins over F1 to F6 where they differ; F1 to F6 stay the rule for the deferred families.
+
+- **Data.** The medium widget draws from the app-written `widget-activity.json` (`stats/widget-snapshot`, note at its top), not from the core snapshot. The file holds the Home scope's day counts (index = days ago, 0 to 370), today's date and weekday, the week's first weekday, the next day boundary and the current streak.
+- **Days without the app.** The widget counts the day boundaries passed since the file's next boundary (one per 86,400 s after it). Shifted by n, the counts move n days (new days have no reviews), today's weekday advances n, and the streak is the file's value for n = 0, the same for n = 1 when the file's today had reviews, otherwise 0.
+- **Layout.** The grid fills the content area inside WidgetKit's default margins with as many whole weeks as fit at a square pitch of at most 14 pt (up to 53), newest week trailing, days after today not drawn. Under it one line: a green `flame.fill` symbol (secondary colour at 0 days) and the current streak's value (F4's `activity.streak.current.value`), caption-2 text style, secondary label colour. No today's count, no label, no staleness line.
+- **Look.** Full colour: N14.11's Home look (`docs/design/native-interface-contract.md`): the system green at `ActivityGrid.opacity`'s levels over the secondary system fill, today outlined 1 pt in the primary label colour; F3's and F4's add-on ramps and level tints do not apply. Accented and vibrant: the mode's foreground colour, empty days at 0.14 opacity and levels 1 to 4 at 0.35, 0.55, 0.78 and 1.
+- **States.** F6's messages, each one line, centred, subheadline semibold, primary label colour.
+- **Where.** iPhone and iPad. The extension registers no widget on the Mac.
+- **Gallery.** Named "Review Activity", described "See your recent reviews and current streak."; the gallery preview uses sample data.
+- **VoiceOver.** One element labelled "Review activity", valued "Current streak: <value>" or the state's message.
+
 ## F1. The entry state
 
 - A timeline entry draws one state S: the snapshot's own top-level `today`, `todayCell`, `streaks` and `studiedToday`, or one `upcoming[i]` entry (`stats/widget-snapshot` W4). Which state an entry draws, and the instant it starts, are U165's timeline planner; the instants are the snapshot's `at` values.
@@ -28,7 +41,7 @@ What each family of the heatmap and streak widget (U165) draws from one state of
 | Family | WidgetKit family | Where | Grid | Text |
 |---|---|---|---|---|
 | small | `systemSmall` | iPhone, iPad, Mac | `trailing(8)` (`stats/heatmap-presentation` M5) | current streak (F4); today's count (F5) |
-| medium | `systemMedium` | iPhone, iPad, Mac | `trailing(20)` (M5) | current streak (F4); today's count (F5) |
+| medium | `systemMedium` | iPhone, iPad (F0) | F0: as many weeks as fit | current streak (F0) |
 | large | `systemLarge` | iPhone, iPad, Mac | `year` (F3) | the four streak stats (F4); the studied-today line (F5) |
 | extra large | `systemExtraLarge` | iPad, Mac | `year` (F3), larger cells | the four streak stats (F4); today's count (F5) |
 
@@ -42,7 +55,7 @@ The large and extra-large families draw `stats/heatmap-presentation` M3's `year`
 
 - Y is the year of Tₛ, so on and after an entry whose Tₛ is January 1 the grid shows the new year. Its period is January 1 to December 31 of Y. Its cells come from F1: dates of Y before Tₛ are `past` (level 0 when they are after T₀), and its dates after Tₛ take the forecast, which reaches December 31 of that year (`stats/widget-snapshot` W3 ranges). Built on 2026-12-28, the entry of 2027-01-01 draws 2027 with its forecast cells.
 - `weekStart` is the snapshot's (M2), so `firstDayOfWeek` 1 draws Monday-first rows, as in the trailing grids.
-- **Rendering modes** (R313, R1437). In WidgetKit's full-colour mode, cells take M8.1's discrete mapping and M8.2's ramps. WidgetKit's two other modes are accented (the system's tinted and clear widget appearances) and vibrant (the Mac desktop while an app is in front of it, which desaturates the widget). In both, the 10 levels and the empty fill stay distinguishable by opacity steps of one colour, not by hue; the opacity values are U165's (M8.4). A history cell and a forecast cell of the same level may then look alike; today's outline marks where the forecast starts. These rules hold for the trailing grids too.
+- **Rendering modes** (R313, R1437). In WidgetKit's full-colour mode, cells take M8.1's discrete mapping and M8.2's ramps. WidgetKit's two other modes are accented (the system's tinted and clear widget appearances) and vibrant (the Mac desktop while an app is in front of it, which desaturates the widget). In both, the 10 levels and the empty fill stay distinguishable by opacity steps of one colour, not by hue; the opacity values are U165's (M8.4). A history cell and a forecast cell of the same level may then look alike; today's outline marks where the forecast starts. These rules hold for the deferred families' trailing grids too; the medium widget follows F0.
 - Outlines: today's outline only (M9, as for `trailing`). No selection, hover, tooltip, callout, navigation control, totals or Browse search: the widget has no per-day link or button (R314), and a tap anywhere opens Home.
 - The year label is drawn below the grid as in M3 (M7.3).
 - Pitch: M7.2 with `k` = C, and also at most H ÷ 7 for the height H that U165's layout gives the grid without its label, as `trailing` does: `p = min(14, W ÷ C, H ÷ 7)`, then M7.2 steps 3 and 4. The extra-large family's larger cells come from its larger W and H, not from another rule.
