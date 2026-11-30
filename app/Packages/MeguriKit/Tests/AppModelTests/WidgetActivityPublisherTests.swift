@@ -216,6 +216,35 @@ import Testing
         #expect(service.reads == 1)
     }
 
+    /// A file that could not be written is written by the next flush; a later success clears
+    /// the failure, so an unchanged flush reads nothing again.
+    @Test func aFailedWriteIsRetriedAndASuccessEndsTheRetries() async throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let service = FakeService(), sleeper = Sleeper()
+        let target = file
+        let available = Available()
+        let publisher = WidgetActivityPublisher(service: service, locate: { available.value ? target : nil }, firstWeekday: { 1 },
+                                                sleep: { _ in try await sleeper.sleep() }, reload: {})
+        publisher.sessionEnded()
+        await publisher.flushPending()
+        #expect(service.reads == 1 && written() == nil)
+        available.value = true
+        await publisher.flushPending()
+        #expect(service.reads == 2 && written() != nil)
+        await publisher.flushPending()
+        #expect(service.reads == 2)
+    }
+
+    /// Whether the App Group container can be found, switched by the test.
+    nonisolated final class Available: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _value = false
+        var value: Bool {
+            get { lock.withLock { _value } }
+            set { lock.withLock { _value = newValue } }
+        }
+    }
+
     /// Leaving the screen inside the quiet period writes the pending change at once.
     @Test func startFlushWritesWhatIsPendingWithoutWaitingForTheQuiet() async throws {
         let service = FakeService(), sleeper = Sleeper()

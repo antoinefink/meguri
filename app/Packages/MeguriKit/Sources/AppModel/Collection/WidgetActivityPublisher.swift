@@ -97,9 +97,10 @@ public final class WidgetActivityPublisher {
     /// is pending: the background sequence's flush, which must not use up the background time
     /// on a read that cannot change the file.
     func flushPending() async {
-        guard dirty || failed else {
+        if !dirty, !failed {
             await chain?.value
-            return
+            // An event that arrived during that write is still pending.
+            guard dirty else { return }
         }
         await flushNow()
     }
@@ -141,7 +142,11 @@ public final class WidgetActivityPublisher {
             failed = true
             return
         }
-        guard let result = await Self.write(days, firstWeekday: firstWeekday(), locate: locate, previous: written) else { return }
+        guard let result = await Self.write(days, firstWeekday: firstWeekday(), locate: locate, previous: written) else {
+            failed = true
+            return
+        }
+        failed = false
         written = result.data
         if result.wrote { reload() }
     }
