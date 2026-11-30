@@ -254,6 +254,8 @@ extension ReviewCollectionStartupTests {
         let navigation = AppNavigation()
         let owner = ReviewCollection(configuration: configuration, navigation: navigation, sync: sync,
             providerDirectory: root.appending(path: "transfers"))
+        let surface = ReviewCoordinatorTests.Surface()
+        owner.makeReviewSurface = { [surface] _ in surface }
         var editor: FieldEditorHost?
         do {
             await owner.start()
@@ -386,8 +388,6 @@ extension ReviewCollectionStartupTests {
             try #require(await flow.requestClose())
             #expect(!flow.isPresented && flow.runtime == nil && flow.draft === next)
             editor = nil
-            let surface = ReviewCoordinatorTests.Surface()
-            owner.makeReviewSurface = { [surface] _ in surface }
             await owner.startStudy(deckID: deck.id)
             let review = try #require(owner.review)
             try #require(review.phase == .question)
