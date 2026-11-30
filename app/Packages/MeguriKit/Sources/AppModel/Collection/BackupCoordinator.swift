@@ -49,6 +49,7 @@ public final class BackupCoordinator {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var loadRevision: UInt64 = 0
     @ObservationIgnored private var limitsRevision: UInt64 = 0
+    @ObservationIgnored private var failedLimitField: LimitField?
     @ObservationIgnored private var ownership: UInt64 = 0
     @ObservationIgnored private var cancellationRequested = false
 
@@ -100,7 +101,7 @@ public final class BackupCoordinator {
 
     public func openedRestore() async {
         guard !busy else { return }
-        failure = nil; failureWork = nil; candidateActive = false; restoreCompleted = false
+        failure = nil; failureWork = nil; failedLimitField = nil; candidateActive = false; restoreCompleted = false
         rejectedNames.removeAll(); selectedName = nil
         await refresh()
     }
@@ -144,7 +145,7 @@ public final class BackupCoordinator {
                 // already advanced the collection generation while this awaited.
                 candidateActive = true; safetyBackup = restored.safetyBackup
                 let completion = await host.finishBackupRestore(candidateActive: true, generation: restored.generation)
-                guard completion.ready else { failure = .collectionUnavailable; failureWork = .restore; return }
+                guard completion.ready else { failure = .collectionUnavailable; failureWork = .restore; failedLimitField = nil; return }
                 await refresh()
                 restoreCompleted = true
                 host.backupRestoreSucceeded()
@@ -190,7 +191,7 @@ public final class BackupCoordinator {
         entries = []; selectedName = nil; limits = nil; status = nil; created = nil
         listFailure = nil
         rejectedNames.removeAll()
-        if work != .restore { failure = nil; failureWork = nil }
+        if work != .restore { failure = nil; failureWork = nil; failedLimitField = nil }
     }
 
     public func editLimit(_ field: LimitField, value: UInt32) async {
@@ -217,12 +218,13 @@ public final class BackupCoordinator {
             let confirmed = try await service.updateBackupLimit(patch)
             if currentOwner() {
                 limits = confirmed
-                if failureWork == nil { failure = nil }
+                if failureWork == nil, failedLimitField == field { failure = nil; failedLimitField = nil }
             }
         } catch {
             guard currentOwner() else { return }
             failure = Self.cause(error)
             failureWork = nil
+            failedLimitField = field
             // The refused write fenced concurrent snapshots. Read again under
             // that same owner while keeping the write failure visible.
             if let fresh = try? await service.backupLimits(), currentOwner() { limits = fresh }
@@ -230,7 +232,7 @@ public final class BackupCoordinator {
     }
 
     private func begin(_ work: Work) {
-        self.work = work; progress = nil; failure = nil; failureWork = nil; candidateActive = false; activationUncertain = false
+        self.work = work; progress = nil; failure = nil; failureWork = nil; failedLimitField = nil; candidateActive = false; activationUncertain = false
         safetyBackup = nil; backupPublication = .unpublished; created = nil
         cancellationRequested = false; restoreCompleted = false
     }
@@ -244,6 +246,7 @@ public final class BackupCoordinator {
     private func record(_ error: any Error) {
         failure = Self.cause(error)
         failureWork = work
+        failedLimitField = nil
         if let typed = error as? MaintenanceFailure {
             candidateActive = typed.candidateActive; safetyBackup = typed.safetyBackup ?? typed.restored?.safetyBackup
             backupPublication = typed.backupPublication

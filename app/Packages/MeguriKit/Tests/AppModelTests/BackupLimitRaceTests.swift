@@ -60,11 +60,18 @@ import Testing
             await model.editLimit(.weekly, value: 7)
             #expect(model.failure == .diskFull)
             #expect(await service.written.isEmpty)
+            // Saving a different field cannot resolve the refused weekly edit.
+            await model.editLimit(.daily, value: 12)
+            let dailyConfirmed = BackupLimits(daily: 12, weekly: 7, monthly: 23, minimumIntervalMinutes: .max)
+            #expect(model.limits == dailyConfirmed && !model.savingLimits)
+            #expect(await service.written == [dailyConfirmed])
+            #expect(try await service.backupLimits() == dailyConfirmed)
+            #expect(model.failure == .diskFull)
             // Refusal does not close admission to a later genuine edit.
             await model.editLimit(.weekly, value: 4)
-            let confirmed = BackupLimits(daily: .max, weekly: 4, monthly: 23, minimumIntervalMinutes: .max)
+            let confirmed = BackupLimits(daily: 12, weekly: 4, monthly: 23, minimumIntervalMinutes: .max)
             #expect(model.limits == confirmed && model.failure == nil && !model.savingLimits)
-            #expect(await service.written == [confirmed])
+            #expect(await service.written == [dailyConfirmed, confirmed])
             #expect(try await service.backupLimits() == confirmed)
         } catch {
             read.release(); write.release(); await refresh.value; await edit?.value
