@@ -385,6 +385,69 @@ final class MacHomeHierarchyTests: XCTestCase {
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 10), "Native Quit must finish actual close and owned cleanup")
     }
 
+    func testSettingsSearchFindsLocalizedTroubleshootingFromCollection() throws {
+        continueAfterFailure = false
+        let build = try BuildUnderTest.current()
+        let bundle = try build.bundleIdentifier
+        guard build.configuration == .debug, bundle == "com.antoinefink.meguri.dev" else {
+            throw XCTSkip("Requires an isolated development fixture launch")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = MeguriLaunch(
+            locale: "en_US", animations: false,
+            route: "settings/sync/window/meguri-connected").arguments
+        app.launch()
+        addTeardownBlock { @MainActor in app.terminate() }
+        let settings = app.windows.containing(.any, identifier: "settings.root.content").firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+
+        func control(_ id: String) -> XCUIElement {
+            let matches = settings.descendants(matching: .any).matching(identifier: id)
+            let target = matches.firstMatch
+            XCTAssertTrue(target.waitForExistence(timeout: 10), id)
+            XCTAssertEqual(matches.count, 1, id)
+            return target
+        }
+        func press(_ target: XCUIElement) throws {
+            try app.bringToFront(bundleIdentifier: bundle)
+            let actionable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                target.exists && target.isEnabled && target.isHittable
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [actionable], timeout: 10), .completed,
+                "Native action must be enabled and hittable: \(target.identifier)")
+            target.click()
+        }
+        let query = "Troubleshooting" // sync.settings.troubleshooting, en_US (T19.6).
+        XCTAssertEqual(control("settings.sync.troubleshooting").label, query)
+        let collection = control("settings.root.collection")
+        try press(collection)
+        _ = control("settings.root.importCollection")
+        _ = control("settings.root.sync")
+
+        let search = control("settings.root.search")
+        XCTAssertEqual(search.elementType, .searchField)
+        try press(search)
+        try app.bringToFront(bundleIdentifier: bundle)
+        search.typeKey("a", modifierFlags: .command)
+        try app.bringToFront(bundleIdentifier: bundle)
+        search.typeText(query)
+        let entered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            search.value as? String == query
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [entered], timeout: 10), .completed,
+            "The native Settings search field must contain the exact localized label")
+        // The current detail can persist after filtering; only sidebar rows prove results.
+        XCTAssertTrue(collection.waitForNonExistence(timeout: 10), "Search must remove the unrelated Collection result")
+        let sync = control("settings.root.sync")
+        XCTAssertFalse(collection.exists, "Verify filtering before selecting the Sync result")
+        try press(sync)
+        let troubleshooting = control("settings.sync.troubleshooting")
+        XCTAssertEqual(troubleshooting.label, query)
+        try press(troubleshooting)
+        XCTAssertEqual(control("sync.trouble.replaceDevice").elementType, .button,
+            "Search must lead to the real Troubleshooting destination")
+    }
+
     func testSettingsSectionsDiscardPushedSyncPageAndKeepNativeBack() throws {
         continueAfterFailure = false
         let build = try BuildUnderTest.current()
