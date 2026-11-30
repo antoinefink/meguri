@@ -143,8 +143,9 @@ extension EventTests {
             let unsuspended = try await CoreBulkActions.start(.unsuspend, on: selection).value()
             #expect(unsuspended.affected == 2 && unsuspended.summary.undoName == "Unbury/Unsuspend")
             #expect(try await CoreBulkActions.start(.setFlag(4), on: selection).value().affected == 2)
+            let generation = try await service.waitAvailable(timeoutMilliseconds: 0)
             // T13: Rename… (quotes dropped) and Delete of a saved search, each one undoable step.
-            #expect(try await CoreBrowseQuery.saveSearch(name: "Mine", search: "tag:plain").written)
+            #expect(try await CoreBrowseQuery.saveSearch(name: "Mine", search: "tag:plain", expectedGeneration: generation).written)
             let renamed = try await CoreBrowseQuery.renameSavedSearch("Mine", to: "Ou\"rs")
             #expect(renamed.written && renamed.summary.undoName != nil)
             #expect(try await CoreBrowseQuery.renameSavedSearch("Mine", to: "Other").written == false)

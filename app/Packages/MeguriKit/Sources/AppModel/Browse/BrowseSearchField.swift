@@ -704,28 +704,31 @@ extension BrowseModel {
 
     /// The name given: a name already saved asks whether to replace it
     /// first; otherwise the query's run text is saved under it.
-    public func saveSearch(named name: String) {
+    @discardableResult public func saveSearch(named name: String) -> Task<Void, Never>? {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard savingSearch?.saving != true else { return }
+        guard savingSearch?.saving != true else { return nil }
         guard !name.isEmpty else {
             savingSearch = nil
-            return
+            return nil
         }
         let presentation = savingSearch?.id ?? 0
         if savedSearches.contains(where: { $0.name == name }), savingSearch?.replacing != name {
             savingSearch = SavingSearch(name: name, id: presentation, replacing: name)
-            return
+            return nil
         }
         // The sheet stays, with its name, until the write lands; a failed
         // write says so and keeps the name for another try.
         savingSearch = SavingSearch(name: name, id: presentation, replacing: nil, saving: true, failed: false)
-        let query = query, backend = backend, epoch = epoch
+        let query = query, backend = backend, epoch = epoch, generation = generation()
         // Lands only on the presentation that started it, while it still waits.
-        func current() -> Bool { self.epoch == epoch && savingSearch?.id == presentation && savingSearch?.saving == true }
-        Task {
+        func current() -> Bool {
+            self.epoch == epoch && self.generation() == generation && savingSearch?.id == presentation && savingSearch?.saving == true
+        }
+        return Task {
             do {
                 let text = try await backend.runText(query)
-                try await backend.saveSearch(name: name, text: text)
+                guard current() else { return }
+                try await backend.saveSearch(name: name, text: text, expectedGeneration: generation)
                 guard current() else { return }
                 savingSearch = nil
             } catch {

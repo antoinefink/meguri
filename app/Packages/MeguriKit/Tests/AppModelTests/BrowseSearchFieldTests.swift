@@ -599,6 +599,87 @@ import Testing
 
     // MARK: T13
 
+    @Test func aRegularSaveCapturesItsAdmissionGenerationSynchronously() async throws {
+        let core = FakeBrowseBackend()
+        let model = BrowseModel(backend: core)
+        model.query = FilterQuery(text: "plimb")
+        var reads = 0
+        model.generation = { reads += 1; return 73 }
+        model.startSavingSearch()
+        let save = try #require(model.saveSearch(named: "Mine"))
+        #expect(reads == 1)
+        await save.value
+        #expect(core.savedSearchWrites.count == 1)
+        #expect(core.savedSearchWrites.first?.0 == "Mine")
+        #expect(core.savedSearchWrites.first?.1 == "run:0:plimb")
+        #expect(core.savedSearchWrites.first?.2 == 73)
+        #expect(model.savingSearch == nil)
+    }
+
+    @Test(arguments: ["cancel", "replacement"])
+    func endingTheOwnerDuringConversionDoesNotWriteOrAffectASuccessor(_ ending: String) async throws {
+        let core = FakeBrowseBackend()
+        let model = BrowseModel(backend: core)
+        // Seed directly: opening or editing would start other run-text reads.
+        model.query = FilterQuery(text: "plimb")
+        model.generation = { 73 }
+        core.holdRunTexts = true
+        defer { core.releaseRunTexts() }
+        model.startSavingSearch()
+        let first = try #require(model.saveSearch(named: "First"))
+        await until { core.heldRunTextCount == 1 }
+        try #require(core.heldRunTextCount == 1)
+
+        if ending == "cancel" {
+            model.cancelSavingSearch()
+        } else {
+            model.generation = { 74 }
+            model.collectionReplaced()
+            model.query = FilterQuery(text: "successor")
+        }
+        model.startSavingSearch()
+        let second = try #require(model.saveSearch(named: "Second"))
+        await until { core.heldRunTextCount == 2 }
+        try #require(core.heldRunTextCount == 2)
+        let successor = model.savingSearch
+        #expect(successor?.saving == true && successor?.name == "Second")
+
+        core.releaseFirstRunText()
+        await first.value
+        #expect(core.savedSearchWrites.isEmpty)
+        #expect(model.savingSearch == successor)
+
+        core.releaseRunTexts()
+        await second.value
+        #expect(core.savedSearchWrites.count == 1)
+        #expect(core.savedSearchWrites.first?.0 == "Second")
+        let expectedGeneration: UInt64 = ending == "cancel" ? 73 : 74
+        #expect(core.savedSearchWrites.first?.2 == expectedGeneration)
+        #expect(model.savingSearch == nil)
+    }
+
+    @Test(arguments: ["epoch", "generation"])
+    func aScopeChangeDuringConversionDoesNotDispatchTheWriter(_ scope: String) async throws {
+        let core = FakeBrowseBackend()
+        let model = BrowseModel(backend: core)
+        model.query = FilterQuery(text: "plimb")
+        model.generation = { 73 }
+        core.holdRunTexts = true
+        defer { core.releaseRunTexts() }
+        model.startSavingSearch()
+        let save = try #require(model.saveSearch(named: "Mine"))
+        await until { core.heldRunTextCount == 1 }
+        try #require(core.heldRunTextCount == 1)
+        let presentation = model.savingSearch
+        // Isolate each scope check without changing presentation ownership.
+        if scope == "epoch" { model.epoch &+= 1 }
+        else { model.generation = { 74 } }
+        core.releaseRunTexts()
+        await save.value
+        #expect(core.savedSearchWrites.isEmpty)
+        #expect(model.savingSearch == presentation)
+    }
+
     @Test func saveSearchStoresTheRunTextAndAsksBeforeReplacing() async {
         let (model, core) = await makeModel()
         model.startSavingSearch()

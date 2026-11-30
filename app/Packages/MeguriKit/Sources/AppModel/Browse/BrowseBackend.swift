@@ -21,8 +21,8 @@ import Foundation
     /// text, or `scope`'s value list; `recent` holds accepted rows' keys.
     func suggestions(for query: FilterQuery, caret: Int, scope: FilterSection?, recent: [String]) async throws
         -> [FilterSuggestion]
-    /// T13: Save Search… with the query's run text; one undoable step.
-    func saveSearch(name: String, text: String) async throws
+    /// T13: Save Search… with the query's run text on its admission generation; one undoable step.
+    func saveSearch(name: String, text: String, expectedGeneration: UInt64) async throws
     /// T13: Rename… of a user saved search; one undoable step (K7.2).
     func renameSavedSearch(_ old: String, to name: String) async throws
     /// T13: Delete of a user saved search; one undoable step (K7.2).
@@ -92,8 +92,8 @@ extension BrowseBackend {
         -> [FilterSuggestion] {
         try await CoreBrowseQuery.suggestions(for: query, caret: caret, scope: scope, recent: recent, labels: labels)
     }
-    public func saveSearch(name: String, text: String) async throws {
-        _ = try await CoreBrowseQuery.saveSearch(name: name, search: text)
+    public func saveSearch(name: String, text: String, expectedGeneration: UInt64) async throws {
+        _ = try await CoreBrowseQuery.saveSearch(name: name, search: text, expectedGeneration: expectedGeneration)
     }
     public func renameSavedSearch(_ old: String, to name: String) async throws {
         _ = try await CoreBrowseQuery.renameSavedSearch(old, to: name)
