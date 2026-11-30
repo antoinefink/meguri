@@ -665,6 +665,14 @@ while True:
         m.wait_until(lambda: m.status(self.state, "guest")["connected"], 5, "owner did not connect")
         before = self.trace()
         self.call("prepare")
+        # Successful prepare has observed the keeper's published claim. Its
+        # detached transport retires separately from the VNC supervisor; wait
+        # before TemporaryDirectory cleanup even if a later assertion fails.
+        claim = Path(str(self.lease) + ".claim")
+        nudge = Path(str(claim) + ".nudge")
+        self.addCleanup(m.wait_until,
+                        lambda: not claim.exists() and not nudge.exists(), 10,
+                        f"synthetic scheduler keeper did not retire {claim} and {nudge} within 10s")
         self.assertEqual(self.trace().count("stop guest"), 1)
         self.assertEqual(self.trace().count("--vnc-experimental"), 1)
         self.assertNotIn("run --no-graphics guest", self.trace()[len(before):])
