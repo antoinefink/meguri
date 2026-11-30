@@ -26,8 +26,8 @@ private final class RecordingMaintenanceNative: MaintenanceNative {
     func setBackupLimits(_ limits: MeguriCoreBindings.BackupLimits) throws -> Bool {
         record("setLimits"); return try MeguriCoreBindings.setBackupLimits(limits: limits)
     }
-    func updateBackupLimit(_ patch: MeguriCoreBindings.BackupLimitPatch) throws -> MeguriCoreBindings.BackupLimits {
-        record("updateLimit"); return try MeguriCoreBindings.updateBackupLimit(patch: patch)
+    func updateBackupLimit(_ patch: MeguriCoreBindings.BackupLimitPatch, expectedGeneration: UInt64) throws -> MeguriCoreBindings.BackupLimits {
+        record("updateLimit"); return try MeguriCoreBindings.updateBackupLimit(patch: patch, expectedGeneration: expectedGeneration)
     }
     func startRestoreBackup(_ name: String) throws -> MeguriCoreBindings.RestoreBackupJob {
         record("restore"); return try MeguriCoreBindings.startRestoreBackup(name: name)
@@ -175,12 +175,12 @@ extension EventTests {
             let remote = CoreBridge.BackupLimits(daily: .max, weekly: 10, monthly: 23, minimumIntervalMinutes: .max)
             _ = try await service.setBackupLimits(remote)
             #expect(cached.monthly == 9)
-            let confirmed = try await service.updateBackupLimit(.weekly(4))
+            let confirmed = try await service.updateBackupLimit(.weekly(4), expectedGeneration: generation)
             #expect(confirmed == .init(daily: .max, weekly: 4, monthly: 23, minimumIntervalMinutes: .max))
             #expect(try await service.backupLimits() == confirmed)
-            #expect(try await service.updateBackupLimit(.daily(0)) == .init(daily: 0, weekly: 4, monthly: 23, minimumIntervalMinutes: .max))
-            #expect(try await service.updateBackupLimit(.monthly(.max)) == .init(daily: 0, weekly: 4, monthly: .max, minimumIntervalMinutes: .max))
-            #expect(try await service.updateBackupLimit(.minimumIntervalMinutes(30)) == .init(daily: 0, weekly: 4, monthly: .max, minimumIntervalMinutes: 30))
+            #expect(try await service.updateBackupLimit(.daily(0), expectedGeneration: generation) == .init(daily: 0, weekly: 4, monthly: 23, minimumIntervalMinutes: .max))
+            #expect(try await service.updateBackupLimit(.monthly(.max), expectedGeneration: generation) == .init(daily: 0, weekly: 4, monthly: .max, minimumIntervalMinutes: .max))
+            #expect(try await service.updateBackupLimit(.minimumIntervalMinutes(30), expectedGeneration: generation) == .init(daily: 0, weekly: 4, monthly: .max, minimumIntervalMinutes: 30))
             _ = try await service.setBackupLimits(limits)
             let updates = Mutex<[CoreProgress]>([])
             let backup = try await service.createBackup(operation: MaintenanceOperation(), progress: { value in
@@ -194,12 +194,28 @@ extension EventTests {
             #expect(listing.first?.name == backup.name && listing.first?.kind == .backup)
             _ = try await service.status()
             #expect(try await service.runDueMaintenance(.deadline, operation: MaintenanceOperation(), progress: { _ in }) == nil)
+            // Hold the predecessor's captured generation until real restore is Ready.
+            let predecessor = CoreBridge.BackupLimits(daily: 21, weekly: 13, monthly: 7, minimumIntervalMinutes: 45)
+            _ = try await service.setBackupLimits(predecessor)
             clock.advance() // Forced safety backup has a distinct wall name.
             let restored = try await service.restoreBackup(name: backup.name, operation: MaintenanceOperation(), progress: { _ in })
             #expect(restored.generation == generation + 1)
             let safety = try #require(restored.safetyBackup)
             #expect(files.fileExists(atPath: location.backupsDirectory.appending(path: safety).path))
             #expect(try await collections.lifecycle() == .ready(generation: generation + 1))
+            #expect(try await service.backupLimits() == limits)
+            do {
+                _ = try await service.updateBackupLimit(.weekly(4), expectedGeneration: generation)
+                Issue.record("A predecessor's delayed patch must be refused")
+            } catch {
+                #expect(error as? BridgeError == .staleGeneration(planned: generation, current: restored.generation))
+            }
+            #expect(try await service.backupLimits() == limits)
+            let successorLimits = CoreBridge.BackupLimits(daily: 12, weekly: 4, monthly: 9, minimumIntervalMinutes: 30)
+            #expect(try await service.updateBackupLimit(.weekly(4), expectedGeneration: restored.generation) == successorLimits)
+            #expect(try await service.backupLimits() == successorLimits)
+            #expect(try await service.updateBackupLimit(.weekly(4), expectedGeneration: restored.generation) == successorLimits)
+            #expect(try await service.backupLimits() == successorLimits)
             #expect(native.calls.withLock { Set($0) } == Set(["create", "list", "limits", "setLimits", "updateLimit", "restore", "status", "due"]))
             #expect(clock.mainThreadCalls.withLock { !$0.isEmpty && $0.allSatisfy { !$0 } })
             for update in updates.withLock({ $0 }) {

@@ -120,6 +120,59 @@ import Testing
         }
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func typedStaleBeforeOwnerReplacementPreservesDisplayAndNoticeWithoutReload(existingFailure: Bool) async throws {
+        let write = BackupRaceGate()
+        defer { write.release() }
+        let service = HeldBackupLimits(read: BackupRaceGate(), write: write), host = LimitRaceHost()
+        host.backupGeneration = 41
+        let generation = host.backupGeneration
+        let model = BackupCoordinator(host: host, service: service)
+        await model.refresh()
+        if existingFailure {
+            await service.refuseNextWrite()
+            await model.editLimit(.weekly, value: 4)
+            #expect(model.failure == .diskFull)
+        }
+        let previous = model.limits, previousFailure = model.failure
+        let reads = await service.limitReads
+        let calls = await service.expectedGenerations.count
+        await service.holdNextWrite()
+        await service.refuseNextWriteAsStale(current: generation + 1)
+        let edit = Task { await model.editLimit(.weekly, value: 4) }
+        do {
+            try await write.waitUntilHeld()
+            #expect(model.savingLimits)
+            #expect(await service.expectedGenerations.count == calls + 1)
+            #expect(await service.expectedGenerations.last == generation)
+            #expect(await service.patches.last == .weekly(4))
+            // Core already owns the successor; its lifecycle event is still held.
+            let successor = BackupLimits(daily: 31, weekly: 17, monthly: 23, minimumIntervalMinutes: 45)
+            await service.replaceLimits(successor)
+            write.release(); await edit.value
+            #expect(host.backupGeneration == generation)
+            #expect(model.limits == previous && model.failure == previousFailure && model.failureWork == nil)
+            #expect(!model.savingLimits && model.canEditLimits)
+            #expect(await service.limitReads == reads)
+            #expect(await service.written.isEmpty)
+
+            host.backupGeneration = generation + 1
+            model.collectionChanged()
+            await model.refresh()
+            #expect(model.limits == successor && model.failure == nil)
+            #expect(await service.limitReads == reads + 1)
+            await model.editLimit(.weekly, value: 4)
+            let confirmed = BackupLimits(daily: 31, weekly: 4, monthly: 23, minimumIntervalMinutes: 45)
+            #expect(await service.expectedGenerations.last == generation + 1)
+            #expect(model.limits == confirmed && model.failure == nil && !model.savingLimits)
+            #expect(await service.written == [confirmed])
+            #expect(try await service.backupLimits() == confirmed)
+        } catch {
+            write.release(); await edit.value
+            throw error
+        }
+    }
+
     @Test func failedLimitReadPreservesWriteFailureAndLastKnownLimits() async {
         let service = HeldBackupLimits(read: BackupRaceGate(), write: BackupRaceGate()), host = LimitRaceHost()
         let model = BackupCoordinator(host: host, service: service)
@@ -202,16 +255,23 @@ private actor HeldBackupLimits: MaintenanceService {
     let read: BackupRaceGate, write: BackupRaceGate
     var limits = BackupLimits(daily: .max, weekly: 10, monthly: 9, minimumIntervalMinutes: .max)
     var written: [BackupLimits] = []
+    var expectedGenerations: [UInt64] = []
+    var patches: [BackupLimitPatch] = []
+    var limitReads = 0
+    private var staleWriteCurrent: UInt64?
     private var holdRead = false, holdWrite = false
     private var refuseWrite = false, refuseRead = false
     init(read: BackupRaceGate, write: BackupRaceGate) { self.read = read; self.write = write }
     func holdNextRead() { holdRead = true }
     func holdNextWrite() { holdWrite = true }
     func refuseNextWrite() { refuseWrite = true }
+    func refuseNextWriteAsStale(current: UInt64) { staleWriteCurrent = current }
+    func replaceLimits(_ value: BackupLimits) { limits = value }
     func refuseNextRead() { refuseRead = true }
     func remoteWeekly(_ value: UInt32) { limits.weekly = value }
     func remoteMonthly(_ value: UInt32) { limits.monthly = value }
     func backupLimits() async throws -> BackupLimits {
+        limitReads += 1
         if refuseRead { refuseRead = false; throw MaintenanceError.collectionUnavailable }
         let snapshot = limits
         if holdRead { holdRead = false; await read.hold() }
@@ -222,8 +282,13 @@ private actor HeldBackupLimits: MaintenanceService {
         limits = value; written.append(value); return true
     }
     func listBackups() async throws -> [BackupEntry] { [] }
-    func updateBackupLimit(_ patch: BackupLimitPatch) async throws -> BackupLimits {
+    func updateBackupLimit(_ patch: BackupLimitPatch, expectedGeneration: UInt64) async throws -> BackupLimits {
+        expectedGenerations.append(expectedGeneration); patches.append(patch)
         if holdWrite { holdWrite = false; await write.hold() }
+        if let current = staleWriteCurrent {
+            staleWriteCurrent = nil
+            throw BridgeError.staleGeneration(planned: expectedGeneration, current: current)
+        }
         if refuseWrite { refuseWrite = false; throw MaintenanceError.diskFull }
         switch patch {
         case .daily(let value): limits.daily = value
