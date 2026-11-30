@@ -43,6 +43,7 @@ let package = Package(
             name: "AppModel",
             dependencies: [
                 "CardRendering",
+                "HeatmapKit",
                 .product(name: "CoreBridge", package: "MeguriCore"),
                 .product(name: "Instrumentation", package: "MeguriCore"),
             ],
