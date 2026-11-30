@@ -14,6 +14,76 @@ import AppKit
 // fields back into the page. A save with nothing changed writes nothing
 // (W4). The field page is the test's own (no WebKit); the rest is the app's.
 extension ReviewCollectionStartupTests {
+    /// The production More dispatch over a real result set. Only B's pure
+    /// inspector note read is held; the Core command backend stays live.
+    @Test func browseNoteMenuHeldNextReadCannotDeleteEitherSingleCardNoteOnTheRealCore() async throws {
+        try await withInspectorOwner(singleCardOnly: true) { owner in
+            let held = HeldNoteInspectorBackend()
+            let browse = BrowseModel(backend: CoreBrowseBackend(), inspectorBackend: held)
+            let inspector = browse.inspector, results = browse.results, commands = browse.commands
+            let page = FakePage(), notes = CoreNoteService(), undo = owner.collectionUndo
+            // Runs on throws from #require or the bounded barrier as well.
+            // Release the read before the outer fixture closes its Core host.
+            defer { held.release(); browse.collectionReplaced() }
+            inspector.makeRuntime = { draft, _ in FakeFieldRuntime(draft: draft, page: page) }
+            commands.stepRecorded = { seq, title in undo.name(step: seq, title) }
+            results.run(FilterQuery(text: "kerrow"), mode: .cards)
+            try await pollUntil { results.list?.count == 2 && results.row(at: 1) != nil }
+            results.select([0])
+            try await pollUntil { inspector.noteActionTarget() != nil && inspector.note?.runtime?.editable == true }
+            let first = try #require(inspector.noteActionTarget()), shownA = try #require(inspector.note)
+            let a = try await notes.readNote(id: shownA.noteID)
+            let bID = try #require(results.row(at: 1)?.noteID)
+            let b = try await notes.readNote(id: bID)
+            #expect(a.fields == ["kerrow a", "x"] && b.fields == ["kerrow b", "x"])
+            #expect(try await notes.noteCards(noteId: a.id).count == 1)
+            #expect(try await notes.noteCards(noteId: b.id).count == 1)
+            held.hold = bID
+            results.step(by: 1)
+            // Explicit test-controlled barrier, bounded by pollUntil; no yield
+            // loop guesses whether the inspector has entered B's read.
+            try await pollUntil { held.entered }
+            #expect(results.currentIndex == 1 && results.selection == [1] && inspector.note === shownA)
+            #expect(results.list?.handle == first.target.handle && results.list?.revision == first.target.revision)
+            #expect(inspector.noteActionTarget() == nil && !inspector.admitsNoteAction(first))
+            #expect(!inspector.performNoteAction(.delete, on: first))
+            #expect(!inspector.performNoteAction(.delete, on: inspector.noteActionTarget()))
+            #expect(commands.deleteQuestion == nil && !commands.busy)
+            #expect(try await notes.readNote(id: a.id) == a)
+            #expect(try await notes.readNote(id: b.id) == b)
+
+            held.release()
+            try await pollUntil { inspector.note?.noteID == bID && inspector.noteActionTarget() != nil
+                                  && inspector.note?.runtime?.editable == true }
+            #expect(!inspector.performNoteAction(.delete, on: first) && !inspector.admitsNoteAction(first))
+            #expect(commands.deleteQuestion == nil && !commands.busy)
+            #expect(try await notes.readNote(id: a.id) == a)
+            #expect(try await notes.readNote(id: b.id) == b)
+
+            // Positive control: fresh B uses that very same admission/dispatch,
+            // deletes only B without a question (V8.2), and real Undo restores B.
+            let fresh = try #require(inspector.noteActionTarget())
+            let bCardID = try #require(inspector.note?.card?.id)
+            try #require(inspector.performNoteAction(.delete, on: fresh))
+            try await pollUntil { !commands.busy }
+            #expect(commands.deleteQuestion == nil && commands.failed == nil)
+            #expect(try await notes.readNote(id: a.id) == a)
+            do {
+                _ = try await notes.readNote(id: b.id)
+                Issue.record("fresh B capture should delete B")
+            } catch let error as BridgeError {
+                #expect(error == .noteNotFound(id: b.id))
+            }
+            await undo.refreshNow()
+            try #require(undo.canUndo && undo.undoName == "Delete Note")
+            undo.undo()
+            try await pollUntil { !undo.busy && undo.redoName == "Delete Note" }
+            #expect(try await notes.readNote(id: a.id) == a)
+            #expect(try await notes.readNote(id: b.id) == b)
+            #expect(try await notes.noteCards(noteId: b.id).map(\.id) == [bCardID])
+        }
+    }
+
     @Test func browseInspectorSavesAnEditAsOneEditNoteStepOnTheRealCore() async throws {
         try await withInspectorOwner { owner in
             let browse = owner.browse, results = browse.results, inspector = browse.inspector, undo = owner.collectionUndo
@@ -133,7 +203,7 @@ extension ReviewCollectionStartupTests {
 
     /// Three notes that only this test's search finds: "kerrow a" and
     /// "kerrow b" with one card each, "kerrow c" with two.
-    private func withInspectorOwner(_ body: @MainActor (ReviewCollection) async throws -> Void) async throws {
+    private func withInspectorOwner(singleCardOnly: Bool = false, _ body: @MainActor (ReviewCollection) async throws -> Void) async throws {
         let files = FileManager.default, root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? files.removeItem(at: root) }
         var configuration = LaunchConfiguration()
@@ -157,7 +227,8 @@ extension ReviewCollectionStartupTests {
                 templates: [.init(name: "Forward", front: "{{Front}}", back: "{{Back}}", browserFront: "", browserBack: ""),
                             .init(name: "Reverse", front: "{{Back}}", back: "{{Front}}", browserFront: "", browserBack: "")],
                 css: nil))
-            for (type, front) in [(single.id, "kerrow a"), (single.id, "kerrow b"), (double.id, "kerrow c")] {
+            let entries = [(single.id, "kerrow a"), (single.id, "kerrow b"), (double.id, "kerrow c")]
+            for (type, front) in entries.prefix(singleCardOnly ? 2 : 3) {
                 _ = try await notes.addNote(.init(notetypeId: type, fields: [front, "x"], tags: [], deckId: 1, guid: nil,
                                                   updateAddDefaults: false))
             }
@@ -166,7 +237,9 @@ extension ReviewCollectionStartupTests {
             browse.appear()
             await waitUntil { browse.opened && browse.results.list != nil }
             browse.setQuery(FilterQuery(text: "kerrow"))
-            await waitUntil { browse.results.list?.count == 4 && browse.results.list?.isComplete == true && browse.results.row(at: 3) != nil }
+            let count = singleCardOnly ? 2 : 4
+            await waitUntil { browse.results.list?.count == count && browse.results.list?.isComplete == true
+                             && browse.results.row(at: count - 1) != nil }
             try #require(browse.results.list?.mode == .cards)
             try await body(owner)
             #expect(await owner.close())
@@ -175,4 +248,31 @@ extension ReviewCollectionStartupTests {
             throw error
         }
     }
+}
+
+/// A decorator holding just one note read; every other read and every save
+/// uses the production inspector backend. A defer always resumes its waiter.
+@MainActor private final class HeldNoteInspectorBackend: BrowseInspectorBackend {
+    private let base = CoreBrowseInspectorBackend()
+    var hold: Int64?
+    private(set) var entered = false
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    func release() {
+        hold = nil
+        let waiter = waiting
+        waiting = nil
+        waiter?.resume()
+    }
+
+    func note(_ id: Int64) async throws -> NoteRecord {
+        if id == hold {
+            await withCheckedContinuation { waiting = $0; entered = true }
+        }
+        return try await base.note(id)
+    }
+    func notetype(_ id: Int64) async throws -> NotetypeRecord { try await base.notetype(id) }
+    func cards(ofNote id: Int64) async throws -> [NoteCard] { try await base.cards(ofNote: id) }
+    func deckNames() async throws -> [DeckNameEntry] { try await base.deckNames() }
+    func save(_ patch: NoteFieldPatch) async throws -> NoteMutation { try await base.save(patch) }
 }

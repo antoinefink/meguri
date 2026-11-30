@@ -99,35 +99,47 @@ public struct BrowseNotePage: View {
     /// Undo, Card Info, the shown card's commands (Suspend or Unsuspend,
     /// Flag, Change Deck), then Delete Note in red (V8.2 asks when it must).
     private var moreMenu: some View {
-        let rows: Set<Int> = results.currentIndex.map { [$0] } ?? []
+        let capture = inspector.noteActionTarget()
         let commands = model.commands
-        let suspend = BrowseTouchSwipe.suspendCommand(suspend: commands.state(.suspend, rows: rows),
-                                                      unsuspend: commands.state(.unsuspend, rows: rows))
-        let delete = commands.state(.delete, rows: rows)
+        let suspend = BrowseTouchSwipe.suspendCommand(suspend: commands.state(.suspend, on: capture?.target),
+                                                      unsuspend: commands.state(.unsuspend, on: capture?.target))
         return Menu {
             if let undo { Section { undo } }
-            Button(action: showCardInfo) {
+            Button { if inspector.admitsNoteAction(capture), inspector.infoCard != nil { showCardInfo() } } label: {
                 Label { Text("browse.touch.cardInfo", bundle: .module) } icon: { Image(systemName: "info.circle") }
             }
+            .disabled(!inspector.admitsNoteAction(capture) || inspector.infoCard == nil)
             .accessibilityIdentifier("browse.note.cardInfo")
             Section {
-                BrowseTouchCommandButton(model: model, command: suspend, rows: rows,
-                                         symbol: BrowseTouchSwipe.symbol(suspend), place: "browse.note")
-                BrowseTouchFlagMenu(model: model, rows: rows)
-                BrowseTouchCommandButton(model: model, command: .changeDeck, rows: rows, symbol: "folder", place: "browse.note")
+                noteCommand(suspend, on: capture, symbol: BrowseTouchSwipe.symbol(suspend))
+                Menu {
+                    ForEach(Array(UInt8(0)...7), id: \.self) { flag in
+                        Button { inspector.performNoteAction(.flag(flag), on: capture) } label: {
+                            BrowseFlagLabel(flag: flag, names: model.flagNames, locale: locale)
+                        }
+                        .disabled(!inspector.admitsNoteAction(capture) || !commands.state(.flag(flag), on: capture?.target).enabled)
+                    }
+                } label: {
+                    Label { Text("browse.command.flag", bundle: .module) } icon: { Image(systemName: "flag") }
+                }
+                noteCommand(.changeDeck, on: capture, symbol: "folder")
             }
             Section {
-                Button(role: .destructive) { commands.perform(.delete, rows: rows) } label: {
-                    Label { Text(verbatim: BrowseCommandText.title(.delete, delete, locale: locale)) }
-                        icon: { Image(systemName: "trash") }
-                }
-                .disabled(!delete.enabled)
-                .accessibilityIdentifier("browse.note.delete")
+                noteCommand(.delete, on: capture, symbol: "trash")
             }
         } label: {
             Label { Text("browse.touch.more", bundle: .module) } icon: { Image(systemName: "ellipsis.circle") }
         }
         .accessibilityIdentifier("browse.note.more")
+    }
+
+    private func noteCommand(_ command: BrowseCommand, on capture: BrowseInspector.NoteActionTarget?, symbol: String) -> some View {
+        let state = model.commands.state(command, on: capture?.target)
+        return Button(role: command == .delete ? .destructive : nil) { inspector.performNoteAction(command, on: capture) } label: {
+            Label { Text(verbatim: BrowseCommandText.title(command, state, locale: locale)) } icon: { Image(systemName: symbol) }
+        }
+        .disabled(!inspector.admitsNoteAction(capture) || !state.enabled)
+        .accessibilityIdentifier("browse.note.\(BrowseCommandIdentifier.of(command))")
     }
 }
 
@@ -170,6 +182,11 @@ private struct BrowseNotePreview: View {
     let inspector: BrowseInspector
     let note: BrowseInspectorNote
 
+    private var showsCurrentCard: Bool {
+        guard let card = note.card?.id else { return false }
+        return inspector.preview.card == card
+    }
+
     var body: some View {
         VStack(spacing: Spacing.small) {
             Group {
@@ -181,8 +198,18 @@ private struct BrowseNotePreview: View {
             }
             .frame(height: BrowseNotePageMetrics.previewHeight)
             .frame(maxWidth: .infinity)
+            // Keep the native pair mounted, sized and rendering while concealing its previous card.
+            .overlay {
+                if !showsCurrentCard {
+                    Color(uiColor: .systemBackground)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .allowsHitTesting(showsCurrentCard)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("browse.note.preview")
+            .accessibilityHidden(!showsCurrentCard)
             HStack {
                 BrowsePreviewSidePicker(preview: inspector.preview, place: "browse.note")
                 Spacer()

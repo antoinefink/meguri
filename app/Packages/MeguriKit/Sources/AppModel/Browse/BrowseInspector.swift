@@ -130,7 +130,9 @@ public final class BrowseInspector {
     /// One save at a time; a loop waits for it.
     @ObservationIgnored private var saving: Task<SaveOutcome, Never>?
     /// The selection the note shown was read for, to go back to when its save fails.
-    @ObservationIgnored private var shownFor: (token: UInt64, revision: UInt64, selection: Set<Int>)?
+    private var shownFor: (token: UInt64, revision: UInt64, selection: Set<Int>)?
+    /// A reused field page can still show its previous note until start acknowledges the new one.
+    private var openingFields = false
     /// The card of the row shown last (Cards mode), to tell a row change from a re-sort.
     @ObservationIgnored private var shownRowCard: Int64?
     /// The mode the note shown was read in.
@@ -353,6 +355,7 @@ public final class BrowseInspector {
             let shown = BrowseInspectorNote(noteID: loaded.note.id, notetype: loaded.notetype, draft: try! NoteEditorDraft.placeholder(),
                                             cards: loaded.cards, cardIndex: loaded.cardIndex, emptyFields: [])
             shown.error = String(describing: error)
+            openingFields = false
             note = shown
             shownFor = selection
             show(.note)
@@ -395,6 +398,7 @@ public final class BrowseInspector {
             self.saveNow()
         }
         // Shown now, so a new page loads in the pane; the page it reuses shows the old fields until it opens these.
+        openingFields = runtime != nil
         note = shown
         shownFor = selection
         show(.note)
@@ -403,6 +407,7 @@ public final class BrowseInspector {
             shown.error = String(describing: error)
         }
         guard self.epoch == epoch, note === shown else { return }
+        openingFields = false
         showPreview()
         // A change that arrived while the page opened.
         if reloadWanted || cardsWanted { handleHeldChanges() }
@@ -433,6 +438,7 @@ public final class BrowseInspector {
             parked = note.runtime
             parked?.onFieldBlur = nil
             note.runtime = nil
+            openingFields = false
             self.note = nil
             return true
         }
@@ -574,6 +580,45 @@ public final class BrowseInspector {
     }
 
     // MARK: The Deck row and Edit Note (V12, N21.8)
+
+    /// V14.3's More menu belongs to the displayed note and card, even while
+    /// Previous/Next has already selected a row whose inspector read waits.
+    public nonisolated struct NoteActionTarget: Sendable {
+        public let target: BrowseTarget
+        fileprivate let token: UInt64
+        fileprivate let selection: Set<Int>
+        fileprivate let note: BrowseInspectorNote
+        fileprivate let card: Int64?
+    }
+
+    /// Capture only after the shown note's binding has caught up with the
+    /// selection (the same admission as the Deck row). Never retain indices
+    /// alone: the captured Core target is the action's authority.
+    public func noteActionTarget() -> NoteActionTarget? {
+        guard content == .note, let note, let shownFor,
+              results.list?.token == shownFor.token, results.list?.revision == shownFor.revision,
+              results.selection == shownFor.selection, let target = results.target(), !openingFields else { return nil }
+        return NoteActionTarget(target: target, token: shownFor.token, selection: shownFor.selection,
+                                note: note, card: note.card?.id)
+    }
+
+    /// Recheck presentation and binding when a menu item is dispatched. A
+    /// retained editor, another card of the same note, or a reset cannot lend
+    /// an old menu authority over the new presentation.
+    public func admitsNoteAction(_ capture: NoteActionTarget?) -> Bool {
+        guard let capture, let current = noteActionTarget(), current.note === capture.note,
+              current.card == capture.card, current.token == capture.token,
+              current.selection == capture.selection, current.target == capture.target else { return false }
+        return true
+    }
+
+    /// The note page uses this synchronous admission for every More command;
+    /// the commands keep save-before-command and Core's revision refusal.
+    @discardableResult public func performNoteAction(_ command: BrowseCommand, on capture: NoteActionTarget?) -> Bool {
+        guard let capture, admitsNoteAction(capture), commands.state(command, on: capture.target).enabled else { return false }
+        commands.perform(command, on: capture.target)
+        return true
+    }
 
     /// V12: another deck runs Change Deck on the shown card (Cards mode) or
     /// on every card of the note (Notes mode), after a save (W2).
@@ -727,6 +772,7 @@ public final class BrowseInspector {
                    !note.draft.hasChanges {
                     parked = note.runtime
                     note.runtime = nil
+                    openingFields = false
                     self.note = nil
                     await mount(loaded, for: selection, epoch: epoch)
                 } else {
@@ -754,6 +800,7 @@ public final class BrowseInspector {
         parked = note.runtime
         parked?.onFieldBlur = nil
         note.runtime = nil
+        openingFields = false
         self.note = nil
         show(.unavailable)
         // The row leaves the table with Browse's own refresh, which moves the selection.
@@ -816,6 +863,7 @@ public final class BrowseInspector {
         endLoading()
         note?.runtime?.shutDown()
         parked?.shutDown(); parked = nil
+        openingFields = false
         note = nil
         content = .noSelection
         heldChanges = []; ownPatches = []; patchInFlight = false; reloadWanted = false; cardsWanted = false

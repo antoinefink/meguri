@@ -2,6 +2,8 @@
 @testable import CoreBridge
 @testable import Editor
 import Foundation
+import Observation
+import Synchronization
 import Testing
 
 /// Browse's inspector (U273; `browser/workspace` V7, V12, V17; N21.3;
@@ -13,6 +15,176 @@ import Testing
 /// width threshold, the empty fields and Edit Note. Over a scripted search
 /// session, inspector reads and a field page with no WebKit.
 @MainActor @Suite struct BrowseInspectorTests {
+    @Test(arguments: [false, true])
+    func noteMenuRefusesPublishedBWhileItsBorrowedFieldsStillShowA(startFails: Bool) async throws {
+        let fixture = try await Fixture()
+        let inspector = fixture.inspector, results = fixture.model.results, commands = fixture.model.commands
+        fixture.select([0])
+        try await pollUntil { inspector.noteActionTarget() != nil }
+        let first = try #require(inspector.noteActionTarget())
+        let gate = HeldFieldStart(fails: startFails)
+        fixture.page.beforeOpen = { runtime in try await gate.wait(runtime) }
+        try await fixture.withHeldStarts([gate]) {
+            results.step(by: 1)
+            try await pollUntil { gate.runtime != nil }
+            let b = try #require(inspector.note), runtime = try #require(gate.runtime)
+            // start is entered after B and its result binding publish, while
+            // the borrowed page deliberately retains A until open acknowledges.
+            #expect(results.currentIndex == 1 && results.selection == [1] && b.noteID == 20)
+            #expect(b.runtime === runtime && b.draft === runtime.draft && !runtime.editable)
+            #expect(fixture.page.newPages == 1 && fixture.page.opened == [10])
+            #expect(inspector.content == .note)
+            let bTarget = try #require(results.target())
+            #expect(results.list?.handle == first.target.handle && results.list?.revision == first.target.revision)
+            #expect(inspector.noteActionTarget() == nil && !inspector.admitsNoteAction(first))
+            let changes = Mutex(0)
+            // Capture checks the binding before reading the startup fence.
+            // Observing that fence's release proves B's binding was already
+            // published at this held start, without exposing private state.
+            withObservationTracking { _ = inspector.noteActionTarget() } onChange: { changes.withLock { $0 += 1 } }
+            for command in [BrowseCommand.suspend, .unsuspend, .flag(3), .changeDeck, .delete] {
+                #expect(!inspector.performNoteAction(command, on: first))
+                #expect(!inspector.performNoteAction(command, on: inspector.noteActionTarget()))
+            }
+            #expect(!commands.busy && commands.deleteQuestion == nil && commands.sheet == nil)
+            #expect(fixture.session.actions.isEmpty && fixture.backend.saves.isEmpty)
+            gate.release()
+            try await pollUntil { runtime.startFinished && inspector.noteActionTarget() != nil }
+            #expect(changes.withLock { $0 } > 0, "startup completion must publish admission without another selection change")
+            #expect(inspector.note === b && results.selection == [1])
+            #expect(inspector.noteActionTarget()?.target == bTarget)
+            #expect(!inspector.admitsNoteAction(first) && !inspector.performNoteAction(.delete, on: first))
+            #expect(inspector.admitsNoteAction(inspector.noteActionTarget()))
+            if startFails {
+                #expect(b.error != nil && !runtime.editable)
+                // A finished startup error must retain normal Delete semantics.
+                #expect(inspector.performNoteAction(.delete, on: inspector.noteActionTarget()))
+                try await pollUntil { !fixture.session.actions.isEmpty && !commands.busy }
+                #expect(commands.deleteQuestion == nil && fixture.session.actions.first?.target.ranges == [1..<2])
+            } else {
+                #expect(b.error == nil && runtime.editable && fixture.page.opened == [10, 20])
+                // Later edit holds are usable and must not become a startup gate.
+                try await runtime.flush(hold: true)
+                #expect(inspector.admitsNoteAction(inspector.noteActionTarget()))
+                try await runtime.release()
+            }
+        }
+    }
+
+    @Test func oldStartupCompletionCannotAdmitAResetReopenOrItsNextCard() async throws {
+        let fixture = try await Fixture(notesOf: [1: 10, 2: 10])
+        fixture.backend.cards[10] = [NoteCard(id: 1, ord: 0, deckId: 1, originalDeckId: 0),
+                                     NoteCard(id: 2, ord: 1, deckId: 1, originalDeckId: 0)]
+        let inspector = fixture.inspector, results = fixture.model.results
+        let old = HeldFieldStart(), next = HeldFieldStart()
+        fixture.page.beforeOpen = { runtime in
+            try await (old.runtime == nil ? old : next).wait(runtime)
+        }
+        try await fixture.withHeldStarts([old, next]) {
+            fixture.select([0])
+            try await pollUntil { old.runtime != nil }
+            let firstPresentation = try #require(inspector.note)
+            inspector.reset()
+            try await pollUntil { next.runtime != nil }
+            let reopened = try #require(inspector.note), oldRuntime = try #require(old.runtime)
+            #expect(reopened !== firstPresentation && reopened.noteID == firstPresentation.noteID)
+            old.release()
+            try await pollUntil { oldRuntime.startFinished }
+            #expect(inspector.note === reopened && inspector.noteActionTarget() == nil)
+            #expect(next.runtime?.startFinished == false && fixture.session.actions.isEmpty)
+            // Row stepping stays immediate even while this same note's new
+            // runtime opens. Following its other card must not release the fence.
+            results.step(by: 1)
+            #expect(results.currentIndex == 1 && results.selection == [1])
+            #expect(inspector.noteActionTarget() == nil)
+            next.release()
+            try await pollUntil { inspector.noteActionTarget() != nil && inspector.note?.card?.id == 2 }
+            #expect(inspector.note === reopened && fixture.page.newPages == 2)
+            #expect(fixture.page.opened == [10, 10] && fixture.session.actions.isEmpty)
+            #expect(inspector.admitsNoteAction(inspector.noteActionTarget()))
+        }
+    }
+
+    @Test func noteMenuRefusesWhileTheNextNoteIsHeldAndAfterItMounts() async throws {
+        let fixture = try await Fixture()
+        let inspector = fixture.inspector, results = fixture.model.results, commands = fixture.model.commands
+        fixture.select([0])
+        try await pollUntil { inspector.noteActionTarget() != nil }
+        let first = try #require(inspector.noteActionTarget())
+        fixture.backend.holdReads = true
+        defer { fixture.backend.holdReads = false; fixture.backend.releaseReads() }
+        results.step(by: 1)
+        try await pollUntil { fixture.backend.heldReads == 1 }
+        #expect(results.currentIndex == 1 && results.selection == [1] && inspector.note?.noteID == 10)
+        #expect(results.list?.handle == first.target.handle && results.list?.revision == first.target.revision)
+        #expect(inspector.noteActionTarget() == nil && !inspector.admitsNoteAction(first))
+        for command in [BrowseCommand.suspend, .unsuspend, .flag(3), .changeDeck, .delete] {
+            #expect(!inspector.performNoteAction(command, on: first))
+            #expect(!inspector.performNoteAction(command, on: inspector.noteActionTarget()))
+        }
+        #expect(!commands.busy && commands.deleteQuestion == nil && commands.sheet == nil)
+        #expect(fixture.session.actions.isEmpty)
+        fixture.backend.holdReads = false
+        fixture.backend.releaseReads()
+        try await pollUntil { inspector.note?.noteID == 20 && inspector.noteActionTarget() != nil }
+        #expect(!inspector.performNoteAction(.delete, on: first) && !inspector.admitsNoteAction(first))
+        #expect(inspector.admitsNoteAction(inspector.noteActionTarget()))
+    }
+
+    @Test func noteMenuObservesBindingPublicationForAnotherCardWithoutReopeningTheEditor() async throws {
+        let fixture = try await Fixture(notesOf: [1: 10, 2: 10])
+        let inspector = fixture.inspector
+        fixture.backend.cards[10] = [NoteCard(id: 1, ord: 0, deckId: 1, originalDeckId: 0),
+                                     NoteCard(id: 2, ord: 1, deckId: 1, originalDeckId: 0)]
+        fixture.select([0])
+        try await pollUntil { inspector.noteActionTarget() != nil }
+        let first = try #require(inspector.noteActionTarget()), note = try #require(inspector.note)
+        fixture.model.results.step(by: 1)
+        #expect(inspector.noteActionTarget() == nil)
+        let changes = Mutex(0)
+        withObservationTracking { _ = inspector.noteActionTarget() } onChange: { changes.withLock { $0 += 1 } }
+        try await pollUntil { inspector.noteActionTarget() != nil }
+        #expect(changes.withLock { $0 } > 0, "the menu must observe admission after the unchanged draft's binding publishes")
+        #expect(inspector.note === note && note.card?.id == 2 && fixture.page.opened == [10])
+        #expect(!inspector.admitsNoteAction(first) && !inspector.performNoteAction(.delete, on: first))
+        #expect(inspector.admitsNoteAction(inspector.noteActionTarget()))
+        let second = try #require(inspector.noteActionTarget())
+        // The note's own Card control can change the shown card without
+        // changing any result binding. Card Info must refuse that old menu too.
+        inspector.showCard(0)
+        #expect(fixture.model.results.selection == [1] && inspector.note === note)
+        #expect(!inspector.admitsNoteAction(second) && !inspector.performNoteAction(.delete, on: second))
+        #expect(inspector.admitsNoteAction(inspector.noteActionTarget()))
+    }
+
+    @Test func noteMenuRefusesOldListRevisionTokenAndResetEvenAtTheSameIndex() async throws {
+        let fixture = try await Fixture()
+        let inspector = fixture.inspector, results = fixture.model.results
+        fixture.select([0])
+        try await pollUntil { inspector.noteActionTarget() != nil }
+        let first = try #require(inspector.noteActionTarget())
+        let firstToken = results.list?.token
+        // A new list with the same rows keeps this note's editor but gets a new token.
+        results.run(FilterQuery(), mode: .cards)
+        try await pollUntil { results.list?.token != firstToken && inspector.noteActionTarget() != nil }
+        #expect(results.currentIndex == 0 && !inspector.admitsNoteAction(first))
+        let next = try #require(inspector.noteActionTarget())
+        // A revision of that same handle also invalidates its captured authority.
+        fixture.session.invalidation = BrowseInvalidation(removed: [], refetch: .rows([]), revision: next.target.revision + 1,
+                                                         isComplete: true, count: 5)
+        fixture.session.revisions[next.target.handle.rawValue] = next.target.revision + 1
+        results.changesCommitted(Self.noteUpdated(10), seq: 99)
+        try await pollUntil { results.list?.revision != next.target.revision && inspector.noteActionTarget() != nil }
+        #expect(!inspector.admitsNoteAction(next) && !inspector.performNoteAction(.delete, on: next))
+        let beforeReset = try #require(inspector.noteActionTarget())
+        inspector.reset()
+        #expect(!inspector.admitsNoteAction(beforeReset))
+        try await pollUntil { inspector.noteActionTarget() != nil }
+        #expect(results.currentIndex == 0 && !inspector.admitsNoteAction(beforeReset))
+        #expect(!inspector.performNoteAction(.delete, on: beforeReset))
+        #expect(inspector.admitsNoteAction(inspector.noteActionTarget()))
+    }
+
     @Test func occlusionMaskAndMetadataSaveOnRowChangeAndReopenWithoutRewritingMasks() async throws {
         let fixture = try await Fixture()
         let type = OcclusionFieldFlowTests.type(tags: [3, 2, 1, 0, 4])
@@ -660,6 +832,17 @@ import Testing
         }
 
         func select(_ rows: Set<Int>) { model.results.select(rows) }
+
+        /// Join the fake starts on success and on a throwing assertion/timeout;
+        /// no continuation or inspector loop may escape the test still held.
+        func withHeldStarts(_ gates: [HeldFieldStart], body: @MainActor () async throws -> Void) async throws {
+            defer { page.beforeOpen = nil; inspector.reset() }
+            var failure: (any Error)?
+            do { try await body() } catch { failure = error }
+            gates.forEach { $0.release() }
+            try await pollUntil { gates.allSatisfy { $0.runtime?.startFinished != false } }
+            if let failure { throw failure }
+        }
     }
 }
 
@@ -751,6 +934,30 @@ import Testing
     var opened: [Int64] = []
     var newPages = 0
     var reloads: [[Int]] = []
+    var beforeOpen: (@MainActor (FakeFieldRuntime) async throws -> Void)?
+}
+
+/// Holds only initial open, after the inspector publishes the new owner.
+@MainActor final class HeldFieldStart {
+    private(set) var runtime: FakeFieldRuntime?
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var released = false
+    let fails: Bool
+
+    init(fails: Bool = false) { self.fails = fails }
+
+    func wait(_ runtime: FakeFieldRuntime) async throws {
+        self.runtime = runtime
+        if !released { await withCheckedContinuation { continuation = $0 } }
+        if fails { throw BridgeError.unavailable(reason: "synthetic startup failure") }
+    }
+
+    func release() {
+        released = true
+        let pending = continuation
+        continuation = nil
+        pending?.resume()
+    }
 }
 
 /// A field page with no WebKit: typing commits into the draft, or waits
@@ -760,6 +967,7 @@ import Testing
     let page: FakePage
     var onFieldBlur: (@MainActor () -> Void)?
     private(set) var editable = false
+    private(set) var startFinished = false
     private(set) var held = false
     private(set) var focused: Int?
     private(set) var hiddenSet: Set<Int>?
@@ -775,6 +983,8 @@ import Testing
     }
 
     func start() async throws {
+        defer { startFinished = true }
+        try await page.beforeOpen?(self)
         page.opened.append(draft.noteID ?? 0)
         editable = true
         held = false
