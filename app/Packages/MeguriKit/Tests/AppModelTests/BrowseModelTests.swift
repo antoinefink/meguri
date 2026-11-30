@@ -1047,9 +1047,12 @@ import Testing
         heldSidebarNames.forEach { $0.resume() }
         heldSidebarNames = []
     }
+    /// A kind's value list in place of the sidebar's own (the touch filter picker's tests).
+    var pickerValues: [FilterSection: [FilterSuggestionRow]] = [:]
     func values(_ section: FilterSection) async throws -> [FilterSuggestionRow] {
         sidebarNameReads += 1
         if holdSidebarNames { await withCheckedContinuation { heldSidebarNames.append($0) } }
+        if let rows = pickerValues[section] { return rows }
         return switch section {
         case .savedSearches:
             FilterBuiltIn.allCases.map { .builtIn($0) } + [.savedSearch(name: "Hard Ones", text: "is:due -tag:x")] + extraSaved

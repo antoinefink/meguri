@@ -253,6 +253,13 @@ struct ShellFeatures {
             case .add: AnyView(AddNoteView(collection: collection))
             case .noteTypeSave: AnyView(NoteTypeSaveSheet(model: collection.noteTypes))
             case .browseCardInfo: AnyView(BrowseCardInfoSheet(model: collection.browse, close: navigation.dismissSheet))
+            case .browseFilterPicker:
+                #if os(iOS)
+                AnyView(BrowseFilterPickerSheet(model: collection.browse, close: navigation.dismissSheet))
+                #else
+                // The Mac's filter bar opens the search field's value lists instead (N21.2).
+                AnyView(EmptyView())
+                #endif
             }
         }
         features.deckExists = { collection.deck($0.rawValue) != nil }
@@ -362,7 +369,7 @@ private struct BrowseTouchHost: View {
     var body: some View {
         BrowseView(model: collection.browse, addNote: { navigation.present(.add(deck: nil)) },
                    addMenu: AnyView(HomeAddMenu(collection: collection, fromBrowse: true)),
-                   openNote: { navigation.openBrowseNote() }, showNoteTypes: { navigation.push(.noteTypes) },
+                   openNote: { navigation.openBrowseNote() }, showNoteTypes: { navigation.pushFromBrowseList(.noteTypes) },
                    undo: AnyView(BrowseUndoButton(history: collection.collectionUndo)))
             .modifier(FilteredStudyFeedback(model: collection.filteredStudy))
             // The tab stays built once visited: only the shown tab reads, so a

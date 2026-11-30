@@ -143,6 +143,8 @@ struct BrowseTouchFilterBar: View {
                 filterMenu
                 if !model.query.tokens.isEmpty {
                     Button { model.clearField() } label: { Text("browse.filterBar.clear", bundle: .module) }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
                         .accessibilityIdentifier("browse.filterBar.clear")
                 }
             }
@@ -156,24 +158,39 @@ struct BrowseTouchFilterBar: View {
         .accessibilityIdentifier("browse.touch.filterBar")
     }
 
-    /// Filter: the kinds in Filter By's order, then the saved searches.
+    /// Filter (option D of 2026-11-29): the kinds in Filter By's order, then
+    /// the saved searches. A short kind is a submenu of its values, checked
+    /// while in its token; a long kind opens the picker sheet. Nothing here
+    /// needs the search field or the keyboard.
     private var filterMenu: some View {
         Menu {
             Section {
                 ForEach(BrowseFilterKinds.all, id: \.self) { section in
-                    Button { model.startFilter(section) } label: {
-                        Label { Text(verbatim: BrowseStrings.filterBy(section)) } icon: { Image(systemName: section.symbol) }
+                    if BrowseFilterPicker.sections.contains(section) {
+                        Button { model.startFilterPicker(section) } label: {
+                            Label { Text(verbatim: BrowseStrings.filterBy(section)) } icon: { Image(systemName: section.symbol) }
+                        }
+                        .accessibilityIdentifier("browse.filterBar.kind.\(BrowseFilterMenuText.kindIdentifier(section))")
+                    } else {
+                        Menu {
+                            ForEach(BrowseFilterMenuText.values(section), id: \.self) { value in
+                                BrowseFilterMenuValue(model: model, value: value)
+                            }
+                        } label: {
+                            Label { Text(verbatim: BrowseStrings.filterBy(section)) } icon: { Image(systemName: section.symbol) }
+                        }
+                        .accessibilityIdentifier("browse.filterBar.kind.\(BrowseFilterMenuText.kindIdentifier(section))")
                     }
                 }
             }
             Section {
                 Menu {
                     ForEach(FilterBuiltIn.allCases, id: \.self) { search in
-                        Button { model.activate(.builtIn(search)) } label: { Text(verbatim: BrowseStrings.builtIn(search)) }
+                        Button { model.applySavedSearch(.builtIn(search)) } label: { Text(verbatim: BrowseStrings.builtIn(search)) }
                     }
                     if !model.savedSearches.isEmpty { Divider() }
                     ForEach(model.savedSearches, id: \.name) { search in
-                        Button { model.activate(.saved(search.name)) } label: { Text(verbatim: search.name) }
+                        Button { model.applySavedSearch(.saved(search.name)) } label: { Text(verbatim: search.name) }
                     }
                 } label: {
                     Label { Text("browse.section.savedSearches", bundle: .module) } icon: { Image(systemName: "magnifyingglass") }
@@ -187,6 +204,38 @@ struct BrowseTouchFilterBar: View {
         .buttonStyle(.bordered)
         .buttonBorderShape(.capsule)
         .accessibilityIdentifier("browse.filterBar.add")
+    }
+}
+
+/// One value of a short kind in the Filter menu: its label and symbol (a
+/// flag in its colour), checked while it is in its kind's token; choosing it
+/// adds it to that token or takes it out (V14.3, T10).
+private struct BrowseFilterMenuValue: View {
+    let model: BrowseModel
+    let value: FilterValue
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { model.menuValueChecked(value) }, set: { _ in model.toggleMenuValue(value) })) {
+            Label { Text(verbatim: BrowseStrings.value(value, flagNames: model.flagNames, locale: locale)) } icon: { icon }
+        }
+        .accessibilityIdentifier("browse.filterBar.\(BrowseFilterMenuText.kindIdentifier(value.kind.section ?? .filterBy))."
+            + BrowseFilterMenuText.valueIdentifier(value))
+    }
+
+    @ViewBuilder private var icon: some View {
+        switch value {
+        case .state(.new): Image(systemName: "circle.fill").foregroundStyle(.token(.countNew))
+        case .state(.learning): Image(systemName: "circle.fill").foregroundStyle(.token(.countLearn))
+        case .state(.review): Image(systemName: "circle.fill").foregroundStyle(.token(.countDue))
+        case .state(.suspended): Image(systemName: "pause.circle")
+        case .state(.buried): Image(systemName: "moon")
+        case .state(.leech): Image(systemName: "exclamationmark.triangle")
+        case .flag(let flag): BrowseFlagSymbol(flag: flag)
+        case .noFlag: Image(systemName: "flag.slash")
+        case .anyFlag: Image(systemName: "flag")
+        default: Image(systemName: (value.kind.section ?? .filterBy).symbol)
+        }
     }
 }
 
@@ -278,7 +327,7 @@ struct BrowseTouchList: View {
                 .buttonStyle(.plain)
             }
         }
-        .contextMenu { BrowseRowMenu(model: model, rows: [index]) }
+        .contextMenu { BrowseRowMenu(model: model, rows: model.menuRows(pressed: index)) }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             if !model.selecting { swipes(index) }
         }

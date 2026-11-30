@@ -154,6 +154,35 @@ import Testing
         #expect(model.query.isEmpty)
     }
 
+    /// Clear after Find Duplicates empties the query, as Clear Search does: removing the
+    /// Duplicates token that way never brings back the query before Find (V10).
+    @Test func clearAfterFindDuplicatesEmptiesTheQuery() async {
+        let (model, _) = await makeModel()
+        model.activate(.state(.new))
+        model.showDuplicates(FindDuplicatesResult(groups: [[10, 20]], noteIds: [10, 20], considered: 2), field: "Front")
+        #expect(model.duplicates?.previous == FilterQuery(tokens: [token(.state(.new))]))
+        model.clearField()
+        #expect(model.query.isEmpty && model.duplicates == nil)
+    }
+
+    /// The touch Filter menu's saved searches apply: choosing the one in effect keeps it
+    /// (only the sidebar's row toggles, T9).
+    @Test func aSavedSearchChosenFromTheMenuAppliesWithoutToggling() async {
+        let (model, core) = await makeModel()
+        model.applySavedSearch(.builtIn(.leeches))
+        model.applySavedSearch(.builtIn(.leeches))
+        #expect(model.query == FilterBuiltIn.leeches.query)
+        await until { !model.savedSearches.isEmpty }
+        let saved = model.savedSearches[0]
+        let reading = FilterQuery(tokens: [token(.tag("x"))])
+        core.reads[saved.text] = reading
+        model.applySavedSearch(.saved(saved.name))
+        await until { model.query == reading }
+        model.applySavedSearch(.saved(saved.name))
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(model.query == reading)
+    }
+
     // MARK: T12
 
     @Test func acceptingAValueAddsItToItsKindsTokenAndDropsTheWord() async {
@@ -228,31 +257,236 @@ import Testing
         let row = FilterSuggestion(section: .decks, row: .value(Self.spanish), key: nil)
         core.suggestionRows[.decks] = [row]
         model.setFieldFocused(true)
-        // The caret is after White_Space: the value list has no word to drop.
-        type(model, "plimb ")
+        type(model, "plimb")
         model.startFilter(.decks)
         await until { model.suggestions == [row] && model.suggestionsCurrent }
-        // The field empties its text, then hands the row over.
+        // The field empties its text, then hands the row over: the text stays whole.
         model.editText("")
         model.acceptFieldTokens([.suggestion(row)])
-        #expect(model.query == FilterQuery(tokens: [token(Self.spanish)], text: "plimb "))
+        #expect(model.query == FilterQuery(tokens: [token(Self.spanish)], text: "plimb"))
     }
 
     @Test func filterByOpensAKindsValueListAndAddsWithoutDroppingText() async {
         let (model, core) = await makeModel()
-        // Filter By shows with the caret after White_Space: no word to drop.
-        type(model, "plimb ")
+        type(model, "plimb")
         model.setFieldFocused(true)
         model.accept(FilterSuggestion(section: .filterBy, row: .filterBy(.decks), key: nil))
         #expect(model.suggestionScope == .decks)
         await until { core.suggestionCalls.last?.2 == .decks }
+        // The kind's values: the word left in the field does not narrow them.
+        #expect(core.suggestionCalls.last?.1 == 0)
         model.accept(FilterSuggestion(section: .decks, row: .value(Self.spanish), key: nil))
-        #expect(model.query == FilterQuery(tokens: [token(Self.spanish)], text: "plimb ") && model.suggestionScope == nil)
+        #expect(model.query == FilterQuery(tokens: [token(Self.spanish)], text: "plimb") && model.suggestionScope == nil)
         // Show All from a typed word: the list is that word's, so the word goes.
-        type(model, "jap")
+        type(model, " jap")
         model.accept(FilterSuggestion(section: .decks, row: .showAll(.decks), key: nil))
+        await until { core.suggestionCalls.last?.1 == "plimb jap".utf16.count }
         model.accept(FilterSuggestion(section: .decks, row: .value(Self.japanese), key: nil))
         #expect(model.query.text == "plimb ")
+    }
+
+    /// The reported "Filter ▸ Flag fails": a word left in the field narrowed Filter's value
+    /// lists to nothing, and accepting a value deleted the word.
+    @Test func filterAndAddAnotherListTheKindsValuesWhateverTextIsLeft() async {
+        let (model, core) = await makeModel()
+        core.suggestionRows[.flag] = [FilterSuggestion(section: .flag, row: .value(.flag(1)), key: nil)]
+        model.setFieldFocused(true)
+        type(model, "spanish")
+        model.startFilter(.flag)
+        await until { core.suggestionCalls.last?.2 == .flag }
+        #expect(core.suggestionCalls.last?.1 == 0 && core.suggestionCalls.last?.0.text == "spanish")
+        await until { model.suggestionsCurrent && model.suggestions.count == 1 }
+        model.accept(model.suggestions[0])
+        #expect(model.query == FilterQuery(tokens: [token(.flag(1))], text: "spanish"))
+        // Add Another reads the kind's values the same way and keeps the text too.
+        model.addAnother(to: 0)
+        await until { core.suggestionCalls.last?.2 == .flag && core.suggestionCalls.last?.0.tokens.count == 1 }
+        #expect(core.suggestionCalls.last?.1 == 0)
+        model.accept(FilterSuggestion(section: .flag, row: .value(.flag(3)), key: nil))
+        #expect(model.query == FilterQuery(tokens: [token(.flag(1), .flag(3))], text: "spanish"))
+        // Filter ▸ Field: the field was found by no word, so its tests leave the text too.
+        model.startFilter(.fields)
+        model.accept(FilterSuggestion(section: .fields, row: .field(name: "Back", notetypes: [8]), key: nil))
+        #expect(model.suggestedField?.containsText == nil)
+        model.acceptFieldTest(.hasContent)
+        #expect(model.query.tokens.last == token(.field("Back", .hasContent)) && model.query.text == "spanish")
+    }
+
+    /// The system can hand over a row it took after it reports that the field lost the
+    /// focus: the value list stays for that turn, so the row is still accepted.
+    @Test func aRowHandedOverAfterTheFocusWentIsStillAccepted() async {
+        let (model, core) = await makeModel()
+        let row = FilterSuggestion(section: .decks, row: .value(Self.spanish), key: nil)
+        core.suggestionRows[.decks] = [row]
+        model.touchField = true
+        model.setFieldFocused(true)
+        model.startFilter(.decks)
+        await until { model.suggestionsCurrent && model.suggestions == [row] }
+        model.setFieldFocused(false)
+        #expect(model.suggestionScope == .decks)
+        model.acceptFieldTokens([.suggestion(row)])
+        #expect(model.query.tokens == [token(Self.spanish)])
+        // With nothing handed over, the list closes a turn after the focus went. (The view
+        // lets go of the focus it holds and takes it again for the request first.)
+        model.setFieldFocused(true)
+        model.startFilter(.tags)
+        model.setFieldFocused(false)
+        model.setFieldFocused(true)
+        model.setFieldFocused(false)
+        #expect(model.suggestionScope == .tags)
+        await until { model.suggestionScope == nil }
+    }
+
+    /// Touch: a row that finishes a filter ends the search, so the field and the keyboard go
+    /// and the filtered rows show; the field emptying its text as it is dismissed keeps it.
+    @Test func onTouchAValueRowEndsTheSearchAndKeepsTheText() async {
+        let (model, _) = await makeModel()
+        model.touchField = true
+        model.setSearchPresented(true)
+        model.setFieldFocused(true)
+        type(model, "plimb jap")
+        model.accept(FilterSuggestion(section: .decks, row: .value(Self.japanese), key: nil))
+        #expect(!model.searchPresented && model.searchEnds == 1)
+        #expect(model.query == FilterQuery(tokens: [token(Self.japanese)], text: "plimb "))
+        model.editText("")
+        #expect(model.query.text == "plimb ")
+        // Presented again by the person, the clear button empties the text as before.
+        model.setSearchPresented(true)
+        model.editText("")
+        #expect(model.query.text.isEmpty)
+        // Saved searches and a field's tests end it too.
+        model.accept(FilterSuggestion(section: .savedSearches, row: .builtIn(.leeches), key: nil))
+        #expect(!model.searchPresented && model.searchEnds == 2)
+    }
+
+    /// Touch: a row that opens another list keeps the search presented with that list.
+    @Test func onTouchRowsThatOpenAListKeepTheSearchPresented() async {
+        let (model, _) = await makeModel()
+        model.touchField = true
+        model.setFieldFocused(true)
+        model.accept(FilterSuggestion(section: .filterBy, row: .filterBy(.decks), key: nil))
+        #expect(model.searchPresented && model.suggestionScope == .decks)
+        type(model, "vor")
+        model.accept(FilterSuggestion(section: .decks, row: .showAll(.decks), key: nil))
+        #expect(model.searchPresented && model.suggestionScope == .decks)
+        model.accept(FilterSuggestion(section: .fields, row: .field(name: "Vorrel", notetypes: [8]), key: nil))
+        #expect(model.searchPresented && model.suggestedField?.name == "Vorrel" && model.searchEnds == 0)
+        model.acceptFieldTest(.hasContent)
+        #expect(!model.searchPresented && model.searchEnds == 1)
+        #expect(model.query.tokens == [token(.field("Vorrel", .hasContent))])
+        // A focus request presents the search again.
+        model.focusField()
+        #expect(model.searchPresented)
+    }
+
+    /// The field emptying its text as the model ends the search is absorbed once: a later
+    /// clear is the person's, and so is one after the dismissal's moment has passed.
+    @Test func onlyTheDismissalsEmptyingOfTheTextIsAbsorbed() async {
+        let (model, _) = await makeModel()
+        model.touchField = true
+        model.setFieldFocused(true)
+        type(model, "plimb jap")
+        model.accept(FilterSuggestion(section: .decks, row: .value(Self.japanese), key: nil))
+        model.editText("")
+        #expect(model.query.text == "plimb ")
+        model.editText("")
+        #expect(model.query.text.isEmpty)
+        // Nothing absorbed: once the moment has passed, the clear button is the person's.
+        type(model, "plimb new")
+        model.accept(FilterSuggestion(section: .cardState, row: .value(.state(.new)), key: nil))
+        try? await Task.sleep(for: BrowseModel.dismissalWindow + .milliseconds(200))
+        model.editText("")
+        #expect(model.query.text.isEmpty)
+    }
+
+    /// The Mac: ⌘F in a focused field changes nothing (no commit mid-word), and leaving the
+    /// field commits as before; on touch, the focus going and coming back for the request commits nothing.
+    @Test func aFocusRequestInAFocusedFieldCommitsNothing() async {
+        let (model, core) = await makeModel()
+        model.setFieldFocused(true)
+        type(model, "deck:Spa")
+        model.focusField()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(core.commits.isEmpty)
+        model.setFieldFocused(false)
+        await until { core.commits.last?.text == "deck:Spa" }
+        // Touch: the loss reported while the request is on its way is no commit.
+        let (touch, touchCore) = await makeModel()
+        touch.touchField = true
+        touch.setFieldFocused(true)
+        type(touch, "deck:Spa")
+        touch.focusField()
+        touch.setFieldFocused(false)
+        touch.setFieldFocused(true)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(touchCore.commits.isEmpty)
+    }
+
+    /// A focus request that never reaches the field does not keep the next loss from
+    /// committing: a change of the query lets it go.
+    @Test func aFocusRequestThatNeverLandsIsLetGo() async {
+        let (model, core) = await makeModel()
+        model.touchField = true
+        model.setFieldFocused(true)
+        type(model, "plimb")
+        // The view's handling of the request never reaches the model.
+        model.focusField()
+        model.activate(.state(.new))
+        model.setFieldFocused(false)
+        await until { core.commits.last?.text == "plimb" }
+    }
+
+    /// Touch: a saved search accepted with text in the field ends the search, and the loss of
+    /// the focus that follows commits nothing, so no commit of the earlier query can land
+    /// before the saved search's reading and discard it.
+    @Test func onTouchASavedSearchIsNotUndoneByTheCommitOfTheFocusLoss() async {
+        let (model, core) = await makeModel()
+        model.touchField = true
+        model.setSearchPresented(true)
+        model.setFieldFocused(true)
+        type(model, "plimb")
+        // A commit, were there one, would change the query and land at once.
+        core.committed[FilterQuery(text: "plimb")] = FilterQuery(tokens: [token(.state(.new))])
+        let reading = FilterQuery(tokens: [token(.tag("x"))])
+        core.reads["tag:x"] = reading
+        core.holdReads = true
+        model.accept(FilterSuggestion(section: .savedSearches, row: .savedSearch(name: "X", text: "tag:x"), key: nil))
+        // The view drops the focus as the search ends.
+        model.setFieldFocused(false)
+        try? await Task.sleep(for: .milliseconds(30))
+        core.releaseReads()
+        await until { model.query == reading }
+        #expect(core.commits.isEmpty)
+        // A loss of the focus the person makes later commits as before.
+        model.setFieldFocused(true)
+        type(model, " plimb")
+        model.setFieldFocused(false)
+        await until { core.commits.last?.text == " plimb" }
+    }
+
+    /// The Mac's field keeps its own presentation: accepting a row ends nothing.
+    @Test func theMacsFieldIsNotEndedByAnAcceptedRow() async {
+        let (model, _) = await makeModel()
+        type(model, "plimb jap")
+        model.accept(FilterSuggestion(section: .decks, row: .value(Self.japanese), key: nil))
+        #expect(model.searchEnds == 0)
+        model.editText("")
+        #expect(model.query.text.isEmpty)
+    }
+
+    /// The view lets go of a stale focus to take it again for a request: that loss keeps
+    /// the value list the request opened.
+    @Test func aLossOfFocusWhileARequestIsOnItsWayKeepsTheList() async {
+        let (model, _) = await makeModel()
+        model.touchField = true
+        model.setFieldFocused(true)
+        model.startFilter(.tags)
+        model.setFieldFocused(false)
+        // The view takes the focus again a turn later: the list must outlive that turn.
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(model.suggestionScope == .tags)
+        model.setFieldFocused(true)
+        #expect(model.suggestionScope == .tags && model.fieldFocused)
     }
 
     @Test func isEmptyAndHasContentDropTheWordThatFoundTheField() async {

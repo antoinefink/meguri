@@ -9,6 +9,49 @@ enum BrowseFilterKinds {
                                        .studied, .fields]
 }
 
+/// The touch Filter menu's short kinds (V14.3, option D of 2026-11-29):
+/// each one's every value in T3's order, and the menu's identifiers
+/// (`browse.filterBar.<kind>.<value>`, R1964).
+enum BrowseFilterMenuText {
+    static func values(_ section: FilterSection) -> [FilterValue] {
+        switch section {
+        case .cardState: FilterState.allCases.map { .state($0) }
+        case .flag: (1...7).map { .flag(UInt8($0)) } + [.noFlag, .anyFlag]
+        case .due: FilterDue.allCases.map { .due($0) }
+        case .added: FilterPeriod.allCases.map { .added($0) }
+        case .edited: FilterPeriod.allCases.map { .edited($0) }
+        case .studied: FilterPeriod.allCases.map { .studied($0) }
+        default: []
+        }
+    }
+
+    /// A kind's identifier part: `deck`, `cardState`, `flag`.
+    static func kindIdentifier(_ section: FilterSection) -> String {
+        switch section {
+        case .decks: "deck"
+        case .tags: "tag"
+        case .notetypes: "notetype"
+        case .cardTypes: "cardType"
+        case .fields: "field"
+        default: "\(section)"
+        }
+    }
+
+    /// A short kind's value: a flag by its number (No Flag 0, Any Flag
+    /// `any`), the others by name (`new`, `today`, `last7Days`).
+    static func valueIdentifier(_ value: FilterValue) -> String {
+        switch value {
+        case .state(let state): "\(state)"
+        case .flag(let flag): "\(flag)"
+        case .noFlag: "0"
+        case .anyFlag: "any"
+        case .due(let due): "\(due)"
+        case .added(let period), .edited(let period), .studied(let period): "\(period)"
+        default: "other"
+        }
+    }
+}
+
 #if os(macOS)
 
 /// The filter bar (N21.2 of 2026-11-24; `search/filter-tokens` T1, T10): the

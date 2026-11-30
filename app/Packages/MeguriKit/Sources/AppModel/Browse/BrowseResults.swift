@@ -62,8 +62,8 @@ public final class BrowseResults {
 
     public private(set) var list: List? {
         didSet {
-            let released = list?.released ?? false
-            if released != isDimmed { isDimmed = released }
+            let dimmed = (list?.released ?? false) || deferred
+            if dimmed != isDimmed { isDimmed = dimmed }
             if list?.token != oldValue?.token || list?.revision != oldValue?.revision || list?.released != oldValue?.released {
                 selectionObserver?()
             }
@@ -72,6 +72,11 @@ public final class BrowseResults {
     /// The rows shown belong to a search that went (superseded, failed):
     /// they show dimmed until the next list (H12, R1108).
     public private(set) var isDimmed = false
+    /// A query is waiting for the collection (`run` while not `ready()`): the
+    /// rows shown are an older query's, so they stay dimmed and no command
+    /// takes them, even when that older search still reports, until a list of
+    /// the waiting query replaces them.
+    @ObservationIgnored private var deferred = false
     /// The rows read, by page; replaced with the list, so every cell draws again.
     public private(set) var store = BrowseRowStore()
     /// Indexes of `list`'s rows (R1152).
@@ -262,7 +267,11 @@ public final class BrowseResults {
         lastMode = mode
         hasRun = true
         queryRevision &+= 1
-        guard ready() else { return }
+        guard ready() else {
+            deferred = true
+            if list != nil, !isDimmed { isDimmed = true }
+            return
+        }
         runPending = true
         let revision = queryRevision, epoch = epoch, backend = backend
         let notetype = Self.notetype(of: query)
@@ -565,6 +574,7 @@ public final class BrowseResults {
             failed = false
             rejected = false
             self.store = store
+            deferred = false
             list = next
             // A column shown or hidden while this request was on its way (a resort, Cards / Notes).
             if !runPending, let set = columnSet, shownColumns(set, next.mode) != next.columns { showColumns(shownColumns(set, next.mode)) }
@@ -728,7 +738,7 @@ public final class BrowseResults {
     /// (H12): nil when there are none, or when the list shown cannot take a
     /// command (a released handle: its rows show dimmed, R1108).
     public func target(_ indexes: Set<Int>? = nil) -> BrowseTarget? {
-        guard let list, !list.released, !isDimmed else { return nil }
+        guard let list, !list.released, !isDimmed, !deferred else { return nil }
         let rows = (indexes ?? selection).filter { $0 >= 0 && $0 < list.count }
         guard !rows.isEmpty else { return nil }
         return BrowseTarget(handle: list.handle, revision: list.revision, ranges: Self.ranges(rows), mode: list.mode)
@@ -738,7 +748,7 @@ public final class BrowseResults {
     /// this revision; nil while they stream (a part of them would leave rows
     /// out), with none, or when the list cannot take a command.
     public func allRowsTarget() -> BrowseTarget? {
-        guard let list, list.isComplete, !list.released, !isDimmed, list.count > 0 else { return nil }
+        guard let list, list.isComplete, !list.released, !isDimmed, !deferred, list.count > 0 else { return nil }
         return BrowseTarget(handle: list.handle, revision: list.revision, ranges: [0..<UInt64(list.count)], mode: list.mode)
     }
 
@@ -1463,6 +1473,7 @@ public final class BrowseResults {
     /// The collection was replaced: nothing of the old one stays.
     public func collectionReplaced() {
         epoch &+= 1
+        deferred = false
         resetRequests()
         list = nil
         store = BrowseRowStore()

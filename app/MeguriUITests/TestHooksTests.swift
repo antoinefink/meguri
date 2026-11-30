@@ -254,6 +254,7 @@ final class TestHooksTests: XCTestCase {
     // Sync window routes also exist on iOS, where they show the Settings page.
     private func standardRoutes(for build: BuildUnderTest) -> String {
         var routes = [
+            "browse/filter-picker/deck",
             "browse/search/contains",
             "browse/search/save-search",
             "browse/search/tokens",

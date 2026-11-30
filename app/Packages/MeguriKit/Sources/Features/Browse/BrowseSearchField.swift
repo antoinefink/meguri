@@ -29,19 +29,33 @@ struct BrowseSearchField: ViewModifier {
         Binding(get: { [] }, set: { model.acceptFieldTokens($0) })
     }
 
+    private var text: Binding<String> {
+        Binding(get: { model.query.text }, set: { model.editText($0) })
+    }
+
     func body(content: Content) -> some View {
-        content
-            .modifier(BrowseTagDeletionFeedback(deletion: model.tagDeletion))
-            .searchable(text: Binding(get: { model.query.text }, set: { model.editText($0) }),
-                        editableTokens: tokens,
-                        placement: Self.placement) { $token in
-                BrowseTokenView(model: model, token: token)
-            }
+        searchable(content.modifier(BrowseTagDeletionFeedback(deletion: model.tagDeletion)))
             .searchSuggestions { BrowseSuggestionList(model: model) }
             .searchFocused($focused)
             .onSubmit(of: .search) { model.commitText() }
+            #if os(iOS)
+            // A rebuilt view's focus starts false with no change to report: the model
+            // learns it at once.
+            .onChange(of: focused, initial: true) { _, focused in model.setFieldFocused(focused) }
+            // Each request is an edge: a focus state stuck true while the field is not
+            // the first responder would make a level-triggered request do nothing. The
+            // model takes the loss reported meanwhile as no commit and no closed list.
+            .onChange(of: model.focusRequests) {
+                guard focused else { focused = true; return }
+                focused = false
+                Task { @MainActor in focused = true }
+            }
+            #else
+            // The Mac's field reports its focus itself; ⌘F in a focused field keeps its text as typed.
             .onChange(of: focused) { _, focused in model.setFieldFocused(focused) }
             .onChange(of: model.focusRequests) { focused = true }
+            #endif
+            .onChange(of: model.searchEnds) { focused = false }
             .sheet(isPresented: Binding(get: { model.savingSearch != nil }, set: { if !$0 { model.cancelSavingSearch() } })) {
                 SaveSearchSheet(model: model)
             }
@@ -50,6 +64,29 @@ struct BrowseSearchField: ViewModifier {
                    presenting: model.editingContains) { editing in
                 ContainsPrompt(model: model, editing: editing)
             }
+    }
+}
+
+extension BrowseSearchField {
+    /// Touch drives the field's presentation from the model, so a row that
+    /// finishes a filter ends the search (the system otherwise keeps the field
+    /// focused with its suggestions hidden after a completion) and a row that
+    /// opens another list keeps it presented. The Mac's field keeps its own.
+    @ViewBuilder private func searchable(_ content: some View) -> some View {
+        #if os(iOS)
+        content
+            .searchable(text: text, editableTokens: tokens,
+                        isPresented: Binding(get: { model.searchPresented }, set: { model.setSearchPresented($0) }),
+                        placement: Self.placement) { $token in
+                BrowseTokenView(model: model, token: token)
+            }
+            .onAppear { model.touchField = true }
+        #else
+        content
+            .searchable(text: text, editableTokens: tokens, placement: Self.placement) { $token in
+                BrowseTokenView(model: model, token: token)
+            }
+        #endif
     }
 }
 
@@ -148,9 +185,19 @@ struct BrowseTokenMenu: View {
             } else if let kind = token.kind {
                 ForEach(values, id: \.self) { value in toggle(value, on: true) }
                 ForEach(model.offeredValues(index), id: \.self) { value in toggle(value, on: false) }
+                #if os(iOS)
+                // Touch (option D of 2026-11-29): a long kind's Add Another opens its picker;
+                // a short kind's menu already lists every value, so it has none.
+                if let section = kind.section, BrowseFilterPicker.sections.contains(section) {
+                    Button { model.startFilterPicker(section) } label: {
+                        Text(verbatim: BrowseStrings.addAnother(kind))
+                    }
+                }
+                #else
                 if kind.section != nil {
                     Button { model.addAnother(to: index) } label: { Text(verbatim: BrowseStrings.addAnother(kind)) }
                 }
+                #endif
             }
             if case .tag? = token.kind {
                 let names = values.compactMap { value -> String? in
@@ -250,7 +297,9 @@ private struct BrowseSuggestionList: View {
     private func rows(_ rows: [FilterSuggestion]) -> some View {
         ForEach(rows, id: \.self) { suggestion in
             BrowseSuggestionRow(model: model, suggestion: suggestion)
-                .searchCompletion(BrowseFieldToken.suggestion(suggestion))
+                .modifier(BrowseSuggestionAction(token: .suggestion(suggestion)) {
+                    if model.suggestionsCurrent { model.accept(suggestion) }
+                })
         }
     }
 
@@ -259,11 +308,13 @@ private struct BrowseSuggestionList: View {
         Section {
             row(field.containsText.map { BrowseStrings.containsWord($0) } ?? BrowseStrings.text("browse.token.containsMenu"),
                 symbol: "text.magnifyingglass", identifier: "contains")
-                .searchCompletion(BrowseFieldToken.fieldTest(.contains(field.containsText ?? "")))
+                .modifier(BrowseSuggestionAction(token: .fieldTest(.contains(field.containsText ?? ""))) {
+                    model.acceptFieldTest(.contains(field.containsText ?? ""))
+                })
             row(BrowseStrings.text("browse.token.isEmptyMenu"), symbol: "square.dashed", identifier: "isEmpty")
-                .searchCompletion(BrowseFieldToken.fieldTest(.empty))
+                .modifier(BrowseSuggestionAction(token: .fieldTest(.empty)) { model.acceptFieldTest(.empty) })
             row(BrowseStrings.text("browse.token.hasContentMenu"), symbol: "square.fill.text.grid.1x2", identifier: "hasContent")
-                .searchCompletion(BrowseFieldToken.fieldTest(.hasContent))
+                .modifier(BrowseSuggestionAction(token: .fieldTest(.hasContent)) { model.acceptFieldTest(.hasContent) })
         } header: {
             Text(verbatim: field.name)
                 .accessibilityIdentifier("browse.search.section.fieldTests")
@@ -273,6 +324,29 @@ private struct BrowseSuggestionList: View {
     private func row(_ label: String, symbol: String, identifier: String) -> some View {
         Label { Text(verbatim: label) } icon: { Image(systemName: symbol) }
             .accessibilityIdentifier("browse.search.fieldTest.\(identifier)")
+    }
+}
+
+/// How a suggestion row is accepted. The Mac: the system's completion,
+/// which its field hands back as a token (Return and Tab take it too).
+/// Touch: a plain button that accepts it at once. A completion there leaves
+/// the field focused with its suggestions hidden until the text changes, so
+/// a row that opens another list (Filter By, Show All, a field's tests)
+/// showed nothing, and one that finishes a filter left the keyboard up over
+/// the rows.
+private struct BrowseSuggestionAction: ViewModifier {
+    let token: BrowseFieldToken
+    let accept: () -> Void
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        Button(action: accept) {
+            content.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        #else
+        content.searchCompletion(token)
+        #endif
     }
 }
 

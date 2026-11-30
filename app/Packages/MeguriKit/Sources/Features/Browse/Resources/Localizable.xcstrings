@@ -1824,6 +1824,76 @@
         }
       }
     },
+    "browse.filterPicker.is": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Is"
+          }
+        }
+      }
+    },
+    "browse.filterPicker.isNot": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Is Not"
+          }
+        }
+      }
+    },
+    "browse.filterPicker.negation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Is or Is Not"
+          }
+        }
+      }
+    },
+    "browse.filterPicker.empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There is nothing of this kind in the collection."
+          }
+        }
+      }
+    },
+    "browse.filterPicker.failed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meguri couldn’t read this list. Close it and try again."
+          }
+        }
+      }
+    },
+    "browse.filterPicker.expanded": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expanded"
+          }
+        }
+      }
+    },
+    "browse.filterPicker.collapsed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapsed"
+          }
+        }
+      }
+    },
     "browse.findDuplicates.allNotes": {
       "localizations": {
         "en": {

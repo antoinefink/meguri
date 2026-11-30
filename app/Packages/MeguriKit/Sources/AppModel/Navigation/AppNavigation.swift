@@ -394,6 +394,20 @@ public final class AppNavigation {
         showsBrowseNote = true
     }
 
+    /// A screen pushed from Browse's list (its More menu's Note Types). Beside
+    /// the note page (the opened Duo) the note is not on the stack, so it is
+    /// let go first: folding then shows the list and that screen, never the
+    /// note under it.
+    public func pushFromBrowseList(_ destination: Destination) {
+        if showsBrowseNote {
+            intentRevision &+= 1
+            showsBrowseNote = false
+            setPath([destination], for: .browse)
+        } else {
+            setPath(path(.browse) + [destination], for: .browse)
+        }
+    }
+
     /// Back to Browse's list, as a pop does (its stack goes with it).
     public func closeBrowseNote() {
         guard showsBrowseNote else { return }

@@ -1,4 +1,5 @@
 import AppModel
+import Browse
 import Home
 import NoteTypes
 import Settings
@@ -16,6 +17,8 @@ struct PresentationHost: ViewModifier {
     var host: AppNavigation.SheetHost = .main
     /// The tab layout's list beside the detail: the naming form shows there (N20.3).
     var deckNameBesideList = false
+    /// Browse's list beside the note page now (N21.7): the filter picker is a form there.
+    var browseBesideNote = false
 
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
@@ -77,6 +80,7 @@ struct PresentationHost: ViewModifier {
 
     private func presented(_ sheet: SheetRoute) -> some View {
         features.sheet(sheet, navigation)
+            .environment(\.browseBesideNote, browseBesideNote)
             #if os(macOS)
             .accessibilityHidden(false)
             #endif

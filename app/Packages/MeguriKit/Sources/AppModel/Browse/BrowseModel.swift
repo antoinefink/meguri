@@ -170,6 +170,10 @@ public final class BrowseModel {
     public var renamingSearch: RenamingSearch?
     /// A Field token's (or Field suggestion's) Contains… is asking for its text (T10).
     public var editingContains: EditingContains?
+    /// The touch filter picker the sheet shows (V14.3, option D), until Done or Cancel.
+    public internal(set) var filterPicker: BrowseFilterPicker?
+    /// Shows the picker's sheet (`SheetRoute.browseFilterPicker`); set by the shell.
+    @ObservationIgnored public var presentFilterPicker: (@MainActor () -> Void)?
     /// Saved searches' suggestions read again after a Save Search.
     @ObservationIgnored var suggestionsToken: UInt64 = 0
     /// The text and the scope the suggestions shown were read for.
@@ -184,9 +188,34 @@ public final class BrowseModel {
     /// suggestion arrived in it, so the typed text survives either order.
     @ObservationIgnored var clearedThisTurn: String?
     /// The value list the suggestions were scoped to when the field emptied
-    /// its text this turn: it comes back with the text.
-    @ObservationIgnored var clearedScopeThisTurn: FilterSection?
+    /// its text this turn, and whether it was Show All's: it comes back with the text.
+    @ObservationIgnored var clearedScopeThisTurn: (section: FilterSection, takesWord: Bool)?
     @ObservationIgnored var acceptedThisTurn = false
+    /// The open value list came from Show All, so it is the typed word's
+    /// list (T12.3 step 3): the core narrows it by the word, and accepting a
+    /// row drops the word. Lists opened by Filter, Filter By or Add Another
+    /// show the kind's values whatever text is left in the field (V14.3, T12.1).
+    @ObservationIgnored var scopeTakesWord = false
+    /// Raised each time the field hands over a suggestion or a test it took.
+    @ObservationIgnored var acceptances: UInt64 = 0
+    /// The touch search field, which its view sets. Accepting a row that
+    /// finishes a filter ends the search (`endSearch`), and a focus request
+    /// drops and retakes the focus, so the loss reported meanwhile neither
+    /// commits nor closes the list. The Mac's field keeps its own behaviour.
+    @ObservationIgnored public var touchField = false
+    /// Touch: whether the search field is presented (`searchable`'s `isPresented`).
+    public internal(set) var searchPresented = false
+    /// Raised each time an accepted row ends the search.
+    public internal(set) var searchEnds: UInt64 = 0
+    /// The model ended the search: until it is presented again, the field
+    /// emptying its text is the dismissal's, not the person's.
+    @ObservationIgnored var endingSearch = false
+    /// A row ended the search while the field had the focus: the loss of the
+    /// focus that follows commits nothing (`setFieldFocused`).
+    @ObservationIgnored var searchEndedByRow = false
+    /// A focus request is on its way to the field: a loss of the focus
+    /// reported meanwhile (the view resetting a stuck focus) keeps the list.
+    @ObservationIgnored var focusRequested = false
     @ObservationIgnored var savingPresentations: UInt64 = 0
     /// The text a commit left, which D5's incomplete rule no longer holds (T8).
     @ObservationIgnored var committedText: String?
@@ -354,6 +383,12 @@ public final class BrowseModel {
         viewedBeforeSelecting = nil
     }
 
+    /// The rows a touch and hold's menu acts on (V8.1): in Select mode, the
+    /// selection when the pressed row is in it; otherwise that row alone.
+    public func menuRows(pressed index: Int) -> Set<Int> {
+        selecting && results.selection.contains(index) ? results.selection : [index]
+    }
+
     /// The opened Duo (V14.1): with no row chosen, the note page beside the
     /// list shows the first result. Nothing is pushed: folding shows the list.
     public func showFirstResultBesideTheList() {
@@ -440,6 +475,7 @@ public final class BrowseModel {
     // MARK: The query
 
     func setQuery(_ nextQuery: FilterQuery, duplicates arriving: Duplicates? = nil) {
+        focusRequested = false
         let next: FilterQuery
         if let arriving {
             duplicates = arriving
@@ -569,6 +605,22 @@ public final class BrowseModel {
             case .command: setQuery(query.commandClicking(value))
             case .option: setQuery(query.optionClicking(value))
             }
+        }
+    }
+
+    /// A saved search chosen from a menu (V14.3's Filter ▸ Saved Searches):
+    /// the query becomes what it sets, also when it already holds it. Only
+    /// the sidebar's row toggles (T9).
+    public func applySavedSearch(_ row: BrowseSidebarTag) {
+        pendingSearch = nil
+        switch row {
+        case .builtIn(let search):
+            setQuery(search.query)
+        case .saved(let name):
+            guard let saved = savedSearches.first(where: { $0.name == name }) else { return }
+            replace(byReading: saved.text, savedAs: name)
+        default:
+            return
         }
     }
 

@@ -24,6 +24,7 @@ struct RootView: View {
     @State private var launchAlert: Bool
     @State private var linkRefusal: DeepLinkRefusal?
     @State private var deckNameBesideList = false
+    @State private var browseBesideNote = false
     @State private var collectionSceneID = UUID()
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -119,12 +120,14 @@ struct RootView: View {
         #if os(iOS)
         .modifier(IOSUITransitionDiagnostics(section: navigation.section))
         .onPreferenceChange(DeckNameBesideListKey.self) { deckNameBesideList = $0 }
+        .onPreferenceChange(BrowseBesideNoteKey.self) { browseBesideNote = $0 }
         #endif
         .modifier(FileIntakeDrop(collection: collection))
         .modifier(PresentationHost(
             navigation: navigation, features: features, configuration: configuration,
             isActive: !(layout == .compact && navigation.review != nil),
-            deckNameBesideList: layout == .compact && deckNameBesideList
+            deckNameBesideList: layout == .compact && deckNameBesideList,
+            browseBesideNote: layout == .compact && browseBesideNote
         ))
         .environment(\.shellLayout, layout)
         .sheet(isPresented: $launchSheet) {

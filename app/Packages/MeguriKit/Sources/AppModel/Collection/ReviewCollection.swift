@@ -541,6 +541,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             self.noteTypes.selection = id
             self.navigation.select(.section(.noteTypes))
         }
+        value.presentFilterPicker = { [weak self] in self?.navigation.present(.browseFilterPicker) }
         value.canDeleteNoteType = { [weak self] in self?.noteTypes.canRequestDeletion ?? false }
         value.deleteNoteType = { [weak self] id in
             guard let self else { return }
