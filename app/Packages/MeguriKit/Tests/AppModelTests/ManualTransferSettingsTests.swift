@@ -7,9 +7,9 @@ import Testing
     @Test func ankiServerStaysOutOfSettingsUnlessATestAsksForIt() {
         #expect(SettingsPage.showsAnkiServer == false)
         #if os(macOS)
-        #expect(SettingsPage.visible == [.accountSync, .collection, .integrations])
+        #expect(SettingsPage.visible == [.accountSync, .collection, .backups, .integrations])
         #else
-        #expect(SettingsPage.visible == [.accountSync, .collection])
+        #expect(SettingsPage.visible == [.accountSync, .collection, .backups])
         #endif
     }
 
