@@ -26,6 +26,8 @@ public final class WidgetActivityPublisher {
     private var failed = false
     /// An event arrived that no write has read yet.
     private var dirty = false
+    /// Writes queued so far, to tell whether one was queued while a flush waited.
+    private var queued = 0
     private var generation: UInt64?
 
     init(service: any ActivityService, locate: @escaping @Sendable () -> URL?,
@@ -98,8 +100,11 @@ public final class WidgetActivityPublisher {
     /// on a read that cannot change the file.
     func flushPending() async {
         if !dirty, !failed {
+            let before = queued
             await chain?.value
-            // An event that arrived during that write is still pending.
+            // A write queued while waiting runs after the one awaited: wait for it too.
+            if queued != before { await chain?.value }
+            // An event that arrived meanwhile is still pending.
             guard dirty else { return }
         }
         await flushNow()
@@ -130,6 +135,7 @@ public final class WidgetActivityPublisher {
 
     private func enqueue() -> Task<Void, Never> {
         dirty = false
+        queued += 1
         let previous = chain
         let next = Task { await previous?.value; await self.publish() }
         chain = next

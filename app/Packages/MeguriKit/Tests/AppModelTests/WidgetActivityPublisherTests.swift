@@ -16,6 +16,23 @@ import Testing
         private var _value: UInt32 = 5
         private var _fails = false
         private var _readWaits: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+        private var _holding = false
+        private var _held: [CheckedContinuation<Void, Never>] = []
+        /// Reads that start from now on wait until `release()`.
+        func hold() { lock.withLock { _holding = true } }
+        /// Lets the oldest held read finish; later reads keep waiting.
+        func releaseOne() {
+            let first = lock.withLock { _held.isEmpty ? nil : _held.removeFirst() }
+            first?.resume()
+        }
+        func release() {
+            let held = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+                _holding = false
+                defer { _held.removeAll() }
+                return _held
+            }
+            held.forEach { $0.resume() }
+        }
         var reads: Int { lock.withLock { _reads } }
         func set(studied: Set<Int>? = nil, value: UInt32? = nil, fails: Bool? = nil) {
             lock.withLock {
@@ -46,6 +63,16 @@ import Testing
                 return (_studied, _value, _fails, reached.map(\.continuation))
             }
             reached.forEach { $0.resume() }
+            if lock.withLock({ _holding }) {
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    let wait = lock.withLock { () -> Bool in
+                        guard _holding else { return false }
+                        _held.append(continuation)
+                        return true
+                    }
+                    if !wait { continuation.resume() }
+                }
+            }
             if fails { throw .unavailable(reason: "exclusive phase") }
             let history = Dictionary(uniqueKeysWithValues: studied.map { ($0, value) })
             let counts = (0..<371).map { history[$0] ?? 0 }
@@ -243,6 +270,38 @@ import Testing
             get { lock.withLock { _value } }
             set { lock.withLock { _value = newValue } }
         }
+    }
+
+    /// A write queued while the background flush waits for the one in flight is waited for too,
+    /// so it never runs after the collection suspends.
+    @Test func flushPendingWaitsForAWriteQueuedWhileItWaited() async throws {
+        let service = FakeService(), sleeper = Sleeper()
+        let publisher = try publisher(service, sleeper)
+        publisher.sessionEnded()
+        await settle { sleeper.asleep == 1 }
+        service.hold()
+        publisher.startFlush()
+        await service.reads(atLeast: 1)
+        await settle { sleeper.asleep == 0 }
+        let finished = Available()
+        let flushed = Task { await publisher.flushPending(); finished.value = true }
+        // The flush is now waiting for the held write.
+        await settle { false }
+        // An event during the wait; its quiet period ends and queues a second write.
+        service.set(value: 8)
+        publisher.dayChanged()
+        await settle { sleeper.started == 2 && sleeper.asleep == 1 }
+        #expect(sleeper.started == 2 && sleeper.asleep == 1)
+        sleeper.wake()
+        await settle { false }
+        service.releaseOne()
+        await service.reads(atLeast: 2)
+        // The second write's read is held: the flush must still be waiting for it.
+        await settle { finished.value }
+        #expect(!finished.value)
+        service.release()
+        await flushed.value
+        #expect(written()?.counts.first == 8)
     }
 
     /// Leaving the screen inside the quiet period writes the pending change at once.
