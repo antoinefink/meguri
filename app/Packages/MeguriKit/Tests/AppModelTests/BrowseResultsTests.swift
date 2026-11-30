@@ -131,23 +131,22 @@ import Testing
         #expect(!results.isDimmed)
     }
 
-    /// A query changed while a long operation holds the collection cannot run: the rows
-    /// shown dim, so they never pass for the new query's, until the next list.
-    @Test func aQueryThatCannotRunYetDimsTheRowsShown() async throws {
+    /// A query changed while a long operation holds the collection starts no search until
+    /// the collection is ready. (How its rows show meanwhile: the test after this one.)
+    @Test func aQueryThatCannotRunYetStartsNoSearch() async throws {
         let session = FakeSearchSession()
         session.results[""] = [1, 2]
         let results = results(session)
         results.run(FilterQuery(), mode: .cards)
         try await until { results.list?.count == 2 }
-        #expect(!results.isDimmed)
         results.ready = { false }
         results.run(Self.deckQuery, mode: .cards)
-        #expect(results.isDimmed && session.starts.count == 1)
+        #expect(session.starts.count == 1)
         results.ready = { true }
         session.results["run:1"] = [2]
         results.run(Self.deckQuery, mode: .cards)
         try await until { results.list?.count == 1 }
-        #expect(!results.isDimmed)
+        #expect(session.starts.count == 2)
     }
 
     /// The older query's search still reporting after the deferral: its rows stay dimmed and

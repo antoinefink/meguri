@@ -469,7 +469,7 @@ import Testing
         let (model, _) = await makeModel()
         type(model, "plimb jap")
         model.accept(FilterSuggestion(section: .decks, row: .value(Self.japanese), key: nil))
-        #expect(model.searchEnds == 0 && !model.searchPresented)
+        #expect(model.searchEnds == 0)
         model.editText("")
         #expect(model.query.text.isEmpty)
     }

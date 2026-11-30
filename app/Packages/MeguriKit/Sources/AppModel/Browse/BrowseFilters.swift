@@ -53,13 +53,13 @@ extension FilterToken {
 /// input changes only the token of `v`'s kind; every other token and the
 /// text stay (T2: a click never adds a second token of a kind).
 extension FilterQuery {
-    private nonisolated func tokenIndex(_ kind: FilterKind) -> Int? {
+    nonisolated func tokenIndex(_ kind: FilterKind) -> Int? {
         tokens.firstIndex { $0.kind == kind }
     }
 
     /// The query with `kind`'s token replaced by `token` where it stood, or
     /// `token` after the others when there was none; nil removes it.
-    private nonisolated func setting(_ kind: FilterKind, to token: FilterToken?) -> FilterQuery {
+    nonisolated func setting(_ kind: FilterKind, to token: FilterToken?) -> FilterQuery {
         var query = self
         if let index = tokenIndex(kind) {
             if let token { query.tokens[index] = token } else { query.tokens.remove(at: index) }

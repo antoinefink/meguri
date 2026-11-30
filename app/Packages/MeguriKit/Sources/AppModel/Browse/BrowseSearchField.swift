@@ -167,9 +167,9 @@ extension BrowseModel {
                 queryRevision &+= 1
                 query.text = cleared
                 // The row was read in that text's scope (a kind's value list).
-                if suggestionScope == nil, let scope = clearedScopeThisTurn {
-                    suggestionScope = scope
-                    scopeTakesWord = clearedScopeTakesWordThisTurn
+                if suggestionScope == nil, let cleared = clearedScopeThisTurn {
+                    suggestionScope = cleared.section
+                    scopeTakesWord = cleared.takesWord
                 }
             }
             acceptances &+= 1
@@ -230,19 +230,15 @@ extension BrowseModel {
         if text.isEmpty, !before.isEmpty {
             // The field emptying its text after it took a suggestion: the text stays.
             if acceptedThisTurn { return }
-            // The search this model ended clearing its field: the text stays.
-            // Once: a later clear is the person's.
             if endingSearch, !searchPresented {
                 endingSearch = false
                 return
             }
             clearedThisTurn = before
-            clearedScopeThisTurn = suggestionScope
-            clearedScopeTakesWordThisTurn = scopeTakesWord
+            clearedScopeThisTurn = suggestionScope.map { ($0, scopeTakesWord) }
             Task {
                 clearedThisTurn = nil
                 clearedScopeThisTurn = nil
-                clearedScopeTakesWordThisTurn = false
             }
         }
         pendingSearch = nil
@@ -306,13 +302,8 @@ extension BrowseModel {
             searchEndedByRow = false
             refreshSuggestions()
         } else {
-            // A focus request on its way: the view let go of a stale focus to
-            // take it again, and the list it asked for stays.
             let requested = focusRequested
             focusRequested = false
-            // The row that ended the search did its own work (a saved search's read, a
-            // value's commit): the loss of the focus it causes commits nothing, so no
-            // commit of the query before it can land after that work and undo it.
             let endedByRow = searchEndedByRow
             searchEndedByRow = false
             // Contains… or Save Search took the focus: the Field suggestion
@@ -321,20 +312,16 @@ extension BrowseModel {
             if editingContains == nil, !requested {
                 let acceptances = acceptances
                 Task {
-                    // A request made meanwhile opened the list it wants.
                     guard !fieldFocused, !focusRequested, self.acceptances == acceptances, editingContains == nil else { return }
                     leaveLists()
                 }
             }
-            // A loss reported while a request is on its way is the view taking the
-            // focus again, not the person leaving the field: nothing commits.
             if !requested, !endedByRow, !query.text.isEmpty { commitText() }
         }
     }
 
     /// Find… (⌘F, N21.8): the field takes the focus (T10).
     public func focusField() {
-        // Touch: the view lets go of the focus to take it again (see `touchField`).
         if touchField { focusRequested = true }
         focusRequests &+= 1
         presentSearch()
@@ -345,7 +332,6 @@ extension BrowseModel {
         pendingSearch = nil
         leaveLists()
         committedText = nil
-        // Clear empties the query; it does not restore the one before Find Duplicates (V10).
         duplicates?.previous = nil
         setQuery(FilterQuery())
     }
@@ -363,8 +349,7 @@ extension BrowseModel {
 
     /// The suggestions for the query and the caret (its text's end), or the
     /// open value list; one core call on the interactive lane, a newer one
-    /// superseding it. A value list not reached through Show All is read
-    /// with the caret before the text, so no word narrows it (V14.3, T12.1).
+    /// superseding it.
     func refreshSuggestions() {
         suggestionsToken &+= 1
         guard ready(), suggestedField == nil else {
@@ -372,7 +357,7 @@ extension BrowseModel {
             return
         }
         let token = suggestionsToken, epoch = epoch, query = query, scope = suggestionScope, backend = backend
-        let caret = scope != nil && !scopeTakesWord ? 0 : query.text.utf16.count
+        let caret = valueListKeepsText ? 0 : query.text.utf16.count
         let recent = device.recentSuggestions ?? []
         Task {
             let rows = try? await backend.suggestions(for: query, caret: caret, scope: scope, recent: recent)
@@ -404,7 +389,6 @@ extension BrowseModel {
             openValueList(section, takesWord: false)
             presentSearch()
         case .showAll(let section):
-            // The section was cut short for the typed word: its list is that word's.
             openValueList(section, takesWord: true)
             presentSearch()
         case .value(let value), .cardType(let value, _):
@@ -414,8 +398,7 @@ extension BrowseModel {
             presentSearch()
             // A read still on its way must not fill the list under the tests.
             suggestionsToken &+= 1
-            // From Filter ▸ Field the field was not found by a word.
-            let word = suggestionScope != nil && !scopeTakesWord ? "" : String(FilterQuery.word(of: query.text))
+            let word = valueListKeepsText ? "" : String(FilterQuery.word(of: query.text))
             leaveLists()
             suggestedField = SuggestedField(name: name, word: word)
             suggestions = []
@@ -432,7 +415,7 @@ extension BrowseModel {
     /// a list opened by Filter, Filter By or Add Another leaves the text as
     /// it is. Accepting is a commit (T8): syntax left in the text reads now.
     private func add(_ value: FilterValue) {
-        let keepsText = suggestionScope != nil && !scopeTakesWord
+        let keepsText = valueListKeepsText
         leaveLists()
         setQuery((keepsText ? query : query.droppingWord()).adding(value))
         if !query.text.isEmpty { commitText() }
@@ -442,9 +425,13 @@ extension BrowseModel {
         suggestionScope = nil
         scopeTakesWord = false
         suggestedField = nil
-        // A focus request that never reached the field does not outlive the list it opened.
         focusRequested = false
     }
+
+    /// The open value list was opened by Filter, Filter By or Add Another, not
+    /// Show All: it is the kind's values, read with no word, and accepting a
+    /// row leaves the text as it is (V14.3, T12.1, T12.3).
+    private var valueListKeepsText: Bool { suggestionScope != nil && !scopeTakesWord }
 
     /// A Field suggestion's test (T12.1): Contains takes the word, or asks.
     public func acceptFieldTest(_ test: FilterFieldTest) {
@@ -488,14 +475,10 @@ extension BrowseModel {
     /// The search ends after an accepted row (touch only: `touchField`).
     func endSearch() {
         guard touchField else { return }
-        // Ending a search can empty the field's text: the text stays (see `edit`).
         endingSearch = true
         searchPresented = false
-        // The field drops the focus for this: that loss is the row's, not the person's.
         if fieldFocused { searchEndedByRow = true }
         searchEnds &+= 1
-        // A dismissal that empties the text does so as the field goes; a clear after
-        // that is the person's, even when none was absorbed.
         let ends = searchEnds
         Task {
             try? await Task.sleep(for: Self.dismissalWindow)
@@ -634,8 +617,7 @@ extension BrowseModel {
     /// Add Another <kind>… (T10): the suggestions scoped to that kind.
     public func addAnother(to index: Int) {
         guard query.tokens.indices.contains(index), let section = query.tokens[index].kind?.section else { return }
-        openValueList(section, takesWord: false)
-        focusField()
+        startFilter(section)
     }
 
     /// Remove Filter (⌫).
@@ -693,7 +675,7 @@ extension BrowseModel {
         guard let text, !text.isEmpty else { return }
         let value = FilterValue.field(editing.field, .contains(text))
         guard let index = editing.token else {
-            let base = suggestedFieldWordTyped ? query.droppingWord() : query
+            let base = suggestedField?.dropping(query) ?? query
             suggestedField = nil
             setQuery(base.adding(value))
             return finishTouchRow()
@@ -709,12 +691,6 @@ extension BrowseModel {
         var next = query
         next.tokens[index] = .value(values, negated: negated)
         setQuery(next)
-    }
-
-    /// The word typed matched the field's name, so it goes with the token.
-    private var suggestedFieldWordTyped: Bool {
-        guard let field = suggestedField else { return false }
-        return !field.word.isEmpty
     }
 
     // MARK: Save Search (T13)

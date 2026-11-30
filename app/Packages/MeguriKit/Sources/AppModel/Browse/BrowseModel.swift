@@ -188,9 +188,8 @@ public final class BrowseModel {
     /// suggestion arrived in it, so the typed text survives either order.
     @ObservationIgnored var clearedThisTurn: String?
     /// The value list the suggestions were scoped to when the field emptied
-    /// its text this turn: it comes back with the text.
-    @ObservationIgnored var clearedScopeThisTurn: FilterSection?
-    @ObservationIgnored var clearedScopeTakesWordThisTurn = false
+    /// its text this turn, and whether it was Show All's: it comes back with the text.
+    @ObservationIgnored var clearedScopeThisTurn: (section: FilterSection, takesWord: Bool)?
     @ObservationIgnored var acceptedThisTurn = false
     /// The open value list came from Show All, so it is the typed word's
     /// list (T12.3 step 3): the core narrows it by the word, and accepting a
@@ -476,7 +475,6 @@ public final class BrowseModel {
     // MARK: The query
 
     func setQuery(_ nextQuery: FilterQuery, duplicates arriving: Duplicates? = nil) {
-        // A focus request that never reached the field is not kept past a change of the query.
         focusRequested = false
         let next: FilterQuery
         if let arriving {

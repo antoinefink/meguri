@@ -62,7 +62,6 @@ public final class BrowseResults {
 
     public private(set) var list: List? {
         didSet {
-            // A deferred query keeps the rows dimmed whatever their own search still says.
             let dimmed = (list?.released ?? false) || deferred
             if dimmed != isDimmed { isDimmed = dimmed }
             if list?.token != oldValue?.token || list?.revision != oldValue?.revision || list?.released != oldValue?.released {
@@ -269,10 +268,8 @@ public final class BrowseResults {
         hasRun = true
         queryRevision &+= 1
         guard ready() else {
-            // A long operation holds the collection: the rows shown are no longer
-            // the query's, so they dim until its search starts (H12, R1108).
             deferred = true
-            if list != nil { isDimmed = true }
+            if list != nil, !isDimmed { isDimmed = true }
             return
         }
         runPending = true
@@ -577,8 +574,6 @@ public final class BrowseResults {
             failed = false
             rejected = false
             self.store = store
-            // The waiting query's own rows replace the older query's (`show` takes only
-            // a request of the current query revision).
             deferred = false
             list = next
             // A column shown or hidden while this request was on its way (a resort, Cards / Notes).

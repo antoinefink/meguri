@@ -32,7 +32,6 @@ public struct BrowseFilterPickerSheet: View {
     public var body: some View {
         if let picker {
             BrowseFilterPickerView(model: model, picker: picker, close: close)
-                // Swiped away: nothing changes, as with Cancel.
                 .onDisappear { model.cancelFilterPicker(picker) }
         } else {
             Color.clear.onAppear(perform: close)
@@ -102,8 +101,6 @@ private struct BrowseFilterPickerView: View {
     @ViewBuilder private var list: some View {
         let matches = picker.matches { BrowseStrings.value($0, flagNames: model.flagNames, locale: locale) }
         List {
-            // Is / Is Not heads the first group, with no card of its own, so the rows start
-            // right under it.
             if !picker.loaded {
                 Section {
                     ProgressView().frame(maxWidth: .infinity)
@@ -111,7 +108,7 @@ private struct BrowseFilterPickerView: View {
             } else if picker.isSearching {
                 Section {
                     ForEach(matches) { row in BrowseFilterPickerRow(model: model, picker: picker, row: row, searching: true) }
-                } header: { negation } footer: { footer }
+                } header: { negation } footer: { BrowseFilterPickerFooter(picker: picker) }
             } else if !picker.fixedRows.isEmpty {
                 Section {
                     ForEach(picker.fixedRows) { row in BrowseFilterPickerRow(model: model, picker: picker, row: row, searching: false) }
@@ -120,34 +117,36 @@ private struct BrowseFilterPickerView: View {
                     ForEach(picker.visibleRows) { row in
                         BrowseFilterPickerRow(model: model, picker: picker, row: row, searching: false)
                     }
-                } footer: { footer }
+                } footer: { BrowseFilterPickerFooter(picker: picker) }
             } else {
                 Section {
                     ForEach(picker.visibleRows) { row in
                         BrowseFilterPickerRow(model: model, picker: picker, row: row, searching: false)
                     }
-                } header: { negation } footer: { footer }
+                } header: { negation } footer: { BrowseFilterPickerFooter(picker: picker) }
             }
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(.compact)
         // On one leaf: on the stack, the identifier would reach the controls inside it.
-        .accessibilityIdentifier("browse.filterPicker.\(BrowseFilterPickerText.kindIdentifier(picker.section))")
+        .accessibilityIdentifier("browse.filterPicker.\(BrowseFilterMenuText.kindIdentifier(picker.section))")
         .overlay {
             if picker.failed {
-                ContentUnavailableView {
-                    Label { Text(verbatim: BrowseStrings.section(picker.section, locale: locale)) }
-                        icon: { Image(systemName: picker.section.symbol) }
-                } description: { Text("browse.filterPicker.failed", bundle: .module) }
+                unavailable("browse.filterPicker.failed")
             } else if picker.loaded, picker.isSearching, matches.isEmpty {
                 ContentUnavailableView.search(text: picker.searchText)
             } else if picker.loaded, !picker.isSearching, picker.rows.isEmpty, picker.fixedRows.isEmpty {
-                ContentUnavailableView {
-                    Label { Text(verbatim: BrowseStrings.section(picker.section, locale: locale)) }
-                        icon: { Image(systemName: picker.section.symbol) }
-                } description: { Text("browse.filterPicker.empty", bundle: .module) }
+                unavailable("browse.filterPicker.empty")
             }
         }
+    }
+
+    /// The kind's name and symbol over why there are no rows.
+    private func unavailable(_ description: LocalizedStringKey) -> some View {
+        ContentUnavailableView {
+            Label { Text(verbatim: BrowseStrings.section(picker.section, locale: locale)) }
+                icon: { Image(systemName: picker.section.symbol) }
+        } description: { Text(description, bundle: .module) }
     }
 
     /// Is / Is Not as the first group's header, across the group's width; the
@@ -161,13 +160,7 @@ private struct BrowseFilterPickerView: View {
         }
     }
 
-    /// How many values are chosen (not on the list of fields, which chooses none).
-    @ViewBuilder private var footer: some View {
-        if picker.section != .fields {
-            Text(verbatim: BrowseTouchText.selected(picker.selected.count, locale: locale))
-                .accessibilityIdentifier("browse.filterPicker.selectedCount")
-        }
-    }
+
 }
 
 /// One row of the picker, whatever it shows: a list stays lazy only when
@@ -200,7 +193,6 @@ private struct BrowseFilterPickerRow: View {
                     BrowseFilterPickerValueRow(model: model, picker: picker, row: row, value: value,
                                                title: title(value), detail: detail)
                 }
-                // Search results are flat: their depth in the tree is not drawn.
                 .padding(.leading, CGFloat(tree ? row.depth : 0) * Spacing.medium)
             }
         }
@@ -215,6 +207,21 @@ private struct BrowseFilterPickerRow: View {
         if !row.notetypes.isEmpty { return BrowseStrings.notetypesDetail(row.notetypes, names: model.notetypes, locale: locale) }
         guard searching, row.path.count > 1 else { return nil }
         return row.path.joined(separator: " › ")
+    }
+}
+
+/// How many values are chosen (not on the list of fields, which chooses
+/// none). Its own view: it is the list's only reader of the choice, so a tap
+/// on a row redraws the footer and that row, not the whole list.
+private struct BrowseFilterPickerFooter: View {
+    let picker: BrowseFilterPicker
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        if picker.section != .fields {
+            Text(verbatim: BrowseTouchText.selected(picker.selected.count, locale: locale))
+                .accessibilityIdentifier("browse.filterPicker.selectedCount")
+        }
     }
 }
 
@@ -304,8 +311,6 @@ private struct BrowseFilterPickerDisclosure: View {
         Binding(get: { picker.isExpanded(row) }, set: { picker.setExpanded(row, $0) })
     }
 
-    /// The target's own width in the layout, with or without children, so it
-    /// covers no name and every name starts at the same place.
     var body: some View {
         ZStack {
             if row.hasChildren {
@@ -380,9 +385,6 @@ private struct BrowseFilterPickerSizing: ViewModifier {
 
 /// The picker's identifiers (`area.screen.element.id`, R1964).
 enum BrowseFilterPickerText {
-    /// The kind in the sheet's identifier: `browse.filterPicker.deck`.
-    static func kindIdentifier(_ section: FilterSection) -> String { BrowseFilterMenuText.kindIdentifier(section) }
-
     /// A row's identifier part (`deck-12`, `tag-orrin_3a__3a_tavel`): the
     /// kind, `-`, then the name with ASCII letters, digits and `-` as they
     /// are and every other scalar as `_<hex>_`, so two names never share one.

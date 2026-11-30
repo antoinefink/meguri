@@ -59,7 +59,6 @@ struct CompactRootView: View {
         }
         // N20.3: beside the list the naming form takes the detail half, not a sheet.
         .preference(key: DeckNameBesideListKey.self, value: listBesideDetail)
-        // N21.7: a sheet over Browse sizes itself for the Duo as held now (the filter picker).
         .preference(key: BrowseBesideNoteKey.self, value: navigation.compactTab == .browse && browseBesideNote)
         .fullScreenCover(item: Binding(get: { navigation.review }, set: { if $0 == nil { navigation.endReview() } })) { review in
             features.review(review, navigation)

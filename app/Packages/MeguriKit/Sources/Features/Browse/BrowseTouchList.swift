@@ -223,7 +223,6 @@ private struct BrowseFilterMenuValue: View {
             + BrowseFilterMenuText.valueIdentifier(value))
     }
 
-    /// The symbols the sidebar and the table draw for these values.
     @ViewBuilder private var icon: some View {
         switch value {
         case .state(.new): Image(systemName: "circle.fill").foregroundStyle(.token(.countNew))
@@ -328,7 +327,6 @@ struct BrowseTouchList: View {
                 .buttonStyle(.plain)
             }
         }
-        // V8.1: in Select mode a selected row's menu acts on the selection, as the Mac's does.
         .contextMenu { BrowseRowMenu(model: model, rows: model.menuRows(pressed: index)) }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             if !model.selecting { swipes(index) }

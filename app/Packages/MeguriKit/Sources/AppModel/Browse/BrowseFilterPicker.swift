@@ -45,7 +45,6 @@ public final class BrowseFilterPicker {
     public var searchText = ""
     /// The tree's open nodes, by row id.
     public private(set) var expanded: Set<String> = []
-    // The Field kind's page.
     /// The field whose page shows; nil on the list of fields.
     public private(set) var field: String?
     /// The field's Contains text: its token's Contains values joined as
@@ -91,37 +90,46 @@ public final class BrowseFilterPicker {
 
     /// The kind's rows as the core lists them (T12.1's value list).
     func load(_ values: [FilterSuggestionRow]) {
-        var fixed: [Row] = [], named: [(row: Row, path: [String])] = []
+        var fixed: [Row] = [], named: [Row] = []
         for value in values {
             switch value {
             case .value(let value):
                 if let path = Self.path(value) {
-                    named.append((Self.row(value, path: path), path))
+                    named.append(Self.row(value, path: path))
                 } else {
                     fixed.append(Row(id: Self.id(value), value: value, field: nil, name: "", path: [], notetypes: [], depth: 0,
                                      parent: nil))
                 }
             case .cardType(let value, let notetypes):
                 guard case .cardType(let name) = value else { continue }
-                named.append((Row(id: Self.id(value), value: value, field: nil, name: name, path: [name], notetypes: notetypes,
-                                  depth: 0, parent: nil), [name]))
+                named.append(Row(id: Self.id(value), value: value, field: nil, name: name, path: [name], notetypes: notetypes,
+                                 depth: 0, parent: nil))
             case .field(let name, let notetypes):
-                named.append((Row(id: "field:\(name)", value: nil, field: name, name: name, path: [name], notetypes: notetypes,
-                                  depth: 0, parent: nil), [name]))
+                named.append(Row(id: "field:\(name)", value: nil, field: name, name: name, path: [name], notetypes: notetypes,
+                                 depth: 0, parent: nil))
             default:
                 continue
             }
         }
         fixedRows = fixed
         rows = Self.tree(named)
-        // A deck or note type chosen is the value as the core reads it now (a deck's
-        // subdecks and name, a note type's name), by its id; one no row offers stays.
+        refreshSelected(from: fixed + named)
+        openParentsOfSelected()
+        loaded = true
+    }
+
+    /// Each value chosen as the core reads it now, by id (a deck's subdecks
+    /// and name, a note type's name); one no row offers stays as it was.
+    private func refreshSelected(from rows: [Row]) {
         var current: [String: FilterValue] = [:]
-        for row in fixed + named.map(\.row) {
-            if let value = row.value { current[Self.id(value)] = value }
+        for row in rows {
+            if let value = row.value { current[row.id] = value }
         }
         selected = selected.map { current[Self.id($0)] ?? $0 }
-        // The values chosen stay in sight: their nodes' parents start open.
+    }
+
+    /// The values chosen stay in sight: their nodes' parents start open.
+    private func openParentsOfSelected() {
         let parents = Dictionary(rows.map { ($0.id, $0.parent) }, uniquingKeysWith: { first, _ in first })
         for value in selected {
             var parent = parents[Self.id(value)] ?? nil
@@ -130,7 +138,6 @@ public final class BrowseFilterPicker {
                 parent = parents[id] ?? nil
             }
         }
-        loaded = true
     }
 
     func loadFailed() {
@@ -170,7 +177,7 @@ public final class BrowseFilterPicker {
     /// longest of its leading levels that is a name too (a level with no
     /// name of its own stays in the child's name), and each node comes
     /// before its children.
-    private nonisolated static func tree(_ named: [(row: Row, path: [String])]) -> [Row] {
+    private nonisolated static func tree(_ named: [Row]) -> [Row] {
         let byPath = Dictionary(named.enumerated().map { ($0.element.path, $0.offset) }, uniquingKeysWith: { first, _ in first })
         var parent: [Int: Int] = [:], children: [Int: [Int]] = [:], roots: [Int] = []
         for (index, item) in named.enumerated() {
@@ -187,9 +194,9 @@ public final class BrowseFilterPicker {
             let item = named[index]
             let above = parent[index].map { named[$0].path.count } ?? 0
             let kids = children[index] ?? []
-            out.append(Row(id: item.row.id, value: item.row.value, field: item.row.field,
-                           name: item.path.dropFirst(above).joined(separator: "::"), path: item.path, notetypes: item.row.notetypes,
-                           depth: depth, parent: parent[index].map { named[$0].row.id }, hasChildren: !kids.isEmpty))
+            out.append(Row(id: item.id, value: item.value, field: item.field,
+                           name: item.path.dropFirst(above).joined(separator: "::"), path: item.path, notetypes: item.notetypes,
+                           depth: depth, parent: parent[index].map { named[$0].id }, hasChildren: !kids.isEmpty))
             kids.forEach { visit($0, depth: depth + 1) }
         }
         roots.forEach { visit($0, depth: 0) }
@@ -313,15 +320,8 @@ public final class BrowseFilterPicker {
     public func applied(to query: FilterQuery) -> FilterQuery {
         guard let kind else { return query }
         let values: [FilterValue] = if case .field(let name) = kind { fieldTokenValues(name) } else { selected }
-        var next = query
-        let index = next.tokens.firstIndex { $0.kind == kind }
-        guard !values.isEmpty else {
-            if let index { next.tokens.remove(at: index) }
-            return next
-        }
-        let token = FilterToken.value(values, negated: negated && !values.contains { $0.isOneSided })
-        if let index { next.tokens[index] = token } else { next.tokens.append(token) }
-        return next
+        return query.setting(kind, to: values.isEmpty ? nil
+            : .value(values, negated: negated && !values.contains { $0.isOneSided }))
     }
 }
 

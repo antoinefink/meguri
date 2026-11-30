@@ -55,7 +55,6 @@ struct BrowseSearchField: ViewModifier {
             .onChange(of: focused) { _, focused in model.setFieldFocused(focused) }
             .onChange(of: model.focusRequests) { focused = true }
             #endif
-            // Touch: a row that finished a filter ended the search; the keyboard goes with it.
             .onChange(of: model.searchEnds) { focused = false }
             .sheet(isPresented: Binding(get: { model.savingSearch != nil }, set: { if !$0 { model.cancelSavingSearch() } })) {
                 SaveSearchSheet(model: model)
@@ -299,7 +298,6 @@ private struct BrowseSuggestionList: View {
         ForEach(rows, id: \.self) { suggestion in
             BrowseSuggestionRow(model: model, suggestion: suggestion)
                 .modifier(BrowseSuggestionAction(token: .suggestion(suggestion)) {
-                    // A row read for another text stays on screen until the new rows land, inert.
                     if model.suggestionsCurrent { model.accept(suggestion) }
                 })
         }
