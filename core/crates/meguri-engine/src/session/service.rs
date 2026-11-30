@@ -878,11 +878,11 @@ impl ReviewService {
         let env = Environment::read(&*rows, day.today, at.div_euclid(1000), day.next_day_at)?;
         let mut q = SessionQueue::new(queue::build(&*rows, &env, deck)?, 0);
         let first = q.read(at.div_euclid(1000), 1).first().cloned();
-        // Build the exact chooser snapshot with no maintenance or selection.
-        let chooser = chooser_from_rows(&*rows, &c, day.today, day.next_day_at)?;
         match first {
             None => Ok(PeekResult::Empty),
             Some(e) => {
+                // Build the exact chooser snapshot with no maintenance or selection.
+                let chooser = chooser_from_rows(&*rows, &c, day.today, day.next_day_at)?;
                 let mut models = FsrsCache::default();
                 let mut render_keys =
                     crate::rendering::KeyBatch::new(&*rows, crate::rendering::RenderMode::Review, session_platform());
