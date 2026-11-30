@@ -530,6 +530,34 @@ import AVFoundation
         }
     }
 
+    @Test @MainActor func pauseInvalidationReturnsWhileNativeScheduleHoldsPermitMutex() async throws {
+        let permit = CardAudioPlayPermit()
+        let entered = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let worker = Task.detached { () throws -> (submitted: Bool, releasedByPause: Bool) in
+            defer { entered.continuation.finish() }
+            var releasedByPause = false
+            let submitted = try permit.trySchedule {
+                // The real permit mutex is held here, after the claim won.
+                entered.continuation.yield(())
+                // Safety deadline only: a blocking Pause must fail, not deadlock.
+                releasedByPause = release.wait(timeout: .now() + .seconds(5)) == .success
+                return true
+            }
+            return (submitted, releasedByPause)
+        }
+        var iterator = entered.stream.makeAsyncIterator()
+        try #require(await iterator.next() != nil)
+        // The exact operation used by MainActor Pause must return before the
+        // fake native call is released, even while it owns the permit mutex.
+        permit.invalidateForPause()
+        release.signal()
+        let result = try await worker.value
+        #expect(result.releasedByPause)
+        #expect(result.submitted && permit.hasSubmitted)
+    }
+
     @Test func heldPlayKeepsUIResponsiveAndBurstPauseResumeCoalesces() async throws {
         let rig = try await self.rig()
         defer { rig.controller.close() }
@@ -551,10 +579,12 @@ import AVFoundation
         await rig.controller.transportSettled()
         #expect(clip.plays == 1 && clip.pauses == 1 && clip.isPaused)
         #expect(rig.session.owners.isEmpty && rig.backend.clips.count <= 2)
-        #expect(await rig.backend.nextPlay() == "q1.mp3")
+        #expect(rig.backend.events.isEmpty)
         clip.playHold = nil
         rig.controller.resume()
-        #expect(await rig.backend.nextPlay() == "q1.mp3")
+        await rig.controller.transportSettled()
+        #expect(rig.backend.events == ["q1.mp3"])
+        #expect(clip.plays == 2 && clip.pauses == 1 && !clip.isPaused)
         stale?(true)
         #expect(rig.controller.current?.name == "q1.mp3")
     }
