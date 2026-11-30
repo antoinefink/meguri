@@ -1,0 +1,105 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "widget.accessibility.currentStreak %@": {
+      "comment": "VoiceOver value of the widget: the current streak, written as under the heatmap.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current streak: %@"
+          }
+        }
+      }
+    },
+    "widget.accessibility.label": {
+      "comment": "VoiceOver label of the whole widget.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review activity"
+          }
+        }
+      }
+    },
+    "widget.gallery.description": {
+      "comment": "The widget's description in the Home Screen widget gallery.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See your recent reviews and current streak."
+          }
+        }
+      }
+    },
+    "widget.gallery.name": {
+      "comment": "The widget's name in the Home Screen widget gallery.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review Activity"
+          }
+        }
+      }
+    },
+    "widget.state.noReviews": {
+      "comment": "Shown in the widget in place of the heatmap when the collection has no review.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No reviews yet"
+          }
+        }
+      }
+    },
+    "widget.state.openMeguri": {
+      "comment": "Shown in the widget before Meguri has written any activity for it.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Meguri to get started"
+          }
+        }
+      }
+    },
+    "widget.streak.value %lld %@": {
+      "comment": "The current streak under the widget's heatmap: the day count (the number, already written) and the unit. Same English as activity.streak.current.value.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@days@"
+          },
+          "substitutions": {
+            "days": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%2$@ day"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%2$@ days"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

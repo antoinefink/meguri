@@ -29,10 +29,12 @@ let package = Package(
         // Xcode project needs no edit.
         .library(
             name: "MeguriKit",
-            targets: ["DesignSystem", "AppModel", "CardRendering", "HeatmapKit"] + features
+            targets: ["DesignSystem", "AppModel", "CardRendering", "HeatmapKit", "ActivityWidget"] + features
         ),
-        // The widget's only module: core-free (KTD16).
+        // Core-free heatmap model, shared by the app and the widget (KTD16).
         .library(name: "HeatmapKit", targets: ["HeatmapKit"]),
+        // What the widget extension links: its view and timeline, on HeatmapKit only (KTD16).
+        .library(name: "ActivityWidget", targets: ["ActivityWidget", "HeatmapKit"]),
     ],
     dependencies: [
         .package(path: "../MeguriCore"),
@@ -43,6 +45,7 @@ let package = Package(
             name: "AppModel",
             dependencies: [
                 "CardRendering",
+                "HeatmapKit",
                 .product(name: "CoreBridge", package: "MeguriCore"),
                 .product(name: "Instrumentation", package: "MeguriCore"),
             ],
@@ -75,6 +78,7 @@ let package = Package(
             swiftSettings: settings
         ),
         .target(name: "HeatmapKit", swiftSettings: settings),
+        .target(name: "ActivityWidget", dependencies: ["HeatmapKit"], resources: [.process("Resources")], swiftSettings: settings),
         .testTarget(
             name: "AppModelTests",
             dependencies: ["AppModel", "CardRendering", "Editor", "ImageOcclusion", "HeatmapKit", .product(name: "CoreBridge", package: "MeguriCore"), .product(name: "Instrumentation", package: "MeguriCore")],
@@ -90,6 +94,7 @@ let package = Package(
         .testTarget(name: "CardInfoTests", dependencies: ["CardInfo", "AppModel", .product(name: "CoreBridge", package: "MeguriCore")], swiftSettings: settings),
         .testTarget(name: "NoteTypesTests", dependencies: ["NoteTypes", "AppModel", .product(name: "CoreBridge", package: "MeguriCore")], swiftSettings: settings),
         .testTarget(name: "HeatmapKitTests", dependencies: ["HeatmapKit"], swiftSettings: settings),
+        .testTarget(name: "ActivityWidgetTests", dependencies: ["ActivityWidget", "HeatmapKit"], swiftSettings: settings),
         .testTarget(name: "StatsTests", dependencies: ["Stats", "AppModel", "HeatmapKit", .product(name: "CoreBridge", package: "MeguriCore")], swiftSettings: settings),
         .testTarget(name: "ReviewTests", dependencies: ["Review", "AppModel", "DesignSystem", "Settings"], swiftSettings: settings),
         .testTarget(

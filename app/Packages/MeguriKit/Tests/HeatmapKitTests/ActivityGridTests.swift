@@ -45,6 +45,12 @@ import Testing
         #expect(ActivityGrid.opacity(level: 5) == nil)
     }
 
+    /// The widget's accented and vibrant modes: one colour, so the empty day has its own
+    /// opacity and every step differs from the next.
+    @Test func monochromeOpacitiesKeepEveryStepApart() {
+        #expect((0...4).map { ActivityGrid.monochromeOpacity(level: $0) } == [0.14, 0.35, 0.55, 0.78, 1])
+    }
+
     // MARK: Month labels (AH9)
 
     /// Every label 15 pt wide unless a test says otherwise, columns 10 pt apart, the grid

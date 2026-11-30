@@ -5,6 +5,8 @@ Requirements: R149, R312, R315, R316, R317, R318, R1274, R1309, R1431, R1433, R1
 Anki: none (Meguri format, no Anki behaviour; its values follow `stats/heatmap-addon` and `stats/studied-today`, which carry the pins)
 Scenarios: conformance/scenarios/stats/widget/
 
+> **Interim file (decided 2026-11-30).** The core builder (U100) is not built yet. Until it is, the app writes `widget-activity.json` (Meguri's own format, schema 1) to the App Group from the Home scope's heatmap read, and only the medium widget reads it (`stats/widget-families` F0). It holds no deck name, card content or due count. This file's schema stays the target for U100; the two file names differ so they never clash.
+
 The file the heatmap and streak widget reads (KTD16): what it holds, when the core rebuilds and rewrites it, and what it must never hold. It is Meguri's own format, with no Anki or add-on behaviour: the core writes it (U100) and the widget extension decodes it (U165). Every value in it comes from the Home heatmap rules of `stats/heatmap-addon` and the studied-today values of `stats/studied-today`, so the widget runs no date, streak or level logic of its own (R1435).
 
 What each widget family draws from a snapshot state, and with which add-on wording, is `stats/widget-families`.

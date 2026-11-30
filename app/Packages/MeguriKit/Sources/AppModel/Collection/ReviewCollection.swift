@@ -802,6 +802,8 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     private var day: ReviewDayMonitor?
     /// The activity heatmap's cache (N14.11), kept above the layouts so a revisited page draws at once.
     public let activity = ActivityHeatmapStore()
+    /// The Home Screen widget's file (iOS), fed the same events as the heatmap's cache.
+    private let widgetActivity = WidgetActivityPublisher.forAppGroup(service: CoreActivityService())
     private var recoveryDrops: [Int64] = []
 
     // MARK: Home before its first read (N27)
@@ -1846,12 +1848,12 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     /// The heatmap cache follows the collection's own change events (N14.11).
     private func routeActivity(_ event: CoreEvent) {
         switch event.kind {
-        case .changes(let changes): activity.changesCommitted(changes)
-        case .rolledOver, .timeZoneChanged, .nextDayAtChanged: activity.dayChanged()
-        case .collectionReplaced(let next): activity.generationChanged(to: next)
-        case .sessionEnded: activity.sessionEnded()
+        case .changes(let changes): activity.changesCommitted(changes); widgetActivity?.changesCommitted(changes)
+        case .rolledOver, .timeZoneChanged, .nextDayAtChanged: activity.dayChanged(); widgetActivity?.dayChanged()
+        case .collectionReplaced(let next): activity.generationChanged(to: next); widgetActivity?.generationChanged(to: next)
+        case .sessionEnded: activity.sessionEnded(); widgetActivity?.sessionEnded()
         // A long op released the collection: a read it refused is asked again.
-        case .available: activity.collectionReady()
+        case .available: activity.collectionReady(); widgetActivity?.collectionReady()
         default: break
         }
     }
@@ -1879,6 +1881,8 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         case .ready(let next):
             activity.generationChanged(to: next)
             activity.collectionReady()
+            widgetActivity?.generationChanged(to: next)
+            widgetActivity?.collectionReady()
             let renewed = !wasReady || generation != next
             if generation != next {
                 addFlowOwner?.generationEnded()
@@ -1907,7 +1911,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         case .failed(let reason): invalidateDeckActions(); state = .failed(Self.explanation(reason))
         case .noCollection:
             invalidateDeckActions(); noteTypesOwner?.invalidate()
-            activity.generationChanged(to: nil); state = releasedManualHostState ?? .unopened
+            activity.generationChanged(to: nil); widgetActivity?.generationChanged(to: nil); state = releasedManualHostState ?? .unopened
         }
     }
 
@@ -2838,7 +2842,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         if navigation.review == nil, review != nil { Task { await finishReview() } }
     }
     public func setSceneActive(_ active: Bool) {
-        if !active { syncPresentation.cancelStatusHandoff() }
+        if !active { syncPresentation.cancelStatusHandoff(); widgetActivity?.startFlush() }
         sceneActive = active
         updateReviewActivity()
     }
@@ -2969,6 +2973,11 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
                     didFlushLocally?()
                     guard await sync.backgroundAfterLocalFlush(deadlineMilliseconds: backgroundLeaseExpired || lease != backgroundLease ? nil : deadlineMilliseconds) else {
                         throw BridgeError.unavailable(reason: "Sync could not suspend")
+                    }
+                    // The widget's file takes what the background sync brought in, while
+                    // the collection is still open to read, under the backup's own conditions.
+                    if !foreground, !closing, lease == backgroundLease, !backgroundLeaseExpired {
+                        await widgetActivity?.flushPending()
                     }
                     if !foreground, !closing, lease == backgroundLease, !backgroundLeaseExpired {
                         await backupTrigger.run(.background)

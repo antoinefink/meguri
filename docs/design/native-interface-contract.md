@@ -1649,3 +1649,13 @@ Antoine rejected the tall attached Mac restore sheet and the iPhone interval row
 ## N30. iCloud retirement (2026-11-27)
 
 Antoine's explicit removal request supersedes iCloud availability and screen requirements in N11.8, N15 and later sync amendments. Account & Sync's task is to connect or turn off Meguri Sync and see connection and sync status. Its native Service picker offers Off and Meguri Sync. Keep the existing sign-in form, setup directions, automatic sync, status panel and troubleshooting locations. Retire Apple account and collection recovery/replacement pages, unavailable service choices, native settings links and their debug routes. Do not add new layout or styling exceptions. Native renders and the existing Meguri journeys on macOS, iOS and iPadOS remain required; source or build checks alone do not establish design agreement.
+
+## N31. The Home Screen widget (2026-11-30)
+
+Antoine chose layout A of the 2026-11-30 design draft: one medium widget on iPhone and iPad showing the activity heatmap and the current streak. Behaviour and data: `stats/widget-families` F0.
+
+- The grid is N14.11's: the same squares, colours, levels and today outline as Home, with as many whole weeks as fit the widget's content area (up to 53) at a pitch of at most 14 pt. Standard WidgetKit content margins and container background; no custom chrome.
+- One line under the grid: `flame.fill` in the system green (secondary at 0 days) and the streak value in the caption-2 text style and secondary label colour. Nothing else.
+- Accented and vibrant rendering modes draw everything in the mode's foreground colour by opacity (empty 0.14; levels 0.35, 0.55, 0.78, 1), so no step relies on hue. Exception to N1's system-defaults rule: these opacities are Meguri's, because the system has no graded scale for a monochrome heatmap.
+- State messages ("No reviews yet", "Open Meguri to get started") are one centred line, subheadline semibold, primary label colour.
+- A tap opens Home. VoiceOver reads one element, "Review activity", with the streak or the message as its value.
