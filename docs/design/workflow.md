@@ -8,7 +8,7 @@ Write down the screen's main task, its primary action, what must stay visible an
 
 Apply the design objective and exception rules in `native-interface-contract.md` across platforms. Preserve system defaults before adding modifiers. Shared tokens and mobile layouts do not justify Mac overrides.
 
-Choose a system pattern for the task. Read the Apple HIG and compare system apps. Use native lists, forms, menus, navigation and Settings, with clear groups, aligned controls and plain text.
+Choose a system pattern for the task. Start from the design system artifact's guide and the pattern's component page (`design-system.md`). Read the Apple HIG and compare system apps. Use native lists, forms, menus, navigation and Settings, with clear groups, aligned controls and plain text.
 
 Resolve meaningful layout choices with a small visual example. Compare different task flows or control locations, not just colours. Make each option usable enough to judge. Record what the user chose and why; do not reopen that choice through later cleanup.
 
@@ -62,9 +62,9 @@ Use at most three self-directed render/fix rounds per screen, then the independe
 
 ## Carry decisions forward
 
-Record user choices in the active contract and change log. Use the existing process for `decisions.md`, approved baselines and screen status. HTML approval is not native approval.
+Record user choices in the active contract and change log. Use the existing process for `decisions.md`, approved baselines and screen status. HTML approval is not native approval. Once the change is merged, update the design system artifact's matching pages, tokens or captures (`design-system.md`).
 
-Use one self-contained, navigable HTML page when a browser example is useful. Keep example controls outside the product view and clearly identify sample data. If inline previews are unavailable on the user's device, provide the browser page directly rather than repeating the unavailable preview. Keep generated examples out of `references/` and approved screenshots.
+Use one self-contained, navigable HTML page when a browser example is useful. Build it with the design system's mock kit so the options read as Meguri. Keep example controls outside the product view and clearly identify sample data. If inline previews are unavailable on the user's device, provide the browser page directly rather than repeating the unavailable preview. Keep generated examples out of `references/` and approved screenshots.
 
 Reference patterns: [references/index.md](references/index.md). User decisions: Antoine, 2026-10-24. Check the Apple HIG for the current layout, Settings and toolbar patterns.
 
