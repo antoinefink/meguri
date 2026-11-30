@@ -2,7 +2,7 @@
 //! decks, its cards partitioned by home deck so the rows add up, unlike the
 //! page's other parts, which follow G2.1's deck rule.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use meguri_model::ids::DeckId;
 
@@ -88,6 +88,7 @@ fn layout(scope: &Scope, decks: &[DeckEntry]) -> (Vec<(DeckId, bool)>, BTreeMap<
     const SEPARATOR: char = '\u{1f}';
     let mut rows: Vec<(DeckId, bool)> = Vec::new();
     let mut of_home: BTreeMap<i64, usize> = BTreeMap::new();
+    let mut by_name: HashMap<&str, usize> = HashMap::new();
     let normal: HashSet<&str> = decks.iter().filter(|deck| !deck.filtered).map(|deck| deck.folded.as_str()).collect();
     // The normal decks one level below `parent` (none: the top level), in
     // order, each with its subtree. A deck whose parent is missing (damaged
@@ -108,11 +109,7 @@ fn layout(scope: &Scope, decks: &[DeckEntry]) -> (Vec<(DeckId, bool)>, BTreeMap<
             if held {
                 continue;
             }
-            let mut prefix = deck.folded.clone();
-            prefix.push(SEPARATOR);
-            for member in decks.iter().filter(|d| d.folded == deck.folded || d.folded.starts_with(&prefix)) {
-                of_home.insert(member.id, rows.len());
-            }
+            by_name.insert(deck.folded.as_str(), rows.len());
             rows.push((DeckId(deck.id), false));
         }
     };
@@ -122,11 +119,27 @@ fn layout(scope: &Scope, decks: &[DeckEntry]) -> (Vec<(DeckId, bool)>, BTreeMap<
                 // First the deck's own cards, outside its subdecks.
                 rows.push((*deck, true));
                 add_level(Some(&entry.folded), &mut rows);
-                of_home.insert(deck.0, 0);
             }
         }
         // A Search scope never reaches here (H1: `unsupported_scope`).
         Scope::Collection | Scope::Search(_) => add_level(None, &mut rows),
+    }
+    // Selected normal names cannot be proper ancestors of one another.
+    // Probe the exact name, then only U+001F-delimited ancestors; equal
+    // names use the last emitted row, as the old membership scan did.
+    for member in decks {
+        let mut name = member.folded.as_str();
+        loop {
+            if let Some(&at) = by_name.get(name) {
+                of_home.insert(member.id, at);
+                break;
+            }
+            let Some((parent, _)) = name.rsplit_once(SEPARATOR) else { break };
+            name = parent;
+        }
+    }
+    if let Some((deck, true)) = rows.first() {
+        of_home.insert(deck.0, 0);
     }
     (rows, of_home)
 }
@@ -218,5 +231,84 @@ impl ByDeckCounter {
         self.rows
             .retain(|row| row.cards > 0 || row.windows.values().any(|values| !values.is_empty()));
         ByDeckPart { rows: self.rows }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn deck(id: i64, folded: &str, filtered: bool) -> DeckEntry {
+        DeckEntry {
+            id,
+            folded: folded.to_owned(),
+            filtered,
+        }
+    }
+
+    #[test]
+    fn h10_layout_respects_boundaries_and_input_order() {
+        // Descendants precede their parents; x and xtra share no subtree.
+        let decks = [
+            deck(30, "ab\u{1f}leaf", false),
+            deck(21, "a\u{1f}x\u{1f}deep", false),
+            deck(11, "ab", false),
+            deck(10, "a", false),
+            deck(22, "a\u{1f}xtra", false),
+            deck(20, "a\u{1f}x", false),
+            deck(23, "a\u{1f}xtra\u{1f}deep", true),
+            deck(24, "a\u{1f}x\u{1f}filter", true),
+            deck(40, "outside", true),
+        ];
+        let (rows, members) = layout(&Scope::Collection, &decks);
+        assert_eq!(rows, [(DeckId(11), false), (DeckId(10), false)]);
+        assert_eq!(
+            members,
+            BTreeMap::from([(10, 1), (11, 0), (20, 1), (21, 1), (22, 1), (23, 1), (24, 1), (30, 0)])
+        );
+
+        let (rows, members) = layout(&Scope::Deck(DeckId(10)), &decks);
+        assert_eq!(rows, [(DeckId(10), true), (DeckId(22), false), (DeckId(20), false)]);
+        assert_eq!(members, BTreeMap::from([(10, 0), (20, 2), (21, 2), (22, 1), (23, 1), (24, 2)]));
+    }
+
+    #[test]
+    fn h10_layout_skips_filtered_and_missing_intermediate_parents() {
+        let decks = [
+            deck(51, "lost\u{1f}bridge\u{1f}child\u{1f}deep", false),
+            deck(52, "lost\u{1f}bridge", true),
+            deck(53, "lost\u{1f}bridge\u{1f}child", false),
+            deck(54, "lost\u{1f}bridge\u{1f}child\u{1f}filter", true),
+            deck(55, "lost\u{1f}missing\u{1f}kid\u{1f}deep", true),
+            deck(56, "lost\u{1f}missing\u{1f}kid", false),
+            deck(57, "lost", true),
+        ];
+        let (rows, members) = layout(&Scope::Collection, &decks);
+        assert_eq!(rows, [(DeckId(53), false), (DeckId(56), false)]);
+        assert_eq!(members, BTreeMap::from([(51, 0), (53, 0), (54, 0), (55, 1), (56, 1)]));
+
+        let (rows, members) = layout(&Scope::Deck(DeckId(57)), &decks);
+        assert_eq!(rows, [(DeckId(57), true), (DeckId(53), false), (DeckId(56), false)]);
+        assert_eq!(members, BTreeMap::from([(51, 1), (53, 1), (54, 1), (55, 2), (56, 2), (57, 0)]));
+    }
+
+    #[test]
+    fn h10_layout_equal_folded_names_use_the_last_row_and_scope_id_keeps_own_row() {
+        let decks = [
+            deck(1, "root", false),
+            deck(2, "root\u{1f}child", false),
+            deck(3, "root\u{1f}child", false),
+            deck(4, "root\u{1f}child\u{1f}filter", true),
+            deck(5, "root", false),
+            deck(6, "root\u{1f}child", true),
+        ];
+        let (rows, members) = layout(&Scope::Collection, &decks);
+        assert_eq!(rows, [(DeckId(1), false), (DeckId(5), false)]);
+        assert_eq!(members, BTreeMap::from([(1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (6, 1)]));
+
+        let (rows, members) = layout(&Scope::Deck(DeckId(1)), &decks);
+        assert_eq!(rows, [(DeckId(1), true), (DeckId(2), false), (DeckId(3), false)]);
+        assert_eq!(members, BTreeMap::from([(1, 0), (2, 2), (3, 2), (4, 2), (6, 2)]));
+        assert_eq!(layout(&Scope::Deck(DeckId(99)), &decks), (Vec::new(), BTreeMap::new()));
     }
 }
