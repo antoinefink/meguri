@@ -19,6 +19,7 @@ It is the visual reference for every design task. It mirrors this repository and
 
 - Before UI work, read `project/README.md` and the component pages of the patterns you touch (Artifact tool: `action: "read"`, `path`). Read the cited contract sections too.
 - For an options page or Design canvas shown to Antoine, build with the mock kit so options read as Meguri: inline `components/bundle.css` and `components/bundle.js` with the token variables (`project/tokens.css` when the artifact serves it, otherwise `--<name>` declarations written from `tokens.json`, one block per theme on `[data-theme="<id>"]`). Mark sample data. HTML decides hierarchy and behaviour, never native measurements, and an HTML pick is not a native approval.
+- When the artifact cannot be read (another account, a cloud or CI agent, the Artifact tool missing), work from the sources it mirrors: `brief.md`, `workflow.md`, the screen contract, `rubric.md`, `native-interface-contract.md` and the `DesignSystem` asset catalog. Say in the task report that the artifact was not read, and leave any artifact update to a session that can reach it.
 - Native code takes nothing from the mock kit: system controls and SwiftUI semantic styles come first, then `DesignSystem` tokens for justified exceptions.
 
 ## Keeping it current
