@@ -862,6 +862,11 @@ MG_ROOT=''' + shlex.quote(str(self.root / "other-worktree")) + '''
 MG_JOB=mac-ui MG_SIM_RUNNER="" MG_RUN_ID=second-client
 source "$MG_TOOLS/mg.d/host.sh"
 source "$MG_TOOLS/mg.d/mac-vm.sh"
+# Advance the lease deadline only when the scheduler waits. A slow first
+# scan must not skip the waiting diagnostic this fixture checks.
+lease_epoch=1700000000
+mg__epoch() { echo "$lease_epoch"; }
+mg_sleep() { lease_epoch=$((lease_epoch + $1)); }
 MG_MAC_RUNNER=vm
 MG_MAC_VMS='[{"name":"guest"}]'
 [ -z "$SECOND_VM" ] || MG_MAC_VMS='[{"name":"guest"},{"name":"other-guest"}]'
@@ -870,7 +875,7 @@ mg__mac_vm_boot() { echo admitted; return 1; }
 mg__mac_vm_stop_orphans() { :; }
 mg_mac_ui_take
 '''], env=dict(self.env, MEGURI_MAC_VM_LEASE_WAIT_SECONDS="1",
-              MEGURI_MAC_VM_POLL_SECONDS=".05", SECOND_VM="1" if secondary else ""),
+              MEGURI_MAC_VM_POLL_SECONDS="1", SECOND_VM="1" if secondary else ""),
                                 capture_output=True, timeout=5)
         if blocked:
             self.assertIn(b"VM lease: waiting for the VM", result.stderr)
