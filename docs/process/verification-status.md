@@ -22,6 +22,12 @@ media, hold-back and Meguri Sync requirements remain active.
 
 **Integration status: failed.** No current passing full gate is established.
 
+**2026-11-30 FieldEditor Add-to-Study fixture:** The inherited isolated
+`preparedAddDraftFlushFeedsOneDurableU27WriteAndExistingStudy` test now
+passes after installing its fake reviewer before warmup. The
+[review log](review-log/field-editor-review-warmup-20261130.md) records
+the reproduced failure and focused pass. Full integration remains pending.
+
 Deck Options follow-up (aligned scope captions, no Advanced summary, explained Advanced page with All Decks): 7 string tests and 54 model tests passed; the Mac (5 of 5), iPhone (2 of 2) and iPad (3 of 3) Deck Options journeys passed in the test VM, the iPhone one also at the largest text size. The [review log](review-log/deck-options-follow-up-20261129.md) holds the receipts and the help-text corrections; [PR #263](https://github.com/antoinefink/meguri/pull/263) carries the screenshots.
 
 Deck Options redesign (owner's picks 1B, 2C, 3B, 4A) and its Save fixes:
