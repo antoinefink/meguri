@@ -77,6 +77,36 @@ import Testing
         #expect(model.commands.announcement?.kind == .moved && model.commands.announcement?.count == 2)
     }
 
+    @Test func changeDeckReturningToAnAbsentNameWaitsForAFreshRead() async throws {
+        let (model, session, reads) = try await browse()
+        await select(model, [0])
+        let sheet = try await open(.changeDeck, model)
+        await until { sheet.decks != nil }
+        let nameA = "qzfern", nameB = "qzleaf"
+        sheet.deckQuery = nameA
+        await until { sheet.offersCreate }
+        #expect(sheet.deckRows.isEmpty && sheet.highlightedDeck == .create && sheet.canConfirm)
+        #expect(reads.matched == [nameA])
+
+        // Both edits and the confirmation happen without yielding MainActor:
+        // the earlier absence must not authorize a new visit to the same name.
+        sheet.deckQuery = nameB
+        #expect(!sheet.offersCreate && !sheet.canConfirm)
+        sheet.deckQuery = nameA
+        #expect(!sheet.offersCreate && sheet.deckChoices.isEmpty && !sheet.canConfirm)
+        #expect(reads.matched == [nameA])
+        sheet.confirm()
+        #expect(sheet.phase == .editing && model.commands.sheet === sheet)
+        #expect(session.actions.isEmpty)
+
+        // The cancelled B task may still request its read after we yield.
+        // Wait for A's fresh result rather than counting all lookup requests.
+        await until { reads.matched.filter { $0 == nameA }.count == 2 && sheet.offersCreate }
+        #expect(sheet.offersCreate && sheet.highlightedDeck == .create && sheet.canConfirm)
+        #expect(sheet.phase == .editing && model.commands.sheet === sheet && session.actions.isEmpty)
+        sheet.cancel()
+    }
+
     @Test func changeDeckToAnExistingDeckByReturnOrADoubleClick() async throws {
         let (model, session, reads) = try await browse()
         reads.existing = ["Spanish"]
