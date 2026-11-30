@@ -15,7 +15,7 @@ public nonisolated enum ActivityStreak {
 
     /// The streak once `boundaries` more days have started, with no review meanwhile:
     /// unchanged on the first new day after a day with reviews, otherwise broken.
-    public static func after(boundaries: Int, current: Int, studiedToday: Bool) -> Int {
+    static func after(boundaries: Int, current: Int, studiedToday: Bool) -> Int {
         switch boundaries {
         case ...0: current
         case 1: studiedToday ? current : 0

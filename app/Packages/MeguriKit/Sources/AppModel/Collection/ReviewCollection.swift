@@ -1909,7 +1909,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         case .failed(let reason): invalidateDeckActions(); state = .failed(Self.explanation(reason))
         case .noCollection:
             invalidateDeckActions(); noteTypesOwner?.invalidate()
-            activity.generationChanged(to: nil); state = releasedManualHostState ?? .unopened
+            activity.generationChanged(to: nil); widgetActivity?.generationChanged(to: nil); state = releasedManualHostState ?? .unopened
         }
     }
 
@@ -2840,7 +2840,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         if navigation.review == nil, review != nil { Task { await finishReview() } }
     }
     public func setSceneActive(_ active: Bool) {
-        if !active { syncPresentation.cancelStatusHandoff(); widgetActivity?.flushSoon() }
+        if !active { syncPresentation.cancelStatusHandoff(); widgetActivity?.startFlush() }
         sceneActive = active
         updateReviewActivity()
     }
@@ -2973,8 +2973,10 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
                         throw BridgeError.unavailable(reason: "Sync could not suspend")
                     }
                     // The widget's file takes what the background sync brought in, while
-                    // the collection is still open to read.
-                    await widgetActivity?.flushNow()
+                    // the collection is still open to read, under the backup's own conditions.
+                    if !foreground, !closing, lease == backgroundLease, !backgroundLeaseExpired {
+                        await widgetActivity?.flushPending()
+                    }
                     if !foreground, !closing, lease == backgroundLease, !backgroundLeaseExpired {
                         await backupTrigger.run(.background)
                     }

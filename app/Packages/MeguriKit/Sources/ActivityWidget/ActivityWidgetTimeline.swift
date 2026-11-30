@@ -11,10 +11,10 @@ public nonisolated enum ActivityWidgetContent: Sendable, Equatable {
     case missing
 
     public init(_ snapshot: WidgetActivitySnapshot?) {
-        switch snapshot?.state {
-        case .ready: self = snapshot.map(Self.activity) ?? .missing
+        guard let snapshot else { self = .missing; return }
+        switch snapshot.state {
+        case .ready: self = .activity(snapshot)
         case .noHistory: self = .noHistory
-        case nil: self = .missing
         }
     }
 }
@@ -41,10 +41,11 @@ public nonisolated struct ActivityWidgetTimeline: Sendable, Equatable {
             return
         }
         let passed = file.boundariesPassed(at: Int64(now.timeIntervalSince1970.rounded(.down)))
-        // Boundary j (0 = the file's next day) starts shift j + 1; the next to come is `passed`.
-        let boundary = { (j: Int) in Date(timeIntervalSince1970: TimeInterval(file.nextDayAt + Int64(j) * WidgetActivitySnapshot.dayLength)) }
+        let dayStart = { (shift: Int) in
+            Date(timeIntervalSince1970: TimeInterval(file.nextDayAt + Int64(shift - 1) * WidgetActivitySnapshot.dayLength))
+        }
         entries = [Entry(date: now, content: .activity(file.shifted(by: passed)))]
-            + (passed...(passed + 1)).map { Entry(date: boundary($0), content: .activity(file.shifted(by: $0 + 1))) }
-        reloadAt = boundary(passed + 1)
+            + ((passed + 1)...(passed + 2)).map { Entry(date: dayStart($0), content: .activity(file.shifted(by: $0))) }
+        reloadAt = dayStart(passed + 2)
     }
 }

@@ -6,16 +6,17 @@ import WidgetKit
 #endif
 
 /// Keeps the Home Screen widget's file current (`stats/widget-families` F0): after a change
-/// that moves the Home scope's counts it waits for 2 s of quiet, reads the scope off the main
-/// actor, and writes `widget-activity.json` to the App Group only when its bytes changed, then
-/// asks WidgetKit for new timelines. The collection's background sequence flushes it before
-/// the collection suspends. iOS only: the widget is offered on iPhone and iPad.
+/// that moves the Home scope's counts it waits for 2 s of quiet, reads the scope, and writes
+/// `widget-activity.json` to the App Group only when its bytes changed, then asks WidgetKit
+/// for new timelines. The read, the encoding and the write all run off the main actor. The
+/// collection's background sequence flushes it before the collection suspends. iOS only:
+/// the widget is offered on iPhone and iPad.
 @MainActor
 public final class WidgetActivityPublisher {
     private let service: any ActivityService
-    private let file: URL
+    private let locate: @Sendable () -> URL?
     private let firstWeekday: () -> Int
-    private let debounce: Duration
+    private let debounce: Duration = .seconds(2)
     private let sleep: @Sendable (Duration) async throws -> Void
     private let reload: () -> Void
     private var pending: Task<Void, Never>?
@@ -23,23 +24,32 @@ public final class WidgetActivityPublisher {
     private var chain: Task<Void, Never>?
     private var written: Data?
     private var failed = false
+    /// An event arrived that no write has read yet.
+    private var dirty = false
+    private var generation: UInt64?
 
-    init(service: any ActivityService, file: URL, firstWeekday: @escaping () -> Int = { Calendar.current.firstWeekday },
-         debounce: Duration = .seconds(2),
+    init(service: any ActivityService, locate: @escaping @Sendable () -> URL?,
+         firstWeekday: @escaping () -> Int = { Calendar.current.firstWeekday },
          sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
          reload: @escaping () -> Void) {
-        self.service = service; self.file = file; self.firstWeekday = firstWeekday
-        self.debounce = debounce; self.sleep = sleep; self.reload = reload
+        self.service = service; self.locate = locate; self.firstWeekday = firstWeekday
+        self.sleep = sleep; self.reload = reload
+    }
+
+    convenience init(service: any ActivityService, file: URL,
+                     firstWeekday: @escaping () -> Int = { Calendar.current.firstWeekday },
+                     sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+                     reload: @escaping () -> Void) {
+        self.init(service: service, locate: { file }, firstWeekday: firstWeekday, sleep: sleep, reload: reload)
     }
 
     /// The publisher for this app's App Group, or nil where there is none (the Mac, a build
-    /// without the group).
+    /// without the group). The container itself is looked up on the first write, off the
+    /// main actor.
     static func forAppGroup(service: any ActivityService) -> WidgetActivityPublisher? {
         #if os(iOS)
-        guard let group = Bundle.main.object(forInfoDictionaryKey: "MeguriAppGroupIdentifier") as? String, !group.isEmpty,
-              let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
-        else { return nil }
-        return WidgetActivityPublisher(service: service, file: container.appending(path: WidgetActivitySnapshot.fileName)) {
+        guard WidgetActivitySnapshot.appGroupIdentifier() != nil else { return nil }
+        return WidgetActivityPublisher(service: service, locate: { WidgetActivitySnapshot.appGroupFile() }) {
             WidgetCenter.shared.reloadTimelines(ofKind: WidgetActivitySnapshot.widgetKind)
         }
         #else
@@ -49,8 +59,8 @@ public final class WidgetActivityPublisher {
 
     // MARK: Events, as the activity heatmap's cache receives them
 
-    /// A committed op: only new or removed review rows, a whole-collection change and a new
-    /// day boundary move the Home scope's counts.
+    /// Only new or removed review rows, a whole-collection change and a new day boundary
+    /// move the Home scope's counts.
     func changesCommitted(_ changes: ChangeSet) {
         switch ActivityHeatmapStore.effect(of: changes) {
         case .reviews, .day: schedule()
@@ -59,7 +69,6 @@ public final class WidgetActivityPublisher {
     }
     func sessionEnded() { schedule() }
     func dayChanged() { schedule() }
-    /// The collection is ready again: a read refused meanwhile is tried again.
     func collectionReady() {
         guard failed else { return }
         failed = false
@@ -68,26 +77,43 @@ public final class WidgetActivityPublisher {
     /// Another collection: its own counts replace the last one's. With none open the last
     /// file stays, so the widget keeps the last data it had.
     func generationChanged(to next: UInt64?) {
-        guard next != nil else { pending?.cancel(); pending = nil; return }
+        guard let next else {
+            generation = nil
+            cancelPending()
+            return
+        }
+        guard next != generation else { return }
+        generation = next
         schedule()
     }
 
-    /// Writes now, without waiting for quiet: the collection is about to suspend.
+    /// Writes now and waits for the write: the collection is about to suspend.
     func flushNow() async {
-        pending?.cancel()
-        pending = nil
+        cancelPending()
         await enqueue().value
     }
 
-    /// Starts a write now, without waiting for it: the scene is leaving the screen, and the
-    /// background sequence awaits its own flush later.
-    func flushSoon() {
-        pending?.cancel()
-        pending = nil
+    /// Writes anything pending and waits for it, or waits for the write in flight when nothing
+    /// is pending: the background sequence's flush, which must not use up the background time
+    /// on a read that cannot change the file.
+    func flushPending() async {
+        guard dirty || failed else {
+            await chain?.value
+            return
+        }
+        await flushNow()
+    }
+
+    /// Starts a write of anything pending without waiting for it: the scene is leaving the
+    /// screen, and the background sequence awaits its own flush later.
+    func startFlush() {
+        guard dirty || failed else { return }
+        cancelPending()
         _ = enqueue()
     }
 
     private func schedule() {
+        dirty = true
         pending?.cancel()
         pending = Task { [sleep, debounce] in
             do { try await sleep(debounce) } catch { return }
@@ -96,7 +122,13 @@ public final class WidgetActivityPublisher {
         }
     }
 
+    private func cancelPending() {
+        pending?.cancel()
+        pending = nil
+    }
+
     private func enqueue() -> Task<Void, Never> {
+        dirty = false
         let previous = chain
         let next = Task { await previous?.value; await self.publish() }
         chain = next
@@ -109,12 +141,19 @@ public final class WidgetActivityPublisher {
             failed = true
             return
         }
-        let data = Self.snapshot(from: days, firstWeekday: firstWeekday()).encoded()
-        let previous = written ?? (try? Data(contentsOf: file))
-        guard data != previous else { written = data; return }
-        do { try data.write(to: file, options: .atomic) } catch { return }
-        written = data
-        reload()
+        guard let result = await Self.write(days, firstWeekday: firstWeekday(), locate: locate, previous: written) else { return }
+        written = result.data
+        if result.wrote { reload() }
+    }
+
+    /// Encodes the file and writes it when its bytes differ from the last ones written.
+    @concurrent private nonisolated static func write(_ days: ActivityDays, firstWeekday: Int, locate: @Sendable () -> URL?,
+                                                      previous: Data?) async -> (data: Data, wrote: Bool)? {
+        guard let file = locate() else { return nil }
+        let data = snapshot(from: days, firstWeekday: firstWeekday).encoded()
+        guard data != (previous ?? (try? Data(contentsOf: file))) else { return (data, false) }
+        do { try data.write(to: file, options: .atomic) } catch { return nil }
+        return (data, true)
     }
 
     /// The file's content from one Home-scope read: the window's counts for the grid and the
@@ -123,7 +162,7 @@ public final class WidgetActivityPublisher {
         var counts = Array(days.counts.prefix(WidgetActivitySnapshot.dayCount))
         counts += [UInt32](repeating: 0, count: WidgetActivitySnapshot.dayCount - counts.count)
         let history = days.history ?? Dictionary(uniqueKeysWithValues: days.counts.enumerated().map { ($0.offset, $0.element) })
-        // A review dated after today counts on today, as the Statistics page counts it.
+        // A review dated after today counts on today.
         let studiedToday = history.contains { $0.key <= 0 && $0.value > 0 }
         let streak = ActivityStreak.current { $0 == 0 ? studiedToday : (history[$0] ?? 0) > 0 }
         let today = days.today

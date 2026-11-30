@@ -7,12 +7,22 @@ import Foundation
 public nonisolated struct WidgetActivitySnapshot: Codable, Sendable, Equatable {
     public static let schemaVersion = 1
     public static let fileName = "widget-activity.json"
-    /// The widget kind the app asks WidgetKit to reload after writing the file.
     public static let widgetKind = "ReviewActivity"
-    /// Days of counts the file holds: 52 full weeks and the current one.
-    public static let dayCount = 371
-    /// One day of the heatmap, in seconds.
+    /// 52 full weeks and the current one.
+    public static let dayCount = 53 * 7
     public static let dayLength: Int64 = 86_400
+
+    /// The App Group the app and the widget share, from the bundle's Info.plist.
+    public static func appGroupIdentifier(bundle: Bundle = .main) -> String? {
+        (bundle.object(forInfoDictionaryKey: "MeguriAppGroupIdentifier") as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Where the file lives in the shared App Group container, or nil without one.
+    public static func appGroupFile(bundle: Bundle = .main) -> URL? {
+        appGroupIdentifier(bundle: bundle)
+            .flatMap { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) }?
+            .appending(path: fileName)
+    }
 
     public nonisolated enum State: String, Codable, Sendable {
         case ready
@@ -54,7 +64,6 @@ public nonisolated struct WidgetActivitySnapshot: Codable, Sendable, Equatable {
     public func encoded() -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        // A struct of strings and integers always encodes.
         return (try? encoder.encode(self)) ?? Data()
     }
 

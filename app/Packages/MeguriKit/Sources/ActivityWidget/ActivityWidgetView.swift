@@ -66,17 +66,17 @@ public struct ActivityWidgetView: View {
 }
 
 /// The widget's square for a grid area: as tall as seven rows allow, at a pitch of at most
-/// 14 pt, the gap about a fifth of the pitch, as Home's touch square is.
+/// 14 pt (an 11 pt square and a 3 pt gap at full size).
 nonisolated enum ActivityWidgetSquare {
     static let maximumPitch: CGFloat = 14
+    static let sideShareOfPitch: CGFloat = 0.79
 
     static func fitting(height: CGFloat) -> ActivityGrid.Square {
         let pitch = max(1, min(maximumPitch, height / 7))
-        let side = (pitch * 0.79 * 2).rounded() / 2
+        let side = (pitch * sideShareOfPitch * 2).rounded() / 2
         return ActivityGrid.Square(side: side, gap: pitch - side)
     }
 
-    /// The whole weeks that fit `size` (up to 53) at the square that fits its height.
     static func geometry(for size: CGSize) -> ActivityGrid.Geometry {
         ActivityGrid.Geometry(width: size.width, square: fitting(height: size.height))
     }

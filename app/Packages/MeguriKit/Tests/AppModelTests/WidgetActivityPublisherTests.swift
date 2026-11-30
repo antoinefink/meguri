@@ -201,6 +201,40 @@ import Testing
         #expect(sleeper.started == 2 && sleeper.asleep == 1)
     }
 
+    /// The background sequence's flush spends no read when nothing changed since the last write.
+    @Test func flushPendingReadsOnlyWhenSomethingChanged() async throws {
+        let service = FakeService(), sleeper = Sleeper()
+        var reloads = 0
+        let publisher = try publisher(service, sleeper) { reloads += 1 }
+        await publisher.flushPending()
+        #expect(service.reads == 0 && written() == nil)
+        publisher.sessionEnded()
+        await publisher.flushPending()
+        #expect(service.reads == 1 && reloads == 1)
+        #expect(written() != nil)
+        await publisher.flushPending()
+        #expect(service.reads == 1)
+    }
+
+    /// Leaving the screen inside the quiet period writes the pending change at once.
+    @Test func startFlushWritesWhatIsPendingWithoutWaitingForTheQuiet() async throws {
+        let service = FakeService(), sleeper = Sleeper()
+        let publisher = try publisher(service, sleeper)
+        publisher.startFlush()
+        await settle { service.reads > 0 }
+        #expect(service.reads == 0)
+        publisher.changesCommitted(Self.reviews())
+        await settle { sleeper.asleep == 1 }
+        publisher.startFlush()
+        await service.reads(atLeast: 1)
+        // Nothing is pending any more: this waits for the write in flight.
+        await publisher.flushPending()
+        #expect(service.reads == 1)
+        #expect(written() != nil)
+        await settle { sleeper.asleep == 0 }
+        #expect(sleeper.asleep == 0)
+    }
+
     @Test func noReviewAtAllIsWrittenAsNoHistory() async throws {
         let service = FakeService(), sleeper = Sleeper()
         service.set(studied: [])

@@ -65,7 +65,6 @@ enum MatrixRegistry {
             [.typical, .error, .loading].contains(state) ? .pairwise : nil
         },
         ScreenRegistration(type: BackupsPreview.self) { _, _ in .pairwise },
-        // The medium Home Screen widget, on the iPhone and the iPad only.
         ScreenRegistration(type: ActivityWidgetPreview.self) { platform, _ in platform == .mac ? nil : .keyVariants },
         ScreenRegistration(type: CollectionEntryPreview.self) { _, _ in .pairwise },
         ScreenRegistration(type: ReviewQuestionPreview.self) { _, _ in .keyVariants },
@@ -111,14 +110,23 @@ enum MatrixRegistry {
         }
     }
 
+    /// How a registered screen's state renders: Backups' history as its window or sheet, the
+    /// widget at its own size, everything else as a whole screen.
+    static func layout(of id: String, _ state: PreviewState) -> SnapshotLayout {
+        switch id {
+        case "settings.backups" where [.empty, .overflow, .error].contains(state): .backupRestore
+        case ActivityWidgetPreview.previewID: .component
+        default: .screen
+        }
+    }
+
     static func screenCases(on platform: SnapshotPlatform) -> [SnapshotCase] {
         screens.flatMap { screen in
             screen.type.previewStates.flatMap { state -> [SnapshotCase] in
                 guard let set = screen.set(platform, state) else { return [] }
                 return SnapshotMatrix.cells(set, on: platform).map {
                     SnapshotCase(subject: screen.id, state: state.rawValue, cell: $0,
-                        layout: screen.id == "settings.backups" && [.empty, .overflow, .error].contains(state) ? .backupRestore
-                            : screen.id == ActivityWidgetPreview.previewID ? .component : .screen)
+                        layout: layout(of: screen.id, state))
                 }
             }
         }

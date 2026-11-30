@@ -1,11 +1,10 @@
 import HeatmapKit
 
-/// Sample files for the widget gallery's preview, the placeholder and the snapshot tests:
-/// a year of made-up reviews, the same every time.
+/// A year of made-up reviews, the same every time.
 public nonisolated enum ActivityWidgetSamples {
     /// Reviews every day for the last `streak` days, most days before that, none on the day
     /// before the streak. Monday 30 November 2026, weeks from Sunday.
-    public static func snapshot(streak: Int = 23, studiedToday: Bool = true) -> WidgetActivitySnapshot {
+    static func snapshot(streak: Int = 23, studiedToday: Bool = true) -> WidgetActivitySnapshot {
         var seed: UInt64 = 20_261_130
         func next() -> Double {
             seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
@@ -27,7 +26,7 @@ public nonisolated enum ActivityWidgetSamples {
     }
 
     /// A 23-day streak that includes today.
-    public static var typical: WidgetActivitySnapshot { snapshot() }
+    public static let typical = snapshot()
     /// Nothing today or yesterday: the streak is broken.
-    public static var broken: WidgetActivitySnapshot { snapshot(streak: 0, studiedToday: false) }
+    public static let broken = snapshot(streak: 0, studiedToday: false)
 }

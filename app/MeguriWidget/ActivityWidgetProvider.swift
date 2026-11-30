@@ -8,6 +8,9 @@ import WidgetKit
 struct ActivityEntry: TimelineEntry {
     let date: Date
     let content: ActivityWidgetContent
+
+    init(date: Date, content: ActivityWidgetContent) { self.date = date; self.content = content }
+    init(_ entry: ActivityWidgetTimeline.Entry) { self.init(date: entry.date, content: entry.content) }
 }
 
 /// Reads the file the app writes to the App Group (`stats/widget-families` F0) and turns it
@@ -19,27 +22,19 @@ struct ActivityWidgetProvider: TimelineProvider {
 
     func getSnapshot(in context: Context, completion: @escaping (ActivityEntry) -> Void) {
         let timeline = ActivityWidgetTimeline(snapshot: Self.read(), now: .now)
-        let entry = timeline.entries[0]
+        let entry = ActivityEntry(timeline.entries[0])
         // The gallery shows the widget at its best before Meguri has written anything.
-        if context.isPreview, case .missing = entry.content {
-            completion(placeholder(in: context))
-        } else {
-            completion(ActivityEntry(date: entry.date, content: entry.content))
-        }
+        completion(context.isPreview && entry.content == .missing ? placeholder(in: context) : entry)
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<ActivityEntry>) -> Void) {
         let timeline = ActivityWidgetTimeline(snapshot: Self.read(), now: .now)
-        completion(Timeline(entries: timeline.entries.map { ActivityEntry(date: $0.date, content: $0.content) },
+        completion(Timeline(entries: timeline.entries.map(ActivityEntry.init),
                             policy: timeline.reloadAt.map(TimelineReloadPolicy.after) ?? .never))
     }
 
-    /// The App Group's file, or nil when there is none or it cannot be read.
     static func read() -> WidgetActivitySnapshot? {
-        guard let group = Bundle.main.object(forInfoDictionaryKey: "MeguriAppGroupIdentifier") as? String, !group.isEmpty,
-              let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group),
-              let data = try? Data(contentsOf: container.appending(path: WidgetActivitySnapshot.fileName))
-        else { return nil }
+        guard let file = WidgetActivitySnapshot.appGroupFile(), let data = try? Data(contentsOf: file) else { return nil }
         return WidgetActivitySnapshot.decode(data)
     }
 }
