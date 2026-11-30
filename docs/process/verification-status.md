@@ -1,5 +1,12 @@
 # Verification status
 
+**2026-12-01 Widget line with today and best:** The widget's line reads
+"23 days · 48 today · best 61". 254 focused Swift Testing cases passed
+(`swift-test/20261130T225025Z-64948`), lint-ui passed, and the snapshot
+matrix re-recorded 12 renders and passed 32/32 on compare
+(`snapshots/20261130T225701Z-84234`). Not yet verified on a real Home
+Screen.
+
 **2026-11-30 Home Screen streak widget:** The medium widget (heatmap and
 current streak) on iPhone and iPad, fed by the app-written
 `widget-activity.json`. After simplification and review fixes, 475
