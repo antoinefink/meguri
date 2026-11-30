@@ -20,6 +20,96 @@ final class BrowseTouchUITests: XCTestCase {
     }
 
     #if os(iOS)
+    /// Settled production cards: the WebKit preview and native More menu follow Next.
+    /// The package regressions cover the two in-flight selection windows.
+    func testRealNotePreviewAndMoreFollowNext() throws {
+        let build = try BuildUnderTest.current()
+        guard build.hasHooks, try build.bundleIdentifier.hasSuffix(".dev") else {
+            throw XCTSkip("The generated recipe requires an isolated development test container")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = MeguriLaunch(fixture: build.repositoryRoot.appending(path: "build/fixtures/recipes/local-review-1"),
+            now: "2030-01-15T10:00:00+01:00", timeZone: "Europe/Paris", locale: "en_US", animations: false,
+            extra: ["-MeguriSizeClass", "compact"]).arguments
+        app.launch()
+        defer { app.terminate() }
+
+        let browse = element(app, "shell.root.tab.browse")
+        XCTAssertTrue(browse.waitForExistence(timeout: 20), "The production shell")
+        browse.tap()
+        let list = element(app, "browse.touch.list")
+        XCTAssertTrue(list.waitForExistence(timeout: 20), "The real collection's Cards list")
+        let rows = list.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "browse.touch.row.", "Question "))
+        // SwiftUI can propagate one row ID to more than one native element.
+        let loaded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            Set(rows.allElementsBoundByIndex.map(\.identifier)).count >= 2
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [loaded], timeout: 20), .completed, "Two loaded card rows")
+        var identifiers = Set<String>()
+        let distinctRows = rows.allElementsBoundByIndex.filter { identifiers.insert($0.identifier).inserted }
+        let first = try XCTUnwrap(distinctRows.first), second = try XCTUnwrap(distinctRows.dropFirst().first)
+        // Four distinct Basic one-card notes have Question 1 through Question 4.
+        // Read the loaded rows rather than assume the collection's source order.
+        func question(_ row: XCUIElement) throws -> String {
+            let matches = (1...4).map { "Question \($0)" }.filter { row.label.contains($0) }
+            XCTAssertEqual(matches.count, 1, "One distinct question in \(row.label)")
+            return try XCTUnwrap(matches.first)
+        }
+        let firstQuestion = try question(first), secondQuestion = try question(second)
+        let prefix = "browse.touch.row."
+        let firstID = String(first.identifier.dropFirst(prefix.count))
+        let secondID = String(second.identifier.dropFirst(prefix.count))
+        XCTAssertNotNil(Int64(firstID), "Cards-mode row suffix is the actual card ID")
+        XCTAssertNotNil(Int64(secondID))
+        XCTAssertNotEqual(firstID, secondID)
+        XCTAssertNotEqual(firstQuestion, secondQuestion)
+
+        func assertCardInfo(_ expectedID: String) {
+            let more = element(app, "browse.note.more")
+            XCTAssertTrue(more.waitForExistence(timeout: 10), "The note's native More menu")
+            XCTAssertTrue(more.isEnabled && more.isHittable)
+            more.tap()
+            // iOS system menus can drop the action's accessibility identifier.
+            let info = app.buttons.matching(NSPredicate(format: "label == %@", "Card Info")).firstMatch
+            XCTAssertTrue(info.waitForExistence(timeout: 5))
+            XCTAssertTrue(info.isEnabled && info.isHittable)
+            info.tap()
+            let row = element(app, "cardInfo.row.card_id")
+            // As in FilteredStudyUITests, include native descendant text when
+            // XCUI exports the LabeledContent value there instead of row.value.
+            let expectedCard = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                guard row.exists else { return false }
+                let text = ([row] + row.descendants(matching: .staticText).allElementsBoundByIndex)
+                    .flatMap { [$0.label, $0.value as? String ?? ""] }.joined(separator: "\n")
+                return text.components(separatedBy: CharacterSet.decimalDigits.inverted).contains(expectedID)
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter().wait(for: [expectedCard], timeout: 15), .completed,
+                           "Card Info must show card \(expectedID)")
+            let done = app.navigationBars.buttons["Done"].firstMatch
+            XCTAssertTrue(done.waitForExistence(timeout: 5))
+            done.tap()
+            XCTAssertTrue(row.waitForNonExistence(timeout: 10), "Done closes Card Info")
+        }
+
+        first.tap()
+        XCTAssertTrue(element(app, "browse.note.page").waitForExistence(timeout: 10))
+        // Scope the actual question text to preview WebKit, excluding the field editor.
+        let preview = element(app, "browse.note.preview")
+        let oldText = preview.webViews.staticTexts.matching(NSPredicate(format: "label == %@", firstQuestion)).firstMatch
+        XCTAssertTrue(oldText.waitForExistence(timeout: 20), "The first card actually renders in the preview")
+        assertCardInfo(firstID)
+
+        let next = element(app, "browse.note.next")
+        XCTAssertTrue(next.waitForExistence(timeout: 10))
+        XCTAssertTrue(next.isEnabled && next.isHittable)
+        next.tap()
+        let newText = preview.webViews.staticTexts.matching(NSPredicate(format: "label == %@", secondQuestion)).firstMatch
+        XCTAssertTrue(newText.waitForExistence(timeout: 20), "Next renders the second row's distinct question")
+        XCTAssertTrue(oldText.waitForNonExistence(timeout: 10), "The first question is absent from the preview")
+        assertCardInfo(secondID)
+    }
+
     func testTheListShowsTwoLineRowsUnderTheFilterBar() throws {
         let app = launch(route: "browse/table/typical")
         let list = element(app, "browse.touch.list")

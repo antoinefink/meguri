@@ -50,6 +50,13 @@ public final class BrowseCardPreview {
 
     init() {}
 
+    /// A pending request for another card must be superseded even while the
+    /// previously committed card still matches the inspector's new row.
+    func hasCommittedAndRequested(card id: Int64?) -> Bool {
+        guard let id else { return false }
+        return card == id && requestedCard == id
+    }
+
     /// A new card starts on Front; a save of the visible card keeps its side.
     func show(card id: Int64) {
         cancelCommit()
@@ -193,7 +200,11 @@ public final class BrowseCardPreview {
             if committing?.0 == update { committing = nil }
             committed.continuation.finish()
         }
+        let previousCard = pair.current.update?.card
         try pair.present(update)
+        // Native pages have already swapped in this main-actor turn. Until
+        // this identity's acknowledgement, no old witness may lift the cover.
+        if previousCard != update.card { card = nil }
         // Front's prepared page is now the native current page, even if its
         // completion is later lost. A failure must not leave Back selected.
         displayedSide = .question
