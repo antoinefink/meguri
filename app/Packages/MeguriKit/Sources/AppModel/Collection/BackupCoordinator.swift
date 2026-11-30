@@ -215,7 +215,10 @@ public final class BackupCoordinator {
         defer { savingLimits = false }
         do {
             let confirmed = try await service.updateBackupLimit(patch)
-            if currentOwner() { limits = confirmed }
+            if currentOwner() {
+                limits = confirmed
+                if failureWork == nil { failure = nil }
+            }
         } catch {
             guard currentOwner() else { return }
             failure = Self.cause(error)
