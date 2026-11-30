@@ -157,6 +157,7 @@ public final class BrowseSheet: Identifiable {
     public var deckQuery = "" {
         didSet {
             guard deckQuery != oldValue else { return }
+            absentName = nil
             // After each edit the first row is highlighted again (N20.1).
             chosenDeck = nil
             failure = nil
