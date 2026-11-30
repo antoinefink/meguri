@@ -1,5 +1,15 @@
 # Verification status
 
+**2026-11-30 Home Screen streak widget:** The medium widget (heatmap and
+current streak) on iPhone and iPad, fed by the app-written
+`widget-activity.json`. 473 focused Swift Testing cases passed
+(`swift-test/20261130T211012Z-33852`); the iOS simulator and Mac Debug
+builds passed; the snapshot matrix recorded 32 widget renders and a
+compare-only run passed them all (`snapshots/20261130T211012Z-33800`).
+Not yet verified: the widget on a real Home Screen (adding it, the
+timeline across a rollover, tinted and clear modes as the system draws
+them).
+
 **2026-11-29 Browse image occlusion preview editing:** In the Mac Browse
 inspector the Preview's pencil swaps the rendered card for the mask canvas
 while the fields stay editable. Both Mac VM journeys (light, dark;
