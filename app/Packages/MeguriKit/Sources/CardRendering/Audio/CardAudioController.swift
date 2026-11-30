@@ -20,20 +20,26 @@ public nonisolated struct CardAudioSample: Sendable {
     }
 }
 
-/// One play attempt's authority to submit output. Scheduling and revocation
-/// share a lock: no asynchronous work may occur inside the scheduling closure.
+/// One play attempt's authority to submit output. Scheduling and blocking
+/// revocation share a lock; Pause invalidates without waiting for that lock.
+/// No asynchronous work may occur inside the scheduling closure.
 public nonisolated final class CardAudioPlayPermit: Sendable {
     private enum State { case pending, revoked, submitted }
     private let state = Mutex<State>(.pending)
+    private let pauseInvalidated = Atomic<Bool>(false)
 
     public init() {}
     public var hasSubmitted: Bool { state.withLock { $0 == .submitted } }
     public func revoke() { state.withLock { if $0 == .pending { $0 = .revoked } } }
+    func invalidateForPause() { pauseInvalidated.store(true, ordering: .sequentiallyConsistent) }
 
     /// A false result means the backend refused scheduling, so no output exists.
     public func trySchedule(_ schedule: () throws -> Bool) throws -> Bool {
         try state.withLock { state in
-            guard state == .pending else { throw CancellationError() }
+            // This flag load is the scheduling claim boundary. Pause before
+            // it prevents output; Pause after it crosses the physical pause
+            // barrier once this synchronous native call returns.
+            guard state == .pending, !pauseInvalidated.load(ordering: .sequentiallyConsistent) else { throw CancellationError() }
             // Consume even a failed attempt; retries need a fresh permit.
             state = .revoked
             let submitted = try schedule()
@@ -601,6 +607,7 @@ private final class AudioTransport {
     func pause() {
         guard let owned, owned.intent != .stopped else { return }
         owned.intent = .paused
+        owned.playPermit?.invalidateForPause()
         playAttempt?.cancel()
         // Even a following resume must cross this barrier after a held play.
         owned.pauseRequired = true
