@@ -13,10 +13,14 @@ extension ReviewCollectionStartupTests {
             defaults: nil)
         let owner = ReviewCollection(configuration: configuration, navigation: AppNavigation(), sync: sync,
             providerDirectory: root.appending(path: "synthetic-installation"))
+        let fanout = ChangeFanout.shared
+        let probe = OwnerFanoutProbe()
+        defer { fanout.unsubscribe(probe); probe.finish() }
         owner.studyPreparation.runsUnprompted = false
         await owner.start()
         var restoredNoteID: Int64?
         do {
+            try await fanout.subscribe(probe)
             await sync.waitForInputs()
             await owner.studyPreparation.waitForJob()
             await owner.waitForLifecycle()
@@ -66,6 +70,12 @@ extension ReviewCollectionStartupTests {
             let restored = try #require(owner.backups.restoreConfirmed(name: original.name))
             await restored.value
             try #require(owner.backups.restoreCompleted)
+            let predecessorGeneration = owner.generation
+            let predecessorReplacement = try await probe.next { event in
+                if case .collectionReplaced(predecessorGeneration) = event.kind { return true }
+                return false
+            }
+            #expect(predecessorReplacement.generation == predecessorGeneration)
             #expect(owner.navigation.sheet == nil && owner.navigation.section == .home)
             #expect(try await CoreDeckService().matchDeckName(name: beforeName).deck != nil)
             #expect(try await CoreDeckService().matchDeckName(name: afterName).deck == nil)
@@ -79,6 +89,45 @@ extension ReviewCollectionStartupTests {
             let restoreSafety = try #require(owner.backups.restoreConfirmed(name: safety))
             await restoreSafety.value
             try #require(owner.backups.restoreCompleted)
+            let currentGeneration = owner.generation
+            try #require(currentGeneration > predecessorGeneration)
+            let currentReplacement = try await probe.next(after: predecessorReplacement.seq) { event in
+                if case .collectionReplaced(currentGeneration) = event.kind { return true }
+                return false
+            }
+            #expect(currentReplacement.generation == currentGeneration)
+            let ready = CollectionLifecycle.ready(generation: currentGeneration)
+            try #require(owner.state == .ready && owner.lifecycle == ready)
+            try #require(owner.deckTreeGeneration == currentGeneration && owner.browseReadable)
+            let currentDecks = owner.decks
+
+            // Controlled delivery: replay an actual predecessor replacement
+            // after this same owner's second restore published its direct Ready.
+            // No await may let a real event mask the immediate observations.
+            var invalidations: [StatsStaleness] = []
+            owner.statsStaleness = { invalidations.append($0) }
+            owner.receive(predecessorReplacement)
+            owner.statsStaleness = nil
+            #expect(invalidations.isEmpty)
+            #expect(owner.generation == currentGeneration)
+            #expect(owner.state == .ready && owner.lifecycle == ready)
+            #expect(owner.decks == currentDecks && owner.deckTreeGeneration == currentGeneration)
+            #expect(owner.browseReadable)
+            // The old-guard negative control must close before another restore
+            // can use the owner whose generation the stale event corrupted.
+            try #require(invalidations.isEmpty && owner.generation == currentGeneration
+                && owner.state == .ready && owner.lifecycle == ready)
+
+            // Its own replacement can validly trail the direct Ready snapshot:
+            // even an already prepared generation must invalidate Statistics.
+            owner.statsStaleness = { invalidations.append($0) }
+            owner.receive(currentReplacement)
+            owner.statsStaleness = nil
+            #expect(invalidations == [.collectionReplaced])
+            #expect(owner.generation == currentGeneration)
+            #expect(owner.state == .ready && owner.lifecycle == ready)
+            #expect(owner.decks == currentDecks && owner.deckTreeGeneration == currentGeneration)
+            #expect(owner.browseReadable)
             #expect(try await CoreDeckService().matchDeckName(name: afterName).deck != nil)
             #expect(try await CoreNoteService().readNote(id: note.id).fields == ["Later question", "Later answer"])
             owner.presentBackupRestore(); await owner.backups.openedRestore()

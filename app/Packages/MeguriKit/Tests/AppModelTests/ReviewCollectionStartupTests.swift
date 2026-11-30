@@ -794,7 +794,7 @@ private enum OwnerFanoutFailure: Error {
 
 /// Observes the production fanout only; it cannot inject events or refreshes.
 @MainActor
-private final class OwnerFanoutProbe: ChangeFanoutSink {
+final class OwnerFanoutProbe: ChangeFanoutSink {
     private let stream: AsyncStream<CoreEvent>
     private let continuation: AsyncStream<CoreEvent>.Continuation
     private(set) var received: [CoreEvent] = []

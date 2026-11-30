@@ -1722,6 +1722,8 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
 
     func receive(_ event: CoreEvent) {
         guard !closed else { return }
+        // A direct Ready snapshot can overtake queued replacement delivery.
+        if case .collectionReplaced(let next) = event.kind, next < generation { return }
         if let statsStaleness, let staleness = StatsStaleness(event.kind),
            staleness == .collectionReplaced || event.generation == generation {
             statsStaleness(staleness)
