@@ -378,7 +378,7 @@ import Testing
     func commit(_ query: FilterQuery) async throws -> FilterQuery { query }
     func isIncomplete(_ text: String, caret: Int) async throws -> Bool { false }
     func suggestions(for query: FilterQuery, caret: Int, scope: FilterSection?, recent: [String]) async throws -> [FilterSuggestion] { [] }
-    func saveSearch(name: String, text: String) async throws {}
+    func saveSearch(name: String, text: String, expectedGeneration: UInt64) async throws {}
     func renameSavedSearch(_ old: String, to name: String) async throws {}
     func deleteSavedSearch(_ name: String) async throws {}
     func values(_ section: FilterSection) async throws -> [FilterSuggestionRow] { [] }

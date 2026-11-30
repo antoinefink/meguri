@@ -28,6 +28,16 @@ passes after installing its fake reviewer before warmup. The
 [review log](review-log/field-editor-review-warmup-20261130.md) records
 the reproduced failure and focused pass. Full integration remains pending.
 
+**2026-11-30 review batch:** The full gate attempt
+`gate/20261130T150935Z-6578` ran on clean `ae88d2d83` from `981cea5ef`.
+Static checks, both canaries and core lint passed. Core reported 6,473
+passed and 12 skipped, with all three scale cases passing
+(`core-test/20261130T151452Z-15339`). The gate stopped during native
+durability when free disk space fell to 3.9 GiB. Native durability then
+passed all 349 tests in a standalone run on the same clean commit
+(`native-durability/20261130T160551Z-35548`). Conformance and the
+remaining Apple and VM jobs still need evidence from this batch.
+
 Deck Options follow-up (aligned scope captions, no Advanced summary, explained Advanced page with All Decks): 7 string tests and 54 model tests passed; the Mac (5 of 5), iPhone (2 of 2) and iPad (3 of 3) Deck Options journeys passed in the test VM, the iPhone one also at the largest text size. The [review log](review-log/deck-options-follow-up-20261129.md) holds the receipts and the help-text corrections; [PR #263](https://github.com/antoinefink/meguri/pull/263) carries the screenshots.
 
 Deck Options redesign (owner's picks 1B, 2C, 3B, 4A) and its Save fixes:
@@ -139,7 +149,7 @@ See [the repair rule](merge.md#failure-register).
 | Real Browse 503 (2026-11-27) | [Master package smoke](https://github.com/antoinefink/meguri/actions/runs/46021926871/job/140583650283) and a local browser run received `storage_unavailable` on entry. A focused probe reproduced 1,085 SQLite busy reads while metadata connections closed. The service now keeps one WAL connection open until shutdown. The same probe saw zero busy reads, and 43 focused tests passed. [Review and receipts](review-log/master-ci-repair-20261127.md) | Verify the exact package and master CI. |
 | Master session provenance (2026-11-27) | The [static check on `d6268d4ae`](https://github.com/antoinefink/meguri/actions/runs/46024598340/job/140592836556) rejected six findings after GitHub squashed PR #254. Two session records lost their record-only commits, and one named a base commit outside the new history. GitHub now allows merge commits only. Rejoining the original branch produced no tree diff and passed the focused session and trailer checks. | Verify the repair on the PR and the subsequent master push. |
 | Review controls and native Mac note editing | [Unit evidence](review-log/review-and-editor-20261125.md) records Done and replay, opaque rating buttons, the Add window, and editing and rendering imported fields with gaps. The original empty-deck create-and-study journey passed in Mac VM run `220323Z-49704`. | Include these surfaces in the next complete gate. |
-| Mac Add and Edit opening focus | Both first-field regressions and all 13 field-editor tests passed. The separate durable Add-to-Study test stalled in Study startup with both original and fixed editor resources. [Review and receipts](review-log/mac-note-opening-focus-20261126.md). | Investigate the inherited Study startup wait. |
+| Mac Add and Edit opening focus | Both first-field regressions and all 13 field-editor tests passed. The separate durable Add-to-Study test stalled in Study startup with both original and fixed editor resources. [Review and receipts](review-log/mac-note-opening-focus-20261126.md). | The [fixture repair](review-log/field-editor-review-warmup-20261130.md) passed in isolation. The full gate remains pending. |
 | Scheduled collection and media recovery | [Backup verification](review-log/meguri-sync-collection-backups-20261125.md) records the server restart, native sync download, retention checks and browser recovery flow on synthetic accounts. | Run the same recovery test when changing server storage or the restore protocol. |
 | Core and native conformance | Core `183312Z-79774` finished with 5,564 passed, 40 failed and 10 skipped. Both 150,000-record sync cases passed. Conformance `191454Z-3799` failed on the same two testkit cases. Focused Core `203502Z-17307` on clean `419312bf6` passed 21 of 35 and retained 14 account-admission failures. Focused Core `205342Z-40708` on clean `85d5f4c66` passed all 16 selected native-absence cases after the no-file discovery fixture repair. These two runs cover 35 of the original failures. The four capacity cases now pass the unchanged focused checks below, covering 39 of the 40 original failure IDs. Focused `222320Z-45639` passed the remaining isolated-publication cancellation preview and nine related cases on the reviewed candidate committed as `3e7aa7bb`. Structured IDs now cover all 40 original Core failures in focused runs. | Complete native conformance and the original-base gate. |
 | Host tooling rebuild | `selftest-host/20261118T195313Z-31339` passed 28 of 29. The dev image rebuild stopped before its cache comparison. Child `dev-image/20261118T195444Z-68797` reports a rustup timeout during locked cargo-fuzz installation. | Retain the failed receipt and verify the normal rebuild and cache comparison. |

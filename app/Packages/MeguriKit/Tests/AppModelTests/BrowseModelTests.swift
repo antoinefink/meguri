@@ -969,6 +969,15 @@ import Testing
     private var heldReads: [CheckedContinuation<Void, Never>] = []
     var heldReadCount: Int { heldReads.count }
     var runTexts = 0
+    var holdRunTexts = false
+    private var heldRunTexts: [CheckedContinuation<Void, Never>] = []
+    var heldRunTextCount: Int { heldRunTexts.count }
+    func releaseFirstRunText() { if !heldRunTexts.isEmpty { heldRunTexts.removeFirst().resume() } }
+    func releaseRunTexts() {
+        holdRunTexts = false
+        heldRunTexts.forEach { $0.resume() }
+        heldRunTexts = []
+    }
     var tagNodes = [TagNode(name: "brask", fullName: "brask", collapsed: false, implicit: false, children: [
         TagNode(name: "oddly", fullName: "brask::oddly", collapsed: false, implicit: false, children: []),
     ])]
@@ -997,6 +1006,7 @@ import Testing
     }
     func runText(_ query: FilterQuery) async throws -> String {
         runTexts += 1
+        if holdRunTexts { await withCheckedContinuation { heldRunTexts.append($0) } }
         if let runTextDelay { try? await Task.sleep(for: runTextDelay) }
         if query.isEmpty { return "" }
         return query.text.isEmpty ? "run:\(query.tokens.count)" : "run:\(query.tokens.count):\(query.text)"
@@ -1021,17 +1031,17 @@ import Testing
         suggestionCalls.append((query, caret, scope, recent))
         return suggestionRows[scope] ?? []
     }
-    var savedSearchWrites: [(String, String)] = []
+    var savedSearchWrites: [(String, String, UInt64)] = []
     var saveFails = false
     var holdSaves = false
     private var heldSaves: [CheckedContinuation<Void, Never>] = []
     func releaseSaves() { heldSaves.forEach { $0.resume() }; heldSaves = [] }
     var heldSaveCount: Int { heldSaves.count }
     func releaseFirstSave() { if !heldSaves.isEmpty { heldSaves.removeFirst().resume() } }
-    func saveSearch(name: String, text: String) async throws {
+    func saveSearch(name: String, text: String, expectedGeneration: UInt64) async throws {
         if holdSaves { await withCheckedContinuation { heldSaves.append($0) } }
         if saveFails { throw BridgeError.unavailable(reason: "sample") }
-        savedSearchWrites.append((name, text))
+        savedSearchWrites.append((name, text, expectedGeneration))
     }
     var extraSaved: [FilterSuggestionRow] = []
     var renames: [(String, String)] = []

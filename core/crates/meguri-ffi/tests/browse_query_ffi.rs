@@ -4,14 +4,16 @@
 //! counts as a job, the column sets, the counts of a selection, and Find
 //! Duplicates as a job.
 use meguri_ffi::{
-    CoreEvent, CoreEventKind, CoreEventListener, JobOutcome,
+    CoreError, CoreEvent, CoreEventKind, CoreEventListener, JobOutcome,
     browse_query::*,
     browse_search::*,
     collection::{self, CollectionLocation, DiskCapacity, DiskSpaceProvider, HostClock},
-    decks::add_deck,
+    decks::{add_deck, all_deck_names},
     notes::{AddNoteRequest, add_note},
     notetypes::{AddNotetypeRequest, NewNotetypeTemplate, add_notetype},
+    review_session::{ReviewUndoScope, ReviewUndoStatus},
     sched_ops::{SchedOperation, SchedTargets, start_sched_op},
+    undo::{peek_redo, peek_undo},
 };
 use std::{
     sync::{Arc, mpsc},
@@ -536,6 +538,7 @@ fn the_cards_notes_control_writes_the_notes_mode() {
 fn save_search_stores_the_run_text_under_its_name() {
     let dir = tempfile::tempdir().unwrap();
     let _core = open(&dir);
+    let generation = all_deck_names().unwrap().generation;
     let saved = || {
         filter_suggestions(FilterQuery::default(), 0, Some(FilterSection::SavedSearches), Vec::new(), labels())
             .unwrap()
@@ -546,10 +549,35 @@ fn save_search_stores_the_run_text_under_its_name() {
             })
             .collect::<Vec<_>>()
     };
-    assert!(save_browser_search("Velt".into(), "tag:velt is:due".into()).unwrap().written);
+    assert!(save_browser_search("Velt".into(), "tag:velt is:due".into(), generation).unwrap().written);
     assert_eq!(saved(), vec![("Velt".to_owned(), "tag:velt is:due".to_owned())]);
-    assert!(!save_browser_search("Velt".into(), "tag:velt is:due".into()).unwrap().written);
-    assert!(save_browser_search("Velt".into(), "is:new".into()).unwrap().written);
+    assert!(!save_browser_search("Velt".into(), "tag:velt is:due".into(), generation).unwrap().written);
+    assert!(save_browser_search("Velt".into(), "is:new".into(), generation).unwrap().written);
     assert_eq!(saved(), vec![("Velt".to_owned(), "is:new".to_owned())]);
-    assert!(save_browser_search(String::new(), "is:new".into()).is_err());
+    assert!(save_browser_search(String::new(), "is:new".into(), generation).is_err());
+
+    // A delayed save must not follow the host to a distinct collection,
+    // even when the successor has a saved search with the same name.
+    meguri_ffi::lifecycle::close_collection().unwrap();
+    let successor = tempfile::tempdir().unwrap();
+    let _successor_core = open(&successor);
+    let current = all_deck_names().unwrap().generation;
+    assert_ne!(generation, current);
+    assert!(save_browser_search("Velt".into(), "tag:successor".into(), current).unwrap().written);
+    let before = saved();
+    assert_eq!(before, vec![("Velt".to_owned(), "tag:successor".to_owned())]);
+    let undo = peek_undo(ReviewUndoScope::Global).unwrap();
+    let redo = peek_redo(ReviewUndoScope::Global).unwrap();
+    assert!(matches!(undo, ReviewUndoStatus::Available { .. }));
+    assert!(matches!(
+        save_browser_search("Velt".into(), "is:due".into(), generation),
+        Err(CoreError::StaleGeneration { planned, current: got })
+            if planned == generation && got == current
+    ));
+    assert_eq!(saved(), before);
+    assert_eq!(peek_undo(ReviewUndoScope::Global).unwrap(), undo);
+    assert_eq!(peek_redo(ReviewUndoScope::Global).unwrap(), redo);
+    assert!(save_browser_search("Velt".into(), "is:due".into(), current).unwrap().written);
+    assert_eq!(saved(), vec![("Velt".to_owned(), "is:due".to_owned())]);
+    meguri_ffi::lifecycle::close_collection().unwrap();
 }

@@ -244,7 +244,7 @@ extension TestHooks {
             }
             return rows
         }
-        func saveSearch(name: String, text: String) async throws {}
+        func saveSearch(name: String, text: String, expectedGeneration: UInt64) async throws {}
         func renameSavedSearch(_ old: String, to name: String) async throws {}
         func deleteSavedSearch(_ name: String) async throws {}
         private static let flagLabels = ["Red", "Orange", "Green", "Blue", "Pink", "Turquoise", "Purple"]

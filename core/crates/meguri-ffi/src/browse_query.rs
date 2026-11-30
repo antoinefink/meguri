@@ -14,6 +14,7 @@
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
+use meguri_engine::Generation;
 use meguri_engine::browse::{self as browse, SelectionCounts};
 use meguri_engine::browse::search::{BrowseError, SearchMode};
 use meguri_engine::browser_config::column_sets;
@@ -1023,10 +1024,12 @@ pub fn set_browser_notes_mode(notes: bool) -> Result<BoolMutation, CoreError> {
 /// saved search of that name, as one undoable "Save Search" step. Asking
 /// before a replace is the caller's. `written` is false when that name
 /// already holds that text; an empty name is refused (`empty_name`).
+/// Binds the submission's generation before the engine submits its writer
+/// on that collection handle; a successor collection is refused as stale.
 #[uniffi::export]
-pub fn save_browser_search(name: String, search: String) -> Result<BoolMutation, CoreError> {
+pub fn save_browser_search(name: String, search: String, expected_generation: u64) -> Result<BoolMutation, CoreError> {
     callback::enter("save_browser_search");
-    let collection = runtime::host()?.collection()?;
+    let collection = runtime::host()?.collection_for_generation(Generation(expected_generation))?;
     Ok(meguri_engine::browser_config::save_search(&collection, &name, &search)?.into())
 }
 

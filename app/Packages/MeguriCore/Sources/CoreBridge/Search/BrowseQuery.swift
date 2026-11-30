@@ -735,9 +735,10 @@ public enum CoreBrowseQuery {
     /// run text (T4), stored under `name` as one undoable "Save Search"
     /// step, replacing a saved search of that name (the caller asks first).
     /// `written` is false when that name already holds that text.
-    public static func saveSearch(name: String, search: String) async throws(BridgeError) -> BoolMutation {
+    /// The generation is captured at submission, before run-text conversion.
+    public static func saveSearch(name: String, search: String, expectedGeneration: UInt64) async throws(BridgeError) -> BoolMutation {
         try await InteractiveLane.shared.call(.saveBrowserSearch) {
-            BoolMutation(try saveBrowserSearch(name: name, search: search))
+            BoolMutation(try saveBrowserSearch(name: name, search: search, expectedGeneration: expectedGeneration))
         }
     }
 
