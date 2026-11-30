@@ -433,6 +433,7 @@ public struct MacSettingsView: View {
         guard !query.isEmpty else { return true }
         let terms: String = switch page {
         case .accountSync: SyncText.value("sync.settings.sync.section") + " " + SyncText.value("sync.service.meguri")
+            + " " + SyncText.value("sync.settings.troubleshooting")
         case .backups: String(localized: "Backups", bundle: .module) + " Restore Automatic Retention"
         case .collection: String(localized: "Collection", bundle: .module) + " Import Export"
         case .integrations: "Integrations Connectors Migaku Sentence Mining AnkiConnect"
