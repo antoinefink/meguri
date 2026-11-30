@@ -35,8 +35,11 @@ passed and 12 skipped, with all three scale cases passing
 (`core-test/20261130T151452Z-15339`). The gate stopped during native
 durability when free disk space fell to 3.9 GiB. Native durability then
 passed all 349 tests in a standalone run on the same clean commit
-(`native-durability/20261130T160551Z-35548`). Conformance and the
-remaining Apple and VM jobs still need evidence from this batch.
+(`native-durability/20261130T160551Z-35548`). Standalone T0 conformance
+passed with zero active failures in the macOS and Linux lanes
+(`conformance/20261130T160946Z-36515`). Native UI lint passed
+(`lint-ui/20261130T164537Z-64455`). The remaining Apple and VM matrix
+and the T1 live reference checks still need evidence from this batch.
 
 Deck Options follow-up (aligned scope captions, no Advanced summary, explained Advanced page with All Decks): 7 string tests and 54 model tests passed; the Mac (5 of 5), iPhone (2 of 2) and iPad (3 of 3) Deck Options journeys passed in the test VM, the iPhone one also at the largest text size. The [review log](review-log/deck-options-follow-up-20261129.md) holds the receipts and the help-text corrections; [PR #263](https://github.com/antoinefink/meguri/pull/263) carries the screenshots.
 

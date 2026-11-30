@@ -69,6 +69,16 @@ pub fn all_deck_names() -> Result<DeckNameSnapshot, CoreError> {
     })
 }
 
+/// H6.1 / B7.1: only persisted `did = 1` membership, in the names' generation.
+#[uniffi::export]
+pub fn default_deck_has_cards(generation: u64) -> Result<bool, CoreError> {
+    callback::enter("default_deck_has_cards");
+    let collection = runtime::host()?.collection_for_generation(meguri_engine::Generation(generation))?;
+    let reader = collection.reader(ReaderRole::Query)?;
+    let snapshot = reader.snapshot()?;
+    Ok(snapshot.deck_has_cards(DeckId(1)).map_err(meguri_engine::EngineError::from)?)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct DeckMutation {
     pub summary: MutationSummary,

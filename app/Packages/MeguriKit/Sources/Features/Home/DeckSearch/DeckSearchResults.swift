@@ -166,13 +166,15 @@ private struct DeckSearchReads: ViewModifier {
     let collection: ReviewCollection
     let search: DeckListSearch
     func body(content: Content) -> some View {
-        content
-            .task(id: search.snapshotKey(generation: collection.generation, tree: collection.decks.hashValue)) {
-                await search.loadSnapshot(search.snapshotKey(generation: collection.generation, tree: collection.decks.hashValue),
+        let key = search.snapshotKey(generation: collection.generation, revision: collection.deckSearchRevision)
+        let tree = collection.decks.hashValue
+        return content
+            .task(id: key) {
+                await search.loadSnapshot(key,
                     read: { try await CoreDeckService().allDeckNames() },
-                    defaultHasCards: { !(try await CoreDeckService().studyState(deckID: 1).empty) })
+                    defaultHasCards: { try await CoreDeckService().defaultDeckHasCards(generation: $0) })
             }
-            .onChange(of: collection.decks.hashValue, initial: true) { _, tree in search.deckTreeChanged(tree) }
+            .onChange(of: tree, initial: true) { _, tree in search.deckTreeChanged(tree) }
             .task(id: search.nameCheckKey(generation: collection.generation)) {
                 await search.checkName(search.nameCheckKey(generation: collection.generation)) {
                     try await CoreDeckService().matchDeckName(name: $0)

@@ -449,6 +449,8 @@ fn exported_open_counts_review_close_reopen_upgrade_and_races() {
     verify_imported_sentinels(&location, persisted.1);
     #[cfg(feature = "test-hooks")]
     all_deck_name_projection_regressions(&rx, &mut events);
+    #[cfg(feature = "test-hooks")]
+    default_deck_membership_regressions(&rx, &mut events);
     deck_export_replacement_regression(&rx, &mut events);
     assert!(
         events.windows(2).all(|e| e[0].seq < e[1].seq),
@@ -519,6 +521,94 @@ fn deck_export_replacement_regression(rx: &mpsc::Receiver<CoreEvent>, events: &m
         events.extend(more);
         assert_eq!(outcome, JobOutcome::Succeeded);
     }
+    lifecycle::close_collection().unwrap();
+}
+
+#[cfg(feature = "test-hooks")]
+fn default_deck_membership_regressions(rx: &mpsc::Receiver<CoreEvent>, events: &mut Vec<CoreEvent>) {
+    use meguri_engine::decks::filtered::{self, Definition};
+    use meguri_ffi::decks::{all_deck_names, default_deck_has_cards};
+    use meguri_model::{card::CardQueue, ids::DeckId};
+
+    let dir = tempfile::tempdir().unwrap();
+    let location = self::location(dir.path());
+    meguri_engine::bootstrap::create(
+        &Path::new(&location.collection_directory).join("collection.anki2"),
+        &FixedClock::new(NOW, UtcOffset::UTC),
+        &SeededRandom::new(37),
+    )
+    .unwrap();
+    let job = collection::start_open(location, Arc::new(Clock), Arc::new(Space), 37).unwrap();
+    let (outcome, more) = finish(rx, job.id);
+    events.extend(more);
+    assert_eq!(outcome, JobOutcome::Succeeded);
+    let c = meguri_ffi::test_hooks::collection_for_testing().unwrap();
+    let child = meguri_engine::decks::add(&c, "Default::Child".into()).unwrap().value.id;
+    let nt = {
+        let reader = c.reader(ReaderRole::Query).unwrap();
+        meguri_engine::notetypes::read::by_name(&*reader, "Basic").unwrap().unwrap().id
+    };
+    let card = meguri_engine::notes::add(
+        &c,
+        meguri_engine::notes::AddNote {
+            notetype_id: nt,
+            fields: vec!["Synthetic membership front".into(), "Synthetic membership back".into()],
+            tags: vec![],
+            deck_id: child,
+            guid: None,
+            update_add_defaults: false,
+        },
+        OpSource::UserUndoable,
+    )
+    .unwrap().value.cards[0];
+    let names = all_deck_names().unwrap();
+    let generation = names.generation;
+    assert!(names.decks.iter().any(|d| d.id == 1));
+    assert!(!default_deck_has_cards(generation).unwrap(), "a child card is not did=1");
+    assert!(!deck_tree::deck_study_state(1).unwrap().empty, "the old aggregate includes children");
+
+    c.run(OpSpec::named("membership fixture move to Default", OpSource::Maintenance), move |ctx| {
+        let mut row = ctx.scope().card(card)?.unwrap();
+        row.deck_id = DeckId(1);
+        ctx.scope().put(&row)?;
+        Ok(())
+    }).unwrap();
+    assert!(default_deck_has_cards(generation).unwrap());
+    // Construct the filtered placement through the normal engine operation.
+    let filtered = filtered::save(&c, None, Definition { name: "Cram".into(), ..Definition::default() }, false).unwrap().value;
+    {
+        let reader = c.reader(ReaderRole::Query).unwrap();
+        let row = reader.card(card).unwrap().unwrap();
+        assert_eq!((row.deck_id, row.original_deck_id), (filtered, DeckId(1)));
+    }
+    assert!(!default_deck_has_cards(generation).unwrap(), "odid=1 is not did=1");
+    assert!(!deck_tree::deck_study_state(1).unwrap().empty, "the old aggregate includes original placement");
+    filtered::empty(&c, filtered).unwrap();
+    assert!(default_deck_has_cards(generation).unwrap(), "actual did=1 is listed");
+
+    c.run(OpSpec::named("membership fixture suspended child", OpSource::Maintenance), move |ctx| {
+        let mut row = ctx.scope().card(card)?.unwrap();
+        row.queue = CardQueue::Suspended;
+        row.deck_id = child;
+        ctx.scope().put(&row)?;
+        Ok(())
+    }).unwrap();
+    let before = deck_tree::deck_tree_with_counts().unwrap();
+    assert!(!default_deck_has_cards(generation).unwrap());
+    c.run(OpSpec::named("membership fixture suspended move", OpSource::Maintenance), move |ctx| {
+        let mut row = ctx.scope().card(card)?.unwrap();
+        row.deck_id = DeckId(1);
+        ctx.scope().put(&row)?;
+        Ok(())
+    }).unwrap();
+    assert_eq!(deck_tree::deck_tree_with_counts().unwrap(), before, "membership changes without a counted-tree change");
+    let seq = c.last_seq();
+    assert!(default_deck_has_cards(generation).unwrap(), "suspended cards still have exact membership");
+    assert_eq!(c.last_seq(), seq, "the direct read does not publish changes");
+    assert_eq!(
+        default_deck_has_cards(generation + 1).unwrap_err(),
+        CoreError::StaleGeneration { planned: generation + 1, current: generation },
+    );
     lifecycle::close_collection().unwrap();
 }
 

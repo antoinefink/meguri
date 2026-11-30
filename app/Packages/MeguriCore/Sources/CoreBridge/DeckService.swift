@@ -89,6 +89,10 @@ public actor CoreDeckService: DeckService {
     public func allDeckNames() async throws(BridgeError) -> DeckNameSnapshot {
         try await QueryLane.shared.call(.allDeckNames) { DeckNameSnapshot(try MeguriCoreBindings.allDeckNames()) }
     }
+    /// H6.1 / B7.1: exact `did` membership, scoped to the deck names already read.
+    public func defaultDeckHasCards(generation: UInt64) async throws(BridgeError) -> Bool {
+        try await QueryLane.shared.call(.defaultDeckHasCards) { try MeguriCoreBindings.defaultDeckHasCards(generation: generation) }
+    }
     public func matchDeckName(name: String) async throws(BridgeError) -> DeckNameMatch {
         try await QueryLane.shared.call(.matchDeckName) { DeckNameMatch(try MeguriCoreBindings.matchDeckName(name: name)) }
     }

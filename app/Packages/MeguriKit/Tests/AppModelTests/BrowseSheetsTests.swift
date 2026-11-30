@@ -34,6 +34,32 @@ import Testing
 
     // MARK: Change Deck
 
+    @Test func changeDeckMembershipUsesTheNamesGenerationAndKeepsTheFailureFallback() async throws {
+        let (model, _, reads) = try await browse()
+        reads.namesGeneration = 37
+        await select(model, [0])
+        // Empty exact membership keeps normal destinations and excludes filtered targets.
+        let omitted = try await open(.changeDeck, model)
+        await until { omitted.decks != nil }
+        #expect(reads.membershipGenerations == [37])
+        #expect(omitted.deckRows.map(\.id) == [2, 3, 5])
+        omitted.cancel()
+
+        reads.hasDefaultCards = true
+        let listed = try await open(.changeDeck, model)
+        await until { listed.decks != nil }
+        #expect(listed.deckRows.map(\.id) == [1, 2, 3, 5])
+        listed.cancel()
+
+        reads.membershipFails = true
+        let fallback = try await open(.changeDeck, model)
+        await until { fallback.decks != nil }
+        #expect(reads.membershipGenerations == [37, 37, 37])
+        #expect(fallback.deckRows.map(\.id) == [1, 2, 3, 5])
+        #expect(!fallback.deckReadFailed, "A failed membership read keeps Default available after names succeeded")
+        fallback.cancel()
+    }
+
     @Test func changeDeckListsNormalDecksMarksTheCurrentOneAndCreatesFromTheTypedName() async throws {
         let (model, session, reads) = try await browse()
         var steps: [String] = []
@@ -356,6 +382,10 @@ import Testing
 /// The sheets' reads, scripted: decks 1 Default, 2 Lang, 3 Lang::Spanish,
 /// 4 Cram (filtered) and 5 Zeta; the default deck holds no card.
 @MainActor final class FakeSheetReads: BrowseSheetReads {
+    var namesGeneration: UInt64 = 1
+    var hasDefaultCards = false
+    var membershipFails = false
+    private(set) var membershipGenerations: [UInt64] = []
     var defaults = BrowseSheetDefaults(setDueDays: "0", restorePosition: true, resetCounts: false)
     /// `sheetDefaults()` waits for `releaseDefaults()`.
     var holdDefaults = false
@@ -370,7 +400,7 @@ import Testing
     private(set) var matched: [String] = []
 
     func deckNames() async throws -> DeckNameSnapshot {
-        DeckNameSnapshot(generation: 1, decks: [
+        DeckNameSnapshot(generation: namesGeneration, decks: [
             DeckNameEntry(id: 1, fullName: "Default", filtered: false),
             DeckNameEntry(id: 2, fullName: "Lang", filtered: false),
             DeckNameEntry(id: 3, fullName: "Lang::Spanish", filtered: false),
@@ -385,7 +415,11 @@ import Testing
         return DeckNameMatch(generation: 1, deck: found.map { DeckNameEntry(id: 3, fullName: $0, filtered: false) })
     }
 
-    func defaultDeckHasCards() async throws -> Bool { false }
+    func defaultDeckHasCards(generation: UInt64) async throws -> Bool {
+        membershipGenerations.append(generation)
+        if membershipFails { throw BridgeError.cancelled }
+        return hasDefaultCards
+    }
     /// U277: the note types' fields the field menus list.
     var types: [Int64: BrowseNotetypeFields] = [
         8: BrowseNotetypeFields(id: 8, name: "Basic", fields: ["Front", "Back"], sortField: 0),

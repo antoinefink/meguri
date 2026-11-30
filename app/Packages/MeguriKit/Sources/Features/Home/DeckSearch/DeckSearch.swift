@@ -154,8 +154,8 @@ public final class DeckListSearch {
 
     public struct SnapshotKey: Hashable, Sendable {
         public let generation: UInt64
-        /// Changes whenever the deck tree does, so a write is searched at once.
-        public let tree: Int
+        /// Persisted card/deck changes, including those invisible in the counted tree.
+        public let revision: UInt64
         public let attempt: UInt64
     }
     public private(set) var snapshot: DeckNameSnapshot?
@@ -169,8 +169,8 @@ public final class DeckListSearch {
     /// pending (a cancelled view's) can neither clear nor replace a newer one.
     private var loadToken: UInt64 = 0
 
-    public func snapshotKey(generation: UInt64, tree: Int) -> SnapshotKey {
-        SnapshotKey(generation: generation, tree: tree, attempt: snapshotAttempt)
+    public func snapshotKey(generation: UInt64, revision: UInt64) -> SnapshotKey {
+        SnapshotKey(generation: generation, revision: revision, attempt: snapshotAttempt)
     }
     /// The entries of a snapshot of this generation; nil until one is read.
     public func entries(generation: UInt64) -> [DeckNameEntry]? {
@@ -180,7 +180,7 @@ public final class DeckListSearch {
     /// Reads every deck record (D17); a result for an older key is dropped,
     /// and one of another generation counts as a failed read.
     public func loadSnapshot(_ key: SnapshotKey, read: @MainActor () async throws -> DeckNameSnapshot,
-                             defaultHasCards: @MainActor () async throws -> Bool) async {
+                             defaultHasCards: @MainActor (UInt64) async throws -> Bool) async {
         guard loadedKey != key else { return }
         loadToken &+= 1
         let token = loadToken
@@ -188,7 +188,8 @@ public final class DeckListSearch {
         let outcome: Result<(DeckNameSnapshot, Bool), any Error>
         do {
             let result = try await read()
-            let listed = result.decks.contains { $0.id == 1 } ? try await defaultHasCards() : false
+            let listed = result.generation == key.generation && result.decks.contains { $0.id == 1 }
+                ? try await defaultHasCards(key.generation) : false
             outcome = .success((result, listed))
         } catch {
             outcome = .failure(error)

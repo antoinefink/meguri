@@ -1,3 +1,4 @@
+import AppModel
 import CoreBridge
 import Testing
 @testable import Home
@@ -135,62 +136,116 @@ import Testing
         #expect(!search.offersCreate(generation: 11), "A cleared and retyped field reads again")
     }
 
-    @Test func theSnapshotIsReadPerGenerationAndTreeAndFollowsTheDefaultRule() async {
+    @Test func theSnapshotIsReadPerGenerationAndRevisionAndFollowsTheDefaultRule() async {
         let search = DeckListSearch()
-        let key = search.snapshotKey(generation: 11, tree: 1)
+        let key = search.snapshotKey(generation: 11, revision: 1)
         #expect(search.entries(generation: 11) == nil)
         await search.loadSnapshot(key, read: { DeckNameSnapshot(generation: 11, decks: self.entries) },
-            defaultHasCards: { Issue.record("No id 1 in the snapshot: no read"); return true })
+            defaultHasCards: { _ in Issue.record("No id 1 in the snapshot: no read"); return true })
         #expect(search.entries(generation: 11)?.count == 5 && !search.listsDefault)
         #expect(search.entries(generation: 12) == nil)
         // A snapshot of another generation counts as a failed read.
-        await search.loadSnapshot(search.snapshotKey(generation: 12, tree: 1),
-            read: { DeckNameSnapshot(generation: 11, decks: self.entries) }, defaultHasCards: { false })
+        await search.loadSnapshot(search.snapshotKey(generation: 12, revision: 1),
+            read: { DeckNameSnapshot(generation: 11, decks: self.entries) }, defaultHasCards: { _ in false })
         #expect(search.snapshotFailed && search.entries(generation: 12) == nil)
         let withDefault = [DeckNameEntry(id: 1, fullName: "Default", filtered: false)] + entries
-        await search.loadSnapshot(search.snapshotKey(generation: 12, tree: 2),
-            read: { DeckNameSnapshot(generation: 12, decks: withDefault) }, defaultHasCards: { true })
+        await search.loadSnapshot(search.snapshotKey(generation: 12, revision: 2),
+            read: { DeckNameSnapshot(generation: 12, decks: withDefault) }, defaultHasCards: { _ in true })
         #expect(!search.snapshotFailed && search.listsDefault && search.entries(generation: 12)?.first?.id == 1)
     }
 }
 
 
 extension DeckSearchHighlightTests {
+    @Test func retainedSearchRefreshesMembershipAtANewRevisionWithTheSameTreeAndGeneration() async throws {
+        let navigation = AppNavigation()
+        let search = navigation.featureState(DeckListSearch.self) { DeckListSearch() }
+        let names = [DeckNameEntry(id: 9, fullName: "Cram", filtered: true),
+                     DeckNameEntry(id: 1, fullName: "Default", filtered: false),
+                     DeckNameEntry(id: 2, fullName: "Default::Child", filtered: false)]
+        let snapshot = DeckNameSnapshot(generation: 11, decks: names)
+        search.text = "Default"
+        search.presented = true
+        search.deckTreeChanged(17)
+        await search.checkName(search.nameCheckKey(generation: 11)) { _ in
+            DeckNameMatch(generation: 11, deck: names[1])
+        }
+        let nameKey = search.nameCheckKey(generation: 11)
+        var reads = 0
+        let read: @MainActor () async throws -> DeckNameSnapshot = { reads += 1; return snapshot }
+        let firstKey = search.snapshotKey(generation: 11, revision: 0)
+        await search.loadSnapshot(firstKey, read: read, defaultHasCards: {
+            #expect($0 == 11)
+            return false
+        })
+        #expect(!search.listsDefault)
+        #expect(DeckSearch(entries: names, listsDefault: search.listsDefault, query: "Default").matches.map(\.id) == [2])
+        search.presented = false
+
+        // A suspended card moves from Default::Child into Default. Both deck
+        // records and their zero counts stay the same; the change version advances.
+        let retained = navigation.featureState(DeckListSearch.self) { DeckListSearch() }
+        #expect(retained === search)
+        retained.presented = true
+        retained.deckTreeChanged(17)
+        let changedKey = retained.snapshotKey(generation: 11, revision: 1)
+        #expect(changedKey != firstKey)
+        await retained.loadSnapshot(changedKey, read: read, defaultHasCards: {
+            #expect($0 == 11)
+            return true
+        })
+        #expect(reads == 2 && retained.listsDefault)
+        let entries = try #require(retained.entries(generation: 11))
+        #expect(DeckSearch(entries: entries, listsDefault: retained.listsDefault, query: "a").matches.map(\.id) == [9, 1, 2])
+        #expect(retained.nameCheckKey(generation: 11) == nameKey, "Membership changes do not invalidate D18")
+        // A count/day refresh with no persisted card/deck change keeps the key read.
+        await retained.loadSnapshot(changedKey, read: read, defaultHasCards: { _ in true })
+        #expect(reads == 2)
+    }
+
+    @Test func anotherNamesGenerationNeverRequestsMembership() async {
+        let search = DeckListSearch()
+        await search.loadSnapshot(search.snapshotKey(generation: 11, revision: 0),
+            read: { DeckNameSnapshot(generation: 12, decks: [DeckNameEntry(id: 1, fullName: "Default", filtered: false)]) },
+            defaultHasCards: { _ in Issue.record("Mismatching names cannot request membership"); return true })
+        #expect(search.snapshotFailed && search.entries(generation: 11) == nil)
+    }
+
     @Test func aCancelledReadLetsTheNextViewReadTheSameKey() async {
         let search = DeckListSearch(), gate = Gate()
-        let key = search.snapshotKey(generation: 11, tree: 1)
+        let key = search.snapshotKey(generation: 11, revision: 1)
         var reads = 0
         let first = Task {
             await search.loadSnapshot(key, read: { reads += 1; await gate.wait(); return DeckNameSnapshot(generation: 11, decks: []) },
-                defaultHasCards: { false })
+                defaultHasCards: { _ in false })
         }
         await gate.entered()
         first.cancel(); gate.open(); await first.value
         #expect(search.entries(generation: 11) == nil, "A cancelled read publishes nothing")
         await search.loadSnapshot(key, read: { reads += 1; return DeckNameSnapshot(generation: 11, decks: []) },
-            defaultHasCards: { false })
+            defaultHasCards: { _ in false })
         #expect(reads == 2 && search.entries(generation: 11) != nil)
     }
 
     @Test func aReplacementViewReadsWhileTheCancelledReadIsStillPending() async {
         let search = DeckListSearch(), gate = Gate()
-        let key = search.snapshotKey(generation: 11, tree: 1)
+        let key = search.snapshotKey(generation: 11, revision: 1)
         let stale = [DeckNameEntry(id: 11, fullName: "QZ80", filtered: false)]
         let fresh = [DeckNameEntry(id: 11, fullName: "QZ81", filtered: false)]
         let first = Task {
             await search.loadSnapshot(key, read: { await gate.wait(); return DeckNameSnapshot(generation: 11, decks: stale) },
-                defaultHasCards: { false })
+                defaultHasCards: { _ in false })
         }
         await gate.entered()
         first.cancel()
         // The replacement view starts before the first read ends.
-        await search.loadSnapshot(key, read: { DeckNameSnapshot(generation: 11, decks: fresh) }, defaultHasCards: { false })
+        await search.loadSnapshot(key, read: { DeckNameSnapshot(generation: 11, decks: fresh) }, defaultHasCards: { _ in false })
         #expect(search.entries(generation: 11) == fresh)
         gate.open(); await first.value
         #expect(search.entries(generation: 11) == fresh && !search.snapshotFailed, "The older read changes nothing")
         var reads = 0
         await search.loadSnapshot(key, read: { reads += 1; return DeckNameSnapshot(generation: 11, decks: []) },
-            defaultHasCards: { false })
+            defaultHasCards: { _ in false })
         #expect(reads == 0, "The key stays read")
     }
 
@@ -198,14 +253,14 @@ extension DeckSearchHighlightTests {
         let search = DeckListSearch()
         let old = [DeckNameEntry(id: 11, fullName: "QZ67", filtered: false)]
         let new = [DeckNameEntry(id: 11, fullName: "QZ68", filtered: false)]
-        await search.loadSnapshot(search.snapshotKey(generation: 11, tree: 1),
-            read: { DeckNameSnapshot(generation: 11, decks: old) }, defaultHasCards: { false })
-        await search.loadSnapshot(search.snapshotKey(generation: 11, tree: 2),
-            read: { throw BridgeError.cancelled }, defaultHasCards: { false })
+        await search.loadSnapshot(search.snapshotKey(generation: 11, revision: 1),
+            read: { DeckNameSnapshot(generation: 11, decks: old) }, defaultHasCards: { _ in false })
+        await search.loadSnapshot(search.snapshotKey(generation: 11, revision: 2),
+            read: { throw BridgeError.cancelled }, defaultHasCards: { _ in false })
         #expect(search.snapshotFailed && search.entries(generation: 11) == old, "The error shows with the older results")
         search.retrySnapshot()
-        await search.loadSnapshot(search.snapshotKey(generation: 11, tree: 2),
-            read: { DeckNameSnapshot(generation: 11, decks: new) }, defaultHasCards: { false })
+        await search.loadSnapshot(search.snapshotKey(generation: 11, revision: 2),
+            read: { DeckNameSnapshot(generation: 11, decks: new) }, defaultHasCards: { _ in false })
         #expect(!search.snapshotFailed && search.entries(generation: 11) == new)
     }
 
