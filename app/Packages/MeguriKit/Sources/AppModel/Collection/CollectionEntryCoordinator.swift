@@ -167,7 +167,10 @@ public final class CollectionEntryCoordinator {
                 guard await owner.finishEntryActivation(candidateActive: true) else {
                     throw CollectionEntryFailure(after: activated, issue: .core(.unavailable(reason: "Native host setup could not finish")))
                 }
-                if expected == revision { stage = .awaitingFile; selectedSource = nil }
+                if expected == revision {
+                    stage = .awaitingFile; selectedSource = nil
+                    endSourceHold()
+                }
             } catch {
                 if let media = actualPrepared.value.withLock({ $0 }) {
                     preparedMedia = media; owner.configuration.nativeReviewInput?.prepared(media)
@@ -218,6 +221,7 @@ public final class CollectionEntryCoordinator {
     }
     public func continueAfterActivation() async {
         guard canContinueRecovery, let owner else { return }
+        let expected = revision
         do { try await owner.drainEntryActivation() }
         catch {
             message = "The new collection remains active. Quit and reopen Meguri to finish recovery. Any pre-import safety backup remains available."
@@ -225,8 +229,12 @@ public final class CollectionEntryCoordinator {
         }
         let recoveryFinished = await owner.finishEntryActivation(candidateActive: true)
         if recoveryFinished {
+            // Another continuation may have finished during host setup and
+            // allowed a new input. Only end this recovery's source hold.
+            guard expected == revision else { return }
             self.recoveryFinished = true; message = "The new collection is available. Retained import details are shown below."
             stage = .awaitingFile; selectedSource = nil
+            endSourceHold()
         } else {
             try? owner.beginEntryActivation()
             owner.navigation.present(.collectionEntry)
