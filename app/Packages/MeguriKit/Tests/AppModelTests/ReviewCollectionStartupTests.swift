@@ -14,6 +14,86 @@ import Testing
 // Owns the process's real collection; run this suite with a focused selector.
 @MainActor
 @Suite(.serialized) struct ReviewCollectionStartupTests {
+    @Test(.timeLimit(.minutes(1))) func predecessorOpenTransitionsCannotOverwritePublishedReadyDuringStartup() async throws {
+        let fixture = try StartupActivityFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let owner = fixture.owner
+        defer { owner.startupStep = nil }
+        var publishedGeneration: UInt64?
+        owner.startupStep = { step in
+            guard step == "ready" else { return }
+            let current = owner.generation
+            publishedGeneration = current
+            #expect(current > 0)
+            guard current > 0 else { return }
+            let ready = CollectionLifecycle.ready(generation: current)
+            #expect(owner.state == .ready)
+            #expect(owner.lifecycle == ready)
+            // The snapshot is published, but openCollection still owns startup.
+            #expect(!owner.browseReadable)
+            let predecessor = current - 1
+            let transitions: [CollectionLifecycle] = [.opening, .upgrading(from: 18, step: 1)]
+            for (index, transition) in transitions.enumerated() {
+                #expect(owner.state == .ready)
+                #expect(owner.lifecycle == ready)
+                #expect(owner.generation == current)
+                owner.receive(CoreEvent(seq: UInt64(index + 1), generation: predecessor, kind: .lifecycle(transition)))
+                #expect(owner.state == .ready, "Obsolete \(transition) overwrote published Ready")
+                #expect(owner.lifecycle == ready)
+                #expect(owner.generation == current)
+            }
+            owner.receive(CoreEvent(seq: 3, generation: current, kind: .lifecycle(ready)))
+            #expect(owner.state == .ready)
+            #expect(owner.lifecycle == ready)
+            #expect(owner.generation == current)
+            #expect(!owner.browseReadable)
+        }
+        do {
+            await owner.start()
+            let current = try #require(publishedGeneration)
+            #expect(owner.state == .ready)
+            #expect(owner.lifecycle == .ready(generation: current))
+            #expect(owner.generation == current)
+            #expect(owner.deckTreeGeneration == current)
+            #expect(owner.browseReadable)
+            try #require(await owner.close())
+            #expect(try await CoreCollectionService().lifecycle() == .noCollection)
+        } catch {
+            #expect(await owner.close())
+            #expect(try await CoreCollectionService().lifecycle() == .noCollection)
+            throw error
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [CollectionLifecycle.opening, .upgrading(from: 18, step: 1)])
+    func sameGenerationOpenTransitionStillInvalidatesReady(transition: CollectionLifecycle) async throws {
+        let fixture = try StartupActivityFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let owner = fixture.owner
+        do {
+            await owner.start()
+            try #require(owner.state == .ready && owner.browseReadable)
+            let current = owner.generation
+            try #require(current > 0)
+            try #require(owner.lifecycle == .ready(generation: current))
+            owner.receive(CoreEvent(seq: 1, generation: current, kind: .lifecycle(transition)))
+            #expect(owner.state == .loading)
+            #expect(owner.lifecycle == transition)
+            #expect(owner.generation == current)
+            #expect(!owner.browseReadable)
+            owner.receive(CoreEvent(seq: 2, generation: current, kind: .lifecycle(.ready(generation: current))))
+            #expect(owner.state == .ready)
+            #expect(owner.lifecycle == .ready(generation: current))
+            #expect(owner.generation == current && owner.browseReadable)
+            try #require(await owner.close())
+            #expect(try await CoreCollectionService().lifecycle() == .noCollection)
+        } catch {
+            #expect(await owner.close())
+            #expect(try await CoreCollectionService().lifecycle() == .noCollection)
+            throw error
+        }
+    }
+
     @Test func providerHandoffRefusesAnActiveRealReviewWithoutWaitingForNetwork() async throws {
         try await withStartupActivityOwner { fixture, _ in
             let suffix = UUID().uuidString

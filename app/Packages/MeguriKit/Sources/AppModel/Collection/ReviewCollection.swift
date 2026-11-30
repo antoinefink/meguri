@@ -1734,6 +1734,13 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         case .maintenanceDeadline(let at):
             if event.generation == generation { backupTrigger.event(deadline: at) }
         case .lifecycle(let value):
+            switch value {
+            case .opening, .upgrading:
+                // A Ready snapshot may publish the new generation before fanout
+                // delivers the predecessor's queued open transitions.
+                guard event.generation >= generation else { return }
+            default: break
+            }
             receiveLifecycle(value)
         case .available:
             #if os(macOS)

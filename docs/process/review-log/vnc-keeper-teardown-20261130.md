@@ -15,9 +15,13 @@ watchdog reports the remaining paths.
 - The same control passed with the repair in
   `selftest/20261130T200720Z-36388`.
 
-The full VNC fixture run and hosted shard are pending. The
-[verification register](../verification-status.md) records the separate
-startup failure from the clean MeguriKit rerun.
+The full VNC fixture passed on clean `e7d4c05df` in
+`selftest/20261130T201008Z-46457`. The original VNC shard passed on
+GitHub. The failed-job rerun passed the full workflow at the same head.
+[Exact hosted rerun](https://github.com/antoinefink/meguri/actions/runs/46503229134/attempts/2)
+
+The [verification register](../verification-status.md) records the
+separate startup failure from the clean MeguriKit rerun.
 
 A separate Codex review approved the source and found only public data
 in the test file and role record. The filtered export
