@@ -22,6 +22,15 @@ media, hold-back and Meguri Sync requirements remain active.
 
 **Integration status: failed.** No current passing full gate is established.
 
+**2026-11-30 cumulative Swift fixtures:** The T0-selected MeguriKit run
+at `40fb870e20954e07711919cf6e63eab1599167ad` against
+`981cea5ef74035816f02ab29b3ec8e300912f40f` ran 1,283 tests and found two
+failures. Parent `gate/20261130T191936Z-76278`, child
+`swift-test/20261130T191938Z-76933`. After the test-only repairs,
+58 focused tests passed on the working tree in
+`swift-test/20261130T193911Z-92862`. The clean package rerun and full
+integration gate remain pending. [Review and receipts](review-log/cumulative-swift-fixtures-20261130.md).
+
 **2026-11-30 FieldEditor Add-to-Study fixture:** The inherited isolated
 `preparedAddDraftFlushFeedsOneDurableU27WriteAndExistingStudy` test now
 passes after installing its fake reviewer before warmup. The
@@ -144,6 +153,9 @@ See [the repair rule](merge.md#failure-register).
 
 | Check group | State and evidence | Next check |
 |---|---|---|
+| Settings page list (inherited, 2026-11-30) | `ManualTransferSettingsTests.ankiServerStaysOutOfSettingsUnlessATestAsksForIt` failed in cumulative child `swift-test/20261130T191938Z-76933` on exact `40fb870e20954e07711919cf6e63eab1599167ad` and again alone in `swift-test/20261130T193326Z-86481`. Device Backups commit `60d0b32d7` already added Backups after Collection; N11.4 requires it on every platform and Integrations on Mac only. The repair adds `.backups` in that position to both exact ordered expectations and keeps the hidden Anki Server assertion. | Passed in focused working-tree run `swift-test/20261130T193911Z-92862`. Rerun MeguriKit on the clean repaired head. |
+| Import progress presentation (inherited, 2026-11-30) | `DeckImportModelTests.aFastInspectShowsNoProgressAndASlowOneDoes` failed at original line 368 in cumulative child `swift-test/20261130T191938Z-76933` on exact `40fb870e20954e07711919cf6e63eab1599167ad`. It passed unchanged alone in `swift-test/20261130T193354Z-88222`. The 120 ms sleep runs alongside the reveal task, whose own 30 ms delay starts when scheduled. The repair waits at most five seconds with `ContinuousClock` for `host.deckImportSheetShown`; it keeps the real delay, all assertions and the inspection gate's release order. | Passed in focused working-tree run `swift-test/20261130T193911Z-92862`. Rerun MeguriKit on the clean repaired head. |
+| VNC scheduler temporary-directory cleanup (inherited, 2026-11-30) | Separate from the earlier lease diagnostic repair below. Post-merge [Linux selftest shard 6](https://github.com/antoinefink/meguri/actions/runs/46492263204/job/142107953599) failed on exact `e40843743038a4796b22da391e0b9d3980547237`: scheduler `TemporaryDirectory` cleanup reported errno 39 while its detached lease keeper could still write. The unchanged exact case passed alone through synthetic wrapper `selftest/20261130T193307Z-85967`. | Separate fixture repair pending; the isolated pass does not clear the hosted failure. No VNC changes in this Swift repair. |
 | VNC scheduler lease fixture (2026-11-30) | [Master selftest shard 6](https://github.com/antoinefink/meguri/actions/runs/46371061344/job/141687873115) failed on `a85f35bb5`. A slow first scan reproduced the missing diagnostic. The full VNC suite passed locally and with [PR #272](https://github.com/antoinefink/meguri/pull/272). [Master shard 6](https://github.com/antoinefink/meguri/actions/runs/46377303567/job/141707887528) passed all 202 cases on `e65200825`. [Review and receipts](review-log/master-ci-vm-lease-20261130.md). | Verified on master. |
 | Host lease handoff fixture (2026-11-30) | [Master selftest shard 1](https://github.com/antoinefink/meguri/actions/runs/46377303567/job/141707887583) failed on `e65200825`. A delayed fake build reproduced the missing host-lease queue message. The fixture now waits for the exact holder and waiter messages with a watchdog. [Review and receipts](review-log/master-ci-host-lease-20261130.md). | Verify the hosted PR and master runs. |
 | `TouchTagsUITests` expects no Browse tab (inherited, found 2026-11-29, PR #268) | Fails on iPhone in the test VM: 2 failed, 1 skipped. `testTabSettingsDeletesParentKeepsSiblingAndUndoes` and `testNativeSwipeDeletesOnlyTheNamedLeafAndUndoReloads` stop at `XCTAssertFalse(app.tabBars.buttons["Browse"].exists, "This journey never opens Browse")`. The iPhone tab bar has had a Browse tab since N25.1. The failures are identical on master `b8ac993ff` (`ui-test/20261129T201946Z-80623`) and on PR #268's branch (`ui-test/20261129T200611Z-57956`). | Update the assertion to what the journey means under N25.1 (Browse is not opened, e.g. its tab is not selected), then re-run the suite on iPhone and iPad. |

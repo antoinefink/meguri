@@ -364,7 +364,10 @@ private func confirmation(_ token: UInt64, reasons: [DeckImportStructuralReason]
         model.progressDelay = .milliseconds(30)
         #expect(model.begin(file))
         #expect(!host.deckImportSheetShown && !model.progressVisible)
-        try await Task.sleep(for: .milliseconds(120))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !host.deckImportSheetShown, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(host.deckImportSheetShown && model.progressVisible && model.step == .inspecting)
         gate.release()
         await model.waitForWork()
