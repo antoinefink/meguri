@@ -48,6 +48,7 @@ extension EventTests {
             #expect(tree.nodes.first?.counts == CoreBridge.ReviewCounts(new: 0, learning: 0, review: 0))
             #expect(tree.nextChangeAt == 1_894_766_400)
             #expect(try await decks.studyState(deckID: 1).empty)
+            #expect(!(try await decks.defaultDeckHasCards(generation: first)))
             #expect(try await decks.descriptionHTML(deckID: 1) == "")
             _ = try await decks.renameDeck(id: 1, name: "Personal")
             let child = try await decks.addDeck(name: "日本語::子")
@@ -80,6 +81,10 @@ extension EventTests {
             #expect(reopenedNames.generation == first + 1)
             #expect(reopenedNames.decks == names.decks)
             #expect(names.generation == first)
+            await #expect(throws: BridgeError.staleGeneration(planned: first, current: first + 1)) {
+                try await decks.defaultDeckHasCards(generation: names.generation)
+            }
+            #expect(!(try await decks.defaultDeckHasCards(generation: reopenedNames.generation)))
             try await service.close()
             // Drain through the final close before another serialized test can
             // replace the listener or consume this process-wide stream.

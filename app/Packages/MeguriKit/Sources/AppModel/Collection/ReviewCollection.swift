@@ -37,6 +37,10 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     /// Changes when tree values change, including disclosure writes. Consumers can
     /// observe its identity without comparing every node on each navigation event.
     public private(set) var deckTreeVersion: UInt64 = 0
+    /// Persisted deck names and exact card placement can change without changing
+    /// the counted tree (for example, a suspended card moved into Default).
+    /// Count/day refreshes alone do not invalidate the retained search snapshot.
+    public private(set) var deckSearchRevision: UInt64 = 0
     /// Page content may belong to a deck intentionally absent from the tree.
     public struct DeckPageDetail: Sendable, Hashable {
         public let id: Int64
@@ -1746,6 +1750,9 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             // Day values (Due Today, Added in Last 7 Days) count another day now.
             browseOwner?.dayChanged()
         case .changes(let changes):
+            if event.generation == generation, changes.wholeCollection || !changes.cards.isEmpty || !changes.decks.isEmpty {
+                deckSearchRevision &+= 1
+            }
             refreshCounts()
             // Any change, a sync's or an options save included, may move the first card;
             // new or removed media make a prepared page's resources stale (R1813).

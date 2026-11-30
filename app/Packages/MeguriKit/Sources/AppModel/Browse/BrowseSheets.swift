@@ -39,7 +39,7 @@ public nonisolated enum BrowseSheetKind: Sendable, Hashable {
     func matchDeckName(_ name: String) async throws -> DeckNameMatch
     /// `decks/deck-list` H6.1: the default deck is listed only while a card
     /// has `did` 1.
-    func defaultDeckHasCards() async throws -> Bool
+    func defaultDeckHasCards(generation: UInt64) async throws -> Bool
     /// `browser/bulk-actions` B10: what Set Due Date and Forget prefill.
     func sheetDefaults() async throws -> BrowseSheetDefaults
     /// `sched/set-due-date` S2, S9: the days text read, or its refusal
@@ -64,7 +64,7 @@ public extension BrowseSheetReads {
     public init() {}
     public func deckNames() async throws -> DeckNameSnapshot { try await decks.allDeckNames() }
     public func matchDeckName(_ name: String) async throws -> DeckNameMatch { try await decks.matchDeckName(name: name) }
-    public func defaultDeckHasCards() async throws -> Bool { !(try await decks.studyState(deckID: 1).empty) }
+    public func defaultDeckHasCards(generation: UInt64) async throws -> Bool { try await decks.defaultDeckHasCards(generation: generation) }
     public func sheetDefaults() async throws -> BrowseSheetDefaults { try await CoreBrowseQuery.sheetDefaults() }
     public func parseDueDays(_ text: String) async throws -> DueDays { try await sched.parseDueDays(text) }
     public func notetypeFields(_ id: Int64) async throws -> BrowseNotetypeFields {
@@ -479,7 +479,7 @@ public final class BrowseSheet: Identifiable {
             Task { [weak self, reads] in
                 do {
                     let snapshot = try await reads.deckNames()
-                    let listed = snapshot.decks.contains { $0.id == 1 } ? ((try? await reads.defaultDeckHasCards()) ?? true) : false
+                    let listed = snapshot.decks.contains { $0.id == 1 } ? ((try? await reads.defaultDeckHasCards(generation: snapshot.generation)) ?? true) : false
                     guard let self else { return }
                     self.decksGeneration = snapshot.generation
                     self.listsDefault = listed
