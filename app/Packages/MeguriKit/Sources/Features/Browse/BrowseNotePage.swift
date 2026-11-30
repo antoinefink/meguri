@@ -117,11 +117,12 @@ public struct BrowseNotePage: View {
                         Button { inspector.performNoteAction(.flag(flag), on: capture) } label: {
                             BrowseFlagLabel(flag: flag, names: model.flagNames, locale: locale)
                         }
-                        .disabled(!inspector.admitsNoteAction(capture) || !commands.state(.flag(flag), on: capture?.target).enabled)
+                        .disabled(!inspector.admitsNoteAction(.flag(flag), on: capture) || !commands.state(.flag(flag), on: capture?.target).enabled)
                     }
                 } label: {
                     Label { Text("browse.command.flag", bundle: .module) } icon: { Image(systemName: "flag") }
                 }
+                .disabled(!inspector.admitsNoteAction(.flag(0), on: capture))
                 noteCommand(.changeDeck, on: capture, symbol: "folder")
             }
             Section {
@@ -138,7 +139,7 @@ public struct BrowseNotePage: View {
         return Button(role: command == .delete ? .destructive : nil) { inspector.performNoteAction(command, on: capture) } label: {
             Label { Text(verbatim: BrowseCommandText.title(command, state, locale: locale)) } icon: { Image(systemName: symbol) }
         }
-        .disabled(!inspector.admitsNoteAction(capture) || !state.enabled)
+        .disabled(!inspector.admitsNoteAction(command, on: capture) || !state.enabled)
         .accessibilityIdentifier("browse.note.\(BrowseCommandIdentifier.of(command))")
     }
 }

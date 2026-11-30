@@ -16,6 +16,100 @@ import Testing
 /// session, inspector reads and a field page with no WebKit.
 @MainActor @Suite struct BrowseInspectorTests {
     @Test(arguments: [false, true])
+    func cardsModeSiblingPreviewRefusesCardWritesButKeepsNoteAuthority(siblingInResults: Bool) async throws {
+        let fixture = try await Fixture(notesOf: [1: 10, 2: 10])
+        let inspector = fixture.inspector, results = fixture.model.results, commands = fixture.model.commands
+        let sibling: Int64 = siblingInResults ? 2 : 99
+        fixture.backend.cards[10] = [NoteCard(id: 1, ord: 0, deckId: 1, originalDeckId: 0),
+                                     NoteCard(id: sibling, ord: 1, deckId: 1, originalDeckId: 0)]
+        fixture.session.cardsOfNote = [10: [1, sibling]]
+        fixture.select([0])
+        try await pollUntil { inspector.noteActionTarget() != nil }
+        let selected = try #require(inspector.noteActionTarget())
+        inspector.showCard(1)
+        let capture = try #require(inspector.noteActionTarget())
+        #expect(inspector.infoCard == sibling && results.currentIndex == 0 && results.selection == [0])
+        #expect(capture.target.ranges == [0..<1] && capture.target.mode == .cards)
+        #expect(await results.rowIDs(at: 0)?.card == 1)
+        #expect(results.index(ofRow: sibling) == (siblingInResults ? 1 : nil))
+        #expect(!inspector.admitsNoteAction(selected) && inspector.admitsNoteAction(capture))
+        fixture.runtime?.typeWithoutCommit(0, "unsaved sibling note")
+        for command in [BrowseCommand.suspend, .unsuspend, .flag(3), .changeDeck] {
+            // The view uses this same command admission before enabling each item.
+            #expect(!inspector.admitsNoteAction(command, on: capture))
+            #expect(!inspector.performNoteAction(command, on: capture))
+            #expect(!inspector.performNoteAction(command, on: selected))
+        }
+        #expect(fixture.session.actions.isEmpty && fixture.session.suspendedCards.isEmpty)
+        #expect(fixture.backend.saves.isEmpty && !commands.busy && commands.sheet == nil && commands.deleteQuestion == nil)
+        #expect(inspector.admitsNoteAction(.delete, on: capture))
+        #expect(inspector.performNoteAction(.delete, on: capture))
+        try await pollUntil { commands.deleteQuestion != nil }
+        let question = try #require(commands.deleteQuestion)
+        #expect(question.target == capture.target && question.notes == 1 && question.cards == 2)
+        #expect(fixture.backend.saves.first?.id == 10 && fixture.backend.saves.first?.fields == [0: "unsaved sibling note"])
+        #expect(fixture.session.actions.isEmpty, "Delete must still ask for the note's two cards")
+        commands.confirmDelete(question)
+        try await pollUntil { fixture.session.actions.count == 1 && !commands.busy }
+        #expect(fixture.session.actions.first?.note == .deleteNotes)
+        #expect(fixture.session.actions.first?.target == capture.target)
+    }
+
+    @Test func steppingToThePreviewedSiblingRestoresExactSelectedCardWrites() async throws {
+        let fixture = try await Fixture(notesOf: [1: 10, 2: 10])
+        let inspector = fixture.inspector, results = fixture.model.results, commands = fixture.model.commands
+        fixture.backend.cards[10] = [NoteCard(id: 1, ord: 0, deckId: 1, originalDeckId: 0),
+                                     NoteCard(id: 2, ord: 1, deckId: 1, originalDeckId: 0)]
+        fixture.select([0])
+        try await pollUntil { inspector.noteActionTarget() != nil }
+        inspector.showCard(1)
+        let offSelection = try #require(inspector.noteActionTarget())
+        #expect(!inspector.performNoteAction(.flag(3), on: offSelection))
+        results.step(by: 1)
+        try await pollUntil { inspector.noteActionTarget()?.target.ranges == [1..<2] }
+        let selected = try #require(inspector.noteActionTarget())
+        #expect(inspector.infoCard == 2 && results.currentIndex == 1 && results.selection == [1])
+        #expect(await results.rowIDs(at: 1)?.card == 2)
+        #expect(!inspector.performNoteAction(.flag(3), on: offSelection))
+        for command in [BrowseCommand.suspend, .unsuspend, .flag(3), .changeDeck] {
+            #expect(inspector.admitsNoteAction(command, on: selected))
+        }
+        fixture.runtime?.typeWithoutCommit(0, "save before selected flag")
+        fixture.backend.onSave = { _ in #expect(fixture.session.actions.isEmpty) }
+        #expect(inspector.performNoteAction(.flag(3), on: selected))
+        try await pollUntil { fixture.session.actions.count == 1 && !commands.busy }
+        #expect(fixture.session.actions.first?.card == .setFlag(3))
+        #expect(fixture.session.actions.first?.target == selected.target && selected.target.ranges == [1..<2])
+        #expect(fixture.backend.saves.first?.id == 10)
+        #expect(inspector.performNoteAction(.changeDeck, on: inspector.noteActionTarget()))
+        #expect(commands.sheet?.target == selected.target)
+        commands.dismissSheet()
+        #expect(fixture.page.opened == [10], "row navigation within the note keeps its editor")
+    }
+
+    @Test func notesModeSiblingPreviewKeepsWholeNoteCardWriteAuthority() async throws {
+        let fixture = try await Fixture(mode: .notes)
+        let inspector = fixture.inspector, results = fixture.model.results, commands = fixture.model.commands
+        fixture.backend.cards[10] = [NoteCard(id: 1, ord: 0, deckId: 1, originalDeckId: 0),
+                                     NoteCard(id: 99, ord: 1, deckId: 1, originalDeckId: 0)]
+        fixture.session.cardsOfNote = [10: [1, 99]]
+        fixture.select([0])
+        try await pollUntil { inspector.noteActionTarget() != nil }
+        inspector.showCard(1)
+        let capture = try #require(inspector.noteActionTarget())
+        #expect(inspector.infoCard == 99 && results.currentIndex == 0 && results.selection == [0])
+        #expect(capture.target.mode == .notes && capture.target.ranges == [0..<1])
+        #expect(await results.rowIDs(at: 0)?.note == 10)
+        for command in [BrowseCommand.suspend, .unsuspend, .flag(3), .changeDeck, .delete] {
+            #expect(inspector.admitsNoteAction(command, on: capture))
+        }
+        #expect(inspector.performNoteAction(.suspend, on: capture))
+        try await pollUntil { fixture.session.actions.count == 1 && !commands.busy }
+        #expect(fixture.session.actions.first?.card == .suspend && fixture.session.actions.first?.target == capture.target)
+        #expect(fixture.session.suspendedCards == [1, 99], "Notes-mode card actions cover every sibling")
+    }
+
+    @Test(arguments: [false, true])
     func noteMenuRefusesPublishedBWhileItsBorrowedFieldsStillShowA(startFails: Bool) async throws {
         let fixture = try await Fixture()
         let inspector = fixture.inspector, results = fixture.model.results, commands = fixture.model.commands

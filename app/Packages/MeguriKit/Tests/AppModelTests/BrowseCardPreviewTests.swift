@@ -10,6 +10,109 @@ import AppKit
 
 /// Exercise the real page pair, including side changes queued during render.
 @MainActor @Suite(.serialized) struct BrowseCardPreviewTests {
+    @Test func swappedSiblingWithoutAcknowledgementCannotLendTheReturningCardItsWitness() async throws {
+        let returningA = PreviewRenderHold()
+        try await withSettledA(holds: [returningA]) { preview in
+            let pair = try #require(preview.pair)
+            let committed = pair.onCommitted
+            var bNotificationWithheld = false
+            pair.onCommitted = { update, receipt in
+                if update.card == 8 {
+                    bNotificationWithheld = true
+                    return // Withhold only B's matching notification, after its real native swap.
+                }
+                committed?(update, receipt)
+            }
+            preview.show(card: 8)
+            try await until { bNotificationWithheld }
+            #expect(pair.current.update?.card == 8 && pair.current.presented)
+            #expect(preview.card == nil, "the successful native identity change clears A's witness immediately")
+            preview.render = { id in
+                if id == 7 { try await returningA.wait() }
+                return Self.payload(id)
+            }
+            preview.show(card: 7) // Cancels B's pending acknowledgement.
+            try await until { returningA.entered }
+            #expect(pair.current.update?.card == 8)
+            #expect(preview.card == nil && !preview.hasCommittedAndRequested(card: 7),
+                    "the touch cover must remain opaque while native B is still current")
+            returningA.release()
+            try await shown(preview, card: 7, side: .question)
+            #expect(preview.hasCommittedAndRequested(card: 7))
+        }
+    }
+
+    @Test func returningToCommittedCardBeforeSiblingSwapsSupersedesItsPendingRequest() async throws {
+        let pendingB = PreviewRenderHold()
+        try await withSettledA(holds: [pendingB]) { preview in
+            let pair = try #require(preview.pair)
+            let committed = pair.onCommitted
+            var commits: [Int64] = []
+            pair.onCommitted = { update, receipt in
+                commits.append(update.card)
+                committed?(update, receipt)
+            }
+            preview.render = { id in
+                if id == 8 { try await pendingB.wait() }
+                return Self.payload(id)
+            }
+            preview.show(card: 8)
+            try await until { pendingB.entered }
+            #expect(preview.card == 7 && pair.current.update?.card == 7)
+            // Same predicate as the inspector's same-note row skip: the old
+            // committed A alone cannot skip superseding the request for B.
+            #expect(!preview.hasCommittedAndRequested(card: 7))
+            if !preview.hasCommittedAndRequested(card: 7) { preview.show(card: 7) }
+            pendingB.release()
+            try await shown(preview, card: 7, side: .question)
+            #expect(commits == [7] && preview.hasCommittedAndRequested(card: 7))
+        }
+    }
+
+    private static func payload(_ id: Int64) -> CardPayload {
+        CardPayload(cardID: id, question: "Front \(id)", answer: "Back \(id)",
+                    audioPolicy: .init(autoplay: false, interrupt: true, replayQuestion: false))
+    }
+
+    /// Real pair, empty synthetic media root, bounded holds, and joined teardown
+    /// even when the body fails. No app resources or collection are involved.
+    private func withSettledA(holds: [PreviewRenderHold],
+                              body: @MainActor (BrowseCardPreview) async throws -> Void) async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let resolver = try await MediaPathResolver.open(root: root, trackedNames: [])
+        let preview = BrowseCardPreview()
+        preview.resolver = { resolver }
+        preview.render = { Self.payload($0) }
+        defer { holds.forEach { $0.release() }; preview.close() }
+        var failure: (any Error)?
+        #if os(macOS)
+        var window: PreviewTestWindow?
+        defer { window?.contentView = nil; window?.close() }
+        #endif
+        do {
+            preview.show(card: 7)
+            try await until { preview.pair != nil }
+            #if os(macOS)
+            let pair = try #require(preview.pair)
+            let made = PreviewTestWindow(contentRect: CGRect(x: -30_000, y: -30_000, width: 480, height: 320),
+                                         styleMask: [.borderless], backing: .buffered, defer: false)
+            made.isReleasedWhenClosed = false
+            pair.container.frame = CGRect(x: 0, y: 0, width: 480, height: 320)
+            made.contentView = pair.container
+            window = made
+            #endif
+            try await shown(preview, card: 7, side: .question)
+            try await body(preview)
+        } catch { failure = error }
+        holds.forEach { $0.release() }
+        preview.close()
+        do { try await until { preview.showing == 0 } } catch { if failure == nil { failure = error } }
+        await resolver.close()
+        try FileManager.default.removeItem(at: root)
+        if let failure { throw failure }
+    }
+
     @Test func directSelectionFlipSaveAndNavigationKeepTheRenderedSideInSync() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -144,6 +247,22 @@ import AppKit
         }
         try #require(try await condition(), "preview completed within its bounded wait")
     }
+}
+
+@MainActor private final class PreviewRenderHold {
+    private(set) var entered = false
+    private var released = false
+
+    func wait() async throws {
+        entered = true
+        let clock = ContinuousClock(), deadline = clock.now + .seconds(5)
+        while !released {
+            guard clock.now < deadline else { throw CardPage.Failure.updateFailed }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    func release() { released = true }
 }
 
 @MainActor private final class PreviewRenderState {

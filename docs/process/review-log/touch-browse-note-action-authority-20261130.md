@@ -30,3 +30,26 @@ The verified patch SHA-256 is
 `11c7d7ecc59449062ab40d851d452c85329450351124f968c43afa8d484c63c5`.
 The session record SHA-256 is
 `5a125be299486c5dc1511d92ab6b92fc7d24bf8644c67452e10168ec598a4f21`.
+
+## Review follow-up
+
+Previewing a sibling card leaves the result selection in place. In
+Cards mode, More now refuses Suspend, Unsuspend, Flag and Change Deck
+while that selection identifies another card. Card Info still reads the
+displayed sibling. Delete Note and Notes-mode actions keep their scopes.
+
+The cover stays over the preview until the new card's render is confirmed.
+Returning to an earlier result cancels a pending render for another card.
+
+All 46 focused cases passed on the corrected source
+(`swift-test/20261130T184354Z-47884`). A control that restored the old
+conditions failed all three targeted checks. It admitted the wrong
+sibling's write, retained the earlier preview identity after a native
+swap and misidentified a pending sibling request
+(`swift-test/20261130T184542Z-50757`).
+
+The separately reviewed fixer export is
+`cleanroom/20261130T183914Z-46641`, session
+`s-20261130T183822Z-6117f31c`. Both complete artifacts were public.
+Patch SHA-256 `fcdfdf2a7b8983142b8ab63bf678388b3edc49c5c2465abc715b1e57a1c1c42f`.
+Session SHA-256 `f5110ef3d2f103874452befddbb237d36ccd7b169fb9534e0a220585800a77aa`.
