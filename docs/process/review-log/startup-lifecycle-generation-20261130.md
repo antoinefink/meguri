@@ -60,8 +60,12 @@ Unopened at the end of startup in `swift-test/20261130T213837Z-89695`.
 
 The complete guard passed all five focused methods in
 `swift-test/20261130T214010Z-92753`. Core's real close event carried the
-generation it closed. Reopening advanced it and restored Browse.
-The backup list, restore, cancellation and reattachment also passed.
+generation it closed. The reopened owner reported Ready at a newer
+generation. The startup and Browse tests checked Browse access. The
+backup list, restore, cancellation and reattachment also passed.
+
+The final clean MeguriKit run passed all 2,150 reported outcomes in
+`swift-test/20261130T214227Z-96590`. [Hosted verification](https://github.com/antoinefink/meguri/actions/runs/46519549790)
 
 Separate Codex reviews covered the final source, tests and role record
 in full. The last filtered export `cleanroom/20261130T213627Z-87276`

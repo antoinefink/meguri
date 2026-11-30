@@ -57,13 +57,39 @@ import Testing
             #expect(await service.written.isEmpty)
             read.release(); await refresh.value
             #expect(model.limits == remote && model.failure == .diskFull)
+            await model.editLimit(.weekly, value: 7)
+            #expect(model.failure == .diskFull)
+            #expect(await service.written.isEmpty)
+            // Saving a different field cannot resolve the refused weekly edit.
+            await model.editLimit(.daily, value: 12)
+            let dailyConfirmed = BackupLimits(daily: 12, weekly: 7, monthly: 23, minimumIntervalMinutes: .max)
+            #expect(model.limits == dailyConfirmed && !model.savingLimits)
+            #expect(await service.written == [dailyConfirmed])
+            #expect(try await service.backupLimits() == dailyConfirmed)
+            #expect(model.failure == .diskFull)
             // Refusal does not close admission to a later genuine edit.
             await model.editLimit(.weekly, value: 4)
-            #expect(model.limits?.weekly == 4 && model.limits?.monthly == 23)
+            let confirmed = BackupLimits(daily: 12, weekly: 4, monthly: 23, minimumIntervalMinutes: .max)
+            #expect(model.limits == confirmed && model.failure == nil && !model.savingLimits)
+            #expect(await service.written == [dailyConfirmed, confirmed])
+            #expect(try await service.backupLimits() == confirmed)
         } catch {
             read.release(); write.release(); await refresh.value; await edit?.value
             throw error
         }
+    }
+
+    @Test func successfulLimitEditPreservesCreateFailure() async throws {
+        let service = HeldBackupLimits(read: BackupRaceGate(), write: BackupRaceGate()), host = LimitRaceHost()
+        let model = BackupCoordinator(host: host, service: service)
+        await model.refresh()
+        let create = try #require(model.create())
+        await create.value
+        #expect(model.failure == .collectionUnavailable && model.failureWork == .create)
+        await model.editLimit(.weekly, value: 4)
+        #expect(model.limits?.weekly == 4 && !model.savingLimits)
+        #expect(await service.written == [.init(daily: .max, weekly: 4, monthly: 9, minimumIntervalMinutes: .max)])
+        #expect(model.failure == .collectionUnavailable && model.failureWork == .create)
     }
 
     @Test(.timeLimit(.minutes(1)), arguments: [false, true], [false, true])
