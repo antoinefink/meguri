@@ -12,9 +12,10 @@ import SwiftUI
 /// Is / Is Not is a segmented control at the top, and the system's search
 /// field filters the rows without taking the focus when the sheet opens.
 /// Decks and tags show as a tree with the system's disclosure; a tap on a
-/// row checks or unchecks it. On the iPhone the sheet starts at half
-/// height; beside the note page (the opened Duo) it is a centred form, so
-/// the deck tree has more width than the list's column.
+/// row checks or unchecks it. On the iPhone the sheet opens at full height
+/// and can be lowered to half height; beside the note page (the opened Duo)
+/// it is a centred form, so the deck tree has more width than the list's
+/// column.
 public struct BrowseFilterPickerSheet: View {
     private let model: BrowseModel
     private let close: () -> Void
@@ -170,8 +171,9 @@ private struct BrowseFilterPickerView: View {
 }
 
 /// One row of the picker, whatever it shows: a list stays lazy only when
-/// each `ForEach` element is statically one view (app/AGENTS.md), so the
-/// `if` is inside this type. A field name opens that field's page; a tap on
+/// each `ForEach` element is statically one view (app/AGENTS.md), and a body
+/// that is a bare `if` is zero or one view, so it is wrapped in a `ZStack`, as
+/// the touch list's rows are. A field name opens that field's page; a tap on
 /// a value toggles it, with the disclosure beside it in the deck and tag trees.
 private struct BrowseFilterPickerRow: View {
     let model: BrowseModel
@@ -181,24 +183,26 @@ private struct BrowseFilterPickerRow: View {
     @Environment(\.locale) private var locale
 
     var body: some View {
-        if let field = row.field {
-            NavigationLink(value: field) {
-                BrowseFilterPickerLabel(title: field, detail: BrowseStrings.notetypesDetail(row.notetypes, names: model.notetypes,
-                                                                                           locale: locale),
-                                        count: nil, selected: false)
-            }
-            .accessibilityIdentifier("browse.filterPicker.row.\(BrowseFilterPickerText.rowIdentifier(row))")
-        } else if let value = row.value {
-            let tree = !searching && (picker.section == .decks || picker.section == .tags) && !row.path.isEmpty
-            HStack(spacing: 0) {
-                if tree {
-                    BrowseFilterPickerDisclosure(picker: picker, row: row)
+        ZStack {
+            if let field = row.field {
+                NavigationLink(value: field) {
+                    BrowseFilterPickerLabel(title: field, detail: BrowseStrings.notetypesDetail(row.notetypes, names: model.notetypes,
+                                                                                               locale: locale),
+                                            count: nil, selected: false)
                 }
-                BrowseFilterPickerValueRow(model: model, picker: picker, row: row, value: value,
-                                           title: title(value), detail: detail)
+                .accessibilityIdentifier("browse.filterPicker.row.\(BrowseFilterPickerText.rowIdentifier(row))")
+            } else if let value = row.value {
+                let tree = !searching && (picker.section == .decks || picker.section == .tags) && !row.path.isEmpty
+                HStack(spacing: 0) {
+                    if tree {
+                        BrowseFilterPickerDisclosure(picker: picker, row: row)
+                    }
+                    BrowseFilterPickerValueRow(model: model, picker: picker, row: row, value: value,
+                                               title: title(value), detail: detail)
+                }
+                // Search results are flat: their depth in the tree is not drawn.
+                .padding(.leading, CGFloat(tree ? row.depth : 0) * Spacing.medium)
             }
-            // Search results are flat: their depth in the tree is not drawn.
-            .padding(.leading, CGFloat(tree ? row.depth : 0) * Spacing.medium)
         }
     }
 

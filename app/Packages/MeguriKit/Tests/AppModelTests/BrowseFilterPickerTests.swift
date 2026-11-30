@@ -233,6 +233,22 @@ import Testing
         #expect(model.query.tokens == [token(.tag("brask"))] && model.filterPicker == nil)
     }
 
+    /// The production wiring: the collection's Browse model presents the picker's sheet
+    /// through its navigation.
+    @Test func theCollectionsBrowsePresentsThePickerThroughItsNavigation() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? files.removeItem(at: root) }
+        var configuration = LaunchConfiguration()
+        configuration.collectionLocation = AppModel.CollectionLocation(directory: root.appending(path: "Collection"))
+        let owner = ReviewCollection(configuration: configuration, navigation: AppNavigation(),
+                                     providerDirectory: root.appending(path: "synthetic-installation"))
+        await owner.start()
+        owner.browse.startFilterPicker(.decks)
+        #expect(owner.navigation.sheet == .browseFilterPicker && owner.browse.filterPicker?.section == .decks)
+        _ = await owner.close()
+    }
+
     /// V8.1 on touch: in Select mode a selected row's menu acts on the selection.
     @Test func aTouchAndHoldInSelectModeActsOnTheSelection() async {
         let (model, _) = await makeModel()

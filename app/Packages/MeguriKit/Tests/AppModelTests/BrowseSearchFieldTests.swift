@@ -482,8 +482,10 @@ import Testing
         model.setFieldFocused(true)
         model.startFilter(.tags)
         model.setFieldFocused(false)
-        model.setFieldFocused(true)
+        // The view takes the focus again a turn later: the list must outlive that turn.
         try? await Task.sleep(for: .milliseconds(20))
+        #expect(model.suggestionScope == .tags)
+        model.setFieldFocused(true)
         #expect(model.suggestionScope == .tags && model.fieldFocused)
     }
 
