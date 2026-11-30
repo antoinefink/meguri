@@ -173,6 +173,11 @@ public final class CardPage: NSObject, WKNavigationDelegate {
                         Self.startupLogger.notice("navigation.issued")
                         if self.navigationTarget == nil { Self.startupLogger.notice("navigation.nil") }
                         #endif
+                        if self.navigationTarget == nil {
+                            // A declined load has no navigation to complete this continuation.
+                            self.rootLoadPending = false
+                            self.navigationFailed()
+                        }
                     }
                     #if DEBUG
                     Self.startupLogger.notice("navigation.end")
