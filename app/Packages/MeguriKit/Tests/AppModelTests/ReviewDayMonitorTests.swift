@@ -43,6 +43,95 @@ import Testing
         await monitor.checkNow()
         #expect(scheduled == 1)
     }
+    @Test func retiredCallbackAfterRearmLeavesLiveTimerOwned() async throws {
+        var actions: [@MainActor () async -> Void] = []
+        var scheduled: [Date] = []
+        var cancelled = 0
+        var checks = 0
+        let monitor = ReviewDayMonitor(clock: .fixed(Date(timeIntervalSince1970: 100)), zone: { TimeZone(secondsFromGMT: 0)! },
+            check: {
+                checks += 1
+                return DayClockReport(today: 1, nextDayAt: 200, rolledOverFrom: nil)
+            }, schedule: { date, action in
+                scheduled.append(date); actions.append(action)
+                return { cancelled += 1 }
+            })
+        // Two results can replace an arm without changing the event/result version.
+        let began = monitor.beginResult()
+        monitor.result(nextDayAt: 150, beganAt: began)
+        monitor.result(nextDayAt: 160, beganAt: began)
+        try #require(actions.count == 2)
+        await actions[0]()
+        #expect(checks == 0)
+        #expect(scheduled == [Date(timeIntervalSince1970: 150), Date(timeIntervalSince1970: 160)])
+        #expect(cancelled == 1)
+        #expect(monitor.deadline == Date(timeIntervalSince1970: 160))
+        #expect(monitor.nextDayAt == 160)
+
+        await actions[1]()
+        #expect(checks == 1)
+        #expect(scheduled == [Date(timeIntervalSince1970: 150), Date(timeIntervalSince1970: 160), Date(timeIntervalSince1970: 200)])
+        #expect(monitor.deadline == Date(timeIntervalSince1970: 200))
+        #expect(monitor.nextDayAt == 200)
+        monitor.close()
+        #expect(cancelled == 2)
+    }
+    @Test func retiredCallbackAfterPauseDoesNotCheckAndResumeStillArms() async throws {
+        var actions: [@MainActor () async -> Void] = []
+        var checks = 0
+        var cancelled = 0
+        let monitor = ReviewDayMonitor(clock: .fixed(Date(timeIntervalSince1970: 100)), zone: { TimeZone(secondsFromGMT: 0)! },
+            check: {
+                checks += 1
+                return DayClockReport(today: 1, nextDayAt: 200, rolledOverFrom: nil)
+            }, schedule: { _, action in
+                actions.append(action)
+                return { cancelled += 1 }
+            })
+        monitor.event(nextDayAt: 150)
+        monitor.pause()
+        let retired = try #require(actions.first)
+        await retired()
+        #expect(checks == 0)
+        #expect(actions.count == 1)
+        #expect(cancelled == 1)
+        #expect(monitor.deadline == nil)
+        #expect(monitor.nextDayAt == 150)
+
+        monitor.result(nextDayAt: 160, beganAt: monitor.beginResult())
+        try #require(actions.count == 2)
+        await actions[1]()
+        #expect(checks == 1)
+        #expect(actions.count == 3)
+        #expect(monitor.deadline == Date(timeIntervalSince1970: 200))
+        #expect(monitor.nextDayAt == 200)
+        monitor.close()
+        #expect(cancelled == 2)
+    }
+    @Test func failedCheckRetiresQueuedTimerAction() async throws {
+        var actions: [@MainActor () async -> Void] = []
+        var checks = 0
+        var cancelled = 0
+        let monitor = ReviewDayMonitor(clock: .fixed(Date(timeIntervalSince1970: 100)), zone: { TimeZone(secondsFromGMT: 0)! },
+            check: {
+                checks += 1
+                throw BridgeError.unavailable(reason: "exclusive phase")
+            }, schedule: { _, action in
+                actions.append(action)
+                return { cancelled += 1 }
+            })
+        monitor.event(nextDayAt: 150)
+        let retired = try #require(actions.first)
+        await monitor.checkNow()
+        #expect(checks == 1)
+        #expect(cancelled == 1)
+        #expect(monitor.deadline == nil)
+        await retired()
+        #expect(checks == 1)
+        #expect(actions.count == 1)
+        #expect(monitor.deadline == nil)
+        #expect(monitor.nextDayAt == 150)
+    }
     @Test func recordsRejectOlderRecoveryAndPreviousSessionWrites() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
