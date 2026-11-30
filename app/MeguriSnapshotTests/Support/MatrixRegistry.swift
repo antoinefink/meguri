@@ -1,4 +1,5 @@
 #if MEGURI_TEST_HOOKS
+import ActivityWidget
 import DesignSystem
 import Home
 import Review
@@ -31,8 +32,8 @@ struct SnapshotCase: Sendable, CustomTestStringConvertible {
 
     @MainActor
     func view() -> AnyView? {
-        if layout == .component {
-            return ComponentGallery.entries.first { "designsystem.\($0.component)" == subject && $0.state == state }?.makeContent()
+        if layout == .component, let entry = ComponentGallery.entries.first(where: { "designsystem.\($0.component)" == subject && $0.state == state }) {
+            return entry.makeContent()
         }
         guard let screen = MatrixRegistry.screens.first(where: { $0.id == subject }),
               let state = PreviewState(rawValue: state)
@@ -64,6 +65,8 @@ enum MatrixRegistry {
             [.typical, .error, .loading].contains(state) ? .pairwise : nil
         },
         ScreenRegistration(type: BackupsPreview.self) { _, _ in .pairwise },
+        // The medium Home Screen widget, on the iPhone and the iPad only.
+        ScreenRegistration(type: ActivityWidgetPreview.self) { platform, _ in platform == .mac ? nil : .keyVariants },
         ScreenRegistration(type: CollectionEntryPreview.self) { _, _ in .pairwise },
         ScreenRegistration(type: ReviewQuestionPreview.self) { _, _ in .keyVariants },
         ScreenRegistration(type: ReviewAnswerPreview.self) { _, _ in .keyVariants },
@@ -114,7 +117,8 @@ enum MatrixRegistry {
                 guard let set = screen.set(platform, state) else { return [] }
                 return SnapshotMatrix.cells(set, on: platform).map {
                     SnapshotCase(subject: screen.id, state: state.rawValue, cell: $0,
-                        layout: screen.id == "settings.backups" && [.empty, .overflow, .error].contains(state) ? .backupRestore : .screen)
+                        layout: screen.id == "settings.backups" && [.empty, .overflow, .error].contains(state) ? .backupRestore
+                            : screen.id == ActivityWidgetPreview.previewID ? .component : .screen)
                 }
             }
         }
