@@ -1734,6 +1734,8 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         case .maintenanceDeadline(let at):
             if event.generation == generation { backupTrigger.event(deadline: at) }
         case .lifecycle(let value):
+            // A published snapshot has authority over older queued lifecycle events.
+            guard event.generation >= generation else { return }
             receiveLifecycle(value)
         case .available:
             #if os(macOS)

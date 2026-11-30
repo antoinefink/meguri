@@ -93,7 +93,32 @@ extension ReviewCollectionStartupTests {
                     #expect(retained.revision == providerState.revision)
                 } catch { Issue.record(error) }
             }
+            let readBackupLifecycle = owner.readBackupLifecycle
+            defer { owner.readBackupLifecycle = readBackupLifecycle }
+            var injectedPredecessorReady = false
+            if cancellation == "explicit" {
+                owner.readBackupLifecycle = { [weak owner] in
+                    let actual = try await readBackupLifecycle()
+                    if !injectedPredecessorReady {
+                        let owner = try #require(owner)
+                        try #require(actual == .ready(generation: generation))
+                        // Preparation still owns its captured generation while
+                        // an older queued Ready arrives after the real snapshot.
+                        let predecessor = generation - 1
+                        injectedPredecessorReady = true
+                        owner.receive(CoreEvent(seq: 1, generation: predecessor,
+                            kind: .lifecycle(.ready(generation: predecessor))))
+                    }
+                    return actual
+                }
+            }
             await owner.backups.openedRestore()
+            if cancellation == "explicit" {
+                #expect(injectedPredecessorReady)
+                #expect(owner.backups.entries.map(\.name) == [entry.name])
+                #expect(owner.backups.selectedName == entry.name)
+                #expect(owner.backups.listFailure == nil)
+            }
             await service.beforeRestore { @MainActor in
                 await restoreGate.hold()
                 terminalTaskWasCancelled = Task.isCancelled
