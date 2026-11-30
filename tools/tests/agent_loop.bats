@@ -350,6 +350,7 @@ EOF
       cat "$BATS_TEST_TMPDIR/holder.out"
       return 1
     }
+    : >"$BATS_TEST_TMPDIR/job.err"
     # shellcheck disable=SC2086
     "$SB/tools/mg" $args >"$BATS_TEST_TMPDIR/job.out" 2>"$BATS_TEST_TMPDIR/job.err" 3>&- &
     job=$!
