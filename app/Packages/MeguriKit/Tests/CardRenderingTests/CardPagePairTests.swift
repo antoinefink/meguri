@@ -641,6 +641,31 @@ extension WebKitSuites {
             #expect(pair.current.update?.side == .answer)
         }
 
+        @Test func declinedRootLoadFailsAndCachesFailureWithoutAnotherRequest() async throws {
+            let fixture = MediaFixture()
+            let pair = CardPagePair(configuration: CardWebConfiguration(store: .nonPersistent()),
+                                    resolver: try await fixture.resolved(),
+                                    makeWebView: { DecliningCardWebView(frame: $0, configuration: $1) })
+            defer { pair.close() }
+            let current = try #require(pair.current.webView as? DecliningCardWebView)
+            let idle = try #require(pair.idle.webView as? DecliningCardWebView)
+            // No window or delegate callback: WebKit declined to issue a navigation.
+            for attempt in 1...2 {
+                let failed = try await Spike.deadline("declined root load, attempt \(attempt)", timeout: .seconds(5)) { @MainActor in
+                    do {
+                        try await pair.load()
+                        return false
+                    } catch CardPage.Failure.updateFailed {
+                        return true
+                    }
+                }
+                #expect(failed)
+                #expect(current.requests.map(\.url) == [MediaOrigin.url])
+                #expect(idle.requests.isEmpty)
+                #expect(current.window == nil && idle.window == nil)
+            }
+        }
+
         @Test func explicitCloseReleasesPairAndHandlersDoNotOwnIt() async throws {
             let fixture = MediaFixture()
             let configuration = CardWebConfiguration(store: .nonPersistent())
@@ -797,6 +822,15 @@ extension WebKitSuites {
             #expect(try await web.callAsyncJavaScript("return typeof webkit.messageHandlers.cb.postMessage==='function' && typeof webkit.messageHandlers.meguri.postMessage==='function' && !webkit.messageHandlers.meguriCard;", contentWorld: .page) as? Bool == true)
         }
         #endif
+    }
+}
+
+private final class DecliningCardWebView: CardNativeWebView {
+    private(set) var requests: [URLRequest] = []
+
+    override func load(_ request: URLRequest) -> WKNavigation? {
+        requests.append(request)
+        return nil
     }
 }
 
