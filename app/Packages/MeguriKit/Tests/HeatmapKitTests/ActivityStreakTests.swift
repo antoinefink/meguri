@@ -23,6 +23,15 @@ import Testing
         #expect(ActivityStreak.current(studied(Set(0..<400))) == 400)
     }
 
+    /// The longest run of days with reviews anywhere in history, whatever the order given.
+    @Test func longestStreakIsTheLongestRunOfConsecutiveDays() {
+        #expect(ActivityStreak.longest([]) == 0)
+        #expect(ActivityStreak.longest([4]) == 1)
+        #expect(ActivityStreak.longest([9, 0, 1, 2, 30, 31, 32, 33, 8]) == 4)
+        #expect(ActivityStreak.longest(Array(-300 ... -280) + [-1]) == 21)
+        #expect(ActivityStreak.longest([5, 5, 6]) == 2)
+    }
+
     /// The streak after `n` day boundaries with no more reviews.
     @Test(arguments: [
         (23, true, 0, 23), (23, true, 1, 23), (23, true, 2, 0),

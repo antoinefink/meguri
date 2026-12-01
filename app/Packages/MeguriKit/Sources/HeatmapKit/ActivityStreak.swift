@@ -13,6 +13,19 @@ public nonisolated enum ActivityStreak {
         return streak
     }
 
+    /// The longest run of consecutive days among `days` (each a day number, in either
+    /// direction), anywhere in history: the Statistics page's and the widget's longest streak.
+    public static func longest(_ days: some Sequence<Int>) -> Int {
+        var longest = 0, run = 0
+        var previous: Int?
+        for day in Set(days).sorted() {
+            run = previous == day - 1 ? run + 1 : 1
+            longest = max(longest, run)
+            previous = day
+        }
+        return longest
+    }
+
     /// The streak once `boundaries` more days have started, with no review meanwhile:
     /// unchanged on the first new day after a day with reviews, otherwise broken.
     static func after(boundaries: Int, current: Int, studiedToday: Bool) -> Int {

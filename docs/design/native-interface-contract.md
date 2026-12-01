@@ -1655,7 +1655,7 @@ Antoine's explicit removal request supersedes iCloud availability and screen req
 Antoine chose layout A of the 2026-11-30 design draft: one medium widget on iPhone and iPad showing the activity heatmap and the current streak. Behaviour and data: `stats/widget-families` F0.
 
 - The grid is N14.11's: the same squares, colours, levels and today outline as Home, with as many whole weeks as fit the widget's content area (up to 53) at a pitch of at most 14 pt. Standard WidgetKit content margins and container background; no custom chrome.
-- One line under the grid: `flame.fill` in the system green (secondary at 0 days) and the streak value in the caption-2 text style and secondary label colour. Nothing else.
+- One line under the grid: `flame.fill` in the system green (secondary at 0 days) and "23 days · 48 today · best 61" (current streak, today's reviews, longest streak) in caption-2 semibold and the secondary label colour, as the approved draft draws it. At large text sizes "best", then "today", drop so the line never wraps or truncates. Nothing else. (Today and best: Antoine, 2026-11-30.)
 - Accented and vibrant rendering modes draw everything in the mode's foreground colour by opacity (empty 0.14; levels 0.35, 0.55, 0.78, 1), so no step relies on hue. Exception to N1's system-defaults rule: these opacities are Meguri's, because the system has no graded scale for a monochrome heatmap.
 - State messages ("No reviews yet", "Open Meguri to get started") are one centred line, subheadline semibold, primary label colour.
-- A tap opens Home. VoiceOver reads one element, "Review activity", with the streak or the message as its value.
+- A tap opens Home. VoiceOver reads one element, "Review activity", with the streak, today's reviews and the longest streak, or the message, as its value.

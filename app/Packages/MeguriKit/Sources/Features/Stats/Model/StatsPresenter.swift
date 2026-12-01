@@ -761,13 +761,7 @@ nonisolated struct StatsStreaks {
         self.counts = counts
         // Today not yet studied does not break the streak: it then ends yesterday.
         current = ActivityStreak.current { counts[-$0] != nil }
-        var longest = 0, run = 0, previous: Int?
-        for day in counts.keys.sorted() {
-            run = previous == day - 1 ? run + 1 : 1
-            longest = max(longest, run)
-            previous = day
-        }
-        self.longest = longest
+        longest = ActivityStreak.longest(counts.keys)
     }
 }
 
