@@ -156,6 +156,44 @@ import Testing
         #expect(NoteTypeTemplateEditing.toggleComment("<!-- {{Front}} -->\r\n", selection: 0..<0, styling: false).text == "{{Front}}\r\n")
     }
 
+    @Test func commandSlashPreservesRawCRLinesAndUTF16Caret() {
+        let text = "head\n  😀\r\tB\rkept"
+        let wrapped = NoteTypeTemplateEditing.toggleComment(text, selection: 6..<12, styling: false)
+        #expect(wrapped == NoteTypeTextEdit(range: 5..<13, text: "  <!-- 😀 -->\r\t<!-- B -->\r", caret: 30))
+        let applied = (text as NSString).replacingCharacters(
+            in: NSRange(location: wrapped.range.lowerBound, length: wrapped.range.count), with: wrapped.text)
+        #expect(Array(applied.utf8) == Array("head\n  <!-- 😀 -->\r\t<!-- B -->\rkept".utf8))
+
+        let unwrapped = NoteTypeTemplateEditing.toggleComment(applied, selection: 6..<30, styling: false)
+        #expect(unwrapped == NoteTypeTextEdit(range: 5..<31, text: "  😀\r\tB\r", caret: 12))
+        let restored = (applied as NSString).replacingCharacters(
+            in: NSRange(location: unwrapped.range.lowerBound, length: unwrapped.range.count), with: unwrapped.text)
+        #expect(Array(restored.utf8) == Array(text.utf8))
+    }
+
+    @Test func commandSlashPreservesMixedCSSSeparatorsAndExclusiveEndpoint() {
+        let text = "head\n  A\r\n \t\r\tB\n C\rkept"
+        // The selection ends at the start of "kept", which must stay untouched.
+        let wrapped = NoteTypeTemplateEditing.toggleComment(text, selection: 6..<19, styling: true)
+        #expect(wrapped == NoteTypeTextEdit(range: 5..<19, text: "  /* A */\r\n \t\r\t/* B */\n /* C */\r", caret: 36))
+        let applied = (text as NSString).replacingCharacters(
+            in: NSRange(location: wrapped.range.lowerBound, length: wrapped.range.count), with: wrapped.text)
+        #expect(Array(applied.utf8) == Array("head\n  /* A */\r\n \t\r\t/* B */\n /* C */\rkept".utf8))
+
+        let unwrapped = NoteTypeTemplateEditing.toggleComment(applied, selection: 6..<37, styling: true)
+        #expect(unwrapped == NoteTypeTextEdit(range: 5..<37, text: "  A\r\n \t\r\tB\n C\r", caret: 18))
+        let restored = (applied as NSString).replacingCharacters(
+            in: NSRange(location: unwrapped.range.lowerBound, length: unwrapped.range.count), with: unwrapped.text)
+        #expect(Array(restored.utf8) == Array(text.utf8))
+    }
+
+    @Test(arguments: ["", "kept\n", "kept\r", "kept\r\n"])
+    func commandSlashSkipsEmptyLineEnvelope(_ text: String) {
+        let end = text.utf16.count
+        #expect(NoteTypeTemplateEditing.toggleComment(text, selection: end..<end, styling: false)
+                == NoteTypeTextEdit(range: end..<end, text: "", caret: end))
+    }
+
     @Test func flipFollowsA15() {
         let flipped = NoteTypeTemplateEditing.flip(front: "{{Front}}", back: "{{FrontSide}}\n\n<hr id=answer>\n\n{{Back}}")
         #expect(flipped?.front == "{{Back}}" && flipped?.back == "{{FrontSide}}\n\n<hr id=answer>\n\n{{Front}}")
