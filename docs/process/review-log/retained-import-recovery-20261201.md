@@ -28,3 +28,25 @@ The corresponding implementer record has SHA-256
 One Continue completed setup on the original activation in the repaired
 test. All 147 selected Swift methods passed in
 `swift-test/20261201T004215Z-60142`.
+
+Review identified a second Continue while the provider drain is still
+pending. The first revision let both actions reset navigation and
+start setup. The held test observed two navigation resets in
+`swift-test/20261201T010158Z-85064`.
+
+Continue now admits one active recovery. A separate control refuses a
+drain and confirms a legitimate later action can finish setup. The
+tests also check the retained safety backup and exactly one source release.
+
+The admission export `cleanroom/20261201T005838Z-84028` has SHA-256
+`37b74c1c9374214133b18d3cb8446914c0668773537a484cce81f65382c32e96`.
+The fixer record has SHA-256
+`31659219906c58db7e2710d3ea64a9ec9f9c321acb3ca3601642a380dd03a494`.
+
+Both admission controls passed alongside the Startup suite in
+`swift-test/20261201T010247Z-87125`. See the verification register for
+the separate cumulative package run and isolated checks.
+
+The final export `cleanroom/20261201T010529Z-89759` removes the obsolete
+comment above the revision check. Its SHA-256 is
+`62f22a467d3a939b1ef7ac5668b14e7557cd75a07a5702d4fede4c8e0783aac9`.

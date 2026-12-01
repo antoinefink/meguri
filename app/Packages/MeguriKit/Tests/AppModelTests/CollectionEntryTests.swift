@@ -410,7 +410,8 @@ extension ReviewCollectionStartupTests {
         } catch { _ = await owner.close(); try? await CoreCollectionService().close(); throw error }
     }
 
-    @Test(.timeLimit(.minutes(1))) func committedImportHostReadFailureContinuesOnceWithoutReactivation() async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func committedImportHostReadFailureContinuesOnceWithoutReactivation(refuseFirstDrain: Bool) async throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? files.removeItem(at: root) }
@@ -434,13 +435,15 @@ extension ReviewCollectionStartupTests {
             case 1: return predecessor
             case 2: return attached
             default:
-                #expect(factories == 3 && attached.closed && recoveryDrains == 1)
+                #expect(factories == 3 && attached.closed && recoveryDrains == (refuseFirstDrain ? 2 : 1))
                 return recovered
             }
         }, defaults: nil)
         let owner = ReviewCollection(configuration: configuration, navigation: AppNavigation(), sync: sync,
             providerDirectory: root.appending(path: "synthetic-installation"))
         let loadDeckTree = owner.loadDeckTree
+        let recoveryDrain = BackupRaceGate()
+        var firstContinue: Task<Void, Never>?, secondContinue: Task<Void, Never>?
         defer { owner.startupStep = nil; owner.loadDeckTree = loadDeckTree }
         do {
             await owner.start()
@@ -448,7 +451,7 @@ extension ReviewCollectionStartupTests {
             await sync.waitForInputs()
             let previousGeneration = owner.generation
             let entry = owner.entry
-            var releases = 0, hostStarts = 0, hostAttachments = 0, failedReads = 0
+            var releases = 0, hostStarts = 0, hostAttachments = 0, failedReads = 0, recoverySetups = 0
             var earlyTreeRead = false
             entry.adoptRelease { releases += 1 }
             entry.present(); entry.inspect(source); await entry.waitForCompletion()
@@ -462,6 +465,7 @@ extension ReviewCollectionStartupTests {
                     entry.presentationChanged()
                     #expect(releases == 0 && entry.selectedFileName == source.lastPathComponent)
                 }
+                if step == "studyPrepared", hostStarts > 1 { recoverySetups += 1 }
                 if step == "treeRead", hostAttachments == 0 {
                     earlyTreeRead = owner.error == nil && owner.generation > previousGeneration
                 }
@@ -499,6 +503,9 @@ extension ReviewCollectionStartupTests {
             #expect(factories == 2 && predecessor.closeCount == 1 && attached.attachmentCount == 1)
             #expect(!owner.canStudy && releases == 0 && entry.selectedFileName == source.lastPathComponent)
             #expect(try Data(contentsOf: source) == sourceBytes)
+            let preparedMedia = entry.preparedMedia
+            let recoveryState = owner.state, recoveryError = owner.error
+            let recoveryIntent = owner.navigation.intentRevision
 
             // These are normal provider inputs, with no hold gate or second
             // import call. Recovery must keep the attached backend fenced.
@@ -510,22 +517,63 @@ extension ReviewCollectionStartupTests {
                 #expect(hostStarts == 1 && releases == 0)
                 let lifecycle = try await CoreCollectionService().lifecycle()
                 #expect(lifecycle == .ready(generation: activation.generation))
+                if recoveryDrains == 1 {
+                    await recoveryDrain.hold()
+                    if refuseFirstDrain { throw BridgeError.internal("Synthetic recovery drain refusal") }
+                }
             }
             owner.loadDeckTree = loadDeckTree
-            await entry.continueAfterActivation()
+            firstContinue = Task { @MainActor in await entry.continueAfterActivation() }
+            try await recoveryDrain.waitUntilHeld()
+            #expect(entry.canContinueRecovery && entry.requiresRecovery && owner.navigation.sheet == .collectionEntry)
+            #expect(owner.state == recoveryState && owner.error == recoveryError && !owner.canStudy)
+            #expect(hostStarts == 1 && hostAttachments == 1 && recoverySetups == 0 && releases == 0)
+            #expect(owner.navigation.intentRevision == recoveryIntent)
+            // Signal at entry to the second ordinary button task, immediately
+            // before its actor-isolated call, while the first drain is held.
+            await withCheckedContinuation { (started: CheckedContinuation<Void, Never>) in
+                secondContinue = Task { @MainActor in
+                    started.resume()
+                    await entry.continueAfterActivation()
+                }
+            }
+            recoveryDrain.release()
+            await firstContinue?.value
+            await secondContinue?.value
             await sync.waitForInputs(); await sync.waitForReplacement()
 
-            // The old handler refuses the drain and returns with hostStarts
-            // still one and the same recovery sheet. One Continue must retry.
-            try #require(hostStarts == 2 && hostAttachments == 2)
-            try #require(recoveryDrains == 1 && attached.closeCount == 1 && factories == 3 && recovered.attachmentCount == 1)
-            try #require(owner.state == .ready && owner.error == nil && !sync.operationFailed)
+            if refuseFirstDrain {
+                try #require(hostStarts == 1 && hostAttachments == 1 && recoverySetups == 0)
+                #expect(owner.navigation.intentRevision == recoveryIntent)
+                #expect(recoveryDrains == 1 && !attached.closed && attached.closeCount == 0 && factories == 2)
+                #expect(sync.operationFailed)
+                #expect(owner.state == recoveryState && owner.error == recoveryError && !owner.canStudy)
+                #expect(owner.generation == activation.generation && owner.lifecycle == .ready(generation: activation.generation))
+                #expect(try await CoreCollectionService().lifecycle() == .ready(generation: activation.generation))
+                #expect(entry.requiresRecovery && entry.canContinueRecovery && owner.navigation.sheet == .collectionEntry)
+                #expect(entry.stage == .refused && entry.selectedFileName == source.lastPathComponent && releases == 0)
+                #expect(entry.lastActivation == activation && entry.failure == failure && entry.preparedMedia == preparedMedia)
+                #expect(try Data(contentsOf: safetyURL) == safetyBytes)
+                #expect(try Data(contentsOf: source) == sourceBytes)
+                // Refusal must release admission for a legitimate later action.
+                await entry.continueAfterActivation()
+                await sync.waitForInputs(); await sync.waitForReplacement()
+            }
+
+            // Every host reset increments this before setup, even if a racing
+            // second completion is refused before reaching startupStep.
+            #expect(owner.navigation.intentRevision == recoveryIntent &+ 1)
+            try #require(hostStarts == 2 && hostAttachments == 2 && recoverySetups == 1)
+            try #require(recoveryDrains == (refuseFirstDrain ? 2 : 1) && attached.closeCount == 1 && factories == 3 && recovered.attachmentCount == 1)
+            try #require(owner.state == .ready && owner.error == nil)
+            #expect(sync.operationFailed == refuseFirstDrain)
             #expect(sync.generation == activation.generation && sync.setupState == .attached)
             #expect(owner.generation == activation.generation && owner.lifecycle == .ready(generation: activation.generation))
             #expect(try await CoreCollectionService().lifecycle() == .ready(generation: activation.generation))
             #expect(!entry.requiresRecovery && !entry.canContinueRecovery && owner.navigation.sheet == nil)
             #expect(entry.stage == .awaitingFile && entry.selectedFileName == nil && releases == 1)
             #expect(entry.lastActivation == activation && entry.failure == failure && failure.completedActivation == activation)
+            #expect(entry.preparedMedia == preparedMedia && failedReads == 1)
             #expect(try Data(contentsOf: safetyURL) == safetyBytes)
             #expect(try Data(contentsOf: source) == sourceBytes)
             #expect(observations.filter { $0.component == .collectionImport && $0.operation == .activate && $0.outcome == .succeeded }.count == 1)
@@ -536,6 +584,10 @@ extension ReviewCollectionStartupTests {
             #expect(recovered.events.contains("foreground"))
             #expect(await owner.close())
         } catch {
+            recoveryDrain.release()
+            await firstContinue?.value
+            await secondContinue?.value
+            attached.onQuiesce = nil
             owner.startupStep = nil; owner.loadDeckTree = loadDeckTree
             await owner.entry.cancelAndDrain()
             _ = await owner.close()
