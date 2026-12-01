@@ -400,11 +400,20 @@ private func confirmation(_ token: UInt64, reasons: [DeckImportStructuralReason]
         let (model, _, host) = await opened(script)
         model.logPageSize = 2
         model.importPackage(); await model.waitForWork()
-        model.loadLog(.new)
-        try await Task.sleep(for: .milliseconds(20))
+        @MainActor func loadNextPage() async throws {
+            model.loadLog(.new)
+            try #require(model.logLoading.contains(.new))
+            let clock = ContinuousClock()
+            let deadline = clock.now + .seconds(5)
+            while model.logLoading.contains(.new), clock.now < deadline {
+                try await clock.sleep(until: min(deadline, clock.now + .milliseconds(10)))
+            }
+            try Task.checkCancellation()
+            try #require(!model.logLoading.contains(.new))
+        }
+        try await loadNextPage()
         #expect(model.log[.new]?.count == 2 && model.moreLog(.new))
-        model.loadLog(.new)
-        try await Task.sleep(for: .milliseconds(20))
+        try await loadNextPage()
         #expect(model.log[.new]?.map(\.noteId) == [1, 2, 3] && !model.moreLog(.new))
         model.showInBrowse([1, 2, 3])
         #expect(host.shown == [[1, 2, 3]] && model.step == .idle)
