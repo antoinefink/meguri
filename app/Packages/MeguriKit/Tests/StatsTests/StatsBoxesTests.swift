@@ -357,6 +357,69 @@ import Testing
         #expect(try Self.box(.byDeck, places).phase == .empty("This deck has no subdecks", detail: nil))
     }
 
+    /// H10.1's current card counts survive a quiet window; H10.2's review counts and time
+    /// shares follow the selected window. Each argument reports independently in the control.
+    @Test(arguments: [StatsPagePeriod.oneMonth, .threeMonths, .sixMonths])
+    func byDeckKeepsCardRowsAcrossReviewAndTimeWindows(period: StatsPagePeriod) throws {
+        let zero = StatsDeckValues(reviews: 0, timeMilliseconds: 0, passed: 0, failed: 0)
+        func windows(_ counted: StatsDeckValues, _ timed: StatsDeckValues) -> StatsRanges<StatsDeckValues> {
+            StatsRanges(oneMonth: zero, threeMonths: counted, sixMonths: timed, oneYear: timed, allTime: nil)
+        }
+        let value = StatsPartValue.byDeck(StatsByDeck(rows: [
+            StatsDeckRow(deckID: 1, ownCards: false, cards: 70, windows: windows(
+                StatsDeckValues(reviews: 10, timeMilliseconds: 0, passed: 8, failed: 2),
+                StatsDeckValues(reviews: 14, timeMilliseconds: 3, passed: 12, failed: 2))),
+            StatsDeckRow(deckID: 2, ownCards: false, cards: 30, windows: windows(
+                StatsDeckValues(reviews: 5, timeMilliseconds: 0, passed: 0, failed: 0),
+                StatsDeckValues(reviews: 9, timeMilliseconds: 1, passed: 6, failed: 3))),
+        ]))
+        let box = try Self.box(.byDeck, Fixture.presenter(Fixture.set(values: [.byDeck: value]), period: period))
+        #expect(box.phase == .ready)
+        guard case let .byDeck(table)? = box.detail else { Issue.record("no table for \(period)"); return }
+        #expect(table.rows.map(\.deckID) == [1, 2])
+        #expect(table.rows.map(\.name) == ["Words", "Places"])
+        #expect(table.rows.map(\.ownCards) == [false, false])
+        #expect(table.rows.map(\.cards) == [70, 30])
+        #expect(table.rows.map(\.cardsText) == ["70", "30"])
+        switch period {
+        case .oneMonth:
+            #expect(table.rows.map(\.reviews) == [0, 0])
+            #expect(table.rows.map(\.reviewsText) == ["0", "0"])
+            #expect(table.rows.allSatisfy { $0.retention == nil })
+            #expect(table.rows.map(\.retentionText) == ["—", "—"])
+        case .threeMonths:
+            #expect(table.rows.map(\.reviews) == [10, 5])
+            #expect(table.rows.map(\.reviewsText) == ["10", "5"])
+            #expect(table.rows.map(\.retention) == [0.8, nil])
+            #expect(table.rows.map(\.retentionText) == ["80.0%", "—"])
+        case .sixMonths:
+            #expect(table.rows.map(\.reviews) == [14, 9])
+            #expect(table.rows.map(\.reviewsText) == ["14", "9"])
+            #expect(table.rows.map(\.retention) == [12.0 / 14.0, 6.0 / 9.0])
+        default: Issue.record("unexpected window \(period)")
+        }
+        if period == .sixMonths {
+            #expect(table.rows.map(\.timeShare) == [0.75, 0.25])
+            #expect(table.rows.map(\.timeShareText) == ["75.0%", "25.0%"])
+            #expect(box.figure?.value == "75.0%")
+            #expect(box.figure?.sentence == "of your time in Words")
+        } else {
+            #expect(table.rows.map(\.timeShare) == [0, 0])
+            #expect(table.rows.map(\.timeShareText) == ["0.0%", "0.0%"])
+            #expect(box.figure == nil)
+        }
+    }
+
+    @Test func byDeckWithoutRowsOrWindowKeepsItsFallbacks() throws {
+        let empty = Fixture.set(values: [.byDeck: .byDeck(StatsByDeck(rows: []))])
+        #expect(try Self.box(.byDeck, Fixture.presenter(empty)).phase == .empty("No reviews in the last month", detail: nil))
+        let missingWindow = Fixture.presenter(Fixture.set(), period: .all)
+        guard case .unavailable = missingWindow.box(.byDeck) else {
+            Issue.record("By Deck needs the selected window")
+            return
+        }
+    }
+
     @Test func emptyLinesNameThePeriodAndTheDeck() throws {
         let nothing = StatsPartValue.retentionByDay(StatsRetentionByDay(days: Fixture.map([-200: Fixture.retentionDay(1, 0, 0, 0)]),
                                                                         retentions: [0.9], several: false))

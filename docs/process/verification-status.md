@@ -74,8 +74,15 @@ The Browse progress fixture repair starts at
 events independently, then checks the progress states before the delay,
 during the search and after completion. The app still waits with its
 cancellable 500 ms timer. The focused fixture passed on the working tree
-in `swift-test/20261201T050542Z-37172`. The combined MeguriKit selection is
-pending. The full gate remains failed.
+in `swift-test/20261201T050542Z-37172`.
+
+The combined MeguriKit selection passed on clean
+`822155d29e0adbc57b132292e88c3997f57cea5d`. The child run
+`swift-test/20261201T050912Z-40920` recorded 2,190 passes, including Deck
+Import log paging and Browse progress. Parent `gate/20261201T050909Z-39964`
+selected the Swift job against `d6636d48a42f8ad4f254434f81ca5710d44d3b4c`
+and left 61 checks unselected. The log still recorded the known WebKit
+memory issue. The full gate remains failed.
 
 **2026-11-30 cumulative Swift fixtures:** The T0-selected MeguriKit run
 at `40fb870e20954e07711919cf6e63eab1599167ad` against
