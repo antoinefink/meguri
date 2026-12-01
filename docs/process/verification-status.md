@@ -52,6 +52,18 @@ failures had already attached the provider. The Core lifecycle read in
 this run remains undetermined. The known WebKit memory issue is still
 recorded.
 
+The revised clean commit `21e435f690cb2668978ffc75274164c961bb45d4`
+ran the same MeguriKit selection. It returned 2,181 passes and two
+failures in `swift-test/20261201T011041Z-97284` under
+`gate/20261201T011038Z-91372`. Both retained import recovery arguments
+and all three backup cancellation arguments passed. Deck Import log
+paging and Browse progress failed again under load. Both passed
+individually at that commit in `swift-test/20261201T011927Z-2777` and
+`swift-test/20261201T011945Z-4584`. The two fixtures assume that a fixed
+sleep or timer orders separate asynchronous work. The next verification
+repair is to wait for each operation at its actual completion boundary.
+The full gate remains failed.
+
 **2026-11-30 cumulative Swift fixtures:** The T0-selected MeguriKit run
 at `40fb870e20954e07711919cf6e63eab1599167ad` against
 `981cea5ef74035816f02ab29b3ec8e300912f40f` ran 1,283 tests and found two

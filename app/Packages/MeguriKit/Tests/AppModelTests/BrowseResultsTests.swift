@@ -250,6 +250,156 @@ import Testing
         #expect(results.selection.isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func sameQueryRefreshReprojectsRowsChosenWhileTheReplacementPageIsHeld(streaming: Bool) async throws {
+        let session = FakeSearchSession()
+        session.results[""] = Array(1...900)
+        let results = results(session)
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.list?.isComplete == true && results.row(at: 40) != nil }
+        results.select([0])
+        let pageGate = BrowseReadGate()
+        session.replacementRowsGate = pageGate
+        defer { pageGate.release() }
+        session.results[""] = Array(0...900) // One new leading row shifts every old index.
+        session.streams = true // Send FirstPage only; this test controls Complete below.
+        var observed: [(target: BrowseTarget?, current: Int?, currentID: Int64?)] = []
+        results.selectionObserver = {
+            guard results.list?.handle == BrowseHandle(rawValue: 2) else { return }
+            #expect(results.currentIndex == 41 && results.row(at: 41)?.id == 41)
+            observed.append((results.target(), results.currentIndex, results.currentIndex.flatMap { results.row(at: $0)?.id }))
+        }
+        defer { results.selectionObserver = nil }
+        results.runAgain()
+        try await until { pageGate.arrived && session.replacementMappingsCompleted == 1 }
+        #expect(results.list?.handle == BrowseHandle(rawValue: 1) && !results.isDimmed)
+        #expect(results.row(at: 700) == nil)
+        results.select([40, 700]) // Visible and never-loaded rows of the outgoing table.
+        let outgoing = try #require(results.target())
+        #expect(try await rowIDs(outgoing, in: session) == [41, 701])
+        if !streaming {
+            // Complete is an independent stream event. Deliver it synchronously while
+            // the first-page read is held, with no second Complete queued by the fake.
+            results.receive(.complete(seq: 2, handle: BrowseHandle(rawValue: 2), count: 901, revision: 0))
+        }
+        pageGate.release()
+        try await until { results.list?.handle == BrowseHandle(rawValue: 2) }
+        if streaming {
+            // Core can map beyond the prefix the UI knows. Only the known range applies,
+            // and the accepted source mapping must catch up when Complete arrives.
+            #expect(results.selection == [41] && results.currentIndex == 41)
+            session.emit(.complete(seq: 2, handle: BrowseHandle(rawValue: 2), count: 901, revision: 0))
+            try await until { results.list?.isComplete == true && results.selection == [41, 701] }
+        }
+        #expect(results.selection == [41, 701] && results.currentIndex == 41)
+        #expect(results.row(at: 41)?.id == 41)
+        let target = try #require(results.target())
+        #expect(target.ranges == [41..<42, 701..<702])
+        #expect(try await rowIDs(target, in: session) == [41, 701])
+        #expect(session.replacementMappingCalls == (streaming ? 3 : 2))
+        #expect(!observed.isEmpty)
+        #expect(observed.allSatisfy {
+            ($0.target == target || (streaming && $0.target?.ranges == [41..<42])) && $0.current == 41 && $0.currentID == 41
+        })
+        for snapshot in observed {
+            let observedTarget = try #require(snapshot.target)
+            let ids = try await rowIDs(observedTarget, in: session)
+            #expect(ids == [41, 701] || (streaming && ids == [41]))
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func sameQueryRefreshDiscardsACorrectionWhenTheUserChoosesAgain(deselect: Bool) async throws {
+        let session = FakeSearchSession()
+        session.results[""] = Array(1...900)
+        let results = results(session)
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.list?.isComplete == true && results.row(at: 40) != nil }
+        results.select([0])
+        let pageGate = BrowseReadGate(), mappingGate = BrowseReadGate()
+        session.replacementRowsGate = pageGate
+        session.correctiveMappingGate = mappingGate
+        defer { pageGate.release(); mappingGate.release() }
+        session.results[""] = Array(0...900)
+        session.streams = true
+        results.runAgain()
+        try await until { pageGate.arrived && session.replacementMappingsCompleted == 1 }
+        results.select([40, 700])
+        pageGate.release()
+        try await until { mappingGate.arrived }
+        #expect(results.list?.handle == BrowseHandle(rawValue: 1))
+        results.select(deselect ? [] : [50])
+        mappingGate.release()
+        try await until { results.list?.handle == BrowseHandle(rawValue: 2) }
+        #expect(results.selection.isEmpty && results.currentIndex == nil && results.target() == nil)
+        // A later Complete must not resurrect the rejected mapping.
+        session.emit(.complete(seq: 2, handle: BrowseHandle(rawValue: 2), count: 901, revision: 0))
+        try await until { results.list?.isComplete == true }
+        #expect(results.selection.isEmpty && results.currentIndex == nil && session.replacementMappingCalls == 2)
+    }
+
+    @Test(arguments: [false, true])
+    func sameQueryRefreshHandlesAPrunedCurrentAtBothReads(duringCorrection: Bool) async throws {
+        let session = FakeSearchSession()
+        session.results[""] = Array(1...900)
+        let results = results(session)
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.list?.isComplete == true && results.row(at: 41) != nil }
+        results.select([40])
+        let selectionRevision = results.userSelections
+        #expect(results.currentIndex == 40 && results.row(at: 40)?.id == 41 && results.row(at: 41)?.id == 42)
+        let pageGate = BrowseReadGate(), mappingGate = BrowseReadGate()
+        session.replacementRowsGate = pageGate
+        session.correctiveMappingGate = mappingGate
+        defer { pageGate.release(); mappingGate.release() }
+        session.results[""] = Array(0...900).filter { $0 != 41 }
+        session.streams = true
+        results.runAgain()
+        // Admission alone is insufficient: the optimistic result must already be empty
+        // (card 41 is absent in the target) before H10 changes the source.
+        try await until { pageGate.arrived && session.replacementMappingsCompleted == 1 }
+        #expect(results.list?.handle == BrowseHandle(rawValue: 1) && results.selection == [40])
+        #expect(results.currentIndex == 40 && results.row(at: 40)?.id == 41 && results.row(at: 41)?.id == 42)
+        #expect(results.userSelections == selectionRevision)
+        session.invalidation = BrowseInvalidation(removed: [40], refetch: .rows([]), revision: 1, isComplete: true, count: 899)
+        results.changesCommitted(Self.changes(removing: 41), seq: 9)
+        try await until { results.list?.revision == 1 && results.row(at: 40)?.id == 42 }
+        session.invalidation = nil // The buffered change also reaches handle 2; never prune it by the old index.
+        #expect(results.selection == [40] && results.currentIndex == 40 && results.row(at: 40)?.id == 42)
+        #expect(results.userSelections == selectionRevision)
+        #expect(try await rowIDs(try #require(results.target()), in: session) == [42])
+        pageGate.release()
+        try await until { mappingGate.arrived }
+        #expect(results.list?.handle == BrowseHandle(rawValue: 1))
+        #expect(results.selection == [40] && results.currentIndex == 40 && results.row(at: 40)?.id == 42)
+        #expect(results.userSelections == selectionRevision)
+        if duringCorrection {
+            // A distinct H10 prune while the computed correction is held makes it stale.
+            session.invalidation = BrowseInvalidation(removed: [40], refetch: .rows([]), revision: 2, isComplete: true, count: 898)
+            results.changesCommitted(Self.changes(removing: 42), seq: 10)
+            try await until { results.list?.revision == 2 && results.row(at: 40)?.id == 43 }
+            session.invalidation = nil
+            #expect(results.selection == [40] && results.currentIndex == 40 && results.userSelections == selectionRevision)
+        }
+        mappingGate.release()
+        try await until { results.list?.handle == BrowseHandle(rawValue: 2) }
+        if duringCorrection {
+            #expect(results.selection.isEmpty && results.currentIndex == nil && results.target() == nil)
+        } else {
+            #expect(results.selection == [41] && results.currentIndex == 41 && results.row(at: 41)?.id == 42)
+            #expect(try await rowIDs(try #require(results.target()), in: session) == [42])
+        }
+        #expect(session.replacementMappingCalls == 2)
+        results.receive(.complete(seq: 2, handle: BrowseHandle(rawValue: 2), count: 900, revision: 0))
+        if duringCorrection {
+            #expect(results.selection.isEmpty && results.currentIndex == nil && session.replacementMappingCalls == 2)
+        } else {
+            try await until { session.replacementMappingsCompleted == 3 && results.selection == [41] }
+            #expect(results.currentIndex == 41 && results.row(at: 41)?.id == 42)
+            #expect(try await rowIDs(try #require(results.target()), in: session) == [42])
+        }
+    }
+
     @Test func aQuestionCellReadThatKeepsFailingIsTriedOnlyTwiceMore() async throws {
         let session = FakeSearchSession()
         session.results["run:1"] = [1, 2, 3]
@@ -528,6 +678,15 @@ import Testing
 
     // MARK: Helpers
 
+    private func rowIDs(_ target: BrowseTarget, in session: FakeSearchSession) async throws -> [Int64] {
+        var ids: [Int64] = []
+        for range in target.ranges {
+            let rows = try await session.rows(target.handle, revision: target.revision, range: range, columns: ["noteFld"])
+            ids += rows.compactMap { if case .row(let row) = $0 { row.id } else { nil } }
+        }
+        return ids
+    }
+
     struct TimedOut: Error {}
 
     /// The budget is for a loaded machine running suites side by side: a
@@ -682,6 +841,19 @@ nonisolated final class FakeSearchSession: BrowseSearching, @unchecked Sendable 
     private var _rowsFail = false
     var rowsDelay: Duration? { get { locked { _rowsDelay } } set { locked { _rowsDelay = newValue } } }
     private var _rowsDelay: Duration?
+    /// One-shot replacement reads, scoped to handle 2 so old-table paging never holds them.
+    var replacementRowsGate: BrowseReadGate? {
+        get { locked { _replacementRowsGate } } set { locked { _replacementRowsGate = newValue } }
+    }
+    private var _replacementRowsGate: BrowseReadGate?
+    var correctiveMappingGate: BrowseReadGate? {
+        get { locked { _correctiveMappingGate } } set { locked { _correctiveMappingGate = newValue } }
+    }
+    private var _correctiveMappingGate: BrowseReadGate?
+    var replacementMappingCalls: Int { locked { _replacementMappingCalls } }
+    private var _replacementMappingCalls = 0
+    var replacementMappingsCompleted: Int { locked { _replacementMappingsCompleted } }
+    private var _replacementMappingsCompleted = 0
     var qaFail: Bool { get { locked { _qaFail } } set { locked { _qaFail = newValue } } }
     private var _qaFail = false
     private(set) var qaCalls: Int { get { locked { _qaCalls } } set { locked { _qaCalls = newValue } } }
@@ -791,6 +963,12 @@ nonisolated final class FakeSearchSession: BrowseSearching, @unchecked Sendable 
     func rows(_ handle: BrowseHandle, revision: UInt64, range: Range<UInt64>, columns: [String]) async throws
         -> [BrowseRowResult] {
         rowCalls.append(RowCall(handle: handle.rawValue, revision: revision, range: range))
+        let gate = locked { () -> BrowseReadGate? in
+            guard handle.rawValue == 2, range.lowerBound == 0 else { return nil }
+            defer { _replacementRowsGate = nil }
+            return _replacementRowsGate
+        }
+        if let gate { await gate.hold() }
         if let delay = rowsDelay { try? await Task.sleep(for: delay) }
         if rowsFail { throw BridgeError.unavailable(reason: "sample") }
         return locked {
@@ -1029,7 +1207,15 @@ nonisolated final class FakeSearchSession: BrowseSearching, @unchecked Sendable 
 
     func mapSelection(from source: BrowseMapSource, selected: BrowseSelected, current: Int64?, to target: BrowseHandle,
                       targetRevision: UInt64) async throws -> BrowseMappedSelection {
-        locked {
+        let gate = locked { () -> BrowseReadGate? in
+            guard target.rawValue == 2 else { return nil }
+            _replacementMappingCalls += 1
+            guard _replacementMappingCalls == 2 else { return nil }
+            defer { _correctiveMappingGate = nil }
+            return _correctiveMappingGate
+        }
+        let mapped = locked {
+            defer { if target.rawValue == 2 { _replacementMappingsCompleted += 1 } }
             guard let to = handles[target.rawValue] else { return BrowseMappedSelection(selected: [], current: nil) }
             let fromMode: BrowseMode
             var ids: [Int64]
@@ -1055,6 +1241,39 @@ nonisolated final class FakeSearchSession: BrowseSearching, @unchecked Sendable 
             return BrowseMappedSelection(selected: BrowseResults.ranges(Set(indexes)),
                                          current: currentIndex.map { UInt64($0) })
         }
+        if let gate { await gate.hold() }
+        return mapped
+    }
+}
+
+/// A read arrives only once its continuation is installed. Release also works before arrival,
+/// so every test can release unconditionally in teardown without leaving a suspended task.
+nonisolated final class BrowseReadGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: CheckedContinuation<Void, Never>?
+    private var released = false
+    private var _arrived = false
+    var arrived: Bool { lock.withLock { _arrived } }
+
+    func hold() async {
+        await withCheckedContinuation { continuation in
+            let resume = lock.withLock {
+                _arrived = true
+                if released { return true }
+                waiting = continuation
+                return false
+            }
+            if resume { continuation.resume() }
+        }
+    }
+
+    func release() {
+        let continuation = lock.withLock {
+            released = true
+            defer { waiting = nil }
+            return waiting
+        }
+        continuation?.resume()
     }
 }
 
