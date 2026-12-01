@@ -43,3 +43,24 @@ The filtered final export `cleanroom/20261201T015128Z-22918` reuses the
 existing read-only user revision accessor. Exact PR checks are recorded on
 the pull request. The [verification register](../verification-status.md)
 records the inherited timing failures in the cumulative package run.
+
+## Empty corrective matches
+
+Review of the first PR commit found that an empty corrective match could
+select the first row of the replacement. The outgoing table's selected card
+can be missing from the new search or still ahead of the published prefix.
+Both cases gave Browse commands an unrelated card in the held revision.
+
+H12 now leaves the model selection and command target empty while a late
+corrective map has no match among the published rows. It retains the map so
+an exact card can appear at Progress or Complete. Ordinary mappings use the
+existing first-row rule. The opened wide Duo can also make its existing
+default note choice outside Select, which supersedes a pending mapping.
+
+In `swift-test/20261201T021617Z-38441`, the chosen synthetic card ID 1041
+produced command target ID 1001 when absent from the complete replacement,
+and ID 340 before the streaming prefix reached it. The regression checks
+both initial cases and confirms that the surviving streaming card regains
+the command target at completion. It exercises an intermediate progress
+update and records the targets the observer actually sees. The model tests
+use synthetic data.

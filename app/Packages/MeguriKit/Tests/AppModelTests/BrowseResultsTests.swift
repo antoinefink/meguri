@@ -309,6 +309,71 @@ import Testing
     }
 
     @Test(arguments: [false, true])
+    func sameQueryCorrectiveMappingKeepsUnmatchedCommandsEmpty(survives: Bool) async throws {
+        let session = FakeSearchSession()
+        session.results[""] = Array(1001...1900)
+        let results = results(session)
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.list?.isComplete == true && results.row(at: 40) != nil }
+        results.select([0])
+        let pageGate = BrowseReadGate()
+        session.replacementRowsGate = pageGate
+        defer { pageGate.release() }
+        let replacement: [Int64] = survives ? Array(340...1900) : Array(1001...1900).filter { $0 != 1041 }
+        session.results[""] = replacement
+        session.streams = true
+        var observed: [(selection: Set<Int>, current: Int?, target: BrowseTarget?)] = []
+        results.selectionObserver = {
+            guard results.list?.handle == BrowseHandle(rawValue: 2) else { return }
+            if (results.list?.count ?? 0) <= 701 || !survives {
+                #expect(results.selection.isEmpty && results.currentIndex == nil && results.target() == nil)
+            }
+            observed.append((results.selection, results.currentIndex, results.target()))
+        }
+        defer { results.selectionObserver = nil }
+        results.runAgain()
+        try await until { pageGate.arrived && session.replacementMappingsCompleted == 1 }
+        results.select([40]) // Only ID 1041: absent, or beyond the replacement's known prefix.
+        let selectionRevision = results.userSelections
+        #expect(try await rowIDs(try #require(results.target()), in: session) == [1041])
+        if !survives {
+            results.receive(.complete(seq: 2, handle: BrowseHandle(rawValue: 2), count: UInt64(replacement.count), revision: 0))
+        }
+        pageGate.release()
+        try await until { results.list?.handle == BrowseHandle(rawValue: 2) }
+        #expect(results.selection.isEmpty && results.currentIndex == nil && results.target() == nil)
+        #expect(results.list?.count == (survives ? 200 : replacement.count))
+        #expect(session.replacementMappingCalls == 2 && results.userSelections == selectionRevision)
+        #expect(observed.count == 1)
+        let initial = try #require(observed.first)
+        #expect(initial.selection.isEmpty && initial.current == nil && initial.target == nil)
+        if survives {
+            results.receive(.progress(seq: 2, matched: 400, scanned: 800, revision: 0))
+            try await until { session.replacementMappingsCompleted == 3 }
+            #expect(results.list?.count == 400 && results.selection.isEmpty && results.currentIndex == nil && results.target() == nil)
+            results.receive(.complete(seq: 2, handle: BrowseHandle(rawValue: 2), count: UInt64(replacement.count), revision: 0))
+            try await until { session.replacementMappingsCompleted == 4 && results.selection == [701] && results.currentIndex == 701 }
+            let target = try #require(results.target())
+            #expect(target.ranges == [701..<702])
+            #expect(try await rowIDs(target, in: session) == [1041])
+        } else {
+            #expect(results.list?.isComplete == true && results.target() == nil)
+        }
+        #expect(results.userSelections == selectionRevision)
+        #expect(observed.allSatisfy {
+            ($0.selection.isEmpty || (survives && $0.selection == [701]))
+                && ($0.current == nil || (survives && $0.current == 701))
+                && ($0.target == nil || (survives && $0.target?.ranges == [701..<702]))
+        })
+        for sample in observed {
+            if let target = sample.target {
+                let ids = try await rowIDs(target, in: session)
+                #expect(ids == [1041])
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
     func sameQueryRefreshDiscardsACorrectionWhenTheUserChoosesAgain(deselect: Bool) async throws {
         let session = FakeSearchSession()
         session.results[""] = Array(1...900)

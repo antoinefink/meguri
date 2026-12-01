@@ -157,6 +157,8 @@ public final class BrowseResults {
         /// The user's selection revision the mapping was taken at: a later
         /// choice of rows makes it stale.
         var mappingRevision: UInt64 = 0
+        /// A late corrective mapping waits for exact matches in the published prefix.
+        var selectsFirstRowWhenUnmatched = true
         /// The query revision it was issued for: a newer query never shows it.
         var queryRevision: UInt64 = 0
         var seq: UInt64?
@@ -603,6 +605,7 @@ public final class BrowseResults {
                     let corrected = await mapping(freshMapping, in: session, to: handle, revision: revision, valid: validSource)
                     guard request === newest, !request.ended, self.epoch == epoch, request.queryRevision == queryRevision else { return }
                     if validSource(), corrected != nil {
+                        request.selectsFirstRowWhenUnmatched = false
                         acceptedMapping = freshMapping
                         acceptedRevision = source.selectionRevision
                         mappedWhole = whole
@@ -626,7 +629,8 @@ public final class BrowseResults {
             self.store = store
             deferred = false
             list = next
-            apply(selected, count: next.count, mapped: acceptedMapping != nil)
+            apply(selected, count: next.count, mapped: acceptedMapping != nil,
+                  selectsFirstRowWhenUnmatched: request.selectsFirstRowWhenUnmatched)
             publishingSelection = false
             selectionObserver?()
             // A column shown or hidden while this request was on its way (a resort, Cards / Notes).
@@ -657,7 +661,8 @@ public final class BrowseResults {
             let selected = await self.mapping(mapping, in: session, to: handle, revision: listRevision)
             guard self.epoch == epoch, revision == selectionRevision, request === newest, let list, list.handle == handle,
                   list.revision == listRevision else { return }
-            apply(selected, count: list.count, mapped: true)
+            apply(selected, count: list.count, mapped: true,
+                  selectsFirstRowWhenUnmatched: request.selectsFirstRowWhenUnmatched)
         }
     }
 
@@ -677,9 +682,10 @@ public final class BrowseResults {
 
     /// H12's rules on a mapped selection: a current row and nothing else
     /// selected selects it; no current row makes the first selected row
-    /// current; nothing selected selects the first row. Without a selection
-    /// to map, nothing is selected.
-    private func apply(_ mapped: BrowseMappedSelection?, count: Int, mapped wasMapped: Bool) {
+    /// current; nothing selected selects the first row unless a late correction
+    /// is waiting for exact matches. Without a selection to map, nothing is selected.
+    private func apply(_ mapped: BrowseMappedSelection?, count: Int, mapped wasMapped: Bool,
+                       selectsFirstRowWhenUnmatched: Bool) {
         guard wasMapped else {
             selection = []
             currentIndex = nil
@@ -693,7 +699,7 @@ public final class BrowseResults {
         var current = mapped?.current.map { Int(clamping: $0) }.flatMap { $0 < count ? $0 : nil }
         if let index = current, selected.isEmpty { selected = [index] }
         if current == nil { current = selected.min() }
-        if selected.isEmpty, count > 0 {
+        if selected.isEmpty, count > 0, selectsFirstRowWhenUnmatched {
             selected = [0]
             current = 0
         }
