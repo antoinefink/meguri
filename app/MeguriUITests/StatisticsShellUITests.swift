@@ -55,6 +55,31 @@ final class StatisticsShellUITests: XCTestCase {
         }
     }
 
+    func testByDeckKeepsCardRowsWithoutReviews() throws {
+        continueAfterFailure = false
+        let build = try BuildUnderTest.current()
+        let bundle = try build.bundleIdentifier
+        guard build.configuration == .debug, build.hasHooks, bundle.hasSuffix(".dev") else {
+            throw XCTSkip("The sample route requires a Debug development build with test hooks")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = MeguriLaunch(locale: "en_US", animations: false, windowSize: "large",
+                                           route: "stats/chart/by-deck/empty").arguments
+        app.launch()
+        addTeardownBlock { @MainActor in app.terminate() }
+
+        let languages = element(app, "stats.byDeck.row.1700000000101-false")
+        XCTAssertTrue(languages.waitForExistence(timeout: 30), "Card-bearing rows appear without reviews")
+        for (id, label) in [
+            ("1700000000101-false", "Languages, Cards 2,610, Reviews 0, Retention —, Time 0.0%"),
+            ("1700000000104-false", "Science, Cards 1,178, Reviews 0, Retention —, Time 0.0%"),
+            ("1700000000106-false", "Music, Cards 421, Reviews 0, Retention —, Time 0.0%"),
+        ] {
+            XCTAssertEqual(element(app, "stats.byDeck.row.\(id)").label, label)
+        }
+        XCTAssertEqual(element(app, "stats.box.byDeck.table").label, "By Deck")
+    }
+
     /// U295's deferred case: a pinned selection stays pinned while its box shows a loading phase
     /// (the plot loses focus to it), and still shows once the box is ready again. The `slow`
     /// sample answers a tier every two seconds, so the loading phase is long enough to see.

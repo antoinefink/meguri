@@ -721,8 +721,7 @@ nonisolated struct StatsPresenter {
             // A deck the tree has not caught up with keeps its row, so the shares add up.
             rows.append((row, values, decks.deck(row.deckID)?.name ?? text.noValue))
         }
-        let reviews = rows.reduce(0) { $0 + $1.1.reviews }
-        guard reviews > 0 else { return empty(.byDeck, noReviews) }
+        guard !rows.isEmpty else { return empty(.byDeck, noReviews) }
         let time = rows.reduce(0) { $0 + $1.1.timeMilliseconds }
         let table = StatsByDeckTable(rows: rows.map { row, values, name in
             let rate = retention(passed: values.passed, failed: values.failed)
@@ -732,7 +731,7 @@ nonisolated struct StatsPresenter {
                                         cardsText: count(row.cards), reviewsText: count(values.reviews),
                                         retentionText: rate.map(percent) ?? text.noValue, timeShareText: percent(share))
         }, note: nil)
-        let largest = table.rows.max { $0.timeShare < $1.timeShare }
+        let largest = time > 0 ? table.rows.max { $0.timeShare < $1.timeShare } : nil
         let data = StatsChartData(bins: table.rows.map { StatsPeriod.bucket($0.name) },
                                   series: [StatsSeries(id: "time", name: text.reviewsSeries, color: .measure, mark: .bar,
                                                        values: table.rows.map { $0.timeShare })],
