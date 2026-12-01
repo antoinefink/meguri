@@ -60,11 +60,31 @@ import Testing
 /// A service whose stored options cannot be read (X2.6's `read_options` row).
 nonisolated private final class UnreadableOptions: DeckPackageImportService {
     let base: FakeDeckPackageImportService
-    init(_ base: FakeDeckPackageImportService) { self.base = base }
+    let inspection = Mutex<DeckImportTask<DeckImportSession>?>(nil)
+    private let optionsGate: Gate?
+    private let optionsWaiting = Mutex(false)
+    var optionsHeld: Bool { optionsWaiting.withLock { $0 } }
+    init(_ base: FakeDeckPackageImportService, optionsGate: Gate? = nil) {
+        self.base = base; self.optionsGate = optionsGate
+    }
     func classify(name: String) async throws(BridgeError) -> PackageFileClass? { try await base.classify(name: name) }
     func classify(file: URL) async throws -> PackageFileClass { try await base.classify(file: file) }
-    func storedOptions() async throws(BridgeError) -> DeckImportOptions { throw .unavailable(reason: "closed") }
-    func inspect(file: URL) -> DeckImportTask<DeckImportSession> { base.inspect(file: file) }
+    func storedOptions() async throws(BridgeError) -> DeckImportOptions {
+        if let optionsGate {
+            optionsWaiting.withLock { $0 = true }
+            defer { optionsWaiting.withLock { $0 = false } }
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !optionsGate.open, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        throw .unavailable(reason: "closed")
+    }
+    func inspect(file: URL) -> DeckImportTask<DeckImportSession> {
+        let task = base.inspect(file: file)
+        inspection.withLock { $0 = task }
+        return task
+    }
     func apply(_ session: DeckImportSession, options: DeckImportOptions, confirmation: DeckImportConfirmation?,
                askStructure: Bool) -> DeckImportTask<DeckImportApplyOutcome> {
         base.apply(session, options: options, confirmation: confirmation, askStructure: askStructure)
@@ -384,6 +404,37 @@ private func confirmation(_ token: UInt64, reasons: [DeckImportStructuralReason]
         model.cancelWork()
         await model.waitForWork()
         #expect(model.step == .idle && !host.deckImportSheetShown && service.openSessions == 0)
+    }
+
+    @Test func cancellingAfterAnUnreadableInspectAbsorbsTheRefusalWhileOptionsAreHeld() async throws {
+        let gate = Gate()
+        defer { gate.release() }
+        let host = FakeImportHost()
+        let base = FakeDeckPackageImportService(.init(inspect: .failure(.unreadableFile), applies: []))
+        let service = UnreadableOptions(base, optionsGate: gate)
+        let model = DeckImportModel(host: host, service: service)
+        model.progressDelay = .zero
+        var heldSources = 1
+        var sourceReleases = 0
+        let began = model.begin(file, release: { heldSources -= 1; sourceReleases += 1 })
+        try #require(began)
+        let inspection = try #require(service.inspection.withLock { $0 })
+        await #expect(throws: DeckImportRefusal.unreadableFile) { try await inspection.value() }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !(host.deckImportSheetShown && model.progressVisible && service.optionsHeld),
+              ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(host.deckImportSheetShown && model.progressVisible && model.step == .inspecting)
+        try #require(service.optionsHeld && !gate.open && model.cancellable)
+        model.cancelWork()
+        #expect(model.cancelling && model.step == .inspecting)
+        #expect(service.optionsHeld && heldSources == 1 && sourceReleases == 0)
+        gate.release()
+        await model.waitForWork()
+        #expect(model.step == .idle && !host.deckImportSheetShown && !model.progressVisible)
+        #expect(model.refusal == nil && host.messages.isEmpty && host.foundCollections.isEmpty)
+        #expect(heldSources == 0 && sourceReleases == 1 && base.openSessions == 0)
     }
 
     @Test func aDismissedSheetEndsTheSession() async throws {
