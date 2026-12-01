@@ -410,6 +410,139 @@ extension ReviewCollectionStartupTests {
         } catch { _ = await owner.close(); try? await CoreCollectionService().close(); throw error }
     }
 
+    @Test(.timeLimit(.minutes(1))) func committedImportHostReadFailureContinuesOnceWithoutReactivation() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? files.removeItem(at: root) }
+        let directory = root.appending(path: "Collection")
+        try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        try files.copyItem(at: #require(Bundle.module.url(forResource: "schema-18", withExtension: "anki2")),
+                           to: directory.appending(path: "collection.anki2"))
+        let source = root.appending(path: "review.colpkg")
+        try files.copyItem(at: #require(Bundle.module.url(forResource: "review", withExtension: "colpkg")), to: source)
+        let sourceBytes = try Data(contentsOf: source)
+        var configuration = LaunchConfiguration()
+        configuration.collectionLocation = AppModel.CollectionLocation(directory: directory)
+        configuration.clock = .fixed(Date(timeIntervalSince1970: 1_894_701_600))
+        var observations: [FieldDiagnosticObservation] = []
+        configuration.recordDiagnostic = { observations.append($0) }
+        let predecessor = SyncOwnerFake(), attached = SyncOwnerFake(), recovered = SyncOwnerFake()
+        var factories = 0, recoveryDrains = 0
+        let sync = SyncCoordinator(bootstrap: {}, makeBackend: {
+            factories += 1
+            switch factories {
+            case 1: return predecessor
+            case 2: return attached
+            default:
+                #expect(factories == 3 && attached.closed && recoveryDrains == 1)
+                return recovered
+            }
+        }, defaults: nil)
+        let owner = ReviewCollection(configuration: configuration, navigation: AppNavigation(), sync: sync,
+            providerDirectory: root.appending(path: "synthetic-installation"))
+        let loadDeckTree = owner.loadDeckTree
+        defer { owner.startupStep = nil; owner.loadDeckTree = loadDeckTree }
+        do {
+            await owner.start()
+            try #require(owner.state == .ready && owner.error == nil)
+            await sync.waitForInputs()
+            let previousGeneration = owner.generation
+            let entry = owner.entry
+            var releases = 0, hostStarts = 0, hostAttachments = 0, failedReads = 0
+            var earlyTreeRead = false
+            entry.adoptRelease { releases += 1 }
+            entry.present(); entry.inspect(source); await entry.waitForCompletion()
+            try #require(entry.preview != nil)
+            owner.startupStep = { step in
+                if step == "ready" {
+                    hostStarts += 1
+                    #expect(releases == 0)
+                }
+                if step == "recordLoaded", hostStarts == 2 {
+                    entry.presentationChanged()
+                    #expect(releases == 0 && entry.selectedFileName == source.lastPathComponent)
+                }
+                if step == "treeRead", hostAttachments == 0 {
+                    earlyTreeRead = owner.error == nil && owner.generation > previousGeneration
+                }
+                guard step == "syncAttached" else { return }
+                hostAttachments += 1
+                guard hostAttachments == 1 else { return }
+                #expect(earlyTreeRead && attached.attachmentCount == 1)
+                // Force the owning final read even though its early tree read
+                // succeeded and its newly activated provider already attached.
+                owner.loadDeckTree = {
+                    if failedReads == 0 {
+                        failedReads += 1
+                        throw BridgeError.unavailable(reason: "Synthetic transient host read")
+                    }
+                    return try await loadDeckTree()
+                }
+                owner.refreshCounts()
+            }
+            entry.confirm(); await entry.waitForCompletion()
+            await sync.waitForInputs(); await sync.waitForReplacement()
+            let activation = try #require(entry.lastActivation)
+            let failure = try #require(entry.failure)
+            let backup = try #require(activation.backup)
+            let safetyURL = configuration.collectionLocation.backupsDirectory.appending(path: backup.name)
+            let safetyBytes = try Data(contentsOf: safetyURL)
+            try #require(!safetyBytes.isEmpty && activation.generation > previousGeneration)
+            try #require(try await CoreCollectionService().lifecycle() == .ready(generation: activation.generation))
+            try #require(owner.generation == activation.generation && owner.lifecycle == .ready(generation: activation.generation))
+            try #require(failure.candidateActive && failure.completedActivation == activation && failure.backup == backup)
+            try #require(entry.requiresRecovery && entry.canContinueRecovery && owner.navigation.sheet == .collectionEntry)
+            try #require(hostStarts == 1)
+            try #require(hostAttachments == 1)
+            try #require(failedReads == 1)
+            try #require(owner.error != nil)
+            #expect(factories == 2 && predecessor.closeCount == 1 && attached.attachmentCount == 1)
+            #expect(!owner.canStudy && releases == 0 && entry.selectedFileName == source.lastPathComponent)
+            #expect(try Data(contentsOf: source) == sourceBytes)
+
+            // These are normal provider inputs, with no hold gate or second
+            // import call. Recovery must keep the attached backend fenced.
+            let heldEvents = attached.events
+            await sync.foregroundAfterLocalResume(); await sync.preparePlatform(); await sync.waitForInputs()
+            #expect(attached.events == heldEvents && attached.closeCount == 0 && factories == 2)
+            attached.onQuiesce = {
+                recoveryDrains += 1
+                #expect(hostStarts == 1 && releases == 0)
+                let lifecycle = try await CoreCollectionService().lifecycle()
+                #expect(lifecycle == .ready(generation: activation.generation))
+            }
+            owner.loadDeckTree = loadDeckTree
+            await entry.continueAfterActivation()
+            await sync.waitForInputs(); await sync.waitForReplacement()
+
+            // The old handler refuses the drain and returns with hostStarts
+            // still one and the same recovery sheet. One Continue must retry.
+            try #require(hostStarts == 2 && hostAttachments == 2)
+            try #require(recoveryDrains == 1 && attached.closeCount == 1 && factories == 3 && recovered.attachmentCount == 1)
+            try #require(owner.state == .ready && owner.error == nil && !sync.operationFailed)
+            #expect(sync.generation == activation.generation && sync.setupState == .attached)
+            #expect(owner.generation == activation.generation && owner.lifecycle == .ready(generation: activation.generation))
+            #expect(try await CoreCollectionService().lifecycle() == .ready(generation: activation.generation))
+            #expect(!entry.requiresRecovery && !entry.canContinueRecovery && owner.navigation.sheet == nil)
+            #expect(entry.stage == .awaitingFile && entry.selectedFileName == nil && releases == 1)
+            #expect(entry.lastActivation == activation && entry.failure == failure && failure.completedActivation == activation)
+            #expect(try Data(contentsOf: safetyURL) == safetyBytes)
+            #expect(try Data(contentsOf: source) == sourceBytes)
+            #expect(observations.filter { $0.component == .collectionImport && $0.operation == .activate && $0.outcome == .succeeded }.count == 1)
+            #expect(observations.filter { $0.component == .collectionImport && $0.operation == .activate && $0.stage == .activation }.count == 1)
+            entry.presentationChanged()
+            #expect(releases == 1)
+            await sync.foregroundAfterLocalResume(); await sync.waitForInputs()
+            #expect(recovered.events.contains("foreground"))
+            #expect(await owner.close())
+        } catch {
+            owner.startupStep = nil; owner.loadDeckTree = loadDeckTree
+            await owner.entry.cancelAndDrain()
+            _ = await owner.close()
+            throw error
+        }
+    }
+
     @Test func activatedImportHostFailureDoesNotInventRecoveryAttempt() async throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appending(path: UUID().uuidString)

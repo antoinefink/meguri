@@ -338,7 +338,10 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         return EditorReplacementAdmission(id: id, accepted: true)
     }
     func editorReplacementIsCurrent(_ id: UUID) -> Bool {
-        guard let held = editorReplacement, held.id == id, held.generation == generation,
+        editorReplacement?.generation == generation && editorReplacementIsHeld(id)
+    }
+    private func editorReplacementIsHeld(_ id: UUID) -> Bool {
+        guard let held = editorReplacement, held.id == id,
               held.editor === addFlowOwner, !held.decision.cancelled, !closed, !closing, !Task.isCancelled else { return false }
         return held.editor == nil || (held.handle != nil && held.editor?.isPresented == false && held.editor?.opening == false)
     }
@@ -1607,8 +1610,20 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         dropKeptHome(replaced: false)
         day?.pause(); countTimer?.invalidate(); countsTask?.cancel()
     }
-    func beginEntryActivation(replacement: UUID? = nil, entry: CollectionEntryCoordinator? = nil) throws {
-        if let replacement, !editorReplacementIsCurrent(replacement) { throw BridgeError.busy(runningOperation: "Add Note") }
+    func beginEntryActivation(replacement: UUID? = nil, entry: CollectionEntryCoordinator? = nil,
+                              recovering activation: CollectionActivation? = nil) throws {
+        if let activation {
+            // Only failed host setup for this entry's actual committed receipt
+            // can outlive the predecessor generation in its editor reservation.
+            guard let entry, entryOwner === entry, entry.canContinueRecovery,
+                  entry.lastActivation == activation, entry.failure?.completedActivation == activation,
+                  generation == activation.generation, lifecycle == .ready(generation: activation.generation),
+                  let replacement, editorReplacementIsHeld(replacement) else {
+                throw BridgeError.busy(runningOperation: "collection recovery")
+            }
+        } else if let replacement, !editorReplacementIsCurrent(replacement) {
+            throw BridgeError.busy(runningOperation: "Add Note")
+        }
         guard !closed, !closing, addFlowOwner?.opening != true,
               editorReplacement?.id == replacement,
               addFlowOwner?.isPresented != true else { throw BridgeError.busy(runningOperation: "Add Note") }

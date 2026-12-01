@@ -193,9 +193,17 @@ public final class CollectionEntryCoordinator {
                 if expected == revision || entryFailure?.requiresRecovery == true {
                     report(error)
                     if requiresRecovery {
-                        // Native host setup may have released admission on its
-                        // failed finish. Reassert the same owner's fence.
-                        try? owner.beginEntryActivation(replacement: reservation, entry: self)
+                        // Failed host setup may have released the original hold
+                        // after genuine activation advanced the generation.
+                        // Never re-fence from a stale task or inferred outcome.
+                        if current() {
+                            if completingHost, let activation = entryFailure?.completedActivation,
+                               activation == lastActivation, entryFailure?.requiresReopenRecovery == false {
+                                try? owner.beginEntryActivation(replacement: reservation, entry: self, recovering: activation)
+                            } else {
+                                try? owner.beginEntryActivation(replacement: reservation, entry: self)
+                            }
+                        }
                         owner.navigation.present(.collectionEntry)
                     }
                 }
