@@ -375,11 +375,11 @@ struct MeguriAccountRows: View {
         #endif
     }
     private func signIn() {
+        guard canSignIn else { return }
         // All three values are those of the tap: an edit made while the hold
         // clears never sends this password to another address or account.
         let endpoint = address, account = username, secret = password
         password = ""
-        guard !processing, !changing, !endpoint.isEmpty, !account.isEmpty, !secret.isEmpty else { return }
         setupAfterSignIn = true
         // A request left by an earlier status action is not this sign-in's:
         // Cancel during this setup leaves the service Off (MP6.3).

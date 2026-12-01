@@ -385,6 +385,76 @@ final class MacHomeHierarchyTests: XCTestCase {
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 10), "Native Quit must finish actual close and owned cleanup")
     }
 
+    func testIncompleteSignInReturnRetainsPassword() throws {
+        continueAfterFailure = false
+        let build = try BuildUnderTest.current()
+        let bundle = try build.bundleIdentifier
+        guard build.configuration == .debug, bundle == "com.antoinefink.meguri.dev" else {
+            throw XCTSkip("Requires an isolated development fixture launch")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = MeguriLaunch(
+            locale: "en_US", animations: false,
+            route: "settings/sync/window/meguri-never-signed-in").arguments
+        app.launch()
+        addTeardownBlock { @MainActor in app.terminate() }
+        let windows = app.windows.containing(.any, identifier: "settings.root.content")
+        let settings = windows.firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        XCTAssertEqual(windows.count, 1)
+
+        func control(_ type: XCUIElement.ElementType, _ id: String) -> XCUIElement {
+            let matches = settings.descendants(matching: type).matching(identifier: id)
+            let target = matches.firstMatch
+            XCTAssertTrue(target.waitForExistence(timeout: 10), id)
+            XCTAssertEqual(matches.count, 1, id)
+            return target
+        }
+        func actionable(_ target: XCUIElement) {
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                target.exists && target.isEnabled && target.isHittable
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed,
+                "Native action must be enabled and hittable: \(target.identifier)")
+        }
+        func focus(_ target: XCUIElement) throws {
+            try app.bringToFront(bundleIdentifier: bundle)
+            actionable(target)
+            target.click()
+        }
+
+        let address = control(.textField, "settings.sync.meguri.address")
+        let username = control(.textField, "settings.sync.meguri.username")
+        let password = control(.secureTextField, "settings.sync.meguri.password")
+        let signIn = control(.button, "settings.sync.meguri.signIn")
+        // Address edits clear the password, so finish the synthetic endpoint first.
+        let endpoint = "https://meguri-40.invalid"
+        try focus(address)
+        try app.bringToFront(bundleIdentifier: bundle)
+        address.typeKey("a", modifierFlags: .command)
+        try app.bringToFront(bundleIdentifier: bundle)
+        address.typeText(endpoint)
+        let entered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            address.value as? String == endpoint
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [entered], timeout: 10), .completed)
+        XCTAssertEqual(username.value as? String, "", "Username must stay empty for the refused Return")
+        try focus(password)
+        try app.bringToFront(bundleIdentifier: bundle)
+        password.typeText("Meguri40SyntheticPassword")
+        XCTAssertFalse(signIn.isEnabled, "An incomplete form cannot sign in")
+        // Return belongs only to the native secure field, with Username still empty.
+        try focus(password)
+        try app.bringToFront(bundleIdentifier: bundle)
+        password.typeKey(.return, modifierFlags: [])
+
+        try focus(username)
+        try app.bringToFront(bundleIdentifier: bundle)
+        username.typeText("meguri-40-synthetic-user")
+        // Do not read the secure value or submit: actionability proves retention.
+        actionable(signIn)
+    }
+
     func testSettingsSearchFindsLocalizedTroubleshootingFromCollection() throws {
         continueAfterFailure = false
         let build = try BuildUnderTest.current()
