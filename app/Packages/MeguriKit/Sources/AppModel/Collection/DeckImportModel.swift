@@ -209,8 +209,8 @@ public final class DeckImportModel {
             catch { outcome = .failure(.unreadableFile) }
             let options = await stored
             // Cancel pressed while the options were still being read: the work has ended.
-            if cancelling, expected == revision, case .success(let session) = outcome {
-                await service.close(session)
+            if cancelling, expected == revision {
+                if case .success(let session) = outcome { await service.close(session) }
                 finish(message: nil)
                 return
             }
