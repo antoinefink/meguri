@@ -1,5 +1,6 @@
 @testable import CoreBridge
 import Foundation
+import Observation
 import Testing
 import Synchronization
 @testable import AppModel
@@ -35,6 +36,33 @@ private final class ObservedExportService: CollectionExportService {
     }
     func save(_ artifact: ExportedCollection, to: URL, operation: CollectionExportOperation) async throws {
         try await CoreCollectionExportService().save(artifact, to: to, operation: operation)
+    }
+}
+
+/// Stops before Core removes the real artifact, after the coordinator reserves discard.
+@MainActor private final class ExportDiscardGate {
+    private var held: CheckedContinuation<Void, Never>?
+    private(set) var admitted = false
+    private var released = false
+    func hold() async {
+        guard !released else { return }
+        await withCheckedContinuation {
+            held = $0; admitted = true
+        }
+    }
+    func waitUntilAdmitted() async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(5))
+        while !admitted {
+            try Task.checkCancellation()
+            try #require(clock.now < deadline, "Retry must reach real artifact removal")
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try Task.checkCancellation()
+    }
+    func release() {
+        released = true
+        held?.resume(); held = nil
     }
 }
 
@@ -166,8 +194,15 @@ extension ReviewCollectionStartupTests {
             await coordinator.discard(); _ = await owner.close(); throw error
         }
     }
-    @Test(arguments: [0, 1, 2])
-    func nativeCleanupFailureRetainsRetryAndSavedPublication(completion: Int) async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: [0, 1, 2], [false, true])
+    func nativeCleanupFailureRetainsRetryAndSavedPublication(completion: Int, continuous: Bool) async throws {
+        try await checkNativeCleanupFailure(completion: completion, continuous: continuous)
+    }
+
+    private func checkNativeCleanupFailure(
+        completion: Int, continuous: Bool, removal: ExportDiscardGate? = nil,
+        retryProof: (@MainActor (CollectionExportCoordinator, @MainActor () throws -> Void) async throws -> Void)? = nil
+    ) async throws {
         let saved = completion != 0
         let files = FileManager.default
         let root = files.temporaryDirectory.appending(path: UUID().uuidString)
@@ -189,25 +224,46 @@ extension ReviewCollectionStartupTests {
                 throw BridgeError.unavailable(reason: "synthetic completion interruption")
             }
             try await lease.finish()
+        }, discardArtifact: { artifact in
+            await removal?.hold()
+            try await artifact.discard()
         })
+        var controlledRetryStarted = false
         do {
             try #require(owner.state == .ready)
-            coordinator.prepare(); await coordinator.waitForCompletion()
-            try #require(coordinator.stage == .ready)
-            coordinator.chooseDestination(); await coordinator.waitForCompletion()
-            let lease = try #require(coordinator.providerLease)
+            if continuous {
+                coordinator.start()
+                // Preparation hands off to the task acquiring the destination lease.
+                await coordinator.waitForCompletion(); await coordinator.waitForCompletion()
+            } else {
+                coordinator.present(); coordinator.prepare(); await coordinator.waitForCompletion()
+                try #require(coordinator.stage == .ready)
+                coordinator.chooseDestination(); await coordinator.waitForCompletion()
+            }
+            try #require(coordinator.destinationPresented)
+            let artifact = try #require(coordinator.artifact)
+            let preparedURL = try #require(coordinator.providerLease).url
+            let leaseIdentity = ObjectIdentifier(try #require(coordinator.providerLease))
             let destination = root.appending(path: "saved.colpkg")
             if completion == 1 {
                 // The app-controlled save publishes bytes before cleanup is attempted.
                 coordinator.save(to: destination)
             } else if completion == 2 {
-                try files.copyItem(at: lease.url, to: destination)
+                try files.copyItem(at: preparedURL, to: destination)
                 coordinator.nativeSaved()
             } else {
                 coordinator.nativeCancelled()
             }
             await coordinator.waitForCompletion()
-            #expect(coordinator.providerLease === lease && coordinator.canRetryCompletion)
+            let publicationCopy = root.appending(path: "published-copy.colpkg")
+            if saved {
+                try #require(files.contentsEqual(atPath: destination.path, andPath: preparedURL.path))
+                try files.copyItem(at: destination, to: publicationCopy)
+            }
+            #expect(coordinator.providerLease.map(ObjectIdentifier.init) == leaseIdentity && coordinator.canRetryCompletion)
+            #expect(coordinator.artifact === artifact && files.fileExists(atPath: preparedURL.path))
+            #expect(coordinator.completionRetryNeeded && !coordinator.destinationPresented)
+            #expect(coordinator.continuous == continuous && owner.navigation.sheet == .collectionExport)
             #expect(!coordinator.canSave && !coordinator.canPrepare)
             #expect(coordinator.message?.contains("Retry cleanup") == true)
             #expect(coordinator.stage == (saved ? .saved : .ready))
@@ -216,19 +272,111 @@ extension ReviewCollectionStartupTests {
             #expect(exportObservations.map(\.stage) == [.preparation, .publication, .cleanup])
             #expect(exportObservations.map(\.outcome) == [.succeeded, saved ? .succeeded : .cancelled, .cleanupPending])
             coordinator.chooseDestination()
-            #expect(!coordinator.destinationPresented && coordinator.providerLease === lease)
+            #expect(!coordinator.destinationPresented && coordinator.providerLease.map(ObjectIdentifier.init) == leaseIdentity)
             await coordinator.discard()
-            #expect(coordinator.artifact != nil && coordinator.providerLease === lease)
-            coordinator.retryCompletion(); await coordinator.waitForCompletion()
+            #expect(coordinator.artifact === artifact && coordinator.providerLease.map(ObjectIdentifier.init) == leaseIdentity)
+            #expect(files.fileExists(atPath: preparedURL.path) && owner.navigation.sheet == .collectionExport)
+            let sheetTransitions = Mutex<[Bool]>([])
+            if continuous {
+                // Observation calls back synchronously before dismissSheet writes nil.
+                // Idle must still be fenced until retry has cleared its task.
+                withObservationTracking { _ = owner.navigation.sheet } onChange: {
+                    MainActor.assumeIsolated {
+                        let fenced = coordinator.stage == .idle && coordinator.busy
+                            && !coordinator.canPresent && !coordinator.canPrepare && !coordinator.canSave
+                        sheetTransitions.withLock { $0.append(fenced) }
+                    }
+                }
+            }
+            coordinator.retryCompletion()
+            controlledRetryStarted = removal != nil
+            if let retryProof {
+                try await retryProof(coordinator) {
+                    try #require(coordinator.stage == .discarding)
+                    #expect(coordinator.artifact === artifact && coordinator.providerLease == nil)
+                    #expect(files.fileExists(atPath: preparedURL.path))
+                    #expect(!coordinator.completionRetryNeeded && !coordinator.destinationPresented && coordinator.busy)
+                    #expect(coordinator.continuous && owner.navigation.sheet == .collectionExport)
+                    #expect(files.fileExists(atPath: destination.path) == saved)
+                    if saved {
+                        try #require(files.contentsEqual(atPath: destination.path, andPath: publicationCopy.path))
+                    }
+                }
+            } else {
+                await coordinator.waitForCompletion()
+            }
             #expect(coordinator.providerLease == nil && !coordinator.canRetryCompletion)
-            #expect(coordinator.stage == (saved ? .saved : .ready) && coordinator.message == nil)
+            #expect(!coordinator.completionRetryNeeded && coordinator.message == nil)
+            if continuous {
+                #expect(sheetTransitions.withLock { $0 } == [true])
+                #expect(coordinator.artifact == nil && !files.fileExists(atPath: preparedURL.path))
+                #expect(coordinator.stage == .idle && !coordinator.busy && !coordinator.continuous)
+                #expect(owner.navigation.sheet == nil && coordinator.canPresent && coordinator.canPrepare)
+            } else {
+                #expect(coordinator.stage == (saved ? .saved : .ready) && !coordinator.continuous)
+                #expect(coordinator.artifact === artifact && files.fileExists(atPath: preparedURL.path))
+                #expect(owner.navigation.sheet == .collectionExport && coordinator.canSave)
+            }
             #expect(files.fileExists(atPath: destination.path) == saved)
+            if saved {
+                try #require(files.contentsEqual(atPath: destination.path, andPath: publicationCopy.path))
+            }
             await coordinator.discard()
             #expect(await owner.close())
         } catch {
-            coordinator.nativeCancelled(); await coordinator.waitForCompletion()
-            coordinator.retryCompletion(); await coordinator.waitForCompletion()
-            await coordinator.discard(); _ = await owner.close(); throw error
+            removal?.release()
+            if !controlledRetryStarted || removal?.admitted != false {
+                coordinator.nativeCancelled(); await coordinator.waitForCompletion()
+                coordinator.retryCompletion(); await coordinator.waitForCompletion()
+                await coordinator.discard()
+            }
+            _ = await owner.close(); throw error
+        }
+    }
+    @available(macOS 26.4, iOS 26.4, *)
+    @Test(.timeLimit(.minutes(1)))
+    func continuousCleanupRetryKeepsLateLifecycleDrainJoined() async throws {
+        let removal = ExportDiscardGate()
+        try await checkNativeCleanupFailure(completion: 1, continuous: true, removal: removal) { coordinator, whileHeld in
+            try await proveLateLifecycleDrainJoined(coordinator: coordinator, removal: removal, whileHeld: whileHeld)
+        }
+    }
+
+    @available(macOS 26.4, iOS 26.4, *)
+    private func proveLateLifecycleDrainJoined(
+        coordinator: CollectionExportCoordinator, removal: ExportDiscardGate,
+        whileHeld: @MainActor () throws -> Void
+    ) async throws {
+        // Pin the original registered retry task before it reaches removal.
+        let retryWait = Task.immediate { @MainActor in await coordinator.waitForCompletion() }
+        var lateDrain: Task<Void, Never>?
+        do {
+            try await removal.waitUntilAdmitted()
+            try whileHeld()
+            var drainEntered = false
+            var drainReturned = false
+            // Task.immediate observes this same-actor turn through its first
+            // suspension. With the old early task clear, this returns at once.
+            lateDrain = Task.immediate { @MainActor in
+                drainEntered = true
+                await coordinator.cancelAndDrain()
+                drainReturned = true
+            }
+            #expect(drainEntered, "The late lifecycle drain must enter synchronously")
+            #expect(!drainReturned, "Lifecycle drain must join retry while real artifact removal is held")
+            removal.release()
+            await retryWait.value
+            await lateDrain?.value
+            #expect(drainReturned)
+        } catch {
+            removal.release()
+            if removal.admitted {
+                await retryWait.value
+                await lateDrain?.value
+            } else {
+                retryWait.cancel()
+            }
+            throw error
         }
     }
     @Test func exportReportGivesBoundedSourceActionsAndPreservesOtherFailures() async throws {

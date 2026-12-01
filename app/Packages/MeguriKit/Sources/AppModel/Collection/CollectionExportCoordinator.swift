@@ -27,6 +27,7 @@ public final class CollectionExportCoordinator {
     private let service: any CollectionExportService
     private let recordDiagnostic: FieldDiagnosticRecorder
     private let finishLease: @Sendable (CollectionExportReadLease) async throws -> Void
+    private let discardArtifact: @Sendable (ExportedCollection) async throws -> Void
     private var completionMessage: String?
     public private(set) var completionRetryNeeded = false
     private var operation: CollectionExportOperation?
@@ -73,10 +74,12 @@ public final class CollectionExportCoordinator {
     }
     init(owner: ReviewCollection, service: any CollectionExportService, defaults: UserDefaults? = nil,
          recordDiagnostic: @escaping FieldDiagnosticRecorder = { _ in },
-         finishLease: @escaping @Sendable (CollectionExportReadLease) async throws -> Void = { try await $0.finish() }) {
+         finishLease: @escaping @Sendable (CollectionExportReadLease) async throws -> Void = { try await $0.finish() },
+         discardArtifact: @escaping @Sendable (ExportedCollection) async throws -> Void = { try await $0.discard() }) {
         preferences = DeckExportPreferences(defaults: defaults)
         self.owner = owner; self.service = service; self.finishLease = finishLease
         self.recordDiagnostic = recordDiagnostic
+        self.discardArtifact = discardArtifact
     }
     public var canPresent: Bool { owner?.exportAllowed == true && !busy }
     public func present() {
@@ -162,11 +165,10 @@ public final class CollectionExportCoordinator {
     }
     /// After the save dialog: a clean save or a cancel ends the export. A
     /// failure keeps the sheet, its message and the file for another try.
-    private func finishContinuous(cancelled: Bool) async {
+    private func finishContinuous(cancelled: Bool, alreadyDrained: Bool = false) async {
         guard continuous, providerLease == nil, !completionRetryNeeded, !publicationUncertain, !stale,
               cancelled ? stage == .ready : (stage == .saved && message == nil) else { return }
-        task = nil
-        await discard()
+        await discard(alreadyDrained: alreadyDrained)
         guard stage == .idle else { return }
         continuous = false
         if owner?.navigation.sheet == .collectionExport { owner?.navigation.dismissSheet() }
@@ -295,10 +297,10 @@ public final class CollectionExportCoordinator {
             task = nil
         }
     }
-    private func finishProvider() async {
+    private func finishProvider(retainingReservation: Bool = false) async {
         guard let lease = providerLease else { return }
         finishingProvider = true
-        defer { finishingProvider = false }
+        defer { if !retainingReservation { finishingProvider = false } }
         if !completionRetryNeeded { completionMessage = message }
         do {
             try await finishLease(lease)
@@ -317,8 +319,11 @@ public final class CollectionExportCoordinator {
         guard canRetryCompletion else { return }
         finishingProvider = true
         task = Task {
-            await finishProvider()
-            task = nil
+            // Keep admission fenced through synchronous sheet/Observation callbacks.
+            // Clear this task before making the coordinator available again.
+            defer { task = nil; finishingProvider = false }
+            await finishProvider(retainingReservation: true)
+            await finishContinuous(cancelled: stage == .ready, alreadyDrained: true)
         }
     }
     public func cancelAndDrain() async {
@@ -328,14 +333,18 @@ public final class CollectionExportCoordinator {
     }
     public func waitForCompletion() async { await task?.value }
     public func discard() async {
+        await discard(alreadyDrained: false)
+    }
+    /// Retry owns the registered task; joining it here would join itself.
+    private func discard(alreadyDrained: Bool) async {
         guard !destinationPresented, providerLease == nil, !discarding else { return }
         discarding = true
         defer { discarding = false }
-        await cancelAndDrain()
+        if !alreadyDrained { await cancelAndDrain() }
         let output = artifact
         discardRequested = true; stage = .discarding
         do {
-            try await output?.discard()
+            if let output { try await discardArtifact(output) }
             artifact = nil; stage = .idle; message = nil; publicationUncertain = false; discardRequested = false
         } catch { report(error, destination: false) }
     }
