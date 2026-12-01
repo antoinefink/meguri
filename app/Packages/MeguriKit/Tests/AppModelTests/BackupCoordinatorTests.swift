@@ -433,6 +433,58 @@ actor BackupServiceProbe: MaintenanceService {
         trigger.event(deadline: 4000)
         #expect(cancelled == 3 && dates.count == 3 && trigger.deadlineMilliseconds == nil)
     }
+    @Test(.timeLimit(.minutes(1)), arguments: ["rearm", "replacement", "pause"])
+    func retiredFiredDeadlineWaitsForOpenedThenSkipsService(retirement: String) async throws {
+        let service = BackupServiceProbe()
+        await service.configureDue(deadline: 4000, held: true)
+        var fires: [@MainActor () -> Void] = [], scheduled: [Date] = []
+        var refreshes = 0
+        let trigger = BackupTrigger(service: service, clock: .fixed(Date(timeIntervalSince1970: 0)),
+            schedule: { date, fire in
+                scheduled.append(date); fires.append(fire); return {}
+            })
+        trigger.didRun = { refreshes += 1 }
+        trigger.own(1); trigger.event(deadline: 1000)
+        let opened = Task { await trigger.run(.opened) }
+        do {
+            try await service.waitForStart()
+            let retired = try #require(fires.last)
+            // Immediate registration makes drain join this fired arm. Retire it
+            // in the same MainActor turn, while Opened still holds the service.
+            retired()
+            switch retirement {
+            case "replacement": trigger.own(2); trigger.event(deadline: 9000)
+            case "pause": trigger.pauseTimer()
+            default: trigger.event(deadline: 9000)
+            }
+            await service.release(); await opened.value; await trigger.drain()
+            let predecessorRefreshes = retirement == "replacement" ? 0 : 1
+            #expect(await service.triggers == [.opened])
+            #expect(refreshes == predecessorRefreshes)
+            #expect(trigger.deadlineMilliseconds == (retirement == "pause" ? nil : 9000))
+
+            if retirement == "pause" { trigger.event(deadline: 9000) }
+            await service.configureDue(deadline: 12000)
+            let current = try #require(fires.last)
+            // The current arm fires early on the fixed clock: Core still gets
+            // one Deadline call and its returned deadline is authoritative.
+            current()
+            await trigger.drain()
+            #expect(await service.triggers == [.opened, .deadline])
+            #expect(refreshes == predecessorRefreshes + 1)
+            #expect(trigger.deadlineMilliseconds == 12000)
+            #expect(scheduled == [1, 9, 12].map { Date(timeIntervalSince1970: $0) })
+            retired(); current()
+            await trigger.drain()
+            #expect(await service.triggers == [.opened, .deadline])
+            #expect(refreshes == predecessorRefreshes + 1)
+            #expect(trigger.deadlineMilliseconds == 12000)
+        } catch {
+            trigger.own(nil); await service.release(); await opened.value; await trigger.drain()
+            throw error
+        }
+        trigger.own(nil)
+    }
     @Test func eventWinsOverAnInFlightDeadlineResultAndReplacementDiscardsTerminalTimer() async throws {
         let service = BackupServiceProbe()
         await service.configureDue(deadline: 4000, held: true)

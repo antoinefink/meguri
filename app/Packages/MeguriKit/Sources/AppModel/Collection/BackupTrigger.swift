@@ -50,13 +50,14 @@ final class BackupTrigger {
         cancelTimer = schedule(Date(timeIntervalSince1970: Double(deadline) / 1_000)) { [weak self] in
             guard let self, self.epoch == expected, self.revision == expectedRevision else { return }
             self.cancelTimer = nil; self.deadlineMilliseconds = nil
-            Task { await self.run(.deadline) }
+            // Register the owned run before this callback can yield or be retired.
+            Task.immediate { @MainActor in await self.run(.deadline, armRevision: expectedRevision) }
         }
     }
 
     /// Background and quit callers join this before suspend/close. A returned
     /// deadline cannot overwrite a newer event or a successor collection's timer.
-    func run(_ trigger: MaintenanceTrigger) async {
+    func run(_ trigger: MaintenanceTrigger, armRevision: UInt64? = nil) async {
         guard generation != nil else { return }
         if trigger == .quit { cancelPending() }
         let expected = epoch, previous = task, id = UUID()
@@ -71,6 +72,7 @@ final class BackupTrigger {
             await previous?.value
             guard let self, self.epoch == expected, self.generation != nil, !Task.isCancelled else { return }
             guard trigger != .deadline || self.timerEnabled else { return }
+            if let armRevision, self.revision != armRevision { return }
             let began = self.revision, operation = MaintenanceOperation()
             self.operations[id] = operation
             defer { self.operations[id] = nil }
