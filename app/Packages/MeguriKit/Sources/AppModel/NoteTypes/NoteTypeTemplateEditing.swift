@@ -197,13 +197,18 @@ public nonisolated enum NoteTypeTemplateEditing {
         let ns = text as NSString
         let clamped = selection.clamped(to: 0..<ns.length)
         let lines = ns.lineRange(for: NSRange(location: clamped.lowerBound, length: clamped.count))
-        let block = ns.substring(with: lines)
-        let endsWithBreak = block.utf16.last == 0x0A
-        var parts = block.components(separatedBy: "\n")
-        if endsWithBreak { parts.removeLast() }
-        // A CR LF line keeps its CR after the comment's close.
-        let returns = parts.map { $0.utf16.last == 0x0D }
-        parts = zip(parts, returns).map { $1 ? String(String.UnicodeScalarView($0.unicodeScalars.dropLast())) : $0 }
+        var parts: [String] = []
+        var separators: [String] = []
+        var at = lines.location
+        while at < NSMaxRange(lines) {
+            var start = 0, end = 0, contentsEnd = 0
+            // Seed from the actual line start, including for an empty line.
+            ns.getLineStart(&start, end: &end, contentsEnd: &contentsEnd,
+                            for: NSRange(location: at, length: 1))
+            parts.append(ns.substring(with: NSRange(location: start, length: contentsEnd - start)))
+            separators.append(ns.substring(with: NSRange(location: contentsEnd, length: end - contentsEnd)))
+            at = end
+        }
         func split(_ line: String) -> (indent: Substring, body: Substring) {
             let indent = line.prefix { $0 == " " || $0 == "\t" }
             return (indent, line.dropFirst(indent.count))
@@ -224,10 +229,10 @@ public nonisolated enum NoteTypeTemplateEditing {
             }
             return String(indent) + open + body + close
         }
-        let replacement = zip(rewritten, returns).map { $1 ? $0 + "\r" : $0 }.joined(separator: "\n") + (endsWithBreak ? "\n" : "")
+        let replacement = zip(rewritten, separators).map { $0 + $1 }.joined()
         let range = lines.location..<(lines.location + lines.length)
         // The insertion point ends the last line it rewrote.
-        let caret = range.lowerBound + replacement.utf16.count - (endsWithBreak ? 1 : 0) - (endsWithBreak && returns.last == true ? 1 : 0)
+        let caret = range.lowerBound + replacement.utf16.count - (separators.last?.utf16.count ?? 0)
         return NoteTypeTextEdit(range: range, text: replacement, caret: caret)
     }
 
