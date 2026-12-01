@@ -17,7 +17,7 @@ Meguri: native SwiftUI app (macOS, iOS, iPadOS 27) on a Rust core, fully compati
 
 - Usable daily reviews with our own Meguri Sync server come first (`docs/process/review-first-delivery.md`, `specs/sync/meguri-provider.md`).
 - Meguri Sync is the only enabled sync service; Off stays supported. iCloud is retired (2026-11-27); retain historical records and local collection compatibility.
-- Meguri should look and behave like an app designed by Apple: native controls and platform defaults; customize only for a concrete functional, compatibility or verified accessibility need, and document the exception. Preserve user-authored study-card styling. Authority: `docs/design/native-interface-contract.md`. UI work starts with `docs/design/workflow.md` and the screen contract; look at the built app, a passing build is not design agreement.
+- Meguri should look and behave like an app designed by Apple: native controls and platform defaults; customize only for a concrete functional, compatibility or verified accessibility need, and document the exception. Preserve user-authored study-card styling. Authority: `docs/design/native-interface-contract.md`. UI work starts with `docs/design/workflow.md`, the screen contract and the design system artifact (`docs/design/design-system.md`: read it, build option pages with its mock kit, update it when a pattern changes); look at the built app, a passing build is not design agreement.
 
 ## How to work
 
