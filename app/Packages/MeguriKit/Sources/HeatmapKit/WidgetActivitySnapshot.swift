@@ -2,7 +2,7 @@ import Foundation
 
 /// The file the app writes to the App Group for the Home Screen widget
 /// (`stats/widget-families` F0, the interim file noted in `stats/widget-snapshot`):
-/// the Home scope's review counts, today's date and the current streak. Integers only and
+/// the Home scope's review counts, today's date, the current and the longest streak. Integers only and
 /// no wall-clock field, so unchanged data always gives the same bytes.
 public nonisolated struct WidgetActivitySnapshot: Codable, Sendable, Equatable {
     public static let schemaVersion = 1
@@ -53,11 +53,14 @@ public nonisolated struct WidgetActivitySnapshot: Codable, Sendable, Equatable {
     public var counts: [UInt32]
     /// The current streak on `today`.
     public var streak: Int
+    /// The longest streak in the whole history; absent from a file written before it was added.
+    public var longestStreak: Int?
 
-    public init(state: State, today: Day, firstWeekday: Int, nextDayAt: Int64, counts: [UInt32], streak: Int) {
+    public init(state: State, today: Day, firstWeekday: Int, nextDayAt: Int64, counts: [UInt32], streak: Int,
+                longestStreak: Int? = nil) {
         schema = Self.schemaVersion
         self.state = state; self.today = today; self.firstWeekday = firstWeekday
-        self.nextDayAt = nextDayAt; self.counts = counts; self.streak = streak
+        self.nextDayAt = nextDayAt; self.counts = counts; self.streak = streak; self.longestStreak = longestStreak
     }
 
     /// Compact JSON with sorted keys: the same snapshot always gives the same bytes.

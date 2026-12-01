@@ -2,7 +2,8 @@ import HeatmapKit
 import SwiftUI
 
 /// The medium Home Screen widget (`stats/widget-families` F0, contract N31): the Home heatmap
-/// filling the content area, and one line with a flame and the current streak. WidgetKit's
+/// filling the content area, and one line with a flame, the current streak, today's reviews and
+/// the longest streak. WidgetKit's
 /// default content margins and container background surround it.
 public struct ActivityWidgetView: View {
     let content: ActivityWidgetContent
@@ -25,7 +26,7 @@ public struct ActivityWidgetView: View {
                         ActivityWidgetGrid(snapshot: snapshot, size: proxy.size, monochrome: monochrome)
                             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
                     }
-                    streakLine(snapshot.streak, text: text)
+                    streakLine(snapshot, text: text)
                 }
             case .noHistory:
                 message(text.noReviews)
@@ -38,12 +39,21 @@ public struct ActivityWidgetView: View {
         .accessibilityValue(value(text))
     }
 
-    private func streakLine(_ streak: Int, text: ActivityWidgetText) -> some View {
-        HStack {
+    private func streakLine(_ snapshot: WidgetActivitySnapshot, text: ActivityWidgetText) -> some View {
+        let streak = text.streak(snapshot.streak)
+        let today = text.today(Int(snapshot.counts.first ?? 0))
+        let best = snapshot.longestStreak.map(text.best)
+        return HStack {
             Image(systemName: "flame.fill")
-                .foregroundStyle(streak > 0 ? (monochrome ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.green)) : AnyShapeStyle(.secondary))
-            Text(text.streak(streak))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(snapshot.streak > 0 ? (monochrome ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.green)) : AnyShapeStyle(.secondary))
+            // At large text sizes the longest streak, then today's reviews, give way to the streak.
+            ViewThatFits(in: .horizontal) {
+                Text(text.line([streak, today] + (best.map { [$0] } ?? [])))
+                Text(text.line([streak, today]))
+                Text(streak)
+            }
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
         }
         .font(.caption2.weight(.semibold))
     }
@@ -58,7 +68,8 @@ public struct ActivityWidgetView: View {
 
     private func value(_ text: ActivityWidgetText) -> String {
         switch content {
-        case .activity(let snapshot): text.currentStreak(text.streak(snapshot.streak))
+        case .activity(let snapshot):
+            text.activityValue(streak: snapshot.streak, today: Int(snapshot.counts.first ?? 0), best: snapshot.longestStreak)
         case .noHistory: text.noReviews
         case .missing: text.openMeguri
         }

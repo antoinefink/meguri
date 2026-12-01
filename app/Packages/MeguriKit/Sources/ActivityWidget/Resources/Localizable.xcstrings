@@ -23,6 +23,61 @@
         }
       }
     },
+    "widget.accessibility.longest %@": {
+      "comment": "VoiceOver: the longest streak in the widget's value, e.g. \"longest streak: 61 days\".",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "longest streak: %@"
+          }
+        }
+      }
+    },
+    "widget.accessibility.today %lld %@": {
+      "comment": "VoiceOver: today's reviews in the widget's value.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@n@"
+          },
+          "substitutions": {
+            "n": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%2$@ review today"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%2$@ reviews today"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "widget.best %@": {
+      "comment": "The longest streak on the widget's streak line: the number of days, already written, with no unit.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "best %@"
+          }
+        }
+      }
+    },
     "widget.gallery.description": {
       "comment": "The widget's description in the Home Screen widget gallery.",
       "localizations": {
@@ -41,6 +96,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Review Activity"
+          }
+        }
+      }
+    },
+    "widget.line.separated %@ %@": {
+      "comment": "Joins two parts of the widget's streak line, e.g. \"23 days · 48 today\".",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
           }
         }
       }
@@ -91,6 +157,39 @@
                     "stringUnit": {
                       "state": "translated",
                       "value": "%2$@ days"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "widget.today %lld %@": {
+      "comment": "Today's reviews on the widget's streak line: the count (the number, already written).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@n@"
+          },
+          "substitutions": {
+            "n": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%2$@ today"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%2$@ today"
                     }
                   }
                 }

@@ -22,7 +22,7 @@ public nonisolated enum ActivityWidgetSamples {
         }
         return WidgetActivitySnapshot(state: .ready, today: .init(year: 2026, month: 11, day: 30, weekday: 2),
                                       firstWeekday: 1, nextDayAt: 1_796_097_600, counts: counts,
-                                      streak: streak)
+                                      streak: streak, longestStreak: max(streak, 61))
     }
 
     /// A 23-day streak that includes today.

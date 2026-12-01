@@ -23,6 +23,18 @@ import Testing
         #expect(!text.contains("refreshed"))
     }
 
+    @Test func theLongestStreakTravelsWithTheFileAndAnOlderFileStillReads() throws {
+        var snapshot = Self.sample(streak: 23)
+        snapshot.longestStreak = 61
+        #expect(WidgetActivitySnapshot.decode(snapshot.encoded())?.longestStreak == 61)
+        #expect(snapshot.shifted(by: 3).longestStreak == 61)
+        // A file written before the longest streak was added still decodes, without it.
+        let text = String(decoding: Self.sample().encoded(), as: UTF8.self)
+        #expect(!text.contains("longestStreak"))
+        let older = try #require(WidgetActivitySnapshot.decode(Data(text.utf8)))
+        #expect(older.longestStreak == nil)
+    }
+
     @Test func noHistoryIsWrittenAsItsSpecName() throws {
         var snapshot = Self.sample(counts: [UInt32](repeating: 0, count: 371), streak: 0)
         snapshot.state = .noHistory
