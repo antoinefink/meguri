@@ -65,7 +65,7 @@ public final class BrowseResults {
             let dimmed = (list?.released ?? false) || deferred
             if dimmed != isDimmed { isDimmed = dimmed }
             if list?.token != oldValue?.token || list?.revision != oldValue?.revision || list?.released != oldValue?.released {
-                selectionObserver?()
+                if !publishingSelection { selectionObserver?() }
             }
         }
     }
@@ -81,7 +81,7 @@ public final class BrowseResults {
     public private(set) var store = BrowseRowStore()
     /// Indexes of `list`'s rows (R1152).
     public private(set) var selection: Set<Int> = [] {
-        didSet { if selection != oldValue { selectionObserver?() } }
+        didSet { if selection != oldValue, !publishingSelection { selectionObserver?() } }
     }
     /// The current row (R1152, H12): the row last chosen.
     public private(set) var currentIndex: Int?
@@ -137,6 +137,7 @@ public final class BrowseResults {
     /// Told when the selection, or the list it indexes, changes (the
     /// commands' counts follow it, U275).
     @ObservationIgnored var selectionObserver: (@MainActor () -> Void)?
+    @ObservationIgnored private var publishingSelection = false
 
     // MARK: Internals
 
@@ -156,6 +157,8 @@ public final class BrowseResults {
         /// The user's selection revision the mapping was taken at: a later
         /// choice of rows makes it stale.
         var mappingRevision: UInt64 = 0
+        /// A late corrective mapping waits for exact matches in the published prefix.
+        var selectsFirstRowWhenUnmatched = true
         /// The query revision it was issued for: a newer query never shows it.
         var queryRevision: UInt64 = 0
         var seq: UInt64?
@@ -194,13 +197,29 @@ public final class BrowseResults {
         let selected: BrowseSelected
         let current: Int64?
         /// The same selection as the ids of the rows read, when `from` is a handle.
-        var byIDs: Fallback?
+        let byIDs: Fallback?
 
         struct Fallback {
             let from: BrowseMapSource
             let selected: BrowseSelected
             let current: Int64?
         }
+    }
+
+    /// Only changes that can alter the meaning of source indexes stale a mapping.
+    private nonisolated struct SelectionSource: Equatable {
+        let token: UInt64?
+        let revision: UInt64?
+        let released: Bool?
+        let count: Int?
+        let selectionRevision: UInt64
+        let selection: Set<Int>
+        let current: Int?
+    }
+
+    private func selectionSource() -> SelectionSource {
+        SelectionSource(token: list?.token, revision: list?.revision, released: list?.released, count: list?.count,
+                        selectionRevision: selectionRevision, selection: selection, current: currentIndex)
     }
 
     @ObservationIgnored private var session: (any BrowseSearching)?
@@ -548,15 +567,16 @@ public final class BrowseResults {
         let columns = request.columns, mode = request.mode
         // The selection as it is now: rows chosen, or pruned, since the request began count;
         // or the rows an undo brought back.
-        request.mapping = request.selecting.map { Mapping(from: .mode(request.mode), selected: .ids($0), current: $0.first) }
+        let optimisticMapping = request.selecting.map { Mapping(from: .mode(request.mode), selected: .ids($0), current: $0.first, byIDs: nil) }
             ?? mapping()
-        request.mappedWhole = request.complete
-        request.mappingRevision = selectionRevision
-        let selectionAtShow = selectionRevision
+        let sourceAtShow = selectionSource(), optimisticWhole = request.complete
         Task {
+            var acceptedMapping = optimisticMapping
+            var acceptedRevision = sourceAtShow.selectionRevision
+            var mappedWhole = optimisticWhole
             async let rows = Self.read(session, handle, revision, first, columns, mode, presenter)
-            async let mapped = mapping(request, in: session, to: handle, revision: revision)
-            let (page, selected) = await (try? rows, mapped)
+            async let mapped = mapping(optimisticMapping, in: session, to: handle, revision: revision)
+            let (page, optimisticSelection) = await (try? rows, mapped)
             // A query chosen since (its search not issued yet) keeps the list shown.
             guard request === newest, !request.ended, self.epoch == epoch, request.queryRevision == queryRevision else { return }
             // Its first rows could not be read: the rows shown stay (dimmed), or Try Again.
@@ -564,6 +584,38 @@ public final class BrowseResults {
                 request.ended = true
                 return fail()
             }
+            let canCorrect: Bool
+            if case .search = request.kind, request.selecting == nil,
+               let source = list, source.text == request.text, source.mode == request.mode {
+                canCorrect = true
+            } else { canCorrect = false }
+            var selected = optimisticSelection
+            if sourceAtShow.selectionRevision != selectionRevision || (canCorrect && sourceAtShow != selectionSource()) {
+                acceptedMapping = nil
+                selected = nil
+                // An automatic refresh leaves the same query interactive until this swap.
+                // Read its latest ranges once, including rows the UI has never fetched.
+                if canCorrect {
+                    let source = selectionSource(), freshMapping = mapping(), whole = request.complete
+                    let validSource: @MainActor () -> Bool = {
+                        request === self.newest && !request.ended && self.epoch == epoch
+                            && request.queryRevision == self.queryRevision && request.handle == handle
+                            && request.revision == revision && self.selectionSource() == source
+                    }
+                    let corrected = await mapping(freshMapping, in: session, to: handle, revision: revision, valid: validSource)
+                    guard request === newest, !request.ended, self.epoch == epoch, request.queryRevision == queryRevision else { return }
+                    if validSource(), corrected != nil {
+                        request.selectsFirstRowWhenUnmatched = false
+                        acceptedMapping = freshMapping
+                        acceptedRevision = source.selectionRevision
+                        mappedWhole = whole
+                        selected = corrected
+                    }
+                }
+            }
+            request.mapping = acceptedMapping
+            request.mappingRevision = acceptedRevision
+            request.mappedWhole = mappedWhole
             tokens &+= 1
             let next = List(token: tokens, handle: handle, mode: request.mode, sort: request.sort, columns: request.columns,
                             count: request.count, revision: request.revision, isComplete: request.complete, released: false,
@@ -573,22 +625,20 @@ public final class BrowseResults {
             request.shown = true
             failed = false
             rejected = false
+            publishingSelection = true
             self.store = store
             deferred = false
             list = next
+            apply(selected, count: next.count, mapped: acceptedMapping != nil,
+                  selectsFirstRowWhenUnmatched: request.selectsFirstRowWhenUnmatched)
+            publishingSelection = false
+            selectionObserver?()
             // A column shown or hidden while this request was on its way (a resort, Cards / Notes).
             if !runPending, let set = columnSet, shownColumns(set, next.mode) != next.columns { showColumns(shownColumns(set, next.mode)) }
             keptCenter = nil
             fetching = []
             qaFetching = []
             unapplied = request.changes
-            if selectionAtShow == selectionRevision { apply(selected, count: next.count, mapped: request.mapping != nil) }
-            else {
-                // Rows chosen during the read: the mapping is stale, now and at completion.
-                selection = []
-                currentIndex = nil
-                request.mapping = nil
-            }
             retries = [:]
             qaRetries = [:]
             if let current = currentIndex, current > 0 { bringIntoView(current) }
@@ -604,26 +654,27 @@ public final class BrowseResults {
     /// it is (H12), unless the user chose rows meanwhile.
     private func remap(_ request: Request) {
         // Rows the user chose since the mapping was taken stay as chosen.
-        guard request.mapping != nil, request.mappingRevision == selectionRevision, let handle = request.handle,
+        guard let mapping = request.mapping, request.mappingRevision == selectionRevision, let handle = request.handle,
               let session else { return }
         let revision = selectionRevision, epoch = epoch, listRevision = list?.revision ?? 0
         Task {
-            let selected = await mapping(request, in: session, to: handle, revision: listRevision)
+            let selected = await self.mapping(mapping, in: session, to: handle, revision: listRevision)
             guard self.epoch == epoch, revision == selectionRevision, request === newest, let list, list.handle == handle,
                   list.revision == listRevision else { return }
-            apply(selected, count: list.count, mapped: true)
+            apply(selected, count: list.count, mapped: true,
+                  selectsFirstRowWhenUnmatched: request.selectsFirstRowWhenUnmatched)
         }
     }
 
-    private func mapping(_ request: Request, in session: any BrowseSearching, to handle: BrowseHandle,
-                         revision: UInt64) async -> BrowseMappedSelection? {
-        guard let mapping = request.mapping else { return nil }
+    private func mapping(_ mapping: Mapping?, in session: any BrowseSearching, to handle: BrowseHandle,
+                         revision: UInt64, valid: (@MainActor () -> Bool)? = nil) async -> BrowseMappedSelection? {
+        guard let mapping else { return nil }
         do {
             return try await session.mapSelection(from: mapping.from, selected: mapping.selected, current: mapping.current,
                                                   to: handle, targetRevision: revision)
         } catch {
             // The source handle went (H6): the ids of the rows read map instead.
-            guard let fallback = mapping.byIDs else { return nil }
+            guard valid?() != false, let fallback = mapping.byIDs else { return nil }
             return try? await session.mapSelection(from: fallback.from, selected: fallback.selected, current: fallback.current,
                                                    to: handle, targetRevision: revision)
         }
@@ -631,9 +682,10 @@ public final class BrowseResults {
 
     /// H12's rules on a mapped selection: a current row and nothing else
     /// selected selects it; no current row makes the first selected row
-    /// current; nothing selected selects the first row. Without a selection
-    /// to map, nothing is selected.
-    private func apply(_ mapped: BrowseMappedSelection?, count: Int, mapped wasMapped: Bool) {
+    /// current; nothing selected selects the first row unless a late correction
+    /// is waiting for exact matches. Without a selection to map, nothing is selected.
+    private func apply(_ mapped: BrowseMappedSelection?, count: Int, mapped wasMapped: Bool,
+                       selectsFirstRowWhenUnmatched: Bool) {
         guard wasMapped else {
             selection = []
             currentIndex = nil
@@ -641,12 +693,13 @@ public final class BrowseResults {
         }
         var selected = Set<Int>()
         for range in mapped?.selected ?? [] {
+            guard range.lowerBound < UInt64(count) else { continue }
             selected.formUnion(Int(clamping: range.lowerBound)..<Int(clamping: min(range.upperBound, UInt64(count))))
         }
         var current = mapped?.current.map { Int(clamping: $0) }.flatMap { $0 < count ? $0 : nil }
         if let index = current, selected.isEmpty { selected = [index] }
         if current == nil { current = selected.min() }
-        if selected.isEmpty, count > 0 {
+        if selected.isEmpty, count > 0, selectsFirstRowWhenUnmatched {
             selected = [0]
             current = 0
         }
@@ -665,7 +718,7 @@ public final class BrowseResults {
             return Mapping(from: .handle(list.handle, revision: list.revision), selected: .ranges(Self.ranges(selection)),
                            current: currentID, byIDs: selection.count <= 10_000 ? fallback : nil)
         }
-        return Mapping(from: .mode(list.mode), selected: .ids(ids()), current: currentID)
+        return Mapping(from: .mode(list.mode), selected: .ids(ids()), current: currentID, byIDs: nil)
     }
 
     /// Ascending, merged ranges of a set of indexes.
