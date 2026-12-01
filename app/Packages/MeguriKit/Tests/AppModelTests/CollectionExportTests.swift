@@ -166,8 +166,8 @@ extension ReviewCollectionStartupTests {
             await coordinator.discard(); _ = await owner.close(); throw error
         }
     }
-    @Test(arguments: [0, 1, 2])
-    func nativeCleanupFailureRetainsRetryAndSavedPublication(completion: Int) async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: [0, 1, 2], [false, true])
+    func nativeCleanupFailureRetainsRetryAndSavedPublication(completion: Int, continuous: Bool) async throws {
         let saved = completion != 0
         let files = FileManager.default
         let root = files.temporaryDirectory.appending(path: UUID().uuidString)
@@ -192,22 +192,39 @@ extension ReviewCollectionStartupTests {
         })
         do {
             try #require(owner.state == .ready)
-            coordinator.prepare(); await coordinator.waitForCompletion()
-            try #require(coordinator.stage == .ready)
-            coordinator.chooseDestination(); await coordinator.waitForCompletion()
-            let lease = try #require(coordinator.providerLease)
+            if continuous {
+                coordinator.start()
+                // Preparation hands off to the task acquiring the destination lease.
+                await coordinator.waitForCompletion(); await coordinator.waitForCompletion()
+            } else {
+                coordinator.present(); coordinator.prepare(); await coordinator.waitForCompletion()
+                try #require(coordinator.stage == .ready)
+                coordinator.chooseDestination(); await coordinator.waitForCompletion()
+            }
+            try #require(coordinator.destinationPresented)
+            let artifact = try #require(coordinator.artifact)
+            let preparedURL = try #require(coordinator.providerLease).url
+            let leaseIdentity = ObjectIdentifier(try #require(coordinator.providerLease))
             let destination = root.appending(path: "saved.colpkg")
             if completion == 1 {
                 // The app-controlled save publishes bytes before cleanup is attempted.
                 coordinator.save(to: destination)
             } else if completion == 2 {
-                try files.copyItem(at: lease.url, to: destination)
+                try files.copyItem(at: preparedURL, to: destination)
                 coordinator.nativeSaved()
             } else {
                 coordinator.nativeCancelled()
             }
             await coordinator.waitForCompletion()
-            #expect(coordinator.providerLease === lease && coordinator.canRetryCompletion)
+            let publicationCopy = root.appending(path: "published-copy.colpkg")
+            if saved {
+                try #require(files.contentsEqual(atPath: destination.path, andPath: preparedURL.path))
+                try files.copyItem(at: destination, to: publicationCopy)
+            }
+            #expect(coordinator.providerLease.map(ObjectIdentifier.init) == leaseIdentity && coordinator.canRetryCompletion)
+            #expect(coordinator.artifact === artifact && files.fileExists(atPath: preparedURL.path))
+            #expect(coordinator.completionRetryNeeded && !coordinator.destinationPresented)
+            #expect(coordinator.continuous == continuous && owner.navigation.sheet == .collectionExport)
             #expect(!coordinator.canSave && !coordinator.canPrepare)
             #expect(coordinator.message?.contains("Retry cleanup") == true)
             #expect(coordinator.stage == (saved ? .saved : .ready))
@@ -216,13 +233,25 @@ extension ReviewCollectionStartupTests {
             #expect(exportObservations.map(\.stage) == [.preparation, .publication, .cleanup])
             #expect(exportObservations.map(\.outcome) == [.succeeded, saved ? .succeeded : .cancelled, .cleanupPending])
             coordinator.chooseDestination()
-            #expect(!coordinator.destinationPresented && coordinator.providerLease === lease)
+            #expect(!coordinator.destinationPresented && coordinator.providerLease.map(ObjectIdentifier.init) == leaseIdentity)
             await coordinator.discard()
-            #expect(coordinator.artifact != nil && coordinator.providerLease === lease)
+            #expect(coordinator.artifact === artifact && coordinator.providerLease.map(ObjectIdentifier.init) == leaseIdentity)
+            #expect(files.fileExists(atPath: preparedURL.path) && owner.navigation.sheet == .collectionExport)
             coordinator.retryCompletion(); await coordinator.waitForCompletion()
             #expect(coordinator.providerLease == nil && !coordinator.canRetryCompletion)
-            #expect(coordinator.stage == (saved ? .saved : .ready) && coordinator.message == nil)
+            #expect(!coordinator.completionRetryNeeded && coordinator.message == nil)
+            if continuous {
+                #expect(coordinator.artifact == nil && !files.fileExists(atPath: preparedURL.path))
+                #expect(coordinator.stage == .idle && !coordinator.continuous && owner.navigation.sheet == nil)
+            } else {
+                #expect(coordinator.stage == (saved ? .saved : .ready) && !coordinator.continuous)
+                #expect(coordinator.artifact === artifact && files.fileExists(atPath: preparedURL.path))
+                #expect(owner.navigation.sheet == .collectionExport && coordinator.canSave)
+            }
             #expect(files.fileExists(atPath: destination.path) == saved)
+            if saved {
+                try #require(files.contentsEqual(atPath: destination.path, andPath: publicationCopy.path))
+            }
             await coordinator.discard()
             #expect(await owner.close())
         } catch {

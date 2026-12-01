@@ -319,6 +319,7 @@ public final class CollectionExportCoordinator {
         task = Task {
             await finishProvider()
             task = nil
+            await finishContinuous(cancelled: stage == .ready)
         }
     }
     public func cancelAndDrain() async {
