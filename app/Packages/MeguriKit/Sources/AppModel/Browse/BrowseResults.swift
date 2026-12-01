@@ -134,6 +134,9 @@ public final class BrowseResults {
     @ObservationIgnored public var ready: @MainActor () -> Bool = { true }
     /// How long a search runs before "Searching…" shows.
     @ObservationIgnored public var progressDelay: Duration = .milliseconds(500)
+    @ObservationIgnored var progressWait: @MainActor (Duration) async throws -> Void = { delay in
+        try await Task.sleep(for: delay)
+    }
     /// Told when the selection, or the list it indexes, changes (the
     /// commands' counts follow it, U275).
     @ObservationIgnored var selectionObserver: (@MainActor () -> Void)?
@@ -1495,8 +1498,9 @@ public final class BrowseResults {
     private func startProgress() {
         progressTask?.cancel()
         let delay = progressDelay
+        let wait = progressWait
         progressTask = Task {
-            try? await Task.sleep(for: delay)
+            try? await wait(delay)
             guard !Task.isCancelled else { return }
             if isSearching { showsProgress = true }
         }

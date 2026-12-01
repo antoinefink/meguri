@@ -67,8 +67,15 @@ The Deck Import fixture repair starts at
 enter loading and waits for that page's completion before checking its
 contents and whether more rows remain. It then checks the Browse handoff.
 The focused fixture passed on the working tree in
-`swift-test/20261201T044106Z-27342`. The Browse progress fixture still
-needs its own repair. The full gate remains failed.
+`swift-test/20261201T044106Z-27342`.
+
+The Browse progress fixture repair starts at
+`e6b67eff2b8c151b52b41619ba070ccb47702056`. It controls the delay and search
+events independently, then checks the progress states before the delay,
+during the search and after completion. The app still waits with its
+cancellable 500 ms timer. The focused fixture passed on the working tree
+in `swift-test/20261201T050542Z-37172`. The combined MeguriKit selection is
+pending. The full gate remains failed.
 
 **2026-11-30 cumulative Swift fixtures:** The T0-selected MeguriKit run
 at `40fb870e20954e07711919cf6e63eab1599167ad` against

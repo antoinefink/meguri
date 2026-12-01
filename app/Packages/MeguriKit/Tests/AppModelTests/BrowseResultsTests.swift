@@ -95,17 +95,31 @@ import Testing
         let session = FakeSearchSession()
         session.results[""] = [1]
         session.holdEvents = true
+        session.streams = true
+        let progressGate = BrowseReadGate()
+        defer { progressGate.release(); session.releaseEvents() }
         let backend = FakeBrowseBackend()
         backend.searchSession = session
         let results = BrowseResults(backend: backend)
         results.progressDelay = .milliseconds(50)
+        var admittedDelay: Duration?
+        results.progressWait = { delay in
+            admittedDelay = delay
+            await progressGate.hold()
+        }
         results.run(FilterQuery(), mode: .cards)
-        try await until { session.starts.count == 1 }
-        #expect(!results.showsProgress)
+        try await until { session.starts.count == 1 && progressGate.arrived }
+        #expect(admittedDelay == .milliseconds(50))
+        #expect(!results.showsProgress && results.isSearching)
+        progressGate.release()
         try await until { results.showsProgress }
+        #expect(session.holdEvents && results.list == nil && results.isSearching)
         session.releaseEvents()
         try await until { results.list != nil }
-        #expect(!results.showsProgress)
+        #expect(results.list?.isComplete == false && results.showsProgress && results.isSearching)
+        session.emit(.complete(seq: 1, handle: BrowseHandle(rawValue: 1), count: 1, revision: 0))
+        try await until { results.list?.isComplete == true }
+        #expect(!results.showsProgress && !results.isSearching)
     }
 
     @Test func aSearchTheTextCannotRunKeepsTheRowsAndAStorageFailureShowsTryAgain() async throws {
