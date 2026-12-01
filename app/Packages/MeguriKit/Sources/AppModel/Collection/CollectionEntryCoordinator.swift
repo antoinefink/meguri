@@ -19,6 +19,7 @@ public final class CollectionEntryCoordinator {
     public private(set) var lastActivation: CollectionActivation?
     public private(set) var preparedMedia: CollectionImportMedia?
     private var recoveryFinished = false
+    private var continuingAfterActivation = false
     public var requiresRecovery: Bool { failure?.requiresRecovery == true && !recoveryFinished }
     public var canContinueRecovery: Bool { requiresRecovery && failure?.candidateActive == true && failure?.requiresReopenRecovery == false }
     public private(set) var progress: CoreProgress?
@@ -193,9 +194,17 @@ public final class CollectionEntryCoordinator {
                 if expected == revision || entryFailure?.requiresRecovery == true {
                     report(error)
                     if requiresRecovery {
-                        // Native host setup may have released admission on its
-                        // failed finish. Reassert the same owner's fence.
-                        try? owner.beginEntryActivation(replacement: reservation, entry: self)
+                        // Failed host setup may have released the original hold
+                        // after genuine activation advanced the generation.
+                        // Never re-fence from a stale task or inferred outcome.
+                        if current() {
+                            if completingHost, let activation = entryFailure?.completedActivation,
+                               activation == lastActivation, entryFailure?.requiresReopenRecovery == false {
+                                try? owner.beginEntryActivation(replacement: reservation, entry: self, recovering: activation)
+                            } else {
+                                try? owner.beginEntryActivation(replacement: reservation, entry: self)
+                            }
+                        }
                         owner.navigation.present(.collectionEntry)
                     }
                 }
@@ -220,7 +229,9 @@ public final class CollectionEntryCoordinator {
         endSourceHold()
     }
     public func continueAfterActivation() async {
-        guard canContinueRecovery, let owner else { return }
+        guard !continuingAfterActivation, canContinueRecovery, let owner else { return }
+        continuingAfterActivation = true
+        defer { continuingAfterActivation = false }
         let expected = revision
         do { try await owner.drainEntryActivation() }
         catch {
@@ -229,8 +240,6 @@ public final class CollectionEntryCoordinator {
         }
         let recoveryFinished = await owner.finishEntryActivation(candidateActive: true)
         if recoveryFinished {
-            // Another continuation may have finished during host setup and
-            // allowed a new input. Only end this recovery's source hold.
             guard expected == revision else { return }
             self.recoveryFinished = true; message = "The new collection is available. Retained import details are shown below."
             stage = .awaitingFile; selectedSource = nil

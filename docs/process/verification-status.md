@@ -33,6 +33,25 @@ media, hold-back and Meguri Sync requirements remain active.
 
 **Integration status: failed.** No current passing full gate is established.
 
+**2026-12-01 cumulative collection checks**
+
+The MeguriKit selection at clean `3bae06d730fa46613e97841a29fabd5e5f12cf98`
+returned 2,180 passes and three failures in
+`swift-test/20261201T004810Z-70997` under
+`gate/20261201T004808Z-70289`. The retained import recovery case passed.
+The Deck Import log paging and Browse progress methods passed individually
+on the same commit in `swift-test/20261201T005716Z-78161` and
+`swift-test/20261201T005731Z-80008`.
+
+The background argument of
+`cancelledBackupInspectionReattachesProviderBeforeLifecycleDrain`
+reported Unavailable before creating a provider backend or starting
+the restore. All three arguments passed together in an isolated run on
+the same commit in `swift-test/20261201T005745Z-81729`. Earlier startup
+failures had already attached the provider. The Core lifecycle read in
+this run remains undetermined. The known WebKit memory issue is still
+recorded.
+
 **2026-11-30 cumulative Swift fixtures:** The T0-selected MeguriKit run
 at `40fb870e20954e07711919cf6e63eab1599167ad` against
 `981cea5ef74035816f02ab29b3ec8e300912f40f` ran 1,283 tests and found two
