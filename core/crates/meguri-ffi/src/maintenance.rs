@@ -495,11 +495,13 @@ pub enum BackupLimitPatch {
     MinimumIntervalMins { value: u32 },
 }
 #[uniffi::export]
-pub fn update_backup_limit(patch: BackupLimitPatch) -> Result<BackupLimits, CoreError> {
+pub fn update_backup_limit(patch: BackupLimitPatch, expected_generation: u64) -> Result<BackupLimits, CoreError> {
     callback::enter("update_backup_limit");
-    short_call(|| {
+    let update = || -> Result<BackupLimits, EngineError> {
         use meguri_engine::backup_limits::{self, BackupLimitPatch as Patch};
-        let c = runtime::host().map_err(EngineError::from)?.collection()?;
+        let c = runtime::host()
+            .map_err(EngineError::from)?
+            .collection_for_generation(meguri_engine::Generation(expected_generation))?;
         let patch = match patch {
             BackupLimitPatch::Daily { value } => Patch::Daily(value),
             BackupLimitPatch::Weekly { value } => Patch::Weekly(value),
@@ -507,7 +509,12 @@ pub fn update_backup_limit(patch: BackupLimitPatch) -> Result<BackupLimits, Core
             BackupLimitPatch::MinimumIntervalMins { value } => Patch::MinimumIntervalMins(value),
         };
         Ok(backup_limits::update(&c, patch)?.value.into())
-    })
+    };
+    match update() {
+        // Both Host admission and the bound writer can refuse a predecessor.
+        Err(stale @ EngineError::StaleGeneration { .. }) => Err(stale.into()),
+        result => short_call(|| result),
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum BackupKind {

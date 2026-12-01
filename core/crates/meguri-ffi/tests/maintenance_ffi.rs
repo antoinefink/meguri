@@ -289,7 +289,7 @@ impl Drop for Gate {
 #[test]
 fn single_limit_patch_returns_current_stored_members_through_real_writer() {
     let _serial = SERIAL.lock().unwrap();
-    let _f = Fixture::new();
+    let f = Fixture::new();
     let cached = maintenance::backup_limits().unwrap();
     let c = collection_for_testing().unwrap();
     c.run(
@@ -306,25 +306,120 @@ fn single_limit_patch_returns_current_stored_members_through_real_writer() {
     )
     .unwrap();
     assert_eq!(cached.monthly, 9);
-    let reader = c.reader(ReaderRole::Query).unwrap();
     let expected = BackupLimits {
         daily: u32::MAX,
         weekly: 4,
         monthly: 23,
         minimum_interval_mins: u32::MAX,
     };
-    let confirmed = maintenance::update_backup_limit(BackupLimitPatch::Weekly { value: 4 }).unwrap();
+    let confirmed = maintenance::update_backup_limit(BackupLimitPatch::Weekly { value: 4 }, f.generation()).unwrap();
     assert_eq!(confirmed, expected);
     assert_eq!(
-        BackupLimits::from(meguri_engine::backup_limits::read(&*reader).unwrap()),
+        BackupLimits::from(meguri_engine::backup_limits::read(&*c.reader(ReaderRole::Query).unwrap()).unwrap()),
         expected
     );
     assert_eq!(
-        maintenance::update_backup_limit(BackupLimitPatch::Weekly { value: 4 }).unwrap(),
+        maintenance::update_backup_limit(BackupLimitPatch::Weekly { value: 4 }, f.generation()).unwrap(),
         expected
     );
-    drop(reader);
     assert_eq!(maintenance::backup_limits().unwrap(), expected);
+}
+
+#[test]
+fn delayed_single_limit_patch_cannot_change_restored_successor() {
+    let _serial = SERIAL.lock().unwrap();
+    let f = Fixture::new();
+    let generation = f.generation();
+    let c = collection_for_testing().unwrap();
+    c.run(
+        OpSpec::named("archived backup limits", OpSource::SyncIncoming),
+        |ctx| {
+            ctx.scope().put_config_entry(&meguri_model::config::ConfigEntry {
+                key: "backups".into(),
+                usn: meguri_model::usn::Usn(7),
+                mtime: meguri_model::time::EpochSecs(123),
+                value: br#"{"daily":4294967295,"weekly":17,"monthly":23,"minimum_interval_mins":1,"extra":true}"#.to_vec(),
+            })?;
+            Ok(())
+        },
+    )
+    .unwrap();
+    let archived = maintenance::backup_limits().unwrap();
+    let backup = f.create();
+    assert!(
+        maintenance::set_backup_limits(BackupLimits {
+            daily: 12,
+            weekly: 10,
+            monthly: 9,
+            minimum_interval_mins: 30,
+        })
+        .unwrap()
+    );
+    f.advance(1000);
+    let started = maintenance::start_restore_backup(backup.name).unwrap();
+    assert_eq!(finish(&f.rx, started.job.id).0, JobOutcome::Succeeded);
+    let RestoreBackupOutcome::Restored { restored } = started.result.outcome().unwrap() else {
+        panic!("real restore receipt")
+    };
+    assert_eq!(restored.generation, generation + 1);
+    assert_eq!(
+        lifecycle::collection_lifecycle().unwrap(),
+        CollectionLifecycle::Ready {
+            generation: generation + 1
+        }
+    );
+    assert_eq!(maintenance::backup_limits().unwrap(), archived);
+    let successor = collection_for_testing().unwrap();
+    let raw = || {
+        successor
+            .reader(ReaderRole::Query)
+            .unwrap()
+            .config_entry("backups")
+            .unwrap()
+            .unwrap()
+    };
+    let before = raw();
+
+    // Controlled late delivery: nothing calls the patch route until restore is Ready.
+    let delayed = maintenance::update_backup_limit(BackupLimitPatch::Weekly { value: 4 }, generation);
+    assert_eq!(
+        maintenance::backup_limits().unwrap(),
+        archived,
+        "a delayed edit changed the successor"
+    );
+    assert_eq!(raw(), before, "a stale edit must leave the entire raw config row intact");
+    assert_eq!(
+        delayed,
+        Err(meguri_ffi::CoreError::StaleGeneration {
+            planned: generation,
+            current: restored.generation,
+        })
+    );
+
+    let expected = BackupLimits { weekly: 4, ..archived };
+    assert_eq!(
+        maintenance::update_backup_limit(BackupLimitPatch::Weekly { value: 4 }, restored.generation).unwrap(),
+        expected
+    );
+    assert_eq!(maintenance::backup_limits().unwrap(), expected);
+    let after = raw();
+    let mut expected_json: serde_json::Value = serde_json::from_slice(&before.entry.value).unwrap();
+    expected_json["weekly"] = serde_json::json!(4);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&after.entry.value).unwrap(),
+        expected_json
+    );
+    assert!(after.is_blob);
+    assert_eq!(
+        maintenance::update_backup_limit(BackupLimitPatch::Weekly { value: 4 }, restored.generation).unwrap(),
+        expected
+    );
+    assert_eq!(maintenance::backup_limits().unwrap(), expected);
+    assert_eq!(
+        raw(),
+        after,
+        "the matching current-generation no-op must not rewrite the row"
+    );
 }
 
 #[test]

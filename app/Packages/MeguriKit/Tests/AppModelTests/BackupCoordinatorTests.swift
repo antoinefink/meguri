@@ -102,7 +102,7 @@ actor BackupServiceProbe: MaintenanceService {
         return limits
     }
     func setBackupLimits(_ limits: BackupLimits) async throws -> Bool { self.limits = limits; written.append(limits); return true }
-    func updateBackupLimit(_ patch: BackupLimitPatch) async throws -> BackupLimits {
+    func updateBackupLimit(_ patch: BackupLimitPatch, expectedGeneration: UInt64) async throws -> BackupLimits {
         if let limitEditFailure { throw limitEditFailure }
         switch patch {
         case .daily(let value): limits.daily = value

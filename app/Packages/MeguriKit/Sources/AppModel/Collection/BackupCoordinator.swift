@@ -215,11 +215,15 @@ public final class BackupCoordinator {
         savingLimits = true
         defer { savingLimits = false }
         do {
-            let confirmed = try await service.updateBackupLimit(patch)
+            let confirmed = try await service.updateBackupLimit(patch, expectedGeneration: generation)
             if currentOwner() {
                 limits = confirmed
                 if failureWork == nil, failedLimitField == field { failure = nil; failedLimitField = nil }
             }
+        } catch BridgeError.staleGeneration {
+            // Core can replace the collection before the owner sees its event.
+            // Keep the old display and notice until that lifecycle readback.
+            return
         } catch {
             guard currentOwner() else { return }
             failure = Self.cause(error)
