@@ -835,7 +835,7 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
-    # Complete public-file review: s-20261203T155955Z-a946dbcf.
+    # Complete public-file review: docs/process/review-log/readme-gallery-20261203.md.
     "README.md": "5a77c1ce66a5841f79be8d51982688c4ec318a248dce3314a2bb58240d231b80",
     'app/MeguriUITests/NavigationFeedbackUITests.swift': '1b7aa440e531065224b2cc1545b40c959d864c8785f43c8841ab77651250a3b5',
     "app/Packages/MeguriKit/Sources/AppModel/Collection/BackupTrigger.swift":
