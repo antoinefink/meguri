@@ -12,9 +12,17 @@ The main features are:
 
 ### Screenshots
 
-| macOS | iOS |
-| :---: | :---: |
-| [<img src="docs/screenshots/macos-today.png" alt="Meguri Today view on macOS with an activity calendar" width="440">](docs/screenshots/macos-today.png) | [<img src="docs/screenshots/iphone-statistics.png" alt="Meguri statistics on iPhone showing reviews over time" width="205">](docs/screenshots/iphone-statistics.png) |
+#### macOS
+
+| Today | Browse | Statistics |
+| :---: | :---: | :---: |
+| [<img src="docs/screenshots/macos-today.png" alt="macOS Today with activity calendar" width="220">](docs/screenshots/macos-today.png) | [<img src="docs/screenshots/macos-browse.png" alt="macOS Browse with note list and inspector" width="220">](docs/screenshots/macos-browse.png) | [<img src="docs/screenshots/macos-statistics.png" alt="macOS Statistics with knowledge and retention charts" width="220">](docs/screenshots/macos-statistics.png) |
+
+#### iOS
+
+| Decks | Review prompt | Review answer | Statistics |
+| :---: | :---: | :---: | :---: |
+| [<img src="docs/screenshots/iphone-decks.png" alt="iOS Decks with deck list and activity calendar" width="160">](docs/screenshots/iphone-decks.png) | [<img src="docs/screenshots/iphone-review-question.png" alt="iOS review showing the card prompt" width="160">](docs/screenshots/iphone-review-question.png) | [<img src="docs/screenshots/iphone-review-answer.png" alt="iOS review showing the answer and rating buttons" width="160">](docs/screenshots/iphone-review-answer.png) | [<img src="docs/screenshots/iphone-statistics.png" alt="iOS Statistics showing reviews over time" width="160">](docs/screenshots/iphone-statistics.png) |
 
 ### Download
 On the Releases page, you can download the latest version of Meguri for macOS. For iOS and iPadOS, you will have to build it yourself for now (Claude or Codex can do that for you).
