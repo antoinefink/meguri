@@ -286,6 +286,8 @@ public final class BrowseResults {
     @ObservationIgnored private var qaGivenUp: Set<Int> = []
     /// Between a table's appear and disappear events.
     @ObservationIgnored private var tableOnScreen = false
+    /// Counts the table's appearances, so a delayed settle names the one it belongs to.
+    @ObservationIgnored public private(set) var appearance: UInt64 = 0
     @ObservationIgnored private var qaFetching: Set<Int> = []
     /// Failed reads tried again, by page.
     @ObservationIgnored private var retries: [Int: Int] = [:]
@@ -902,6 +904,7 @@ public final class BrowseResults {
     public func tableAppeared() -> Int? {
         tableShown = false
         tableOnScreen = true
+        appearance &+= 1
         trace("appear kept=\(keptRow.map { "\($0.token):\($0.index)" } ?? "nil") list=\(list?.token ?? 0)")
         guard let kept = keptRow, kept.token == list?.token else { pendingRestore = nil; return nil }
         pendingRestore = kept.index > 0 ? kept.index : nil
@@ -927,9 +930,10 @@ public final class BrowseResults {
 
     /// The table is back at its kept row (or had none): the rows it draws
     /// from now on are kept.
-    public func tableSettled() {
-        // A table that left before it settled (a restore's delay) shows nothing.
-        guard tableOnScreen else { return }
+    public func tableSettled(appearance: UInt64? = nil) {
+        // A table that left before it settled (a restore's delay) shows nothing, nor does
+        // an earlier appearance's settle reach a table shown since.
+        guard tableOnScreen, appearance.map({ $0 == self.appearance }) ?? true else { return }
         tableShown = true
         // The rest of the list is read now that a table shows it (V17).
         readNearRows(retryingFailed: false)
@@ -1068,10 +1072,10 @@ public final class BrowseResults {
         if fetching.isEmpty, tableShown, let next = store.nextUnread(around: page, count: list.count, skipping: givenUp) {
             fetch(next, list: list, session: session)
         }
-        if keptCenter != page {
-            keptCenter = page
-            store.evict(around: page)
-        }
+        // Past either cap, the farthest pages go, also while the screen stays put (pages read
+        // again after a change can grow).
+        keptCenter = page
+        store.evict(around: page)
     }
 
     private func fetch(_ page: Int, list: List, session: any BrowseSearching) {
@@ -1143,7 +1147,7 @@ public final class BrowseResults {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard self.list?.token == list.token, self.store === store else { return }
                 qaFetching.remove(page)
-                return readNearRows()
+                return readNearRows(retryingFailed: false)
             }
             qaFetching.remove(page)
             qaRetries[page] = nil
@@ -1765,13 +1769,17 @@ public final class BrowseRowStore {
             held += 1
             bytes += page.bytes
         }
-        let full = held >= limit || bytes >= byteLimit
         let last = (count - 1) / Self.pageSize
         let center = min(max(center, 0), last)
+        guard held < limit, bytes < byteLimit else {
+            // Full: only the pages it holds are read again, nearest first.
+            return pages.lazy.filter { $0.value.rows != nil && $0.key <= last }.map(\.key)
+                .filter { !skipping.contains($0) && !self.loaded($0, count: count) }
+                .min { abs($0 - center) < abs($1 - center) || (abs($0 - center) == abs($1 - center) && $0 > $1) }
+        }
         for distance in 0...last {
             for number in [center + distance, center - distance] where (0...last).contains(number) {
-                guard !skipping.contains(number), !loaded(number, count: count) else { continue }
-                if !full || pages[number]?.rows != nil { return number }
+                if !skipping.contains(number), !loaded(number, count: count) { return number }
             }
         }
         return nil
@@ -1789,10 +1797,14 @@ public final class BrowseRowStore {
     /// Pages beyond `keptPages` or `keptBytes` are let go, farthest from
     /// `center` first; those near it stay.
     func evict(around center: Int, limit: Int = keptPages, byteLimit: Int = keptBytes) {
-        let held = pages.filter { $0.value.rows != nil }
-        var count = held.count, bytes = held.values.reduce(0) { $0 + $1.bytes }
+        // Counted without a copy: this runs at every read and scroll.
+        var count = 0, bytes = 0
+        for page in pages.values where page.rows != nil {
+            count += 1
+            bytes += page.bytes
+        }
         guard count > limit || bytes > byteLimit else { return }
-        for (number, page) in held.sorted(by: { abs($0.key - center) > abs($1.key - center) }) {
+        for (number, page) in pages.filter({ $0.value.rows != nil }).sorted(by: { abs($0.key - center) > abs($1.key - center) }) {
             guard count > limit || bytes > byteLimit, abs(number - center) > BrowseResults.pagesAhead + 1 else { break }
             count -= 1
             bytes -= page.bytes

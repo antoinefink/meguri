@@ -119,6 +119,14 @@ import Testing
         results.tableSettled()
         try await Task.sleep(for: .milliseconds(50))
         #expect(session.rowCalls.count == 4)
+        // Shown again meanwhile: the earlier appearance's settle does not settle the new table, its own does.
+        let earlier = results.appearance
+        _ = results.tableAppeared()
+        results.tableSettled(appearance: earlier)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(session.rowCalls.count == 4)
+        results.tableSettled(appearance: results.appearance)
+        try await until { session.rowCalls.count > 4 }
     }
 
     @Test func storesAreLetGoFarthestFirstPastTheirByteBudget() {

@@ -108,7 +108,7 @@ struct BrowseTable: View {
                 let target = results.scrollTarget.flatMap { $0.token == list?.token ? $0.index : nil }
                 // Kept at its top (row 0): no scroll, and no older target either.
                 guard kept.map({ $0 > 0 }) ?? (target != nil) else { return results.tableSettled() }
-                let request = results.scrollTarget
+                let request = results.scrollTarget, appearance = results.appearance
                 Task { @MainActor in
                     if let kept { proxy.scrollTo(kept, anchor: .center) } else if let target { proxy.scrollTo(target) }
                     // A table shown again may not have laid its rows out yet: the
@@ -118,7 +118,7 @@ struct BrowseTable: View {
                     try? await Task.sleep(for: .milliseconds(60))
                     // Unless a newer scroll request came meanwhile.
                     if let kept, results.scrollTarget == request { proxy.scrollTo(kept, anchor: .center) }
-                    results.tableSettled()
+                    results.tableSettled(appearance: appearance)
                 }
             }
             .onDisappear {
