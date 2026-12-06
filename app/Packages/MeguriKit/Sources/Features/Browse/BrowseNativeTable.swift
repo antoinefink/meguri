@@ -26,6 +26,8 @@ struct BrowseNativeTable: NSViewRepresentable {
         table.usesAlternatingRowBackgroundColors = true
         table.allowsMultipleSelection = true
         table.allowsEmptySelection = true
+        // Rows are selected, never columns: a header click sorts, a header drag reorders.
+        table.allowsColumnSelection = false
         table.allowsColumnReordering = true
         table.allowsColumnResizing = true
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
@@ -47,6 +49,10 @@ struct BrowseNativeTable: NSViewRepresentable {
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
+        // SwiftUI lays the table out below the toolbar already: insets of the
+        // scroll view's own would put the first row under the header.
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.contentInsets = NSEdgeInsetsZero
         return scrollView
     }
 
