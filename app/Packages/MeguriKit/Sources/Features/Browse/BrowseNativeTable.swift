@@ -99,7 +99,7 @@ struct BrowseNativeTable: NSViewRepresentable {
             guard let table else { return }
             applying = true
             defer { applying = false }
-            let previous = list
+            let previous = list, first = self.layout == nil
             list = view.list
             locale = view.locale
             let layout = Layout(columns: view.list?.columns ?? [], mode: view.list?.mode ?? .cards,
@@ -125,13 +125,46 @@ struct BrowseNativeTable: NSViewRepresentable {
             }
             applySort(table)
             applySelection(table, view.selection)
-            if let target = view.scrollTarget, target != lastTarget {
-                lastTarget = target
-                if target.token == view.list?.token, target.index < table.numberOfRows { table.scrollRowToVisible(target.index) }
-            }
-            if view.focusRequest != lastFocusRequest {
+            if first {
+                // A new table: back at its kept row when the list was shown before (the
+                // scroll reporter restores it, row 0 included); else at the row a new
+                // list brought into view, once the table is laid out. Never a target
+                // an earlier table already showed.
+                lastTarget = view.scrollTarget
                 lastFocusRequest = view.focusRequest
-                table.window?.makeFirstResponder(table)
+                if results.keptIndex == nil, let target = view.scrollTarget, target.token == view.list?.token {
+                    DispatchQueue.main.async { [weak self] in self?.scroll(to: target) }
+                }
+                // A request made before this table was (Show in Browse from elsewhere).
+                if results.tableFocusPending { takeFocus(tries: 10) }
+            } else {
+                if let target = view.scrollTarget, target != lastTarget {
+                    lastTarget = target
+                    scroll(to: target)
+                }
+                if view.focusRequest != lastFocusRequest {
+                    lastFocusRequest = view.focusRequest
+                    takeFocus(tries: 10)
+                }
+            }
+        }
+
+        /// Only as far as brings the row into view: a row already shown stays put.
+        private func scroll(to target: BrowseResults.ScrollTarget) {
+            guard let table, target.token == list?.token, target.index < table.numberOfRows else { return }
+            table.scrollRowToVisible(target.index)
+        }
+
+        /// The focus moves to the table once it is in a window; a request it cannot
+        /// take within half a second ends there: no later table takes it.
+        private func takeFocus(tries: Int) {
+            guard results.tableFocusPending, let table else { return }
+            if let window = table.window, window.makeFirstResponder(table) {
+                results.tableFocusTaken()
+            } else if tries > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.takeFocus(tries: tries - 1) }
+            } else {
+                results.tableFocusTaken()
             }
         }
 
@@ -240,8 +273,13 @@ struct BrowseNativeTable: NSViewRepresentable {
             }
         }
 
+        /// A page off screen is drawn when it comes back on screen (and watched again then).
         private func pageChanged(_ page: Int) {
             watched.remove(page)
+            guard let table else { return }
+            let rows = table.rows(in: table.visibleRect)
+            let pageRows = (page * BrowseRowStore.pageSize)..<((page + 1) * BrowseRowStore.pageSize)
+            guard rows.length > 0, pageRows.overlaps(rows.location..<(rows.location + rows.length)) else { return }
             reloadVisible()
         }
 
@@ -301,15 +339,18 @@ final class BrowseTableView: NSTableView {
             return
         }
         if plain, event.charactersIgnoringModifiers == " " {
-            coordinator?.spacePressed()
+            // Once per press: a held Space would close and open the preview again.
+            if !event.isARepeat { coordinator?.spacePressed() }
             return
         }
         super.keyDown(with: event)
     }
 
+    /// The table's own path, so it outlines a clicked row outside the selection.
     override func menu(for event: NSEvent) -> NSMenu? {
         let row = self.row(at: convert(event.locationInWindow, from: nil))
-        return coordinator?.menu(forRow: row) ?? super.menu(for: event)
+        menu = coordinator?.menu(forRow: row)
+        return super.menu(for: event)
     }
 
     override func becomeFirstResponder() -> Bool {

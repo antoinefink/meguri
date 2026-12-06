@@ -66,7 +66,10 @@ final class BrowserSearchPerfTests: PerfTestCase {
         try measure(app: app) { _ in
             let finished = expectation(forNotification: Notification.Name(done), object: nil,
                                        notificationCenter: DistributedNotificationCenter.default()) { note in
-                print("BrowserSearchPerfTests: scrollerDrag \(note.object as? String ?? "no times")")
+                let times = note.object as? String ?? "no times"
+                print("BrowserSearchPerfTests: scrollerDrag \(times)")
+                // The hook found the table and moved it on every frame.
+                XCTAssertTrue(times.hasPrefix("moved=60 "), "the table did not scroll: \(times)")
                 return true
             }
             post("\(bundle).testhooks.browseScrollerDrag")

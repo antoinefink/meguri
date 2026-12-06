@@ -110,7 +110,14 @@ public final class BrowseResults {
     /// A new value moves the keyboard focus to the table (the inspector's
     /// image occlusion Preview hands it back there, N21.4).
     public private(set) var tableFocusRequest = 0
-    public func requestTableFocus() { tableFocusRequest &+= 1 }
+    /// A request the table has not taken yet: a table made after it takes it, once.
+    @ObservationIgnored public private(set) var tableFocusPending = false
+    public func requestTableFocus() {
+        tableFocusPending = true
+        tableFocusRequest &+= 1
+    }
+    /// The table took the focus, or gave up waiting for a window.
+    public func tableFocusTaken() { tableFocusPending = false }
     @ObservationIgnored private var scrollSerial: UInt64 = 0
 
     public var content: Content {
@@ -926,6 +933,9 @@ public final class BrowseResults {
 
     /// The Mac: the kept row its table view brings back itself, once.
     @ObservationIgnored public private(set) var pendingRestore: Int?
+    /// The row the shown list's table showed when Browse was left (row 0 at its
+    /// top): a table shown again goes back there, not to an older scroll target.
+    public var keptIndex: Int? { keptRow.flatMap { $0.token == list?.token ? $0.index : nil } }
     public func restored() { pendingRestore = nil }
 
     /// The table is back at its kept row (or had none): the rows it draws

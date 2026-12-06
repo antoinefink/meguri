@@ -46,6 +46,26 @@ import Testing
         #expect(results.content == .table)
     }
 
+    @Test func aFocusRequestIsTakenOnceAndAKeptRowIsTheShownLists() async throws {
+        let session = FakeSearchSession()
+        session.results[""] = Array(1...1_000)
+        let results = results(session)
+        // A request waits for a table to take it (Show in Browse makes the table later).
+        #expect(!results.tableFocusPending)
+        results.requestTableFocus()
+        #expect(results.tableFocusPending && results.tableFocusRequest == 1)
+        results.tableFocusTaken()
+        #expect(!results.tableFocusPending)
+        // A table back at its top keeps row 0: it is not scrolled to an older target.
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.list != nil }
+        #expect(results.keptIndex == nil)
+        _ = results.tableAppeared()
+        results.tableSettled()
+        results.tableScrolled(first: 0, last: 20)
+        #expect(results.keptIndex == 0)
+    }
+
     @Test func theRowsATableReportsAreReadWithThePagesAheadOfItsScroll() async throws {
         let session = FakeSearchSession()
         session.results[""] = Array(1...150_000)
