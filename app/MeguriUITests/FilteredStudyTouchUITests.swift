@@ -72,6 +72,10 @@ import XCTest
         XCTAssertTrue(edit.waitForExistence(timeout: 15) && edit.isHittable)
         capture(app, "custom-study-active-iphone-largest-text")
         try tap("home.customStudy.active.new.edit", app: app)
+        let activeMode = app.staticTexts.matching(identifier: "home.customStudy.mode").firstMatch
+        XCTAssertTrue(activeMode.waitForExistence(timeout: 15), "The locked daily mode is native read-only text at largest text")
+        XCTAssertEqual(activeMode.label, "Adjust today’s new limit")
+        XCTAssertFalse(app.buttons.matching(identifier: "home.customStudy.mode").firstMatch.exists)
         let activeAmount = try visible("home.customStudy.amount", app: app)
         XCTAssertEqual(activeAmount.value as? String, "-99999")
         XCTAssertEqual(activeAmount.label, "Today’s adjustment")

@@ -62,6 +62,7 @@ private struct FilteredTermFields: View {
 /// F5: only the chosen preset's inputs are shown; Core supplies availability and suggestions.
 public struct CustomStudyForm: View {
     @Bindable private var model: FilteredStudyModel
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private let modes: [LocalizedStringKey] = ["Adjust today’s new limit", "Adjust today’s review limit", "Forgotten cards",
         "Review ahead", "Preview recent new cards", "Study by state or tags"]
     private let states: [LocalizedStringKey] = ["New cards", "Due cards", "Previously introduced cards", "All cards (preview)"]
@@ -71,11 +72,20 @@ public struct CustomStudyForm: View {
             Section {
                 LabeledContent { Text(verbatim: model.sourceName) } label: { Text("Deck", bundle: .module) }
                     .accessibilityIdentifier("home.customStudy.deck")
-                Picker(selection: $model.modeIndex) {
-                    ForEach(modes.indices.filter { model.editingSetting != .session || $0 >= 2 }, id: \.self) { index in Text(modes[index], bundle: .module).tag(index) }
-                } label: { Text("Study", bundle: .module) }
-                .disabled(model.editingSetting == .new || model.editingSetting == .review)
-                .accessibilityIdentifier("home.customStudy.mode")
+                if dynamicTypeSize.isAccessibilitySize && (model.editingSetting == .new || model.editingSetting == .review) {
+                    LabeledContent {
+                        Text(modes[model.editingSetting == .new ? 0 : 1], bundle: .module)
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("home.customStudy.mode")
+                    } label: { Text("Study", bundle: .module) }
+                } else {
+                    Picker(selection: $model.modeIndex) {
+                        ForEach(modes.indices.filter { model.editingSetting != .session || $0 >= 2 }, id: \.self) { index in Text(modes[index], bundle: .module).tag(index) }
+                    } label: { Text("Study", bundle: .module) }
+                    .disabled(model.editingSetting == .new || model.editingSetting == .review)
+                    .accessibilityIdentifier("home.customStudy.mode")
+                }
                 if let defaults = model.defaults, model.modeIndex < 2 {
                     LabeledContent {
                         Text(model.modeIndex == 0 ? defaults.availableNew : defaults.availableReview, format: .number)
