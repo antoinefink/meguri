@@ -97,7 +97,8 @@ import UIKit
         capture(app, "media-restored-\(appearance)")
         XCTAssertFalse(restore.isEnabled)
         revealAndTap(app, app.buttons["settings.media.check"].firstMatch)
-        XCTAssertTrue(report.waitForExistence(timeout: 5))
+        // At the largest text the status row sits above the button, outside the lazy list's visible rows.
+        XCTAssertTrue(revealAbove(app, report))
         XCTAssertTrue(text(report).contains("1 unused file"), "Restored bytes return to detection")
     }
     private func text(_ element: XCUIElement) -> String {
@@ -109,6 +110,19 @@ import UIKit
         #else
         element.tap()
         #endif
+    }
+    /// Waits for an element that may be scrolled out above the visible rows.
+    private func revealAbove(_ app: XCUIApplication, _ element: XCUIElement) -> Bool {
+        for _ in 0..<6 {
+            if element.waitForExistence(timeout: 2) { return true }
+            #if os(macOS)
+            let scroll = app.scrollViews.firstMatch
+            scroll.scroll(byDeltaX: 0, deltaY: scroll.frame.height / 2)
+            #else
+            app.swipeDown()
+            #endif
+        }
+        return element.exists
     }
     private func revealAndTap(_ app: XCUIApplication, _ element: XCUIElement, captureName: String? = nil) {
         reveal(app, element)

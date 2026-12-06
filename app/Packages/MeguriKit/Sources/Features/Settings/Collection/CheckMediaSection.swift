@@ -11,6 +11,7 @@ public struct CheckMediaSection: View {
     private let model: MediaMaintenanceModel
     @State private var sheet: MediaFilesSheet.Content?
     @State private var confirmingRestore = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     public init(model: MediaMaintenanceModel) { self.model = model }
 
     public var body: some View {
@@ -148,7 +149,10 @@ public struct CheckMediaSection: View {
     }
 
     @ViewBuilder private var statusIcon: some View {
-        if cancellable {
+        // As the shared state views do: at accessibility sizes the symbol gives its width to the text.
+        if dynamicTypeSize.isAccessibilitySize, !cancellable {
+            EmptyView()
+        } else if cancellable {
             ProgressView().controlSize(.small)
         } else {
             switch tone {
