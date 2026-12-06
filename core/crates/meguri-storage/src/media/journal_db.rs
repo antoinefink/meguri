@@ -134,6 +134,7 @@ pub(super) fn open_initial_owned_with_boundary(
     tx.execute_batch(
         "CREATE INDEX IF NOT EXISTS media_dirty ON media(change_counter,name) WHERE dirty=1;
         CREATE INDEX IF NOT EXISTS media_download ON media(case_key,name) WHERE sync_state=3;
+        CREATE INDEX IF NOT EXISTS media_held_case ON media(case_key) WHERE dirty=1 OR pending_download=1 OR sync_state IN (2,3) OR live=0;
         CREATE TABLE IF NOT EXISTS media_downloads(name TEXT PRIMARY KEY,sha1 TEXT,usn INTEGER);
         CREATE INDEX IF NOT EXISTS media_download_usn ON media_downloads(usn);
         INSERT OR IGNORE INTO meta VALUES('baseline_epoch','0');",

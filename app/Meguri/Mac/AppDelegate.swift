@@ -19,9 +19,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     static var keepsRunningWithoutWindow = false
+    /// App-scoped activation state so Settings-only sessions still track Mac focus.
+    static var applicationActiveChanged: ((Bool) -> Void)?
     /// Opens the main window; the root view hands over SwiftUI's
     /// `openWindow` action, which outlives the window.
     static var openMainWindow: (() -> Void)?
+
+    func applicationWillResignActive(_ notification: Notification) { Self.applicationActiveChanged?(false) }
+    func applicationDidBecomeActive(_ notification: Notification) { Self.applicationActiveChanged?(!NSApp.isHidden) }
+    func applicationDidHide(_ notification: Notification) { Self.applicationActiveChanged?(false) }
+    func applicationDidUnhide(_ notification: Notification) { Self.applicationActiveChanged?(NSApp.isActive && !NSApp.isHidden) }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         !Self.keepsRunningWithoutWindow

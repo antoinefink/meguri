@@ -1055,3 +1055,67 @@ fn local_media_pending_download_without_local_bytes_is_held_and_never_missing() 
     assert_eq!(media.store().entries().unwrap(), entries);
     assert_eq!(media.store().media_feed_snapshot().unwrap(), feed);
 }
+
+static LOCAL_CHECK_HASH_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+fn count_local_check_hash() { LOCAL_CHECK_HASH_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
+
+#[test]
+fn local_media_inspection_skips_hashing_referenced_and_dynamic_files() {
+    use meguri_engine::{CancelToken, media::MediaTrashSkipReason};
+    use meguri_storage::media::LocalMediaHold;
+    let h = Harness::open();
+    let mid = common::notes::kind(&h, false, &["Front"], &["{{Front}}"]);
+    common::notes::add(&h, common::notes::input(mid, &["<img src='used.png'><img src='broken-dir.png'><img src='broken-link.png'>"]));
+    let media = MediaService::open(&h.collection, h.clock.clone()).unwrap();
+    for name in ["used.png", "_static.js", "latex-eq.svg", "unused.png"] { settled_media(&media, name); }
+    fs::create_dir(media.store().media_dir().join("broken-dir.png")).unwrap();
+    std::os::unix::fs::symlink("missing-target.png", media.store().media_dir().join("broken-link.png")).unwrap();
+    LOCAL_CHECK_HASH_COUNT.store(0, std::sync::atomic::Ordering::SeqCst);
+    meguri_model::faultpoint::arm(
+        "media.local_check.before_hash",
+        meguri_model::faultpoint::Fault::Callback(count_local_check_hash),
+    );
+    let report = media.inspect_references(&CancelToken::default());
+    meguri_model::faultpoint::disarm_all();
+    let report = report.unwrap();
+    assert_eq!(LOCAL_CHECK_HASH_COUNT.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(report.unused, ["unused.png"]);
+    assert!(report.missing.is_empty());
+    assert!(report.held.iter().any(|e| e.name == "used.png" && e.reason == MediaTrashSkipReason::Referenced));
+    assert!(report.held.iter().any(|e| e.name == "_static.js" && e.reason == MediaTrashSkipReason::Static));
+    assert!(report.held.iter().any(|e| e.name == "latex-eq.svg" && e.reason == MediaTrashSkipReason::Latex));
+    assert!(report.held.iter().any(|e| e.name == "broken-dir.png" && e.reason == MediaTrashSkipReason::Store(LocalMediaHold::Unsupported)));
+    assert!(report.held.iter().any(|e| e.name == "broken-link.png" && e.reason == MediaTrashSkipReason::Store(LocalMediaHold::Unsupported)));
+    common::notes::kind(&h, false, &["Front"], &["<img src='{{Front}}.png'>"]);
+    LOCAL_CHECK_HASH_COUNT.store(0, std::sync::atomic::Ordering::SeqCst);
+    meguri_model::faultpoint::arm(
+        "media.local_check.before_hash",
+        meguri_model::faultpoint::Fault::Callback(count_local_check_hash),
+    );
+    let dynamic = media.inspect_references(&CancelToken::default());
+    meguri_model::faultpoint::disarm_all();
+    let dynamic = dynamic.unwrap();
+    assert_eq!(LOCAL_CHECK_HASH_COUNT.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert!(dynamic.uncertain_templates);
+    assert!(dynamic.unused.is_empty());
+    assert!(dynamic.held.iter().any(|e| e.name == "unused.png" && e.reason == MediaTrashSkipReason::Dynamic));
+}
+
+#[test]
+fn local_media_report_refuses_in_place_candidate_edit_before_publication() {
+    use meguri_engine::CancelToken;
+    let h = Harness::open();
+    let media = MediaService::open(&h.collection, h.clock.clone()).unwrap();
+    settled_media(&media, "racing.png");
+    let previous = media.inspect_references(&CancelToken::default()).unwrap();
+    let path = media.store().media_dir().join("racing.png");
+    *LOCAL_CHECK_HOOK.lock().unwrap() = Some(Box::new(move || {
+        // Rewrite the existing file in place so neither the directory nor the journal changes.
+        fs::write(&path, b"in-place edit").unwrap();
+    }));
+    meguri_model::faultpoint::arm("media.local_check.before_publish", meguri_model::faultpoint::Fault::Callback(edit_during_local_check));
+    let result = media.inspect_references(&CancelToken::default());
+    meguri_model::faultpoint::disarm_all();
+    assert!(result.is_err());
+    assert!(Arc::ptr_eq(&previous, &media.latest_reference_report().unwrap().unwrap()));
+}

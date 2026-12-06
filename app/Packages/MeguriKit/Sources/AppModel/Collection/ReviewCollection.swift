@@ -396,7 +396,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     public let mediaMaintenance: MediaMaintenanceModel
     private var mediaMaintenanceContext: MediaMaintenanceModel.Context {
         .init(generation: generation > 0 && !closed ? generation : nil,
-              foreground: foreground && sceneActive,
+              foreground: foreground && sceneActive && applicationActive,
               idle: !closed && !closing && !opening && !resuming && !backupRecoveryRequired
                 && state == .ready && lifecycle == .ready(generation: generation)
                 && review == nil && !starting && !studyStarting && navigation.review == nil
@@ -2897,7 +2897,11 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         sceneActive = active
         updateReviewActivity()
     }
-    public func setApplicationActive(_ active: Bool) { applicationActive = active; updateReviewActivity() }
+    public func setApplicationActive(_ active: Bool) {
+        guard active != applicationActive else { return }
+        applicationActive = active
+        updateReviewActivity()
+    }
     public func setReviewVisible(_ visible: Bool) {
         visibleReviewHosts = max(0, visibleReviewHosts + (visible ? 1 : -1))
         reviewVisible = visibleReviewHosts > 0

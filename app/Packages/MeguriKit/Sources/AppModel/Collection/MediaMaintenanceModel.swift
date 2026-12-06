@@ -34,6 +34,8 @@ public final class MediaMaintenanceModel {
         return elapsed >= Self.week || elapsed < 0
     }
     static let week: TimeInterval = 7 * 24 * 60 * 60
+    static let initialBackoff: TimeInterval = 5 * 60
+    static let maxBackoff: TimeInterval = 60 * 60
     @ObservationIgnored private let service: any MediaMaintenanceService
     @ObservationIgnored private let clock: AppClock
     @ObservationIgnored private let defaults: UserDefaults?
@@ -41,7 +43,10 @@ public final class MediaMaintenanceModel {
     @ObservationIgnored private let identity: @MainActor () -> String?
     @ObservationIgnored private var boundIdentity: String?
     @ObservationIgnored private var epoch: UInt64 = 0
-    @ObservationIgnored private var eligibleAt = Date.distantFuture
+    @ObservationIgnored private var idleEligibleAt: TimeInterval = .infinity
+    @ObservationIgnored private var scheduledFailures = 0
+    @ObservationIgnored private var backoffUntil: TimeInterval = -.infinity
+    @ObservationIgnored private var lastWallNow: Date?
     @ObservationIgnored private var operation: MaintenanceOperation?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var timer: Timer?
@@ -86,7 +91,11 @@ public final class MediaMaintenanceModel {
         guard next != context else { return }
         let changedCollection = next.generation != context.generation
         context = next; epoch &+= 1
-        eligibleAt = next.eligible ? clock.now().addingTimeInterval(60) : .distantFuture
+        if changedCollection {
+            scheduledFailures = 0; backoffUntil = -.infinity
+        }
+        observeWallClock(clock.now())
+        idleEligibleAt = next.eligible ? clock.uptime() + 60 : .infinity
         cancel()
         if changedCollection {
             report = nil; reportDate = nil; trashSummary = nil; trashResult = nil; restored = false; failure = nil
@@ -99,8 +108,16 @@ public final class MediaMaintenanceModel {
     }
     func tick() {
         if let readContext { update(readContext()) }
-        guard canScan, due, clock.now() >= eligibleAt else { return }
-        scan()
+        observeWallClock(clock.now())
+        let uptime = clock.uptime()
+        guard canScan, due, uptime >= idleEligibleAt, uptime >= backoffUntil else { return }
+        begin(.scan, scheduled: true)
+    }
+    private func observeWallClock(_ now: Date) {
+        if let previous = lastWallNow, now < previous {
+            scheduledFailures = 0; backoffUntil = -.infinity
+        }
+        lastWallNow = now
     }
     public func scan() { begin(.scan) }
     public func refreshTrash() { begin(.status) }
@@ -117,7 +134,7 @@ public final class MediaMaintenanceModel {
         if let operation { Task { await operation.cancel() } }
     }
     public func cancelAndDrain() async { cancel(); await task?.value }
-    private func begin(_ requested: Work, confirmed: MediaCheckReport? = nil) {
+    private func begin(_ requested: Work, confirmed: MediaCheckReport? = nil, scheduled: Bool = false) {
         refreshContext()
         guard canScan, let generation = context.generation else { return }
         if requested == .trash, !canTrash { return }
@@ -137,6 +154,7 @@ public final class MediaMaintenanceModel {
                     let value = try await service.inspect(generation: generation, operation: operation)
                     guard current(expected), value.generation == generation,
                           fileIdentity == nil || identity() == fileIdentity else { return }
+                    scheduledFailures = 0; backoffUntil = -.infinity
                     report = value; reportDate = clock.now(); lastSuccess = reportDate
                     if let fileIdentity, identity() == fileIdentity {
                         var saved = defaults?.dictionary(forKey: key) ?? [:]
@@ -170,6 +188,13 @@ public final class MediaMaintenanceModel {
                 case .scan, .status:
                     guard current(expected) else { return }
                     failure = requested == .scan ? .scan : .status
+                    if requested == .scan, scheduled {
+                        scheduledFailures += 1
+                        let delay = min(Self.maxBackoff,
+                            Self.initialBackoff * pow(2.0, Double(min(scheduledFailures - 1, 4))))
+                        observeWallClock(clock.now())
+                        backoffUntil = clock.uptime() + delay
+                    }
                     if requested == .status { trashSummary = nil }
                 case .trash, .restore:
                     // Cancellation/activity loss cannot erase an accepted mutation's
