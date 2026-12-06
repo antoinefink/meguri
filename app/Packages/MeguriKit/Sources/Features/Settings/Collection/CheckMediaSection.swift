@@ -64,8 +64,12 @@ public struct CheckMediaSection: View {
                 Button { confirmingRestore = true } label: { Text("Restore", bundle: .module) }
                     .disabled(!model.canRestore)
                     .accessibilityIdentifier("settings.media.restore")
-            } label: { Text("Recoverable Trash", bundle: .module) }
-            .accessibilityIdentifier("settings.media.trash")
+            } label: {
+                Text("Recoverable Trash", bundle: .module)
+                    // Scope the identifier to the label: iOS lists pass group identifiers to every child.
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("settings.media.trash")
+            }
         } header: {
             Text("Media", bundle: .module)
         } footer: {

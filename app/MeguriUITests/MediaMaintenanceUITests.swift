@@ -1,4 +1,7 @@
 import XCTest
+#if os(macOS)
+import AppKit
+#endif
 #if os(iOS)
 import UIKit
 #endif
@@ -88,9 +91,43 @@ import UIKit
 
         toggleDisclosure(app, "settings.media.trash", expanded: true)
         let restore = app.buttons["settings.media.restore"].firstMatch
+        #if os(iOS)
+        // Opening the group must expose Restore; do not swipe the app looking for an absent control.
+        let restoreExists = restore.waitForExistence(timeout: 5)
+        if restoreExists { reveal(app, restore) }
+        let restoreReady = restoreExists && restore.isEnabled && restore.isHittable
+            && restore.frame.intersects(app.windows.firstMatch.frame)
+        if !restoreReady {
+            capture(app, "media-restore-unresolved-\(appearance)")
+            let targets = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier IN %@", ["settings.media.trash", "settings.media.restore"]))
+            let attachment = XCTAttachment(string: "Window: \(app.windows.firstMatch.frame)\n"
+                + targets.allElementsBoundByIndex.map { $0.debugDescription }.joined(separator: "\n"))
+            attachment.name = "media-restore-unresolved-ax-\(appearance)"
+            attachment.lifetime = .keepAlways; add(attachment)
+        }
+        XCTAssertTrue(restoreExists)
+        XCTAssertTrue(restoreReady, "Restore must be visible, enabled and hittable after opening Recoverable Trash")
+        #else
+        XCTAssertTrue(restore.waitForExistence(timeout: 5))
+        #endif
+        let checkTrash = app.buttons["settings.media.trashStatus"].firstMatch
+        XCTAssertTrue(checkTrash.waitForExistence(timeout: 5))
+        let trashActions = app.buttons.matching(NSPredicate(format: "identifier IN %@",
+            ["settings.media.trashStatus", "settings.media.restore"]))
+        XCTAssertEqual(trashActions.count, 2, "Check Trash and Restore must be distinct native button nodes")
+        XCTAssertTrue(checkTrash.isEnabled && restore.isEnabled,
+                      "Check Trash and Restore must be separate enabled buttons when Recoverable Trash is open")
+        #if os(iOS)
+        capture(app, "media-restore-available-\(appearance)")
+        press(restore)
+        #else
         revealAndTap(app, restore, captureName: "media-restore-available-\(appearance)")
+        #endif
         let confirmation = app.buttons["settings.media.confirmRestore"].firstMatch
-        XCTAssertTrue(confirmation.waitForExistence(timeout: 5)); press(confirmation)
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        capture(app, "media-confirm-restore-\(appearance)")
+        press(confirmation)
         XCTAssertTrue(app.staticTexts["settings.media.restored"].firstMatch.waitForExistence(timeout: 5))
         capture(app, "media-restored-\(appearance)")
         XCTAssertFalse(restore.isEnabled)
@@ -102,10 +139,19 @@ import UIKit
         (element.value as? String).flatMap { $0.isEmpty ? nil : $0 } ?? element.label
     }
     private func disclosure(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        // The Trash identifier belongs to its label; select the native control by the fixture's exact English label.
+        if id == "settings.media.trash" {
+            let header = NSPredicate(format: "label == %@", "Recoverable Trash")
+            #if os(macOS)
+            return app.disclosureTriangles.matching(header).firstMatch
+            #else
+            return app.buttons.matching(header).firstMatch
+            #endif
+        }
         #if os(macOS)
-        app.disclosureTriangles[id].firstMatch
+        return app.disclosureTriangles[id].firstMatch
         #else
-        app.buttons[id].firstMatch
+        return app.buttons[id].firstMatch
         #endif
     }
     private func press(_ element: XCUIElement) {
@@ -132,6 +178,13 @@ import UIKit
         #endif
     }
     private func revealAndTap(_ app: XCUIApplication, _ element: XCUIElement, captureName: String? = nil) {
+        reveal(app, element)
+        XCTAssertTrue(element.waitForExistence(timeout: 5))
+        XCTAssertTrue(element.isEnabled && element.isHittable)
+        if let captureName { capture(app, captureName) }
+        press(element)
+    }
+    private func reveal(_ app: XCUIApplication, _ element: XCUIElement) {
         for _ in 0..<12 where !element.isHittable {
             #if os(macOS)
             let scroll = app.scrollViews.firstMatch
@@ -142,12 +195,12 @@ import UIKit
             else { app.swipeUp() }
             #endif
         }
-        XCTAssertTrue(element.waitForExistence(timeout: 5))
-        XCTAssertTrue(element.isEnabled && element.isHittable)
-        if let captureName { capture(app, captureName) }
-        press(element)
     }
     private func capture(_ app: XCUIApplication, _ name: String) {
+        #if os(macOS)
+        // Initialize the runner's AppKit application before native window capture.
+        _ = NSApplication.shared
+        #endif
         let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }

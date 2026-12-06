@@ -11,6 +11,7 @@ Base `63203a4742163c36634289c6b4fb6b05751bb9d7`. This record covers the app and 
 
 - Implementation `cleanroom/20261206T101151Z-40035`; independent review `cleanroom/20261206T101921Z-53071` found no source defects. The shell reads actual window bounds so keyboard avoidance keeps the current navigation stack mounted.
 - The first numeric edit and inline search cases passed in `ui-test/20261206T102550Z-62717`. Keep Editing and Discard passed in `ui-test/20261206T104553Z-87669`. The standard landscape run in `ui-test/20261206T110847Z-18743` captured the centered Show Answer control and four evenly spaced rating buttons. [Decks and Deck Options](https://github.com/antoinefink/meguri/pull/307#issuecomment-7456036126) and [landscape review](https://github.com/antoinefink/meguri/pull/307#issuecomment-7456158931).
+- `ui-test/20261206T113721Z-47378` passed the wide layout test at standard and largest text sizes. The test read the painted button edges where the native accessibility frame included the full stack.
 - The simulator posture job refused to open the Duo device because its control tooltip could not be verified. The pool released the lease. Opened hardware posture remains unverified.
 
 ## Custom Study
@@ -31,3 +32,5 @@ Base `63203a4742163c36634289c6b4fb6b05751bb9d7`. This record covers the app and 
 - The bounded recovery follow-up moves hashing and file copying out of the collection writer. Independent review `cleanroom/20261206T111747Z-26075` cleared the finding. `core-test/20261206T111736Z-25735` passed all 85 targeted tests, including writer availability during recovery, interrupted publication, collisions, and reopening the collection. [Collection settings and report](https://github.com/antoinefink/meguri/pull/307#issuecomment-7456307546).
 
 - GitHub and `core-lint/20261206T112638Z-36292` reproduced a redundant reference in the filename comparison. `cleanroom/20261206T112654Z-36632` removed it. `core-lint/20261206T112818Z-39856` passed.
+
+- The iPhone run `ui-test/20261206T113721Z-47378` showed separate Check Trash and Restore buttons but gave both the disclosure header’s identifier. `cleanroom/20261206T114351Z-55595` scoped the identifier to the native label. Independent source review `cleanroom/20261206T114601Z-58175` confirmed that the controls remain separate. The Mac capture helper uses the established AppKit initialization from the native capture review of 2026-11-16.
