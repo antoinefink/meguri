@@ -52,7 +52,9 @@ final class ReviewActionsTouchUITests: XCTestCase {
             capture(app, large ? "review-wide-answer-largest-text" : "review-wide-answer")
             // iOS can expose the whole reserved row as this button's AX width.
             // Measure the painted edges at the actual hit sample.
-            let revealWidth = try paintedButtonWidth(question, windowFrame: questionWindowFrame, centerY: revealCenterY)
+            let revealPaint = try paintedButtonMetrics(question, windowFrame: questionWindowFrame,
+                                                       centerY: revealCenterY, measureBottom: large)
+            let revealWidth = revealPaint.width
             let frames = ratings.map(\.frame)
             if large {
                 for frame in frames {
@@ -78,14 +80,19 @@ final class ReviewActionsTouchUITests: XCTestCase {
                 XCTAssertEqual(revealWidth, frames[0].width * 2 + gaps[0], accuracy: 2,
                                "Show Answer keeps the normal two-rating width")
             }
-            XCTAssertEqual(revealFrame.maxY, frames.last!.maxY, accuracy: 2, "Reveal stays at the bottom of the reserved row")
+            var revealBottom = revealFrame.maxY
+            if large {
+                revealBottom = try XCTUnwrap(revealPaint.bottom)
+            }
+            XCTAssertEqual(revealBottom, frames.last!.maxY, accuracy: 2, "Reveal stays at the bottom of the reserved row")
         }
     }
 
     /// The recipe leaves a plain card background beside the button at the hit
     /// sample's row, where rounded corners do not shorten the painted width.
     /// Use the app window's pixels and point extent, never an AX element crop.
-    private func paintedButtonWidth(_ screenshot: XCUIScreenshot, windowFrame: CGRect, centerY: CGFloat) throws -> CGFloat {
+    private func paintedButtonMetrics(_ screenshot: XCUIScreenshot, windowFrame: CGRect, centerY: CGFloat,
+                                      measureBottom: Bool) throws -> (width: CGFloat, bottom: CGFloat?) {
         // UIImage drawing applies the window capture's orientation; its raw
         // cgImage can still have portrait dimensions for a landscape window.
         let source = screenshot.image
@@ -122,7 +129,31 @@ final class ReviewActionsTouchUITests: XCTestCase {
         XCTAssertLessThan(right, row.width - 1, "The button must have background on both sides")
         XCTAssertLessThan(left, row.width / 2, "Painted edges must bracket the horizontal hit centre")
         XCTAssertGreaterThan(right, row.width / 2, "Painted edges must bracket the horizontal hit centre")
-        return CGFloat(right - left + 1) * windowFrame.width / CGFloat(image.width)
+        let width = CGFloat(right - left + 1) * windowFrame.width / CGFloat(image.width)
+        guard measureBottom else { return (width, nil) }
+        // Stay inside the fill, away from the centred label and rounded corners.
+        // The plain fixture has the same background at both x positions per row.
+        let x = left + (right - left) / 4
+        let height = image.height - y
+        var stripPixels = [UInt8](repeating: 0, count: height * 8)
+        let stripDrawn = try stripPixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: 2, height: height,
+                bitsPerComponent: 8, bytesPerRow: 8, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            for (column, sourceX) in [0, x].enumerated() {
+                let strip = try XCTUnwrap(image.cropping(to: CGRect(x: sourceX, y: y, width: 1, height: height)))
+                context.draw(strip, in: CGRect(x: column, y: 0, width: 1, height: height))
+            }
+            return true
+        }
+        XCTAssertTrue(stripDrawn)
+        func stripDiffersFromBackground(_ row: Int) -> Bool {
+            (0..<3).contains { abs(Int(stripPixels[row * 8 + 4 + $0]) - Int(stripPixels[row * 8 + $0])) > 8 }
+        }
+        XCTAssertTrue(stripDiffersFromBackground(0), "The bottom scan must start inside the painted button")
+        let firstBackground = try XCTUnwrap((0..<height).first { !stripDiffersFromBackground($0) })
+        let bottom = windowFrame.minY + CGFloat(y + firstBackground) * windowFrame.height / CGFloat(image.height)
+        return (width, bottom)
     }
 
     @discardableResult
