@@ -1,3 +1,4 @@
+import AppModel
 import CoreBridge
 import Foundation
 import Testing
@@ -49,6 +50,37 @@ import Testing
     }
 
     // MARK: Kept state (S3.3)
+
+    @Test func navigationScopesTheFirstQueryAndBrowseKeepsTheSelection() async throws {
+        let model = model(StatsPageSelection(deck: nil, period: .threeMonths))
+        let page = StatsPage(model: model)
+        let navigation = AppNavigation()
+        navigation.statisticsDeckSelection = { page.selectDeck($0?.rawValue) }
+        navigation.openDeckPage(DeckID(2))
+        navigation.selectTab(.stats)
+        #expect(service.requests.isEmpty, "Scope is applied before appearance")
+        page.appear()
+        let first = try await request(1)
+        #expect(first.scope == .deck(2) && model.selection.period == .threeMonths)
+        await complete(first, model)
+        let pin = StatsChartSelection(bin: 0, pinned: true)
+        model.select(pin, in: .reviewsOverTime)
+        page.disappear()
+        navigation.show(.browse)
+        navigation.selectTab(.stats)
+        #expect(model.selection.deck == 2 && model.selection.period == .threeMonths)
+        #expect(model.selection(for: .reviewsOverTime) == pin)
+        page.appear()
+        let back = try await request(2)
+        #expect(back.scope == .deck(2))
+        page.disappear()
+        navigation.openHome()
+        navigation.select(.section(.stats))
+        page.appear()
+        let root = try await request(3)
+        #expect(root.scope == .allDecks && model.selection.period == .threeMonths)
+        page.disappear()
+    }
 
     @Test func theFirstTimeIsAllDecksAndAll() {
         let model = StatsPageModel(service: service, kept: kept, store: StatsSelectionStore(defaults: defaults), timers: timers)

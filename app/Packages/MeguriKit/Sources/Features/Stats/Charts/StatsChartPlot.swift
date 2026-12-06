@@ -247,6 +247,7 @@ struct StatsChartPlot: View {
     /// The pinned bin's name, empty with none (or while the box is not ready).
     private var pinnedName: String {
         guard isReady, selection.pinned, let bin = selection.bin, data.bins.indices.contains(bin) else { return "" }
+        if box == StatsBoxID.reviewsOverTime.rawValue { return format.calloutText(data, bin: bin) }
         return format.name(data.bins[bin])
     }
 
@@ -627,7 +628,7 @@ struct StatsChartPlot: View {
             // scroll view's pan wins a swipe that moves first and the press
             // wins a finger held still (S8.3: a plain swipe still scrolls).
             // The selection stays after the finger lifts, so the callout's
-            // button can be tapped; a short tap clears it.
+            // button can be tapped. Reviews Over Time also selects on a short tap.
             .gesture(StatsHoldGesture { location in
                 holding = true
                 selection = StatsChartSelection(bin: bin(at: location.x + plot.minX, proxy: proxy, plot: plot), pinned: true)
@@ -635,10 +636,14 @@ struct StatsChartPlot: View {
                 if holding { holdEnded = Date() }
                 holding = false
             })
-            // A tap ends on lift however long the finger stayed: only one with no hold clears.
-            .simultaneousGesture(TapGesture().onEnded {
+            .simultaneousGesture(SpatialTapGesture(coordinateSpace: .local).onEnded { value in
                 let afterHold = holding || holdEnded.map { Date().timeIntervalSince($0) < 0.5 } == true
-                if !afterHold { selection = .none }
+                guard !afterHold else { return }
+                if box == StatsBoxID.reviewsOverTime.rawValue {
+                    selection = StatsChartSelection(bin: bin(at: value.location.x + plot.minX, proxy: proxy, plot: plot), pinned: true)
+                } else {
+                    selection = .none
+                }
             })
             #endif
             .accessibilityHidden(true)
@@ -650,7 +655,7 @@ struct StatsChartPlot: View {
             let leading = ruleX > plot.midX
             StatsChartCallout(
                 box: box,
-                title: format.name(data.bins[bin]),
+                title: format.name(data, bin: bin),
                 rows: format.calloutRows(data, bin: bin),
                 showInBrowse: data.browsable.contains(bin) && showInBrowse != nil && selection.pinned ? { browse(bin) } : nil
             )

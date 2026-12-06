@@ -12,6 +12,51 @@ import AppModel
     private let spanishMining = DeckID(1_700_000_000_001)
     private let japanese = DeckID(1_700_000_000_002)
 
+    @Test func statisticsEntriesUseTheVisibleDeckBeforeChangingSection() {
+        let navigation = AppNavigation()
+        var scopes: [DeckID?] = []
+        navigation.statisticsDeckSelection = { deck in
+            #expect(navigation.section == .home)
+            scopes.append(deck)
+        }
+        // A tab entry after study → Done uses the deck still on screen.
+        navigation.openDeckPage(spanishMining)
+        navigation.startReview(ReviewPresentation(deck: spanishMining, session: FeatureModel()))
+        navigation.endReview()
+        navigation.selectTab(.stats)
+        #expect(scopes == [spanishMining])
+        navigation.openHome()
+        navigation.select(.section(.stats)) // Also View › Statistics on Mac.
+        #expect(scopes == [spanishMining, nil])
+        // A pushed deck page takes priority over Home's underlying page.
+        navigation.openDeckPage(spanishMining)
+        navigation.push(.deckPage(japanese))
+        navigation.selectFromSidebar(.section(.stats))
+        #if os(macOS)
+        #expect(scopes.count == 2, "Sidebar feedback must not change Statistics")
+        if let intent = navigation.macSidebarSelectionID { navigation.commitMacSidebarSelection(intent) }
+        #endif
+        #expect(scopes == [spanishMining, nil, japanese])
+    }
+
+    @Test func statisticsIgnoresAHiddenCurrentDeckAndPreservesUnrelatedRoundTrips() {
+        let navigation = AppNavigation(restoring: UIState(section: .home, selectedDeck: spanishMining, sidebarVisible: true))
+        navigation.adoptLaunchLayout(.compact)
+        var scopes: [DeckID?] = []
+        navigation.statisticsDeckSelection = { scopes.append($0) }
+        navigation.selectTab(.stats)
+        #expect(scopes.count == 1 && scopes[0] == nil)
+        navigation.selectTab(.browse)
+        navigation.selectTab(.stats)
+        navigation.select(.section(.stats))
+        navigation.show(.settings)
+        navigation.show(.stats)
+        #expect(scopes.count == 1)
+        navigation.openDeckPage(spanishMining)
+        navigation.openDeckStatistics(japanese)
+        #expect(scopes == [nil, japanese], "The explicit command wins over Spanish")
+    }
+
     #if os(macOS)
     @Test func sidebarFeedbackDoesNotMountOrSaveBeforeTheFrameCommit() throws {
         let navigation = AppNavigation()

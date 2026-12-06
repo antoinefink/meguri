@@ -151,6 +151,13 @@ struct ShellFeatures {
             statsPage = nil
         }
         features.statsPage = statsPage
+        if let page = statsPage {
+            collection.navigation.statisticsDeckSelection = { (deck: DeckID?) in
+                page.selectDeck(deck?.rawValue)
+            }
+        } else {
+            collection.navigation.statisticsDeckSelection = nil
+        }
         // Statistics, where it is shown, reads a collection as Browse does.
         features.sectionShown = { section in
             (section != .stats || statsPage != nil) && Self.sectionShown(section, hasCollection: collection.hasCollection)
@@ -193,8 +200,12 @@ struct ShellFeatures {
         features.settingsSections = { AnyView(SettingsSectionList(collection: collection)) }
         features.settingsSectionDetail = { AnyView(SettingsSectionDetail(collection: collection)) }
         #endif
-        collection.showDeckStatistics = statsPage.map { page in
-            { deck in page.selectDeck(deck); collection.navigation.select(.section(.stats)) }
+        if statsPage != nil {
+            collection.showDeckStatistics = { (deck: Int64) in
+                collection.navigation.openDeckStatistics(DeckID(deck))
+            }
+        } else {
+            collection.showDeckStatistics = nil
         }
         features.deckPage = { deck, _ in AnyView(HomeView(collection: collection, deckID: deck.rawValue)) }
         #if os(iOS)

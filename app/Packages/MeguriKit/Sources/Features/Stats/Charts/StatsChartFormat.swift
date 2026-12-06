@@ -276,6 +276,15 @@ nonisolated public struct StatsChartFormat: Sendable {
 
     // MARK: Callout and values
 
+    /// The actual inclusive interval, rather than a full week/month for a partial column.
+    public func name(_ data: StatsChartData, bin: Int) -> String {
+        guard data.bins.indices.contains(bin) else { return "" }
+        guard let range = data.dateRanges[bin] else { return name(data.bins[bin]) }
+        let first = shortDate(range.lowerBound)
+        guard range.lowerBound != range.upperBound else { return first }
+        return String(localized: "stats.chart.run \(first) \(shortDate(range.upperBound))", bundle: .module)
+    }
+
     /// One line per series that has a value at `bin`, in legend order; a series whose point
     /// there is open says it has too few reviews to trust (S7.2); then the callout lines, then
     /// the rules (Retention: the period's retention, its counts, then the desired retention):
@@ -311,7 +320,7 @@ nonisolated public struct StatsChartFormat: Sendable {
         let rows = calloutRows(data, bin: bin).map { row in
             row.value.isEmpty ? row.name : row.name.isEmpty ? row.value : "\(row.name) \(row.value)"
         }
-        return ([name(data.bins[bin])] + rows).joined(separator: ", ")
+        return ([name(data, bin: bin)] + rows).joined(separator: ", ")
     }
 
     /// The runs of ten bins (P18.2), each named "<first> to <last>", or by its
@@ -335,7 +344,7 @@ nonisolated public struct StatsChartFormat: Sendable {
         let rows = data.bins.indices.map { bin in
             let values = data.series.map { series in data.value(series, at: bin).map { value($0, unit: data.unit) } ?? "" }
             let extras = data.calloutLines.map { $0.text(at: bin, format: self, unit: data.unit) ?? "" }
-            return ([name(data.bins[bin])] + values + extras).joined(separator: "\t")
+            return ([name(data, bin: bin)] + values + extras).joined(separator: "\t")
         }
         return ([header] + rows).joined(separator: "\n")
     }

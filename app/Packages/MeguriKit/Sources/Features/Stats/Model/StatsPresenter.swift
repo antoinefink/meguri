@@ -355,6 +355,13 @@ nonisolated struct StatsPresenter {
         let totals = axis.sums(time ? reviews.time : reviews.count) { scale($0.total) }
         var data = StatsChartData(bins: axis.periods, series: series, unit: time ? .duration : .count,
                                   calloutLines: [StatsCalloutLine(id: "total", name: text.total, values: totals.map { $0 })])
+        for (index, bin) in axis.bins.enumerated() {
+            // All starts at the oldest day, even when it is inside a month. Its first
+            // column also includes older rows that predate the header's oldest day.
+            let first = axis.opensBefore && index == 0
+                ? min(allFirstDay, reviews.count.keys.first ?? allFirstDay, 0) : bin.first
+            data.dateRanges[index] = days.date(ofDay: first)...days.date(ofDay: bin.last)
+        }
         if period == .oneMonth { data.browsable = IndexSet(totals.indices.filter { totals[$0] > 0 }) }
         let total = totals.reduce(0, +)
         let reviewCount = axis.sums(reviews.count) { Double($0.total) }
