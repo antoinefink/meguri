@@ -744,7 +744,8 @@ import Testing
         session.results[""] = Array(1...850)
         let results = results(session)
         results.run(FilterQuery(), mode: .cards)
-        try await until { results.row(at: 799) != nil }
+        // Pages 0 to 3 read, whatever order their reads end in.
+        try await until { [0, 200, 400, 600].allSatisfy { results.row(at: $0) != nil } && results.row(at: 799) != nil }
         // Page 4 (800 to 849) was never read: after a removal in page 0, page 3's last row would come from it.
         session.invalidation = BrowseInvalidation(removed: [5], refetch: .rows([]), revision: 1, isComplete: true, count: 849)
         results.changesCommitted(Self.changes(removing: 6), seq: 3)

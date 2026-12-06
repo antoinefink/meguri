@@ -278,8 +278,9 @@ public final class BrowseResults {
     /// How long a table's report outranks its cells' appear events.
     @ObservationIgnored var reportHold: Duration = .milliseconds(500)
     @ObservationIgnored private var fetching: Set<Int> = []
-    /// Pages whose read failed past its retries: not read again by the read that follows
-    /// the failure, only by the next one something else asks for (a scroll, a change).
+    /// Pages whose read failed past its retries: not read again by the reads that follow
+    /// other reads or the search's progress, only by the next one the table or a change
+    /// asks for (a scroll, a change, another day).
     @ObservationIgnored private var givenUp: Set<Int> = []
     @ObservationIgnored private var qaFetching: Set<Int> = []
     /// Failed reads tried again, by page.
@@ -529,6 +530,8 @@ public final class BrowseResults {
                 shown.count = Int(matched)
                 list = shown
                 remap(request)
+                // Rows the list just gained may be the pages ahead of the screen.
+                readNearRows(retryingFailed: false)
             } else {
                 request.count = Int(matched)
                 request.revision = revision
@@ -543,6 +546,7 @@ public final class BrowseResults {
                 shown.isComplete = true
                 list = shown
                 stopProgress()
+                readNearRows(retryingFailed: false)
                 remap(request)
             } else {
                 request.count = Int(count)
@@ -1060,11 +1064,12 @@ public final class BrowseResults {
                 retries[page] = tries + 1
                 try? await Task.sleep(for: .milliseconds(250))
                 guard self.list?.token == list.token else { return }
-                return readNearRows()
+                return readNearRows(retryingFailed: false)
             }
             retries[page] = nil
             store.page(page).set(rows)
-            readNearRows()
+            // The next pages: a page another read gave up on waits for the table or a change to ask again.
+            readNearRows(retryingFailed: false)
         }
     }
 

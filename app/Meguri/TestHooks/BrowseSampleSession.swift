@@ -264,15 +264,17 @@ extension TestHooks {
             running = Task { @MainActor in
                 let results = model.results
                 var index = 0
-                // Frames whose target row was still unread a frame after the jump: the
-                // table drew it empty (the blank rows of a fast scroll).
+                // Frames with a row near the target still unread a frame after the jump:
+                // the table drew it empty (the blank rows of a fast scroll).
                 var blank = 0
                 for _ in 0..<Self.frames {
                     // The list as it is now: a streaming one grows while it scrolls.
                     index = (index + Self.rowsPerFrame) % max(results.list?.count ?? 0, 1)
                     results.scroll(to: index)
                     try? await Task.sleep(for: .milliseconds(16))
-                    if results.row(at: index) == nil { blank += 1 }
+                    let count = results.list?.count ?? 0
+                    let near = max(index - Self.rowsPerFrame, 0)..<min(index + Self.rowsPerFrame, count)
+                    if near.contains(where: { results.row(at: $0) == nil }) { blank += 1 }
                 }
                 results.scroll(to: 0)
                 running = nil
