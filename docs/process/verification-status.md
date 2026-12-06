@@ -1,5 +1,17 @@
 # Verification status
 
+**2026-12-07 Browse native results table (stacked on #312):** On the Mac,
+Browse's results are drawn by AppKit's `NSTableView` instead of SwiftUI's
+`Table`. In the test VM on the 150k collection, a scroller drag of 60 frames
+took 2.3–2.5 s, with the slowest frame at 21–45 ms. SwiftUI's table took
+30–102 s, with frames up to 2.5 s (`perf-ui/20261206T232929Z-38571`). The
+jump case's memory peak fell from about 1 GB to about 500 MB. 74 Browse model
+tests passed. The Browse UI suites passed, except five cases that fail the
+same way on master: the header drag, the bitmap paste, the pinned-preview
+resize and two ReviewEditor window-close cases. A real scroller drag and
+VoiceOver remain to be checked. See the
+[review log](review-log/browse-native-table-20261207.md).
+
 **2026-12-06 PR #312 Browse whole-list read:** Once a table shows the
 list, Browse reads the rest of it in the background, nearest page first.
 It keeps up to 250,000 rows and about 256 MB on the Mac, and 50,000 rows
