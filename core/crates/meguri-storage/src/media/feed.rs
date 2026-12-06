@@ -96,44 +96,64 @@ fn cause(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<MediaAbsence
     }
 }
 
+const FEED_AFTER_SQL: &str = "SELECT name,change_counter,live,sha1,size,mtime_secs,mtime_nanos,absence_cause,0
+ FROM media WHERE NOT EXISTS(SELECT 1 FROM media_feed_facts f WHERE f.name=media.name)
+     AND change_counter>?1
+ UNION ALL
+ SELECT name,change_counter,live,sha1,size,mtime_secs,mtime_nanos,absence_cause,0
+ FROM media_feed_facts WHERE change_counter>?1
+ UNION ALL
+ SELECT name,change_counter,0,NULL,0,0,0,absence_cause,1
+ FROM media_feed_removals WHERE change_counter>?1
+ ORDER BY 2,1,9";
+
+const FEED_SNAPSHOT_SQL: &str = "SELECT name,change_counter,live,sha1,size,mtime_secs,mtime_nanos,absence_cause,0
+ FROM media WHERE NOT EXISTS(SELECT 1 FROM media_feed_facts f WHERE f.name=media.name)
+ UNION ALL
+ SELECT name,change_counter,live,sha1,size,mtime_secs,mtime_nanos,absence_cause,0
+ FROM media_feed_facts
+ UNION ALL
+ SELECT name,change_counter,0,NULL,0,0,0,absence_cause,1
+ FROM media_feed_removals
+ ORDER BY 2,1,9";
+
+fn feed_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<MediaFeedItem> {
+    Ok(MediaFeedItem {
+        name: row.get(0)?,
+        change_counter: journal_db::unsigned(row, 1)?,
+        state: if row.get::<_, bool>(2)? {
+            MediaFileState::Present(MediaFileFacts {
+                sha1: row.get(3)?,
+                size: journal_db::unsigned(row, 4)?,
+                mtime_secs: row.get(5)?,
+                mtime_nanos: row.get(6)?,
+            })
+        } else {
+            MediaFileState::Absent(cause(row, 7)?)
+        },
+        retained_removal: row.get(8)?,
+    })
+}
+
 fn snapshot(db: &Connection, after: Option<u64>) -> Result<MediaFeedSnapshot> {
     let tx = db.unchecked_transaction()?;
     let status = status(&tx)?;
     if after.is_some_and(|c| c > status.counter) {
         return Err(invalid());
     }
-    let after = after.map(journal_db::sqlite_integer).transpose()?;
-    let items = tx
-        .prepare(
-            "SELECT name,change_counter,live,sha1,size,mtime_secs,mtime_nanos,absence_cause,0
-         FROM media WHERE NOT EXISTS(SELECT 1 FROM media_feed_facts f WHERE f.name=media.name)
-             AND (?1 IS NULL OR change_counter>?1)
-         UNION ALL
-         SELECT name,change_counter,live,sha1,size,mtime_secs,mtime_nanos,absence_cause,0
-         FROM media_feed_facts WHERE ?1 IS NULL OR change_counter>?1
-         UNION ALL
-         SELECT name,change_counter,0,NULL,0,0,0,absence_cause,1
-         FROM media_feed_removals WHERE ?1 IS NULL OR change_counter>?1
-         ORDER BY 2,1,9",
-        )?
-        .query_map([after], |row| {
-            Ok(MediaFeedItem {
-                name: row.get(0)?,
-                change_counter: journal_db::unsigned(row, 1)?,
-                state: if row.get::<_, bool>(2)? {
-                    MediaFileState::Present(MediaFileFacts {
-                        sha1: row.get(3)?,
-                        size: journal_db::unsigned(row, 4)?,
-                        mtime_secs: row.get(5)?,
-                        mtime_nanos: row.get(6)?,
-                    })
-                } else {
-                    MediaFileState::Absent(cause(row, 7)?)
-                },
-                retained_removal: row.get(8)?,
-            })
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let items = match after {
+        Some(after) => {
+            let after = journal_db::sqlite_integer(after)?;
+            let mut stmt = tx.prepare_cached(FEED_AFTER_SQL)?;
+            let rows = stmt.query_map([after], feed_item)?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()?
+        }
+        None => {
+            let mut stmt = tx.prepare_cached(FEED_SNAPSHOT_SQL)?;
+            let rows = stmt.query_map([], feed_item)?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()?
+        }
+    };
     tx.commit()?;
     Ok(MediaFeedSnapshot { status, items })
 }
@@ -408,4 +428,47 @@ pub(super) fn independent_missing(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meguri_model::{
+        clock::{FixedClock, UtcOffset},
+        rng::SeededRandom,
+    };
+    use std::sync::Arc;
+    use tempfile::tempdir;
+
+    #[test]
+    fn incremental_feed_query_plan_uses_counter_indexes() {
+        let dir = tempdir().unwrap();
+        let store = MediaStore::open(
+            &dir.path().join("collection.anki2"),
+            Arc::new(FixedClock::new(1_894_701_600_000, UtcOffset::UTC)),
+            Arc::new(SeededRandom::new(7)),
+        )
+        .unwrap();
+        let db = store.db().unwrap();
+        let mut stmt = db.prepare(&format!("EXPLAIN QUERY PLAN {FEED_AFTER_SQL}")).unwrap();
+        let plan: Vec<String> = stmt
+            .query_map([10i64], |row| row.get::<_, String>(3))
+            .unwrap()
+            .map(std::result::Result::unwrap)
+            .collect();
+        for index in [
+            "media_feed_counter",
+            "media_feed_facts_counter",
+            "media_feed_removal_counter",
+        ] {
+            assert!(
+                plan.iter().any(|d| d.contains("SEARCH") && d.contains(index)),
+                "expected SEARCH via {index}, got: {plan:?}"
+            );
+        }
+        assert!(
+            !plan.iter().any(|d| d.contains("SCAN media")),
+            "unexpected full scan in incremental media feed plan: {plan:?}"
+        );
+    }
 }

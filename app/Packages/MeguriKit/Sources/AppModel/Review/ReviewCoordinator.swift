@@ -126,6 +126,7 @@ public final class ReviewCoordinator {
     private var startupNeedsPreparation = false
     private(set) var summaryTask: Task<Void, Never>?
     private var deadlineTimer: Timer?
+    var armedDeadline: Date? { deadlineTimer?.fireDate }
     private var endTask: Task<Bool, Never>?
     private var pauseRevision: UInt64 = 0
     private var mediaArrivals = ReviewMediaArrivals()
@@ -761,13 +762,14 @@ public final class ReviewCoordinator {
         }
     }
 
+    @discardableResult
     private func apply(_ head: ReviewHead, question: Bool, inputTime: TimeInterval? = nil,
-                       whilePaused: Bool = false, intent: PresentationIntent = .automatic) async throws {
-        guard !closingAdmission, sessionID != nil, phase != .ended else { return }
+                       whilePaused: Bool = false, intent: PresentationIntent = .automatic) async throws -> Date? {
+        guard !closingAdmission, sessionID != nil, phase != .ended else { return nil }
         summaryTask?.cancel(); summaryTask = nil
         counts = head.counts
         terminalState = head.terminalState
-        guard let sessionID else { return }
+        guard let sessionID else { return nil }
         let previous = item
         item = head.items.first
         #if os(macOS)
@@ -838,7 +840,9 @@ public final class ReviewCoordinator {
             if record.undone.isEmpty { redo = .unavailable(reason: .none) }
         }
         undoStatus = undo; redoStatus = redo
-        arm(at: min(Date(timeIntervalSince1970: Double(head.validUntil)), waitingUntil ?? .distantFuture))
+        let deadline = min(Date(timeIntervalSince1970: Double(head.validUntil)), waitingUntil ?? .distantFuture)
+        arm(at: deadline)
+        return deadline
     }
 
     /// One child owns only visual preparation. Its parent retains Core calls and
@@ -1003,6 +1007,7 @@ public final class ReviewCoordinator {
             try Task.checkCancellation()
             guard ready, !closingAdmission, revision == pauseRevision else { busy = false; return }
             startupNeedsPreparation = false
+            var resumedDeadline: Date?
             if editingNote {
                 // E2: the read and any render wait for the form to close.
                 refreshPending = true
@@ -1016,11 +1021,12 @@ public final class ReviewCoordinator {
                 let head = try await client.head(sessionID: sessionID)
                 guard !closingAdmission, self.sessionID == sessionID, phase != .ended,
                       revision == pauseRevision else { busy = false; return }
-                try await apply(head, question: question, whilePaused: true, intent: intent)
+                resumedDeadline = try await apply(head, question: question, whilePaused: true, intent: intent)
             }
             try Task.checkCancellation()
             guard !closingAdmission, revision == pauseRevision else { busy = false; return }
             paused = false
+            if let resumedDeadline { arm(at: resumedDeadline) }
             (surface as? ReviewPages)?.inputActive = !editingNote
             #if os(macOS)
             restoreEditedCardFocus()

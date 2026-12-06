@@ -563,12 +563,27 @@ pub fn start_collection_export_save(
     final_validation_destination: Option<String>,
 ) -> Result<CollectionExportSaveJob, CoreError> {
     callback::enter("start_collection_export_save");
+    let engine = runtime::engine()?;
+    start_collection_export_save_on(
+        engine,
+        artifact,
+        destination,
+        final_validation_destination,
+    )
+}
+
+fn start_collection_export_save_on(
+    engine: &meguri_engine::Engine,
+    artifact: Arc<CollectionExportArtifact>,
+    destination: String,
+    final_validation_destination: Option<String>,
+) -> Result<CollectionExportSaveJob, CoreError> {
     let lease = artifact.owner.acquire()?;
     let result = Arc::new(CollectionExportSaveResult {
         cell: Arc::new(Cell(Mutex::new(None))),
     });
     let completion = Completion(result.cell.clone());
-    let job = runtime::engine()?.start_job(JobKind::Export, move |job| {
+    let job = engine.start_job(JobKind::Export, move |job| {
         let outcome = save_validating_final(
             &lease.owner,
             Path::new(&destination),
@@ -577,7 +592,10 @@ pub fn start_collection_export_save(
         );
         // Release destination's reader before terminal result delivery.
         drop(lease);
-        let status = outcome.as_ref().map(|_| ()).map_err(|failure| core(&failure.cause));
+        let status = outcome
+            .as_ref()
+            .map(|_| ())
+            .map_err(|failure| EngineError::from(failure.cause.clone()));
         completion.finish(outcome);
         status
     })?;
@@ -1804,6 +1822,47 @@ mod tests {
             copy_bounded(&mut std::io::repeat(0), &mut std::io::sink(), size, &cancel),
             Err(EngineError::Cancelled)
         ));
+    }
+    #[test]
+    fn collection_export_save_job_finished_preserves_typed_error_instead_of_internal() {
+        let _serial = SERIAL.lock().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let (host, _) = host(root.path());
+        let artifact = prepare(&host);
+        let events = host.engine().stream().subscribe();
+        // Saving directly over the live collection file fails with InvalidArgument.
+        let alias = artifact.owner.source.to_string_lossy().into_owned();
+        let save_job = start_collection_export_save_on(host.engine(), artifact.clone(), alias, None).unwrap();
+        let finished = loop {
+            let event = events
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("JobFinished event");
+            if let meguri_engine::EventKind::JobFinished { id, ref outcome } = event.kind
+                && id.0 == save_job.job.id
+            {
+                break outcome.clone();
+            }
+        };
+        assert!(
+            matches!(
+                finished,
+                meguri_engine::JobOutcome::Failed {
+                    error: EngineError::InvalidArgument { .. }
+                }
+            ),
+            "expected typed InvalidArgument on JobFinished, got: {finished:?}"
+        );
+        assert!(matches!(
+            save_job.result.outcome(),
+            Ok(CollectionExportSaveOutcome::Failed {
+                failure: CollectionExportFailure {
+                    cause: CoreError::InvalidArgument { .. },
+                    ..
+                }
+            })
+        ));
+        drain_cleanup(&artifact);
+        host.close().unwrap();
     }
 }
 

@@ -31,20 +31,7 @@ pub(crate) fn candidates(
     candidates_overlay(conn, decks, phase, order, today, now, boundary, &[])
 }
 
-/// A read-only CTE substitutes pending card postimages before the same U41
-/// predicates and ordering. It creates no table and writes no collection data.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn candidates_overlay(
-    conn: &Connection,
-    decks: &[DeckId],
-    phase: Phase,
-    order: u8,
-    today: u32,
-    now: i64,
-    boundary: i64,
-    overrides: &[Card],
-) -> Result<Vec<Card>, StorageError> {
-    let ids = serde_json::to_string(&decks.iter().map(|d| d.0).collect::<Vec<_>>()).expect("integer ids");
+fn candidates_overlay_sql(phase: Phase, order: u8, has_overrides: bool) -> String {
     let predicate = match phase {
         Phase::Intraday => "c.queue IN (1,4) AND c.due<=?4",
         Phase::Interday => "c.queue=3 AND c.due<=?2",
@@ -84,26 +71,48 @@ pub(crate) fn candidates_overlay(
         .map(|c| format!("c.\"{c}\""))
         .collect::<Vec<_>>()
         .join(",");
-    let (prefix, source) = if overrides.is_empty() {
-        (String::new(), "cards")
-    } else {
-        let projection = Table::Cards
-            .columns()
-            .iter()
-            .enumerate()
-            .map(|(i, column)| format!("json_extract(o.value,'$[{i}]') AS \"{column}\""))
-            .collect::<Vec<_>>()
-            .join(",");
-        (
-            format!(
-                "WITH pending_cards AS (SELECT * FROM main.cards WHERE id NOT IN (SELECT json_extract(value,'$[0]') FROM json_each(?5)) UNION ALL SELECT {projection} FROM json_each(?5) o) "
-            ),
-            "pending_cards",
-        )
-    };
-    let sql = format!(
-        "{prefix}SELECT {columns} FROM {source} c JOIN json_each(?1) d ON c.did=d.value WHERE {predicate} AND {membership} AND ?2 IS NOT NULL AND ?3 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL ORDER BY {keys}"
-    );
+    if !has_overrides {
+        return format!(
+            "SELECT {columns} FROM cards c JOIN json_each(?1) d ON c.did=d.value WHERE {predicate} AND {membership} AND ?2 IS NOT NULL AND ?3 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL ORDER BY {keys}"
+        );
+    }
+    let projection = Table::Cards
+        .columns()
+        .iter()
+        .enumerate()
+        .map(|(i, column)| format!("json_extract(o.value,'$[{i}]') AS \"{column}\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    let outer_keys = keys.replace("d.key", "c.\"__dkey\"");
+    format!(
+        "WITH override_cards AS (SELECT {projection} FROM json_each(?5) o) \
+         SELECT {columns} FROM (\
+           SELECT {columns},d.key AS \"__dkey\" FROM main.cards c JOIN json_each(?1) d ON c.did=d.value \
+             WHERE {predicate} AND {membership} AND c.id NOT IN (SELECT id FROM override_cards) \
+             AND ?2 IS NOT NULL AND ?3 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL \
+           UNION ALL \
+           SELECT {columns},d.key AS \"__dkey\" FROM override_cards c JOIN json_each(?1) d ON c.did=d.value \
+             WHERE {predicate} AND {membership} \
+             AND ?2 IS NOT NULL AND ?3 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL\
+         ) c ORDER BY {outer_keys}"
+    )
+}
+
+/// A read-only CTE substitutes pending card postimages before the same U41
+/// predicates and ordering. It creates no table and writes no collection data.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn candidates_overlay(
+    conn: &Connection,
+    decks: &[DeckId],
+    phase: Phase,
+    order: u8,
+    today: u32,
+    now: i64,
+    boundary: i64,
+    overrides: &[Card],
+) -> Result<Vec<Card>, StorageError> {
+    let ids = serde_json::to_string(&decks.iter().map(|d| d.0).collect::<Vec<_>>()).expect("integer ids");
+    let sql = candidates_overlay_sql(phase, order, !overrides.is_empty());
     let override_values = overrides
         .iter()
         .map(|card| {
@@ -223,7 +232,185 @@ pub(crate) fn aggregate(
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+fn empty_sql(includes_zero_deck: bool) -> &'static str {
+    if includes_zero_deck {
+        "SELECT EXISTS(SELECT 1 FROM cards WHERE did IN (SELECT value FROM json_each(?1))) \
+         OR EXISTS(SELECT 1 FROM cards WHERE odid IN (SELECT value FROM json_each(?1)))"
+    } else {
+        "SELECT EXISTS(SELECT 1 FROM cards WHERE did IN (SELECT value FROM json_each(?1))) \
+         OR EXISTS(SELECT 1 FROM cards WHERE odid != 0 AND odid IN (SELECT value FROM json_each(?1)))"
+    }
+}
+
 pub(crate) fn empty(conn: &Connection, decks: &[DeckId]) -> Result<bool, StorageError> {
+    if decks.is_empty() {
+        return Ok(true);
+    }
     let ids = serde_json::to_string(&decks.iter().map(|d| d.0).collect::<Vec<_>>()).expect("integer ids");
-    Ok(!conn.query_row("SELECT EXISTS(SELECT 1 FROM cards WHERE did IN (SELECT value FROM json_each(?1)) OR odid IN (SELECT value FROM json_each(?1)))",[ids],|r|r.get::<_,bool>(0))?)
+    let sql = empty_sql(decks.contains(&DeckId(0)));
+    let mut statement = conn.prepare_cached(sql)?;
+    Ok(!statement.query_row([ids], |r| r.get::<_, bool>(0))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meguri_model::{
+        card::{CardQueue, CardType},
+        card_data::CardData,
+        ids::{CardId, NoteId},
+        time::EpochSecs,
+        usn::Usn,
+    };
+    use rusqlite::functions::FunctionFlags;
+
+    fn schema18_conn() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::collation::register(&conn).unwrap();
+        for statement in crate::schema::ddl18_statements() {
+            conn.execute_batch(statement).unwrap();
+        }
+        conn.create_scalar_function("fnvhash", 2, FunctionFlags::SQLITE_DETERMINISTIC, |ctx| {
+            Ok(ctx.get::<i64>(0)? ^ ctx.get::<i64>(1)?)
+        })
+        .unwrap();
+        conn
+    }
+
+    fn plan_details(conn: &Connection, sql: &str, params: impl rusqlite::Params) -> Vec<String> {
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        stmt.query_map(params, |row| row.get::<_, String>(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    fn card(id: i64, nid: i64, did: i64, odid: i64, queue: CardQueue, due: i32, ivl: u32) -> Card {
+        Card {
+            id: CardId(id),
+            note_id: NoteId(nid),
+            deck_id: DeckId(did),
+            ord: 0,
+            mtime: EpochSecs(id),
+            usn: Usn(0),
+            card_type: match queue {
+                CardQueue::New => CardType::New,
+                CardQueue::Review => CardType::Review,
+                CardQueue::Learning | CardQueue::InterdayLearning => CardType::Learning,
+                _ => CardType::Review,
+            },
+            queue,
+            due,
+            interval: ivl,
+            ease_factor: 2500,
+            reps: 1,
+            lapses: 0,
+            remaining_steps: 0,
+            original_due: 0,
+            original_deck_id: DeckId(odid),
+            flags: 0,
+            data: CardData::default(),
+        }
+    }
+
+    fn insert_card(conn: &Connection, c: &Card) {
+        let cells = c.to_cells();
+        rows::insert(conn, Table::Cards, &cells).unwrap();
+    }
+
+    #[test]
+    fn candidates_overlay_plan_uses_ix_cards_sched_for_base_cards() {
+        let conn = schema18_conn();
+        for phase in [Phase::Intraday, Phase::Interday, Phase::Review, Phase::New] {
+            for order in [0u8, 1, 2, 3] {
+                let sql = candidates_overlay_sql(phase, order, true);
+                let plan = plan_details(&conn, &sql, ("[1,2]", 10i64, 1_000i64, 2_000i64, "[]"));
+                let base_arm: Vec<&str> = plan
+                    .iter()
+                    .map(String::as_str)
+                    .take_while(|d| *d != "UNION ALL")
+                    .collect();
+                assert!(
+                    base_arm.iter().any(|d| d.contains("SEARCH c USING INDEX ix_cards_sched")),
+                    "expected ix_cards_sched seek for {phase:?} order {order}, got: {plan:?}"
+                );
+                assert!(
+                    !base_arm.iter().any(|d| d.contains("SCAN c") || d.contains("SCAN main.cards")),
+                    "unexpected full cards scan for {phase:?} order {order}, got: {plan:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn candidates_overlay_suppresses_moved_overrides_and_preserves_deck_key_order() {
+        let conn = schema18_conn();
+        insert_card(&conn, &card(1, 1, 10, 0, CardQueue::Review, 5, 10));
+        insert_card(&conn, &card(2, 2, 20, 0, CardQueue::Review, 5, 10));
+        insert_card(&conn, &card(3, 3, 20, 0, CardQueue::Review, 3, 10));
+        // Card 1 moved out of Review (buried); card 2 moved to due=2 in deck 10; card 4 newly in deck 20.
+        let overrides = vec![
+            card(1, 1, 10, 0, CardQueue::BuriedByScheduler, 5, 10),
+            card(2, 2, 10, 0, CardQueue::Review, 2, 10),
+            card(4, 4, 20, 0, CardQueue::Review, 2, 10),
+        ];
+        // Deck order [20, 10] gives d.key(20)=0 < d.key(10)=1.
+        let by_due_then_deck = candidates_overlay(
+            &conn,
+            &[DeckId(20), DeckId(10)],
+            Phase::Review,
+            1,
+            10,
+            1_000,
+            2_000,
+            &overrides,
+        )
+        .unwrap();
+        assert_eq!(
+            by_due_then_deck.iter().map(|c| c.id).collect::<Vec<_>>(),
+            vec![CardId(4), CardId(2), CardId(3)]
+        );
+        let by_deck_then_due = candidates_overlay(
+            &conn,
+            &[DeckId(20), DeckId(10)],
+            Phase::Review,
+            2,
+            10,
+            1_000,
+            2_000,
+            &overrides,
+        )
+        .unwrap();
+        assert_eq!(
+            by_deck_then_due.iter().map(|c| c.id).collect::<Vec<_>>(),
+            vec![CardId(4), CardId(3), CardId(2)]
+        );
+    }
+
+    #[test]
+    fn empty_plan_uses_indexes_and_preserves_zero_deck_behavior() {
+        let conn = schema18_conn();
+        let sql = empty_sql(false);
+        let plan = plan_details(&conn, sql, ["[10,20]"]);
+        assert!(
+            plan.iter().any(|d| d.contains("ix_cards_sched"))
+                && plan.iter().any(|d| d.contains("idx_cards_odid")),
+            "expected ix_cards_sched and idx_cards_odid in plan: {plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|d| d.contains("SCAN cards")),
+            "unexpected full cards scan in empty_sql(false): {plan:?}"
+        );
+        assert!(empty(&conn, &[]).unwrap());
+        assert!(empty(&conn, &[DeckId(10)]).unwrap());
+        // Filtered card whose home deck is 10.
+        insert_card(&conn, &card(1, 1, 99, 10, CardQueue::Review, 5, 10));
+        // Normal card with odid = 0 in deck 30.
+        insert_card(&conn, &card(2, 2, 30, 0, CardQueue::New, 1, 0));
+        assert!(!empty(&conn, &[DeckId(10)]).unwrap());
+        assert!(!empty(&conn, &[DeckId(99)]).unwrap());
+        assert!(empty(&conn, &[DeckId(40)]).unwrap());
+        // DeckId(0) retains legacy odid = 0 match.
+        assert!(!empty(&conn, &[DeckId(0)]).unwrap());
+    }
 }

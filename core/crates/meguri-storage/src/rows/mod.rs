@@ -552,22 +552,26 @@ pub(crate) fn delete(conn: &Connection, table: Table, key: &RowKey) -> Result<()
 
 /// Every stored row of `table` that `filter` (an SQL condition with
 /// positional parameters) selects, in key order.
+pub(crate) fn select_where_sql(table: Table, filter: &str) -> String {
+    let order = table.columns()[..table.key_len()]
+        .iter()
+        .map(|c| format!("\"{c}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "SELECT {} FROM {} WHERE {filter} ORDER BY {order}",
+        column_list(table),
+        table.name()
+    )
+}
+
 pub(crate) fn select_where(
     conn: &Connection,
     table: Table,
     filter: &str,
     params: &[Cell],
 ) -> Result<Vec<RowImage>, StorageError> {
-    let order = table.columns()[..table.key_len()]
-        .iter()
-        .map(|c| format!("\"{c}\""))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let sql = format!(
-        "SELECT {} FROM {} WHERE {filter} ORDER BY {order}",
-        column_list(table),
-        table.name()
-    );
+    let sql = select_where_sql(table, filter);
     let mut statement = conn.prepare_cached(&sql)?;
     let rows = statement.query_map(params_from_iter(params.iter()), |row| row_image(row, table))?;
     Ok(rows.collect::<rusqlite::Result<Vec<RowImage>>>()?)

@@ -1530,11 +1530,12 @@ extension ReviewCollectionStartupTests {
         var model: ReviewCoordinator!
         var now: TimeInterval = 0
         init(nativeInput: NativeReviewInput? = nil, surface: Surface = Surface(),
+             clock: AppClock? = nil,
              recordDiagnostic: @escaping FieldDiagnosticRecorder = { _ in }) {
             self.surface = surface
             store = ReviewRecordStore(file: directory.appending(path: "session.json"))
             model = ReviewCoordinator(deckID: 1, surface: surface, store: store,
-                clock: .fixed(Date(timeIntervalSince1970: nativeInput == nil ? 1_800_000_000 : 1_894_698_000)), client: client,
+                clock: clock ?? .fixed(Date(timeIntervalSince1970: nativeInput == nil ? 1_800_000_000 : 1_894_698_000)), client: client,
                 uptime: { [weak self] in self?.now ?? 0 }, nativeInput: nativeInput, nativeGeneration: 1,
                 recordDiagnostic: recordDiagnostic)
             model.retryMedia = { [surface] names in surface.arrivals.append(names); return true }
@@ -1732,7 +1733,7 @@ extension ReviewCollectionStartupTests {
             secsUntilNextLearn: waiting ? 600 : 0, reviewRemaining: false, newRemaining: false,
             siblingBuried: 0, userBuried: 0, tomorrow: .init(new: 0, learning: 0, review: 0), empty: !waiting)
     }
-    static func head(_ id: Int64, maximumAnswerSeconds: UInt32 = 60) -> ReviewHead {
+    static func head(_ id: Int64, maximumAnswerSeconds: UInt32 = 60, validUntil: Int64 = Int64.max) -> ReviewHead {
         let state = ReviewSchedulingState.new(position: 1)
         let answer = ReviewAnswerState(state: state, delay: .days(amount: 1), left: 0, factor: 0,
             revlog: ReviewRevlogPreview(interval: 1, lastInterval: 0, kind: 0, factor: 0),
@@ -1745,6 +1746,70 @@ extension ReviewCollectionStartupTests {
             homePreset: ReviewHomePreset(id: 1, autoplay: false, skipQuestionWhenReplayingAnswer: false, 
                 maximumAnswerSeconds: maximumAnswerSeconds, questionSeconds: 0, answerSeconds: 0,
                 questionAction: 0, answerAction: 0, waitForAudio: false, leechAction: 0))
-        return ReviewHead(items: [item], counts: ReviewCounts(new: 1, learning: 0, review: 0), validUntil: Int64.max, terminalState: .active)
+        return ReviewHead(items: [item], counts: ReviewCounts(new: 1, learning: 0, review: 0), validUntil: validUntil, terminalState: .active)
+    }
+
+    @Test func resumeRearmsDeadlineTimerForResumedHeadAndHonorsSecondPauseAndEditing() async throws {
+        // Keep deadlines safely ahead of real wall-clock time so RunLoop.main never fires the Timer mid-test.
+        let base = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        let firstDeadline = base.addingTimeInterval(3_600)
+        let resumedDeadline = base.addingTimeInterval(7_200)
+        let resumedWaiting = base.addingTimeInterval(10_800)
+        let fixture = Fixture(clock: AppClock({ base }))
+        fixture.client.currentHead = Self.head(1, validUntil: Int64(firstDeadline.timeIntervalSince1970))
+        fixture.client.summary = Self.summary(waiting: true)
+
+        await fixture.model.start()
+        #expect(fixture.model.phase == .question)
+        #expect(fixture.model.armedDeadline == firstDeadline)
+
+        // Normal pause clears deadlineTimer; resume re-arms for the resumed active head.
+        try await fixture.model.pause()
+        #expect(fixture.model.armedDeadline == nil)
+        fixture.client.currentHead = Self.head(2, validUntil: Int64(resumedDeadline.timeIntervalSince1970))
+        try await fixture.model.resume()
+        #expect(!fixture.model.paused)
+        #expect(fixture.model.phase == .question)
+        #expect(fixture.model.armedDeadline == resumedDeadline)
+
+        // Second pause while resume's head read is in flight must leave deadlineTimer disarmed.
+        try await fixture.model.pause()
+        #expect(fixture.model.armedDeadline == nil)
+        let held = SummaryGate(state: Self.summary(waiting: false))
+        defer { held.release() }
+        fixture.client.onHeadResult = { _ = await held.value() }
+        let resuming = Task { try await fixture.model.resume() }
+        await held.requested()
+        fixture.model.beginPause()
+        held.release()
+        try await resuming.value
+        #expect(fixture.model.paused)
+        #expect(fixture.model.armedDeadline == nil)
+
+        // Active card with Edit Note open: resume defers arming until editing ends.
+        fixture.client.onHeadResult = nil
+        try await fixture.model.resume()
+        #expect(fixture.model.phase == .question)
+        #expect(fixture.model.armedDeadline == resumedDeadline)
+        #expect(fixture.model.beginEditingNote())
+        try await fixture.model.pause()
+        #expect(fixture.model.armedDeadline == nil)
+        try await fixture.model.resume()
+        #expect(!fixture.model.paused)
+        #expect(fixture.model.editingNote)
+        #expect(fixture.model.armedDeadline == nil)
+        fixture.model.endEditingNote(saved: false)
+        await fixture.model.settled()
+        #expect(fixture.model.armedDeadline == resumedDeadline)
+
+        // Waiting screen: resume re-arms deadlineTimer for waitingUntil.
+        try await fixture.model.pause()
+        #expect(fixture.model.armedDeadline == nil)
+        fixture.client.currentHead = Self.emptyHead(.waitingUntil(instant: Int64(resumedWaiting.timeIntervalSince1970)))
+        try await fixture.model.resume()
+        #expect(!fixture.model.paused)
+        #expect(fixture.model.phase == .waiting)
+        #expect(fixture.model.armedDeadline == resumedWaiting)
+        #expect(await fixture.model.end())
     }
 }
