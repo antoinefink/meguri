@@ -76,7 +76,8 @@ final class SidebarSelectionTimingTests: PerfTestCase {
         // Today right after a fast scroll through thousands of Browse rows (owner's report, 2026-12-06).
         click("shell.root.sidebar.browse", "warm today>browse", expect: "browse")
         scrollBrowse()
-        click("shell.root.sidebar.home", "scrolled browse>today", expect: "home")
+        // At once, as a person clicks right after letting go of the scroller.
+        click("shell.root.sidebar.home", "scrolled browse>today", settle: 0, expect: "home")
 
         let summary = XCTAttachment(string: report.joined(separator: "\n"))
         summary.name = "sidebar-timing-summary"
@@ -151,8 +152,8 @@ final class SidebarSelectionTimingTests: PerfTestCase {
         return point
     }
 
-    private func click(_ identifier: String, _ label: String, hold: Int = 60, expect: String) {
-        let result = run(["\(point(identifier)),\(hold),0,\(label)"], label: label)
+    private func click(_ identifier: String, _ label: String, hold: Int = 60, settle: TimeInterval = 2, expect: String) {
+        let result = run(["\(point(identifier)),\(hold),0,\(label)"], label: label, settle: settle)
         check(result, expect: expect)
         guard let step = (result["steps"] as? [[String: Any]])?.first else {
             XCTFail("\(label): the run reported no step")
@@ -200,8 +201,9 @@ final class SidebarSelectionTimingTests: PerfTestCase {
         XCTAssertEqual(commits.last?["value"] as? String, expect, "the run ended on another route")
     }
 
-    private func run(_ steps: [String], label: String) -> [String: Any] {
-        pause(2)
+    /// `settle`: seconds the app is left alone before the presses.
+    private func run(_ steps: [String], label: String, settle: TimeInterval = 2) -> [String: Any] {
+        pause(settle)
         let text = ResultText()
         let done = expectation(forNotification: Notification.Name("\(bundle).testhooks.sidebarTimingResult"), object: nil,
                                notificationCenter: DistributedNotificationCenter.default()) { notification in

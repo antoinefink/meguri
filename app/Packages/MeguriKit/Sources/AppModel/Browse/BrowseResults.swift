@@ -1152,6 +1152,8 @@ public final class BrowseResults {
             qaFetching.remove(page)
             qaRetries[page] = nil
             store.page(page).fill(zip(rows, cells).map { $0.filling($1) })
+            // The cells' text counts toward the byte cap too: past it, the farthest pages go now.
+            store.evict(around: (visibleRows.lowerBound + visibleRows.upperBound) / 2 / BrowseRowStore.pageSize)
         }
     }
 
