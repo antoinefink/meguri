@@ -31,7 +31,18 @@ final class ReviewActionsTouchUITests: XCTestCase {
             XCTAssertEqual(revealFrame.midX, window.frame.midX, accuracy: 2)
             let question = capture(app, large ? "review-wide-question-largest-text" : "review-wide-question")
             let questionWindowFrame = window.frame
-            reveal.tap()
+            // At AX5 the AX frame covers the reserved stack. Sample the painted
+            // control near its bottom, using the same row for the pixel check.
+            let revealCenterY = large ? min(revealFrame.maxY, questionWindowFrame.maxY) - 44 : revealFrame.midY
+            if large {
+                let sample = CGPoint(x: revealFrame.midX, y: revealCenterY)
+                XCTAssertTrue(questionWindowFrame.contains(sample) && revealFrame.contains(sample))
+                window.coordinate(withNormalizedOffset: CGVector(
+                    dx: (sample.x - questionWindowFrame.minX) / questionWindowFrame.width,
+                    dy: (sample.y - questionWindowFrame.minY) / questionWindowFrame.height)).tap()
+            } else {
+                reveal.tap()
+            }
             let ratings = ["again", "hard", "good", "easy"].map { element(app, "review.session.rate." + $0) }
             for rating in ratings {
                 XCTAssertTrue(rating.waitForExistence(timeout: 10))
@@ -40,8 +51,8 @@ final class ReviewActionsTouchUITests: XCTestCase {
             }
             capture(app, large ? "review-wide-answer-largest-text" : "review-wide-answer")
             // iOS can expose the whole reserved row as this button's AX width.
-            // Its centre and hit testing remain useful; measure the painted edges.
-            let revealWidth = try paintedButtonWidth(question, windowFrame: questionWindowFrame, centerY: revealFrame.midY)
+            // Measure the painted edges at the actual hit sample.
+            let revealWidth = try paintedButtonWidth(question, windowFrame: questionWindowFrame, centerY: revealCenterY)
             let frames = ratings.map(\.frame)
             if large {
                 for frame in frames {
@@ -71,13 +82,23 @@ final class ReviewActionsTouchUITests: XCTestCase {
         }
     }
 
-    /// The recipe leaves a plain card background beside the button at its centre
-    /// row. Scan there, where rounded corners do not shorten the painted width.
+    /// The recipe leaves a plain card background beside the button at the hit
+    /// sample's row, where rounded corners do not shorten the painted width.
     /// Use the app window's pixels and point extent, never an AX element crop.
     private func paintedButtonWidth(_ screenshot: XCUIScreenshot, windowFrame: CGRect, centerY: CGFloat) throws -> CGFloat {
-        let image = try XCTUnwrap(screenshot.image.cgImage)
+        // UIImage drawing applies the window capture's orientation; its raw
+        // cgImage can still have portrait dimensions for a landscape window.
+        let source = screenshot.image
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = source.scale
+        let oriented = UIGraphicsImageRenderer(size: source.size, format: format).image { _ in
+            source.draw(in: CGRect(origin: .zero, size: source.size))
+        }
+        let image = try XCTUnwrap(oriented.cgImage)
         XCTAssertGreaterThan(windowFrame.width, 0)
         XCTAssertGreaterThan(windowFrame.height, 0)
+        XCTAssertEqual(CGFloat(image.width) / CGFloat(image.height), windowFrame.width / windowFrame.height,
+                       accuracy: 0.01, "Oriented capture pixels must match the logical window aspect ratio")
         let y = Int((centerY - windowFrame.minY) * CGFloat(image.height) / windowFrame.height)
         XCTAssertTrue((0..<image.height).contains(y))
         let row = try XCTUnwrap(image.cropping(to: CGRect(x: 0, y: y, width: image.width, height: 1)))
@@ -99,6 +120,8 @@ final class ReviewActionsTouchUITests: XCTestCase {
         let right = try XCTUnwrap((0..<row.width).reversed().first(where: differsFromBackground))
         XCTAssertGreaterThan(left, 0, "The button must have background on both sides")
         XCTAssertLessThan(right, row.width - 1, "The button must have background on both sides")
+        XCTAssertLessThan(left, row.width / 2, "Painted edges must bracket the horizontal hit centre")
+        XCTAssertGreaterThan(right, row.width / 2, "Painted edges must bracket the horizontal hit centre")
         return CGFloat(right - left + 1) * windowFrame.width / CGFloat(image.width)
     }
 
