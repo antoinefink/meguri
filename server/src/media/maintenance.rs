@@ -88,8 +88,10 @@ impl Service {
                 let retired:Option<Option<i64>>=tx.query_row("SELECT retired_at FROM media_blobs WHERE account_id=?1 AND blob=?2",params![id,name],|r|r.get(0)).optional()?;
                 match retired {
                     None=>remove.push(name), // No active producer can own it.
-                    Some(_) if reachable(&tx,&id,&name)?=>{
-                        tx.execute("UPDATE media_blobs SET retired_at=NULL WHERE account_id=?1 AND blob=?2 AND retired_at IS NOT NULL",params![id,name])?;
+                    Some(retirement) if reachable(&tx,&id,&name)?=>{
+                        if retirement.is_some() {
+                            tx.execute("UPDATE media_blobs SET retired_at=NULL WHERE account_id=?1 AND blob=?2 AND retired_at IS NOT NULL",params![id,name])?;
+                        }
                     }
                     Some(None)=>{
                         // Age from observed loss of reachability, never from

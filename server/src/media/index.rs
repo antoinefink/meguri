@@ -82,7 +82,7 @@ pub(crate) fn apply(c:&Connection,id:&str,changes:&[(String,Option<Content>)],ef
         // retirement must earn a fresh protected window.
         for (_,content) in changes {
             if let Some(content)=content {
-                c.execute("UPDATE media_blobs SET retired_at=NULL WHERE account_id=?1 AND blob=?2",params![id,content.blob])?;
+                c.execute("UPDATE media_blobs SET retired_at=NULL WHERE account_id=?1 AND blob=?2 AND retired_at IS NOT NULL",params![id,content.blob])?;
             }
         }
     }
