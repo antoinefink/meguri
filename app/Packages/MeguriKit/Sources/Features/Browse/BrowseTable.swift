@@ -69,13 +69,19 @@ struct BrowseTable: View {
             .contextMenu(forSelectionType: Int.self) { rows in
                 BrowseRowMenu(model: model, rows: rows)
             } primaryAction: { _ in
-                // N21.3: Return or a double click on a row shows the inspector.
+                #if os(macOS)
+                // N21.12 (3A, 2026-12-06): a double click opens the Card Preview window.
+                model.cardWindow.open()
+                #else
                 model.inspector.show()
+                #endif
             }
             .focused($focused)
             #if os(macOS)
-            // N21.3: Return shows the inspector too (the primary action answers a double click).
+            // N21.3, N21.12: Return shows the inspector (over the table while narrow).
             .onKeyPress(.return) { model.inspector.show(); return .handled }
+            // N21.12: Space opens or closes the Card Preview, as Quick Look does in Finder.
+            .onKeyPress(.space, phases: .down) { _ in model.cardWindow.toggle(); return .handled }
             .background { BrowseScrollReporter(results: results, token: list?.token) }
             // U272: the header's column chooser, order and widths.
             .background {

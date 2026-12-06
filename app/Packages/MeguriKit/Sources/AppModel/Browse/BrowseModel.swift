@@ -144,6 +144,8 @@ public final class BrowseModel {
     public let commands: BrowseCommands
     /// The pane beside the table (U273).
     public let inspector: BrowseInspector
+    /// The Mac Card Preview window (N21.12), which follows the inspector.
+    public let cardWindow: BrowseCardWindow
 
     // MARK: The search field (U271)
 
@@ -253,6 +255,12 @@ public final class BrowseModel {
                                         device: device.inspector ?? BrowseInspectorDevice(),
                                         cardInfo: cardInfo ?? CoreCardInfoReader())
         self.inspector = inspector
+        let cardWindow = BrowseCardWindow(results: results, inspector: inspector, commands: commands)
+        self.cardWindow = cardWindow
+        inspector.cardShown = { [weak cardWindow] note, render in
+            guard let cardWindow else { return }
+            if let note { cardWindow.follow(note, render: render) } else { cardWindow.rowUnavailable() }
+        }
         results.selectionObserver = { [weak commands, weak inspector] in
             commands?.selectionChanged()
             inspector?.selectionChanged()
@@ -840,6 +848,7 @@ public final class BrowseModel {
         commands.reset()
         results.collectionReady()
         inspector.reset()
+        cardWindow.reset()
         readies &+= 1
         if let unwritten = unwrittenMode, unwritten == mode { writeMode(unwritten) }
         stale = true
@@ -868,6 +877,7 @@ public final class BrowseModel {
         commands.reset()
         results.collectionReplaced()
         inspector.reset()
+        cardWindow.reset()
         countsTask?.cancel()
         opened = false
         openInFlight = false

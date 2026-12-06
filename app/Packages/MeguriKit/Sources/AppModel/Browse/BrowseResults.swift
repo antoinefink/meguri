@@ -770,6 +770,19 @@ public final class BrowseResults {
         select([current + offset])
     }
 
+    /// The Card Preview's Show in Browse (N21.12): the current row in view.
+    public func revealCurrentRow() {
+        if let current = currentIndex { bringIntoView(current) }
+    }
+
+    /// The Mac Card Preview's Previous and Next (N21.12): the step, with the
+    /// new row brought into view in the table.
+    public func step(by offset: Int, reveal: Bool) {
+        guard canStep(by: offset), let current = currentIndex else { return }
+        step(by: offset)
+        if reveal { bringIntoView(current + offset) }
+    }
+
     /// V7, R1153: Select All: every row of the results, rows not read yet
     /// included. The current row stays when it is one of them.
     public func selectAll() {

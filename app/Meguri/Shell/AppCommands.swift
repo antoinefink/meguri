@@ -288,6 +288,13 @@ struct NativeCommandContext {
         canToggleBrowseMode && collection.browse.results.columnSet != nil ? collection.browse : nil
     }
 
+    /// N21.12: View › Show Card Preview, while Browse shows one row or the window is open.
+    var browseCardWindow: BrowseCardWindow? { browseInspector == nil ? nil : collection.browse.cardWindow }
+    var canToggleCardPreview: Bool {
+        guard let window = browseCardWindow else { return false }
+        return window.isOpen || collection.browse.results.selection.count == 1
+    }
+
     /// V13: View › Card Info (⌥⌘I) shows the inspector with Info selected.
     var canShowCardInfo: Bool { browseInspector != nil }
     func toggleCardInfo() {
@@ -572,6 +579,11 @@ struct AppCommands: Commands {
             Button("Card Info") { context?.toggleCardInfo() }
                 .keyboardShortcut("i", modifiers: [.command, .option])
                 .disabled(context?.canShowCardInfo != true)
+            // N21.12: the Card Preview window (Space in the table).
+            Button(LocalizedStringKey(context?.browseCardWindow?.isOpen == true ? "Hide Card Preview" : "Show Card Preview")) {
+                context?.browseCardWindow?.toggle()
+            }
+                .disabled(context?.canToggleCardPreview != true)
             #endif
             Divider()
         }
