@@ -97,7 +97,7 @@ public struct CheckMediaSection: View {
                 .accessibilityIdentifier("settings.media.confirmRestore")
             Button(role: .cancel) {} label: { Text("Cancel", bundle: .module) }
         } message: {
-            Text("Restore all recoverable media. Existing files are preserved; conflicting files return under a different name.", bundle: .module)
+            Text("Restore all recoverable media. Meguri keeps existing files. If a name conflicts, the restored file gets a different name.", bundle: .module)
         }
     }
     @ViewBuilder private func reportContent(_ report: MediaCheckReport) -> some View {

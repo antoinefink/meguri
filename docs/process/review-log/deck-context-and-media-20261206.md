@@ -22,6 +22,8 @@ Base `63203a4742163c36634289c6b4fb6b05751bb9d7`. This record covers the app and 
 
 - `ui-test/20261206T111545Z-22471` passed the source-deck journey in light and dark appearance, including Edit and Clear for the daily limits and filtered session. It also passed the desktop Statistics keyboard and pointer case. [Custom Study captures](https://github.com/antoinefink/meguri/pull/307#issuecomment-7456595147).
 
+- `ui-test/20261206T114556Z-56545` passed the largest-text iPhone journey through saving, reopening, editing, and clearing the signed adjustment. Visual inspection identified truncation in the read-only mode. `cleanroom/20261206T115218Z-65562` used a native wrapping value at accessibility text sizes. Independent review `cleanroom/20261206T115430Z-68615` cleared that change.
+
 ## Local Check Media
 
 - Core and app implementation `cleanroom/20261206T101224Z-42045` and `cleanroom/20261206T102832Z-67797`. Independent core reviews `cleanroom/20261206T102903Z-68539`, `cleanroom/20261206T104729Z-91622`, and `cleanroom/20261206T110121Z-11057` examined reference, ownership, file identity, case collision, and restore handling.
@@ -34,3 +36,5 @@ Base `63203a4742163c36634289c6b4fb6b05751bb9d7`. This record covers the app and 
 - GitHub and `core-lint/20261206T112638Z-36292` reproduced a redundant reference in the filename comparison. `cleanroom/20261206T112654Z-36632` removed it. `core-lint/20261206T112818Z-39856` passed.
 
 - The iPhone run `ui-test/20261206T113721Z-47378` showed separate Check Trash and Restore buttons but gave both the disclosure header’s identifier. `cleanroom/20261206T114351Z-55595` scoped the identifier to the native label. Independent source review `cleanroom/20261206T114601Z-58175` confirmed that the controls remain separate. The Mac capture helper uses the established AppKit initialization from the native capture review of 2026-11-16.
+
+- The complete Check Media journeys passed on iPhone (`ui-test/20261206T114556Z-56545`) and Mac (`ui-test/20261206T114702Z-59479`). Both confirmed moves and restores and ran Check Media again. [Native recovery captures](https://github.com/antoinefink/meguri/pull/307#issuecomment-7456956113).

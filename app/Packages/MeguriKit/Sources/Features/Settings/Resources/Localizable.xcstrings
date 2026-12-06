@@ -331,12 +331,12 @@
         }
       }
     },
-    "Restore all recoverable media. Existing files are preserved; conflicting files return under a different name.": {
+    "Restore all recoverable media. Meguri keeps existing files. If a name conflicts, the restored file gets a different name.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Restore all recoverable media. Existing files are preserved; conflicting files return under a different name."
+            "value": "Restore all recoverable media. Meguri keeps existing files. If a name conflicts, the restored file gets a different name."
           }
         }
       }
