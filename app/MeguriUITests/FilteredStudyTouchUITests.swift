@@ -19,8 +19,11 @@ import XCTest
 
     func testIPhoneLargestTextCustomStudyAmountRemainsOperable() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone largest text") }
+        XCUIDevice.shared.orientation = .portrait
         let app = try launch(sizeClass: "compact", extra: AccessibilityAudit.Variant(largestText: true, dark: false).launchArguments)
         defer { app.terminate() }
+        let window = app.windows.firstMatch
+        XCTAssertTrue(wait { window.exists && window.frame.height > window.frame.width }, "The largest-text iPhone journey uses portrait")
         let deck = try selectDeck("Preview Source", app: app)
         try openDeckMenu(deck, app: app)
         try tap("home.deckMenu.customStudy." + deck, app: app)
@@ -261,6 +264,31 @@ import XCTest
         XCTAssertEqual(ids.count, 1, "Expected one synthetic deck named \(name). \(deckRowDiagnostics(app))")
         let row = try XCTUnwrap(HomeControls.hittable(rows), deckRowDiagnostics(app))
         let id = try XCTUnwrap(HomeControls.deckID(row.identifier))
+        let window = app.windows.firstMatch
+        var viewport = window.frame
+        for bar in app.navigationBars.allElementsBoundByIndex where bar.frame.minX <= row.frame.midX && row.frame.midX <= bar.frame.maxX {
+            viewport.origin.y = max(viewport.minY, bar.frame.maxY)
+            viewport.size.height = window.frame.maxY - viewport.minY
+        }
+        for bar in app.tabBars.allElementsBoundByIndex where bar.frame.minX <= row.frame.midX && row.frame.midX <= bar.frame.maxX {
+            viewport.size.height = min(viewport.maxY, bar.frame.minY) - viewport.minY
+        }
+        XCTAssertGreaterThan(viewport.height, 0, deckRowDiagnostics(app))
+        func centerIsVisible() -> Bool {
+            row.frame.midY > viewport.minY && row.frame.midY < viewport.maxY
+        }
+        // isHittable can be true while the row's centre is behind the tab bar.
+        // Scroll the list with a normal drag before using the row's default tap.
+        if !centerIsVisible() {
+            let distance = min(abs(row.frame.midY - viewport.midY), viewport.height / 2)
+            let direction: CGFloat = row.frame.midY > viewport.maxY ? -1 : 1
+            let start = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+                dx: row.frame.midX - window.frame.minX,
+                dy: viewport.midY - window.frame.minY - direction * distance / 2))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: direction * distance)),
+                        withVelocity: .slow, thenHoldForDuration: 0)
+        }
+        XCTAssertTrue(wait { row.isHittable && centerIsVisible() }, deckRowDiagnostics(app))
         row.tap()
         XCTAssertTrue(element(app, "home.deck.page." + id).waitForExistence(timeout: 15))
         // Compact navigation removes the row from the tree; retain its ID now.
@@ -271,9 +299,10 @@ import XCTest
         let rows = app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier BEGINSWITH %@ OR identifier BEGINSWITH %@",
             HomeControls.rowPrefix, HomeControls.sidebarPrefix)).allElementsBoundByIndex
-        return "Deck rows: " + rows.map {
-            "type=\($0.elementType) label=\($0.label.debugDescription) id=\($0.identifier.debugDescription) hittable=\($0.isHittable)"
-        }.joined(separator: "\n")
+        return "window=\(app.windows.firstMatch.frame) navigationBars=\(app.navigationBars.allElementsBoundByIndex.map(\.frame)) "
+            + "tabBars=\(app.tabBars.allElementsBoundByIndex.map(\.frame))\nDeck rows: " + rows.map {
+                "type=\($0.elementType) label=\($0.label.debugDescription) id=\($0.identifier.debugDescription) frame=\($0.frame) hittable=\($0.isHittable)"
+            }.joined(separator: "\n")
     }
 
     private func visible(_ id: String, app: XCUIApplication) throws -> XCUIElement {

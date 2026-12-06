@@ -256,15 +256,16 @@ fn active_in(rows: &impl ReadRows, id: DeckId, today: u32) -> Result<Active, Eng
     // no receipt. A stale form may not take over a replacement session.
     let shared_image = if let Some(deck) = shared {
         let data = data(deck)?;
+        let definition = deck.kind.to_bytes();
         if super::is_filtered(deck) {
             if let Some(receipt) = &data.session {
-                if receipt.source == id.0 && receipt.definition.as_slice() == deck.kind.to_bytes().as_ref() &&
+                if receipt.source == id.0 && receipt.definition.as_slice() == definition.as_ref() &&
                     !rows.deck_card_ids_page(deck.id, None)?.is_empty() {
                     session = Some(ActiveSession { deck: deck.id, request: receipt.request.clone() });
                 }
             }
         }
-        Some((deck.id.0, deck.name.clone(), deck.kind.to_bytes().into_owned(), data.session))
+        Some((deck.id.0, deck.name.clone(), definition.into_owned(), data.session))
     } else { None };
     let token = serde_json::to_string(&(today, &owned, checks, shared_image))
         .map_err(|_| invalid("Invalid active study settings"))?;

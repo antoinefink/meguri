@@ -5,6 +5,9 @@ import Observation
 /// F1–F6: drafts and operation admission, never scheduling or card membership.
 @Observable @MainActor
 public final class FilteredStudyModel {
+    private static let customStudyModes: [CustomStudyMode] = [.increaseNew, .increaseReview, .forgotten, .ahead, .previewNew, .byState]
+    private static let customStudyStates: [CustomStudyState] = [.new, .due, .review, .all]
+
     public enum Failure: Equatable { case load, changed, write, noMatches, refresh, saved }
     public enum ActiveSetting: Sendable, Equatable { case new, review, session }
     public private(set) var editingSetting: ActiveSetting?
@@ -244,10 +247,8 @@ public final class FilteredStudyModel {
                     case .review: modeIndex = 1; amount = value.active.reviewAmount ?? 0
                     case .session:
                         guard let request = value.active.sessionRequest else { studyChanged(); return }
-                        let modes: [CustomStudyMode] = [.increaseNew, .increaseReview, .forgotten, .ahead, .previewNew, .byState]
-                        let states: [CustomStudyState] = [.new, .due, .review, .all]
-                        modeIndex = modes.firstIndex(of: request.mode) ?? 5
-                        stateIndex = states.firstIndex(of: request.state) ?? 3
+                        modeIndex = Self.customStudyModes.firstIndex(of: request.mode) ?? 5
+                        stateIndex = Self.customStudyStates.firstIndex(of: request.state) ?? 3
                         amount = request.amount
                         includeTags = request.includeTags.joined(separator: "\n")
                         excludeTags = request.excludeTags.joined(separator: "\n")
@@ -272,10 +273,8 @@ public final class FilteredStudyModel {
     }
     public var needsRefresh: Bool { writeCommitted && failure != .saved && !busy }
     public var customRequest: CustomStudyRequest {
-        let modes: [CustomStudyMode] = [.increaseNew, .increaseReview, .forgotten, .ahead, .previewNew, .byState]
-        let states: [CustomStudyState] = [.new, .due, .review, .all]
-        return .init(mode: modes[max(0, min(modeIndex, 5))], amount: amount,
-                     state: states[max(0, min(stateIndex, 3))],
+        return .init(mode: Self.customStudyModes[max(0, min(modeIndex, 5))], amount: amount,
+                     state: Self.customStudyStates[max(0, min(stateIndex, 3))],
                      includeTags: Self.tags(includeTags), excludeTags: Self.tags(excludeTags))
     }
     public static func tags(_ text: String) -> [String] {

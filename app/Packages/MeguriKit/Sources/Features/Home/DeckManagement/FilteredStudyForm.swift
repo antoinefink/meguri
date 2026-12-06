@@ -351,26 +351,28 @@ struct ActiveCustomStudySection: View {
             if active.sessionDeck != nil {
                 VStack(alignment: .leading) {
                     Text("Custom Study Session", bundle: .module)
+                        .accessibilityIdentifier("home.customStudy.active.session")
                     controls(.session, id: "session")
                 }
-                .accessibilityIdentifier("home.customStudy.active.session")
             }
-        } header: { Text("Custom Study", bundle: .module) }
+        } header: {
+            Text("Custom Study", bundle: .module)
+                .accessibilityIdentifier("home.customStudy.active")
+        }
         footer: {
             if active.newAmount != nil || active.reviewAmount != nil {
                 Text("These changes apply today.", bundle: .module)
             }
         }
-        .accessibilityIdentifier("home.customStudy.active")
     }
     private func daily(_ title: LocalizedStringKey, amount: Int32, setting: FilteredStudyModel.ActiveSetting, id: String) -> some View {
         VStack(alignment: .leading) {
             LabeledContent {
                 Text(amount, format: .number.sign(strategy: .always()))
             } label: { Text(title, bundle: .module) }
+            .accessibilityIdentifier("home.customStudy.active." + id)
             controls(setting, id: id)
         }
-        .accessibilityIdentifier("home.customStudy.active." + id)
     }
     private func actionLabel(_ setting: FilteredStudyModel.ActiveSetting, clear: Bool) -> LocalizedStringKey {
         switch setting {

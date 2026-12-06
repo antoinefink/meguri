@@ -351,9 +351,7 @@ pub fn set_custom_study_data(common: &mut DeckCommon, value: &str) -> Result<()>
         return Err(ModelError::invalid_json(ITEM, "_meguriCustomStudy"));
     }
     let mut out = ObjectWriter::new();
-    for (key, raw) in other_members(common.other()) {
-        if key != "_meguriCustomStudy" { out.raw(&key, raw.get()); }
-    }
+    write_other(&mut out, &other_members(common.other()), &[], &["_meguriCustomStudy"]);
     out.string("_meguriCustomStudy", value);
     common.other = out.finish().into_bytes();
     Ok(())
