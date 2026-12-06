@@ -47,134 +47,67 @@ import UIKit
         addTeardownBlock { @MainActor in app.terminate() }
         let report = app.staticTexts["settings.media.report"].firstMatch
         XCTAssertTrue(report.waitForExistence(timeout: 10))
-        XCTAssertTrue(text(report).contains("Unused: 1"))
-        XCTAssertTrue(text(report).contains("Missing: 1"))
+        XCTAssertTrue(text(report).contains("1 unused file"))
+        XCTAssertTrue(text(report).contains("1 missing file"))
         capture(app, "media-report-\(appearance)")
 
-        // The user can inspect names and pending ownership without offering a move.
-        toggleDisclosure(app, "settings.media.missing", expanded: true)
+        // Missing files open in a sheet that only reads.
+        revealAndTap(app, app.buttons["settings.media.missing"].firstMatch)
         XCTAssertTrue(app.staticTexts["missing-audio.m4a"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["settings.media.confirmMove"].firstMatch.exists, "Missing files offer no move")
         capture(app, "media-missing-\(appearance)")
-        toggleDisclosure(app, "settings.media.missing", expanded: false)
-        XCTAssertFalse(app.staticTexts["missing-audio.m4a"].firstMatch.exists)
-        toggleDisclosure(app, "settings.media.held", expanded: true)
-        XCTAssertTrue(app.staticTexts["synthetic-pending-001.m4a"].firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Pending sync or download"].firstMatch.exists)
-        capture(app, "media-held-\(appearance)")
-        toggleDisclosure(app, "settings.media.held", expanded: false)
-        XCTAssertFalse(app.staticTexts["synthetic-pending-001.m4a"].firstMatch.exists)
-        revealAndTap(app, app.buttons["settings.media.moveToTrash"].firstMatch)
+        let done = app.buttons["settings.media.sheetDone"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5)); press(done)
+        XCTAssertTrue(app.staticTexts["missing-audio.m4a"].firstMatch.waitForNonExistence(timeout: 5))
+
+        // The Unused Files sheet lists the files, the kept files with their reasons, and is the confirmation.
+        revealAndTap(app, app.buttons["settings.media.unused"].firstMatch)
+        XCTAssertTrue(app.staticTexts["unused-landscape.jpg"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["synthetic-pending-001.m4a"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Waiting for sync or download"].firstMatch.exists)
         let move = app.buttons["settings.media.confirmMove"].firstMatch
-        XCTAssertTrue(move.waitForExistence(timeout: 5))
+        XCTAssertTrue(move.waitForExistence(timeout: 5) && move.isEnabled)
         capture(app, "media-confirm-move-\(appearance)")
-        let cancel = app.buttons["Cancel"].firstMatch
-        #if os(iOS)
-        if cancel.exists {
-            press(cancel)
-        } else {
-            // Native popover confirmations can omit a Cancel button.
-            let dismiss = app.otherElements["PopoverDismissRegion"].firstMatch
-            XCTAssertTrue(dismiss.waitForExistence(timeout: 5) && dismiss.isHittable)
-            press(dismiss)
-        }
-        #else
+        let cancel = app.buttons["settings.media.sheetCancel"].firstMatch
         XCTAssertTrue(cancel.waitForExistence(timeout: 5)); press(cancel)
-        #endif
-        XCTAssertTrue(move.waitForNonExistence(timeout: 5), "Cancel dismisses the confirmation")
+        XCTAssertTrue(move.waitForNonExistence(timeout: 5), "Cancel closes the sheet")
         XCTAssertTrue(report.exists, "Cancel preserves the report and moves nothing")
-        revealAndTap(app, app.buttons["settings.media.moveToTrash"].firstMatch)
+        revealAndTap(app, app.buttons["settings.media.unused"].firstMatch)
         XCTAssertTrue(move.waitForExistence(timeout: 5)); press(move)
-        XCTAssertTrue(app.staticTexts["settings.media.trashed"].firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(text(app.staticTexts["settings.media.trashed"].firstMatch).contains("1"))
+        let trashed = app.staticTexts["settings.media.trashed"].firstMatch
+        XCTAssertTrue(trashed.waitForExistence(timeout: 5))
+        XCTAssertTrue(text(trashed).contains("1 file moved to Media Trash"))
         XCTAssertFalse(report.exists)
         capture(app, "media-trash-\(appearance)")
 
-        toggleDisclosure(app, "settings.media.trash", expanded: true)
+        // Media Trash shows its count without a separate status action.
+        let trash = app.staticTexts["settings.media.trash"].firstMatch
+        reveal(app, trash)
+        XCTAssertTrue(trash.waitForExistence(timeout: 5))
+        XCTAssertTrue(text(trash).contains("1 file"), "Trash value: \(text(trash))")
+        XCTAssertFalse(app.buttons["settings.media.trashStatus"].firstMatch.exists, "No Check Trash button")
         let restore = app.buttons["settings.media.restore"].firstMatch
-        #if os(iOS)
-        // Opening the group must expose Restore; do not swipe the app looking for an absent control.
-        let restoreExists = restore.waitForExistence(timeout: 5)
-        if restoreExists { reveal(app, restore) }
-        let restoreReady = restoreExists && restore.isEnabled && restore.isHittable
-            && restore.frame.intersects(app.windows.firstMatch.frame)
-        if !restoreReady {
-            capture(app, "media-restore-unresolved-\(appearance)")
-            let targets = app.descendants(matching: .any).matching(NSPredicate(
-                format: "identifier IN %@", ["settings.media.trash", "settings.media.restore"]))
-            let attachment = XCTAttachment(string: "Window: \(app.windows.firstMatch.frame)\n"
-                + targets.allElementsBoundByIndex.map { $0.debugDescription }.joined(separator: "\n"))
-            attachment.name = "media-restore-unresolved-ax-\(appearance)"
-            attachment.lifetime = .keepAlways; add(attachment)
-        }
-        XCTAssertTrue(restoreExists)
-        XCTAssertTrue(restoreReady, "Restore must be visible, enabled and hittable after opening Recoverable Trash")
-        #else
-        XCTAssertTrue(restore.waitForExistence(timeout: 5))
-        #endif
-        let checkTrash = app.buttons["settings.media.trashStatus"].firstMatch
-        XCTAssertTrue(checkTrash.waitForExistence(timeout: 5))
-        let trashActions = app.buttons.matching(NSPredicate(format: "identifier IN %@",
-            ["settings.media.trashStatus", "settings.media.restore"]))
-        XCTAssertEqual(trashActions.count, 2, "Check Trash and Restore must be distinct native button nodes")
-        XCTAssertTrue(checkTrash.isEnabled && restore.isEnabled,
-                      "Check Trash and Restore must be separate enabled buttons when Recoverable Trash is open")
-        #if os(iOS)
-        capture(app, "media-restore-available-\(appearance)")
-        press(restore)
-        #else
         revealAndTap(app, restore, captureName: "media-restore-available-\(appearance)")
-        #endif
         let confirmation = app.buttons["settings.media.confirmRestore"].firstMatch
         XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
         capture(app, "media-confirm-restore-\(appearance)")
         press(confirmation)
         XCTAssertTrue(app.staticTexts["settings.media.restored"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(text(trash).contains("None"), "Trash value after restore: \(text(trash))")
         capture(app, "media-restored-\(appearance)")
         XCTAssertFalse(restore.isEnabled)
         revealAndTap(app, app.buttons["settings.media.check"].firstMatch)
         XCTAssertTrue(report.waitForExistence(timeout: 5))
-        XCTAssertTrue(text(report).contains("Unused: 1"), "Restored bytes return to detection")
+        XCTAssertTrue(text(report).contains("1 unused file"), "Restored bytes return to detection")
     }
     private func text(_ element: XCUIElement) -> String {
         (element.value as? String).flatMap { $0.isEmpty ? nil : $0 } ?? element.label
     }
-    private func disclosure(_ app: XCUIApplication, _ id: String) -> XCUIElement {
-        // The Trash identifier belongs to its label; select the native control by the fixture's exact English label.
-        if id == "settings.media.trash" {
-            let header = NSPredicate(format: "label == %@", "Recoverable Trash")
-            #if os(macOS)
-            return app.disclosureTriangles.matching(header).firstMatch
-            #else
-            return app.buttons.matching(header).firstMatch
-            #endif
-        }
-        #if os(macOS)
-        return app.disclosureTriangles[id].firstMatch
-        #else
-        return app.buttons[id].firstMatch
-        #endif
-    }
     private func press(_ element: XCUIElement) {
         #if os(macOS)
-        if element.elementType == .disclosureTriangle {
-            // AX includes child height when expanded; the chevron stays 26 pt right and 8 pt below the unchanged top-left.
-            element.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
-                .withOffset(CGVector(dx: 26, dy: 8)).click()
-        } else {
-            element.click()
-        }
+        element.click()
         #else
         element.tap()
-        #endif
-    }
-    private func toggleDisclosure(_ app: XCUIApplication, _ id: String, expanded: Bool) {
-        let element = disclosure(app, id)
-        revealAndTap(app, element)
-        #if os(macOS)
-        let state = NSPredicate(format: "value == %@ OR value == %@",
-                                NSNumber(value: expanded), expanded ? "1" : "0")
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: state, object: element)], timeout: 5),
-                       .completed, "\(id) must be \(expanded ? "expanded" : "collapsed")")
         #endif
     }
     private func revealAndTap(_ app: XCUIApplication, _ element: XCUIElement, captureName: String? = nil) {
