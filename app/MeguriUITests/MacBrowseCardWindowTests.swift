@@ -8,8 +8,9 @@ import AppKit
 /// 2026-12-06), over the generated typical recipe on the real core: a double
 /// click on a row opens one window on that card; Space flips it; Next, Previous
 /// and the arrow keys move Browse's selection and the window follows; a new
-/// card starts on Front; Space in the table closes and reopens it; ⌘W closes
-/// it. Each step attaches the window as a capture.
+/// card starts on Front, and the toolbar's controls stay where they were (Play
+/// always present, before Front | Back); Space in the table closes and reopens
+/// it; ⌘W closes it. Each step attaches the window as a capture.
 @MainActor
 final class MacBrowseCardWindowTests: XCTestCase {
     #if os(macOS)
@@ -40,6 +41,10 @@ final class MacBrowseCardWindowTests: XCTestCase {
         XCTAssertFalse(element(window, "browse.cardWindow.previous").isEnabled, "nothing before the first result")
         XCTAssertTrue(element(window, "browse.cardWindow.next").isEnabled)
         XCTAssertFalse(window.title.isEmpty, "the window names the note")
+        // Play is always in the toolbar, before Front | Back, dimmed on a card without sound.
+        let play = element(window, "browse.cardWindow.play")
+        XCTAssertTrue(play.waitForExistence(timeout: 10), "Play is always in the toolbar")
+        XCTAssertLessThanOrEqual(play.frame.maxX, side.frame.minX, "Play sits before Front | Back")
         sleep(1)
         capture(window, "card-window-front-\(appearance)")
 
@@ -53,6 +58,7 @@ final class MacBrowseCardWindowTests: XCTestCase {
         // Next moves Browse's selection; the window follows with the next card's text, on Front again.
         let firstText = cardText(card)
         XCTAssertFalse(firstText.isEmpty, "the card's text is readable")
+        let sideFrame = side.frame
         try app.bringToFront(bundleIdentifier: bundle)
         element(window, "browse.cardWindow.next").click()
         XCTAssertTrue(waitUntil { rows.element(boundBy: 1).isSelected }, "Next selects the next row")
@@ -60,6 +66,9 @@ final class MacBrowseCardWindowTests: XCTestCase {
                       "the window shows the next card")
         XCTAssertTrue(waitUntil { self.selected(side, "Front") }, "the next card starts on Front")
         XCTAssertTrue(element(window, "browse.cardWindow.previous").isEnabled)
+        XCTAssertTrue(play.exists && side.frame == sideFrame, "the toolbar's controls stay where they were")
+        sleep(1)
+        capture(window, "card-window-next-\(appearance)")
         // → and ← step too.
         try app.bringToFront(bundleIdentifier: bundle)
         app.typeKey(.rightArrow, modifierFlags: [])
@@ -114,10 +123,14 @@ final class MacBrowseCardWindowTests: XCTestCase {
             throw XCTSkip("The generated recipe requires an isolated development test container")
         }
         let app = XCUIApplication()
+        // The window opens at its default size (640 by 560 under a 52-point toolbar), whatever
+        // frame an earlier run left: NSArgumentDomain overrides the autosaved frame for this launch.
+        let screen = try XCTUnwrap(NSScreen.main).frame
+        let frame = "\(screen.maxX - 664) \(screen.minY + 120) 640 612 \(screen.minX) \(screen.minY) \(screen.width) \(screen.height)"
         app.launchArguments = MeguriLaunch(
             fixture: build.repositoryRoot.appending(path: "build/fixtures/recipes/typical-1", directoryHint: .isDirectory),
             now: "2030-01-15T10:00:00+01:00", timeZone: "Europe/Paris", locale: "en_US", animations: false,
-            windowSize: "1440x900", appearance: appearance).arguments
+            windowSize: "1440x900", appearance: appearance, extra: ["-NSWindow Frame MeguriCardPreview", frame]).arguments
         app.launch()
         addTeardownBlock { @MainActor in app.terminate() }
         XCTAssertTrue(element(app, "shell.root.sidebar.browse").waitForExistence(timeout: 30),
@@ -125,9 +138,17 @@ final class MacBrowseCardWindowTests: XCTestCase {
         return (app, bundle)
     }
 
-    /// The rendered card's text, as WebKit's accessibility reports it.
+    /// The rendered card's text, as WebKit's accessibility reports it, read
+    /// from one snapshot: a page swapped mid-read never fails the query.
     private func cardText(_ card: XCUIElement) -> String {
-        card.staticTexts.allElementsBoundByIndex.prefix(4).compactMap { $0.value as? String }.joined(separator: " | ")
+        guard let snapshot = try? card.snapshot() else { return "" }
+        var texts: [String] = []
+        func collect(_ node: any XCUIElementSnapshot) {
+            if node.elementType == .staticText, let text = node.value as? String { texts.append(text) }
+            node.children.forEach(collect)
+        }
+        collect(snapshot)
+        return texts.prefix(4).joined(separator: " | ")
     }
 
     /// The segmented control's segment named `name` is the selected one.

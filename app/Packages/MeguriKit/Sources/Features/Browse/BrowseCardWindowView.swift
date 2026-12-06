@@ -230,7 +230,8 @@ private struct CloseWhenModelCloses: ViewModifier {
 }
 
 enum BrowseCardWindowMetrics {
-    static let defaultSize = NSSize(width: 520, height: 560)
+    // Room for Play, Front | Back and More beside a title, before the overflow menu takes them.
+    static let defaultSize = NSSize(width: 640, height: 560)
     static let minimumWidth: CGFloat = 340
     static let minimumHeight: CGFloat = 260
     static let offset: CGFloat = 24
@@ -239,8 +240,9 @@ enum BrowseCardWindowMetrics {
 
 /// The window's content (N21.12): the card as review renders it, the whole
 /// window below the toolbar; Previous and Next before the title, then
-/// Front | Back, Play when the side has sound, the note's other cards in
-/// Notes mode, and More.
+/// Play (always there, dimmed when the card has no sound, so stepping never
+/// moves the controls), Front | Back, the note's other cards in Notes mode,
+/// and More.
 struct BrowseCardWindowContent: View {
     let model: BrowseModel
     @Environment(\.colorScheme) private var colorScheme
@@ -258,9 +260,9 @@ struct BrowseCardWindowContent: View {
             .toolbar {
                 ToolbarItem(placement: .navigation) { steps }
                 ToolbarItemGroup(placement: .primaryAction) {
+                    play
                     BrowsePreviewSidePicker(preview: window.preview, place: "browse.cardWindow")
                         .disabled(window.unavailable)
-                    if window.preview.hasAudio, !window.unavailable { play }
                     if siblings { siblingButton }
                     more
                 }
@@ -272,20 +274,28 @@ struct BrowseCardWindowContent: View {
             .accessibilityIdentifier("browse.cardWindow")
     }
 
-    @ViewBuilder private var card: some View {
-        if window.unavailable || (window.preview.failed && window.preview.card != window.shown?.card) {
-            ContentUnavailableView {
-                Label { Text("browse.cardWindow.unavailable", bundle: .module) } icon: { Image(systemName: "rectangle.slash") }
-            } description: {
-                Text("browse.cardWindow.unavailable.detail", bundle: .module)
+    /// The page stays in the window under "Card Unavailable", so the next
+    /// row's card keeps rendering there and shows the moment it is ready.
+    private var card: some View {
+        let unavailable = window.showsUnavailable || (window.preview.failed && window.preview.card != window.shown?.card)
+        return ZStack {
+            // A page with no card asked for (the selection cleared before any card was named) shows nothing.
+            if let pair = window.preview.pair, window.preview.hasRequestedCard {
+                BrowsePreviewCard(pair: pair) { window.preview.flip() }
+                    .accessibilityHidden(unavailable)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("browse.cardWindow.card")
             }
-            .accessibilityIdentifier("browse.cardWindow.unavailable")
-        } else if let pair = window.preview.pair {
-            BrowsePreviewCard(pair: pair) { window.preview.flip() }
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("browse.cardWindow.card")
-        } else {
-            Color.clear
+            if unavailable {
+                ContentUnavailableView {
+                    Label { Text("browse.cardWindow.unavailable", bundle: .module) } icon: { Image(systemName: "rectangle.slash") }
+                } description: {
+                    Text("browse.cardWindow.unavailable.detail", bundle: .module)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.background)
+                .accessibilityIdentifier("browse.cardWindow.unavailable")
+            }
         }
     }
 
@@ -294,7 +304,8 @@ struct BrowseCardWindowContent: View {
         guard let shown = window.shown else { return "" }
         var parts = [BrowseCardWindowText.card(template: shown.template, ord: shown.ord, locale: locale)]
         if let deck = shown.deck { parts.append(deck.components(separatedBy: "::").joined(separator: " › ")) }
-        if window.followsSelection, let position = window.position {
+        // The selection's place shows even while its card renders, so it never blinks.
+        if let position = window.position {
             parts.append(BrowseCardWindowText.position(position.index, of: position.count, locale: locale))
         }
         return parts.joined(separator: " · ")
@@ -323,6 +334,7 @@ struct BrowseCardWindowContent: View {
         Button { window.preview.replay() } label: {
             Label { Text("browse.inspector.preview.play", bundle: .module) } icon: { Image(systemName: "speaker.wave.2") }
         }
+        .disabled(!window.preview.hasAudio || window.showsUnavailable)
         .help(Text("browse.cardWindow.play.help", bundle: .module))
         .accessibilityIdentifier("browse.cardWindow.play")
     }

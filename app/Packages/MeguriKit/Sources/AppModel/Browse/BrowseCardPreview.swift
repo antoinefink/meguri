@@ -17,9 +17,19 @@ public final class BrowseCardPreview {
     public private(set) var card: Int64?
     /// A selected card can be retried even before its first presentation commits.
     public var hasRequestedCard: Bool { requestedCard != nil }
+    /// The card last asked for, shown or still rendering.
+    var requested: Int64? { requestedCard }
+
+    /// `id` is neither on screen nor on its way there: never asked for, or
+    /// its last render ended without showing it (no media yet, a failure).
+    func needsShow(card id: Int64) -> Bool {
+        requestedCard != id || (card != id && showing == 0)
+    }
     /// The last render failed (a template error, a missing card).
     public private(set) var failed = false
     /// The card shown has sounds: the preview's header offers to play them.
+    /// It keeps the last card's answer until the next card's question is on
+    /// screen, so stepping between cards never blinks the Play button.
     public private(set) var hasAudio = false
     /// A text input inside the card has the focus, or an input method is
     /// composing there: the card's own keys are left to it (N21.12).
@@ -42,7 +52,7 @@ public final class BrowseCardPreview {
     /// The card text's size (the Card Preview window's Zoom In and Zoom Out).
     @ObservationIgnored private var zoom = CardZoom()
     @ObservationIgnored private var loaded = false
-    @ObservationIgnored private var token: UInt64 = 0
+    @ObservationIgnored private(set) var token: UInt64 = 0
     /// Serialize page mutations: an answer reveal must finish before another
     /// side or card prepares the same pair. The latest selection wins.
     @ObservationIgnored private var presentation: Task<Void, Never>?
@@ -73,7 +83,7 @@ public final class BrowseCardPreview {
         failed = false
         token &+= 1
         let token = token
-        if requestedCard != id { side = .question; hasAudio = false; pair?.pauseAudio() }
+        if requestedCard != id { side = .question; pair?.pauseAudio() }
         requestedCard = id
         showing += 1
         let previous = presentation
@@ -82,7 +92,12 @@ public final class BrowseCardPreview {
             guard token == self.token else { showing -= 1; return }
             defer { showing -= 1 }
             do {
-                guard let pair = try await readyPair(), token == self.token else { return }
+                guard let pair = try await readyPair() else {
+                    // No media folder to draw with (yet): a failure, retried on the next request.
+                    if token == self.token { fail(token: token) }
+                    return
+                }
+                guard token == self.token else { return }
                 let payload = try await render(id)
                 guard token == self.token else { return }
                 let update = try await pair.prepare(payload)
@@ -154,6 +169,8 @@ public final class BrowseCardPreview {
         guard token == self.token else { return }
         side = displayedSide
         failed = true
+        // The card asked for never showed: the sounds of the card before are not its own.
+        if card != requestedCard { hasAudio = false }
         pair?.pauseAudio()
     }
 

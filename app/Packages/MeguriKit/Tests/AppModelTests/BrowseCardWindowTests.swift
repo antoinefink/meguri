@@ -56,6 +56,170 @@ import Testing
         #expect(results.selection == [4])
     }
 
+    @Test func nextRendersTheNewRowsCardBeforeTheInspectorOpensItsNoteAndOnlyOnce() async throws {
+        let fixture = try await Fixture()
+        let window = fixture.model.cardWindow
+        window.displayedCard = { window.shown?.card }  // No WebKit here: the shown card counts as on screen.
+        let hold = ResolverHold()
+        defer { hold.release() }
+        // Every render stays on its way (no WebKit here): each request is one token.
+        window.preview.resolver = { await hold.wait(); return nil }
+        fixture.select([0])
+        try await pollUntil { fixture.inspector.noteActionTarget() != nil }
+        window.open()
+        let opened = window.preview.token
+
+        fixture.backend.holdReads = true
+        window.step(by: 1)
+        try await pollUntil { window.preview.requested == 2 }
+        try await pollUntil { fixture.backend.heldReads > 0 }
+        #expect(fixture.inspector.note?.card?.id == 1 && window.shown?.card == 1,
+                "the card renders while the inspector still reads the new row's note")
+        #expect(window.position?.index == 1, "the subtitle's place names the new row at once")
+        #expect(window.preview.token == opened + 1)
+
+        fixture.backend.holdReads = false
+        fixture.backend.releaseReads()
+        try await pollUntil { window.shown?.card == 2 && fixture.inspector.noteActionTarget() != nil }
+        #expect(window.preview.token == opened + 1, "the inspector naming the card it already renders starts no second render")
+
+        // A save of the shown note renders it again.
+        let runtime = try #require(fixture.runtime)
+        try await runtime.type(0, "edited")
+        runtime.blur()
+        try await pollUntil { fixture.backend.saves.count == 1 }
+        try await pollUntil { window.preview.token == opened + 2 }
+        #expect(window.preview.requested == 2)
+    }
+
+    @Test func aRowLeftWhileItsFieldsOpenNeverTakesThePageBack() async throws {
+        let fixture = try await Fixture()
+        let window = fixture.model.cardWindow
+        window.displayedCard = { window.shown?.card }  // No WebKit here: the shown card counts as on screen.
+        let hold = ResolverHold()
+        defer { hold.release() }
+        window.preview.resolver = { await hold.wait(); return nil }
+        fixture.select([0])
+        try await pollUntil { fixture.inspector.noteActionTarget() != nil }
+        window.open()
+        let gate = HeldFieldStart()
+        fixture.page.beforeOpen = { runtime in try await gate.wait(runtime) }
+        try await fixture.withHeldStarts([gate]) {
+            window.step(by: 1)
+            try await pollUntil { gate.runtime != nil }
+            #expect(window.preview.requested == 2 && window.shown?.card == 2)
+            fixture.page.beforeOpen = nil
+            window.step(by: 1)
+            try await pollUntil { window.preview.requested == 3 }
+            let before = window.preview.token
+            gate.release()
+            try await pollUntil { window.shown?.card == 3 && fixture.inspector.noteActionTarget() != nil }
+            #expect(window.preview.requested == 3 && window.preview.token == before,
+                    "row 2's late page and its save ask for nothing")
+        }
+    }
+
+    @Test func aSaveOfTheShownNoteAfterTheSelectionLeftItStillRendersIt() async throws {
+        let fixture = try await Fixture()
+        let window = fixture.model.cardWindow
+        window.displayedCard = { window.shown?.card }  // No WebKit here: the shown card counts as on screen.
+        let hold = ResolverHold()
+        defer { hold.release() }
+        window.preview.resolver = { await hold.wait(); return nil }
+        fixture.select([0])
+        try await pollUntil { fixture.inspector.noteActionTarget() != nil }
+        window.open()
+        let opened = window.preview.token
+        let runtime = try #require(fixture.runtime)
+        try await runtime.type(0, "edited")
+        fixture.select([1, 2])  // Several rows: the window keeps card 1; the inspector saves note 10 as it leaves it.
+        try await pollUntil { fixture.backend.saves.count == 1 && fixture.inspector.content == .several }
+        try await pollUntil { window.preview.token == opened + 1 }
+        #expect(window.shown?.card == 1 && window.preview.requested == 1)
+    }
+
+    @Test func aRenderWithNoMediaFolderFailsAndIsTriedAgain() async throws {
+        let fixture = try await Fixture()
+        let window = fixture.model.cardWindow
+        window.displayedCard = { window.shown?.card }  // No WebKit here: the shown card counts as on screen.
+        fixture.select([0])
+        try await pollUntil { fixture.inspector.noteActionTarget() != nil }
+        window.open()  // The test's resolver gives no media folder.
+        try await pollUntil { window.preview.failed && window.preview.showing == 0 }
+        let failed = window.preview.token
+        window.retryIfFailed()
+        #expect(window.preview.token == failed + 1, "the window coming forward tries again")
+    }
+
+    @Test func aRenderAheadGoesBackToTheNamedCardWhenTheSelectionStopsBeingOneRow() async throws {
+        let fixture = try await Fixture()
+        let window = fixture.model.cardWindow
+        window.displayedCard = { window.shown?.card }  // No WebKit here: the shown card counts as on screen.
+        let hold = ResolverHold()
+        defer { hold.release() }
+        window.preview.resolver = { await hold.wait(); return nil }
+        fixture.select([0])
+        try await pollUntil { fixture.inspector.noteActionTarget() != nil }
+        window.open()
+        fixture.backend.holdReads = true
+        fixture.select([1])
+        try await pollUntil { window.preview.requested == 2 }
+        fixture.select([1, 2])
+        try await pollUntil { window.preview.requested == 1 }
+        #expect(window.shown?.card == 1, "the page shows the card the title names")
+        fixture.backend.holdReads = false
+        fixture.backend.releaseReads()
+        try await pollUntil { fixture.inspector.content == .several }
+        #expect(window.shown?.card == 1 && window.preview.requested == 1)
+    }
+
+    @Test func aCardRenderedAheadRendersAgainWhenItChangesElsewhere() async throws {
+        let fixture = try await Fixture()
+        let window = fixture.model.cardWindow
+        window.displayedCard = { window.shown?.card }  // No WebKit here: the shown card counts as on screen.
+        let hold = ResolverHold()
+        defer { hold.release() }
+        window.preview.resolver = { await hold.wait(); return nil }
+        fixture.select([0])
+        try await pollUntil { fixture.inspector.noteActionTarget() != nil }
+        window.open()
+        fixture.backend.holdReads = true
+        fixture.select([1])
+        try await pollUntil { window.preview.requested == 2 }
+        let ahead = window.preview.token
+        window.changesCommitted(Self.cardChanged(5, note: 50))
+        #expect(window.preview.token == ahead, "another card's change leaves it")
+        window.changesCommitted(Self.cardChanged(2, note: 20))
+        #expect(window.preview.token == ahead + 1 && window.preview.requested == 2)
+        fixture.backend.holdReads = false
+        fixture.backend.releaseReads()
+        try await pollUntil { window.shown?.card == 2 }
+    }
+
+    private static func cardChanged(_ card: Int64, note: Int64) -> ChangeSet {
+        ChangeSet(wholeCollection: false, source: .userUndoable,
+                  cards: [ChangeSet.Card(id: card, noteID: note, change: .updated, memoryStateOnly: false)], notes: [], notetypes: [],
+                  decks: [], deckConfigs: [], configKeys: [], tags: [], revlogAdded: [], revlogRemoved: [], mediaAdded: [],
+                  mediaRemoved: [], skippedIncomingCards: [], skippedIncomingNotes: [], skippedIncomingDecks: [], collectionRow: false)
+    }
+
+    @Test func notesModeRendersOnceTheInspectorNamesTheCard() async throws {
+        let fixture = try await Fixture(mode: .notes)
+        let window = fixture.model.cardWindow
+        window.displayedCard = { window.shown?.card }  // No WebKit here: the shown card counts as on screen.
+        fixture.select([0])
+        try await pollUntil { fixture.inspector.note?.card != nil }
+        window.open()
+        let first = try #require(window.preview.requested)
+        fixture.backend.holdReads = true
+        window.step(by: 1)
+        try await pollUntil { fixture.backend.heldReads > 0 }
+        #expect(window.preview.requested == first, "a note row names no card before the inspector reads it")
+        fixture.backend.holdReads = false
+        fixture.backend.releaseReads()
+        try await pollUntil { window.preview.requested != first && window.shown?.card == window.preview.requested }
+    }
+
     @Test func aRowThatCannotBeShownSaysSoAndTheNextRowRecovers() async throws {
         let fixture = try await Fixture()
         let window = fixture.model.cardWindow
@@ -160,6 +324,13 @@ import Testing
         window.close()
         #expect(window.zoom.percent == 100, "the size is kept only while the window is open")
     }
+}
+
+/// Keeps the preview's renders on their way until the test ends.
+@MainActor private final class ResolverHold {
+    private var released = false
+    func wait() async { while !released { try? await Task.sleep(for: .milliseconds(5)) } }
+    func release() { released = true }
 }
 
 /// The card the test says is on screen (no WebKit in these tests).

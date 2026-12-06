@@ -257,12 +257,13 @@ public final class BrowseModel {
         self.inspector = inspector
         let cardWindow = BrowseCardWindow(results: results, inspector: inspector, commands: commands)
         self.cardWindow = cardWindow
-        inspector.cardShown = { [weak cardWindow] note, render in
+        inspector.cardShown = { [weak cardWindow] note, render, current in
             guard let cardWindow else { return }
-            if let note { cardWindow.follow(note, render: render) } else { cardWindow.rowUnavailable() }
+            if let note { cardWindow.follow(note, render: render, current: current) } else { cardWindow.rowUnavailable() }
         }
-        results.selectionObserver = { [weak commands, weak inspector] in
+        results.selectionObserver = { [weak commands, weak inspector, weak cardWindow] in
             commands?.selectionChanged()
+            cardWindow?.selectionChanged()
             inspector?.selectionChanged()
         }
         commands.editNote = { [weak inspector] in inspector?.editNote() }
@@ -813,6 +814,7 @@ public final class BrowseModel {
             results.runAgain()
         }
         inspector.changesCommitted(changes, seq: seq)
+        cardWindow.changesCommitted(changes)
         // The selection's counts (suspended, buried, note types) may have changed.
         if changes.wholeCollection || !changes.cards.isEmpty || !changes.notes.isEmpty { commands.rowsChanged() }
         // Saved searches and flag names are config keys (K7, K8).

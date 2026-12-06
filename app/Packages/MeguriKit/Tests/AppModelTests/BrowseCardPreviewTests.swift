@@ -69,6 +69,26 @@ import AppKit
         }
     }
 
+    @Test func playKeepsTheLastCardsStateUntilTheNextCardIsOnScreen() async throws {
+        let pendingB = PreviewRenderHold()
+        try await withSettledA(holds: [pendingB]) { preview in
+            preview.render = { id in
+                if id == 8 { try await pendingB.wait() }
+                guard id == 7 else { return Self.payload(id) }
+                return CardPayload(cardID: id, question: "Front \(id)", answer: "Back \(id)", questionAudio: [.sound(name: "a.mp3")],
+                                   audioPolicy: .init(autoplay: false, interrupt: true, replayQuestion: false))
+            }
+            preview.show(card: 7)  // A save: A again, now with a sound.
+            try await until { preview.hasAudio && preview.showing == 0 }
+            preview.show(card: 8)
+            try await until { pendingB.entered }
+            #expect(preview.hasAudio, "hasAudio holds until card 8 commits")
+            pendingB.release()
+            try await shown(preview, card: 8, side: .question)
+            #expect(!preview.hasAudio, "B has no sound")
+        }
+    }
+
     private static func payload(_ id: Int64) -> CardPayload {
         CardPayload(cardID: id, question: "Front \(id)", answer: "Back \(id)",
                     audioPolicy: .init(autoplay: false, interrupt: true, replayQuestion: false))

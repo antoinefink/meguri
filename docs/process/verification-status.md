@@ -11,6 +11,15 @@ An agent review, two Codex cleanroom reviews (`cleanroom/20261206T145921Z-69676`
 fixed or verified. The iPad and the opened Duo were not run. The model is
 unchanged, so its Swift tests were not rerun.
 
+**2026-12-06 PR #314 Card Preview instant stepping:** In Cards mode, the
+Mac Card Preview window renders the next row's card as soon as Next or
+Previous changes the selection. Play stays before Front | Back, dimmed
+without sound. 60 focused Swift cases passed
+(`swift-test/20261206T193206Z-51026`), and the Mac UI journey passed in
+light and dark (`ui-test/20261206T193306Z-54251`). Antoine still needs to
+check the speed on his own collection. See the
+[review log](review-log/card-preview-instant-20261206.md).
+
 **2026-12-06 PR #309 Browse scroll read-ahead:** The Mac Browse table
 reports the rows it shows as it scrolls. The model reads three pages ahead
 in the direction of the scroll. 69 Browse model tests passed
