@@ -166,7 +166,13 @@ pub(crate) fn insert(c: &Connection,id: &str,point: &Point,media: &BTreeMap<Stri
     let bytes=sqlite_size(point.bytes)?;
     c.execute("INSERT INTO backup_points VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![id,p.id,p.created_at,p.kind,point.payload,bytes,point.digest,epoch])?;
     let mut q=c.prepare("INSERT INTO backup_media VALUES(?1,?2,?3,?4)")?;
-    for (name,content) in media {q.execute(params![id,p.id,name,content.blob])?;}
+    let retention=c.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0))? >= 7;
+    for (name,content) in media {
+        q.execute(params![id,p.id,name,content.blob])?;
+        if retention {
+            c.execute("UPDATE media_blobs SET retired_at=NULL WHERE account_id=?1 AND blob=?2 AND retired_at IS NOT NULL",params![id,content.blob])?;
+        }
+    }
     Ok(())
 }
 pub(crate) fn clear(c: &Connection,id: &str) -> Result<()> {
@@ -333,7 +339,7 @@ impl DataRoot {
         self.check_initialized()?;
         let mut c=super::open(self.database(),false)?;
         let version:i64=c.pragma_query_value(None,"user_version",|r|r.get(0))?;
-        if version==6 {return Ok(());}
+        if matches!(version,6|7) {return Ok(());}
         if version!=5 {return Err(unavailable());}
         let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute_batch(MIGRATION)?;

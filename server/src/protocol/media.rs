@@ -14,10 +14,17 @@ fn response(value:&impl Serialize)->Result<Response> {
 pub(crate) const METHODS:&[&str]=&["begin","mediaChanges","uploadChanges","downloadFiles","mediaSanity"];
 pub(crate) async fn handle(service:Arc<Service>,authority:NativeAuthority,method:&str,body:&mut Body)->Result<Response> {
     if method=="uploadChanges" {
+        let gate=service.publication_barrier(&authority).await?;
+        let work=gate.media_work().await;
         let id=authority.account_id().to_owned(); let budget=service.temp.clone();
         let directory=service.collection_staging(authority.clone(),move |root|root.media_directory(&id)).await?;
-        let changes=framing::receive(service.clone(),body,move |reader,limit|archive::receive_in(reader,limit,directory,budget)).await?;
-        return response(&media::upload(service,authority,changes).await?);
+        let receiving=work.clone();
+        let changes=framing::receive(service.clone(),body,move |reader,limit| {
+            let _work=receiving;
+            archive::receive_in(reader,limit,directory,budget)
+        }).await?;
+        service.pause("media_upload_prepared").await;
+        return response(&media::upload(service,authority,changes,work).await?);
     }
     // These small request schemas have their own bound. Upload ZIP bytes never
     // enter a JSON Vec or the browser's 8 MiB body path.
@@ -47,6 +54,8 @@ pub(crate) async fn handle(service:Arc<Service>,authority:NativeAuthority,method
             let request:Files=framing::json(&bytes)?;
             if request.files.len()>25 {return Err(Error::new("invalid_request"));}
             for n in &request.files {media::name(n)?;}
+            let gate=service.publication_barrier(&authority).await?;
+            let work=gate.media_work().await;
             let account=id.clone();
             let requested=service.publish(authority,move |c| {
                 let mut result=Vec::with_capacity(request.files.len());
@@ -58,10 +67,13 @@ pub(crate) async fn handle(service:Arc<Service>,authority:NativeAuthority,method
             }).await?;
             service.pause("media_download_pinned").await;
             let root=service.metadata.owner(); let budget=service.temp.clone();
-            let output=tokio::task::spawn_blocking(move ||archive::download(&root,&account,budget,requested)).await.map_err(|_|Error::new("storage_unavailable"))??;
+            let output=tokio::task::spawn_blocking(move || {
+                let output=archive::download(&root,&account,budget,requested)?;
+                Ok::<_,Error>((output,work))
+            }).await.map_err(|_|Error::new("storage_unavailable"))??;
             #[cfg(feature="test-hooks")]
             service.pause("media_download_opened").await;
-            framing::file_download(service,output.file.try_clone()?,output)
+            framing::file_download(service,output.0.file.try_clone()?,output)
         },
         _=>Err(Error::new("route_not_found")),
     }

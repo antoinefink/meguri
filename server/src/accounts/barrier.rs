@@ -17,6 +17,7 @@ pub struct PublicationBarrier {
     // History snapshots exclude only restores, not ordinary daily capture.
     restore: Arc<RwLock<()>>,
     round: Mutex<Option<Arc<dyn RoundRetirer>>>,
+    media: Arc<RwLock<()>>,
     // MCP collection jobs queue here before touching the publication lock.
     mcp: Arc<AsyncMutex<()>>,
     // Only browser collection writes and sign-out use this lease. Browse takes
@@ -30,7 +31,21 @@ pub struct PublicationBarrier {
     #[cfg(feature = "test-hooks")]
     waiting: tokio::sync::Semaphore,
 }
+/// Shared byte-work ownership retains the weak registry's account gate too.
+/// Clone into every blocking stage before awaiting it, including cancellation.
+pub(crate) struct MediaWork {
+    _gate: Arc<PublicationBarrier>,
+    _read: OwnedRwLockReadGuard<()>,
+}
 impl PublicationBarrier {
+    pub(crate) async fn media_work(self: &Arc<Self>) -> Arc<MediaWork> {
+        let read = self.media.clone().read_owned().await;
+        Arc::new(MediaWork { _gate:self.clone(), _read:read })
+    }
+    pub(crate) fn try_media_cleanup(&self) -> Option<OwnedRwLockWriteGuard<()>> {
+        self.media.clone().try_write_owned().ok()
+    }
+
     pub(crate) fn try_browser_commit(&self) -> Option<OwnedMutexGuard<()>> {
         self.browser_commit.clone().try_lock_owned().ok()
     }
@@ -168,6 +183,7 @@ impl Barriers {
             backup: Arc::new(AsyncMutex::new(())),
             restore: Arc::new(RwLock::new(())),
             round: Mutex::new(None),
+            media: Arc::new(RwLock::new(())),
             mcp: Arc::new(AsyncMutex::new(())),
             browser_commit: Arc::new(AsyncMutex::new(())),
             #[cfg(feature = "test-hooks")]
