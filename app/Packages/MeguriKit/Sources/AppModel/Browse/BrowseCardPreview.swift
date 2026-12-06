@@ -17,9 +17,13 @@ public final class BrowseCardPreview {
     public private(set) var card: Int64?
     /// A selected card can be retried even before its first presentation commits.
     public var hasRequestedCard: Bool { requestedCard != nil }
+    /// The card last asked for, shown or still rendering.
+    var requested: Int64? { requestedCard }
     /// The last render failed (a template error, a missing card).
     public private(set) var failed = false
     /// The card shown has sounds: the preview's header offers to play them.
+    /// It keeps the last card's answer until the next card's question is on
+    /// screen, so stepping between cards never blinks the Play button.
     public private(set) var hasAudio = false
     /// A text input inside the card has the focus, or an input method is
     /// composing there: the card's own keys are left to it (N21.12).
@@ -73,7 +77,7 @@ public final class BrowseCardPreview {
         failed = false
         token &+= 1
         let token = token
-        if requestedCard != id { side = .question; hasAudio = false; pair?.pauseAudio() }
+        if requestedCard != id { side = .question; pair?.pauseAudio() }
         requestedCard = id
         showing += 1
         let previous = presentation
@@ -154,6 +158,8 @@ public final class BrowseCardPreview {
         guard token == self.token else { return }
         side = displayedSide
         failed = true
+        // The card asked for never showed: the sounds of the card before are not its own.
+        if card != requestedCard { hasAudio = false }
         pair?.pauseAudio()
     }
 

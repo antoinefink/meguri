@@ -261,8 +261,9 @@ public final class BrowseModel {
             guard let cardWindow else { return }
             if let note { cardWindow.follow(note, render: render) } else { cardWindow.rowUnavailable() }
         }
-        results.selectionObserver = { [weak commands, weak inspector] in
+        results.selectionObserver = { [weak commands, weak inspector, weak cardWindow] in
             commands?.selectionChanged()
+            cardWindow?.selectionChanged()
             inspector?.selectionChanged()
         }
         commands.editNote = { [weak inspector] in inspector?.editNote() }

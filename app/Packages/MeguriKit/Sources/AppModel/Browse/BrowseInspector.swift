@@ -321,7 +321,7 @@ public final class BrowseInspector {
             // A hold a save or a reload owns is theirs to release.
             if saving == nil, let runtime = note.runtime, runtime.editable, runtime.held { try? await runtime.release() }
             show(.note)
-            if !preview.hasCommittedAndRequested(card: note.card?.id) { showPreview() } else { cardShown(note, false) }
+            if !preview.hasCommittedAndRequested(card: note.card?.id) { showPreview(changed: false) } else { cardShown(note, false) }
             return
         }
         // The reads (pure, so the save cannot change what they read of
@@ -332,7 +332,7 @@ public final class BrowseInspector {
         guard await leaveNote(epoch: epoch), self.epoch == epoch, turn == wanted else { return }
         guard let loaded else { return show(.unavailable) }
         shownMode = mode
-        await mount(loaded, for: binding, epoch: epoch)
+        await mount(loaded, for: binding, epoch: epoch, reloaded: false)
     }
 
     private struct Loaded {
@@ -359,7 +359,9 @@ public final class BrowseInspector {
 
     /// Opens `loaded` in the parked page (or a new one); the page is the
     /// round 5 editor's, so the fields show as Add and Edit Note show them.
-    private func mount(_ loaded: Loaded, for selection: ShownSelection, epoch: UInt64) async {
+    /// `reloaded`: the same note, read again after a change elsewhere, so its
+    /// card renders again even where it already shows.
+    private func mount(_ loaded: Loaded, for selection: ShownSelection, epoch: UInt64, reloaded: Bool) async {
         let deck = loaded.cards.indices.contains(loaded.cardIndex) ? deckEntry(loaded.cards[loaded.cardIndex].deckId) : nil
         let draft: NoteEditorDraft
         do {
@@ -416,21 +418,27 @@ public final class BrowseInspector {
         note = shown
         shownFor = selection
         show(.note)
+        // The Card Preview window names and renders the card now, without
+        // waiting for the fields' page (only the pane's own preview waits, V17).
+        if !reloaded { cardShown(shown, false) }
         do { try await runtime?.start() } catch {
             guard self.epoch == epoch, note === shown else { return }
             shown.error = String(describing: error)
         }
         guard self.epoch == epoch, note === shown else { return }
         openingFields = false
-        showPreview()
+        showPreview(changed: reloaded)
         // A change that arrived while the page opened.
         if reloadWanted || cardsWanted { handleHeldChanges() }
     }
 
-    private func showPreview() {
+    /// `changed`: the note may differ from what the Card Preview window last
+    /// rendered (a save, a reload), so it renders again; otherwise it renders
+    /// only a card it has not asked for yet.
+    private func showPreview(changed: Bool = true) {
         guard let note, let card = note.card?.id else { return preview.clear() }
         preview.show(card: card)
-        cardShown(note, true)
+        cardShown(note, changed)
     }
 
     /// Before another note shows, nothing does, or the pane hides: the
@@ -701,7 +709,7 @@ public final class BrowseInspector {
     public func showCard(_ index: Int) {
         guard let note, note.cards.indices.contains(index), index != note.cardIndex else { return }
         note.cardIndex = index
-        showPreview()
+        showPreview(changed: false)
         followCardInfo()
     }
 
@@ -802,7 +810,7 @@ public final class BrowseInspector {
                     note.runtime = nil
                     openingFields = false
                     self.note = nil
-                    await mount(loaded, for: selection, epoch: epoch)
+                    await mount(loaded, for: selection, epoch: epoch, reloaded: true)
                 } else {
                     try? await runtime.release()
                 }

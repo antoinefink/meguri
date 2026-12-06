@@ -56,6 +56,49 @@ import Testing
         #expect(results.selection == [4])
     }
 
+    @Test func nextRendersTheNewRowsCardBeforeTheInspectorOpensItsNoteAndOnlyOnce() async throws {
+        let fixture = try await Fixture()
+        let window = fixture.model.cardWindow
+        window.displayedCard = { window.shown?.card }  // No WebKit here: the shown card counts as on screen.
+        let renders = RenderCount()
+        // No pair without a resolver: each render that starts asks for one, then stops.
+        window.preview.resolver = { renders.count += 1; return nil }
+        fixture.select([0])
+        try await pollUntil { fixture.inspector.note?.card?.id == 1 }
+        window.open()
+        try await pollUntil { renders.count == 1 }
+
+        fixture.backend.holdReads = true
+        window.step(by: 1)
+        try await pollUntil { window.preview.requested == 2 && renders.count == 2 }
+        try await pollUntil { fixture.backend.heldReads > 0 }
+        #expect(fixture.inspector.note?.card?.id == 1 && window.shown?.card == 1,
+                "the card renders while the inspector still reads the new row's note")
+        #expect(window.position?.index == 1, "the subtitle's place names the new row at once")
+
+        fixture.backend.holdReads = false
+        fixture.backend.releaseReads()
+        // The fields' page has opened and the pane's preview was asked for (the inspector's last call).
+        try await pollUntil { window.shown?.card == 2 && fixture.inspector.noteActionTarget() != nil }
+        #expect(renders.count == 2, "the inspector naming the card it already renders starts no second render")
+
+        // A save of the shown note still renders it again.
+        fixture.inspector.cardShown(try #require(fixture.inspector.note), true)
+        try await pollUntil { renders.count == 3 }
+    }
+
+    @Test func notesModeRendersOnceTheInspectorNamesTheCard() async throws {
+        let fixture = try await Fixture(mode: .notes)
+        let window = fixture.model.cardWindow
+        window.displayedCard = { window.shown?.card }  // No WebKit here: the shown card counts as on screen.
+        fixture.select([0])
+        try await pollUntil { fixture.inspector.note?.card != nil }
+        window.open()
+        let first = window.preview.requested
+        window.step(by: 1)
+        try await pollUntil { window.preview.requested != first && window.shown?.card == window.preview.requested }
+    }
+
     @Test func aRowThatCannotBeShownSaysSoAndTheNextRowRecovers() async throws {
         let fixture = try await Fixture()
         let window = fixture.model.cardWindow
@@ -160,6 +203,11 @@ import Testing
         window.close()
         #expect(window.zoom.percent == 100, "the size is kept only while the window is open")
     }
+}
+
+/// How many renders reached the page pair.
+@MainActor private final class RenderCount {
+    var count = 0
 }
 
 /// The card the test says is on screen (no WebKit in these tests).

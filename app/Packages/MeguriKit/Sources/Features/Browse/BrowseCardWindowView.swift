@@ -239,8 +239,9 @@ enum BrowseCardWindowMetrics {
 
 /// The window's content (N21.12): the card as review renders it, the whole
 /// window below the toolbar; Previous and Next before the title, then
-/// Front | Back, Play when the side has sound, the note's other cards in
-/// Notes mode, and More.
+/// Play (always there, dimmed when the card has no sound, so stepping never
+/// moves the controls), Front | Back, the note's other cards in Notes mode,
+/// and More.
 struct BrowseCardWindowContent: View {
     let model: BrowseModel
     @Environment(\.colorScheme) private var colorScheme
@@ -258,9 +259,9 @@ struct BrowseCardWindowContent: View {
             .toolbar {
                 ToolbarItem(placement: .navigation) { steps }
                 ToolbarItemGroup(placement: .primaryAction) {
+                    play
                     BrowsePreviewSidePicker(preview: window.preview, place: "browse.cardWindow")
                         .disabled(window.unavailable)
-                    if window.preview.hasAudio, !window.unavailable { play }
                     if siblings { siblingButton }
                     more
                 }
@@ -294,7 +295,8 @@ struct BrowseCardWindowContent: View {
         guard let shown = window.shown else { return "" }
         var parts = [BrowseCardWindowText.card(template: shown.template, ord: shown.ord, locale: locale)]
         if let deck = shown.deck { parts.append(deck.components(separatedBy: "::").joined(separator: " › ")) }
-        if window.followsSelection, let position = window.position {
+        // The selection's place shows even while its card renders, so it never blinks.
+        if let position = window.position {
             parts.append(BrowseCardWindowText.position(position.index, of: position.count, locale: locale))
         }
         return parts.joined(separator: " · ")
@@ -323,6 +325,7 @@ struct BrowseCardWindowContent: View {
         Button { window.preview.replay() } label: {
             Label { Text("browse.inspector.preview.play", bundle: .module) } icon: { Image(systemName: "speaker.wave.2") }
         }
+        .disabled(!window.preview.hasAudio || window.unavailable)
         .help(Text("browse.cardWindow.play.help", bundle: .module))
         .accessibilityIdentifier("browse.cardWindow.play")
     }

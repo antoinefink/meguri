@@ -107,6 +107,7 @@ public final class BrowseCardWindow {
         isOpen = false
         shown = nil
         unavailable = false
+        selectionRead?.cancel(); selectionRead = nil
         zoom = CardZoom()
         preview.close()
         preview.setZoom(zoom)
@@ -125,12 +126,29 @@ public final class BrowseCardWindow {
                          template: note.notetype.kind == 1 ? nil : note.notetype.templates.first { $0.ord == card.ord }?.name,
                          ord: card.ord, deck: inspector.decks.first { $0.id == card.deckId }?.fullName,
                          cardIndex: note.cardIndex, cardCount: note.cards.count)
-        let changed = shown?.card != card.id
         if shown != next { shown = next }
         unavailable = false
         preview.setZoom(zoom)
-        if render || changed { preview.show(card: card.id) }
+        // The selection's own render (`selectionChanged`) may already be under way.
+        if render || preview.requested != card.id { preview.show(card: card.id) }
     }
+
+    /// Browse's selection changed. In Cards mode the row names its card, so
+    /// the window renders it now, before the inspector has saved the note it
+    /// leaves and opened the new one's fields; `follow` then names it.
+    /// Previous and Next feel instant, as Quick Look's arrows do.
+    func selectionChanged() {
+        selectionRead?.cancel(); selectionRead = nil
+        guard isOpen, results.list?.mode == .cards, results.selection.count == 1, let index = results.selection.first else { return }
+        let selection = results.selection
+        selectionRead = Task { [weak self] in
+            guard let self, let ids = await results.rowIDs(at: index), let card = ids.card, !Task.isCancelled,
+                  isOpen, results.selection == selection, preview.requested != card else { return }
+            preview.setZoom(zoom)
+            preview.show(card: card)
+        }
+    }
+    @ObservationIgnored private var selectionRead: Task<Void, Never>?
 
     /// The one selected row could not be shown.
     func rowUnavailable() {
