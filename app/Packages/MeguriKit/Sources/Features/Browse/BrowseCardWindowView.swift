@@ -111,7 +111,7 @@ private final class CardPreviewKeyWindow: NSWindow {
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, ownsPlainKeys,
-           event.modifierFlags.intersection([.command, .control, .option]).isEmpty, plainKey(event) {
+           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty, plainKey(event) {
             return
         }
         super.sendEvent(event)
@@ -180,7 +180,8 @@ struct BrowseCardWindowActions {
     func editNote() {
         guard window.followsSelection, model.inspector.canEditNote else { return }
         bringBrowseForward()
-        // The field takes the focus, not the table (no table focus request here).
+        // The fields are on the Note tab; the field takes the focus, not the table.
+        model.inspector.tab = .note
         model.inspector.editNote()
     }
 
@@ -207,9 +208,10 @@ struct BrowseCardWindowActions {
     }
 
     private func bringBrowseForward() {
+        // The workspace may have been closed while this window stayed open.
+        if let main = Self.mainWindow { main.makeKeyAndOrderFront(nil) } else { window.openWorkspace() }
         window.showBrowse()
         model.results.revealCurrentRow()
-        Self.mainWindow?.makeKeyAndOrderFront(nil)
     }
 
     func perform(_ command: BrowseCommand) { window.perform(command) }
@@ -271,7 +273,7 @@ struct BrowseCardWindowContent: View {
     }
 
     @ViewBuilder private var card: some View {
-        if window.unavailable {
+        if window.unavailable || (window.preview.failed && window.preview.card != window.shown?.card) {
             ContentUnavailableView {
                 Label { Text("browse.cardWindow.unavailable", bundle: .module) } icon: { Image(systemName: "rectangle.slash") }
             } description: {

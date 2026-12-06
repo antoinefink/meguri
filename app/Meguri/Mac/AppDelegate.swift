@@ -28,13 +28,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// A click on the Dock icon (or opening the app again) with the workspace
-    /// closed opens it, including when only the standalone Add window remains.
+    /// closed opens it, including when only the standalone Add or Card Preview window remains.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         let visibleWindows = sender.windows.filter(\.isVisible)
         // Match only Add: a visible workspace, Settings or system sheet keeps
         // AppKit's existing reopen behavior.
+        // The Card Preview window (N21.12) needs the workspace too.
         let onlyAddIsVisible = !visibleWindows.isEmpty && visibleWindows.allSatisfy {
-            $0.identifier?.rawValue == "editor.add.window"
+            ["editor.add.window", "browse.cardWindow.window"].contains($0.identifier?.rawValue)
         }
         guard !hasVisibleWindows || onlyAddIsVisible,
               let openMainWindow = Self.openMainWindow else { return true }

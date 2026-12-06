@@ -289,10 +289,12 @@ struct NativeCommandContext {
     }
 
     /// N21.12: View › Show Card Preview, while Browse shows one row or the window is open.
-    var browseCardWindow: BrowseCardWindow? { browseInspector == nil ? nil : collection.browse.cardWindow }
+    var browseCardWindow: BrowseCardWindow? {
+        browseInspector != nil || collection.browse.cardWindow.isOpen ? collection.browse.cardWindow : nil
+    }
     var canToggleCardPreview: Bool {
         guard let window = browseCardWindow else { return false }
-        return window.isOpen || collection.browse.results.selection.count == 1
+        return window.isOpen || (browseInspector != nil && collection.browse.results.selection.count == 1)
     }
 
     /// V13: View › Card Info (⌥⌘I) shows the inspector with Info selected.

@@ -31,7 +31,8 @@ final class MacBrowseCardWindowTests: XCTestCase {
         let window = app.windows.matching(identifier: "browse.cardWindow.window").firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 10), "the Card Preview window opens")
         XCTAssertEqual(app.windows.matching(identifier: "browse.cardWindow.window").count, 1)
-        let card = element(window, "browse.cardWindow.card")
+        // The card page keeps its own identifiers: the rendered card is the window's web view.
+        let card = window.webViews.firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 10), "the card shows")
         let side = element(window, "browse.cardWindow.preview.side")
         XCTAssertTrue(side.waitForExistence(timeout: 10))
@@ -49,10 +50,14 @@ final class MacBrowseCardWindowTests: XCTestCase {
         sleep(1)
         capture(window, "card-window-back-\(appearance)")
 
-        // Next moves Browse's selection; the window follows, on Front again.
+        // Next moves Browse's selection; the window follows with the next card's text, on Front again.
+        let firstText = cardText(card)
+        XCTAssertFalse(firstText.isEmpty, "the card's text is readable")
         try app.bringToFront(bundleIdentifier: bundle)
         element(window, "browse.cardWindow.next").click()
         XCTAssertTrue(waitUntil { rows.element(boundBy: 1).isSelected }, "Next selects the next row")
+        XCTAssertTrue(waitUntil { let text = self.cardText(card); return !text.isEmpty && text != firstText },
+                      "the window shows the next card")
         XCTAssertTrue(waitUntil { self.selected(side, "Front") }, "the next card starts on Front")
         XCTAssertTrue(element(window, "browse.cardWindow.previous").isEnabled)
         // → and ← step too.
@@ -90,7 +95,7 @@ final class MacBrowseCardWindowTests: XCTestCase {
         try app.bringToFront(bundleIdentifier: bundle)
         app.typeKey(" ", modifierFlags: [])
         XCTAssertTrue(window.waitForExistence(timeout: 10), "Space in the table opens it again")
-        XCTAssertTrue(element(window, "browse.cardWindow.card").waitForExistence(timeout: 10), "the card shows again")
+        XCTAssertTrue(window.webViews.firstMatch.waitForExistence(timeout: 10), "the card shows again")
 
         // ⌘W closes the window; the main window stays.
         try app.bringToFront(bundleIdentifier: bundle)
@@ -120,10 +125,15 @@ final class MacBrowseCardWindowTests: XCTestCase {
         return (app, bundle)
     }
 
+    /// The rendered card's text, as WebKit's accessibility reports it.
+    private func cardText(_ card: XCUIElement) -> String {
+        card.staticTexts.allElementsBoundByIndex.prefix(4).compactMap { $0.value as? String }.joined(separator: " | ")
+    }
+
     /// The segmented control's segment named `name` is the selected one.
     private func selected(_ picker: XCUIElement, _ name: String) -> Bool {
         let segment = picker.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR title == %@", name, name)).firstMatch
-        return segment.exists && segment.isSelected
+        return segment.exists && (segment.isSelected || (segment.value as? Int) == 1)
     }
 
     private func capture(_ window: XCUIElement, _ name: String) {

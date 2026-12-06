@@ -49,6 +49,8 @@ public final class BrowseCardWindow {
 
     /// Show in Browse: the main window shows Browse (set by the shell).
     @ObservationIgnored public var showBrowse: @MainActor () -> Void = {}
+    /// Opens the workspace window when it was closed (set by the Mac shell).
+    @ObservationIgnored public var openWorkspace: @MainActor () -> Void = {}
     /// The main window takes Browse commands now: no review, no sheet (set
     /// by the shell, as the menu bar's Browse items check).
     @ObservationIgnored public var actionsAvailable: @MainActor () -> Bool = { true }
@@ -57,10 +59,14 @@ public final class BrowseCardWindow {
     @ObservationIgnored private let inspector: BrowseInspector
     @ObservationIgnored private let commands: BrowseCommands
 
+    /// The card whose question the window's page has on screen (tests replace it).
+    @ObservationIgnored var displayedCard: @MainActor () -> Int64? = { nil }
+
     init(results: BrowseResults, inspector: BrowseInspector, commands: BrowseCommands) {
         self.results = results
         self.inspector = inspector
         self.commands = commands
+        displayedCard = { [preview] in preview.card }
     }
 
     // MARK: Opening and closing
@@ -143,17 +149,20 @@ public final class BrowseCardWindow {
     /// The inspector's own admission of note actions (its binding to the
     /// selection), for the card the window shows.
     private var actionTarget: BrowseInspector.NoteActionTarget? {
-        guard let shown, !unavailable, actionsAvailable(), let target = inspector.noteActionTarget(),
-              inspector.note?.card?.id == shown.card else { return nil }
+        // The card on screen is the one named: a card still rendering lends nothing.
+        guard let shown, !unavailable, displayedCard() == shown.card, actionsAvailable(),
+              let target = inspector.noteActionTarget(), inspector.note?.card?.id == shown.card else { return nil }
         return target
     }
 
     /// A card command (Flag, Suspend, Bury and their undoing) can run on the
-    /// window's card: the inspector admits it for that card (a sibling shown
-    /// in Cards mode is refused) and the commands allow it.
+    /// window's card: the inspector admits it, and in Cards mode only while the
+    /// window shows the selected row's own card, never a sibling chosen with
+    /// "Card <i> of <k>" (the commands act on the selected rows).
     public func canPerform(_ command: BrowseCommand) -> Bool {
-        guard let target = actionTarget else { return false }
-        return inspector.admitsNoteAction(command, on: target) && commands.state(command, on: target.target).enabled
+        guard let target = actionTarget, inspector.admitsNoteAction(command, on: target),
+              inspector.admitsNoteAction(.suspend, on: target) else { return false }
+        return commands.state(command, on: target.target).enabled
     }
 
     /// Whether a command of a pair (Suspend or Unsuspend) applies to the window's card.
