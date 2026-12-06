@@ -315,6 +315,7 @@ struct SettingsCollectionFilesSection: View {
             Text("Export saves all decks, cards, review history and media in one file.", bundle: .module)
                 .accessibilityIdentifier("settings.root.exportCollection.detail")
         }
+        if let collection { CheckMediaSection(model: collection.mediaMaintenance) }
     }
 
 }

@@ -1,5 +1,6 @@
 //! Meguri's flat media store and independent journal (media/media-journal).
 mod case_fold;
+mod bound_directory;
 mod cloud;
 pub use cloud::{CloudInstall, CloudMoveEvidence};
 mod check_report;
@@ -8,6 +9,7 @@ pub mod export;
 mod feed;
 mod folder;
 mod inventory;
+mod local_check;
 mod journal_db;
 mod staging;
 mod status;
@@ -24,6 +26,7 @@ pub use status::recorded_sizes;
 
 pub use check_report::MediaCheckReport;
 pub use inventory::{InventoryFile, MediaInventory, UnsupportedMedia};
+pub use local_check::{LocalMediaFile, LocalMediaHold, LocalMediaInspection, LocalMediaMoveGuard};
 pub use journal_db::{MediaEntry, MediaSyncState, PendingChange, TrackedMediaName};
 use meguri_model::{clock::Clock, rng::RandomSource};
 use rusqlite::Connection;
@@ -101,6 +104,7 @@ struct Inner {
     // Access while holding db: registration and recovery share one boundary.
     active_stages: Mutex<BTreeMap<i64, Weak<()>>>,
     media: PathBuf,
+    media_native: (u64, u64),
     trash: PathBuf,
     staging: PathBuf,
     clock: Arc<dyn Clock>,
@@ -194,6 +198,7 @@ impl MediaStore {
                 journal,
                 journal_native,
                 active_stages: Mutex::new(BTreeMap::new()),
+                media_native: { let m = std::fs::symlink_metadata(&media)?; (m.dev(), m.ino()) },
                 media,
                 trash,
                 staging,

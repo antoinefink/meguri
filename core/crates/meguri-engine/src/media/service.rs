@@ -7,6 +7,10 @@ use meguri_storage::{
 };
 use std::sync::Arc;
 
+#[path = "check.rs"]
+mod check;
+pub use check::{MediaReferenceReport, MediaTrashResult, MediaTrashSkip, MediaTrashSkipReason};
+
 /// One instance per open collection; clones share the journal and job lease.
 #[derive(Clone, Debug)]
 pub struct MediaService {
@@ -27,6 +31,10 @@ pub(crate) struct MediaState {
     store: MediaStore,
     jobs: MediaJobLock,
     consumer: std::sync::Mutex<Option<FeedHook>>,
+    // Adds and trash take this before the journal; neither waits for the
+    // collection writer while holding it. Pins last for this opening.
+    attachments: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    report: std::sync::Mutex<Option<Arc<MediaReferenceReport>>>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MediaNameSnapshot {
@@ -72,6 +80,8 @@ impl MediaService {
                     .map_err(error)?,
                     jobs: MediaJobLock::default(),
                     consumer: std::sync::Mutex::new(None),
+                    attachments: std::sync::Mutex::new(Default::default()),
+                    report: std::sync::Mutex::new(None),
                 });
                 *bound = Some(state.clone());
                 state
@@ -139,7 +149,10 @@ impl MediaService {
                 current: generation,
             });
         }
+        let mut attachments = self.state.attachments.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let stored = self.state.store.add(name, bytes).map_err(error)?;
+        attachments.insert(check::key(&stored));
+        drop(attachments);
         self.collection.core.exec.stream.publish(
             generation,
             None,
@@ -158,7 +171,10 @@ impl MediaService {
     pub fn write_exact(&self, name: &str, bytes: &[u8]) -> Result<String, EngineError> {
         let reader = self.collection.operation_reader(ReaderRole::Query)?;
         let generation = self.collection.generation();
+        let mut attachments = self.state.attachments.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let stored = self.state.store.ensure_static_media(name, bytes).map_err(error)?;
+        attachments.insert(check::key(&stored));
+        drop(attachments);
         self.collection.core.exec.stream.publish(
             generation,
             None,

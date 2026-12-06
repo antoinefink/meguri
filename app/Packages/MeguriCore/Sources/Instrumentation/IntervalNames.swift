@@ -363,6 +363,11 @@ public struct BridgeCall: Sendable, Hashable, CustomStringConvertible {
     public static let startDeleteTags = BridgeCall("start_delete_tags")
     public static let startDeleteTagsForGeneration = BridgeCall("start_delete_tags_for_generation")
     public static let startClearUnusedTags = BridgeCall("start_clear_unused_tags")
+    public static let startCheckMedia = BridgeCall("start_check_media")
+    public static let startTrashUnusedMedia = BridgeCall("start_trash_unused_media")
+    public static let startMediaTrashStatus = BridgeCall("start_media_trash_status")
+    public static let startRestoreMediaTrash = BridgeCall("start_restore_media_trash")
+    public static let mediaMaintenanceResultOutcome = BridgeCall("MediaMaintenanceResult.outcome")
     public static let trackedMediaNames = BridgeCall("tracked_media_names")
     public static let addMedia = BridgeCall("add_media")
     public static let editorAddPicture = BridgeCall("editor_add_picture")
@@ -586,7 +591,7 @@ public struct BridgeCall: Sendable, Hashable, CustomStringConvertible {
         addNoteTags, startAddNoteTags, removeNoteTags, startRemoveNoteTags, setCardFlag,
         startSetCardFlag, toggleCardFlag, startToggleCardFlag, markNotes, startMarkNotes,
         unmarkNotes, startUnmarkNotes, toggleNoteMark, startToggleNoteMark, startRenameTag,
-        startReparentTags, startDeleteTags, startDeleteTagsForGeneration, startClearUnusedTags, addMedia, editorAddPicture, startEditorImageFetch, editorImageFetchResult, trackedMediaNames, flushForBackground,
+        startReparentTags, startDeleteTags, startDeleteTagsForGeneration, startClearUnusedTags, addMedia, editorAddPicture, startEditorImageFetch, editorImageFetchResult, startCheckMedia, startTrashUnusedMedia, startMediaTrashStatus, startRestoreMediaTrash, mediaMaintenanceResultOutcome, trackedMediaNames, flushForBackground,
         suspend, resume, checkRollover, fsrsPolicyStatus, enableFsrs, undoJobResult, peekUndo, peekRedo,
         tryPendingReviewRestore, deckRenameJobResult, deckMoveJobResult, deckCollapseJobResult, startUndo, startUndoStep, startRedo, startAddNotes, noteAdditionJobResult,
         parseDueDays, startSchedOp, schedOpJobResult, startBuriedKinds, buriedKindsJobResult,

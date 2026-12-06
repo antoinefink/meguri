@@ -1,5 +1,6 @@
 @testable import CoreBridge
 import Instrumentation
+import Observation
 import Synchronization
 #if os(macOS)
 import Darwin
@@ -827,6 +828,132 @@ final class OwnerFanoutProbe: ChangeFanoutSink {
 #if os(macOS)
 @MainActor extension ReviewCollectionStartupTests {
     #if DEBUG
+    @Test(.timeLimit(.minutes(1))) func mediaInspectionAndNormalSyncRoundExcludeEachOtherInBothOrderings() async throws {
+        let store = NativeMeguriSetupCredentials(), media = MediaTestService(), time = MediaTestClock()
+        try await withNativeMeguriSetupOwner(meguriCredentialStore: store, media: media, clock: time.clock) { app in
+            try #require(await app.sync.changeProvider(to: .meguri))
+            let sync = app.sync, model = app.owner.mediaMaintenance
+            await sync.waitForMeguriAction()
+            let original = try await sync.meguriConnection()
+            try await original.configure(endpoint: "https://media-idle.synthetic.example/")
+            let configured = try #require(try await CoreProviderService.attached().configuredMeguri())
+            await store.save(.init(connection: configured.connection, username: "synthetic-user", hostKey: "synthetic-key"))
+            sync.loadMeguriConnection(); await sync.waitForMeguriAction()
+            let round = try await original.roundService(), gate = StartupResultGate()
+            var executions = 0
+            sync.debugExecuteMeguriRound = { issued in
+                #expect(issued === round)
+                executions += 1
+                if executions == 1 { await gate.hold() }
+                return MeguriRoundReport(collection: .init(outcome: .refused(.storage), finalization: nil, trackingFailure: nil), media: nil)
+            }
+            defer { sync.debugExecuteMeguriRound = nil }
+            sync.stageMeguriReadyForTests(round)
+            // Normal rounds do not set meguriBusy. Their actual wake owns admission.
+            sync.syncNow()
+            #expect(!sync.mediaMaintenanceIdle && !sync.meguriBusy)
+            await gate.requested()
+            model.tick(); time.advance(120); model.tick()
+            #expect(await media.calls().isEmpty)
+            #expect(model.work == nil && model.lastSuccess == nil)
+            gate.release()
+            _ = await sync.waitForCurrentMeguriWakeForTests()
+            #expect(sync.mediaMaintenanceIdle)
+
+            await media.hold("inspect")
+            model.scan(); try #require(model.work == .scan); await media.waitUntilEntered()
+            sync.syncNow()
+            #expect(!sync.mediaMaintenanceIdle)
+            do { try await media.waitForCancellation() }
+            catch { await media.release(); _ = await sync.waitForCurrentMeguriWakeForTests(); throw error }
+            #expect(executions == 1) // Native round still waits for the original scan.
+            time.advance(120); model.tick()
+            #expect(await media.calls() == ["inspect"] && model.work == .scan)
+            await media.release()
+            _ = await sync.waitForCurrentMeguriWakeForTests()
+            #expect(executions == 2 && sync.mediaMaintenanceIdle)
+            #expect(model.report == nil && model.lastSuccess == nil && model.due)
+            model.scan(); await model.waitForOperation()
+            #expect(model.report?.generation == app.owner.generation)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func stoppedNormalSyncIntentDrainsInspectionAndReleasesAdmission(handoff: Bool) async throws {
+        let store = NativeMeguriSetupCredentials(), media = MediaTestService()
+        try await withNativeMeguriSetupOwner(meguriCredentialStore: store, media: media) { app in
+            try #require(await app.sync.changeProvider(to: .meguri))
+            let sync = app.sync, model = app.owner.mediaMaintenance
+            await sync.waitForMeguriAction()
+            let original = try await sync.meguriConnection()
+            try await original.configure(endpoint: "https://media-cancel.synthetic.example/")
+            let configured = try #require(try await CoreProviderService.attached().configuredMeguri())
+            await store.save(.init(connection: configured.connection, username: "synthetic-user", hostKey: "synthetic-key"))
+            sync.loadMeguriConnection(); await sync.waitForMeguriAction()
+            let round = try await original.roundService()
+            var executions = 0
+            sync.debugExecuteMeguriRound = { _ in
+                executions += 1
+                return MeguriRoundReport(collection: .init(outcome: .refused(.storage), finalization: nil, trackingFailure: nil), media: nil)
+            }
+            defer { sync.debugExecuteMeguriRound = nil }
+            sync.stageMeguriReadyForTests(round)
+            await media.hold("inspect"); model.scan(); try #require(model.work == .scan); await media.waitUntilEntered()
+            sync.syncNow()
+            do { try await media.waitForCancellation() }
+            catch { await media.release(); _ = await sync.waitForCurrentMeguriWakeForTests(); throw error }
+            let stop = Task {
+                if handoff { return await sync.changeProvider(to: .localOnly) }
+                sync.setDeviceSettings(paused: true, automatic: false)
+                await sync.waitForInputs()
+                return true
+            }
+            let limit = ContinuousClock.now.advanced(by: .seconds(4))
+            while !sync.providerHandoffInProgress && !sync.deviceSettingsSettling && ContinuousClock.now < limit {
+                await Task.yield()
+            }
+            #expect(sync.providerHandoffInProgress || sync.deviceSettingsSettling)
+            #expect(!sync.mediaMaintenanceIdle && model.work == .scan && executions == 0)
+            await media.release()
+            #expect(await stop.value)
+            _ = await sync.waitForCurrentMeguriWakeForTests()
+            #expect(executions == 0 && app.sync.mediaMaintenanceIdle)
+            model.scan(); await model.waitForOperation()
+            #expect(model.report != nil)
+        }
+    }
+    #endif
+
+    @Test(.timeLimit(.minutes(1))) func automaticDueBackupDrainsAcceptedMediaInspectionBeforeAdmission() async throws {
+        let media = MediaTestService(), backup = BackupServiceProbe()
+        try await withNativeMeguriSetupOwner(media: media, maintenance: backup) { app in
+            let model = app.owner.mediaMaintenance, trigger = app.owner.backupTrigger
+            await media.hold("inspect"); model.scan(); try #require(model.work == .scan); await media.waitUntilEntered()
+            let before = await backup.triggers
+            await backup.configureDue(deadline: nil, held: true)
+            // The automatic deadline owner's boundary, with no foreground backup coordinator.
+            let ownershipChanges = Mutex(0)
+            _ = withObservationTracking { trigger.running } onChange: { ownershipChanges.withLock { $0 += 1 } }
+            let due = Task { await trigger.run(.deadline) }
+            do { try await media.waitForCancellation() }
+            catch { await media.release(); await backup.release(); await due.value; throw error }
+            #expect(ownershipChanges.withLock { $0 } == 1)
+            #expect(trigger.running && model.work == .scan)
+            #expect(await backup.triggers == before)
+            await media.release()
+            do { try await backup.waitForStart() }
+            catch { await backup.release(); await due.value; throw error }
+            #expect(model.report == nil && model.lastSuccess == nil)
+            model.scan()
+            #expect(model.work == nil && !model.canScan)
+            await backup.release(); await due.value
+            #expect(!trigger.running)
+            #expect(await backup.triggers == before + [.deadline])
+            model.scan(); await model.waitForOperation()
+            #expect(model.report?.generation == app.owner.generation)
+        }
+    }
+    #if DEBUG
     @Test(.timeLimit(.minutes(1))) func meguriSyncNowRecoversAfterNetworkWakeStorageRefusalOnOriginalOwner() async throws {
         let store = NativeMeguriSetupCredentials()
         try await withNativeMeguriSetupOwner(meguriCredentialStore: store) { app in
@@ -1553,12 +1680,14 @@ final class OwnerFanoutProbe: ChangeFanoutSink {
         var sync: SyncCoordinator { owner.sync }
         var backends: [ProviderOnlySyncBackend] = []
         var beforeBackend: (@MainActor () async throws -> Void)?
-        init(root: URL, defaults: UserDefaults, store: (any MeguriProviderCredentialStore)? = nil) {
+        init(root: URL, defaults: UserDefaults, store: (any MeguriProviderCredentialStore)? = nil,
+             media: (any MediaMaintenanceService)? = nil, maintenance: (any MaintenanceService)? = nil,
+             clock: AppClock? = nil) {
             self.root = root; self.defaults = defaults
             providerDirectory = root.appending(path: "synthetic-installation")
             var configuration = LaunchConfiguration()
             configuration.collectionLocation = AppModel.CollectionLocation(directory: root.appending(path: "Collection"))
-            configuration.clock = .fixed(Date(timeIntervalSince1970: 1_894_701_600))
+            configuration.clock = clock ?? .fixed(Date(timeIntervalSince1970: 1_894_701_600))
             configuration.timeZone = TimeZone(secondsFromGMT: 0)
             configuration.deviceDefaults = defaults
             let sync = SyncCoordinator(bootstrap: {}, makeBackend: { [weak self] in
@@ -1570,14 +1699,16 @@ final class OwnerFanoutProbe: ChangeFanoutSink {
             }, defaults: defaults, clock: configuration.clock,
                providerDirectory: providerDirectory, meguriCredentialStore: store ?? NativeMeguriSetupCredentials())
             owner = ReviewCollection(configuration: configuration, navigation: AppNavigation(), sync: sync,
-                providerDirectory: providerDirectory)
+                providerDirectory: providerDirectory, maintenanceService: maintenance, mediaMaintenanceService: media)
             owner.makeReviewSurface = { _ in ReviewCoordinatorTests.Surface() }
         }
     }
 
     private func withNativeMeguriSetupOwner(meguriCredentialStore: (any MeguriProviderCredentialStore)? = nil,
+        media: (any MediaMaintenanceService)? = nil, maintenance: (any MaintenanceService)? = nil, clock: AppClock? = nil,
         _ body: @MainActor (NativeMeguriApp) async throws -> Void) async throws {
-        try await withNativeMeguriFixture(collection: true, store: meguriCredentialStore) { app in
+        try await withNativeMeguriFixture(collection: true, store: meguriCredentialStore,
+                                          media: media, maintenance: maintenance, clock: clock) { app in
             await app.owner.start()
             try #require(app.owner.state == .ready)
             await app.owner.studyPreparation.waitForJob()
@@ -1614,6 +1745,7 @@ final class OwnerFanoutProbe: ChangeFanoutSink {
     }
 
     private func withNativeMeguriFixture(collection: Bool, store: (any MeguriProviderCredentialStore)?,
+        media: (any MediaMaintenanceService)? = nil, maintenance: (any MaintenanceService)? = nil, clock: AppClock? = nil,
         _ body: @MainActor (NativeMeguriApp) async throws -> Void) async throws {
         let temporary = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
         defer { free(temporary) }
@@ -1628,7 +1760,7 @@ final class OwnerFanoutProbe: ChangeFanoutSink {
             let source = try #require(Bundle.module.url(forResource: "schema-18", withExtension: "anki2"))
             try FileManager.default.copyItem(at: source, to: directory.appending(path: "collection.anki2"))
         }
-        let app = NativeMeguriApp(root: root, defaults: defaults, store: store)
+        let app = NativeMeguriApp(root: root, defaults: defaults, store: store, media: media, maintenance: maintenance, clock: clock)
         do {
             try await body(app)
             try #require(await app.owner.close())

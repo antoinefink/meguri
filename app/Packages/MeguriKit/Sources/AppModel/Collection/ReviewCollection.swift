@@ -393,6 +393,22 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         await refreshDeckPage(request)
     }
     private let maintenanceService: any MaintenanceService
+    public let mediaMaintenance: MediaMaintenanceModel
+    private var mediaMaintenanceContext: MediaMaintenanceModel.Context {
+        .init(generation: generation > 0 && !closed ? generation : nil,
+              foreground: foreground && sceneActive,
+              idle: !closed && !closing && !opening && !resuming && !backupRecoveryRequired
+                && state == .ready && lifecycle == .ready(generation: generation)
+                && review == nil && !starting && !studyStarting && navigation.review == nil
+                && addFlowOwner?.isPresented != true && addFlowOwner?.opening != true
+                && editFlowOwner?.isPresented != true && editorReplacement == nil
+                && sync.mediaMaintenanceIdle && !manualOwnerBusyForMedia
+                && backupOwner?.busy != true && !backupTrigger.running
+                && navigation.section != .browse && navigation.section != .noteTypes
+                && deckOptionsOwner?.phase != .editing && deckOptionsOwner?.phase != .saving
+                && noteTypesOwner?.selectedDraft?.isEdited != true && navigation.sheet == nil)
+    }
+    private var manualOwnerBusyForMedia: Bool { manualOwner?.busy == true }
     let backupTrigger: BackupTrigger
     private var backupOwner: BackupCoordinator?
     public var backups: BackupCoordinator {
@@ -836,10 +852,13 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     /// How long a press on kept content waits for the first read before it is dropped (N27.4).
     @ObservationIgnored var firstReadWait: Duration = .seconds(3)
 
-    public init(configuration: LaunchConfiguration, navigation: AppNavigation, entryService: (any CollectionEntryService)? = nil, exportService: (any CollectionExportService)? = nil, sync: SyncCoordinator? = nil, providerDirectory: URL? = nil, deckImportService: (any DeckPackageImportService)? = nil, filteredStudyService: (any FilteredStudyService)? = nil, maintenanceService: (any MaintenanceService)? = nil) {
+    public init(configuration: LaunchConfiguration, navigation: AppNavigation, entryService: (any CollectionEntryService)? = nil, exportService: (any CollectionExportService)? = nil, sync: SyncCoordinator? = nil, providerDirectory: URL? = nil, deckImportService: (any DeckPackageImportService)? = nil, filteredStudyService: (any FilteredStudyService)? = nil, maintenanceService: (any MaintenanceService)? = nil, mediaMaintenanceService: (any MediaMaintenanceService)? = nil) {
         let maintenance = maintenanceService ?? CoreMaintenanceService()
         self.maintenanceService = maintenance
         backupTrigger = BackupTrigger(service: maintenance, clock: configuration.clock)
+        mediaMaintenance = MediaMaintenanceModel(service: mediaMaintenanceService ?? CoreMediaMaintenanceService(),
+            clock: configuration.clock, defaults: configuration.deviceDefaults,
+            identity: { MediaMaintenanceModel.collectionIdentity(at: configuration.collectionLocation.collectionFile) })
         self.filteredStudyService = filteredStudyService
         self.deckImportService = deckImportService ?? CoreDeckPackageImportService()
         loadMediaIndex = { @MainActor in try await CoreMediaService().trackedNames() }
@@ -874,6 +893,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             })
         collection = CoreCollectionService(clock: LaunchCollectionClock(clock: configuration.clock, zone: configuration.timeZone))
         records = ReviewRecordStore(file: configuration.collectionLocation.directory.appending(path: "meguri-review-session.json"))
+        backupTrigger.willRun = { [weak self] in await self?.mediaMaintenance.cancelAndDrain() }
         backupTrigger.didRun = { [weak self] in
             guard let self, self.foreground, !self.opening, !self.closing, self.backupOwner != nil else { return }
             await self.backupOwner?.refresh()
@@ -881,6 +901,9 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         configureSyncOwnership()
         configureStudyPreparation()
         configureStudyWarmup()
+        mediaMaintenance.start { [weak self] in
+            self?.mediaMaintenanceContext ?? .init(generation: nil, foreground: false, idle: false)
+        }
         navigation.deckSelectionAction = { [weak self] deck in
             self?.openDeckPage(deckID: deck.rawValue)
         }
@@ -888,6 +911,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
 
     private func configureSyncOwnership() {
         sync.configureProviderDirectory(providerDirectory)
+        sync.drainMediaMaintenance = { [weak self] in await self?.mediaMaintenance.cancelAndDrain() }
         // D7: a completed upload clears the undo history, which the Edit menu reads again.
         sync.meguriStructureJobEnded = { [weak self] in self?.undoOwner?.scheduleRefresh() }
         let originalSync = sync
@@ -2922,6 +2946,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             await cancelledEditor?.waitForFinish()
             await previous?.value
             if !active {
+                await mediaMaintenance.cancelAndDrain()
                 await backupOwner?.cancelAndDrain()
                 _ = await backupPreparationTask?.result
                 await meguriSignInPreparationTask?.value
@@ -3107,6 +3132,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         closing = true
         defer {
             closing = false
+            if closed { mediaMaintenance.stop() }
             if closed, backupRestoreDrainPending {
                 backupRestoreDrainPending = false; backupRestoreState = nil; opening = false
             }
@@ -3128,6 +3154,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         guard await addFlowOwner?.requestClose() != false else { return false }
         // Retire automatic archives before joining lifecycle/open work that
         // may itself be waiting on one. Keep the join: no mutation is abandoned.
+        await mediaMaintenance.cancelAndDrain()
         backupTrigger.setTimerEnabled(false)
         backupTrigger.pauseTimer()
         backupTrigger.cancelPending()

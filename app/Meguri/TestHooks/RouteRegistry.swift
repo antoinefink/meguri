@@ -58,6 +58,7 @@ extension TestHooks {
             #endif
             CollectionEntryRoutes.register(in: &registry)
             DeckImportRoutes.register(in: &registry)
+            MediaMaintenanceRoutes.register(in: &registry)
             SyncRoutes.register(in: &registry)
             ReviewRoutes.register(in: &registry)
             NoteTypesRoutes.register(in: &registry)

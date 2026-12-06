@@ -5,7 +5,10 @@ mod service;
 
 pub use events::MediaArrived;
 pub use lock::{MediaJobKind, MediaJobLease};
-pub use service::{MediaFeedConsumer, MediaNameSnapshot, MediaService};
+pub use service::{
+    MediaFeedConsumer, MediaNameSnapshot, MediaService, MediaReferenceReport,
+    MediaTrashResult, MediaTrashSkip, MediaTrashSkipReason,
+};
 pub(crate) use service::{MediaState, PendingMedia};
 
 pub(crate) fn error(error: meguri_storage::media::MediaError) -> crate::EngineError {

@@ -539,6 +539,11 @@ public final class SyncCoordinator {
         guard meguriStage == .media else { return "sync.switch.busy" }
         return meguriSetupMediaLeft != nil ? "sync.switch.busy.mediaDownload" : "sync.switch.busy.media"
     }
+    /// Foreground report scans yield to all provider work, including setup/handoff.
+    var mediaMaintenanceIdle: Bool {
+        meguriWake == nil && !meguriBusy && !meguriCancelling && !providerActionInProgress && !providerHandoffInProgress
+            && !deviceSettingsSettling && !closing && !replacing && !suspended
+    }
     public var serviceChangeAvailable: Bool {
         providerChangeAllowed() && !providerActionInProgress && !meguriBusy && !suspended && !replacing
     }
@@ -606,6 +611,7 @@ public final class SyncCoordinator {
     /// Tests only: replaces the wait before an automatic attempt, and sees each trigger.
     @ObservationIgnored var meguriMediaRetryDelay: ((Duration?) -> Duration?)?
     @ObservationIgnored var meguriMediaResumeObserver: ((MeguriMediaResume.Trigger) -> Void)?
+    @ObservationIgnored var drainMediaMaintenance: (@MainActor () async -> Void)?
     private var meguriWake: (id: UUID, task: Task<Void, Never>, availability: MeguriWakeAvailability)?
     /// MP6.10: a review session's changes wait for one window before their round.
     @ObservationIgnored lazy var meguriReviewRounds = MeguriReviewRounds { [weak self] in
@@ -1740,7 +1746,15 @@ public final class SyncCoordinator {
         let availability = MeguriWakeAvailability(generation: expected)
         // Reserve the product task before the first actor/credential suspension.
         let task = Task { [self] in
-            defer { if meguriWake?.id == id { meguriWake = nil; meguriRoutinePhase = nil; meguriRoutineFilesLeft = nil } }
+            defer {
+                if meguriWake?.id == id {
+                    meguriWake = nil; meguriWakePending = false; meguriWakeManual = false
+                    meguriRoutinePhase = nil; meguriRoutineFilesLeft = nil
+                }
+            }
+            // The wake owns intent synchronously, including this wait. No local
+            // inspection can enter before its original worker has drained.
+            await drainMediaMaintenance?()
             while meguriWakePending, meguriCanRun, meguriRound === round,
                   meguriCurrent(owner, expected, revision), !Task.isCancelled {
                 let manual = meguriWakeManual

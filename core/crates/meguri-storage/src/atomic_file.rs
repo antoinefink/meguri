@@ -143,6 +143,20 @@ pub fn move_new_in(
     meguri_model::faultpoint!("storage.recovery_move.before_directory_sync")?;
     directory.sync_all().map_err(Into::into)
 }
+/// No-replace move between two pinned directories, with directory durability.
+pub(crate) fn move_new_between(source_dir: &File, source: &std::ffi::OsStr, target_dir: &File, target: &std::ffi::OsStr) -> Result<(), StorageError> {
+    use std::os::fd::AsRawFd;
+    for name in [source, target] {
+        let mut parts = Path::new(name).components();
+        if !matches!(parts.next(), Some(std::path::Component::Normal(_))) || parts.next().is_some() {
+            return Err(StorageError::Io { detail: "move requires single filenames".into() });
+        }
+    }
+    move_new_relative(source_dir.as_raw_fd(), source, target_dir.as_raw_fd(), target)?;
+    target_dir.sync_all()?;
+    source_dir.sync_all()?;
+    Ok(())
+}
 fn move_new_relative(
     source_directory: libc::c_int,
     source: &std::ffi::OsStr,
