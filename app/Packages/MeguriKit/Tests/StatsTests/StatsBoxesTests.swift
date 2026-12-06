@@ -131,6 +131,41 @@ import Testing
         #expect(box.data.series.last?.color == .filtered)
     }
 
+    @Test(arguments: [StatsPagePeriod.oneMonth, .threeMonths, .sixMonths, .oneYear, .all])
+    func reviewCalloutsUseInclusiveDatesAndCurrentSeries(period: StatsPagePeriod) throws {
+        let set = Fixture.set(history: period == .all ? .allHistory : .last12Months)
+        let p = Fixture.presenter(set, period: period)
+        let days = StatsBinsTests.days()
+        for mode in [StatsReviewsMode.byType, .byAnswer] {
+            for measure in [StatsReviewsMeasure.count, .time] {
+                let selection = StatsPageSelection(deck: nil, period: period, reviewsMode: mode, reviewsMeasure: measure)
+                let current = Fixture.presenter(set, period: period, selection: selection)
+                let data = try Self.box(.reviewsOverTime, current).data
+                let axis = current.pastAxis
+                #expect(data.dateRanges.count == data.bins.count)
+                let firstDay = period == .all ? -400 : axis.bins[0].first
+                #expect(data.dateRanges[0]?.lowerBound == days.date(ofDay: firstDay))
+                #expect(data.dateRanges[0]?.upperBound == days.date(ofDay: axis.bins[0].last))
+                let last = data.bins.count - 1
+                #expect(data.dateRanges[last]?.upperBound == days.date(ofDay: 0))
+                let rows = p.format.calloutRows(data, bin: last)
+                #expect(rows.map(\.name) == data.series.map(\.name) + ["Total"])
+                #expect(rows.last?.value == p.format.value(data.calloutLines[0].values[last]!, unit: data.unit))
+                #expect(rows.dropLast().map(\.value) == data.series.map { p.format.value($0.values[last]!, unit: data.unit) })
+                #expect(data.unit == (measure == .time ? .duration : .count))
+            }
+        }
+    }
+
+    @Test func firstReviewRangeIncludesRowsFoldedIntoAllsFirstColumn() throws {
+        let reviews = StatsPartValue.reviews(StatsReviews(count: Fixture.map([-1_000: Fixture.kinds(mature: 2), 0: Fixture.kinds(young: 1)]),
+                                                          time: .empty))
+        let p = Fixture.presenter(Fixture.set(history: .allHistory, values: [.reviews: reviews]), period: .all)
+        let data = try Self.box(.reviewsOverTime, p).data
+        #expect(data.dateRanges[0]?.lowerBound == StatsBinsTests.days().date(ofDay: -1_000))
+        #expect(data.calloutLines[0].values[0] == 2)
+    }
+
     @Test func streaks() {
         // Today not studied yet: the streak ends yesterday.
         #expect(StatsStreaks(Fixture.map([-3: 1, -2: 1, -1: 1])).current == 3)

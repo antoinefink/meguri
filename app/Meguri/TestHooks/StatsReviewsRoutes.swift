@@ -30,6 +30,10 @@ extension TestHooks.StatsRoutes {
         registry.registerShell("stats/chart/reviews-over-time/pinned") { _ in
             reviews(.typical, period: .oneMonth, pin: (.reviewsOverTime, { $0.data.bins.count - 3 }))
         }
+        registry.registerShell("stats/chart/reviews-over-time/deck-pinned") { _ in
+            reviews(.typical, period: .threeMonths, deck: StatsSampleService.decks[0].id,
+                    pin: (.reviewsOverTime, { $0.data.bins.count - 1 }))
+        }
         registry.registerShell("stats/chart/reviews-over-time/contrast") { _ in reviews(.typical, option: .contrast) }
         registry.registerShell("stats/chart/activity/pinned") { _ in reviews(.typical, pin: (.activity, { content in
                 // Two days ago, stored as an absolute day as the box stores it.

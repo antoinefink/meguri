@@ -79,11 +79,61 @@ Example with a daily new limit of 10, sufficient cards and no other limiting dec
 
 For day-based searches use a ceiling of 99,999 cards, with N initially 1. The forgotten-days range is 1–30. For state/tag study the initial limit is 100. New cards use `is:new` in oldest-note order with rescheduling. Due cards use `is:due` in due order with rescheduling. Previously introduced cards use `-is:new` in random order with rescheduling. All cards use random order and preview. On successful state/tag study save that source deck's included and excluded tag lists in its auxiliary config (`customStudyIncludeTags`, `customStudyExcludeTags`). A failed or cancelled operation leaves the saved choices untouched.
 
+## F5.1 Active settings on the source deck (Meguri)
+
+Authority: the plan dated 2026-12-06, requirement R4 and decision KTD3.
+This is Meguri-owned editing state. Legacy collections need no migration.
+
+Below a normal deck's study summary, show recorded changes to daily new and review limits
+and its active Custom Study Session, each with Edit and Clear.
+A saved positive extension is a suggestion, never evidence of an active adjustment.
+Opening the ordinary Custom Study form keeps F5's signed additive input.
+Editing a daily limit replaces this source's recorded change. Zero clears it.
+Keep recorded answers, review logs, other sources' changes, shared presets and child counters.
+
+Store receipts in the affected deck rows alongside their counters, in the
+Meguri-owned `_meguriCustomStudy` member of `DeckCommon.other` (a JSON string
+containing the receipt data). Keep other members and unknown protobuf fields.
+Every daily receipt identifies the source deck, counter, collection day, signed
+contribution, an operation token and the exact affected deck IDs. Keep the same
+receipt on each affected row. Never authorize subtraction using an independently
+synced config record. Before replacing or clearing, validate all copies and
+their counter days within the write transaction, then add back only those
+recorded contributions. Missing, replaced or inconsistent rows refuse the
+change without writing. Reviews may advance the counters without invalidating
+receipts. Clearing uses the original parent IDs even after reparenting or a
+change to `applyAllParentLimits`; a replacement applies its new value using the
+current parent rule. A zero source total can still carry a parent contribution
+and can still be cleared. Receipts end at rollover and may be removed
+on a later write. An old day's editor refuses to change today's counters.
+
+Bind every native form or clear command to the state and collection generation
+it read. Revalidate on the writer, including the shared session identity and
+stored definition. A stale UI cannot replace a newer adjustment or take over a
+new shared session. Whole-row sync and restore carry counters and their receipts
+together; a split source/parent replacement that loses a receipt cannot authorize
+undoing the older contribution. Never infer receipts from legacy counters,
+extension suggestions or an unmarked legacy filtered deck. New changes track
+only their own contributions and leave historical counts intact.
+
+A successful generated session stores its source, request, operation token and
+exact kind/definition in the shared session deck's receipt data. Show it only
+on its recorded source while the named shared filtered deck still has that
+identity and definition and contains cards. Editing reuses the Custom Study
+form with its saved request. Check the expected shared session on the writer
+before releasing or rebuilding it. Move source ownership only after a successful
+build; no matches preserves the previous source, definition and cards. Clear
+returns members with F2's existing release operation and removes the active
+session receipt, retaining the empty filtered deck. Each edit or clear is one
+normal undoable operation; undo/redo restore receipts with counters, definition,
+selection and card assignment. A backup restore retains those receipts, while
+old native generation handles remain invalid.
+
 ## F6. Native entry points and verification
 
 Create Filtered Deck is available from the Add menu and the Mac Deck menu (on a normal deck page prefilled with that deck's due search) and from Browse with the current search. It makes another deck, so a deck's own menu does not list it. A filtered deck opens its own deck page from the list, sidebar and search. Study is the primary action when cards are available. Empty, Rebuild and Edit Filtered Deck operate on the selected filtered deck. Retain Browse Cards, Statistics, Rename and Delete. Deck Options for a normal deck still edits its preset. The filtered deck's settings edit the search definition. The empty filtered deck offers Rebuild.
 
-A normal deck offers Custom Study in its deck menu and the Mac Deck menu. Its page shows Study alone when cards are waiting. With no cards waiting, the page shows Add Note if its read reports `empty` (`decks/deck-list#H5.4`), using the saved result while the page is kept. Otherwise, with no cards waiting, the page shows Custom Study in Study's place. This includes a deck whose page has yet to read `empty` or whose daily limit is exhausted. The owner removed Custom Study from the review summary on 2026-11-28 (N16.5). The labels are "Custom Study" and "Create Filtered Deck", without an ellipsis (owner, 2026-11-27).
+A normal deck offers Custom Study in its deck menu and the Mac Deck menu. Its recorded active settings appear below the study summary per F5.1. Its page shows Study alone when cards are waiting. With no cards waiting, the page shows Add Note if its read reports `empty` (`decks/deck-list#H5.4`), using the saved result while the page is kept. Otherwise, with no cards waiting, the page shows Custom Study in Study's place. This includes a deck whose page has yet to read `empty` or whose daily limit is exhausted. The owner removed Custom Study from the review summary on 2026-11-28 (N16.5). The labels are "Custom Study" and "Create Filtered Deck", without an ellipsis (owner, 2026-11-27).
 
 Use native controls and sheet conventions on each platform. Keep invalid input and failed builds visible in their originating forms, prevent duplicate submission, retain the draft on failure, and publish a successful result only into its still-current collection and route. A preview setting states that the home schedule will be preserved. Show only controls relevant to the selected custom study option.
 

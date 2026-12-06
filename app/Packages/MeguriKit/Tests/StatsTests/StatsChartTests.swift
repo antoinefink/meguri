@@ -251,6 +251,20 @@ import Testing
         #expect(Self.format.calloutText(data, bin: 1) == "18 Nov, Retention 90.0%, Remembered 90, Desired retention 90.0%")
     }
 
+    @Test func inclusiveReviewDatesAgreeInTheCalloutAccessibilityAndCopyValues() {
+        var data = Self.stack([[2, 4], [3, 5]], bins: 2)
+        data.bins = [.month(Self.date(2025, 12, 1)), .month(Self.date(2026, 11, 1))]
+        data.dateRanges = [0: Self.date(2025, 12, 29)...Self.date(2025, 12, 31),
+                           1: Self.now...Self.now]
+        data.calloutLines = [StatsCalloutLine(id: "total", name: "Total", values: [5, 9])]
+        #expect(Self.format.name(data, bin: 0) == "29 Dec 2025 to 31 Dec 2025")
+        #expect(Self.format.name(data, bin: 1) == "22 Nov")
+        #expect(Self.format.calloutText(data, bin: 0) == "29 Dec 2025 to 31 Dec 2025, S0 2, S1 3, Total 5")
+        #expect(Self.format.tabSeparatedValues(data).contains("29 Dec 2025 to 31 Dec 2025\t2\t3\t5"))
+        #expect(Self.format.axisLabel(data.bins[0], monthsShowYear: false) == "Dec")
+        #expect(data.skeleton().dateRanges.isEmpty)
+    }
+
     @Test func aCalloutLineCanCarryItsOwnText() {
         let data = StatsChartData(
             bins: [.day(Self.date(2026, 11, 17))],

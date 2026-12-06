@@ -86,3 +86,8 @@ missing-media
 base64
 latexsvg
 displaymath
+
+# Meguri-designed report-first Settings tool (check-media.md C25).
+inspect_references
+trash_unused
+restore_media_trash

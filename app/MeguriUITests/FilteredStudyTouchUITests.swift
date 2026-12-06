@@ -19,10 +19,22 @@ import XCTest
 
     func testIPhoneLargestTextCustomStudyAmountRemainsOperable() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone largest text") }
+        XCUIDevice.shared.orientation = .portrait
         let app = try launch(sizeClass: "compact", extra: AccessibilityAudit.Variant(largestText: true, dark: false).launchArguments)
         defer { app.terminate() }
+        let window = app.windows.firstMatch
+        XCTAssertTrue(wait { window.exists && window.frame.height > window.frame.width }, "The largest-text iPhone journey uses portrait")
         let deck = try selectDeck("Preview Source", app: app)
         try openDeckMenu(deck, app: app)
+        let customStudy = app.buttons.matching(identifier: "home.deckMenu.customStudy." + deck).firstMatch
+        // At accessibility text sizes the native deck menu scrolls; Custom Study is below.
+        for _ in 0..<6 where !(customStudy.exists && customStudy.isHittable) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
+        }
+        let customStudyIsTappable = wait { customStudy.exists && customStudy.isHittable }
+        if !customStudyIsTappable { capture(app, "filtered-touch-iphone-largest-text-custom-study-menu-unreachable") }
+        _ = try XCTUnwrap(customStudyIsTappable ? customStudy : nil, "Custom Study menu button must be tappable")
         try tap("home.deckMenu.customStudy." + deck, app: app)
         _ = try visible("home.customStudy.available", app: app)
         _ = try visible("home.customStudy.amount", app: app)
@@ -49,6 +61,36 @@ import XCTest
         try tap("home.customStudy.save", app: app)
         XCTAssertTrue(element(app, "home.customStudy.sheet").waitForNonExistence(timeout: 15))
         XCTAssertTrue(element(app, "home.deck.page." + deck).exists, "Daily adjustment keeps the normal deck")
+        let edit = element(app, "home.customStudy.active.new.edit")
+        let list = try XCTUnwrap([app.collectionViews.firstMatch, app.tables.firstMatch, app.scrollViews.firstMatch]
+            .first { $0.exists }, "The deck page exposes a native scrollable list")
+        for _ in 0..<8 {
+            if edit.exists && edit.isHittable { break }
+            guard list.exists else { break }
+            list.swipeUp()
+        }
+        XCTAssertTrue(edit.waitForExistence(timeout: 15) && edit.isHittable)
+        capture(app, "custom-study-active-iphone-largest-text")
+        try tap("home.customStudy.active.new.edit", app: app)
+        let activeMode = app.staticTexts.matching(identifier: "home.customStudy.mode").firstMatch
+        XCTAssertTrue(activeMode.waitForExistence(timeout: 15), "The locked daily mode is native read-only text at largest text")
+        XCTAssertEqual(activeMode.label, "Adjust today’s new limit")
+        XCTAssertFalse(app.buttons.matching(identifier: "home.customStudy.mode").firstMatch.exists)
+        let activeAmount = try visible("home.customStudy.amount", app: app)
+        XCTAssertEqual(activeAmount.value as? String, "-99999")
+        XCTAssertEqual(activeAmount.label, "Today’s adjustment")
+        capture(app, "custom-study-active-editor-iphone-largest-text")
+        try replace("home.customStudy.amount", with: "-3", app: app)
+        try tap("home.customStudy.save", app: app)
+        XCTAssertTrue(element(app, "home.customStudy.sheet").waitForNonExistence(timeout: 15))
+        let clear = element(app, "home.customStudy.active.new.clear")
+        for _ in 0..<8 {
+            if clear.exists && clear.isHittable { break }
+            guard list.exists else { break }
+            list.swipeUp()
+        }
+        try tap("home.customStudy.active.new.clear", app: app)
+        XCTAssertTrue(element(app, "home.customStudy.active.new").waitForNonExistence(timeout: 15))
     }
 
     private func journey(sizeClass: String) throws {
@@ -238,6 +280,31 @@ import XCTest
         XCTAssertEqual(ids.count, 1, "Expected one synthetic deck named \(name). \(deckRowDiagnostics(app))")
         let row = try XCTUnwrap(HomeControls.hittable(rows), deckRowDiagnostics(app))
         let id = try XCTUnwrap(HomeControls.deckID(row.identifier))
+        let window = app.windows.firstMatch
+        var viewport = window.frame
+        for bar in app.navigationBars.allElementsBoundByIndex where bar.frame.minX <= row.frame.midX && row.frame.midX <= bar.frame.maxX {
+            viewport.origin.y = max(viewport.minY, bar.frame.maxY)
+            viewport.size.height = window.frame.maxY - viewport.minY
+        }
+        for bar in app.tabBars.allElementsBoundByIndex where bar.frame.minX <= row.frame.midX && row.frame.midX <= bar.frame.maxX {
+            viewport.size.height = min(viewport.maxY, bar.frame.minY) - viewport.minY
+        }
+        XCTAssertGreaterThan(viewport.height, 0, deckRowDiagnostics(app))
+        func centerIsVisible() -> Bool {
+            row.frame.midY > viewport.minY && row.frame.midY < viewport.maxY
+        }
+        // isHittable can be true while the row's centre is behind the tab bar.
+        // Scroll the list with a normal drag before using the row's default tap.
+        if !centerIsVisible() {
+            let distance = min(abs(row.frame.midY - viewport.midY), viewport.height / 2)
+            let direction: CGFloat = row.frame.midY > viewport.maxY ? -1 : 1
+            let start = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+                dx: row.frame.midX - window.frame.minX,
+                dy: viewport.midY - window.frame.minY - direction * distance / 2))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: direction * distance)),
+                        withVelocity: .slow, thenHoldForDuration: 0)
+        }
+        XCTAssertTrue(wait { row.isHittable && centerIsVisible() }, deckRowDiagnostics(app))
         row.tap()
         XCTAssertTrue(element(app, "home.deck.page." + id).waitForExistence(timeout: 15))
         // Compact navigation removes the row from the tree; retain its ID now.
@@ -248,9 +315,10 @@ import XCTest
         let rows = app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier BEGINSWITH %@ OR identifier BEGINSWITH %@",
             HomeControls.rowPrefix, HomeControls.sidebarPrefix)).allElementsBoundByIndex
-        return "Deck rows: " + rows.map {
-            "type=\($0.elementType) label=\($0.label.debugDescription) id=\($0.identifier.debugDescription) hittable=\($0.isHittable)"
-        }.joined(separator: "\n")
+        return "window=\(app.windows.firstMatch.frame) navigationBars=\(app.navigationBars.allElementsBoundByIndex.map(\.frame)) "
+            + "tabBars=\(app.tabBars.allElementsBoundByIndex.map(\.frame))\nDeck rows: " + rows.map {
+                "type=\($0.elementType) label=\($0.label.debugDescription) id=\($0.identifier.debugDescription) frame=\($0.frame) hittable=\($0.isHittable)"
+            }.joined(separator: "\n")
     }
 
     private func visible(_ id: String, app: XCUIApplication) throws -> XCUIElement {

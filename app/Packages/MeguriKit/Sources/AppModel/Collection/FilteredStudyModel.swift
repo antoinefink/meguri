@@ -5,15 +5,46 @@ import Observation
 /// F1–F6: drafts and operation admission, never scheduling or card membership.
 @Observable @MainActor
 public final class FilteredStudyModel {
-    public enum Failure: Equatable { case load, write, noMatches, refresh, saved }
+    private static let customStudyModes: [CustomStudyMode] = [.increaseNew, .increaseReview, .forgotten, .ahead, .previewNew, .byState]
+    private static let customStudyStates: [CustomStudyState] = [.new, .due, .review, .all]
+
+    public enum Failure: Equatable { case load, changed, write, noMatches, refresh, saved }
+    public enum ActiveSetting: Sendable, Equatable { case new, review, session }
+    public private(set) var editingSetting: ActiveSetting?
+    private var expectedActive: ActiveCustomStudy?
+    private var pageActive: (request: ReviewCollection.DeckPageRefreshRequest, value: ActiveCustomStudy)?
+
+    public func activeSettings(deck: Int64) -> ActiveCustomStudy? {
+        guard let owner, let pageActive, pageActive.request == owner.deckPageRefreshRequest,
+              pageActive.request.deckID == deck, isNormalSource(deck) else { return nil }
+        return pageActive.value
+    }
+    public func readActive(_ request: ReviewCollection.DeckPageRefreshRequest) async {
+        guard let owner, owner.deckPageRefreshRequest == request, isNormalSource(request.deckID) else { return }
+        let expected = owner.generation
+        do {
+            let value = try await service.customDefaults(deck: request.deckID, generation: expected).active
+            guard owner.generation == expected, owner.deckPageRefreshRequest == request, !Task.isCancelled else { return }
+            pageActive = (request, value)
+        } catch { if owner.deckPageRefreshRequest == request { pageActive = nil } }
+    }
+    public func editActive(_ deck: Int64, setting: ActiveSetting) {
+        guard let active = activeSettings(deck: deck), !active.isEmpty, canCustom(deck) else { return }
+        custom(deck)
+        editingSetting = setting; expectedActive = active
+    }
+    public func clearActive(_ deck: Int64, setting: ActiveSetting) {
+        guard let active = activeSettings(deck: deck), !active.isEmpty else { return }
+        mutate(deck, empty: false, active: active, setting: setting)
+    }
     public var definition = FilteredStudyModel.blankDefinition
     public var secondTerm = FilteredStudyTerm(search: "", limit: 20, order: 6)
     public var usesSecondTerm = false
     public var modeIndex = 0 {
         didSet {
             switch modeIndex {
-            case 0: amount = defaults?.extendNew ?? 1
-            case 1: amount = defaults?.extendReview ?? 1
+            case 0: amount = editingSetting != nil ? defaults?.active.newAmount ?? 0 : defaults?.extendNew ?? 1
+            case 1: amount = editingSetting != nil ? defaults?.active.reviewAmount ?? 0 : defaults?.extendReview ?? 1
             case 5: amount = 100
             default: amount = 1
             }
@@ -84,7 +115,14 @@ public final class FilteredStudyModel {
         return !busy && owner.deckWriteAllowed(host: .main)
     }
     public func canEdit(_ deck: Int64) -> Bool { canPresent && owner?.deck(deck)?.filtered == true }
-    public func canCustom(_ deck: Int64) -> Bool { canPresent && owner?.deck(deck)?.filtered == false }
+    private func isNormalSource(_ deck: Int64) -> Bool {
+        guard let owner else { return false }
+        if let node = owner.deck(deck) { return !node.filtered }
+        // Default may leave the counted tree while its cards are in a session.
+        // Require the current, resolved page; an arbitrary missing ID is no proof.
+        return deck == 1 && owner.deckPage(deck) != nil
+    }
+    public func canCustom(_ deck: Int64) -> Bool { canPresent && isNormalSource(deck) }
 
     public func create(deck: Int64? = nil, search: String? = nil) {
         guard canPresent else { return }
@@ -156,7 +194,7 @@ public final class FilteredStudyModel {
         guard let owner else { return }
         revision &+= 1; generation = owner.generation
         editingDeck = deck; sourceDeck = source; failure = nil; loaded = false; savedDeck = nil
-        writeCommitted = false
+        writeCommitted = false; editingSetting = nil; expectedActive = nil
         operationFailed = false; operationNeedsRefresh = false
         scopeDeck = nil; emptyCandidate = nil; self.route = route
         owner.navigation.present(route)
@@ -172,10 +210,10 @@ public final class FilteredStudyModel {
         guard let owner, let route else { return false }
         return current(revision) && owner.deckNamesAllowed(host: .main, route: route) &&
             (editingDeck.map { owner.deck($0)?.filtered == true } ?? true) &&
-            (sourceDeck.map { owner.deck($0)?.filtered == false } ?? true)
+            (sourceDeck.map { isNormalSource($0) } ?? true)
     }
     public func load() {
-        guard !busy, !writeCommitted, admitted else { return }
+        guard !busy, !writeCommitted, failure != .changed, admitted else { return }
         busy = true; failure = nil
         let revision = revision, generation = generation
         task = Task {
@@ -197,9 +235,25 @@ public final class FilteredStudyModel {
                 } else if let deck = sourceDeck {
                     let value = try await service.customDefaults(deck: deck, generation: generation)
                     guard current(revision) else { return }
-                    defaults = value; amount = value.extendNew
+                    if let expectedActive, expectedActive.token != value.active.token {
+                        studyChanged(); return
+                    }
+                    defaults = value
+                    expectedActive = value.active
                     includeTags = value.includeTags.joined(separator: "\n")
                     excludeTags = value.excludeTags.joined(separator: "\n")
+                    switch editingSetting {
+                    case .new: modeIndex = 0; amount = value.active.newAmount ?? 0
+                    case .review: modeIndex = 1; amount = value.active.reviewAmount ?? 0
+                    case .session:
+                        guard let request = value.active.sessionRequest else { studyChanged(); return }
+                        modeIndex = Self.customStudyModes.firstIndex(of: request.mode) ?? 5
+                        stateIndex = Self.customStudyStates.firstIndex(of: request.state) ?? 3
+                        amount = request.amount
+                        includeTags = request.includeTags.joined(separator: "\n")
+                        excludeTags = request.excludeTags.joined(separator: "\n")
+                    case nil: amount = value.extendNew
+                    }
                 }
                 loaded = true
             } catch { if current(revision) { failure = .load } }
@@ -219,10 +273,8 @@ public final class FilteredStudyModel {
     }
     public var needsRefresh: Bool { writeCommitted && failure != .saved && !busy }
     public var customRequest: CustomStudyRequest {
-        let modes: [CustomStudyMode] = [.increaseNew, .increaseReview, .forgotten, .ahead, .previewNew, .byState]
-        let states: [CustomStudyState] = [.new, .due, .review, .all]
-        return .init(mode: modes[max(0, min(modeIndex, 5))], amount: amount,
-                     state: states[max(0, min(stateIndex, 3))],
+        return .init(mode: Self.customStudyModes[max(0, min(modeIndex, 5))], amount: amount,
+                     state: Self.customStudyStates[max(0, min(stateIndex, 3))],
                      includeTags: Self.tags(includeTags), excludeTags: Self.tags(excludeTags))
     }
     public static func tags(_ text: String) -> [String] {
@@ -247,12 +299,17 @@ public final class FilteredStudyModel {
         let revision = revision, generation = generation
         let value = draftDefinition, request = customRequest
         let source = sourceDeck, editing = editingDeck
+        let active = expectedActive, replaceDaily = editingSetting == .new || editingSetting == .review
         task = Task {
             defer { busy = false; task = nil }
             guard current(revision), admitted else { return }
             do {
                 let selected: Int64
-                if let source { selected = try await service.custom(deck: source, request: request, generation: generation) }
+                if let source {
+                    guard let active else { failure = .load; return }
+                    selected = try await service.manageCustom(deck: source, request: request, expected: active.token,
+                        replaceDaily: replaceDaily, clearSession: false, generation: generation)
+                }
                 else { selected = try await service.save(deck: editing, definition: value, allowEmpty: allowEmpty, generation: generation) }
                 guard revision == self.revision, generation == owner?.generation else { return }
                 writeCommitted = true
@@ -273,9 +330,15 @@ public final class FilteredStudyModel {
                 if case BridgeError.deckRefused(.noMatches) = error {
                     failure = .noMatches
                     if source == nil { emptyCandidate = value }
+                } else if source != nil, case BridgeError.stale = error {
+                    studyChanged()
                 } else { failure = .write }
             }
         }
+    }
+    private func studyChanged() {
+        failure = .changed; loaded = false
+        expectedActive = nil; defaults = nil; pageActive = nil
     }
     private func publish(_ revision: UInt64) async {
         guard let owner, writeCommitted, current(revision), owner.foreground, !owner.resuming else { return }
@@ -321,8 +384,8 @@ public final class FilteredStudyModel {
     /// Rebuild may legitimately produce an empty deck. No Swift-side search or scheduler.
     public func rebuild(_ deck: Int64) { mutate(deck, empty: false) }
     public func empty(_ deck: Int64) { mutate(deck, empty: true) }
-    private func mutate(_ deck: Int64, empty: Bool) {
-        guard canEdit(deck), let owner else { return }
+    private func mutate(_ deck: Int64, empty: Bool, active: ActiveCustomStudy? = nil, setting: ActiveSetting? = nil) {
+        guard (active == nil ? canEdit(deck) : canCustom(deck)), let owner else { return }
         // An acknowledged write must never be replayed as refresh recovery,
         // even after the alert was dismissed or the foreground route changed.
         if committedMutationGeneration != nil { refreshOperation(); return }
@@ -334,7 +397,12 @@ public final class FilteredStudyModel {
             defer { busy = false; task = nil }
             do {
                 do {
-                    if empty { try await service.empty(deck: deck, generation: expected) } else { try await service.rebuild(deck: deck, generation: expected) }
+                    if let active, let setting {
+                        let request = CustomStudyRequest(mode: setting == .new ? .increaseNew : .increaseReview,
+                            amount: 0, state: .all, includeTags: [], excludeTags: [])
+                        _ = try await service.manageCustom(deck: deck, request: request, expected: active.token,
+                            replaceDaily: true, clearSession: setting == .session, generation: expected)
+                    } else if empty { try await service.empty(deck: deck, generation: expected) } else { try await service.rebuild(deck: deck, generation: expected) }
                 } catch BridgeError.commitCompleted {
                     // As with a saved definition, recover by reading committed state.
                 }
@@ -382,6 +450,7 @@ public final class FilteredStudyModel {
         }
     }
     func invalidate() {
+        pageActive = nil; expectedActive = nil; editingSetting = nil
         revision &+= 1; loaded = false; failure = nil; savedDeck = nil; writeCommitted = false; emptyCandidate = nil; operationFailed = false
         committedMutationGeneration = nil; operationNeedsRefresh = false
         if let owner, route != nil, owner.navigation.sheet == route { owner.navigation.dismissSheet() }

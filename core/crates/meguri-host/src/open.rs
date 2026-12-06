@@ -848,7 +848,15 @@ impl CoreHost {
         &self.stats
     }
     pub fn media(&self) -> Result<MediaService, EngineError> {
-        let media = MediaService::open(&self.collection()?, self.clock.clone())?;
+        self.media_for_collection(&self.collection()?)
+    }
+    /// Keep a queued media job on the original collection, even across a
+    /// replacement between admission and opening the media service.
+    pub fn media_for_generation(&self, expected: meguri_engine::Generation) -> Result<MediaService, EngineError> {
+        self.media_for_collection(&self.collection_for_generation(expected)?)
+    }
+    fn media_for_collection(&self, collection: &Collection) -> Result<MediaService, EngineError> {
+        let media = MediaService::open(collection, self.clock.clone())?;
         if let Some(runtime) = &self.cloud {
             let consumer: Arc<dyn meguri_engine::media::MediaFeedConsumer> = runtime.clone();
             media.set_feed_consumer(Arc::downgrade(&consumer));

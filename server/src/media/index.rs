@@ -77,6 +77,15 @@ pub(crate) fn apply(c:&Connection,id:&str,changes:&[(String,Option<Content>)],ef
         }
         c.execute("INSERT INTO media_names(account_id,name,usn,blob) VALUES(?1,?2,?3,?4) ON CONFLICT(account_id,name) DO UPDATE SET usn=excluded.usn,blob=excluded.blob",params![id,name,usn,content.as_ref().map(|v|&v.blob)])?;
     }
+    if c.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0))? >= 7 {
+        // Clear even transient reachability in a repeated-name batch. A later
+        // retirement must earn a fresh protected window.
+        for (_,content) in changes {
+            if let Some(content)=content {
+                c.execute("UPDATE media_blobs SET retired_at=NULL WHERE account_id=?1 AND blob=?2 AND retired_at IS NOT NULL",params![id,content.blob])?;
+            }
+        }
+    }
     c.execute("UPDATE accounts SET media_usn=?2 WHERE id=?1",params![id,usn])?;
     Ok(usn)
 }

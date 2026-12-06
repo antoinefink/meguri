@@ -216,6 +216,9 @@ nonisolated public struct StatsCalloutLine: Identifiable, Hashable, Sendable {
 /// Everything one plot draws. A chart with no bins draws nothing but its legend.
 nonisolated public struct StatsChartData: Hashable, Sendable {
     public var bins: [StatsPeriod]
+    /// Inclusive dates represented by a Reviews Over Time column, including partial periods.
+    /// Other charts keep their existing period names.
+    public var dateRanges: [Int: ClosedRange<Date>] = [:]
     /// In stack order from the baseline; the legend follows this order, then the rules.
     public var series: [StatsSeries]
     public var rules: [StatsRule]
@@ -256,6 +259,7 @@ nonisolated public struct StatsChartData: Hashable, Sendable {
     public func skeleton() -> StatsChartData {
         var copy = self
         copy.bins = []
+        copy.dateRanges = [:]
         copy.series = series.map { var s = $0; s.values = []; s.openPoints = []; s.valueTexts = nil; return s }
         copy.calloutLines = []
         copy.browsable = []

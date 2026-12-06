@@ -627,3 +627,45 @@ async fn export_prepared_stage_is_fenced_by_reset_and_cancellation_releases_its_
         assert_eq!(std::fs::read_dir(generations).unwrap().count(),1,"no unpublished stage remains");
     }
 }
+
+#[cfg(feature="test-hooks")]
+#[tokio::test]
+async fn online_maintenance_keeps_mcp_stages_and_equality_work_without_blocking_native_publication() {
+    for reuse in [false,true] {
+        let f=Fixture::new(true).await;media_type(&f);
+        let mut bridge=McpService::new(f.service.clone());
+        bridge.direct_fixture=Some(Arc::new(|_|Ok(generated_audio())));
+        let args=json!({"deck_id":"1","note_type_id":"10","fields":{"Front":"question"},
+            "files":[{"download_url":"https://files.oaiusercontent.com/generated","file_id":"generated","file_name":"generated.mp3","mime_type":"audio/mpeg"}],"file_fields":["Back"]});
+        if reuse {mapped(&bridge,&f,"create_note",args.clone()).await.ok().unwrap();}
+        let original=f.service.mcp_authority(&f.token,true).await.unwrap();
+        let root=f.service.metadata.owner();let directory=root.stores(original.account_id()).unwrap().media;
+        let pause=f.service.hooks.arm("mcp_media_prepared");
+        let authority=original.clone();let arguments=args.clone();
+        let pending=tokio::spawn(async move {
+            use transport::Backend as _;
+            bridge.dispatch(authority,transport::inputs::parse("create_note",arguments.as_object().unwrap().clone()).unwrap()).await
+        });
+        tokio::time::timeout(Duration::from_secs(30),pause.arrived()).await.unwrap();
+        let before=std::fs::read_dir(&directory).unwrap().map(|e|e.unwrap().path()).collect::<Vec<_>>();
+        assert_eq!(before.len(),1);
+        assert!(before[0].file_name().unwrap().to_str().unwrap().starts_with(if reuse {"blob-"} else {"stage-"}));
+        let (_,hostkey)=f.service.native_login("127.0.0.1".parse().unwrap(),"generated.admin","generated MCP password".into()).await.unwrap();
+        let native=f.service.validate_hostkey(&hostkey).await.unwrap();
+        let gate=f.service.publication_barrier(&native).await.unwrap();let work=gate.media_work().await;
+        // A deletion changes the observed equality state while the MCP work is
+        // paused. Its later install must refuse, preserving the note transaction.
+        let name=attachments::Validated::new(generated_audio()).unwrap().name;
+        media::upload(f.service.clone(),native,vec![(name,None)],work).await.unwrap();
+        for at in [2_000_000_000,2_000_000_000+60*86400] {
+            for _ in 0..4 {f.service.maintain_media_at(at).await.unwrap();}
+            assert!(before.iter().all(|p|p.exists()));
+        }
+        pause.resume();let result=tokio::time::timeout(Duration::from_secs(30),pending).await.unwrap().unwrap();
+        if reuse {assert!(result.is_err());} else {assert!(result.is_ok());}
+        for at in [2_000_000_000+60*86400,2_000_000_000+90*86400] {
+            for _ in 0..4 {f.service.maintain_media_at(at).await.unwrap();}
+        }
+        assert_eq!(media_counts(&f).2,usize::from(!reuse));
+    }
+}

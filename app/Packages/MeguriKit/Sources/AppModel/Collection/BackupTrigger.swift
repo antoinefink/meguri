@@ -1,8 +1,9 @@
 import CoreBridge
 import Foundation
+import Observation
 
 /// Core owns due-ness. This owner only keeps its single wall-clock deadline.
-@MainActor
+@Observable @MainActor
 final class BackupTrigger {
     private(set) var deadlineMilliseconds: Int64?
     private var generation: UInt64?
@@ -10,6 +11,7 @@ final class BackupTrigger {
     private var revision: UInt64 = 0
     private var timerEnabled = true
     private var cancelTimer: (() -> Void)?
+    var running: Bool { task != nil }
     private var task: Task<Void, Never>?
     private var taskID: UUID?
     private var operations: [UUID: MaintenanceOperation] = [:]
@@ -18,6 +20,7 @@ final class BackupTrigger {
     private let clock: AppClock
     private let usesInjectedSchedule: Bool
     private let schedule: (Date, @escaping @MainActor () -> Void) -> (() -> Void)
+    @ObservationIgnored var willRun: (@MainActor () async -> Void)?
     var didRun: (@MainActor () async -> Void)?
 
     init(service: any MaintenanceService, clock: AppClock = .system,
@@ -70,6 +73,10 @@ final class BackupTrigger {
         let next = Task { [weak self] in
             await previous?.value
             guard let self, self.epoch == expected, self.generation != nil, !Task.isCancelled else { return }
+            guard trigger != .deadline || self.timerEnabled else { return }
+            // task already publishes ownership while local inspection drains.
+            await self.willRun?()
+            guard self.epoch == expected, self.generation != nil, !Task.isCancelled else { return }
             guard trigger != .deadline || self.timerEnabled else { return }
             let began = self.revision, operation = MaintenanceOperation()
             self.operations[id] = operation

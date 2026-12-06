@@ -42,6 +42,11 @@ extension EventTests {
             if usedBeforeReplacement {
                 _ = try await oldFacade.save(deck: nil, definition: definition, allowEmpty: true, generation: first)
             }
+            let receiptFacade = CoreFilteredStudyService()
+            let daily = CustomStudyRequest(mode: .increaseNew, amount: 5, state: .all, includeTags: [], excludeTags: [])
+            _ = try await receiptFacade.custom(deck: 1, request: daily, generation: first)
+            let savedActive = try await receiptFacade.customDefaults(deck: 1, generation: first).active
+            #expect(savedActive.newAmount == 5 && savedActive.reviewAmount == nil)
             let backup = try await maintenance.createBackup(operation: MaintenanceOperation(), progress: { _ in })
             clock.advance()
             let restored = try await maintenance.restoreBackup(name: backup.name, operation: MaintenanceOperation(), progress: { _ in })
@@ -58,6 +63,22 @@ extension EventTests {
             #expect(try await decks.allDeckNames() == before)
 
             let facade = CoreFilteredStudyService()
+            let restoredActive = try await facade.customDefaults(deck: 1, generation: next).active
+            #expect(restoredActive == savedActive, "Restore carries receipts and counters together")
+            let clear = CustomStudyRequest(mode: .increaseNew, amount: 0, state: .all, includeTags: [], excludeTags: [])
+            do throws(BridgeError) {
+                _ = try await facade.manageCustom(deck: 1, request: clear, expected: savedActive.token,
+                    replaceDaily: true, clearSession: false, generation: first)
+                Issue.record("An old route cleared a setting in the restored collection")
+            } catch { #expect(error == .staleGeneration(planned: first, current: next)) }
+            _ = try await facade.manageCustom(deck: 1, request: clear, expected: restoredActive.token,
+                replaceDaily: true, clearSession: false, generation: next)
+            #expect(try await facade.customDefaults(deck: 1, generation: next).active.newAmount == nil)
+            do throws(BridgeError) {
+                _ = try await facade.manageCustom(deck: 1, request: daily, expected: restoredActive.token,
+                    replaceDaily: true, clearSession: false, generation: next)
+                Issue.record("A stale same-generation receipt was reused")
+            } catch { #expect(error == .stale(table: .decks, key: "1")) }
             let unicode = try await decks.addDeck(name: "A\u{a0}B")
             let child = try await decks.addDeck(name: "A\u{a0}B::Child")
             let lookalike = try await decks.addDeck(name: "A B")

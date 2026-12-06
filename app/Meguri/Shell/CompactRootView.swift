@@ -43,10 +43,12 @@ struct CompactRootView: View {
                 .accessibilityIdentifier("shell.root.tab.\(tab.rawValue)")
             }
         }
-        .onGeometryChange(for: Bool.self) { $0.size.height > $0.size.width } action: { heldTall in
-            // The rotation animates the screen itself: the layouts it switches (Decks' split
-            // view or stack, Browse's note page beside the list or pushed) follow without a push.
-            withTransaction(\.disablesAnimations, true) { isUpright = heldTall }
+        .background {
+            CompactWindowPosture { heldTall in
+                // Keyboard avoidance changes the tab's height, not the window's posture.
+                // Keep the stacks and their focused fields alive when the keyboard opens.
+                withTransaction(\.disablesAnimations, true) { isUpright = heldTall }
+            }
         }
         .onChange(of: isUpright) { previous, current in
             IOSUITransitionDiagnostics.compactRootOrientationChanged(from: previous, to: current)
@@ -257,7 +259,7 @@ struct CompactRootView: View {
                 }
         }
         // N23.6: every screen of the Decks stack (the list, a deck page, a subdeck's)
-        // puts the sync button first in its own trailing group with search and Add, so
+        // puts the sync button first in its own trailing group with Add, so
         // the system keeps it in that group: never a separate item, which it moved
         // to the bottom when the large title scrolled away. Statistics puts it first in
         // its trailing group too, before the Jump menu (N25.2, as on the iPad and the Mac).

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Generated, account-private immutable objects. Logical media names never enter
-//! this module's filesystem API. Only offline recovery removes durable objects.
+//! this module's filesystem API. Online maintenance and exclusive recovery remove unreachable objects.
 use crate::{DataRoot, Error, Result, crypto, limits::{TempBudget, TempReservation}, storage::owned as at};
 use sha1::{Digest, Sha1};
 use sha2::Sha256;

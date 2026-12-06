@@ -670,9 +670,6 @@ public struct ReviewAnswerBar: View {
     public let enabled: Bool
     public let reveal: () -> Void
     public let rate: (ReviewRating) -> Void
-    #if !os(macOS)
-    @State private var fold = FoldGeometry()
-    #endif
     public init(phase: ReviewCoordinator.Phase, states: ReviewSchedulingStates?, enabled: Bool,
                 reveal: @escaping () -> Void, rate: @escaping (ReviewRating) -> Void) {
         self.phase = phase; self.states = states; self.enabled = enabled; self.reveal = reveal; self.rate = rate
@@ -733,7 +730,7 @@ public struct ReviewAnswerBar: View {
     }
     #endif
     #if !os(macOS)
-    /// The answers either side of a fold running through the row (R9, N13).
+    /// The same centred answer controls on every touch posture (N32).
     @ViewBuilder private var touchBar: some View {
         if phase == .question || phase == .answer || phase == .transition {
             // Bottom-aligned, so Show Answer sits where the last answer row will be.
@@ -747,11 +744,7 @@ public struct ReviewAnswerBar: View {
                         .accessibilityHidden(true)
                 }
                 if phase == .question {
-                    if fold.acrossWidth != nil {
-                        // Under the card's centre at its half-row size, across the
-                        // fold: an exception to R9 (N16.3, 2026-11-22).
-                        FoldCentredRow(fold: fold.acrossWidth, spacing: Spacing.xSmall) { revealButton }
-                    } else if dynamicTypeSize.isAccessibilitySize {
+                    if dynamicTypeSize.isAccessibilitySize {
                         revealButton
                     } else {
                         // Centred, two answers wide (N16.3).
@@ -759,10 +752,9 @@ public struct ReviewAnswerBar: View {
                     }
                 }
             }
-            .onGeometryChange(for: FoldGeometry.self) { FoldGeometry($0) } action: { fold = $0 }
             .padding(.horizontal)
             .padding(.top, Spacing.small)
-            .frame(maxWidth: fold.acrossWidth == nil ? ContentWidth.readable : nil)
+            .frame(maxWidth: ContentWidth.readable)
             .frame(maxWidth: .infinity)
             .fixedSize(horizontal: false, vertical: true)
             .layoutPriority(1)
@@ -788,18 +780,10 @@ public struct ReviewAnswerBar: View {
         let hard = rating(.hard, title: "Hard", label: states?.hard.label, color: .textPrimary)
         let good = rating(.good, title: "Good", label: states?.good.label, color: .ratingGood)
         let easy = rating(.easy, title: "Easy", label: states?.easy.label, color: .textPrimary)
-        if dynamicTypeSize.isAccessibilitySize, fold.acrossWidth == nil {
+        if dynamicTypeSize.isAccessibilitySize {
             VStack(spacing: Spacing.xSmall) { again; hard; good; easy }
-        } else if dynamicTypeSize.isAccessibilitySize {
-            FoldAvoidingRow(fold: fold.acrossWidth, spacing: Spacing.xSmall) {
-                VStack(spacing: Spacing.xSmall) { again; hard }
-                VStack(spacing: Spacing.xSmall) { good; easy }
-            }
         } else {
-            FoldAvoidingRow(fold: fold.acrossWidth, spacing: Spacing.xSmall) {
-                HStack(spacing: Spacing.xSmall) { again; hard }
-                HStack(spacing: Spacing.xSmall) { good; easy }
-            }
+            HStack(spacing: Spacing.xSmall) { again; hard; good; easy }
         }
     }
     private func rating(_ rating: ReviewRating, title: String, label: ReviewAnswerLabel?, color: ColorToken) -> some View {

@@ -427,6 +427,133 @@ import Testing
         if change != "current" || failing { #expect(owner.navigation.browseSearch.isEmpty) }
     }
 
+    @Test func activeSettingsUseReceiptsAndEditorsReplaceOnlyTheChosenSetting() async throws {
+        let service = FilteredStudySpy(), owner = await makeOwner(service), model = owner.filteredStudy
+        owner.navigation.openDeckPage(DeckID(1))
+        let request = try #require(owner.deckPageRefreshRequest)
+        await model.readActive(request)
+        #expect(model.activeSettings(deck: 1)?.isEmpty == true, "Positive suggestions are not active")
+        service.active = .init(newAmount: 7, reviewAmount: -2, token: "today-receipt")
+        await model.readActive(request)
+        model.editActive(1, setting: .review); await model.waitForOperation()
+        #expect(model.modeIndex == 1 && model.amountText == "-2" && model.editingSetting == .review)
+        model.amountText = "4"; model.submit(); await model.waitForOperation()
+        #expect(service.managed.last?.expected == "today-receipt")
+        #expect(service.managed.last?.replaceDaily == true && service.customRequests.last?.mode == .increaseReview)
+        #expect(model.failure == .write && model.amountText == "4")
+        model.cancel()
+        let next = try #require(owner.deckPageRefreshRequest)
+        await model.readActive(next)
+        model.clearActive(1, setting: .new); await model.waitForOperation()
+        #expect(service.customRequests.last?.amount == 0 && service.customRequests.last?.mode == .increaseNew)
+        #expect(service.managed.last?.replaceDaily == true)
+        owner.navigation.collectionReplaced()
+        #expect(model.activeSettings(deck: 1) == nil)
+    }
+
+    @Test func sessionEditorLoadsItsRecordedRequestAndClearUsesTheGuardedRelease() async throws {
+        let service = FilteredStudySpy(), owner = await makeOwner(service), model = owner.filteredStudy
+        let session = CustomStudyRequest(mode: .byState, amount: 12, state: .all,
+            includeTags: ["a*b"], excludeTags: ["literal tag"])
+        service.active = .init(sessionDeck: 3, sessionRequest: session, token: "shared-session")
+        owner.navigation.openDeckPage(DeckID(1))
+        await model.readActive(try #require(owner.deckPageRefreshRequest))
+        model.editActive(1, setting: .session); await model.waitForOperation()
+        #expect(model.customRequest == session)
+        model.cancel()
+        await model.readActive(try #require(owner.deckPageRefreshRequest))
+        model.clearActive(1, setting: .session); await model.waitForOperation()
+        #expect(service.managed.last?.clearSession == true && service.managed.last?.expected == "shared-session")
+        #expect(service.emptied.isEmpty && service.customRequests.isEmpty)
+    }
+
+    @Test func staleActiveEditorDoesNotAdoptAReplacementReceipt() async throws {
+        let service = FilteredStudySpy(), owner = await makeOwner(service), model = owner.filteredStudy
+        owner.navigation.openDeckPage(DeckID(1))
+        service.active = .init(newAmount: 5, token: "before-sync")
+        await model.readActive(try #require(owner.deckPageRefreshRequest))
+        model.editActive(1, setting: .new)
+        service.active = .init(newAmount: 9, token: "after-sync")
+        await model.waitForOperation()
+        #expect(model.failure == .changed && !model.loaded && !model.canSubmit)
+        model.submit(); await model.waitForOperation()
+        #expect(service.managed.isEmpty)
+    }
+
+    @Test func resolvedDefaultOutsideCountedTreeCanReadEditAndClearActiveSession() async throws {
+        let service = FilteredStudySpy(), owner = await makeOwner(service), model = owner.filteredStudy
+        let nodes = owner.decks.filter { $0.id != 1 }
+        owner.loadDeckTree = { CountedDeckTree(generation: 11, nextChangeAt: Int64.max, nodes: nodes) }
+        await owner.loadCounts()
+        let session = CustomStudyRequest(mode: .byState, amount: 12, state: .all, includeTags: [], excludeTags: [])
+        service.active = .init(sessionDeck: 3, sessionRequest: session, token: "default-session")
+        owner.navigation.openDeckPage(DeckID(1))
+        #expect(owner.deck(1) == nil && owner.deckPage(1) == nil && !model.canCustom(1))
+        await model.readActive(try #require(owner.deckPageRefreshRequest))
+        #expect(service.defaultsReads == 0)
+
+        // The existing New Deck > Default route supplies this resolved page.
+        try #require(await owner.openDeckPage(.init(id: 1, name: "Default",
+            counts: .init(new: 0, learning: 0, review: 0))).value)
+        #expect(owner.deck(1) == nil && model.canCustom(1))
+        await model.readActive(try #require(owner.deckPageRefreshRequest))
+        #expect(model.activeSettings(deck: 1)?.sessionDeck == 3)
+        model.editActive(1, setting: .session); await model.waitForOperation()
+        #expect(model.loaded && model.canSubmit && model.sourceName == "Default")
+        #expect(model.customRequest == session)
+        model.cancel()
+        await model.readActive(try #require(owner.deckPageRefreshRequest))
+        model.clearActive(1, setting: .session); await model.waitForOperation()
+        #expect(service.managed.count == 1 && service.managed.last?.clearSession == true)
+        #expect(service.managed.last?.expected == "default-session")
+
+        owner.navigation.openDeckPage(DeckID(3))
+        let reads = service.defaultsReads
+        await model.readActive(try #require(owner.deckPageRefreshRequest))
+        #expect(!model.canCustom(3) && service.defaultsReads == reads)
+        #expect(!model.canCustom(1), "An old Default projection cannot be reused after navigation")
+        try #require(await owner.openDeckPage(.init(id: 999, name: "Missing",
+            counts: .init(new: 0, learning: 0, review: 0))).value)
+        await model.readActive(try #require(owner.deckPageRefreshRequest))
+        #expect(!model.canCustom(999) && service.defaultsReads == reads)
+    }
+
+    @Test(arguments: ["rollover", "session", "generic"])
+    func loadedActiveEditorRequiresReopenAfterAuthoritativeStaleFailure(change: String) async throws {
+        let service = FilteredStudySpy(), owner = await makeOwner(service), model = owner.filteredStudy
+        let session = CustomStudyRequest(mode: .byState, amount: 12, state: .all, includeTags: [], excludeTags: [])
+        service.active = change == "session"
+            ? .init(sessionDeck: 3, sessionRequest: session, token: "loaded-session")
+            : .init(newAmount: 5, token: "loaded-day")
+        owner.navigation.openDeckPage(DeckID(1))
+        await model.readActive(try #require(owner.deckPageRefreshRequest))
+        model.editActive(1, setting: change == "session" ? .session : .new)
+        await model.waitForOperation()
+        try #require(model.loaded && model.canSubmit)
+        let expected = service.active.token
+        if change == "generic" { service.customError = .internal("Write unavailable") }
+        else { service.active = .init(newAmount: 3, token: "fresh-state") }
+        model.submit(); await model.waitForOperation()
+        #expect(service.managed.count == 1 && service.managed.last?.expected == expected)
+        if change == "generic" {
+            #expect(model.failure == .write && model.loaded && model.canSubmit)
+            #expect(model.defaults?.active.token == expected)
+        } else {
+            #expect(model.failure == .changed && !model.loaded && !model.canSubmit)
+            #expect(model.defaults == nil && model.activeSettings(deck: 1) == nil)
+            #expect(service.customRequests.isEmpty, "The stale request never reached a write")
+            let reads = service.defaultsReads
+            model.submit(); model.load(); await model.waitForOperation()
+            #expect(service.managed.count == 1 && service.defaultsReads == reads)
+            model.cancel(); model.custom(1); await model.waitForOperation()
+            #expect(model.loaded && model.canSubmit && model.defaults?.active.token == "fresh-state")
+            model.submit(); await model.waitForOperation()
+            #expect(service.managed.last?.expected == "fresh-state")
+            #expect(model.failure == .write, "A fresh form still distinguishes a generic write refusal")
+        }
+        model.cancel()
+    }
+
     private func makeOwner(_ service: FilteredStudySpy) async -> ReviewCollection {
         var configuration = LaunchConfiguration()
         configuration.clock = .fixed(Date(timeIntervalSince1970: 1_894_701_600))
@@ -447,6 +574,15 @@ import Testing
 }
 
 @MainActor private final class FilteredStudySpy: FilteredStudyService {
+    var active = ActiveCustomStudy(token: "synthetic-receipt")
+    var managed: [(expected: String, replaceDaily: Bool, clearSession: Bool)] = []
+    func manageCustom(deck: Int64, request: CustomStudyRequest, expected: String, replaceDaily: Bool,
+                      clearSession: Bool, generation: UInt64) async throws(BridgeError) -> Int64 {
+        managed.append((expected, replaceDaily, clearSession))
+        guard expected == active.token else { throw .stale(table: .decks, key: String(deck)) }
+        if clearSession { generations.append(generation); return deck }
+        return try await custom(deck: deck, request: request, generation: generation)
+    }
     var scope = "did:1,4"
     var generations: [UInt64] = []
     var emptyConsents: [Bool] = []
@@ -502,7 +638,7 @@ import Testing
     func customDefaults(deck: Int64, generation: UInt64) async throws(BridgeError) -> CustomStudyDefaults {
         generations.append(generation); defaultsReads += 1
         return .init(availableNew: 731, availableReview: 82, extendNew: 14, extendReview: 27,
-                     includeTags: ["language::a*b"], excludeTags: ["draft"])
+                     includeTags: ["language::a*b"], excludeTags: ["draft"], active: active)
     }
 }
 

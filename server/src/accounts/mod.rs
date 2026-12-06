@@ -15,6 +15,7 @@ use crate::{
     limits::{Attempts, CollectionCapacity, HashPool, TempBudget},
     storage::Metadata,
 };
+pub(crate) use barrier::MediaWork;
 pub use barrier::{PublicationBarrier, RoundRetirer};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -96,6 +97,7 @@ pub struct Service {
     pub(crate) hashes: HashPool,
     pub(crate) attempts: Attempts,
     pub(crate) barriers: barrier::Barriers,
+    pub(crate) media_maintenance: Arc<tokio::sync::Mutex<crate::media::maintenance::Cursor>>,
     #[cfg(feature = "test-hooks")]
     pub hooks: Arc<crate::test_hooks::Hooks>,
 }
@@ -123,6 +125,7 @@ impl Service {
             hashes: HashPool::default(),
             attempts: Attempts::default(),
             barriers: barrier::Barriers::default(),
+            media_maintenance: Arc::new(tokio::sync::Mutex::new(Default::default())),
             #[cfg(feature = "test-hooks")]
             hooks: Arc::new(crate::test_hooks::Hooks::default()),
         });
@@ -140,6 +143,7 @@ impl Service {
             r.upgrade_oauth()?;
             r.upgrade_resets()?;
             r.upgrade_backups()?;
+            r.upgrade_media_retention()?;
             Ok(())
         }).await?;
         service.recover_deletions().await?;

@@ -10,6 +10,8 @@ pub(crate) fn validate(root:&DataRoot,c:&Connection)->Result<()> {
     if c.prepare("SELECT 1 FROM media_names n JOIN accounts a ON a.id=n.account_id WHERE typeof(n.usn)<>'integer' OR n.usn<=0 OR n.usn>a.media_usn")?.exists([])? {return Err(integrity());}
     let mut names=c.prepare("SELECT name FROM media_names")?;
     for name in names.query_map([],|r|r.get::<_,String>(0))? {super::name(&name?).map_err(|_|integrity())?;}
+    if c.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0))? >= 7
+        && c.prepare("SELECT 1 FROM media_blobs WHERE retired_at IS NOT NULL AND (typeof(retired_at)<>'integer' OR retired_at<0)")?.exists([])? {return Err(integrity());}
     let mut blobs=c.prepare("SELECT account_id,blob,size,sha1,sha256 FROM media_blobs")?;
     let mut rows=blobs.query([])?;
     while let Some(r)=rows.next()? {

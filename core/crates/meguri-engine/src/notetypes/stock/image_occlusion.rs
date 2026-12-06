@@ -37,3 +37,12 @@ pub(crate) fn definition() -> Definition {
         css: format!("{BASE_CARD_CSS}{CSS}"),
     }
 }
+
+/// Report-only exception for exactly the templates authored and shipped here.
+/// Keep scanning all markup outside the one known runtime initializer.
+pub(crate) fn known_media_template(text: &str) -> Option<String> {
+    if text != FRONT && text != BACK { return None; }
+    let start = text.find("<script>")?;
+    let end = start + text[start..].find("</script>")? + "</script>".len();
+    Some(format!("{}{}", &text[..start], &text[end..]))
+}

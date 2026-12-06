@@ -33,10 +33,12 @@ fn remove_empty_parent(root: &Path, relative: &str) -> Result<()> {
     if let Some((parent, _)) = relative.split_once('/') {
         // The payload is already restored/deleted (or was never moved).
         if let Some(directory) = receipt_directory(&root.join(parent))? {
-            match fs::remove_file(directory.join(REMOVAL_INTENT)) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.into()),
+            for name in [REMOVAL_INTENT, LOCAL_VALIDATION_PENDING] {
+                match fs::remove_file(directory.join(name)) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
             }
             match fs::remove_dir(directory) {
                 Ok(()) => {}
@@ -126,6 +128,21 @@ impl MediaStore {
         moved: &mut bool,
         verify: Option<TrashVerifier<'_>>,
     ) -> Result<TrashEntry> {
+        self.move_to_trash_deferred_locked(db, name, hash, size, source, record_deletion, moved, verify, None)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn move_to_trash_deferred_locked(
+        &self,
+        db: &mut Connection,
+        name: &str,
+        hash: &str,
+        size: u64,
+        source: &Path,
+        record_deletion: bool,
+        moved: &mut bool,
+        verify: Option<TrashVerifier<'_>>,
+        pending: Option<&mut Option<super::local_check::LocalMediaTrashMismatch>>,
+    ) -> Result<TrashEntry> {
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         let file = fs::OpenOptions::new()
             .read(true)
@@ -171,6 +188,7 @@ impl MediaStore {
         // preserve its cause across rollback or process death.
         if source == self.media_dir().join(name) {
             self.prepare_removal_intent(db, &entry, &identity)?;
+            if pending.is_some() { self.set_local_removal_validation_pending(&entry, true)?; }
         }
         meguri_model::faultpoint!("media.trash.before_move")?;
         if let Some(verify) = verify {
@@ -197,6 +215,17 @@ impl MediaStore {
         if let Some(verify) = verify.filter(|_| outcome.is_ok() || destination.exists()) {
             let checked = verify(&destination);
             if !*moved || !matches!(checked, Ok(true)) {
+                if let Some(pending) = pending {
+                    // The durable receipt is still validation-pending. Neither
+                    // replay nor this writer may call these changed bytes a
+                    // confirmed removal. Hashing/restoration belongs to the
+                    // worker, even when the collection op later fails.
+                    *pending = Some(super::local_check::LocalMediaTrashMismatch {
+                        owner: self.inner.clone(), entry, checked,
+                    });
+                    *moved = false;
+                    return Err(MediaError::NameTaken);
+                }
                 // Restore with the observed facts; the expected version no longer owns these bytes.
                 let metadata = fs::symlink_metadata(&destination)?;
                 let actual_hash = folder::hash_file(&destination)?;
@@ -214,6 +243,9 @@ impl MediaStore {
                 checked?;
                 return Err(MediaError::NameTaken);
             }
+        }
+        if pending.is_some() && *moved {
+            self.set_local_removal_validation_pending(&entry, false)?;
         }
         // Deterministic crash boundary: durable move, no observation SQL yet.
         if *moved {
@@ -246,11 +278,76 @@ impl MediaStore {
         Ok(entry)
     }
     pub(super) fn restore_original_locked(&self, db: &mut Connection, entry: &TrashEntry, name: &str) -> Result<()> {
-        let target = self.media_dir().join(name);
-        move_new(&self.trash_dir().join(&entry.path), &target)?;
+        use super::bound_directory::BoundDirectory;
+        use std::os::unix::fs::MetadataExt;
+        let media = BoundDirectory::open(self.media_dir())?;
+        let metadata = media.file.metadata()?;
+        if (metadata.dev(), metadata.ino()) != self.inner.media_native { return Err(MediaError::NameTaken); }
+        let parent = Path::new(&entry.path).parent().filter(|p| !p.as_os_str().is_empty());
+        let source = BoundDirectory::open(&parent.map_or_else(|| self.trash_dir().to_owned(), |p| self.trash_dir().join(p)))?;
+        let source_name = Path::new(&entry.path).file_name().and_then(|n| n.to_str()).ok_or(MediaError::InvalidName)?;
+        let mut file = source.open_file(source_name)?.ok_or(MediaError::NameTaken)?;
+        media.copy_new(&mut file, name, self.inner.random.as_ref())?;
+        media.validate()?;
+        let target = media.open_file(name)?.ok_or(MediaError::NameTaken)?;
+        folder::live(db, name, entry.sha1.clone(), &target.metadata()?, false)?;
+        media.validate()?;
+        source.validate()?;
+        source.unlink(source_name)?;
         remove_empty_parent(self.trash_dir(), &entry.path)?;
-        folder::live(db, name, entry.sha1.clone(), &fs::symlink_metadata(target)?, false)?;
         db.execute("DELETE FROM trash_entries WHERE id=?1", [entry.id])?;
+        Ok(())
+    }
+
+    /// Local maintenance alone defers a rejected post-rename check. Hash the
+    /// retained descriptor off the collection writer, reconcile its actual
+    /// facts, then roll back with a descriptor-relative no-replace rename.
+    pub(super) fn recover_local_media_mismatch(&self, pending: super::local_check::LocalMediaTrashMismatch) -> Result<()> {
+        use super::bound_directory::BoundDirectory;
+        use std::os::unix::fs::MetadataExt;
+        let mut entry = pending.entry;
+        let (parent, name) = entry.path.split_once('/').ok_or(MediaError::InvalidName)?;
+        let source = BoundDirectory::open(&self.trash_dir().join(parent))?;
+        let mut file = source.open_file(name)?.ok_or(MediaError::NameTaken)?;
+        let before = file.metadata()?;
+        entry.sha1 = folder::hash_reader(&mut file, &mut || true)?;
+        entry.size = before.len();
+        crate::atomic_file::full_sync(&file)?;
+        let db = self.db()?;
+        source.validate()?;
+        let named = source.open_file(name)?.ok_or(MediaError::NameTaken)?;
+        if !folder::unchanged_file(&before, &file.metadata()?)
+            || !folder::unchanged_file(&before, &named.metadata()?) {
+            return Err(MediaError::NameTaken);
+        }
+        db.execute(
+            "UPDATE trash_entries SET sha1=?2,size=?3 WHERE id=?1 AND path=?4",
+            params![entry.id, entry.sha1, journal_db::sqlite_integer(entry.size)?, entry.path],
+        )?;
+        let restored: Result<()> = (|| {
+            let media = BoundDirectory::open(self.media_dir())?;
+            let metadata = media.file.metadata()?;
+            if (metadata.dev(), metadata.ino()) != self.inner.media_native || before.nlink() != 1 {
+                return Err(MediaError::NameTaken);
+            }
+            // A concurrently created original name is never replaced. On any
+            // refusal the payload and its corrected journal facts stay in trash.
+            crate::atomic_file::move_new_between(&source.file, name.as_ref(), &media.file, entry.name.as_ref())?;
+            source.validate()?;
+            media.validate()?;
+            let target = media.open_file(&entry.name)?.ok_or(MediaError::NameTaken)?;
+            let current = target.metadata()?;
+            if current.dev() != before.dev() || current.ino() != before.ino() || current.nlink() != 1
+                || current.len() != before.len() || folder::stamp(&current) != folder::stamp(&before) {
+                return Err(MediaError::NameTaken);
+            }
+            folder::live(&db, &entry.name, entry.sha1.clone(), &current, false)?;
+            remove_empty_parent(self.trash_dir(), &entry.path)?;
+            db.execute("DELETE FROM trash_entries WHERE id=?1", [entry.id])?;
+            Ok(())
+        })();
+        restored.map_err(|_| MediaError::Io("changed media retained; restoration needs recovery".into()))?;
+        pending.checked?;
         Ok(())
     }
     pub fn trash(&self, names: &[String]) -> Result<()> {
@@ -272,51 +369,145 @@ impl MediaStore {
         Ok(())
     }
     pub fn restore(&self) -> Result<()> {
-        for entry in self.trash_entries()? {
-            self.check_changes()?;
+        use super::bound_directory::BoundDirectory;
+        use std::{io::Seek, os::unix::fs::MetadataExt};
+        let media = BoundDirectory::open(self.media_dir())?;
+        let identity = media.file.metadata()?;
+        if (identity.dev(), identity.ino()) != self.inner.media_native { return Err(MediaError::NameTaken); }
+        // Pin before even consulting/recovering the journal. No registration,
+        // collision check or installation below reopens collection.media.
+        for mut entry in self.trash_entries()? {
+            media.validate()?;
+            meguri_model::faultpoint!("media.restore.before_registration")?;
+            let inventory = self.restore_inventory(&media)?;
+            let source_parent = if let Some((parent, _)) = entry.path.split_once('/') {
+                BoundDirectory::open(&self.trash_dir().join(parent))?
+            } else { BoundDirectory::open(self.trash_dir())? };
+            let source_name = entry.path.rsplit('/').next().ok_or(MediaError::InvalidName)?;
+            let Some(mut source) = source_parent.open_file(source_name)? else { continue; };
+            let before = source.metadata()?;
+            let hash = folder::hash_reader(&mut source, &mut || true)?;
+            if !folder::unchanged_file(&before, &source.metadata()?) { return Err(MediaError::NameTaken); }
+            if self.local_removal_validation_pending(&entry)? {
+                // A worker interrupted before reconciling its typed mismatch
+                // left an explicitly unvalidated receipt. The user's Restore
+                // may recover the observed payload; it is never a removal.
+                entry.sha1 = hash.clone();
+                entry.size = before.len();
+                self.db()?.execute("UPDATE trash_entries SET sha1=?2,size=?3 WHERE id=?1 AND path=?4",
+                    params![entry.id, entry.sha1, journal_db::sqlite_integer(entry.size)?, entry.path])?;
+            } else if hash != entry.sha1 || before.len() != entry.size { return Err(MediaError::NameTaken); }
+            source.rewind()?;
             let mut db = self.db()?;
-            let source = self.trash_dir().join(&entry.path);
-            if folder::regular(&source)?.is_none() {
-                continue;
+            // Hashing happened without the journal mutex. Recheck every
+            // observed descriptor/name before registering its file facts.
+            let mut files = Vec::new();
+            for (name, hash, metadata) in inventory {
+                let current = media.open_file(&name)?.ok_or(MediaError::NameTaken)?;
+                if !folder::unchanged_file(&metadata, &current.metadata()?) { return Err(MediaError::NameTaken); }
+                media.validate()?;
+                folder::live(&db, &name, hash.clone(), &metadata, false)?;
+                files.push((name, hash));
             }
-            let marker = folder::stamp(&fs::metadata(self.media_dir())?);
-            let (name, _write) = if self.candidates(&mut db, &entry.name)?.is_empty()
-                && folder::regular(&self.media_dir().join(&entry.name))?.is_none()
-            {
-                (entry.name.clone(), true)
-            } else {
-                self.choose(&mut db, &entry.name, &entry.sha1)?
-            };
-            let target = self.media_dir().join(&name);
-            if folder::regular(&target)?.is_some() && folder::hash_file(&target)? == entry.sha1 {
-                fs::remove_file(&source)?;
-            } else {
-                let mut variants = self.candidates(&mut db, &name)?;
-                if folder::regular(&target)?.is_some() && !variants.iter().any(|(n, _)| n == &name) {
-                    variants.push((name.clone(), folder::hash_file(&target)?));
+            let desired = meguri_text::media_name::safe_media_name(&entry.name);
+            let lower = lowercase_candidate(&desired);
+            let mut variants = files.iter().filter(|(n, _)| case_key(n) == case_key(&desired)
+                || case_key(n) == case_key(&lower)).cloned().collect::<Vec<_>>();
+            // Staged-only reuse is still not an independent published copy.
+            let mut query = db.prepare("SELECT name,sha1 FROM staged_files ORDER BY name")?;
+            for row in query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+                let (name, hash) = row?;
+                if case_key(&name) == case_key(&desired) || case_key(&name) == case_key(&lower) {
+                    variants.push((name, hash));
                 }
-                let expected_hash_name = hash_name(
-                    &lowercase_candidate(&meguri_text::media_name::safe_media_name(&entry.name)),
-                    &entry.sha1,
-                );
-                let replacements = if name == expected_hash_name {
-                    variants
-                        .into_iter()
-                        .filter(|(_, h)| h != &entry.sha1)
-                        .collect::<Vec<_>>()
-                } else {
-                    Vec::new()
-                };
-                let outcome = self.install_existing_locked(&mut db, &name, &source, &entry.sha1, &replacements);
-                if !source.exists() {
-                    db.execute("DELETE FROM trash_entries WHERE id=?1", [entry.id])?;
-                }
-                outcome?;
             }
+            drop(query);
+            // Legacy hash names may be safe components but not normalized
+            // (for example, a trailing dot), so the inventory omits them.
+            let name = if variants.is_empty() && media.open_file(&entry.name)?.is_none() { entry.name.clone() }
+                else { folder::choose_from(&desired, &lower, &entry.sha1, &variants)?.0 };
+            let same = files.iter().any(|(n, h)| n == &name && h == &entry.sha1);
+            if !same {
+                let expected_hash_name = hash_name(&lower, &entry.sha1);
+                if name == expected_hash_name {
+                    for (old, hash) in files.iter().filter(|(n, h)| case_key(n) == case_key(&name) && h != &entry.sha1) {
+                        self.trash_restore_collision_locked(&mut db, &media, old, hash)?;
+                    }
+                }
+                media.validate()?;
+                media.copy_new(&mut source, &name, self.inner.random.as_ref())?;
+                if !folder::unchanged_file(&before, &source.metadata()?) { return Err(MediaError::NameTaken); }
+            }
+            // Revalidate the actual target descriptor before discarding the
+            // retained trash bytes. Binding loss at any earlier boundary leaves
+            // the entry recoverable, even if a copy was already published.
+            let Some(mut target) = media.open_file(&name)? else { return Err(MediaError::NameTaken); };
+            let target_before = target.metadata()?;
+            if folder::hash_reader(&mut target, &mut || true)? != entry.sha1
+                || !folder::unchanged_file(&target_before, &target.metadata()?) { return Err(MediaError::NameTaken); }
+            media.validate()?;
+            source_parent.validate()?;
+            folder::live(&db, &name, entry.sha1.clone(), &target_before, true)?;
+            media.validate()?;
+            source_parent.unlink(source_name)?;
             db.execute("DELETE FROM trash_entries WHERE id=?1", [entry.id])?;
             remove_empty_parent(self.trash_dir(), &entry.path)?;
-            self.advance_marker(&db, &marker)?;
+            // Leave ordinary registration to reconcile the folder on its next
+            // pass; a restore never claims a complete scan of racing changes.
+            journal_db::set_marker(&db, None)?;
         }
+        Ok(())
+    }
+
+    fn restore_inventory(&self, media: &super::bound_directory::BoundDirectory) -> Result<Vec<(String, String, fs::Metadata)>> {
+        let mut files = Vec::new();
+        for name in media.names()? {
+            if !normalized(&name) || ignored(&name) { continue; }
+            let Some(mut file) = media.open_file(&name)? else { continue; };
+            let before = file.metadata()?;
+            let hash = folder::hash_reader(&mut file, &mut || true)?;
+            if !folder::unchanged_file(&before, &file.metadata()?) { return Err(MediaError::NameTaken); }
+            media.validate()?;
+            files.push((name, hash, before));
+        }
+        media.validate()?;
+        Ok(files)
+    }
+
+    /// Keep displaced hash-name bytes in the same recoverable trash format.
+    /// Both sides of the move are pinned; the usual durable removal receipt
+    /// precedes the move just as it does in the ordinary trash path.
+    fn trash_restore_collision_locked(&self, db: &mut Connection, media: &super::bound_directory::BoundDirectory, name: &str, hash: &str) -> Result<()> {
+        use super::bound_directory::BoundDirectory;
+        let Some(file) = media.open_file(name)? else { return Err(MediaError::NameTaken); };
+        let metadata = file.metadata()?;
+        crate::atomic_file::full_sync(&file)?;
+        let now = self.inner.clock.now_ms();
+        let entry = loop {
+            db.execute("INSERT INTO trash_entries(name,sha1,size,trashed_ms,path) VALUES(?1,?2,?3,?4,NULL)",
+                params![name, hash, journal_db::sqlite_integer(metadata.len())?, now])?;
+            let id = db.last_insert_rowid();
+            let parent = format!("{now}-{id}");
+            match fs::create_dir(self.trash_dir().join(&parent)) {
+                Ok(()) => crate::atomic_file::sync_directory(self.trash_dir())?,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    db.execute("DELETE FROM trash_entries WHERE id=?1", [id])?;
+                    continue;
+                }
+                Err(e) => return Err(e.into()),
+            }
+            let entry = TrashEntry { id, name: name.into(), sha1: hash.into(), size: metadata.len(), trashed_ms: now, path: format!("{parent}/{name}") };
+            db.execute("UPDATE trash_entries SET path=?2 WHERE id=?1", params![id, entry.path])?;
+            break entry;
+        };
+        self.prepare_removal_intent(db, &entry, &metadata)?;
+        let parent = Path::new(&entry.path).parent().ok_or(MediaError::InvalidName)?;
+        let destination = BoundDirectory::open(&self.trash_dir().join(parent))?;
+        media.validate()?;
+        crate::atomic_file::move_new_between(&media.file, name.as_ref(), &destination.file, name.as_ref())?;
+        media.validate()?;
+        super::feed::observe_removal(db, name)?;
+        folder::deleted(db, name)?;
         Ok(())
     }
     /// Only a user request calls this; no timer or open path empties the trash.
@@ -410,6 +601,14 @@ impl MediaStore {
 
 const REMOVAL_DIRECTORIES: [&str; 2] = [".meguri-removal", ".meguri-removal-alt"];
 const REMOVAL_INTENT: &str = "intent.json";
+const LOCAL_VALIDATION_PENDING: &str = "local-validation-pending";
+fn local_validation_pending(directory: &Path) -> Result<bool> {
+    match fs::symlink_metadata(directory.join(LOCAL_VALIDATION_PENDING)) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
 fn receipt_directory(parent: &Path) -> Result<Option<std::path::PathBuf>> {
     let mut found = None;
     for name in REMOVAL_DIRECTORIES {
@@ -508,6 +707,37 @@ impl MediaStore {
         Ok(())
     }
 
+    fn set_local_removal_validation_pending(&self, entry: &TrashEntry, pending: bool) -> Result<()> {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        let (parent, _) = entry.path.split_once('/').ok_or(MediaError::InvalidName)?;
+        let parent_path = self.trash_dir().join(parent);
+        let parent = super::bound_directory::BoundDirectory::open(&parent_path)?;
+        let directory = receipt_directory(&parent_path)?.ok_or(MediaError::NameTaken)?;
+        let bound = super::bound_directory::BoundDirectory::open(&directory)?;
+        parent.validate()?;
+        if pending {
+            // SAFETY: pinned directory and a static single-component name.
+            // O_EXCL never clobbers a concurrently created entry.
+            let fd = unsafe { libc::openat(bound.file.as_raw_fd(), c"local-validation-pending".as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC, 0o600) };
+            if fd < 0 { return Err(std::io::Error::last_os_error().into()); }
+            // SAFETY: openat returned a new descriptor owned here.
+            let file = unsafe { fs::File::from_raw_fd(fd) };
+            crate::atomic_file::full_sync(&file)?;
+            bound.file.sync_all()?;
+        } else {
+            bound.unlink(LOCAL_VALIDATION_PENDING)?;
+        }
+        bound.validate()?;
+        parent.validate()
+    }
+
+    fn local_removal_validation_pending(&self, entry: &TrashEntry) -> Result<bool> {
+        let Some((parent, _)) = entry.path.split_once('/') else { return Ok(false); };
+        let Some(directory) = receipt_directory(&self.trash_dir().join(parent))? else { return Ok(false); };
+        local_validation_pending(&directory)
+    }
+
     /// Called under the shared journal guard before another operation may
     /// change a protocol stamp. Receipts remain until committed SQL or physical
     /// restoration makes them obsolete, so outer SQL rollback is harmless.
@@ -559,6 +789,21 @@ impl MediaStore {
                 return Err(MediaError::InvalidManifest(
                     "invalid media removal receipt ownership".into(),
                 ));
+            }
+            // Only the explicit cleanup/restore worker may resolve this local
+            // receipt. Ordinary journal reads must retain its uncertainty,
+            // including across restart or a failed collection op.
+            if local_validation_pending(&directory)? {
+                match fs::symlink_metadata(self.trash_dir().join(&intent.path)) {
+                    // A crash before rename left no payload. Retire only the
+                    // marker; ordinary receipt replay still proves no removal.
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        before_effect()?;
+                        super::bound_directory::BoundDirectory::open(&directory)?.unlink(LOCAL_VALIDATION_PENDING)?;
+                    }
+                    Err(e) => return Err(e.into()),
+                    Ok(_) => continue,
+                }
             }
             let current = super::feed::status(db)?;
             let row = journal_db::entry(db, &intent.name)?;

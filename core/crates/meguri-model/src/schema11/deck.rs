@@ -335,3 +335,24 @@ fn search_terms(raw: &RawValue) -> Option<Vec<SearchTerm>> {
         })
         .collect()
 }
+
+/// Meguri-owned opaque study receipts, carried with the counters in decks.common.
+/// Keep parsing/editing `other` at the schema-11 boundary.
+pub fn custom_study_data(common: &DeckCommon) -> Option<String> {
+    other_members(common.other()).into_iter()
+        .find(|(key, _)| key == "_meguriCustomStudy")
+        .and_then(|(_, value)| json::string(value))
+}
+
+pub fn set_custom_study_data(common: &mut DeckCommon, value: &str) -> Result<()> {
+    // Refuse to overwrite non-JSON opaque bytes from a future format.
+    if !common.other.is_empty() && std::str::from_utf8(&common.other).ok()
+        .and_then(json::parse_value).and_then(json::object).is_none() {
+        return Err(ModelError::invalid_json(ITEM, "_meguriCustomStudy"));
+    }
+    let mut out = ObjectWriter::new();
+    write_other(&mut out, &other_members(common.other()), &[], &["_meguriCustomStudy"]);
+    out.string("_meguriCustomStudy", value);
+    common.other = out.finish().into_bytes();
+    Ok(())
+}

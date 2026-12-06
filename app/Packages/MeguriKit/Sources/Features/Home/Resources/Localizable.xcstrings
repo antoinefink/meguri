@@ -1,6 +1,149 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Edit new card adjustment": {
+      "comment": "Active Custom Study action or changed-setting feedback.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit new card adjustment"
+          }
+        }
+      }
+    },
+    "Clear new card adjustment": {
+      "comment": "Active Custom Study action or changed-setting feedback.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear new card adjustment"
+          }
+        }
+      }
+    },
+    "Edit review adjustment": {
+      "comment": "Active Custom Study action or changed-setting feedback.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit review adjustment"
+          }
+        }
+      }
+    },
+    "Clear review adjustment": {
+      "comment": "Active Custom Study action or changed-setting feedback.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear review adjustment"
+          }
+        }
+      }
+    },
+    "Edit Custom Study Session": {
+      "comment": "Active Custom Study action or changed-setting feedback.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Custom Study Session"
+          }
+        }
+      }
+    },
+    "Clear Custom Study Session": {
+      "comment": "Active Custom Study action or changed-setting feedback.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Custom Study Session"
+          }
+        }
+      }
+    },
+    "Study settings changed. Close and reopen Custom Study.": {
+      "comment": "Active Custom Study action or changed-setting feedback.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Study settings changed. Close and reopen Custom Study."
+          }
+        }
+      }
+    },
+    "Today’s adjustment": {
+      "comment": "Total contribution being edited for the selected daily Custom Study setting.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today’s adjustment"
+          }
+        }
+      }
+    },
+    "Replaces this deck’s adjustment today. Reviews already recorded are kept.": {
+      "comment": "Explains replacing a recorded daily adjustment without changing review activity.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replaces this deck’s adjustment today. Reviews already recorded are kept."
+          }
+        }
+      }
+    },
+    "New cards today": {
+      "comment": "Active daily new-card adjustment row.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New cards today"
+          }
+        }
+      }
+    },
+    "Reviews today": {
+      "comment": "Active daily review adjustment row.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reviews today"
+          }
+        }
+      }
+    },
+    "Custom Study Session": {
+      "comment": "Active generated study session on its source deck.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom Study Session"
+          }
+        }
+      }
+    },
+    "These changes apply today.": {
+      "comment": "Active daily Custom Study expiry help.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These changes apply today."
+          }
+        }
+      }
+    },
     "Loading Deck": {
       "comment": "Accessibility feedback while the selected deck page is loading.",
       "localizations": {

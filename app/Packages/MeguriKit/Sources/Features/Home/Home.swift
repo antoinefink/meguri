@@ -66,13 +66,14 @@ public struct HomeView: View {
         .task(id: collection.deckPageRefreshRequest) {
             guard let request = collection.deckPageRefreshRequest, request.deckID == deckID else { return }
             await collection.refreshDeckPage(request)
+            await collection.filteredStudy.readActive(request)
         }
         .navigationTitle(pageTitle)
         #if os(macOS)
         // N14.4: the Mac names the page in the toolbar, with what is waiting under it.
         .navigationSubtitle(pageSubtitle)
         #else
-        .modifier(HomeDeckSearch(enabled: showsDeckSearch, alwaysShown: todayBesideDeckList, collection: collection, search: search))
+        .modifier(HomeDeckSearch(enabled: showsDeckSearch, collection: collection, search: search))
         // The deck page carries its own title in the content: no empty large-title band above it.
         // The tab layout's deck list shares its bar's row with the title (N14.8).
         .toolbarTitleDisplayMode(deckID != nil || besideTodayColumn ? .inline : shellLayout == .compact ? .inlineLarge : .automatic)
@@ -89,17 +90,10 @@ public struct HomeView: View {
             }
             #else
             // N23.6: one trailing group, the sync button first (from the tab layout's
-            // stack), then search and Add. Only the items that show are declared:
+            // stack), then Add. Only the items that show are declared:
             // an item with nothing in it would still get an empty glass.
             ToolbarItemGroup(placement: .primaryAction) {
                 if let syncStatusItem { syncStatusItem }
-                if showsSearchButton {
-                    // N14.2: the list's deck search; the system field appears when asked for.
-                    Button { search.presented = true } label: {
-                        Label { Text("Search", bundle: .module) } icon: { Image(systemName: "magnifyingglass") }
-                    }
-                    .accessibilityIdentifier("home.collection.search")
-                }
                 // N20.1: one Add menu beside sync; the tab layout's deck page keeps Add Note (N14.3).
                 if deckID != nil, shellLayout == .compact { addNoteButton } else { addMenu }
                 if let deckID, let deck = collection.deck(deckID) {
@@ -189,8 +183,6 @@ public struct HomeView: View {
     private var showsDeckSearch: Bool { deckID == nil && shellLayout == .compact && showsRootDeckList }
     /// The deck list as the column beside Today (N14.10), not a page pushed in it.
     private var besideTodayColumn: Bool { todayBesideDeckList && deckID == nil }
-    /// N26.4: beside the detail the column shows the search field itself, so no button repeats it.
-    private var showsSearchButton: Bool { showsDeckSearch && !todayBesideDeckList }
     /// Held by the navigation, not the view: a fold, an unfold or a layout switch keeps the query.
     private var search: DeckListSearch { DeckSearchFocus.search(collection.navigation) }
     private var activeSearch: String? { showsDeckSearch ? search.query : nil }
@@ -386,6 +378,9 @@ public struct HomeView: View {
         let empty = nothingDue(deck)
         return List {
             deckSummary(deck, empty: empty)
+            if let active = collection.filteredStudy.activeSettings(deck: deck.id), !active.isEmpty {
+                ActiveCustomStudySection(model: collection.filteredStudy, deck: deck.id, active: active)
+            }
             // A regular deck's Custom Study is its finished action and in the deck menu (N14.3).
             if collection.deck(deck.id)?.filtered == true {
                 Section { FilteredDeckActions(collection: collection, deck: deck.id) }
@@ -563,14 +558,12 @@ public struct HomeView: View {
 /// The deck list's search field (N14.2), only where the list is the root.
 private struct HomeDeckSearch: ViewModifier {
     let enabled: Bool
-    /// N26.4: beside Today the field is the column's only way into search, so it always shows.
-    let alwaysShown: Bool
     let collection: ReviewCollection
     @Bindable var search: DeckListSearch
     func body(content: Content) -> some View {
         if enabled {
-            // Out of the way until the toolbar's search button presents it, so the large title stays.
-            content.searchable(text: $search.text, isPresented: $search.presented, placement: .navigationBarDrawer(displayMode: alwaysShown ? .always : .automatic))
+            // N32: the inline field is the root deck list's only search control.
+            content.searchable(text: $search.text, isPresented: $search.presented, placement: .navigationBarDrawer(displayMode: .always))
                 // N20.5: Return opens the first row, deck or create row, as in the sidebar layouts.
                 .onSubmit(of: .search) {
                     guard let query = search.query,

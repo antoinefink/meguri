@@ -245,6 +245,9 @@ async fn backup_sweeps(service: Arc<Service>, mut stopped: tokio::sync::oneshot:
             _ = std::future::ready(()) => {},
         }
         let _ = service.sweep_backups(crate::accounts::now).await;
+        if service.sweep_media(crate::accounts::now()).await.is_err() {
+            eprintln!("media phase=maintenance outcome=deferred");
+        }
         #[cfg(feature = "test-hooks")]
         service.hooks.hit("backup_sweep_complete").await;
         tokio::select! {

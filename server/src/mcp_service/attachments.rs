@@ -86,6 +86,7 @@ pub(super) struct Pinned {
     // the target barrier. Never resolve an account media path after acquisition.
     media: std::fs::File,
     _pin: ReadPin,
+    _media_work: Arc<accounts::MediaWork>,
 }
 impl McpService {
     async fn fetch_direct(&self, url: &str, maximum: usize) -> Result<Vec<u8>> {
@@ -99,6 +100,7 @@ impl McpService {
     }
     async fn pin(&self, original: oauth::Authority) -> Result<Pinned> {
         let barrier = self.service.mcp_publication_barrier(&original).await?;
+        let work = barrier.media_work().await;
         let guard = barrier.try_enter().ok_or_else(mcp::busy)?;
         self.service.metadata.files(move |root| {
             let _held = (barrier, guard);
@@ -106,7 +108,7 @@ impl McpService {
             let path = root.collection_path(original.account_id())?;
             let pin = root.pin_collection(&path)?;
             let media = root.media_directory(original.account_id())?;
-            Ok(Pinned { path, media, _pin:pin })
+            Ok(Pinned { path, media, _pin:pin, _media_work:work })
         }).await
     }
     pub(crate) async fn prepare_media_upload(&self, original: oauth::Authority) -> Result<(String,String,i64)> {
@@ -177,7 +179,8 @@ impl McpService {
         let id = original.account_id().to_owned();
         let budget = self.service.temp.clone();
         let directory = pinned.media.try_clone()?;
-        let (references, mut prepared, permit) = self.service.metadata.files(move |_| {
+        let preparing=pinned._media_work.clone();
+        let (references, mut prepared, permit, _preparing) = self.service.metadata.files(move |_| {
             let references = acquired.iter().map(|(field,v)|(field.clone(),v.reference())).collect::<Vec<_>>();
             let mut unique = BTreeMap::<String,Arc<Validated>>::new();
             for (_,content) in acquired {
@@ -189,8 +192,9 @@ impl McpService {
                 }
             }
             let prepared = media::prepare_insert_in(&root,&id,directory,unique.into_values().collect(),budget)?;
-            Ok((references,prepared,permit))
+            Ok((references,prepared,permit,preparing))
         }).await?;
+        self.service.pause("mcp_media_prepared").await;
         let store = self.service.mcp_uploads.clone();
         self.execute_pinned(original, true, Some(pinned), move |backend,path,a| {
             let _permit = permit;

@@ -36,7 +36,7 @@ Cancellation (`engine/jobs#J4`) is honoured until the fix op is submitted: durin
 
 Errors: an I/O error on one entry before step 6 ends the run with an error naming the file and the system error; nothing in the collection has changed. A fix op that fails (C10 step 2's refusal, a write error) is rolled back and ends the run with its error; step 7 does not run, so no old name is trashed, and files written by step 4 or C7 stay, as after a cancel. A run that ends with an error produces no report and keeps the earlier one. In step 7 an error on one old name does not end the run: the name is listed under `fix_skipped` with the reason `error` and the system error, and the run ends with its report.
 
-Decided 2026-10-27: Check Media runs only on the user's request (U163). It never runs at open, on a timer or after a sync.
+Decided 2026-10-27: the C2 registration/repair workflow runs only on the user's request (U163). It never runs at open, on a timer or after a sync. This repair workflow remains deferred. The report-first Settings tool and its scheduled read-only inspection are separately specified in C25; neither invokes this pipeline.
 
 ## C3. Folder entries
 
@@ -384,3 +384,63 @@ Decided 2026-10-27 (data safety first): Delete Unused (C14 step 4) and the fix t
 3. **Catch-up.** First in that step, every change set waiting in the subscription is taken. Every op committed before the step has published its change set by then, since the writer runs the observers and publishes before it starts its next op (`engine/change-stream` S2, S3); U130 tests this. Each note listed as added or changed is read through the writer's connection, and its references replace its base ones; a removed note drops its own. A note type listed there has its templates read again (C9); when its `latexsvg` changed, every note of that type is read again (C8 step 5).
 4. **Per name.** Then each name is checked (C10 step 5, C14 step 4) and moved in one journal-serialized step. The order is always the writer, then the journal; a journal step never waits for the collection writer (U31's store calls and U114's installs keep it so), so the two cannot deadlock.
 5. **Bound.** A step targets the 200 ms of an op without a declared write (`engine/op-model#O6`): no file is hashed in it (C10 step 5 hashes first; in the step it compares size and modification time). A note type whose `latexsvg` changed can make one step longer; that is rare.
+
+
+## C25. Report-first Settings tool and foreground cadence (U4, 2026-12-06)
+
+Meguri-designed behavior (`Anki: none` for this section), authorized by the
+study and media maintenance requirements R7/KTD4. This section does not
+activate or change C2's deferred registration and repair workflow.
+
+1. **Entry and report.** Settings → Collection offers Check Media. Manual and
+   scheduled inspection call `MediaService::inspect_references` on the existing
+   job pool. They only read note fields, literal template and CSS references and
+   local file evidence; no registration, receipt recovery, note repair, tagging,
+   extraction, renaming, trash movement, sync writes or backup runs in inspection.
+   Show unused and missing names, the last successful check time, and held files
+   with pending/uncertain ownership or reference reasons. Static, LaTeX-derived,
+   case-variant, dynamic-template, pending-sync and uncommitted attachment holds
+   remain conservative. The latest successful report is available in Settings
+   even when the timer, rather than a user action, requested it.
+2. **Cadence.** About every seven days, attempt inspection in the foreground
+   after the app has been idle for at least one minute. Defer during study, editing,
+   sync/setup/handoff, collection transitions and other collection maintenance.
+   A roughly minute-resolution foreground timer is sufficient; do not wake the
+   app or schedule background execution. Persist the last successful inspection
+   time per collection file identity in device settings. A replacement has a
+   different identity and is eligible again. Reopening the same file retains
+   its cadence; clock rollback makes it eligible. Failed, cancelled, stale or
+   superseded jobs never advance the saved success time. Idle eligibility
+   changes cancel accepted work; drain that worker before allowing its successor.
+3. **Freshness.** Bind jobs to the requested generation and original host.
+   Results from an ended generation cannot update the visible report or saved
+   time. The native report retains an opaque core-issued evidence handle;
+   reconstructing names/counts is never sufficient authority to move a file.
+   A confirmation holds that exact visible report. A later successful inspection
+   supersedes it and requires another confirmation. Core rejects evidence other
+   than its latest successful report and performs current reference, ownership,
+   attachment and exact-file checks at the move under writer → pins → journal
+   ordering. A note or template reattached since inspection always keeps its
+   file. Stale reports return the user to Check Media.
+4. **Confirmed trash.** Only an explicit Move to Trash confirmation submits
+   `trash_unused` with the sealed report. State the candidate count, fresh safety
+   backup, per-file revalidation and recoverable trash. Preserve the existing
+   backup refusal and journal rules (C14, C24). Display moved and skipped results,
+   including partial cancellation/failure; earlier moves remain recoverable.
+   Consume the UI report after a move attempt and require another inspection
+   before a further move. Refresh trash status separately: this may recover
+   receipts and is never part of scheduled inspection.
+5. **Restore.** Recoverable Trash offers a separate status read and confirmed
+   Restore of all recoverable entries via `restore_media_trash`. Keep existing
+   collision-safe restore behavior and show the remaining count or an actionable
+   error. Partial work stays recoverable. A restore invalidates the displayed
+   detection report; Check Media reads it again. No scheduled operation moves,
+   restores or permanently deletes files, and U4 offers no Empty Trash action.
+6. **Evidence.** Focused engine safety tests remain in `media_ops`; FFI and
+   Swift bridge tests cover the job/result mapping and sealed report freshness.
+   Model tests cover cadence, idle postponement, cancellation/replacement,
+   persisted collection identity and partial outcomes. Native synthetic routes
+   `settings/media/collection` and `settings/media/report` use the production
+   form/model over invented media; UI tests show reports, cancel a confirmation,
+   move and restore. Host-owned native runs establish platform and accessibility
+   evidence; source-only fixtures do not establish native acceptance.

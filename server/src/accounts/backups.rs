@@ -156,6 +156,7 @@ impl Service {
         }).await?;
         if !exists {
             let captured = self.capture_backup(id.clone(), epoch, clock.clone(), "daily", work.clone()).await?;
+            self.pause("backup_media_prepared").await;
             self.publish_backup(id.clone(), captured, epoch, work.clone()).await?;
         }
         let guard = gate.enter().await;

@@ -114,6 +114,8 @@ public final class AppNavigation {
 
     /// Production deck rows await the collection-owned save before opening a page.
     @ObservationIgnored public var deckSelectionAction: (@MainActor (DeckID) -> Void)?
+    /// Statistics applies a new Decks context before its destination can appear or query.
+    @ObservationIgnored public var statisticsDeckSelection: (@MainActor (DeckID?) -> Void)?
     /// Visible feedback while the collection saves a deck selection. Restoration and
     /// study continue to use the committed selection, never this pending intent.
     public private(set) var pendingDeckPage: DeckID?
@@ -440,6 +442,25 @@ public final class AppNavigation {
 
     /// Shows `section` as it was left.
     public func show(_ section: AppSection) {
+        if section == .stats, self.section == .home {
+            if case let .deckPage(deck)? = path(.home).last {
+                statisticsDeckSelection?(deck)
+            } else if path(.home).isEmpty {
+                // A restored current deck can exist while Today/the Decks root is visible.
+                statisticsDeckSelection?(homeDeckPage)
+            }
+        }
+        showSection(section)
+    }
+
+    /// An explicit Deck Statistics command wins over the visible route's automatic context.
+    public func openDeckStatistics(_ deck: DeckID) {
+        statisticsDeckSelection?(deck)
+        endReview()
+        showSection(.stats)
+    }
+
+    private func showSection(_ section: AppSection) {
         intentRevision &+= 1
         if section.tab == .settings {
             settingsTabSection = section

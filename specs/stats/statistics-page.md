@@ -36,9 +36,9 @@ On this page a review is remembered when `stats/graphs-revlog` V4.1 counts it an
 
 ### S3.3 Where the state is kept
 
-- The deck and the period are kept per window (scene state) and per device, and the next Statistics page opened on that device starts with the last used ones. They are never synced and never written to the collection.
+- The deck and the period are kept per window (scene state) and per device. They are never synced and never written to the collection. Changed 2026-12-06: opening Statistics from Today or the Decks list selects All Decks. Opening it from a visible deck page selects that deck and its subdecks. This also applies after study ends with Done. Use the visible page, including a deck page opened from the list. Do not use the current deck or a deck page that is not visible. Set the deck before reading the Statistics data. These rules apply to the sidebar, the tab and the Mac menu command. Keep the period. Opening from Statistics or any other page keeps the deck selection. Returning from Browse also keeps chart selections and scroll position.
 - The first time on a device, the deck is All Decks and the period is **All** (decided by Antoine, 2026-11-22: "All not 1y is the default").
-- Opening from a deck (S13) replaces the deck and keeps the period.
+- Explicit Deck Statistics (S13) replaces the deck and keeps the period, overriding automatic route context.
 - Each box's own switch is kept the same way, per device: Reviews Over Time's By Type or By Answer and Count or Time, Retention's All, Young or Mature. A stored value that is not an option reads as the first option.
 - A kept deck that no longer exists opens on S12.7's state (changed 2026-11-23: this named S12.6, the filtered deck's state).
 
@@ -267,8 +267,9 @@ No chart has a second y axis. A running total is in the callout (Reviews Due's "
 ### S8.3 Selection
 
 - Mac: the pointer over a chart shows a vertical rule and a callout; a click pins it; Esc, or a click outside, unpins. Changed 2026-11-23 (as built in PR #148): "a click outside" is a click on another chart, which pins there and unpins every other box, or a click on the page outside every chart, which unpins all. A click outside every chart moves no keyboard focus, so it unpins by this rule, not by taking the focus; a click on a plot pins and focuses that plot. As built, a pinned plot that loses the keyboard focus to another control (Tab) also unpins. Changed 2026-11-24 (decided by Claude (coordinator) under Antoine's delegation; the Statistics follow-up PR #192): losing the focus no longer unpins: Tab moves on and the pin stays; a click on another chart, a click on the page outside every chart and Esc unpin.
-- Touch: touch and hold, then drag along the chart; a plain vertical swipe still scrolls the page.
+- Touch: touch and hold, then drag along the chart; a plain vertical swipe still scrolls the page. Added 2026-12-06: a tap on a Reviews Over Time bar also selects it and keeps its callout visible. Tapping another bar changes the selection. The other charts keep the same touch behaviour.
 - The callout names the period (the date, "Week of <date>", or the month and year), lists every series with its swatch, name and value, and ends with Show in Browse when the item can be listed (S8.4). Changing a switch or the period clears the selection.
+- Reviews Over Time names a single date or the inclusive start and end dates represented by the column, including the first and last partial intervals. All's first interval begins at the oldest day, extended to any older review rows included in that column; the current interval ends today. It lists the current By Type or By Answer series in Count or Time and the total (S7.4). Accessible column values and Copy Values use the same dates and values; axis labels stay compact. This changes presentation only, not S4's aggregation.
 - Keyboard: S14.
 
 ### S8.4 Show in Browse
@@ -386,7 +387,7 @@ A deck deleted while it is the filter (`unknown_deck`, G8.2), or kept from an ea
 
 | From | Opens |
 |---|---|
-| The sidebar's Statistics row (Mac, iPad), second under Today, with `chart.bar.xaxis`; View › Statistics ⇧⌘S | the page with the kept deck and period (S3.3) |
+| The sidebar's Statistics row (Mac, iPad), second under Today, with `chart.bar.xaxis`; View › Statistics ⇧⌘S | the page with the visible Decks context and kept period, or the kept selection from unrelated destinations (S3.3) |
 | The Statistics tab (iPhone, the folded Duo: between Decks and Browse; the Duo opened: the side tab bar's second item) | the same |
 | Deck Statistics in a deck's menu (the row's context menu, the menu bar's Deck menu, the touch More menu), `chart.bar.xaxis` | the page on that deck (S3.3), normal and filtered decks |
 | A deck page's Activity header | the page on that deck |

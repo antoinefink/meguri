@@ -510,6 +510,7 @@ final class TestHooksTests: XCTestCase {
             "stats/chart/reviews-over-time/by-answer",
             "stats/chart/reviews-over-time/contrast",
             "stats/chart/reviews-over-time/deck",
+            "stats/chart/reviews-over-time/deck-pinned",
             "stats/chart/reviews-over-time/empty",
             "stats/chart/reviews-over-time/failed",
             "stats/chart/reviews-over-time/loading",

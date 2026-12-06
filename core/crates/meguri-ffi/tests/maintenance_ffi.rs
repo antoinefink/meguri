@@ -544,6 +544,10 @@ fn restore_replaces_generation_retains_current_safety_copy_and_publication_choic
     assert_eq!(filtered_study::start_filtered_study(FilteredStudyCommand::Custom { deck: 1,
         request: CustomStudyRequest { mode: CustomStudyMode::IncreaseNew, amount: 5,
             state: CustomStudyState::New, include_tags: vec![], exclude_tags: vec![] } }, generation).unwrap_err(), stale);
+    assert_eq!(filtered_study::start_filtered_study(FilteredStudyCommand::ManageCustom { deck: 1,
+        request: CustomStudyRequest { mode: CustomStudyMode::IncreaseNew, amount: 0,
+            state: CustomStudyState::All, include_tags: vec![], exclude_tags: vec![] },
+        expected: String::new(), replace_daily: true, clear_session: false }, generation).unwrap_err(), stale);
     assert_eq!(filtered_study::filtered_study_deck_scope(1, generation + 1).unwrap(), original_scope);
     assert_eq!(restored.name, backup.name);
     assert_eq!(f.deck_name(), original_name);
@@ -1338,4 +1342,57 @@ fn replacement_failure_uses_only_owned_activation_authority_including_unknown_ge
             "replacement error does not own a completed restore"
         );
     }
+}
+
+#[test]
+fn local_media_jobs_report_first_keep_sealed_identity_and_restore() {
+    use meguri_ffi::media_maintenance::{self as media_api, MediaMaintenanceValue as V};
+    let _serial = SERIAL.lock().unwrap();
+    let f = Fixture::new();
+    let c = collection_for_testing().unwrap();
+    let media = meguri_engine::media::MediaService::open(&c, Arc::new(FixedClock::new(NOW, UtcOffset::UTC))).unwrap();
+    // Store setup bypasses attachment pins, as files settled by a prior opening do.
+    for name in ["unused.jpg", "keep.jpg"] {
+        media.store().add(name, name.as_bytes()).unwrap();
+        let row = media.store().entries().unwrap().into_iter().find(|v| v.name == name).unwrap();
+        media.store().acknowledge(name, row.change_counter).unwrap();
+    }
+    let nt = meguri_engine::notetypes::read::by_name(&*c.reader(ReaderRole::Query).unwrap(), "Basic").unwrap().unwrap().id;
+    meguri_engine::notes::add(&c, meguri_engine::notes::AddNote {
+        notetype_id: nt, fields: vec!["<img src='keep.jpg'>[sound:missing.m4a]".into(), "back".into()],
+        tags: vec![], deck_id: meguri_model::ids::DeckId(1), guid: None, update_add_defaults: false,
+    }, OpSource::UserUndoable).unwrap();
+    let before = media.store().media_feed_snapshot().unwrap();
+    let inspect = || {
+        let started = media_api::start_check_media(f.generation()).unwrap();
+        assert_eq!(finish(&f.rx, started.job.id).0, JobOutcome::Succeeded);
+        let Some(V::Inspected { report }) = started.result.outcome().unwrap() else { panic!("expected report") };
+        report
+    };
+    let first = inspect();
+    assert_eq!(first.unused, ["unused.jpg"]);
+    assert_eq!(first.missing, ["missing.m4a"]);
+    assert_eq!(media.store().media_feed_snapshot().unwrap(), before);
+    assert_eq!(media.store().trash_summary().unwrap().entries, 0);
+    let second = inspect();
+    let stale = media_api::start_trash_unused_media(f.generation(), first.evidence).unwrap();
+    assert!(matches!(finish(&f.rx, stale.job.id).0, JobOutcome::Failed { .. }));
+    assert!(stale.result.outcome().is_err());
+    assert!(media_api::start_restore_media_trash(f.generation() + 1).is_err());
+    let moved = media_api::start_trash_unused_media(f.generation(), second.evidence).unwrap();
+    assert_eq!(finish(&f.rx, moved.job.id).0, JobOutcome::Succeeded);
+    let Some(V::Trashed { names, backup, failure, summary, status_failure, .. }) = moved.result.outcome().unwrap() else { panic!("expected move result") };
+    assert_eq!(names, ["unused.jpg"]);
+    assert!(backup.is_some());
+    assert!(failure.is_none());
+    assert!(status_failure.is_none());
+    assert_eq!(summary.unwrap().entries, 1);
+    assert!(media.store().media_dir().join("keep.jpg").is_file());
+    let status = media_api::start_media_trash_status(f.generation()).unwrap();
+    assert_eq!(finish(&f.rx, status.job.id).0, JobOutcome::Succeeded);
+    assert!(matches!(status.result.outcome().unwrap(), Some(V::TrashStatus { summary }) if summary.entries == 1));
+    let restored = media_api::start_restore_media_trash(f.generation()).unwrap();
+    assert_eq!(finish(&f.rx, restored.job.id).0, JobOutcome::Succeeded);
+    assert!(matches!(restored.result.outcome().unwrap(), Some(V::Restored { summary }) if summary.entries == 0));
+    assert_eq!(fs::read(media.store().media_dir().join("unused.jpg")).unwrap(), b"unused.jpg");
 }

@@ -1074,7 +1074,7 @@ PUBLIC_ARTIFACTS = {
     'server/web/scripts/audit-applicability.py':
         '974bea89755ce61df03b7a8139ec7938cdbabd141339f30ae4904c64b1cfd5ad',
     'server/web/scripts/audit-assessment.json':
-        "2bd1e3cdb5ed27b8913727a648e22ddb82d93a8f1ddf75ae0cf18e655eb10256",
+        "07a3549be9d736ab0db7780aad109b5cfe2ea20225bd6efbb89848cc17e4cb97",
     'tools/tests/meguri_sync.bats':
         '28f47c0344b00e5586431b8e2efca2e3f870b650d23ba5f6f268d191c4a9d4b5',
     'tools/tests/sync_web_applicability_test.py':

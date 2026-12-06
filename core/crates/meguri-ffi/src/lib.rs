@@ -38,6 +38,7 @@ pub mod lifecycle;
 pub mod maintenance;
 pub mod manual_transfers;
 pub mod media;
+pub mod media_maintenance;
 pub mod mutations;
 pub mod notes;
 pub mod notetype_card_text;

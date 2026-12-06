@@ -154,6 +154,8 @@ extension TestHooks {
             var features = shell(statsPage, option: option)
             features.sectionShown = { _ in true }
             return ShellLaunch(features: features, probe: false) { navigation in
+                navigation.statisticsDeckSelection = { statsPage.selectDeck($0?.rawValue) }
+                if let deck { navigation.openDeckPage(DeckID(deck)) }
                 navigation.select(.section(.stats))
                 Task { @MainActor in
                     if let box {

@@ -152,6 +152,87 @@ final class StatisticsCompactUITests: XCTestCase {
         XCTAssertTrue(pinned, "A hold pins the bar under the finger: \(plot.frame)")
     }
 
+    func testReviewChartTapShowsDatesSeriesAndTotalAndStillScrolls() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(route: "stats/chart/reviews-over-time/1m")
+        let plot = element(app, "stats.box.reviewsOverTime.plot")
+        XCTAssertTrue(waitFor(plot, NSPredicate(format: "exists == true AND label != 'Reviews Over Time'"), 40))
+        settle(plot)
+        XCTAssertEqual(plot.value as? String ?? "", "")
+        let before = plot.frame.minY
+        plot.swipeUp(velocity: .slow)
+        XCTAssertLessThan(plot.frame.minY, before - 40)
+        XCTAssertEqual(plot.value as? String ?? "", "", "A swipe must not select a column")
+        element(app, "stats.toolbar.jump").tap()
+        element(app, "stats.toolbar.jump.reviews").tap()
+        settle(plot)
+        XCTAssertTrue(element(app, "stats.toolbar.period.1m").isSelected)
+        XCTAssertGreaterThan(plot.frame.minY, element(app, "stats.toolbar.period").frame.maxY)
+        XCTAssertLessThan(plot.frame.maxY, app.tabBars.firstMatch.frame.minY, "The entire chart is visible")
+
+        // A real short touch on the production chart, without a fixture pin or hold.
+        plot.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.65)).tap()
+        XCTAssertTrue(waitUntil { ((plot.value as? String) ?? "").contains("Total ") })
+        let first = try XCTUnwrap(plot.value as? String)
+        for label in ["Mature ", "Young ", "Relearning ", "Learning ", "Total "] {
+            XCTAssertTrue(first.contains(label), first)
+        }
+        XCTAssertTrue(first.range(of: #"[A-Za-z]+ [0-9]+,"#, options: .regularExpression) != nil, "A single date: \(first)")
+        settle(plot)
+        let capture = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        capture.name = "Reviews tap — All Decks"
+        capture.lifetime = .keepAlways
+        add(capture)
+        plot.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.65)).tap()
+        XCTAssertTrue(waitUntil { (plot.value as? String) != first }, "Another tap changes the selected date")
+
+        element(app, "stats.box.reviewsOverTime.menu").tap()
+        app.collectionViews.buttons["Time"].tap()
+        let mode = element(app, "stats.boxSwitch.reviewsMode")
+        XCTAssertTrue(mode.waitForExistence(timeout: 5) && mode.isHittable)
+        mode.tap()
+        let byAnswer = app.collectionViews.buttons["By Answer"].firstMatch
+        XCTAssertTrue(byAnswer.waitForExistence(timeout: 5) && byAnswer.isHittable)
+        byAnswer.tap()
+        settle(plot)
+        XCTAssertEqual(plot.value as? String ?? "", "", "Switches clear the old column")
+        plot.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
+        XCTAssertTrue(waitUntil { ((plot.value as? String) ?? "").contains("Again ") })
+        let timed = try XCTUnwrap(plot.value as? String)
+        for label in ["Again ", "Hard ", "Good ", "Easy ", "Total "] { XCTAssertTrue(timed.contains(label), timed) }
+        XCTAssertTrue(timed.contains("min") || timed.contains("sec") || timed.contains("hr"), "Time values: \(timed)")
+    }
+
+    func testDeckScopedReviewTapShowsAnInclusiveRangeAndKeepsHoldAndDrag() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(route: "stats/chart/reviews-over-time/deck")
+        let plot = element(app, "stats.box.reviewsOverTime.plot")
+        XCTAssertTrue(waitFor(plot, NSPredicate(format: "exists == true AND label != 'Reviews Over Time'"), 40))
+        element(app, "stats.toolbar.period.3m").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(waitUntil { self.element(app, "stats.toolbar.period.3m").isSelected })
+        XCTAssertTrue(waitFor(plot, NSPredicate(format: "exists == true AND label != 'Reviews Over Time'"), 40))
+        element(app, "stats.toolbar.jump").tap()
+        element(app, "stats.toolbar.jump.reviews").tap()
+        settle(plot)
+        XCTAssertEqual(element(app, "stats.toolbar.deck").value as? String, "Languages")
+        XCTAssertGreaterThan(plot.frame.minY, element(app, "stats.toolbar.period").frame.maxY)
+        XCTAssertLessThan(plot.frame.maxY, app.tabBars.firstMatch.frame.minY, "The entire chart is visible")
+        plot.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.65)).tap()
+        XCTAssertTrue(waitUntil { ((plot.value as? String) ?? "").contains("Total ") })
+        let first = try XCTUnwrap(plot.value as? String)
+        XCTAssertTrue(first.contains(" to "), first)
+        settle(plot)
+        let capture = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        capture.name = "Reviews tap — Languages"
+        capture.lifetime = .keepAlways
+        add(capture)
+        let start = plot.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+        let end = plot.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.65))
+        start.press(forDuration: 0.6, thenDragTo: end)
+        XCTAssertTrue(waitUntil { (plot.value as? String) != first && ((plot.value as? String) ?? "").contains("Total ") },
+                      "Hold and drag still changes and keeps the selected column")
+    }
+
     /// Activity's recent lines (the coordinator's decision of 2026-11-23): Show All Years grows the
     /// grid above today's line in place, the control staying where it is on the screen; Show Less
     /// brings the recent lines back. The figures stay in both states.

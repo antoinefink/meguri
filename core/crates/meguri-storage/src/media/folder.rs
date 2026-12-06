@@ -54,6 +54,9 @@ pub(super) fn hash_file(path: &Path) -> Result<String> {
 }
 pub(super) fn hash_file_cancellable(path: &Path, mut keep_going: impl FnMut() -> bool) -> Result<String> {
     let mut file = open_regular(path)?;
+    hash_reader(&mut file, &mut keep_going)
+}
+pub(super) fn hash_reader(file: &mut fs::File, keep_going: &mut dyn FnMut() -> bool) -> Result<String> {
     let mut hash = Sha1::new();
     let mut bytes = [0_u8; 65_536];
     loop {
@@ -583,29 +586,7 @@ impl MediaStore {
                 variants.push(value);
             }
         }
-        let same = variants
-            .iter()
-            .filter(|(_, h)| h == hash)
-            .map(|(n, _)| n)
-            .min_by_key(|n| {
-                (
-                    if **n == name {
-                        0
-                    } else if **n == lower {
-                        1
-                    } else {
-                        2
-                    },
-                    n.as_bytes(),
-                )
-            });
-        if let Some(same) = same {
-            return Ok((same.clone(), false));
-        }
-        if !variants.iter().any(|(n, _)| case_key(n) == case_key(&lower)) {
-            return Ok((lower, true));
-        }
-        Ok((hash_name(&lower, hash), true))
+        choose_from(&name, &lower, hash, &variants)
     }
     pub(super) fn write_bytes(&self, destination: &Path, bytes: &[u8]) -> Result<()> {
         let mut file = AtomicFile::new(destination, Purpose::Media)?;
@@ -1016,3 +997,30 @@ impl MediaStore {
         Ok(())
     }
 }
+
+/// Collision selection shared by ordinary publication and descriptor-bound restore.
+pub(super) fn choose_from(name: &str, lower: &str, hash: &str, variants: &[(String, String)]) -> Result<(String, bool)> {
+    let same = variants
+            .iter()
+            .filter(|(_, h)| h == hash)
+            .map(|(n, _)| n)
+            .min_by_key(|n| {
+                (
+                    if n.as_str() == name {
+                        0
+                    } else if n.as_str() == lower {
+                        1
+                    } else {
+                        2
+                    },
+                    n.as_bytes(),
+                )
+            });
+        if let Some(same) = same {
+            return Ok((same.clone(), false));
+        }
+        if !variants.iter().any(|(n, _)| case_key(n) == case_key(lower)) {
+            return Ok((lower.to_owned(), true));
+        }
+        Ok((hash_name(lower, hash), true))
+    }

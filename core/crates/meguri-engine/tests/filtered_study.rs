@@ -484,3 +484,230 @@ fn daily_new_adjustment_example_changes_production_queue_counts_across_rollover(
     custom_study::custom(&h.collection, home, request(Mode::IncreaseNew, 5)).unwrap();
     assert_eq!(count(), 15);
 }
+
+fn manage(c: &meguri_engine::Collection, id: DeckId, mode: Mode, amount: i32) {
+    let expected = custom_study::defaults(c, id).unwrap().active.token;
+    custom_study::manage_controlled(c, id, request(mode, amount), expected, true, false,
+        meguri_engine::CancelToken::new()).unwrap();
+}
+fn counters(c: &meguri_engine::Collection, id: DeckId) -> (i32, i32) {
+    let d = c.reader(ReaderRole::Query).unwrap().deck(id).unwrap().unwrap();
+    (d.common.new_studied, d.common.review_studied)
+}
+
+mod session_support;
+#[test]
+fn active_daily_edits_and_clears_preserve_real_answers_and_undo_redo() {
+    let h = session_support::Harness::new(4);
+    let c = &h.collection; let home = DeckId(1);
+    custom_study::custom(c, home, request(Mode::IncreaseNew, 7)).unwrap();
+    custom_study::custom(c, home, request(Mode::IncreaseReview, 11)).unwrap();
+    let active = custom_study::defaults(c, home).unwrap().active;
+    assert_eq!((active.new_amount, active.review_amount), (Some(7), Some(11)));
+    let (session, head) = h.start(); let shown = &head.items[0];
+    assert!(matches!(h.review.answer(session, shown.card_id, meguri_sched::answer::Rating::Easy,
+        shown.state_token, meguri_model::time::EpochMillis(session_support::NOW), 200).unwrap(),
+        meguri_engine::session::AnswerOutcome::Accepted { .. }));
+    h.settle(); h.review.end(session).unwrap();
+    let logs = h.logs(); let before = counters(c, home);
+    assert_eq!(before.0, -6, "A real new-card answer increments the adjusted counter");
+    assert_eq!(custom_study::defaults(c, home).unwrap().active.token, active.token,
+        "Real answers do not stale a receipt");
+    manage(c, home, Mode::IncreaseNew, 3);
+    assert_eq!(counters(c, home), (before.0 + 7 - 3, before.1));
+    manage(c, home, Mode::IncreaseReview, 0);
+    assert_eq!(counters(c, home), (before.0 + 7 - 3, before.1 + 11));
+    assert_eq!(h.logs(), logs);
+    assert_eq!(custom_study::defaults(c, home).unwrap().active.review_amount, None);
+    c.undo(UndoScope::Global).unwrap();
+    assert_eq!(counters(c, home), (before.0 + 7 - 3, before.1));
+    assert_eq!(custom_study::defaults(c, home).unwrap().active.review_amount, Some(11));
+    c.redo(UndoScope::Global).unwrap();
+    assert_eq!(counters(c, home).1, before.1 + 11);
+    manage(c, home, Mode::IncreaseNew, 0);
+    assert_eq!(counters(c, home).0, 1);
+    assert_eq!(h.logs(), logs);
+}
+
+#[test]
+fn active_daily_receipts_keep_exact_parents_and_other_subdeck_contributions() {
+    let h = common::fresh(); let p = source(&h, "Parent");
+    let a = source(&h, "Parent::A"); let b = source(&h, "Parent::B"); let q = source(&h, "Elsewhere");
+    h.collection.run(OpSpec::named("parent setting", OpSource::UserNonUndoable), |ctx| {
+        ctx.scope().set_config("applyAllParentLimits", &ConfigValue::Bool(true))?; Ok(())
+    }).unwrap();
+    custom_study::custom(&h.collection, a, request(Mode::IncreaseNew, 7)).unwrap();
+    custom_study::custom(&h.collection, b, request(Mode::IncreaseNew, 4)).unwrap();
+    decks::rename(&h.collection, a, "Elsewhere::A".into()).unwrap();
+    h.collection.run(OpSpec::named("parent setting off", OpSource::UserNonUndoable), |ctx| {
+        ctx.scope().set_config("applyAllParentLimits", &ConfigValue::Bool(false))?; Ok(())
+    }).unwrap();
+    manage(&h.collection, a, Mode::IncreaseNew, 2);
+    assert_eq!((counters(&h.collection, p).0, counters(&h.collection, a).0,
+        counters(&h.collection, b).0, counters(&h.collection, q).0), (-4, -2, -4, 0));
+    manage(&h.collection, a, Mode::IncreaseNew, 0);
+    assert_eq!(counters(&h.collection, p).0, -4);
+    assert_eq!(counters(&h.collection, a).0, 0);
+    manage(&h.collection, b, Mode::IncreaseNew, 0);
+    assert_eq!(counters(&h.collection, p).0, 0);
+}
+
+#[test]
+fn offsetting_source_changes_still_expose_parent_contributions() {
+    let h = common::fresh(); let parent = source(&h, "Parent"); let home = source(&h, "Parent::Home");
+    h.collection.run(OpSpec::named("parent on", OpSource::UserNonUndoable), |ctx| {
+        ctx.scope().set_config("applyAllParentLimits", &ConfigValue::Bool(true))?; Ok(())
+    }).unwrap();
+    custom_study::custom(&h.collection, home, request(Mode::IncreaseNew, 5)).unwrap();
+    h.collection.run(OpSpec::named("parent off", OpSource::UserNonUndoable), |ctx| {
+        ctx.scope().set_config("applyAllParentLimits", &ConfigValue::Bool(false))?; Ok(())
+    }).unwrap();
+    custom_study::custom(&h.collection, home, request(Mode::IncreaseNew, -5)).unwrap();
+    assert_eq!(custom_study::defaults(&h.collection, home).unwrap().active.new_amount, Some(0));
+    manage(&h.collection, home, Mode::IncreaseNew, 0);
+    assert_eq!((counters(&h.collection, home).0, counters(&h.collection, parent).0), (0, 0));
+}
+
+#[test]
+fn active_receipts_survive_reopen_and_legacy_roundtrip_but_never_infer_legacy_history() {
+    let mut h = common::fresh(); let home = source(&h, "Home");
+    let legacy = h.collection.reader(ReaderRole::Query).unwrap().deck(home).unwrap().unwrap();
+    custom_study::custom(&h.collection, home, request(Mode::IncreaseNew, 5)).unwrap();
+    let active = custom_study::defaults(&h.collection, home).unwrap().active;
+    let d = h.collection.reader(ReaderRole::Query).unwrap().deck(home).unwrap().unwrap();
+    let json = meguri_model::schema11::deck_to_json(&d);
+    let decoded = meguri_model::schema11::deck_from_json(&json).unwrap();
+    h.collection.run(OpSpec::named("legacy round trip", OpSource::UserNonUndoable), move |ctx| {
+        ctx.scope().put(&decoded)?; Ok(())
+    }).unwrap();
+    h.engine.close().unwrap(); h.collection = h.engine.open_raw(&h.path, common::open_config(&h.clock)).unwrap();
+    assert_eq!(custom_study::defaults(&h.collection, home).unwrap().active, active);
+    manage(&h.collection, home, Mode::IncreaseNew, 0);
+    assert_eq!(counters(&h.collection, home).0, 0);
+    h.collection.run(OpSpec::named("legacy deck", OpSource::UserNonUndoable), move |ctx| {
+        let mut d = legacy; d.common.new_studied = -8;
+        let DeckKind::Normal(ref mut n) = d.kind.kind else { panic!() }; n.extend_new = 8;
+        ctx.scope().put(&d)?; Ok(())
+    }).unwrap();
+    assert!(custom_study::defaults(&h.collection, home).unwrap().active.new_amount.is_none());
+    let before = counters(&h.collection, home);
+    manage(&h.collection, home, Mode::IncreaseNew, 0);
+    assert_eq!(counters(&h.collection, home), before, "No historical receipt is fabricated");
+}
+
+#[test]
+fn replaced_source_or_parent_rows_and_rollover_refuse_stale_daily_edits_atomically() {
+    for replacement in [0, 1, 2] {
+        let h = common::fresh(); let parent = source(&h, "Parent"); let home = source(&h, "Parent::Home");
+        h.collection.run(OpSpec::named("parents", OpSource::UserNonUndoable), |ctx| {
+            ctx.scope().set_config("applyAllParentLimits", &ConfigValue::Bool(true))?; Ok(())
+        }).unwrap();
+        let old = h.collection.reader(ReaderRole::Query).unwrap().deck(if replacement == 0 { home } else { parent }).unwrap().unwrap();
+        custom_study::custom(&h.collection, home, request(Mode::IncreaseNew, 5)).unwrap();
+        let active = custom_study::defaults(&h.collection, home).unwrap().active;
+        if replacement == 2 {
+            h.clock.set_now_ms(h.collection.next_day_at().unwrap() * 1000 + 1000);
+            h.collection.check_rollover().unwrap();
+        } else {
+            // A server or restore supplies a whole row with its own counter
+            // and without our co-located receipt. Config state is irrelevant.
+            h.collection.run(OpSpec::named("replace deck row", OpSource::UserNonUndoable), move |ctx| {
+                let mut d = old; d.common.new_studied = 19; ctx.scope().put(&d)?; Ok(())
+            }).unwrap();
+        }
+        let before = (counters(&h.collection, home), counters(&h.collection, parent));
+        assert!(custom_study::manage_controlled(&h.collection, home, request(Mode::IncreaseNew, 0), active.token,
+            true, false, meguri_engine::CancelToken::new()).is_err());
+        assert_eq!((counters(&h.collection, home), counters(&h.collection, parent)), before);
+        assert!(custom_study::defaults(&h.collection, home).unwrap().active.new_amount.is_none());
+    }
+}
+
+#[test]
+fn fresh_adjustment_after_parent_replacement_discards_only_invalid_receipts() {
+    for mode in [Mode::IncreaseNew, Mode::IncreaseReview] {
+        let h = common::fresh(); let parent = source(&h, "Parent"); let home = source(&h, "Parent::Home");
+        h.collection.run(OpSpec::named("parents", OpSource::UserNonUndoable), |ctx| {
+            ctx.scope().set_config("applyAllParentLimits", &ConfigValue::Bool(true))?; Ok(())
+        }).unwrap();
+        let old_parent = h.collection.reader(ReaderRole::Query).unwrap().deck(parent).unwrap().unwrap();
+        custom_study::custom(&h.collection, home, request(mode, 5)).unwrap();
+        let stale = custom_study::defaults(&h.collection, home).unwrap().active;
+        h.collection.run(OpSpec::named("replace parent row", OpSource::UserNonUndoable), move |ctx| {
+            let mut deck = old_parent;
+            deck.common.new_studied = 19; deck.common.review_studied = 23;
+            ctx.scope().put(&deck)?; Ok(())
+        }).unwrap();
+        let before = (counters(&h.collection, home), counters(&h.collection, parent));
+        assert!(custom_study::manage_controlled(&h.collection, home, request(mode, 0), stale.token,
+            true, false, meguri_engine::CancelToken::new()).is_err());
+        let fresh = custom_study::defaults(&h.collection, home).unwrap().active;
+        assert!(fresh.new_amount.is_none() && fresh.review_amount.is_none());
+        // Even a fresh read cannot authorize clearing the lost contribution.
+        assert!(custom_study::manage_controlled(&h.collection, home, request(mode, 0), fresh.token,
+            true, false, meguri_engine::CancelToken::new()).is_err());
+        assert_eq!((counters(&h.collection, home), counters(&h.collection, parent)), before);
+        let fresh = custom_study::defaults(&h.collection, home).unwrap().active;
+        custom_study::manage_controlled(&h.collection, home, request(mode, 3), fresh.token,
+            false, false, meguri_engine::CancelToken::new()).unwrap();
+        let active = custom_study::defaults(&h.collection, home).unwrap().active;
+        assert_eq!(if mode == Mode::IncreaseNew { active.new_amount } else { active.review_amount }, Some(3));
+        let after = (counters(&h.collection, home), counters(&h.collection, parent));
+        let expected = if mode == Mode::IncreaseNew {
+            ((before.0.0 - 3, before.0.1), (before.1.0 - 3, before.1.1))
+        } else {
+            ((before.0.0, before.0.1 - 3), (before.1.0, before.1.1 - 3))
+        };
+        assert_eq!(after, expected);
+        manage(&h.collection, home, mode, 0);
+        assert_eq!((counters(&h.collection, home), counters(&h.collection, parent)), before);
+        let active = custom_study::defaults(&h.collection, home).unwrap().active;
+        assert!(active.new_amount.is_none() && active.review_amount.is_none());
+    }
+}
+
+#[test]
+fn active_session_transfer_is_atomic_and_clear_releases_cards_with_undo() {
+    let h = common::fresh(); let a = source(&h, "A"); let b = source(&h, "B");
+    let ids = seed(&h, a, vec![new_card(); 2]);
+    let session = custom_study::custom(&h.collection, a, request(Mode::ByState, 10)).unwrap().value;
+    let active = custom_study::defaults(&h.collection, a).unwrap().active;
+    let before = ids.iter().map(|id| image(&h, *id)).collect::<Vec<_>>();
+    assert!(custom_study::custom(&h.collection, b, request(Mode::ByState, 10)).is_err());
+    assert_eq!(custom_study::defaults(&h.collection, a).unwrap().active, active);
+    let bid = seed(&h, b, vec![new_card()])[0];
+    custom_study::custom(&h.collection, b, request(Mode::ByState, 10)).unwrap();
+    assert!(custom_study::defaults(&h.collection, a).unwrap().active.session.is_none());
+    assert!(custom_study::manage_controlled(&h.collection, a, request(Mode::ByState, 10), active.token,
+        false, true, meguri_engine::CancelToken::new()).is_err());
+    assert_eq!(row(&h, bid).deck_id, session);
+    let active = custom_study::defaults(&h.collection, b).unwrap().active;
+    custom_study::manage_controlled(&h.collection, b, request(Mode::ByState, 10), active.token,
+        false, true, meguri_engine::CancelToken::new()).unwrap();
+    assert_eq!(row(&h, bid).deck_id, b);
+    assert!(custom_study::defaults(&h.collection, b).unwrap().active.session.is_none());
+    h.collection.undo(UndoScope::Global).unwrap();
+    assert_eq!(row(&h, bid).deck_id, session);
+    assert!(custom_study::defaults(&h.collection, b).unwrap().active.session.is_some());
+    h.collection.undo(UndoScope::Global).unwrap();
+    assert_eq!(ids.iter().map(|id| image(&h, *id)).collect::<Vec<_>>(), before);
+    assert!(custom_study::defaults(&h.collection, a).unwrap().active.session.is_some());
+}
+
+#[test]
+fn active_session_rejects_replaced_definition_and_stale_creation_forms() {
+    let h = common::fresh(); let home = source(&h, "Home"); seed(&h, home, vec![new_card(); 3]);
+    let initial = custom_study::defaults(&h.collection, home).unwrap().active;
+    let session = custom_study::custom(&h.collection, home, request(Mode::ByState, 2)).unwrap().value;
+    assert!(custom_study::manage_controlled(&h.collection, home, request(Mode::ByState, 1), initial.token,
+        false, false, meguri_engine::CancelToken::new()).is_err());
+    let active = custom_study::defaults(&h.collection, home).unwrap().active;
+    let mut def = filtered::definition(&*h.collection.reader(ReaderRole::Query).unwrap(), session).unwrap();
+    def.terms[0].limit = 1;
+    filtered::save(&h.collection, Some(session), def, false).unwrap();
+    let before = members(&h, session).iter().map(Record::to_cells).collect::<Vec<_>>();
+    assert!(custom_study::manage_controlled(&h.collection, home, request(Mode::ByState, 10), active.token,
+        false, true, meguri_engine::CancelToken::new()).is_err());
+    assert_eq!(members(&h, session).iter().map(Record::to_cells).collect::<Vec<_>>(), before);
+    assert!(custom_study::defaults(&h.collection, home).unwrap().active.session.is_none());
+}

@@ -60,7 +60,7 @@ struct StatsAudioGraph: AXChartDescriptorRepresentable {
     let summary: String
 
     func makeChartDescriptor() -> AXChartDescriptor {
-        let names = data.bins.map(format.name)
+        let names = data.bins.indices.map { format.name(data, bin: $0) }
         let xAxis = AXCategoricalDataAxisDescriptor(
             title: String(localized: "stats.chart.period", bundle: .module),
             categoryOrder: names

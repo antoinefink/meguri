@@ -8,6 +8,7 @@ pub(crate) mod archive;
 pub(crate) mod blobs;
 pub(crate) mod index;
 pub(crate) mod recovery;
+pub(crate) mod maintenance;
 use crate::{Service, NativeAuthority, Result, Error};
 use blobs::Content;
 use std::{collections::BTreeMap,sync::Arc};
@@ -21,7 +22,7 @@ pub(crate) fn name(value:&str)->Result<()> {
 }
 /// Retry only if the brief snapshot was superseded while bytes were compared.
 /// No hash or file read occurs in the metadata writer or account barrier.
-pub(crate) async fn upload(service:Arc<Service>,authority:NativeAuthority,changes:Vec<(String,Option<Content>)>)->Result<(u32,i32)> {
+pub(crate) async fn upload(service:Arc<Service>,authority:NativeAuthority,changes:Vec<(String,Option<Content>)>,work:Arc<crate::accounts::MediaWork>)->Result<(u32,i32)> {
     let processed=changes.len() as u32;
     let owner=service.metadata.owner();
     for _ in 0..8 {
@@ -31,8 +32,11 @@ pub(crate) async fn upload(service:Arc<Service>,authority:NativeAuthority,change
             for n in names { if !states.contains_key(&n) { states.insert(n.clone(),index::state(c,&id,&n)?); } }
             Ok(states)
         }).await?;
+        service.pause("media_equality_snapshot").await;
         let root=owner.clone(); let id=authority.account_id().to_owned(); let batch=changes.clone(); let expected=initial.clone();
+        let comparing=work.clone();
         let effective=tokio::task::spawn_blocking(move || {
+            let _work=comparing;
             let mut current=expected.into_iter().map(|(n,s)|(n,s.and_then(|s|s.content))).collect::<BTreeMap<_,_>>();
             let mut effective=Vec::with_capacity(batch.len());
             for (n,next) in batch {
@@ -49,7 +53,9 @@ pub(crate) async fn upload(service:Arc<Service>,authority:NativeAuthority,change
         }).await.map_err(|_|Error::new("storage_unavailable"))??;
         service.pause("media_before_publication").await;
         let id=authority.account_id().to_owned(); let batch=changes.clone();
+        let publishing=work.clone();
         let result=service.publish_at(authority.clone(),"media_with_barrier",move |c| {
+            let _work=publishing;
             for (n,expected) in initial { if index::state(c,&id,&n)?!=expected { return Err(Error::new("media_retry")); } }
             let usn=index::apply(c,&id,&batch,&effective)?;
             crate::accounts::phase("media_before_metadata_commit")?;

@@ -356,7 +356,7 @@ DROP TABLE media_names; DROP TABLE media_blobs; ALTER TABLE accounts DROP COLUMN
     let root = meguri_sync_server::DataRoot::acquire(&path, false).unwrap();
     root.check_initialized().unwrap();
     let db = rusqlite::Connection::open_with_flags(root.database(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-    assert_eq!(db.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0)).unwrap(), 6);
+    assert_eq!(db.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0)).unwrap(), 7);
     assert_eq!(db.query_row("SELECT count(*) FROM pragma_table_info('accounts') WHERE name='media_usn'", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
     assert_eq!(db.query_row("SELECT media_usn FROM accounts WHERE id=?1", [id], |r| r.get::<_, i64>(0)).unwrap(), 1);
     drop(db);
@@ -495,4 +495,263 @@ async fn synthetic_media_serial_vs_four_way_throughput_probe() {
         assert_eq!(count,fixtures.len());assert_eq!(total,fixtures.iter().map(|(_,b)|b.len()).sum::<usize>());
     }
     let _=h.stop().await;
+}
+
+#[cfg(feature="test-hooks")]
+const RETENTION: i64=30*86400;
+#[cfg(feature="test-hooks")]
+const MAINTENANCE_TIME: i64=2_000_000_000;
+#[cfg(feature="test-hooks")]
+async fn sweep(h:&Harness,at:i64) {
+    // Exercise the bounded public fixture seam; enough ticks to wrap two small
+    // account directories and the end-of-account cursor without clock sleeps.
+    for _ in 0..8 {h.service.maintain_media_at(at).await.unwrap();}
+}
+#[cfg(feature="test-hooks")]
+fn blob_path(h:&Harness,id:&str,name:&str)->std::path::PathBuf {
+    let blob=persistent(h,id).1.into_iter().find(|r|r.0==name).unwrap().2.unwrap();
+    h.path().join("state/accounts").join(id).join("media").join(blob)
+}
+#[cfg(feature="test-hooks")]
+fn blobs(h:&Harness,id:&str)->i64 {
+    rusqlite::Connection::open(h.database()).unwrap().query_row("SELECT count(*) FROM media_blobs WHERE account_id=?1",[id],|r|r.get(0)).unwrap()
+}
+#[cfg(feature="test-hooks")]
+fn generated_file(directory:&std::path::Path,prefix:&str)->std::path::PathBuf {
+    use std::os::unix::fs::OpenOptionsExt;
+    let path=directory.join(format!("{prefix}{}",meguri_sync_server::crypto::random_token().unwrap()));
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap().write_all(b"synthetic abandoned candidate").unwrap();path
+}
+
+#[cfg(feature="test-hooks")]
+#[tokio::test]
+async fn online_maintenance_retention() {
+    let h=Harness::new().await;let root=h.setup().await;let id=root["id"].as_str().unwrap();
+    let admin=h.login("root.admin",PASSWORD).await;let member=h.member(&admin,"maintenance.member").await;
+    let other_id=member["id"].as_str().unwrap();let key=login(&h,"root.admin").await;let other=login(&h,"maintenance.member").await;
+    media(&h,&key,"uploadChanges",&zip("retired",b"old bytes")).await;
+    media(&h,&other,"uploadChanges",&zip("retired",b"old bytes")).await;
+    let old=blob_path(&h,id,"retired");let live_other=blob_path(&h,other_id,"retired");
+    // A very old still-live blob earns no retirement age.
+    sweep(&h,MAINTENANCE_TIME-10*RETENTION).await;
+    media(&h,&key,"uploadChanges",&zip("retired",b"current bytes")).await;
+    media(&h,&key,"uploadChanges",&zip("deleted",b"delete me")).await;
+    let deleted=blob_path(&h,id,"deleted");
+    let mut z=zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    z.start_file("_meta",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(br#"[["deleted",null]]"#).unwrap();
+    media(&h,&key,"uploadChanges",&z.finish().unwrap().into_inner()).await;
+    let directory=old.parent().unwrap();
+    let stage=generated_file(directory,"stage-");let orphan=generated_file(directory,"blob-");let unknown=generated_file(directory,"operator-");
+    let before=persistent(&h,id);
+    sweep(&h,MAINTENANCE_TIME).await;
+    assert!(!stage.exists());assert!(!orphan.exists());assert!(unknown.exists());
+    assert!(old.exists());assert!(deleted.exists());assert!(live_other.exists());
+    sweep(&h,MAINTENANCE_TIME-1).await; // Backward time cannot retire it.
+    sweep(&h,MAINTENANCE_TIME+RETENTION-1).await;assert!(old.exists());assert!(deleted.exists());
+    sweep(&h,MAINTENANCE_TIME+RETENTION).await;
+    assert!(!old.exists());assert!(!deleted.exists());assert_eq!(blobs(&h,id),1);assert_eq!(blobs(&h,other_id),1);
+    assert_eq!(persistent(&h,id),before);assert!(before.1.iter().any(|r|r.0=="deleted" && r.2.is_none()));
+    assert_eq!(downloaded(&h,&key,"retired").await,b"current bytes");assert_eq!(downloaded(&h,&other,"retired").await,b"old bytes");
+    let temp=h.stop().await;let h=Harness::reopen(temp).await;
+    assert_eq!(persistent(&h,id),before);assert_eq!(downloaded(&h,&key,"retired").await,b"current bytes");let _=h.stop().await;
+}
+
+#[cfg(feature="test-hooks")]
+#[tokio::test]
+async fn online_maintenance_excludes_native_preparation_and_equality_without_holding_publication() {
+    for phase in ["media_upload_prepared","media_equality_snapshot"] {
+        let h=Harness::new().await;let identity=h.setup().await;let id=identity["id"].as_str().unwrap();let key=login(&h,"root.admin").await;
+        media(&h,&key,"uploadChanges",&zip("same",b"equal immutable bytes")).await;
+        let old=blob_path(&h,id,"same");
+        let pause=h.service.hooks.arm(phase);
+        let pending=request(&h.client,&h.base,"msync","uploadChanges",&key,&zip("same",b"equal immutable bytes"));
+        let pending=tokio::spawn(async move {pending.send().await.unwrap()});within(pause.arrived()).await;
+        // Both candidate bytes and the equality snapshot are protected; an
+        // ordinary same-account publication still completes during the pause.
+        media(&h,&key,"uploadChanges",&zip("same",b"concurrent update")).await;
+        sweep(&h,MAINTENANCE_TIME).await;sweep(&h,MAINTENANCE_TIME+2*RETENTION).await;assert!(old.exists());
+        pause.resume();assert_eq!(within(pending).await.unwrap().status(),200);
+        assert_eq!(downloaded(&h,&key,"same").await,b"equal immutable bytes");
+        sweep(&h,MAINTENANCE_TIME+2*RETENTION).await;
+        sweep(&h,MAINTENANCE_TIME+3*RETENTION).await;
+        assert_eq!(downloaded(&h,&key,"same").await,b"equal immutable bytes");let _=h.stop().await;
+    }
+}
+
+#[cfg(feature="test-hooks")]
+#[tokio::test]
+async fn online_maintenance_protects_download_before_open_and_its_response_stage() {
+    let h=Harness::new().await;let identity=h.setup().await;let id=identity["id"].as_str().unwrap();let key=login(&h,"root.admin").await;
+    media(&h,&key,"uploadChanges",&zip("pinned",b"selected bytes")).await;let old=blob_path(&h,id,"pinned");
+    let pause=h.service.hooks.arm("media_download_pinned");
+    let pending=request(&h.client,&h.base,"msync","downloadFiles",&key,br#"{"files":["pinned"]}"#);
+    let pending=tokio::spawn(async move {pending.send().await.unwrap()});within(pause.arrived()).await;
+    media(&h,&key,"uploadChanges",&zip("pinned",b"new bytes")).await;
+    sweep(&h,MAINTENANCE_TIME).await;sweep(&h,MAINTENANCE_TIME+2*RETENTION).await;assert!(old.exists());
+    let opened=h.service.hooks.arm("media_download_opened");pause.resume();within(opened.arrived()).await;
+    sweep(&h,MAINTENANCE_TIME+3*RETENTION).await;assert!(old.exists());
+    opened.resume();let bytes=decoded(within(pending).await.unwrap()).await;
+    let mut archive=zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();let mut selected=Vec::new();
+    std::io::Read::read_to_end(&mut archive.by_name("0").unwrap(),&mut selected).unwrap();assert_eq!(selected,b"selected bytes");
+    sweep(&h,MAINTENANCE_TIME+3*RETENTION).await;sweep(&h,MAINTENANCE_TIME+4*RETENTION).await;assert!(!old.exists());
+    assert_eq!(downloaded(&h,&key,"pinned").await,b"new bytes");let _=h.stop().await;
+}
+
+#[cfg(feature="test-hooks")]
+#[tokio::test]
+async fn online_maintenance_protects_staged_backup_then_published_restore_reachability() {
+    for phase in ["backup_snapshot_pinned","backup_media_prepared"] {
+        let h=Harness::new().await;let identity=h.setup().await;let id=identity["id"].as_str().unwrap();let key=login(&h,"root.admin").await;
+        media(&h,&key,"uploadChanges",&zip("backup",b"restorable bytes")).await;let old=blob_path(&h,id,"backup");
+        let pause=h.service.hooks.arm(phase);let owner=h.service.clone();let account=id.to_owned();
+        let pending=tokio::spawn(async move {owner.capture_account_backup_at(account,MAINTENANCE_TIME).await});within(pause.arrived()).await;
+        media(&h,&key,"uploadChanges",&zip("backup",b"new bytes")).await;
+        sweep(&h,MAINTENANCE_TIME).await;sweep(&h,MAINTENANCE_TIME+2*RETENTION).await;assert!(old.exists());
+        pause.resume();within(pending).await.unwrap().unwrap();
+        sweep(&h,MAINTENANCE_TIME+3*RETENTION).await;assert!(old.exists());
+        // Retention protects every recoverable indexed backup, not merely recent
+        // dates or the live manifest. Reopen to exercise startup reachability too.
+        let temp=h.stop().await;let h=Harness::reopen(temp).await;
+        sweep(&h,MAINTENANCE_TIME+4*RETENTION).await;assert!(old.exists());
+        let cookie=h.login("root.admin",PASSWORD).await;let token=cookie.split_once('=').unwrap().1;
+        let actor=h.service.browser_authority(token).await.unwrap();
+        let history=h.service.backups(actor.clone(),None).await.unwrap();let backup=history.backups.iter().find(|b|b.created_at==MAINTENANCE_TIME).unwrap().id.clone();
+        let pause=h.service.hooks.arm("backup_restore_preparing");let owner=h.service.clone();
+        let restore=tokio::spawn(async move {owner.restore_backup(actor,backup).await});within(pause.arrived()).await;
+        sweep(&h,MAINTENANCE_TIME+5*RETENTION).await;assert!(old.exists());
+        pause.resume();within(restore).await.unwrap().unwrap();let key=login(&h,"root.admin").await;
+        assert_eq!(downloaded(&h,&key,"backup").await,b"restorable bytes");let _=h.stop().await;
+    }
+}
+
+#[cfg(feature="test-hooks")]
+#[tokio::test]
+async fn online_maintenance_revalidates_epoch_after_selection() {
+    let h=Harness::new().await;let identity=h.setup().await;let id=identity["id"].as_str().unwrap();let key=login(&h,"root.admin").await;
+    let admin=h.login("root.admin",PASSWORD).await;
+    let pause=h.service.hooks.arm("media_cleanup_selected");let owner=h.service.clone();
+    let pending=tokio::spawn(async move {owner.maintain_media_at(MAINTENANCE_TIME).await});within(pause.arrived()).await;
+    assert_eq!(h.post(&format!("/api/admin/accounts/{id}/reset-data"),json!({}),Some(&admin)).await.status(),200);
+    // The hostkey survives reset, but its old authority/epoch cannot authorize
+    // cleanup in the replacement media directory.
+    media(&h,&key,"uploadChanges",&zip("new epoch",b"keep replacement bytes")).await;
+    let live=blob_path(&h,id,"new epoch");let candidate=generated_file(live.parent().unwrap(),"stage-");
+    pause.resume();assert_eq!(within(pending).await.unwrap().unwrap_err().code,"storage_unavailable");
+    assert!(live.exists());assert!(candidate.exists());
+    sweep(&h,MAINTENANCE_TIME).await;assert!(!candidate.exists());assert!(live.exists());let _=h.stop().await;
+}
+
+#[cfg(feature="test-hooks")]
+#[tokio::test]
+async fn online_maintenance_metadata_before_unlink_recovers_after_process_kill() {
+    let h=Harness::new().await;let identity=h.setup().await;let id=identity["id"].as_str().unwrap();let key=login(&h,"root.admin").await;
+    media(&h,&key,"uploadChanges",&zip("changed",b"retired bytes")).await;let old=blob_path(&h,id,"changed");
+    media(&h,&key,"uploadChanges",&zip("changed",b"live bytes")).await;
+    sweep(&h,MAINTENANCE_TIME).await;
+    let temp=h.stop().await;
+    // Inject an expired retirement clock into this stopped synthetic fixture.
+    // The production child still runs the actual scheduled maintenance path.
+    let db=rusqlite::Connection::open(temp.path().join("owner/state/accounts.sqlite")).unwrap();
+    db.execute("UPDATE media_blobs SET retired_at=0 WHERE retired_at IS NOT NULL",[]).unwrap();drop(db);
+    let signal=temp.path().join("maintenance-commit");
+    let (mut child,_base)=child_service(&temp.path().join("owner"),"media_cleanup_after_metadata",true,&signal).await;
+    wait_file(&signal,&mut child).await;assert!(old.exists());
+    let db=rusqlite::Connection::open(temp.path().join("owner/state/accounts.sqlite")).unwrap();
+    let old_name=old.file_name().unwrap().to_str().unwrap();
+    assert_eq!(db.query_row::<i64,_,_>("SELECT count(*) FROM media_blobs WHERE account_id=?1 AND blob=?2",rusqlite::params![id,old_name],|r|r.get(0)).unwrap(),0);drop(db);
+    child.0.kill().unwrap();child.0.wait().unwrap();drop(child);
+    let h=Harness::reopen(temp).await;assert!(!old.exists());assert_eq!(blobs(&h,id),1);
+    assert_eq!(downloaded(&h,&key,"changed").await,b"live bytes");let _=h.stop().await;
+}
+
+#[cfg(feature="test-hooks")]
+#[tokio::test]
+async fn online_maintenance_is_bounded_and_progresses_past_unknown_entries() {
+    let h=Harness::new().await;let identity=h.setup().await;let id=identity["id"].as_str().unwrap();
+    let directory=h.path().join("state/accounts").join(id).join("media");
+    let mut candidates=Vec::new();
+    for _ in 0..260 {candidates.push(generated_file(&directory,"stage-"));}
+    let unknown=generated_file(&directory,"operator-");
+    h.service.maintain_media_at(MAINTENANCE_TIME).await.unwrap();
+    let remaining=candidates.iter().filter(|p|p.exists()).count();
+    assert!(remaining>=132,"one pass examines at most 128 entries");assert!(remaining<260);
+    sweep(&h,MAINTENANCE_TIME).await;assert!(candidates.iter().all(|p|!p.exists()));assert!(unknown.exists());let _=h.stop().await;
+}
+
+#[cfg(feature="test-hooks")]
+#[tokio::test]
+async fn online_maintenance_resumes_a_live_scan_after_contention_and_another_account() {
+    use sha1::Digest;
+    let h=Harness::new().await;let identity=h.setup().await;let id=identity["id"].as_str().unwrap();
+    let directory=h.path().join("state/accounts").join(id).join("media");
+    // Every first-batch entry is live. Clearing its old retirement marker lets
+    // us identify the unvisited tail without assuming filesystem entry order.
+    let mut db=rusqlite::Connection::open(h.database()).unwrap();
+    let tx=db.transaction().unwrap();
+    let bytes=b"synthetic abandoned candidate";
+    let sha1=sha1::Sha1::digest(bytes).iter().map(|b|format!("{b:02x}")).collect::<String>();let sha256=sha2::Sha256::digest(bytes).to_vec();
+    for usn in 1..=129 {
+        let path=generated_file(&directory,"blob-");let blob=path.file_name().unwrap().to_str().unwrap();
+        tx.execute("INSERT INTO media_blobs(account_id,blob,size,sha1,sha256,retired_at) VALUES(?1,?2,?3,?4,?5,0)",rusqlite::params![id,blob,bytes.len() as i64,sha1,sha256]).unwrap();
+        tx.execute("INSERT INTO media_names(account_id,name,usn,blob) VALUES(?1,?2,?3,?2)",rusqlite::params![id,blob,usn]).unwrap();
+    }
+    tx.execute("UPDATE accounts SET media_usn=129 WHERE id=?1",[id]).unwrap();tx.commit().unwrap();
+    h.service.maintain_media_at(MAINTENANCE_TIME).await.unwrap();
+    assert_eq!(db.query_row::<i64,_,_>("SELECT count(*) FROM media_blobs WHERE account_id=?1 AND retired_at IS NULL",[id],|r|r.get(0)).unwrap(),128);
+    let tail:String=db.query_row("SELECT blob FROM media_blobs WHERE account_id=?1 AND retired_at=0",[id],|r|r.get(0)).unwrap();
+    // Only the unvisited entry becomes an abandoned candidate between batches.
+    let tx=db.transaction().unwrap();
+    tx.execute("UPDATE media_names SET blob=NULL WHERE account_id=?1 AND blob=?2",rusqlite::params![id,tail]).unwrap();
+    tx.execute("DELETE FROM media_blobs WHERE account_id=?1 AND blob=?2",rusqlite::params![id,tail]).unwrap();tx.commit().unwrap();drop(db);
+    let tail=directory.join(tail);
+    let cookie=h.login("root.admin",PASSWORD).await;let member=h.member(&cookie,"resume.member").await;
+    let other_directory=h.path().join("state/accounts").join(member["id"].as_str().unwrap()).join("media");
+    let other=generated_file(&other_directory,"stage-");
+    let key=login(&h,"root.admin").await;let pause=h.service.hooks.arm("media_upload_prepared");
+    let pending=request(&h.client,&h.base,"msync","uploadChanges",&key,&zip("active",b"must survive"));
+    let pending=tokio::spawn(async move {pending.send().await.unwrap()});within(pause.arrived()).await;
+    // Stop immediately after the bypass batch, regardless of account ID order.
+    for _ in 0..4 {
+        h.service.maintain_media_at(MAINTENANCE_TIME).await.unwrap();
+        if !other.exists() {break;}
+    }
+    assert!(!other.exists());assert!(tail.exists());
+    pause.resume();assert_eq!(within(pending).await.unwrap().status(),200);
+    h.service.maintain_media_at(MAINTENANCE_TIME).await.unwrap();
+    assert!(!tail.exists(),"resume must reach beyond the live first batch");
+    assert_eq!(downloaded(&h,&key,"active").await,b"must survive");let _=h.stop().await;
+}
+
+#[cfg(feature="test-hooks")]
+#[tokio::test]
+async fn online_maintenance_busy_account_yields_to_another_account() {
+    let h=Harness::new().await;let identity=h.setup().await;let id=identity["id"].as_str().unwrap();
+    let cookie=h.login("root.admin",PASSWORD).await;let member=h.member(&cookie,"maintenance.member").await;
+    let directory=h.path().join("state/accounts").join(member["id"].as_str().unwrap()).join("media");
+    let abandoned=generated_file(&directory,"stage-");
+    let key=login(&h,"root.admin").await;let pause=h.service.hooks.arm("media_upload_prepared");
+    let pending=request(&h.client,&h.base,"msync","uploadChanges",&key,&zip("active",b"must survive"));
+    let pending=tokio::spawn(async move {pending.send().await.unwrap()});within(pause.arrived()).await;
+    let own_directory=h.path().join("state/accounts").join(id).join("media");
+    let held=generated_file(&own_directory,"stage-");
+    sweep(&h,MAINTENANCE_TIME).await;assert!(!abandoned.exists());assert!(held.exists());
+    pause.resume();assert_eq!(within(pending).await.unwrap().status(),200);
+    sweep(&h,MAINTENANCE_TIME).await;assert!(!held.exists());assert_eq!(downloaded(&h,&key,"active").await,b"must survive");let _=h.stop().await;
+}
+
+#[cfg(feature="test-hooks")]
+#[tokio::test]
+async fn online_maintenance_starts_retirement_after_the_last_backup_is_pruned() {
+    let h=Harness::new().await;let identity=h.setup().await;let id=identity["id"].as_str().unwrap();let key=login(&h,"root.admin").await;
+    media(&h,&key,"uploadChanges",&zip("retained",b"backup-only bytes")).await;let old=blob_path(&h,id,"retained");
+    h.service.capture_account_backup_at(id.to_owned(),MAINTENANCE_TIME).await.unwrap();
+    media(&h,&key,"uploadChanges",&zip("retained",b"current bytes")).await;
+    let later=MAINTENANCE_TIME+500*86400;
+    sweep(&h,later).await;assert!(old.exists());
+    h.service.capture_account_backup_at(id.to_owned(),later).await.unwrap();
+    let db=rusqlite::Connection::open(h.database()).unwrap();
+    assert_eq!(db.query_row::<i64,_,_>("SELECT count(*) FROM backup_media WHERE account_id=?1 AND blob=?2",rusqlite::params![id,old.file_name().unwrap().to_str().unwrap()],|r|r.get(0)).unwrap(),0);drop(db);
+    sweep(&h,later).await;sweep(&h,later+RETENTION-1).await;assert!(old.exists());
+    sweep(&h,later+RETENTION).await;assert!(!old.exists());
+    assert_eq!(downloaded(&h,&key,"retained").await,b"current bytes");let _=h.stop().await;
 }
