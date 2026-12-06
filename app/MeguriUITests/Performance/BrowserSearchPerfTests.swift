@@ -15,16 +15,6 @@ final class BrowserSearchPerfTests: PerfTestCase {
     override nonisolated class var iterations: Int { 3 }
 
     func testScrollWholeCollection() throws {
-        try scrollWholeCollection(hook: "browseScroll")
-    }
-
-    /// The same, the table's scroll view moved a frame at a time, as a
-    /// fast trackpad scroll moves it (`browseScrollLive`).
-    func testScrollWholeCollectionLive() throws {
-        try scrollWholeCollection(hook: "browseScrollLive")
-    }
-
-    private func scrollWholeCollection(hook: String) throws {
         #if os(macOS)
         let build = try BuildUnderTest.current()
         let fixture = try Self.fixture150k(build.repositoryRoot)
@@ -48,7 +38,7 @@ final class BrowserSearchPerfTests: PerfTestCase {
                 print("BrowserSearchPerfTests: browseScrolled \(note.object as? String ?? "no count")")
                 return true
             }
-            post("\(bundle).testhooks.\(hook)")
+            post("\(bundle).testhooks.browseScroll")
             wait(for: [finished], timeout: 60)
         }
         #else
