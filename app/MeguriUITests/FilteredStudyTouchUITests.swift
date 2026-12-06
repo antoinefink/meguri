@@ -26,6 +26,15 @@ import XCTest
         XCTAssertTrue(wait { window.exists && window.frame.height > window.frame.width }, "The largest-text iPhone journey uses portrait")
         let deck = try selectDeck("Preview Source", app: app)
         try openDeckMenu(deck, app: app)
+        let customStudy = app.buttons.matching(identifier: "home.deckMenu.customStudy." + deck).firstMatch
+        // At accessibility text sizes the native deck menu scrolls; Custom Study is below.
+        for _ in 0..<6 where !(customStudy.exists && customStudy.isHittable) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
+        }
+        let customStudyIsTappable = wait { customStudy.exists && customStudy.isHittable }
+        if !customStudyIsTappable { capture(app, "filtered-touch-iphone-largest-text-custom-study-menu-unreachable") }
+        _ = try XCTUnwrap(customStudyIsTappable ? customStudy : nil, "Custom Study menu button must be tappable")
         try tap("home.deckMenu.customStudy." + deck, app: app)
         _ = try visible("home.customStudy.available", app: app)
         _ = try visible("home.customStudy.amount", app: app)
@@ -53,9 +62,11 @@ import XCTest
         XCTAssertTrue(element(app, "home.customStudy.sheet").waitForNonExistence(timeout: 15))
         XCTAssertTrue(element(app, "home.deck.page." + deck).exists, "Daily adjustment keeps the normal deck")
         let edit = element(app, "home.customStudy.active.new.edit")
-        let list = app.scrollViews.firstMatch
+        let list = try XCTUnwrap([app.collectionViews.firstMatch, app.tables.firstMatch, app.scrollViews.firstMatch]
+            .first { $0.exists }, "The deck page exposes a native scrollable list")
         for _ in 0..<8 {
             if edit.exists && edit.isHittable { break }
+            guard list.exists else { break }
             list.swipeUp()
         }
         XCTAssertTrue(edit.waitForExistence(timeout: 15) && edit.isHittable)
@@ -71,6 +82,7 @@ import XCTest
         let clear = element(app, "home.customStudy.active.new.clear")
         for _ in 0..<8 {
             if clear.exists && clear.isHittable { break }
+            guard list.exists else { break }
             list.swipeUp()
         }
         try tap("home.customStudy.active.new.clear", app: app)
