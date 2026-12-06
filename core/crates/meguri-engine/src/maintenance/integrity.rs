@@ -268,7 +268,10 @@ impl Maintenance {
             {
                 tracing::warn!(%error, "optimize completion could not be recorded");
             }
-            if s.epoch == epoch {
+            if s.optimizing
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, &cancel))
+            {
                 s.optimizing = None;
             }
             drop(s);
@@ -285,4 +288,79 @@ pub(super) fn idle_trigger(trigger: MaintenanceTrigger) -> bool {
         trigger,
         MaintenanceTrigger::Opened | MaintenanceTrigger::Background | MaintenanceTrigger::BackgroundProcessing
     )
+}
+
+#[cfg(all(test, feature = "test-hooks"))]
+mod tests {
+    use super::*;
+    use crate::{Engine, OpenConfig};
+    use meguri_model::{
+        clock::{FixedClock, UtcOffset},
+        faultpoint::{self, Fault},
+        rng::SeededRandom,
+    };
+    use std::sync::{Mutex, mpsc};
+    use std::time::Duration;
+    use tempfile::tempdir;
+
+    static REOPEN_BARRIER: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>> = Mutex::new(None);
+    fn block_once_in_vacuum() {
+        if let Some((entered, release)) = REOPEN_BARRIER.lock().unwrap().take() {
+            let _ = entered.send(());
+            let _ = release.recv();
+        }
+    }
+
+    #[test]
+    fn optimize_slot_clears_when_epoch_advances_while_worker_is_in_flight() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("collection.anki2");
+        let now_ms = 1_894_701_600_000_i64;
+        let clock = Arc::new(FixedClock::new(now_ms, UtcOffset::UTC));
+        let random = Arc::new(SeededRandom::new(11));
+        crate::bootstrap::create(&path, clock.as_ref(), random.as_ref()).unwrap();
+
+        let config = OpenConfig::new(clock.clone(), random.clone());
+        let engine = Engine::new(crate::EngineConfig::default()).unwrap();
+        let _collection = engine.open_raw(&path, config.clone()).unwrap();
+        DeviceState::for_collection(&path)
+            .set_optimize_cadence_start(EpochMillis(now_ms - 1_209_600_000))
+            .unwrap();
+        DeviceState::for_collection(&path)
+            .set_last_quick_check(&LastQuickCheck {
+                instant: now_ms,
+                passed: true,
+            })
+            .unwrap();
+
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        *REOPEN_BARRIER.lock().unwrap() = Some((entered_tx, release_rx));
+        faultpoint::arm("storage.maintenance.vacuum", Fault::Callback(block_once_in_vacuum));
+
+        engine.maintenance().schedule_optimize().unwrap();
+        let entered = entered_rx.recv_timeout(Duration::from_secs(10));
+        faultpoint::disarm("storage.maintenance.vacuum");
+        entered.unwrap();
+
+        // Advance epoch while the optimize worker is still in flight (as happens on reopen).
+        engine.maintenance().configure(&path, &config);
+        release_tx.send(()).unwrap();
+        engine.maintenance().wait_idle_for_testing();
+
+        assert!(
+            engine.maintenance().lock().optimizing.is_none(),
+            "stale optimize token must be cleared even after epoch advances"
+        );
+        assert_eq!(DeviceState::for_collection(&path).last_optimize().unwrap(), None);
+
+        // A subsequent optimize must not be blocked and must record completion.
+        engine.maintenance().schedule_optimize().unwrap();
+        engine.maintenance().wait_idle_for_testing();
+        assert_eq!(
+            DeviceState::for_collection(&path).last_optimize().unwrap(),
+            Some(EpochMillis(now_ms))
+        );
+        engine.close().unwrap();
+    }
 }

@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::sync::{LazyLock, OnceLock};
 
-use regex::{Captures, Regex};
+use regex::Regex;
 
 use crate::entities;
 use crate::media_refs;
@@ -62,25 +62,37 @@ static LINE_SOUND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[sound:([^\]
 /// H2: removes comments, style and script blocks and tags, scanning left to
 /// right. Entities stay. Cloze processing reuses this step (U61).
 pub fn remove_markup(text: &str) -> Cow<'_, str> {
+    let Some(first_lt) = text.find('<') else {
+        return Cow::Borrowed(text);
+    };
+    if !text[first_lt + 1..].contains('>') {
+        return Cow::Borrowed(text);
+    }
     // A block form that fails at a `<` has searched the rest of the text for
     // its closer, so a run of unclosed blocks took quadratic time. A block
     // form matches nowhere past the start of its last closer, so it leaves
     // the alternation there; no match changes. Closers never overlap, so
     // `find_iter` sees the last one.
-    let last_closers: [Option<usize>; 3] =
-        std::array::from_fn(|b| CLOSERS[b].find_iter(text).last().map(|closer| closer.start()));
+    let tail = &text[first_lt..];
+    let last_closers: [Option<usize>; 3] = [
+        tail.rfind("-->").map(|start| first_lt + start),
+        CLOSERS[1].find_iter(tail).last().map(|closer| first_lt + closer.start()),
+        CLOSERS[2].find_iter(tail).last().map(|closer| first_lt + closer.start()),
+    ];
     let mut kept = String::new();
     let mut at = 0;
+    let mut search_from = first_lt;
     loop {
         let set = (0..BLOCK_FORMS.len())
-            .filter(|&b| last_closers[b].is_some_and(|start| start >= at))
+            .filter(|&b| last_closers[b].is_some_and(|start| start >= search_from))
             .fold(0, |set, b| set | (1 << b));
         // Every form ends with `>`, so a match is never empty.
-        let Some(found) = markup(set).find_at(text, at) else {
+        let Some(found) = markup(set).find_at(text, search_from) else {
             break;
         };
         kept.push_str(&text[at..found.start()]);
         at = found.end();
+        search_from = at;
     }
     if at == 0 {
         return Cow::Borrowed(text);
@@ -100,6 +112,9 @@ pub fn strip_markup(text: &str) -> Cow<'_, str> {
 /// H5: like [`strip_markup`], but each media tag first becomes its raw file
 /// name between two spaces, so the name survives the stripping.
 pub fn strip_markup_keep_media(text: &str) -> Cow<'_, str> {
+    if !text.contains('<') {
+        return entities::decode_text(text);
+    }
     let mut tags = media_refs::media_tags(text).peekable();
     if tags.peek().is_none() {
         return strip_markup(text);
@@ -120,18 +135,42 @@ pub fn strip_markup_keep_media(text: &str) -> Cow<'_, str> {
 /// H6, media names dropped: the one-line text of browser cells, Card Info
 /// and CSV export.
 pub fn text_line(text: &str) -> String {
-    let joined = LINE_BREAK.replace_all(text, " ");
-    let unmarked = TYPE_ANSWER.replace_all(&joined, "");
-    let silent = LINE_SOUND.replace_all(&unmarked, "");
+    let joined = if text.contains('<') || text.contains('\n') {
+        LINE_BREAK.replace_all(text, " ")
+    } else {
+        Cow::Borrowed(text)
+    };
+    let unmarked = if joined.contains('[') {
+        TYPE_ANSWER.replace_all(&joined, "")
+    } else {
+        Cow::Borrowed(joined.as_ref())
+    };
+    let silent = if unmarked.contains('[') {
+        LINE_SOUND.replace_all(&unmarked, "")
+    } else {
+        Cow::Borrowed(unmarked.as_ref())
+    };
     strip_markup(&silent).trim().to_owned()
 }
 
 /// H6, media names kept: sound tags become their names and media tags their
 /// file names.
 pub fn text_line_keep_media(text: &str) -> String {
-    let joined = LINE_BREAK.replace_all(text, " ");
-    let unmarked = TYPE_ANSWER.replace_all(&joined, "");
-    let voiced = LINE_SOUND.replace_all(&unmarked, |sound: &Captures<'_>| sound[1].to_owned());
+    let joined = if text.contains('<') || text.contains('\n') {
+        LINE_BREAK.replace_all(text, " ")
+    } else {
+        Cow::Borrowed(text)
+    };
+    let unmarked = if joined.contains('[') {
+        TYPE_ANSWER.replace_all(&joined, "")
+    } else {
+        Cow::Borrowed(joined.as_ref())
+    };
+    let voiced = if unmarked.contains('[') {
+        LINE_SOUND.replace_all(&unmarked, "$1")
+    } else {
+        Cow::Borrowed(unmarked.as_ref())
+    };
     strip_markup_keep_media(&voiced).trim().to_owned()
 }
 
@@ -249,5 +288,20 @@ mod tests {
         assert_eq!(text_line_keep_media("[sound:a]b]"), "ab]");
         assert_eq!(text_line(" \u{3000}<b>x</b>\u{2028} "), "x");
         assert_eq!(text_line("<b>a</b>  <i>b</i>"), "a  b");
+        assert_eq!(text_line_keep_media("[sound:a$1b.mp3]"), "a$1b.mp3");
+    }
+
+    #[test]
+    fn plain_text_and_unclosed_angle_shortcuts_borrow_without_changing_output() {
+        assert!(matches!(remove_markup("plain text"), Cow::Borrowed("plain text")));
+        assert!(matches!(remove_markup("a < b"), Cow::Borrowed("a < b")));
+        assert!(matches!(remove_markup("a > b < c"), Cow::Borrowed("a > b < c")));
+        assert!(matches!(
+            strip_markup_keep_media("plain text"),
+            Cow::Borrowed("plain text")
+        ));
+        assert_eq!(remove_markup("--><b>x</b>").as_ref(), "-->x");
+        assert_eq!(remove_markup("prefix<b>x</b>suffix").as_ref(), "prefixxsuffix");
+        assert_eq!(remove_markup("a<!--c--->b").as_ref(), "ab");
     }
 }

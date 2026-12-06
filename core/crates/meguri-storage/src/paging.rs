@@ -735,7 +735,7 @@ pub trait ReadRows: sealed::Connected {
         rows::select_where(
             self.connection(),
             Table::Cards,
-            "did = ?1 OR odid = ?1",
+            cards_of_deck_filter(id),
             &[Cell::Integer(id.0)],
         )?
         .iter()
@@ -1208,3 +1208,89 @@ impl sealed::Connected for crate::snapshot::CloudSnapshot {
     }
 }
 impl ReadRows for crate::snapshot::CloudSnapshot {}
+
+fn cards_of_deck_filter(id: DeckId) -> &'static str {
+    if id.0 == 0 {
+        "did = ?1 OR odid = ?1"
+    } else {
+        "did = ?1 OR (odid = ?1 AND odid != 0)"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meguri_model::{
+        card::{CardQueue, CardType},
+        card_data::CardData,
+        ids::{CardId, DeckId, NoteId},
+        time::EpochSecs,
+        usn::Usn,
+    };
+
+    struct MemConn(Connection);
+    impl sealed::Connected for MemConn {
+        fn connection(&self) -> &Connection {
+            &self.0
+        }
+    }
+    impl ReadRows for MemConn {}
+
+    fn card(id: i64, did: i64, odid: i64) -> Card {
+        Card {
+            id: CardId(id),
+            note_id: NoteId(id),
+            deck_id: DeckId(did),
+            ord: 0,
+            mtime: EpochSecs(id),
+            usn: Usn(0),
+            card_type: CardType::New,
+            queue: CardQueue::New,
+            due: id as i32,
+            interval: 0,
+            ease_factor: 0,
+            reps: 0,
+            lapses: 0,
+            remaining_steps: 0,
+            original_due: 0,
+            original_deck_id: DeckId(odid),
+            flags: 0,
+            data: CardData::default(),
+        }
+    }
+
+    #[test]
+    fn cards_of_deck_uses_indexes_for_nonzero_deck_and_keeps_zero_deck_matches() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::collation::register(&conn).unwrap();
+        for statement in crate::schema::ddl18_statements() {
+            conn.execute_batch(statement).unwrap();
+        }
+        let sql = rows::select_where_sql(Table::Cards, cards_of_deck_filter(DeckId(10)));
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let plan: Vec<String> = stmt
+            .query_map([10i64], |row| row.get::<_, String>(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(
+            plan.iter().any(|d| d.contains("ix_cards_sched"))
+                && plan.iter().any(|d| d.contains("idx_cards_odid")),
+            "expected MULTI-INDEX OR via ix_cards_sched and idx_cards_odid: {plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|d| d.contains("SCAN cards")),
+            "unexpected full cards scan: {plan:?}"
+        );
+        drop(stmt);
+
+        for c in [card(1, 10, 0), card(2, 99, 10), card(3, 20, 0)] {
+            rows::insert(&conn, Table::Cards, &c.to_cells()).unwrap();
+        }
+        let reader = MemConn(conn);
+        let ids: Vec<CardId> = reader.cards_of_deck(DeckId(10)).unwrap().into_iter().map(|c| c.id).collect();
+        assert_eq!(ids, vec![CardId(1), CardId(2)]);
+        let zero_ids: Vec<CardId> = reader.cards_of_deck(DeckId(0)).unwrap().into_iter().map(|c| c.id).collect();
+        assert_eq!(zero_ids, vec![CardId(1), CardId(3)]);
+    }
+}

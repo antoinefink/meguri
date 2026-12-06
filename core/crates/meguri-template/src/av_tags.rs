@@ -40,7 +40,6 @@ struct Closing {
 struct Index {
     names: HashMap<usize, Name>,
     closes: HashMap<(usize, u64), Vec<Closing>>,
-    brackets: Vec<usize>,
     quotes: Vec<usize>,
 }
 fn white(b: u8) -> bool {
@@ -52,7 +51,6 @@ impl Index {
         let mut index = Self {
             names: HashMap::new(),
             closes: HashMap::new(),
-            brackets: Vec::new(),
             quotes: Vec::new(),
         };
         let (mut end, mut hash, mut power) = (bytes.len(), 0u64, 1u64);
@@ -67,9 +65,6 @@ impl Index {
             } else {
                 hash = (u64::from(bytes[i]) + 1).wrapping_mul(power).wrapping_add(hash);
                 power = power.wrapping_mul(257);
-            }
-            if bytes[i] == b']' {
-                index.brackets.push(i);
             }
             if bytes[i] == b'"' {
                 index.quotes.push(i);
@@ -88,7 +83,6 @@ impl Index {
                 });
             }
         }
-        index.brackets.reverse();
         index.quotes.reverse();
         for closes in index.closes.values_mut() {
             closes.reverse();
@@ -219,7 +213,14 @@ enum Transform {
 }
 
 fn transform(text: &str, side: AvSide, mode: Transform) -> ExtractedSide {
-    let index = Index::new(text);
+    if !text.contains('[') {
+        return ExtractedSide {
+            text: text.to_owned(),
+            av: Vec::new(),
+        };
+    }
+    let mut index: Option<Index> = None;
+    let mut last_bracket: Option<Option<usize>> = None;
     let mut out = ExtractedSide {
         text: String::with_capacity(text.len()),
         av: Vec::new(),
@@ -230,9 +231,14 @@ fn transform(text: &str, side: AvSide, mode: Transform) -> ExtractedSide {
         out.text.push_str(&text[at..start]);
         if text[start..].starts_with("[sound:") {
             let name_start = start + 7;
-            if let Some(end) = Index::next(&index.brackets, name_start)
-                && end > name_start
+            let has_closing = last_bracket
+                .get_or_insert_with(|| text.rfind(']'))
+                .is_some_and(|last| last >= name_start);
+            if has_closing
+                && let Some(relative_end) = text[name_start..].find(']')
+                && relative_end > 0
             {
+                let end = name_start + relative_end;
                 if mode == Transform::Browser {
                     out.text.push('🔉');
                     out.text.push_str(&text[name_start..end]);
@@ -251,7 +257,7 @@ fn transform(text: &str, side: AvSide, mode: Transform) -> ExtractedSide {
             }
         }
         if text[start..].starts_with("[anki:")
-            && let Some(tag) = directive(text, start, &index)
+            && let Some(tag) = directive(text, start, index.get_or_insert_with(|| Index::new(text)))
         {
             if mode == Transform::Browser && tag.name == "tts" {
                 out.text.push('💬');
@@ -288,4 +294,59 @@ fn transform(text: &str, side: AvSide, mode: Transform) -> ExtractedSide {
     }
     out.text.push_str(&text[at..]);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcuts_preserve_plain_sound_and_mixed_directives() {
+        let plain = "<div class=\"card\">Hello &amp; world</div>";
+        assert_eq!(
+            extract(plain, AvSide::Question),
+            ExtractedSide {
+                text: plain.to_owned(),
+                av: Vec::new(),
+            }
+        );
+
+        let sound_only = "<p class=\"a\">hi [sound:a&amp;b.mp3] [sound:] [sound:unclosed";
+        assert_eq!(
+            extract(sound_only, AvSide::Answer),
+            ExtractedSide {
+                text: "<p class=\"a\">hi [anki:play:a:0] [sound:] [sound:unclosed".to_owned(),
+                av: vec![AvTag::Sound {
+                    name: "a&b.mp3".to_owned()
+                }],
+            }
+        );
+
+        let mixed = "pre [sound:x.mp3] mid [anki:tts lang=\"en_US\"]hello[/anki:tts] post";
+        assert_eq!(
+            extract(mixed, AvSide::Question),
+            ExtractedSide {
+                text: "pre [anki:play:q:0] mid [anki:play:q:1] post".to_owned(),
+                av: vec![
+                    AvTag::Sound { name: "x.mp3".to_owned() },
+                    AvTag::Tts {
+                        language: "en_US".to_owned(),
+                        content: "hello".to_owned(),
+                    },
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn unclosed_and_empty_sound_runs_preserve_input() {
+        let unclosed = "[sound:".repeat(10_000);
+        let empty = "[sound:]".repeat(10_000);
+        let out_unclosed = extract(&unclosed, AvSide::Question);
+        let out_empty = extract(&empty, AvSide::Question);
+        assert_eq!(out_unclosed.text, unclosed);
+        assert!(out_unclosed.av.is_empty());
+        assert_eq!(out_empty.text, empty);
+        assert!(out_empty.av.is_empty());
+    }
 }
