@@ -119,6 +119,38 @@ import Testing
         }
     }
 
+    @Test func aSaveOfTheShownNoteAfterTheSelectionLeftItStillRendersIt() async throws {
+        let fixture = try await Fixture()
+        let window = fixture.model.cardWindow
+        window.displayedCard = { window.shown?.card }  // No WebKit here: the shown card counts as on screen.
+        let hold = ResolverHold()
+        defer { hold.release() }
+        window.preview.resolver = { await hold.wait(); return nil }
+        fixture.select([0])
+        try await pollUntil { fixture.inspector.noteActionTarget() != nil }
+        window.open()
+        let opened = window.preview.token
+        let runtime = try #require(fixture.runtime)
+        try await runtime.type(0, "edited")
+        fixture.select([1, 2])  // Several rows: the window keeps card 1; the inspector saves note 10 as it leaves it.
+        try await pollUntil { fixture.backend.saves.count == 1 && fixture.inspector.content == .several }
+        try await pollUntil { window.preview.token == opened + 1 }
+        #expect(window.shown?.card == 1 && window.preview.requested == 1)
+    }
+
+    @Test func aRenderWithNoMediaFolderFailsAndIsTriedAgain() async throws {
+        let fixture = try await Fixture()
+        let window = fixture.model.cardWindow
+        window.displayedCard = { window.shown?.card }  // No WebKit here: the shown card counts as on screen.
+        fixture.select([0])
+        try await pollUntil { fixture.inspector.noteActionTarget() != nil }
+        window.open()  // The test's resolver gives no media folder.
+        try await pollUntil { window.preview.failed && window.preview.showing == 0 }
+        let failed = window.preview.token
+        window.retryIfFailed()
+        #expect(window.preview.token == failed + 1, "the window coming forward tries again")
+    }
+
     @Test func aRenderAheadGoesBackToTheNamedCardWhenTheSelectionStopsBeingOneRow() async throws {
         let fixture = try await Fixture()
         let window = fixture.model.cardWindow

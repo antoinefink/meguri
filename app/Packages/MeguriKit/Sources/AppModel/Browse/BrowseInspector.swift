@@ -118,8 +118,9 @@ public final class BrowseInspector {
     @ObservationIgnored public var stepRecorded: @MainActor (UInt64, String) -> Void = { _, _ in }
     /// N21.12: the card the preview shows now (`render`: rendered again, as
     /// after a save), and a row that cannot be shown (nil), for the Card
-    /// Preview window, which follows the inspector.
-    @ObservationIgnored var cardShown: @MainActor (BrowseInspectorNote?, _ render: Bool) -> Void = { _, _ in }
+    /// Preview window, which follows the inspector. `current`: the note is
+    /// the one Browse's selection asks for now, not one it has left.
+    @ObservationIgnored var cardShown: @MainActor (BrowseInspectorNote?, _ render: Bool, _ current: Bool) -> Void = { _, _, _ in }
     /// The collection's media folder: the fields' thumbnails and sound chips.
     @ObservationIgnored public var media = MediaFolder(directory: nil)
 
@@ -274,10 +275,10 @@ public final class BrowseInspector {
         }
     }
 
-    private func show(_ next: Content) {
+    private func show(_ next: Content, current: Bool = true) {
         endLoading()
         if next != .note { preview.clear() }
-        if next == .unavailable { cardShown(nil, false) }
+        if next == .unavailable, current { cardShown(nil, false, true) }
         if content != next { content = next }
         followCardInfo()
     }
@@ -321,7 +322,7 @@ public final class BrowseInspector {
             // A hold a save or a reload owns is theirs to release.
             if saving == nil, let runtime = note.runtime, runtime.editable, runtime.held { try? await runtime.release() }
             show(.note)
-            if !preview.hasCommittedAndRequested(card: note.card?.id) { showPreview(changed: false) } else { cardShown(note, false) }
+            if !preview.hasCommittedAndRequested(card: note.card?.id) { showPreview(changed: false) } else { cardShown(note, false, true) }
             return
         }
         // The reads (pure, so the save cannot change what they read of
@@ -420,7 +421,7 @@ public final class BrowseInspector {
         show(.note)
         // The Card Preview window names and renders the card now, without
         // waiting for the fields' page (only the pane's own preview waits, V17).
-        if !reloaded, showsSelection { cardShown(shown, false) }
+        if !reloaded { cardShown(shown, false, showsSelection) }
         do { try await runtime?.start() } catch {
             guard self.epoch == epoch, note === shown else { return }
             shown.error = String(describing: error)
@@ -438,13 +439,14 @@ public final class BrowseInspector {
     private func showPreview(changed: Bool = true) {
         guard let note, let card = note.card?.id else { return preview.clear() }
         preview.show(card: card)
-        // A note the selection has left (its save, a late page) is not the window's to show.
-        if showsSelection { cardShown(note, changed) }
+        // A note the selection has left (its save, a late page): the window
+        // renders it again only while it still shows it.
+        cardShown(note, changed, showsSelection)
     }
 
-    /// The note shown is the one Browse's selection asks for now.
+    /// The note shown is the one Browse's selection asks for now, in the list as it is now.
     private var showsSelection: Bool {
-        guard let shownFor, results.list?.token == shownFor.token else { return false }
+        guard let shownFor, let list = results.list, list.token == shownFor.token, list.revision == shownFor.revision else { return false }
         return results.selection == shownFor.selection
     }
 
@@ -845,7 +847,7 @@ public final class BrowseInspector {
         note.runtime = nil
         openingFields = false
         self.note = nil
-        show(.unavailable)
+        show(.unavailable, current: showsSelection)
         // The row leaves the table with Browse's own refresh, which moves the selection.
     }
 

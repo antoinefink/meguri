@@ -230,7 +230,8 @@ private struct CloseWhenModelCloses: ViewModifier {
 }
 
 enum BrowseCardWindowMetrics {
-    static let defaultSize = NSSize(width: 520, height: 560)
+    // Room for Play, Front | Back and More beside a title, before the overflow menu takes them.
+    static let defaultSize = NSSize(width: 640, height: 560)
     static let minimumWidth: CGFloat = 340
     static let minimumHeight: CGFloat = 260
     static let offset: CGFloat = 24
@@ -273,20 +274,27 @@ struct BrowseCardWindowContent: View {
             .accessibilityIdentifier("browse.cardWindow")
     }
 
-    @ViewBuilder private var card: some View {
-        if window.showsUnavailable || (window.preview.failed && window.preview.card != window.shown?.card) {
-            ContentUnavailableView {
-                Label { Text("browse.cardWindow.unavailable", bundle: .module) } icon: { Image(systemName: "rectangle.slash") }
-            } description: {
-                Text("browse.cardWindow.unavailable.detail", bundle: .module)
+    /// The page stays in the window under "Card Unavailable", so the next
+    /// row's card keeps rendering there and shows the moment it is ready.
+    private var card: some View {
+        let unavailable = window.showsUnavailable || (window.preview.failed && window.preview.card != window.shown?.card)
+        return ZStack {
+            if let pair = window.preview.pair {
+                BrowsePreviewCard(pair: pair) { window.preview.flip() }
+                    .accessibilityHidden(unavailable)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("browse.cardWindow.card")
             }
-            .accessibilityIdentifier("browse.cardWindow.unavailable")
-        } else if let pair = window.preview.pair {
-            BrowsePreviewCard(pair: pair) { window.preview.flip() }
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("browse.cardWindow.card")
-        } else {
-            Color.clear
+            if unavailable {
+                ContentUnavailableView {
+                    Label { Text("browse.cardWindow.unavailable", bundle: .module) } icon: { Image(systemName: "rectangle.slash") }
+                } description: {
+                    Text("browse.cardWindow.unavailable.detail", bundle: .module)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.background)
+                .accessibilityIdentifier("browse.cardWindow.unavailable")
+            }
         }
     }
 

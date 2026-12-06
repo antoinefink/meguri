@@ -92,7 +92,12 @@ public final class BrowseCardPreview {
             guard token == self.token else { showing -= 1; return }
             defer { showing -= 1 }
             do {
-                guard let pair = try await readyPair(), token == self.token else { return }
+                guard let pair = try await readyPair() else {
+                    // No media folder to draw with (yet): a failure, retried on the next request.
+                    if token == self.token { fail(token: token) }
+                    return
+                }
+                guard token == self.token else { return }
                 let payload = try await render(id)
                 guard token == self.token else { return }
                 let update = try await pair.prepare(payload)

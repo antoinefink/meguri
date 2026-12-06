@@ -133,8 +133,13 @@ public final class BrowseCardWindow {
 
     /// The inspector shows `note`'s card: a new row, another of its cards, or
     /// a save (`render`), which renders the same card again with its side kept.
-    func follow(_ note: BrowseInspectorNote, render: Bool) {
+    /// A note the selection has left (`current` false: its save, a late page)
+    /// renders again only when it is the card the window still shows.
+    func follow(_ note: BrowseInspectorNote, render: Bool, current: Bool = true) {
         guard isOpen, let card = note.card else { return }
+        if !current {
+            guard render, let shown, shown.note == note.noteID, shown.card == card.id, preview.requested == card.id else { return }
+        }
         let next = Shown(card: card.id, note: note.noteID, titleHTML: note.draft.windowTitleHTML,
                          template: note.notetype.kind == 1 ? nil : note.notetype.templates.first { $0.ord == card.ord }?.name,
                          ord: card.ord, deck: inspector.decks.first { $0.id == card.deckId }?.fullName,
@@ -154,12 +159,18 @@ public final class BrowseCardWindow {
     func selectionChanged() {
         selectionRead?.cancel(); selectionRead = nil
         guard isOpen else { return }
-        guard results.list?.mode == .cards, results.selection.count == 1, let index = results.selection.first else {
+        guard results.selection.count == 1, let index = results.selection.first else {
             // No row to render ahead: the page goes back to the card the title names.
             ahead = nil
-            if let shown, !unavailable, preview.requested != shown.card { preview.show(card: shown.card) }
+            if let shown {
+                if !unavailable, preview.requested != shown.card { preview.show(card: shown.card) }
+            } else {
+                preview.clear()
+            }
             return
         }
+        // Notes mode: a note row names no card; the inspector names it.
+        guard results.list?.mode == .cards else { ahead = nil; return }
         let selection = results.selection
         selectionRead = Task { [weak self] in
             guard let self, let ids = await results.rowIDs(at: index), let card = ids.card, !Task.isCancelled,
@@ -176,7 +187,8 @@ public final class BrowseCardWindow {
     /// the note it shows, and then names the card again itself).
     func changesCommitted(_ changes: ChangeSet) {
         guard isOpen, let ahead, preview.requested == ahead.card else { return }
-        let touched = changes.wholeCollection || !changes.notetypes.isEmpty || changes.notes.contains { $0.id == ahead.note }
+        let touched = changes.wholeCollection || !changes.notetypes.isEmpty || !changes.decks.isEmpty
+            || changes.notes.contains { $0.id == ahead.note }
             || changes.cards.contains { $0.id == ahead.card }
         if touched { preview.show(card: ahead.card) }
     }
