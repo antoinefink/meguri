@@ -8,6 +8,8 @@ import UIKit
 
 /// Synthetic service + production Settings form/model; no user collection is opened.
 @MainActor final class MediaMaintenanceUITests: XCTestCase {
+    /// The app under test, brought to the front before every Mac input (app/AGENTS.md).
+    private var target: (app: XCUIApplication, bundleIdentifier: String)?
     func testReportTrashAndRestoreLight() throws { try journey(appearance: "light", largeText: false) }
     func testReportTrashAndRestoreDarkLargeText() throws { try journey(appearance: "dark", largeText: true) }
 
@@ -21,6 +23,7 @@ import UIKit
         app.launchArguments = MeguriLaunch(locale: "en_US", animations: false,
             route: "settings/media/collection").arguments
         app.launch()
+        target = (app, try build.bundleIdentifier)
         addTeardownBlock { @MainActor in app.terminate() }
         XCTAssertTrue(app.buttons["settings.media.check"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["settings.media.report"].firstMatch.waitForExistence(timeout: 10))
@@ -44,6 +47,7 @@ import UIKit
         app.launchArguments = MeguriLaunch(locale: "en_US", animations: false, appearance: macAppearance,
             route: "settings/media/report", extra: extra).arguments
         app.launch()
+        target = (app, try build.bundleIdentifier)
         addTeardownBlock { @MainActor in app.terminate() }
         let report = app.staticTexts["settings.media.report"].firstMatch
         XCTAssertTrue(report.waitForExistence(timeout: 10))
@@ -109,6 +113,7 @@ import UIKit
     }
     private func press(_ element: XCUIElement) {
         #if os(macOS)
+        if let target { XCTAssertNoThrow(try target.app.bringToFront(bundleIdentifier: target.bundleIdentifier)) }
         element.click()
         #else
         element.tap()

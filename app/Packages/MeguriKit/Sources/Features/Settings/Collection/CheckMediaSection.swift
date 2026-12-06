@@ -263,6 +263,10 @@ public struct CheckMediaSection: View {
         .onChange(of: model.context.eligibleForMediaConfirmation) { _, eligible in
             if eligible, model.failure == nil { model.refreshTrash() }
         }
+        // A read refused while other work ran: try once that work ends, while the count is unknown.
+        .onChange(of: model.work) { _, work in
+            if work == nil, model.trashSummary == nil, model.failure == nil { model.refreshTrash() }
+        }
     }
 
     private var restoreButton: some View {
