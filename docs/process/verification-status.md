@@ -1,5 +1,16 @@
 # Verification status
 
+**2026-12-06 PR #308 Media settings redesign:** Settings → Collection →
+Media now shows the result first, with Media Files and Media Trash groups and
+sheets for file lists. The media UI suite passed 3/3 on iPhone
+(`ui-test/20261206T164612Z-87880`) and on the Mac
+(`ui-test/20261206T165028Z-98636`), both on clean `ae2ba70`. It covers light
+and dark appearance, the largest text size, the move confirmation, and restore.
+An agent review, two Codex cleanroom reviews (`cleanroom/20261206T145921Z-69676`,
+`cleanroom/20261206T163607Z-44974`) and CodeRabbit found issues, and all are
+fixed or verified. The iPad and the opened Duo were not run. The model is
+unchanged, so its Swift tests were not rerun.
+
 **2026-12-06 PR #307:** The focused run
 passed 85 Core cases, 48 app-model cases, and 11 Swift bridge and
 instrumentation cases. The native journeys checked deck-scoped Statistics,
