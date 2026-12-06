@@ -403,6 +403,9 @@ private struct BrowseScrollReporter: NSViewRepresentable {
             observer = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip,
                                                               queue: nil) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    // V17: the rows shown are read as the clip view moves, whatever moved it
+                    // (its cells' appear events lag a fast scroll here).
+                    self?.readShown()
                     // Only the user's scrolling moves the kept row: the clip view also
                     // moves while SwiftUI takes the table down for another section
                     // (a click in the sidebar), and that must not keep its top.
@@ -422,6 +425,7 @@ private struct BrowseScrollReporter: NSViewRepresentable {
                 MainActor.assumeIsolated { self?.report() }
             }
             results.trace("attached \(table.map { "\($0.numberOfRows) rows" } ?? "")")
+            readShown()
             restore(tries: 20)
         }
 
@@ -468,15 +472,25 @@ private struct BrowseScrollReporter: NSViewRepresentable {
 
         private func report() {
             guard let table = table ?? window?.contentView.flatMap(BrowseResponder.resultsTable(in:)),
-                  let clip = table.enclosingScrollView?.contentView else { return }
-            // The rows under the clip view's insets (the toolbar, the header) are not shown.
+                  let rows = Self.shownRows(table), let token else { return }
+            results.tableScrolled(first: rows.lowerBound, last: rows.upperBound, token: token)
+        }
+
+        /// The attached table's rows on screen, to be read (V17).
+        private func readShown() {
+            guard let table, let token, let rows = Self.shownRows(table) else { return }
+            results.rowsShown(first: rows.lowerBound, last: rows.upperBound, token: token)
+        }
+
+        /// The rows the table's clip view shows: not those under its insets (the toolbar, the header).
+        private static func shownRows(_ table: NSTableView) -> ClosedRange<Int>? {
+            guard let clip = table.enclosingScrollView?.contentView else { return nil }
             var shown = clip.documentVisibleRect
             shown.origin.y += clip.contentInsets.top
             shown.size.height -= clip.contentInsets.top + clip.contentInsets.bottom
             let rows = table.rows(in: table.convert(shown, from: clip.documentView ?? table))
-            guard rows.length > 0 else { return }
-            guard let token else { return }
-            results.tableScrolled(first: rows.location, last: rows.location + rows.length - 1, token: token)
+            guard rows.length > 0 else { return nil }
+            return rows.location...(rows.location + rows.length - 1)
         }
     }
 }
