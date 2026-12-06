@@ -923,6 +923,8 @@ public final class BrowseResults {
     /// from now on are kept.
     public func tableSettled() {
         tableShown = true
+        // The rest of the list is read now that a table shows it (V17).
+        readNearRows(retryingFailed: false)
     }
 
     /// The rows the table's scroll view shows, as it reports them (the Mac:
@@ -1047,6 +1049,12 @@ public final class BrowseResults {
             }
         }
         let page = (visibleRows.lowerBound + visibleRows.upperBound) / 2 / BrowseRowStore.pageSize
+        // V17: then the rest of the list, nearest first, one read at a time, so a read the
+        // screen asks for waits for one page at most on the query lane. A scroller dragged
+        // anywhere then finds its rows read.
+        if fetching.isEmpty, tableShown, let next = store.nextUnread(around: page, count: list.count, skipping: givenUp) {
+            fetch(next, list: list, session: session)
+        }
         if keptCenter != page {
             keptCenter = page
             store.evict(around: page)
@@ -1693,8 +1701,14 @@ public final class BrowseResults {
 @MainActor
 public final class BrowseRowStore {
     public static let pageSize = 200
-    /// Pages kept beyond this many are let go, farthest first.
-    static let keptPages = 24
+    /// Pages kept beyond this many are let go, farthest first (V17): the
+    /// whole list of a large collection on the Mac (250,000 rows), less on
+    /// iPhone and iPad (50,000 rows).
+    #if os(macOS)
+    static let keptPages = 1_250
+    #else
+    static let keptPages = 250
+    #endif
 
     private var pages: [Int: BrowseRowPage] = [:]
 
@@ -1721,6 +1735,21 @@ public final class BrowseRowStore {
     func loaded(_ number: Int, count: Int) -> Bool {
         guard let page = pages[number], let rows = page.rows, !page.stale else { return false }
         return rows.count == min(Self.pageSize, count - number * Self.pageSize)
+    }
+
+    /// The nearest page to `center` that is not read (or is stale), while
+    /// fewer than `limit` are read; nil once the list, or as much of it as
+    /// is kept, is read.
+    func nextUnread(around center: Int, count: Int, skipping: Set<Int>, limit: Int = keptPages) -> Int? {
+        guard count > 0, pages.values.lazy.filter({ $0.rows != nil && !$0.stale }).count < limit else { return nil }
+        let last = (count - 1) / Self.pageSize
+        let center = min(max(center, 0), last)
+        for distance in 0...last {
+            for number in [center + distance, center - distance] where (0...last).contains(number) {
+                if !skipping.contains(number), !loaded(number, count: count) { return number }
+            }
+        }
+        return nil
     }
 
     /// The rows stay on screen until they are read again (no flash).
