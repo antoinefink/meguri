@@ -278,6 +278,8 @@ public final class BrowseResults {
     /// How long a table's report outranks its cells' appear events.
     @ObservationIgnored var reportHold: Duration = .milliseconds(500)
     @ObservationIgnored private var fetching: Set<Int> = []
+    /// Pages whose read failed past its retries: not read again until the rows on screen move.
+    @ObservationIgnored private var givenUp: Set<Int> = []
     @ObservationIgnored private var qaFetching: Set<Int> = []
     /// Failed reads tried again, by page.
     @ObservationIgnored private var retries: [Int: Int] = [:]
@@ -658,6 +660,7 @@ public final class BrowseResults {
             qaFetching = []
             unapplied = request.changes
             retries = [:]
+            givenUp = []
             qaRetries = [:]
             if let current = currentIndex, current > 0 { bringIntoView(current) }
             if request.complete { stopProgress() }
@@ -981,6 +984,8 @@ public final class BrowseResults {
     }
 
     private func move(to rows: ClosedRange<Int>) {
+        // The rows shown again: pages that kept failing are tried once more.
+        if rows != visibleRows { givenUp = [] }
         let center = (rows.lowerBound + rows.upperBound) / 2
         let shown = (visibleRows.lowerBound + visibleRows.upperBound) / 2
         if center != shown { scrollingDown = center > shown }
@@ -1005,19 +1010,20 @@ public final class BrowseResults {
     /// Reads the pages nearest the rows on screen, two at a time; pages the
     /// table scrolled past before their turn are not read. Question and
     /// Answer cells are read for the pages on screen and those next to them,
-    /// once none of those pages waits for its rows (rows first: they share
-    /// the query lane).
+    /// once no row read is in flight (rows first: they share the query lane).
     private func readNearRows() {
         guard let list, !list.released, let session, list.count > 0 else { return }
         let pages = Self.pagesToRead(visibleRows, down: scrollingDown, count: list.count)
         for candidate in pages {
             guard fetching.count < 2 else { break }
-            if fetching.contains(candidate) || store.loaded(candidate, count: list.count) { continue }
+            if fetching.contains(candidate) || givenUp.contains(candidate) || store.loaded(candidate, count: list.count) {
+                continue
+            }
             fetch(candidate, list: list, session: session)
         }
         let size = BrowseRowStore.pageSize
         let near = (visibleRows.lowerBound / size - 1)...(visibleRows.upperBound / size + 1)
-        if !fetching.contains(where: near.contains) {
+        if fetching.isEmpty {
             for candidate in pages where near.contains(candidate) && store.loaded(candidate, count: list.count) {
                 fetchQA(candidate, list: list, session: session)
             }
@@ -1045,7 +1051,11 @@ public final class BrowseResults {
                 if shown.revision != list.revision || shown.columns != list.columns { return readNearRows() }
                 // A failed read is tried again twice, a moment later, then waits for the rows to show again.
                 let tries = retries[page, default: 0]
-                guard tries < 2 else { return }
+                guard tries < 2 else {
+                    // Then the page waits for the rows to show again, and the cells near the screen go on.
+                    givenUp.insert(page)
+                    return readNearRows()
+                }
                 retries[page] = tries + 1
                 try? await Task.sleep(for: .milliseconds(250))
                 guard self.list?.token == list.token else { return }
@@ -1125,6 +1135,8 @@ public final class BrowseResults {
     /// touches are read again; a request not shown yet keeps it for when it
     /// is.
     public func changesCommitted(_ changes: ChangeSet, seq: UInt64) {
+        // A change can make a page that kept failing readable again.
+        givenUp = []
         let sequenced = SequencedChangeSet(seq: seq, changes: changes)
         defer { restoreRows(changes) }
         if let newest, !newest.shown, !newest.ended { newest.changes.append(sequenced) }

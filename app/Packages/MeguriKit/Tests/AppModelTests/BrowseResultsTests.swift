@@ -33,7 +33,9 @@ import Testing
         // The first page came with the list, then the three pages after it; nothing else was read.
         #expect(results.row(at: 0)?.id == 1 && results.row(at: 199)?.id == 200)
         try await until { session.rowCalls.count == 4 }
-        #expect(session.rowCalls.map(\.range) == [0..<200, 200..<400, 400..<600, 600..<800])
+        // The first page is read before the others; those run side by side, in any order.
+        #expect(session.rowCalls.first?.range == 0..<200)
+        #expect(Set(session.rowCalls.map(\.range)) == [0..<200, 200..<400, 400..<600, 600..<800])
         // A row far down appears: its page, three ahead and one behind, nothing in between.
         results.rowAppeared(100_010)
         try await until { results.row(at: 100_010) != nil && session.rowCalls.count == 9 }

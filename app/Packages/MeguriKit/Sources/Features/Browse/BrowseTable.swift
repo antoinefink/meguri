@@ -438,7 +438,12 @@ private struct BrowseScrollReporter: NSViewRepresentable {
         private func restore(tries: Int) {
             guard let table, let scrollView = table.enclosingScrollView else { return }
             guard let row = results.pendingRestore, row < table.numberOfRows else {
-                if tries == 0, let row = results.pendingRestore { results.trace("restore \(row) gave up: \(table.numberOfRows) rows") }
+                if tries == 0, let row = results.pendingRestore {
+                    results.trace("restore \(row) gave up: \(table.numberOfRows) rows")
+                    // The kept row is not in this table: its rows shown are read from now on.
+                    results.restored()
+                    readShown()
+                }
                 if tries > 0 {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.restore(tries: tries - 1) }
                 }
