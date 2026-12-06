@@ -21,6 +21,11 @@ public final class BrowseCardPreview {
     public private(set) var failed = false
     /// The card shown has sounds: the preview's header offers to play them.
     public private(set) var hasAudio = false
+    /// A text input inside the card has the focus, or an input method is
+    /// composing there: the card's own keys are left to it (N21.12).
+    @ObservationIgnored public private(set) var editing = false
+    @ObservationIgnored private var domEditable = false
+    @ObservationIgnored private var composing = false
 
     /// The collection's media, bound as review binds it.
     @ObservationIgnored var resolver: @MainActor () async -> MediaPathResolver? = { nil }
@@ -34,6 +39,8 @@ public final class BrowseCardPreview {
         return CardPayload(rendered, audioPolicy: CardAudioPolicy(autoplay: false, interrupt: true, replayQuestion: false))
     }
     @ObservationIgnored private var appearance: CardRuntime.Appearance = .light
+    /// The card text's size (the Card Preview window's Zoom In and Zoom Out).
+    @ObservationIgnored private var zoom = CardZoom()
     @ObservationIgnored private var loaded = false
     @ObservationIgnored private var token: UInt64 = 0
     /// Serialize page mutations: an answer reveal must finish before another
@@ -164,6 +171,13 @@ public final class BrowseCardPreview {
         Task { try? await pair.setAppearance(value) }
     }
 
+    /// The size the card's text is drawn at, now and in pages made later.
+    func setZoom(_ value: CardZoom) {
+        guard value != zoom else { return }
+        zoom = value
+        pair?.cardZoom = value
+    }
+
     /// Nothing to show (no card, several rows).
     func clear() {
         cancelCommit()
@@ -184,6 +198,8 @@ public final class BrowseCardPreview {
         pair?.close()
         pair = nil
         loaded = false
+        failed = false
+        editing = false; domEditable = false; composing = false
         requestedCard = nil
         side = .question
         hasAudio = false
@@ -233,7 +249,14 @@ public final class BrowseCardPreview {
             if pair == nil {
                 guard let resolver = await resolver(), generation == self.generation else { return nil }
                 let made = CardPagePair(resolver: resolver, appearance: appearance)
+                if zoom != CardZoom() { made.cardZoom = zoom }
                 made.configureLinks(preferExternalBrowser: true, approvals: CardSchemeApprovals())
+                made.onInteraction = { [weak self] signal, body in
+                    guard let self else { return }
+                    if signal == "focus" { domEditable = body["editable"] as? Bool == true }
+                    if signal == "composition" { composing = body["active"] as? Bool == true }
+                    editing = domEditable || composing
+                }
                 made.onCommitted = { [weak self] update, _ in
                     guard let self, let pending = committing, pending.0 == update else { return }
                     committing = nil

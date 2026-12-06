@@ -80,6 +80,7 @@ public struct BrowseView: View {
             .browseSearchField(model)
             #if os(macOS)
             .modifier(BrowseCommandFeedback(model: model))
+            .modifier(BrowseCardWindowPresentation(model: model))
             .background { BrowseKeys(model: model) }
             #endif
             .onChange(of: formatterKey) { setFormatter() }

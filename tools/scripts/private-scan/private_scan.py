@@ -913,8 +913,9 @@ PUBLIC_ARTIFACTS = {
     # Whole-file review in cleanroom 20261125T154052Z-94614.
     'app/Packages/MeguriKit/Tests/BrowseTests/BrowseTagFieldTests.swift':
         'f8389c31bf475893b70ff473535c3f347d09f78a5ad06a037743d1355c6611ab',
+    # Whole-file review refreshed 2026-12-06 (Card Preview window, N21.12).
     'app/MeguriUITests/MacBrowseInspectorTests.swift':
-        'f06c35d2865435fd06062d139805e5247e496eaa0c7e21e5afc8cc01ab200736',
+        '32531d26962bb2df7aad37300f99f673d25278244ff1b426c5fc92afdbe547ab',
     'app/Packages/MeguriKit/Sources/CardRendering/Audio/AudioSessionCoordinator.swift':
         '2609f9fde767c011219bba509519fd667f167a6f3937ce865095b64795acd2a3',
     'app/Packages/MeguriKit/Tests/CardRenderingTests/AudioContinuityTests.swift':

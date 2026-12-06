@@ -603,7 +603,13 @@ screens:
       browse.inspector.*), several rows' summary
       with the commands (browse.inspector.command.<command>), hidden under 900 points and shown
       over the table by Return; the Info tab comes with U274. Identifiers
-      browse.<element>, rows browse.table.row.<id>. This replaces
+      browse.<element>, rows browse.table.row.<id>. The Mac Card Preview window (N21.12,
+      Antoine's 1A 2A 3A of 2026-12-06): a double click on a row, Space in the table or
+      View › Show Card Preview opens one window showing the selected row's card as review
+      renders it; Previous and Next before the title move Browse's selection; Front | Back,
+      Play, the note's cards in Notes mode and More (Edit Note, Show in Browse, Card Info,
+      Flag, Suspend, Bury, zoom) trail; Return alone shows the narrow inspector; identifiers
+      browse.cardWindow.*. This replaces
       the earlier text of this entry (R1086 to R1093's syntax tokens, chips, Today section,
       three inspector tabs).
   - id: browse.findReplace

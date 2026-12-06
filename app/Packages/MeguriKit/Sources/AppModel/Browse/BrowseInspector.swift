@@ -116,6 +116,10 @@ public final class BrowseInspector {
         -> any BrowseFieldRuntime)?
     /// A save recorded its undo step: its seq and V8.3's title, "Edit Note".
     @ObservationIgnored public var stepRecorded: @MainActor (UInt64, String) -> Void = { _, _ in }
+    /// N21.12: the card the preview shows now (`render`: rendered again, as
+    /// after a save), and a row that cannot be shown (nil), for the Card
+    /// Preview window, which follows the inspector.
+    @ObservationIgnored var cardShown: @MainActor (BrowseInspectorNote?, _ render: Bool) -> Void = { _, _ in }
     /// The collection's media folder: the fields' thumbnails and sound chips.
     @ObservationIgnored public var media = MediaFolder(directory: nil)
 
@@ -273,6 +277,7 @@ public final class BrowseInspector {
     private func show(_ next: Content) {
         endLoading()
         if next != .note { preview.clear() }
+        if next == .unavailable { cardShown(nil, false) }
         if content != next { content = next }
         followCardInfo()
     }
@@ -316,7 +321,7 @@ public final class BrowseInspector {
             // A hold a save or a reload owns is theirs to release.
             if saving == nil, let runtime = note.runtime, runtime.editable, runtime.held { try? await runtime.release() }
             show(.note)
-            if !preview.hasCommittedAndRequested(card: note.card?.id) { showPreview() }
+            if !preview.hasCommittedAndRequested(card: note.card?.id) { showPreview() } else { cardShown(note, false) }
             return
         }
         // The reads (pure, so the save cannot change what they read of
@@ -423,8 +428,9 @@ public final class BrowseInspector {
     }
 
     private func showPreview() {
-        guard let card = note?.card?.id else { return preview.clear() }
+        guard let note, let card = note.card?.id else { return preview.clear() }
         preview.show(card: card)
+        cardShown(note, true)
     }
 
     /// Before another note shows, nothing does, or the pane hides: the

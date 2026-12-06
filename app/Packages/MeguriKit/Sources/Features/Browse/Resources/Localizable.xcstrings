@@ -4256,6 +4256,176 @@
           }
         }
       }
+    },
+    "browse.cardWindow.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Card Preview"
+          }
+        }
+      }
+    },
+    "browse.cardWindow.cloze": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloze %@"
+          }
+        }
+      }
+    },
+    "browse.cardWindow.position": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ of %2$@"
+          }
+        }
+      }
+    },
+    "browse.cardWindow.previous": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous Card"
+          }
+        }
+      }
+    },
+    "browse.cardWindow.previous.help": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous Card (←)"
+          }
+        }
+      }
+    },
+    "browse.cardWindow.next": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next Card"
+          }
+        }
+      }
+    },
+    "browse.cardWindow.next.help": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next Card (→)"
+          }
+        }
+      }
+    },
+    "browse.cardWindow.play.help": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replay Audio (R)"
+          }
+        }
+      }
+    },
+    "browse.cardWindow.more": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More"
+          }
+        }
+      }
+    },
+    "browse.cardWindow.editNote": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Note"
+          }
+        }
+      }
+    },
+    "browse.cardWindow.showInBrowse": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show in Browse"
+          }
+        }
+      }
+    },
+    "browse.cardWindow.cardInfo": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Card Info"
+          }
+        }
+      }
+    },
+    "browse.cardWindow.zoomIn": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom In"
+          }
+        }
+      }
+    },
+    "browse.cardWindow.zoomOut": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom Out"
+          }
+        }
+      }
+    },
+    "browse.cardWindow.actualSize": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actual Size"
+          }
+        }
+      }
+    },
+    "browse.cardWindow.unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Card Unavailable"
+          }
+        }
+      }
+    },
+    "browse.cardWindow.unavailable.detail": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This card was deleted or can’t be read."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

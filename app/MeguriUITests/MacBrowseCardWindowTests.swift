@@ -1,0 +1,159 @@
+import Foundation
+import XCTest
+#if os(macOS)
+import AppKit
+#endif
+
+/// Browse's Card Preview window on the Mac (N21.12; Antoine's 1A 2A 3A of
+/// 2026-12-06), over the generated typical recipe on the real core: a double
+/// click on a row opens one window on that card; Space flips it; Next, Previous
+/// and the arrow keys move Browse's selection and the window follows; a new
+/// card starts on Front; Space in the table closes and reopens it; ⌘W closes
+/// it. Each step attaches the window as a capture.
+@MainActor
+final class MacBrowseCardWindowTests: XCTestCase {
+    #if os(macOS)
+    func testCardWindowLight() throws { try cardWindow(appearance: "light") }
+    func testCardWindowDark() throws { try cardWindow(appearance: "dark") }
+
+    private func cardWindow(appearance: String) throws {
+        let (app, bundle) = try launch(appearance: appearance)
+        try app.bringToFront(bundleIdentifier: bundle)
+        element(app, "shell.root.sidebar.browse").click()
+        let table = app.outlines.matching(identifier: "browse.results.table").firstMatch
+        XCTAssertTrue(table.waitForExistence(timeout: 20), "Browse's table")
+        XCTAssertTrue(waitUntil { table.outlineRows.count > 3 }, "rows: \(table.outlineRows.count)")
+        let rows = table.outlineRows
+
+        // A double click opens the window on that row's card, on Front.
+        try app.bringToFront(bundleIdentifier: bundle)
+        rows.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).doubleClick()
+        let window = app.windows.matching(identifier: "browse.cardWindow.window").firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 10), "the Card Preview window opens")
+        XCTAssertEqual(app.windows.matching(identifier: "browse.cardWindow.window").count, 1)
+        // The card page keeps its own identifiers: the rendered card is the window's web view.
+        let card = window.webViews.firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "the card shows")
+        let side = element(window, "browse.cardWindow.preview.side")
+        XCTAssertTrue(side.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitUntil { self.selected(side, "Front") }, "a new card starts on Front")
+        XCTAssertFalse(element(window, "browse.cardWindow.previous").isEnabled, "nothing before the first result")
+        XCTAssertTrue(element(window, "browse.cardWindow.next").isEnabled)
+        XCTAssertFalse(window.title.isEmpty, "the window names the note")
+        sleep(1)
+        capture(window, "card-window-front-\(appearance)")
+
+        // Space flips to Back.
+        try app.bringToFront(bundleIdentifier: bundle)
+        app.typeKey(" ", modifierFlags: [])
+        XCTAssertTrue(waitUntil { self.selected(side, "Back") }, "Space shows the back")
+        sleep(1)
+        capture(window, "card-window-back-\(appearance)")
+
+        // Next moves Browse's selection; the window follows with the next card's text, on Front again.
+        let firstText = cardText(card)
+        XCTAssertFalse(firstText.isEmpty, "the card's text is readable")
+        try app.bringToFront(bundleIdentifier: bundle)
+        element(window, "browse.cardWindow.next").click()
+        XCTAssertTrue(waitUntil { rows.element(boundBy: 1).isSelected }, "Next selects the next row")
+        XCTAssertTrue(waitUntil { let text = self.cardText(card); return !text.isEmpty && text != firstText },
+                      "the window shows the next card")
+        XCTAssertTrue(waitUntil { self.selected(side, "Front") }, "the next card starts on Front")
+        XCTAssertTrue(element(window, "browse.cardWindow.previous").isEnabled)
+        // → and ← step too.
+        try app.bringToFront(bundleIdentifier: bundle)
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(waitUntil { rows.element(boundBy: 2).isSelected }, "→ selects the next row")
+        try app.bringToFront(bundleIdentifier: bundle)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(waitUntil { rows.element(boundBy: 1).isSelected }, "← selects the previous row")
+
+        // The More menu.
+        try app.bringToFront(bundleIdentifier: bundle)
+        element(window, "browse.cardWindow.more").click()
+        sleep(1)
+        let menu = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        menu.name = "card-window-more-\(appearance)"
+        menu.lifetime = .keepAlways
+        add(menu)
+        try app.bringToFront(bundleIdentifier: bundle)
+        app.typeKey(.escape, modifierFlags: [])
+
+        // Space in the table closes the window, and opens it again.
+        try app.bringToFront(bundleIdentifier: bundle)
+        rows.element(boundBy: 1).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).click()
+        try app.bringToFront(bundleIdentifier: bundle)
+        app.typeKey(" ", modifierFlags: [])
+        XCTAssertTrue(waitUntil { !window.exists }, "Space in the table closes the window")
+        // Return shows the inspector and never opens the window (N21.12, 3A).
+        try app.bringToFront(bundleIdentifier: bundle)
+        app.typeKey(.return, modifierFlags: [])
+        sleep(1)
+        XCTAssertFalse(window.exists, "Return does not open the Card Preview")
+        try app.bringToFront(bundleIdentifier: bundle)
+        rows.element(boundBy: 1).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).click()
+        try app.bringToFront(bundleIdentifier: bundle)
+        app.typeKey(" ", modifierFlags: [])
+        XCTAssertTrue(window.waitForExistence(timeout: 10), "Space in the table opens it again")
+        XCTAssertTrue(window.webViews.firstMatch.waitForExistence(timeout: 10), "the card shows again")
+
+        // ⌘W closes the window; the main window stays.
+        try app.bringToFront(bundleIdentifier: bundle)
+        window.click()
+        try app.bringToFront(bundleIdentifier: bundle)
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(waitUntil { !window.exists }, "⌘W closes the window")
+        XCTAssertTrue(table.exists, "the main window stays")
+    }
+
+    private func launch(appearance: String) throws -> (XCUIApplication, String) {
+        continueAfterFailure = false
+        let build = try BuildUnderTest.current()
+        let bundle = try build.bundleIdentifier
+        guard build.hasHooks, bundle.hasSuffix(".dev") else {
+            throw XCTSkip("The generated recipe requires an isolated development test container")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = MeguriLaunch(
+            fixture: build.repositoryRoot.appending(path: "build/fixtures/recipes/typical-1", directoryHint: .isDirectory),
+            now: "2030-01-15T10:00:00+01:00", timeZone: "Europe/Paris", locale: "en_US", animations: false,
+            windowSize: "1440x900", appearance: appearance).arguments
+        app.launch()
+        addTeardownBlock { @MainActor in app.terminate() }
+        XCTAssertTrue(element(app, "shell.root.sidebar.browse").waitForExistence(timeout: 30),
+                      "Stage the generated typical-1 fixture through tools/mg")
+        return (app, bundle)
+    }
+
+    /// The rendered card's text, as WebKit's accessibility reports it.
+    private func cardText(_ card: XCUIElement) -> String {
+        card.staticTexts.allElementsBoundByIndex.prefix(4).compactMap { $0.value as? String }.joined(separator: " | ")
+    }
+
+    /// The segmented control's segment named `name` is the selected one.
+    private func selected(_ picker: XCUIElement, _ name: String) -> Bool {
+        let segment = picker.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR title == %@", name, name)).firstMatch
+        return segment.exists && (segment.isSelected || (segment.value as? Int) == 1)
+    }
+
+    private func capture(_ window: XCUIElement, _ name: String) {
+        let attachment = XCTAttachment(screenshot: window.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func element(_ context: XCUIElement, _ id: String) -> XCUIElement {
+        context.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    private func waitUntil(timeout: TimeInterval = 10, _ condition: @escaping () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        return condition()
+    }
+    #endif
+}
