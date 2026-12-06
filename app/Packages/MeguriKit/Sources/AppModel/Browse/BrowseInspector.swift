@@ -420,7 +420,7 @@ public final class BrowseInspector {
         show(.note)
         // The Card Preview window names and renders the card now, without
         // waiting for the fields' page (only the pane's own preview waits, V17).
-        if !reloaded { cardShown(shown, false) }
+        if !reloaded, showsSelection { cardShown(shown, false) }
         do { try await runtime?.start() } catch {
             guard self.epoch == epoch, note === shown else { return }
             shown.error = String(describing: error)
@@ -438,7 +438,14 @@ public final class BrowseInspector {
     private func showPreview(changed: Bool = true) {
         guard let note, let card = note.card?.id else { return preview.clear() }
         preview.show(card: card)
-        cardShown(note, changed)
+        // A note the selection has left (its save, a late page) is not the window's to show.
+        if showsSelection { cardShown(note, changed) }
+    }
+
+    /// The note shown is the one Browse's selection asks for now.
+    private var showsSelection: Bool {
+        guard let shownFor, results.list?.token == shownFor.token else { return false }
+        return results.selection == shownFor.selection
     }
 
     /// Before another note shows, nothing does, or the pane hides: the

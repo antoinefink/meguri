@@ -19,6 +19,12 @@ public final class BrowseCardPreview {
     public var hasRequestedCard: Bool { requestedCard != nil }
     /// The card last asked for, shown or still rendering.
     var requested: Int64? { requestedCard }
+
+    /// `id` is neither on screen nor on its way there: never asked for, or
+    /// its last render ended without showing it (no media yet, a failure).
+    func needsShow(card id: Int64) -> Bool {
+        requestedCard != id || (card != id && showing == 0)
+    }
     /// The last render failed (a template error, a missing card).
     public private(set) var failed = false
     /// The card shown has sounds: the preview's header offers to play them.
@@ -46,7 +52,7 @@ public final class BrowseCardPreview {
     /// The card text's size (the Card Preview window's Zoom In and Zoom Out).
     @ObservationIgnored private var zoom = CardZoom()
     @ObservationIgnored private var loaded = false
-    @ObservationIgnored private var token: UInt64 = 0
+    @ObservationIgnored private(set) var token: UInt64 = 0
     /// Serialize page mutations: an answer reveal must finish before another
     /// side or card prepares the same pair. The latest selection wins.
     @ObservationIgnored private var presentation: Task<Void, Never>?

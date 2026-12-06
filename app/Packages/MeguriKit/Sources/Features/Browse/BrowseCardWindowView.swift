@@ -274,7 +274,7 @@ struct BrowseCardWindowContent: View {
     }
 
     @ViewBuilder private var card: some View {
-        if window.unavailable || (window.preview.failed && window.preview.card != window.shown?.card) {
+        if window.showsUnavailable || (window.preview.failed && window.preview.card != window.shown?.card) {
             ContentUnavailableView {
                 Label { Text("browse.cardWindow.unavailable", bundle: .module) } icon: { Image(systemName: "rectangle.slash") }
             } description: {
@@ -325,7 +325,7 @@ struct BrowseCardWindowContent: View {
         Button { window.preview.replay() } label: {
             Label { Text("browse.inspector.preview.play", bundle: .module) } icon: { Image(systemName: "speaker.wave.2") }
         }
-        .disabled(!window.preview.hasAudio || window.unavailable)
+        .disabled(!window.preview.hasAudio || window.showsUnavailable)
         .help(Text("browse.cardWindow.play.help", bundle: .module))
         .accessibilityIdentifier("browse.cardWindow.play")
     }

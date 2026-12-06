@@ -43,6 +43,18 @@ public final class BrowseCardWindow {
     public private(set) var shown: Shown?
     /// The one selected row's note could not be read (deleted, a failed read).
     public private(set) var unavailable = false
+    /// The selected row's card, rendered before the inspector names it
+    /// (`selectionChanged`), until the inspector does.
+    private var ahead: Ahead?
+    private struct Ahead: Equatable { let card: Int64, note: Int64 }
+
+    /// "Card Unavailable" shows: the row could not be read, and the next
+    /// row's card, rendered ahead, is not on screen yet.
+    public var showsUnavailable: Bool {
+        guard unavailable else { return false }
+        guard let ahead else { return true }
+        return preview.card != ahead.card
+    }
     /// The card text's size (Zoom In, Zoom Out, Actual Size): 50 to 300 percent.
     public private(set) var zoom = CardZoom()
     public static let zoomStep: Double = 10
@@ -108,6 +120,7 @@ public final class BrowseCardWindow {
         shown = nil
         unavailable = false
         selectionRead?.cancel(); selectionRead = nil
+        ahead = nil
         zoom = CardZoom()
         preview.close()
         preview.setZoom(zoom)
@@ -128,9 +141,10 @@ public final class BrowseCardWindow {
                          cardIndex: note.cardIndex, cardCount: note.cards.count)
         if shown != next { shown = next }
         unavailable = false
+        ahead = nil
         preview.setZoom(zoom)
         // The selection's own render (`selectionChanged`) may already be under way.
-        if render || preview.requested != card.id { preview.show(card: card.id) }
+        if render || preview.needsShow(card: card.id) { preview.show(card: card.id) }
     }
 
     /// Browse's selection changed. In Cards mode the row names its card, so
@@ -139,14 +153,32 @@ public final class BrowseCardWindow {
     /// Previous and Next feel instant, as Quick Look's arrows do.
     func selectionChanged() {
         selectionRead?.cancel(); selectionRead = nil
-        guard isOpen, results.list?.mode == .cards, results.selection.count == 1, let index = results.selection.first else { return }
+        guard isOpen else { return }
+        guard results.list?.mode == .cards, results.selection.count == 1, let index = results.selection.first else {
+            // No row to render ahead: the page goes back to the card the title names.
+            ahead = nil
+            if let shown, !unavailable, preview.requested != shown.card { preview.show(card: shown.card) }
+            return
+        }
         let selection = results.selection
         selectionRead = Task { [weak self] in
             guard let self, let ids = await results.rowIDs(at: index), let card = ids.card, !Task.isCancelled,
-                  isOpen, results.selection == selection, preview.requested != card else { return }
+                  isOpen, results.selection == selection else { return }
+            ahead = Ahead(card: card, note: ids.note)
+            guard preview.needsShow(card: card) else { return }
             preview.setZoom(zoom)
             preview.show(card: card)
         }
+    }
+
+    /// A change committed elsewhere: a card rendered ahead of the inspector
+    /// renders again when it touches that card (the inspector reloads only
+    /// the note it shows, and then names the card again itself).
+    func changesCommitted(_ changes: ChangeSet) {
+        guard isOpen, let ahead, preview.requested == ahead.card else { return }
+        let touched = changes.wholeCollection || !changes.notetypes.isEmpty || changes.notes.contains { $0.id == ahead.note }
+            || changes.cards.contains { $0.id == ahead.card }
+        if touched { preview.show(card: ahead.card) }
     }
     @ObservationIgnored private var selectionRead: Task<Void, Never>?
 
@@ -154,6 +186,7 @@ public final class BrowseCardWindow {
     func rowUnavailable() {
         guard isOpen else { return }
         unavailable = true
+        ahead = nil
         preview.clear()
     }
 

@@ -814,6 +814,7 @@ public final class BrowseModel {
             results.runAgain()
         }
         inspector.changesCommitted(changes, seq: seq)
+        cardWindow.changesCommitted(changes)
         // The selection's counts (suspended, buried, note types) may have changed.
         if changes.wholeCollection || !changes.cards.isEmpty || !changes.notes.isEmpty { commands.rowsChanged() }
         // Saved searches and flag names are config keys (K7, K8).
