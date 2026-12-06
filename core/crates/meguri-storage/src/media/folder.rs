@@ -1019,7 +1019,7 @@ pub(super) fn choose_from(name: &str, lower: &str, hash: &str, variants: &[(Stri
         if let Some(same) = same {
             return Ok((same.clone(), false));
         }
-        if !variants.iter().any(|(n, _)| case_key(n) == case_key(&lower)) {
+        if !variants.iter().any(|(n, _)| case_key(n) == case_key(lower)) {
             return Ok((lower.to_owned(), true));
         }
         Ok((hash_name(lower, hash), true))

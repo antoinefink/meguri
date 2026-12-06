@@ -63,6 +63,7 @@ import UIKit
         revealAndTap(app, app.buttons["settings.media.moveToTrash"].firstMatch)
         let move = app.buttons["settings.media.confirmMove"].firstMatch
         XCTAssertTrue(move.waitForExistence(timeout: 5))
+        capture(app, "media-confirm-move-\(appearance)")
         let cancel = app.buttons["Cancel"].firstMatch
         #if os(iOS)
         if cancel.exists {
@@ -87,7 +88,7 @@ import UIKit
 
         toggleDisclosure(app, "settings.media.trash", expanded: true)
         let restore = app.buttons["settings.media.restore"].firstMatch
-        revealAndTap(app, restore)
+        revealAndTap(app, restore, captureName: "media-restore-available-\(appearance)")
         let confirmation = app.buttons["settings.media.confirmRestore"].firstMatch
         XCTAssertTrue(confirmation.waitForExistence(timeout: 5)); press(confirmation)
         XCTAssertTrue(app.staticTexts["settings.media.restored"].firstMatch.waitForExistence(timeout: 5))
@@ -110,9 +111,9 @@ import UIKit
     private func press(_ element: XCUIElement) {
         #if os(macOS)
         if element.elementType == .disclosureTriangle {
-            // AX includes the leading inset and label; only the glyph toggles this disclosure.
-            element.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
-                .withOffset(CGVector(dx: 26, dy: 0)).click()
+            // AX includes child height when expanded; the chevron stays 26 pt right and 8 pt below the unchanged top-left.
+            element.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+                .withOffset(CGVector(dx: 26, dy: 8)).click()
         } else {
             element.click()
         }
@@ -130,7 +131,7 @@ import UIKit
                        .completed, "\(id) must be \(expanded ? "expanded" : "collapsed")")
         #endif
     }
-    private func revealAndTap(_ app: XCUIApplication, _ element: XCUIElement) {
+    private func revealAndTap(_ app: XCUIApplication, _ element: XCUIElement, captureName: String? = nil) {
         for _ in 0..<12 where !element.isHittable {
             #if os(macOS)
             let scroll = app.scrollViews.firstMatch
@@ -143,6 +144,7 @@ import UIKit
         }
         XCTAssertTrue(element.waitForExistence(timeout: 5))
         XCTAssertTrue(element.isEnabled && element.isHittable)
+        if let captureName { capture(app, captureName) }
         press(element)
     }
     private func capture(_ app: XCUIApplication, _ name: String) {

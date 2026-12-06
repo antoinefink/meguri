@@ -19,6 +19,8 @@ Base `63203a4742163c36634289c6b4fb6b05751bb9d7`. This record covers the app and 
 - `core-test/20261206T103725Z-76248` passed 24 cases. `swift-test/20261206T104342Z-82593` passed both real collection replacement cases, and `swift-test/20261206T104422Z-82591` passed the 28 focused model cases.
 - `cleanroom/20261206T110206Z-11657` gave the buttons separate identifiers. `cleanroom/20261206T110715Z-17391` kept the native label and value layout.
 
+- `ui-test/20261206T111545Z-22471` passed the source-deck journey in light and dark appearance, including Edit and Clear for the daily limits and filtered session. It also passed the desktop Statistics keyboard and pointer case. [Custom Study captures](https://github.com/antoinefink/meguri/pull/307#issuecomment-7456595147).
+
 ## Local Check Media
 
 - Core and app implementation `cleanroom/20261206T101224Z-42045` and `cleanroom/20261206T102832Z-67797`. Independent core reviews `cleanroom/20261206T102903Z-68539`, `cleanroom/20261206T104729Z-91622`, and `cleanroom/20261206T110121Z-11057` examined reference, ownership, file identity, case collision, and restore handling.
@@ -27,3 +29,5 @@ Base `63203a4742163c36634289c6b4fb6b05751bb9d7`. This record covers the app and 
 - `swift-test/20261206T105825Z-8076` passed 11 Swift bridge and instrumentation tests. `swift-test/20261206T110231Z-12832` passed 48 tests, including both normal sync orderings, cancellation and handoff, automatic backup admission, cadence, and Custom Study persistence. The native Collection settings entry passed in `ui-test/20261206T105743Z-5890`.
 
 - The bounded recovery follow-up moves hashing and file copying out of the collection writer. Independent review `cleanroom/20261206T111747Z-26075` cleared the finding. `core-test/20261206T111736Z-25735` passed all 85 targeted tests, including writer availability during recovery, interrupted publication, collisions, and reopening the collection. [Collection settings and report](https://github.com/antoinefink/meguri/pull/307#issuecomment-7456307546).
+
+- GitHub and `core-lint/20261206T112638Z-36292` reproduced a redundant reference in the filename comparison. `cleanroom/20261206T112654Z-36632` removed it. `core-lint/20261206T112818Z-39856` passed.
