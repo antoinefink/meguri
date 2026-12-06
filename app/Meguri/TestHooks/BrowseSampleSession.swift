@@ -265,9 +265,10 @@ extension TestHooks {
 
         #if os(macOS)
         /// `<bundle id>.testhooks.browseScrollerDrag`: the table's clip view moves
-        /// `dragPoints` a frame for `dragFrames` frames and draws each time, as a
-        /// scroller dragged from top to bottom moves it (hundreds of rows a frame),
-        /// then answers `browseScrolled` with the frames' total and slowest times.
+        /// `dragPoints` (about 160 rows) a frame for `dragFrames` frames and draws
+        /// each time, as a fast scroller drag moves it: a stretch of a few thousand
+        /// rows, not the whole list. It then answers `browseScrolled` with the
+        /// frames that moved the clip view and the frames' total and slowest times.
         @objc private func receivedDrag() {
             guard running == nil, let model = model ?? collection?() else { return }
             running = Task { @MainActor in
@@ -277,13 +278,14 @@ extension TestHooks {
                 for _ in 0..<Self.dragFrames {
                     let frame = clock.now
                     if let table = Self.table(rows: results.list?.count ?? 0), let scrollView = table.enclosingScrollView {
-                        moved += 1
                         let clip = scrollView.contentView
+                        let before = clip.bounds.origin.y
                         let bottom = (clip.documentView?.frame.height ?? 0) - clip.bounds.height
                         let y = clip.bounds.origin.y + Self.dragPoints > bottom ? 0 : clip.bounds.origin.y + Self.dragPoints
                         clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
                         scrollView.reflectScrolledClipView(clip)
                         table.displayIfNeeded()
+                        if clip.bounds.origin.y != before { moved += 1 }
                     }
                     slowest = max(slowest, frame.duration(to: clock.now))
                     try? await Task.sleep(for: .milliseconds(16))

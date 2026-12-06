@@ -264,8 +264,9 @@ import XCTest
             return []
         }
         let table = element(app, "browse.results.table")
-        XCTAssertTrue(wait { table.exists && table.tableRows.count == count }, query)
         let ids = table.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "browse.table.row."))
+        // A row shows before its card is read: its identifier is a placeholder until then.
+        XCTAssertTrue(wait { table.exists && table.tableRows.count == count && ids.count == count }, query)
         let result = Set(ids.allElementsBoundByIndex.map { String($0.identifier.dropFirst("browse.table.row.".count)) })
         XCTAssertEqual(result.count, count, "Read actual card identities, not just a nonempty table")
         return result

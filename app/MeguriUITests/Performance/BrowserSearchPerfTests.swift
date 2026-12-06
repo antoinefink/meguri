@@ -46,10 +46,10 @@ final class BrowserSearchPerfTests: PerfTestCase {
         #endif
     }
 
-    /// A scroller dragged from top to bottom of the 150k list (Antoine, 2026-12-06):
-    /// the hook `browseScrollerDrag` moves the table's clip view 4,000 points a
-    /// frame for 60 frames and draws each one. The frames' total and slowest
-    /// times are printed (not judged: they depend on the machine).
+    /// A fast scroller drag on the 150k list (Antoine, 2026-12-06): the hook
+    /// `browseScrollerDrag` moves the table's clip view 4,000 points (about 160
+    /// rows) a frame for 60 frames and draws each one. The frames' total and
+    /// slowest times are printed (not judged: they depend on the machine).
     func testScrollerDragWholeCollection() throws {
         #if os(macOS)
         let build = try BuildUnderTest.current()

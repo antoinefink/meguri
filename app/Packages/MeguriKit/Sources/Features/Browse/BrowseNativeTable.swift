@@ -129,7 +129,10 @@ struct BrowseNativeTable: NSViewRepresentable {
                 lastTarget = view.scrollTarget
                 lastFocusRequest = view.focusRequest
                 if results.keptIndex == nil, let target = view.scrollTarget, target.token == view.list?.token {
-                    DispatchQueue.main.async { [weak self] in self?.scroll(to: target) }
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.lastTarget == target else { return }
+                        self.scroll(to: target)
+                    }
                 }
                 // A request made before this table was (Show in Browse from elsewhere).
                 if results.tableFocusPending { takeFocus(tries: 10) }
@@ -155,7 +158,11 @@ struct BrowseNativeTable: NSViewRepresentable {
             let clip = scrollView.contentView
             guard table.window != nil, clip.bounds.height > 0 else {
                 if tries > 0 {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.scroll(to: target, tries: tries - 1) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                        // A newer target replaced it meanwhile: that one is shown.
+                        guard let self, self.lastTarget == target else { return }
+                        self.scroll(to: target, tries: tries - 1)
+                    }
                 }
                 return
             }
