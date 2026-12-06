@@ -153,6 +153,7 @@ final class StatisticsCompactUITests: XCTestCase {
     }
 
     func testReviewChartTapShowsDatesSeriesAndTotalAndStillScrolls() throws {
+        XCUIDevice.shared.orientation = .portrait
         let app = launch(route: "stats/chart/reviews-over-time/1m")
         let plot = element(app, "stats.box.reviewsOverTime.plot")
         XCTAssertTrue(waitFor(plot, NSPredicate(format: "exists == true AND label != 'Reviews Over Time'"), 40))
@@ -165,6 +166,9 @@ final class StatisticsCompactUITests: XCTestCase {
         element(app, "stats.toolbar.jump").tap()
         element(app, "stats.toolbar.jump.reviews").tap()
         settle(plot)
+        XCTAssertTrue(element(app, "stats.toolbar.period.1m").isSelected)
+        XCTAssertGreaterThan(plot.frame.minY, element(app, "stats.toolbar.period").frame.maxY)
+        XCTAssertLessThan(plot.frame.maxY, app.tabBars.firstMatch.frame.minY, "The entire chart is visible")
 
         // A real short touch on the production chart, without a fixture pin or hold.
         plot.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.65)).tap()
@@ -174,7 +178,8 @@ final class StatisticsCompactUITests: XCTestCase {
             XCTAssertTrue(first.contains(label), first)
         }
         XCTAssertTrue(first.range(of: #"[A-Za-z]+ [0-9]+,"#, options: .regularExpression) != nil, "A single date: \(first)")
-        let capture = XCTAttachment(screenshot: app.screenshot())
+        settle(plot)
+        let capture = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
         capture.name = "Reviews tap — All Decks"
         capture.lifetime = .keepAlways
         add(capture)
@@ -183,7 +188,12 @@ final class StatisticsCompactUITests: XCTestCase {
 
         element(app, "stats.box.reviewsOverTime.menu").tap()
         app.collectionViews.buttons["Time"].tap()
-        element(app, "stats.boxSwitch.reviewsMode.byAnswer").tap()
+        let mode = element(app, "stats.boxSwitch.reviewsMode")
+        XCTAssertTrue(mode.waitForExistence(timeout: 5) && mode.isHittable)
+        mode.tap()
+        let byAnswer = app.collectionViews.buttons["By Answer"].firstMatch
+        XCTAssertTrue(byAnswer.waitForExistence(timeout: 5) && byAnswer.isHittable)
+        byAnswer.tap()
         settle(plot)
         XCTAssertEqual(plot.value as? String ?? "", "", "Switches clear the old column")
         plot.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
@@ -194,16 +204,25 @@ final class StatisticsCompactUITests: XCTestCase {
     }
 
     func testDeckScopedReviewTapShowsAnInclusiveRangeAndKeepsHoldAndDrag() throws {
+        XCUIDevice.shared.orientation = .portrait
         let app = launch(route: "stats/chart/reviews-over-time/deck")
         let plot = element(app, "stats.box.reviewsOverTime.plot")
         XCTAssertTrue(waitFor(plot, NSPredicate(format: "exists == true AND label != 'Reviews Over Time'"), 40))
+        element(app, "stats.toolbar.period.3m").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(waitUntil { self.element(app, "stats.toolbar.period.3m").isSelected })
+        XCTAssertTrue(waitFor(plot, NSPredicate(format: "exists == true AND label != 'Reviews Over Time'"), 40))
+        element(app, "stats.toolbar.jump").tap()
+        element(app, "stats.toolbar.jump.reviews").tap()
         settle(plot)
         XCTAssertEqual(element(app, "stats.toolbar.deck").value as? String, "Languages")
+        XCTAssertGreaterThan(plot.frame.minY, element(app, "stats.toolbar.period").frame.maxY)
+        XCTAssertLessThan(plot.frame.maxY, app.tabBars.firstMatch.frame.minY, "The entire chart is visible")
         plot.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.65)).tap()
         XCTAssertTrue(waitUntil { ((plot.value as? String) ?? "").contains("Total ") })
         let first = try XCTUnwrap(plot.value as? String)
         XCTAssertTrue(first.contains(" to "), first)
-        let capture = XCTAttachment(screenshot: app.screenshot())
+        settle(plot)
+        let capture = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
         capture.name = "Reviews tap — Languages"
         capture.lifetime = .keepAlways
         add(capture)
