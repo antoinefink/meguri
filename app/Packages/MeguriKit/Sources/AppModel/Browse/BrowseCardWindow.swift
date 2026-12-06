@@ -169,8 +169,15 @@ public final class BrowseCardWindow {
             }
             return
         }
-        // Notes mode: a note row names no card; the inspector names it.
-        guard results.list?.mode == .cards else { ahead = nil; return }
+        // Notes mode: a note row names no card; the inspector names it. A card
+        // still rendering ahead from Cards mode gives way to the card the title names.
+        guard results.list?.mode == .cards else {
+            if let ahead, preview.requested == ahead.card, let shown, shown.card != ahead.card, !unavailable {
+                preview.show(card: shown.card)
+            }
+            ahead = nil
+            return
+        }
         let selection = results.selection
         selectionRead = Task { [weak self] in
             guard let self, let ids = await results.rowIDs(at: index), let card = ids.card, !Task.isCancelled,

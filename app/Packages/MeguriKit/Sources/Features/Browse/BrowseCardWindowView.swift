@@ -279,7 +279,8 @@ struct BrowseCardWindowContent: View {
     private var card: some View {
         let unavailable = window.showsUnavailable || (window.preview.failed && window.preview.card != window.shown?.card)
         return ZStack {
-            if let pair = window.preview.pair {
+            // A page with no card asked for (the selection cleared before any card was named) shows nothing.
+            if let pair = window.preview.pair, window.preview.hasRequestedCard {
                 BrowsePreviewCard(pair: pair) { window.preview.flip() }
                     .accessibilityHidden(unavailable)
                     .accessibilityElement(children: .contain)
