@@ -267,6 +267,9 @@ extension TestHooks {
                 // Frames with a row near the target still unread a frame after the jump:
                 // the table drew it empty (the blank rows of a fast scroll).
                 var blank = 0
+                // How long the frames took: well over frames × 16 ms is a main thread
+                // busy drawing the rows.
+                let clock = ContinuousClock(), start = clock.now
                 for _ in 0..<Self.frames {
                     // The list as it is now: a streaming one grows while it scrolls.
                     index = (index + Self.rowsPerFrame) % max(results.list?.count ?? 0, 1)
@@ -276,12 +279,14 @@ extension TestHooks {
                     let near = max(index - Self.rowsPerFrame, 0)..<min(index + Self.rowsPerFrame, count)
                     if near.contains(where: { results.row(at: $0) == nil }) { blank += 1 }
                 }
+                let elapsed = start.duration(to: clock.now).components
+                let milliseconds = elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000
                 results.scroll(to: 0)
                 running = nil
                 #if os(macOS)
                 // A sandboxed sender attaches no userInfo: the count goes in the object.
                 DistributedNotificationCenter.default().postNotificationName(
-                    Notification.Name(Self.name("browseScrolled")), object: "blank=\(blank) frames=\(Self.frames)",
+                    Notification.Name(Self.name("browseScrolled")), object: "blank=\(blank) frames=\(Self.frames) elapsed=\(milliseconds)ms",
                     userInfo: nil, deliverImmediately: true)
                 #endif
             }

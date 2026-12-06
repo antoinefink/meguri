@@ -73,6 +73,10 @@ final class SidebarSelectionTimingTests: PerfTestCase {
         sequence([("shell.root.sidebar.stats", "rapid today>stats"), ("shell.root.sidebar.noteTypes", "rapid >noteTypes"),
                   (deckRows[1], "rapid >deck2")], expect: deck[1])
         sequence([("shell.root.sidebar.browse", "rapid deck2>browse"), ("shell.root.sidebar.home", "rapid >today")], expect: "home")
+        // Today right after a fast scroll through thousands of Browse rows (owner's report, 2026-12-06).
+        click("shell.root.sidebar.browse", "warm today>browse", expect: "browse")
+        scrollBrowse()
+        click("shell.root.sidebar.home", "scrolled browse>today", expect: "home")
 
         let summary = XCTAttachment(string: report.joined(separator: "\n"))
         summary.name = "sidebar-timing-summary"
@@ -117,6 +121,21 @@ final class SidebarSelectionTimingTests: PerfTestCase {
         report.append(line)
         print("meguri.sidebarTiming " + line)
         XCTAssertGreaterThanOrEqual(quick, 10, "the app's main thread stayed busy")
+    }
+
+    /// Browse's table scrolled by its performance hook (`BrowserSearchPerfTests`).
+    private func scrollBrowse() {
+        let text = ResultText()
+        let done = expectation(forNotification: Notification.Name("\(bundle).testhooks.browseScrolled"), object: nil,
+                               notificationCenter: DistributedNotificationCenter.default()) { notification in
+            text.value = notification.object as? String ?? ""
+            return true
+        }
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("\(bundle).testhooks.browseScroll"), object: nil, userInfo: nil, deliverImmediately: true)
+        wait(for: [done], timeout: 90)
+        report.append("browse scroll: \(text.value)")
+        print("meguri.sidebarTiming browse scroll: \(text.value)")
     }
 
     private func pause(_ seconds: TimeInterval) {
