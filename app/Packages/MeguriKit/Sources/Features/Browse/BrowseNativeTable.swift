@@ -256,14 +256,17 @@ struct BrowseNativeTable: NSViewRepresentable {
 
         // MARK: Actions
 
-        /// N21.3: a double click on a row shows the inspector.
+        /// N21.12 (3A, 2026-12-06): a double click on a row opens the Card Preview window.
         @objc func doubleClicked(_ sender: Any?) {
             guard let table, table.clickedRow >= 0 else { return }
-            model.inspector.show()
+            model.cardWindow.open()
         }
 
-        /// N21.3: Return shows the inspector too.
+        /// N21.3, N21.12: Return shows the inspector (over the table while narrow).
         func returnPressed() { model.inspector.show() }
+
+        /// N21.12: Space opens or closes the Card Preview, as Quick Look does in Finder.
+        func spacePressed() { model.cardWindow.toggle() }
 
         func focusChanged(_ focused: Bool) { results.tableFocused = focused }
 
@@ -286,9 +289,13 @@ final class BrowseTableView: NSTableView {
     weak var coordinator: BrowseNativeTable.Coordinator?
 
     override func keyDown(with event: NSEvent) {
-        // Return and Enter.
-        if event.keyCode == 36 || event.keyCode == 76, event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
+        let plain = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        if plain, event.charactersIgnoringModifiers == "\r" || event.charactersIgnoringModifiers == "\u{3}" {
             coordinator?.returnPressed()
+            return
+        }
+        if plain, event.charactersIgnoringModifiers == " " {
+            coordinator?.spacePressed()
             return
         }
         super.keyDown(with: event)
