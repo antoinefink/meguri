@@ -1,5 +1,14 @@
 # Verification status
 
+**2026-12-06 PR #307:** The focused run
+passed 85 Core cases, 48 app-model cases, and 11 Swift bridge and
+instrumentation cases. The native journeys checked deck-scoped Statistics,
+Deck Options, landscape review controls, Custom Study, and Collection settings.
+The opened iPhone Duo posture remains unverified. The server passed 13
+maintenance cases. See the [app review log](review-log/deck-context-and-media-20261206.md)
+and [PR #307](https://github.com/antoinefink/meguri/pull/307) for receipts and
+native captures.
+
 **2026-12-01 Widget line with today and best:** The widget's line reads
 "23 days · 48 today · best 61". 254 focused Swift Testing cases passed
 (`swift-test/20261130T225025Z-64948`), lint-ui passed, and the snapshot
