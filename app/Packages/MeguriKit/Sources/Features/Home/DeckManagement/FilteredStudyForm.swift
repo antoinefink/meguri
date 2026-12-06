@@ -72,8 +72,9 @@ public struct CustomStudyForm: View {
                 LabeledContent { Text(verbatim: model.sourceName) } label: { Text("Deck", bundle: .module) }
                     .accessibilityIdentifier("home.customStudy.deck")
                 Picker(selection: $model.modeIndex) {
-                    ForEach(modes.indices, id: \.self) { index in Text(modes[index], bundle: .module).tag(index) }
+                    ForEach(modes.indices.filter { model.editingSetting != .session || $0 >= 2 }, id: \.self) { index in Text(modes[index], bundle: .module).tag(index) }
                 } label: { Text("Study", bundle: .module) }
+                .disabled(model.editingSetting == .new || model.editingSetting == .review)
                 .accessibilityIdentifier("home.customStudy.mode")
                 if let defaults = model.defaults, model.modeIndex < 2 {
                     LabeledContent {
@@ -81,10 +82,13 @@ public struct CustomStudyForm: View {
                     } label: { Text("Available cards before daily limits", bundle: .module) }
                     .accessibilityIdentifier("home.customStudy.available")
                 }
-                StudyAmountField(title: model.modeIndex < 2 ? "Change in today’s limit" : model.modeIndex == 5 ? "Card limit" : "Days",
+                StudyAmountField(title: model.modeIndex < 2 ? (model.editingSetting == nil ? "Change in today’s limit" : "Today’s adjustment") : model.modeIndex == 5 ? "Card limit" : "Days",
                                  text: $model.amountText)
                 if model.modeIndex == 2 { Text("Choose 1–30 days.", bundle: .module) }
             } footer: {
+                if model.editingSetting != nil && model.modeIndex < 2 {
+                    Text("Replaces this deck’s adjustment today. Reviews already recorded are kept.", bundle: .module)
+                }
                 if model.modeIndex < 2 { Text("Positive changes allow more cards today. Negative changes reduce today’s allowance.", bundle: .module) }
                 if model.modeIndex == 2 || model.modeIndex == 4 || (model.modeIndex == 5 && model.stateIndex == 3) {
                     Text("Preview preserves each card’s home schedule.", bundle: .module)
@@ -240,7 +244,7 @@ private struct StudyFormFrame<Content: View>: View {
                         Button { model.confirmEmpty() } label: { Text("Save Empty Deck", bundle: .module) }
                             .accessibilityIdentifier(id + ".saveEmpty")
                     }
-                    if !model.loaded {
+                    if !model.loaded && failure != .changed {
                         Button { model.load() } label: { Text("Try Again", bundle: .module) }
                             .disabled(model.busy)
                             .accessibilityIdentifier(id + ".retry")
@@ -270,6 +274,7 @@ private struct StudyFormFrame<Content: View>: View {
     private func message(_ failure: FilteredStudyModel.Failure) -> LocalizedStringKey {
         switch failure {
         case .load: "Couldn’t read study settings. Try again."
+        case .changed: "Study settings changed. Close and reopen Custom Study."
         case .write: "Couldn’t apply study settings. Check the name, search and amounts. No eligible cards may match. A normal deck with the session’s name must be renamed first."
         case .noMatches:
             model.sourceDeck == nil
@@ -331,4 +336,59 @@ public enum StudyCommandText {
     public static var custom: String { String(localized: "Custom Study", bundle: .module) }
     public static var rebuild: String { String(localized: "Rebuild", bundle: .module) }
     public static var empty: String { String(localized: "Empty", bundle: .module) }
+}
+
+
+/// R4: recorded settings only; saved positive suggestions are not active state.
+struct ActiveCustomStudySection: View {
+    let model: FilteredStudyModel
+    let deck: Int64
+    let active: ActiveCustomStudy
+    var body: some View {
+        Section {
+            if let amount = active.newAmount { daily("New cards today", amount: amount, setting: .new, id: "new") }
+            if let amount = active.reviewAmount { daily("Reviews today", amount: amount, setting: .review, id: "review") }
+            if active.sessionDeck != nil {
+                VStack(alignment: .leading) {
+                    Text("Custom Study Session", bundle: .module)
+                    controls(.session, id: "session")
+                }
+                .accessibilityIdentifier("home.customStudy.active.session")
+            }
+        } header: { Text("Custom Study", bundle: .module) }
+        footer: {
+            if active.newAmount != nil || active.reviewAmount != nil {
+                Text("These changes apply today.", bundle: .module)
+            }
+        }
+        .accessibilityIdentifier("home.customStudy.active")
+    }
+    private func daily(_ title: LocalizedStringKey, amount: Int32, setting: FilteredStudyModel.ActiveSetting, id: String) -> some View {
+        VStack(alignment: .leading) {
+            LabeledContent {
+                Text(amount, format: .number.sign(strategy: .always()))
+            } label: { Text(title, bundle: .module) }
+            controls(setting, id: id)
+        }
+        .accessibilityIdentifier("home.customStudy.active." + id)
+    }
+    private func actionLabel(_ setting: FilteredStudyModel.ActiveSetting, clear: Bool) -> LocalizedStringKey {
+        switch setting {
+        case .new: clear ? "Clear new card adjustment" : "Edit new card adjustment"
+        case .review: clear ? "Clear review adjustment" : "Edit review adjustment"
+        case .session: clear ? "Clear Custom Study Session" : "Edit Custom Study Session"
+        }
+    }
+    private func controls(_ setting: FilteredStudyModel.ActiveSetting, id: String) -> some View {
+        HStack {
+            Button { model.editActive(deck, setting: setting) } label: { Text("Edit", bundle: .module) }
+                .accessibilityLabel(Text(actionLabel(setting, clear: false), bundle: .module))
+                .accessibilityIdentifier("home.customStudy.active." + id + ".edit")
+            Button { model.clearActive(deck, setting: setting) } label: { Text("Clear", bundle: .module) }
+                .accessibilityLabel(Text(actionLabel(setting, clear: true), bundle: .module))
+                .accessibilityIdentifier("home.customStudy.active." + id + ".clear")
+        }
+        .buttonStyle(.borderless)
+        .disabled(!model.canCustom(deck))
+    }
 }

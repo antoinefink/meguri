@@ -66,6 +66,7 @@ public struct HomeView: View {
         .task(id: collection.deckPageRefreshRequest) {
             guard let request = collection.deckPageRefreshRequest, request.deckID == deckID else { return }
             await collection.refreshDeckPage(request)
+            await collection.filteredStudy.readActive(request)
         }
         .navigationTitle(pageTitle)
         #if os(macOS)
@@ -377,6 +378,9 @@ public struct HomeView: View {
         let empty = nothingDue(deck)
         return List {
             deckSummary(deck, empty: empty)
+            if let active = collection.filteredStudy.activeSettings(deck: deck.id), !active.isEmpty {
+                ActiveCustomStudySection(model: collection.filteredStudy, deck: deck.id, active: active)
+            }
             // A regular deck's Custom Study is its finished action and in the deck menu (N14.3).
             if collection.deck(deck.id)?.filtered == true {
                 Section { FilteredDeckActions(collection: collection, deck: deck.id) }

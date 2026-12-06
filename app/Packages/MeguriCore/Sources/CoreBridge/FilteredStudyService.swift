@@ -68,11 +68,46 @@ public struct CustomStudyRequest: Sendable, Equatable {
         self.mode = mode; self.amount = amount; self.state = state
         self.includeTags = includeTags; self.excludeTags = excludeTags
     }
+    init(_ raw: MeguriCoreBindings.CustomStudyRequest) {
+        let mode: CustomStudyMode = switch raw.mode {
+        case .increaseNew: .increaseNew
+        case .increaseReview: .increaseReview
+        case .forgotten: .forgotten
+        case .ahead: .ahead
+        case .previewNew: .previewNew
+        case .byState: .byState
+        }
+        let state: CustomStudyState = switch raw.state {
+        case .new: .new
+        case .due: .due
+        case .review: .review
+        case .all: .all
+        }
+        self.init(mode: mode, amount: raw.amount, state: state, includeTags: raw.includeTags, excludeTags: raw.excludeTags)
+    }
     var raw: MeguriCoreBindings.CustomStudyRequest {
         .init(mode: mode.raw, amount: amount, state: state.raw, includeTags: includeTags, excludeTags: excludeTags)
     }
 }
+public struct ActiveCustomStudy: Sendable, Equatable {
+    public let newAmount: Int32?
+    public let reviewAmount: Int32?
+    public let sessionDeck: Int64?
+    public let sessionRequest: CustomStudyRequest?
+    public let token: String
+    public init(newAmount: Int32? = nil, reviewAmount: Int32? = nil, sessionDeck: Int64? = nil,
+                sessionRequest: CustomStudyRequest? = nil, token: String) {
+        self.newAmount = newAmount; self.reviewAmount = reviewAmount
+        self.sessionDeck = sessionDeck; self.sessionRequest = sessionRequest; self.token = token
+    }
+    init(_ raw: MeguriCoreBindings.ActiveCustomStudy) {
+        self.init(newAmount: raw.newAmount, reviewAmount: raw.reviewAmount, sessionDeck: raw.sessionDeck,
+                  sessionRequest: raw.sessionRequest.map(CustomStudyRequest.init), token: raw.token)
+    }
+    public var isEmpty: Bool { newAmount == nil && reviewAmount == nil && sessionDeck == nil }
+}
 public struct CustomStudyDefaults: Sendable, Equatable {
+    public let active: ActiveCustomStudy
     public let availableNew: UInt32
     public let availableReview: UInt32
     public let extendNew: Int32
@@ -80,7 +115,8 @@ public struct CustomStudyDefaults: Sendable, Equatable {
     public let includeTags: [String]
     public let excludeTags: [String]
     public init(availableNew: UInt32, availableReview: UInt32, extendNew: Int32, extendReview: Int32,
-                includeTags: [String], excludeTags: [String]) {
+                includeTags: [String], excludeTags: [String], active: ActiveCustomStudy = .init(token: "")) {
+        self.active = active
         self.availableNew = availableNew; self.availableReview = availableReview
         self.extendNew = extendNew; self.extendReview = extendReview
         self.includeTags = includeTags; self.excludeTags = excludeTags
@@ -88,10 +124,12 @@ public struct CustomStudyDefaults: Sendable, Equatable {
     init(_ raw: MeguriCoreBindings.CustomStudyDefaults) {
         self.init(availableNew: raw.availableNew, availableReview: raw.availableReview,
                   extendNew: raw.extendNew, extendReview: raw.extendReview,
-                  includeTags: raw.includeTags, excludeTags: raw.excludeTags)
+                  includeTags: raw.includeTags, excludeTags: raw.excludeTags, active: ActiveCustomStudy(raw.active))
     }
 }
 public protocol FilteredStudyService: Sendable {
+    func manageCustom(deck: Int64, request: CustomStudyRequest, expected: String, replaceDaily: Bool,
+                      clearSession: Bool, generation: UInt64) async throws(BridgeError) -> Int64
     func definition(deck: Int64, generation: UInt64) async throws(BridgeError) -> FilteredStudyDefinition
     func save(deck: Int64?, definition: FilteredStudyDefinition, allowEmpty: Bool, generation: UInt64) async throws(BridgeError) -> Int64
     func deckScope(deck: Int64, generation: UInt64) async throws(BridgeError) -> String
@@ -131,6 +169,11 @@ public actor CoreFilteredStudyService: FilteredStudyService {
     }
     public func custom(deck: Int64, request: CustomStudyRequest, generation: UInt64) async throws(BridgeError) -> Int64 {
         try await perform(.custom(deck: deck, request: request.raw), generation: generation)
+    }
+    public func manageCustom(deck: Int64, request: CustomStudyRequest, expected: String, replaceDaily: Bool,
+                             clearSession: Bool, generation: UInt64) async throws(BridgeError) -> Int64 {
+        try await perform(.manageCustom(deck: deck, request: request.raw, expected: expected,
+                                        replaceDaily: replaceDaily, clearSession: clearSession), generation: generation)
     }
     private func perform(_ command: MeguriCoreBindings.FilteredStudyCommand, generation: UInt64) async throws(BridgeError) -> Int64 {
         try await CoreEventStream.shared.start()

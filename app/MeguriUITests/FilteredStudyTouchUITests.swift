@@ -49,6 +49,29 @@ import XCTest
         try tap("home.customStudy.save", app: app)
         XCTAssertTrue(element(app, "home.customStudy.sheet").waitForNonExistence(timeout: 15))
         XCTAssertTrue(element(app, "home.deck.page." + deck).exists, "Daily adjustment keeps the normal deck")
+        let edit = element(app, "home.customStudy.active.new.edit")
+        let list = app.scrollViews.firstMatch
+        for _ in 0..<8 {
+            if edit.exists && edit.isHittable { break }
+            list.swipeUp()
+        }
+        XCTAssertTrue(edit.waitForExistence(timeout: 15) && edit.isHittable)
+        capture(app, "custom-study-active-iphone-largest-text")
+        try tap("home.customStudy.active.new.edit", app: app)
+        let activeAmount = try visible("home.customStudy.amount", app: app)
+        XCTAssertEqual(activeAmount.value as? String, "-99999")
+        XCTAssertEqual(activeAmount.label, "Today’s adjustment")
+        capture(app, "custom-study-active-editor-iphone-largest-text")
+        try replace("home.customStudy.amount", with: "-3", app: app)
+        try tap("home.customStudy.save", app: app)
+        XCTAssertTrue(element(app, "home.customStudy.sheet").waitForNonExistence(timeout: 15))
+        let clear = element(app, "home.customStudy.active.new.clear")
+        for _ in 0..<8 {
+            if clear.exists && clear.isHittable { break }
+            list.swipeUp()
+        }
+        try tap("home.customStudy.active.new.clear", app: app)
+        XCTAssertTrue(element(app, "home.customStudy.active.new").waitForNonExistence(timeout: 15))
     }
 
     private func journey(sizeClass: String) throws {

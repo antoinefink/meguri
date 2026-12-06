@@ -544,6 +544,10 @@ fn restore_replaces_generation_retains_current_safety_copy_and_publication_choic
     assert_eq!(filtered_study::start_filtered_study(FilteredStudyCommand::Custom { deck: 1,
         request: CustomStudyRequest { mode: CustomStudyMode::IncreaseNew, amount: 5,
             state: CustomStudyState::New, include_tags: vec![], exclude_tags: vec![] } }, generation).unwrap_err(), stale);
+    assert_eq!(filtered_study::start_filtered_study(FilteredStudyCommand::ManageCustom { deck: 1,
+        request: CustomStudyRequest { mode: CustomStudyMode::IncreaseNew, amount: 0,
+            state: CustomStudyState::All, include_tags: vec![], exclude_tags: vec![] },
+        expected: String::new(), replace_daily: true, clear_session: false }, generation).unwrap_err(), stale);
     assert_eq!(filtered_study::filtered_study_deck_scope(1, generation + 1).unwrap(), original_scope);
     assert_eq!(restored.name, backup.name);
     assert_eq!(f.deck_name(), original_name);

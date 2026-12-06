@@ -171,6 +171,67 @@ import XCTest
         capture(app, capturePrefix + "-returned-home-schedule-exactly-preserved")
     }
 
+    func testActiveCustomStudyOnSourceDeckEditsClearsAndCapturesNativeControls() throws {
+        for appearance in ["light", "dark"] {
+            let (app, bundle) = try launch(appearance: appearance)
+            defer { app.terminate() }
+            try selectDeck("Custom Source", app: app, bundle: bundle)
+            XCTAssertFalse(element(app, "home.customStudy.active.new").exists)
+            for (mode, amount) in [("Adjust today’s new limit", "5"), ("Adjust today’s review limit", "7")] {
+                try openCustom(app, bundle: bundle)
+                try choose("home.customStudy.mode", mode, app: app, bundle: bundle)
+                try fill("home.customStudy.amount", amount, app: app, bundle: bundle)
+                try click("home.customStudy.save", app: app, bundle: bundle)
+                XCTAssertTrue(element(app, "home.customStudy.sheet").waitForNonExistence(timeout: 20))
+            }
+            try click("home.deck.study", app: app, bundle: bundle)
+            try answer("easy", app: app, bundle: bundle)
+            try click("review.session.done", app: app, bundle: bundle)
+            XCTAssertTrue(element(app, "home.customStudy.active.review.edit").waitForExistence(timeout: 15))
+            capture(app, "custom-study-active-daily-after-answer-" + appearance)
+            try click("home.customStudy.active.new.edit", app: app, bundle: bundle)
+            XCTAssertEqual(try visible("home.customStudy.amount", app: app, bundle: bundle).value as? String, "5")
+            capture(app, "custom-study-active-daily-editor-" + appearance)
+            try fill("home.customStudy.amount", "3", app: app, bundle: bundle)
+            try click("home.customStudy.save", app: app, bundle: bundle)
+            XCTAssertTrue(element(app, "home.customStudy.sheet").waitForNonExistence(timeout: 20))
+            try click("home.customStudy.active.review.clear", app: app, bundle: bundle)
+            XCTAssertTrue(element(app, "home.customStudy.active.review").waitForNonExistence(timeout: 15))
+            try openCustom(app, bundle: bundle)
+            try choose("home.customStudy.mode", "Study by state or tags", app: app, bundle: bundle)
+            try choose("home.customStudy.state", "All cards (preview)", app: app, bundle: bundle)
+            try fill("home.customStudy.amount", "10", app: app, bundle: bundle)
+            try click("home.customStudy.save", app: app, bundle: bundle)
+            XCTAssertTrue(element(app, "home.customStudy.sheet").waitForNonExistence(timeout: 20))
+            try selectDeck("Custom Source", app: app, bundle: bundle)
+            XCTAssertTrue(element(app, "home.customStudy.active.session.edit").waitForExistence(timeout: 15))
+            capture(app, "custom-study-active-source-and-session-" + appearance)
+            try click("home.customStudy.active.session.edit", app: app, bundle: bundle)
+            XCTAssertEqual(try visible("home.customStudy.amount", app: app, bundle: bundle).value as? String, "10")
+            capture(app, "custom-study-active-session-editor-" + appearance)
+            try fill("home.customStudy.amount", "1", app: app, bundle: bundle)
+            try click("home.customStudy.save", app: app, bundle: bundle)
+            XCTAssertTrue(element(app, "home.customStudy.sheet").waitForNonExistence(timeout: 20))
+            try selectDeck("Custom Source", app: app, bundle: bundle)
+            try click("home.customStudy.active.session.clear", app: app, bundle: bundle)
+            XCTAssertTrue(element(app, "home.customStudy.active.session").waitForNonExistence(timeout: 15))
+            XCTAssertEqual(try browseIDs("deck:\"Custom Study Session\"", count: 0, app: app, bundle: bundle), [])
+            try selectDeck("Custom Source", app: app, bundle: bundle)
+            try click("home.customStudy.active.new.clear", app: app, bundle: bundle)
+            XCTAssertTrue(element(app, "home.customStudy.active.new").waitForNonExistence(timeout: 15))
+            app.terminate()
+        }
+    }
+
+    private func openCustom(_ app: XCUIApplication, bundle: String) throws {
+        try app.bringToFront(bundleIdentifier: bundle)
+        app.menuBars.menuBarItems["Deck"].click()
+        let custom = menuItem("Custom Study", app: app)
+        XCTAssertTrue(custom.waitForExistence(timeout: 10) && custom.isEnabled)
+        custom.click()
+        XCTAssertTrue(element(app, "home.customStudy.available").waitForExistence(timeout: 15))
+    }
+
     private func answer(_ rating: String, app: XCUIApplication, bundle: String) throws {
         try click("review.session.reveal", app: app, bundle: bundle)
         try click("review.session.rate." + rating, app: app, bundle: bundle)
@@ -295,7 +356,7 @@ import XCTest
         return String(decoding: try JSONSerialization.data(withJSONObject: schedule, options: [.sortedKeys]), as: UTF8.self)
     }
 
-    private func launch() throws -> (XCUIApplication, String) {
+    private func launch(appearance: String = "light") throws -> (XCUIApplication, String) {
         guard CardSwapTimingGate.hypervisorPresent() == true else { throw XCTSkip("Mac UI VM only") }
         continueAfterFailure = false
         let build = try BuildUnderTest.current(), bundle = try build.bundleIdentifier
@@ -303,7 +364,7 @@ import XCTest
         let app = XCUIApplication()
         app.launchArguments = MeguriLaunch(fixture: build.repositoryRoot.appending(path: "build/fixtures/recipes/filtered-study-1"),
             now: "2030-01-15T10:00:00+01:00", timeZone: "Europe/Paris", locale: "en_US", animations: false,
-            windowSize: "1440x1000", appearance: "light").arguments
+            windowSize: "1440x1000", appearance: appearance).arguments
         app.launch()
         XCTAssertTrue(element(app, "home.collection.add").waitForExistence(timeout: 25))
         try app.bringToFront(bundleIdentifier: bundle)
