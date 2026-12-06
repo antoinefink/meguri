@@ -1,182 +1,12 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "A safety backup of the collection was saved before moving files.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A safety backup of the collection was saved before moving files."
-          }
-        }
-      }
-    },
-    "Ambiguous filename or ownership": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ambiguous filename or ownership"
-          }
-        }
-      }
-    },
-    "Attachment in progress": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Attachment in progress"
-          }
-        }
-      }
-    },
     "Check Media": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Check Media"
-          }
-        }
-      }
-    },
-    "Check Trash": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check Trash"
-          }
-        }
-      }
-    },
-    "Check Trash to see files available to restore.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check Trash to see files available to restore."
-          }
-        }
-      }
-    },
-    "Check for unused files and missing media. Checking does not change your files or cards.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check for unused files and missing media. Checking does not change your files or cards."
-          }
-        }
-      }
-    },
-    "Checking Trash…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checking Trash…"
-          }
-        }
-      }
-    },
-    "Checking media…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checking media…"
-          }
-        }
-      }
-    },
-    "Couldn’t check media. Wait for study, editing or sync to finish, then try again.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t check media. Wait for study, editing or sync to finish, then try again."
-          }
-        }
-      }
-    },
-    "Couldn’t read Trash. Try Check Trash again.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t read Trash. Try Check Trash again."
-          }
-        }
-      }
-    },
-    "Dynamic templates may reference other files. Uncertain files are kept.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dynamic templates may reference other files. Uncertain files are kept."
-          }
-        }
-      }
-    },
-    "File changed since the report": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "File changed since the report"
-          }
-        }
-      }
-    },
-    "File no longer present": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "File no longer present"
-          }
-        }
-      }
-    },
-    "Files": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Files"
-          }
-        }
-      }
-    },
-    "Files kept": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Files kept"
-          }
-        }
-      }
-    },
-    "LaTeX media": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LaTeX media"
-          }
-        }
-      }
-    },
-    "Last checked": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last checked"
           }
         }
       }
@@ -191,46 +21,6 @@
         }
       }
     },
-    "Meguri checks about once a week while this collection is open and idle. Scheduled checks only report results. Files move to Trash only when you confirm.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Meguri checks about once a week while this collection is open and idle. Scheduled checks only report results. Files move to Trash only when you confirm."
-          }
-        }
-      }
-    },
-    "Missing files": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Missing files"
-          }
-        }
-      }
-    },
-    "Missing media is referenced by your cards but is not available on this device. Check sync or restore a copy of the file.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Missing media is referenced by your cards but is not available on this device. Check sync or restore a copy of the file."
-          }
-        }
-      }
-    },
-    "Move Unused Media to Trash?": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Move Unused Media to Trash?"
-          }
-        }
-      }
-    },
     "Move to Trash": {
       "localizations": {
         "en": {
@@ -241,202 +31,12 @@
         }
       }
     },
-    "Move to Trash…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Move to Trash…"
-          }
-        }
-      }
-    },
-    "Moved to Trash: %lld": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Moved to Trash: %lld"
-          }
-        }
-      }
-    },
-    "Moving files to Trash…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Moving files to Trash…"
-          }
-        }
-      }
-    },
-    "Pending sync or download": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pending sync or download"
-          }
-        }
-      }
-    },
-    "Possible dynamic reference": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Possible dynamic reference"
-          }
-        }
-      }
-    },
-    "Proposed files: %lld. Meguri checks each file again, keeps newly referenced or pending files, and saves a safety backup. You can restore moved files from Recoverable Trash.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Proposed files: %lld. Meguri checks each file again, keeps newly referenced or pending files, and saves a safety backup. You can restore moved files from Recoverable Trash."
-          }
-        }
-      }
-    },
-    "Recoverable Trash": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recoverable Trash"
-          }
-        }
-      }
-    },
-    "Referenced by a card or template": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Referenced by a card or template"
-          }
-        }
-      }
-    },
-    "Restore Media from Trash?": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restore Media from Trash?"
-          }
-        }
-      }
-    },
-    "Restore all recoverable media. Meguri keeps existing files. If a name conflicts, the restored file gets a different name.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restore all recoverable media. Meguri keeps existing files. If a name conflicts, the restored file gets a different name."
-          }
-        }
-      }
-    },
-    "Restore did not finish. Check Recoverable Trash and try again. Files already restored are kept.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restore did not finish. Check Recoverable Trash and try again. Files already restored are kept."
-          }
-        }
-      }
-    },
-    "Restore finished. Check Media again to refresh the report.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restore finished. Check Media again to refresh the report."
-          }
-        }
-      }
-    },
-    "Restoring media…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restoring media…"
-          }
-        }
-      }
-    },
-    "Some files may not have moved. Check Recoverable Trash, then check media again before retrying.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Some files may not have moved. Check Recoverable Trash, then check media again before retrying."
-          }
-        }
-      }
-    },
-    "Static media": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Static media"
-          }
-        }
-      }
-    },
-    "Stopped. Files already moved remain in recoverable Trash.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stopped. Files already moved remain in recoverable Trash."
-          }
-        }
-      }
-    },
-    "This report has changed. Check Media again before moving files.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This report has changed. Check Media again before moving files."
-          }
-        }
-      }
-    },
     "Unsupported file or folder": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Unsupported file or folder"
-          }
-        }
-      }
-    },
-    "Unused files": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unused files"
-          }
-        }
-      }
-    },
-    "Unused: %lld · Missing: %lld": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unused: %lld · Missing: %lld"
           }
         }
       }
@@ -2135,6 +1735,720 @@
           "stringUnit": {
             "state": "translated",
             "value": "Meguri backs up the current collection first. Media files are kept. The restored collection stays on this device."
+          }
+        }
+      }
+    },
+    "A card or template uses this file": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A card or template uses this file"
+          }
+        }
+      }
+    },
+    "A template may use other files, so Meguri keeps files it is not sure about.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A template may use other files, so Meguri keeps files it is not sure about."
+          }
+        }
+      }
+    },
+    "A template may use this file": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A template may use this file"
+          }
+        }
+      }
+    },
+    "An attachment is still being added": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An attachment is still being added"
+          }
+        }
+      }
+    },
+    "Before Meguri moves the files, it saves a backup and checks each file again. You can restore them from Media Trash.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before Meguri moves the files, it saves a backup and checks each file again. You can restore them from Media Trash."
+          }
+        }
+      }
+    },
+    "Cards use these files, but they are not on this device.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cards use these files, but they are not on this device."
+          }
+        }
+      }
+    },
+    "Check Now": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check Now"
+          }
+        }
+      }
+    },
+    "Check again before you move files.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check again before you move files."
+          }
+        }
+      }
+    },
+    "Check again before you try to move files again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check again before you try to move files again."
+          }
+        }
+      }
+    },
+    "Check again to see the results.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check again to see the results."
+          }
+        }
+      }
+    },
+    "Check again to update the results.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check again to update the results."
+          }
+        }
+      }
+    },
+    "Checked %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checked %@"
+          }
+        }
+      }
+    },
+    "Checking media files…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking media files…"
+          }
+        }
+      }
+    },
+    "Couldn’t check media": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t check media"
+          }
+        }
+      }
+    },
+    "Couldn’t read": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t read"
+          }
+        }
+      }
+    },
+    "Files in Media Trash": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files in Media Trash"
+          }
+        }
+      }
+    },
+    "Files restored": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files restored"
+          }
+        }
+      }
+    },
+    "Finds files that no card uses, and files that cards need but this device does not have.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finds files that no card uses, and files that cards need but this device does not have."
+          }
+        }
+      }
+    },
+    "If a file with the same name exists, the restored file gets a new name.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If a file with the same name exists, the restored file gets a new name."
+          }
+        }
+      }
+    },
+    "Kept Files": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kept Files"
+          }
+        }
+      }
+    },
+    "Kept for Safety": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kept for Safety"
+          }
+        }
+      }
+    },
+    "LaTeX image": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LaTeX image"
+          }
+        }
+      }
+    },
+    "Media Files": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Media Files"
+          }
+        }
+      }
+    },
+    "Media Trash": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Media Trash"
+          }
+        }
+      }
+    },
+    "Meguri also checks about once a week while it is open and idle. A check changes nothing.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meguri also checks about once a week while it is open and idle. A check changes nothing."
+          }
+        }
+      }
+    },
+    "Meguri keeps files in Media Trash so you can restore them.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meguri keeps files in Media Trash so you can restore them."
+          }
+        }
+      }
+    },
+    "Meguri saved a backup first.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meguri saved a backup first."
+          }
+        }
+      }
+    },
+    "Missing Files": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missing Files"
+          }
+        }
+      }
+    },
+    "Moving files to Media Trash…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moving files to Media Trash…"
+          }
+        }
+      }
+    },
+    "No problems found": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No problems found"
+          }
+        }
+      }
+    },
+    "None": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None"
+          }
+        }
+      }
+    },
+    "Not checked yet": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not checked yet"
+          }
+        }
+      }
+    },
+    "Restore All": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore All"
+          }
+        }
+      }
+    },
+    "Review": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review"
+          }
+        }
+      }
+    },
+    "Review Unused Files": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review Unused Files"
+          }
+        }
+      }
+    },
+    "Show": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show"
+          }
+        }
+      }
+    },
+    "Show Kept Files": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Kept Files"
+          }
+        }
+      }
+    },
+    "Show Missing Files": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Missing Files"
+          }
+        }
+      }
+    },
+    "Some files may not have moved": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some files may not have moved"
+          }
+        }
+      }
+    },
+    "Static file for templates": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Static file for templates"
+          }
+        }
+      }
+    },
+    "Stopped. Files already moved stay in Media Trash.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopped. Files already moved stay in Media Trash."
+          }
+        }
+      }
+    },
+    "Sync to download them, or add the files to their notes again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync to download them, or add the files to their notes again."
+          }
+        }
+      }
+    },
+    "The file changed after the check": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file changed after the check"
+          }
+        }
+      }
+    },
+    "The file is no longer there": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file is no longer there"
+          }
+        }
+      }
+    },
+    "The name matches more than one file": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The name matches more than one file"
+          }
+        }
+      }
+    },
+    "These results are out of date": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These results are out of date"
+          }
+        }
+      }
+    },
+    "Try again when study, editing and sync are finished.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again when study, editing and sync are finished."
+          }
+        }
+      }
+    },
+    "Unknown": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unknown"
+          }
+        }
+      }
+    },
+    "Unused Files": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unused Files"
+          }
+        }
+      }
+    },
+    "Waiting for sync or download": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for sync or download"
+          }
+        }
+      }
+    },
+    "You can check when study, editing and sync are finished.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can check when study, editing and sync are finished."
+          }
+        }
+      }
+    },
+    "%@ · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · %@"
+          }
+        }
+      }
+    },
+    "Meguri kept %lld files.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Meguri kept %lld file."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Meguri kept %lld files."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "No card or template uses these %lld files.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "No card or template uses this file."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "No card or template uses these %lld files."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Restore %lld Files?": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Restore %lld File?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Restore %lld Files?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld missing files": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld missing file"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld missing files"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld unused files": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld unused file"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld unused files"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld files moved to Media Trash": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld file moved to Media Trash"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld files moved to Media Trash"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld files · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$#@files@ · %2$@"
+          },
+          "substitutions": {
+            "files": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg file"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg files"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Refresh": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh"
+          }
+        }
+      }
+    },
+    "Meguri keeps these files for safety.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meguri keeps these files for safety."
+          }
+        }
+      }
+    },
+    "Restore did not finish. Files already restored stay.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore did not finish. Files already restored stay."
           }
         }
       }

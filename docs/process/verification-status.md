@@ -1,5 +1,16 @@
 # Verification status
 
+**2026-12-06 PR #308 Media settings redesign:** Settings → Collection →
+Media now shows the result first, with Media Files and Media Trash groups and
+sheets for file lists. The media UI suite passed 3/3 on iPhone
+(`ui-test/20261206T164612Z-87880`) and on the Mac
+(`ui-test/20261206T165028Z-98636`), both on clean `ae2ba70`. It covers light
+and dark appearance, the largest text size, the move confirmation, and restore.
+An agent review, two Codex cleanroom reviews (`cleanroom/20261206T145921Z-69676`,
+`cleanroom/20261206T163607Z-44974`) and CodeRabbit found issues, and all are
+fixed or verified. The iPad and the opened Duo were not run. The model is
+unchanged, so its Swift tests were not rerun.
+
 **2026-12-06 PR #309 Browse scroll read-ahead:** The Mac Browse table
 reports the rows it shows as it scrolls. The model reads three pages ahead
 in the direction of the scroll. 69 Browse model tests passed

@@ -423,20 +423,30 @@ activate or change C2's deferred registration and repair workflow.
    ordering. A note or template reattached since inspection always keeps its
    file. Stale reports return the user to Check Media.
 4. **Confirmed trash.** Only an explicit Move to Trash confirmation submits
-   `trash_unused` with the sealed report. State the candidate count, fresh safety
-   backup, per-file revalidation and recoverable trash. Preserve the existing
+   `trash_unused` with the sealed report. The Unused Files sheet is that
+   confirmation: it lists the candidates and held files and states the candidate
+   count, fresh safety backup, per-file revalidation and recoverable trash. Preserve the existing
    backup refusal and journal rules (C14, C24). Display moved and skipped results,
    including partial cancellation/failure; earlier moves remain recoverable.
    Consume the UI report after a move attempt and require another inspection
    before a further move. Refresh trash status separately: this may recover
    receipts and is never part of scheduled inspection.
-5. **Restore.** Recoverable Trash offers a separate status read and confirmed
-   Restore of all recoverable entries via `restore_media_trash`. Keep existing
+5. **Restore.** Media Trash reads its status separately from inspection, when the
+   section appears and again once Meguri is free, with Try Again after a failed
+   read; it offers a confirmed Restore All of every recoverable entry via
+   `restore_media_trash`. Keep existing
    collision-safe restore behavior and show the remaining count or an actionable
    error. Partial work stays recoverable. A restore invalidates the displayed
    detection report; Check Media reads it again. No scheduled operation moves,
    restores or permanently deletes files, and U4 offers no Empty Trash action.
-6. **Evidence.** Focused engine safety tests remain in `media_ops`; FFI and
+6. **Layout (owner-approved redesign, 2026-12-06).** Two groups in Settings →
+   Collection. Media Files opens with a status row: what the last check found or
+   why it cannot run, when it ran, and Check Now (Cancel while working). Unused,
+   Missing and Kept Files rows appear only when they have files, and open a sheet
+   with the names; the form holds no file list and no destructive action. Media
+   Trash shows its file count and size and Restore All. On the Mac each action is
+   a trailing button; on touch it is a plain button row (N15.1).
+7. **Evidence.** Focused engine safety tests remain in `media_ops`; FFI and
    Swift bridge tests cover the job/result mapping and sealed report freshness.
    Model tests cover cadence, idle postponement, cancellation/replacement,
    persisted collection identity and partial outcomes. Native synthetic routes
