@@ -1,16 +1,19 @@
 import Foundation
 import XCTest
 #if os(iOS)
+import UIKit
 
-/// N20.1, N20.3 and D18 on touch: the tab layout's Search with its create row,
+/// N20.1, N20.3, N32 and D18 on touch: the inline search with its create row,
 /// New Subdeck with its preset parent, and the iPad sidebar's search.
 @MainActor
 final class DeckSearchTouchUITests: XCTestCase {
     func testTabLayoutSearchCreatesADeckThroughTheNewDeckForm() throws {
         let app = try launch(sizeClass: "compact")
         let name = "QZTouch" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(6)
-        let search = element(app, "home.collection.search")
+        let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 20))
+        XCTAssertTrue(search.isHittable, "The inline search is visible without a toolbar action")
+        XCTAssertFalse(element(app, "home.collection.search").exists)
         search.tap()
         app.typeText(name)
         let create = element(app, "home.deckSearch.create")
@@ -26,6 +29,36 @@ final class DeckSearchTouchUITests: XCTestCase {
         let title = element(app, "home.deck.title")
         XCTAssertTrue(title.waitForExistence(timeout: 10), "The created deck's page opens")
         XCTAssertEqual(title.label, name)
+    }
+
+    func testInlineSearchFindsAKnownDeckAndBrowseStillOpens() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Browse's tab is offered on iPhone and Duo") }
+        let app = try launch(sizeClass: "compact")
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        XCTAssertTrue(search.isHittable)
+        XCTAssertFalse(element(app, "home.collection.search").exists)
+        capture(app, "decks-inline-search")
+        search.tap()
+        search.typeText("Cards")
+        let result = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@",
+            "home.deckSearch.deck.", "Local Review › Cards")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        let resultID = result.identifier
+        result.tap()
+        XCTAssertTrue(element(app, "home.deck.page." + resultID.dropFirst("home.deckSearch.deck.".count))
+            .waitForExistence(timeout: 10))
+        let browse = app.tabBars.buttons["Browse"].firstMatch
+        XCTAssertTrue(browse.waitForExistence(timeout: 10))
+        browse.tap()
+        XCTAssertTrue(element(app, "browse.touch.filterBar").waitForExistence(timeout: 15))
+    }
+
+    private func capture(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     func testNewSubdeckStartsInsideTheDeckItCameFrom() throws {

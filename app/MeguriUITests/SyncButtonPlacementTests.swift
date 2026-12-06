@@ -3,7 +3,7 @@ import XCTest
 
 /// `sync/status-strings` T22.3 and native-interface-contract N23.6, on the iPhone (and the
 /// folded Duo, which runs the same compact layout): the sync button is the first item of the
-/// trailing group with search and Add on the deck list and a deck page, at the top and after
+/// trailing group with Add on the deck list and a deck page, at the top and after
 /// scrolling to the bottom; no bottom bar or empty item appears; a tap syncs without opening
 /// anything in the ordinary states and opens the panel when the state needs the person.
 /// Over the generated typical recipe, with the status drawn by `-MeguriSyncRender`.
@@ -13,15 +13,16 @@ final class SyncButtonPlacementTests: XCTestCase {
         let app = try launch(state: "meguriConnected")
         let sync = app.buttons["sync.status.button"]
         XCTAssertTrue(sync.waitForExistence(timeout: 30), "Stage the generated typical-1 fixture in the VM")
-        let search = app.buttons["home.collection.search"]
+        XCTAssertFalse(app.buttons["home.collection.search"].exists, "Deck search stays in the inline field")
+        XCTAssertTrue(app.searchFields.firstMatch.isHittable)
         let add = app.buttons["home.collection.add"]
-        try assertGroup([sync, search, add], "the deck list at the top")
+        try assertGroup([sync, add], "the deck list at the top")
         assertNoBottomBarOrEmptyItem(app, "the deck list at the top")
 
         app.windows.firstMatch.swipeUp()
         app.windows.firstMatch.swipeUp()
         XCTAssertTrue(sync.waitForExistence(timeout: 5))
-        try assertGroup([sync, search, add], "the deck list scrolled to the bottom")
+        try assertGroup([sync, add], "the deck list scrolled to the bottom")
         assertNoBottomBarOrEmptyItem(app, "the deck list scrolled to the bottom")
 
         app.windows.firstMatch.swipeDown()

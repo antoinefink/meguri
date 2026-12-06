@@ -1659,3 +1659,32 @@ Antoine chose layout A of the 2026-11-30 design draft: one medium widget on iPho
 - Accented and vibrant rendering modes draw everything in the mode's foreground colour by opacity (empty 0.14; levels 0.35, 0.55, 0.78, 1), so no step relies on hue. Exception to N1's system-defaults rule: these opacities are Meguri's, because the system has no graded scale for a monochrome heatmap.
 - State messages ("No reviews yet", "Open Meguri to get started") are one centred line, subheadline semibold, primary label colour.
 - A tap opens Home. VoiceOver reads one element, "Review activity", with the streak, today's reviews and the longest streak, or the message, as its value.
+
+## N32. Duo review controls, Decks search and stable editing (2026-12-06)
+
+Owner-directed, plan `2026-12-06-001`, U2 (R3, R5, R6). This supersedes the
+fold-specific answer layouts in N13.3 and N16.3, the toolbar Search in N14.2
+and N26.4, and N26.6's description of search only beside Today.
+
+- Touch review uses one centred row of four equal-width rating buttons with
+  equal gaps, including across the opened Duo's crease. The group keeps the
+  normal readable maximum width. Show Answer stays centred and two ratings
+  wide. At accessibility text sizes the ratings stack in one column and Show
+  Answer takes that column's width. Reserve the same bottom region before and
+  after reveal. Keep card content alignment and user-authored styling.
+- This is an explicit exception to R9's fold avoidance for the review answer
+  controls. Browse and other fold-aware components keep their own contracts.
+- The root Decks list always shows its native inline search field wherever
+  deck search was available. There is no separate toolbar Search button.
+  Sync and Add keep their order; Browse remains its own tab.
+- The tab shell measures tall/wide posture using its owning window's bounds,
+  independently of keyboard avoidance. Rotation and window resizing still
+  adapt the layout. Showing a keyboard must keep the navigation stack, title,
+  draft and focused field stable, starting with first focus on a clean draft.
+  Keep normal keyboard avoidance, validation, Save and explicit discard guards.
+- Verify with synthetic review and Deck Options fixtures, including first
+  numeric focus before any dirty transition, continued multi-digit entry,
+  invalid input, save/reopen and a separate Keep Editing/Discard journey.
+  Capture question and answer controls, inline search and the focused form in
+  light/dark and accessible text. Synthetic window geometry does not prove
+  real Duo keyboard or crease behavior; record that remaining device check.

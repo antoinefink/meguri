@@ -8,6 +8,82 @@ import XCTest
 /// section page, a choice list at compact width and its menu at regular width,
 /// the scope menu, the save-unavailable row, Save and Cancel.
 @MainActor final class DeckOptionsTouchUITests: XCTestCase {
+    /// Begin on a clean draft: keyboard presentation alone used to change the
+    /// nearly square Duo's measured posture, before even the first dirty edit.
+    func testFirstNumericFocusKeepsTheCleanFormThenValidatesAndSaves() throws {
+        let app = try launch(sizeClass: nil)
+        defer { app.terminate() }
+        let deck = try openDeckOptions(app)
+        let save = element(app, "deckOptions.options.save")
+        let field = try visible("deckOptions.options.option.newPerDay", app: app)
+        let original = try XCTUnwrap(field.value as? String)
+        XCTAssertFalse(save.isEnabled)
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.value as? String, original, "First focus must keep the clean draft")
+        XCTAssertFalse(save.isEnabled, "Opening the keyboard must not dirty the draft")
+        XCTAssertFalse(element(app, "deckOptions.options.cancel").exists)
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: original.count) + "3")
+        XCTAssertTrue(waitForValue(field, "3"))
+        // No second tap: entering the dirty state must keep the same field focused.
+        field.typeText("7")
+        XCTAssertTrue(waitForValue(field, "37"))
+        XCTAssertTrue(save.isEnabled)
+        capture(app, "deck-options-first-numeric-edit")
+        try replace("deckOptions.options.option.newPerDay", with: "10000", app: app)
+        try tap("deckOptions.options.option.reviewsPerDay", app: app)
+        XCTAssertTrue(element(app, "deckOptions.options.saveBlocked").waitForExistence(timeout: 10))
+        XCTAssertFalse(save.isEnabled)
+        try replace("deckOptions.options.option.newPerDay", with: "37", app: app)
+        XCTAssertTrue(wait { save.isEnabled })
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 20))
+        XCTAssertTrue(element(app, "home.deck.page." + deck).waitForExistence(timeout: 15))
+        _ = try openDeckOptions(app, deck: deck)
+        XCTAssertTrue(waitForValue(element(app, "deckOptions.options.option.newPerDay"), "37"))
+        XCTAssertFalse(element(app, "deckOptions.options.save").isEnabled)
+    }
+
+    func testNumericDraftKeepEditingAndDiscardRemainExplicit() throws {
+        let app = try launch(sizeClass: nil)
+        defer { app.terminate() }
+        let deck = try openDeckOptions(app)
+        let fieldID = "deckOptions.options.option.newPerDay"
+        let original = try XCTUnwrap(element(app, fieldID).value as? String)
+        let edited = original == "38" ? "39" : "38"
+        try replace(fieldID, with: edited, app: app)
+        try tap("deckOptions.options.cancel", app: app)
+        let confirmation = app.staticTexts["Discard changes?"].firstMatch
+        let discard = app.buttons["Discard"].firstMatch
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 10))
+        XCTAssertTrue(discard.waitForExistence(timeout: 10))
+        XCTAssertTrue(discard.isHittable)
+        let keep = app.buttons["Keep Editing"].firstMatch
+        if keep.exists {
+            XCTAssertTrue(keep.isHittable)
+            keep.tap()
+        } else {
+            // iOS 27.2's native popover omits the .cancel role button and
+            // provides its own dismissal region instead.
+            let dismiss = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier == %@ AND label == %@", "PopoverDismissRegion", "dismiss popup")).firstMatch
+            XCTAssertTrue(dismiss.waitForExistence(timeout: 10))
+            XCTAssertTrue(dismiss.isHittable)
+            dismiss.tap()
+        }
+        XCTAssertTrue(discard.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(waitForValue(element(app, fieldID), edited), "Dismissing the confirmation must keep the draft")
+        XCTAssertTrue(element(app, "deckOptions.options.save").isEnabled)
+        try tap("deckOptions.options.cancel", app: app)
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 10))
+        XCTAssertTrue(discard.waitForExistence(timeout: 10))
+        XCTAssertTrue(discard.isHittable)
+        discard.tap()
+        XCTAssertTrue(element(app, "deckOptions.options.save").waitForNonExistence(timeout: 15))
+        _ = try openDeckOptions(app, deck: deck)
+        XCTAssertTrue(waitForValue(element(app, fieldID), original), "Discard must leave the saved value intact")
+    }
+
     /// Compact on iPhone and iPad: a choice setting pushes its list.
     func testCompactChoiceListScopeMenuAndSave() throws {
         let app = try launch(sizeClass: "compact")
@@ -268,7 +344,7 @@ import XCTest
         _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 5)
     }
 
-    private func launch(sizeClass: String, extra: [String] = []) throws -> XCUIApplication {
+    private func launch(sizeClass: String?, extra: [String] = []) throws -> XCUIApplication {
         #if !targetEnvironment(simulator)
         throw XCTSkip("MG stages the generated recipe in the simulator VM")
         #endif
@@ -278,7 +354,7 @@ import XCTest
         let app = XCUIApplication()
         app.launchArguments = MeguriLaunch(fixture: build.repositoryRoot.appending(path: "build/fixtures/recipes/filtered-study-1"),
             now: "2030-01-15T10:00:00+01:00", timeZone: "Europe/Paris", locale: "en_US", animations: false,
-            extra: ["-MeguriSizeClass", sizeClass] + extra).arguments
+            extra: (sizeClass.map { ["-MeguriSizeClass", $0] } ?? []) + extra).arguments
         app.launch()
         XCTAssertTrue(element(app, "home.collection.add").waitForExistence(timeout: 25))
         return app
