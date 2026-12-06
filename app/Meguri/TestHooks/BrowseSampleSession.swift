@@ -236,6 +236,10 @@ extension TestHooks {
     /// synthesized input: `<bundle id>.testhooks.browseScroll` jumps the
     /// table `rows` rows a frame for `seconds`, the way a fast scroll
     /// brings rows in, then answers `<bundle id>.testhooks.browseScrolled`.
+    /// `<bundle id>.testhooks.browseScrollLive` (the Mac) moves the table's
+    /// clip view `pointsPerFrame` a frame instead, as a fast trackpad scroll does,
+    /// so SwiftUI learns of it from AppKit, not from a scroll it asked for.
+    /// Both count the frames that drew a row on screen before it was read.
     @MainActor final class BrowseScrollDriver: NSObject {
         static let shared = BrowseScrollDriver()
         /// The Browse whose table scrolls: a route's sample, or the real collection's.
@@ -246,6 +250,7 @@ extension TestHooks {
 
         static let rowsPerFrame = 40
         static let frames = 240
+        static let pointsPerFrame: CGFloat = 600
 
         func listen() {
             guard !listening else { return }
@@ -253,6 +258,9 @@ extension TestHooks {
             #if os(macOS)
             DistributedNotificationCenter.default().addObserver(
                 self, selector: #selector(received), name: Notification.Name(Self.name("browseScroll")), object: nil,
+                suspensionBehavior: .deliverImmediately)
+            DistributedNotificationCenter.default().addObserver(
+                self, selector: #selector(receivedLive), name: Notification.Name(Self.name("browseScrollLive")), object: nil,
                 suspensionBehavior: .deliverImmediately)
             #endif
         }
@@ -284,6 +292,51 @@ extension TestHooks {
                 #endif
             }
         }
+
+        #if os(macOS)
+        @objc private func receivedLive() {
+            guard running == nil, let model = model ?? collection?() else { return }
+            running = Task { @MainActor in
+                let results = model.results
+                var blank = 0
+                for _ in 0..<Self.frames {
+                    guard let table = Self.table(rows: results.list?.count ?? 0), let scrollView = table.enclosingScrollView else {
+                        blank += 1
+                        try? await Task.sleep(for: .milliseconds(16))
+                        continue
+                    }
+                    let clip = scrollView.contentView
+                    let bottom = (clip.documentView?.frame.height ?? 0) - clip.bounds.height
+                    // Back to the top at the end of the list, as the jumps wrap around.
+                    let y = clip.bounds.origin.y + Self.pointsPerFrame > bottom ? 0 : clip.bounds.origin.y + Self.pointsPerFrame
+                    clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
+                    scrollView.reflectScrolledClipView(clip)
+                    try? await Task.sleep(for: .milliseconds(16))
+                    let shown = table.rows(in: table.convert(clip.documentVisibleRect, from: clip.documentView ?? table))
+                    if (shown.location..<(shown.location + shown.length)).contains(where: { results.row(at: $0) == nil }) {
+                        blank += 1
+                    }
+                }
+                if let clip = Self.table(rows: results.list?.count ?? 0)?.enclosingScrollView?.contentView {
+                    clip.scroll(to: .zero)
+                }
+                running = nil
+                DistributedNotificationCenter.default().postNotificationName(
+                    Notification.Name(Self.name("browseScrolled")), object: "live blank=\(blank) frames=\(Self.frames)",
+                    userInfo: nil, deliverImmediately: true)
+            }
+        }
+
+        /// Browse's results table: the table view with a column header and the list's rows.
+        private static func table(rows: Int) -> NSTableView? {
+            func find(_ view: NSView) -> NSTableView? {
+                if let table = view as? NSTableView, table.headerView != nil, table.numberOfRows == rows, rows > 0 { return table }
+                for subview in view.subviews { if let found = find(subview) { return found } }
+                return nil
+            }
+            return NSApp.windows.lazy.compactMap { $0.contentView.flatMap(find) }.first
+        }
+        #endif
     }
 }
 #endif
