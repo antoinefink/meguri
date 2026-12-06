@@ -16,10 +16,6 @@ struct ReviewLifecycle: ViewModifier {
             #if os(macOS)
             .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in collection?.systemTimeChanged() }
             .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in collection?.systemTimeChanged() }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in collection?.setApplicationActive(false) }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in collection?.setApplicationActive(!NSApp.isHidden) }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didHideNotification)) { _ in collection?.setApplicationActive(false) }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didUnhideNotification)) { _ in collection?.setApplicationActive(NSApp.isActive && !NSApp.isHidden) }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification)) { note in
                 if isReviewWindow(note) { collection?.setReviewWindowVisible(false) }
             }

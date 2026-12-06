@@ -431,6 +431,10 @@ fn indexed_pending_batches_use_stamp_order_and_awaiting_has_its_own_index() {
             "SELECT name FROM media WHERE sync_state=3 ORDER BY case_key,name",
             "media_download",
         ),
+        (
+            "SELECT EXISTS(SELECT 1 FROM media WHERE case_key='waiting.png' AND (dirty=1 OR pending_download=1 OR sync_state IN (2,3) OR live=0))",
+            "media_held_case",
+        ),
     ] {
         let plan = db
             .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))

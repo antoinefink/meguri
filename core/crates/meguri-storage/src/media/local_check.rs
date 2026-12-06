@@ -1,7 +1,7 @@
 //! Report-only inspection. Unlike registration, this never repairs names,
 //! recovers receipts, updates facts, or advances a feed/scan marker.
 use super::{MediaEntry, MediaError, MediaStore, MediaSyncState, Result, case_fold::*, folder, journal_db};
-use std::{collections::BTreeMap, fs, os::unix::fs::MetadataExt};
+use std::{collections::{BTreeMap, BTreeSet}, fs, os::unix::fs::MetadataExt};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalMediaHold {
@@ -27,6 +27,9 @@ pub struct LocalMediaFile {
 pub struct LocalMediaInspection {
     pub files: Vec<LocalMediaFile>,
     pub held: Vec<(String, LocalMediaHold)>,
+    /// Exact disk names skipped from candidate hashing because the caller
+    /// already protects them (referenced, static, LaTeX, dynamic or attached).
+    pub skipped: Vec<String>,
     /// Exact disk spellings (including unsupported entries) and outstanding
     /// download names. Both are excluded from missing-note media.
     pub present: Vec<String>,
@@ -94,17 +97,41 @@ impl MediaStore {
     }
 
     pub fn inspect_local_media(&self, keep_going: &mut dyn FnMut() -> bool) -> Result<LocalMediaInspection> {
+        self.inspect_local_media_candidates(keep_going, &|_| true)
+    }
+
+    /// Inspect local media without locking the journal during per-file checks
+    /// or hashing files the caller already protects (`needs_evidence == false`).
+    pub fn inspect_local_media_candidates(
+        &self,
+        keep_going: &mut dyn FnMut() -> bool,
+        needs_evidence: &dyn Fn(&str) -> bool,
+    ) -> Result<LocalMediaInspection> {
         // import_db is deliberately used instead of db: reads must not replay
         // pending removal receipts. Their existence instead holds every move.
-        let (entries, downloads, journal) = {
+        let (entries, downloads, journal, staged, has_removal_intents) = {
             let db = self.import_db()?;
             let journal = journal_version(&db)?;
             let entries = journal_db::entries(&db)?.into_iter().map(|e| (e.name.clone(), e)).collect::<BTreeMap<_, _>>();
             let downloads = db.prepare("SELECT name FROM media_downloads ORDER BY name")?
                 .query_map([], |r| r.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+            let staged: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM staged_ops)", [], |r| r.get(0))?;
+            let has_removal_intents = !self.inner.removal_intents.lock()
+                .map_err(|_| MediaError::Database("media receipts poisoned".into()))?
+                .is_empty();
             if journal_version(&db)? != journal { return Err(MediaError::NameTaken); }
-            (entries, downloads, journal)
+            (entries, downloads, journal, staged, has_removal_intents)
         };
+        let pending_cases: BTreeSet<String> = entries
+            .values()
+            .filter(|e| {
+                e.dirty
+                    || e.pending_download
+                    || matches!(e.sync_state, MediaSyncState::Awaiting | MediaSyncState::Deleted)
+                    || !e.live
+            })
+            .map(|e| case_key(&e.name))
+            .collect();
         let directory = fs::symlink_metadata(self.media_dir())?;
         if !directory.is_dir() || directory.file_type().is_symlink() { return Err(MediaError::InvalidName); }
         let mut report = LocalMediaInspection::default();
@@ -121,9 +148,10 @@ impl MediaStore {
         // Download intents describe expected bytes even when no directory
         // entry exists. They are pending, never missing-note media.
         let pending = entries.values().filter(|e| e.pending_download || e.sync_state == MediaSyncState::Awaiting)
-            .map(|e| e.name.clone()).chain(downloads).collect::<std::collections::BTreeSet<_>>();
+            .map(|e| e.name.clone()).chain(downloads).collect::<BTreeSet<_>>();
+        let mut present_cases: BTreeSet<String> = cases.keys().cloned().collect();
         for name in pending {
-            if !report.present.iter().any(|disk| case_key(disk) == case_key(&name)) {
+            if present_cases.insert(case_key(&name)) {
                 report.held.push((name.clone(), LocalMediaHold::Pending));
                 report.present.push(name);
             }
@@ -137,10 +165,11 @@ impl MediaStore {
             };
             if ignored(name) { continue; }
             let metadata = fs::symlink_metadata(item.path())?;
+            let key = case_key(name);
             let hold = if !normalized(name) || meguri_text::normalize::nfc(name) != name
                 || !metadata.is_file() || metadata.nlink() != 1 || !(1..=104_857_600).contains(&metadata.len()) {
                 Some(LocalMediaHold::Unsupported)
-            } else if cases.get(&case_key(name)).copied().unwrap_or(0) != 1 {
+            } else if cases.get(&key).copied().unwrap_or(0) != 1 {
                 Some(LocalMediaHold::Ambiguous)
             } else if !entries.contains_key(name) {
                 Some(LocalMediaHold::Pending)
@@ -150,14 +179,26 @@ impl MediaStore {
                 continue;
             }
             let entry = entries[name].clone();
+            if !entry.live || entry.sha1.is_none() || entry.size != metadata.len()
+                || entry.mtime_secs != metadata.mtime()
+                || i64::from(entry.mtime_nanos) != metadata.mtime_nsec() {
+                report.held.push((name.into(), LocalMediaHold::Changed));
+                continue;
+            }
+            if staged || has_removal_intents || pending_cases.contains(&key)
+                || entry.dirty || entry.pending_download
+                || matches!(entry.sync_state, MediaSyncState::Awaiting | MediaSyncState::Deleted) {
+                report.held.push((name.into(), LocalMediaHold::Pending));
+                continue;
+            }
+            if !needs_evidence(name) {
+                report.skipped.push(name.into());
+                continue;
+            }
             let mut file = LocalMediaFile {
                 name: name.into(), sha1: entry.sha1.clone().unwrap_or_default(), size: metadata.len(),
                 entry, metadata, directory: (directory.dev(), directory.ino()),
             };
-            if let Some(reason) = self.local_media_status_locked(&*self.import_db()?, &file, false)? {
-                report.held.push((name.into(), reason));
-                continue;
-            }
             // Hash away from the journal and collection writer. Check the
             // exact inode/stamps again after hashing and at the final move.
             meguri_model::faultpoint!("media.local_check.before_hash")?;
@@ -167,10 +208,19 @@ impl MediaStore {
                 continue;
             }
             file.sha1 = hash;
-            if let Some(reason) = self.local_media_status_locked(&*self.import_db()?, &file, false)? {
-                report.held.push((name.into(), reason));
-            } else {
-                report.files.push(file);
+            let current_dir = fs::symlink_metadata(self.media_dir())?;
+            if !current_dir.is_dir() || current_dir.file_type().is_symlink()
+                || (current_dir.dev(), current_dir.ino()) != file.directory {
+                report.held.push((name.into(), LocalMediaHold::Changed));
+                continue;
+            }
+            match folder::regular(&item.path())? {
+                None => report.held.push((name.into(), LocalMediaHold::Gone)),
+                Some(current) if !same_file(&file.metadata, &current)
+                    || (current.ctime(), current.ctime_nsec()) != (file.metadata.ctime(), file.metadata.ctime_nsec()) => {
+                    report.held.push((name.into(), LocalMediaHold::Changed));
+                }
+                Some(_) => report.files.push(file),
             }
         }
         if !keep_going() { return Err(MediaError::Cancelled); }
@@ -179,8 +229,11 @@ impl MediaStore {
         Ok(report)
     }
 
-    /// Keep publication serialized with journal mutations. This performs no
-    /// hashing, registration, recovery or persisted writes.
+    /// Keep publication serialized with journal mutations without per-file SQLite
+    /// scans or hashing. The journal version, directory stamp, stage table and
+    /// removal intents are checked once; only unused candidate files in
+    /// `report.files` have their inode and timestamps re-statted to reject
+    /// in-place external edits before publication.
     pub fn with_current_local_inspection<T>(&self, report: &LocalMediaInspection, publish: impl FnOnce() -> T) -> Result<T> {
         let db = self.import_db()?;
         let seal = report.seal.as_ref().ok_or(MediaError::NameTaken)?;
@@ -188,14 +241,27 @@ impl MediaStore {
             || !same_directory(&seal.directory, &fs::symlink_metadata(self.media_dir())?) {
             return Err(MediaError::NameTaken);
         }
-        for file in &report.files {
-            if self.local_media_status_locked(&db, file, false)?.is_some() {
+        if !report.files.is_empty() {
+            let staged: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM staged_ops)", [], |r| r.get(0))?;
+            let removing = !self.inner.removal_intents.lock()
+                .map_err(|_| MediaError::Database("media receipts poisoned".into()))?
+                .is_empty();
+            if staged || removing {
                 return Err(MediaError::NameTaken);
             }
-        }
-        if journal_version(&db)? != seal.journal
-            || !same_directory(&seal.directory, &fs::symlink_metadata(self.media_dir())?) {
-            return Err(MediaError::NameTaken);
+            for file in &report.files {
+                let Some(current) = folder::regular(&self.media_dir().join(&file.name))? else {
+                    return Err(MediaError::NameTaken);
+                };
+                if !same_file(&file.metadata, &current)
+                    || (current.ctime(), current.ctime_nsec()) != (file.metadata.ctime(), file.metadata.ctime_nsec()) {
+                    return Err(MediaError::NameTaken);
+                }
+            }
+            if journal_version(&db)? != seal.journal
+                || !same_directory(&seal.directory, &fs::symlink_metadata(self.media_dir())?) {
+                return Err(MediaError::NameTaken);
+            }
         }
         Ok(publish())
     }
