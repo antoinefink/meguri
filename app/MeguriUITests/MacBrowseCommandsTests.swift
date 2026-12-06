@@ -51,13 +51,13 @@ final class MacBrowseCommandsTests: XCTestCase {
         // Card State: Suspended finds the recipe's two suspended cards.
         element(app, "browse.sidebar.state.suspended").click()
         let table = resultsTable(app)
-        XCTAssertTrue(waitUntil { table.outlineRows.count == 2 }, "two suspended cards: \(table.outlineRows.count)")
+        XCTAssertTrue(waitUntil { table.tableRows.count == 2 }, "two suspended cards: \(table.tableRows.count)")
         try app.bringToFront(bundleIdentifier: bundle)
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         capture(app, "suspended-selected-\(appearance)")
 
         // One row: Unsuspend shows, Suspend does not; U277's sheets open from it.
-        press(table.outlineRows.element(boundBy: 0), right: true)
+        press(table.tableRows.element(boundBy: 0), right: true)
         XCTAssertTrue(waitUntil { (try? self.contextMenu(app))?["Unsuspend Card"] != nil })
         let one = try contextMenu(app)
         XCTAssertEqual(one["Unsuspend Card"], true)
@@ -70,12 +70,12 @@ final class MacBrowseCommandsTests: XCTestCase {
 
         // Several rows: their counts.
         try app.bringToFront(bundleIdentifier: bundle)
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         // ⌥⌘A: Select All anywhere in Browse (N21.8).
         app.typeKey("a", modifierFlags: [.command, .option])
         XCTAssertTrue(waitUntil { self.statusText(app).contains("2 selected") },
                       statusText(app))
-        press(table.outlineRows.element(boundBy: 1), right: true)
+        press(table.tableRows.element(boundBy: 1), right: true)
         XCTAssertTrue(waitUntil { (try? self.contextMenu(app))?["Unsuspend 2 Cards"] != nil },
                       "\((try? contextMenu(app))?.keys.sorted() ?? [])")
         // One rule for the menu and the inspector's summary: Find Duplicates… opens its sheet (U277).
@@ -90,14 +90,14 @@ final class MacBrowseCommandsTests: XCTestCase {
         try app.bringToFront(bundleIdentifier: bundle)
         mode.descendants(matching: .any).matching(NSPredicate(format: "label == 'Notes' OR title == 'Notes' OR value == 'Notes'"))
             .firstMatch.click()
-        XCTAssertTrue(waitUntil { table.outlineRows.count >= 1 })
-        press(table.outlineRows.element(boundBy: 0))
-        press(table.outlineRows.element(boundBy: 0), right: true)
+        XCTAssertTrue(waitUntil { table.tableRows.count >= 1 })
+        press(table.tableRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0), right: true)
         XCTAssertTrue(waitUntil { (try? self.contextMenu(app))?.keys.contains { $0.hasPrefix("Delete") } == true })
         screen(app, "context-menu-one-row-notes-\(appearance)")
         app.typeKey(.escape, modifierFlags: [])
         app.typeKey("a", modifierFlags: [.command, .option])
-        press(table.outlineRows.element(boundBy: 0), right: true)
+        press(table.tableRows.element(boundBy: 0), right: true)
         XCTAssertTrue(waitUntil { (try? self.contextMenu(app))?.keys.contains { $0.hasPrefix("Delete") } == true })
         screen(app, "context-menu-rows-notes-\(appearance)")
         app.typeKey(.escape, modifierFlags: [])
@@ -111,9 +111,9 @@ final class MacBrowseCommandsTests: XCTestCase {
         try openBrowse(app, bundle)
         element(app, "browse.sidebar.state.suspended").click()
         let table = resultsTable(app)
-        XCTAssertTrue(waitUntil { table.outlineRows.count == 2 })
+        XCTAssertTrue(waitUntil { table.tableRows.count == 2 })
         try app.bringToFront(bundleIdentifier: bundle)
-        let row = table.outlineRows.element(boundBy: 0)
+        let row = table.tableRows.element(boundBy: 0)
         press(row)
         let state = row.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'browse.table.row.'")).firstMatch
         XCTAssertTrue(waitUntil { state.label == "Suspended" }, "before: \(state.label)")
@@ -124,7 +124,7 @@ final class MacBrowseCommandsTests: XCTestCase {
         unsuspend.click()
         // H10: the row stays in the results, now not suspended.
         XCTAssertTrue(waitUntil { state.label.isEmpty }, "after: \(state.label)")
-        XCTAssertEqual(table.outlineRows.count, 2)
+        XCTAssertEqual(table.tableRows.count, 2)
         capture(app, "after-unsuspend")
 
         let edit = app.menuBars.menuBarItems["Edit"]
@@ -153,9 +153,9 @@ final class MacBrowseCommandsTests: XCTestCase {
         let (app, bundle) = try launch(appearance: "light")
         try openBrowse(app, bundle)
         let table = resultsTable(app)
-        XCTAssertTrue(waitUntil { table.outlineRows.count > 2 })
+        XCTAssertTrue(waitUntil { table.tableRows.count > 2 })
         try app.bringToFront(bundleIdentifier: bundle)
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         let bar = app.menuBars.menuBarItems
         let titles = bar.allElementsBoundByIndex.map(\.title)
         let deck = titles.firstIndex(of: "Deck"), note = titles.firstIndex(of: "Note"), card = titles.firstIndex(of: "Card")
@@ -192,9 +192,9 @@ final class MacBrowseCommandsTests: XCTestCase {
         try openBrowse(app, bundle)
         element(app, "browse.sidebar.state.suspended").click()
         let table = resultsTable(app)
-        XCTAssertTrue(waitUntil { table.outlineRows.count == 2 })
+        XCTAssertTrue(waitUntil { table.tableRows.count == 2 })
         try app.bringToFront(bundleIdentifier: bundle)
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         app.typeKey("a", modifierFlags: .command)
         XCTAssertTrue(waitUntil { self.statusText(app).contains("2 selected") },
                       "⌘A in the table: \(statusText(app)); keys at \(keysAt(app))")
@@ -211,7 +211,7 @@ final class MacBrowseCommandsTests: XCTestCase {
         capture(app, "delete-question-\(appearance)")
         sheet.buttons["Cancel"].click()
         XCTAssertTrue(waitUntil { !sheet.exists })
-        XCTAssertEqual(table.outlineRows.count, 2, "Cancel deletes nothing")
+        XCTAssertEqual(table.tableRows.count, 2, "Cancel deletes nothing")
     }
 
     /// V1: leaving Browse for Today and coming back keeps the table's scroll position.
@@ -219,7 +219,7 @@ final class MacBrowseCommandsTests: XCTestCase {
         let (app, bundle) = try launch(appearance: "light")
         try openBrowse(app, bundle)
         let table = resultsTable(app)
-        XCTAssertTrue(waitUntil { table.outlineRows.count > 100 }, "\(table.outlineRows.count)")
+        XCTAssertTrue(waitUntil { table.tableRows.count > 100 }, "\(table.tableRows.count)")
         try app.bringToFront(bundleIdentifier: bundle)
         for _ in 0..<8 { table.scroll(byDeltaX: 0, deltaY: -600) }
         // The rows on screen are found by their frames (XCTest reads a SwiftUI
@@ -231,14 +231,14 @@ final class MacBrowseCommandsTests: XCTestCase {
             let frame = element.frame
             return element.exists && frame.minY >= visible.minY && frame.maxY <= visible.maxY
         }
-        var low = 0, high = table.outlineRows.count - 1
+        var low = 0, high = table.tableRows.count - 1
         while low < high {
             let middle = (low + high) / 2
-            if table.outlineRows.element(boundBy: middle).frame.minY < visible.minY { low = middle + 1 } else { high = middle }
+            if table.tableRows.element(boundBy: middle).frame.minY < visible.minY { low = middle + 1 } else { high = middle }
         }
         XCTAssertGreaterThan(low, 20, "scrolled well past the first rows")
         let index = low
-        let middle = table.outlineRows.element(boundBy: index + 10)
+        let middle = table.tableRows.element(boundBy: index + 10)
         XCTAssertTrue(onScreen(middle))
         element(app, "shell.root.sidebar.home").click()
         XCTAssertTrue(waitUntil { !table.exists })
@@ -247,9 +247,9 @@ final class MacBrowseCommandsTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         capture(app, "kept-scroll")
         let trace = element(app, "browse.debug.scroll")
-        XCTAssertTrue(waitUntil(timeout: 30) { onScreen(table.outlineRows.element(boundBy: index + 10)) },
+        XCTAssertTrue(waitUntil(timeout: 30) { onScreen(table.tableRows.element(boundBy: index + 10)) },
                       "row \(index + 10) is on screen again; trace: \(trace.exists ? trace.label : "unknown"); readout: \(keysAt(app))")
-        XCTAssertFalse(onScreen(table.outlineRows.element(boundBy: 0)), "not back at the top")
+        XCTAssertFalse(onScreen(table.tableRows.element(boundBy: 0)), "not back at the top")
     }
 
     /// N21.2, T10: Esc first closes the suggestions, then empties the query.
@@ -331,9 +331,9 @@ final class MacBrowseCommandsTests: XCTestCase {
         if right { point.rightClick() } else { point.click() }
     }
 
-    /// SwiftUI's Table is an outline in the Mac's accessibility tree.
+    /// The results table (an AppKit table view) in the Mac's accessibility tree.
     private func resultsTable(_ app: XCUIApplication) -> XCUIElement {
-        app.outlines.matching(identifier: "browse.results.table").firstMatch
+        app.tables.matching(identifier: "browse.results.table").firstMatch
     }
 
     private func statusText(_ app: XCUIApplication) -> String {

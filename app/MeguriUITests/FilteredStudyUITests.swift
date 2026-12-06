@@ -264,7 +264,7 @@ import XCTest
             return []
         }
         let table = element(app, "browse.results.table")
-        XCTAssertTrue(wait { table.exists && table.outlineRows.count == count }, query)
+        XCTAssertTrue(wait { table.exists && table.tableRows.count == count }, query)
         let ids = table.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "browse.table.row."))
         let result = Set(ids.allElementsBoundByIndex.map { String($0.identifier.dropFirst("browse.table.row.".count)) })
         XCTAssertEqual(result.count, count, "Read actual card identities, not just a nonempty table")
@@ -275,7 +275,7 @@ import XCTest
         var result: [String: [String: String]] = [:]
         for card in cards.sorted() {
             XCTAssertEqual(try browseIDs("cid:" + card, count: 1, app: app, bundle: bundle), [card])
-            let row = element(app, "browse.results.table").outlineRows.firstMatch
+            let row = element(app, "browse.results.table").tableRows.firstMatch
             row.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).click()
             // A cleared search removes Card Info's content, not its inspector.
             // Never toggle an already-open pane just because its next card is loading.

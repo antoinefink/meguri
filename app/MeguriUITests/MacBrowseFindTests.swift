@@ -19,7 +19,7 @@ final class MacBrowseFindTests: XCTestCase {
         let (app, bundle) = try launch(appearance: appearance)
         try openBrowse(app, bundle)
         let table = resultsTable(app)
-        XCTAssertTrue(waitUntil { table.outlineRows.count > 3 }, "\(table.outlineRows.count)")
+        XCTAssertTrue(waitUntil { table.tableRows.count > 3 }, "\(table.tableRows.count)")
         // The Spanish deck's notes (one card each): "palabra <n>" in Front.
         let search = app.toolbars.searchFields.firstMatch.exists ? app.toolbars.searchFields.firstMatch : app.searchFields.element(boundBy: 1)
         try app.bringToFront(bundleIdentifier: bundle)
@@ -28,8 +28,8 @@ final class MacBrowseFindTests: XCTestCase {
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(waitUntil { self.statusText(app).contains(" of ") }, statusText(app))
         try app.bringToFront(bundleIdentifier: bundle)
-        press(table.outlineRows.element(boundBy: 0))
-        XCUIElement.perform(withKeyModifiers: .shift) { self.press(table.outlineRows.element(boundBy: 2)) }
+        press(table.tableRows.element(boundBy: 0))
+        XCUIElement.perform(withKeyModifiers: .shift) { self.press(table.tableRows.element(boundBy: 2)) }
         XCTAssertTrue(waitUntil { self.statusText(app).contains("3 selected") }, statusText(app))
         // Wrong places are reported, and the later captures still made.
         continueAfterFailure = true
@@ -69,7 +69,7 @@ final class MacBrowseFindTests: XCTestCase {
 
         // Find Duplicates… (Edit menu): it starts on the Sort Field, Front, which the three notes now share.
         try app.bringToFront(bundleIdentifier: bundle)
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         menuItem(app, "Find Duplicates").click()
         let duplicates = element(app, "browse.sheet.findDuplicates")
         XCTAssertTrue(duplicates.waitForExistence(timeout: 10), "Edit › Find Duplicates opens its sheet")
@@ -78,14 +78,14 @@ final class MacBrowseFindTests: XCTestCase {
         sheetCapture(app, "find-duplicates-open-\(appearance)")
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(waitUntil { !duplicates.exists }, "Find replaces the query with the groups")
-        XCTAssertTrue(waitUntil { table.outlineRows.count == 3 }, "the three notes, in Notes mode: \(table.outlineRows.count)")
+        XCTAssertTrue(waitUntil { table.tableRows.count == 3 }, "the three notes, in Notes mode: \(table.tableRows.count)")
         XCTAssertTrue(waitUntil { self.statusText(app).contains("3 of") && self.statusText(app).contains("notes") },
                       "the Duplicates token's notes: \(statusText(app))")
         afterCapture(app, "find-duplicates-token-\(appearance)")
 
         // On the three notes' Back (All 3 Found): no group, and the sheet says so.
         try app.bringToFront(bundleIdentifier: bundle)
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         menuItem(app, "Find Duplicates").click()
         XCTAssertTrue(duplicates.waitForExistence(timeout: 10))
         XCTAssertTrue(waitUntil { self.label(field).contains("Front") })
@@ -136,7 +136,7 @@ final class MacBrowseFindTests: XCTestCase {
     }
 
     private func resultsTable(_ app: XCUIApplication) -> XCUIElement {
-        app.outlines.matching(identifier: "browse.results.table").firstMatch
+        app.tables.matching(identifier: "browse.results.table").firstMatch
     }
 
     private func statusText(_ app: XCUIApplication) -> String {

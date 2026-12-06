@@ -18,9 +18,9 @@ final class MacBrowseSheetsTests: XCTestCase {
         let (app, bundle) = try launch(appearance: appearance)
         try openBrowse(app, bundle)
         let table = resultsTable(app)
-        XCTAssertTrue(waitUntil { table.outlineRows.count > 3 }, "\(table.outlineRows.count)")
+        XCTAssertTrue(waitUntil { table.tableRows.count > 3 }, "\(table.tableRows.count)")
         try app.bringToFront(bundleIdentifier: bundle)
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         // Wrong places are reported, and the later captures still made.
         continueAfterFailure = true
 
@@ -43,7 +43,7 @@ final class MacBrowseSheetsTests: XCTestCase {
         XCTAssertTrue(waitUntil { self.undoTitle(app).hasSuffix("Change Deck") }, undoTitle(app))
 
         // Set Due Date… ⇧⌘D: the remembered text, a range's preview, an error.
-        let firstRow = table.outlineRows.element(boundBy: 0)
+        let firstRow = table.tableRows.element(boundBy: 0)
         let rowBefore = rowText(firstRow)
         app.typeKey("d", modifierFlags: [.command, .shift])
         let due = element(app, "browse.sheet.setDueDate")
@@ -125,7 +125,7 @@ final class MacBrowseSheetsTests: XCTestCase {
         let (app, bundle) = try launch(appearance: appearance)
         try openBrowse(app, bundle)
         element(app, "browse.sidebar.state.suspended").click()
-        XCTAssertTrue(waitUntil { self.resultsTable(app).outlineRows.count == 2 })
+        XCTAssertTrue(waitUntil { self.resultsTable(app).tableRows.count == 2 })
         try app.bringToFront(bundleIdentifier: bundle)
         // T13: the Saved Searches section's context menu.
         let header = element(app, "browse.sidebar.savedSearches")
@@ -178,7 +178,7 @@ final class MacBrowseSheetsTests: XCTestCase {
     }
 
     private func resultsTable(_ app: XCUIApplication) -> XCUIElement {
-        app.outlines.matching(identifier: "browse.results.table").firstMatch
+        app.tables.matching(identifier: "browse.results.table").firstMatch
     }
 
     /// The texts of a row's cells, joined.

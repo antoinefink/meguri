@@ -40,10 +40,10 @@ import XCTest
         // Browse: the note's first card.
         try prepareInput()
         element(app, "shell.root.sidebar.browse").click()
-        let table = app.outlines.matching(identifier: "browse.results.table").firstMatch
+        let table = app.tables.matching(identifier: "browse.results.table").firstMatch
         XCTAssertTrue(table.waitForExistence(timeout: 20), "Browse's table")
-        XCTAssertTrue(wait { table.outlineRows.count == 2 }, "two masks make two cards")
-        try select(table.outlineRows.element(boundBy: 0))
+        XCTAssertTrue(wait { table.tableRows.count == 2 }, "two masks make two cards")
+        try select(table.tableRows.element(boundBy: 0))
         let pencil = element(app, "browse.inspector.preview.editMasks")
         let fields = element(app, "editor.fields")
         XCTAssertTrue(pencil.waitForExistence(timeout: 20), "the Preview offers Edit Masks")
@@ -145,10 +145,10 @@ import XCTest
         // Saved: deselect (the inspector leaves and saves the note), then open it again.
         try prepareInput()
         XCUIElement.perform(withKeyModifiers: .command) {
-            table.outlineRows.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).click()
+            table.tableRows.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).click()
         }
         XCTAssertTrue(wait { !fields.exists }, "no row selected: the note is left")
-        try select(table.outlineRows.element(boundBy: 0))
+        try select(table.tableRows.element(boundBy: 0))
         XCTAssertTrue(shows(fields, headerText + " edited"), "the Header edit was saved: \(values(fields))")
         XCTAssertTrue(wait { tags.descendants(matching: .any).matching(NSPredicate(
             format: "label == %@ OR value == %@", "browse-masks", "browse-masks")).firstMatch.exists }, "the tag was saved")
@@ -228,7 +228,7 @@ import XCTest
     }
 
     private func capture(_ app: XCUIApplication, _ name: String) {
-        let window = app.windows.containing(.outline, identifier: "browse.results.table").firstMatch
+        let window = app.windows.containing(.table, identifier: "browse.results.table").firstMatch
         let attachment = XCTAttachment(screenshot: window.exists ? window.screenshot() : app.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways

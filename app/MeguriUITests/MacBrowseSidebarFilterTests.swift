@@ -31,7 +31,7 @@ final class MacBrowseSidebarFilterTests: XCTestCase {
         XCTAssertTrue(token.waitForExistence(timeout: 10), "the Card State token in the filter bar")
         XCTAssertTrue(element(app, "browse.filterBar.add").exists && element(app, "browse.filterBar.save").exists
             && element(app, "browse.filterBar.clear").exists, "Filter, Save Search and Clear")
-        let table = app.outlines.matching(identifier: "browse.results.table").firstMatch
+        let table = app.tables.matching(identifier: "browse.results.table").firstMatch
         XCTAssertLessThanOrEqual(token.frame.maxY, table.frame.minY + 1, "the bar is over the table: \(token.frame) \(table.frame)")
         capture(app, "sidebar-new-selected")
         // The same row again: the filter goes, and so does the highlight.
@@ -157,7 +157,7 @@ final class MacBrowseSidebarFilterTests: XCTestCase {
     func testTheFirstRowStartsBelowTheColumnHeader() throws {
         let (app, bundle) = try launch()
         try openBrowse(app, bundle)
-        let table = app.outlines.matching(identifier: "browse.results.table").firstMatch
+        let table = app.tables.matching(identifier: "browse.results.table").firstMatch
         element(app, "browse.sidebar.state.review").click()
         XCTAssertTrue(waitUntil { self.statusText(app).contains(" of ") }, statusText(app))
         assertFirstRowBelowHeader(app, table, "after a sidebar click")
@@ -172,7 +172,7 @@ final class MacBrowseSidebarFilterTests: XCTestCase {
     }
 
     private func assertFirstRowBelowHeader(_ app: XCUIApplication, _ table: XCUIElement, _ when: String) {
-        let first = table.outlineRows.element(boundBy: 0)
+        let first = table.tableRows.element(boundBy: 0)
         XCTAssertTrue(waitUntil { first.exists }, "a first row \(when)")
         let header = app.buttons.matching(NSPredicate(format: "label == 'Sort Field' OR title == 'Sort Field'")).firstMatch
         let toolbar = app.toolbars.firstMatch
@@ -209,7 +209,7 @@ final class MacBrowseSidebarFilterTests: XCTestCase {
     private func openBrowse(_ app: XCUIApplication, _ bundle: String) throws {
         try app.bringToFront(bundleIdentifier: bundle)
         element(app, "shell.root.sidebar.browse").click()
-        XCTAssertTrue(app.outlines.matching(identifier: "browse.results.table").firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.tables.matching(identifier: "browse.results.table").firstMatch.waitForExistence(timeout: 20))
         XCTAssertTrue(waitUntil { !self.statusText(app).isEmpty })
     }
 
