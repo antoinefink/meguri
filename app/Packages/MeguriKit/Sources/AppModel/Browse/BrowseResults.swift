@@ -271,9 +271,12 @@ public final class BrowseResults {
     @ObservationIgnored private var visibleRows = 0...0
     /// The way the rows on screen last moved: the pages ahead are read first (V17).
     @ObservationIgnored private var scrollingDown = true
-    /// The table reports its rows on screen itself (the Mac): a cell's appear event,
-    /// which can come late, then moves neither the rows on screen nor the direction.
-    @ObservationIgnored private var rowsReported = false
+    /// When the table last reported its rows on screen itself (the Mac). A cell's appear
+    /// event, which can come late, then moves neither the rows on screen nor the direction,
+    /// unless the table has stopped reporting (it was taken down, or another one shows).
+    @ObservationIgnored private var lastReport: ContinuousClock.Instant?
+    /// How long a table's report outranks its cells' appear events.
+    @ObservationIgnored var reportHold: Duration = .milliseconds(500)
     @ObservationIgnored private var fetching: Set<Int> = []
     @ObservationIgnored private var qaFetching: Set<Int> = []
     /// Failed reads tried again, by page.
@@ -645,8 +648,12 @@ public final class BrowseResults {
             // A column shown or hidden while this request was on its way (a resort, Cards / Notes).
             if !runPending, let set = columnSet, shownColumns(set, next.mode) != next.columns { showColumns(shownColumns(set, next.mode)) }
             keptCenter = nil
-            // Its table reports its own rows once it is found: until then its cells do.
-            rowsReported = false
+            // Its table reports its own rows once it is found: until then its cells do,
+            // from the row it opens at.
+            lastReport = nil
+            let opening = currentIndex ?? 0
+            visibleRows = opening...opening
+            scrollingDown = true
             fetching = []
             qaFetching = []
             unapplied = request.changes
@@ -947,8 +954,19 @@ public final class BrowseResults {
     public func rowAppeared(_ index: Int) {
         onScreen.insert(index)
         keepCenter(around: index)
-        if !rowsReported { move(to: index...index) }
+        if !reported { move(to: index...index) }
         readNearRows()
+    }
+
+    /// The table reported its rows a moment ago.
+    private var reported: Bool {
+        lastReport.map { ContinuousClock.now - $0 < reportHold } ?? false
+    }
+
+    /// The table that reported its rows is gone or no longer watched: its
+    /// cells' appear events place the rows on screen again.
+    public func rowsUnreported() {
+        lastReport = nil
     }
 
     /// The rows the table shows, reported by the table as it scrolls (the
@@ -957,7 +975,7 @@ public final class BrowseResults {
     /// ignored.
     public func rowsShown(first: Int, last: Int, token: UInt64) {
         guard let list, list.token == token, last >= first else { return }
-        rowsReported = true
+        lastReport = .now
         move(to: first...last)
         readNearRows()
     }
@@ -987,7 +1005,8 @@ public final class BrowseResults {
     /// Reads the pages nearest the rows on screen, two at a time; pages the
     /// table scrolled past before their turn are not read. Question and
     /// Answer cells are read for the pages on screen and those next to them,
-    /// once no row read waits (rows first: they share the query lane).
+    /// once none of those pages waits for its rows (rows first: they share
+    /// the query lane).
     private func readNearRows() {
         guard let list, !list.released, let session, list.count > 0 else { return }
         let pages = Self.pagesToRead(visibleRows, down: scrollingDown, count: list.count)
@@ -996,9 +1015,9 @@ public final class BrowseResults {
             if fetching.contains(candidate) || store.loaded(candidate, count: list.count) { continue }
             fetch(candidate, list: list, session: session)
         }
-        if fetching.isEmpty {
-            let size = BrowseRowStore.pageSize
-            let near = (visibleRows.lowerBound / size - 1)...(visibleRows.upperBound / size + 1)
+        let size = BrowseRowStore.pageSize
+        let near = (visibleRows.lowerBound / size - 1)...(visibleRows.upperBound / size + 1)
+        if !fetching.contains(where: near.contains) {
             for candidate in pages where near.contains(candidate) && store.loaded(candidate, count: list.count) {
                 fetchQA(candidate, list: list, session: session)
             }

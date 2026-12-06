@@ -377,6 +377,8 @@ private struct BrowseScrollReporter: NSViewRepresentable {
             observer = nil
             liveObserver = nil
             table = nil
+            // No table reports its rows until one is found: its cells do meanwhile.
+            results.rowsUnreported()
             guard window != nil else { return }
             attach(tries: 100)
         }
@@ -425,7 +427,8 @@ private struct BrowseScrollReporter: NSViewRepresentable {
                 MainActor.assumeIsolated { self?.report() }
             }
             results.trace("attached \(table.map { "\($0.numberOfRows) rows" } ?? "")")
-            readShown()
+            // A kept row to restore is reported once the table is back there.
+            if results.pendingRestore == nil { readShown() }
             restore(tries: 20)
         }
 
@@ -452,6 +455,7 @@ private struct BrowseScrollReporter: NSViewRepresentable {
             scrollView.reflectScrolledClipView(clip)
             results.trace("restored \(row) of \(table.numberOfRows) to y \(Int(y)), now \(Int(clip.bounds.origin.y))")
             results.restored()
+            readShown()
         }
 
         private var lastSkipped: NSEvent.EventType?? = .none
@@ -478,7 +482,10 @@ private struct BrowseScrollReporter: NSViewRepresentable {
 
         /// The attached table's rows on screen, to be read (V17).
         private func readShown() {
-            guard let table, let token, let rows = Self.shownRows(table) else { return }
+            // Not while the kept row is restored (the table is at its top until then),
+            // nor for a table SwiftUI took down.
+            guard results.pendingRestore == nil, let table, table.window != nil, let token,
+                  let rows = Self.shownRows(table) else { return }
             results.rowsShown(first: rows.lowerBound, last: rows.upperBound, token: token)
         }
 

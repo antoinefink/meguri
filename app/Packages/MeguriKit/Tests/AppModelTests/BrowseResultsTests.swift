@@ -48,6 +48,8 @@ import Testing
         let session = FakeSearchSession()
         session.results[""] = Array(1...150_000)
         let results = results(session)
+        // A report outranks appear events for the whole test, however loaded the machine.
+        results.reportHold = .seconds(600)
         results.run(FilterQuery(), mode: .cards)
         try await until { results.list != nil }
         let list = try #require(results.list)
@@ -69,6 +71,11 @@ import Testing
         results.rowAppeared(100_700)
         try await Task.sleep(for: .milliseconds(50))
         #expect(session.rowCalls.count == 12)
+        // The table that reported is gone: its cells place the rows again, and the pages below them are read.
+        results.rowsUnreported()
+        results.rowAppeared(100_700)
+        try await until { session.rowCalls.count == 15 }
+        #expect(Set(session.rowCalls.dropFirst(12).map(\.range)) == [100_800..<101_000, 101_000..<101_200, 101_200..<101_400])
     }
 
     @Test func thePagesToReadAreThoseShownThenThoseAheadThenOneBehind() {
@@ -1077,7 +1084,8 @@ nonisolated final class FakeSearchSession: BrowseSearching, @unchecked Sendable 
 
     func rows(_ handle: BrowseHandle, revision: UInt64, range: Range<UInt64>, columns: [String]) async throws
         -> [BrowseRowResult] {
-        rowCalls.append(RowCall(handle: handle.rawValue, revision: revision, range: range))
+        // One locked step: reads run side by side, and a get-then-set append lost one of them.
+        locked { _rowCalls.append(RowCall(handle: handle.rawValue, revision: revision, range: range)) }
         let gate = locked { () -> BrowseReadGate? in
             guard handle.rawValue == 2, range.lowerBound == 0 else { return nil }
             defer { _replacementRowsGate = nil }
@@ -1104,7 +1112,7 @@ nonisolated final class FakeSearchSession: BrowseSearching, @unchecked Sendable 
 
     func qaCells(_ handle: BrowseHandle, revision: UInt64, range: Range<UInt64>, which: BrowseQAWhich) async throws
         -> [BrowseQAResult] {
-        qaCalls += 1
+        locked { _qaCalls += 1 }
         if qaFail { throw BridgeError.unavailable(reason: "sample") }
         return range.map { _ in .cells(question: .text("q"), answer: .text("a")) }
     }
