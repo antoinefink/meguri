@@ -402,3 +402,46 @@ fn local_media_inspection_holds_pending_downloads_without_disk_entries() {
     assert_eq!(media.entries().unwrap(), entries);
     assert!(!media.media_dir().join("offline.png").exists());
 }
+
+static CANDIDATE_HASH_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+fn count_candidate_hash() { CANDIDATE_HASH_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
+
+#[test]
+fn local_inspection_skips_protected_files_without_hashing_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let media = store(dir.path());
+    settled_local_file(&media, "referenced.png");
+    settled_local_file(&media, "unused.png");
+    CANDIDATE_HASH_COUNT.store(0, std::sync::atomic::Ordering::SeqCst);
+    meguri_model::faultpoint::arm(
+        "media.local_check.before_hash",
+        meguri_model::faultpoint::Fault::Callback(count_candidate_hash),
+    );
+    let report = media.inspect_local_media_candidates(&mut || true, &|name| name != "referenced.png");
+    meguri_model::faultpoint::disarm_all();
+    let report = report.unwrap();
+    assert_eq!(CANDIDATE_HASH_COUNT.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(report.skipped, ["referenced.png"]);
+    assert_eq!(report.files.len(), 1);
+    assert_eq!(report.files[0].name, "unused.png");
+    assert_eq!(report.present, ["referenced.png", "unused.png"]);
+}
+
+#[test]
+fn local_inspection_deduplicates_case_variant_pending_downloads() {
+    use meguri_storage::media::{LocalMediaHold, MediaBaselineOwner, MediaPageDecision};
+    let dir = tempfile::tempdir().unwrap();
+    let media = store(dir.path());
+    media.bind_sync_owner(&MediaBaselineOwner::new("m6:pending-case-fixture")).unwrap();
+    media.commit_media_page(&media.sync_baseline().unwrap(), 2, &[
+        MediaPageDecision::Download {
+            name: "Photo.png".into(), sha1: "0123456789012345678901234567890123456789".into(), usn: 1, stamp: None,
+        },
+        MediaPageDecision::Download {
+            name: "photo.png".into(), sha1: "0123456789012345678901234567890123456789".into(), usn: 2, stamp: None,
+        },
+    ]).unwrap();
+    let report = media.inspect_local_media(&mut || true).unwrap();
+    assert_eq!(report.present, ["Photo.png"]);
+    assert_eq!(report.held, [("Photo.png".into(), LocalMediaHold::Pending)]);
+}

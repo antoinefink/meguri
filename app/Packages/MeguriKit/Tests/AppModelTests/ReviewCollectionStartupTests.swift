@@ -953,6 +953,24 @@ final class OwnerFanoutProbe: ChangeFanoutSink {
             #expect(model.report?.generation == app.owner.generation)
         }
     }
+    @Test(.timeLimit(.minutes(1))) func inactiveApplicationPostponesScheduledMediaInspection() async throws {
+        let media = MediaTestService(), time = MediaTestClock()
+        try await withNativeMeguriSetupOwner(media: media, clock: time.clock) { app in
+            let model = app.owner.mediaMaintenance
+            app.owner.setApplicationActive(false)
+            time.advance(120)
+            model.tick()
+            #expect(!model.context.foreground && model.work == nil)
+            #expect(await media.calls().isEmpty)
+            app.owner.setApplicationActive(true)
+            model.tick()
+            #expect(model.context.foreground && model.work == nil)
+            time.advance(61)
+            model.tick(); await model.waitForOperation()
+            #expect(await media.calls() == ["inspect"])
+            #expect(model.report?.generation == app.owner.generation)
+        }
+    }
     #if DEBUG
     @Test(.timeLimit(.minutes(1))) func meguriSyncNowRecoversAfterNetworkWakeStorageRefusalOnOriginalOwner() async throws {
         let store = NativeMeguriSetupCredentials()

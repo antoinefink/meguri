@@ -122,6 +122,7 @@ struct MeguriApp: App {
             #if os(macOS)
             collection.sentenceMining.enabledChanged = { AppDelegate.keepsRunningWithoutWindow = $0 }
             AppDelegate.keepsRunningWithoutWindow = collection.sentenceMining.enabled
+            AppDelegate.applicationActiveChanged = { [weak collection] in collection?.setApplicationActive($0) }
             #endif
             // Preserve navigation/window restoration while unavailable areas stay absent.
             navigation.show(.home)
@@ -211,16 +212,20 @@ struct MeguriApp: App {
 
     #if os(macOS)
     @ViewBuilder private func settingsWindow(_ collection: ReviewCollection) -> some View {
+        let syncActive: () -> Void = { collection.setApplicationActive(NSApp.isActive && !NSApp.isHidden) }
         #if MEGURI_TEST_HOOKS
         if let ownedProvider = hooks.ownedProvider {
             SettingsWindow(collection: collection, features: features, configuration: configuration)
                 .defaultAppStorage(ownedProvider.defaults)
                 .modifier(TestHooks.OwnedProviderTransportGate(transport: ownedProvider.transport))
+                .onAppear(perform: syncActive)
         } else {
             SettingsWindow(collection: collection, features: features, configuration: configuration)
+                .onAppear(perform: syncActive)
         }
         #else
         SettingsWindow(collection: collection, features: features, configuration: configuration)
+            .onAppear(perform: syncActive)
         #endif
     }
     #endif

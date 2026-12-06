@@ -305,7 +305,11 @@ impl MediaService {
         let reader = self.collection.operation_reader(ReaderRole::Maintenance)?;
         let snapshot = reader.snapshot()?;
         let references = References::read(&*snapshot, cancel)?;
-        let inventory = self.state.store.inspect_local_media(&mut || !cancel.is_cancelled()).map_err(|e| {
+        let initial_attachments = self.state.attachments.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let inventory = self.state.store.inspect_local_media_candidates(
+            &mut || !cancel.is_cancelled(),
+            &|name| references.reason(name, &initial_attachments).is_none(),
+        ).map_err(|e| {
             if cancel.is_cancelled() { EngineError::Cancelled } else { error(e) }
         })?;
         let present = inventory.present.iter().map(|n| key(n)).collect::<BTreeSet<_>>();
@@ -320,6 +324,11 @@ impl MediaService {
             uncertain_templates: references.uncertain,
             files: Vec::new(),
         };
+        for name in &inventory.skipped {
+            if let Some(reason) = references.reason(name, &attachments) {
+                report.held.push(MediaTrashSkip { name: name.clone(), reason });
+            }
+        }
         for file in &inventory.files {
             if let Some(reason) = references.reason(&file.name, &attachments) {
                 report.held.push(MediaTrashSkip { name: file.name.clone(), reason });

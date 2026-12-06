@@ -6,10 +6,13 @@ import SwiftUI
 /// stop the clock at a fixed instant (R1963).
 nonisolated public struct AppClock: Sendable {
     private let source: @Sendable () -> Date
+    private let monotonicSource: (@Sendable () -> TimeInterval)?
     public let isFixed: Bool
 
-    public init(_ source: @escaping @Sendable () -> Date) {
+    public init(_ source: @escaping @Sendable () -> Date,
+                monotonic: (@Sendable () -> TimeInterval)? = nil) {
         self.source = source
+        self.monotonicSource = monotonic
         isFixed = false
     }
 
@@ -17,10 +20,18 @@ nonisolated public struct AppClock: Sendable {
         source()
     }
 
-    private init(instant: Date) { source = { instant }; isFixed = true }
+    public func uptime() -> TimeInterval {
+        monotonicSource?() ?? source().timeIntervalSinceReferenceDate
+    }
 
-    /// The wall clock.
-    public static let system = AppClock { Date() }
+    private init(instant: Date) {
+        source = { instant }
+        monotonicSource = nil
+        isFixed = true
+    }
+
+    /// The wall clock paired with system monotonic uptime.
+    public static let system = AppClock({ Date() }, monotonic: { ProcessInfo.processInfo.systemUptime })
 
     /// A clock that stays at `instant`.
     public static func fixed(_ instant: Date) -> AppClock {
