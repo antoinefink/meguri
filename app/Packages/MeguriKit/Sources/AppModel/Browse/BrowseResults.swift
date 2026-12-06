@@ -267,8 +267,21 @@ public final class BrowseResults {
     @ObservationIgnored private var unapplied: [SequencedChangeSet] = []
     @ObservationIgnored private var applying = false
     // Paging.
-    @ObservationIgnored private var visibleIndex = 0
+    /// The rows on screen, as last known: the range the Mac table reports, or the row that last appeared.
+    @ObservationIgnored private var visibleRows = 0...0
+    /// The way the rows on screen last moved: the pages ahead are read first (V17).
+    @ObservationIgnored private var scrollingDown = true
+    /// When the table last reported its rows on screen itself (the Mac). A cell's appear
+    /// event, which can come late, then moves neither the rows on screen nor the direction,
+    /// unless the table has stopped reporting (it was taken down, or another one shows).
+    @ObservationIgnored private var lastReport: ContinuousClock.Instant?
+    /// How long a table's report outranks its cells' appear events.
+    @ObservationIgnored var reportHold: Duration = .milliseconds(500)
     @ObservationIgnored private var fetching: Set<Int> = []
+    /// Pages whose read failed past its retries: not read again by the reads that follow
+    /// other reads or the search's progress, only by the next one the table or a change
+    /// asks for (a scroll, a change, another day).
+    @ObservationIgnored private var givenUp: Set<Int> = []
     @ObservationIgnored private var qaFetching: Set<Int> = []
     /// Failed reads tried again, by page.
     @ObservationIgnored private var retries: [Int: Int] = [:]
@@ -517,6 +530,8 @@ public final class BrowseResults {
                 shown.count = Int(matched)
                 list = shown
                 remap(request)
+                // Rows the list just gained may be the pages ahead of the screen.
+                readNearRows(retryingFailed: false)
             } else {
                 request.count = Int(matched)
                 request.revision = revision
@@ -531,6 +546,7 @@ public final class BrowseResults {
                 shown.isComplete = true
                 list = shown
                 stopProgress()
+                readNearRows(retryingFailed: false)
                 remap(request)
             } else {
                 request.count = Int(count)
@@ -639,10 +655,17 @@ public final class BrowseResults {
             // A column shown or hidden while this request was on its way (a resort, Cards / Notes).
             if !runPending, let set = columnSet, shownColumns(set, next.mode) != next.columns { showColumns(shownColumns(set, next.mode)) }
             keptCenter = nil
+            // Its table reports its own rows once it is found: until then its cells do,
+            // from the row it opens at.
+            lastReport = nil
+            let opening = currentIndex ?? 0
+            visibleRows = opening...opening
+            scrollingDown = true
             fetching = []
             qaFetching = []
             unapplied = request.changes
             retries = [:]
+            givenUp = []
             qaRetries = [:]
             if let current = currentIndex, current > 0 { bringIntoView(current) }
             if request.complete { stopProgress() }
@@ -948,27 +971,82 @@ public final class BrowseResults {
         store.row(at: index)
     }
 
-    /// A row came on screen: its page and the pages beside it are read (H7:
-    /// the visible rows plus a page each side).
+    /// A row came on screen: the pages around it are read (V17).
     public func rowAppeared(_ index: Int) {
-        visibleIndex = index
         onScreen.insert(index)
         keepCenter(around: index)
+        if !reported { move(to: index...index) }
         readNearRows()
     }
 
+    /// The table reported its rows a moment ago.
+    private var reported: Bool {
+        lastReport.map { ContinuousClock.now - $0 < reportHold } ?? false
+    }
+
+    /// The table that reported its rows is gone or no longer watched: its
+    /// cells' appear events place the rows on screen again.
+    public func rowsUnreported() {
+        lastReport = nil
+    }
+
+    /// The rows the table shows, reported by the table as it scrolls (the
+    /// Mac): their pages are read before a cell asks, and the pages ahead of
+    /// the scroll after them (V17). A report of another list's table is
+    /// ignored.
+    public func rowsShown(first: Int, last: Int, token: UInt64) {
+        guard let list, list.token == token, last >= first else { return }
+        lastReport = .now
+        move(to: first...last)
+        readNearRows()
+    }
+
+    private func move(to rows: ClosedRange<Int>) {
+        let center = (rows.lowerBound + rows.upperBound) / 2
+        let shown = (visibleRows.lowerBound + visibleRows.upperBound) / 2
+        if center != shown { scrollingDown = center > shown }
+        visibleRows = rows
+    }
+
+    /// Pages read ahead of the rows on screen, in the way they move: a fast
+    /// scroll finds its next rows read (V17, changed 2026-12-06).
+    static let pagesAhead = 3
+
+    /// The pages to read, nearest first: those on screen, then the pages
+    /// ahead in the way the rows move, then one behind.
+    static func pagesToRead(_ rows: ClosedRange<Int>, down: Bool, count: Int) -> [Int] {
+        guard count > 0 else { return [] }
+        let size = BrowseRowStore.pageSize, last = (count - 1) / size
+        let top = min(max(rows.lowerBound, 0), count - 1) / size, bottom = min(max(rows.upperBound, 0), count - 1) / size
+        let step = down ? 1 : -1, edge = down ? bottom : top
+        let pages = Array(top...bottom) + (1...pagesAhead).map { edge + $0 * step } + [down ? top - 1 : bottom + 1]
+        return pages.filter { (0...last).contains($0) }
+    }
+
     /// Reads the pages nearest the rows on screen, two at a time; pages the
-    /// table scrolled past before their turn are not read.
-    private func readNearRows() {
+    /// table scrolled past before their turn are not read. Question and
+    /// Answer cells are read for the pages on screen and those next to them,
+    /// once no row read is in flight (rows first: they share the query lane).
+    private func readNearRows(retryingFailed: Bool = true) {
+        // Asked for again (a scroll, a change, another day): pages that kept failing are tried once more.
+        if retryingFailed { givenUp = [] }
         guard let list, !list.released, let session, list.count > 0 else { return }
-        let page = visibleIndex / BrowseRowStore.pageSize
-        let pages = (list.count - 1) / BrowseRowStore.pageSize
-        for candidate in [page, page + 1, page - 1] where (0...pages).contains(candidate) {
+        let pages = Self.pagesToRead(visibleRows, down: scrollingDown, count: list.count)
+        for candidate in pages {
             guard fetching.count < 2 else { break }
-            if store.loaded(candidate, count: list.count) { fetchQA(candidate, list: list, session: session); continue }
-            if fetching.contains(candidate) { continue }
+            if fetching.contains(candidate) || givenUp.contains(candidate) || store.loaded(candidate, count: list.count) {
+                continue
+            }
             fetch(candidate, list: list, session: session)
         }
+        let size = BrowseRowStore.pageSize
+        let near = (visibleRows.lowerBound / size - 1)...(visibleRows.upperBound / size + 1)
+        if fetching.isEmpty {
+            for candidate in pages where near.contains(candidate) && store.loaded(candidate, count: list.count) {
+                fetchQA(candidate, list: list, session: session)
+            }
+        }
+        let page = (visibleRows.lowerBound + visibleRows.upperBound) / 2 / BrowseRowStore.pageSize
         if keptCenter != page {
             keptCenter = page
             store.evict(around: page)
@@ -991,15 +1069,20 @@ public final class BrowseResults {
                 if shown.revision != list.revision || shown.columns != list.columns { return readNearRows() }
                 // A failed read is tried again twice, a moment later, then waits for the rows to show again.
                 let tries = retries[page, default: 0]
-                guard tries < 2 else { return }
+                guard tries < 2 else {
+                    // Then the page waits for the rows to show again, and the cells near the screen go on.
+                    givenUp.insert(page)
+                    return readNearRows(retryingFailed: false)
+                }
                 retries[page] = tries + 1
                 try? await Task.sleep(for: .milliseconds(250))
                 guard self.list?.token == list.token else { return }
-                return readNearRows()
+                return readNearRows(retryingFailed: false)
             }
             retries[page] = nil
             store.page(page).set(rows)
-            readNearRows()
+            // The next pages: a page another read gave up on waits for the table or a change to ask again.
+            readNearRows(retryingFailed: false)
         }
     }
 
@@ -1653,7 +1736,7 @@ public final class BrowseRowStore {
         let loaded = pages.filter { $0.value.rows != nil }
         guard loaded.count > Self.keptPages else { return }
         for (number, page) in loaded.sorted(by: { abs($0.key - center) > abs($1.key - center) })
-            .prefix(loaded.count - Self.keptPages) where abs(number - center) > 2 {
+            .prefix(loaded.count - Self.keptPages) where abs(number - center) > BrowseResults.pagesAhead + 1 {
             page.letGo()
         }
     }

@@ -32,7 +32,12 @@ final class BrowserSearchPerfTests: PerfTestCase {
         let done = "\(bundle).testhooks.browseScrolled"
         try measure(app: app) { _ in
             let finished = expectation(forNotification: Notification.Name(done), object: nil,
-                                       notificationCenter: DistributedNotificationCenter.default())
+                                       notificationCenter: DistributedNotificationCenter.default()) { note in
+                // How many frames drew their rows empty, for the log (not judged: it
+                // depends on the machine's speed).
+                print("BrowserSearchPerfTests: browseScrolled \(note.object as? String ?? "no count")")
+                return true
+            }
             post("\(bundle).testhooks.browseScroll")
             wait(for: [finished], timeout: 60)
         }
