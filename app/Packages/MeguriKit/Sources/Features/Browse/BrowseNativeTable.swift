@@ -49,10 +49,6 @@ struct BrowseNativeTable: NSViewRepresentable {
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
-        // SwiftUI lays the table out below the toolbar already: insets of the
-        // scroll view's own would put the first row under the header.
-        scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentInsets = NSEdgeInsetsZero
         return scrollView
     }
 
@@ -150,9 +146,26 @@ struct BrowseNativeTable: NSViewRepresentable {
         }
 
         /// Only as far as brings the row into view: a row already shown stays put.
-        private func scroll(to target: BrowseResults.ScrollTarget) {
-            guard let table, target.token == list?.token, target.index < table.numberOfRows else { return }
-            table.scrollRowToVisible(target.index)
+        /// The clip view's insets hold the header: the rows under it are not in view, and
+        /// the table's top is at minus the top inset. Once the table is laid out in a
+        /// window (a new table is not yet).
+        private func scroll(to target: BrowseResults.ScrollTarget, tries: Int = 10) {
+            guard let table, target.token == list?.token, target.index < table.numberOfRows,
+                  let scrollView = table.enclosingScrollView else { return }
+            let clip = scrollView.contentView
+            guard table.window != nil, clip.bounds.height > 0 else {
+                if tries > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.scroll(to: target, tries: tries - 1) }
+                }
+                return
+            }
+            let row = table.rect(ofRow: target.index), insets = clip.contentInsets
+            let top = clip.bounds.minY + insets.top, bottom = clip.bounds.maxY - insets.bottom
+            guard row.minY < top || row.maxY > bottom else { return }
+            let wanted = row.minY < top ? row.minY - insets.top : row.maxY - clip.bounds.height + insets.bottom
+            let highest = max(table.frame.height - clip.bounds.height + insets.bottom, -insets.top)
+            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: min(max(wanted, -insets.top), highest)))
+            scrollView.reflectScrolledClipView(clip)
         }
 
         /// The focus moves to the table once it is in a window; a request it cannot
