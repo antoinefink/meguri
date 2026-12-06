@@ -396,7 +396,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     public let mediaMaintenance: MediaMaintenanceModel
     private var mediaMaintenanceContext: MediaMaintenanceModel.Context {
         .init(generation: generation > 0 && !closed ? generation : nil,
-              foreground: foreground && sceneActive,
+              foreground: foreground && sceneActive && applicationActive,
               idle: !closed && !closing && !opening && !resuming && !backupRecoveryRequired
                 && state == .ready && lifecycle == .ready(generation: generation)
                 && review == nil && !starting && !studyStarting && navigation.review == nil
@@ -558,6 +558,16 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         value.inspector.stepRecorded = { [weak self] seq, title in self?.collectionUndo.name(step: seq, title) }
         value.inspector.generation = { [weak self] in self?.generation ?? 0 }
         value.inspector.preview.resolver = { [weak self] in await self?.mediaResolverForReview() }
+        value.cardWindow.preview.resolver = { [weak self] in await self?.mediaResolverForReview() }
+        // N21.12: the Card Preview's Show in Browse, outside review.
+        value.cardWindow.showBrowse = { [weak self] in
+            guard let self, self.review == nil, self.navigation.review == nil else { return }
+            self.navigation.select(.section(.browse))
+        }
+        value.cardWindow.actionsAvailable = { [weak self] in
+            guard let self else { return false }
+            return self.review == nil && self.navigation.review == nil && self.navigation.sheet == nil && self.browseReadable
+        }
         value.inspector.media = media
         value.commands.openNoteType = { [weak self] id in
             guard let self else { return }
@@ -2887,7 +2897,11 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         sceneActive = active
         updateReviewActivity()
     }
-    public func setApplicationActive(_ active: Bool) { applicationActive = active; updateReviewActivity() }
+    public func setApplicationActive(_ active: Bool) {
+        guard active != applicationActive else { return }
+        applicationActive = active
+        updateReviewActivity()
+    }
     public func setReviewVisible(_ visible: Bool) {
         visibleReviewHosts = max(0, visibleReviewHosts + (visible ? 1 : -1))
         reviewVisible = visibleReviewHosts > 0

@@ -164,6 +164,7 @@ struct RootView: View {
             #endif
             #if os(macOS)
             AppDelegate.openMainWindow = { [openWindow] in openWindow(id: WindowMetrics.mainWindowID) }
+            collection?.browse.cardWindow.openWorkspace = { [openWindow] in openWindow(id: WindowMetrics.mainWindowID) }
             #endif
         }
         .onChange(of: navigation.uiState) { _, state in

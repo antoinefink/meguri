@@ -30,17 +30,62 @@ import Testing
         try await until { results.list != nil }
         let list = try #require(results.list)
         #expect(list.count == 150_000 && list.isComplete && list.columns == FakeBrowseBackend.standard.cards)
-        // The first page came with the list, then the page after it; nothing else was read.
+        // The first page came with the list, then the three pages after it; nothing else was read.
         #expect(results.row(at: 0)?.id == 1 && results.row(at: 199)?.id == 200)
-        try await until { session.rowCalls.count == 2 }
-        #expect(session.rowCalls.map(\.range) == [0..<200, 200..<400])
-        // A row far down appears: its page and the pages beside it, nothing in between.
+        try await until { session.rowCalls.count == 4 }
+        // The first page is read before the others; those run side by side, in any order.
+        #expect(session.rowCalls.first?.range == 0..<200)
+        #expect(Set(session.rowCalls.map(\.range)) == [0..<200, 200..<400, 400..<600, 600..<800])
+        // A row far down appears: its page, three ahead and one behind, nothing in between.
         results.rowAppeared(100_010)
-        try await until { results.row(at: 100_010) != nil && session.rowCalls.count == 5 }
-        #expect(Set(session.rowCalls.dropFirst(2).map(\.range)) == [100_000..<100_200, 100_200..<100_400, 99_800..<100_000])
+        try await until { results.row(at: 100_010) != nil && session.rowCalls.count == 9 }
+        #expect(Set(session.rowCalls.dropFirst(4).map(\.range))
+            == [100_000..<100_200, 100_200..<100_400, 100_400..<100_600, 100_600..<100_800, 99_800..<100_000])
         #expect(session.rowCalls.allSatisfy { $0.range.count <= 1_000 })
         #expect(results.row(at: 50_000) == nil)
         #expect(results.content == .table)
+    }
+
+    @Test func theRowsATableReportsAreReadWithThePagesAheadOfItsScroll() async throws {
+        let session = FakeSearchSession()
+        session.results[""] = Array(1...150_000)
+        let results = results(session)
+        // A report outranks appear events for the whole test, however loaded the machine.
+        results.reportHold = .seconds(600)
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.list != nil }
+        let list = try #require(results.list)
+        try await until { session.rowCalls.count == 4 }
+        // Another list's table reports nothing about this one.
+        results.rowsShown(first: 100_000, last: 100_030, token: list.token &+ 1)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(session.rowCalls.count == 4)
+        // The table jumps down: the rows shown, three pages below them, then one above.
+        results.rowsShown(first: 100_000, last: 100_030, token: list.token)
+        try await until { session.rowCalls.count == 9 }
+        #expect(Set(session.rowCalls.dropFirst(4).map(\.range))
+            == [100_000..<100_200, 100_200..<100_400, 100_400..<100_600, 100_600..<100_800, 99_800..<100_000])
+        // It scrolls up across a page: the three pages above are read next.
+        results.rowsShown(first: 99_990, last: 100_020, token: list.token)
+        try await until { session.rowCalls.count == 12 }
+        #expect(Set(session.rowCalls.dropFirst(9).map(\.range)) == [99_600..<99_800, 99_400..<99_600, 99_200..<99_400])
+        // A cell's appear event that comes late moves neither the rows shown nor the way they move.
+        results.rowAppeared(100_700)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(session.rowCalls.count == 12)
+        // The table that reported is gone: its cells place the rows again, and the pages below them are read.
+        results.rowsUnreported()
+        results.rowAppeared(100_700)
+        try await until { session.rowCalls.count == 15 }
+        #expect(Set(session.rowCalls.dropFirst(12).map(\.range)) == [100_800..<101_000, 101_000..<101_200, 101_200..<101_400])
+    }
+
+    @Test func thePagesToReadAreThoseShownThenThoseAheadThenOneBehind() {
+        #expect(BrowseResults.pagesToRead(0...30, down: true, count: 150_000) == [0, 1, 2, 3])
+        #expect(BrowseResults.pagesToRead(1_000...1_030, down: false, count: 150_000) == [5, 4, 3, 2, 6])
+        // Rows across two pages, near the end of the list: only pages it has.
+        #expect(BrowseResults.pagesToRead(190...210, down: true, count: 450) == [0, 1, 2])
+        #expect(BrowseResults.pagesToRead(0...0, down: true, count: 0).isEmpty)
     }
 
     @Test func aNewerQuerySupersedesAnOlderOneAndItsLateEventsAreDropped() async throws {
@@ -287,10 +332,10 @@ import Testing
         results.runAgain()
         try await until { pageGate.arrived && session.replacementMappingsCompleted == 1 }
         #expect(results.list?.handle == BrowseHandle(rawValue: 1) && !results.isDimmed)
-        #expect(results.row(at: 700) == nil)
-        results.select([40, 700]) // Visible and never-loaded rows of the outgoing table.
+        #expect(results.row(at: 850) == nil)
+        results.select([40, 850]) // Visible and never-loaded rows of the outgoing table.
         let outgoing = try #require(results.target())
-        #expect(try await rowIDs(outgoing, in: session) == [41, 701])
+        #expect(try await rowIDs(outgoing, in: session) == [41, 851])
         if !streaming {
             // Complete is an independent stream event. Deliver it synchronously while
             // the first-page read is held, with no second Complete queued by the fake.
@@ -303,13 +348,13 @@ import Testing
             // and the accepted source mapping must catch up when Complete arrives.
             #expect(results.selection == [41] && results.currentIndex == 41)
             session.emit(.complete(seq: 2, handle: BrowseHandle(rawValue: 2), count: 901, revision: 0))
-            try await until { results.list?.isComplete == true && results.selection == [41, 701] }
+            try await until { results.list?.isComplete == true && results.selection == [41, 851] }
         }
-        #expect(results.selection == [41, 701] && results.currentIndex == 41)
+        #expect(results.selection == [41, 851] && results.currentIndex == 41)
         #expect(results.row(at: 41)?.id == 41)
         let target = try #require(results.target())
-        #expect(target.ranges == [41..<42, 701..<702])
-        #expect(try await rowIDs(target, in: session) == [41, 701])
+        #expect(target.ranges == [41..<42, 851..<852])
+        #expect(try await rowIDs(target, in: session) == [41, 851])
         #expect(session.replacementMappingCalls == (streaming ? 3 : 2))
         #expect(!observed.isEmpty)
         #expect(observed.allSatisfy {
@@ -318,7 +363,7 @@ import Testing
         for snapshot in observed {
             let observedTarget = try #require(snapshot.target)
             let ids = try await rowIDs(observedTarget, in: session)
-            #expect(ids == [41, 701] || (streaming && ids == [41]))
+            #expect(ids == [41, 851] || (streaming && ids == [41]))
         }
     }
 
@@ -696,17 +741,18 @@ import Testing
 
     @Test func aRemovalKeepsOnlyPagesWhoseRowsAreAllKnown() async throws {
         let session = FakeSearchSession()
-        session.results[""] = Array(1...450)
+        session.results[""] = Array(1...850)
         let results = results(session)
         results.run(FilterQuery(), mode: .cards)
-        try await until { results.row(at: 399) != nil }
-        // Page 2 (400 to 449) was never read: after a removal in page 0, page 1's last row would come from it.
-        session.invalidation = BrowseInvalidation(removed: [5], refetch: .rows([]), revision: 1, isComplete: true, count: 449)
+        // Pages 0 to 3 read, whatever order their reads end in.
+        try await until { [0, 200, 400, 600].allSatisfy { results.row(at: $0) != nil } && results.row(at: 799) != nil }
+        // Page 4 (800 to 849) was never read: after a removal in page 0, page 3's last row would come from it.
+        session.invalidation = BrowseInvalidation(removed: [5], refetch: .rows([]), revision: 1, isComplete: true, count: 849)
         results.changesCommitted(Self.changes(removing: 6), seq: 3)
         try await until { results.list?.revision == 1 }
         #expect(results.row(at: 5)?.id == 7)
-        try await until { results.row(at: 399) != nil }
-        #expect(results.row(at: 399)?.id == 401 && session.rowCalls.last?.revision == 1)
+        try await until { results.row(at: 799) != nil }
+        #expect(results.row(at: 799)?.id == 801 && session.rowCalls.last?.revision == 1)
     }
 
     @Test func changesBeforeTheFirstPageArePassedWithTheFirstCall() async throws {
@@ -1041,7 +1087,8 @@ nonisolated final class FakeSearchSession: BrowseSearching, @unchecked Sendable 
 
     func rows(_ handle: BrowseHandle, revision: UInt64, range: Range<UInt64>, columns: [String]) async throws
         -> [BrowseRowResult] {
-        rowCalls.append(RowCall(handle: handle.rawValue, revision: revision, range: range))
+        // One locked step: reads run side by side, and a get-then-set append lost one of them.
+        locked { _rowCalls.append(RowCall(handle: handle.rawValue, revision: revision, range: range)) }
         let gate = locked { () -> BrowseReadGate? in
             guard handle.rawValue == 2, range.lowerBound == 0 else { return nil }
             defer { _replacementRowsGate = nil }
@@ -1068,7 +1115,7 @@ nonisolated final class FakeSearchSession: BrowseSearching, @unchecked Sendable 
 
     func qaCells(_ handle: BrowseHandle, revision: UInt64, range: Range<UInt64>, which: BrowseQAWhich) async throws
         -> [BrowseQAResult] {
-        qaCalls += 1
+        locked { _qaCalls += 1 }
         if qaFail { throw BridgeError.unavailable(reason: "sample") }
         return range.map { _ in .cells(question: .text("q"), answer: .text("a")) }
     }

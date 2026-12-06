@@ -465,7 +465,9 @@ final class MacBrowseInspectorTests: XCTestCase {
         try resize(app, bundle: bundle, to: "820x700")
         XCTAssertTrue(waitUntil { !preview.exists }, "the narrow inspector hides before reopening")
         try app.bringToFront(bundleIdentifier: bundle)
-        table.outlineRows.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).doubleClick()
+        // N21.12: Return shows the narrow inspector (a double click opens the Card Preview).
+        press(table.outlineRows.element(boundBy: 0))
+        app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(picker.waitForExistence(timeout: 10) && front.isHittable && back.isHittable)
         XCTAssertTrue(nextCard.isHittable, "card navigation remains reachable")
         XCTAssertFalse(picker.frame.intersects(header.frame), "Preview and side selection never overlap")
@@ -585,15 +587,17 @@ final class MacBrowseInspectorTests: XCTestCase {
         let bar = element(app, "browse.inspector.formatting")
         XCTAssertTrue(bar.frame.maxY <= app.windows.firstMatch.frame.maxY + 1, "the bar stays at the pane's bottom edge")
 
-        // N21.3: under about 900 points the pane hides; a double click shows it over the
+        // N21.3, N21.12: under about 900 points the pane hides; Return shows it over the
         // table, the toolbar's toggle hides it, and Return on the selected row shows it again.
+        // A double click opens the Card Preview window instead (MacBrowseCardWindowTests).
         try app.bringToFront(bundleIdentifier: bundle)
         press(table.outlineRows.element(boundBy: 0))
         try resize(app, bundle: bundle, to: "820x700")
         XCTAssertTrue(waitUntil { !note.exists }, "the pane hid itself")
         try app.bringToFront(bundleIdentifier: bundle)
-        table.outlineRows.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).doubleClick()
-        XCTAssertTrue(note.waitForExistence(timeout: 10), "a double click shows it over the table")
+        press(table.outlineRows.element(boundBy: 0))
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(note.waitForExistence(timeout: 10), "Return shows it over the table")
         sleep(1)
         capture(app, "narrow-over-table-\(appearance)")
         element(app, "browse.toolbar.inspector").click()

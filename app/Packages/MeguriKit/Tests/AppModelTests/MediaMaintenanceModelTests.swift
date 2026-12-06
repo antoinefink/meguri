@@ -242,14 +242,82 @@ import Testing
         #expect(reads == 1 && model.context.generation == nil && model.work == nil)
         #expect(await service.calls().isEmpty)
     }
+    @Test func failedScheduledScanBacksOffWithoutBlockingManualRetry() async {
+        let time = MediaTestClock(), service = MediaTestService()
+        let model = MediaMaintenanceModel(service: service, clock: time.clock)
+        model.update(.init(generation: 1, foreground: true, idle: true))
+        await service.failScan()
+        time.advance(61); model.tick(); await model.waitForOperation()
+        #expect(model.failure == .scan && model.lastSuccess == nil && model.due)
+        // Brief idle toggles or minute ticks cannot bypass failure backoff.
+        time.advance(61); model.tick()
+        model.update(.init(generation: 1, foreground: true, idle: false))
+        model.update(.init(generation: 1, foreground: true, idle: true))
+        time.advance(61); model.tick()
+        #expect(await service.calls() == ["inspect"])
+        // Second failure doubles backoff from 5 min to 10 min.
+        await service.failScan()
+        time.advance(MediaMaintenanceModel.initialBackoff)
+        model.tick(); await model.waitForOperation()
+        #expect(await service.calls() == ["inspect", "inspect"])
+        time.advance(MediaMaintenanceModel.initialBackoff + 60)
+        model.tick()
+        #expect(await service.calls() == ["inspect", "inspect"])
+        // Manual Check Media remains available immediately and resets backoff.
+        model.scan(); await model.waitForOperation()
+        #expect(model.lastSuccess == time.now && !model.due)
+        #expect(await service.calls() == ["inspect", "inspect", "inspect"])
+    }
+    @Test func clockRollbackClearsBackoffWhilePreservingIdleDelay() async {
+        let time = MediaTestClock(), service = MediaTestService()
+        let model = MediaMaintenanceModel(service: service, clock: time.clock)
+        model.update(.init(generation: 1, foreground: true, idle: true))
+        await service.failScan()
+        time.advance(61); model.tick(); await model.waitForOperation()
+        #expect(await service.calls() == ["inspect"])
+        // A wall-clock correction after partial elapsed monotonic time never extends backoff.
+        time.advance(MediaMaintenanceModel.initialBackoff - 60)
+        time.setWallClock(by: -120) // Wall clock moves back while still after failure instant.
+        time.advance(60)
+        model.tick(); await model.waitForOperation()
+        #expect(await service.calls() == ["inspect", "inspect"])
+        // Become newly idle while in backoff, then roll the wall clock backward:
+        // backoff clears, but the monotonic 60s idle wait is still enforced.
+        await service.failScan()
+        time.advance(MediaMaintenanceModel.week + 60 * 60); model.tick(); await model.waitForOperation()
+        model.update(.init(generation: 1, foreground: true, idle: false))
+        model.update(.init(generation: 1, foreground: true, idle: true))
+        time.setWallClock(by: -30 * 60)
+        model.tick()
+        #expect(model.work == nil)
+        #expect(await service.calls() == ["inspect", "inspect", "inspect"])
+        time.advance(59); model.tick()
+        #expect(model.work == nil)
+        #expect(await service.calls() == ["inspect", "inspect", "inspect"])
+        time.advance(2); model.tick(); await model.waitForOperation()
+        #expect(await service.calls() == ["inspect", "inspect", "inspect", "inspect"])
+    }
 
 }
 
 nonisolated final class MediaTestClock: Sendable {
-    private let value = Mutex(Date(timeIntervalSince1970: 1_800_000_000))
-    var now: Date { value.withLock { $0 } }
-    func advance(_ seconds: TimeInterval) { value.withLock { $0.addTimeInterval(seconds) } }
-    var clock: AppClock { AppClock { self.now } }
+    private nonisolated struct State: Sendable {
+        var wall = Date(timeIntervalSince1970: 1_800_000_000)
+        var uptime: TimeInterval = 1_000
+    }
+    private let value = Mutex(State())
+    var now: Date { value.withLock { $0.wall } }
+    var uptime: TimeInterval { value.withLock { $0.uptime } }
+    func advance(_ seconds: TimeInterval) {
+        value.withLock {
+            $0.wall.addTimeInterval(seconds)
+            if seconds > 0 { $0.uptime += seconds }
+        }
+    }
+    func setWallClock(by seconds: TimeInterval) {
+        value.withLock { $0.wall.addTimeInterval(seconds) }
+    }
+    var clock: AppClock { AppClock({ self.now }, monotonic: { self.uptime }) }
 }
 actor MediaTestService: MediaMaintenanceService {
     private var log: [String] = []
