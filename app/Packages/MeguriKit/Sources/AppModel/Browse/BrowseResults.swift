@@ -278,7 +278,8 @@ public final class BrowseResults {
     /// How long a table's report outranks its cells' appear events.
     @ObservationIgnored var reportHold: Duration = .milliseconds(500)
     @ObservationIgnored private var fetching: Set<Int> = []
-    /// Pages whose read failed past its retries: not read again until the rows on screen move.
+    /// Pages whose read failed past its retries: not read again by the read that follows
+    /// the failure, only by the next one something else asks for (a scroll, a change).
     @ObservationIgnored private var givenUp: Set<Int> = []
     @ObservationIgnored private var qaFetching: Set<Int> = []
     /// Failed reads tried again, by page.
@@ -984,8 +985,6 @@ public final class BrowseResults {
     }
 
     private func move(to rows: ClosedRange<Int>) {
-        // The rows shown again: pages that kept failing are tried once more.
-        if rows != visibleRows { givenUp = [] }
         let center = (rows.lowerBound + rows.upperBound) / 2
         let shown = (visibleRows.lowerBound + visibleRows.upperBound) / 2
         if center != shown { scrollingDown = center > shown }
@@ -1011,7 +1010,9 @@ public final class BrowseResults {
     /// table scrolled past before their turn are not read. Question and
     /// Answer cells are read for the pages on screen and those next to them,
     /// once no row read is in flight (rows first: they share the query lane).
-    private func readNearRows() {
+    private func readNearRows(retryingFailed: Bool = true) {
+        // Asked for again (a scroll, a change, another day): pages that kept failing are tried once more.
+        if retryingFailed { givenUp = [] }
         guard let list, !list.released, let session, list.count > 0 else { return }
         let pages = Self.pagesToRead(visibleRows, down: scrollingDown, count: list.count)
         for candidate in pages {
@@ -1054,7 +1055,7 @@ public final class BrowseResults {
                 guard tries < 2 else {
                     // Then the page waits for the rows to show again, and the cells near the screen go on.
                     givenUp.insert(page)
-                    return readNearRows()
+                    return readNearRows(retryingFailed: false)
                 }
                 retries[page] = tries + 1
                 try? await Task.sleep(for: .milliseconds(250))
@@ -1135,8 +1136,6 @@ public final class BrowseResults {
     /// touches are read again; a request not shown yet keeps it for when it
     /// is.
     public func changesCommitted(_ changes: ChangeSet, seq: UInt64) {
-        // A change can make a page that kept failing readable again.
-        givenUp = []
         let sequenced = SequencedChangeSet(seq: seq, changes: changes)
         defer { restoreRows(changes) }
         if let newest, !newest.shown, !newest.ended { newest.changes.append(sequenced) }
