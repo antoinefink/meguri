@@ -59,40 +59,55 @@ static TYPE_ANSWER: LazyLock<Regex> =
 /// H6 step 3: `[sound:` + one or more non-`]` + `]`, narrower than M3.
 static LINE_SOUND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[sound:([^\]]+)\]").expect("H6 sound pattern"));
 
+fn first_tag_open(text: &str) -> Option<usize> {
+    let open = text.find('<')?;
+    text.as_bytes()[open + 1..].contains(&b'>').then_some(open)
+}
+
+fn replace_when<'a>(input: Cow<'a, str>, bytes: &[u8], pattern: &Regex, with: &str) -> Cow<'a, str> {
+    if !input.as_bytes().iter().any(|b| bytes.contains(b)) {
+        return input;
+    }
+    match pattern.replace_all(&input, with) {
+        Cow::Borrowed(_) => input,
+        Cow::Owned(updated) => Cow::Owned(updated),
+    }
+}
+
 /// H2: removes comments, style and script blocks and tags, scanning left to
 /// right. Entities stay. Cloze processing reuses this step (U61).
 pub fn remove_markup(text: &str) -> Cow<'_, str> {
-    let Some(first_lt) = text.find('<') else {
+    let Some(first_lt) = first_tag_open(text) else {
         return Cow::Borrowed(text);
     };
-    if !text[first_lt + 1..].contains('>') {
-        return Cow::Borrowed(text);
-    }
     // A block form that fails at a `<` has searched the rest of the text for
     // its closer, so a run of unclosed blocks took quadratic time. A block
     // form matches nowhere past the start of its last closer, so it leaves
     // the alternation there; no match changes. Closers never overlap, so
     // `find_iter` sees the last one.
     let tail = &text[first_lt..];
-    let last_closers: [Option<usize>; 3] = [
-        tail.rfind("-->").map(|start| first_lt + start),
-        CLOSERS[1].find_iter(tail).last().map(|closer| first_lt + closer.start()),
-        CLOSERS[2].find_iter(tail).last().map(|closer| first_lt + closer.start()),
-    ];
+    let last_closers: [Option<usize>; 3] = std::array::from_fn(|b| {
+        let rel = if b == 0 {
+            tail.rfind("-->")
+        } else {
+            CLOSERS[b].find_iter(tail).last().map(|closer| closer.start())
+        };
+        rel.map(|offset| first_lt + offset)
+    });
     let mut kept = String::new();
     let mut at = 0;
-    let mut search_from = first_lt;
+    let mut cursor = first_lt;
     loop {
         let set = (0..BLOCK_FORMS.len())
-            .filter(|&b| last_closers[b].is_some_and(|start| start >= search_from))
+            .filter(|&b| last_closers[b].is_some_and(|start| start >= cursor))
             .fold(0, |set, b| set | (1 << b));
         // Every form ends with `>`, so a match is never empty.
-        let Some(found) = markup(set).find_at(text, search_from) else {
+        let Some(found) = markup(set).find_at(text, cursor) else {
             break;
         };
         kept.push_str(&text[at..found.start()]);
         at = found.end();
-        search_from = at;
+        cursor = at;
     }
     if at == 0 {
         return Cow::Borrowed(text);
@@ -112,7 +127,7 @@ pub fn strip_markup(text: &str) -> Cow<'_, str> {
 /// H5: like [`strip_markup`], but each media tag first becomes its raw file
 /// name between two spaces, so the name survives the stripping.
 pub fn strip_markup_keep_media(text: &str) -> Cow<'_, str> {
-    if !text.contains('<') {
+    if !text.as_bytes().contains(&b'<') {
         return entities::decode_text(text);
     }
     let mut tags = media_refs::media_tags(text).peekable();
@@ -135,43 +150,35 @@ pub fn strip_markup_keep_media(text: &str) -> Cow<'_, str> {
 /// H6, media names dropped: the one-line text of browser cells, Card Info
 /// and CSV export.
 pub fn text_line(text: &str) -> String {
-    let joined = if text.contains('<') || text.contains('\n') {
-        LINE_BREAK.replace_all(text, " ")
-    } else {
-        Cow::Borrowed(text)
-    };
-    let unmarked = if joined.contains('[') {
-        TYPE_ANSWER.replace_all(&joined, "")
-    } else {
-        Cow::Borrowed(joined.as_ref())
-    };
-    let silent = if unmarked.contains('[') {
-        LINE_SOUND.replace_all(&unmarked, "")
-    } else {
-        Cow::Borrowed(unmarked.as_ref())
-    };
-    strip_markup(&silent).trim().to_owned()
+    let prepared = replace_when(
+        replace_when(
+            replace_when(Cow::Borrowed(text), b"<\n", &LINE_BREAK, " "),
+            b"[",
+            &TYPE_ANSWER,
+            "",
+        ),
+        b"[",
+        &LINE_SOUND,
+        "",
+    );
+    strip_markup(&prepared).trim().to_owned()
 }
 
 /// H6, media names kept: sound tags become their names and media tags their
 /// file names.
 pub fn text_line_keep_media(text: &str) -> String {
-    let joined = if text.contains('<') || text.contains('\n') {
-        LINE_BREAK.replace_all(text, " ")
-    } else {
-        Cow::Borrowed(text)
-    };
-    let unmarked = if joined.contains('[') {
-        TYPE_ANSWER.replace_all(&joined, "")
-    } else {
-        Cow::Borrowed(joined.as_ref())
-    };
-    let voiced = if unmarked.contains('[') {
-        LINE_SOUND.replace_all(&unmarked, "$1")
-    } else {
-        Cow::Borrowed(unmarked.as_ref())
-    };
-    strip_markup_keep_media(&voiced).trim().to_owned()
+    let prepared = replace_when(
+        replace_when(
+            replace_when(Cow::Borrowed(text), b"<\n", &LINE_BREAK, " "),
+            b"[",
+            &TYPE_ANSWER,
+            "",
+        ),
+        b"[",
+        &LINE_SOUND,
+        "$1",
+    );
+    strip_markup_keep_media(&prepared).trim().to_owned()
 }
 
 #[cfg(test)]
