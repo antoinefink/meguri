@@ -45,4 +45,9 @@ Antoine reported on 2026-12-06 that dragging the Mac Browse scroller from top to
   - 0 blank frames of 240 in all five iterations, counting any unread row within 40 rows of each jump target.
   - Memory peak 1,002–1,013 MB, against 954–956 MB on master's code (`perf-ui/20261206T140021Z-90960`): about 50–60 MB more for 150,000 rows. The run does not show how much of the list was read by the time memory was measured.
   - No hitches; the VM recorded none on master's code either.
+- Today after a fast scroll (Antoine's report of 2026-12-06): `SidebarSelectionTimingTests` now scrolls Browse with the hook, then clicks Today. The same test ran on master plus the test change (`perf-ui/20261206T183801Z-91646`) and on f16608c6a (`perf-ui/20261206T190629Z-26468`):
+  - Frames with an unread row within 40 rows of the target: master 221 of 240, branch 0 of 240.
+  - Time the 240 frames took (nominal 3.8 s): master 19.4 s, branch 18.6 s. Each jump to a new screen of rows costs the main thread about 80 ms in the VM on both builds: SwiftUI's table drawing the rows, not their reads.
+  - Today, press to selected: master 79 ms, branch 81 ms. The test waits 2 s before each click, so it does not reproduce the slow Today that was reported.
+  - On master, two unrelated selection timings in that test exceeded their 50 ms bound (92.4 ms and 52.6 ms). The branch run passed.
 - **Not verified:** a real scroller drag on the reported collection; the memory the reported collection uses; the iOS builds.
