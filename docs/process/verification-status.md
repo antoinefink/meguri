@@ -16,7 +16,7 @@ Mac Card Preview window renders the next row's card as soon as Next or
 Previous changes the selection. Play stays before Front | Back, dimmed
 without sound. 60 focused Swift cases passed
 (`swift-test/20261206T193206Z-51026`), and the Mac UI journey passed in
-light and dark (`ui-test/20261206T192312Z-41511`). Antoine still needs to
+light and dark (`ui-test/20261206T193306Z-54251`). Antoine still needs to
 check the speed on his own collection. See the
 [review log](review-log/card-preview-instant-20261206.md).
 

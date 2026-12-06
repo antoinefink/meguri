@@ -24,5 +24,5 @@ The pre-commit scan passed on every commit. `BrowseCardPreviewTests.swift` and `
 
 - `tools/mg swift-test --package MeguriKit -- --filter "BrowseCardWindowTests|BrowseCardPreviewTests|BrowseInspectorTests"`: 60 passed on the final code (run 20261206T193206Z-51026). Without the inspector's selection check, the late-notice case fails (mutation check).
 - `tools/mg lint-ui`: pass. `tools/mg design-docs`: pass.
-- Mac UI in the test VM: `MacBrowseCardWindowTests` light and dark passed (run 20261206T192312Z-41511), with Play before Front | Back and Front | Back unmoved across Next. Earlier runs failed while the window kept a saved 520-point frame (Front | Back and More went into the toolbar's overflow menu), and once on a card text read that raced the page swap; both fixed.
+- Mac UI in the test VM: `MacBrowseCardWindowTests` light and dark passed on the final code (run 20261206T193306Z-54251), with Play before Front | Back and Front | Back unmoved across Next. Earlier runs failed while the window kept a saved 520-point frame (Front | Back and More went into the toolbar's overflow menu), and once on a card text read that raced the page swap; both fixed.
 - Not run: the full gate; a real collection with sound in the Card Preview (Antoine's check).
