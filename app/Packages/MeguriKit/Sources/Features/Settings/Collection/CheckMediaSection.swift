@@ -16,36 +16,9 @@ public struct CheckMediaSection: View {
 
     public var body: some View {
         Section {
+            // Each presenter sits on the control that opens it: a lazy List drops rows
+            // scrolled out of view, and a presenter on such a row cannot present.
             statusRow
-                // Lifecycle and presentation live on this one row, which is always present:
-                // modifiers on a Section reach every row in a Form.
-                .task {
-                    // A read clears failures: keep check, move and restore failures on screen.
-                    if model.failure == nil || model.failure == .status { model.refreshTrash() }
-                }
-                // The trash count reads itself once Meguri is free; there is no Check Trash button.
-                .onChange(of: model.canScan) { _, canScan in
-                    if canScan, model.trashSummary == nil, model.failure == nil { model.refreshTrash() }
-                }
-                .onChange(of: model.report?.id) { _, _ in sheet = nil }
-                .onChange(of: model.context) { _, _ in
-                    if !model.context.eligibleForMediaConfirmation {
-                        confirmingRestore = false
-                        if case .unused = sheet { sheet = nil }
-                    }
-                }
-                .sheet(item: $sheet) { content in
-                    MediaFilesSheet(content: content, canMove: model.canTrash) { report in
-                        model.moveToTrash(confirming: report)
-                    }
-                }
-                .confirmationDialog(restoreTitle, isPresented: $confirmingRestore, titleVisibility: .visible) {
-                    Button { model.restore() } label: { Text("Restore", bundle: .module) }
-                        .accessibilityIdentifier("settings.media.confirmRestore")
-                    Button(role: .cancel) {} label: { Text("Cancel", bundle: .module) }
-                } message: {
-                    Text("If a file with the same name exists, the restored file gets a new name.", bundle: .module)
-                }
             #if !os(macOS)
             touchButton(primaryLabel, identifier: primaryIdentifier, disabled: primaryDisabled, action: primaryAction)
             #endif
@@ -54,25 +27,25 @@ public struct CheckMediaSection: View {
                     actionRow(Text("Unused Files", bundle: .module), value: report.unused.count,
                               button: Text("Review", bundle: .module),
                               touchButton: Text("Review Unused Files", bundle: .module),
-                              identifier: "settings.media.unused") { sheet = .unused(report) }
+                              kind: .unused, identifier: "settings.media.unused") { sheet = .unused(report) }
                 } else if !report.held.isEmpty {
                     actionRow(Text("Kept Files", bundle: .module), value: report.held.count,
                               button: Text("Show", bundle: .module),
                               touchButton: Text("Show Kept Files", bundle: .module),
-                              identifier: "settings.media.kept") { sheet = .kept(report.held) }
+                              kind: .kept, identifier: "settings.media.kept") { sheet = .kept(report.held) }
                 }
                 if !report.missing.isEmpty {
                     actionRow(Text("Missing Files", bundle: .module), value: report.missing.count,
                               button: Text("Show", bundle: .module),
                               touchButton: Text("Show Missing Files", bundle: .module),
-                              identifier: "settings.media.missing") { sheet = .missing(report.missing) }
+                              kind: .missing, identifier: "settings.media.missing") { sheet = .missing(report.missing) }
                 }
             }
             if !cancellable, let result = model.trashResult, !result.skipped.isEmpty {
                 actionRow(Text("Kept Files", bundle: .module), value: result.skipped.count,
                           button: Text("Show", bundle: .module),
                           touchButton: Text("Show Kept Files", bundle: .module),
-                          identifier: "settings.media.kept") { sheet = .kept(result.skipped) }
+                          kind: .kept, identifier: "settings.media.kept") { sheet = .kept(result.skipped) }
             }
         } header: {
             Text("Media Files", bundle: .module)
@@ -86,8 +59,7 @@ public struct CheckMediaSection: View {
                 touchButton(Text("Refresh", bundle: .module), identifier: "settings.media.trashStatus",
                             disabled: !model.canScan) { model.refreshTrash() }
             } else {
-                touchButton(Text("Restore All", bundle: .module), identifier: "settings.media.restore",
-                            disabled: !model.canRestore) { confirmingRestore = true }
+                restoreButton
             }
             #endif
             if model.work == nil, model.failure == .restore {
@@ -277,19 +249,39 @@ public struct CheckMediaSection: View {
                         .disabled(!model.canScan)
                         .accessibilityIdentifier("settings.media.trashStatus")
                 } else {
-                    Button { confirmingRestore = true } label: { Text("Restore All", bundle: .module) }
-                        .disabled(!model.canRestore)
-                        .accessibilityIdentifier("settings.media.restore")
+                    restoreButton
                 }
                 #endif
             }
         } label: {
             Text("Files in Media Trash", bundle: .module)
         }
+        // The count reads itself when the row appears and whenever Meguri becomes free again
+        // (sync can add files to Media Trash); there is no Check Trash button. A read clears
+        // failures, so check, move and restore failures stay until the person acts.
+        .task { if model.failure == nil || model.failure == .status { model.refreshTrash() } }
+        .onChange(of: model.context.eligibleForMediaConfirmation) { _, eligible in
+            if eligible, model.failure == nil { model.refreshTrash() }
+        }
+    }
+
+    private var restoreButton: some View {
+        Button { confirmingRestore = true } label: { Text("Restore All", bundle: .module) }
+            .disabled(!model.canRestore)
+            .accessibilityIdentifier("settings.media.restore")
+            .onChange(of: model.canRestore) { _, canRestore in if !canRestore { confirmingRestore = false } }
+            .confirmationDialog(restoreTitle, isPresented: $confirmingRestore, titleVisibility: .visible) {
+                Button { model.restore() } label: { Text("Restore", bundle: .module) }
+                    .accessibilityIdentifier("settings.media.confirmRestore")
+                Button(role: .cancel) {} label: { Text("Cancel", bundle: .module) }
+            } message: {
+                Text("If a file with the same name exists, the restored file gets a new name.", bundle: .module)
+            }
     }
 
     @ViewBuilder private var trashValue: some View {
-        if model.work == .status || model.work == .restore {
+        // A read keeps the known count on screen until the new one arrives.
+        if model.work == .restore || model.work == .status && model.trashSummary == nil {
             ProgressView().controlSize(.small)
         } else if let summary = model.trashSummary {
             if summary.entries == 0 {
@@ -312,19 +304,37 @@ public struct CheckMediaSection: View {
 
     /// Mac: label, value and a trailing button, as the Collection rows above.
     /// Touch: a plain button row, as Settings uses for an action that opens a sheet (N15.1).
-    @ViewBuilder private func actionRow(_ label: Text, value: Int, button: Text, touchButton title: Text,
-                                        identifier: String, action: @escaping () -> Void) -> some View {
-        #if os(macOS)
-        LabeledContent {
-            HStack(spacing: Spacing.small) {
-                Text(value, format: .number).monospacedDigit()
-                Button(action: action) { button }
-                    .accessibilityIdentifier(identifier)
-            }
-        } label: { label }
-        #else
-        touchButton(title, identifier: identifier, disabled: false, action: action)
-        #endif
+    private func actionRow(_ label: Text, value: Int, button: Text, touchButton title: Text,
+                           kind: MediaFilesSheet.Kind, identifier: String,
+                           action: @escaping () -> Void) -> some View {
+        Group {
+            #if os(macOS)
+            LabeledContent {
+                HStack(spacing: Spacing.small) {
+                    Text(value, format: .number).monospacedDigit()
+                    Button(action: action) { button }
+                        .accessibilityIdentifier(identifier)
+                }
+            } label: { label }
+            #else
+            touchButton(title, identifier: identifier, disabled: false, action: action)
+            #endif
+        }
+        .sheet(item: Binding(get: { presented(kind) }, set: { sheet = $0 })) { content in
+            MediaFilesSheet(content: content, model: model)
+        }
+    }
+
+    /// The open sheet of this kind, only while it still shows the current results: a row
+    /// that disappeared with its sheet open must not reopen stale names later.
+    private func presented(_ kind: MediaFilesSheet.Kind) -> MediaFilesSheet.Content? {
+        guard let sheet, sheet.kind == kind else { return nil }
+        switch sheet {
+        case .unused(let report): return report.id == model.report?.id ? sheet : nil
+        case .missing(let names): return names == model.report?.missing ? sheet : nil
+        case .kept(let files):
+            return files == model.report?.held || files == model.trashResult?.skipped ? sheet : nil
+        }
     }
 
     private func touchButton(_ title: Text, identifier: String, disabled: Bool,
@@ -349,13 +359,31 @@ struct MediaFilesSheet: View {
             case .kept: "kept"
             }
         }
+        var kind: Kind {
+            switch self {
+            case .unused: .unused
+            case .missing: .missing
+            case .kept: .kept
+            }
+        }
     }
+    enum Kind { case unused, missing, kept }
     let content: Content
-    let canMove: Bool
-    let move: (MediaCheckReport) -> Void
+    let model: MediaMaintenanceModel
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        sheetBody
+            // A new report, or losing eligibility for a move, ends the sheet: the
+            // confirmation always holds the exact visible report (C25.3).
+            .onChange(of: model.report?.id) { _, _ in dismiss() }
+            .onChange(of: model.context.generation) { _, _ in dismiss() }
+            .onChange(of: model.context) { _, context in
+                if case .unused = content, !context.eligibleForMediaConfirmation { dismiss() }
+            }
+    }
+
+    @ViewBuilder private var sheetBody: some View {
         #if os(macOS)
         VStack(spacing: 0) {
             form
@@ -409,9 +437,9 @@ struct MediaFilesSheet: View {
 
     private func moveButton(_ report: MediaCheckReport) -> some View {
         Button(role: .destructive) {
-            move(report); dismiss()
+            model.moveToTrash(confirming: report); dismiss()
         } label: { Text("Move to Trash", bundle: .module) }
-        .disabled(!canMove || report.unused.isEmpty)
+        .disabled(!model.canTrash || report.unused.isEmpty)
         .accessibilityIdentifier("settings.media.confirmMove")
     }
 

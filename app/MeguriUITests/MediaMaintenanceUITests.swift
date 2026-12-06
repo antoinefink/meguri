@@ -71,11 +71,11 @@ import UIKit
         let cancel = app.buttons["settings.media.sheetCancel"].firstMatch
         XCTAssertTrue(cancel.waitForExistence(timeout: 5)); press(cancel)
         XCTAssertTrue(move.waitForNonExistence(timeout: 5), "Cancel closes the sheet")
-        XCTAssertTrue(report.exists, "Cancel preserves the report and moves nothing")
+        XCTAssertTrue(locate(app, report), "Cancel preserves the report and moves nothing")
         revealAndTap(app, app.buttons["settings.media.unused"].firstMatch)
         XCTAssertTrue(move.waitForExistence(timeout: 5)); press(move)
         let trashed = app.staticTexts["settings.media.trashed"].firstMatch
-        XCTAssertTrue(trashed.waitForExistence(timeout: 5))
+        XCTAssertTrue(trashed.waitForExistence(timeout: 5) || locate(app, trashed))
         XCTAssertTrue(text(trashed).contains("1 file moved to Media Trash"))
         XCTAssertFalse(report.exists)
         capture(app, "media-trash-\(appearance)")
@@ -92,13 +92,16 @@ import UIKit
         XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
         capture(app, "media-confirm-restore-\(appearance)")
         press(confirmation)
-        XCTAssertTrue(app.staticTexts["settings.media.restored"].firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(text(trash).contains("None"), "Trash value after restore: \(text(trash))")
-        capture(app, "media-restored-\(appearance)")
+        // Check the trash row while it is on screen; at the largest text the status row is out of view above it.
+        let emptied = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "None", "None")
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: emptied, object: trash)], timeout: 5),
+                       .completed, "Trash value after restore: \(text(trash))")
         XCTAssertFalse(restore.isEnabled)
+        let restored = app.staticTexts["settings.media.restored"].firstMatch
+        XCTAssertTrue(locate(app, restored))
+        capture(app, "media-restored-\(appearance)")
         revealAndTap(app, app.buttons["settings.media.check"].firstMatch)
-        // At the largest text the status row sits above the button, outside the lazy list's visible rows.
-        XCTAssertTrue(revealAbove(app, report))
+        XCTAssertTrue(locate(app, report))
         XCTAssertTrue(text(report).contains("1 unused file"), "Restored bytes return to detection")
     }
     private func text(_ element: XCUIElement) -> String {
@@ -111,19 +114,6 @@ import UIKit
         element.tap()
         #endif
     }
-    /// Waits for an element that may be scrolled out above the visible rows.
-    private func revealAbove(_ app: XCUIApplication, _ element: XCUIElement) -> Bool {
-        for _ in 0..<6 {
-            if element.waitForExistence(timeout: 2) { return true }
-            #if os(macOS)
-            let scroll = app.scrollViews.firstMatch
-            scroll.scroll(byDeltaX: 0, deltaY: scroll.frame.height / 2)
-            #else
-            app.swipeDown()
-            #endif
-        }
-        return element.exists
-    }
     private func revealAndTap(_ app: XCUIApplication, _ element: XCUIElement, captureName: String? = nil) {
         reveal(app, element)
         XCTAssertTrue(element.waitForExistence(timeout: 5))
@@ -131,17 +121,33 @@ import UIKit
         if let captureName { capture(app, captureName) }
         press(element)
     }
+    /// Scrolls until the element is hittable. A lazy list leaves rows out of view out of the
+    /// accessibility tree, so an absent row is searched for above first, then below.
     private func reveal(_ app: XCUIApplication, _ element: XCUIElement) {
-        for _ in 0..<12 where !element.isHittable {
+        for attempt in 0..<14 where !(element.exists && element.isHittable) {
+            let frame = element.exists ? element.frame : .null
+            let upward: Bool
+            if !frame.isNull, !frame.isEmpty, frame.midY.isFinite {
+                #if os(macOS)
+                upward = frame.midY < app.scrollViews.firstMatch.frame.midY
+                #else
+                upward = frame.midY < app.windows.firstMatch.frame.midY
+                #endif
+            } else {
+                upward = attempt < 6
+            }
             #if os(macOS)
             let scroll = app.scrollViews.firstMatch
-            let upward = element.exists && !element.frame.isEmpty && element.frame.midY < scroll.frame.midY
             scroll.scroll(byDeltaX: 0, deltaY: (upward ? 1 : -1) * scroll.frame.height / 2)
             #else
-            if element.exists, !element.frame.isEmpty, element.frame.midY < app.windows.firstMatch.frame.midY { app.swipeDown() }
-            else { app.swipeUp() }
+            if upward { app.swipeDown() } else { app.swipeUp() }
             #endif
         }
+    }
+    private func locate(_ app: XCUIApplication, _ element: XCUIElement) -> Bool {
+        if element.waitForExistence(timeout: 3), element.isHittable { return true }
+        reveal(app, element)
+        return element.exists
     }
     private func capture(_ app: XCUIApplication, _ name: String) {
         #if os(macOS)
