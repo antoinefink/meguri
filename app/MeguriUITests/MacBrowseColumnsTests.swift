@@ -100,7 +100,7 @@ final class MacBrowseColumnsTests: XCTestCase {
         try app.bringToFront(bundleIdentifier: bundle)
         element(app, "browse.sidebar.state.review").click()
         XCTAssertTrue(waitUntil(timeout: 20) { (self.element(app, "browse.status.text").value as? String ?? "").contains(" of ") })
-        press(resultsTable(app).outlineRows.element(boundBy: 0))
+        press(resultsTable(app).tableRows.element(boundBy: 0))
         try app.bringToFront(bundleIdentifier: bundle)
         tab(app, "Info").click()
         XCTAssertTrue(element(app, "cardInfo.history").waitForExistence(timeout: 15), "a reviewed card's history")
@@ -116,7 +116,7 @@ final class MacBrowseColumnsTests: XCTestCase {
         element(app, "browse.sidebar.state.review").click()
         element(app, "browse.sidebar.state.new").click()
         sleep(2)
-        press(resultsTable(app).outlineRows.element(boundBy: 0))
+        press(resultsTable(app).tableRows.element(boundBy: 0))
         XCTAssertTrue(waitUntil(timeout: 15) { self.element(app, "cardInfo.row.position").exists && !self.element(app, "cardInfo.history").exists },
                       "a new card: Position, no history")
         sleep(1)
@@ -124,7 +124,7 @@ final class MacBrowseColumnsTests: XCTestCase {
 
         // Several rows: the summary, as the Note tab shows it.
         try app.bringToFront(bundleIdentifier: bundle)
-        XCUIElement.perform(withKeyModifiers: .shift) { press(resultsTable(app).outlineRows.element(boundBy: 3)) }
+        XCUIElement.perform(withKeyModifiers: .shift) { press(resultsTable(app).tableRows.element(boundBy: 3)) }
         XCTAssertTrue(element(app, "browse.inspector.summary.title").waitForExistence(timeout: 10), "V7's summary on the Info tab")
         sleep(1)
         capture(app, "info-several-\(appearance)")
@@ -134,7 +134,7 @@ final class MacBrowseColumnsTests: XCTestCase {
     private func standardTable(_ app: XCUIApplication, _ bundle: String) throws -> XCUIElement {
         try openBrowse(app, bundle)
         let table = resultsTable(app)
-        XCTAssertTrue(waitUntil { table.outlineRows.count > 3 }, "rows: \(table.outlineRows.count)")
+        XCTAssertTrue(waitUntil { table.tableRows.count > 3 }, "rows: \(table.tableRows.count)")
         XCTAssertTrue(waitUntil { self.columns(app).hasPrefix("model noteFld,template,deck,cardDue,cardMod") },
                       "the standard set: \(columns(app))")
         return table
@@ -175,7 +175,7 @@ final class MacBrowseColumnsTests: XCTestCase {
             // XCTest reads a SwiftUI table's header buttons as not hittable: clicked at their point.
             sortField.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
         } else {
-            let row = table.outlineRows.element(boundBy: 0)
+            let row = table.tableRows.element(boundBy: 0)
             row.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0)).withOffset(CGVector(dx: 0, dy: -12)).rightClick()
         }
     }
@@ -209,7 +209,7 @@ final class MacBrowseColumnsTests: XCTestCase {
     }
 
     private func resultsTable(_ app: XCUIApplication) -> XCUIElement {
-        app.outlines.matching(identifier: "browse.results.table").firstMatch
+        app.tables.matching(identifier: "browse.results.table").firstMatch
     }
 
     private func press(_ row: XCUIElement) {

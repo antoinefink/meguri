@@ -6,118 +6,46 @@ import SwiftUI
 import AppKit
 #endif
 
-/// One row of the table: its index in the shown list. Its cells read the
-/// row from `BrowseResults` when it has been read (`browser/result-sets`
-/// H7); until then they draw nothing.
-nonisolated struct BrowseLine: Identifiable, Hashable {
-    let id: Int
-}
-
-/// The list's indexes as rows, without a value per row in memory.
-nonisolated struct BrowseLines: RandomAccessCollection {
-    let count: Int
-    var startIndex: Int { 0 }
-    var endIndex: Int { count }
-    subscript(position: Int) -> BrowseLine { BrowseLine(id: position) }
-}
-
-/// A header's sort: the table never sorts; a click asks the core (V4.1).
-nonisolated struct BrowseSortComparator: SortComparator, Hashable {
-    let key: String
-    var order: SortOrder
-    func compare(_ lhs: BrowseLine, _ rhs: BrowseLine) -> ComparisonResult { .orderedSame }
-}
-
-/// A column of the list (V2.3).
-nonisolated struct BrowseColumn: Identifiable, Hashable {
-    let key: String
-    let index: Int
-    let mode: BrowseMode
-    var id: String { key }
-}
-
-/// The results table (N21.3, `browser/workspace` V2.5, V5): a native
-/// `Table` with the state column first, then the set's columns, system
+/// The results table (N21.3, `browser/workspace` V2.5, V5): AppKit's own
+/// table view, the state column first, then the set's columns, system
 /// selection and headers whose sort indicator is the order shown.
+///
+/// Exception to the native contract's SwiftUI `Table`, for performance (V17,
+/// R1829; Antoine, 2026-12-06): SwiftUI's table took 0.5 to 2.5 s of the
+/// main thread per frame when its scroll view moved across thousands of rows (a
+/// scroller drag), whatever its cells drew, and grew slower the longer it
+/// scrolled (`perf-ui` probe, 2026-12-06). `NSTableView` asks for the rows on
+/// screen only and reuses a few cell views, as a person scrolling expects.
 struct BrowseTable: View {
     let model: BrowseModel
-    @FocusState private var focused: Bool
     @Environment(\.locale) private var locale
 
     private var results: BrowseResults { model.results }
 
     var body: some View {
         let list = results.list
-        let columns = (list?.columns ?? []).enumerated().map { BrowseColumn(key: $1, index: $0, mode: list?.mode ?? .cards) }
-        ScrollViewReader { proxy in
-            Table(of: BrowseLine.self, selection: selection, sortOrder: sortOrder) {
-                TableColumn(Text(verbatim: "")) { line in
-                    BrowseStateCell(results: results, index: line.id)
-                }
-                .width(BrowseMetrics.stateColumn)
-                .disabledCustomizationBehavior(.all)
-                TableColumnForEach(columns) { column in
-                    dataColumn(column)
-                }
-            } rows: {
-                ForEach(BrowseLines(count: list?.count ?? 0)) { line in
-                    TableRow(line)
-                }
-            }
-            // N21.5: the commands on the rows it was opened on (the selection,
-            // or a row outside it, which a secondary click outlines).
-            .contextMenu(forSelectionType: Int.self) { rows in
-                BrowseRowMenu(model: model, rows: rows)
-            } primaryAction: { _ in
-                #if os(macOS)
-                // N21.12 (3A, 2026-12-06): a double click opens the Card Preview window.
-                model.cardWindow.open()
-                #else
-                model.inspector.show()
-                #endif
-            }
-            .focused($focused)
-            #if os(macOS)
-            // N21.3, N21.12: Return shows the inspector (over the table while narrow).
-            .onKeyPress(.return) { model.inspector.show(); return .handled }
-            // N21.12: Space opens or closes the Card Preview, as Quick Look does in Finder.
-            .onKeyPress(.space, phases: .down) { _ in model.cardWindow.toggle(); return .handled }
+        #if os(macOS)
+        BrowseNativeTable(model: model, list: list, selection: results.selection, dimmed: results.isDimmed,
+                          scrollTarget: results.scrollTarget, focusRequest: results.tableFocusRequest, locale: locale)
             .background { BrowseScrollReporter(results: results, token: list?.token) }
             // U272: the header's column chooser, order and widths.
             .background {
                 BrowseHeaderBridge(model: model, columns: list?.columns ?? [], token: list?.token, rows: list?.count ?? 0,
                                    locale: locale)
             }
-            #endif
-            // Another handle shown is another table: no diff of its rows with the last list's.
-            // Widths reset (Reset to Standard Columns) lay the columns out again.
+            // Another handle shown is another table. Widths reset (Reset to Standard
+            // Columns) lay the columns out again.
             .id(BrowseTableIdentity(token: list?.token ?? 0, widths: results.widthsRevision))
-            .accessibilityIdentifier("browse.results.table")
-            .onChange(of: results.scrollTarget) {
-                guard let target = results.scrollTarget, target.token == list?.token else { return }
-                // Only as far as brings the row into view: a row already shown
-                // stays put, and the first rows stay below the column header.
-                proxy.scrollTo(target.index)
-            }
-            .onChange(of: focused, initial: true) { _, focused in results.tableFocused = focused }
-            .onChange(of: results.tableFocusRequest) { focused = true }
             .onAppear {
-                // V1: back at the row it showed when Browse was left; else at the
-                // row a new list brought into view.
-                let kept = results.tableAppeared()
-                let target = results.scrollTarget.flatMap { $0.token == list?.token ? $0.index : nil }
-                // Kept at its top (row 0): no scroll, and no older target either.
-                guard kept.map({ $0 > 0 }) ?? (target != nil) else { return results.tableSettled() }
-                let request = results.scrollTarget, appearance = results.appearance
+                // V1: back at the row it showed when Browse was left (the scroll
+                // reporter restores it once the table holds it); else at the row a
+                // new list brought into view (the table scrolls to its target).
+                let kept = results.tableAppeared(), appearance = results.appearance
+                guard let kept, kept > 0 else { return results.tableSettled(appearance: appearance) }
                 Task { @MainActor in
-                    if let kept { proxy.scrollTo(kept, anchor: .center) } else if let target { proxy.scrollTo(target) }
-                    // A table shown again may not have laid its rows out yet: the
-                    // scroll is repeated once they are (VM, 2026-11-23: it came back
-                    // at its top).
+                    // The table lays its rows out before it is back at its kept row.
                     await Task.yield()
                     try? await Task.sleep(for: .milliseconds(60))
-                    // Unless a newer scroll request came meanwhile.
-                    if let kept, results.scrollTarget == request { proxy.scrollTo(kept, anchor: .center) }
                     results.tableSettled(appearance: appearance)
                 }
             }
@@ -125,55 +53,7 @@ struct BrowseTable: View {
                 results.tableDisappeared()
                 results.tableFocused = false
             }
-        }
-    }
-
-    /// A column of the set: sortable ones sort through the core (V4.1);
-    /// the others show no sort affordance (`browser/sorting` S1).
-    @TableColumnBuilder<BrowseLine, BrowseSortComparator>
-    private func dataColumn(_ column: BrowseColumn) -> some TableColumnContent<BrowseLine, BrowseSortComparator> {
-        let title = Text(verbatim: BrowseStrings.column(column.key, mode: column.mode))
-        let alignment: TableColumnAlignment = BrowseMetrics.trailing(column.key, mode: column.mode) ? .trailing : .leading
-        // Two ifs, not if and else: the builder joins a sortable column and
-        // an unsortable one only as a block.
-        let first = BrowseColumns.sortable(column.key, mode: column.mode) ? BrowseColumns.firstDirection(column.key) : nil
-        if let first {
-            TableColumn(title, sortUsing: BrowseSortComparator(key: column.key, order: first == .ascending ? .forward : .reverse)) { line in
-                BrowseCellView(results: results, index: line.id, column: column)
-            }
-            .width(min: BrowseMetrics.minimum(column.key), ideal: ideal(column.key))
-            .alignment(alignment)
-        }
-        if first == nil {
-            TableColumn(title) { line in
-                BrowseCellView(results: results, index: line.id, column: column)
-            }
-            .width(min: BrowseMetrics.minimum(column.key), ideal: ideal(column.key))
-            .alignment(alignment)
-        }
-    }
-
-    /// V2.3: the width the person gave the column on this device, else its own.
-    private func ideal(_ key: String) -> CGFloat {
-        results.width(of: key).map { CGFloat($0) } ?? BrowseMetrics.ideal(key)
-    }
-
-    private var selection: Binding<Set<Int>> {
-        Binding(get: { results.selection }, set: { results.select($0) })
-    }
-
-    /// The order shown; a click asks for a sort, which the header shows once
-    /// its rows do.
-    private var sortOrder: Binding<[BrowseSortComparator]> {
-        Binding(get: {
-            guard let sort = results.list?.sort else { return [] }
-            return [BrowseSortComparator(key: sort.key, order: sort.direction == .ascending ? .forward : .reverse)]
-        }, set: { comparators in
-            guard let first = comparators.first, let sort = results.list?.sort else { return }
-            let shown = BrowseSortComparator(key: sort.key, order: sort.direction == .ascending ? .forward : .reverse)
-            guard first != shown else { return }
-            results.sort(by: first.key)
-        })
+        #endif
     }
 }
 
@@ -225,30 +105,9 @@ enum BrowseMetrics {
     }
 }
 
-/// V2.5: suspended, buried, else the flag, else nothing; the row's
-/// identifier (`browse.table.row.<id>`) and its paging trigger.
-struct BrowseStateCell: View {
-    let results: BrowseResults
-    let index: Int
-
-    var body: some View {
-        let row = results.row(at: index)
-        let symbol = Self.symbol(row)
-        ZStack {
-            if let symbol {
-                Image(systemName: symbol.name)
-                    .foregroundStyle(symbol.color)
-                    .imageScale(.small)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .center)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(symbol.map { Text(verbatim: $0.label) } ?? Text(verbatim: ""))
-        .accessibilityIdentifier(row?.id.map { "browse.table.row.\($0)" } ?? "browse.table.placeholder.\(index)")
-        .onAppear { results.rowAppeared(index) }
-        .onDisappear { results.rowDisappeared(index) }
-    }
-
+/// V2.5: suspended, buried, else the flag, else nothing (the Mac table's
+/// state column and the touch list's rows).
+enum BrowseStateCell {
     struct Symbol {
         let name: String
         let color: Color
@@ -267,63 +126,6 @@ struct BrowseStateCell: View {
             return Symbol(name: "flag.fill", color: BrowseStrings.flagColor(state.flag), label: BrowseStrings.flagLabel(state.flag))
         }
         return nil
-    }
-}
-
-/// One cell (V3, V5): text leading, values trailing in tabular figures, a
-/// deck as its name and its parent path, secondary text for a suspended or
-/// buried row.
-struct BrowseCellView: View {
-    let results: BrowseResults
-    let index: Int
-    let column: BrowseColumn
-
-    var body: some View {
-        if let row = results.row(at: index), row.cells.indices.contains(column.index) {
-            cell(row.cells[column.index], row: row)
-                .foregroundStyle(row.isDimmed || results.isDimmed ? .secondary : .primary)
-                .lineLimit(1)
-        }
-    }
-
-    @ViewBuilder private func cell(_ cell: BrowseShownCell, row: BrowseShownRow) -> some View {
-        switch cell {
-        case .text(let text):
-            Text(verbatim: text)
-                .truncationMode(.tail)
-                .font(font(row))
-                .environment(\.layoutDirection, column.key == "noteFld" && row.sortFieldRightToLeft ? .rightToLeft : .leftToRight)
-                .help(Text(verbatim: text))
-        case .value(let text):
-            Text(verbatim: text).monospacedDigit()
-        case .deck(let name, let parent, let full):
-            // V5.1: the parent path is cut first, from its end; then the name.
-            HStack(spacing: Spacing.xxSmall) {
-                Text(verbatim: name).layoutPriority(1)
-                if let parent { Text(verbatim: parent).foregroundStyle(.secondary) }
-            }
-            .help(Text(verbatim: full))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: full))
-        case .noField:
-            Text(verbatim: "–").foregroundStyle(.secondary)
-        case .media(let sound, let image):
-            HStack(spacing: Spacing.xxSmall) {
-                if image { Image(systemName: "photo").accessibilityLabel(Text("browse.cell.image", bundle: .module)) }
-                if sound { Image(systemName: "speaker.wave.2").accessibilityLabel(Text("browse.cell.sound", bundle: .module)) }
-            }
-        case .pending, .empty:
-            EmptyView()
-        }
-    }
-
-    /// C6: the template's browser font, for the cell-font columns (C2).
-    private func font(_ row: BrowseShownRow) -> Font? {
-        guard ["noteFld", "question", "answer"].contains(column.key), let font = row.font, font.name != nil || font.size != nil
-        else { return nil }
-        let size = font.size.map { CGFloat($0) }
-        // A size alone keeps the system family (C6: each member applies on its own).
-        return .custom(font.name ?? NSFontSize.systemName, size: size ?? NSFontSize.body)
     }
 }
 

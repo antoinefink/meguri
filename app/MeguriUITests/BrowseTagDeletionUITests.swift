@@ -104,11 +104,11 @@ final class BrowseTagDeletionUITests: XCTestCase {
         // Clear can leave a search field's NSTextView owning Edit > Undo.
         // Give the native results table the keys before checking collection Undo,
         // using an existing row without editing a note or changing the query.
-        let table = app.outlines.matching(identifier: "browse.results.table").firstMatch
-        let row = table.outlineRows.element(boundBy: 0)
+        let table = app.tables.matching(identifier: "browse.results.table").firstMatch
+        let row = table.tableRows.element(boundBy: 0)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         try app.bringToFront(bundleIdentifier: bundle)
-        // SwiftUI's outline row itself can be non-hittable; use its visible area.
+        // The row itself can be non-hittable; use its visible area.
         let tableBounds = table.frame
         let visibleRow = row.frame.intersection(tableBounds)
         XCTAssertFalse(visibleRow.isNull || visibleRow.isEmpty, "An existing result must be visible")

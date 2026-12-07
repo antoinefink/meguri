@@ -254,7 +254,66 @@ extension TestHooks {
             DistributedNotificationCenter.default().addObserver(
                 self, selector: #selector(received), name: Notification.Name(Self.name("browseScroll")), object: nil,
                 suspensionBehavior: .deliverImmediately)
+            DistributedNotificationCenter.default().addObserver(
+                self, selector: #selector(receivedDrag), name: Notification.Name(Self.name("browseScrollerDrag")), object: nil,
+                suspensionBehavior: .deliverImmediately)
             #endif
+        }
+
+        static let dragFrames = 60
+        static let dragPoints: CGFloat = 4_000
+
+        #if os(macOS)
+        /// `<bundle id>.testhooks.browseScrollerDrag`: the table's clip view moves
+        /// `dragPoints` (about 160 rows) a frame for `dragFrames` frames and draws
+        /// each time, as a fast scroller drag moves it: a stretch of a few thousand
+        /// rows, not the whole list. It then answers `browseScrolled` with the
+        /// frames that moved the clip view and the frames' total and slowest times.
+        @objc private func receivedDrag() {
+            guard running == nil, let model = model ?? collection?() else { return }
+            running = Task { @MainActor in
+                let results = model.results
+                let clock = ContinuousClock(), start = clock.now
+                var slowest = Duration.zero, moved = 0
+                for _ in 0..<Self.dragFrames {
+                    let frame = clock.now
+                    if let table = Self.table(rows: results.list?.count ?? 0), let scrollView = table.enclosingScrollView {
+                        let clip = scrollView.contentView
+                        let before = clip.bounds.origin.y
+                        let bottom = (clip.documentView?.frame.height ?? 0) - clip.bounds.height
+                        let y = clip.bounds.origin.y + Self.dragPoints > bottom ? 0 : clip.bounds.origin.y + Self.dragPoints
+                        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
+                        scrollView.reflectScrolledClipView(clip)
+                        table.displayIfNeeded()
+                        if clip.bounds.origin.y != before { moved += 1 }
+                    }
+                    slowest = max(slowest, frame.duration(to: clock.now))
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+                let total = start.duration(to: clock.now)
+                running = nil
+                DistributedNotificationCenter.default().postNotificationName(
+                    Notification.Name(Self.name("browseScrolled")),
+                    object: "moved=\(moved) frames=\(Self.dragFrames) total=\(Self.milliseconds(total))ms slowest=\(Self.milliseconds(slowest))ms",
+                    userInfo: nil, deliverImmediately: true)
+            }
+        }
+
+        /// Browse's results table: the table view with a header showing the list's rows.
+        private static func table(rows: Int) -> NSTableView? {
+            guard rows > 0 else { return nil }
+            func find(_ view: NSView) -> NSTableView? {
+                if let table = view as? NSTableView, table.headerView != nil, table.numberOfRows == rows { return table }
+                for subview in view.subviews { if let found = find(subview) { return found } }
+                return nil
+            }
+            return NSApp.windows.lazy.compactMap { $0.contentView.flatMap(find) }.first
+        }
+        #endif
+
+        private static func milliseconds(_ duration: Duration) -> Int64 {
+            let parts = duration.components
+            return parts.seconds * 1_000 + parts.attoseconds / 1_000_000_000_000_000
         }
 
         static func name(_ suffix: String) -> String { "\(Bundle.main.bundleIdentifier ?? "").testhooks.\(suffix)" }
@@ -279,8 +338,7 @@ extension TestHooks {
                     let near = max(index - Self.rowsPerFrame, 0)..<min(index + Self.rowsPerFrame, count)
                     if near.contains(where: { results.row(at: $0) == nil }) { blank += 1 }
                 }
-                let elapsed = start.duration(to: clock.now).components
-                let milliseconds = elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000
+                let milliseconds = Self.milliseconds(start.duration(to: clock.now))
                 results.scroll(to: 0)
                 running = nil
                 #if os(macOS)

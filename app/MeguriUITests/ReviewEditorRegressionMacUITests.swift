@@ -399,9 +399,9 @@ import XCTest
         let filter = app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "browse.sidebar.deck.", "Synthetic Many Fields")).firstMatch
         XCTAssertTrue(filter.waitForExistence(timeout: 15)); filter.click()
-        let table = app.outlines["browse.results.table"]
-        XCTAssertTrue(wait { table.outlineRows.count == 2 })
-        table.outlineRows.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).click()
+        let table = app.tables["browse.results.table"]
+        XCTAssertTrue(wait { table.tableRows.count == 2 })
+        table.tableRows.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).click()
         let fields = element(app, "editor.fields").textViews
         XCTAssertTrue(wait { fields.count == 13 }, "13 nonempty fields, with the last empty field behind its disclosure")
         XCTAssertTrue(element(app, "browse.inspector.preview").waitForExistence(timeout: 15))
@@ -414,23 +414,23 @@ import XCTest
         XCTAssertTrue(edited.isHittable)
         edited.click(); app.typeKey("a", modifierFlags: .command); app.typeText("Synthetic field twelve saved")
         app.typeKey(.tab, modifierFlags: [])
-        table.outlineRows.element(boundBy: 1).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).click()
-        XCTAssertTrue(wait { table.outlineRows.element(boundBy: 1).isSelected && fields.count == 13 })
+        table.tableRows.element(boundBy: 1).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).click()
+        XCTAssertTrue(wait { table.tableRows.element(boundBy: 1).isSelected && fields.count == 13 })
         // A sibling card shares the editor. Leave this note and return so the
         // saved value must survive a new editor load, without its old focus.
         let otherDeck = app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "browse.sidebar.deck.", "Synthetic Summary")).firstMatch
         XCTAssertTrue(otherDeck.waitForExistence(timeout: 10)); otherDeck.click()
-        XCTAssertTrue(wait { table.outlineRows.count == 1 })
-        table.outlineRows.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).click()
+        XCTAssertTrue(wait { table.tableRows.count == 1 })
+        table.tableRows.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).click()
         XCTAssertTrue(wait {
-            table.outlineRows.element(boundBy: 0).isSelected && fields.count == 2
+            table.tableRows.element(boundBy: 0).isSelected && fields.count == 2
                 && (fields.element(boundBy: 0).value as? String ?? "").contains("Synthetic summary question")
         }, "the summary note must replace the many-field editor before returning")
         filter.click()
-        XCTAssertTrue(wait { table.outlineRows.count == 2 })
-        table.outlineRows.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).click()
-        XCTAssertTrue(wait { table.outlineRows.element(boundBy: 0).isSelected && fields.count == 13 })
+        XCTAssertTrue(wait { table.tableRows.count == 2 })
+        table.tableRows.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).click()
+        XCTAssertTrue(wait { table.tableRows.element(boundBy: 0).isSelected && fields.count == 13 })
         for _ in 0..<8 where !edited.isHittable { fieldScroll.scroll(byDeltaX: 0, deltaY: -450) }
         XCTAssertTrue(edited.isHittable)
         XCTAssertTrue(wait { (fields.element(boundBy: 11).value as? String ?? "").contains("Synthetic field twelve saved") })

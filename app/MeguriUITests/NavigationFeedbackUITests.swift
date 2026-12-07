@@ -214,7 +214,7 @@ import XCTest
         XCTAssertTrue(wait(NSPredicate(format: "exists == true AND (label CONTAINS '1,204' OR value CONTAINS '1,204')"), element("browse.status.text")))
         let browseStatus = displayedText(element("browse.status.text"))
         XCTAssertTrue(browseStatus.contains("1,204"))
-        let browseContent = element("browse.results.table").outlineRows.firstMatch.staticTexts
+        let browseContent = element("browse.results.table").tableRows.firstMatch.staticTexts
             .matching(NSPredicate(format: "label != '' OR (value != nil AND value != '')")).firstMatch
         XCTAssertTrue(browseContent.waitForExistence(timeout: 5))
         let loadedBrowseContent = displayedText(browseContent)

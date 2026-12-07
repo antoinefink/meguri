@@ -31,8 +31,8 @@ final class MacBrowseInspectorTests: XCTestCase {
         try openBrowse(app, bundle)
         try showDeck(app, bundle, containing: "Español")
         let table = resultsTable(app)
-        XCTAssertTrue(waitUntil { table.outlineRows.count > 1 })
-        press(table.outlineRows.element(boundBy: 0))
+        XCTAssertTrue(waitUntil { table.tableRows.count > 1 })
+        press(table.tableRows.element(boundBy: 0))
         let fields = element(app, "editor.fields").textViews
         XCTAssertTrue(shows(fields, "palabra"))
         let firstFront = try XCTUnwrap(fields.element(boundBy: 0).value as? String)
@@ -76,7 +76,7 @@ final class MacBrowseInspectorTests: XCTestCase {
 
         seed(paths)
         app.typeKey(.tab, modifierFlags: [])
-        press(table.outlineRows.element(boundBy: 1))
+        press(table.tableRows.element(boundBy: 1))
         XCTAssertTrue(waitUntil {
             guard fields.count > 0, let front = fields.element(boundBy: 0).value as? String else { return false }
             return front.contains("palabra") && front != firstFront
@@ -115,10 +115,10 @@ final class MacBrowseInspectorTests: XCTestCase {
         app.typeKey(.tab, modifierFlags: [])
 
         // Browse's real editing-end save, then a reload of each note.
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         XCTAssertTrue(shows(fields, firstFront))
         XCTAssertFalse(hasTag("Fresh::Created"))
-        press(table.outlineRows.element(boundBy: 1))
+        press(table.tableRows.element(boundBy: 1))
         XCTAssertTrue(shows(fields, secondFront))
         for name in [paths[0], paths[7], paths[8], "Kept::Token", "Fresh::Created"] {
             XCTAssertTrue(waitUntil { hasTag(name) }, "persisted tag: \(name)")
@@ -154,11 +154,11 @@ final class MacBrowseInspectorTests: XCTestCase {
             app.typeKey(.tab, modifierFlags: [])
             XCTAssertTrue(waitUntil { hasTag(query) }, "blur preserves the typed token")
             XCTAssertFalse(hasTag(offered), "blur never accepts a highlight")
-            press(table.outlineRows.element(boundBy: 0))
+            press(table.tableRows.element(boundBy: 0))
             XCTAssertTrue(shows(fields, firstFront))
             XCTAssertFalse(hasTag(query), "the typed token is not saved to the other note")
             XCTAssertTrue(hasTag(offered), "the other note retains its original tag")
-            press(table.outlineRows.element(boundBy: 1))
+            press(table.tableRows.element(boundBy: 1))
             XCTAssertTrue(shows(fields, secondFront))
             XCTAssertTrue(waitUntil { hasTag(query) }, "typed token persists after switching notes")
             XCTAssertFalse(hasTag(offered), "switching notes never accepts a highlight")
@@ -177,8 +177,8 @@ final class MacBrowseInspectorTests: XCTestCase {
         try openBrowse(app, bundle)
         try showDeck(app, bundle, containing: "Español")
         let table = resultsTable(app)
-        XCTAssertTrue(waitUntil { table.outlineRows.count > 1 })
-        press(table.outlineRows.element(boundBy: 0))
+        XCTAssertTrue(waitUntil { table.tableRows.count > 1 })
+        press(table.tableRows.element(boundBy: 0))
         let fields = element(app, "editor.fields").textViews
         XCTAssertTrue(shows(fields, "palabra"))
         let originalFront = try XCTUnwrap(fields.element(boundBy: 0).value as? String)
@@ -200,12 +200,12 @@ final class MacBrowseInspectorTests: XCTestCase {
         XCTAssertTrue(waitUntil { field.value as? String == expected },
                       "two then three Returns preserve intervening blank lines and text on both sides: \(field.value ?? "")")
         html.click()
-        press(table.outlineRows.element(boundBy: 1))
+        press(table.tableRows.element(boundBy: 1))
         XCTAssertTrue(waitUntil {
             guard fields.count > 1, let front = fields.element(boundBy: 0).value as? String else { return false }
             return front.contains("palabra") && front != originalFront
         }, "the other note has loaded before returning")
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         XCTAssertTrue(shows(fields, originalFront))
         field.click()
         XCTAssertTrue(html.isEnabled)
@@ -225,8 +225,8 @@ final class MacBrowseInspectorTests: XCTestCase {
         try openBrowse(app, bundle)
         try showDeck(app, bundle, containing: "Español")
         let table = resultsTable(app)
-        XCTAssertTrue(waitUntil { table.outlineRows.count > 1 })
-        press(table.outlineRows.element(boundBy: 0))
+        XCTAssertTrue(waitUntil { table.tableRows.count > 1 })
+        press(table.tableRows.element(boundBy: 0))
         let fields = element(app, "editor.fields").textViews
         XCTAssertTrue(shows(fields, "palabra"))
         let originalFront = try XCTUnwrap(fields.element(boundBy: 0).value as? String)
@@ -301,12 +301,12 @@ final class MacBrowseInspectorTests: XCTestCase {
         }, "paste stores a media reference exactly between the text around the caret")
         let savedHTML = try XCTUnwrap(field.value as? String)
         html.click()
-        press(table.outlineRows.element(boundBy: 1))
+        press(table.tableRows.element(boundBy: 1))
         XCTAssertTrue(waitUntil {
             guard fields.count > 1, let front = fields.element(boundBy: 0).value as? String else { return false }
             return front.contains("palabra") && front != originalFront
         }, "the other note has loaded before returning")
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         XCTAssertTrue(shows(fields, originalFront))
         try assertRenderedBitmap("browse-pasted-bitmap-after-row-switch-synthetic")
         field.click()
@@ -320,8 +320,8 @@ final class MacBrowseInspectorTests: XCTestCase {
         try openBrowse(app, bundle)
         try showDeck(app, bundle, containing: "Español")
         let table = resultsTable(app)
-        XCTAssertTrue(waitUntil { table.outlineRows.count > 1 })
-        press(table.outlineRows.element(boundBy: 0))
+        XCTAssertTrue(waitUntil { table.tableRows.count > 1 })
+        press(table.tableRows.element(boundBy: 0))
         let page = element(app, "editor.fields"), fields = page.textViews
         XCTAssertTrue(shows(fields, "palabra"))
         let preview = element(app, "browse.inspector.preview")
@@ -369,7 +369,7 @@ final class MacBrowseInspectorTests: XCTestCase {
             // Native VM evidence places the separator immediately below the preview.
             // Resolve a physical point afresh: a preview-relative saved coordinate
             // would move when a previous drag changes the preview's height.
-            let window = app.windows.containing(.outline, identifier: "browse.results.table").firstMatch
+            let window = app.windows.containing(.table, identifier: "browse.results.table").firstMatch
             let frame = preview.frame, origin = window.frame.origin
             return window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
                 dx: frame.midX - origin.x, dy: frame.maxY + 0.5 - origin.y))
@@ -446,9 +446,9 @@ final class MacBrowseInspectorTests: XCTestCase {
         fields.element(boundBy: 1).click()
         app.typeKey("a", modifierFlags: [.command])
         app.typeKey(.delete, modifierFlags: [])
-        press(table.outlineRows.element(boundBy: 1))
+        press(table.tableRows.element(boundBy: 1))
         XCTAssertTrue(waitUntil { fields.count > 1 && !(fields.element(boundBy: 1).value as? String ?? "").isEmpty })
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         let empty = element(app, "browse.inspector.emptyFields")
         XCTAssertTrue(empty.waitForExistence(timeout: 10))
         empty.click()
@@ -458,7 +458,7 @@ final class MacBrowseInspectorTests: XCTestCase {
         // Narrow overlay: the picker and card navigation must remain separate and reachable.
         // Español uses Basic; the Japanese reversed note actually has card navigation.
         try showDeck(app, bundle, containing: "語彙")
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         XCTAssertTrue(shows(fields, "単語"))
         let nextCard = element(app, "browse.inspector.preview.nextCard")
         XCTAssertTrue(nextCard.waitForExistence(timeout: 10))
@@ -466,7 +466,7 @@ final class MacBrowseInspectorTests: XCTestCase {
         XCTAssertTrue(waitUntil { !preview.exists }, "the narrow inspector hides before reopening")
         try app.bringToFront(bundleIdentifier: bundle)
         // N21.12: Return shows the narrow inspector (a double click opens the Card Preview).
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(picker.waitForExistence(timeout: 10) && front.isHittable && back.isHittable)
         XCTAssertTrue(nextCard.isHittable, "card navigation remains reachable")
@@ -479,7 +479,7 @@ final class MacBrowseInspectorTests: XCTestCase {
         let (app, bundle) = try launch(appearance: appearance)
         try openBrowse(app, bundle)
         let table = resultsTable(app)
-        XCTAssertTrue(waitUntil { table.outlineRows.count > 3 }, "rows: \(table.outlineRows.count)")
+        XCTAssertTrue(waitUntil { table.tableRows.count > 3 }, "rows: \(table.tableRows.count)")
 
         // N21.3: the toggle is the toolbar's last item, after the Add menu.
         let toggle = element(app, "browse.toolbar.inspector"), add = element(app, "home.collection.add")
@@ -488,22 +488,22 @@ final class MacBrowseInspectorTests: XCTestCase {
 
         // No Selection.
         try app.bringToFront(bundleIdentifier: bundle)
-        press(table.outlineRows.element(boundBy: 0))
-        XCUIElement.perform(withKeyModifiers: .command) { press(table.outlineRows.element(boundBy: 0)) }
+        press(table.tableRows.element(boundBy: 0))
+        XCUIElement.perform(withKeyModifiers: .command) { press(table.tableRows.element(boundBy: 0)) }
         XCTAssertTrue(element(app, "browse.inspector.empty").waitForExistence(timeout: 10), "No Selection")
         capture(app, "no-selection-\(appearance)")
 
         // Several rows: the summary and the commands.
         try app.bringToFront(bundleIdentifier: bundle)
-        press(table.outlineRows.element(boundBy: 0))
-        XCUIElement.perform(withKeyModifiers: .shift) { press(table.outlineRows.element(boundBy: 3)) }
+        press(table.tableRows.element(boundBy: 0))
+        XCUIElement.perform(withKeyModifiers: .shift) { press(table.tableRows.element(boundBy: 3)) }
         XCTAssertTrue(element(app, "browse.inspector.summary.title").waitForExistence(timeout: 10), "V7's summary")
         sleep(1)
         capture(app, "several-rows-\(appearance)")
 
         // A card with a sound and an image (the Español deck's notes).
         try showDeck(app, bundle, containing: "Español")
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         // The Note tab: its Deck pop-up, and the fields' page (the tab's own container is
         // folded into the pane's scroll view in the accessibility tree).
         let note = element(app, "browse.inspector.deck")
@@ -518,7 +518,7 @@ final class MacBrowseInspectorTests: XCTestCase {
 
         // Right to left, then CJK with a sound.
         try showDeck(app, bundle, containing: "العربية")
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         XCTAssertTrue(shows(fields, "كلمة"), "the selected row's note")
         sleep(1)
         capture(app, "right-to-left-\(appearance)")
@@ -527,10 +527,10 @@ final class MacBrowseInspectorTests: XCTestCase {
         fields.element(boundBy: 1).click()
         app.typeKey("a", modifierFlags: [.command])
         app.typeKey(.delete, modifierFlags: [])
-        press(table.outlineRows.element(boundBy: 1))
+        press(table.tableRows.element(boundBy: 1))
         XCTAssertTrue(waitUntil(timeout: 20) { fields.count > 1 && !(fields.element(boundBy: 1).value as? String ?? "").isEmpty },
                       "the next row's note, whose second field is filled")
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         let empty = element(app, "browse.inspector.emptyFields")
         XCTAssertTrue(empty.waitForExistence(timeout: 10), "the emptied field hides behind its row")
         let shown = fields.count
@@ -541,7 +541,7 @@ final class MacBrowseInspectorTests: XCTestCase {
         capture(app, "empty-fields-open-\(appearance)")
         empty.click()
         try showDeck(app, bundle, containing: "語彙")
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         XCTAssertTrue(shows(fields, "単語"), "the selected row's note")
         sleep(2)
         capture(app, "cjk-with-sound-\(appearance)")
@@ -572,7 +572,7 @@ final class MacBrowseInspectorTests: XCTestCase {
 
         // V12, W2: choosing another row saves the edit first, one "Edit Note" step.
         try app.bringToFront(bundleIdentifier: bundle)
-        press(table.outlineRows.element(boundBy: 1))
+        press(table.tableRows.element(boundBy: 1))
         try app.bringToFront(bundleIdentifier: bundle)
         app.menuBars.menuBarItems["Edit"].click()
         XCTAssertTrue(app.menuItems["Undo Edit Note"].waitForExistence(timeout: 10), "V8.3: the save's step")
@@ -591,18 +591,18 @@ final class MacBrowseInspectorTests: XCTestCase {
         // table, the toolbar's toggle hides it, and Return on the selected row shows it again.
         // A double click opens the Card Preview window instead (MacBrowseCardWindowTests).
         try app.bringToFront(bundleIdentifier: bundle)
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         try resize(app, bundle: bundle, to: "820x700")
         XCTAssertTrue(waitUntil { !note.exists }, "the pane hid itself")
         try app.bringToFront(bundleIdentifier: bundle)
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(note.waitForExistence(timeout: 10), "Return shows it over the table")
         sleep(1)
         capture(app, "narrow-over-table-\(appearance)")
         element(app, "browse.toolbar.inspector").click()
         XCTAssertTrue(waitUntil { !note.exists }, "the toolbar's toggle hides it")
-        press(table.outlineRows.element(boundBy: 0))
+        press(table.tableRows.element(boundBy: 0))
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(note.waitForExistence(timeout: 10), "Return shows it over the table")
     }
@@ -666,9 +666,9 @@ final class MacBrowseInspectorTests: XCTestCase {
         waitUntil(timeout: 20) { fields.count > 0 && (fields.element(boundBy: 0).value as? String ?? "").contains(text) }
     }
 
-    /// SwiftUI's Table is an outline in the Mac's accessibility tree.
+    /// The results table (an AppKit table view) in the Mac's accessibility tree.
     private func resultsTable(_ app: XCUIApplication) -> XCUIElement {
-        app.outlines.matching(identifier: "browse.results.table").firstMatch
+        app.tables.matching(identifier: "browse.results.table").firstMatch
     }
 
     /// A row is clicked at its point: XCTest's hit test reads a SwiftUI table's rows as not hittable.
@@ -677,7 +677,7 @@ final class MacBrowseInspectorTests: XCTestCase {
     }
 
     private func capture(_ app: XCUIApplication, _ name: String) {
-        let window = app.windows.containing(.outline, identifier: "browse.results.table").firstMatch
+        let window = app.windows.containing(.table, identifier: "browse.results.table").firstMatch
         XCTAssertTrue(window.exists, "capture the Browse window")
         let attachment = XCTAttachment(screenshot: window.screenshot())
         attachment.name = name

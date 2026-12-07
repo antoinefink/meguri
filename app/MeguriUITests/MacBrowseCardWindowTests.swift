@@ -21,10 +21,10 @@ final class MacBrowseCardWindowTests: XCTestCase {
         let (app, bundle) = try launch(appearance: appearance)
         try app.bringToFront(bundleIdentifier: bundle)
         element(app, "shell.root.sidebar.browse").click()
-        let table = app.outlines.matching(identifier: "browse.results.table").firstMatch
+        let table = app.tables.matching(identifier: "browse.results.table").firstMatch
         XCTAssertTrue(table.waitForExistence(timeout: 20), "Browse's table")
-        XCTAssertTrue(waitUntil { table.outlineRows.count > 3 }, "rows: \(table.outlineRows.count)")
-        let rows = table.outlineRows
+        XCTAssertTrue(waitUntil { table.tableRows.count > 3 }, "rows: \(table.tableRows.count)")
+        let rows = table.tableRows
 
         // A double click opens the window on that row's card, on Front.
         try app.bringToFront(bundleIdentifier: bundle)

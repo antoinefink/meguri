@@ -34,8 +34,8 @@ import XCTest
         try click(app, tag, bundle)
         XCTAssertTrue(waitUntil { self.status(app).contains(" of ") && self.count(app) > 0 })
         let matching = count(app)
-        let table = app.outlines.matching(identifier: "browse.results.table").firstMatch
-        let row = table.outlineRows.element(boundBy: 0)
+        let table = app.tables.matching(identifier: "browse.results.table").firstMatch
+        let row = table.tableRows.element(boundBy: 0)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         try app.bringToFront(bundleIdentifier: bundle)
         // As in the inspector/table suites, SwiftUI's outline row is not
