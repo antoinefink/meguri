@@ -32,6 +32,12 @@ A `perf-ui` probe (scratch, not merged) moved the 150k table's clip view 4,000 p
   - A page read off screen redrew the rows on screen. Now only a page on screen does.
   - A right-clicked row outside the selection was not outlined. Now the menu goes through `NSTableView.menu(for:)`.
 - **Own finding, fixed in 7fd85b613** — a table made for a new list scrolled to its target before it was laid out. `scrollRowToVisible` then put the first row under the column header, and a click on a row's place hit the row above (MacBrowseInspectorTests, tags). The scroll now waits for layout and keeps rows out from under the header.
+- **CodeRabbit, on PR #315** — four minor findings, all fixed in 79bf58317:
+  - A deferred scroll could follow a newer one. It now gives way to the newer target.
+  - The drag hook counted frames that did not move the table. It now counts only frames that moved the clip view.
+  - The drag case claimed a top-to-bottom drag. Its comments now say 4,000 points a frame, about 160 rows, the distance the SwiftUI probe used.
+  - FilteredStudyUITests read the rows' identifiers before the cards were read. It now waits for them.
+  - Reruns on 79bf58317 passed: FilteredStudyUITests 3 of 3 (`ui-test/20261206T235658Z-68162`), and the drag case with 60 of 60 frames moved, 2.2–2.3 s in total, slowest frame 20–25 ms (`perf-ui/20261206T235150Z-65309`).
 - **Own finding, fixed in 387d0aed0** — columns are not selectable, as in SwiftUI's table.
 
 ## Verification
