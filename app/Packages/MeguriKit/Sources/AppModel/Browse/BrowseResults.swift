@@ -282,6 +282,12 @@ public final class BrowseResults {
     /// other reads or the search's progress, only by the next one the table or a change
     /// asks for (a scroll, a change, another day).
     @ObservationIgnored private var givenUp: Set<Int> = []
+    /// Pages whose Question and Answer read failed past its retries, kept aside the same way.
+    @ObservationIgnored private var qaGivenUp: Set<Int> = []
+    /// Between a table's appear and disappear events.
+    @ObservationIgnored private var tableOnScreen = false
+    /// Counts the table's appearances, so a delayed settle names the one it belongs to.
+    @ObservationIgnored public private(set) var appearance: UInt64 = 0
     @ObservationIgnored private var qaFetching: Set<Int> = []
     /// Failed reads tried again, by page.
     @ObservationIgnored private var retries: [Int: Int] = [:]
@@ -666,6 +672,7 @@ public final class BrowseResults {
             unapplied = request.changes
             retries = [:]
             givenUp = []
+            qaGivenUp = []
             qaRetries = [:]
             if let current = currentIndex, current > 0 { bringIntoView(current) }
             if request.complete { stopProgress() }
@@ -896,6 +903,8 @@ public final class BrowseResults {
     /// it shows is the one it left.
     public func tableAppeared() -> Int? {
         tableShown = false
+        tableOnScreen = true
+        appearance &+= 1
         trace("appear kept=\(keptRow.map { "\($0.token):\($0.index)" } ?? "nil") list=\(list?.token ?? 0)")
         guard let kept = keptRow, kept.token == list?.token else { pendingRestore = nil; return nil }
         pendingRestore = kept.index > 0 ? kept.index : nil
@@ -921,8 +930,13 @@ public final class BrowseResults {
 
     /// The table is back at its kept row (or had none): the rows it draws
     /// from now on are kept.
-    public func tableSettled() {
+    public func tableSettled(appearance: UInt64? = nil) {
+        // A table that left before it settled (a restore's delay) shows nothing, nor does
+        // an earlier appearance's settle reach a table shown since.
+        guard tableOnScreen, appearance.map({ $0 == self.appearance }) ?? true else { return }
         tableShown = true
+        // The rest of the list is read now that a table shows it (V17).
+        readNearRows(retryingFailed: false)
     }
 
     /// The rows the table's scroll view shows, as it reports them (the Mac:
@@ -942,6 +956,7 @@ public final class BrowseResults {
 
     public func tableDisappeared() {
         tableShown = false
+        tableOnScreen = false
         onScreen = []
     }
 
@@ -1029,7 +1044,10 @@ public final class BrowseResults {
     /// once no row read is in flight (rows first: they share the query lane).
     private func readNearRows(retryingFailed: Bool = true) {
         // Asked for again (a scroll, a change, another day): pages that kept failing are tried once more.
-        if retryingFailed { givenUp = [] }
+        if retryingFailed {
+            givenUp = []
+            qaGivenUp = []
+        }
         guard let list, !list.released, let session, list.count > 0 else { return }
         let pages = Self.pagesToRead(visibleRows, down: scrollingDown, count: list.count)
         for candidate in pages {
@@ -1042,15 +1060,22 @@ public final class BrowseResults {
         let size = BrowseRowStore.pageSize
         let near = (visibleRows.lowerBound / size - 1)...(visibleRows.upperBound / size + 1)
         if fetching.isEmpty {
-            for candidate in pages where near.contains(candidate) && store.loaded(candidate, count: list.count) {
+            for candidate in pages where near.contains(candidate) && !qaGivenUp.contains(candidate)
+                && store.loaded(candidate, count: list.count) {
                 fetchQA(candidate, list: list, session: session)
             }
         }
         let page = (visibleRows.lowerBound + visibleRows.upperBound) / 2 / BrowseRowStore.pageSize
-        if keptCenter != page {
-            keptCenter = page
-            store.evict(around: page)
+        // V17: then the rest of the list, nearest first, one read at a time, so a read the
+        // screen asks for waits for one page at most on the query lane. A scroller dragged
+        // anywhere then finds its rows read.
+        if fetching.isEmpty, tableShown, let next = store.nextUnread(around: page, count: list.count, skipping: givenUp) {
+            fetch(next, list: list, session: session)
         }
+        // Past either cap, the farthest pages go, also while the screen stays put (pages read
+        // again after a change can grow).
+        keptCenter = page
+        store.evict(around: page)
     }
 
     private func fetch(_ page: Int, list: List, session: any BrowseSearching) {
@@ -1115,17 +1140,20 @@ public final class BrowseResults {
                 let tries = qaRetries[page, default: 0]
                 guard tries < 2 else {
                     qaFetching.remove(page)
+                    qaGivenUp.insert(page)
                     return
                 }
                 qaRetries[page] = tries + 1
                 try? await Task.sleep(for: .milliseconds(250))
                 guard self.list?.token == list.token, self.store === store else { return }
                 qaFetching.remove(page)
-                return readNearRows()
+                return readNearRows(retryingFailed: false)
             }
             qaFetching.remove(page)
             qaRetries[page] = nil
             store.page(page).fill(zip(rows, cells).map { $0.filling($1) })
+            // The cells' text counts toward the byte cap too: past it, the farthest pages go now.
+            store.evict(around: (visibleRows.lowerBound + visibleRows.upperBound) / 2 / BrowseRowStore.pageSize)
         }
     }
 
@@ -1693,8 +1721,17 @@ public final class BrowseResults {
 @MainActor
 public final class BrowseRowStore {
     public static let pageSize = 200
-    /// Pages kept beyond this many are let go, farthest first.
-    static let keptPages = 24
+    /// Pages kept beyond this many are let go, farthest first (V17): the
+    /// whole list of a large collection on the Mac (250,000 rows), less on
+    /// iPhone and iPad (50,000 rows).
+    #if os(macOS)
+    static let keptPages = 1_250
+    /// And the rows' estimated memory: a collection of long fields keeps fewer.
+    static let keptBytes = 256 << 20
+    #else
+    static let keptPages = 250
+    static let keptBytes = 64 << 20
+    #endif
 
     private var pages: [Int: BrowseRowPage] = [:]
 
@@ -1723,6 +1760,33 @@ public final class BrowseRowStore {
         return rows.count == min(Self.pageSize, count - number * Self.pageSize)
     }
 
+    /// The nearest page to `center` that is not read, or is stale, or lacks
+    /// rows a growing list gained. Once the store holds `limit` pages or
+    /// `byteLimit` bytes, only pages that already hold rows are read again.
+    func nextUnread(around center: Int, count: Int, skipping: Set<Int>, limit: Int = keptPages,
+                    byteLimit: Int = keptBytes) -> Int? {
+        guard count > 0 else { return nil }
+        var held = 0, bytes = 0
+        for page in pages.values where page.rows != nil {
+            held += 1
+            bytes += page.bytes
+        }
+        let last = (count - 1) / Self.pageSize
+        let center = min(max(center, 0), last)
+        guard held < limit, bytes < byteLimit else {
+            // Full: only the pages it holds are read again, nearest first.
+            return pages.lazy.filter { $0.value.rows != nil && $0.key <= last }.map(\.key)
+                .filter { !skipping.contains($0) && !self.loaded($0, count: count) }
+                .min { abs($0 - center) < abs($1 - center) || (abs($0 - center) == abs($1 - center) && $0 > $1) }
+        }
+        for distance in 0...last {
+            for number in [center + distance, center - distance] where (0...last).contains(number) {
+                if !skipping.contains(number), !loaded(number, count: count) { return number }
+            }
+        }
+        return nil
+    }
+
     /// The rows stay on screen until they are read again (no flash).
     func markStaleAll() {
         for page in pages.values where page.rows != nil { page.markStale() }
@@ -1732,11 +1796,20 @@ public final class BrowseRowStore {
         for number in Set(indexes.map { $0 / Self.pageSize }) { pages[number]?.markStale() }
     }
 
-    func evict(around center: Int) {
-        let loaded = pages.filter { $0.value.rows != nil }
-        guard loaded.count > Self.keptPages else { return }
-        for (number, page) in loaded.sorted(by: { abs($0.key - center) > abs($1.key - center) })
-            .prefix(loaded.count - Self.keptPages) where abs(number - center) > BrowseResults.pagesAhead + 1 {
+    /// Pages beyond `keptPages` or `keptBytes` are let go, farthest from
+    /// `center` first; those near it stay.
+    func evict(around center: Int, limit: Int = keptPages, byteLimit: Int = keptBytes) {
+        // Counted without a copy: this runs at every read and scroll.
+        var count = 0, bytes = 0
+        for page in pages.values where page.rows != nil {
+            count += 1
+            bytes += page.bytes
+        }
+        guard count > limit || bytes > byteLimit else { return }
+        for (number, page) in pages.filter({ $0.value.rows != nil }).sorted(by: { abs($0.key - center) > abs($1.key - center) }) {
+            guard count > limit || bytes > byteLimit, abs(number - center) > BrowseResults.pagesAhead + 1 else { break }
+            count -= 1
+            bytes -= page.bytes
             page.letGo()
         }
     }
@@ -1762,23 +1835,42 @@ public final class BrowseRowStore {
     /// for a list of `count` rows. A page comes back read only when every
     /// row it holds in the new list is known.
     func removing(_ removed: [Int], count: Int) -> BrowseRowStore {
+        // One pass over the read rows in index order, each moved down by the
+        // removals before it: a new page is kept only when its rows arrive
+        // without a gap (V17 keeps the whole list, so no per-row tables).
         let next = BrowseRowStore()
-        var moved: [Int: [Int: BrowseShownRow]] = [:]
-        var stale: Set<Int> = []
-        for (number, page) in pages {
-            guard let rows = page.rows else { continue }
+        let size = Self.pageSize
+        var gone = 0, nextRemoved = 0
+        var building: (number: Int, rows: [BrowseShownRow], stale: Bool)?
+        func finish() {
+            defer { building = nil }
+            guard let page = building else { return }
+            let expected = min(size, count - page.number * size)
+            guard expected > 0, page.rows.count == expected else { return }
+            next.page(page.number).set(page.rows)
+            if page.stale { next.page(page.number).markStale() }
+        }
+        for number in pages.keys.sorted() {
+            guard let page = pages[number], let rows = page.rows else { continue }
             for (offset, row) in rows.enumerated() {
-                guard let index = BrowseResults.shifted(number * Self.pageSize + offset, removing: removed) else { continue }
-                moved[index / Self.pageSize, default: [:]][index % Self.pageSize] = row
-                if page.stale { stale.insert(index / Self.pageSize) }
+                let old = number * size + offset
+                while nextRemoved < removed.count, removed[nextRemoved] < old {
+                    nextRemoved += 1
+                    gone += 1
+                }
+                if nextRemoved < removed.count, removed[nextRemoved] == old { continue }
+                let new = old - gone
+                // Compared in place: a bound copy would copy the rows at every append.
+                if building?.number == new / size, building?.rows.count == new % size {
+                    building?.rows.append(row)
+                    if page.stale { building?.stale = true }
+                } else {
+                    finish()
+                    if new % size == 0 { building = (new / size, [row], page.stale) }
+                }
             }
         }
-        for (number, rows) in moved {
-            let expected = min(Self.pageSize, count - number * Self.pageSize)
-            guard expected > 0, rows.count == expected, (0..<expected).allSatisfy({ rows[$0] != nil }) else { continue }
-            next.page(number).set((0..<expected).compactMap { rows[$0] })
-            if stale.contains(number) { next.page(number).markStale() }
-        }
+        finish()
         return next
     }
 }
@@ -1794,11 +1886,14 @@ public final class BrowseRowPage {
     @ObservationIgnored private(set) var generation: UInt64 = 0
     /// Its Question and Answer cells are still to be read.
     @ObservationIgnored var pendingQA = true
+    /// About how much memory its rows hold, for the store's budget (V17).
+    @ObservationIgnored private(set) var bytes = 0
 
     /// New rows: their Question and Answer are read again, and a read of
     /// those begun before does not land.
     func set(_ rows: [BrowseShownRow]) {
         self.rows = rows
+        bytes = Self.bytes(rows)
         stale = false
         pendingQA = true
         generation &+= 1
@@ -1807,6 +1902,7 @@ public final class BrowseRowPage {
     /// The same rows with their Question and Answer cells.
     func fill(_ rows: [BrowseShownRow]) {
         self.rows = rows
+        bytes = Self.bytes(rows)
         pendingQA = false
     }
 
@@ -1814,7 +1910,9 @@ public final class BrowseRowPage {
     /// added draws nothing until the rows are read again.
     func remap(_ map: [Int?]) {
         guard let rows else { return }
-        self.rows = rows.map { $0.remapped(map) }
+        let remapped = rows.map { $0.remapped(map) }
+        self.rows = remapped
+        bytes = Self.bytes(remapped)
     }
 
     func markStale() {
@@ -1825,9 +1923,23 @@ public final class BrowseRowPage {
 
     func letGo() {
         rows = nil
+        bytes = 0
         stale = false
         pendingQA = true
         generation &+= 1
+    }
+
+    /// An estimate: each row's and cell's own storage, and its text.
+    static func bytes(_ rows: [BrowseShownRow]) -> Int {
+        rows.reduce(0) { total, row in
+            row.cells.reduce(total + 160) { sum, cell in
+                switch cell {
+                case .text(let text), .value(let text): sum + 48 + text.utf8.count
+                case .deck(let name, let parent, let full): sum + 48 + name.utf8.count + (parent?.utf8.count ?? 0) + full.utf8.count
+                case .noField, .media, .pending, .empty: sum + 48
+                }
+            }
+        }
     }
 }
 

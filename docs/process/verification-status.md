@@ -1,5 +1,15 @@
 # Verification status
 
+**2026-12-06 PR #312 Browse whole-list read:** Once a table shows the
+list, Browse reads the rest of it in the background, nearest page first.
+It keeps up to 250,000 rows and about 256 MB on the Mac, and 50,000 rows
+and 64 MB on iPhone and iPad. 73 Browse model tests passed
+(`swift-test/20261206T181145Z-79894`). On the 150k collection, the test
+VM showed 0 blank frames and a memory peak about 50–60 MB above master
+(`perf-ui/20261206T181228Z-81983`). A real scroller drag remains to be
+checked by Antoine. See the
+[review log](review-log/browse-whole-list-20261206.md).
+
 **2026-12-06 PR #308 Media settings redesign:** Settings → Collection →
 Media now shows the result first, with Media Files and Media Trash groups and
 sheets for file lists. The media UI suite passed 3/3 on iPhone

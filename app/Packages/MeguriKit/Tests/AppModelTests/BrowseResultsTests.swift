@@ -80,6 +80,86 @@ import Testing
         #expect(Set(session.rowCalls.dropFirst(12).map(\.range)) == [100_800..<101_000, 101_000..<101_200, 101_200..<101_400])
     }
 
+    @Test func aShownTableReadsTheRestOfTheListNearestFirstOneReadAtATime() async throws {
+        let session = FakeSearchSession()
+        session.results[""] = Array(1...3_000) // 15 pages
+        let results = results(session)
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.list != nil }
+        let list = try #require(results.list)
+        try await until { session.rowCalls.count == 4 }
+        // The rows near a jump to page 7 are read; no table shows the list yet, so nothing else is.
+        results.rowsShown(first: 1_400, last: 1_430, token: list.token)
+        try await until { session.rowCalls.count == 9 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(session.rowCalls.count == 9)
+        // Once a table shows it, the rest of the list, nearest to page 7 first, one read at a time.
+        _ = results.tableAppeared()
+        results.tableSettled()
+        // The fake logs a read when it starts: wait for the rows themselves.
+        try await until { (0..<15).allSatisfy { results.row(at: $0 * 200) != nil } && results.row(at: 2_999) != nil }
+        #expect(session.rowCalls.count == 15)
+        #expect(session.rowCalls.dropFirst(9).map(\.range.lowerBound) == [5, 4, 11, 12, 13, 14].map { $0 * 200 })
+        #expect(results.row(at: 2_999)?.id == 3_000)
+        // The whole list is read: nothing more.
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(session.rowCalls.count == 15)
+    }
+
+    @Test func aTableThatLeftBeforeItSettledReadsNothingMore() async throws {
+        let session = FakeSearchSession()
+        session.results[""] = Array(1...3_000)
+        let results = results(session)
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.list != nil }
+        try await until { session.rowCalls.count == 4 }
+        _ = results.tableAppeared()
+        results.tableDisappeared()
+        // The settle a restore delayed comes after Browse was left.
+        results.tableSettled()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(session.rowCalls.count == 4)
+        // Shown again meanwhile: the earlier appearance's settle does not settle the new table, its own does.
+        let earlier = results.appearance
+        _ = results.tableAppeared()
+        results.tableSettled(appearance: earlier)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(session.rowCalls.count == 4)
+        results.tableSettled(appearance: results.appearance)
+        try await until { session.rowCalls.count > 4 }
+    }
+
+    @Test func storesAreLetGoFarthestFirstPastTheirByteBudget() {
+        let store = BrowseRowStore()
+        let row = BrowseShownRow(status: .row, id: 1, noteID: 1, state: nil, font: nil, sortFieldRightToLeft: false,
+                                 cells: [.text(String(repeating: "x", count: 1_000))])
+        for number in 0..<10 { store.page(number).set(Array(repeating: row, count: 200)) }
+        let page = store.page(0).bytes
+        // Room for six pages: the four farthest from page 0 go, the near ones stay whatever the budget.
+        store.evict(around: 0, byteLimit: page * 6)
+        #expect((0..<6).allSatisfy { store.page($0).rows != nil } && (6..<10).allSatisfy { store.page($0).rows == nil })
+        store.evict(around: 0, byteLimit: 1)
+        #expect((0...4).allSatisfy { store.page($0).rows != nil } && store.page(5).rows == nil)
+    }
+
+    @Test func theNextPageToReadIsTheNearestUnreadOneWhileFewerThanTheLimitAreRead() {
+        let store = BrowseRowStore()
+        let row = BrowseShownRow(status: .row, id: 1, noteID: 1, state: nil, font: nil, sortFieldRightToLeft: false, cells: [])
+        store.page(1).set(Array(repeating: row, count: 200))
+        // 450 rows: pages 0 and 1 hold 200 each, page 2 the last 50.
+        #expect(store.nextUnread(around: 1, count: 450, skipping: []) == 2)
+        #expect(store.nextUnread(around: 1, count: 450, skipping: [2]) == 0)
+        #expect(store.nextUnread(around: 1, count: 450, skipping: [], limit: 1) == nil)
+        #expect(store.nextUnread(around: 1, count: 450, skipping: [], byteLimit: 1) == nil)
+        store.page(0).set(Array(repeating: row, count: 200))
+        store.page(2).set(Array(repeating: row, count: 50))
+        #expect(store.nextUnread(around: 1, count: 450, skipping: []) == nil)
+        // A full store still reads again a page that holds rows: a stale one, or the last page of a list that grew.
+        store.page(1).markStale()
+        #expect(store.nextUnread(around: 0, count: 450, skipping: [], limit: 1) == 1)
+        #expect(store.nextUnread(around: 0, count: 600, skipping: [1], limit: 1) == 2)
+    }
+
     @Test func thePagesToReadAreThoseShownThenThoseAheadThenOneBehind() {
         #expect(BrowseResults.pagesToRead(0...30, down: true, count: 150_000) == [0, 1, 2, 3])
         #expect(BrowseResults.pagesToRead(1_000...1_030, down: false, count: 150_000) == [5, 4, 3, 2, 6])
