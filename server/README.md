@@ -248,6 +248,12 @@ The server proves PUT, exact GET readback and DELETE access with a tiny private
 probe before saving. Failed probes leave disk storage active. Concurrent saves
 cannot choose two destinations. Refresh status after an interrupted response
 before entering credentials again. Saved credentials are never returned.
+Validation attempts DELETE even after a potentially accepted PUT failure, and
+any probe failure refuses activation. A provider interruption or denied DELETE
+can leave the fixed synthetic marker under the private namespace's `probe/`
+prefix. Its contents and opaque key contain no user data, backup data or
+credentials. Credentials from rejected configurations are not retained in
+durable state; no durable cleanup queue is created for rejected probes.
 There is no destination edit, credential rotation, removal or reverse move in
 this version. Choose credentials with an appropriate lifetime before saving.
 
@@ -282,9 +288,14 @@ media objects are account-deduplicated and stored as immutable 4 MiB chunks
 object is SHA-256 verified after upload before the remote point is committed.
 Restore verifies remote bytes even when local copies exist, checks native media
 SHA-1 and SHA-256, and stages missing collection/media under the temporary budget.
-Existing verified native media needs no durable duplicate. Physical restored media
-is durable before the restore intent is committed; logical names apply when the
-intent completes. Intent replay requires no remote access.
+Existing verified native media needs no durable duplicate. Missing media is
+verified and durably adopted one indexed blob at a time, with scratch bounded
+by the largest missing media file plus a transfer buffer of at most 4 MiB.
+Collection and safety-copy scratch use separate reservations.
+Preparation failures may leave indexed redundant copies, which maintenance can
+reclaim after backup work ends. Physical restored media is durable before the
+restore intent is committed; logical names apply when the intent completes.
+Intent replay requires no remote access.
 
 The settings page shows previous/current storage and counts of local and remote
 points; use **Refresh status** to observe migration. A migration failure leaves
@@ -295,9 +306,9 @@ safety copy; it does not switch back to local backups, stop live sync or prevent
 startup. Existing remote points remain listed, but their restore needs the bucket.
 Fixed phase/outcome diagnostics contain no destination, key, credential or content.
 
-Collection payloads are reclaimed only after committed remote metadata and when
-no local point still references them. The migration job removes local collection
-payloads only; online maintenance separately reclaims historical media.
+For a point that moves to S3, migration reclaims the local collection payload
+after committing remote metadata and once no local point references it.
+Online maintenance separately reclaims historical media.
 The existing bounded online media cleanup reclaims backup-only verified historical
 media when neither live state, a local backup nor a pending restore needs it;
 manifest metadata stays while referenced. Unreferenced offload metadata gets the
@@ -306,7 +317,8 @@ Remote cleanup is durable across restart and account reset or
 deletion, deleting at most eight chunks from each of two retired objects per
 account per pass. Successful reset/delete immediately removes online history
 from Meguri. Remote deletion is deferred until background sweeps reach the bucket;
-failed cleanup retries in later sweeps.
+failed cleanup retries in later sweeps. Durable attempt counts let later retired
+objects progress even when earlier keys repeatedly refuse DELETE.
 
 **Persist and protect the server volume**, including `state/accounts.sqlite`,
 its catalog, credentials and active collection/media state. Database version 8

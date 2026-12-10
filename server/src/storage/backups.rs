@@ -354,7 +354,9 @@ impl DataRoot {
     }
     /// Guard a new canonical name before rename, including a failure between
     /// rename and directory fsync. Caller holds publication and a checked epoch
-    /// until this guard is dropped or disarmed before an uncertain commit.
+    /// until this guard is dropped or disarmed after durable indexed adoption.
+    /// An armed guard must never outlive publication: native writes may then
+    /// create a live reference to its canonical name.
     pub(crate) fn remote_media_install(&self,id: &str,stage: &Staged,blob: &str) -> Result<Option<RemoteMediaInstall>> {
         if !crate::media::blobs::generated(blob,"blob-") {return Err(unavailable());}
         if self.stores(id)?.media.join(blob).try_exists()? {return Ok(None);}

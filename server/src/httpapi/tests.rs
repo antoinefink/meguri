@@ -359,7 +359,9 @@ async fn backup_scheduler_stops_before_new_work_and_joins_an_active_sweep() {
     service.claim("127.0.0.1".parse().unwrap(), "setup", token.trim().into(), "scheduler.member", "synthetic password 123".into()).await.unwrap();
     let (stop, stopped) = oneshot::channel();
     stop.send(()).unwrap();
-    backup_sweeps(service.clone(), stopped).await;
+    let background = crate::accounts::BackupStop::default();
+    background.stop();
+    backup_sweeps(service.clone(), stopped, background).await;
     let count = service.metadata.run(|c| {
         Ok(c.query_row("SELECT count(*) FROM backup_points", [], |r| r.get::<_, i64>(0))?)
     }).await.unwrap();
@@ -367,8 +369,10 @@ async fn backup_scheduler_stops_before_new_work_and_joins_an_active_sweep() {
 
     let pause = service.hooks.arm("backup_snapshot_pinned");
     let (stop, stopped) = oneshot::channel();
-    let running = tokio::spawn(backup_sweeps(service.clone(), stopped));
+    let background = crate::accounts::BackupStop::default();
+    let running = tokio::spawn(backup_sweeps(service.clone(), stopped, background.clone()));
     tokio::time::timeout(Duration::from_secs(30), pause.arrived()).await.unwrap();
+    background.stop();
     stop.send(()).unwrap();
     assert!(!running.is_finished(), "shutdown must join the already-running capture");
     pause.resume();

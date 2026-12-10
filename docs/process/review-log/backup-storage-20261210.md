@@ -94,3 +94,42 @@ and passed in isolation in `sync-server-test/20261210T113237Z-16151`.
 The independent API reviewer confirmed the graph and signature behavior
 and classified the session record as public at
 `9aed58f2b7ec903e4909a445de6dfd50b521507bf5cb4e4b4ddd66dd156fb1b3`.
+
+## Hosted review fixes
+
+The S3 restore uses the downloaded, pinned collection generation directly.
+It adopts each verified media file under account publication and releases
+that file's scratch reservation before downloading the next. The existing
+restore intent controls when the live collection and media names change.
+Startup reconciles redundant copies locally using the verified ledger.
+Native retirement still follows its existing time window once the last
+remote reference expires. Cleanup preserves failed deletion cursors and
+advances the durable attempt order. Graceful shutdown joins admitted work and
+stops opening new provider requests. S3 retention runs after failed captures.
+
+| Filtered work | Export |
+| --- | --- |
+| `s-20261210T115423Z-b9a678c7` | `cleanroom/20261210T115553Z-38712` |
+| `s-20261210T120909Z-bf3c40fc` | `cleanroom/20261210T120952Z-42185` |
+| `s-20261210T121214Z-8610fc4b` | `cleanroom/20261210T121229Z-44600` |
+| `s-20261210T121621Z-3a31cd77` | `cleanroom/20261210T121646Z-47734` |
+
+The independent API and durability reviewers verified the transfers,
+retention, shutdown and reclamation. The independent specification reviewer
+classified the operator README and the session records as public. The
+independently reviewed complete public snapshots used for the refreshed
+admissions are listed below.
+
+| File | Reviewer | SHA-256 |
+| --- | --- | --- |
+| `server/README.md` | `backup_spec_review` | `1a955df9295da1df41813cbd6cc3bd54e2a764c5d7288204cb74bf94ed640e89` |
+| `server/src/backup_storage/catalog.rs` | `backup_durability_review` | `c2334b3fbfbc2b626a04ede308de17817333e22aea4b89aef390b0214e9c4859` |
+| `server/tests/backup_storage.rs` | `backup_durability_review` | `95b1002142682ea0f24a669ec0a2c6f1803c48e34626417040a4cc66784aa7a0` |
+
+The focused backup, media recovery and shutdown selection passed 80 of 80
+before the final reservation-lifetime change (`20261210T121450Z-45704`).
+With that change, the concurrent run passed 79 of 80
+(`20261210T121754Z-48261`). The existing interrupted-restore case timed out
+at its child phase and passed alone (`20261210T122058Z-52206`). Final browser
+and frontend verification passed all 119 cases (`20261210T121809Z-48899`).
+Server Clippy passed (`20261210T121808Z-48675`).

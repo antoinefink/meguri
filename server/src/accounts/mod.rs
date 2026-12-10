@@ -9,6 +9,7 @@ mod backups;
 mod backup_remote;
 pub use backups::Backup;
 pub(crate) use backups::RestoreCaller;
+pub(crate) use backups::BackupStop;
 mod provision;
 pub(crate) mod oauth;
 use crate::{

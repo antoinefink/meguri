@@ -836,11 +836,11 @@ PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
     "server/tests/backup_storage.rs":
-        "79e16c38348a189a3520dc53164ccfa945a6e99a3d683c311a8a55d16d1a5833",
+        "95b1002142682ea0f24a669ec0a2c6f1803c48e34626417040a4cc66784aa7a0",
     "server/src/media/maintenance.rs":
         "9063db401c58e5282ff4e6d744e18876d3c5e781665525e546b949753632f9fb",
     "server/src/backup_storage/catalog.rs":
-        "079bdd5636e4b58afa711a93f267bf13aa0a6a9ffdd6344d55e43672994f6cea",
+        "c2334b3fbfbc2b626a04ede308de17817333e22aea4b89aef390b0214e9c4859",
     "server/src/backup_storage/AGENTS.md":
         "279645f261b85a1f3431b6315888ea889a489129cfc6d2263bb5a9522734b6e9",
     # Complete public-file review: docs/process/review-log/readme-gallery-20261203.md.
@@ -1194,7 +1194,7 @@ PUBLIC_ARTIFACTS = {
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     # Complete-content PUBLIC review: docs/process/review-log/backup-storage-20261210.md.
     'server/README.md':
-        '81aa4d8239ea17074e83c63c825cf3922692b2b8fd7faeee59bc696c49bd06fd',
+        '1a955df9295da1df41813cbd6cc3bd54e2a764c5d7288204cb74bf94ed640e89',
     'server/compose.yaml':
         '03737d36cd35810513c04e39a193b707e14228ca997e116ca93557c09e7a0d9b',
     'server/tools/package-context.py':

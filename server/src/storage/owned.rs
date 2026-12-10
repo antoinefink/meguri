@@ -68,7 +68,7 @@ pub(super) fn dir(parent: &File, name: &str, create: bool) -> Result<File> {
     }
     open(parent, name, true, false)
 }
-pub(super) fn identity(f: &File) -> Result<(u64, u64)> {
+pub(crate) fn identity(f: &File) -> Result<(u64, u64)> {
     let m = f.metadata()?;
     Ok((m.dev(), m.ino()))
 }
@@ -105,6 +105,16 @@ fn stat_at(parent: &File, name: &CStr) -> std::io::Result<libc::stat> {
     }
     // SAFETY: successful fstatat initialized the stat storage.
     Ok(unsafe { metadata.assume_init() })
+}
+/// Only ENOENT is absence. Present entries must pass the owned regular-file
+/// checks, including dangling links and files with unexpected permissions.
+pub(crate) fn optional_file(parent: &File, name: &str) -> Result<Option<File>> {
+    let component = CString::new(name).map_err(|_| unavailable())?;
+    match stat_at(parent, &component) {
+        Ok(_) => Ok(Some(open(parent, name, false, false)?)),
+        Err(error) if error.raw_os_error() == Some(libc::ENOENT) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 fn checked_directory(directory: &File) -> Result<std::fs::Metadata> {
     let metadata = directory.metadata()?;
