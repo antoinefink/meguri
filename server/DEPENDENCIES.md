@@ -348,3 +348,25 @@ the graph reported by `sync-server-deps/20261210T113042Z-13063` with the
 audited graph above showed identical packages, versions and resolved features.
 The locked dependency and license checks passed. Payload digests and stored
 object integrity checks continue to use `sha2`.
+
+## 2026-12-10 unused production features
+
+Axum 0.8.8 now requests only `http1` and `tokio`. The server already
+parses requests directly with bounded reads and `serde_json`. A shared
+response writer uses the existing JSON serializer and preserves status codes,
+content types and transport headers. The locked advisory and license audit
+passed in `sync-server-deps/20261210T113618Z-20967`. The normalized normal
+and build graph across targets dropped from 219 packages to 218.
+`serde_path_to_error 0.1.20` was the sole removal and no versions changed.
+
+Production still uses the seekable ZIP writer for stored media downloads.
+Only development targets request the ZIP library's DEFLATE feature for
+compressed fixtures. The existing rawzip and flate2 upload decoder continues
+to accept stored and compressed uploads. Rawzip's writer uses data descriptors
+on stored entries, which some streaming readers reject. This change keeps the
+download format that those clients already read.
+
+Independent review (`backup_api_review`) verified status, header and envelope
+preservation across browser, OAuth and MCP routes and checked all fourteen
+frontend build-control digests. The filtered source export is
+`cleanroom/20261210T113129Z-14468` for `s-20261210T112904Z-f4f2f7b3`.

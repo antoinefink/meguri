@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 use axum::{
-    Json,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -101,16 +100,15 @@ impl IntoResponse for Error {
         struct Body {
             error: Detail,
         }
-        let mut response = (
+        let mut response = crate::response::json(
             self.status(),
-            Json(Body {
+            Body {
                 error: Detail {
                     code: self.code,
                     field: self.field,
                 },
-            }),
-        )
-            .into_response();
+            },
+        );
         if let Some(seconds) = self.retry_after {
             response.headers_mut().insert(
                 "retry-after",

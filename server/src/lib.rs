@@ -13,6 +13,7 @@ pub mod mcp_transport;
 mod mcp_service;
 pub(crate) mod media;
 pub mod protocol;
+mod response;
 pub mod storage;
 pub mod webassets;
 #[cfg(feature = "test-hooks")]

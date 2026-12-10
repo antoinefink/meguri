@@ -52,8 +52,8 @@ impl transport::Authorizer<oauth::Authority> for McpService {
                         result["resultType"] = json!("complete");
                         result["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!(transport::SUPPORTED_REVISIONS[0]);
                     }
-                    return Err(transport::authorization_response(axum::Json(json!({"jsonrpc":"2.0","id":request.rpc_id,
-                        "result":result})).into_response(), AuthorizationDecision::StepUp));
+                    return Err(transport::authorization_response(crate::response::json(axum::http::StatusCode::OK,json!({"jsonrpc":"2.0","id":request.rpc_id,
+                        "result":result})), AuthorizationDecision::StepUp));
                 }
                 return Err(self.denial(oauth::BearerFailure::InsufficientScope, true));
             }

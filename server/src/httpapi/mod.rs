@@ -6,7 +6,7 @@ mod tests;
 
 use crate::{Error, Result, Service, accounts::BrowserAuthority};
 use axum::{
-    Json, Router,
+    Router,
     body::Body,
     extract::{ConnectInfo, Request, State},
     http::{HeaderMap, Method, StatusCode},
@@ -53,15 +53,14 @@ struct Envelope<T> {
     data: T,
 }
 fn data<T: Serialize>(value: T, created: bool) -> Response {
-    (
+    crate::response::json(
         if created {
             StatusCode::CREATED
         } else {
             StatusCode::OK
         },
-        Json(Envelope { data: value }),
+        Envelope { data: value },
     )
-        .into_response()
 }
 const COOKIE: &str = "__Host-meguri-session";
 fn set_cookie(response: &mut Response, session: Option<(&str, i64)>) {
