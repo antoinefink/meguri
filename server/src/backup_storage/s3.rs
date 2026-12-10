@@ -2,6 +2,7 @@
 //! Original, deliberately small path-style SigV4 transport. No SDK, redirects,
 //! environment proxies, optional S3 APIs, ETag assumptions or unbounded bodies.
 use crate::{Error, Result};
+use aws_lc_rs::hmac::{HMAC_SHA256, Key, Tag, sign};
 use sha2::{Digest, Sha256};
 use reqwest::{Client, Method, StatusCode};
 use serde::Deserialize;
@@ -58,19 +59,15 @@ impl Destination {
         Ok(())
     }
 }
-fn hmac(key: &[u8], message: &[u8]) -> Vec<u8> {
-    let mut block=[0u8;64];
-    if key.len()>64 { block[..32].copy_from_slice(&Sha256::digest(key)); }
-    else { block[..key.len()].copy_from_slice(key); }
-    let mut inner=Sha256::new(); inner.update(block.map(|b|b^0x36)); inner.update(message);
-    let mut outer=Sha256::new(); outer.update(block.map(|b|b^0x5c)); outer.update(inner.finalize());
-    outer.finalize().to_vec()
+fn hmac(key: &[u8], message: &[u8]) -> Tag {
+    sign(&Key::new(HMAC_SHA256,key),message)
 }
 fn signature(secret: &str, day: &str, region: &str, to_sign: &str) -> String {
     let date=hmac(format!("AWS4{secret}").as_bytes(),day.as_bytes());
-    let region=hmac(&date,region.as_bytes());
-    let service=hmac(&region,b"s3");
-    hex(&hmac(&hmac(&service,b"aws4_request"),to_sign.as_bytes()))
+    let region=hmac(date.as_ref(),region.as_bytes());
+    let service=hmac(region.as_ref(),b"s3");
+    let key=hmac(service.as_ref(),b"aws4_request");
+    hex(hmac(key.as_ref(),to_sign.as_bytes()).as_ref())
 }
 pub(crate) struct S3 { destination: Destination, client: Client }
 impl S3 {
@@ -140,12 +137,12 @@ mod tests {
         // AWS IAM SigV4 example's published string-to-sign; same key derivation
         // as S3, with iam substituted here to independently pin each stage.
         let date=hmac(b"AWS4wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",b"20150830");
-        let region=hmac(&date,b"us-east-1");
-        let service=hmac(&region,b"iam");
-        let key=hmac(&service,b"aws4_request");
-        assert_eq!(hex(&hmac(&key,b"AWS4-HMAC-SHA256\n20150830T123600Z\n20150830/us-east-1/iam/aws4_request\nf536975d06c0309214f805bb90ccff089219ecd68b2577efef23edd43b7e1a59")),
+        let region=hmac(date.as_ref(),b"us-east-1");
+        let service=hmac(region.as_ref(),b"iam");
+        let key=hmac(service.as_ref(),b"aws4_request");
+        assert_eq!(hex(hmac(key.as_ref(),b"AWS4-HMAC-SHA256\n20150830T123600Z\n20150830/us-east-1/iam/aws4_request\nf536975d06c0309214f805bb90ccff089219ecd68b2577efef23edd43b7e1a59").as_ref()),
             "5d672d79c15b13162d9279b0855cfba6789a8edb4c82c400e06b5924a6f2b5d7");
-        assert_eq!(hex(&hmac(&[0x0b;20],b"Hi There")),"b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
+        assert_eq!(hex(hmac(&[0x0b;20],b"Hi There").as_ref()),"b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
     }
     #[test]
     fn endpoint_validation_precedes_transport() {
