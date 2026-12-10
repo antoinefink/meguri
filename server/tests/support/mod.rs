@@ -241,7 +241,7 @@ pub async fn wait_file(path: &std::path::Path, child: &mut Child) {
                 child.0.try_wait().unwrap().is_none(),
                 "child exited before requested phase"
             );
-            tokio::task::yield_now().await;
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
     })
     .await

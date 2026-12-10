@@ -67,6 +67,103 @@ import Testing
             #expect(throws: (any Error).self) { try MiningPayload.media(source, key: "sentenceAudio", index: 1) }
         }
     }
+    @Test func receiveDiagnosticClassifiesFormatsWithoutRetainingPrivateInput() throws {
+        let cases: [(String?, MiningReceiveDiagnostic.InputKind)] = [
+            ("http://private.example/path?secret=1", .http),
+            ("HTTPS://private.example/path", .https), ("blob:private-id", .blob),
+            ("file:///private/path", .file), ("DATA:malformed-private-bytes", .data),
+            ("data:audio/wav;base64,!", .data), (nil, .missing), ("", .missing),
+            ("private-field-content", .other)
+        ]
+        for (source, kind) in cases {
+            #expect(MiningReceiveDiagnostic.InputKind(source) == kind)
+            do {
+                _ = try MiningPayload.media(source ?? "", key: "sentenceAudio", index: 2)
+                Issue.record("expected unsupported synthetic media")
+            } catch let failure as MiningFailure {
+                let diagnostic = try #require(failure.diagnostic)
+                #expect(diagnostic.stage == .media)
+                #expect(diagnostic.attachment == .sentenceAudio && diagnostic.position == 2)
+                #expect(diagnostic.inputKind == kind)
+                let reason: MiningReceiveDiagnostic.Reason = source == "data:audio/wav;base64,!" ? .invalidMedia : .unsupportedInput
+                #expect(diagnostic.reason == reason)
+                #expect(diagnostic.fields == "stage=media reason=\(reason.rawValue) attachment=sentenceAudio position=2 input=\(kind.rawValue)")
+            }
+        }
+        // Caller-supplied names and out-of-range positions cannot enter logs.
+        do {
+            _ = try MiningPayload.media("file:///private/path", key: "private-attachment-name", index: 900)
+            Issue.record("expected synthetic rejection")
+        } catch let failure as MiningFailure {
+            #expect(failure.diagnostic?.fields == "stage=media reason=unsupportedInput attachment=none position=0 input=none")
+        }
+        do {
+            _ = try MiningPayload.media("blob:private-id", key: "images", index: 900)
+            Issue.record("expected synthetic rejection")
+        } catch let failure as MiningFailure {
+            #expect(failure.diagnostic?.position == nil)
+        }
+
+        let payload = try MiningPayload(Data(#"{"sentence":"private-field-content","wordAudio":[{"id":"private-id"}]}"#.utf8))
+        do {
+            _ = try payload.fields(for: Self.type(["Front", "Back"]))
+            Issue.record("expected synthetic rejection")
+        } catch let failure as MiningFailure {
+            #expect(failure.message == "Could not read wordAudio item 1: missing media data.")
+            #expect(failure.diagnostic?.fields == "stage=media reason=missingData attachment=wordAudio position=1 input=missing")
+        }
+        do {
+            _ = try payload.fields(for: Self.type(["Translation"]))
+            Issue.record("expected synthetic rejection")
+        } catch let failure as MiningFailure {
+            #expect(failure.diagnostic?.fields == "stage=mapping reason=rejected attachment=wordAudio position=1 input=missing")
+        }
+        do {
+            _ = try MiningPayload(Data(#"{"images":[{"src":"private-field-content"},"private-item"]}"#.utf8))
+            Issue.record("expected synthetic rejection")
+        } catch let failure as MiningFailure {
+            #expect(failure.diagnostic?.fields == "stage=parse reason=rejected attachment=images position=2 input=missing")
+        }
+    }
+
+    @Test func receiveDiagnosticIsEmittedOnceAtFailureAndScopedToReceive() async throws {
+        let events = Mutex<[MiningReceiveDiagnostic]>([])
+        let receiver = MiningReceiver(diagnostic: { event in events.withLock { $0.append(event) } })
+        func request(_ body: String, path: String = "/receive", method: String = "POST") -> MiningHTTPRequest {
+            .init(method: method, target: path, headers: [], body: Data(body.utf8))
+        }
+        let off = await receiver.handle(request("private-invalid-body"))
+        #expect(off.status == 503 && events.withLock { $0.isEmpty })
+        await receiver.configure(enabled: true, destination: nil)
+        let invalid = await receiver.handle(request("private-invalid-body", path: "/receive?private-query"))
+        #expect(invalid.status == 400)
+        #expect(events.withLock { $0 } == [.init(stage: .parse, reason: .rejected)])
+        let missingDestination = await receiver.handle(request(#"{"sentence":"private-field-content"}"#))
+        #expect(missingDestination.status == 400)
+        #expect(events.withLock { $0 } == [.init(stage: .parse, reason: .rejected), .init(stage: .destination, reason: .rejected)])
+        let rootFailure = await receiver.handle(request(#"{"action":"addNote","version":6,"params":{"note":{}}}"#, path: "/"))
+        let envelope = try #require(try JSONSerialization.jsonObject(with: rootFailure.body) as? [String: Any])
+        #expect(rootFailure.status == 200 && envelope["result"] is NSNull && envelope["error"] is String)
+        let version = await receiver.handle(request(#"{"action":"version","version":6}"#, path: "/"))
+        #expect(version.status == 200)
+        _ = await receiver.handle(request("", path: "/anki-hello", method: "GET"))
+        _ = await receiver.handle(request("private-invalid-body", method: "OPTIONS"))
+        #expect(events.withLock { $0.count } == 2)
+        let stale = await receiver.handle(request("{}"), admissionToken: UUID())
+        #expect(stale.status == 503)
+        #expect(events.withLock { $0.count } == 3)
+        #expect(events.withLock { $0.last } == .init(stage: .admission, reason: .unavailable))
+        await receiver.configure(enabled: false, destination: nil)
+
+        let saturated = MiningReceiver(pendingLimit: 0, diagnostic: { event in events.withLock { $0.append(event) } })
+        await saturated.configure(enabled: true, destination: nil)
+        let busy = await saturated.handle(request("{}"))
+        #expect(busy.status == 503)
+        #expect(events.withLock { $0.count } == 4)
+        #expect(events.withLock { $0.last } == .init(stage: .queue, reason: .saturated))
+        await saturated.configure(enabled: false, destination: nil)
+    }
+
     @Test func proseAndSafeStudyFormattingArePreserved() throws {
         for sentence in [
             "CSS vocabulary: url(), @import, src= and background=.",

@@ -10,3 +10,22 @@ The user wants to choose Anki in Migaku and save a sentence to the open Meguri c
 4. Exercise the extension's wire exchange using a synthetic collection, including a mined note with media, duplicate delivery, an unavailable collection, disabling the listener and an untrusted origin. Inspect the built Settings screen with the VM snapshot job. Include the resulting screenshot and the exact scope of verified behavior in the pull request.
 
 Implementation and independent review run in the filtered project cleanroom. The coordinator applies the resulting patches, runs focused MG jobs, and records their receipts and the hosted checks on the open PR.
+
+## Receive rejection diagnostics
+
+The macOS receiver's terminal failures for enabled `POST /receive` requests
+use the app's unified-log subsystem and category `Migaku`, at notice level
+(error for unexpected internal failures). This supplements
+`servers/migaku-receive#P19` without changing replies or write behavior.
+The diagnostic model contains only closed stage/reason labels, the allowlisted
+attachment kind (`sentenceAudio`, `wordAudio`, `images`), a 1-based position
+bounded by the existing 256-item limit, and a closed input-kind label (`http`,
+`https`, `blob`, `file`, `data`, `missing`, `other`). Malformed `data:` inputs
+still classify as `data`. Absent metadata uses fixed sentinels.
+
+Privacy invariant: no request or response body, caller-supplied string, error
+description, link, hostname, path, ID, field content, filename or media bytes
+enters this diagnostic. Successful receives, probes and root AnkiConnect
+requests emit no receive rejection event. Transport refusals before receiver
+handling remain outside its scope. Native verification and independent review
+belong to the coordinator's handoff checks.

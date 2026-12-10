@@ -117,14 +117,17 @@ actor MiningReceiver {
     }
     private nonisolated let incoming: AsyncStream<Incoming>.Continuation
     private var pending: [Pending] = []
+    private let diagnostic: @Sendable (MiningReceiveDiagnostic) -> Void
     private let pendingLimit: Int // Zero capacity exercises saturation without a Core write.
     private var executing: Task<Void, Never>?
     private var queuedBytes = 0
     private var configuredAdmissionToken: UUID?
     private var writing = false
-    init(collection: MiningCoreCollection = MiningCoreCollection(), pendingLimit: Int = 32) {
+    init(collection: MiningCoreCollection = MiningCoreCollection(), pendingLimit: Int = 32,
+         diagnostic: @escaping @Sendable (MiningReceiveDiagnostic) -> Void = { $0.log() }) {
         self.collection = collection
         self.pendingLimit = pendingLimit
+        self.diagnostic = diagnostic
         let channel = AsyncStream<Incoming>.makeStream()
         incoming = channel.continuation
         Task { [weak self] in
@@ -177,6 +180,7 @@ actor MiningReceiver {
         pending.removeAll()
         queuedBytes = 0
         for work in retired {
+            report(.init(stage: .queue, reason: .settingsChanged), for: work.request)
             work.reply(.error(503, "Mining settings changed. Send the card again."))
         }
     }
@@ -207,6 +211,7 @@ actor MiningReceiver {
         let request = work.request
         guard enabled, work.isCurrent(), let admissionToken = work.token ?? admission.current(),
               admission.matches(admissionToken), configuredAdmissionToken == admissionToken else {
+            if enabled { report(.init(stage: .admission, reason: .unavailable), for: request) }
             work.reply(.error(503, "Sentence mining is off."))
             return
         }
@@ -224,6 +229,7 @@ actor MiningReceiver {
                 return
             }
             guard pending.count < pendingLimit, queuedBytes + request.body.count <= 268_435_456 else {
+                report(.init(stage: .queue, reason: .saturated), for: request)
                 work.reply(.error(503, "Too many pending mining requests. Try again."))
                 return
             }
@@ -237,6 +243,7 @@ actor MiningReceiver {
 
     private func process(_ request: MiningHTTPRequest, root parsedRoot: Result<RootAction, MiningFailure>?, admissionToken: UUID, selected: MiningDestination?, isCurrent: @Sendable () -> Bool) async -> MiningHTTPResponse {
         let root = request.path == "/"
+        var stage: MiningReceiveDiagnostic.Stage = .admission
         do {
             guard enabled, isCurrent(), admission.matches(admissionToken), !Task.isCancelled else {
                 throw MiningFailure("Mining settings changed. Send the card again.")
@@ -267,13 +274,27 @@ actor MiningReceiver {
                 default: throw MiningFailure("unsupported action")
                 }
             }
+            stage = .parse
             let payload = try MiningPayload(request.body)
+            stage = .destination
             let (destination, type) = try await resolve(selected)
+            stage = .mapping
             let (fields, media) = try payload.fields(for: type)
+            stage = .commit
             let result = try await commit(destination, type: type, fields: fields, media: media,
                 key: payload.retryKey, digest: payload.digest, admissionToken: admissionToken, isCurrent: isCurrent)
             return .json(200, ["success": true, "created": true, "id": result.id])
         } catch {
+            // Select fixed metadata at the terminal outcome, never from the
+            // public reply or an underlying error's description.
+            let failure = error as? MiningFailure
+            let reason: MiningReceiveDiagnostic.Reason
+            switch error {
+            case BridgeError.internal: reason = .internalError
+            case is MiningFailure, is BridgeError, is CancellationError: reason = .rejected
+            default: reason = stage == .parse ? .rejected : .internalError
+            }
+            report(failure?.diagnostic ?? .init(stage: stage, reason: reason), for: request)
             let message: String
             if case BridgeError.invalidArgument(let detail) = error {
                 message = detail
@@ -286,6 +307,11 @@ actor MiningReceiver {
             if root { return .json(200, ["result": NSNull(), "error": message]) }
             return .error(400, message)
         }
+    }
+
+    private func report(_ value: MiningReceiveDiagnostic, for request: MiningHTTPRequest) {
+        guard request.method == "POST", request.path == "/receive" else { return }
+        diagnostic(value)
     }
 
     private func envelope(_ result: Any, version: Int) -> MiningHTTPResponse {
