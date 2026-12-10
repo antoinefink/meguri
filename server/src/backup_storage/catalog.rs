@@ -19,6 +19,7 @@ CREATE TABLE remote_objects (
  attempted_chunks INTEGER NOT NULL DEFAULT 0 CHECK(attempted_chunks>=0),
  put_admitted_at INTEGER NOT NULL DEFAULT 0 CHECK(put_admitted_at>=0),
  deleted_chunks INTEGER NOT NULL DEFAULT 0 CHECK(deleted_chunks>=0 AND deleted_chunks<=attempted_chunks),
+ gc_attempts INTEGER NOT NULL DEFAULT 0 CHECK(typeof(gc_attempts)='integer' AND gc_attempts>=0),
  PRIMARY KEY(account_id,generation)
 ) WITHOUT ROWID;
 CREATE INDEX remote_object_identity ON remote_objects(account_id,kind,identity,state);
@@ -99,6 +100,17 @@ pub(crate) fn media_reclaimable(c: &Connection,id: &str,blob: &str) -> Result<bo
 pub(crate) fn media_offloaded(c: &Connection,id: &str,blob: &str) -> Result<bool> {
     Ok(supported(c)? && c.prepare("SELECT 1 FROM remote_media_offloads WHERE account_id=?1 AND blob=?2")?.exists(params![id,blob])?)
 }
+/// Remote authority or a prior offload permits tolerating a damaged local copy.
+/// Early reclamation still requires a current verified remote reference.
+pub(crate) fn media_optional(c: &Connection,id: &str,blob: &str) -> Result<bool> {
+    Ok(!media_local_required(c,id,blob)? && (media_offloaded(c,id,blob)? || media_reclaimable(c,id,blob)?))
+}
+pub(crate) fn require_object(c: &Connection,id: &str,point: &str,o: &Object) -> Result<()> {
+    if !c.prepare("SELECT 1 FROM remote_objects o JOIN remote_refs r USING(account_id,generation) JOIN remote_points p USING(account_id,backup_id)
+        WHERE r.account_id=?1 AND r.backup_id=?2 AND o.generation=?3 AND o.kind=?4 AND o.identity=?5 AND o.size=?6 AND o.sha256=?7 AND o.state=1")?
+        .exists(params![id,point,o.generation,o.kind,o.identity,o.bytes as i64,o.digest])? {return Err(Error::new("storage_unavailable"));}
+    Ok(())
+}
 pub(crate) fn require_publication(c: &Connection,objects: Option<&[Object]>) -> Result<()> {
     if configured(c)? && objects.is_none() {return Err(Error::new("busy"));}
     Ok(())
@@ -111,6 +123,7 @@ pub(crate) fn validate(c: &Connection) -> Result<()> {
         OR NOT EXISTS(SELECT 1 FROM backup_points b JOIN remote_refs r ON r.account_id=b.account_id AND r.backup_id=b.id JOIN remote_objects o ON o.account_id=r.account_id AND o.generation=r.generation WHERE b.account_id=p.account_id AND b.id=p.backup_id AND o.kind='collection' AND o.identity=b.payload AND o.size=b.size AND o.sha256=b.sha256 AND o.state=1)
         OR EXISTS(SELECT 1 FROM backup_media b WHERE b.account_id=p.account_id AND b.backup_id=p.backup_id AND NOT EXISTS(SELECT 1 FROM remote_refs r JOIN remote_objects o USING(account_id,generation) JOIN media_blobs m ON m.account_id=o.account_id AND m.blob=o.identity WHERE r.account_id=b.account_id AND r.backup_id=b.backup_id AND o.kind='media' AND o.identity=b.blob AND o.size=m.size AND o.sha256=m.sha256 AND o.state=1))")?.exists([])? {return Err(Error::new("storage_unavailable"));}
     if c.prepare("SELECT 1 FROM remote_refs r JOIN remote_objects o USING(account_id,generation) JOIN backup_points p ON p.account_id=r.account_id AND p.id=r.backup_id WHERE o.state<>1 OR (o.kind='collection' AND (o.identity<>p.payload OR o.size<>p.size OR o.sha256<>p.sha256)) OR (o.kind='media' AND NOT EXISTS(SELECT 1 FROM backup_media b WHERE b.account_id=r.account_id AND b.backup_id=r.backup_id AND b.blob=o.identity))")?.exists([])? {return Err(Error::new("storage_unavailable"));}
+    if c.prepare("SELECT 1 FROM remote_objects WHERE typeof(gc_attempts)<>'integer' OR gc_attempts<0")?.exists([])? {return Err(Error::new("storage_unavailable"));}
     let mut q=c.prepare("SELECT account_id,generation,kind,identity,size,sha256,state,deleted_chunks,attempted_chunks,put_admitted_at FROM remote_objects")?;
     let mut rows=q.query([])?;
     while let Some(r)=rows.next()? {
@@ -143,6 +156,28 @@ impl DataRoot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn v8_gc_attempts_default_and_validation_reject_noninteger_or_negative_counts() {
+        let temp=tempfile::tempdir().unwrap();
+        let mut root=DataRoot::acquire(&temp.path().join("owner"),true).unwrap();root.init().unwrap();
+        root.upgrade_media().unwrap();root.upgrade_deletions().unwrap();root.upgrade_oauth().unwrap();
+        root.upgrade_resets().unwrap();root.upgrade_backups().unwrap();root.upgrade_media_retention().unwrap();
+        root.upgrade_backup_storage().unwrap();
+        let c=crate::storage::open(root.database(),false).unwrap();
+        let account=crate::crypto::random_token().unwrap();let generation=crate::crypto::random_token().unwrap();
+        c.execute("INSERT INTO backup_destination VALUES(1,'https://objects.example.test','synthetic-bucket','auto','synthetic-key','synthetic-secret',?1)",[crate::crypto::random_token().unwrap()]).unwrap();
+        c.execute("INSERT INTO remote_objects(account_id,kind,identity,generation,size,sha256,state) VALUES(?1,'media',?2,?3,1,?4,2)",params![account,format!("blob-{generation}"),generation,vec![0u8;32]]).unwrap();
+        assert_eq!(c.query_row("SELECT gc_attempts FROM remote_objects",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        validate(&c).unwrap();
+        c.pragma_update(None,"ignore_check_constraints",true).unwrap();
+        for value in ["-1","0.5","'invalid'"] {
+            c.execute_batch(&format!("UPDATE remote_objects SET gc_attempts={value}")).unwrap();
+            assert!(validate(&c).is_err());
+        }
+        c.execute("UPDATE remote_objects SET gc_attempts=3",[]).unwrap();
+        validate(&c).unwrap();
+        assert_eq!(c.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0)).unwrap(),8);
+    }
     #[tokio::test]
     async fn all_existing_root_versions_open_and_upgrade_without_network() {
         for version in 1..=8 {

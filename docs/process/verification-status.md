@@ -7,6 +7,14 @@ after restart, and storage cleanup. The browser and frontend suites passed
 `auto`. No live bucket was used. See the
 [review log](review-log/backup-storage-20261210.md) for run IDs.
 
+On the AWS-LC candidate based on `6c75e8696`, the concurrent server selection
+passed 65 of 66 cases (`sync-server-test/20261210T113046Z-13367`).
+The interrupted-restore case timed out while waiting for the child process
+to reach its phase. It passed alone
+(`sync-server-test/20261210T113237Z-16151`). The later hosted
+[full server suite](https://github.com/antoinefink/meguri/actions/runs/48538166413/job/149123213159)
+passed at `d5228c1c0`.
+
 **2026-12-07 Browse native results table (stacked on #312):** On the Mac,
 Browse's results are drawn by AppKit's `NSTableView` instead of SwiftUI's
 `Table`. In the test VM on the 150k collection, a scroller drag of 60 frames
