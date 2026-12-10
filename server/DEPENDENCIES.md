@@ -330,3 +330,11 @@ the copied bytes against the build-input hashes. Package verification must
 confirm the resolved verifier honors this selection on the actual musl image.
 This is implementation intent and a verification requirement, not measured
 graph, packaged TLS or hosted-client compatibility evidence.
+
+## December 2026 advisory maintenance
+
+The server pins `serde_json` 1.0.157 for RUSTSEC-2026-0649,
+RUSTSEC-2026-0650 and RUSTSEC-2026-0659. It still uses `raw_value` and `std`.
+The server lockfile selects `pin-project-lite` 0.2.19, which replaces a
+withdrawn release. The locked server dependency and license audit passed in
+`sync-server-deps/20261210T104224Z-76926`.

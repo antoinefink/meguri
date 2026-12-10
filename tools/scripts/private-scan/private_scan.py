@@ -1375,7 +1375,7 @@ PUBLIC_ARTIFACTS = {
     "docs/process/review-log/browse-two-layouts-20261126.md":
         "b3b339bbf4952ca3a149323b191eeed5fa906b6ceba71c95c4d06579c5fb924b",
     "specs/servers/meguri-sync-web.md":
-        "51efa64d58253ad3b092d70c50be807dc30823bd069256875ab7975b21c6f852",
+        "a3f3a7f7e74eff0d37295a6a045eebb72ad2ba514cc94b2b9b0be9aeee1a77bb",
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     "specs/servers/meguri-collection-mcp.md":
         "eb25747d1e1cb4b4986a595d482bd07a9eddf08077c604d064c415dd2bbe8c0d",

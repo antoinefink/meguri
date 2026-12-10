@@ -72,6 +72,9 @@ Every participating client, including a delayed reconnecting one, needs renewed 
 
 Online collection history is distinct from L5's stopped operator backup of the
 whole service. It does not back up identities, passwords, grants or the volume.
+The local payload and blob rules below describe disk-backed points. For a
+server configured with S3, `servers/meguri-sync-backup-storage#S2` governs
+remote payloads and their reclamation.
 `serve` runs a serial startup sweep and repeats it every five minutes, with
 keyset pages of at most 32 ready accounts. Disabled ready accounts also receive
 history. A busy or failed account does not prevent later accounts from running.
@@ -157,4 +160,7 @@ media changes/downloads to reconcile added, changed and removed names. Unlike
 L5's full-service rollback, online history preserves the live media cursor and
 credentials. Do not infer complete device recovery merely from HTTP success.
 Permanent account data reset and account deletion remove all online history and
-its payloads. Offline operator backup and volume-loss protection remain separate.
+its local payloads. If S3 is configured, the same history removal makes its remote
+objects eligible for durable background cleanup. See
+`servers/meguri-sync-backup-storage#S2` for remote cleanup and S3 for the operator
+recovery requirements.

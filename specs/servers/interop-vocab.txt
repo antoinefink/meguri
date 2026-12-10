@@ -583,3 +583,13 @@ before_restore
 created_at
 size_bytes
 X-Meguri-Expected-Account
+# servers/meguri-sync-backup-storage S1: destination and progress fields.
+backup-storage
+access_key_id
+secret_access_key
+previous_storage
+current_storage
+remaining_local_points
+remote_points
+backup_storage_permanent
+backup_storage_unavailable
