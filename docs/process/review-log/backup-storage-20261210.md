@@ -66,6 +66,18 @@ digests are listed below.
 | `server/src/media/maintenance.rs` | `9063db401c58e5282ff4e6d744e18876d3c5e781665525e546b949753632f9fb` |
 | `server/tests/backup_storage.rs` | `79e16c38348a189a3520dc53164ccfa945a6e99a3d683c311a8a55d16d1a5833` |
 
+The independent specification reviewer (`backup_spec_review`) reviewed each
+specification in full and classified the exact revisions below as public.
+
+| Specification | SHA-256 |
+| --- | --- |
+| `specs/servers/meguri-sync-web.md` | `a3f3a7f7e74eff0d37295a6a045eebb72ad2ba514cc94b2b9b0be9aeee1a77bb` |
+| `specs/sync/server-lifecycle.md` | `39d7cba06f56ac7ea9e3eaace07a593ba6cbf946320622c4ede739a100649c3c` |
+
+The same reviewer classified the complete S3 retention revision of
+`specs/sync/server-lifecycle.md` as public at
+`c66f06426d7aa4d8f44c11ce01768f0e01982c24041e9074d76a6b2eb79d37b0`.
+
 ## Signing dependency review
 
 The final signing change uses the AWS-LC library that the existing HTTPS

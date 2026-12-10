@@ -1374,7 +1374,7 @@ PUBLIC_ARTIFACTS = {
     "specs/sync/server-collection.md":
         "85c3d211817ce238682043964f4e61835a5fbc83009134b69998242563c42ccb",
     "specs/sync/server-lifecycle.md":
-        "ae5b10969d39c9bae94095fdb81d025d63b502cdb1d87720e5983fdd9559c5bf",
+        "c66f06426d7aa4d8f44c11ce01768f0e01982c24041e9074d76a6b2eb79d37b0",
     "specs/sync/server-media.md":
         "32f9eff487e305d1d17bad276c3797de4e7664dae22662e4b72a61bd2c3166cb",
     "docs/plans/2026-11-25-1512-feat-online-browse-plan.md":
