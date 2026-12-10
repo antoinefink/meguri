@@ -6,6 +6,7 @@ mod credentials;
 mod deletion;
 mod reset;
 mod backups;
+mod backup_remote;
 pub use backups::Backup;
 pub(crate) use backups::RestoreCaller;
 mod provision;
@@ -98,6 +99,7 @@ pub struct Service {
     pub(crate) attempts: Attempts,
     pub(crate) barriers: barrier::Barriers,
     pub(crate) media_maintenance: Arc<tokio::sync::Mutex<crate::media::maintenance::Cursor>>,
+    pub(crate) backup_destination_save: tokio::sync::Mutex<()>,
     #[cfg(feature = "test-hooks")]
     pub hooks: Arc<crate::test_hooks::Hooks>,
 }
@@ -126,6 +128,7 @@ impl Service {
             attempts: Attempts::default(),
             barriers: barrier::Barriers::default(),
             media_maintenance: Arc::new(tokio::sync::Mutex::new(Default::default())),
+            backup_destination_save: tokio::sync::Mutex::new(()),
             #[cfg(feature = "test-hooks")]
             hooks: Arc::new(crate::test_hooks::Hooks::default()),
         });
@@ -144,6 +147,7 @@ impl Service {
             r.upgrade_resets()?;
             r.upgrade_backups()?;
             r.upgrade_media_retention()?;
+            r.upgrade_backup_storage()?;
             Ok(())
         }).await?;
         service.recover_deletions().await?;

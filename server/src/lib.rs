@@ -2,6 +2,7 @@
 //! Independently authored account service and native collection transfer.
 #![forbid(unsafe_op_in_unsafe_fn)]
 pub mod accounts;
+pub mod backup_storage;
 pub mod collection;
 pub mod config;
 pub mod crypto;

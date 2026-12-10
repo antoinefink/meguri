@@ -835,6 +835,14 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
+    "server/tests/backup_storage.rs":
+        "79e16c38348a189a3520dc53164ccfa945a6e99a3d683c311a8a55d16d1a5833",
+    "server/src/media/maintenance.rs":
+        "9063db401c58e5282ff4e6d744e18876d3c5e781665525e546b949753632f9fb",
+    "server/src/backup_storage/catalog.rs":
+        "079bdd5636e4b58afa711a93f267bf13aa0a6a9ffdd6344d55e43672994f6cea",
+    "server/src/backup_storage/AGENTS.md":
+        "279645f261b85a1f3431b6315888ea889a489129cfc6d2263bb5a9522734b6e9",
     # Complete public-file review: docs/process/review-log/readme-gallery-20261203.md.
     "README.md": "5a77c1ce66a5841f79be8d51982688c4ec318a248dce3314a2bb58240d231b80",
     'app/MeguriUITests/NavigationFeedbackUITests.swift': '1b7aa440e531065224b2cc1545b40c959d864c8785f43c8841ab77651250a3b5',
@@ -1184,8 +1192,9 @@ PUBLIC_ARTIFACTS = {
         '324a94c05aafbbf38065174f70578eb044337ea6d0ded209977196b685a1ccd8',
     # Complete-content PUBLIC review: mcp_refresh_review, 2026-11-26.
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
+    # Complete-content PUBLIC review: docs/process/review-log/backup-storage-20261210.md.
     'server/README.md':
-        'ee4041ab3f408901badd62dea2f688e18c265fef297775816158df4ee77d9d6e',
+        '81aa4d8239ea17074e83c63c825cf3922692b2b8fd7faeee59bc696c49bd06fd',
     'server/compose.yaml':
         '03737d36cd35810513c04e39a193b707e14228ca997e116ca93557c09e7a0d9b',
     'server/tools/package-context.py':

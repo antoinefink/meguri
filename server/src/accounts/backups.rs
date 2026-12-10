@@ -35,7 +35,7 @@ fn check_expected_account(id: &str, expected: Option<&str>) -> Result<()> {
 
 // Collection admission and temporary reservations bound these jobs. Keep root
 // ownership and validation without occupying a shared metadata worker slot.
-async fn backup_files<T: Send + 'static>(
+pub(super) async fn backup_files<T: Send + 'static>(
     root: Arc<crate::DataRoot>,
     job: impl FnOnce(&crate::DataRoot) -> Result<T> + Send + 'static,
 ) -> Result<T> {
@@ -48,27 +48,28 @@ async fn backup_files<T: Send + 'static>(
 }
 /// The mutex guard alone does not retain the Weak-map's publication barrier.
 /// Every blocking stage owns this lease, including when its waiter is dropped.
-struct BackupWork {
-    gate: Arc<PublicationBarrier>,
+pub(super) struct BackupWork {
+    pub(super) gate: Arc<PublicationBarrier>,
     _backup: tokio::sync::OwnedMutexGuard<()>,
     _restore: Option<tokio::sync::OwnedRwLockWriteGuard<()>>,
+    _root: Arc<crate::DataRoot>,
 }
 impl BackupWork {
-    fn acquire(gate: Arc<PublicationBarrier>) -> Result<Arc<Self>> {
+    fn acquire(gate: Arc<PublicationBarrier>, root: Arc<crate::DataRoot>) -> Result<Arc<Self>> {
         let guard=gate.try_backup().ok_or(Error::new("busy"))?;
-        Ok(Arc::new(Self {gate,_backup:guard,_restore:None}))
+        Ok(Arc::new(Self {gate,_backup:guard,_restore:None,_root:root}))
     }
-    fn acquire_restore(gate: Arc<PublicationBarrier>) -> Result<Arc<Self>> {
+    fn acquire_restore(gate: Arc<PublicationBarrier>, root: Arc<crate::DataRoot>) -> Result<Arc<Self>> {
         let restore = gate.try_restore().ok_or(Error::new("busy"))?;
         let backup = gate.try_backup().ok_or(Error::new("busy"))?;
-        Ok(Arc::new(Self {gate, _backup:backup, _restore:Some(restore)}))
+        Ok(Arc::new(Self {gate, _backup:backup, _restore:Some(restore),_root:root}))
     }
 }
 /// Drop the candidate before releasing the last backup-work lease. This also
 /// covers a blocking job whose completed result has no surviving receiver.
-struct Candidate<T> {
-    value: T,
-    _work: Arc<BackupWork>,
+pub(super) struct Candidate<T> {
+    pub(super) value: T,
+    pub(super) _work: Arc<BackupWork>,
 }
 impl<T> std::ops::Deref for Candidate<T> {
     type Target=T;
@@ -77,20 +78,21 @@ impl<T> std::ops::Deref for Candidate<T> {
 impl<T> std::ops::DerefMut for Candidate<T> {
     fn deref_mut(&mut self) -> &mut T {&mut self.value}
 }
-struct Capture {
-    point: store::Point,
-    media: BTreeMap<String,blobs::Content>,
+pub(super) struct Capture {
+    pub(super) point: store::Point,
+    pub(super) media: BTreeMap<String,blobs::Content>,
     source: Connection,
     path: PathBuf,
     version: i64,
     cursor: i32,
-    epoch: i64,
+    pub(super) epoch: i64,
     _pin: ReadPin,
     _reservations: Vec<crate::limits::TempReservation>,
     _capacity: tokio::sync::OwnedSemaphorePermit,
-    _work: Arc<BackupWork>,
+    pub(super) _work: Arc<BackupWork>,
+    pub(super) remote: Option<Vec<crate::backup_storage::catalog::Object>>,
 }
-fn eligible(c: &Connection,id: &str,expected: i64) -> Result<()> {
+pub(super) fn eligible(c: &Connection,id: &str,expected: i64) -> Result<()> {
     admission(c)?;
     read_account(c,id)?.filter(|a|a.state=="ready").ok_or(Error::new("route_not_found"))?;
     if crate::storage::reset::admitted_epoch(c,id)?!=expected {return Err(Error::new("busy"));}
@@ -112,12 +114,28 @@ impl Service {
                 let mut q=c.prepare("SELECT id FROM accounts WHERE provisioning_state='ready' AND id>?1 ORDER BY id LIMIT 32")?;
                 Ok(q.query_map([cursor],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?)
             }).await?;
-            if ids.is_empty() {return Ok(());}
+            if ids.is_empty() {break;}
             for id in ids {
                 after=id.clone();
                 if self.daily_backup(id,clock.clone()).await.is_err() {
                     // No paths, credentials or collection content in diagnostics.
                     eprintln!("backup phase=capture outcome=unavailable");
+                }
+            }
+        }
+        let mut after=String::new();
+        loop {
+            let cursor=after.clone();
+            let ids=self.metadata.run(move |c| {
+                admission(c)?;
+                let mut q=c.prepare("SELECT DISTINCT account_id FROM remote_objects WHERE account_id>?1 ORDER BY account_id LIMIT 32")?;
+                Ok(q.query_map([cursor],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?)
+            }).await?;
+            if ids.is_empty() {return Ok(());}
+            for id in ids {
+                after=id.clone();
+                if let Ok(work)=BackupWork::acquire(self.barriers.get(&id)?, self.metadata.owner()) {
+                    if self.remote_gc(id,work).await.is_err() {eprintln!("backup phase=reclaim outcome=unavailable");}
                 }
             }
         }
@@ -143,8 +161,10 @@ impl Service {
             }
         }).await?;
         let gate = self.barriers.get(&id)?;
-        let work = BackupWork::acquire(gate.clone())?;
+        let work = BackupWork::acquire(gate.clone(), self.metadata.owner())?;
         self.reclaim_backup_payloads(id.clone(), epoch, work.clone()).await?;
+        if self.remote_gc(id.clone(), work.clone()).await.is_err() {eprintln!("backup phase=reclaim outcome=unavailable");}
+        self.migrate_remote(id.clone(), epoch, work.clone()).await?;
         let at = clock();
         let exists = self.metadata.run({
             let id = id.clone();
@@ -157,6 +177,7 @@ impl Service {
         if !exists {
             let captured = self.capture_backup(id.clone(), epoch, clock.clone(), "daily", work.clone()).await?;
             self.pause("backup_media_prepared").await;
+            let captured = self.upload_capture(id.clone(), captured, work.clone()).await?;
             self.publish_backup(id.clone(), captured, epoch, work.clone()).await?;
         }
         let guard = gate.enter().await;
@@ -261,7 +282,7 @@ impl Service {
             let point = stage.publish(at, kind)?;
             phase("backup_after_payload")?;
             Ok(Capture {
-                point, media, source, path, version, cursor, epoch,
+                point, media, source, path, version, cursor, epoch, remote: None,
                 _pin: pin,
                 _reservations: vec![metadata, reservation],
                 _capacity: capacity,
@@ -271,6 +292,7 @@ impl Service {
     }
     async fn publish_backup(&self,id: String,captured: Capture,epoch: i64,work: Arc<BackupWork>) -> Result<()> {
         let gate=work.gate.clone();
+        self.pause("backup_before_publication").await;
         let guard=gate.enter().await;
         self.metadata.run(move |c| {
             let _work=work;
@@ -283,7 +305,9 @@ impl Service {
             // Pinning may cross UTC midnight after the early duplicate check.
             let at=captured.point.summary.created_at;
             if tx.prepare("SELECT 1 FROM backup_points WHERE account_id=?1 AND kind<>'before_restore' AND created_at>=?2 AND created_at<?3")?.exists(params![id,at.div_euclid(86400)*86400,(at.div_euclid(86400)+1)*86400])? {return Ok(());}
+            crate::backup_storage::catalog::require_publication(&tx,captured.remote.as_deref())?;
             store::insert(&tx,&id,&captured.point,&captured.media,epoch)?;
+            if let Some(objects)=&captured.remote {crate::backup_storage::catalog::publish(&tx,&id,&captured.point.summary.id,objects)?;}
             phase("backup_before_publish")?;
             tx.commit()?;
             Ok(())
@@ -359,7 +383,7 @@ impl Service {
         // blocking stage retain the same gate and restore lease until cleanup.
         self.pause("backup_restore_before_admission").await;
         let start = || {
-            let work = BackupWork::acquire_restore(self.barriers.get(&id)?)?;
+            let work = BackupWork::acquire_restore(self.barriers.get(&id)?, self.metadata.owner())?;
             let owner = self.clone();
             Ok(tokio::spawn(async move {
                 owner.restore_backup_inner(authority, backup, id, epoch, work).await.map_err(|e| {
@@ -389,13 +413,15 @@ impl Service {
         work: Arc<BackupWork>,
     ) -> Result<String> {
         let gate = work.gate.clone();
+        let capacity = self.collections.acquire()?;
+        let mut remote=self.materialize_remote(id.clone(), backup.clone(), epoch, work.clone()).await?;
         // Verify and prepare the selected immutable point before the safety
         // capture. No invalid/foreign ID can create a new recovery point.
-        let capacity = self.collections.acquire()?;
         let budget = self.temp.clone();
         #[cfg(feature = "test-hooks")]
         let hooks = self.hooks.clone();
-        let (generation, selected_media, reservations, capacity) = backup_files(
+        let remote_collection=remote.collection.take();
+        let (generation, selected_media, reservations, capacity, remote) = backup_files(
             self.metadata.owner(),
             {
                 let id = id.clone();
@@ -410,9 +436,11 @@ impl Service {
                         "SELECT coalesce(sum(4*length(CAST(name AS BLOB))+2048),0) FROM backup_media WHERE account_id=?1 AND backup_id=?2",
                         params![id, backup], |r| r.get(0),
                     )?;
-                    let source = schema::open_upload(
-                        &root.stores(&id)?.directory.join("backups").join(&point.payload),
-                    )?;
+                    let source_path=match &remote_collection {
+                        Some((stage,_hold))=>stage.path.clone(),
+                        None=>root.stores(&id)?.directory.join("backups").join(&point.payload),
+                    };
+                    let source = schema::open_upload(&source_path)?;
                     let pages: i64 = source.pragma_query_value(None, "page_count", |r| r.get(0))?;
                     let size: i64 = source.pragma_query_value(None, "page_size", |r| r.get(0))?;
                     if store::collection_bytes(pages, size)? != point.bytes {
@@ -429,14 +457,14 @@ impl Service {
                     drop(c);
                     #[cfg(feature = "test-hooks")]
                     tokio::runtime::Handle::current().block_on(hooks.hit("backup_restore_preparing"));
-                    let mut file = root.backup_file(&id, &point.payload)?;
+                    let mut file = match &remote_collection {Some((stage,_hold))=>stage.file()?,None=>root.backup_file(&id, &point.payload)?};
                     if store::digest(&mut file)? != (point.bytes, point.digest) {
                         return Err(Error::new("storage_unavailable"));
                     }
                     let mut verified = std::collections::BTreeSet::new();
                     for content in selected_media.values() {
                         if verified.insert(content.blob.clone()) {
-                            blobs::verify(&mut root.media_blob(&id, &content.blob)?, content)?;
+                            blobs::verify(&mut remote.media_file(root,&id,&content.blob)?, content)?;
                         }
                     }
                     let generation = Candidate {
@@ -445,20 +473,23 @@ impl Service {
                     };
                     std::io::copy(&mut file, &mut generation.writer()?)?;
                     schema::validate(&schema::open_upload(&generation.path)?)?;
-                    Ok((generation, selected_media, hold, capacity))
+                    drop(file);
+                    drop(remote_collection);
+                    Ok((generation, selected_media, hold, capacity, remote))
                 }
             },
         ).await?;
         // Reclaim any unpublished payload before allocating safety-copy scratch.
         self.reclaim_backup_payloads(id.clone(), epoch, work.clone()).await?;
         let safety = self.capture_backup(id.clone(), epoch, now, "before_restore", work.clone()).await?;
+        let safety = self.upload_capture(id.clone(), safety, work.clone()).await?;
         // Both stamps strictly exceed both live and restored stamps. A repeated
         // restore in one millisecond still forces collection reconciliation.
         let old: (i64, i64) = safety.source.query_row(
             "SELECT scm,mod FROM col WHERE id=1", [], |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        let (mut generation, reservations, capacity) = backup_files(self.metadata.owner(), move |_| {
-            let resources = (reservations, capacity);
+        let (mut generation, reservations, capacity, remote) = backup_files(self.metadata.owner(), move |_| {
+            let resources = (reservations, capacity, remote);
             let c = schema::open(&generation.path, true)?;
             let restored: (i64, i64) = c.query_row(
                 "SELECT scm,mod FROM col WHERE id=1", [], |r| Ok((r.get(0)?, r.get(1)?)),
@@ -473,7 +504,7 @@ impl Service {
             c.pragma_update(None, "journal_mode", "DELETE")?;
             drop(c);
             generation.durable()?;
-            Ok((generation, resources.0, resources.1))
+            Ok((generation, resources.0, resources.1, resources.2))
         }).await?;
         self.pause("backup_restore_before_commit").await;
         let guard = gate.enter().await;
@@ -482,6 +513,10 @@ impl Service {
         self.metadata.files(move |root| {
             let _publication = (gate.clone(), guard);
             let _work = (work, reservations, capacity);
+            // Dropped before publication ownership: staged names and any newly
+            // installed canonical media are cleaned under the checked epoch.
+            let remote=remote;
+            let mut installed=Vec::new();
             let mut c = crate::storage::open(root.database(), false)?;
             let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             admission(&tx)?;
@@ -501,7 +536,9 @@ impl Service {
                 i32::try_from(changed).map_err(|_| Error::new("storage_unavailable"))?,
             ).ok_or(Error::new("storage_unavailable"))?;
             store::point(&tx, &id, &backup)?;
+            crate::backup_storage::catalog::require_publication(&tx,safety.remote.as_deref())?;
             store::insert(&tx, &id, &safety.point, &safety.media, safety.epoch)?;
+            if let Some(objects)=&safety.remote {crate::backup_storage::catalog::publish(&tx,&id,&safety.point.summary.id,objects)?;}
             // Protect the selected point even when it is an older safety point.
             store::prune(&tx, &id, now(), &[&backup, &safety.point.summary.id])?;
             let epoch = safety.epoch.checked_add(1).ok_or(Error::new("storage_unavailable"))?;
@@ -511,6 +548,11 @@ impl Service {
                 generation: generation.name().into(),
                 epoch,
             };
+            for (blob,stage) in &remote.media {
+                let cleanup=root.remote_media_install(&id,stage,blob)?;
+                if let Some(cleanup)=cleanup {installed.push(cleanup);}
+                root.install_remote_media(&id,stage,blob)?;
+            }
             gate.retire()?;
             tx.execute(
                 "INSERT INTO account_data_epochs VALUES(?1,?2) ON CONFLICT(account_id) DO UPDATE SET epoch=excluded.epoch",
@@ -524,6 +566,9 @@ impl Service {
             // Exclusive startup cleanup reclaims it if no intent was committed.
             phase("backup_restore_before_intent")?;
             generation.retain();
+            // The uncertain commit may have made intent durable; startup owns
+            // those files from here, just as it owns the collection generation.
+            for cleanup in &mut installed {cleanup.retain();}
             tx.commit()?;
             phase("backup_restore_after_intent")?;
             #[cfg(feature = "test-hooks")]
@@ -600,7 +645,40 @@ mod tests {
         drop(permits);
         tokio::time::timeout(std::time::Duration::from_secs(30), pending).await.unwrap().unwrap().unwrap();
     }
+    #[cfg(feature = "test-hooks")]
+    #[tokio::test]
+    async fn failed_remote_media_rename_is_cleaned_before_intent_and_existing_media_survives() {
+        use std::io::Write;
+        let temp=tempfile::tempdir().unwrap();
+        let mut root=crate::DataRoot::acquire(&temp.path().join("owner"),true).unwrap();root.init().unwrap();
+        let token=std::fs::read_to_string(root.setup_file()).unwrap();
+        let service=Service::open(root,crate::Config::new("https://example.test","127.0.0.1:0".parse().unwrap()).unwrap()).await.unwrap();
+        let account=service.claim("127.0.0.1".parse().unwrap(),"setup",token.trim().into(),"rename.member","synthetic password 123".into()).await.unwrap();
+        let gate=service.barriers.get(&account.id).unwrap();let guard=gate.enter().await;
+        backup_files(service.metadata.owner(),move |root| {
+            let _publication=(gate,guard);
+            let c=crate::storage::open(root.database(),false)?;eligible(&c,&account.id,0)?;
+            let stage=root.stage_remote_media(&account.id)?;
+            let mut file=stage.file()?;file.write_all(b"verified stage")?;file.sync_all()?;
+            let blob=format!("blob-{}",crypto::random_token()?);
+            let cleanup=root.remote_media_install(&account.id,&stage,&blob)?.unwrap();
+            let failed=crate::test_hooks::storage_failure("owned_after_publish_rename",||root.install_remote_media(&account.id,&stage,&blob));
+            assert!(failed.is_err());
+            let path=root.stores(&account.id)?.media.join(&blob);
+            assert!(path.exists(),"fault is after the actual rename");
+            drop(cleanup);assert!(!path.exists(),"guard removes its own newly installed inode");
+            let old=root.stage_remote_media(&account.id)?;
+            old.file()?.write_all(b"existing native media")?;old.file()?.sync_all()?;
+            root.install_remote_media(&account.id,&old,&blob)?;
+            let next=root.stage_remote_media(&account.id)?;
+            assert!(root.remote_media_install(&account.id,&next,&blob)?.is_none());
+            root.install_remote_media(&account.id,&next,&blob)?;
+            assert_eq!(std::fs::read(path)?,b"existing native media");
+            Ok(())
+        }).await.unwrap();
+    }
     struct CandidateDrop {
+        root: Arc<crate::DataRoot>,
         barriers: Arc<Barriers>,
         gate: std::sync::Weak<PublicationBarrier>,
         dropped: Option<tokio::sync::oneshot::Sender<()>>,
@@ -610,19 +688,21 @@ mod tests {
             let original=self.gate.upgrade().expect("candidate retains strong gate through Drop");
             let current=self.barriers.get("account").unwrap();
             assert!(Arc::ptr_eq(&original,&current));
-            assert!(BackupWork::acquire(current).is_err(),"candidate cleanup still owns backup lock");
+            assert!(BackupWork::acquire(current,self.root.clone()).is_err(),"candidate cleanup still owns backup lock");
             self.dropped.take().unwrap().send(()).unwrap();
         }
     }
     #[tokio::test]
     async fn cancelled_blocking_candidate_keeps_the_same_gate_until_its_cleanup_finishes() {
+        let temp=tempfile::tempdir().unwrap();
+        let root=Arc::new(crate::DataRoot::acquire(&temp.path().join("owner"),true).unwrap());
         let barriers=Arc::new(Barriers::default());
         let gate=barriers.get("account").unwrap();
         let weak=Arc::downgrade(&gate);
-        let work=BackupWork::acquire(gate).unwrap();
+        let work=BackupWork::acquire(gate,root.clone()).unwrap();
         let (dropped_tx,dropped_rx)=tokio::sync::oneshot::channel();
         let candidate=Candidate {
-            value:CandidateDrop {barriers:barriers.clone(),gate:weak.clone(),dropped:Some(dropped_tx)},
+            value:CandidateDrop {root:root.clone(),barriers:barriers.clone(),gate:weak.clone(),dropped:Some(dropped_tx)},
             _work:work,
         };
         let (started_tx,started_rx)=tokio::sync::oneshot::channel();
@@ -640,7 +720,7 @@ mod tests {
             let original=weak.upgrade().unwrap();
             let current=barriers.get("account").unwrap();
             assert!(Arc::ptr_eq(&original,&current));
-            assert!(BackupWork::acquire(current).is_err());
+            assert!(BackupWork::acquire(current,root.clone()).is_err());
         }
         release_tx.send(()).unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(30),dropped_rx).await.unwrap().unwrap();

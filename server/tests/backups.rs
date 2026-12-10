@@ -142,8 +142,11 @@ async fn restores_reviews_scheduling_and_new_changed_deleted_media_with_monotoni
 #[tokio::test]
 async fn daily_idempotence_retention_boundaries_and_missed_days_use_real_account_points() {
     let h=Harness::new().await;h.setup().await;let cookie=h.login("root.admin",PASSWORD).await;
-    // Start far enough ahead that the serving startup sweep cannot overlap days.
-    let start=(today().div_euclid(86400)+10)*86400;
+    // End on 2030-07-15, after previous-month promotion. Current-month
+    // points can expire before becoming monthly, so raw dates at a rollover
+    // are not a valid expectation for all twelve retained monthly slots.
+    let start=time::Date::from_calendar_date(2029,time::Month::June,1).unwrap()
+        .midnight().assume_utc().unix_timestamp();
     for day in 0..410 {h.service.capture_backups_at(start+day*86400).await.unwrap();}
     let points=history(&h,&cookie).await;
     assert_eq!(points.iter().filter(|p|p["kind"]=="daily").count(),7);

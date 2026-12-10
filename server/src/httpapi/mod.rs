@@ -469,6 +469,7 @@ fn mutation(path: &str) -> bool {
             | "/api/logout"
             | "/api/password"
             | "/api/admin/invitations"
+            | "/api/admin/backup-storage"
             | "/api/resets/claim"
             | "/api/mcp/authorization/preview"
             | "/api/mcp/authorization/read"
@@ -537,6 +538,10 @@ async fn dispatch(
             "/api/me/mcp-grants" => {
                 let a = authority(service, &parts.headers).await?;
                 Ok(data(service.oauth_grants(a).await?, false))
+            }
+            "/api/admin/backup-storage" => {
+                let a = authority(service, &parts.headers).await?;
+                Ok(data(service.backup_storage(a).await?, false))
             }
             "/api/admin/accounts" => {
                 let a = authority(service, &parts.headers).await?;
@@ -637,6 +642,11 @@ async fn dispatch(
             let mut response = data((), false);
             set_cookie(&mut response, None);
             Ok(response)
+        }
+        "/api/admin/backup-storage" => {
+            let body: crate::backup_storage::Destination = parse(bytes)?;
+            let a = authority(service, &parts.headers).await?;
+            Ok(data(service.save_backup_storage(a, body).await?, false))
         }
         "/api/admin/invitations" => {
             let _: Empty = parse(bytes)?;

@@ -12,6 +12,8 @@
 pub mod accounts;
 #[path = "auth.rs"]
 pub mod auth;
+#[path = "backup_storage.rs"]
+pub mod backup_storage;
 #[path = "backups.rs"]
 pub mod backups;
 #[path = "backup_round_trip.rs"]
