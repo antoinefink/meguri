@@ -28,7 +28,7 @@ meguri-model = { path = "../core/crates/meguri-model", default-features = false 
 unicase = { version = "=2.6.0", default-features = false }
 zstd = { version = "=0.14.4", default-features = false }
 serde = { version = "=1.0.228", features = ["derive"] }
-serde_json = { version = "=1.0.154", features = ["raw_value"] }
+serde_json = { version = "=1.0.157", features = ["raw_value"] }
 argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "password-hash"] }
 getrandom = "=0.4.3"
 rand = { version = "=0.9.4", default-features = false, features = ["std_rng"] }
