@@ -338,3 +338,13 @@ RUSTSEC-2026-0650 and RUSTSEC-2026-0659. It still uses `raw_value` and `std`.
 The server lockfile selects `pin-project-lite` 0.2.19, which replaces a
 withdrawn release. The locked server dependency and license audit passed in
 `sync-server-deps/20261210T104224Z-76926`.
+
+## 2026-12-10 S3 signing
+
+The server uses the AWS-LC HMAC API for SigV4. It already builds
+`aws-lc-rs =1.19.0` through reqwest and Rustls. The new direct edge disables
+default features and changes only the server's own lockfile entry. Comparing
+the graph reported by `sync-server-deps/20261210T113042Z-13063` with the
+audited graph above showed identical packages, versions and resolved features.
+The locked dependency and license checks passed. Payload digests and stored
+object integrity checks continue to use `sha2`.

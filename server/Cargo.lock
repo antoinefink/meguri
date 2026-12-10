@@ -801,6 +801,7 @@ name = "meguri-sync-server"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "aws-lc-rs",
  "axum",
  "base64",
  "flate2",

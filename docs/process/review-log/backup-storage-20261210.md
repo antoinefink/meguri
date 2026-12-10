@@ -65,3 +65,20 @@ digests are listed below.
 | `server/src/backup_storage/catalog.rs` | `079bdd5636e4b58afa711a93f267bf13aa0a6a9ffdd6344d55e43672994f6cea` |
 | `server/src/media/maintenance.rs` | `9063db401c58e5282ff4e6d744e18876d3c5e781665525e546b949753632f9fb` |
 | `server/tests/backup_storage.rs` | `79e16c38348a189a3520dc53164ccfa945a6e99a3d683c311a8a55d16d1a5833` |
+
+## Signing dependency review
+
+The final signing change uses the AWS-LC library that the existing HTTPS
+client already builds. The locked audit found the same 219 packages and
+features across the normal and build graph for all targets.
+`sync-server-deps/20261210T113042Z-13063` records the graph and notices.
+The filtered source changes came from fixer
+`s-20261210T112843Z-5b0ced57` in `cleanroom/20261210T112853Z-11927`.
+Server Clippy passed in `sync-server-lint/20261210T113046Z-13532`.
+The AWS and RFC signature vectors and signed S3 server scenarios passed
+among 65 of 66 cases in `sync-server-test/20261210T113046Z-13367`.
+The existing interrupted-restore case timed out in that concurrent run
+and passed in isolation in `sync-server-test/20261210T113237Z-16151`.
+The independent API reviewer confirmed the graph and signature behavior
+and classified the session record as public at
+`9aed58f2b7ec903e4909a445de6dfd50b521507bf5cb4e4b4ddd66dd156fb1b3`.

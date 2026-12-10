@@ -1,5 +1,12 @@
 # Verification status
 
+**2026-12-10 PR #316 Sync backup storage:** The focused server runs
+covered configuring the destination, verified migration, retry, restore
+after restart, and storage cleanup. The browser and frontend suites passed
+119 checks. The signed synthetic endpoint used the R2 signing region
+`auto`. No live bucket was used. See the
+[review log](review-log/backup-storage-20261210.md) for run IDs.
+
 **2026-12-07 Browse native results table (stacked on #312):** On the Mac,
 Browse's results are drawn by AppKit's `NSTableView` instead of SwiftUI's
 `Table`. In the test VM on the 150k collection, a scroller drag of 60 frames
