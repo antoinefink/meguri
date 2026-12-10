@@ -58,6 +58,8 @@ async function responseData<T>(response: Response): Promise<T> {
 export function asError(error: unknown): ApiError { return error instanceof ApiError ? error : new ApiError("internal_error"); }
 export function errorMessage(error: ApiError, claim = false): string {
   const messages: Record<string, string> = {
+    backup_storage_permanent: "A permanent destination is already saved. Refresh status to view it.",
+    backup_storage_unavailable: "Storage could not be verified. Check the endpoint, bucket, region and permissions, then refresh status before trying again.",
     authentication_failed: "Sign-in could not be verified. Check your credentials and sign in again.",
     permission_denied: "This action requires an administrator. Return to Connection or ask your administrator.",
     origin_rejected: "This server rejected the page origin. Open its configured HTTPS address and try again.",

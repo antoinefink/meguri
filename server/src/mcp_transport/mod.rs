@@ -143,16 +143,16 @@ async fn read(body: &mut Body) -> Result<Vec<u8>, StatusCode> {
     Ok(bytes)
 }
 fn rpc_error(status: StatusCode, id: Value, code: i32, reason: ValidationError) -> Response {
-    let response = (status, axum::Json(json!({"jsonrpc":"2.0", "id":id,
-        "error":{"code":code, "message":reason.message(), "data":{"reason":reason.reason()}}}))).into_response();
+    let response = crate::response::json(status, json!({"jsonrpc":"2.0", "id":id,
+        "error":{"code":code, "message":reason.message(), "data":{"reason":reason.reason()}}}));
     Diagnostic::new(Stage::Protocol, if code == -32602 { Outcome::InvalidParameters(reason) }
         else { Outcome::Protocol(reason) }).attach(response)
 }
 fn internal_error(id: Value) -> Response {
     Diagnostic::new(Stage::Response, Outcome::Internal).attach(
-        (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(json!({"jsonrpc":"2.0", "id":id,
+        crate::response::json(StatusCode::INTERNAL_SERVER_ERROR, json!({"jsonrpc":"2.0", "id":id,
             "error":{"code":-32603, "message":"The MCP response could not be prepared. Check the current collection state before trying again.",
-                "data":{"reason":"internal_error"}}}))).into_response())
+                "data":{"reason":"internal_error"}}})))
 }
 fn transport_error(status: StatusCode, reason: TransportFailure) -> Response {
     Diagnostic::new(Stage::Transport, Outcome::Transport(reason)).attach((status, reason.message()).into_response())

@@ -9,14 +9,14 @@ use sha1::{Digest, Sha1};
 use std::{collections::BTreeMap, io::{Read, Write}, path::Path, time::Duration};
 use support::*;
 
-async fn native(client: &Client, base: &str, family: &str, method: &str, key: &str, bytes: &[u8]) -> reqwest::Response {
+pub(super) async fn native(client: &Client, base: &str, family: &str, method: &str, key: &str, bytes: &[u8]) -> reqwest::Response {
     client.post(format!("{base}/{family}/{method}"))
         .header("anki-sync", json!({"v":11,"k":key,"c":"synthetic-backup","s":""}).to_string())
         .body(zstd::stream::encode_all(bytes, 0).unwrap())
         .send().await.unwrap()
 }
 
-async fn decoded(response: reqwest::Response) -> Vec<u8> {
+pub(super) async fn decoded(response: reqwest::Response) -> Vec<u8> {
     assert_eq!(response.status(), 200);
     let length: usize = response.headers()["anki-original-size"].to_str().unwrap().parse().unwrap();
     let result = zstd::stream::decode_all(response.bytes().await.unwrap().as_ref()).unwrap();
@@ -24,14 +24,14 @@ async fn decoded(response: reqwest::Response) -> Vec<u8> {
     result
 }
 
-async fn media(client: &Client, base: &str, key: &str, method: &str, bytes: &[u8]) -> Value {
+pub(super) async fn media(client: &Client, base: &str, key: &str, method: &str, bytes: &[u8]) -> Value {
     let bytes = decoded(native(client, base, "msync", method, key, bytes).await).await;
     let result: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(result["err"], "");
     result.as_object().unwrap().get("data").unwrap().clone()
 }
 
-fn media_batch(items: &[(&str, Option<&[u8]>)]) -> Vec<u8> {
+pub(super) fn media_batch(items: &[(&str, Option<&[u8]>)]) -> Vec<u8> {
     let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     let mut metadata = Vec::new();
@@ -50,7 +50,7 @@ fn media_batch(items: &[(&str, Option<&[u8]>)]) -> Vec<u8> {
     archive.finish().unwrap().into_inner()
 }
 
-fn collection(path: &Path, changed: bool) -> Vec<u8> {
+pub(super) fn collection(path: &Path, changed: bool) -> Vec<u8> {
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(path).unwrap();
     schema::create_blank(path, 123, 456).unwrap();
@@ -78,7 +78,7 @@ fn collection(path: &Path, changed: bool) -> Vec<u8> {
 
 // Compare complete user rows rather than SQLite bytes: download/restore may
 // legitimately advance collection sync stamps.
-fn study_rows(path: &Path) -> BTreeMap<String, Vec<Vec<rusqlite::types::Value>>> {
+pub(super) fn study_rows(path: &Path) -> BTreeMap<String, Vec<Vec<rusqlite::types::Value>>> {
     let c = rusqlite::Connection::open(path).unwrap();
     meguri_sync_server::collection::unicase::register(&c).unwrap();
     assert_eq!(c.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");

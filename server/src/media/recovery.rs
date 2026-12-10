@@ -20,8 +20,16 @@ pub(crate) fn validate(root:&DataRoot,c:&Connection)->Result<()> {
         if !(1..=104_857_600).contains(&size) || hash.len()!=40 || !hash.bytes().all(|b|b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) || strong.len()!=32 {
             return Err(integrity());
         }
+        if !generated(&blob,"blob-") {return Err(integrity());}
         let size=u64::try_from(size).map_err(|_|integrity())?;
-        if root.media_blob(&id,&blob)?.metadata()?.len()!=size {return Err(integrity());}
+        match at::optional_file(&root.media_directory(&id)?,&blob)? {
+            Some(file)=>{
+                if !crate::backup_storage::catalog::media_optional(c,&id,&blob)? && file.metadata()?.len()!=size {return Err(integrity());}
+            }
+            None=>{
+                if crate::backup_storage::catalog::media_local_required(c,&id,&blob)? || !crate::backup_storage::catalog::media_offloaded(c,&id,&blob)? {return Err(integrity());}
+            }
+        }
     }
     Ok(())
 }
@@ -36,10 +44,17 @@ pub(crate) fn startup(root:&DataRoot)->Result<()> {
         for entry in std::fs::read_dir(root.stores(&id)?.media)? {
             let entry=entry?;
             let Some(name)=entry.file_name().to_str().map(str::to_owned) else {continue;};
-            if generated(&name,"stage-") || (generated(&name,"blob-") && !keep.contains(&name)) {
+            let reclaim=generated(&name,"blob-")
+                && crate::backup_storage::catalog::media_reclaimable(&c,&id,&name)?;
+            if reclaim || generated(&name,"stage-") || (generated(&name,"blob-") && !keep.contains(&name)) {
                 // Descriptor-relative type/mode/link checks precede removal;
-                // unknown files and all historically referenced blobs survive.
+                // unknown files and every locally required blob survive.
                 at::open(&directory,&name,false,false)?;
+                if reclaim {
+                    // FULL synchronous autocommit precedes unlink under the
+                    // exclusive lifecycle owner. A crash may leave either file.
+                    c.execute("INSERT OR IGNORE INTO remote_media_offloads VALUES(?1,?2)",rusqlite::params![id,name])?;
+                }
                 at::unlink(&directory,&name)?;
             }
         }

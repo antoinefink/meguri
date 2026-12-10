@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Tools-only wire validation. No identity is inferred from protocol metadata.
 use super::{SUPPORTED_REVISIONS, ToolCall, descriptors, inputs, rpc_error, diagnostics::{Diagnostic, Stage, Outcome}};
-use axum::{http::{HeaderMap, StatusCode}, response::{IntoResponse, Response}};
+use axum::{http::{HeaderMap, StatusCode}, response::Response};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value, json};
 use inputs::ValidationError as V;
@@ -65,11 +65,11 @@ fn decoded_name(value: &str) -> Result<String, ()> {
     } else { Ok(value.to_owned()) }
 }
 fn unsupported_version(id: Value, requested: &str) -> Response {
-    let response = (StatusCode::BAD_REQUEST, axum::Json(json!({
+    let response = crate::response::json(StatusCode::BAD_REQUEST, json!({
         "jsonrpc":"2.0", "id":id,
         "error":{"code":-32022, "message":V::Version.message(),
             "data":{"supported":SUPPORTED_REVISIONS,"requested":requested,"reason":V::Version.reason()}}
-    }))).into_response();
+    }));
     Diagnostic::new(Stage::Protocol, Outcome::Protocol(V::Version)).attach(response)
 }
 

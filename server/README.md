@@ -237,3 +237,98 @@ identifiers, paths, media filenames and note/card contents. Each emitted event i
 a single bounded stderr line outside collection/publication locks; stderr errors
 are ignored. Keep incident diagnostics local and return the setting to `off`
 after diagnosis.
+
+## Online backup storage
+
+An enabled administrator can open **Administration → Backup storage** in the
+browser. Initially, online collection and media recovery points use the private
+local volume. Save an S3-compatible HTTPS endpoint, bucket, signing region,
+access key ID and secret access key to choose a permanent remote destination.
+The server proves PUT, exact GET readback and DELETE access with a tiny private
+probe before saving. Failed probes leave disk storage active. Concurrent saves
+cannot choose two destinations. Refresh status after an interrupted response
+before entering credentials again. Saved credentials are never returned.
+Validation attempts DELETE even after a potentially accepted PUT failure, and
+any probe failure refuses activation. A provider interruption or denied DELETE
+can leave the fixed synthetic marker under the private namespace's `probe/`
+prefix. Its contents and opaque key contain no user data, backup data or
+credentials. Credentials from rejected configurations are not retained in
+durable state; no durable cleanup queue is created for rejected probes.
+There is no destination edit, credential rotation, removal or reverse move in
+this version. Choose credentials with an appropriate lifetime before saving.
+
+For **Cloudflare R2**, use `https://ACCOUNT_ID.r2.cloudflarestorage.com`, signing
+region `auto`, and a bucket-scoped **Object Read & Write** API token's S3 access
+key ID and secret access key. Path-style requests address the bucket below this
+account endpoint. For **AWS S3 general purpose buckets**, use the regional
+service endpoint, such as `https://s3.eu-west-1.amazonaws.com`, and the matching
+region `eu-west-1`; enter the bucket separately. Do not enter a bucket website,
+virtual-hosted bucket URL, presigned URL, directory bucket or temporary session
+token. Other S3-compatible providers must accept standard path-style SigV4
+PUT/GET/DELETE and the selected region. HTTPS uses normal certificate verification;
+redirects and environment proxies are disabled. An explicit port and a plain
+unreserved prefix path are supported; userinfo, query, fragment, dot segments,
+repeated slashes and percent-encoded paths are refused. Numeric loopback HTTP is
+available only in `test-hooks` builds, never in the production feature set.
+
+Use a dedicated private, unversioned bucket with no object locks or provider
+lifecycle expiry. Plain DELETE cannot purge provider-retained versions. Give
+these credentials object read/write/delete access in the chosen bucket. Meguri uses a randomly generated instance namespace and
+opaque account/object generations; media filenames never become remote keys.
+**Do not configure bucket lifecycle expiration on Meguri objects**, or manually
+edit/delete them. Meguri manages retention and retries remote reclamation itself.
+R2 reference: <https://developers.cloudflare.com/r2/api/s3/api/> and
+<https://developers.cloudflare.com/r2/api/tokens/>. AWS endpoint reference:
+<https://docs.aws.amazon.com/general/latest/gr/s3.html>.
+
+Daily sweeps run every five minutes. Per account, they attempt at most two
+retained local points, independently, and bounded orphan cleanup. Collection and
+media objects are account-deduplicated and stored as immutable 4 MiB chunks
+(the last chunk is shorter), using only standard PUT/GET/DELETE. Each full
+object is SHA-256 verified after upload before the remote point is committed.
+Restore verifies remote bytes even when local copies exist, checks native media
+SHA-1 and SHA-256, and stages missing collection/media under the temporary budget.
+Existing verified native media needs no durable duplicate. Missing media is
+verified and durably adopted one indexed blob at a time, with scratch bounded
+by the largest missing media file plus a transfer buffer of at most 4 MiB.
+Collection and safety-copy scratch use separate reservations.
+Preparation failures may leave indexed redundant copies, which maintenance can
+reclaim after backup work ends. Physical restored media is durable before the
+restore intent is committed; logical names apply when the intent completes.
+Intent replay requires no remote access.
+
+The settings page shows previous/current storage and counts of local and remote
+points; use **Refresh status** to observe migration. A migration failure leaves
+the local point selectable and preserves its bytes for later sweeps. New daily
+and before-restore safety points must upload successfully once configured.
+An unavailable bucket prevents new backup publication or a restore requiring a
+safety copy; it does not switch back to local backups, stop live sync or prevent
+startup. Existing remote points remain listed, but their restore needs the bucket.
+Fixed phase/outcome diagnostics contain no destination, key, credential or content.
+
+For a point that moves to S3, migration reclaims the local collection payload
+after committing remote metadata and once no local point references it.
+Online maintenance separately reclaims historical media.
+The existing bounded online media cleanup reclaims backup-only verified historical
+media when neither live state, a local backup nor a pending restore needs it;
+manifest metadata stays while referenced. Unreferenced offload metadata gets the
+same 30-day retirement window as local media. Startup reconciles interrupted cleanup.
+Remote cleanup is durable across restart and account reset or
+deletion, deleting at most eight chunks from each of two retired objects per
+account per pass. Successful reset/delete immediately removes online history
+from Meguri. Remote deletion is deferred until background sweeps reach the bucket;
+failed cleanup retries in later sweeps. Durable attempt counts let later retired
+objects progress even when earlier keys repeatedly refuse DELETE.
+
+**Persist and protect the server volume**, including `state/accounts.sqlite`,
+its catalog, credentials and active collection/media state. Database version 8
+upgrades existing versions 1–7 locally; startup never probes the bucket. The
+private mode checks on the volume/database still apply. Remote objects alone
+are not a stopped-system volume archive and cannot reconstruct accounts,
+authority or the backup catalog. Recover the volume/catalog under the existing
+operator volume recovery procedure. An older operator volume copy requires its
+corresponding remote objects, which later retention may already have deleted.
+Keep each tenant namespace exclusive to one running server; never serve two volume
+copies against the same namespace. Losing the volume also loses the destination
+and remote object references; creating a fresh instance uses another namespace.
+No vendor live test has been performed; coverage uses a synthetic loopback service.

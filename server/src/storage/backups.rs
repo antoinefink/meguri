@@ -78,6 +78,8 @@ pub(crate) fn validate(root: &DataRoot,c: &Connection) -> Result<()> {
     let mut directory:Option<(String,File)>=None;
     while let Some(r)=rows.next()? {
         let account=validate_point_metadata(c,r)?;
+        let point:String=r.get("id")?;
+        if crate::backup_storage::catalog::remote(c,&account,&point)? {continue;}
         if directory.as_ref().map(|(id,_)|id)!=Some(&account) {
             let relative=PathBuf::from("state/accounts").join(&account).join("backups");
             directory=Some((account,root.bound_dir(&relative,false)?));
@@ -299,6 +301,30 @@ impl Staged {
         })
     }
 }
+pub(crate) struct RemoteMediaInstall {
+    directory: File,
+    name: String,
+    identity: (u64,u64),
+    armed: bool,
+}
+impl RemoteMediaInstall {
+    pub(crate) fn retain(&mut self) {self.armed=false;}
+}
+impl Drop for RemoteMediaInstall {
+    fn drop(&mut self) {
+        if self.armed {
+            // Pinned directory and inode ownership prevent removing old/live
+            // media or anything in a replacement account after reset/deletion.
+            if let Ok(file)=at::open(&self.directory,&self.name,false,false) {
+                if at::identity(&file).ok()==Some(self.identity) {
+                    if at::unlink(&self.directory,&self.name).is_err() {
+                        eprintln!("backup phase=restore_cleanup outcome=deferred");
+                    }
+                }
+            }
+        }
+    }
+}
 impl DataRoot {
     pub(crate) fn backup_directory(&self,id: &str) -> Result<File> {
         self.validate()?;
@@ -314,6 +340,34 @@ impl DataRoot {
         if !payload_name(payload) {return Err(unavailable());}
         at::open(&self.bound_dir(&PathBuf::from("state/accounts").join(id).join("backups"),false)?,payload,false,false)
     }
+    pub(crate) fn install_remote_media(&self,id: &str,stage: &Staged,blob: &str) -> Result<()> {
+        if !crate::media::blobs::generated(blob,"blob-") {return Err(unavailable());}
+        let directory=self.media_directory(id)?;
+        if self.stores(id)?.media.join(blob).try_exists()? {
+            self.media_blob(id,blob)?;
+            // A previous rename may have completed before its directory sync.
+            // Intent publication can depend on this name only after recovery.
+            directory.sync_all()?;
+            return Ok(());
+        }
+        at::publish_between(&stage.directory,&stage.name,&directory,blob)
+    }
+    /// Guard a new canonical name before rename, including a failure between
+    /// rename and directory fsync. Caller holds publication and a checked epoch
+    /// until this guard is dropped or disarmed after durable indexed adoption.
+    /// An armed guard must never outlive publication: native writes may then
+    /// create a live reference to its canonical name.
+    pub(crate) fn remote_media_install(&self,id: &str,stage: &Staged,blob: &str) -> Result<Option<RemoteMediaInstall>> {
+        if !crate::media::blobs::generated(blob,"blob-") {return Err(unavailable());}
+        if self.stores(id)?.media.join(blob).try_exists()? {return Ok(None);}
+        Ok(Some(RemoteMediaInstall {directory:self.media_directory(id)?,name:blob.into(),identity:at::identity(&stage.file()?)?,armed:true}))
+    }
+    pub(crate) fn stage_remote_media(&self,id: &str) -> Result<Staged> {
+        let directory=self.media_directory(id)?;
+        let name=format!("stage-{}",crypto::random_token()?);
+        at::open(&directory,&name,false,true)?;
+        Ok(Staged {path:self.stores(id)?.media.join(&name),directory,name})
+    }
     pub(crate) fn stage_backup(&self,id: &str) -> Result<Staged> {
         let directory=self.backup_directory(id)?;
         let name=format!("stage-{}",crypto::random_token()?);
@@ -324,7 +378,8 @@ impl DataRoot {
     /// barrier and backup-work lease through the entire reclamation.
     pub(crate) fn cleanup_backups(&self,c: &Connection,id: &str) -> Result<()> {
         let directory=self.bound_dir(&PathBuf::from("state/accounts").join(id).join("backups"),false)?;
-        let mut q=c.prepare("SELECT DISTINCT payload FROM backup_points WHERE account_id=?1")?;
+        let sql=if crate::backup_storage::catalog::supported(c)? {"SELECT DISTINCT payload FROM backup_points p WHERE account_id=?1 AND NOT EXISTS(SELECT 1 FROM remote_points r WHERE r.account_id=p.account_id AND r.backup_id=p.id)"} else {"SELECT DISTINCT payload FROM backup_points WHERE account_id=?1"};
+        let mut q=c.prepare(sql)?;
         let keep=q.query_map([id],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<BTreeSet<_>>>()?;
         for entry in std::fs::read_dir(self.stores(id)?.directory.join("backups"))? {
             let name=entry?.file_name();let Some(name)=name.to_str() else {continue;};
@@ -339,7 +394,7 @@ impl DataRoot {
         self.check_initialized()?;
         let mut c=super::open(self.database(),false)?;
         let version:i64=c.pragma_query_value(None,"user_version",|r|r.get(0))?;
-        if matches!(version,6|7) {return Ok(());}
+        if matches!(version,6|7|8) {return Ok(());}
         if version!=5 {return Err(unavailable());}
         let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute_batch(MIGRATION)?;

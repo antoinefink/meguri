@@ -8,6 +8,7 @@ import type { Me } from "./api";
 import { navigation, protectedPath } from "./policy";
 import { CredentialsForm } from "./forms";
 import type { FormMode } from "./forms";
+import { BackupStorage } from "./backup-storage";
 import { Accounts } from "./accounts";
 import { Collection } from "./collection";
 import { Browse } from "./browse";
@@ -163,7 +164,8 @@ export function App() {
   else if (!navigation.some(path => path === page.path)) content = <Card><CardHeader><CardTitle>Page not found</CardTitle><CardDescription>This address does not match a Meguri account page.</CardDescription></CardHeader><CardContent>{link(me ? accountHomePath : "/login", me ? "Go to Collection" : "Go to sign in")}</CardContent></Card>;
   else if (page.path === "/oauth/consent") content = <Consent key={page.visit} request={page.token} clearRequest={clearToken} me={me} onLogin={setMe} onSessionLoss={clearIdentity} link={link} />;
   else if (capabilityPage && me) content = <Card className="auth-card"><CardHeader><CardTitle>Check your account</CardTitle><CardDescription>You are signed in as {me.username} ({me.role === "admin" ? "administrator" : "member"}).</CardDescription></CardHeader><CardContent className="stack"><p>This link may be intended for a different account. Sign out before using it.</p><Button aria-disabled={signingOut} onClick={() => void logout(true)}>{signingOut ? "Signing out…" : `Sign out ${me.username}`}</Button>{link(accountHomePath, "Return to your account")}</CardContent></Card>;
-  else if (page.path === "/accounts" && me?.role !== "admin") content = <Card><CardHeader><CardTitle>Administrator access required</CardTitle><CardDescription>Your member account does not have permission to manage accounts.</CardDescription></CardHeader><CardContent>{link(accountHomePath, "Return to Collection")}</CardContent></Card>;
+  else if (["/accounts", "/backup-storage"].includes(page.path) && me?.role !== "admin") content = <Card><CardHeader><CardTitle>Administrator access required</CardTitle><CardDescription>Your member account does not have permission to manage accounts.</CardDescription></CardHeader><CardContent>{link(accountHomePath, "Return to Collection")}</CardContent></Card>;
+  else if (page.path === "/backup-storage" && me) content = <BackupStorage key={`${page.visit}:${me.id}`} sessionLoss={sessionLoss} />;
   else if (page.path === "/accounts" && me) content = <Accounts me={me} sessionLoss={sessionLoss} />;
   else if (page.path === "/collection" && me) content = <Collection key={`${page.visit}:${me.id}`} accountId={me.id} sessionLoss={sessionLoss} />;
   else if (page.path === "/browse" && me) content = <Browse key={`${page.visit}:${me.id}`} accountId={me.id} sessionLoss={sessionLoss} refreshIdentity={() => setIdentityVisit(value => value + 1)} guardNavigation={guard => { navigationGuard.current = guard; }} />;
@@ -197,6 +199,11 @@ export function App() {
             </SidebarMenuButton>
           </SidebarMenuItem>)}
         </SidebarMenu></SidebarGroup>
+        {me?.role === "admin" && <SidebarGroup aria-label="Administration"><SidebarMenu><SidebarMenuItem>
+          <SidebarMenuButton href="/backup-storage" aria-current={page.path === "/backup-storage" ? "page" : undefined} onClick={event => intercept(event, "/backup-storage")}>
+            <NavigationIcon path="/collection" /><span>Backup storage</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem></SidebarMenu></SidebarGroup>}
       </SidebarContent>
       <div className="sidebar-footer desktop-account" role="group" aria-label="Signed-in account">{accountIdentity}</div>
     </Sidebar>}

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 use axum::{
-    Json,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -57,10 +56,10 @@ impl Error {
             "username_unavailable"
             | "claim_in_progress"
             | "sole_administrator"
-            | "stale_authority" => StatusCode::CONFLICT,
+            | "stale_authority" | "backup_storage_permanent" => StatusCode::CONFLICT,
             "validation_failed" => StatusCode::UNPROCESSABLE_ENTITY,
             "rate_limited" => StatusCode::TOO_MANY_REQUESTS,
-            "provision_unavailable" | "storage_unavailable" | "admission_closed" => {
+            "backup_storage_unavailable" | "provision_unavailable" | "storage_unavailable" | "admission_closed" => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
             "attachment_invalid" | "attachment_unavailable" => StatusCode::BAD_REQUEST,
@@ -101,16 +100,15 @@ impl IntoResponse for Error {
         struct Body {
             error: Detail,
         }
-        let mut response = (
+        let mut response = crate::response::json(
             self.status(),
-            Json(Body {
+            Body {
                 error: Detail {
                     code: self.code,
                     field: self.field,
                 },
-            }),
-        )
-            .into_response();
+            },
+        );
         if let Some(seconds) = self.retry_after {
             response.headers_mut().insert(
                 "retry-after",

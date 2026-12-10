@@ -25,7 +25,7 @@ fn oauth_error(error: Error) -> Response {
         "request_too_large" => (StatusCode::PAYLOAD_TOO_LARGE,"invalid_request"),
         _ => (StatusCode::INTERNAL_SERVER_ERROR,"server_error"),
     };
-    let mut response=(status,Json(serde_json::json!({"error":code}))).into_response();
+    let mut response=crate::response::json(status,serde_json::json!({"error":code}));
     if let Some(seconds)=error.retry_after {
         response.headers_mut().insert("retry-after",seconds.to_string().parse().expect("integer"));
     }
@@ -52,16 +52,16 @@ pub(super) async fn dispatch(service: &Service, parts: &axum::http::request::Par
     let origin=service.config.origin();
     if parts.method==Method::GET {
         match path {
-            "/.well-known/oauth-protected-resource/mcp" if parts.uri.query().is_none() => return Ok(Json(serde_json::json!({
+            "/.well-known/oauth-protected-resource/mcp" if parts.uri.query().is_none() => return Ok(crate::response::json(StatusCode::OK,serde_json::json!({
                 "resource":format!("{origin}/mcp"),"authorization_servers":[origin],"scopes_supported":[oauth::READ,"collection:write"],"bearer_methods_supported":["header"]
-            })).into_response()),
-            "/.well-known/oauth-authorization-server" if parts.uri.query().is_none() => return Ok(Json(serde_json::json!({
+            }))),
+            "/.well-known/oauth-authorization-server" if parts.uri.query().is_none() => return Ok(crate::response::json(StatusCode::OK,serde_json::json!({
                 "issuer":origin,"authorization_endpoint":format!("{origin}/oauth/authorize"),"token_endpoint":format!("{origin}/oauth/token"),
                 "response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],
                 "code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"],
                 "scopes_supported":[oauth::READ,"collection:write"],"client_id_metadata_document_supported":true,
                 "authorization_response_iss_parameter_supported":true
-            })).into_response()),
+            }))),
             "/oauth/authorize" => {
                 let p=match oauth::form(parts.uri.query().unwrap_or("").as_bytes()) {Ok(p)=>p,Err(_)=>return Ok(local_error())};
                 // Only this exact reviewed callback can receive an OAuth error.
@@ -103,7 +103,7 @@ pub(super) async fn dispatch(service: &Service, parts: &axum::http::request::Par
             service.attempts.capability(ip,key)?;
             service.oauth_token(p).await
         }.await;
-        return Ok(match result {Ok(tokens)=>Json(tokens).into_response(),Err(e)=>oauth_error(e)});
+        return Ok(match result {Ok(tokens)=>crate::response::json(StatusCode::OK,tokens),Err(e)=>oauth_error(e)});
     }
     let mut response=StatusCode::METHOD_NOT_ALLOWED.into_response();
     response.headers_mut().insert("allow",if path=="/oauth/token" {"POST"} else {"GET"}.parse().unwrap());

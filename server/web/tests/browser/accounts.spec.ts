@@ -196,7 +196,11 @@ async function accountShell(page: Page, username: string, admin: boolean) {
   await expect(brandLink).toBeFocused();
   await expect(brandLink).toHaveCSS("outline-style", "solid");
   expect(await brandLink.evaluate(element => parseFloat(getComputedStyle(element).outlineWidth))).toBeGreaterThan(0);
-  const rowLinks = await navigation.getByRole("link").all();
+  const administration = page.getByRole("navigation", { name: "Administration", exact: true });
+  const backupStorage = administration.getByRole("link", { name: "Backup storage", exact: true });
+  await expect(administration.getByRole("link")).toHaveCount(admin ? 1 : 0);
+  await expect(page.getByRole("link", { name: "Backup storage", exact: true })).toHaveCount(admin ? 1 : 0);
+  const rowLinks = [...await navigation.getByRole("link").all(), ...await backupStorage.all()];
   for (const control of mobile ? [signOut, ...rowLinks] : [...rowLinks, signOut]) {
     await page.keyboard.press("Tab");
     await expect(control).toBeFocused();
@@ -648,6 +652,8 @@ test("setup, invitation, member settings, reset and admin actions over private H
   const resetDataConfirmation = memberRow.getByRole("region", { name: `Confirm resetting data for ${memberUsername}` });
   await expect(resetDataConfirmation.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
   await expect(resetDataConfirmation).toContainText("The account and device copies are kept.");
+  await expect(resetDataConfirmation).toContainText("Successful reset immediately removes online history from Meguri.");
+  await expect(resetDataConfirmation).toContainText("Remote deletion is deferred until background sweeps reach the bucket.");
   await page.keyboard.press("Escape");
   await expect(memberRow.getByRole("button", { name: `Actions for ${memberUsername}`, exact: true })).toBeFocused();
   await accountAction(memberRow, `Reset data for ${memberUsername}`);
@@ -720,7 +726,7 @@ test("setup, invitation, member settings, reset and admin actions over private H
   await accountAction(memberRow, `Delete ${memberUsername}`);
   const deleteConfirmation = memberRow.getByRole("region", { name: `Confirm deleting ${memberUsername}`, exact: true });
   await expect(deleteConfirmation.getByRole("heading")).toHaveText(`Delete ${memberUsername}?`);
-  await expect(deleteConfirmation.getByText("This permanently deletes this member’s account, collection, and media from this server.", { exact: true })).toBeVisible();
+  await expect(deleteConfirmation.getByText("This permanently deletes this member’s account, collection, and media from this server. Successful deletion immediately removes online history from Meguri. Remote deletion is deferred until background sweeps reach the bucket.", { exact: true })).toBeVisible();
   await expect(deleteConfirmation.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(memberActions).toBeFocused();

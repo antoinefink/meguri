@@ -6,7 +6,7 @@ mod tests;
 
 use crate::{Error, Result, Service, accounts::BrowserAuthority};
 use axum::{
-    Json, Router,
+    Router,
     body::Body,
     extract::{ConnectInfo, Request, State},
     http::{HeaderMap, Method, StatusCode},
@@ -53,15 +53,14 @@ struct Envelope<T> {
     data: T,
 }
 fn data<T: Serialize>(value: T, created: bool) -> Response {
-    (
+    crate::response::json(
         if created {
             StatusCode::CREATED
         } else {
             StatusCode::OK
         },
-        Json(Envelope { data: value }),
+        Envelope { data: value },
     )
-        .into_response()
 }
 const COOKIE: &str = "__Host-meguri-session";
 fn set_cookie(response: &mut Response, session: Option<(&str, i64)>) {
@@ -209,7 +208,8 @@ pub async fn serve(
     let owner = service.clone();
     let stopping = service.clone();
     let (backup_stop, backup_stopped) = tokio::sync::oneshot::channel::<()>();
-    let backups = tokio::spawn(backup_sweeps(service.clone(), backup_stopped));
+    let background = crate::accounts::BackupStop::default();
+    let backups = tokio::spawn(backup_sweeps(service.clone(), backup_stopped, background.clone()));
     let (router, mcp) = mounted_router(service);
     let stopping_mcp = mcp.clone();
     let result = axum::serve(
@@ -218,10 +218,13 @@ pub async fn serve(
     )
     .with_graceful_shutdown(async move {
         shutdown.await;
+        background.stop();
         let _ = backup_stop.send(());
         stopping_mcp.close();
         stopping.browser_ingress.close();
         stopping.native_ingress.close();
+        #[cfg(feature = "test-hooks")]
+        stopping.hooks.hit("backup_shutdown_started").await;
     })
     .await;
     let _ = backups.await;
@@ -233,10 +236,11 @@ pub async fn serve(
     mcp.idle().await;
     result
 }
-async fn backup_sweeps(service: Arc<Service>, mut stopped: tokio::sync::oneshot::Receiver<()>) {
+async fn backup_sweeps(service: Arc<Service>, mut stopped: tokio::sync::oneshot::Receiver<()>, background: crate::accounts::BackupStop) {
     #[cfg(feature = "test-hooks")]
     crate::test_hooks::before_initial_backup_sweep().await.expect("backup startup fixture gate");
     loop {
+        if background.stopped() {break;}
         // Prefer a ready stop over scheduling another sweep. Once started,
         // join the sweep before releasing the service's root ownership.
         tokio::select! {
@@ -244,7 +248,8 @@ async fn backup_sweeps(service: Arc<Service>, mut stopped: tokio::sync::oneshot:
             _ = &mut stopped => break,
             _ = std::future::ready(()) => {},
         }
-        let _ = service.sweep_backups(crate::accounts::now).await;
+        let _ = service.sweep_backups(crate::accounts::now,background.clone()).await;
+        if background.stopped() {break;}
         if service.sweep_media(crate::accounts::now()).await.is_err() {
             eprintln!("media phase=maintenance outcome=deferred");
         }
@@ -469,6 +474,7 @@ fn mutation(path: &str) -> bool {
             | "/api/logout"
             | "/api/password"
             | "/api/admin/invitations"
+            | "/api/admin/backup-storage"
             | "/api/resets/claim"
             | "/api/mcp/authorization/preview"
             | "/api/mcp/authorization/read"
@@ -537,6 +543,10 @@ async fn dispatch(
             "/api/me/mcp-grants" => {
                 let a = authority(service, &parts.headers).await?;
                 Ok(data(service.oauth_grants(a).await?, false))
+            }
+            "/api/admin/backup-storage" => {
+                let a = authority(service, &parts.headers).await?;
+                Ok(data(service.backup_storage(a).await?, false))
             }
             "/api/admin/accounts" => {
                 let a = authority(service, &parts.headers).await?;
@@ -637,6 +647,11 @@ async fn dispatch(
             let mut response = data((), false);
             set_cookie(&mut response, None);
             Ok(response)
+        }
+        "/api/admin/backup-storage" => {
+            let body: crate::backup_storage::Destination = parse(bytes)?;
+            let a = authority(service, &parts.headers).await?;
+            Ok(data(service.save_backup_storage(a, body).await?, false))
         }
         "/api/admin/invitations" => {
             let _: Empty = parse(bytes)?;

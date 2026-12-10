@@ -4,7 +4,7 @@
 use crate::{accounts::{admission, PublicationBarrier}, storage::{self, owned as at}, DataRoot, Error, Result, Service};
 use super::blobs::{generated, integrity};
 use rusqlite::{Connection, OptionalExtension, params};
-use std::{fs::{File, ReadDir}, sync::Arc};
+use std::{collections::BTreeSet, fs::{File, ReadDir}, sync::Arc};
 
 const WINDOW: i64 = 30 * 86400;
 const BATCH: usize = 128;
@@ -75,9 +75,33 @@ impl Service {
                 None=>Scan {directory:root.media_directory(&id)?,entries:std::fs::read_dir(root.stores(&id)?.media)?,id:id.clone(),epoch},
             };
             let mut exhausted=false;
-            let mut remove=Vec::new();
+            let mut remove=BTreeSet::new();
             let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             eligible(&tx,&id,epoch)?;
+            // Offloaded files may already be absent. Retire a small metadata
+            // batch as well, using the same reachability window and writer.
+            if crate::backup_storage::catalog::supported(&tx)? {
+                let mut q=tx.prepare("SELECT m.blob,m.retired_at FROM remote_media_offloads o JOIN media_blobs m USING(account_id,blob)
+                    WHERE m.account_id=?1
+                    AND NOT EXISTS(SELECT 1 FROM media_names n WHERE n.account_id=m.account_id AND n.blob=m.blob)
+                    AND NOT EXISTS(SELECT 1 FROM backup_media b WHERE b.account_id=m.account_id AND b.blob=m.blob)
+                    ORDER BY coalesce(m.retired_at,0),m.blob LIMIT 32")?;
+                let rows=q.query_map([&id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<i64>>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                drop(q);
+                for (name,retired) in rows {
+                    match retired {
+                        None=>{tx.execute("UPDATE media_blobs SET retired_at=?3 WHERE account_id=?1 AND blob=?2",params![id,name,at])?;}
+                        Some(retired) if at.checked_sub(retired).is_some_and(|age|age>=WINDOW)=>{
+                            if root.stores(&id)?.media.join(&name).try_exists()? {
+                                at::open(&scan.directory,&name,false,false)?;
+                                remove.insert(name.clone());
+                            }
+                            tx.execute("DELETE FROM media_blobs WHERE account_id=?1 AND blob=?2",params![id,name])?;
+                        }
+                        _=>{},
+                    }
+                }
+            }
             for _ in 0..BATCH {
                 let Some(entry)=scan.entries.next() else {exhausted=true;break;};
                 let entry=entry?;
@@ -87,7 +111,14 @@ impl Service {
                 at::open(&scan.directory,&name,false,false)?;
                 let retired:Option<Option<i64>>=tx.query_row("SELECT retired_at FROM media_blobs WHERE account_id=?1 AND blob=?2",params![id,name],|r|r.get(0)).optional()?;
                 match retired {
-                    None=>remove.push(name), // No active producer can own it.
+                    None=>{remove.insert(name);}, // No active producer can own it.
+                    Some(_) if crate::backup_storage::catalog::media_reclaimable(&tx,&id,&name)?=>{
+                        // The committed remote reference already verified these
+                        // bytes. Keep its native manifest and mark the offload
+                        // durably in this writer before the owned unlink loop.
+                        tx.execute("INSERT OR IGNORE INTO remote_media_offloads VALUES(?1,?2)",params![id,name])?;
+                        remove.insert(name);
+                    }
                     Some(retirement) if reachable(&tx,&id,&name)?=>{
                         if retirement.is_some() {
                             tx.execute("UPDATE media_blobs SET retired_at=NULL WHERE account_id=?1 AND blob=?2 AND retired_at IS NOT NULL",params![id,name])?;
@@ -101,7 +132,7 @@ impl Service {
                     }
                     Some(Some(retired)) if at.checked_sub(retired).is_some_and(|age|age>=WINDOW)=>{
                         tx.execute("DELETE FROM media_blobs WHERE account_id=?1 AND blob=?2",params![id,name])?;
-                        remove.push(name);
+                        remove.insert(name);
                     }
                     _=>{},
                 }
@@ -109,7 +140,7 @@ impl Service {
             eligible(&tx,&id,epoch)?;
             tx.commit()?;
             // Durable metadata first. On interruption, startup sees generated
-            // unindexed bytes and completes removal, never a dangling reference.
+            // unindexed or durably offloaded bytes and completes removal.
             crate::accounts::phase("media_cleanup_after_metadata")?;
             #[cfg(feature="test-hooks")]
             tokio::runtime::Handle::current().block_on(hooks.hit("media_cleanup_after_metadata"));
@@ -132,7 +163,7 @@ impl DataRoot {
         self.check_initialized()?;
         let mut c=storage::open(self.database(),false)?;
         let version:i64=c.pragma_query_value(None,"user_version",|r|r.get(0))?;
-        if version==7 {return Ok(());}
+        if matches!(version,7|8) {return Ok(());}
         if version!=6 {return Err(integrity());}
         let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute_batch("ALTER TABLE media_blobs ADD COLUMN retired_at INTEGER CHECK(retired_at IS NULL OR (typeof(retired_at)='integer' AND retired_at>=0));

@@ -835,6 +835,14 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
+    "server/tests/backup_storage.rs":
+        "95b1002142682ea0f24a669ec0a2c6f1803c48e34626417040a4cc66784aa7a0",
+    "server/src/media/maintenance.rs":
+        "9063db401c58e5282ff4e6d744e18876d3c5e781665525e546b949753632f9fb",
+    "server/src/backup_storage/catalog.rs":
+        "c2334b3fbfbc2b626a04ede308de17817333e22aea4b89aef390b0214e9c4859",
+    "server/src/backup_storage/AGENTS.md":
+        "279645f261b85a1f3431b6315888ea889a489129cfc6d2263bb5a9522734b6e9",
     # Complete public-file review: docs/process/review-log/readme-gallery-20261203.md.
     "README.md": "5a77c1ce66a5841f79be8d51982688c4ec318a248dce3314a2bb58240d231b80",
     'app/MeguriUITests/NavigationFeedbackUITests.swift': '1b7aa440e531065224b2cc1545b40c959d864c8785f43c8841ab77651250a3b5',
@@ -1184,8 +1192,9 @@ PUBLIC_ARTIFACTS = {
         '324a94c05aafbbf38065174f70578eb044337ea6d0ded209977196b685a1ccd8',
     # Complete-content PUBLIC review: mcp_refresh_review, 2026-11-26.
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
+    # Complete-content PUBLIC review: docs/process/review-log/backup-storage-20261210.md.
     'server/README.md':
-        'ee4041ab3f408901badd62dea2f688e18c265fef297775816158df4ee77d9d6e',
+        '1a955df9295da1df41813cbd6cc3bd54e2a764c5d7288204cb74bf94ed640e89',
     'server/compose.yaml':
         '03737d36cd35810513c04e39a193b707e14228ca997e116ca93557c09e7a0d9b',
     'server/tools/package-context.py':
@@ -1365,7 +1374,7 @@ PUBLIC_ARTIFACTS = {
     "specs/sync/server-collection.md":
         "85c3d211817ce238682043964f4e61835a5fbc83009134b69998242563c42ccb",
     "specs/sync/server-lifecycle.md":
-        "ae5b10969d39c9bae94095fdb81d025d63b502cdb1d87720e5983fdd9559c5bf",
+        "c66f06426d7aa4d8f44c11ce01768f0e01982c24041e9074d76a6b2eb79d37b0",
     "specs/sync/server-media.md":
         "32f9eff487e305d1d17bad276c3797de4e7664dae22662e4b72a61bd2c3166cb",
     "docs/plans/2026-11-25-1512-feat-online-browse-plan.md":
@@ -1375,7 +1384,7 @@ PUBLIC_ARTIFACTS = {
     "docs/process/review-log/browse-two-layouts-20261126.md":
         "b3b339bbf4952ca3a149323b191eeed5fa906b6ceba71c95c4d06579c5fb924b",
     "specs/servers/meguri-sync-web.md":
-        "51efa64d58253ad3b092d70c50be807dc30823bd069256875ab7975b21c6f852",
+        "a3f3a7f7e74eff0d37295a6a045eebb72ad2ba514cc94b2b9b0be9aeee1a77bb",
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     "specs/servers/meguri-collection-mcp.md":
         "eb25747d1e1cb4b4986a595d482bd07a9eddf08077c604d064c415dd2bbe8c0d",
