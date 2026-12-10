@@ -1,6 +1,9 @@
 # Meguri Sync backup storage
 
 Spec: servers/meguri-sync-backup-storage
+Requirements: One-way S3-compatible storage for Meguri Sync recovery points, 2026-12-10
+Anki: none
+Scenarios: server/tests/backup_storage.rs, server/web/tests/browser/backup-storage.spec.ts
 Related: servers/meguri-sync-web#W11, sync/server-lifecycle#L9
 
 ## S1. Choose a destination once
@@ -19,9 +22,28 @@ can commit at most one destination. Revalidate the original administrator's
 session and role before committing. The saved destination survives restart.
 This version has no destination update, credential update or remove operation.
 Read responses and logs never expose the access key or secret. Store credentials
-only in the private server state. Use the existing browser Origin, strict JSON,
-authority and response rules for `GET` and `POST /api/admin/backup-storage`.
-The settings page shows the current destination and remaining local points.
+only in the private server state.
+
+Both methods on `/api/admin/backup-storage` follow W3's browser admission,
+security headers and response envelope. Both require a current browser session
+for an enabled administrator and reject query strings.
+
+| Method | Input | Success |
+| --- | --- | --- |
+| `GET` | No body. | HTTP 200 with the current status. |
+| `POST` | Exact configured Origin and a JSON object with `endpoint`, `bucket`, `region`, `access_key_id` and `secret_access_key`. All five are required strings. Extra and duplicate members are rejected. | HTTP 200 with the saved status after the provider test. |
+
+Status contains `previous_storage` (`disk`), `current_storage` (`disk` or
+`s3`), `destination` (`null` on disk, otherwise an object with `endpoint`,
+`bucket` and `region`), `remaining_local_points` and `remote_points`.
+The two counts are nonnegative integers across all accounts. The settings page
+shows the saved destination and migration counts.
+
+In addition to the W3 errors, POST can return `invalid_request` (400) for
+invalid values, `busy` (409) for an in-progress save,
+`backup_storage_permanent` (409) once configured, and
+`backup_storage_unavailable` (503) if the provider test fails. An administrator
+whose authority changed during the test cannot commit the destination.
 
 ## S2. Move online recovery points
 
@@ -45,6 +67,19 @@ Keep the existing history IDs, retention, restore safety and account isolation.
 Scope remote objects to this server and the owning account. Retention and account
 reset or deletion retire the corresponding remote backup objects. Retry failed
 remote reclamation from durable state, including after restart. Never remove an
-object required by another retained point. Operator volume backup and recovery
-remain governed by `sync/server-lifecycle#L5`; preserve the local metadata,
-including the backup catalog, when recovering the service.
+object required by another retained point.
+
+## S3. Operator backup and recovery
+
+L5 continues to govern offline operator recovery. A stopped volume copy includes
+the backup catalog and credentials. Retention and account erasure still retire
+remote objects. Capturing a volume does not pin the objects in its catalog.
+To recover the online history from a volume snapshot, the operator must also
+preserve and verify the referenced remote objects at their catalog keys. If an
+object is missing, use a matching object copy or a different complete backup
+before certifying that history as recovered. Meguri verifies the remote bytes
+before accepting any individual online restore.
+
+Use a single running server per saved namespace. Stop the previous owner
+before starting a replacement. A recovery rehearsal that can run in parallel
+needs its own isolated copy of the object storage.
