@@ -5,8 +5,12 @@ import Foundation
 
 nonisolated struct MiningFailure: LocalizedError, Sendable {
     var message: String
+    var diagnostic: MiningReceiveDiagnostic?
     var errorDescription: String? { message }
-    init(_ message: String) { self.message = message }
+    init(_ message: String, diagnostic: MiningReceiveDiagnostic? = nil) {
+        self.message = message
+        self.diagnostic = diagnostic
+    }
 }
 nonisolated struct MiningPayload: Sendable {
     nonisolated struct Item: Sendable {
@@ -43,15 +47,19 @@ nonisolated struct MiningPayload: Sendable {
         for key in ["sentenceAudio", "wordAudio", "images"] {
             let value = object[key]
             guard value == nil || value is NSNull || value is [Any] else {
-                throw MiningFailure("\(key) must be an array or null.")
+                throw MiningFailure("\(key) must be an array or null.",
+                    diagnostic: .init(stage: .parse, reason: .rejected, attachment: .init(rawValue: key)))
             }
             let array = value as? [Any] ?? []
             guard array.count <= 256 else {
-                throw MiningFailure("Too many media items.")
+                throw MiningFailure("Too many media items.",
+                    diagnostic: .init(stage: .parse, reason: .rejected, attachment: .init(rawValue: key)))
             }
-            items[key] = try array.map { value in
+            items[key] = try array.enumerated().map { index, value in
                 guard let object = value as? [String: Any] else {
-                    throw MiningFailure("\(key) items must be objects.")
+                    throw MiningFailure("\(key) items must be objects.",
+                        diagnostic: .init(stage: .parse, reason: .rejected,
+                            attachment: .init(rawValue: key), position: index + 1, inputKind: .missing))
                 }
                 return Item(id: object["id"] as? String ?? "", source: object[key == "images" ? "src" : "input"] as? String)
             }
@@ -144,10 +152,14 @@ nonisolated struct MiningPayload: Sendable {
                     destination = first("images") ?? (index == 0 ? first("firstImage") : first("restImages")) ?? first("sentence")
                 } else { destination = first(key) ?? first(key == "wordAudio" ? "targetWord" : "sentence") ?? first("sentence") }
                 guard let destination else {
-                    throw MiningFailure("No destination field for \(key). Choose a note type with a Sentence or Front field.")
+                    throw MiningFailure("No destination field for \(key). Choose a note type with a Sentence or Front field.",
+                        diagnostic: .init(stage: .mapping, reason: .rejected,
+                            attachment: .init(rawValue: key), position: index + 1, inputKind: .init(item.source)))
                 }
                 guard let source = item.source else {
-                    throw MiningFailure("Could not read \(key) item \(index + 1): missing media data.")
+                    throw MiningFailure("Could not read \(key) item \(index + 1): missing media data.",
+                        diagnostic: .init(stage: .media, reason: .missingData,
+                            attachment: .init(rawValue: key), position: index + 1, inputKind: .missing))
                 }
                 let media = try Self.media(source, key: key, index: index + 1)
                 let marker = "__meguri_mining_attachment_\(attachments.count)__"
@@ -164,14 +176,18 @@ nonisolated struct MiningPayload: Sendable {
     }
 
     static func media(_ source: String, key: String, index: Int) throws -> MiningAttachment {
-        func fail(_ reason: String) -> MiningFailure { MiningFailure("Could not read \(key) item \(index): \(reason)") }
+        func fail(_ message: String, _ reason: MiningReceiveDiagnostic.Reason) -> MiningFailure {
+            MiningFailure("Could not read \(key) item \(index): \(message)",
+                diagnostic: .init(stage: .media, reason: reason,
+                    attachment: .init(rawValue: key), position: index, inputKind: .init(source)))
+        }
         guard source.prefix(5).lowercased() == "data:", let comma = source.firstIndex(of: ",") else {
-            throw fail("only embedded base64 media is supported; remote URLs are not fetched.")
+            throw fail("only embedded base64 media is supported; remote URLs are not fetched.", .unsupportedInput)
         }
         let header = source[source.index(source.startIndex, offsetBy: 5)..<comma].lowercased()
         let parts = header.split(separator: ";", omittingEmptySubsequences: false)
         guard parts.dropFirst().contains("base64") else {
-            throw fail("invalid base64 data URL.")
+            throw fail("invalid base64 data URL.", .invalidDataURL)
         }
         let mime = String(parts.first ?? "")
         var encoded = String(source[source.index(after: comma)...].filter { !$0.isWhitespace })
@@ -179,14 +195,14 @@ nonisolated struct MiningPayload: Sendable {
         encoded += String(repeating: "=", count: padding)
         guard let bytes = Data(base64Encoded: encoded), !bytes.isEmpty,
               bytes.count <= MiningHTTP.bodyLimit else {
-            throw fail("invalid or oversized base64 media.")
+            throw fail("invalid or oversized base64 media.", .invalidMedia)
         }
         guard let ext = mediaExtension(mime: mime, bytes: bytes) else {
-            throw fail("unknown media format.")
+            throw fail("unknown media format.", .unknownFormat)
         }
         let imageExtensions: Set<String> = ["webp", "jpg", "png", "gif", "avif", "heic", "bmp"]
         guard imageExtensions.contains(ext) == (key == "images") else {
-            throw fail("media format does not match the attachment field.")
+            throw fail("media format does not match the attachment field.", .formatMismatch)
         }
         return MiningAttachment(name: Self.hash(bytes) + "." + ext, bytes: bytes)
     }
