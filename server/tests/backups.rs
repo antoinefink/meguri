@@ -398,14 +398,22 @@ async fn history_snapshot_owns_restore_exclusion_until_its_rows_are_read() {
     let _ = h.stop().await;
 }
 
-async fn child_service(path: &std::path::Path,phase: &str,kill: bool,signal: &std::path::Path) -> (Child,String) {
+async fn child_service(path: &std::path::Path,phase: &str,kill: bool,signal: &std::path::Path,backup_gate: Option<&std::path::Path>) -> (Child,String) {
     use std::{io::BufRead,process::{Command,Stdio}};
-    let mut child=Child(Command::new(binary()).args(["serve",path.to_str().unwrap(),ORIGIN,"127.0.0.1:0"])
+    let mut command=Command::new(binary());
+    command.args(["serve",path.to_str().unwrap(),ORIGIN,"127.0.0.1:0"])
         .env(if kill {"MEGURI_TEST_KILL_PHASE"} else {"MEGURI_TEST_FAIL_PHASE"},phase).env("MEGURI_TEST_SIGNAL_FILE",signal)
-        .stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap());
+        .stdout(Stdio::piped()).stderr(Stdio::null());
+    if let Some(gate)=backup_gate {command.env("MEGURI_TEST_BACKUP_START_SIGNAL",gate);}
+    let mut child=Child(command.spawn().unwrap());
     let stdout=child.0.stdout.take().unwrap();
     let line=within(tokio::task::spawn_blocking(move || {let mut line=String::new();std::io::BufReader::new(stdout).read_line(&mut line).unwrap();line})).await.unwrap();
-    (child,format!("http://{}",line.trim().strip_prefix("listening ").unwrap()))
+    let base=format!("http://{}",line.trim().strip_prefix("listening ").unwrap());
+    if let Some(gate)=backup_gate {
+        wait_file(gate,&mut child).await;
+        assert_eq!(std::fs::read(gate).unwrap(),b"backup_before_initial_sweep");
+    }
+    (child,base)
 }
 #[tokio::test]
 async fn interrupted_restore_completes_before_admission_at_each_durable_commit_boundary() {
@@ -421,11 +429,23 @@ async fn interrupted_restore_completes_before_admission_at_each_durable_commit_b
         upload(&h,&key,200,"changed").await;upload_media(&h,&key,&[("point.bin",Some(b"changed media")),("after.bin",Some(b"after"))]).await;
         let cursor=media(&h,&key,"begin",json!({"v":"fixture"})).await["usn"].as_i64().unwrap();
         let temp=h.stop().await;let owner=temp.path().join("owner");let signal=temp.path().join("restore-boundary");
-        let (mut child,base)=child_service(&owner,phase,true,&signal).await;
+        // Park only this child's unrelated startup sweep so it cannot take
+        // the backup lease before the restore reaches its selected boundary.
+        let backup_gate=temp.path().join("restore-backup-gate");
+        let (mut child,base)=child_service(&owner,phase,true,&signal,Some(&backup_gate)).await;
         let client=reqwest::Client::builder().no_proxy().build().unwrap();
         let request=client.post(format!("{base}/api/me/backups/{backup}/restore")).header("cookie",&cookie).header("origin",ORIGIN).json(&json!({}));
-        let pending=tokio::spawn(async move {request.send().await});
-        wait_file(&signal,&mut child).await;child.0.kill().unwrap();child.0.wait().unwrap();drop(child);
+        let mut pending=tokio::spawn(async move {request.send().await});
+        tokio::select! {
+            _ = wait_file(&signal,&mut child) => {},
+            response = &mut pending => {
+                let response=response.unwrap().expect("restore transport before crash phase");
+                let status=response.status();
+                let body=within(response.json::<Value>()).await.unwrap();
+                panic!("restore returned before {phase}: status={status}, code={}",body["error"]["code"]);
+            },
+        }
+        child.0.kill().unwrap();child.0.wait().unwrap();drop(child);
         assert!(within(pending).await.unwrap().is_err());
         let c=rusqlite::Connection::open(owner.join("state/accounts.sqlite")).unwrap();
         assert_eq!(c.query_row("SELECT count(*) FROM backup_restores",[],|r|r.get::<_,i64>(0)).unwrap(),i64::from(committed));
@@ -471,7 +491,8 @@ async fn failed_cutover_keeps_account_fenced_until_startup_and_pre_restore_point
     upload(&h,&key,100,"saved-failure").await;h.service.capture_backups_at(today()).await.unwrap();let points=history(&h,&cookie).await;let backup=points[0]["id"].as_str().unwrap();
     upload(&h,&key,200,"live-failure").await;
     let temp=h.stop().await;let owner=temp.path().join("owner");
-    let (mut child,base)=child_service(&owner,"backup_restore_after_pointer",false,&temp.path().join("unused")).await;
+    let backup_gate=temp.path().join("restore-backup-gate");
+    let (mut child,base)=child_service(&owner,"backup_restore_after_pointer",false,&temp.path().join("unused"),Some(&backup_gate)).await;
     let client=reqwest::Client::builder().no_proxy().build().unwrap();
     error(client.post(format!("{base}/api/me/backups/{backup}/restore")).header("cookie",&cookie).header("origin",ORIGIN).json(&json!({})).send().await.unwrap(),503,"provision_unavailable").await;
     // The worker has exited with its durable intent still present: without a
@@ -587,7 +608,7 @@ async fn interrupted_capture_never_publishes_partial_history_and_startup_reclaim
         let c=rusqlite::Connection::open(owner.join("state/accounts.sqlite")).unwrap();
         c.pragma_update(None,"foreign_keys",true).unwrap();c.execute("DELETE FROM backup_points",[]).unwrap();drop(c);
         let signal=temp.path().join("capture-boundary");
-        let (mut child,_)=child_service(&owner,phase,true,&signal).await;
+        let (mut child,_)=child_service(&owner,phase,true,&signal,None).await;
         wait_file(&signal,&mut child).await;child.0.kill().unwrap();child.0.wait().unwrap();drop(child);
         let c=rusqlite::Connection::open(owner.join("state/accounts.sqlite")).unwrap();
         assert_eq!(c.query_row("SELECT count(*) FROM backup_points",[],|r|r.get::<_,i64>(0)).unwrap(),0);drop(c);

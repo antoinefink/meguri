@@ -139,6 +139,25 @@ public final class BrowseCardPreview {
     /// V12: clicking the card uses the same selection as the native picker.
     public func flip() { selectSide(side == .question ? .answer : .question) }
 
+    #if os(macOS)
+    /// Decide only after the card's handlers have seen the click. The host
+    /// producer exempts replay controls, links and card-owned interactions;
+    /// flipping from a native recognizer would also cancel their playback.
+    private func receive(page: CardPage, event: CardHostEvent) {
+        guard let pair, page === pair.current, page.presented,
+              !failed, showing == 0, card == requestedCard,
+              case .input(let context, let input) = event,
+              context.visibility == .presented, context == page.hostReports.context,
+              context.update == page.update, context.update.card == card,
+              context.update.side == side, displayedSide == side,
+              case .click(_, _, let button, let pointer) = input.detail,
+              button == 0, pointer == .mouse,
+              !input.state.exempt, !input.state.selection, !input.state.defaultPrevented,
+              !input.state.editable, !input.state.typeans, !input.state.composing else { return }
+        flip()
+    }
+    #endif
+
     private func presentSelectedSide(token: UInt64) async throws {
         guard token == self.token, requestedCard == card, let pair, let payload else { return }
         // A failed reveal may already have changed the page's update identity.
@@ -280,10 +299,19 @@ public final class BrowseCardPreview {
                     pending.1.yield(update)
                     pending.1.finish()
                 }
+                #if os(macOS)
+                made.onHostEvent = { [weak self] page, event in self?.receive(page: page, event: event) }
+                #endif
                 pair = made
             }
             guard let pair else { return nil }
             try await pair.load()
+            #if os(macOS)
+            do { try await pair.installHostScript(CardRuntime.reviewHostScript) }
+            catch is CardHostReporting.InstallationFailure {
+                // Observation failure leaves clicks unavailable, not rendering.
+            }
+            #endif
             guard generation == self.generation else { return nil }
             loaded = true
             return pair

@@ -284,7 +284,7 @@ struct BrowsePreviewSection: View {
         } else if !inspector.previewFolded {
             Group {
                 if let pair = inspector.preview.pair {
-                    BrowsePreviewCard(pair: pair) { inspector.preview.flip() }
+                    BrowsePreviewCard(pair: pair)
                 } else {
                     Color.clear
                 }
@@ -309,42 +309,27 @@ enum BrowseInspectorMetrics {
     static let fieldsMinimum: CGFloat = 44
 }
 
-/// The preview's page pair, with a click that flips the card. The click
-/// recognizer sits on the pair's container and lets the page have the
-/// click too, so links and play buttons inside the card still work.
+/// The preview's page pair. Its owner routes ordinary clicks through the
+/// isolated WebKit observer, leaving the card's controls their own clicks.
 struct BrowsePreviewCard: NSViewRepresentable {
     let pair: CardPagePair
-    let flip: () -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(flip: flip) }
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
-        attach(view, context: context)
+        attach(view)
         return view
     }
 
     func updateNSView(_ view: NSView, context: Context) {
-        context.coordinator.flip = flip
-        attach(view, context: context)
+        attach(view)
     }
 
-    private func attach(_ view: NSView, context: Context) {
+    private func attach(_ view: NSView) {
         guard pair.container.superview !== view else { return }
         pair.container.removeFromSuperview()
         pair.container.frame = view.bounds
         pair.container.autoresizingMask = [.width, .height]
         view.addSubview(pair.container)
-        let click = NSClickGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.clicked))
-        click.delaysPrimaryMouseButtonEvents = false
-        view.gestureRecognizers.forEach { view.removeGestureRecognizer($0) }
-        view.addGestureRecognizer(click)
-    }
-
-    final class Coordinator: NSObject {
-        var flip: () -> Void
-        init(flip: @escaping () -> Void) { self.flip = flip }
-        @objc func clicked() { flip() }
     }
 }
 
