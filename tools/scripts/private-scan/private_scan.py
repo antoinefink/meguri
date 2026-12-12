@@ -835,6 +835,8 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
+    "docs/process/review-log/2026-12/12/media-download-cancel.md":
+        "772083134e89be2e5b0e44de073bbb28d542df200879331abb6035f7048946dc",
     "docs/process/README.md":
         "258fb098ce2df3d13beee96306f2f9df579bbae862c0f599646d67910e9f7f2b",
     "docs/process/archive/README.md":

@@ -7,11 +7,15 @@ use meguri_storage::media::{
 use meguri_testkit::bench::peak_alloc::PeakAlloc;
 use sha1::{Digest, Sha1};
 use std::{
+    cell::Cell,
     fs::{self, File},
     io::{Read, Write},
     os::unix::fs::{MetadataExt, symlink},
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[global_allocator]
@@ -96,6 +100,212 @@ fn hash_disk(path: &Path) -> String {
             return format!("{:x}", hash.finalize());
         }
         hash.update(&bytes[..n]);
+    }
+}
+
+#[test]
+fn guarded_download_cancels_partway_through_payload_hashing_and_staging() {
+    for staging in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        store.ensure_static_media("clip.png", b"prior").unwrap();
+        let bytes = vec![37; 3 * 65_536];
+        let intent = plan(&store, "clip.png", &bytes, 3);
+        let source = payload(dir.path(), &bytes);
+        store.check_changes().unwrap();
+        let baseline = store.sync_baseline().unwrap();
+        let entries = store.entries().unwrap();
+        let counter = store.change_counter().unwrap();
+        let armed = Armed::hook(if staging {
+            "media.download.after_stage"
+        } else {
+            "media.download.after_hash"
+        }, || panic!("cancelled preparation must not finish"));
+        let mut probes = 0;
+        let mut interrupted = false;
+        let result = store.save_downloaded_file_guarded(&baseline, &intent, source.path(), || {
+            probes += 1;
+            if !staging {
+                // Entry probe, first buffer, then cancel before buffer two.
+                interrupted = probes == 3;
+            } else {
+                for directory in fs::read_dir(store.staging_dir()).unwrap() {
+                    for file in fs::read_dir(directory.unwrap().path()).unwrap() {
+                        let size = file.unwrap().metadata().unwrap().len();
+                        if size != 0 {
+                            assert_eq!(size, 65_536);
+                            interrupted = true;
+                        }
+                    }
+                }
+            }
+            !interrupted
+        }, &mut || Ok(()));
+        drop(armed);
+        assert!(interrupted);
+        assert!(matches!(result, Err(MediaError::Cancelled)));
+        assert_eq!(fs::read(source.path()).unwrap(), bytes);
+        assert_eq!(fs::read(store.media_dir().join("clip.png")).unwrap(), b"prior");
+        assert_eq!(fs::read_dir(store.media_dir()).unwrap().count(), 1);
+        assert_eq!(store.entries().unwrap(), entries);
+        assert_eq!(store.change_counter().unwrap(), counter);
+        assert_eq!(store.sync_baseline().unwrap(), baseline);
+        assert_eq!(store.download_intents().unwrap(), std::slice::from_ref(&intent));
+        assert!(store.trash_entries().unwrap().is_empty());
+        assert!(fs::read_dir(store.staging_dir()).unwrap().next().is_none());
+        // The same store, intent and caller-owned payload remain reusable.
+        let saved = store.save_downloaded_file_guarded(
+            &baseline, &intent, source.path(), || true, &mut || Ok(()),
+        ).unwrap();
+        assert!(saved.changed);
+        store.commit_media_downloads(&baseline, &[saved.record]).unwrap();
+        assert_eq!(fs::read(store.media_dir().join("clip.png")).unwrap(), bytes);
+        assert_eq!(store.sync_baseline().unwrap().usn, 4);
+        assert!(!store.pending_any().unwrap());
+    }
+}
+
+#[test]
+fn guarded_download_cancels_partway_through_directory_enumeration() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    for index in 0..8 {
+        store.ensure_static_media(&format!("unrelated-{index}.png"), b"prior").unwrap();
+    }
+    let intent = plan(&store, "clip.png", b"remote", 3);
+    let source = payload(dir.path(), b"remote");
+    store.check_changes().unwrap();
+    let baseline = store.sync_baseline().unwrap();
+    let entries = store.entries().unwrap();
+    let counter = store.change_counter().unwrap();
+    let hashed = Arc::new(AtomicBool::new(false));
+    let seen = hashed.clone();
+    let armed = Armed::hook("media.download.after_hash", move || {
+        seen.store(true, Ordering::SeqCst);
+    });
+    let observing = Cell::new(false);
+    let mut probes = 0;
+    let result = store.save_downloaded_file_guarded(&baseline, &intent, source.path(), || {
+        if observing.get() {
+            // Cancellation must happen in enumeration, before any copy starts.
+            assert!(fs::read_dir(store.staging_dir()).unwrap().next().is_none());
+            probes += 1;
+        }
+        // Planning probe and first directory entry pass; stop on entry two.
+        probes < 3
+    }, &mut || {
+        if hashed.load(Ordering::SeqCst) {
+            observing.set(true);
+        }
+        Ok(())
+    });
+    drop(armed);
+    assert_eq!(probes, 3);
+    assert!(matches!(result, Err(MediaError::Cancelled)));
+    assert!(!store.media_dir().join("clip.png").exists());
+    assert_eq!(fs::read_dir(store.media_dir()).unwrap().count(), 8);
+    for index in 0..8 {
+        assert_eq!(fs::read(store.media_dir().join(format!("unrelated-{index}.png"))).unwrap(), b"prior");
+    }
+    assert_eq!(store.entries().unwrap(), entries);
+    assert_eq!(store.change_counter().unwrap(), counter);
+    assert_eq!(store.sync_baseline().unwrap(), baseline);
+    assert_eq!(store.download_intents().unwrap(), std::slice::from_ref(&intent));
+    assert!(store.trash_entries().unwrap().is_empty());
+    assert!(fs::read_dir(store.staging_dir()).unwrap().next().is_none());
+    let saved = store.save_downloaded_file_guarded(
+        &baseline, &intent, source.path(), || true, &mut || Ok(()),
+    ).unwrap();
+    store.commit_media_downloads(&baseline, &[saved.record]).unwrap();
+    assert_eq!(fs::read(store.media_dir().join("clip.png")).unwrap(), b"remote");
+    assert!(store.download_intents().unwrap().is_empty());
+}
+
+#[test]
+fn guarded_download_cancels_collision_hashing_before_and_after_staging() {
+    for after_stage in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let prior = vec![11; 3 * 65_536];
+        let edited = vec![12; 2 * 65_536 + 1];
+        store.ensure_static_media("Clip.PNG", &prior).unwrap();
+        let intent = plan(&store, "clip.png", b"remote", 3);
+        let source = payload(dir.path(), b"remote");
+        store.check_changes().unwrap();
+        let baseline = store.sync_baseline().unwrap();
+        let entries = store.entries().unwrap();
+        let counter = store.change_counter().unwrap();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let stop = cancelled.clone();
+        let interrupt = move || {
+            stop.store(true, Ordering::SeqCst);
+            // A second buffer read must not happen, even for growing files.
+            faultpoint::arm("media.download.existing_hash", Fault::IoError(std::io::ErrorKind::Other));
+        };
+        let _hash = Armed("media.download.existing_hash");
+        let armed = if after_stage {
+            let target = store.media_dir().join("Clip.PNG");
+            let replacement = edited.clone();
+            Armed::hook("media.download.after_stage", move || {
+                // Invalidate the cached observation without changing the
+                // directory marker, so the fresh collision hash is exercised.
+                fs::write(target, replacement).unwrap();
+                *HOOK.lock().unwrap() = Some(Box::new(interrupt));
+                faultpoint::arm("media.download.existing_hash", Fault::Callback(run_hook));
+            })
+        } else {
+            Armed::hook("media.download.existing_hash", interrupt)
+        };
+        let result = store.save_downloaded_file_guarded(
+            &baseline, &intent, source.path(), || !cancelled.load(Ordering::SeqCst), &mut || Ok(()),
+        );
+        drop(armed);
+        faultpoint::disarm("media.download.existing_hash");
+        assert!(cancelled.load(Ordering::SeqCst));
+        assert!(matches!(result, Err(MediaError::Cancelled)));
+        let expected = if after_stage { &edited } else { &prior };
+        assert_eq!(fs::read(store.media_dir().join("Clip.PNG")).unwrap(), expected.as_slice());
+        assert_eq!(fs::read_dir(store.media_dir()).unwrap().count(), 1);
+        assert_eq!(store.entries().unwrap(), entries);
+        assert_eq!(store.change_counter().unwrap(), counter);
+        assert_eq!(store.sync_baseline().unwrap(), baseline);
+        assert_eq!(store.download_intents().unwrap(), std::slice::from_ref(&intent));
+        assert!(store.trash_entries().unwrap().is_empty());
+        assert!(fs::read_dir(store.staging_dir()).unwrap().next().is_none());
+        let saved = store.save_downloaded_file_guarded(
+            &baseline, &intent, source.path(), || true, &mut || Ok(()),
+        ).unwrap();
+        assert!(saved.changed);
+        assert_ne!(saved.record.stored_name.as_deref(), Some("Clip.PNG"));
+        assert_eq!(fs::read(store.media_dir().join(saved.record.stored_name.as_ref().unwrap())).unwrap(), b"remote");
+        store.commit_media_downloads(&baseline, &[saved.record]).unwrap();
+        assert!(store.download_intents().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn guarded_download_keeps_genuine_prepublication_io_errors() {
+    for point in ["media.download.existing_hash", "storage.atomic.after_write"] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        store.ensure_static_media("clip.png", b"prior").unwrap();
+        let intent = plan(&store, "clip.png", b"remote", 3);
+        let source = payload(dir.path(), b"remote");
+        store.check_changes().unwrap();
+        let baseline = store.sync_baseline().unwrap();
+        let entries = store.entries().unwrap();
+        let armed = Armed::io(point);
+        let result = store.save_downloaded_file_guarded(
+            &baseline, &intent, source.path(), || true, &mut || Ok(()),
+        );
+        drop(armed);
+        assert!(matches!(result, Err(MediaError::Io(_))));
+        assert_eq!(fs::read(store.media_dir().join("clip.png")).unwrap(), b"prior");
+        assert_eq!(store.entries().unwrap(), entries);
+        assert_eq!(store.sync_baseline().unwrap(), baseline);
+        assert_eq!(store.download_intents().unwrap(), [intent]);
+        assert!(store.trash_entries().unwrap().is_empty());
+        assert!(fs::read_dir(store.staging_dir()).unwrap().next().is_none());
     }
 }
 
@@ -725,6 +935,38 @@ fn a_stale_pre_stage_observation_keeps_all_three_fresh_attempts() {
         let trash = store.trash_entries().unwrap();
         assert_eq!(trash.len(), 1);
         assert_eq!(trash[0].sha1, hash(b"final"));
+    }
+}
+
+#[test]
+fn journal_guard_is_available_during_every_guarded_download_probe() {
+    for after_stage in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        store.ensure_static_media("clip.png", b"prior").unwrap();
+        let intent = plan(&store, "clip.png", b"remote", 3);
+        let source = payload(dir.path(), b"remote");
+        let target = store.media_dir().join("clip.png");
+        let _stage = Armed::hook("media.download.after_stage", move || {
+            if after_stage {
+                // Force the reused observation to refresh before installation.
+                fs::write(target, b"later-edit").unwrap();
+            }
+        });
+        let baseline = store.sync_baseline().unwrap();
+        let saved = store.save_downloaded_file_guarded(
+            &baseline, &intent, source.path(), || {
+                // Fail without waiting if any probe holds the journal guard.
+                assert!(store.try_close().unwrap());
+                store.resume().unwrap();
+                true
+            }, &mut || Ok(()),
+        ).unwrap();
+        assert!(saved.changed);
+        assert_eq!(fs::read(store.media_dir().join("clip.png")).unwrap(), b"remote");
+        assert_eq!(store.trash_entries().unwrap()[0].sha1, if after_stage { hash(b"later-edit") } else { hash(b"prior") });
+        store.commit_media_downloads(&baseline, &[saved.record]).unwrap();
+        assert!(store.download_intents().unwrap().is_empty());
     }
 }
 

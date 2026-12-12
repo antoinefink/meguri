@@ -732,7 +732,8 @@ impl Stage<'_> {
                     .ok_or_else(|| JobError::bad_response(Method::DownloadFiles, "unrequested media file"))?;
                 let saved = match runtime::blocking_work(|| {
                     if self.prebound.is_some() {
-                        self.store().save_downloaded_file_with_boundary(self.baseline(), intent, file.file.path(), &mut self.effect_boundary())
+                        self.store().save_downloaded_file_guarded(self.baseline(), intent, file.file.path(),
+                            || !self.cancel.is_cancelled(), &mut self.effect_boundary())
                     } else { self.store().save_downloaded_file(self.baseline(), intent, file.file.path()) }
                 }) {
                     Ok(saved) => saved,

@@ -425,7 +425,7 @@ impl MediaStore {
     pub fn save_downloaded_file(
         &self, expected: &MediaSyncBaseline, download: &MediaDownloadIntent, payload: &Path,
     ) -> Result<SavedMediaDownload> {
-        self.save_downloaded_file_inner(expected, download, payload, None)
+        self.save_downloaded_file_inner(expected, download, payload, &mut || true, None)
     }
     pub fn save_downloaded_file_with_boundary(
         &self,
@@ -434,13 +434,28 @@ impl MediaStore {
         payload: &Path,
         before_effect: &mut dyn FnMut() -> Result<()>
     ) -> Result<SavedMediaDownload> {
-        self.save_downloaded_file_inner(expected, download, payload, Some(before_effect))
+        self.save_downloaded_file_inner(expected, download, payload, &mut || true, Some(before_effect))
+    }
+    /// Cancel private preparation without running the full effect/authority
+    /// check per buffer. Once installation starts, its atomicity is unchanged.
+    /// `keep_going` always runs outside the journal guard and may read the store;
+    /// `before_effect` still admits installation while the guard is held.
+    pub fn save_downloaded_file_guarded(
+        &self,
+        expected: &MediaSyncBaseline,
+        download: &MediaDownloadIntent,
+        payload: &Path,
+        mut keep_going: impl FnMut() -> bool,
+        before_effect: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<SavedMediaDownload> {
+        self.save_downloaded_file_inner(expected, download, payload, &mut keep_going, Some(before_effect))
     }
     fn save_downloaded_file_inner(
         &self,
         expected: &MediaSyncBaseline,
         download: &MediaDownloadIntent,
         payload: &Path,
+        keep_going: &mut dyn FnMut() -> bool,
         boundary: Option<&mut dyn FnMut() -> Result<()>>
     ) -> Result<SavedMediaDownload> {
         let legacy = boundary.is_none();
@@ -448,8 +463,14 @@ impl MediaStore {
         let before_effect = boundary.unwrap_or(&mut always);
         before_effect()?;
         require_download(&*self.db_with_boundary(before_effect)?, expected, download)?;
-        let mut source = folder::DownloadSource::open(payload)?;
+        if !keep_going() {
+            return Err(MediaError::Cancelled);
+        }
+        let mut source = folder::DownloadSource::open_cancellable(payload, keep_going)?;
         meguri_model::faultpoint!("media.download.after_hash")?;
+        if !keep_going() {
+            return Err(MediaError::Cancelled);
+        }
         let transformed = meguri_text::media_name::safe_media_name(&download.name);
         if ignored(&download.name) || transformed.is_empty() || ignored(&transformed) {
             let db = self.db_with_boundary(before_effect)?;
@@ -460,7 +481,13 @@ impl MediaStore {
         let mut reusable_observation = None;
         for attempt in 0..3 {
             let result = (|| {
-                let observed = self.observe_download(&download.name, &source.hash)?;
+                if !keep_going() {
+                    return Err(MediaError::Cancelled);
+                }
+                let observed = self.observe_download(&download.name, &source.hash, keep_going)?;
+                if !keep_going() {
+                    return Err(MediaError::Cancelled);
+                }
                 let db = self.db_with_boundary(before_effect)?;
                 require_download(&db, expected, download)?;
                 let plan = self.download_installation_locked(&db, &download.name, &source.hash, false, &observed)?;
@@ -476,6 +503,9 @@ impl MediaStore {
                 Ok(Some(saved)) => return Ok(saved),
                 Ok(None) => break,
                 Err(MediaError::NameTaken) if attempt < 2 => {
+                    if !keep_going() {
+                        return Err(MediaError::Cancelled);
+                    }
                     if legacy { self.register_full(|_, _| true)?; }
                     else { self.check_changes_with_boundary(before_effect)?; }
                 },
@@ -485,16 +515,25 @@ impl MediaStore {
         // The independent copy lives outside the media folder and outside the
         // journal guard, in U32's startup-swept namespace on the media volume.
         // No borrowed TempPath survives publication; caller cleanup stays intact.
-        let staged = source.stage(self.staging_dir())?;
+        let staged = source.stage_cancellable(self.staging_dir(), keep_going)?;
         meguri_model::faultpoint!("media.download.after_stage")?;
+        if !keep_going() {
+            return Err(MediaError::Cancelled);
+        }
         self.check_changes_with_boundary(before_effect)?;
         for attempt in 0..3 {
             let result = (|| {
+                if !keep_going() {
+                    return Err(MediaError::Cancelled);
+                }
                 let reused = reusable_observation.is_some();
                 let mut observed = match reusable_observation.take() {
                     Some(observed) => observed,
-                    None => self.observe_download(&download.name, &source.hash)?,
+                    None => self.observe_download(&download.name, &source.hash, keep_going)?,
                 };
+                if !keep_going() {
+                    return Err(MediaError::Cancelled);
+                }
                 let mut db = self.db_with_boundary(before_effect)?;
                 require_download(&db, expected, download)?;
                 // Y8.4/Y6 against CURRENT facts and the actual received hash:
@@ -505,9 +544,15 @@ impl MediaStore {
                         // A stale pre-stage snapshot spends no fresh-plan
                         // attempt. Re-evaluate names and hashes outside locks.
                         drop(db);
+                        if !keep_going() {
+                            return Err(MediaError::Cancelled);
+                        }
                         if legacy { self.register_full(|_, _| true)?; }
                         else { self.check_changes_with_boundary(before_effect)?; }
-                        observed = self.observe_download(&download.name, &source.hash)?;
+                        observed = self.observe_download(&download.name, &source.hash, keep_going)?;
+                        if !keep_going() {
+                            return Err(MediaError::Cancelled);
+                        }
                         db = self.db_with_boundary(before_effect)?;
                         require_download(&db, expected, download)?;
                         self.download_installation_locked(&db, &download.name, &source.hash, attempt == 2, &observed)?
@@ -523,6 +568,9 @@ impl MediaStore {
             })();
             match result {
                 Err(MediaError::NameTaken) if attempt < 2 => {
+                    if !keep_going() {
+                        return Err(MediaError::Cancelled);
+                    }
                     if legacy { self.register_full(|_, _| true)?; }
                     else { self.check_changes_with_boundary(before_effect)?; }
                 },
