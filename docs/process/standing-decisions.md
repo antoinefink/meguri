@@ -1,6 +1,6 @@
 # Standing decisions
 
-Dated decisions and exceptions from Antoine that still apply. `AGENTS.md` states the current rule; this page keeps the record, in his dated form, moved here unchanged on 2026-11-20. Add new entries at the end. Remove an entry only when Antoine withdraws it, and say so in the commit.
+Dated decisions and exceptions, including superseded instructions. See the [current scope](review-first-delivery.md) before following an older entry. `AGENTS.md` states the current rule; this page keeps the record, in his dated form, moved here unchanged on 2026-11-20. Add new entries at the end. Remove an entry only when Antoine withdraws it, and say so in the commit.
 
 ## Entries moved from AGENTS.md
 
@@ -10,7 +10,7 @@ Dated decisions and exceptions from Antoine that still apply. `AGENTS.md` states
 
 - Superseded 2026-11-20 for when full gates run, by `AGENTS.md` "How to work" (run locally the smallest checks that cover the change; the broad Linux suites run on GitHub Actions; full gates at batch and milestone boundaries, `docs/process/tiers.md`). The per-unit review, commit, provenance, privacy and similarity rules stand. Verification (updated goal, 2026-10-25): keep focused checks, independent review, separate commits and provenance/privacy/similarity checks per unit. Group 3–5 related units in dependency order, including Swift/FFI, with one full gate at the coherent batch boundary. Pure Rust internals may cover at most 20 units per full gate. Always gate milestone boundaries; record the original batch base and resolve technical failures before the next batch. See `docs/process/tiers.md`.
 
-- Antoine (2026-11-14): continue as many repair/review rounds as needed for this goal; do not ask for round-count extensions. Keep independent review, failure evidence and all required checks. See `docs/process/review-log/repair-rounds-authorization-20261114.md`.
+- Antoine (2026-11-14): continue as many repair/review rounds as needed for this goal; do not ask for round-count extensions. Keep independent review, failure evidence and all required checks. See `docs/process/review-log/2026-11/14/repair-rounds-authorization-20261114.md`.
 
 - Cosmetic code lint may be relaxed to avoid delaying delivery (Antoine, 2026-11-12). Retain checks for correctness, safety, privacy, layering, accessibility and native interface requirements.
 
@@ -49,6 +49,10 @@ Dated decisions and exceptions from Antoine that still apply. `AGENTS.md` states
 - Claude (coordinator), 2026-11-21, under Antoine's delegation of that day ("I will let you decide and carry on with your best judgment", on the similarity and licence question): Meguri uses its own wording for the two blank-card notices (empty front, missing cloze). Reason: they are user-visible interface sentences, compatibility does not depend on their wording, and the licence of Anki's English interface messages is not clear from its repository. The layout and the `More information` link to Anki's public manual stay. Supersedes the wording of R399, R531 and R976; `specs/render/display-transform.md` D10, D11.
 - Antoine (2026-11-21): unsigned Swift package tests may run on GitHub's hosted macOS runner; the Docker-only rule stays for everything else in the cloud. The other exception is the unsigned Core XCFramework build on that runner (2026-11-19, `tiers.md`).
 
+## iCloud retirement
+
 - Antoine (2026-11-27): retire iCloud from Meguri on macOS, iOS and iPadOS, including Debug and development identities. This supersedes the pause, two-service availability and all requirements that iCloud remain available. Meguri Sync is the only enabled sync service, with Off retained. Upgrade locally: preserve the local collection, retire iCloud selections and interrupted iCloud handoffs to Off, retain steady Meguri Sync config/credentials/bindings/pending work, and never contact Apple or delete remote data to retire state. A pending credential-removal request retires its connection reference so it cannot be reused. Keep the hidden frozen Anki server implementation and tests. Account & Sync keeps its native form, sign-in, setup, automatic sync, status and troubleshooting; remove only the retired choices/screens. CloudKit-only specs and verification requirements are historical, retired requirements.
+
+## Home Screen widget
 
 - Claude (coordinator), 2026-11-30, under Antoine's delegation of spec and design decisions and his request that day for one full-width Home Screen widget ("Implement A"): the first widget is the medium family only, in layout A (heatmap and current streak), and it reads an app-written interim file, `widget-activity.json`, instead of the core-built snapshot of KTD16 and U100, which is not built yet. KTD16's invariants hold: the widget never links the core and reads only the App Group file. Reason: U100 is a large core unit built for the add-on colour ramp that Home no longer uses; the app already has the Home scope's read and its change events. The core snapshot stays the target for the other families. Rules: `specs/stats/widget-families.md` F0, the note at the top of `specs/stats/widget-snapshot.md`; plan `docs/plans/2026-11-30-2052-feat-home-screen-streak-widget-plan.md`.

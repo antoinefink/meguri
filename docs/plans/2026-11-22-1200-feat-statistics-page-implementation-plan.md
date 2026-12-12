@@ -5,7 +5,7 @@ Decisions: `docs/design/decisions.md`, the four 2026-11-22 rows `stats.overview`
 Specs: `stats/statistics-page` (behaviour), `stats/history-reads` (the new core reads), the "Changed 2026-11-22 (round 11)" lines in `stats/graph-presentation` (P24), `stats/graphs-common`, `stats/graphs-revlog`, `stats/graphs-cards`, `stats/browse-queries` (Q9), `stats/studied-today`, `stats/activity-heatmap`, `stats/pdf-export` and `search/filter-tokens`; layout `docs/design/native-interface-contract.md` N25; screen contract `stats.overview`.
 Parent plan: `docs/plans/2026-10-12-1926-feat-meguri-anki-compatible-apple-app-plan.md`. Its units U98, U99, U101, U103 and U104 are reused below with their specs in force; U225, U226, U230, U231 and U236 are superseded by this plan's Swift units (§5).
 
-**Gate.** Every new spec line of §8, including the round 11 lines in `stats/graphs-common` (G3, G5, G7, G8.3, G10), is `Approved 2026-11-22 (R1357)`: the coordinator approved them under Antoine's permission of 2026-11-20 to update specs, after the independent reviews (`docs/process/review-log/statistics-round11-20261122.md`; PR #121, `docs/process/review-log/stats-spec-approval-20261122.md`). Every unit may start once the units it needs have landed (§4). **now** marks the units that could start before that approval.
+**Gate.** Every new spec line of §8, including the round 11 lines in `stats/graphs-common` (G3, G5, G7, G8.3, G10), is `Approved 2026-11-22 (R1357)`: the coordinator approved them under Antoine's permission of 2026-11-20 to update specs, after the independent reviews (`docs/process/review-log/2026-11/22/statistics-round11-20261122.md`; PR #121, `docs/process/review-log/2026-11/22/stats-spec-approval-20261122.md`). Every unit may start once the units it needs have landed (§4). **now** marks the units that could start before that approval.
 
 ## 1. What already exists (master, 2026-11-22)
 
@@ -139,7 +139,7 @@ Units: U225, U226, U230 and U231 of the parent plan are superseded by U293 to U3
 1. **Product Contract ids for the new speed rows** (§3). Done 2026-11-22: R2067 to R2079 in the Performance area, after R1841; the catalog cases are U104's (core) and U296's (app), as §3 says.
 2. **Two of the design page's words** (its name for the page's parts and for one of them) are refused by the repository's private-token scan, so the specs say "sections" and "Answering". The app's strings face the same scan. Recommendation: keep "Sections" ("View › Go to Section") and "Answering", and show Antoine the two names in U296's first screenshot.
 3. **`browser/workspace` V15** said a heatmap day's Studied On token uses the heatmap day (B4) bounds, while `stats/activity-heatmap` AH3 uses Anki's day (B3). Resolved 2026-11-22 in PR #121: V15 follows AH3 (B3), as the page's day items do (Q9).
-4. **Spec lines of §8**: approved 2026-11-22 by the coordinator under Antoine's permission of 2026-11-20, after the reviews (PR #121, `docs/process/review-log/stats-spec-approval-20261122.md`).
+4. **Spec lines of §8**: approved 2026-11-22 by the coordinator under Antoine's permission of 2026-11-20, after the reviews (PR #121, `docs/process/review-log/2026-11/22/stats-spec-approval-20261122.md`).
 5. **milestones.yaml and the parent plan's notes** (§5): done 2026-11-22.
 
 ## 8. Spec lines approved 2026-11-22

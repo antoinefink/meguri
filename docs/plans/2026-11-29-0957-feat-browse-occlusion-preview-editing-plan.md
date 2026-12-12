@@ -159,7 +159,7 @@ U1 records the decision first. U2 and U3 change shared editor code with unit tes
 
 - **Goal:** prove the flow in the built Meguri Dev app and capture evidence.
 - **Requirements:** R1–R10, R12.
-- **Files:** `app/MeguriUITests/MacBrowseOcclusionTests.swift` (new), `docs/process/review-log/browse-occlusion-preview-20261129.md` (new), `docs/process/verification-status.md`.
+- **Files:** `app/MeguriUITests/MacBrowseOcclusionTests.swift` (new), `docs/process/review-log/2026-11/29/browse-occlusion-preview-20261129.md` (new), `docs/process/verification-status.md`.
 - **Approach:** add an IO note through Add (reuse `IOAddEditUITests` helpers or copy their minimal steps), open Browse, select it, and drive the pencil. Attach window screenshots (`.keepAlways`) in light and dark for viewing and editing states.
 - **Test scenarios:**
   - Row selected: preview shows the card, pencil off, `editor.fields` and `browse.inspector.tags` visible, no `io.maskEditor.toggle`.
