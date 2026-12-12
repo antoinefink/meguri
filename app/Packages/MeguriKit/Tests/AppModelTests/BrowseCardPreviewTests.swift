@@ -65,6 +65,8 @@ import AppKit
                 sendPreviewClick(page, context: context, serial: serial, fields: fields)
                 #expect(preview.side == .question)
             }
+            // Cached focus can outlive the presentation during WebKit recovery.
+            pair.onInteraction?("focus", ["editable": true])
             // While another render is held, even an otherwise valid click on
             // the old current page cannot change the pending card's side.
             preview.render = { id in try await pending.wait(); return Self.payload(id) }
@@ -80,6 +82,7 @@ import AppKit
             #expect(preview.side == .question, "old page and update cannot flip the new card")
             let current = pair.current
             let front = try #require(current.hostReports.context)
+            #expect(preview.editing)
             sendPreviewClick(current, context: front, serial: 1)
             try await shown(preview, card: 8, side: .answer)
             sendPreviewClick(current, context: front, serial: 2)

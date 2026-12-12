@@ -145,7 +145,7 @@ public final class BrowseCardPreview {
     /// flipping from a native recognizer would also cancel their playback.
     private func receive(page: CardPage, event: CardHostEvent) {
         guard let pair, page === pair.current, page.presented,
-              !failed, showing == 0, !editing, card == requestedCard,
+              !failed, showing == 0, card == requestedCard,
               case .input(let context, let input) = event,
               context.visibility == .presented, context == page.hostReports.context,
               context.update == page.update, context.update.card == card,
