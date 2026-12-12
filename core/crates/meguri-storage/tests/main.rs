@@ -69,6 +69,10 @@ pub mod media_sync_storage;
 pub mod media_trash;
 #[path = "newcloud_read_rows.rs"]
 pub mod newcloud_read_rows;
+#[path = "normal_stage.rs"]
+pub mod normal_stage;
+#[path = "normal_stage_copy_measurement.rs"]
+pub mod normal_stage_copy_measurement;
 #[cfg(feature = "test-hooks")]
 #[path = "noop_writes.rs"]
 pub mod noop_writes;

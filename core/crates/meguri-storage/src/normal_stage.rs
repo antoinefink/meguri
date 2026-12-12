@@ -137,17 +137,24 @@ fn get(conn: &Connection, prefix: &str, table: Table, key: &RowKey) -> Result<Op
         .query_row(params_from_iter(key.cells()), |r| rows::row_image(r, table))
         .optional()?)
 }
-fn save(conn: &Connection, prefix: &str, table: Table, image: &[Cell]) -> Result<(), StorageError> {
-    if image.len() != table.columns().len() {
-        return Err(bad("stage row width"));
-    }
-    let binds = vec!["?"; image.len()].join(",");
-    conn.prepare_cached(&format!(
+fn save_sql(prefix: &str, table: Table) -> String {
+    let binds = vec!["?"; table.columns().len()].join(",");
+    format!(
         "INSERT OR REPLACE INTO {prefix}{} ({}) VALUES ({binds})",
         table.name(),
         columns(table)
-    ))?
-    .execute(params_from_iter(image))?;
+    )
+}
+fn check_width(table: Table, image: &[Cell]) -> Result<(), StorageError> {
+    if image.len() != table.columns().len() {
+        return Err(bad("stage row width"));
+    }
+    Ok(())
+}
+fn save(conn: &Connection, prefix: &str, table: Table, image: &[Cell]) -> Result<(), StorageError> {
+    check_width(table, image)?;
+    conn.prepare_cached(&save_sql(prefix, table))?
+        .execute(params_from_iter(image))?;
     Ok(())
 }
 
@@ -263,14 +270,19 @@ impl NormalStage {
         if images.len() > PAGE {
             return Err(bad("snapshot page size"));
         }
-        self.conn.execute_batch("BEGIN")?;
-        let result = images.iter().try_for_each(|r| save(&self.conn, "", table, r));
-        if result.is_ok() {
-            self.conn.execute_batch("COMMIT")?;
-        } else {
-            let _ = self.conn.execute_batch("ROLLBACK");
+        let tx = self.conn.unchecked_transaction()?;
+        if let Some(first) = images.first() {
+            // Preserve width validation before SQL preparation, including for
+            // the first row. Later failures roll back the entire page.
+            check_width(table, first)?;
+            let mut stmt = tx.prepare_cached(&save_sql("", table))?;
+            for image in images {
+                check_width(table, image)?;
+                stmt.execute(params_from_iter(image))?;
+            }
         }
-        result
+        tx.commit()?;
+        Ok(())
     }
     pub fn pending_graves(
         &self,
