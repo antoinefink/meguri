@@ -236,10 +236,8 @@ impl Chunks {
     }
 }
 
-// Self-contained measurement: this entire module can also be appended to the
-// parent outgoing.rs. It uses only pre-existing production APIs.
 #[cfg(test)]
-mod measurement {
+mod synthetic_tests {
     #[test]
     fn synthetic_normal_outbound_chunks() {
         use super::Chunks;
@@ -252,7 +250,6 @@ mod measurement {
             Cell, RowKey, Table,
             normal_stage::{Namespace, NormalStage, PAGE},
         };
-        use meguri_testkit::wallclock::Stopwatch;
 
         const ROWS: i64 = 4000;
         let dir = tempfile::tempdir().unwrap();
@@ -287,14 +284,10 @@ mod measurement {
             (1..=ROWS).map(CardId).collect(),
         );
         let mut chunks = Chunks::new();
-        let mut elapsed = std::time::Duration::ZERO;
         let mut requests = 0;
         let mut total = 0;
         loop {
-            // Only generation (reads, sent bookkeeping and encoding) is timed.
-            let started = Stopwatch::start();
             let (body, count, done) = chunks.next(&stage, Usn(5)).unwrap();
-            elapsed += started.elapsed();
             requests += 1;
             total += count;
             let expected = expected.next_chunk();
@@ -330,6 +323,5 @@ mod measurement {
         }
         assert_eq!(total, (3 * ROWS) as u64);
         assert_eq!(requests, 49); // Exact multiples retain the final empty request.
-        eprintln!("normal outbound: {total} rows, {requests} requests, generation {elapsed:?}");
     }
 }

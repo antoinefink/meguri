@@ -1,9 +1,6 @@
-//! Synthetic H10.1 layout checks. This file and its module declaration can
-//! be applied unchanged to the parent implementation for the same measurement.
+//! Synthetic H10.1 layout checks.
 
 use std::collections::{BTreeMap, HashSet};
-
-use meguri_testkit::wallclock::Stopwatch;
 
 use super::{DeckEntry, DeckId, Scope, layout};
 
@@ -143,7 +140,7 @@ fn h10_1_layout_matches_simple_definition_for_damaged_and_unicode_trees() {
 }
 
 #[test]
-fn h10_1_layout_wide_tree_measurement() {
+fn h10_1_layout_wide_tree() {
     const ROWS: usize = 4096;
     let mut decks = Vec::with_capacity(ROWS * 4);
     let mut expected_rows = Vec::with_capacity(ROWS);
@@ -166,17 +163,11 @@ fn h10_1_layout_wide_tree_measurement() {
         }
         expected_rows.push((DeckId(id), false));
     }
-    // Only layout is timed; fixture construction and assertions are outside it.
-    let started = Stopwatch::start();
     let actual = layout(&Scope::Collection, &decks);
-    let elapsed = started.elapsed();
     assert_eq!(actual, (expected_rows, expected_members));
-    eprintln!("H10.1 collection: {ROWS} rows, {} decks, {elapsed:?}", decks.len());
 
     let id = (ROWS / 2 * 4 + 1) as i64;
-    let started = Stopwatch::start();
     let actual = layout(&Scope::Deck(DeckId(id)), &decks);
-    let elapsed = started.elapsed();
     assert_eq!(
         actual,
         (
@@ -184,17 +175,13 @@ fn h10_1_layout_wide_tree_measurement() {
             BTreeMap::from([(id, 0), (id + 1, 1), (id + 2, 1)]),
         )
     );
-    eprintln!("H10.1 individual deck: {} decks, {elapsed:?}", decks.len());
 
-    let started = Stopwatch::start();
     let actual = layout(&Scope::Deck(DeckId(id + 2)), &decks);
-    let elapsed = started.elapsed();
     assert_eq!(actual, (vec![(DeckId(id + 2), true)], BTreeMap::from([(id + 2, 0)])));
-    eprintln!("H10.1 leaf deck: {} decks, {elapsed:?}", decks.len());
 }
 
 #[test]
-fn h10_1_layout_deep_chain_measurement() {
+fn h10_1_layout_deep_chain() {
     const DEPTH: i64 = 1024;
     let mut decks = Vec::new();
     let mut name = String::from("a");
@@ -220,11 +207,7 @@ fn h10_1_layout_deep_chain_measurement() {
         ),
     ];
     for (scope, expected_rows, expected_members) in cases {
-        // Only layout is timed, for the same parent/current comparison.
-        let started = Stopwatch::start();
         let actual = layout(&scope, &decks);
-        let elapsed = started.elapsed();
         assert_eq!(actual, (expected_rows, expected_members), "scope {scope:?}");
-        eprintln!("H10.1 deep chain: {DEPTH} levels, {scope:?}, {elapsed:?}");
     }
 }
