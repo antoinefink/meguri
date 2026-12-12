@@ -762,34 +762,11 @@ pub trait ReadRows: sealed::Connected {
         })?.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// A page of the ids of the deck's cards (`did` or `odid`, so its cards
-    /// held in a filtered deck too) whose stability reads as NULL the way
-    /// `search/card-extractors` X4 reads `s`, ascending from after `after`,
-    /// at most `limit`: Change Deck's memory-state set (`browser/bulk-actions`
-    /// B7.2 step 4). It needs the search crate's `meguri_card_f32`, which
-    /// every engine connection registers (C5).
-    fn deck_cards_without_stability(
-        &self,
-        id: DeckId,
-        after: Option<CardId>,
-        limit: usize,
-    ) -> Result<Vec<CardId>, StorageError> {
-        // The first page has no lower bound: a card id of `i64::MIN` is read.
-        let after = after.map(|card| card.0);
-        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        Ok(self
-            .connection()
-            .prepare_cached(
-                // `odid != 0` lets SQLite use the partial `idx_cards_odid`.
-                "SELECT id FROM cards WHERE (did = ?1 OR (odid = ?1 AND odid != 0)) \
-                 AND meguri_card_f32(data, 's') IS NULL AND (?2 IS NULL OR id > ?2) ORDER BY id LIMIT ?3",
-            )?
-            .query_map(rusqlite::params![id.0, after, limit], |row| row.get::<_, i64>(0).map(CardId))?
-            .collect::<rusqlite::Result<Vec<_>>>()?)
-    }
-
     /// Stream Change Deck's memory-state membership (B7.2, X4) in one
-    /// statement, without ordering or an id bound. The synchronous callback
+    /// statement: `did` is the current deck, non-zero `odid` the home deck
+    /// while held in a filtered deck. Requires the search crate's
+    /// `meguri_card_f32` initializer on every engine connection (C5).
+    /// There is no ordering or id bound. The synchronous callback
     /// may stop the scan with its own error; no progress handler is installed.
     /// Callers that need sorted ids must collect them into an ordered set.
     fn visit_deck_cards_without_stability<E: From<StorageError>>(

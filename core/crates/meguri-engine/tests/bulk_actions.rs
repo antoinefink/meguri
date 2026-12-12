@@ -103,12 +103,17 @@ fn data_text(c: &Collection, id: CardId) -> String {
 /// One raw statement on the writer, outside any op (a `data` text no
 /// typed write produces).
 fn raw_sql(h: &Harness, sql: String) {
+    raw_sql_params(h, &sql, Vec::new());
+}
+
+fn raw_sql_params(h: &Harness, sql: &str, params: Vec<SqlValue>) {
+    let sql = sql.to_owned();
     h.collection
         .submit_maintenance(
             meguri_engine::executor::catalog::ANALYZE,
             Duration::from_millis(10),
             move |w| {
-                w.execute_raw(&sql, &[])?;
+                w.execute_raw(&sql, &params)?;
                 Ok(())
             },
         )
@@ -876,6 +881,25 @@ fn b7_2_the_set_reads_the_lowest_card_id() {
 }
 
 #[derive(Default)]
+struct PlanningReports(Mutex<Vec<(u64, Option<u64>)>>);
+
+impl ProgressListener for PlanningReports {
+    fn on_progress(&self, progress: &Progress) {
+        if progress.phase == ProgressPhase::Planning {
+            self.0.lock().unwrap().push((progress.completed, progress.total));
+        }
+    }
+}
+
+fn planning_progress() -> (ProgressSink, Arc<PlanningReports>) {
+    static NOW: AtomicU64 = AtomicU64::new(0);
+    let progress = ProgressSink::with_clock(|| Duration::from_secs(NOW.fetch_add(1, Ordering::SeqCst)));
+    let listener = Arc::new(PlanningReports::default());
+    progress.set_listener(listener.clone());
+    (progress, listener)
+}
+
+#[derive(Default)]
 struct MembershipTrace {
     reads: Vec<Arc<MembershipRead>>,
     cancel_after: Option<(usize, Arc<CancelToken>)>,
@@ -883,6 +907,7 @@ struct MembershipTrace {
 
 struct MembershipRead {
     sql: String,
+    read_only: bool,
     rows: AtomicUsize,
     cancel_after: Option<(usize, Arc<CancelToken>)>,
 }
@@ -893,11 +918,12 @@ struct MembershipRead {
 /// counter, so clearing observations cannot invalidate a callback's counter;
 /// no callback borrows the test's stack or initializer.
 fn membership_trace(state: &Arc<Mutex<MembershipTrace>>) -> meguri_storage::Initializers {
-    use meguri_storage::rusqlite::{Error, ffi};
+    use meguri_storage::rusqlite::{Error, MAIN_DB, ffi};
     use std::ffi::{CStr, c_int, c_uint, c_void};
 
     struct Context {
         state: Arc<Mutex<MembershipTrace>>,
+        read_only: bool,
         active: Option<(*mut c_void, Arc<MembershipRead>)>,
     }
 
@@ -927,6 +953,7 @@ fn membership_trace(state: &Arc<Mutex<MembershipTrace>>) -> meguri_storage::Init
             {
                 let read = Arc::new(MembershipRead {
                     sql: sql.into_owned(),
+                    read_only: context.read_only,
                     rows: AtomicUsize::new(0),
                     cancel_after: state.cancel_after.clone(),
                 });
@@ -953,8 +980,10 @@ fn membership_trace(state: &Arc<Mutex<MembershipTrace>>) -> meguri_storage::Init
     let capture = Arc::clone(state);
     let mut init = meguri_storage::Initializers::new();
     init.register(move |conn| {
+        let read_only = conn.is_readonly(MAIN_DB)?;
         let context = Box::into_raw(Box::new(Context {
             state: Arc::clone(&capture),
+            read_only,
             active: None,
         }));
         let result = unsafe {
@@ -1011,8 +1040,16 @@ fn b7_2_stateless_membership_streams_once_per_phase_and_cancels_in_batches() {
         ids
     });
     // An imported minimum id and malformed data still belong to the X4 set.
-    raw_sql(&w.h, format!("UPDATE revlog SET cid = {} WHERE cid = {}", i64::MIN, ids[0].0));
-    raw_sql(&w.h, format!("UPDATE cards SET id = {} WHERE id = {}", i64::MIN, ids[0].0));
+    raw_sql_params(
+        &w.h,
+        "UPDATE revlog SET cid = ?1 WHERE cid = ?2",
+        vec![SqlValue::Integer(i64::MIN), SqlValue::Integer(ids[0].0)],
+    );
+    raw_sql_params(
+        &w.h,
+        "UPDATE cards SET id = ?1 WHERE id = ?2",
+        vec![SqlValue::Integer(i64::MIN), SqlValue::Integer(ids[0].0)],
+    );
     for (id, data) in [
         (CardId(i64::MIN), "not json"),
         (ids[1], r#"{"d":4}"#),
@@ -1021,7 +1058,11 @@ fn b7_2_stateless_membership_streams_once_per_phase_and_cancels_in_batches() {
         (ids[4], r#"{"s":"3"}"#),
         (ids[3_001], r#"{"s":3}"#),
     ] {
-        raw_sql(&w.h, format!("UPDATE cards SET data = '{data}' WHERE id = {}", id.0));
+        raw_sql_params(
+            &w.h,
+            "UPDATE cards SET data = ?1 WHERE id = ?2",
+            vec![SqlValue::Text(data.into()), SqlValue::Integer(id.0)],
+        );
     }
     set_fsrs(&w.h.collection, true);
     w.h.collection.clear_undo(meguri_engine::ClearCause::CheckDatabase).unwrap();
@@ -1058,6 +1099,7 @@ fn b7_2_stateless_membership_streams_once_per_phase_and_cancels_in_batches() {
     let before = dump(c);
     for boundary in [1_000, 2_000, 3_000] {
         let cancel = CancelToken::new();
+        let (progress, listener) = planning_progress();
         {
             let mut state = state.lock().unwrap();
             state.reads.clear();
@@ -1068,12 +1110,19 @@ fn b7_2_stateless_membership_streams_once_per_phase_and_cancels_in_batches() {
             &CardTarget::Cards(vec![moved]),
             &DeckTarget::Deck(w.target),
             cancel,
-            ProgressSink::new(),
+            progress,
         );
         assert_eq!(result.unwrap_err(), EngineError::Cancelled, "boundary {boundary}");
+        let reports = listener.0.lock().unwrap().clone();
+        assert!(reports.contains(&(0, Some(1))), "listed-card total at boundary {boundary}: {reports:?}");
+        assert!(
+            reports.iter().all(|(_, total)| total.is_none_or(|total| total <= 1)),
+            "no expanded work total before cancellation at boundary {boundary}: {reports:?}"
+        );
         {
             let state = state.lock().unwrap();
             assert_eq!(state.reads.len(), 1, "no writer membership query on cancellation");
+            assert!(state.reads[0].read_only, "only the reader scans on cancellation");
             assert_eq!(
                 state.reads[0].rows.load(Ordering::SeqCst),
                 boundary,
@@ -1095,6 +1144,11 @@ fn b7_2_stateless_membership_streams_once_per_phase_and_cancels_in_batches() {
     {
         let state = state.lock().unwrap();
         assert_eq!(state.reads.len(), 2, "exactly one membership SELECT per phase");
+        assert_eq!(
+            state.reads.iter().map(|read| read.read_only).collect::<Vec<_>>(),
+            [true, false],
+            "the snapshot reader scans before the writer"
+        );
         for read in &state.reads {
             assert_eq!(read.rows.load(Ordering::SeqCst), expected.len(), "both phases read every member once");
             let sql = &read.sql;
@@ -1117,14 +1171,6 @@ fn b7_2_stateless_membership_streams_once_per_phase_and_cancels_in_batches() {
 /// listed cards, then the set, and the last report is the whole.
 #[test]
 fn b7_2_progress_covers_the_memory_pass() {
-    struct Listener(Mutex<Vec<(u64, Option<u64>)>>);
-    impl ProgressListener for Listener {
-        fn on_progress(&self, progress: &Progress) {
-            if progress.phase == ProgressPhase::Planning {
-                self.0.lock().unwrap().push((progress.completed, progress.total));
-            }
-        }
-    }
     let w = world();
     let c = &w.h.collection;
     let now = common::NOW_MS;
@@ -1144,10 +1190,7 @@ fn b7_2_progress_covers_the_memory_pass() {
             .collect()
     });
     set_fsrs(c, true);
-    static NOW: AtomicU64 = AtomicU64::new(0);
-    let progress = ProgressSink::with_clock(|| Duration::from_secs(NOW.fetch_add(1, Ordering::SeqCst)));
-    let listener = Arc::new(Listener(Mutex::new(Vec::new())));
-    progress.set_listener(listener.clone());
+    let (progress, listener) = planning_progress();
     let done = change_deck::run(
         c,
         &CardTarget::Cards(ids[..1].to_vec()),

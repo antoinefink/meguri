@@ -35,6 +35,30 @@ The commit hooks and static checks cover privacy and provenance. The PR
 carries the Linux similarity result. The [shared Rust batch gate](../../../verification/gates.md#rust-performance-batch)
 failed on December 12. Unit acceptance remains open.
 
+## Hosted review follow-up
+
+On `05265fca6`, [review feedback](https://github.com/antoinefink/meguri/pull/332#pullrequestreview-6315294417)
+identified two gaps in the regression test. A count of two queries did
+not say which connection ran them. The last cancellation could also pass
+at a later check after the full scan. The test now records the connection
+role at initialization, verifies reader then writer and uses a stepped
+clock to check that cancellation precedes the expanded planning total.
+Fixture updates use bound values. The obsolete paged reader had no
+remaining callers and was removed. The streaming query is unchanged.
+
+The independent Browse reviewer checked the assertions, query removal
+and final API correction. The independent source reviewer approved the
+complete fixer record `s-20261212T204320Z-25cadd12` as public operational
+metadata. The coordinator verified SHA-256
+`5fa52a2c941dde7f2e2405d4999bb12b3e65d69ecf3772fcdbfecadcd10a1257`.
+
+- `core-test/20261212T204550Z-47372` found a missing import in the test.
+  The revised export `cleanroom/20261212T204654Z-48028` uses
+  `MAIN_DB` from the pinned SQLite binding.
+- `core-test/20261212T204735Z-48478` passed all 26 selected bulk action
+  cases. `core-lint/20261212T204918Z-49323` passed all three checks.
+- These focused results postdate the batch and leave its verdict unchanged.
+
 ## Batch record
 
 The independent source reviewer read each complete revised file below
