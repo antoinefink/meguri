@@ -24,6 +24,46 @@ extension FieldEditorTests {
     private static let deck = DeckNameEntry(id: 9, fullName: "Languages::Daily", filtered: false)
 
     #if os(macOS)
+    @Test func browseSuccessorReportsEqualIntrinsicHeightOnLoad() async throws {
+        let type = Self.form(["Prompt", "Meaning", "Source"])
+        let drafts = try [["first", "second", ""], ["third", "fourth", ""]].map { values in
+            let draft = try NoteEditorDraft(generation: 1, notetype: type, deck: Self.deck, values: values)
+            draft.hiddenFields = [2]
+            return draft
+        }
+        let host = try FieldEditorHost(draft: drafts[0], isCurrent: { true })
+        host.browsing = true
+        defer { host.shutDown() }
+        let window = EditorFormTestWindow(contentRect: CGRect(x: -30_000, y: -30_000, width: 500, height: 700),
+                                          styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host.webView
+        defer { window.contentView = nil; window.close() }
+        try await host.start()
+        // Let the persistent observer finish its first delivery before switching;
+        // otherwise that delivery could accidentally supply the successor's height.
+        let height = try #require(try await host.webView.callAsyncJavaScript("""
+            await new Promise((resolve, reject) => {
+                const timeout = setTimeout(() => reject(new Error('Layout did not settle')), 2000);
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    clearTimeout(timeout); resolve();
+                }));
+            });
+            return Math.ceil(document.body.getBoundingClientRect().height);
+            """, contentWorld: .page) as? Double)
+        try #require(height > 0 && height < 700)
+        try #require(host.contentHeight == height)
+
+        let next = try #require(host.successor(for: drafts[1], isCurrent: { true }) as? FieldEditorHost)
+        defer { next.shutDown() }
+        try #require(next.webView === host.webView)
+        try await next.start()
+        let heightOnLoad = next.contentHeight
+        #expect(try await next.webView.callAsyncJavaScript(
+            "return Math.ceil(document.body.getBoundingClientRect().height);", contentWorld: .page) as? Double == height)
+        #expect(heightOnLoad == height)
+    }
+
     @Test(arguments: [false, true])
     func manyFieldMacFormOpensAtTheSizedViewport(_ editing: Bool) async throws {
         let type = Self.form((0..<24).map { "Field \($0)" })
