@@ -32,7 +32,7 @@ import AppKit
             #expect(actions.isEmpty)
             for side in [CardRenderSide.question, .answer] {
                 let page = pair.current
-                let context = try #require(page.hostReports.context)
+                let context = try await presentedContext(page)
                 let update = page.update
                 // Exercise the page's actual replay bridge, then deliver the
                 // observer's post-handler facts through native schema admission.
@@ -54,7 +54,7 @@ import AppKit
         try await withSettledA(holds: [pending]) { preview in
             let pair = try #require(preview.pair)
             let page = pair.current
-            let context = try #require(page.hostReports.context)
+            let context = try await presentedContext(page)
             var serial: UInt64 = 0
             for fields: [String: Any] in [
                 ["exempt": true], ["selection": true], ["defaultPrevented": true],
@@ -81,21 +81,29 @@ import AppKit
             sendPreviewClick(page, context: context, serial: serial)
             #expect(preview.side == .question, "old page and update cannot flip the new card")
             let current = pair.current
-            let front = try #require(current.hostReports.context)
+            let front = try await presentedContext(current)
             #expect(preview.editing)
             sendPreviewClick(current, context: front, serial: 1)
             try await shown(preview, card: 8, side: .answer)
             sendPreviewClick(current, context: front, serial: 2)
             #expect(preview.side == .answer, "the preceding side cannot flip the presented answer")
-            let back = try #require(current.hostReports.context)
+            let back = try await presentedContext(current)
             sendPreviewClick(current, context: back, serial: 1)
             try await shown(preview, card: 8, side: .question)
-            preview.clear()
             let clearedPage = pair.current
-            let clearedContext = try #require(clearedPage.hostReports.context)
+            let clearedContext = try await presentedContext(clearedPage)
+            preview.clear()
             sendPreviewClick(clearedPage, context: clearedContext, serial: 1)
             #expect(preview.card == nil && preview.side == .question && !preview.hasRequestedCard)
         }
+    }
+
+    private func presentedContext(_ page: CardPage) async throws -> CardHostContext {
+        try await until {
+            guard let update = page.update, let context = page.hostReports.context else { return false }
+            return context.update == update && context.visibility == .presented
+        }
+        return try #require(page.hostReports.context)
     }
 
     /// Deterministic reports use the same decoder, revision and serial gate
