@@ -12,6 +12,7 @@
     const bridge = window.webkit.messageHandlers.meguriEditor;
     const envelope = (type, payload = {}) => ({type, loadId, seq: ++seq, ...payload});
     const emit = (type, payload) => bridge.postMessage(envelope(type, payload));
+    const browseContentHeight = () => Math.ceil(document.body.getBoundingClientRect().height);
     const parse = html => {
         // Template contents are inert; CSP additionally refuses page scripts,
         // handler attributes, frames, links and all resource requests.
@@ -748,6 +749,9 @@
             if (Object.hasOwn(message.options, "occlusionForm")) configureOcclusionForm(message.options.occlusionForm);
             held = false; container.inert = false;
             focus(fields.find(field => field.ord === message.focus));
+            // A successor host needs its own height even when the reused page's
+            // size is unchanged and ResizeObserver has nothing to report.
+            if (browsing) await emit("contentHeight", {height: browseContentHeight()});
             await emit("loaded");
             return {loadId};
         }
@@ -902,7 +906,7 @@
     }
     new ResizeObserver(() => {
         if (occlusionForm) { reportFormLayout(); return; }
-        if (loadId) void emit("contentHeight", {height: browsing ? Math.ceil(document.body.getBoundingClientRect().height)
+        if (loadId) void emit("contentHeight", {height: browsing ? browseContentHeight()
             : document.documentElement.scrollHeight});
     }).observe(document.body);
     void bridge.postMessage({type: "ready", protocol});
