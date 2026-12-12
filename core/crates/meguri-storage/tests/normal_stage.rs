@@ -159,3 +159,63 @@ fn empty_pages_keep_transaction_behavior_and_single_saves_keep_namespaces() {
         assert_eq!(stage.get(ns, Table::Config, &RowKey::text("same")).unwrap(), Some(last));
     }
 }
+
+#[test]
+fn sent_batch_rolls_back_partial_writes_and_allows_reuse() {
+    let dir = tempfile::tempdir().unwrap();
+    let stage = NormalStage::create(&dir.path().join("collection.anki2")).unwrap();
+    let original = config("existing", 1);
+    stage.store(Namespace::Sent, Table::Config, &original).unwrap();
+    let grave = vec![Cell::Integer(9), Cell::Integer(1), Cell::Integer(-1)];
+    // Both width and SQLite failures happen after a replacement and an insert.
+    for malformed in [Vec::new(), vec![Cell::Null, Cell::Integer(1), Cell::Integer(-1)]] {
+        let result = (|| {
+            let mut sent = stage.sent_batch();
+            sent.store(Table::Config, &config("existing", 2))?;
+            sent.store(Table::Graves, &grave)?;
+            sent.store(Table::Graves, &malformed)?;
+            sent.commit()
+        })();
+        assert!(result.is_err());
+        assert_eq!(
+            stage.page(Namespace::Sent, Table::Config, None, false).unwrap(),
+            std::slice::from_ref(&original)
+        );
+        assert!(stage.page(Namespace::Sent, Table::Graves, None, false).unwrap().is_empty());
+    }
+    let replacement = config("existing", 3);
+    let mut sent = stage.sent_batch();
+    sent.store(Table::Config, &replacement).unwrap();
+    sent.store(Table::Graves, &grave).unwrap();
+    sent.commit().unwrap();
+    assert_eq!(stage.page(Namespace::Sent, Table::Config, None, false).unwrap(), [replacement]);
+    assert_eq!(stage.page(Namespace::Sent, Table::Graves, None, false).unwrap(), [grave]);
+    assert!(view(&stage).is_empty());
+    assert!(stage.page(Namespace::Incoming, Table::Config, None, false).unwrap().is_empty());
+}
+
+#[test]
+fn sent_batch_drop_rolls_back_and_empty_batch_opens_no_transaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let stage = NormalStage::create(&dir.path().join("collection.anki2")).unwrap();
+    {
+        let mut sent = stage.sent_batch();
+        sent.store(Table::Config, &config("discarded", 1)).unwrap();
+        // An empty batch can finish inside an active batch without attempting BEGIN.
+        stage.sent_batch().commit().unwrap();
+        let mut nested = stage.sent_batch();
+        assert!(nested.store(Table::Config, &config("nested", 2)).is_err());
+    }
+    assert!(stage.page(Namespace::Sent, Table::Config, None, false).unwrap().is_empty());
+    let images = [
+        config("blob", 3),
+        vec![Cell::text("text"), Cell::Integer(-1), Cell::Integer(42), Cell::text("{ \"n\": 1 }")],
+    ];
+    let mut sent = stage.sent_batch();
+    for image in &images {
+        stage.store(Namespace::View, Table::Config, image).unwrap();
+        sent.store(Table::Config, image).unwrap();
+    }
+    sent.commit().unwrap();
+    assert_eq!(stage.page(Namespace::Sent, Table::Config, None, false).unwrap(), view(&stage));
+}

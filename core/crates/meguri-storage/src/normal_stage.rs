@@ -10,7 +10,7 @@ use meguri_model::{
     time::EpochSecs,
     usn::Usn,
 };
-use rusqlite::{Connection, params_from_iter};
+use rusqlite::{Connection, Transaction, params_from_iter};
 use std::path::{Path, PathBuf};
 
 pub const PAGE: usize = 250;
@@ -212,6 +212,27 @@ pub struct NormalStage {
     conn: Connection,
     path: PathBuf,
 }
+
+/// Synchronous sent-image batch on the scratch database only. The first store
+/// begins a transaction; dropping without committing rolls back every store.
+pub struct SentBatch<'a> {
+    conn: &'a Connection,
+    tx: Option<Transaction<'a>>,
+}
+impl SentBatch<'_> {
+    pub fn store(&mut self, table: Table, image: &[Cell]) -> Result<(), StorageError> {
+        if self.tx.is_none() {
+            self.tx = Some(self.conn.unchecked_transaction()?);
+        }
+        save(self.conn, Namespace::Sent.prefix(), table, image)
+    }
+    pub fn commit(self) -> Result<(), StorageError> {
+        if let Some(tx) = self.tx {
+            tx.commit()?;
+        }
+        Ok(())
+    }
+}
 impl crate::paging::sealed::Connected for NormalStage {
     fn connection(&self) -> &Connection {
         &self.conn
@@ -323,6 +344,11 @@ impl NormalStage {
     }
     pub fn store(&self, ns: Namespace, table: Table, image: &[Cell]) -> Result<(), StorageError> {
         save(&self.conn, ns.prefix(), table, image)
+    }
+    /// Keep this scope within one outgoing chunk, graves batch or metadata page,
+    /// and finish it before network work. Empty batches open no transaction.
+    pub fn sent_batch(&self) -> SentBatch<'_> {
+        SentBatch { conn: &self.conn, tx: None }
     }
     /// Independent of M's acceptance: one effective incoming payload and a
     /// maximum comparison scalar per key, continued across all chunks (H6).
