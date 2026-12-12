@@ -499,13 +499,54 @@ fn normal_no_changes_and_media_no_reset_preserve_provider_bytes() {
     let result = r::complete(&host, &task);
     assert_eq!(evidence(&task), vec![meguri_engine::progress::RoutineSyncMilestone::CollectionStarted]);
     assert_eq!(result.collection.as_ref().unwrap().state, MeguriCollectionState::NoChanges); normal.assert_done();
+    let store = host.media().unwrap().store().clone();
+    store.ensure_static_media("clean.txt", b"generated clean media").unwrap();
+    let entry = store.sync_entry("clean.txt").unwrap().unwrap();
+    assert!(store.acknowledge(&entry.name, entry.change_counter).unwrap());
     let media = r::Script::new(vec![r::begin(0)]);
     let task = r::started(host.start_meguri_media(r::access(&connection, &media)));
     let result = r::complete(&host, &task);
     assert_eq!(evidence(&task), vec![meguri_engine::progress::RoutineSyncMilestone::MediaCheckStarted]);
     assert!(result.media.as_ref().unwrap().complete); media.assert_done();
+    let accounting = result.media.as_ref().unwrap().accounting.as_ref().unwrap();
+    assert_eq!((accounting.excluded, accounting.pending, accounting.awaiting), (0, 0, 0));
+    assert!(accounting.affected.is_empty());
     assert_eq!(provider_bytes(&config), before); assert_eq!(bound(&host), binding); host.close().unwrap();
 }
+
+#[test]
+fn failed_media_accounting_keeps_file_awaiting_and_deleted_order() {
+    use meguri_storage::media::MediaPageDecision;
+    use meguri_sync::media::AffectedMediaKind::*;
+    let _lane = b::LANE.lock().unwrap(); let root = tempfile::tempdir().unwrap();
+    let (host, _, connection) = ready(root.path());
+    let store = host.media().unwrap().store().clone();
+    // Arrivals after the initial check must still be accounted for on failure.
+    let mut begin = r::begin(0).after(move || {
+        store.ensure_static_media("dirty.txt", b"generated dirty media").unwrap();
+        store.ensure_static_media("deleted.txt", b"generated deleted media").unwrap();
+        store.trash(&["deleted.txt".into()]).unwrap();
+        store.commit_media_page(&store.sync_baseline().unwrap(), 1, &[
+            MediaPageDecision::Download { name: "awaiting.txt".into(), sha1: "1".repeat(40), usn: 1, stamp: None },
+        ]).unwrap();
+        fs::write(store.media_dir().join("awaiting.txt"), b"external arrival").unwrap();
+        fs::write(store.media_dir().join("empty.bin"), b"").unwrap();
+        fs::write(store.media_dir().join("invalid?.bin"), b"").unwrap();
+    });
+    begin.lost = true;
+    let script = r::Script::new(vec![begin]);
+    let result = r::complete(&host, &r::started(host.start_meguri_media(r::access(&connection, &script))));
+    script.assert_done();
+    let media = result.media.as_ref().unwrap();
+    assert!(matches!(media.failure.as_ref().unwrap().error.kind, ErrorKind::Network { .. }));
+    let accounting = media.accounting.as_ref().unwrap();
+    assert_eq!((accounting.excluded, accounting.pending, accounting.awaiting), (2, 3, 1));
+    let affected: Vec<_> = accounting.affected.iter().map(|a| (a.name.as_str(), a.kind)).collect();
+    assert_eq!(affected, [("awaiting.txt", Pending), ("dirty.txt", Pending), ("empty.bin", Empty),
+        ("invalid?.bin", InvalidName), ("awaiting.txt", Awaiting), ("deleted.txt", Pending)]);
+    host.close().unwrap();
+}
+
 #[test]
 fn bound_media_owner_or_epoch_mismatch_has_no_request_or_mutation() {
     let _lane = b::LANE.lock().unwrap();
@@ -749,9 +790,16 @@ fn media_pause_drains_and_does_not_install_received_files_or_report_complete() {
         Arc::new(FixedClock::new(b::NOW, UtcOffset::UTC)), Arc::new(meguri_model::rng::SeededRandom::new(99))).unwrap();
     store.add("incoming.txt", bytes).unwrap(); let hash = store.sync_entry("incoming.txt").unwrap().unwrap().sha1.unwrap();
     let mut steps = receive_steps("incoming.txt", bytes, &hash); let owner = host.clone();
-    steps[3].after = Some(Box::new(move || pause(&owner))); steps.truncate(4);
+    let (release, held) = std::sync::mpsc::channel();
+    steps[3].after = Some(Box::new(move || {
+        // Match the native maintenance lane: start releases the control lock before pause.
+        held.recv_timeout(Duration::from_secs(10)).unwrap();
+        pause(&owner);
+    })); steps.truncate(4);
     let script = r::Script::new(steps);
-    let result = r::complete(&host, &r::started(host.start_meguri_media(r::access(&connection, &script)))); script.assert_done();
+    let task = r::started(host.start_meguri_media(r::access(&connection, &script)));
+    release.send(()).unwrap();
+    let result = r::complete(&host, &task); script.assert_done();
     let media = result.media.as_ref().unwrap(); assert!(!media.complete); assert!(media.failure.is_some());
     assert_eq!(media.refusal, Some(MeguriRoundRefusal::Paused)); assert!(media.effects.downloaded_files > 0);
     assert!(!host.media().unwrap().store().media_dir().join("incoming.txt").exists());

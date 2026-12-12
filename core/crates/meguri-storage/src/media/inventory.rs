@@ -3,13 +3,18 @@ use super::{
     MediaEntry, MediaError, MediaStore, Result,
     case_fold::{ignored, normalized},
     folder::regular,
+    journal_db,
 };
 use meguri_text::normalize::nfc;
+use rusqlite::OptionalExtension;
 use std::{
     fmt, fs,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
     sync::atomic::Ordering,
 };
+
+/// Maximum journal lookups sharing one guard during routine accounting.
+pub const INVENTORY_JOURNAL_PAGE_SIZE: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnsupportedMedia {
@@ -80,6 +85,30 @@ impl MediaInventory {
 }
 
 impl MediaStore {
+    /// One pending flag per inventory entry, in input order. Unsupported entries
+    /// are skipped, including invalid names; an all-unsupported page never opens
+    /// the journal. Each call releases its guard and statement before returning.
+    pub fn inventory_pending_page(&self, files: &[InventoryFile]) -> Result<Vec<bool>> {
+        if files.len() > INVENTORY_JOURNAL_PAGE_SIZE {
+            return Err(MediaError::InvalidManifest("media inventory page exceeds limit".into()));
+        }
+        if files.iter().all(|file| file.unsupported.is_some()) {
+            return Ok(vec![false; files.len()]);
+        }
+        let db = self.db()?;
+        let mut statement = db.prepare(&format!("SELECT {} FROM media WHERE name=?1", journal_db::COLUMNS))?;
+        files.iter().map(|file| {
+            if file.unsupported.is_some() {
+                return Ok(false);
+            }
+            // Same exact-name lookup and row validation as sync_entry. Retain
+            // only a flag, never a page of entries or unrelated journal rows.
+            let entry = statement.query_row([&file.name], journal_db::row).optional()?;
+            Ok(entry.as_ref().is_none_or(|entry|
+                !file.matches_journal(entry) || entry.dirty || entry.pending_download))
+        }).collect()
+    }
+
     /// Lists the live media folder without recovering, hashing or changing any
     /// files or journal state. No journal guard spans a callback or listing.
     pub fn promised_inventory(
