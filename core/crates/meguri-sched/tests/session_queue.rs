@@ -197,3 +197,72 @@ fn prediction_is_the_same_transition_for_ten_thousand_seeded_queues() {
         assert_eq!(q.read(now, 1).first().map(|e| e.id), predicted);
     }
 }
+
+#[test]
+fn predictions_match_full_answer_and_read_for_adversarial_queues() {
+    let learning_lists = [
+        vec![],
+        vec![entry(5, 150, 1)],
+        vec![entry(5, 90, 1), entry(6, 220, 1), entry(7, 380, 0)],
+        // P9 undo can leave a late or unattempted entry before earlier keys.
+        vec![entry(5, 219, 1), entry(6, 90, 1), entry(7, 150, 0)],
+        vec![entry(5, 190, 0), entry(6, 90, 1), entry(7, 150, 1)],
+    ];
+    let main_lists: &[&[i64]] = &[&[], &[1], &[1, 2], &[2, 1], &[2, 3, 1], &[2, 3, 4, 1]];
+    let burials: &[&[i64]] = &[&[], &[1], &[2], &[2, 3], &[2, 3, 4, 1], &[5, 6, 99]];
+    for main in main_lists {
+        for learning in &learning_lists {
+            let mut value = queue(main, learning.clone(), 0).value().clone();
+            // Mix main kinds and include P4's possible learning undercount.
+            value.counts.review = 0;
+            for (index, entry) in value.main.iter_mut().enumerate() {
+                entry.kind = [Kind::New, Kind::Review, Kind::InterdayLearning][index % 3];
+                match entry.kind {
+                    Kind::New => value.counts.new += 1,
+                    Kind::Review => value.counts.review += 1,
+                    _ => value.counts.learning += 1,
+                }
+            }
+            for current in [None, Some(CardId(1)), Some(CardId(4)), Some(CardId(5))] {
+                let mut q = SessionQueue::new(value.clone(), 1);
+                q.set_current(current);
+                for id in [1, 2, 4, 5, 6, 7, 99].map(CardId) {
+                    for burial in burials {
+                        let buried = burial.iter().copied().map(CardId).collect::<Vec<_>>();
+                        for now in [90, 100, 150, 220, 380] {
+                            let requeues = [None, Some(90), Some(150), Some(500)].map(|due| {
+                                due.map(|due| Requeue {
+                                    due,
+                                    reps: 2,
+                                    mtime: EpochSecs(8),
+                                })
+                            });
+                            let mut shown_expected = Ok([None; 4]);
+                            for (index, requeue) in requeues.into_iter().enumerate() {
+                                let mut full = q.clone();
+                                let expected = full
+                                    .answer(id, requeue, &buried, now)
+                                    .map(|_| full.read(now, 1).first().map(|e| e.id));
+                                assert_eq!(q.predict(id, requeue, &buried, now), expected,
+                                    "direct id={id:?} current={current:?} main={main:?} learning={learning:?} buried={buried:?} now={now} requeue={requeue:?}");
+
+                                let mut full = q.clone();
+                                full.set_current(Some(id));
+                                match full.answer(id, requeue, &buried, now) {
+                                    Ok(_) => {
+                                        if let Ok(ref mut expected) = shown_expected {
+                                            expected[index] = full.read(now, 1).first().map(|e| e.id);
+                                        }
+                                    }
+                                    Err(error) => shown_expected = Err(error),
+                                }
+                            }
+                            assert_eq!(q.predict_shown(id, requeues, &buried, now), shown_expected,
+                                "shown id={id:?} current={current:?} main={main:?} learning={learning:?} buried={buried:?} now={now}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

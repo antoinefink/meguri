@@ -843,6 +843,10 @@ PUBLIC_ARTIFACTS = {
         "4fe20e2cf8b9c484f07bb9b5e252ef1e8874547f7a343971f3190b7c42b41f80",
     "core/crates/meguri-engine/tests/sched_queue.rs":
         "199d48cb25162f6998452f558e8895a4a8aa8feaacc6809f64719f1eba2a4a65",
+    "core/crates/meguri-sched/src/session/mod.rs":
+        "f1a3b51b305b5853104b2f4f9a064d4b8569c90e1560dee1b1c45937cc8b725b",
+    "core/crates/meguri-sched/src/session/prediction_tests.rs":
+        "ddda912eb19101e60c24ee46ee37297b640cfc55da674ec5290b5f135c393411",
     "server/tests/backup_storage.rs":
         "95b1002142682ea0f24a669ec0a2c6f1803c48e34626417040a4cc66784aa7a0",
     "server/src/media/maintenance.rs":

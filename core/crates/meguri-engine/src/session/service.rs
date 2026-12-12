@@ -2354,9 +2354,7 @@ fn project_item(
     let (token, states, captured) = capture_state(rows, lifecycle, overlay, filtered_session, id, at, today, boundary, chooser, undo, models)?;
     let Captured { card, inputs, .. } = &captured;
     let siblings = sibling_ids(rows, overlay, card, &inputs.preset, undo)?;
-    let mut predicted = [None; 4];
-    let mut prediction_queue = q.clone();
-    prediction_queue.set_current(Some(id));
+    let mut requeues = [None; 4];
     for (index, chosen) in choices(&states).into_iter().enumerate() {
         let planned = plan(
             card,
@@ -2369,15 +2367,11 @@ fn project_item(
             0,
         )
         .map_err(invalid)?;
-        predicted[index] = prediction_queue
-            .predict(
-                id,
-                Requeue::from_answer(&planned.card, chosen.state, boundary),
-                &siblings,
-                at.div_euclid(1000),
-            )
-            .map_err(|_| invalid("prediction card not permitted"))?;
+        requeues[index] = Requeue::from_answer(&planned.card, chosen.state, boundary);
     }
+    let predicted = q
+        .predict_shown(id, requeues, &siblings, at.div_euclid(1000))
+        .map_err(|_| invalid("prediction card not permitted"))?;
     let (render_key, note) = render_keys.key(card, |note| project_review_note(note, undo))?;
     let item = HeadItem {
         card_id: id,
