@@ -20,9 +20,9 @@ T19 (2026-11-19) gives the text of the Sync section that replaces Account & Sync
 
 T20 (2026-11-21, round 10) gives the text of the status panel that the sync button opens, for both services (`docs/design/native-interface-contract.md` N23). It adds three keys and changes no state or existing value.
 
-The lines and rows marked "changed 2026-11-21 (resume fix)" in T19.1, T19.2, T19.5, T19.7, T19.8 and T20.1 give the text of `sync/meguri-provider#MP6.5`'s paused setup media step and of the Sync section's one status row (`docs/design/native-interface-contract.md` N15.2). In force: decided by Claude (coordinator) under Antoine's delegation of 2026-11-21 and his permission of 2026-11-20 to update specs, after independent review (`docs/process/review-log/sync-media-resume-20261121.md`).
+The lines and rows marked "changed 2026-11-21 (resume fix)" in T19.1, T19.2, T19.5, T19.7, T19.8 and T20.1 give the text of `sync/meguri-provider#MP6.5`'s paused setup media step and of the Sync section's one status row (`docs/design/native-interface-contract.md` N15.2). In force: decided by Claude (coordinator) under Antoine's delegation of 2026-11-21 and his permission of 2026-11-20 to update specs, after independent review (`docs/process/review-log/2026-11/21/sync-media-resume-20261121.md`).
 
-The T19.5 row marked "added 2026-11-22 (structure upload)" gives the two texts of `sync/meguri-provider#MP7` step 5 that U269 built in PR #112 (`MeguriStructureSaveTests` checks the row). In force: decided by Claude (coordinator) under Antoine's permission of 2026-11-20 to update specs, after independent review (`docs/process/review-log/stats-spec-approval-20261122.md`).
+The T19.5 row marked "added 2026-11-22 (structure upload)" gives the two texts of `sync/meguri-provider#MP7` step 5 that U269 built in PR #112 (`MeguriStructureSaveTests` checks the row). In force: decided by Claude (coordinator) under Antoine's permission of 2026-11-20 to update specs, after independent review (`docs/process/review-log/2026-11/22/stats-spec-approval-20261122.md`).
 
 ## T1. Keys, arguments and plurals
 
@@ -1200,7 +1200,7 @@ The same four rules make the main status. The first condition that applies decid
 
 ## T20. The status panel (2026-11-21, round 10)
 
-Changed 2026-11-21 (round 10). Decided by Antoine on 2026-11-20 (`docs/design/decisions.md`, row `sync.statusPopover`, answer 6A; `docs/design/native-interface-contract.md` N23). In force: approved by Claude (coordinator) under Antoine's permission of 2026-11-20 to update specs, after independent review (`docs/process/review-log/round10-sync-panel-20261121.md`). The text of the panel that the sync status button opens, for both services. It replaces, for the popover only, the parts of T2, T3, T6, T7, T8, T9.2, T18.3, T18.7, T19.3, T19.4 and T19.7 that N23.5 lists; T19.4 and T19.5 still make the status, and no state, condition or existing value changes.
+Changed 2026-11-21 (round 10). Decided by Antoine on 2026-11-20 (`docs/design/decisions.md`, row `sync.statusPopover`, answer 6A; `docs/design/native-interface-contract.md` N23). In force: approved by Claude (coordinator) under Antoine's permission of 2026-11-20 to update specs, after independent review (`docs/process/review-log/2026-11/21/round10-sync-panel-20261121.md`). The text of the panel that the sync status button opens, for both services. It replaces, for the popover only, the parts of T2, T3, T6, T7, T8, T9.2, T18.3, T18.7, T19.3, T19.4 and T19.7 that N23.5 lists; T19.4 and T19.5 still make the status, and no state, condition or existing value changes.
 
 ### T20.1 What the panel shows
 

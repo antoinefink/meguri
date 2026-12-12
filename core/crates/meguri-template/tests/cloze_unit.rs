@@ -1,6 +1,6 @@
 //! `specs/render/cloze.md` through the public cloze functions: the spec's
 //! own examples and the plan's U61 test scenarios, as amended to the
-//! oracle's behavior (A1 and A2, `docs/process/review-log/U61.md`).
+//! oracle's behavior (A1 and A2, `docs/process/review-log/2026-10/16/U61.md`).
 
 use meguri_template::cloze::{self, Side};
 use meguri_template::{CardSpecials, FieldMap, ParsedTemplate};

@@ -6,7 +6,7 @@ Prefer a separate worktree for independent work. Reuse a suitable checkout and i
 
 When asked for a PR, push the task branch and open or update the PR against `master`. A draft can carry independent work with focused checks, independent review, and links to any inherited failures. Reserve integration for authorized changes on `master` with the required gate evidence. Use `tools/mg merge` when its local integration path fits. Never force-push.
 
-Record each unit's starting commit and review/fix log. Commit WIP with co-author attribution. Keep the spec, implementation and review evidence, including provenance, privacy and similarity checks. Record the `Unit:` trailer and required verification before accepting the unit.
+Record each unit's starting commit in its [dated review note](review-log/). Keep findings, fixes and focused results together there. Commit WIP with co-author attribution. Keep the spec, implementation and review evidence, including provenance, privacy and similarity checks. Record the `Unit:` trailer and required verification before accepting the unit.
 
 Antoine's 2026-10-25 goal allows batches of 3–5 related units, including Swift/FFI. Pure Rust internals may cover up to 20 units per full gate. Follow `docs/process/tiers.md`: each unit keeps focused checks, independent review, a separate commit and its starting commit. Record the original batch base, covered units and shared gate receipt. Accept units only after that gate. Run full gates at batch and milestone boundaries and fix required technical failures before integrating the next batch. Human checks wait for final acceptance. Final acceptance requires every applicable gate and evidence item.
 
@@ -25,9 +25,10 @@ do not save acceptance work. Keep `Unit:` on the completed unit's tip commit.
 ## Failure register
 
 Antoine requested this rule on 2026-11-16 after required failures accumulated.
-Read `verification-status.md` on resume and before a batch. Update it after each
-required gate. Record each failure group's tested commit, receipt, status and
-next focused check. Preserve individual failures in their original receipts.
+Read [verification status](verification-status.md) and the affected check
+groups on resume and before a batch. After each required gate, update the
+verdict and [gate history](verification/gates.md). Record each failure
+group's tested commit, receipt, status and next focused check in its table. Preserve individual failures in their original receipts.
 
 Give required active repairs priority on `master`. An independent task branch can proceed when it can verify its changes without relying on the failed behavior.
 Existing frozen, queued, human-evidence and optional VoiceOver exceptions retain
@@ -50,7 +51,7 @@ repairs without requesting another round-count decision. This changes no
 product contract, safety boundary, assertion, timing limit or acceptance
 requirement. Record actual unresolved decisions separately; authorization
 alone never makes a failed gate pass. See
-`review-log/repair-rounds-authorization-20261114.md`.
+`review-log/2026-11/14/repair-rounds-authorization-20261114.md`.
 
 ## Local integration with `tools/mg merge`
 
