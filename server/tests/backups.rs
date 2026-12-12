@@ -408,7 +408,12 @@ async fn child_service(path: &std::path::Path,phase: &str,kill: bool,signal: &st
     let mut child=Child(command.spawn().unwrap());
     let stdout=child.0.stdout.take().unwrap();
     let line=within(tokio::task::spawn_blocking(move || {let mut line=String::new();std::io::BufReader::new(stdout).read_line(&mut line).unwrap();line})).await.unwrap();
-    (child,format!("http://{}",line.trim().strip_prefix("listening ").unwrap()))
+    let base=format!("http://{}",line.trim().strip_prefix("listening ").unwrap());
+    if let Some(gate)=backup_gate {
+        wait_file(gate,&mut child).await;
+        assert_eq!(std::fs::read(gate).unwrap(),b"backup_before_initial_sweep");
+    }
+    (child,base)
 }
 #[tokio::test]
 async fn interrupted_restore_completes_before_admission_at_each_durable_commit_boundary() {
@@ -428,8 +433,6 @@ async fn interrupted_restore_completes_before_admission_at_each_durable_commit_b
         // the backup lease before the restore reaches its selected boundary.
         let backup_gate=temp.path().join("restore-backup-gate");
         let (mut child,base)=child_service(&owner,phase,true,&signal,Some(&backup_gate)).await;
-        wait_file(&backup_gate,&mut child).await;
-        assert_eq!(std::fs::read(&backup_gate).unwrap(),b"backup_before_initial_sweep");
         let client=reqwest::Client::builder().no_proxy().build().unwrap();
         let request=client.post(format!("{base}/api/me/backups/{backup}/restore")).header("cookie",&cookie).header("origin",ORIGIN).json(&json!({}));
         let mut pending=tokio::spawn(async move {request.send().await});
@@ -488,7 +491,8 @@ async fn failed_cutover_keeps_account_fenced_until_startup_and_pre_restore_point
     upload(&h,&key,100,"saved-failure").await;h.service.capture_backups_at(today()).await.unwrap();let points=history(&h,&cookie).await;let backup=points[0]["id"].as_str().unwrap();
     upload(&h,&key,200,"live-failure").await;
     let temp=h.stop().await;let owner=temp.path().join("owner");
-    let (mut child,base)=child_service(&owner,"backup_restore_after_pointer",false,&temp.path().join("unused"),None).await;
+    let backup_gate=temp.path().join("restore-backup-gate");
+    let (mut child,base)=child_service(&owner,"backup_restore_after_pointer",false,&temp.path().join("unused"),Some(&backup_gate)).await;
     let client=reqwest::Client::builder().no_proxy().build().unwrap();
     error(client.post(format!("{base}/api/me/backups/{backup}/restore")).header("cookie",&cookie).header("origin",ORIGIN).json(&json!({})).send().await.unwrap(),503,"provision_unavailable").await;
     // The worker has exited with its durable intent still present: without a
