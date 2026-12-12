@@ -1000,24 +1000,33 @@ pub(super) fn streams(
     if registry.and_then(super::SearchRegistry::stream_chunk).is_some() {
         return Ok(true);
     }
-    let table = match plan.mode() {
+    over_stream_threshold(rows, plan.mode(), STREAM_ROWS, cancel)
+}
+
+fn over_stream_threshold(
+    rows: &impl ReadRows,
+    mode: SearchMode,
+    threshold: u64,
+    cancel: &dyn Fn() -> bool,
+) -> Result<bool, Stop> {
+    let table = match mode {
         SearchMode::Cards => meguri_storage::Table::Cards,
         SearchMode::Notes => meguri_storage::Table::Notes,
     };
-    // Counts at most one row past the threshold, under the request's
-    // cancel test.
-    let mut seen = 0u64;
+    // SQLite skips the threshold rows under the request's progress cancel
+    // test; only the first row beyond it crosses into Rust.
+    let mut over = false;
     rows.visit_id_rows(
-        &format!("SELECT 1 FROM {} LIMIT {}", table.name(), STREAM_ROWS + 1),
+        &format!("SELECT 1 FROM {} LIMIT 1 OFFSET {threshold}", table.name()),
         &[],
         cancel,
         &mut |_| {
-            seen += 1;
+            over = true;
             true
         },
     )
     .map_err(|error| if cancel() { Stop::Cancelled } else { Stop::from(error) })?;
-    Ok(seen > STREAM_ROWS)
+    Ok(over)
 }
 
 /// Q8: whether two contexts hold the same `value`.
@@ -1128,6 +1137,120 @@ pub(crate) fn context(collection: &Collection, rows: &impl ReadRows) -> Result<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::cell::Cell as Counter;
+
+    use meguri_model::clock::{StepClock, UtcOffset};
+    use meguri_model::rng::SeededRandom;
+    use meguri_storage::raw::SqlValue;
+    use meguri_storage::{OpenOptions, OpenedCollection, ReaderRole, Table, open_collection};
+
+    fn probe_fixture() -> (tempfile::TempDir, OpenedCollection) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("collection.anki2");
+        std::fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../conformance/fixtures/storage/schema-18.anki2"),
+            &path,
+        )
+        .unwrap();
+        let clock = StepClock::new(1_894_701_600_000, UtcOffset::UTC, "UTC");
+        let opened = open_collection(&path, &OpenOptions::new(&clock, &SeededRandom::new(7))).unwrap();
+        (dir, opened)
+    }
+
+    /// Independent table sizes and widely gapped ids: the probe tests row
+    /// positions, regardless of the id range or the other mode's size.
+    fn probe_rows(opened: &OpenedCollection, cards: i64, notes: i64) {
+        for (table, count, values) in [
+            (Table::Cards, cards, "i * 1000000, i * 1000000, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ''"),
+            (Table::Notes, notes, "i * 1000000, 'g' || i, 1, 0, 0, '', 'x', 'x', 0, 0, ''"),
+        ] {
+            opened.writer().execute_raw(&format!("DELETE FROM {}", table.name()), &[]).unwrap();
+            opened
+                .writer()
+                .execute_raw(
+                    &format!(
+                        "WITH RECURSIVE n(i) AS (SELECT 1 WHERE ?1 > 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1) \
+                         INSERT INTO {} SELECT {values} FROM n",
+                        table.name(),
+                    ),
+                    &[SqlValue::Integer(count)],
+                )
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn stream_probe_is_strictly_over_the_modes_row_threshold_in_its_snapshot() {
+        let (_dir, opened) = probe_fixture();
+        let reader = opened.reader_factory().open(ReaderRole::Query).unwrap();
+        for cards in 0..=4 {
+            let notes = 4 - cards;
+            probe_rows(&opened, cards, notes);
+            let snapshot = reader.begin_snapshot().unwrap();
+            for (mode, count) in [(SearchMode::Cards, cards), (SearchMode::Notes, notes)] {
+                assert_eq!(over_stream_threshold(&snapshot, mode, 2, &|| false).ok().unwrap(), count > 2);
+            }
+        }
+
+        probe_rows(&opened, 2, 2);
+        let snapshot = reader.begin_snapshot().unwrap();
+        probe_rows(&opened, 3, 3);
+        for mode in [SearchMode::Cards, SearchMode::Notes] {
+            assert!(!over_stream_threshold(&snapshot, mode, 2, &|| false).ok().unwrap());
+        }
+        drop(snapshot);
+        let snapshot = reader.begin_snapshot().unwrap();
+        for mode in [SearchMode::Cards, SearchMode::Notes] {
+            assert!(over_stream_threshold(&snapshot, mode, 2, &|| false).ok().unwrap());
+        }
+        drop(snapshot);
+        drop(reader);
+        opened.close().unwrap();
+    }
+
+    #[test]
+    fn stream_probe_cancels_before_and_during_sqlites_offset_scan() {
+        let (_dir, opened) = probe_fixture();
+        // Enough skipped rows for SQLite's progress handler to run, without
+        // timing or another thread. Cancellation remains set after that poll.
+        probe_rows(&opened, 1025, 1025);
+        let reader = opened.reader_factory().open(ReaderRole::Query).unwrap();
+        for mode in [SearchMode::Cards, SearchMode::Notes] {
+            assert!(matches!(over_stream_threshold(&reader, mode, 1024, &|| true), Err(Stop::Cancelled)));
+            let polls = Counter::new(0);
+            let cancel = || {
+                polls.set(polls.get() + 1);
+                polls.get() > 1
+            };
+            assert!(matches!(over_stream_threshold(&reader, mode, 1024, &cancel), Err(Stop::Cancelled)));
+            assert!(polls.get() > 1);
+            // The interrupted statement's handler is gone; this reader works.
+            assert!(over_stream_threshold(&reader, mode, 1024, &|| false).ok().unwrap());
+        }
+        drop(reader);
+        opened.close().unwrap();
+    }
+
+    #[test]
+    fn fast_plans_and_forced_stream_chunks_bypass_the_probe() {
+        let (_dir, _engine, collection) = crate::readers::tests::open();
+        let reader = collection.reader(ReaderRole::Query).unwrap();
+        let snapshot = reader.snapshot().unwrap();
+        let context = context(&collection, &*snapshot).unwrap();
+        let notetypes = SearchNotetypes::read(&*snapshot).unwrap();
+        let registry = super::super::SearchRegistry::default();
+        registry.set_stream_chunk(1);
+        for mode in [SearchMode::Cards, SearchMode::Notes] {
+            let fast = Plan::build(&meguri_search::parse("").unwrap(), mode, &context, &notetypes).unwrap();
+            let slow = Plan::build(&meguri_search::parse("re:x").unwrap(), mode, &context, &notetypes).unwrap();
+            let cancel = || panic!("a bypassed probe must not poll cancellation");
+            assert!(!streams(&*snapshot, &fast, None, &cancel).ok().unwrap());
+            assert!(!streams(&*snapshot, &fast, Some(&registry), &cancel).ok().unwrap());
+            assert!(streams(&*snapshot, &slow, Some(&registry), &cancel).ok().unwrap());
+        }
+    }
 
     fn job(job: Job, cancelled: bool) -> QueuedJob {
         let token = CancelToken::new();
