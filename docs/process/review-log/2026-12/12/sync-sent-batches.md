@@ -27,5 +27,5 @@ SHA-256 `6def9514b757f8cd2ae56dfd29d07fe86471046150dfdaf14dfa5fb53cc75a4e`.
   The borrowed comparison passed `core-lint/20261212T153217Z-66592`.
 
 The commit hooks and static checks cover privacy and provenance. The PR
-carries the Linux similarity result. Unit acceptance awaits the shared
-Rust batch gate from `c3dea3d5a60323e1a2c4783552c9296469497b6b`.
+carries the Linux similarity result. The [shared Rust batch gate](../../../verification/gates.md#rust-performance-batch)
+failed on December 12. Unit acceptance remains open.

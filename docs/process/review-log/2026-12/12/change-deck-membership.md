@@ -32,5 +32,17 @@ SHA-256 `003028a4356fac0cac3fd59dfb5027378dcb93bffb0b52456cf3cb4f1dafe342`.
 - `core-lint/20261212T165820Z-92156` passed.
 
 The commit hooks and static checks cover privacy and provenance. The PR
-carries the Linux similarity result. Unit acceptance awaits the shared
-Rust batch gate from `c3dea3d5a60323e1a2c4783552c9296469497b6b`.
+carries the Linux similarity result. The [shared Rust batch gate](../../../verification/gates.md#rust-performance-batch)
+failed on December 12. Unit acceptance remains open.
+
+## Batch record
+
+The independent source reviewer read each complete revised file below
+and approved its public contents. The coordinator verified the staged
+bytes before refreshing the two existing entries and adding the gate history.
+
+| Path | SHA-256 |
+| --- | --- |
+| `docs/process/verification-status.md` | `9a4c2eac0a0e5abb977b44e41a888811fd28a8b62a05ac22657b43119be495da` |
+| `docs/process/verification/gates.md` | `12f82b3a75398390f9af924466e7cd05d025a2d3281c6651c4f75fa9885066cb` |
+| `docs/process/review-log/2026-12/12/media-download-cancel.md` | `b078e771e8f4860acc1c2a59d9df82041ab41f22cb426721861558007a8811db` |

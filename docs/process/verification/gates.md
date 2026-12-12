@@ -6,6 +6,66 @@ These entries report what ran at the time. Each result applies to its recorded s
 
 ## December 2026
 
+### Rust performance batch
+
+**December 12, 2026 — failed.** `gate/20261212T170121Z-95673` tested clean
+`ed3877bd28dc8e8ca8080dbf16c3004f2cc9ba9e` from batch base
+`c3dea3d5a60323e1a2c4783552c9296469497b6b`. The [process reorganization](../review-log/2026-12/12/process-library.md)
+also falls in this range. Three jobs failed, one errored, and ten T1 checks
+did not start. Whole-tree static checks and similarity were deferred to
+the main checkout. Each PR has its own hosted checks. The results below
+leave formal acceptance open.
+
+| Unit and review | PR | Started at |
+| --- | ---: | --- |
+| [Scheduler deck lookups](../review-log/2026-12/12/scheduler-deck-index.md) | [#322](https://github.com/antoinefink/meguri/pull/322) | `c3dea3d5a` |
+| [Review queue prediction](../review-log/2026-12/12/session-prediction.md) | [#324](https://github.com/antoinefink/meguri/pull/324) | `f443cc968` |
+| [Browse metadata](../review-log/2026-12/12/browse-metadata.md) | [#325](https://github.com/antoinefink/meguri/pull/325) | `6982f2b39` |
+| [Search threshold](../review-log/2026-12/12/search-stream-threshold.md) | [#326](https://github.com/antoinefink/meguri/pull/326) | `18f636a71` |
+| [Media accounting](../review-log/2026-12/12/media-accounting.md) | [#327](https://github.com/antoinefink/meguri/pull/327) | `1d5591c4c` |
+| [Sync snapshot writes](../review-log/2026-12/12/sync-snapshot-inserts.md) | [#328](https://github.com/antoinefink/meguri/pull/328) | `792426704` |
+| [Outgoing sync batches](../review-log/2026-12/12/sync-sent-batches.md) | [#329](https://github.com/antoinefink/meguri/pull/329) | `4d99044be` |
+| [Download cancellation](../review-log/2026-12/12/media-download-cancel.md) | [#330](https://github.com/antoinefink/meguri/pull/330) | `0d5c911b0` |
+| [Statistics by deck](../review-log/2026-12/12/stats-deck-layout.md) | [#331](https://github.com/antoinefink/meguri/pull/331) | `c619e0b6e` |
+| [Change Deck membership](../review-log/2026-12/12/change-deck-membership.md) | [#332](https://github.com/antoinefink/meguri/pull/332) | `2a7f0be33` |
+
+#### What passed
+
+- `core-test/20261212T170713Z-3854` passed 6,566 tests with 12 skipped.
+  This includes the 10,000-session prediction test and both 150,000-row sync
+  tests. Native durability passed all 349 in `20261212T174850Z-8285`.
+  Conformance passed the active T0 checks in `20261212T175534Z-11862`.
+- Both app builds passed. The Profile deck-tree conversion met its 5 ms
+  budget in `swift-test/20261212T190339Z-69469`. Both iPhone smoke suites
+  passed in `perf-ui/20261212T193511Z-5042`. `perf-gate/20261212T194449Z-9560`
+  warned that the synthetic delay probe lacks a baseline on this simulator.
+  The comparison is unchecked.
+
+#### Follow-up on the tested commit
+
+- The sparse checkout lacks files needed by the server reference job
+  (`20261212T182720Z-16767`) and one of 1,166 tooling tests
+  (`20261212T182721Z-17111`). Separate runs reproduced the missing files
+  in `20261212T182813Z-18001` and `20261212T184615Z-39318`.
+  In a full checkout, `sync-server-reference/20261212T182843Z-18481`
+  passed all 86 checks and `selftest/20261212T184730Z-40420` passed
+  the scanner suite.
+- Supplementary `gate/20261212T183548Z-20496` passed four server reference
+  suites. Missing web dependencies blocked packaging and the candidate
+  build, leaving three interoperability runs without a binary.
+  `sync-web-verify/20261212T184830Z-41327` and
+  `sync-server-package/20261212T185225Z-48242` restored those prerequisites.
+  `gate/20261212T185600Z-49839` then passed the provider, candidate build
+  and all three interoperability jobs.
+- Live conformance had a cleanup error in `20261212T184148Z-25842`.
+  The isolated parallel job `20261212T185853Z-55974` reported 17 worker
+  exits and a cleanup error. The same selection with `--jobs 1` passed in
+  `20261212T190356Z-71520` with 1,179 passes, two references and six
+  pending scenarios. No worker containers remained. Retain the two earlier
+  runs' uncertainty records and investigate parallel worker retirement.
+- [Swift results and next checks](collection.md)
+  cover the three failed methods and their individual runs.
+
 **2026-12-01 cumulative collection checks**
 
 The MeguriKit selection at clean `3bae06d730fa46613e97841a29fabd5e5f12cf98`

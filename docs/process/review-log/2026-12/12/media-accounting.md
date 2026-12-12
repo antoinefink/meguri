@@ -30,5 +30,5 @@ SHA-256 `f6330911514348c9b34557a3aec856d218a8bab0bcede67f447a0a05e28ad7cb`.
   indexed lookups still run for each supported file.
 
 The commit hooks and static checks cover privacy and provenance. The PR
-carries the Linux similarity result. Unit acceptance awaits the shared
-Rust batch gate from `c3dea3d5a60323e1a2c4783552c9296469497b6b`.
+carries the Linux similarity result. The [shared Rust batch gate](../../../verification/gates.md#rust-performance-batch)
+failed on December 12. Unit acceptance remains open.

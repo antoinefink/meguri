@@ -835,10 +835,12 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
+    "docs/process/verification/gates.md":
+        "12f82b3a75398390f9af924466e7cd05d025a2d3281c6651c4f75fa9885066cb",
     "core/crates/meguri-stats/src/parts/by_deck/layout_tests.rs":
         "5b9f5dac67ba969e92d76c313382240d9a939ecc44b4ba8202a718dedda0b9d6",
     "docs/process/review-log/2026-12/12/media-download-cancel.md":
-        "772083134e89be2e5b0e44de073bbb28d542df200879331abb6035f7048946dc",
+        "b078e771e8f4860acc1c2a59d9df82041ab41f22cb426721861558007a8811db",
     "docs/process/README.md":
         "258fb098ce2df3d13beee96306f2f9df579bbae862c0f599646d67910e9f7f2b",
     "docs/process/archive/README.md":
@@ -1237,7 +1239,7 @@ PUBLIC_ARTIFACTS = {
         "931d40dc291fa292c80c1f61405743827c81de3e6b952c5c07923c7a2d0ee160",
     # Complete public-file review: U163a checks reviewer, 2026-11-26.
     "docs/process/verification-status.md":
-        "1ef5da5a60b92c283a8280b2ca95a6b58ddd87cd67f6a335628a09012f2b2781",
+        "9a4c2eac0a0e5abb977b44e41a888811fd28a8b62a05ac22657b43119be495da",
     # Complete public-file review: hosted_core_selection_review, 2026-11-19.
     ".github/workflows/meguri-verification.yml":
         "17c70e069e904e69a3f53844e493bc3cf2155dae627ba36c7160a9e7555908c0",

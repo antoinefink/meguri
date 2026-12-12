@@ -7,12 +7,16 @@ The last complete gate recorded here, `gate/20261116T005859Z-94440` on
 `35323460b`, had 11 failed jobs, one error and pending work. Later attempts
 and focused repairs have narrower coverage.
 
+The [December 12 Rust batch](verification/gates.md#rust-performance-batch)
+failed on `ed3877bd2` in `gate/20261212T170121Z-95673`. Both missing-file
+checks passed in a full checkout. See the [Swift failures](verification/collection.md)
+and [integration checks](verification/infrastructure.md) before resuming.
+
 ## Where to resume
 
-- Check the [gate history](verification/gates.md) for the batch, receipts and
-  incomplete runs. The December 1 MeguriKit selection passed 2,190 cases.
-  Its parent selected one job. The remaining Apple and VM matrix, notices
-  and T1 checks still need evidence.
+- Check the [gate history](verification/gates.md) for scope and receipts.
+  The December 12 checks cover the Rust batch. The remaining Apple and VM
+  matrix, notices and T1 checks from the integration base still need evidence.
 - Check the relevant groups below before starting work. Repair required
   failures first and report inherited failures on the PR. The tables include
   focused repairs, known limits, retired checks and open failures. A recorded

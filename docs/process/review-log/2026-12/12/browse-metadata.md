@@ -26,5 +26,5 @@ SHA-256 `14dac8524565f1fa74451333616adfb0d356d420812a40509d8c8f37b45ecddb`.
   for browser columns and modes.
 
 The commit hooks and static checks cover privacy and provenance. The PR
-carries the Linux similarity result. Unit acceptance awaits the shared
-Rust batch gate from `c3dea3d5a60323e1a2c4783552c9296469497b6b`.
+carries the Linux similarity result. The [shared Rust batch gate](../../../verification/gates.md#rust-performance-batch)
+failed on December 12. Unit acceptance remains open.

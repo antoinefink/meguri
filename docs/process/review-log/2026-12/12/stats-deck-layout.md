@@ -29,8 +29,8 @@ SHA-256 `5a834d5e460462f61310a19d7624541b18a235fca56286687d1ee1cfd82561bf`.
 - `core-lint/20261212T162659Z-82506` passed.
 
 The commit hooks and static checks cover privacy and provenance. The PR
-carries the Linux similarity result. Unit acceptance awaits the shared
-Rust batch gate from `c3dea3d5a60323e1a2c4783552c9296469497b6b`.
+carries the Linux similarity result. The [shared Rust batch gate](../../../verification/gates.md#rust-performance-batch)
+failed on December 12. Unit acceptance remains open.
 
 ## Test isolation review
 

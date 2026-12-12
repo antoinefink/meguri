@@ -33,5 +33,5 @@ SHA-256 `726924ee50a7b56fec54f5ee31ff86d0b7e1558e61cbadc02f94c7cc51226c38`.
   It exercises all four answers and committed undo in 10,000 sessions.
 
 The commit hooks and static checks cover privacy and provenance. The PR
-carries the Linux similarity result. Unit acceptance awaits the shared
-Rust batch gate from `c3dea3d5a60323e1a2c4783552c9296469497b6b`.
+carries the Linux similarity result. The [shared Rust batch gate](../../../verification/gates.md#rust-performance-batch)
+failed on December 12. Unit acceptance remains open.
