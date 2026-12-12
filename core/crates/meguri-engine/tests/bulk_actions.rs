@@ -12,7 +12,8 @@
 mod common;
 mod session_support;
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -722,6 +723,34 @@ fn b7_2_a_card_changed_between_the_phases_replans() {
     assert_eq!(joined.data.desired_retention, Some(0.85));
 }
 
+/// B7.2 step 4: membership alone must be revalidated, even when no card
+/// read by the first plan changes.
+#[test]
+fn b7_2_only_an_unselected_target_card_losing_its_state_replans() {
+    let w = world();
+    let c = &w.h.collection;
+    let (moved, stays) = two_with_states(&w);
+    let (done, commits) = change_with_edit(c, &[moved], DeckTarget::Deck(w.target), move |collection| {
+        collection
+            .run(OpSpec::named("target state removed", OpSource::UserUndoable), move |ctx| {
+                let mut card = ctx.scope().card(stays)?.unwrap();
+                card.data.memory_state = None;
+                ctx.scope().put(&card)?;
+                Ok(())
+            })
+            .unwrap();
+    });
+    assert_eq!(commits, 2, "membership changed: planned again");
+    assert_eq!(done.value, counts(1, 1));
+    let changed: BTreeSet<_> = done.changes.cards.iter().map(|card| card.id).collect();
+    assert_eq!(changed, BTreeSet::from([moved, stays]));
+    assert_eq!(read(c, moved).deck_id, w.target);
+    let joined = read(c, stays);
+    assert_eq!(joined.deck_id, w.target);
+    assert!(joined.data.memory_state.is_some(), "the newly stateless member is recomputed");
+    assert_eq!(joined.data.desired_retention, Some(0.85));
+}
+
 /// B7.2 step 4: a review-log row added to a moved card between the phases,
 /// without touching its card row, makes the commit stale: the memory state
 /// is computed from the history that holds it.
@@ -844,6 +873,244 @@ fn b7_2_the_set_reads_the_lowest_card_id() {
     let lowest = read(c, CardId(i64::MIN));
     assert!(lowest.data.memory_state.is_some(), "computed from its history");
     assert_eq!(lowest.data.desired_retention, Some(0.85));
+}
+
+#[derive(Default)]
+struct MembershipTrace {
+    reads: Vec<Arc<MembershipRead>>,
+    cancel_after: Option<(usize, Arc<CancelToken>)>,
+}
+
+struct MembershipRead {
+    sql: String,
+    rows: AtomicUsize,
+    cancel_after: Option<(usize, Arc<CancelToken>)>,
+}
+
+/// SQLite owns one context per connection until TRACE_CLOSE, even if opening
+/// or a test assertion unwinds and drops the connection. This test never
+/// replaces the trace hook. Each context owns its shared state and active
+/// counter, so clearing observations cannot invalidate a callback's counter;
+/// no callback borrows the test's stack or initializer.
+fn membership_trace(state: &Arc<Mutex<MembershipTrace>>) -> meguri_storage::Initializers {
+    use meguri_storage::rusqlite::{Error, ffi};
+    use std::ffi::{CStr, c_int, c_uint, c_void};
+
+    struct Context {
+        state: Arc<Mutex<MembershipTrace>>,
+        active: Option<(*mut c_void, Arc<MembershipRead>)>,
+    }
+
+    unsafe extern "C" fn trace(
+        mask: c_uint,
+        context: *mut c_void,
+        statement: *mut c_void,
+        sql: *mut c_void,
+    ) -> c_int {
+        if mask == ffi::SQLITE_TRACE_CLOSE as c_uint {
+            // SAFETY: this connection closes once, after its final statement.
+            drop(unsafe { Box::from_raw(context.cast::<Context>()) });
+            return 0;
+        }
+        // SAFETY: SQLite serializes callbacks on this connection, and owns the
+        // boxed context from successful registration through TRACE_CLOSE.
+        let context = unsafe { &mut *context.cast::<Context>() };
+        if mask == ffi::SQLITE_TRACE_STMT as c_uint {
+            context.active = None;
+            if sql.is_null() {
+                return 0;
+            }
+            // SAFETY: TRACE_STMT supplies SQL text valid during this callback.
+            let sql = unsafe { CStr::from_ptr(sql.cast()) }.to_string_lossy();
+            if sql.contains("meguri_card_f32(data, 's') IS NULL")
+                && let Ok(mut state) = context.state.lock()
+            {
+                let read = Arc::new(MembershipRead {
+                    sql: sql.into_owned(),
+                    rows: AtomicUsize::new(0),
+                    cancel_after: state.cancel_after.clone(),
+                });
+                state.reads.push(Arc::clone(&read));
+                context.active = Some((statement, read));
+            }
+        } else if mask == ffi::SQLITE_TRACE_ROW as c_uint
+            && let Some((active, read)) = &context.active
+            && *active == statement
+        {
+            // TRACE_ROW runs inside sqlite3_step: count events only, without
+            // inspecting columns or calling any SQL API. No indexing or
+            // checked arithmetic can panic across this C callback.
+            let rows = read.rows.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+            if let Some((after, cancel)) = &read.cancel_after
+                && rows == *after
+            {
+                cancel.cancel();
+            }
+        }
+        0
+    }
+
+    let capture = Arc::clone(state);
+    let mut init = meguri_storage::Initializers::new();
+    init.register(move |conn| {
+        let context = Box::into_raw(Box::new(Context {
+            state: Arc::clone(&capture),
+            active: None,
+        }));
+        let result = unsafe {
+            ffi::sqlite3_trace_v2(
+                conn.handle(),
+                (ffi::SQLITE_TRACE_STMT | ffi::SQLITE_TRACE_ROW | ffi::SQLITE_TRACE_CLOSE) as c_uint,
+                Some(trace),
+                context.cast(),
+            )
+        };
+        if result != ffi::SQLITE_OK {
+            // Registration failed: SQLite did not take ownership.
+            drop(unsafe { Box::from_raw(context) });
+            return Err(Error::SqliteFailure(ffi::Error::new(result), None));
+        }
+        Ok(())
+    });
+    init
+}
+
+/// More than two batches, including a full last batch: one membership SELECT
+/// on the snapshot and one on the writer, with cancellation at each boundary.
+#[test]
+fn b7_2_stateless_membership_streams_once_per_phase_and_cancels_in_batches() {
+    let mut w = world();
+    let ids = w.cards(|s, w| {
+        let mut ids = Vec::new();
+        for i in 0..3_000 {
+            let id = add_card(
+                s,
+                &format!("member{i}"),
+                if i % 3 == 1 { w.cram } else { w.target },
+                |card| {
+                    if i % 3 != 0 {
+                        card.original_deck_id = w.target;
+                    }
+                    if i < 3 {
+                        card.card_type = CardType::Review;
+                        card.queue = CardQueue::Review;
+                    }
+                },
+            );
+            if i < 3 {
+                graded(s, id, RevlogKind::Learning, -600, common::NOW_MS - 20 * DAY_MS);
+                graded(s, id, RevlogKind::Review, 10, common::NOW_MS - 10 * DAY_MS);
+            }
+            ids.push(id);
+        }
+        ids.push(add_card(s, "moved", w.home, |_| {}));
+        ids.push(add_card(s, "s only", w.target, |_| {}));
+        ids.push(add_card(s, "other", w.other, |_| {}));
+        ids.push(add_card(s, "subdeck", w.sub, |_| {}));
+        ids.push(add_card(s, "zero", DeckId(0), |_| {}));
+        ids
+    });
+    // An imported minimum id and malformed data still belong to the X4 set.
+    raw_sql(&w.h, format!("UPDATE revlog SET cid = {} WHERE cid = {}", i64::MIN, ids[0].0));
+    raw_sql(&w.h, format!("UPDATE cards SET id = {} WHERE id = {}", i64::MIN, ids[0].0));
+    for (id, data) in [
+        (CardId(i64::MIN), "not json"),
+        (ids[1], r#"{"d":4}"#),
+        (ids[2], r#"{"s":5,"cd":5}"#),
+        (ids[3], r#"{"s":null}"#),
+        (ids[4], r#"{"s":"3"}"#),
+        (ids[3_001], r#"{"s":3}"#),
+    ] {
+        raw_sql(&w.h, format!("UPDATE cards SET data = '{data}' WHERE id = {}", id.0));
+    }
+    set_fsrs(&w.h.collection, true);
+    w.h.collection.clear_undo(meguri_engine::ClearCause::CheckDatabase).unwrap();
+    let expected: BTreeSet<_> = std::iter::once(CardId(i64::MIN)).chain(ids[1..3_000].iter().copied()).collect();
+    let moved = ids[3_000];
+    w.h.engine.close().unwrap();
+    let state = Arc::new(Mutex::new(MembershipTrace::default()));
+    w.h.collection = w
+        .h
+        .engine
+        .open_raw(&w.h.path, common::open_config(&w.h.clock).initializers(membership_trace(&state)))
+        .unwrap();
+    let c = &w.h.collection;
+    c.check_rollover().unwrap();
+    // odid=0 is not membership of deck zero; did=0 still is.
+    let mut zero = BTreeSet::new();
+    c.reader(ReaderRole::Query)
+        .unwrap()
+        .visit_deck_cards_without_stability(DeckId(0), |id| {
+            zero.insert(id);
+            Ok::<_, EngineError>(())
+        })
+        .unwrap();
+    assert_eq!(zero, BTreeSet::from([ids[3_004]]));
+    let mut members = BTreeSet::new();
+    c.reader(ReaderRole::Query)
+        .unwrap()
+        .visit_deck_cards_without_stability(w.target, |id| {
+            members.insert(id);
+            Ok::<_, EngineError>(())
+        })
+        .unwrap();
+    assert_eq!(members, expected, "the typed visitor reads the full expected membership");
+    let before = dump(c);
+    for boundary in [1_000, 2_000, 3_000] {
+        let cancel = CancelToken::new();
+        {
+            let mut state = state.lock().unwrap();
+            state.reads.clear();
+            state.cancel_after = Some((boundary, Arc::clone(&cancel)));
+        }
+        let result = change_deck::run(
+            c,
+            &CardTarget::Cards(vec![moved]),
+            &DeckTarget::Deck(w.target),
+            cancel,
+            ProgressSink::new(),
+        );
+        assert_eq!(result.unwrap_err(), EngineError::Cancelled, "boundary {boundary}");
+        {
+            let state = state.lock().unwrap();
+            assert_eq!(state.reads.len(), 1, "no writer membership query on cancellation");
+            assert_eq!(
+                state.reads[0].rows.load(Ordering::SeqCst),
+                boundary,
+                "stop without stepping another matching row"
+            );
+        }
+        assert_eq!(dump(c), before, "cancel writes nothing");
+        assert_eq!(undo_name(c), None);
+    }
+    {
+        let mut state = state.lock().unwrap();
+        state.reads.clear();
+        state.cancel_after = None;
+    }
+    let done = change(c, &[moved], DeckTarget::Deck(w.target)).unwrap();
+    assert_eq!(done.value, counts(1, 1));
+    let changed: BTreeSet<_> = done.changes.cards.iter().map(|card| card.id).collect();
+    assert_eq!(changed, BTreeSet::from([moved, CardId(i64::MIN), ids[1], ids[2]]));
+    {
+        let state = state.lock().unwrap();
+        assert_eq!(state.reads.len(), 2, "exactly one membership SELECT per phase");
+        for read in &state.reads {
+            assert_eq!(read.rows.load(Ordering::SeqCst), expected.len(), "both phases read every member once");
+            let sql = &read.sql;
+            assert!(!sql.contains("ORDER BY") && !sql.contains("LIMIT"), "{sql}");
+        }
+    }
+    for id in [CardId(i64::MIN), ids[1], ids[2]] {
+        let card = read(c, id);
+        assert!(card.data.memory_state.is_some(), "{id:?} computed");
+        assert_eq!(card.data.desired_retention, Some(0.85));
+    }
+    assert_eq!(read(c, ids[1]).deck_id, w.cram, "unselected filtered card stays there");
+    assert_eq!(read(c, moved).deck_id, w.target);
+    assert_eq!(data_text(c, ids[3_001]), r#"{"s":3}"#, "s alone stays outside the set");
+    exact_undo_redo(c, &before, "Change Deck");
+    w.h.engine.close().unwrap();
 }
 
 /// K3: the compute phase reports progress through step 4's pass: the

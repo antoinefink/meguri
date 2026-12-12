@@ -205,24 +205,25 @@ fn resolve_target(decks: &[Deck], target: &DeckTarget) -> Result<Resolved, Engin
     })
 }
 
-/// The compute phase (steps 0 to 4 on the snapshot).
-/// The target deck's cards whose stability reads as NULL (X4), a page at a
-/// time with `between` before each page (the plan's cancel check).
+/// Add target cards whose stability reads as NULL (X4) directly to the set.
+/// Check before the query and after every PAGE matches, including a full
+/// final batch, without replacing the connection's progress handler.
 fn stateless_cards(
     rows: &impl ReadRows,
     deck: DeckId,
+    members: &mut BTreeSet<CardId>,
     between: impl Fn() -> Result<(), EngineError>,
-) -> Result<Vec<CardId>, EngineError> {
-    let mut found = Vec::new();
-    loop {
-        between()?;
-        let page = rows.deck_cards_without_stability(deck, found.last().copied(), PAGE)?;
-        let full = page.len() == PAGE;
-        found.extend(page);
-        if !full {
-            return Ok(found);
+) -> Result<(), EngineError> {
+    between()?;
+    let mut matched = 0usize;
+    rows.visit_deck_cards_without_stability(deck, |id| {
+        members.insert(id);
+        matched += 1;
+        if matched.is_multiple_of(PAGE) {
+            between()?;
         }
-    }
+        Ok(())
+    })
 }
 
 fn plan(
@@ -268,7 +269,7 @@ fn plan(
         let moving: HashSet<CardId> = moved.iter().copied().collect();
         let mut members: BTreeSet<CardId> = moving.iter().copied().collect();
         if let Some(id) = target_id {
-            members.extend(stateless_cards(reader, id, || context.check_cancel())?);
+            stateless_cards(reader, id, &mut members, || context.check_cancel())?;
         }
         let members: Vec<CardId> = members.into_iter().collect();
         let work = total + members.len() as u64;
@@ -399,7 +400,7 @@ fn commit(context: &mut OpContext<'_, '_>, planned: Planned) -> Result<BulkCount
     };
     if let (Some(set), Some(id)) = (&planned.set, existing) {
         let mut members: BTreeSet<CardId> = planned.moved.iter().copied().collect();
-        members.extend(stateless_cards(&*scope, id, || Ok(()))?);
+        stateless_cards(&*scope, id, &mut members, || Ok(()))?;
         if !members.into_iter().eq(set.iter().copied()) {
             return Err(stale(Table::Cards, format!("memory-state set of deck {}", id.0)));
         }
