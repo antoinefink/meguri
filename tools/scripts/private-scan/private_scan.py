@@ -835,6 +835,8 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
+    "core/crates/meguri-engine/tests/sched_queue.rs":
+        "199d48cb25162f6998452f558e8895a4a8aa8feaacc6809f64719f1eba2a4a65",
     "server/tests/backup_storage.rs":
         "95b1002142682ea0f24a669ec0a2c6f1803c48e34626417040a4cc66784aa7a0",
     "server/src/media/maintenance.rs":
