@@ -28,11 +28,11 @@ The neutral archives are:
   SHA-256 `33e4f576a85f19bf877baefc382e91121e4e0307fe73b4b06fc8e24807e4d4a7`.
 
 The source-bound review and seal receipts are recorded in
-`docs/process/review-log/meguri-sync-U3.md`. They cover 21 smoke cases and eight
+`docs/process/review-log/2026-11/15/meguri-sync-U3.md`. They cover 21 smoke cases and eight
 edge cases. They do not close every pending probe in the baseline contracts.
 Candidate-server interoperability remains a separate verification obligation.
 The additional twelve-case incremental observations in D7 and their committed
-rerun are recorded in `docs/process/review-log/meguri-sync-normal-reference.md`.
+rerun are recorded in `docs/process/review-log/2026-11/15/meguri-sync-normal-reference.md`.
 
 Executed selections: `conformance/recordings/scenarios/meguri-sync-server/desktop-selection.json`
 and `conformance/recordings/scenarios/meguri-sync-server/desktop-edge-selection.json`.
@@ -239,7 +239,7 @@ No complete P-family, Mobile, candidate NORMAL or final acceptance is claimed.
 Three finite Desktop SDK 26.09.4 reference observations completed independent source and evidence review.
 Execution `20261116T094758Z-93201` passed 3/3 from clean source `9e2d0263a7ed7cf0c6f59c77971a53697dc23099`.
 Seal `20261116T095223Z-4330` and its retained validation passed 3/3.
-The exact bindings and original failures are recorded in `docs/process/review-log/meguri-sync-recovery-reference.md`.
+The exact bindings and original failures are recorded in `docs/process/review-log/2026-11/16/meguri-sync-recovery-reference.md`.
 The neutral projection is `conformance/fixtures/meguri-sync-server/observations/desktop-26.09.4-recovery.json`.
 These are P-M07 reference mechanisms, not candidate-only P-R01/P-R03 acceptance.
 
@@ -284,5 +284,5 @@ A fresh profile alone does not undo the diagnostic upload to the server. The cle
 
 This is one finite reference SDK fixture and mechanism. Actual Desktop profile/menu/dialog controls, candidate restore acceptance and actual Mobile evidence remain separate obligations. It does not block independent U9 storage work once its batch dependencies pass.
 
-The source/evidence review and exact receipts are recorded in `docs/process/review-log/meguri-sync-recovery-dirty-reference.md`.
+The source/evidence review and exact receipts are recorded in `docs/process/review-log/2026-11/16/meguri-sync-recovery-dirty-reference.md`.
 The auxiliary neutral projection is `conformance/fixtures/meguri-sync-server/observations/desktop-26.09.4-recovery-dirty.json`.

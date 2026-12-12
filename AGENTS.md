@@ -25,8 +25,8 @@ Meguri: native SwiftUI app (macOS, iOS, iPadOS 27) on a Rust core, fully compati
 - Build, test and verify only through `tools/mg <job>` (`tools/mg --list`; contract in `tools/AGENTS.md`). Rust, oracle and sync-server work runs in Docker; Apple builds run on the host; simulators and Mac UI suites run in the macOS test VM.
 - Run locally the smallest checks that cover the change, plus what CI cannot do: Apple builds, Swift suites, VM jobs. Leave the broad Linux suites to GitHub Actions. Full gates belong to batch and milestone boundaries (`docs/process/tiers.md`).
 - A failure on a loaded machine is inconclusive until that test has been re-run alone. Never weaken an assertion or add a retry to get green.
-- Each unit gets an independent review, its own commits, and the provenance, privacy and similarity checks.
-- Read `docs/process/verification-status.md` on resume. Repair required failures first, report inherited failures on the pull request, and keep the register current.
+- Each unit gets an independent review, its own commits, and the provenance, privacy and similarity checks. Keep its [review note](docs/process/review-log/) at `docs/process/review-log/YYYY-MM/DD/<topic>.md` using the start date.
+- Start at the [process guide](docs/process/) and read [verification status](docs/process/verification-status.md) and the affected check groups on resume. Repair required failures first, report inherited failures on the pull request, and keep the register current.
 - Add an `AGENTS.md` in a subdirectory for conventions or traps the code doesn't make obvious. Keep every `AGENTS.md` terse: readers are highly capable agents, so write only what they can't infer.
 
 ## Running tests and apps on this Mac

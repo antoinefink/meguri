@@ -105,7 +105,7 @@ PUBLIC_GESTURE_CALL = ".pinch(withScale: 2, velocity: 1)"
 # SHA256 identifies its exact UTF-8 bytes, without quotes or a line ending.
 PUBLIC_SWIFT_IMPORT = "import MachO"
 PUBLIC_SWIFT_IMPORT_SHA256 = "0cd4593e5b7c20a193357a8d46e91ae8d04f5d92d0ecf4aa3167ac4dc0379c5a"
-# Owner approval: docs/process/review-log/recovery-rule-publication-approval-20261114.md.
+# Owner approval: docs/process/review-log/2026-11/14/recovery-rule-publication-approval-20261114.md.
 # Only this complete case-sensitive public span; SHA256 excludes a line ending.
 PUBLIC_RECOVERY_RULE = "1. This exception takes effect only within the final transaction of the matching successful recovery operation: adoption at V14.2 step 9, or publication at V15.2 step 4. It permits removal without settlement solely for the covered blocked ordinary work."
 PUBLIC_RECOVERY_RULE_SHA256 = "1223e97157bb7d43dc1ce067b92443dd37014a8424b1c7af45c6e3851d5cca06"
@@ -835,6 +835,12 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
+    "docs/process/README.md":
+        "258fb098ce2df3d13beee96306f2f9df579bbae862c0f599646d67910e9f7f2b",
+    "docs/process/archive/README.md":
+        "028bc3e0aa09bb4242817320e904f849778eddd523e0c555e41b05dd25b30d1f",
+    "docs/process/review-log/README.md":
+        "4fe20e2cf8b9c484f07bb9b5e252ef1e8874547f7a343971f3190b7c42b41f80",
     "core/crates/meguri-engine/tests/sched_queue.rs":
         "199d48cb25162f6998452f558e8895a4a8aa8feaacc6809f64719f1eba2a4a65",
     "server/tests/backup_storage.rs":
@@ -845,7 +851,7 @@ PUBLIC_ARTIFACTS = {
         "c2334b3fbfbc2b626a04ede308de17817333e22aea4b89aef390b0214e9c4859",
     "server/src/backup_storage/AGENTS.md":
         "279645f261b85a1f3431b6315888ea889a489129cfc6d2263bb5a9522734b6e9",
-    # Complete public-file review: docs/process/review-log/readme-gallery-20261203.md.
+    # Complete public-file review: docs/process/review-log/2026-12/03/readme-gallery-20261203.md.
     "README.md": "5a77c1ce66a5841f79be8d51982688c4ec318a248dce3314a2bb58240d231b80",
     'app/MeguriUITests/NavigationFeedbackUITests.swift': '1b7aa440e531065224b2cc1545b40c959d864c8785f43c8841ab77651250a3b5',
     "app/Packages/MeguriKit/Sources/AppModel/Collection/BackupTrigger.swift":
@@ -884,7 +890,7 @@ PUBLIC_ARTIFACTS = {
     # Complete public source review of the bundled card runtime.
     "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/runtime.js":
         "46db3c1a161f4a069cb371b5a9af122473c4f7e6133d48afeed4edd54a444ced",
-    "docs/process/review-log/mathjax-20261126.md":
+    "docs/process/review-log/2026-11/26/mathjax-20261126.md":
         "4142c20ff8a990901f43c9c4af098ddf5e818d592fd91acf1a0c3bc458fdf89d",
     "specs/render/card-runtime.md":
         "3acd8972440e4d4ef0c1d6fd9e2d4a57554dd808b91b21c5de228b8a63ce0a7c",
@@ -895,7 +901,7 @@ PUBLIC_ARTIFACTS = {
         '0f261ab74b4de1a8ffda0a7913bc685b147192a1ead0f65d02f36bd1a029ae07',
     'core/crates/meguri-testkit/fixtures/recipes/mathjax-review.yaml':
         '674b5c6be5c81dbfd1ae9bb00dc0b552c21c625676f4c402e1756a834efa649b',
-    "docs/process/review-log/selected-deck-export-20261126.md": "5ac63d39e84a100e82fd4cbaf0f5e5e0401a25de123422aea9a64c63f690ccda",
+    "docs/process/review-log/2026-11/26/selected-deck-export-20261126.md": "5ac63d39e84a100e82fd4cbaf0f5e5e0401a25de123422aea9a64c63f690ccda",
     "core/crates/meguri-package/tests/deck_export.rs": "95b151205de713a386a2292a3c26151ac3a0da09b6275b02b900113984905fc7",
     "core/crates/meguri-ffi/src/collection_export.rs": "b7eeae7c8e3a500640b0a22e6b736cb9876b4d4b05986c6019044a847559c3cb",
     "core/crates/meguri-host/src/collection_export.rs": "88c340e10981b59a4e4ea5f64766c547c5fa9182c70e4a36ca47b5b04f05e867",
@@ -934,7 +940,7 @@ PUBLIC_ARTIFACTS = {
         '5c88bf3b94b11c8a7dcea45903bb551d5db4826f9f6f8e59c5fbe6f00a8edcd9',
     'specs/render/audio-playback.md':
         '11eda11c77a802d0951393f3a2c5b3f96a5fd1187284a2157c8b54539f579311',
-    'docs/process/review-log/meguri-sync-collection-backups-20261125.md':
+    'docs/process/review-log/2026-11/25/meguri-sync-collection-backups-20261125.md':
         '7c0b0a10b44ae639c53a312462f26a50cd71368853473614c4745431e949ba56',
     'server/src/accounts/backups.rs':
         '8d9801640afbe5dbb862060d8aea8accb4ddf47063dc775278e176559b32622a',
@@ -1007,16 +1013,16 @@ PUBLIC_ARTIFACTS = {
     # Whole-file PUBLIC review in cleanroom 20261124T154119Z-15087.
     'app/Packages/MeguriKit/Tests/AppModelTests/BrowseCardPreviewTests.swift':
         'f5b4994c338dd6d93d99cadbf15c90761a44269fe7d6dc7f0fe1030d6ee11c95',
-    'docs/process/review-log/mcp-note-attachments-20261122.md':
+    'docs/process/review-log/2026-11/22/mcp-note-attachments-20261122.md':
         '9ab4f1074eba351094ed1660f1a69fea51d46097a917c040eac6e1fbd7bf4ea8',
-    'docs/process/review-log/meguri-collection-mcp-20261119.md':
+    'docs/process/review-log/2026-11/19/meguri-collection-mcp-20261119.md':
         '05cb4950ef3ced22e56e850a70ff9d1859ac49a216953314eb4aa0ada3ff6ab2',
     'server/src/accounts/oauth/mod.rs':
         '34f18c2a351778b43a6d71e8a774bca913c140feec5015689233502aa49df933',
     'server/src/httpapi/oauth.rs':
         'efe2fe1940f7a3e08f0982fd79073a64ec0202a1af8932254207f95e2b2e43c8',
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
-    'docs/process/review-log/mcp-automatic-media-20261123.md':
+    'docs/process/review-log/2026-11/23/mcp-automatic-media-20261123.md':
         'ec6b73e380d5d8534b76613f23168cb36d3ef6b5a1b3287d773d5171ff000233',
     # Complete-content PUBLIC review: mcp-automatic-media, 2026-11-23.
     'server/src/mcp_transport/descriptors.rs':
@@ -1076,9 +1082,9 @@ PUBLIC_ARTIFACTS = {
         'a33371a855de6157e3ba332305384d8622943e270640735d90e6ce7da444bb4e',
     'server/src/storage/deletion.rs':
         'a40673bd3bbe0871786e7fbbf6bb0b80ebd3f026acf28a636b19638528d15ec9',
-    "docs/process/review-log/meguri-sync-local-sign-in-recovery-20261118.md":
+    "docs/process/review-log/2026-11/18/meguri-sync-local-sign-in-recovery-20261118.md":
         "3f81b8c9ba8d4c6d8bc4912d58bfa7fb1a346f2e825d2f601e0ffa097c8603a7",
-    "docs/process/review-log/app-icon-20261118.md":
+    "docs/process/review-log/2026-11/18/app-icon-20261118.md":
         "3c02ff0da56dff510620c4c77ebb5b3919b0f47672b20699f05b7f669ff5b63e",
     'docker/sync-web.Dockerfile.dockerignore':
         'd0f1710720bc5b9d16c22f715f1094909a5978401fd22c65ecefcb07e66c60c6',
@@ -1104,7 +1110,7 @@ PUBLIC_ARTIFACTS = {
         "729188c88c59067f305e662fb643e5fa3ccc6e1e04f1828619d17a820008a095",
     "core/crates/meguri-sync/src/provider/bootstrap.rs":
         "23fcbee1dfd8a262378e71c91841dab18f27ea210ba4c085126d5257741abd8e",
-    'docs/process/review-log/meguri-sync-U11.md':
+    'docs/process/review-log/2026-11/17/meguri-sync-U11.md':
         '0c346236c3ff8af871444237053e8d6dd93c0eae7b04de31f58856f6ddfda5fd',
     'tools/tests/sync_recovery.bats':
         '58d02510a34db73837bd1e6fcde1441541892adfa2e46ba2128124a7b07ecb40',
@@ -1158,7 +1164,7 @@ PUBLIC_ARTIFACTS = {
         'edba139cde56f1dc7c10598a9de920c034b31d800320ed3e0068480e8fe6fb99',
     # Complete final-content PUBLIC review: Codex sync_standards, 2026-11-27.
     'specs/sync/status-strings.md':
-        '661d66ea156479fb0dd3feda4f8cce1e36bdb4798af8ecbbd03d65b897dd928f',
+        '3df09969c247865e9b8764d79b67a748b4ded35dd4f9ceb4a557fed1470d731f',
     # Complete public design review for native backup recovery, 2026-11-26.
     'docs/design/screens.md':
         '56e8aee5d42aec1c619bdf279c17454872a227f2a607bc0e8e554b7a379096f0',
@@ -1171,7 +1177,7 @@ PUBLIC_ARTIFACTS = {
     'core/crates/meguri-ffi/src/provider_bootstrap.rs':
         'f654aeec3189dbcbd57dc4d94ed14e65457c49119b37f87a1cf1de2ddfd2c7f9',
     # Complete PUBLIC review: Codex provider_test_delta_review, 2026-11-17.
-    "docs/process/review-log/native-own-handoff-attribution-20261117.md":
+    "docs/process/review-log/2026-11/17/native-own-handoff-attribution-20261117.md":
         "05a9ce3d8eeecf5e249a920c444ca767eb915060cd7360d4a85e744d5931951e",
 
     # Complete final-content PUBLIC review: U37/t1m3, native-repair-fix1, 2026-11-17.
@@ -1188,13 +1194,13 @@ PUBLIC_ARTIFACTS = {
     "core/crates/meguri-sync/src/cloud/workflow_runtime.rs":
         "6bb6bb78447586c080d7b19adc9aae19447489c2d9d5f36bca3bd471863cb76f",
 
-    'docs/process/review-log/meguri-sync-U10.md':
+    'docs/process/review-log/2026-11/16/meguri-sync-U10.md':
         '5c252409842d08d9d53f0b196ca737e8ec2051fa28aa38ed6fecd219e70a9126',
     'server/Dockerfile':
         '324a94c05aafbbf38065174f70578eb044337ea6d0ded209977196b685a1ccd8',
     # Complete-content PUBLIC review: mcp_refresh_review, 2026-11-26.
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
-    # Complete-content PUBLIC review: docs/process/review-log/backup-storage-20261210.md.
+    # Complete-content PUBLIC review: docs/process/review-log/2026-12/10/backup-storage-20261210.md.
     'server/README.md':
         '1a955df9295da1df41813cbd6cc3bd54e2a764c5d7288204cb74bf94ed640e89',
     'server/compose.yaml':
@@ -1210,7 +1216,7 @@ PUBLIC_ARTIFACTS = {
     "core/crates/meguri-ffi/src/sync_tests.rs":
         "461fb731a22379b6bbe009cd968526c3e706f6e08ae769ff014bc82c63a85135",
     # Complete public-file review: incoming_contract_review, 2026-11-17.
-    "docs/process/review-log/cloud-protocol-consent-fixtures-20261117.md":
+    "docs/process/review-log/2026-11/17/cloud-protocol-consent-fixtures-20261117.md":
         "8f37e85fa552b7eece8721914aaf2c6c48c7608308b7c3c242088599b816398a",
     # Complete public-file review: U244/t1mf, 2026-11-17.
     "app/Packages/MeguriKit/Tests/AppModelTests/IssuedStartupAdmissionRegressionTests.swift":
@@ -1219,11 +1225,11 @@ PUBLIC_ARTIFACTS = {
     "app/Packages/MeguriCore/Tests/CoreBridgeTests/CloudPolicyExecutionTests.swift":
         "b1bece502d8b3aabcef7c9ee6b5b9ebc6d43bba66812f5fc2f6e5edaf4626895",
     # Complete public-file review: owned_diagnostic_review, 2026-11-18.
-    "docs/process/review-log/native-owned-provider-ui-20261118.md":
+    "docs/process/review-log/2026-11/18/native-owned-provider-ui-20261118.md":
         "931d40dc291fa292c80c1f61405743827c81de3e6b952c5c07923c7a2d0ee160",
     # Complete public-file review: U163a checks reviewer, 2026-11-26.
     "docs/process/verification-status.md":
-        "19f3014b0356a7049e2f9e29764b2a1432627532872ba0b380a145fa4d8de9d7",
+        "1ef5da5a60b92c283a8280b2ca95a6b58ddd87cd67f6a335628a09012f2b2781",
     # Complete public-file review: hosted_core_selection_review, 2026-11-19.
     ".github/workflows/meguri-verification.yml":
         "17c70e069e904e69a3f53844e493bc3cf2155dae627ba36c7160a9e7555908c0",
@@ -1239,7 +1245,7 @@ PUBLIC_ARTIFACTS = {
         '4cf802ffe04f6888219aa637119e12847be828e2590840fd42d35cea9bfa86d7',
     'core/crates/meguri-ffi/src/provider_tests.rs':
         '0a1a65dce24702eda82b38a3c229604bf613a28c69c134735b02d1097775757f',
-    "docs/process/review-log/meguri-provider-admission-20261117.md":
+    "docs/process/review-log/2026-11/17/meguri-provider-admission-20261117.md":
         "31af001e272ebcc61ca299e3d932f6f29bc5da69551389305956ef92cd9f0e40",
     # Complete public-file review: owned_cleanup_diagnosis, 2026-11-19.
     "core/crates/meguri-sync/src/cloud/adoption_runtime.rs":
@@ -1249,13 +1255,13 @@ PUBLIC_ARTIFACTS = {
         "793880794f47d8c5a5c2da40314556eb63b2a21d3a5a00e4d41948cf0948354f",
     "core/crates/meguri-host/tests/cloud_publication_phase.rs":
         "fc861d0bc2dc02b4020455251f3dbe2e0a0cb476f047f54ed0727329cae63e46",
-    "docs/process/review-log/cancellation-provider-restoration-20261117.md":
+    "docs/process/review-log/2026-11/17/cancellation-provider-restoration-20261117.md":
         "f73b989f4c5183f5ecf435af4aaa63105666afad147b7ac9cf4b044ef030a55c",
     'specs/sync/one-way.md':
         '8de7695fada9f38fa5d6c54c26538d025cd7e3b45b1867a1b8650417533b0812',
     'specs/sync/meguri-provider.md':
-        '2d5502cf18f4d115f4621ba3e67142d9995b26bafa15a0fa24feafd2760bf9c9',
-    'docs/process/review-log/meguri-provider-contract-20261116.md':
+        'feec5780000d989e8ed67595dfdd8393462401a74971e9d01a022ff7d50af213',
+    'docs/process/review-log/2026-11/16/meguri-provider-contract-20261116.md':
         '70b7eb39ea3f7ea6886d3d1f82717e81be96938d078147a01947f912794ef7f9',
     "app/MeguriSnapshotTests/NativeReplayAccessibilityTests.swift":
         "48452d45977876bb07b2a55deb8197ef2c0693ff35661bec2e301ca0bee607ac",
@@ -1266,11 +1272,11 @@ PUBLIC_ARTIFACTS = {
         'db717ee3b016fb7f351552cdf9bbff12eff88936d16aefb9b6aabbdd04fa6f8e',
     'specs/conformance/meguri-sync-candidate.md':
         '2c0c7f8bbed6ee04f0ff217ee544d0216274626c6f7766db43feb557e2cda558',
-    'docs/process/review-log/meguri-sync-normal-candidate.md':
+    'docs/process/review-log/2026-11/16/meguri-sync-normal-candidate.md':
         'a071d74e332b444e750964a80c7651915d23700b7221f55b183a998001c16996',
-    'docs/process/review-log/meguri-sync-U8.md':
+    'docs/process/review-log/2026-11/16/meguri-sync-U8.md':
         'a945434c2e135435fe00a1d11de32aaaf68013dde5fadd315ba6668e2c6c3e76',
-    'docs/process/review-log/meguri-sync-U6.md':
+    'docs/process/review-log/2026-11/16/meguri-sync-U6.md':
         '14fef85aa75d15af8154c274278c56744ce5040669d638378442f5e8cf4511e0',
     'oracle/meguri-sync-server/provenance.md':
         '30b781dbbeba8ffd346ec86d3224f08f33d2ac45908761b86a691e02d692d5d2',
@@ -1311,21 +1317,21 @@ PUBLIC_ARTIFACTS = {
     # Independently reviewed public recovery facts and synthetic reference tools.
     'conformance/recordings/scenarios/meguri-sync-server/desktop-recovery-selection.json':
         '4de3f24f1ca4ff76a8d064d19c05629663ae7216bbf72a9e4fadb0be4ad1d12d',
-    'docs/process/review-log/meguri-sync-recovery-reference.md':
+    'docs/process/review-log/2026-11/16/meguri-sync-recovery-reference.md':
         'c288e103d154610056247ad256c4c4756d6852eace398adfa233287a9cf8e949',
     'oracle/meguri-sync-server/recovery.py':
         '10c99555818fab5301df58a72013413a807bff8f8dcbe87e8f43a06e19ac6512',
     'oracle/meguri-sync-server/tests/test_recovery.py':
         '46e472a8234de8590af2b52c61ddb388c37f3abdf3f444bc9368bbeb3fd15e68',
     # Independently reviewed original media verification history, exact bytes.
-    'docs/process/review-log/meguri-sync-U7.md':
+    'docs/process/review-log/2026-11/16/meguri-sync-U7.md':
         '8646e5dcff0d9dd1c23cd8566f08888099783ce5f13d02c1b995ab42ccbd43d7',
     # Independently reviewed evidence for the approved instruction change.
-    'docs/process/review-log/meguri-sync-privacy-maintenance-20261115.md':
+    'docs/process/review-log/2026-11/15/meguri-sync-privacy-maintenance-20261115.md':
         'c3f782e9d61556d6e032f3b2093ef8573dc3e5ce4d0b12e632c209f607c430d7',
     # Owner-approved instruction proposal; independent full-content review.
     'AGENTS.md':
-        '36089c33aa814ef45e2666bf3f9c41e96e8dc6fc1ea3c587f06fd16f81a6b18b',
+        'ae96907fbc7413fca06a6a39cdec68c71549b81a1350d8ce6a8a1723bd2cc560',
     'docs/process/provenance.md':
         '2cfc1f7c8eb2399bf6bc2e8d77274682dd00563b2c467d15d17eb29956feee03',
     # Independently classified original public session metadata, exact bytes.
@@ -1334,12 +1340,12 @@ PUBLIC_ARTIFACTS = {
     # Independently reviewed first-party license scope, exact complete text.
     'LICENSING.md':
         '98c119e6dedf0192268fc328b9a8e0be58771760a4bc2156387db57ae97c7f2a',
-    'docs/process/review-log/mit-license-20261117.md':
+    'docs/process/review-log/2026-11/17/mit-license-20261117.md':
         'e73a0d15e92e20ee01b4f3fcf8c5cbc7faf7a767143e466ea12b77ecbc3b2c29',
     'conformance/fixtures/meguri-sync-server/observations/desktop-26.09.4-normal-matrix.json':
         '8a4e17346939516eda8b5b650203444693fb32e2173f4d6741242b4089da04eb',
     'specs/sync/server-desktop-current.md':
-        '423f2c24074f9c4edd2ab422ce03bf665afd2d5cc249f5a0f4abb3dc6a6e0be2',
+        'b163debcfad459f25d90d702899d12487cd1069c83ede44281755e02c19ae262',
     'oracle/meguri-sync-server/tests/test_normal_matrix.py':
         'ec667ccfd6cd9e7782a3c555e78cf8e31b4db721e0e7b4d5a9f230e3a3da3763',
     'oracle/meguri-sync-server/normal_matrix.py':
@@ -1383,8 +1389,8 @@ PUBLIC_ARTIFACTS = {
         "42ece08d046176f26f02f6e6f6e2d68f26f5029d9ddca6f5b7ff77f38b81d798",
     "docs/plans/2026-11-26-0903-feat-browse-two-layouts-plan.md":
         "b57b679c7c2ad0b0a60fbbb7f849125fe8f1f52b24e0ace28c9391bd8234a9f2",
-    "docs/process/review-log/browse-two-layouts-20261126.md":
-        "b3b339bbf4952ca3a149323b191eeed5fa906b6ceba71c95c4d06579c5fb924b",
+    "docs/process/review-log/2026-11/26/browse-two-layouts-20261126.md":
+        "c4938ac87a6802feb0814fffe3ebc92d1d35a970b949de59778bbcab9bdf3ee2",
     "specs/servers/meguri-sync-web.md":
         "a3f3a7f7e74eff0d37295a6a045eebb72ad2ba514cc94b2b9b0be9aeee1a77bb",
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
@@ -1398,7 +1404,7 @@ PUBLIC_ARTIFACTS = {
         "cd905c134ed497f166566e18733465fa7e992156944957ee16c2e17ca586814a",
     # Same delegated maintenance: independently authored/reviewed tooling,
     # exact complete bytes only. These entries cover tooling, not production.
-    "docs/process/review-log/meguri-sync-boundary-authoring-20261115.md":
+    "docs/process/review-log/2026-11/15/meguri-sync-boundary-authoring-20261115.md":
         "c4aa47634166c890025e2ec1fd3a552069677f0d30fc554a98ae7bec82ce2c2a",
     "tools/cleanroom/source_view.py":
         "be74880b8aaa6768678ec1ad577424a05c8dcc07041a02a8e2f18cb5907530ad",
@@ -1416,7 +1422,7 @@ PUBLIC_ARTIFACTS = {
         'b302e7c77890d1c55dfdddf5e8630b79e85aa289b40a2fac496f299ae02850b9',
     'docker/meguri-sync-reference.compose.yml':
         'bb518192af60c60a54d4f62849d72b51bcea2bdb9b32dacd21726c3ac7966d9c',
-    'docs/process/review-log/meguri-sync-U3.md':
+    'docs/process/review-log/2026-11/15/meguri-sync-U3.md':
         '50d4016dcbc654f7692f61a94849b6925de6dc73dac019e70c8923d27ff90923',
     'oracle/meguri-sync-server/AGENTS.md':
         'bdc60a465c52a548391469c7febb82de6c6a88c69f0a24329ae5bd31c260071f',
@@ -1435,7 +1441,7 @@ PUBLIC_ARTIFACTS = {
     'tools/mg.d/meguri-sync-reference.sh':
         '6328d822a00e648b5c3def04590fb55a0a29f0dd793780789d8783ac8b606d4b',
 
-    'docs/process/review-log/meguri-sync-reference-privacy.md':
+    'docs/process/review-log/2026-11/15/meguri-sync-reference-privacy.md':
         '4ef0a4f96b31e513f73415ac2160a9ce14e335fbd9cc841ddbe4ed2159e643a8',
 
     # Delegated maintenance, 2026-11-15: independently authored/reviewed
@@ -1475,10 +1481,10 @@ PUBLIC_ARTIFACTS = {
     'server/tests/recovery.rs':
         '1d31f70b941ead6f7a986a464fd3de874166308c5c3119e9793dad442f515521',
 
-    'docs/process/review-log/meguri-sync-U4.md':
+    'docs/process/review-log/2026-11/15/meguri-sync-U4.md':
         '3dba5263b27e28389786dc37ee488630527cd3ba62a98ba350b357aac309aee8',
     # Independently reviewed public foundation receipt; delegated maintenance.
-    'docs/process/review-log/meguri-sync-foundation.md':
+    'docs/process/review-log/2026-11/15/meguri-sync-foundation.md':
         '1fbf5605fd269f6ee618599e607cec157dbb499b38751964eb22ba0d3fa29fc4',
 
     # Independently reviewed public transfer code and process evidence.
@@ -1494,7 +1500,7 @@ PUBLIC_ARTIFACTS = {
         'a060ba8e3453cae2c6ef4f4eb79287e634b9106138649dcfc12739b753a4df5a',
     'server/tools/candidate-output.py':
         '873c3ce682b93f23caa118b0d0b7f07792d7111e80a4ee1a51a0fe7631dd46f8',
-    'docs/process/review-log/meguri-sync-U5.md':
+    'docs/process/review-log/2026-11/15/meguri-sync-U5.md':
         '6cc7dc20556c191e0644282d73259eb8ff8e23f7f98dbd76f107ae80b7eb9494',
 
     'tools/mg.d/meguri-sync.sh':
@@ -1513,7 +1519,7 @@ PUBLIC_ARTIFACTS = {
         '33e4f576a85f19bf877baefc382e91121e4e0307fe73b4b06fc8e24807e4d4a7',
 
     # Independently reviewed public recovery fact snapshots, exact bytes.
-    'docs/process/review-log/meguri-sync-recovery-dirty-reference.md':
+    'docs/process/review-log/2026-11/16/meguri-sync-recovery-dirty-reference.md':
         'd3e7180cff9d63d1f16b5eef4fe94cb5e115d05e4b58f5baf288299a47a48d31',
     'oracle/meguri-sync-server/README.md':
         'd7b34a4dab4a4a4f5ccf614b4cb3f2abf93201e5580790160a921882e5d222c5',
@@ -1541,7 +1547,7 @@ PUBLIC_ARTIFACTS = {
     'tools/mg.d/meguri-provider-test.sh': 'bf637fbb25533a5cb354c079f4ee89d1518693e8e3b47c4c6d12b5c5467921f0',
     'tools/mg.d/meguri-native-provider.sh': '054b3eddd84f0d3f58a46075d4b0181a610a13ae728b87cfeda2ed09c779e94d',
     # Independent full-file review in cleanroom/20261125T093743Z-19179.
-    'docs/process/review-log/duo-posture-rework-20261124.md':
+    'docs/process/review-log/2026-11/24/duo-posture-rework-20261124.md':
         'bbad727f0553d5bf9f23e6835b3a46f62fe4346ef3fffd2ad021ab47d15e3f25',
     # Complete-file reviews recorded in duo-posture-rework-20261124.md.
     'tools/vm/vnc-hosted.py':
@@ -1569,7 +1575,7 @@ PUBLIC_ARTIFACTS = {
     'tools/vm/sim-posture-ocr.swift':
         'e50ac5439716639e79a6f892332164440afac67be61efad7caee47867e2f50d1',
     'docs/process/mac-ui-vm.md':
-        'd92608224bcd7d2dcff83454be03856dde7bab9a9420e9546dad123b41d0b0ee',
+        '308e1cc67098e17f1c07fda5b4c7ce5c3b9ee5dc9c8f8463f2d16470b08a5f4d',
     'tools/vm/duo-fold.sh':
         '92ee39fb80652d04bbd1fd004b1aa0af4bc7c6c02e77a3c283422e6418a739f9',
     # Complete-file review of the Duo transport repair, 2026-11-24.
@@ -1580,7 +1586,7 @@ PUBLIC_ARTIFACTS = {
     'tools/vm/vnc-holder.py':
         'd730c4b3e646d82f0b9540a3a4d1d39d40d46d6bfafb5f890da655f8c32a5d81',
     # Complete-file privacy reviews for the remote Duo tooling, 2026-11-24.
-    'docs/process/review-log/duo-simulator-posture-20261124.md':
+    'docs/process/review-log/2026-11/24/duo-simulator-posture-20261124.md':
         '678c5d137d1b74876d52382f3c27e53a0a3eef2d70fcae355f4d404f1eabb0c1',
     'tools/vm/sim-posture-inspect.py':
         '77b2400f8950ab9ec31ded8dbc093a41e9b1b88c8fd1104889ec32daeca7a239',
@@ -1603,7 +1609,7 @@ PUBLIC_ARTIFACTS = {
     "app/Packages/MeguriKit/Tests/AppModelTests/FieldEditorTests.swift":
         "f4cfb32a6987d170f6b435e40cb8ca839ac1887c14b753ca97bfb0f1ca959a30",
     # Complete public-file review: owned_cleanup_diagnosis, 2026-11-18.
-    "docs/process/review-log/U190-U195-field-runtime-cleanroom-20261118.md":
+    "docs/process/review-log/2026-11/18/U190-U195-field-runtime-cleanroom-20261118.md":
         "f1432c094aa8dc1498d33b196e56b0b15fb1b8ab73c23ee7bac34c15f302d455",
     # Complete public-file review: owned_diagnostic_review, 2026-11-18.
     "app/Packages/MeguriKit/Sources/AppModel/Editor/AddNoteFlow.swift":
@@ -1612,10 +1618,10 @@ PUBLIC_ARTIFACTS = {
     "app/Packages/MeguriKit/Tests/AppModelTests/ManualTransferSettingsTests.swift":
         "797f2c54583e226dabcf48f3b7992503b60542ad79337612e37ab7b9f1628668",
     # Complete public-file review: owned_diagnostic_review, 2026-11-18.
-    "docs/process/review-log/U195-add-coordinator-cleanroom-20261118.md":
+    "docs/process/review-log/2026-11/18/U195-add-coordinator-cleanroom-20261118.md":
         "14622ebedb2c73a88ac7e4f6285ff2d1d1f9a548825d660f324d7b6dee345601",
     # Complete-content PUBLIC review: independent non-author reviewer, 2026-11-21
-    # (docs/process/review-log/card-text-keywords-privacy-20261121.md).
+    # (docs/process/review-log/2026-11/21/card-text-keywords-privacy-20261121.md).
     'core/crates/meguri-engine/src/notetypes/card_text/keywords.rs':
         '88590bbdd44094ec0fdc7ae5942ca26bfa4fcb22810067ee3cb68e72e9a86893',
 }
@@ -1625,7 +1631,7 @@ PUBLIC_ARTIFACTS = {
 # 071ee5ebf2138e3ad180e0aacf6940c2cab5e6d8333741d9925c7bee2b153f39.
 # Keys pin exact repository-path UTF-8 bytes; values pin complete file bytes.
 PUBLIC_VENDOR_ARTIFACTS = {
-    # MathJax 4.1.3, independently reviewed in review-log/mathjax-20261126.md.
+    # MathJax 4.1.3, independently reviewed in review-log/2026-11/26/mathjax-20261126.md.
     "1961b64ce7f1368d8d0bd92315cea7eaf461f88f1819920ca9cea9965504a11b": "49ea6cb9257bbee0a3979c48a774cd221550ac1c20c95549efe45fc99cc18050",
     "468c7f5bdeee0c67c585345dfb77c459b66120b292339c9222abea9eba536341": "c1ae6e179a6d28bbd5c483fbacc744acc75e922d598281dc3390aab26126e163",
     "7822621822e747930fc365130c4046c871e35a7f535114d53a3c6403fd15a202": "f102fa970da97f3cfa5adb8cd38ec6db24e3fe8571877bb1a89f512c1a3d788b",
@@ -1635,7 +1641,7 @@ PUBLIC_VENDOR_ARTIFACTS = {
     "d0a4f38d07f503a98f2bcbf2277cef2b23ed0f16bcd24f9014ce505e452ff502": "23c036deccc0f2374834a47e4032e452419f3ac027bf17e17c104e2746b19f4c",
     "341a7ca1ad82c4ebb05584f97e284f857a3170be943dd0996a2d0ba353780522": "bba5be600b2f2fd0fb0faeeeecc32a852a2bda8bbf241b1823cc73f6d24d585e",
     # Complete-content PUBLIC review: independent non-author reviewer, 2026-11-21
-    # (docs/process/review-log/selftest-six-20261121.md).
+    # (docs/process/review-log/2026-11/21/selftest-six-20261121.md).
     "757fd5fb3da8ccfca681ebdc23701b14eb3a62c18056c970122d156377c7099e":
         "0ff0200e298c6b2c06eca789fe37c8d967c2f3ce6a1e6fef42e89e19b4341a49",
     '7f3eddd9b055b1b5220d7e096440db86572a8f0074cc61166de2a6609b308e78':

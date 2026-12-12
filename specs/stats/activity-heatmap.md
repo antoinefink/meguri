@@ -4,7 +4,7 @@ Spec: stats/activity-heatmap
 Requirements: R1272, R1275, R1276, R1278, R1280, R1281, R1284, R1291, R1295
 Anki: 26.09.3 (the review-log rows of `stats/counting-rules` N1 and the scheduler day of `stats/day-buckets` B3 and `sched/day-clock`, which it reuses)
 Scenarios: none. It is a Meguri query and presentation with no Anki or add-on behaviour to compare; core unit tests check it against the tables below.
-Status: Approved 2026-11-22 (R1357) for the lines that begin "Changed 2026-11-22 (round 11)". Approved by Claude (coordinator) under Antoine's permission of 2026-11-20 to update specs, after independent review (`docs/process/review-log/statistics-round11-20261122.md`); Antoine approved the round 11 design in chat on 2026-11-22 (`docs/design/decisions.md`, rows `stats.overview` of 2026-11-22). The 2026-11-24 changes to AH1, AH5, AH6, AH7 and AH9 are in force for Antoine's decision to show more weeks on wider Mac windows. Every other section is in force and unchanged.
+Status: Approved 2026-11-22 (R1357) for the lines that begin "Changed 2026-11-22 (round 11)". Approved by Claude (coordinator) under Antoine's permission of 2026-11-20 to update specs, after independent review (`docs/process/review-log/2026-11/22/statistics-round11-20261122.md`); Antoine approved the round 11 design in chat on 2026-11-22 (`docs/design/decisions.md`, rows `stats.overview` of 2026-11-22). The 2026-11-24 changes to AH1, AH5, AH6, AH7 and AH9 are in force for Antoine's decision to show more weeks on wider Mac windows. Every other section is in force and unchanged.
 
 ## AH1. What this heatmap is
 
@@ -83,7 +83,7 @@ The host derives everything it shows from these values. Its only day arithmetic 
 
 ## AH7. Shading levels
 
-Changed 2026-11-21 (round 10; `docs/design/native-interface-contract.md` N24.6; Antoine's answer 4B). In force: approved by Claude (coordinator) under Antoine's permission of 2026-11-20 to update specs, after independent review (`docs/process/review-log/round10-today-20261121.md`). It replaces the rule that divided by the busiest day.
+Changed 2026-11-21 (round 10; `docs/design/native-interface-contract.md` N24.6; Antoine's answer 4B). In force: approved by Claude (coordinator) under Antoine's permission of 2026-11-20 to update specs, after independent review (`docs/process/review-log/2026-11/21/round10-today-20261121.md`). It replaces the rule that divided by the busiest day.
 
 The days visible in the grid determine its five shading levels. Let `D` be the counts above 0 among those days, in ascending order, `n` their number and `D[0]` to `D[n − 1]` its members. The three thresholds are `t1 = D[(n − 1) div 4]`, `t2 = D[(2 × (n − 1)) div 4]` and `t3 = D[(3 × (n − 1)) div 4]`, in integer arithmetic (multiply, then divide); `M = D[n − 1]` is the busiest day. A day with count `c` has:
 
