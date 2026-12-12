@@ -1,0 +1,36 @@
+# Read FSRS Change Deck membership once per phase
+
+Started at `2a7f0be3350cbedfef775d2922a312927dc49ee9` against `browser/bulk-actions#B7, search/card-extractors#X4`. The filtered implementer session
+`s-20261212T164433Z-4c777b39` exported `cleanroom/20261212T165358Z-88623`.
+
+## Independent review
+
+The independent reviewer flagged column access inside a SQLite trace
+callback. The revised test counts row events without calling SQLite
+from the callback and checks exact IDs through the typed reader. Each
+connection owns its trace context through close. A separate case changes
+only a previously excluded card between planning and commit. The reviewer
+confirmed the corrections and found no blockers.
+
+Both phases stream directly into the sorted set. The query keeps the
+deck and nonzero original-deck predicates and the X4 stability rule.
+There is no lower bound, including for the minimum card ID. The writer
+still rechecks live membership before accepting the snapshot.
+
+The independent source reviewer checked the complete session record and
+classified it as public operational metadata. The coordinator verified
+SHA-256 `003028a4356fac0cac3fd59dfb5027378dcb93bffb0b52456cf3cb4f1dafe342`.
+
+## Focused evidence
+
+- `core-test/20261212T165812Z-91537` passed all 16 B7.2 cases.
+  The trace counted two membership statements over 3,000 matches.
+  The previous loop required four per phase, including an empty page.
+  Cancellation at 1,000, 2,000 and 3,000 matches left the data and
+  undo history intact. The completed operation round-tripped undo and redo.
+- `core-test/20261212T170004Z-92886` passed all 26 bulk action cases.
+- `core-lint/20261212T165820Z-92156` passed.
+
+The commit hooks and static checks cover privacy and provenance. The PR
+carries the Linux similarity result. Unit acceptance awaits the shared
+Rust batch gate from `c3dea3d5a60323e1a2c4783552c9296469497b6b`.

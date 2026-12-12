@@ -788,6 +788,30 @@ pub trait ReadRows: sealed::Connected {
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Stream Change Deck's memory-state membership (B7.2, X4) in one
+    /// statement, without ordering or an id bound. The synchronous callback
+    /// may stop the scan with its own error; no progress handler is installed.
+    /// Callers that need sorted ids must collect them into an ordered set.
+    fn visit_deck_cards_without_stability<E: From<StorageError>>(
+        &self,
+        id: DeckId,
+        mut each: impl FnMut(CardId) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut statement = self
+            .connection()
+            .prepare_cached(
+                // Keep the exact membership, including the partial odid index.
+                "SELECT id FROM cards WHERE (did = ?1 OR (odid = ?1 AND odid != 0)) \
+                 AND meguri_card_f32(data, 's') IS NULL",
+            )
+            .map_err(StorageError::from)?;
+        let mut rows = statement.query([id.0]).map_err(StorageError::from)?;
+        while let Some(row) = rows.next().map_err(StorageError::from)? {
+            each(CardId(row.get::<_, i64>(0).map_err(StorageError::from)?))?;
+        }
+        Ok(())
+    }
+
     /// How many cards the listed notes that exist hold (Delete Notes'
     /// second count, `browser/bulk-actions` B11); a card whose note row is
     /// missing is not counted. Repeated ids count once.
