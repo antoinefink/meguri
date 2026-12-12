@@ -66,3 +66,11 @@ restored the assessed runner and placed the identical reviewed config
 at `server/.config/nextest.toml`, where Nextest discovers it from the
 server workspace. The config digest is
 `91ca3459d1da0357e73a15467603d42ca28ef414678c29b59a84dd8e5b9b7a3e`.
+
+A later local timeout occurred with verified exclusive scheduling, so the
+final change removes the Nextest override. The crash fixture now parks the
+child's startup backup sweep before posting the restore. Both operations
+can acquire the same account's backup lease, and restore returns `busy`
+when a capture owns it. The fixture still starts a real child, checks each
+of the six durable markers, kills the child, and reopens with normal
+startup recovery. An early HTTP response now reports its error code.
