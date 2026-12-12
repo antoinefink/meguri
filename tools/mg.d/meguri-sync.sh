@@ -645,7 +645,7 @@ mg_sync_server_test() {
   if [ ! -x "$MEGURI_SERVER_TEST_BINARY" ]; then
     mg_failure binary-missing "cargo did not report an executable"; mg_status fail; return 0
   fi
-  (cd server && NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1 cargo nextest run --config-file nextest.toml --locked --workspace ${targets[0]+"${targets[@]}"} --features test-hooks \
+  (cd server && NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1 cargo nextest run --locked --workspace ${targets[0]+"${targets[@]}"} --features test-hooks \
     --retries 0 --no-fail-fast --no-tests=fail --message-format libtest-json-plus --message-format-version 0.1 ${filters[0]+"${filters[@]}"}) >"$out"
   rc=$?
   mg_artifact nextest-jsonl "$out"

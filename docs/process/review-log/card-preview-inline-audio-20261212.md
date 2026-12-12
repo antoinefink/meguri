@@ -59,3 +59,10 @@ The scheduling change was implemented in
 `cleanroom/20261212T092442Z-96126`. All 22 selected backup tests passed
 (`sync-server-test/20261212T092441Z-95843`). The Nextest event log shows
 no other test active from the interrupted-restore test's start to finish.
+
+The hosted frontend assessment rejected the temporary explicit config
+argument because it pins the server runner's source bytes. The integrator
+restored the assessed runner and placed the identical reviewed config
+at `server/.config/nextest.toml`, where Nextest discovers it from the
+server workspace. The config digest is
+`91ca3459d1da0357e73a15467603d42ca28ef414678c29b59a84dd8e5b9b7a3e`.
