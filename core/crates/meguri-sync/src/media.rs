@@ -14,9 +14,10 @@ use meguri_engine::{
 use meguri_storage::media::{
     MediaBaselineOwner, MediaEntry, MediaError, MediaPageDecision, MediaStore, MediaSyncBaseline, MediaSyncState,
     PendingChange, MediaBoundReset, MediaBoundCheckError, UnsupportedMedia, MediaDownloadIntent,
+    INVENTORY_JOURNAL_PAGE_SIZE,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
     fs::Metadata,
     os::unix::fs::MetadataExt,
     sync::Arc,
@@ -205,22 +206,20 @@ fn routine_accounting(stage: &Stage<'_>) -> Result<RoundMediaAccounting, JobErro
     let inventory = local(|| stage.store().promised_inventory(wire::media::MAX_DOWNLOAD_ENTRY_BYTES,
         &mut || !stage.cancel.is_cancelled()))?;
     let mut result = RoundMediaAccounting::default();
-    for file in inventory.files() {
-        let kind = match file.unsupported {
-            Some(UnsupportedMedia::Empty) => Some(AffectedMediaKind::Empty),
-            Some(UnsupportedMedia::OverLimit) => Some(AffectedMediaKind::OverLimit),
-            Some(UnsupportedMedia::InvalidName) => Some(AffectedMediaKind::InvalidName),
-            Some(UnsupportedMedia::NotRegularFile) => Some(AffectedMediaKind::NotRegularFile),
-            None => {
-                let entry = local(|| stage.store().sync_entry(&file.name))?;
-                if entry.as_ref().is_none_or(|e| !file.matches_journal(e) || e.dirty || e.pending_download) {
-                    Some(AffectedMediaKind::Pending)
-                } else { None }
+    for page in inventory.files().chunks(INVENTORY_JOURNAL_PAGE_SIZE) {
+        let pending = local(|| stage.store().inventory_pending_page(page))?;
+        for (file, pending) in page.iter().zip(pending) {
+            let kind = match file.unsupported {
+                Some(UnsupportedMedia::Empty) => Some(AffectedMediaKind::Empty),
+                Some(UnsupportedMedia::OverLimit) => Some(AffectedMediaKind::OverLimit),
+                Some(UnsupportedMedia::InvalidName) => Some(AffectedMediaKind::InvalidName),
+                Some(UnsupportedMedia::NotRegularFile) => Some(AffectedMediaKind::NotRegularFile),
+                None => pending.then_some(AffectedMediaKind::Pending),
+            };
+            if let Some(kind) = kind {
+                if kind == AffectedMediaKind::Pending { result.pending += 1; } else { result.excluded += 1; }
+                result.affected.push(AffectedMedia { name: file.name.clone(), kind });
             }
-        };
-        if let Some(kind) = kind {
-            if kind == AffectedMediaKind::Pending { result.pending += 1; } else { result.excluded += 1; }
-            result.affected.push(AffectedMedia { name: file.name.clone(), kind });
         }
     }
     // Missing remote files and pending deletions also belong to the scope.
@@ -228,13 +227,22 @@ fn routine_accounting(stage: &Stage<'_>) -> Result<RoundMediaAccounting, JobErro
         result.awaiting += 1;
         result.affected.push(AffectedMedia { name, kind: AffectedMediaKind::Awaiting });
     }
-    for pending in local(|| stage.store().pending())? {
-        if !result.affected.iter().any(|a| a.name == pending.name) {
-            result.pending += 1;
-            result.affected.push(AffectedMedia { name: pending.name, kind: AffectedMediaKind::Pending });
-        }
-    }
+    append_pending_accounting(&mut result, local(|| stage.store().pending())?);
     Ok(result)
+}
+fn append_pending_accounting(result: &mut RoundMediaAccounting, mut pending: Vec<PendingChange>) {
+    if pending.is_empty() {
+        return;
+    }
+    let affected_names: HashSet<&str> = result.affected.iter().map(|a| a.name.as_str()).collect();
+    // Journal pending names are unique. Borrow the existing names and retain
+    // their journal order without changing file/awaiting duplicates.
+    pending.retain(|pending| !affected_names.contains(pending.name.as_str()));
+    drop(affected_names);
+    for pending in pending {
+        result.pending += 1;
+        result.affected.push(AffectedMedia { name: pending.name, kind: AffectedMediaKind::Pending });
+    }
 }
 /// Prebound provider execution. Acquire Sync FIRST; mismatches cannot invoke
 /// bind_sync_owner, scan, recovery, reset or a request. This owns the same Stage
@@ -1176,4 +1184,62 @@ fn engine_error(error: EngineError) -> JobError {
         _ => ErrorKind::LocalStorage,
     };
     JobError::new(kind, None, "media service admission or lifecycle check failed")
+}
+
+#[cfg(test)]
+mod accounting_tests {
+    use super::*;
+
+    fn pending(name: &str) -> PendingChange {
+        PendingChange { name: name.into(), sha1: None, change_counter: 1 }
+    }
+
+    fn facts(result: &RoundMediaAccounting) -> Vec<(&str, AffectedMediaKind)> {
+        result.affected.iter().map(|a| (a.name.as_str(), a.kind)).collect()
+    }
+
+    #[test]
+    fn pending_accounting_preserves_exact_overlaps_duplicates_and_journal_order() {
+        use AffectedMediaKind::*;
+        let mut actual = RoundMediaAccounting { excluded: 5, pending: 2, awaiting: 3,
+            affected: [("dirty", Pending), ("empty", Empty), ("é.bin", Pending),
+                ("é.bin", InvalidName), ("bad?", InvalidName), ("directory", NotRegularFile),
+                ("large", OverLimit), ("dirty", Awaiting), ("awaiting", Awaiting), ("AWAITING", Awaiting)]
+                .into_iter().map(|(name, kind)| AffectedMedia { name: name.into(), kind }).collect() };
+        let changes: Vec<_> = ["dirty", "empty", "bad?", "directory", "large", "é.bin",
+            "awaiting", "deleted", "Dirty", "e\u{301}.bin"].into_iter().map(pending).collect();
+        let mut expected = actual.clone();
+        // Original per-name algorithm is the reference for small mixed cases.
+        for change in &changes {
+            if !expected.affected.iter().any(|a| a.name == change.name) {
+                expected.pending += 1;
+                expected.affected.push(AffectedMedia { name: change.name.clone(), kind: Pending });
+            }
+        }
+        append_pending_accounting(&mut actual, changes);
+        assert_eq!((actual.excluded, actual.pending, actual.awaiting), (5, 5, 3));
+        assert_eq!(facts(&actual), facts(&expected));
+        assert_eq!(&facts(&actual)[10..], &[("deleted", Pending), ("Dirty", Pending), ("e\u{301}.bin", Pending)]);
+    }
+
+    #[test]
+    fn pending_accounting_handles_a_hundred_thousand_dirty_names_in_order() {
+        const COUNT: u64 = 100_000;
+        let changes: Vec<_> = (0..COUNT).map(|index| PendingChange {
+            name: format!("dirty-{index:06}"), sha1: None, change_counter: index + 1,
+        }).collect();
+        // Missing/deleted names append in journal order, then an identical
+        // dirty-file list contributes no additional pending items.
+        let mut result = RoundMediaAccounting::default();
+        append_pending_accounting(&mut result, changes.clone());
+        assert_eq!(result.pending, COUNT);
+        assert_eq!(result.affected.len(), COUNT as usize);
+        for (affected, change) in result.affected.iter().zip(&changes) {
+            assert_eq!(affected.name, change.name);
+            assert_eq!(affected.kind, AffectedMediaKind::Pending);
+        }
+        append_pending_accounting(&mut result, changes);
+        assert_eq!((result.pending, result.affected.len()), (COUNT, COUNT as usize));
+        assert_eq!((result.excluded, result.awaiting), (0, 0));
+    }
 }

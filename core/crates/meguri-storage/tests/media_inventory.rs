@@ -1,6 +1,7 @@
 mod common;
 
-use meguri_storage::media::{MediaError, MediaInventory, MediaStore, UnsupportedMedia};
+use meguri_storage::media::{INVENTORY_JOURNAL_PAGE_SIZE, MediaError, MediaInventory, MediaStore, UnsupportedMedia};
+use rusqlite::{Connection, params};
 use std::{
     fs::{self, File, FileTimes},
     os::unix::{ffi::OsStrExt, fs::{MetadataExt, symlink}},
@@ -140,6 +141,79 @@ fn journal_matches_require_supported_exact_name_and_equal_size_and_mtime() {
     assert!(restored.files()[0].matches_journal(&entry));
     assert!(!restored.files()[0].matches_journal(&other));
     assert!(!restored.files()[0].matches_journal(&absent));
+}
+
+#[test]
+fn pending_pages_match_individual_lookups_across_boundaries_and_all_file_facts() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    for index in 0..(2 * INVENTORY_JOURNAL_PAGE_SIZE + 1) {
+        fs::write(store.media_dir().join(format!("file-{index:04}.bin")), b"abc").unwrap();
+    }
+    let listed = inventory(&store, 4);
+    let mut db = Connection::open(dir.path().join("meguri-media.db")).unwrap();
+    let tx = db.transaction().unwrap();
+    {
+        let mut insert = tx.prepare("INSERT INTO media(name,case_key,sha1,size,mtime_secs,mtime_nanos,live,dirty,change_counter,pending_download,sync_state) VALUES(?1,?2,NULL,?3,?4,?5,?6,?7,1,?8,1)").unwrap();
+        for (index, file) in listed.files().iter().enumerate() {
+            let metadata = fs::metadata(store.media_dir().join(&file.name)).unwrap();
+            let variant = index % 9;
+            if variant == 7 { continue; } // untracked
+            let name = if variant == 8 { file.name.to_uppercase() } else { file.name.clone() };
+            insert.execute(params![name, file.name, if variant == 4 { 2 } else { 3 },
+                metadata.mtime() - i64::from(variant == 5),
+                metadata.mtime_nsec() ^ i64::from(variant == 6),
+                variant != 3, variant == 1, variant == 2]).unwrap();
+        }
+    }
+    // A malformed unrelated row must never be decoded by a page lookup.
+    tx.execute_batch("INSERT INTO media(name,case_key,sha1,size,mtime_secs,mtime_nanos,live,dirty,change_counter,pending_download,sync_state) VALUES('unrelated','unrelated',NULL,-1,0,-1,0,0,-1,0,0);").unwrap();
+    tx.commit().unwrap();
+    let diagnostics = store.diagnostics();
+    let mut actual = Vec::new();
+    for page in listed.files().chunks(INVENTORY_JOURNAL_PAGE_SIZE) {
+        let expected: Vec<_> = page.iter().map(|file| {
+            let entry = store.sync_entry(&file.name).unwrap();
+            entry.as_ref().is_none_or(|entry|
+                !file.matches_journal(entry) || entry.dirty || entry.pending_download)
+        }).collect();
+        let flags = store.inventory_pending_page(page).unwrap();
+        assert_eq!(flags, expected);
+        actual.extend(flags);
+    }
+    assert_eq!(actual, (0..listed.files().len()).map(|index| index % 9 != 0).collect::<Vec<_>>());
+    assert_eq!(store.diagnostics(), diagnostics);
+    assert!(matches!(store.inventory_pending_page(&listed.files()[..=INVENTORY_JOURNAL_PAGE_SIZE]),
+        Err(MediaError::InvalidManifest(_))));
+    // The final page leaves no guard behind, and later pages cannot reopen a
+    // suspended store. A selected malformed row retains sync_entry's failure.
+    db.execute("UPDATE media SET change_counter=-1 WHERE name=?1", [&listed.files()[0].name]).unwrap();
+    assert!(store.sync_entry(&listed.files()[0].name).is_err());
+    assert!(store.inventory_pending_page(&listed.files()[..1]).is_err());
+    assert!(store.try_close().unwrap());
+    assert!(store.inventory_pending_page(&listed.files()[..1]).is_err());
+}
+
+#[test]
+fn pending_pages_skip_unsupported_entries_even_with_invalid_journal_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    fs::write(store.media_dir().join("empty.bin"), b"").unwrap();
+    fs::write(store.media_dir().join("large.bin"), b"abcde").unwrap();
+    fs::write(store.media_dir().join("invalid?.bin"), b"").unwrap();
+    fs::create_dir(store.media_dir().join("directory")).unwrap();
+    let listed = inventory(&store, 4);
+    let db = Connection::open(dir.path().join("meguri-media.db")).unwrap();
+    for file in listed.files() {
+        db.execute("INSERT INTO media(name,case_key,sha1,size,mtime_secs,mtime_nanos,live,dirty,change_counter,pending_download,sync_state) VALUES(?1,?1,NULL,-1,0,-1,0,1,-1,1,3)", [&file.name]).unwrap();
+    }
+    assert_eq!(store.inventory_pending_page(listed.files()).unwrap(), vec![false; 4]);
+    fs::write(store.media_dir().join("supported.bin"), b"abc").unwrap();
+    let mixed = inventory(&store, 4);
+    assert_eq!(store.inventory_pending_page(mixed.files()).unwrap(), [false, false, false, false, true]);
+    assert!(store.try_close().unwrap());
+    assert_eq!(store.inventory_pending_page(listed.files()).unwrap(), vec![false; 4]);
+    assert!(store.inventory_pending_page(&[]).unwrap().is_empty());
 }
 
 #[test]

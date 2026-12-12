@@ -25,7 +25,7 @@ pub use feed::{
 pub use status::recorded_sizes;
 
 pub use check_report::MediaCheckReport;
-pub use inventory::{InventoryFile, MediaInventory, UnsupportedMedia};
+pub use inventory::{INVENTORY_JOURNAL_PAGE_SIZE, InventoryFile, MediaInventory, UnsupportedMedia};
 pub use local_check::{LocalMediaFile, LocalMediaHold, LocalMediaInspection, LocalMediaMoveGuard};
 pub use journal_db::{MediaEntry, MediaSyncState, PendingChange, TrackedMediaName};
 use meguri_model::{clock::Clock, rng::RandomSource};
