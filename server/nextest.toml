@@ -1,0 +1,4 @@
+# This child-process restore test times out under concurrent load but passes isolated.
+[[profile.default.overrides]]
+filter = 'binary(=server_it) and test(=backups::interrupted_restore_completes_before_admission_at_each_durable_commit_boundary)'
+threads-required = "num-test-threads"
