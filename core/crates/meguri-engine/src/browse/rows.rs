@@ -5,6 +5,9 @@
 //! the records and resolves names and templates. Sessions, paging and the
 //! deferred Question and Answer cells are U85's (`browse::search`).
 
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use meguri_model::card::Card;
 use meguri_model::card_data::extractors::Fields;
 use meguri_model::deck::Deck;
@@ -84,10 +87,13 @@ pub(crate) fn rows_in<R: ReadRows + ?Sized>(
     request: &RowRequest<'_>,
     between: &mut dyn FnMut() -> Result<(), EngineError>,
 ) -> Result<Vec<RowResult>, EngineError> {
-    let reading = Reading {
+    let mut reading = Reading {
         collection,
         rows,
         request,
+        reads_card_data: request.columns.iter().any(reads_card_data),
+        kinds: Metadata::new(),
+        decks: Metadata::new(),
     };
     request
         .ids
@@ -146,19 +152,50 @@ fn damaged<T>(record: Option<T>) -> Result<T, Fail> {
 /// and the card data `browser/columns` C1 reads.
 struct Records<'r> {
     note: Note,
-    kind: Notetype,
+    kind: Rc<Notetype>,
     card: Card,
     data: Fields,
-    deck: Deck,
-    home: Option<Deck>,
+    deck: Rc<Deck>,
+    home: Option<Rc<Deck>>,
     /// Notes mode: every card of the note, by id.
     cards: &'r [Card],
+}
+
+/// Admit only the first bounded set of successful loads. Direct `rows`
+/// calls have no id limit; neither misses nor later distinct ids grow this
+/// request's caches. Rows share metadata without cloning its contents.
+const METADATA_LIMIT: usize = 64;
+
+struct Metadata<T> {
+    entries: HashMap<i64, Rc<T>>,
+}
+
+impl<T> Metadata<T> {
+    fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+        }
+    }
+
+    fn load(&mut self, id: i64, read: impl FnOnce() -> Result<Option<T>, StorageError>) -> Result<Rc<T>, Fail> {
+        if let Some(value) = self.entries.get(&id) {
+            return Ok(Rc::clone(value));
+        }
+        let value = Rc::new(damaged(read()?)?);
+        if self.entries.len() < METADATA_LIMIT {
+            self.entries.insert(id, Rc::clone(&value));
+        }
+        Ok(value)
+    }
 }
 
 struct Reading<'a, R: ReadRows + ?Sized> {
     collection: &'a Collection,
     rows: &'a R,
     request: &'a RowRequest<'a>,
+    reads_card_data: bool,
+    kinds: Metadata<Notetype>,
+    decks: Metadata<Deck>,
 }
 
 impl<R: ReadRows + ?Sized> Reading<'_, R> {
@@ -168,25 +205,29 @@ impl<R: ReadRows + ?Sized> Reading<'_, R> {
             return Ok(None);
         };
         let card = Card::from_cells(&image).map_err(|error| unreadable(&error))?;
-        let data = Table::Cards
-            .columns()
-            .iter()
-            .position(|column| *column == "data")
-            .and_then(|index| match &image[index] {
-                Stored::Text(bytes) => std::str::from_utf8(bytes).ok().map(Fields::parse),
-                _ => None,
-            })
-            .unwrap_or_default();
+        let data = if self.reads_card_data {
+            Table::Cards
+                .columns()
+                .iter()
+                .position(|column| *column == "data")
+                .and_then(|index| match &image[index] {
+                    Stored::Text(bytes) => std::str::from_utf8(bytes).ok().map(Fields::parse),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        } else {
+            Fields::default()
+        };
         Ok(Some((card, data)))
     }
 
     /// C3.1's reading order after the row's own record and the note: the
     /// note type, the deck, the home deck and the template.
-    fn records<'r>(&self, note: Note, card: Card, data: Fields, cards: &'r [Card]) -> Result<Records<'r>, Fail> {
-        let kind = damaged(self.rows.notetype(note.notetype_id)?)?;
-        let deck = damaged(self.rows.deck(card.deck_id)?)?;
+    fn records<'r>(&mut self, note: Note, card: Card, data: Fields, cards: &'r [Card]) -> Result<Records<'r>, Fail> {
+        let kind = self.kinds.load(note.notetype_id.0, || self.rows.notetype(note.notetype_id))?;
+        let deck = self.decks.load(card.deck_id.0, || self.rows.deck(card.deck_id))?;
         let home = if cells::is_filtered(&card) {
-            Some(damaged(self.rows.deck(card.original_deck_id)?)?)
+            Some(self.decks.load(card.original_deck_id.0, || self.rows.deck(card.original_deck_id))?)
         } else {
             None
         };
@@ -202,7 +243,7 @@ impl<R: ReadRows + ?Sized> Reading<'_, R> {
         })
     }
 
-    fn card_row(&self, id: CardId) -> Result<Row, Fail> {
+    fn card_row(&mut self, id: CardId) -> Result<Row, Fail> {
         let (card, data) = self.card(id)?.ok_or(Fail::Row(RowFailure::Deleted))?;
         let note = damaged(self.rows.note(card.note_id)?)?;
         let records = self.records(note, card, data, &[])?;
@@ -211,12 +252,12 @@ impl<R: ReadRows + ?Sized> Reading<'_, R> {
         self.row(id.0, &records, state, tint)
     }
 
-    fn note_row(&self, id: NoteId) -> Result<Row, Fail> {
+    fn note_row(&mut self, id: NoteId) -> Result<Row, Fail> {
         let note = self.rows.note(id)?.ok_or(Fail::Row(RowFailure::Deleted))?;
         let mut cards = self.rows.cards_of_note(id)?;
         cards.sort_by_key(|card| card.id);
         let first = damaged(cards.first())?.clone();
-        let data = if self.request.columns.iter().any(reads_card_data) {
+        let data = if self.reads_card_data {
             self.card(first.id)?.map(|(_, data)| data).unwrap_or_default()
         } else {
             Fields::default()
@@ -298,7 +339,7 @@ impl<R: ReadRows + ?Sized> Reading<'_, R> {
             }
             Column::Deck => Cell::Text(deck_cell::cards(
                 &records.deck.human_name(),
-                records.home.as_ref().map(Deck::human_name).as_deref(),
+                records.home.as_deref().map(Deck::human_name).as_deref(),
             )),
             Column::Due if notes => cells::notes::due(records.cards, time),
             Column::Due => cells::due(card, time),
@@ -339,4 +380,31 @@ fn reads_card_data(column: &ColumnKey) -> bool {
         column,
         ColumnKey::Column(Column::Position | Column::Stability | Column::Difficulty | Column::Retrievability)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metadata_stays_bounded_and_shares_successes_only() {
+        let mut cache = Metadata::new();
+        for id in 0..10_000 {
+            let value = cache.load(id, || Ok(Some(id))).ok().unwrap();
+            assert_eq!(*value, id);
+            assert!(cache.entries.len() <= METADATA_LIMIT);
+        }
+        let first = cache.load(0, || panic!("cached metadata was reloaded")).ok().unwrap();
+        assert!(Rc::ptr_eq(&first, &cache.entries[&0]));
+
+        // A failed load never occupies a slot or becomes a cached error.
+        let mut cache = Metadata::<i64>::new();
+        assert!(matches!(cache.load(1, || Ok(None)), Err(Fail::Row(RowFailure::Damaged))));
+        assert!(matches!(
+            cache.load(1, || Err(StorageError::Io { detail: "test failure".into() })),
+            Err(Fail::Engine(_))
+        ));
+        assert!(cache.entries.is_empty());
+        assert_eq!(*cache.load(1, || Ok(Some(7))).ok().unwrap(), 7);
+    }
 }
