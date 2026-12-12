@@ -281,7 +281,7 @@ struct BrowseCardWindowContent: View {
         return ZStack {
             // A page with no card asked for (the selection cleared before any card was named) shows nothing.
             if let pair = window.preview.pair, window.preview.hasRequestedCard {
-                BrowsePreviewCard(pair: pair) { window.preview.flip() }
+                BrowsePreviewCard(pair: pair)
                     .accessibilityHidden(unavailable)
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("browse.cardWindow.card")

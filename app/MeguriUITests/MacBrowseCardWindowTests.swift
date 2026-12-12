@@ -48,6 +48,14 @@ final class MacBrowseCardWindowTests: XCTestCase {
         sleep(1)
         capture(window, "card-window-front-\(appearance)")
 
+        // Ordinary page clicks still flip through the isolated host observer.
+        try app.bringToFront(bundleIdentifier: bundle)
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.8)).click()
+        XCTAssertTrue(waitUntil { self.selected(side, "Back") }, "a plain card click shows Back")
+        try app.bringToFront(bundleIdentifier: bundle)
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.8)).click()
+        XCTAssertTrue(waitUntil { self.selected(side, "Front") }, "a second plain card click shows Front")
+
         // Space flips to Back.
         try app.bringToFront(bundleIdentifier: bundle)
         app.typeKey(" ", modifierFlags: [])

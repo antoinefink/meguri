@@ -1,4 +1,4 @@
-import CardRendering
+@testable import CardRendering
 import CoreBridge
 import Foundation
 import Testing
@@ -10,6 +10,106 @@ import AppKit
 
 /// Exercise the real page pair, including side changes queued during render.
 @MainActor @Suite(.serialized) struct BrowseCardPreviewTests {
+    #if os(macOS)
+    @Test func inlineReplayKeepsFrontAndBackWhileOrdinaryClickFlips() async throws {
+        try await withSettledA(holds: []) { preview in
+            let pair = try #require(preview.pair)
+            var actions: [CardBridgeAction] = []
+            pair.onAction = { actions.append($0) }
+            preview.render = { id in
+                func control(_ side: String) -> String {
+                    // Synthetic D4 replay markup, with no collection or real audio.
+                    """
+                    <a class="replay-button soundLink" href="#" onclick="pycmd('play:\(side):0'); return false;">Play</a>
+                    """
+                }
+                return CardPayload(cardID: id, question: "Front \(id)" + control("q"), answer: "Back \(id)" + control("a"),
+                    questionAudio: [.sound(name: "missing-front.wav")], answerAudio: [.sound(name: "missing-back.wav")],
+                    audioPolicy: .init(autoplay: false, interrupt: true, replayQuestion: false))
+            }
+            preview.show(card: 7)
+            try await shown(preview, card: 7, side: .question, contents: "Play")
+            #expect(actions.isEmpty)
+            for side in [CardRenderSide.question, .answer] {
+                let page = pair.current
+                let context = try #require(page.hostReports.context)
+                let update = page.update
+                // Exercise the page's actual replay bridge, then deliver the
+                // observer's post-handler facts through native schema admission.
+                _ = try await page.webView.callAsyncJavaScript("document.querySelector('.replay-button').click();",
+                    arguments: [:], in: nil, contentWorld: .page)
+                try await until { actions.last == .play(side, 0) }
+                sendPreviewClick(page, context: context, serial: 1, fields: ["exempt": true, "defaultPrevented": true])
+                #expect(preview.side == side && page.update == update && page.presented)
+                sendPreviewClick(page, context: context, serial: 2)
+                let other: CardRenderSide = side == .question ? .answer : .question
+                try await shown(preview, card: 7, side: other, contents: "Play")
+            }
+            #expect(actions == [.play(.question, 0), .play(.answer, 0)])
+        }
+    }
+
+    @Test func previewClicksRejectCardOwnedInputAndStalePresentations() async throws {
+        let pending = PreviewRenderHold()
+        try await withSettledA(holds: [pending]) { preview in
+            let pair = try #require(preview.pair)
+            let page = pair.current
+            let context = try #require(page.hostReports.context)
+            var serial: UInt64 = 0
+            for fields: [String: Any] in [
+                ["exempt": true], ["selection": true], ["defaultPrevented": true],
+                ["editable": true], ["editable": true, "typeans": true], ["composing": true],
+                ["button": 1], ["button": 2], ["pointer": "touch"], ["pointer": "pen"], ["pointer": "unknown"]
+            ] {
+                serial += 1
+                sendPreviewClick(page, context: context, serial: serial, fields: fields)
+                #expect(preview.side == .question)
+            }
+            // While another render is held, even an otherwise valid click on
+            // the old current page cannot change the pending card's side.
+            preview.render = { id in try await pending.wait(); return Self.payload(id) }
+            preview.show(card: 8)
+            try await until { pending.entered }
+            serial += 1
+            sendPreviewClick(page, context: context, serial: serial)
+            #expect(preview.side == .question)
+            pending.release()
+            try await shown(preview, card: 8, side: .question)
+            serial += 1
+            sendPreviewClick(page, context: context, serial: serial)
+            #expect(preview.side == .question, "old page and update cannot flip the new card")
+            let current = pair.current
+            let front = try #require(current.hostReports.context)
+            sendPreviewClick(current, context: front, serial: 1)
+            try await shown(preview, card: 8, side: .answer)
+            sendPreviewClick(current, context: front, serial: 2)
+            #expect(preview.side == .answer, "the preceding side cannot flip the presented answer")
+            let back = try #require(current.hostReports.context)
+            sendPreviewClick(current, context: back, serial: 1)
+            try await shown(preview, card: 8, side: .question)
+            preview.clear()
+            let clearedPage = pair.current
+            let clearedContext = try #require(clearedPage.hostReports.context)
+            sendPreviewClick(clearedPage, context: clearedContext, serial: 1)
+            #expect(preview.card == nil && preview.side == .question && !preview.hasRequestedCard)
+        }
+    }
+
+    /// Deterministic reports use the same decoder, revision and serial gate
+    /// as WebKit. Trusted physical hit testing stays in the Mac UI suite.
+    private func sendPreviewClick(_ page: CardPage, context: CardHostContext, serial: UInt64,
+                                  fields: [String: Any] = [:]) {
+        var input: [String: Any] = ["kind": "click", "timeMs": 12.5, "defaultPrevented": false,
+            "exempt": false, "selection": false, "editable": false, "typeans": false, "composing": false,
+            "geometry": ["width": 480, "height": 320, "offsetX": 0, "offsetY": 0, "scale": 1, "layoutRevision": 1],
+            "x": 20, "y": 30, "button": 0, "pointer": "mouse"]
+        input.merge(fields) { _, value in value }
+        page.hostReports.receive(["signal": "hostInput", "version": 1, "card": context.update.card,
+            "generation": context.update.generation, "side": context.update.side == .question ? "question" : "answer",
+            "viewRevision": context.viewRevision, "serial": serial, "payload": input])
+    }
+    #endif
+
     @Test func swappedSiblingWithoutAcknowledgementCannotLendTheReturningCardItsWitness() async throws {
         let returningA = PreviewRenderHold()
         try await withSettledA(holds: [returningA]) { preview in
