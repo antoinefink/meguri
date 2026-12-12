@@ -5,7 +5,7 @@ import AppKit
 #endif
 
 /// Browse's Card Preview window on the Mac (N21.12; Antoine's 1A 2A 3A of
-/// 2026-12-06), over the generated typical recipe on the real core: a double
+/// 2026-12-06), over generated recipes on the real core: a double
 /// click on a row opens one window on that card; Space flips it; Next, Previous
 /// and the arrow keys move Browse's selection and the window follows; a new
 /// card starts on Front, and the toolbar's controls stay where they were (Play
@@ -16,6 +16,40 @@ final class MacBrowseCardWindowTests: XCTestCase {
     #if os(macOS)
     func testCardWindowLight() throws { try cardWindow(appearance: "light") }
     func testCardWindowDark() throws { try cardWindow(appearance: "dark") }
+
+    func testInlineAudioMouseClickKeepsFront() throws {
+        let (app, bundle) = try launch(appearance: "light", fixture: "build/fixtures/recipes/review-editor-1")
+        try app.bringToFront(bundleIdentifier: bundle)
+        element(app, "shell.root.sidebar.browse").click()
+        let filter = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "browse.sidebar.deck.", "Synthetic Long Audio")).firstMatch
+        XCTAssertTrue(filter.waitForExistence(timeout: 15)); filter.click()
+        let table = app.tables["browse.results.table"]
+        XCTAssertTrue(waitUntil { table.tableRows.count == 1 })
+        table.tableRows.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).doubleClick()
+        let window = app.windows["browse.cardWindow.window"]
+        XCTAssertTrue(window.waitForExistence(timeout: 10))
+        let card = window.webViews.firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        let side = element(window, "browse.cardWindow.preview.side")
+        let answer = "Synthetic answer with audio"
+        XCTAssertTrue(waitUntil {
+            let text = self.cardText(card)
+            return self.selected(side, "Front") && text.contains("Synthetic long card") && !text.contains(answer)
+        }, "the rendered page starts on Front")
+
+        let play = card.links.matching(NSPredicate(format: "label == %@", "Play audio")).firstMatch
+        XCTAssertTrue(waitUntil { play.exists && play.isHittable }, "WebKit exposes the inline audio link")
+        let flipped = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            self.selected(side, "Back") || self.cardText(card).contains(answer)
+        }, object: nil)
+        flipped.isInverted = true
+        // A coordinate click sends a real mouse gesture through the host observer.
+        play.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        // Cover the observer's 350 ms click window and native presentation.
+        wait(for: [flipped], timeout: 2)
+        XCTAssertTrue(selected(side, "Front") && cardText(card).contains("Synthetic long card"))
+    }
 
     private func cardWindow(appearance: String) throws {
         let (app, bundle) = try launch(appearance: appearance)
@@ -49,17 +83,24 @@ final class MacBrowseCardWindowTests: XCTestCase {
         capture(window, "card-window-front-\(appearance)")
 
         // Ordinary page clicks still flip through the isolated host observer.
+        let frontText = cardText(card)
+        XCTAssertFalse(frontText.isEmpty, "Front content has rendered")
         try app.bringToFront(bundleIdentifier: bundle)
         card.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.8)).click()
-        XCTAssertTrue(waitUntil { self.selected(side, "Back") }, "a plain card click shows Back")
+        XCTAssertTrue(waitUntil {
+            let text = self.cardText(card)
+            return self.selected(side, "Back") && !text.isEmpty && text != frontText
+        }, "a plain card click renders Back")
+        let backText = cardText(card)
         try app.bringToFront(bundleIdentifier: bundle)
         card.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.8)).click()
-        XCTAssertTrue(waitUntil { self.selected(side, "Front") }, "a second plain card click shows Front")
+        XCTAssertTrue(waitUntil { self.selected(side, "Front") && self.cardText(card) == frontText },
+                      "a second plain card click renders Front")
 
         // Space flips to Back.
         try app.bringToFront(bundleIdentifier: bundle)
         app.typeKey(" ", modifierFlags: [])
-        XCTAssertTrue(waitUntil { self.selected(side, "Back") }, "Space shows the back")
+        XCTAssertTrue(waitUntil { self.selected(side, "Back") && self.cardText(card) == backText }, "Space renders Back")
         sleep(1)
         capture(window, "card-window-back-\(appearance)")
 
@@ -123,7 +164,7 @@ final class MacBrowseCardWindowTests: XCTestCase {
         XCTAssertTrue(table.exists, "the main window stays")
     }
 
-    private func launch(appearance: String) throws -> (XCUIApplication, String) {
+    private func launch(appearance: String, fixture: String = "build/fixtures/recipes/typical-1") throws -> (XCUIApplication, String) {
         continueAfterFailure = false
         let build = try BuildUnderTest.current()
         let bundle = try build.bundleIdentifier
@@ -136,13 +177,13 @@ final class MacBrowseCardWindowTests: XCTestCase {
         let screen = try XCTUnwrap(NSScreen.main).frame
         let frame = "\(screen.maxX - 664) \(screen.minY + 120) 640 612 \(screen.minX) \(screen.minY) \(screen.width) \(screen.height)"
         app.launchArguments = MeguriLaunch(
-            fixture: build.repositoryRoot.appending(path: "build/fixtures/recipes/typical-1", directoryHint: .isDirectory),
+            fixture: build.repositoryRoot.appending(path: fixture, directoryHint: .isDirectory),
             now: "2030-01-15T10:00:00+01:00", timeZone: "Europe/Paris", locale: "en_US", animations: false,
             windowSize: "1440x900", appearance: appearance, extra: ["-NSWindow Frame MeguriCardPreview", frame]).arguments
         app.launch()
         addTeardownBlock { @MainActor in app.terminate() }
         XCTAssertTrue(element(app, "shell.root.sidebar.browse").waitForExistence(timeout: 30),
-                      "Stage the generated typical-1 fixture through tools/mg")
+                      "Stage the generated \(fixture) fixture through tools/mg")
         return (app, bundle)
     }
 
@@ -156,7 +197,7 @@ final class MacBrowseCardWindowTests: XCTestCase {
             node.children.forEach(collect)
         }
         collect(snapshot)
-        return texts.prefix(4).joined(separator: " | ")
+        return texts.joined(separator: " | ")
     }
 
     /// The segmented control's segment named `name` is the selected one.
