@@ -31,3 +31,23 @@ SHA-256 `5a834d5e460462f61310a19d7624541b18a235fca56286687d1ee1cfd82561bf`.
 The commit hooks and static checks cover privacy and provenance. The PR
 carries the Linux similarity result. Unit acceptance awaits the shared
 Rust batch gate from `c3dea3d5a60323e1a2c4783552c9296469497b6b`.
+
+## Test isolation review
+
+PR #331 identified an integration-only timing helper in the unit target.
+Starting at `2a7f0be3350cbedfef775d2922a312927dc49ee9`, fixer session
+`s-20261212T165202Z-4f384e13` exported `cleanroom/20261212T165221Z-88146`.
+It moved the layout checks beside the implementation and removed the
+timers here and in the [outgoing sync fixture](sync-sent-batches.md).
+The measurements above describe the instrumented builds.
+
+The independent reviewer confirmed every assertion remains in both
+targets and approved the complete public files. The coordinator verified
+the following SHA-256 values.
+
+- Session record at `8b5b130d7d0d858bf72d2aea26caf9a084f92446ec3749d17ba1c07f0e03bc1d`
+- `core/crates/meguri-stats/src/parts/by_deck/layout_tests.rs` at
+  `5b9f5dac67ba969e92d76c313382240d9a939ecc44b4ba8202a718dedda0b9d6`
+
+`core-test/20261212T165414Z-89087` passed 45 cases and
+`core-lint/20261212T165418Z-89377` passed.

@@ -242,7 +242,5 @@ impl ByDeckCounter {
     }
 }
 
-// Test support uses only testkit's stopwatch; no core types cross into testkit.
 #[cfg(test)]
-#[path = "../../tests/support/by_deck_layout.rs"]
 mod layout_tests;
