@@ -48,6 +48,13 @@ An agent review, two Codex cleanroom reviews (`cleanroom/20261206T145921Z-69676`
 fixed or verified. The iPad and the opened Duo were not run. The model is
 unchanged, so its Swift tests were not rerun.
 
+**2026-12-12 PR #321 Mac Card Preview inline audio:** Clicking a play button
+inside a card requests that clip and keeps the current side visible.
+62 focused Browse Swift tests passed (`swift-test/20261212T085341Z-88410`).
+The [review log](review-log/card-preview-inline-audio-20261212.md) records
+the independent review and Mac build. The [PR](https://github.com/antoinefink/meguri/pull/321)
+records the Mac VM and hosted verification.
+
 **2026-12-06 PR #314 Card Preview instant stepping:** In Cards mode, the
 Mac Card Preview window renders the next row's card as soon as Next or
 Previous changes the selection. Play stays before Front | Back, dimmed
