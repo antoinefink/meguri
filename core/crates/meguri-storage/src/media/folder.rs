@@ -106,22 +106,28 @@ pub(super) fn unchanged_file(before: &Metadata, after: &Metadata) -> bool {
 }
 impl DownloadSource {
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_cancellable(path, &mut || true)
+    }
+    pub fn open_cancellable(path: &Path, keep_going: &mut dyn FnMut() -> bool) -> Result<Self> {
         let mut file = open_regular(path)?;
         let metadata = file.metadata()?;
         if !(1..=104_857_600).contains(&metadata.len()) {
             return Err(MediaError::Io("download payload is not syncable".into()));
         }
-        let hash = Self::copy_bounded(&mut file, &mut std::io::sink())?;
+        let hash = Self::copy_bounded(&mut file, &mut std::io::sink(), keep_going)?;
         if !unchanged_file(&metadata, &file.metadata()?) {
             return Err(MediaError::Io("download payload changed".into()));
         }
         Ok(Self { file, metadata, hash })
     }
-    fn copy_bounded(file: &mut fs::File, output: &mut impl Write) -> Result<String> {
+    fn copy_bounded(file: &mut fs::File, output: &mut impl Write, keep_going: &mut dyn FnMut() -> bool) -> Result<String> {
         let mut hash = Sha1::new();
         let mut bytes = [0_u8; 65_536];
         let mut size = 0_u64;
         loop {
+            if !keep_going() {
+                return Err(MediaError::Cancelled);
+            }
             // Read at most the bound plus one, including a concurrently grown
             // input. Never trust the caller's size or the initial stat alone.
             let limit = bytes.len().min((104_857_601 - size) as usize);
@@ -142,6 +148,9 @@ impl DownloadSource {
         Ok(format!("{:x}", hash.finalize()))
     }
     pub fn stage(&mut self, staging: &Path) -> Result<DownloadFile> {
+        self.stage_cancellable(staging, &mut || true)
+    }
+    pub fn stage_cancellable(&mut self, staging: &Path, keep_going: &mut dyn FnMut() -> bool) -> Result<DownloadFile> {
         if !unchanged_file(&self.metadata, &self.file.metadata()?) {
             return Err(MediaError::Io("download payload changed".into()));
         }
@@ -149,7 +158,7 @@ impl DownloadSource {
         let directory = crate::leftovers::staging_directory(staging)?;
         let path = directory.path().join("payload");
         let mut staged = AtomicFile::new(&path, Purpose::Media)?;
-        let hash = Self::copy_bounded(&mut self.file, staged.file_mut())?;
+        let hash = Self::copy_bounded(&mut self.file, staged.file_mut(), keep_going)?;
         if hash != self.hash || !unchanged_file(&self.metadata, &self.file.metadata()?) {
             return Err(MediaError::Io("download payload changed".into()));
         }
@@ -746,7 +755,7 @@ impl MediaStore {
         }
         Ok(plan)
     }
-    pub(super) fn observe_download(&self, desired: &str, hash: &str) -> Result<DownloadObservation> {
+    pub(super) fn observe_download(&self, desired: &str, hash: &str, keep_going: &mut dyn FnMut() -> bool) -> Result<DownloadObservation> {
         let (counter, staged) = {
             let db = self.db()?;
             (journal_db::counter(&db)?, staged_candidates(&db)?)
@@ -762,6 +771,9 @@ impl MediaStore {
         let mut files = Vec::new();
         for entry in fs::read_dir(self.media_dir())? {
             let entry = entry?;
+            if !keep_going() {
+                return Err(MediaError::Cancelled);
+            }
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
@@ -775,6 +787,9 @@ impl MediaStore {
             let mut digest = Sha1::new();
             let mut bytes = [0_u8; 65_536];
             loop {
+                if !keep_going() {
+                    return Err(MediaError::Cancelled);
+                }
                 let n = file.read(&mut bytes)?;
                 if n == 0 {
                     break;
