@@ -74,20 +74,28 @@ pub fn build(env: &Environment, groups: &[DeckAggregate], tomorrow: bool) -> Dec
         && env
             .index(DeckId(1))
             .is_some_and(|i| env.parents[i].is_none() && !env.parents.contains(&Some(i)));
+    // The final slot holds roots. Appending in full-name order preserves the
+    // folded sibling order without scanning every deck at each node.
+    let root = env.decks.len();
+    let mut descendants = vec![Vec::new(); root + 1];
+    for (i, d) in env.decks.iter().enumerate() {
+        if env.attached[i] && !(hide_default && d.id == DeckId(1)) {
+            descendants[env.parents[i].unwrap_or(root)].push(i);
+        }
+    }
     fn children(
         env: &Environment,
-        parent: Option<usize>,
+        parent: usize,
+        descendants: &[Vec<usize>],
         groups: &BTreeMap<DeckId, &DeckAggregate>,
         effective: &[Remaining],
         tomorrow: bool,
-        hide_default: bool,
     ) -> Vec<(Node, Totals)> {
-        env.decks
+        descendants[parent]
             .iter()
-            .enumerate()
-            .filter(|(i, d)| env.attached[*i] && env.parents[*i] == parent && !(hide_default && d.id == DeckId(1)))
-            .map(|(i, d)| {
-                let nested = children(env, Some(i), groups, effective, tomorrow, hide_default);
+            .map(|&i| {
+                let d = &env.decks[i];
+                let nested = children(env, i, descendants, groups, effective, tomorrow);
                 let mut totals = groups
                     .get(&d.id)
                     .map_or(Totals::default(), |g| if tomorrow { g.tomorrow } else { g.today });
@@ -123,7 +131,7 @@ pub fn build(env: &Environment, groups: &[DeckAggregate], tomorrow: bool) -> Dec
         .unwrap_or(env.next_day_at.max(env.now + 1))
         .min(env.next_day_at.max(env.now + 1));
     DeckTree {
-        nodes: children(env, None, &groups, &effective, tomorrow, hide_default)
+        nodes: children(env, root, &descendants, &groups, &effective, tomorrow)
             .into_iter()
             .map(|(n, _)| n)
             .collect(),

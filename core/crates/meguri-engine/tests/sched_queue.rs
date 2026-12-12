@@ -10,6 +10,269 @@ use meguri_sched::queue::rebuild_rules::Action;
 use meguri_storage::{ConfigValue, ReadRows, ReaderRole, StampMode};
 use std::sync::Arc;
 
+fn hierarchy_environment(decks: Vec<meguri_model::deck::Deck>) -> meguri_sched::queue::Environment {
+    let h = common::fresh();
+    h.collection
+        .run(
+            OpSpec::named("hierarchy fixture", OpSource::Maintenance).stamp(StampMode::Raw),
+            move |ctx| {
+                for deck in decks {
+                    ctx.scope().put(&deck)?;
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+    let rows = h.collection.reader(ReaderRole::Query).unwrap();
+    meguri_sched::queue::Environment::read(&*rows, 12, 1000, 2000).unwrap()
+}
+
+fn hierarchy_deck(id: i64, name: &str) -> meguri_model::deck::Deck {
+    let mut deck = meguri_engine::decks::new_deck(name.into());
+    deck.id = DeckId(id);
+    deck
+}
+
+fn hierarchy_group(id: i64) -> meguri_storage::queries::sched_queue::DeckAggregate {
+    use meguri_storage::queries::sched_queue::{DeckAggregate, Totals};
+    DeckAggregate {
+        deck: DeckId(id),
+        cards: 4,
+        today: Totals {
+            new: 1,
+            review: 1,
+            interday: 1,
+            intraday: 1,
+        },
+        tomorrow: Totals {
+            new: 2,
+            review: 1,
+            interday: 0,
+            intraday: 2,
+        },
+        next_change_at: None,
+        learning_remaining: 0,
+        compatibility_next_due: None,
+        learning_remaining_today: 0,
+        learning_later_today: 0,
+        next_learning_due: None,
+        sibling_buried: 0,
+        user_buried: 0,
+    }
+}
+
+#[test]
+fn hierarchy_folded_parents_order_prefix_neighbors_and_detached_counts() {
+    use meguri_model::proto::{
+        ProtoBlob,
+        deck::{DeckKind, DeckKindMessage},
+    };
+    use meguri_sched::{counts::deck_tree, queue::Counts};
+
+    let mut decks = [
+        (2, "Alpha"),
+        (3, "aLPHA\u{1f}B"),
+        (4, "ALPHA\u{1f}a"),
+        (5, "alpha\u{1f}Ä"),
+        (6, "alpha2"),
+        (7, "Alphabet"),
+        (8, "Straße"),
+        (9, "STRASSE\u{1f}Z"),
+        (10, "strasse\u{1f}a"),
+        (11, "alpha\u{1f}Missing\u{1f}Leaf"),
+        (12, "ALPHA\u{1f}missing\u{1f}LEAF\u{1f}Kid"),
+        (13, "Gone\u{1f}Child"),
+        (14, "gone\u{1f}child\u{1f}Grand"),
+        (15, "alpha\u{1f}0filtered"),
+        (16, "é"),
+        (17, "😀"),
+    ]
+    .into_iter()
+    .map(|(id, name)| hierarchy_deck(id, name))
+    .collect::<Vec<_>>();
+    let filtered = decks.iter_mut().find(|d| d.id == DeckId(15)).unwrap();
+    filtered.kind = ProtoBlob::new(DeckKindMessage::new(DeckKind::Filtered(Default::default())));
+    filtered.common.study_collapsed = false;
+    // Deliberately supply neither ID order nor name order.
+    decks.reverse();
+    let env = hierarchy_environment(decks);
+    for (i, d) in env.decks.iter().enumerate() {
+        assert_eq!(env.index(d.id), Some(i));
+        assert_eq!(env.attached[i], !(11..=14).contains(&d.id.0));
+    }
+    assert_eq!(env.index(DeckId(999)), None);
+    for (child, parent) in [(3, 2), (4, 2), (5, 2), (9, 8), (10, 8), (12, 11), (14, 13)] {
+        assert_eq!(env.parents[env.index(DeckId(child)).unwrap()], env.index(DeckId(parent)));
+    }
+    for id in [6, 7, 11, 13] {
+        assert_eq!(env.parents[env.index(DeckId(id)).unwrap()], None);
+    }
+    assert_eq!(env.subtree(DeckId(2), true), [DeckId(2), DeckId(4), DeckId(3), DeckId(5)]);
+    assert!(env.subtree(DeckId(11), false).is_empty());
+    let mut groups = (2..=17).map(hierarchy_group).collect::<Vec<_>>();
+    groups.iter_mut().find(|g| g.deck == DeckId(2)).unwrap().next_change_at = Some(1040);
+    groups.iter_mut().find(|g| g.deck == DeckId(3)).unwrap().next_change_at = Some(1000);
+    groups.iter_mut().find(|g| g.deck == DeckId(11)).unwrap().next_change_at = Some(1001);
+    groups.iter_mut().find(|g| g.deck == DeckId(15)).unwrap().next_change_at = Some(1030);
+    let mut unknown = hierarchy_group(999);
+    unknown.next_change_at = Some(1002);
+    groups.push(unknown);
+    for tomorrow in [false, true] {
+        let tree = deck_tree::build(&env, &groups, tomorrow);
+        assert_eq!(tree.nodes.iter().map(|n| n.id.0).collect::<Vec<_>>(), [2, 6, 7, 8, 16, 17]);
+        let alpha = &tree.nodes[0];
+        assert_eq!(
+            alpha.children.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(),
+            ["0filtered", "a", "B", "Ä"]
+        );
+        assert!(alpha.children[0].filtered);
+        assert!(!alpha.children[0].study_collapsed);
+        assert!(alpha.children[0].browser_collapsed);
+        assert_eq!(tree.nodes[3].children.iter().map(|n| n.id.0).collect::<Vec<_>>(), [10, 9]);
+        assert_eq!(
+            alpha.counts,
+            Counts {
+                new: if tomorrow { 10 } else { 5 },
+                learning: 10,
+                review: 5,
+            }
+        );
+        assert_eq!(
+            tree.counts(DeckId(8)),
+            Counts {
+                new: if tomorrow { 6 } else { 3 },
+                learning: 6,
+                review: 3,
+            }
+        );
+        for id in 11..=14 {
+            assert_eq!(tree.counts(DeckId(id)), Counts::default());
+        }
+        assert_eq!(tree.next_change_at, 1030);
+    }
+}
+
+#[test]
+fn hierarchy_counts_keep_node_limits_parent_propagation_and_tomorrow() {
+    use meguri_model::proto::deck::{DayLimit, DeckKind};
+    use meguri_sched::{counts::deck_tree, queue::Counts};
+
+    let mut root = hierarchy_deck(2, "Root");
+    if let DeckKind::Normal(n) = &mut root.kind.kind {
+        n.new_limit = Some(4);
+        n.review_limit = Some(5);
+        n.review_limit_today = Some(DayLimit::new(3, 12));
+    }
+    let mut leaf = hierarchy_deck(3, "ROOT\u{1f}Leaf");
+    if let DeckKind::Normal(n) = &mut leaf.kind.kind {
+        n.new_limit = Some(2);
+    }
+    let mut env = hierarchy_environment(vec![leaf, root]);
+    let mut group = hierarchy_group(3);
+    group.today.new = 10;
+    group.today.review = 4;
+    group.tomorrow = group.today;
+    let groups = [group];
+    for all_parents in [false, true] {
+        env.all_parents = all_parents;
+        let today = deck_tree::build(&env, &groups, false);
+        assert_eq!(
+            today.counts(DeckId(2)),
+            Counts {
+                new: 0,
+                learning: 2,
+                review: 2,
+            }
+        );
+        assert_eq!(
+            today.counts(DeckId(3)),
+            Counts {
+                new: if all_parents { 0 } else { 2 },
+                learning: 2,
+                review: if all_parents { 2 } else { 4 },
+            }
+        );
+        let tomorrow = deck_tree::build(&env, &groups, true);
+        assert_eq!(
+            tomorrow.counts(DeckId(2)),
+            Counts {
+                new: 0,
+                learning: 2,
+                review: 4,
+            }
+        );
+        assert_eq!(tomorrow.counts(DeckId(3)).new, if all_parents { 0 } else { 2 });
+        assert_eq!(today.next_change_at, 2000);
+    }
+}
+
+#[test]
+fn hierarchy_default_visibility_keeps_membership_and_children_rules() {
+    use meguri_sched::counts::deck_tree;
+
+    for (other_root, child, cards, shown) in [
+        (false, false, 0, true),
+        (true, false, 0, false),
+        (true, false, 1, true),
+        (true, true, 0, true),
+    ] {
+        let mut decks = vec![hierarchy_deck(1, "Default")];
+        if other_root {
+            decks.push(hierarchy_deck(2, "Other"));
+        }
+        if child {
+            decks.push(hierarchy_deck(3, "DEFAULT\u{1f}Child"));
+        }
+        let env = hierarchy_environment(decks);
+        let mut group = hierarchy_group(1);
+        group.cards = cards;
+        group.today = Default::default();
+        let tree = deck_tree::build(&env, &[group], false);
+        assert_eq!(tree.nodes.iter().any(|n| n.id == DeckId(1)), shown);
+    }
+}
+
+#[test]
+fn hierarchy_many_decks_synthetic_measurement() {
+    use meguri_sched::{counts::deck_tree, queue::Environment};
+    use meguri_testkit::wallclock::Stopwatch;
+
+    let h = common::fresh();
+    // Fixed 128 roots with 64 children each. Setup is outside the measurement.
+    h.collection
+        .run(
+            common::tagging::setup_spec(),
+            |ctx| {
+                for root in 0..128 {
+                    let id = 2 + root * 65;
+                    ctx.scope().put(&hierarchy_deck(id, &format!("Root{root:03}")))?;
+                    for child in 0..64 {
+                        ctx.scope().put(&hierarchy_deck(
+                            id + child + 1,
+                            &format!("Root{root:03}\u{1f}Child{child:03}"),
+                        ))?;
+                    }
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+    let rows = h.collection.reader(ReaderRole::Query).unwrap();
+    let groups = (2..8322).map(hierarchy_group).collect::<Vec<_>>();
+    let timer = Stopwatch::start();
+    let env = Environment::read(&*rows, 12, 1000, 2000).unwrap();
+    let environment_elapsed = timer.elapsed();
+    let timer = Stopwatch::start();
+    let tree = deck_tree::build(&env, &groups, false);
+    let counts_elapsed = timer.elapsed();
+    assert_eq!(tree.nodes.len(), 128);
+    for node in &tree.nodes {
+        assert_eq!(node.children.len(), 64);
+        assert_eq!((node.counts.new, node.counts.learning, node.counts.review), (20, 130, 65));
+    }
+    eprintln!("8,321 decks: environment={environment_elapsed:?}, counts={counts_elapsed:?}");
+}
+
 fn populate(c: &meguri_engine::Collection, states: Vec<(CardQueue, i64, u32)>) -> Vec<meguri_model::ids::CardId> {
     c.run(
         OpSpec::named("U41 fixture", OpSource::Maintenance).stamp(StampMode::Raw),

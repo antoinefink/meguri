@@ -16,7 +16,7 @@ use meguri_model::{
 };
 use meguri_storage::{ReadRows, StorageError};
 use meguri_text::fold::compare_folded;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
@@ -98,6 +98,8 @@ impl Queue {
 /// use the same folded full-name ordering and component hierarchy as U28.
 pub struct Environment {
     pub decks: Vec<Deck>,
+    // Deck IDs and vector order stay fixed, including in session overlays.
+    deck_indices: HashMap<DeckId, usize>,
     pub parents: Vec<Option<usize>>,
     pub attached: Vec<bool>,
     pub presets: BTreeMap<DeckConfigId, DeckConfigMessage>,
@@ -121,36 +123,34 @@ impl Environment {
             .map(|d| {
                 d.name
                     .rsplit_once('\u{1f}')
-                    .and_then(|(p, _)| decks.iter().position(|a| compare_folded(&a.name, p).is_eq()))
+                    .and_then(|(p, _)| {
+                        // Lower bound preserves the first match when names fold equally.
+                        let i = decks.partition_point(|a| compare_folded(&a.name, p).is_lt());
+                        decks.get(i).filter(|a| compare_folded(&a.name, p).is_eq()).map(|_| i)
+                    })
             })
             .collect::<Vec<_>>();
-        let attached = decks
-            .iter()
-            .enumerate()
-            .map(|(i, _)| {
-                let mut cursor = i;
-                loop {
-                    if let Some(p) = parents[cursor] {
-                        cursor = p;
-                    } else {
-                        break !decks[cursor].name.contains('\u{1f}');
-                    }
-                }
-            })
-            .collect();
+        let mut attached = Vec::with_capacity(decks.len());
+        for (i, d) in decks.iter().enumerate() {
+            // A parent's folded name is a strict prefix, so it precedes its
+            // children. Inherit detachment through every missing-parent chain.
+            attached.push(parents[i].map_or_else(|| !d.name.contains('\u{1f}'), |p| attached[p]));
+        }
+        let deck_indices = decks.iter().enumerate().map(|(i, d)| (d.id, i)).collect::<HashMap<_, _>>();
         let presets = rows
             .deck_config_rows()?
             .into_iter()
             .map(|p| (p.id, p.config.for_use()))
             .collect();
         let requested = DeckId(rows.config_value("curDeck")?.and_then(|v| v.as_i64()).unwrap_or(1));
-        let current = if decks.iter().any(|d| d.id == requested) {
+        let current = if deck_indices.contains_key(&requested) {
             requested
         } else {
             DeckId(1)
         };
         Ok(Self {
             decks,
+            deck_indices,
             parents,
             attached,
             presets,
@@ -166,7 +166,7 @@ impl Environment {
         })
     }
     pub fn index(&self, id: DeckId) -> Option<usize> {
-        self.decks.iter().position(|d| d.id == id)
+        self.deck_indices.get(&id).copied()
     }
     pub fn filtered(&self, i: usize) -> bool {
         matches!(self.decks[i].kind.kind, DeckKind::Filtered(_))
