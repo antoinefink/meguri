@@ -1,0 +1,161 @@
+//! Scratch snapshot page atomicity and single-row save compatibility (H4, H12).
+use meguri_model::clock::{FixedClock, UtcOffset};
+use meguri_storage::normal_stage::{Namespace, NormalStage, PAGE};
+use meguri_storage::{Cell, RowImage, RowKey, StorageError, Table};
+
+fn config(key: &str, value: u8) -> RowImage {
+    vec![Cell::text(key), Cell::Integer(-1), Cell::Integer(42), Cell::Blob(vec![0, value, 255])]
+}
+
+fn view(stage: &NormalStage) -> Vec<RowImage> {
+    stage.page(Namespace::View, Table::Config, None, false).unwrap()
+}
+
+#[test]
+fn copies_a_whole_page_without_changing_images() {
+    let dir = tempfile::tempdir().unwrap();
+    let stage = NormalStage::create(&dir.path().join("collection.anki2")).unwrap();
+    let images: Vec<_> = (0..PAGE).map(|i| config(&format!("key-{i:03}"), 7)).collect();
+    stage.copy_page(Table::Config, &images).unwrap();
+    assert_eq!(view(&stage), images);
+    assert_eq!(stage.count(Table::Config).unwrap(), u32::try_from(PAGE).unwrap());
+    assert!(stage.page(Namespace::Incoming, Table::Config, None, false).unwrap().is_empty());
+    assert!(stage.page(Namespace::Sent, Table::Config, None, false).unwrap().is_empty());
+}
+
+#[test]
+fn duplicate_keys_replace_prior_contents_and_last_occurrence_wins() {
+    let dir = tempfile::tempdir().unwrap();
+    let stage = NormalStage::create(&dir.path().join("collection.anki2")).unwrap();
+    stage.copy_page(Table::Config, &[config("same", 1)]).unwrap();
+    let last = config("same", 3);
+    stage
+        .copy_page(Table::Config, &[config("same", 2), last.clone()])
+        .unwrap();
+    assert_eq!(view(&stage), [last]);
+
+    // Composite keys and collation-sensitive keys retain REPLACE semantics too.
+    let grave = vec![Cell::Integer(9), Cell::Integer(1), Cell::Integer(5)];
+    stage
+        .copy_page(
+            Table::Graves,
+            &[vec![Cell::Integer(9), Cell::Integer(1), Cell::Integer(-1)], grave.clone()],
+        )
+        .unwrap();
+    assert_eq!(
+        stage.get(Namespace::View, Table::Graves, &RowKey::Pair(9, 1)).unwrap(),
+        Some(grave)
+    );
+    let tag = vec![Cell::text("WORD"), Cell::Integer(3), Cell::Integer(0), Cell::Null];
+    stage
+        .copy_page(
+            Table::Tags,
+            &[vec![Cell::text("word"), Cell::Integer(-1), Cell::Integer(0), Cell::Null], tag.clone()],
+        )
+        .unwrap();
+    assert_eq!(stage.page(Namespace::View, Table::Tags, None, false).unwrap(), [tag]);
+}
+
+#[test]
+fn malformed_rows_roll_back_inserts_and_replacements_and_allow_reuse() {
+    let dir = tempfile::tempdir().unwrap();
+    let stage = NormalStage::create(&dir.path().join("collection.anki2")).unwrap();
+    let original = vec![config("existing", 1), config("untouched", 2)];
+    stage.copy_page(Table::Config, &original).unwrap();
+    for extra_column in [false, true] {
+        let mut malformed = config("malformed", 3);
+        if extra_column {
+            malformed.push(Cell::Null);
+        } else {
+            malformed.pop();
+        }
+        for later in [false, true] {
+            let mut page = if later {
+                vec![config("existing", 4), config("inserted", 5)]
+            } else {
+                Vec::new()
+            };
+            page.push(malformed.clone());
+            assert_eq!(
+                stage.copy_page(Table::Config, &page),
+                Err(StorageError::Mode { detail: "stage row width".into() })
+            );
+            assert_eq!(view(&stage), original);
+            stage.copy_page(Table::Config, &original).unwrap();
+        }
+    }
+
+    let mut invalid = config("invalid", 6);
+    invalid[3] = Cell::Null; // Correct width, but violates config.val NOT NULL.
+    let expected = stage.store(Namespace::View, Table::Config, &invalid).unwrap_err();
+    assert!(matches!(&expected, StorageError::Sqlite { extended_code: 1299, .. }));
+    // Preserve received-order errors: do not prevalidate later row widths
+    // before executing an earlier row that fails its SQL constraint.
+    assert_eq!(
+        stage.copy_page(Table::Config, &[invalid.clone(), Vec::new()]),
+        Err(expected.clone())
+    );
+    assert_eq!(
+        stage.copy_page(Table::Config, &[config("existing", 7), config("inserted", 8), invalid]),
+        Err(expected)
+    );
+    assert_eq!(view(&stage), original);
+    let replacement = config("existing", 9);
+    stage.copy_page(Table::Config, std::slice::from_ref(&replacement)).unwrap();
+    assert_eq!(
+        stage.get(Namespace::View, Table::Config, &RowKey::text("existing")).unwrap(),
+        Some(replacement)
+    );
+}
+
+#[test]
+fn oversized_pages_are_rejected_before_width_checks_and_remain_reusable() {
+    let dir = tempfile::tempdir().unwrap();
+    let stage = NormalStage::create(&dir.path().join("collection.anki2")).unwrap();
+    let original = config("existing", 1);
+    stage.copy_page(Table::Config, std::slice::from_ref(&original)).unwrap();
+    assert_eq!(
+        stage.copy_page(Table::Config, &vec![Vec::new(); PAGE + 1]),
+        Err(StorageError::Mode { detail: "snapshot page size".into() })
+    );
+    assert_eq!(view(&stage), [original]);
+    stage.copy_page(Table::Config, &[config("next", 2)]).unwrap();
+    assert_eq!(stage.count(Table::Config).unwrap(), 2);
+}
+
+#[test]
+fn empty_pages_keep_transaction_behavior_and_single_saves_keep_namespaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let stage = NormalStage::create(&dir.path().join("collection.anki2")).unwrap();
+    stage.copy_page(Table::Config, &[]).unwrap();
+    assert!(view(&stage).is_empty());
+    let clock = FixedClock::new(42_000, UtcOffset::UTC);
+    stage
+        .write::<_, StorageError>(&clock, |_| {
+            // Even an empty page must attempt BEGIN, rather than silently succeed
+            // inside an existing transaction. Failure must not roll that scope back.
+            assert!(matches!(
+                stage.copy_page(Table::Config, &[]),
+                Err(StorageError::Sqlite { .. })
+            ));
+            assert_eq!(
+                stage.copy_page(Table::Config, &vec![Vec::new(); PAGE + 1]),
+                Err(StorageError::Mode { detail: "snapshot page size".into() })
+            );
+            stage.store(Namespace::View, Table::Config, &config("committed", 1))?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(view(&stage), [config("committed", 1)]);
+    stage.copy_page(Table::Config, &[]).unwrap();
+    for ns in [Namespace::View, Namespace::Incoming, Namespace::Sent] {
+        assert_eq!(
+            stage.store(ns, Table::Config, &[]),
+            Err(StorageError::Mode { detail: "stage row width".into() })
+        );
+        stage.store(ns, Table::Config, &config("same", 2)).unwrap();
+        let last = config("same", 3);
+        stage.store(ns, Table::Config, &last).unwrap();
+        assert_eq!(stage.get(ns, Table::Config, &RowKey::text("same")).unwrap(), Some(last));
+    }
+}
