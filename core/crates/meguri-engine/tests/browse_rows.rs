@@ -144,6 +144,118 @@ fn text(value: &str) -> Cell {
 }
 
 #[test]
+fn shared_metadata_is_loaded_once_per_request_in_both_modes() {
+    use meguri_storage::rusqlite::ffi;
+    use std::{
+        ffi::{CStr, c_int, c_uint, c_void},
+        sync::{Arc, Mutex},
+    };
+
+    // Count executed typed reads, including the three parts of a note type,
+    // without depending on timing or retaining the page's SQL texts.
+    unsafe extern "C" fn trace(
+        mask: c_uint,
+        context: *mut c_void,
+        _statement: *mut c_void,
+        sql: *mut c_void,
+    ) -> c_int {
+        if mask == ffi::SQLITE_TRACE_STMT as c_uint && !sql.is_null() {
+            let counts = unsafe { &*(context as *const Mutex<[usize; 4]>) };
+            let sql = unsafe { CStr::from_ptr(sql.cast()) }.to_string_lossy().to_ascii_lowercase();
+            for (index, table) in ["notetypes", "fields", "templates", "decks"].iter().enumerate() {
+                if sql.contains(&format!(" from {table} "))
+                    && let Ok(mut counts) = counts.lock()
+                {
+                    counts[index] += 1;
+                }
+            }
+        }
+        0
+    }
+
+    let mut f = fixture(false, "{{Front}}", "{{Back}}", "");
+    let (note, cards) = f.note(&["a", "b"], &[]);
+    f.raw("INSERT INTO decks SELECT 2, 'Cram', mtime_secs, usn, common, kind FROM decks WHERE id = 1");
+    f.h.engine.close().unwrap();
+    let counts = Arc::new(Mutex::new([0usize; 4]));
+    let capture = counts.clone();
+    let mut init = meguri_storage::Initializers::new();
+    // Each connection's initializer retains the trace context's Arc.
+    init.register(move |conn| {
+        let result = unsafe {
+            ffi::sqlite3_trace_v2(
+                conn.handle(),
+                ffi::SQLITE_TRACE_STMT as c_uint,
+                Some(trace),
+                Arc::as_ptr(&capture).cast_mut().cast(),
+            )
+        };
+        assert_eq!(result, ffi::SQLITE_OK);
+        Ok(())
+    });
+    f.h.collection = f
+        .h
+        .engine
+        .open_raw(&f.h.path, common::open_config(&f.h.clock).initializers(init))
+        .unwrap();
+    f.h.collection.check_rollover().unwrap();
+
+    for filtered in [false, true] {
+        if filtered {
+            f.raw(&format!("UPDATE cards SET did = 2, odid = 1 WHERE id = {}", cards[0].0));
+        }
+        for mode in [SearchMode::Cards, SearchMode::Notes] {
+            let ids: Vec<_> = (0..400)
+                .map(|index| {
+                    if mode == SearchMode::Cards {
+                        cards[index % 2].0
+                    } else {
+                        note.0
+                    }
+                })
+                .collect();
+            *counts.lock().unwrap() = [0; 4];
+            let rows = f.rows(mode, &ids, &[Column::Notetype, Column::Deck]);
+            assert_eq!(rows.len(), 400);
+            assert!(rows.iter().all(Result::is_ok));
+            assert_eq!(
+                *counts.lock().unwrap(),
+                [1, 1, 1, if filtered { 2 } else { 1 }],
+                "{mode:?}, filtered={filtered}"
+            );
+        }
+    }
+
+    // A later call must see metadata edits, including the filtered home.
+    f.raw(&format!("UPDATE notetypes SET name = 'Renamed' WHERE id = {}", f.kind.0));
+    f.raw("UPDATE decks SET name = 'Home' WHERE id = 1");
+    f.raw("UPDATE decks SET name = 'Session' WHERE id = 2");
+    assert_eq!(
+        f.cells(SearchMode::Cards, cards[0].0, &[Column::Notetype, Column::Deck]),
+        vec![text("Renamed"), text("Session (Home)")]
+    );
+    assert_eq!(f.cells(SearchMode::Notes, note.0, &[Column::Notetype]), vec![text("Renamed")]);
+
+    // Unreadable metadata is retried for each row, and still fails a row
+    // even when no cells were requested. The successful filtered deck and
+    // note type remain reusable while the unreadable home is retried.
+    f.raw("UPDATE decks SET common = X'FF' WHERE id = 1");
+    *counts.lock().unwrap() = [0; 4];
+    let rows = f.rows(SearchMode::Cards, &[cards[0].0, cards[1].0, -1, cards[0].0], &[]);
+    let failure = RowFailure::Unreadable {
+        table: "decks",
+        column: "common",
+        row: "1".into(),
+    };
+    assert_eq!(
+        rows,
+        vec![Err(failure.clone()), Err(failure.clone()), Err(RowFailure::Deleted), Err(failure)]
+    );
+    assert_eq!(*counts.lock().unwrap(), [1, 1, 1, 4]);
+    f.h.engine.close().unwrap();
+}
+
+#[test]
 fn cards_mode_cells_come_in_request_order_with_the_answer_prefix_removed() {
     let f = fixture(false, "{{Front}}", "{{Front}}<br>{{Back}}", "");
     let (_, cards) = f.note(&["<b>Baum</b>", "tree"], &["Marked", "b"]);
@@ -201,9 +313,12 @@ fn row_errors_follow_the_c3_1_reading_order_and_never_stop_other_rows() {
     f.raw(&format!("UPDATE cards SET ivl = -1 WHERE id = {}", g[0].0));
     f.raw(&format!("UPDATE notes SET tags = X'00' WHERE id = {}", b_note.0));
     f.raw(&format!("UPDATE cards SET did = 999 WHERE id = {}", b[0].0));
-    let ids = [a[0].0, -1, b[0].0, c[0].0, d[0].0, e[0].0, g[0].0, a[1].0];
+    // Warm both caches before the failures, then reuse them after the
+    // failures. A hit must not bypass any row's own validation.
+    let ids = [a[1].0, a[0].0, -1, b[0].0, c[0].0, d[0].0, e[0].0, g[0].0, a[1].0];
     let rows = f.rows(SearchMode::Cards, &ids, &[Column::Deck, Column::Question]);
-    let failures: Vec<_> = rows.iter().map(|row| row.as_ref().err().cloned()).collect();
+    assert!(rows[0].is_ok());
+    let failures: Vec<_> = rows[1..].iter().map(|row| row.as_ref().err().cloned()).collect();
     assert_eq!(failures[0], Some(RowFailure::Damaged));
     assert_eq!(failures[1], Some(RowFailure::Deleted));
     assert!(
@@ -363,6 +478,29 @@ fn template_errors_and_blank_cloze_cards_are_typed_in_both_cells_c10() {
             text("Cloze 9"),
         ]
     );
+}
+
+#[test]
+fn each_card_data_column_reads_the_first_cards_data_in_both_modes() {
+    use meguri_engine::browse::Percent;
+
+    let f = fixture(false, "{{Front}}", "{{Back}}", "");
+    let (note, cards) = f.note(&["a", "b"], &[]);
+    f.raw(&format!(
+        "UPDATE cards SET data = '{{\"pos\":5,\"s\":10,\"d\":1,\"lrt\":{}}}' WHERE id = {}",
+        TIME.now, cards[0].0
+    ));
+    let columns = [
+        (Column::Position, Cell::Position(5)),
+        (Column::Stability, Cell::TimeSpan(864_000.0)),
+        (Column::Difficulty, Cell::Percent(Percent::Real(0.0))),
+        (Column::Retrievability, Cell::Percent(Percent::Real(100.0))),
+    ];
+    for (mode, id) in [(SearchMode::Cards, cards[0].0), (SearchMode::Notes, note.0)] {
+        for (column, expected) in &columns {
+            assert_eq!(f.cells(mode, id, &[*column]), vec![expected.clone()], "{mode:?} {column:?}");
+        }
+    }
 }
 
 #[test]
