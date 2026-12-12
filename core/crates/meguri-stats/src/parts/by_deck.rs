@@ -2,7 +2,7 @@
 //! decks, its cards partitioned by home deck so the rows add up, unlike the
 //! page's other parts, which follow G2.1's deck rule.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use meguri_model::ids::DeckId;
 
@@ -88,45 +88,66 @@ fn layout(scope: &Scope, decks: &[DeckEntry]) -> (Vec<(DeckId, bool)>, BTreeMap<
     const SEPARATOR: char = '\u{1f}';
     let mut rows: Vec<(DeckId, bool)> = Vec::new();
     let mut of_home: BTreeMap<i64, usize> = BTreeMap::new();
+    let parent = match scope {
+        Scope::Deck(deck) => {
+            let Some(entry) = decks.iter().find(|entry| entry.id == deck.0) else {
+                return (rows, of_home);
+            };
+            // First the deck's own cards, outside its subdecks.
+            rows.push((*deck, true));
+            Some(entry.folded.as_str())
+        }
+        // A Search scope never reaches here (H1: `unsupported_scope`).
+        Scope::Collection | Scope::Search(_) => None,
+    };
     let normal: HashSet<&str> = decks.iter().filter(|deck| !deck.filtered).map(|deck| deck.folded.as_str()).collect();
+    let mut selected: HashMap<&str, usize> = HashMap::new();
     // The normal decks one level below `parent` (none: the top level), in
     // order, each with its subtree. A deck whose parent is missing (damaged
     // data) is a row of the nearest level where a normal deck exists above
     // it, so its cards are still in exactly one row (H10.1).
-    let mut add_level = |parent: Option<&str>, rows: &mut Vec<(DeckId, bool)>| {
-        for deck in decks.iter().filter(|deck| !deck.filtered) {
+    for deck in decks.iter().filter(|deck| !deck.filtered) {
+        let rest = match parent {
+            None => Some(deck.folded.as_str()),
+            Some(parent) => deck.folded.strip_prefix(parent).and_then(|rest| rest.strip_prefix(SEPARATOR)),
+        };
+        let Some(rest) = rest else { continue };
+        // A normal deck between `parent` and this one holds it instead.
+        let base = deck.folded.len() - rest.len();
+        let held = rest
+            .match_indices(SEPARATOR)
+            .any(|(at, _)| normal.contains(&deck.folded[..base + at]));
+        if held {
+            continue;
+        }
+        // Keep input order for rows, and the last row for folded aliases.
+        selected.insert(&deck.folded, rows.len());
+        rows.push((DeckId(deck.id), false));
+    }
+    // Stored-name unicase order need not group simple-folded subtrees.
+    // Match each member (filtered too) by full name or component prefixes.
+    if !selected.is_empty() {
+        for member in decks {
             let rest = match parent {
-                None => Some(deck.folded.as_str()),
-                Some(parent) => deck.folded.strip_prefix(parent).and_then(|rest| rest.strip_prefix(SEPARATOR)),
+                None => Some(member.folded.as_str()),
+                Some(parent) => member.folded.strip_prefix(parent).and_then(|rest| rest.strip_prefix(SEPARATOR)),
             };
+            // Narrow scopes need no prefix lookups for unrelated decks.
             let Some(rest) = rest else { continue };
-            // A normal deck between `parent` and this one holds it instead.
-            let base = deck.folded.len() - rest.len();
-            let held = rest
+            let base = member.folded.len() - rest.len();
+            // The held check prevents nested selected rows, so the first hit
+            // wins; selected already keeps the last row for folded aliases.
+            let at = rest
                 .match_indices(SEPARATOR)
-                .any(|(at, _)| normal.contains(&deck.folded[..base + at]));
-            if held {
-                continue;
-            }
-            let mut prefix = deck.folded.clone();
-            prefix.push(SEPARATOR);
-            for member in decks.iter().filter(|d| d.folded == deck.folded || d.folded.starts_with(&prefix)) {
-                of_home.insert(member.id, rows.len());
-            }
-            rows.push((DeckId(deck.id), false));
-        }
-    };
-    match scope {
-        Scope::Deck(deck) => {
-            if let Some(entry) = decks.iter().find(|entry| entry.id == deck.0) {
-                // First the deck's own cards, outside its subdecks.
-                rows.push((*deck, true));
-                add_level(Some(&entry.folded), &mut rows);
-                of_home.insert(deck.0, 0);
+                .find_map(|(end, _)| selected.get(&member.folded[..base + end]).copied())
+                .or_else(|| selected.get(member.folded.as_str()).copied());
+            if let Some(at) = at {
+                of_home.insert(member.id, at);
             }
         }
-        // A Search scope never reaches here (H1: `unsupported_scope`).
-        Scope::Collection | Scope::Search(_) => add_level(None, &mut rows),
+    }
+    if let Scope::Deck(deck) = scope {
+        of_home.insert(deck.0, 0);
     }
     (rows, of_home)
 }
@@ -220,3 +241,8 @@ impl ByDeckCounter {
         ByDeckPart { rows: self.rows }
     }
 }
+
+// Test support uses only testkit's stopwatch; no core types cross into testkit.
+#[cfg(test)]
+#[path = "../../tests/support/by_deck_layout.rs"]
+mod layout_tests;

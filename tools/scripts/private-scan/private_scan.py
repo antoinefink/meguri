@@ -835,6 +835,8 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
+    "core/crates/meguri-stats/tests/support/by_deck_layout.rs":
+        "1d9ad8794ccff4b20680dd8f59288a37ab315e95865d44da72dc0d2feafe142e",
     "docs/process/review-log/2026-12/12/media-download-cancel.md":
         "772083134e89be2e5b0e44de073bbb28d542df200879331abb6035f7048946dc",
     "docs/process/README.md":
