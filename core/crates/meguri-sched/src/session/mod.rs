@@ -3,6 +3,9 @@
 pub mod overlay;
 pub mod token;
 
+#[cfg(test)]
+mod prediction_tests;
+
 use crate::queue::{Counts, Entry, Kind, LearningEntry, Queue};
 use meguri_model::{
     card::{Card, CardQueue},
@@ -76,6 +79,36 @@ pub struct SessionQueue {
     build: u64,
     current: Option<CardId>,
 }
+
+fn prediction_main<'a>(
+    main: impl Iterator<Item = &'a Entry>,
+    id: CardId,
+    learning_answer: bool,
+    buried: &[CardId],
+) -> Vec<Entry> {
+    let mut needs_answer = !learning_answer;
+    let mut has_other = false;
+    let mut has_survivor = false;
+    let mut kept = Vec::with_capacity(3);
+    for entry in main {
+        if needs_answer && entry.id == id {
+            kept.push(entry.clone());
+            needs_answer = false;
+        } else {
+            let survives = !buried.contains(&entry.id);
+            if !has_other || (!has_survivor && survives) {
+                kept.push(entry.clone());
+            }
+            has_other = true;
+            has_survivor |= survives;
+        }
+        if !needs_answer && has_other && has_survivor {
+            break;
+        }
+    }
+    kept
+}
+
 impl SessionQueue {
     pub fn new(value: Queue, build: u64) -> Self {
         Self {
@@ -305,9 +338,62 @@ impl SessionQueue {
         buried: &[CardId],
         now: i64,
     ) -> Result<Option<CardId>, NotAtHead> {
-        let mut next = self.clone();
+        let mut next = self.prediction_queue(id, buried);
         next.answer(id, requeue, buried, now)?;
         Ok(next.read(now, 1).first().map(|e| e.id))
+    }
+    /// C8 counterfactuals for a projected item, treating it as C4's shown card.
+    pub fn predict_shown(
+        &self,
+        id: CardId,
+        requeues: [Option<Requeue>; 4],
+        buried: &[CardId],
+        now: i64,
+    ) -> Result<[Option<CardId>; 4], NotAtHead> {
+        let mut input = self.prediction_queue(id, buried);
+        input.set_current(Some(id));
+        let mut predicted = [None; 4];
+        for (index, requeue) in requeues.into_iter().enumerate() {
+            let mut next = input.clone();
+            next.answer(id, requeue, buried, now)?;
+            predicted[index] = next.read(now, 1).first().map(|e| e.id);
+        }
+        Ok(predicted)
+    }
+    fn prediction_queue(&self, id: CardId, buried: &[CardId]) -> Self {
+        // Only these main entries affect answer + read(1): the answered entry
+        // (also away from the front for C4), the first other entry as evidence
+        // of a nonempty main list BEFORE P7 burial (P5), and the first survivor.
+        // Keeping original order also preserves direct predict's admission.
+        let main = prediction_main(
+            self.value.main.iter(),
+            id,
+            self.value.learning.iter().any(|e| e.id == id),
+            buried,
+        );
+        Self {
+            value: Queue {
+                main,
+                // P9 undo can break key order; retain the learning list exactly.
+                learning: self.value.learning.clone(),
+                // Omitted buried entries can leave higher counts, but answer
+                // already advances to now. A P3 read at that same now cannot
+                // advance further, so those counts cannot affect read(1).
+                counts: self.value.counts,
+                // Neither answer nor read consults the build's admission tree.
+                remaining_limits: Default::default(),
+                deck: self.value.deck,
+                learning_cutoff: self.value.learning_cutoff,
+                learn_ahead: self.value.learn_ahead,
+                today: self.value.today,
+                next_day_at: self.value.next_day_at,
+                fsrs: self.value.fsrs,
+                review_limit_reached: self.value.review_limit_reached,
+                new_limit_reached: self.value.new_limit_reached,
+            },
+            build: self.build,
+            current: self.current,
+        }
     }
     pub fn undo(&mut self, record: &QueueAnswer) -> Result<(), RestoreError> {
         if record.build != self.build {
