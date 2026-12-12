@@ -150,7 +150,7 @@ assert_usage() {
   summary 1 0 0
   [ "$(field '.failures | length')" -eq 0 ]
   retained
-  [ "$(cat "$STUB_ARGS")" = "$(printf '%s\n' nextest run --locked --workspace --all-targets --features test-hooks --retries 0 --no-fail-fast --no-tests=fail --message-format libtest-json-plus --message-format-version 0.1)" ]
+  [ "$(cat "$STUB_ARGS")" = "$(printf '%s\n' nextest run --config-file nextest.toml --locked --workspace --all-targets --features test-hooks --retries 0 --no-fail-fast --no-tests=fail --message-format libtest-json-plus --message-format-version 0.1)" ]
   [ "$(sed -n '2p' "$STUB_LOG")" = "$SB/server" ]
   [ "$(sed -n '3p' "$STUB_LOG")" = target=/cargo-target/server ]
   [ "$(tail -n 1 "$STUB_LOG")" = json=1 ]
@@ -408,7 +408,7 @@ SH
   [ "$status" -eq 0 ]
   summary 1 0 0
   ! grep -Fx -- '--all-targets' "$STUB_ARGS"
-  [ "$(cat "$STUB_ARGS")" = "$(printf '%s\n' nextest run --locked --workspace --features test-hooks --retries 0 --no-fail-fast --no-tests=fail --message-format libtest-json-plus --message-format-version 0.1 --test alpha)" ]
+  [ "$(cat "$STUB_ARGS")" = "$(printf '%s\n' nextest run --config-file nextest.toml --locked --workspace --features test-hooks --retries 0 --no-fail-fast --no-tests=fail --message-format libtest-json-plus --message-format-version 0.1 --test alpha)" ]
   mg -- --test alpha --test beta
   [ "$status" -eq 0 ]
   summary 2 0 0

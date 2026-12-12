@@ -45,3 +45,17 @@ the complete test file as public. Its SHA-256 is
   button on a synthetic card with sound, plain clicks in both
   appearances and the window's navigation. The PR records the Mac VM
   result and hosted checks.
+
+## Hosted server test scheduling
+
+The hosted server suite timed out twice waiting for an interrupted-restore
+child phase on `4496bc89`. The same case passed alone at that commit
+(`sync-server-test/20261212T090514Z-93154`). The server test job now reserves
+the test pool for that single case. The test still runs all six restore
+boundaries under its original deadlines with zero retries.
+
+The scheduling change was implemented in
+`cleanroom/20261212T092312Z-95417` and independently reviewed in
+`cleanroom/20261212T092442Z-96126`. All 22 selected backup tests passed
+(`sync-server-test/20261212T092441Z-95843`). The Nextest event log shows
+no other test active from the interrupted-restore test's start to finish.
