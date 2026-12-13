@@ -1,7 +1,7 @@
 # Hosted Mac account setup
 
 Unit `mac-hosted-account-picker` starts at `b09f431d6d8206c62fed9e4452b7acb0de01c687`.
-The original integration base remains in [verification status](../../verification-status.md).
+The original integration base remains in [verification status](../../../verification-status.md).
 
 ## Cause
 
