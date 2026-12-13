@@ -2,7 +2,7 @@
 
 Unit `mac-snapshot-272` began at `17e6ed0440cd5ff9f1d7671bf9d38d969508aff4`.
 The original integration base and outstanding gate results remain in
-[verification status](../../verification-status.md).
+[verification status](../../../verification-status.md).
 
 ## Repair and review
 
@@ -46,7 +46,7 @@ integration gate remain open.
 
 ## Scope of the outstanding failure
 
-This reproduces the [November setup failure](../../verification/sync.md).
+This reproduces the [November setup failure](../../../verification/sync.md).
 An uncommitted diagnostic in `mac-hosted-test/20261213T095218Z-38602`
 found neither a native popup nor its identifier through either public
 AppKit getter. Setting the accessibility environment on the test view

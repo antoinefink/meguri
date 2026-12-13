@@ -1534,7 +1534,7 @@ PUBLIC_ARTIFACTS = {
     'oracle/meguri-sync-server/tests/test_recovery_dirty.py':
         'd972f70a91c8c85032dfabcbc4d9ffb38564a5654a158610bc0c6dbe4d38d6e7',
     'core/crates/meguri-sync/tests/owned_round_admission.rs': '41cb97aab264f4ccc175dd5831089725d9afaf4f37f4620e2344b931451205c3',
-    'app/MeguriSnapshotTests/MacSettingsSearchTests.swift': '8845d36966d566ed0a329c88a186a50d74b45c03f5474a4abb517f4f3eb3e43a',
+    'app/MeguriSnapshotTests/MacSettingsSearchTests.swift': '98267ff2b10ef220f168702c4d1765f21430671dd28e351d2a8acae5b2e04f0b',
     'app/Packages/MeguriKit/Sources/DesignSystem/Components/Status/DelayedProgressView.swift': '3c412316533cc9498b80068f589391a1fbca6787b3205722daeac5011615ff14',
     'app/Packages/MeguriKit/Sources/AppModel/Collection/ReviewCollection.swift': '4063b0e5bce8fd2ecc2d072a1e2fb607c465d6c07b6e0eee9566fb1d643ddfbf',
     'app/Packages/MeguriKit/Sources/AppModel/Sync/Resources/Sync.xcstrings': 'b53985ac1a2fc0896b0fc126f348614f962491d763da1bdedab3e309ab0e46f0',
