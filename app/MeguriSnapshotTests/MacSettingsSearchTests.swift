@@ -110,7 +110,8 @@ import Testing
         }
     }
     private func selectNativeService(_ selection: SyncProviderSelection, in graph: NativeAccountGraph) throws {
-        let control = try #require(graph.element("settings.sync.service"))
+        let controlResult = try graph.element("settings.sync.service")
+        let control = try #require(controlResult)
         let roles = Set([NSAccessibility.Role.popUpButton.rawValue, NSAccessibility.Role.radioGroup.rawValue])
         let role = try nativeAccountString(in: control, selector: #selector(NSAccessibilityProtocol.accessibilityRole))
         guard roles.contains(role ?? "") else { throw NativeAccountStateFailure.inappropriateRole }
