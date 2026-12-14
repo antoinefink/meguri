@@ -326,6 +326,143 @@ extension ReviewCollectionStartupTests {
         _ = await fixture.model.end()
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func staleCommitFailureRestoresQuestionAndRecordUntilExplicitReanswer(early: Bool) async throws {
+        let fixture = Fixture(), accepted = CancellableGate()
+        defer { accepted.release() }
+        await fixture.model.start()
+        fixture.model.reveal(); await fixture.model.settled()
+        if early {
+            fixture.client.answerHead = .accepted(headDiff: .init(head: Self.head(2), marks: [], removed: [1]),
+                leech: true, suspended: true, rolledOver: false)
+            fixture.client.onAnswerResult = { try await accepted.wait() }
+        }
+        fixture.model.rate(.good)
+        if early { await accepted.requested() }
+        else {
+            await fixture.model.settled()
+            fixture.client.answerHead = .accepted(headDiff: .init(head: Self.head(3), marks: [], removed: [2]),
+                leech: false, suspended: false, rolledOver: false)
+            fixture.model.reveal(); await fixture.model.settled()
+            fixture.model.rate(.easy); await fixture.model.settled()
+            #expect(fixture.model.record.answers.map(\.cardID) == [1, 2])
+        }
+        let restored = Self.head(1, token: 7)
+        fixture.client.currentHead = restored
+        fixture.model.receive(Self.staleCardCommitFailure())
+        let warning = try #require(fixture.model.notice)
+        #expect(warning == "The card changed before your answer was saved. Please answer again.")
+        #expect(!warning.contains("private-card-key") && !warning.contains("stale("))
+        accepted.release(); await fixture.model.settled()
+        let attempts = early ? 1 : 2
+        #expect(fixture.client.answers == attempts && fixture.client.used.count == attempts)
+        #expect(fixture.model.phase == .question && fixture.model.shownItem?.cardId == 1)
+        #expect(fixture.model.shownItem?.stateToken == restored.items.first?.stateToken)
+        #expect(fixture.surface.presented.last == 1)
+        #expect(fixture.model.record.answers.isEmpty)
+        #expect(fixture.model.record.suspended.isEmpty)
+        #expect(try await fixture.store.load()?.suspended.isEmpty == true)
+        #expect(try await fixture.store.load()?.answers.isEmpty == true)
+        #expect(fixture.model.notice == warning)
+
+        fixture.client.onAnswerResult = nil
+        fixture.client.answerHead = .accepted(headDiff: .init(head: Self.head(2), marks: [], removed: [1]),
+            leech: false, suspended: false, rolledOver: false)
+        fixture.model.reveal(); await fixture.model.settled()
+        #expect(fixture.model.notice == warning, "Reveal alone never clears the refusal")
+        fixture.model.rate(.good); await fixture.model.settled()
+        #expect(fixture.client.answers == attempts + 1)
+        #expect(fixture.client.used.last?.item.stateToken == restored.items.first?.stateToken)
+        #expect(fixture.model.record.answers.map(\.cardID) == [1])
+        #expect(try await fixture.store.load()?.answers.map(\.cardID) == [1])
+        #expect(fixture.model.phase == .question && fixture.model.shownItem?.cardId == 2)
+        #expect(fixture.model.notice == nil)
+        #expect(await fixture.model.end())
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["error", "same-text", "leech", "new-failure", "refused"])
+    func reanswerClearsOnlyItsOwnStaleCommitWarning(intervening: String) async throws {
+        let fixture = Fixture(), accepted = CancellableGate()
+        defer { accepted.release() }
+        await fixture.model.start()
+        fixture.model.reveal(); await fixture.model.settled()
+        fixture.model.rate(.good); await fixture.model.settled()
+        fixture.client.currentHead = Self.head(1)
+        fixture.model.receive(Self.staleCardCommitFailure())
+        await fixture.model.settled()
+        let warning = try #require(fixture.model.notice)
+        fixture.client.answerHead = intervening == "refused" ? .notAtHead(freshHead: Self.head(1)) :
+            .accepted(headDiff: .init(head: Self.head(2), marks: [], removed: [1]),
+                leech: intervening == "leech", suspended: false, rolledOver: false)
+        fixture.client.onAnswerResult = { try await accepted.wait() }
+        fixture.model.reveal(); await fixture.model.settled()
+        fixture.model.rate(.good)
+        await accepted.requested()
+        #expect(fixture.model.notice == warning)
+        switch intervening {
+        case "error": fixture.model.showNotice("A newer review error")
+        case "same-text": fixture.model.showNotice(warning)
+        case "new-failure":
+            fixture.client.currentHead = Self.head(1)
+            fixture.model.receive(Self.staleCardCommitFailure())
+        default: break
+        }
+        accepted.release(); await fixture.model.settled()
+        switch intervening {
+        case "error": #expect(fixture.model.notice == "A newer review error")
+        case "leech": #expect(fixture.model.leechNotice != nil && fixture.model.notice == "Card was a leech.")
+        default: #expect(fixture.model.notice == warning)
+        }
+        #expect(fixture.client.answers == 2, "No failure or refusal replays an answer")
+        if intervening == "new-failure" || intervening == "refused" {
+            #expect(fixture.model.record.answers.isEmpty && fixture.model.phase == .question)
+        } else { #expect(fixture.model.record.answers.map(\.cardID) == [1]) }
+        #expect(await fixture.model.end())
+    }
+
+    @Test func staleCommitFailureUsesTheAuthoritativeHeadEvenWhenTheFailedCardIsGone() async throws {
+        let fixture = Fixture()
+        await fixture.model.start()
+        fixture.model.reveal(); await fixture.model.settled()
+        fixture.model.rate(.good); await fixture.model.settled()
+        fixture.client.currentHead = Self.head(4)
+        fixture.model.receive(Self.staleCardCommitFailure())
+        await fixture.model.settled()
+        #expect(fixture.model.shownItem?.cardId == 4 && fixture.model.phase == .question)
+        #expect(fixture.model.record.answers.isEmpty && fixture.client.answers == 1)
+        #expect(fixture.model.notice == "The card changed before your answer was saved. Please answer again.")
+        fixture.client.answerHead = .accepted(headDiff: .init(head: Self.head(5), marks: [], removed: [4]),
+            leech: false, suspended: false, rolledOver: false)
+        fixture.model.reveal(); await fixture.model.settled()
+        fixture.model.rate(.good); await fixture.model.settled()
+        #expect(fixture.model.record.answers.map(\.cardID) == [4])
+        #expect(fixture.model.shownItem?.cardId == 5 && fixture.model.notice == nil)
+        #expect(await fixture.model.end())
+    }
+
+    @Test(arguments: [BridgeError.internal("injected disk failure"), .stale(table: .decks, key: "deck-key")])
+    func otherCommitErrorsKeepTheirExistingPresentationAfterAnAnswer(error: BridgeError) async throws {
+        let fixture = Fixture()
+        await fixture.model.start()
+        fixture.model.reveal(); await fixture.model.settled()
+        fixture.model.rate(.good); await fixture.model.settled()
+        fixture.client.currentHead = Self.head(1)
+        fixture.model.commitFailed(cardID: 1, error: error)
+        await fixture.model.settled()
+        let warning = "Couldn’t save the answer. \(error)"
+        #expect(fixture.model.notice == warning)
+        fixture.model.reveal(); await fixture.model.settled()
+        fixture.model.rate(.good); await fixture.model.settled()
+        #expect(fixture.model.notice == warning)
+        #expect(await fixture.model.end())
+    }
+
+    private static func staleCardCommitFailure() -> CoreEvent {
+        CoreEvent(seq: 1, generation: 1, causeSeq: nil,
+            kind: .commitFailed(sessionId: 5, cardId: 1,
+                error: .stale(table: .cards, key: "private-card-key")))
+    }
+
     @Test(arguments: [MeguriCoreBindings.OpSource.syncIncoming, .syncIncoming, .syncIncoming])
     func incomingChangesCannotMakeLocalAnswerDurable(source: MeguriCoreBindings.OpSource) async throws {
         let fixture = Fixture()
@@ -1733,13 +1870,13 @@ extension ReviewCollectionStartupTests {
             secsUntilNextLearn: waiting ? 600 : 0, reviewRemaining: false, newRemaining: false,
             siblingBuried: 0, userBuried: 0, tomorrow: .init(new: 0, learning: 0, review: 0), empty: !waiting)
     }
-    static func head(_ id: Int64, maximumAnswerSeconds: UInt32 = 60, validUntil: Int64 = Int64.max) -> ReviewHead {
+    static func head(_ id: Int64, token: UInt8? = nil, maximumAnswerSeconds: UInt32 = 60, validUntil: Int64 = Int64.max) -> ReviewHead {
         let state = ReviewSchedulingState.new(position: 1)
         let answer = ReviewAnswerState(state: state, delay: .days(amount: 1), left: 0, factor: 0,
             revlog: ReviewRevlogPreview(interval: 1, lastInterval: 0, kind: 0, factor: 0),
             label: ReviewAnswerLabel(lessThan: false, amount: "1", unit: .days))
         let item = ReviewHeadItem(cardId: id, noteId: id, kind: .new,
-            stateToken: ReviewStateToken(bytes: Array(repeating: UInt8(id), count: 32)),
+            stateToken: ReviewStateToken(bytes: Array(repeating: token ?? UInt8(id), count: 32)),
             renderKey: ReviewRenderKey(bytes: Array(repeating: UInt8(id), count: 32)),
             nextStates: ReviewSchedulingStates(current: state, again: answer, hard: answer, good: answer, easy: answer),
             predictedNext: ReviewPredictions(again: 2, hard: 2, good: 2, easy: 2), flag: 0, marked: false,

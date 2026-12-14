@@ -19,12 +19,14 @@ public final class ReviewCoordinator {
     public private(set) var notice: String? {
         didSet {
             noticeRevision &+= 1
+            staleAnswerNoticeRevision = nil
             leechNoticeID = nil; leechNoticeCard = nil
             leechSubject = nil; leechQuestion?.cancel(); leechQuestion = nil
         }
     }
     // Ordering only: even publishing the same persistent text supersedes an answer's notice.
     @ObservationIgnored private var noticeRevision: UInt64 = 0
+    @ObservationIgnored private var staleAnswerNoticeRevision: UInt64?
     /// S2/S3: each leech outcome has its own announcement, even with identical text.
     public private(set) var leechNoticeID: UUID?
     /// N16.11 (Antoine, 2026-11-23: it "should just stay visible for as long as you
@@ -430,9 +432,12 @@ public final class ReviewCoordinator {
                     if let pendingAnswer, pendingAnswer.id == answer.id {
                         record.answers.append(pendingAnswer); record.undone.removeAll()
                         self.pendingAnswer = nil
-                        if leech, noticeRevision == answerNoticeRevision { showLeechNotice(suspended: suspended, item: item, rating: rating) }
+                        if noticeRevision == answerNoticeRevision {
+                            if leech { showLeechNotice(suspended: suspended, item: item, rating: rating) }
+                            else if staleAnswerNoticeRevision == answerNoticeRevision { notice = nil }
+                        }
+                        if suspended { record.suspended.insert(item.cardId) }
                     }
-                    if suspended { record.suspended.insert(item.cardId) }
                     enqueuePersistence(diagnosticAnswer: true)
                     let needsRefresh = refreshPending
                     let intent = restorationIntent
@@ -606,7 +611,12 @@ public final class ReviewCoordinator {
         nativeInput?.failed(error)
         record.reject(cardID: cardID)
         pendingAnswer = nil
-        notice = "Couldn’t save the answer. \(error)"
+        if case .stale(table: .cards, key: _) = error {
+            notice = "The card changed before your answer was saved. Please answer again."
+            staleAnswerNoticeRevision = noticeRevision
+        } else {
+            notice = "Couldn’t save the answer. \(error)"
+        }
         _ = beginRestoration()
         requestRefresh(question: true)
         enqueuePersistence()
