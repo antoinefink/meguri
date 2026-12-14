@@ -20,15 +20,21 @@ import SwiftUI
 ///   drafts, Browse's search session), `featureState(_:make:)`.
 @Observable
 public final class AppNavigation {
-    public private(set) var section: AppSection = .home
+    public private(set) var section: AppSection = .home {
+        didSet { homeDeckPageChanged() }
+    }
     /// The deck the user last opened, if any. It stays selected while
     /// another section is shown, and while Home shows its own root after a
     /// relaunch in the tab layout (R13).
-    public private(set) var selectedDeck: DeckID?
+    public private(set) var selectedDeck: DeckID? {
+        didSet { homeDeckPageChanged() }
+    }
     /// Whether the Home section shows the selected deck's page rather than
     /// its own root. Only a relaunch in the tab layout hides the page of a
     /// selected deck; leaving the page (Home, a pop) deselects the deck.
-    private var showsDeckPage = false
+    private var showsDeckPage = false {
+        didSet { homeDeckPageChanged() }
+    }
     /// Whether the Browse tab shows its note page over the list (N21.10). A
     /// row's tap sets it; the first row selected on its own does not, so the
     /// opened Duo's default note is never pushed when it folds (V14.1).
@@ -66,7 +72,9 @@ public final class AppNavigation {
         if route != nil { sheetHost = .main }
         presentedSheet = route
     }
-    public private(set) var review: ReviewPresentation?
+    public private(set) var review: ReviewPresentation? {
+        didSet { homeDeckPageChanged() }
+    }
     /// The sidebar layout's columns. The sidebar's own toggle, ⌃⌘S and the
     /// iPad edge swipe write it (R20).
     public var columnVisibility: NavigationSplitViewVisibility = .all {
@@ -85,6 +93,7 @@ public final class AppNavigation {
 
     private var paths: [AppSection: [Destination]] = [:] {
         didSet {
+            homeDeckPageChanged()
             // N20.9: the Deck Options page left its stack (back, a pop, another
             // row or section): its draft ends. A layout switch keeps the stack.
             let open = { (paths: [AppSection: [Destination]]) in
@@ -251,6 +260,7 @@ public final class AppNavigation {
             settingsTabSection = state.section
         }
         columnVisibility = state.sidebarVisible ? .all : .detailOnly
+        homeDeckPageChanged()
     }
 
     // MARK: Stacks (R19)
@@ -286,6 +296,25 @@ public final class AppNavigation {
     /// The deck whose page the Home section shows, if it shows one.
     public var homeDeckPage: DeckID? {
         showsDeckPage ? selectedDeck : nil
+    }
+
+    /// One visit to a visible Home deck page. Refresh and repeated selection keep it;
+    /// leaving and returning to the same deck starts another visit.
+    private(set) var homeDeckPageVisit: UInt64 = 0
+    @ObservationIgnored private var lastVisibleHomeDeckPage: DeckID?
+    var visibleHomeDeckPage: DeckID? {
+        guard section == .home, review == nil else { return nil }
+        if let destination = path(.home).last {
+            guard case .deckPage(let deck) = destination else { return nil }
+            return deck
+        }
+        return homeDeckPage
+    }
+    private func homeDeckPageChanged() {
+        let page = visibleHomeDeckPage
+        guard page != lastVisibleHomeDeckPage else { return }
+        lastVisibleHomeDeckPage = page
+        homeDeckPageVisit &+= 1
     }
 
     // MARK: Sidebar layout (R17, R21, R22)

@@ -62,6 +62,12 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         fileprivate let counts: UInt64
         fileprivate let tree: UInt64
         fileprivate let selection: UInt64
+        fileprivate let pageVisit: UInt64
+
+        /// Refreshes keep the display and action expectations within this page visit.
+        func sharesPage(with other: Self) -> Bool {
+            deckID == other.deckID && generation == other.generation && pageVisit == other.pageVisit
+        }
     }
     private var selectedDeckEmptiness: (request: DeckPageRefreshRequest, empty: Bool)?
     /// The open generation's deck pages whose last read set `empty` (`sched/counts#C9`). Kept
@@ -73,16 +79,10 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     public var deckPageRefreshRequest: DeckPageRefreshRequest? {
         guard navigation.pendingDeckPage == nil, navigation.section == .home, canSaveDeckState, foreground,
               lifecycle == .ready(generation: generation) else { return nil }
-        let id: Int64
-        if let destination = navigation.path(.home).last {
-            guard case .deckPage(let deck) = destination else { return nil }
-            id = deck.rawValue
-        } else {
-            guard let deck = navigation.homeDeckPage else { return nil }
-            id = deck.rawValue
-        }
-        return DeckPageRefreshRequest(deckID: id, generation: generation, intent: navigation.intentRevision,
-            counts: countsRevision, tree: deckTreeRevision, selection: selectionRevision)
+        guard let deck = navigation.visibleHomeDeckPage else { return nil }
+        return DeckPageRefreshRequest(deckID: deck.rawValue, generation: generation, intent: navigation.intentRevision,
+            counts: countsRevision, tree: deckTreeRevision, selection: selectionRevision,
+            pageVisit: navigation.homeDeckPageVisit)
     }
     public var emptyDeckPageID: Int64? {
         guard let proof = selectedDeckEmptiness, proof.empty,

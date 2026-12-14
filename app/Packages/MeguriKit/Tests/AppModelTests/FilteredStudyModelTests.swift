@@ -435,7 +435,7 @@ import Testing
         #expect(model.activeSettings(deck: 1)?.isEmpty == true, "Positive suggestions are not active")
         service.active = .init(newAmount: 7, reviewAmount: -2, token: "today-receipt")
         await model.readActive(request)
-        model.editActive(1, setting: .review); await model.waitForOperation()
+        model.editActive(try #require(owner.deckPageRefreshRequest), setting: .review, expected: try #require(model.activeSettings(deck: 1))); await model.waitForOperation()
         #expect(model.modeIndex == 1 && model.amountText == "-2" && model.editingSetting == .review)
         model.amountText = "4"; model.submit(); await model.waitForOperation()
         #expect(service.managed.last?.expected == "today-receipt")
@@ -444,11 +444,289 @@ import Testing
         model.cancel()
         let next = try #require(owner.deckPageRefreshRequest)
         await model.readActive(next)
-        model.clearActive(1, setting: .new); await model.waitForOperation()
+        model.clearActive(try #require(owner.deckPageRefreshRequest), setting: .new, expected: try #require(model.activeSettings(deck: 1))); await model.waitForOperation()
         #expect(service.customRequests.last?.amount == 0 && service.customRequests.last?.mode == .increaseNew)
         #expect(service.managed.last?.replaceDaily == true)
         owner.navigation.collectionReplaced()
         #expect(model.activeSettings(deck: 1) == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["counts", "tree", "selection"])
+    func activeDisplaySurvivesSamePageRefreshUntilFreshEvidence(change: String) async throws {
+        let service = FilteredStudySpy(), owner = await makeOwner(service), model = owner.filteredStudy
+        owner.navigation.openDeckPage(DeckID(1))
+        let original = ActiveCustomStudy(newAmount: 7, token: "verified")
+        service.active = original
+        let before = try #require(owner.deckPageRefreshRequest)
+        await model.readActive(before)
+
+        let oldGate = FilteredStudyGate()
+        defer { oldGate.release() }
+        service.defaultsGate = oldGate
+        service.active = .init(newAmount: 99, token: "obsolete")
+        let obsolete = Task { await model.readActive(before) }
+        await oldGate.entered()
+        switch change {
+        case "counts": owner.refreshCounts()
+        case "tree":
+            owner.loadDeckTree = { Self.tree(generation: 11, review: 8) }
+            #expect(try await owner.refreshDeckNames(generation: 11))
+        default: #expect(await owner.openDeckPage(deckID: 1).value)
+        }
+        let after = try #require(owner.deckPageRefreshRequest)
+        #expect(after != before)
+        #expect(model.activeSettings(deck: 1) == original)
+        let freshGate = FilteredStudyGate()
+        defer { freshGate.release() }
+        service.defaultsGate = freshGate
+        service.active = .init(token: "fresh-empty")
+        let fresh = Task { await model.readActive(after) }
+        await freshGate.entered()
+        // Both storage reads are suspended across actual collection revisions.
+        #expect(model.activeSettings(deck: 1) == original)
+        oldGate.release(); await obsolete.value
+        #expect(model.activeSettings(deck: 1) == original)
+        freshGate.release(); await fresh.value
+        #expect(model.activeSettings(deck: 1)?.isEmpty == true)
+        #expect(model.activeSettings(deck: 1)?.token == "fresh-empty")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func activeDisplayStaysWhileHomeAwaitsTheDeckPageRead() async throws {
+        let service = FilteredStudySpy(), owner = await makeOwner(service), model = owner.filteredStudy
+        owner.navigation.openDeckPage(DeckID(1))
+        let original = ActiveCustomStudy(newAmount: 7, token: "verified")
+        service.active = original
+        let before = try #require(owner.deckPageRefreshRequest)
+        await model.readActive(before)
+        let gate = FilteredStudyGate()
+        defer { gate.release() }
+        owner.loadFixtureDeckEmptiness = { _ in await gate.hold(); return false }
+        let refresh = Task {
+            await owner.refreshDeckPage(before)
+            await model.readActive(before)
+        }
+        await gate.entered()
+        owner.refreshCounts()
+        refresh.cancel()
+        #expect(model.activeSettings(deck: 1) == original)
+        gate.release(); await refresh.value
+        #expect(service.defaultsReads == 1, "The obsolete Home task never reads active settings")
+        #expect(model.activeSettings(deck: 1) == original)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["success", "failure", "cancel", "cancel-error"])
+    func overlappingIdenticalActiveReadsCannotOverwriteNewerEvidence(outcome: String) async throws {
+        let service = FilteredStudySpy(), owner = await makeOwner(service), model = owner.filteredStudy
+        owner.navigation.openDeckPage(DeckID(1))
+        let request = try #require(owner.deckPageRefreshRequest)
+        service.active = .init(newAmount: 7, token: "verified")
+        await model.readActive(request)
+        let gate = FilteredStudyGate()
+        defer { gate.release() }
+        service.defaultsGate = gate
+        service.active = .init(newAmount: 99, token: "older-read")
+        service.defaultsError = outcome == "failure" ? .internal("Read unavailable") :
+            (outcome == "cancel-error" ? .cancelled : nil)
+        let older = Task { await model.readActive(request) }
+        await gate.entered()
+        service.defaultsGate = nil; service.defaultsError = nil
+        service.active = .init(reviewAmount: 4, token: "newer-read")
+        await model.readActive(request)
+        if outcome.hasPrefix("cancel") { older.cancel() }
+        gate.release(); await older.value
+        #expect(model.activeSettings(deck: 1) == service.active)
+        #expect(!model.activeReadFailed(deck: 1))
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["failure", "cancel", "cancel-error"])
+    func unsuccessfulActiveRefreshKeepsLastVerifiedDisplay(outcome: String) async throws {
+        let service = FilteredStudySpy(), owner = await makeOwner(service), model = owner.filteredStudy
+        owner.navigation.openDeckPage(DeckID(1))
+        let original = ActiveCustomStudy(newAmount: 7, token: "verified")
+        service.active = original
+        await model.readActive(try #require(owner.deckPageRefreshRequest))
+        owner.refreshCounts()
+        let request = try #require(owner.deckPageRefreshRequest), gate = FilteredStudyGate()
+        defer { gate.release() }
+        service.defaultsGate = gate
+        service.active = .init(token: "not-verified")
+        service.defaultsError = outcome == "failure" ? .internal("Read unavailable") :
+            (outcome == "cancel-error" ? .cancelled : nil)
+        let read = Task { await model.readActive(request) }
+        await gate.entered()
+        if outcome == "cancel" { read.cancel() }
+        gate.release(); await read.value
+        #expect(model.activeSettings(deck: 1) == original)
+        #expect(model.activeReadFailed(deck: 1) == (outcome == "failure"))
+        service.defaultsGate = nil; service.defaultsError = nil
+        await model.readActive(request)
+        #expect(model.activeSettings(deck: 1) == service.active)
+        #expect(!model.activeReadFailed(deck: 1))
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["edit", "clear"],
+          ["pending-valid", "pending-replaced", "failed-valid", "failed-replaced"])
+    func retainedControlsUseOnlyTheirRenderedReceipt(action: String, scenario: String) async throws {
+        let replaced = scenario.hasSuffix("replaced"), failed = scenario.hasPrefix("failed")
+        let service = FilteredStudySpy(), owner = await makeOwner(service), model = owner.filteredStudy
+        owner.navigation.openDeckPage(DeckID(1))
+        service.refuse = false
+        let original = ActiveCustomStudy(newAmount: 7, token: "rendered")
+        service.active = original
+        let renderedPage = try #require(owner.deckPageRefreshRequest)
+        await model.readActive(renderedPage)
+        let rendered = try #require(model.activeSettings(deck: 1))
+        owner.refreshCounts()
+        let request = try #require(owner.deckPageRefreshRequest), gate = FilteredStudyGate()
+        defer { gate.release() }
+        service.defaultsGate = gate
+        if replaced { service.active = .init(newAmount: 99, token: "replacement") }
+        service.defaultsError = failed ? .internal("Read unavailable") : nil
+        let read = Task { await model.readActive(request) }
+        await gate.entered()
+        if failed { gate.release(); await read.value }
+        #expect(model.activeSettings(deck: 1) == original)
+        #expect(model.activeReadFailed(deck: 1) == failed)
+        service.defaultsGate = nil; service.defaultsError = nil
+        if action == "edit" {
+            model.editActive(renderedPage, setting: .new, expected: rendered)
+            await model.waitForOperation()
+            if replaced {
+                #expect(model.failure == .changed && !model.loaded && !model.canSubmit)
+            } else {
+                #expect(model.loaded && model.canSubmit && model.amountText == "7")
+                model.amountText = "12"
+            }
+            model.submit(); await model.waitForOperation()
+        } else {
+            model.clearActive(renderedPage, setting: .new, expected: rendered)
+            await model.waitForOperation()
+            #expect(model.operationFailed == replaced)
+        }
+        if replaced {
+            #expect(service.active.token == "replacement")
+            #expect(service.customRequests.isEmpty, "The replacement was neither edited nor cleared")
+            #expect(service.managed.map(\.expected) == (action == "clear" ? ["rendered"] : []))
+        } else {
+            #expect(service.managed.count == 1 && service.managed.last?.expected == "rendered")
+            #expect(service.customRequests.count == 1 && service.customRequests.last?.mode == .increaseNew)
+            #expect(service.customRequests.last?.amount == (action == "clear" ? 0 : 12))
+        }
+        gate.release(); await read.value
+    }
+
+    @Test(arguments: ["edit", "clear"])
+    func renderedControlsNeverAdoptReceiptPublishedBeforeTap(action: String) async throws {
+        let service = FilteredStudySpy(), owner = await makeOwner(service), model = owner.filteredStudy
+        owner.navigation.openDeckPage(DeckID(1))
+        service.refuse = false
+        service.active = .init(newAmount: 7, token: "rendered")
+        let page = try #require(owner.deckPageRefreshRequest)
+        await model.readActive(page)
+        let rendered = try #require(model.activeSettings(deck: 1))
+        service.active = .init(newAmount: 99, token: "published-before-tap")
+        owner.refreshCounts()
+        await model.readActive(try #require(owner.deckPageRefreshRequest))
+        #expect(model.activeSettings(deck: 1) == service.active)
+        if action == "edit" {
+            model.editActive(page, setting: .new, expected: rendered)
+            await model.waitForOperation()
+            #expect(model.failure == .changed && !model.loaded && !model.canSubmit)
+            model.submit(); await model.waitForOperation()
+        } else {
+            model.clearActive(page, setting: .new, expected: rendered)
+            await model.waitForOperation()
+            #expect(model.operationFailed)
+        }
+        #expect(service.customRequests.isEmpty)
+        #expect(service.managed.map(\.expected) == (action == "clear" ? ["rendered"] : []))
+        #expect(service.active.token == "published-before-tap")
+    }
+
+    @Test func pendingAndRepeatedSelectionKeepVisitButReviewEndsIt() async throws {
+        let service = FilteredStudySpy(), owner = await makeOwner(service), model = owner.filteredStudy
+        let navigation = owner.navigation
+        navigation.openDeckPage(DeckID(1))
+        service.active = .init(newAmount: 7, token: "retained")
+        let page = try #require(owner.deckPageRefreshRequest)
+        await model.readActive(page)
+        let visit = navigation.homeDeckPageVisit
+        for deck in [Int64(1), 2] {
+            let intent = navigation.beginDeckSelection(deck: DeckID(deck))
+            #expect(navigation.homeDeckPageVisit == visit && navigation.visibleHomeDeckPage == DeckID(1))
+            #expect(owner.deckPageRefreshRequest == nil)
+            navigation.finishDeckSelection(intent: intent)
+            #expect(navigation.homeDeckPageVisit == visit && model.activeSettings(deck: 1) == service.active)
+        }
+        navigation.openDeckPage(DeckID(1))
+        #expect(navigation.homeDeckPageVisit == visit && model.activeSettings(deck: 1) == service.active)
+        navigation.startReview(.init(deck: DeckID(1), session: NSObject()))
+        #expect(navigation.visibleHomeDeckPage == nil && owner.deckPageRefreshRequest == nil)
+        let reads = service.defaultsReads
+        await model.readActive(page)
+        #expect(service.defaultsReads == reads)
+        navigation.endReview()
+        #expect(navigation.homeDeckPageVisit != visit && model.activeSettings(deck: 1) == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["navigation", "stack", "generation", "replacement", "invalidation", "filtered"])
+    func activeReadsAndDisplayCannotEscapeTheirPage(change: String) async throws {
+        let service = FilteredStudySpy(), owner = await makeOwner(service), model = owner.filteredStudy
+        owner.navigation.openDeckPage(DeckID(1))
+        service.active = .init(newAmount: 7, token: "old-page")
+        let request = try #require(owner.deckPageRefreshRequest)
+        await model.readActive(request)
+        if change == "filtered" {
+            service.defaultsError = .internal("Read unavailable")
+            await model.readActive(request)
+            #expect(model.activeReadFailed(deck: 1))
+            service.defaultsError = nil
+        }
+        let gate = FilteredStudyGate()
+        defer { gate.release() }
+        service.defaultsGate = gate
+        let read = Task { await model.readActive(request) }
+        await gate.entered()
+        switch change {
+        case "navigation":
+            owner.navigation.openDeckPage(DeckID(2))
+            #expect(model.activeSettings(deck: 1) == nil && model.activeSettings(deck: 2) == nil)
+            owner.navigation.openDeckPage(DeckID(1))
+        case "stack":
+            owner.navigation.push(.deckPage(DeckID(2)))
+            #expect(model.activeSettings(deck: 1) == nil && model.activeSettings(deck: 2) == nil)
+            owner.navigation.setPath([], for: .home)
+        case "generation": owner.receiveLifecycle(.ready(generation: 12))
+        case "replacement":
+            owner.navigation.collectionReplaced()
+            owner.navigation.openDeckPage(DeckID(1))
+        case "invalidation": model.invalidate()
+        default:
+            let nodes = owner.decks.map { node in
+                CountedDeckNode(id: node.id, name: node.name, filtered: true,
+                    studyCollapsed: node.studyCollapsed, browserCollapsed: node.browserCollapsed,
+                    counts: node.counts, children: node.children)
+            }
+            owner.loadDeckTree = { CountedDeckTree(generation: 11, nextChangeAt: Int64.max, nodes: nodes) }
+            await owner.loadCounts()
+        }
+        #expect(model.activeSettings(deck: 1) == nil)
+        if change == "filtered" { #expect(!model.activeReadFailed(deck: 1)) }
+        gate.release(); await read.value
+        #expect(model.activeSettings(deck: 1) == nil)
+        if change == "filtered" { #expect(!model.activeReadFailed(deck: 1)) }
+        service.defaultsGate = nil
+        if change != "invalidation", let current = owner.deckPageRefreshRequest { await model.readActive(current) }
+        model.editActive(request, setting: .new, expected: .init(newAmount: 7, token: "old-page"))
+        model.clearActive(request, setting: .new, expected: .init(newAmount: 7, token: "old-page"))
+        await model.waitForOperation()
+        #expect(owner.navigation.sheet == nil && service.managed.isEmpty)
+        let reads = service.defaultsReads
+        if change == "filtered" {
+            await model.readActive(try #require(owner.deckPageRefreshRequest))
+            #expect(service.defaultsReads == reads)
+        }
     }
 
     @Test func sessionEditorLoadsItsRecordedRequestAndClearUsesTheGuardedRelease() async throws {
@@ -458,11 +736,11 @@ import Testing
         service.active = .init(sessionDeck: 3, sessionRequest: session, token: "shared-session")
         owner.navigation.openDeckPage(DeckID(1))
         await model.readActive(try #require(owner.deckPageRefreshRequest))
-        model.editActive(1, setting: .session); await model.waitForOperation()
+        model.editActive(try #require(owner.deckPageRefreshRequest), setting: .session, expected: try #require(model.activeSettings(deck: 1))); await model.waitForOperation()
         #expect(model.customRequest == session)
         model.cancel()
         await model.readActive(try #require(owner.deckPageRefreshRequest))
-        model.clearActive(1, setting: .session); await model.waitForOperation()
+        model.clearActive(try #require(owner.deckPageRefreshRequest), setting: .session, expected: try #require(model.activeSettings(deck: 1))); await model.waitForOperation()
         #expect(service.managed.last?.clearSession == true && service.managed.last?.expected == "shared-session")
         #expect(service.emptied.isEmpty && service.customRequests.isEmpty)
     }
@@ -472,7 +750,7 @@ import Testing
         owner.navigation.openDeckPage(DeckID(1))
         service.active = .init(newAmount: 5, token: "before-sync")
         await model.readActive(try #require(owner.deckPageRefreshRequest))
-        model.editActive(1, setting: .new)
+        model.editActive(try #require(owner.deckPageRefreshRequest), setting: .new, expected: try #require(model.activeSettings(deck: 1)))
         service.active = .init(newAmount: 9, token: "after-sync")
         await model.waitForOperation()
         #expect(model.failure == .changed && !model.loaded && !model.canSubmit)
@@ -498,12 +776,12 @@ import Testing
         #expect(owner.deck(1) == nil && model.canCustom(1))
         await model.readActive(try #require(owner.deckPageRefreshRequest))
         #expect(model.activeSettings(deck: 1)?.sessionDeck == 3)
-        model.editActive(1, setting: .session); await model.waitForOperation()
+        model.editActive(try #require(owner.deckPageRefreshRequest), setting: .session, expected: try #require(model.activeSettings(deck: 1))); await model.waitForOperation()
         #expect(model.loaded && model.canSubmit && model.sourceName == "Default")
         #expect(model.customRequest == session)
         model.cancel()
         await model.readActive(try #require(owner.deckPageRefreshRequest))
-        model.clearActive(1, setting: .session); await model.waitForOperation()
+        model.clearActive(try #require(owner.deckPageRefreshRequest), setting: .session, expected: try #require(model.activeSettings(deck: 1))); await model.waitForOperation()
         #expect(service.managed.count == 1 && service.managed.last?.clearSession == true)
         #expect(service.managed.last?.expected == "default-session")
 
@@ -527,7 +805,7 @@ import Testing
             : .init(newAmount: 5, token: "loaded-day")
         owner.navigation.openDeckPage(DeckID(1))
         await model.readActive(try #require(owner.deckPageRefreshRequest))
-        model.editActive(1, setting: change == "session" ? .session : .new)
+        model.editActive(try #require(owner.deckPageRefreshRequest), setting: change == "session" ? .session : .new, expected: try #require(model.activeSettings(deck: 1)))
         await model.waitForOperation()
         try #require(model.loaded && model.canSubmit)
         let expected = service.active.token
@@ -604,6 +882,8 @@ import Testing
     var customRequests: [CustomStudyRequest] = []
     var rebuilt: [Int64] = []
     var emptied: [Int64] = []
+    var defaultsGate: FilteredStudyGate?
+    var defaultsError: BridgeError?
     var defaultsReads = 0
     var writes: Int { saved.count + customRequests.count }
     var value = FilteredStudyDefinition(name: "Imported", terms: [
@@ -637,6 +917,9 @@ import Testing
     }
     func customDefaults(deck: Int64, generation: UInt64) async throws(BridgeError) -> CustomStudyDefaults {
         generations.append(generation); defaultsReads += 1
+        let active = active, error = defaultsError
+        await defaultsGate?.hold()
+        if let error { throw error }
         return .init(availableNew: 731, availableReview: 82, extendNew: 14, extendReview: 27,
                      includeTags: ["language::a*b"], excludeTags: ["draft"], active: active)
     }
