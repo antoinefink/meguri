@@ -89,6 +89,26 @@ import Testing
         }
     }
 
+    @Test(arguments: ["width=.001:height=.1", "width=.2:height=.1:fill=transparent"])
+    func ordinaryEditRefusesDroppedPartiallyMarkedImportedMasksAtomically(geometry: String) {
+        let fragile = "{{c7::image-occlusion:rect:left=.1:top=.1:\(geometry):meguriGuessAll=1:oi=1}}"
+        let source = field([7]) + "<BR/>\n" + fragile
+        var writes: [String] = [], callbacks: [String] = []
+        let model = MaskEditorSession(field: source, isEditing: true, write: { writes.append($0) })
+        model.onWrite = { callbacks.append($0) }
+        model.setReferenceSizeIfNeeded(imageSize: .init(width: 1000, height: 1000),
+            area: .init(width: 1000, height: 1000), displayScale: 1)
+        #expect(model.isReadable && model.mode == .hideAllGuessOne && model.document.shapes.count == 2)
+        model.selectAll()
+        let original = model.document, selected = model.selection
+        draw(model)
+        #expect(model.errorKey == "io.editor.unwritable")
+        #expect(model.document == original && model.field == source && model.selection == selected)
+        #expect(!model.isDirty && !model.canUndo && !model.canRedo)
+        #expect(model.removedNumbers.isEmpty && model.retainedCardNotice == nil)
+        #expect(writes.isEmpty && callbacks.isEmpty)
+    }
+
     @Test(arguments: ["width=.001:height=.1", "width=.2:height=.1:fill=transparent"],
           [MaskCardMode.hideAllGuessOne, .hideOneGuessOne, .hideAllGuessAll])
     func modeTransitionsRefuseDroppedImportedMasksAtomically(geometry: String, startingMode: MaskCardMode) {

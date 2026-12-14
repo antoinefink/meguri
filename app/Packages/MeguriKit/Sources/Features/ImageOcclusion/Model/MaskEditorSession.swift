@@ -55,6 +55,7 @@ enum MaskAlignment: String, CaseIterable {
     private let writeField: ((String) -> Void)?
     var hasIndependentWriter: Bool { writeField != nil }
     private var codec: OcclusionCodec?
+    private var sourceHasStaleGuessAllMarkers = false
     private var initial = OcclusionDocument()
     private var history: [OcclusionDocument] = []
     private var historyIndex = 0
@@ -104,6 +105,7 @@ enum MaskAlignment: String, CaseIterable {
 
     private func load(_ value: String, isEditing: Bool, startingMode: MaskCardMode = .hideAllGuessOne) {
         field = value; preview = nil; polygon = []; selection = []; errorKey = nil; readingError = nil
+        sourceHasStaleGuessAllMarkers = false
         do {
             let codec = try OcclusionCodec(field: value)
             self.codec = codec
@@ -115,6 +117,9 @@ enum MaskAlignment: String, CaseIterable {
             else if !masks.isEmpty && Set(masks.map { $0.data.number }).count == 1 &&
                 masks.allSatisfy({ $0.data.unknownProperties.contains(Self.guessAllProperty) }) { mode = .hideAllGuessAll }
             else { mode = .hideAllGuessOne }
+            sourceHasStaleGuessAllMarkers = mode != .hideAllGuessAll && masks.contains {
+                $0.data.unknownProperties.contains(Self.guessAllProperty)
+            }
             // Editor metadata stays at the codec boundary, outside shape history.
             for i in shapes.indices { shapes[i].data.unknownProperties.removeAll { $0 == Self.guessAllProperty } }
             document = .init(shapes: shapes, mode: mode)
@@ -208,9 +213,9 @@ enum MaskAlignment: String, CaseIterable {
             let output = try codec.write(shapes: restoresSource ? codec.shapes : shapes,
                                          hideAll: restoresSource ? codec.hideAll : value.hideAll,
                                          width: referenceSize.width, height: referenceSize.height)
-            if (document.mode == .hideAllGuessAll) != (value.mode == .hideAllGuessAll) {
+            if sourceHasStaleGuessAllMarkers || (document.mode == .hideAllGuessAll) != (value.mode == .hideAllGuessAll) {
                 // Marker changes can force otherwise untouched masks through F11's drop rules.
-                // Parse only to validate this transition, never as the new editing source.
+                // Parse only to validate marker rewrites, never as the new editing source.
                 let emitted = try OcclusionCodec(field: output).shapes.compactMap { shape -> UInt16? in
                     if case .text = shape.kind { return nil }
                     return shape.number > 0 ? shape.number : nil
