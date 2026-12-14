@@ -58,7 +58,7 @@ enum MaskAlignment: String, CaseIterable {
     private var history: [OcclusionDocument] = []
     private var historyIndex = 0
 
-    public var isDirty: Bool { document != initial }
+    public var isDirty: Bool { document.mode != initial.mode || document.shapes != initial.shapes }
     public var hideAll: Bool { document.hideAll }
     public var mode: MaskCardMode { document.mode }
     public var canUndo: Bool { !polygon.isEmpty || historyIndex > 0 }
@@ -68,11 +68,15 @@ enum MaskAlignment: String, CaseIterable {
         return Set(document.shapes.filter { selection.contains($0.id) && !$0.isLabel }.map { $0.data.number }).count > 1
     }
     var canUngroup: Bool {
+        !selection.isDisjoint(with: ungroupableItemIDs)
+    }
+    /// Compute once for each canvas action list, then test each item's first ID.
+    var ungroupableItemIDs: Set<UUID> {
         if mode == .hideAllGuessAll {
             let masks = document.shapes.filter { !$0.isLabel && $0.data.number > 0 }
-            return masks.count > 1 && masks.contains { selection.contains($0.id) }
+            return masks.count > 1 ? Set(masks.map(\.id)) : []
         }
-        return document.items.contains { $0.count > 1 && selection.contains($0[0]) }
+        return Set(document.items.filter { $0.count > 1 }.map { $0[0] })
     }
     var displayed: OcclusionDocument { preview ?? document }
 
@@ -238,7 +242,8 @@ enum MaskAlignment: String, CaseIterable {
                         data = try codec.numbers(shapes: data, action: .ungroup(number: number))
                     }
                     for i in data.indices { next.shapes[i].data = data[i] }
-                } else if let number = numberedMasks(in: next).first {
+                } else if let number = numberedMasks(in: next).first,
+                          next.shapes.filter({ !$0.isLabel && $0.data.number == number }).count > 1 {
                     let data = try codec.numbers(shapes: next.shapes.map(\.data), action: .ungroup(number: number))
                     for i in data.indices { next.shapes[i].data = data[i] }
                 }
@@ -389,7 +394,10 @@ enum MaskAlignment: String, CaseIterable {
                 .map { OcclusionShape($0) }
             let shared = mode == .hideAllGuessAll ? try newMaskNumber() : nil
             for i in copies.indices {
-                if !copies[i].isLabel, copies[i].data.number > 0, let shared { copies[i].data.number = shared }
+                if !copies[i].isLabel, let shared {
+                    let source = document.shapes[Int(indices[i])]
+                    copies[i].data.number = source.data.number == 0 ? 0 : shared
+                }
                 copies[i].move(dx: 10 / referenceSize.width, dy: 10 / referenceSize.height)
             }
             var next = document; next.shapes += copies

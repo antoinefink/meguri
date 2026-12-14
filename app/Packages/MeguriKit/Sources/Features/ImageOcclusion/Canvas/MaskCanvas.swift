@@ -187,7 +187,8 @@ struct MaskCanvas: View {
     }
 
     private var accessibleItems: some View {
-        ZStack(alignment: .topLeading) {
+        let ungroupableItemIDs = session.ungroupableItemIDs
+        return ZStack(alignment: .topLeading) {
             ForEach(session.displayed.accessibilityItems(in: viewport), id: \.identifier) { item in
                 Button { session.select(item.first.id) } label: {
                     Rectangle().fill(.clear)
@@ -213,7 +214,7 @@ struct MaskCanvas: View {
                             session.group(including: item.ids)
                         }
                     }
-                    if item.ids.count > 1 || (session.mode == .hideAllGuessAll && !item.first.isLabel && item.first.data.number > 0) {
+                    if ungroupableItemIDs.contains(item.first.id) {
                         Button(ioString("io.command.ungroup")) {
                             session.select(item.first.id); session.ungroup()
                         }
@@ -252,6 +253,7 @@ struct MaskCanvas: View {
 
     #if os(macOS)
     private var nativeAccessibilityItems: [NativeCanvasAccessibility.Item] {
+        let ungroupableItemIDs = session.ungroupableItemIDs
         var result: [NativeCanvasAccessibility.Item] = [
             .init(identifier: "io.editor.canvas", label: ioString("io.a11y.canvas"),
                   frame: viewport.imageRect, role: .image)
@@ -265,7 +267,7 @@ struct MaskCanvas: View {
             if session.canGroup(including: item.ids) {
                 actions.append((ioString("io.command.group"), { session.group(including: item.ids) }))
             }
-            if item.ids.count > 1 || (session.mode == .hideAllGuessAll && !item.first.isLabel && item.first.data.number > 0) {
+            if ungroupableItemIDs.contains(item.first.id) {
                 actions.append((ioString("io.command.ungroup"), { select(); session.ungroup() }))
             }
             for alignment in MaskAlignment.allCases {

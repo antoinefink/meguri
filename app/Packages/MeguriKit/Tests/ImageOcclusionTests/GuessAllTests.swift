@@ -46,6 +46,28 @@ import Testing
         #expect(numbers(reopened) == [1, 1, 1, 1, 0, 1])
     }
 
+    @Test func reopenedSharedCardModeRoundTripIsCleanAndPreservesHistory() {
+        let model = session([1, 1], editing: true)
+        let original = model.document, source = model.field
+        #expect(model.mode == .hideAllGuessAll && original.guessOneOrdinals == nil && !model.isDirty)
+        model.setMode(.hideAllGuessOne)
+        let guessOne = model.document
+        #expect(numbers(model) == [1, 2] && model.isDirty && model.canUndo)
+        model.setMode(.hideAllGuessAll)
+        let roundTripped = model.document
+        #expect(model.field == source && !model.isDirty)
+        #expect(roundTripped.shapes == original.shapes && roundTripped.mode == original.mode)
+        #expect(roundTripped.guessOneOrdinals != nil && roundTripped != original)
+        model.undo()
+        #expect(model.document == guessOne && model.isDirty && model.canRedo)
+        model.undo()
+        #expect(model.document == original && model.field == source && !model.isDirty && !model.canUndo)
+        model.redo()
+        #expect(model.document == guessOne && model.isDirty)
+        model.redo()
+        #expect(model.document == roundTripped && model.field == source && !model.isDirty && !model.canRedo)
+    }
+
     @Test func convertingExistingMasksIsOneValidatedHistoryStepAndReportsRetainedCards() throws {
         let model = session([4, 9], editing: true)
         let original = model.field
@@ -180,7 +202,29 @@ import Testing
         #expect(model.mode == .hideAllGuessAll && model.document.guessOneOrdinals == nil)
         model.setMode(mode)
         #expect(numbers(model) == [0, 4, 2, 3, 1])
-        #expect(try OcclusionCodec(field: model.field).shapes.map(\.number) == numbers(model))
+        let encoded = try OcclusionCodec(field: model.field)
+        let expectedHideAll = mode == .hideAllGuessOne
+        #expect(encoded.shapes.map(\.number) == (expectedHideAll ? [0, 4, 2, 3, 1] : [0, 4, 2, 3, 0]))
+        #expect(encoded.hideAll == expectedHideAll)
+    }
+
+    @Test(arguments: [MaskCardMode.hideAllGuessOne, .hideOneGuessOne])
+    func inheritedGuessAllWithOneRemainingNumberedMaskSwitchesNormally(mode: MaskCardMode) throws {
+        let model = session([0, 7, 7], editing: true)
+        model.select(model.document.shapes[2].id)
+        model.deleteSelection()
+        let singleton = model.document
+        #expect(model.mode == .hideAllGuessAll && singleton.guessOneOrdinals == nil)
+        #expect(numbers(model) == [0, 7] && !model.canUngroup)
+        model.setMode(mode)
+        #expect(model.mode == mode && numbers(model) == [0, 7] && model.errorKey == nil)
+        let encoded = try OcclusionCodec(field: model.field)
+        #expect(encoded.shapes.map(\.number) == [0, 7] && encoded.hideAll == (mode == .hideAllGuessOne))
+        let switched = model.document
+        model.undo()
+        #expect(model.document == singleton)
+        model.redo()
+        #expect(model.document == switched)
     }
 
     @Test func explicitUngroupOfOriginalSingletonRestoresOtherManualGroups() {
@@ -198,6 +242,7 @@ import Testing
         model.setMode(.hideAllGuessAll)
         model.selectAll()
         #expect(!model.canUngroup && !model.canGroup)
+        #expect(model.ungroupableItemIDs.isEmpty)
         let before = model.document
         model.ungroup()
         #expect(model.document == before)
@@ -214,6 +259,7 @@ import Testing
         let items = model.document.accessibilityItems(in: viewport)
         #expect(items.count == 2 && Set(items.map(\.identifier)).count == 2)
         #expect(items.allSatisfy { $0.ids.count == 1 })
+        #expect(model.ungroupableItemIDs == Set(items.map { $0.first.id }))
         model.select(model.document.shapes[1].id)
         #expect(model.selection.count == 1 && model.selectedNumber == 6)
         model.select(number: 6)
