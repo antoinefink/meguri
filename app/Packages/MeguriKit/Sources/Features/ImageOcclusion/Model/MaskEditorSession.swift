@@ -28,6 +28,7 @@ enum MaskAlignment: String, CaseIterable {
 /// The four-argument MaskEditorView owns one for its own mounted lifetime; the
 /// session initializer lets the note workflow retain precisely that same state.
 @MainActor @Observable public final class MaskEditorSession {
+    private static let guessAllProperty = OcclusionProperty(key: "meguriGuessAll", value: "1")
     var document = OcclusionDocument()
     var preview: OcclusionDocument?
     var selection: Set<UUID> = []
@@ -106,13 +107,16 @@ enum MaskAlignment: String, CaseIterable {
         do {
             let codec = try OcclusionCodec(field: value)
             self.codec = codec
-            let shapes = codec.shapes.map { OcclusionShape($0) }
+            var shapes = codec.shapes.map { OcclusionShape($0) }
             let masks = shapes.filter { !$0.isLabel && $0.data.number > 0 }
             let mode: MaskCardMode
             if value.isEmpty && !isEditing { mode = startingMode }
             else if !codec.hideAll { mode = .hideOneGuessOne }
-            else if masks.count >= 2 && Set(masks.map { $0.data.number }).count == 1 { mode = .hideAllGuessAll }
+            else if !masks.isEmpty && Set(masks.map { $0.data.number }).count == 1 &&
+                masks.allSatisfy({ $0.data.unknownProperties.contains(Self.guessAllProperty) }) { mode = .hideAllGuessAll }
             else { mode = .hideAllGuessOne }
+            // Editor metadata stays at the codec boundary, outside shape history.
+            for i in shapes.indices { shapes[i].data.unknownProperties.removeAll { $0 == Self.guessAllProperty } }
             document = .init(shapes: shapes, mode: mode)
             isReadable = true
         } catch {
@@ -176,7 +180,29 @@ enum MaskAlignment: String, CaseIterable {
     private func write(_ value: OcclusionDocument) -> String? {
         guard let codec else { return nil }
         do {
-            return try codec.write(shapes: value.shapes.map(\.data), hideAll: value.hideAll,
+            let guessAll = value.mode == .hideAllGuessAll && numberedMasks(in: value).count == 1
+            if guessAll && value.shapes.contains(where: { shape in
+                !shape.isLabel && shape.data.number > 0 && shape.data.unknownProperties.contains {
+                    $0.key == Self.guessAllProperty.key && $0 != Self.guessAllProperty
+                }
+            }) {
+                errorKey = "io.editor.unwritable"
+                return nil
+            }
+            let shapes = value.shapes.map { shape in
+                var data = shape.data
+                data.unknownProperties.removeAll { $0 == Self.guessAllProperty }
+                if guessAll && !shape.isLabel && data.number > 0 {
+                    // Retain the original property order so undo can reuse source bytes.
+                    let position = data.sourceIndex.flatMap { index in
+                        codec.shapes.indices.contains(Int(index))
+                            ? codec.shapes[Int(index)].unknownProperties.firstIndex(of: Self.guessAllProperty) : nil
+                    } ?? data.unknownProperties.count
+                    data.unknownProperties.insert(Self.guessAllProperty, at: min(position, data.unknownProperties.count))
+                }
+                return data
+            }
+            return try codec.write(shapes: shapes, hideAll: value.hideAll,
                                    width: referenceSize.width, height: referenceSize.height)
         } catch { errorKey = "io.editor.unwritable"; return nil }
     }
@@ -212,9 +238,10 @@ enum MaskAlignment: String, CaseIterable {
         do {
             var next = document
             if mode == .hideAllGuessAll {
-                next.guessOneOrdinals = Dictionary(uniqueKeysWithValues: document.shapes.compactMap {
+                let ordinals: [UUID: UInt16] = Dictionary(uniqueKeysWithValues: document.shapes.compactMap {
                     !$0.isLabel && $0.data.number > 0 ? ($0.id, $0.data.number) : nil
                 })
+                next.guessOneOrdinals = ordinals.isEmpty ? nil : ordinals
                 let selected = next.shapes.indices.filter {
                     !next.shapes[$0].isLabel && next.shapes[$0].data.number > 0
                 }.map { UInt32($0) }

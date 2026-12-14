@@ -5,13 +5,13 @@ import Testing
 @testable import ImageOcclusion
 
 @MainActor @Suite struct GuessAllTests {
-    private func field(_ numbers: [Int], hideAll: Bool = true) -> String {
+    private func field(_ numbers: [Int], hideAll: Bool = true, guessAll: Bool = false) -> String {
         numbers.map {
-            "{{c\($0)::image-occlusion:rect:left=.1:top=.1:width=.2:height=.1\(hideAll ? ":oi=1" : "")}}"
+            "{{c\($0)::image-occlusion:rect:left=.1:top=.1:width=.2:height=.1\(guessAll && $0 > 0 ? ":meguriGuessAll=1" : "")\(hideAll ? ":oi=1" : "")}}"
         }.joined(separator: "<br>")
     }
-    private func session(_ numbers: [Int] = [], editing: Bool = false) -> MaskEditorSession {
-        OcclusionDocumentTests().session(field(numbers), editing: editing)
+    private func session(_ numbers: [Int] = [], editing: Bool = false, guessAll: Bool = false) -> MaskEditorSession {
+        OcclusionDocumentTests().session(field(numbers, guessAll: guessAll), editing: editing)
     }
     private func numbers(_ session: MaskEditorSession) -> [UInt16] {
         session.document.shapes.map { $0.data.number }
@@ -20,11 +20,92 @@ import Testing
         session.addBox(from: .init(x: 400, y: 400), to: .init(x: 500, y: 500), ellipse: ellipse)
     }
 
-    @Test func blankModeChoiceAppliesToEveryNewShapeAndRoundTripsWithoutMetadata() throws {
+    @Test func unmarkedManualGroupKeepsModeAndItemsAfterSaveAndReopen() throws {
+        let source = field([7, 7])
+        let model = OcclusionDocumentTests().session(source, editing: true)
+        #expect(model.field == source && !model.isDirty && !model.canUndo)
+        #expect(model.mode == .hideAllGuessOne && model.document.items.map(\.count) == [2])
+        model.select(model.document.shapes[1].id)
+        #expect(model.selection.count == 2)
+        model.commit(model.moved(dx: 20, dy: 0, finishing: true))
+        let saved = model.field
+        #expect(saved != source)
+        #expect(try OcclusionCodec(field: saved).shapes.allSatisfy { $0.unknownProperties.isEmpty })
+        let reopened = OcclusionDocumentTests().session(saved, editing: true)
+        #expect(reopened.mode == .hideAllGuessOne && reopened.document.items.map(\.count) == [2])
+        draw(reopened)
+        #expect(numbers(reopened) == [7, 7, 1])
+        #expect(reopened.document.items.map(\.count) == [2, 1])
+        model.undo()
+        #expect(model.field == source)
+    }
+
+    @Test func savedSingletonRetainsGuessAllAndNewMasksShareItsOrdinal() throws {
+        let model = session([7], editing: true)
+        let source = model.field, original = model.document
+        model.setMode(.hideAllGuessAll)
+        let saved = model.field
+        #expect(saved != source && model.document.shapes == original.shapes)
+        #expect(try OcclusionCodec(field: saved).shapes[0].unknownProperties == [.init(key: "meguriGuessAll", value: "1")])
+        model.undo()
+        #expect(model.field == source && model.document == original)
+        model.redo()
+        #expect(model.field == saved)
+        let reopened = OcclusionDocumentTests().session(saved, editing: true)
+        #expect(reopened.mode == .hideAllGuessAll && reopened.field == saved && !reopened.isDirty && !reopened.canUndo)
+        draw(reopened)
+        #expect(numbers(reopened) == [7, 7])
+        #expect(try OcclusionCodec(field: reopened.field).shapes.allSatisfy {
+            $0.unknownProperties == [.init(key: "meguriGuessAll", value: "1")]
+        })
+    }
+
+    @Test func stalePartialAndWrongMarkersDoNotSelectGuessAll() throws {
+        let sources = [field([4, 9], guessAll: true),
+                       field([7], guessAll: true) + "<br>" + field([7]),
+                       field([7, 7], hideAll: false, guessAll: true),
+                       field([0]).replacingOccurrences(of: ":oi=1", with: ":meguriGuessAll=1:oi=1"),
+                       "{{c7::image-occlusion:text:left=.1:top=.1:text=label:meguriGuessAll=1:oi=1}}",
+                       field([7, 7], guessAll: true).replacingOccurrences(of: "meguriGuessAll=1", with: "meguriGuessAll=01")]
+        for source in sources {
+            let model = OcclusionDocumentTests().session(source, editing: true)
+            #expect(model.isReadable && model.mode != .hideAllGuessAll)
+            #expect(model.field == source && !model.isDirty && !model.canUndo)
+        }
+        let stale = OcclusionDocumentTests().session(sources[0], editing: true)
+        draw(stale)
+        #expect(numbers(stale) == [4, 9, 1])
+        #expect(try OcclusionCodec(field: stale.field).shapes.allSatisfy { $0.unknownProperties.isEmpty })
+    }
+
+    @Test func exitingSingletonRemovesOnlyExactMarkerAndUndoRestoresSourceOrder() throws {
+        let mask = field([7], guessAll: true).replacingOccurrences(of: ":oi=1", with: ":zz=q\\:r:meguriGuessAllExtra=1:oi=1")
+        let zero = field([0]).replacingOccurrences(of: ":oi=1", with: ":meguriGuessAll=01:oi=1")
+        let text = "{{c0::image-occlusion:text:left=.1:top=.1:text=label:zz=keep:oi=1}}"
+        let source = " \t" + [mask, zero, text].joined(separator: "<BR/>\n")
+        let model = OcclusionDocumentTests().session(source, editing: true)
+        let original = model.document
+        #expect(model.mode == .hideAllGuessAll && model.field == source && !model.isDirty)
+        #expect(original.shapes[0].data.unknownProperties == [.init(key: "zz", value: "q:r"), .init(key: "meguriGuessAllExtra", value: "1")])
+        model.setMode(.hideAllGuessOne)
+        let exited = model.field
+        #expect(exited != source && model.document.shapes == original.shapes)
+        #expect(exited.contains(zero) && exited.contains(text))
+        let encoded = try OcclusionCodec(field: exited)
+        #expect(encoded.shapes.map(\.unknownProperties) == original.shapes.map { $0.data.unknownProperties })
+        #expect(OcclusionDocumentTests().session(exited, editing: true).mode == .hideAllGuessOne)
+        model.undo()
+        #expect(model.document == original && model.field == source && !model.isDirty)
+        model.redo()
+        #expect(model.field == exited)
+    }
+
+    @Test func blankModeChoiceAppliesToEveryNewShapeAndRoundTripsWithOnlyEditorMarker() throws {
         let model = session()
         #expect(model.mode == .hideAllGuessOne)
         model.setMode(.hideAllGuessAll)
         #expect(model.field.isEmpty && model.canUndo)
+        #expect(model.document.guessOneOrdinals == nil)
         model.undo()
         #expect(model.mode == .hideAllGuessOne && model.field.isEmpty)
         model.redo()
@@ -38,16 +119,23 @@ import Testing
         #expect(numbers(model) == [1, 1, 1, 1, 0])
         let encoded = try OcclusionCodec(field: model.field)
         #expect(encoded.hideAll && encoded.shapes.map(\.number) == [1, 1, 1, 1, 0])
-        #expect(encoded.shapes.allSatisfy { $0.unknownProperties.isEmpty })
+        #expect(encoded.shapes.dropLast().allSatisfy {
+            $0.unknownProperties == [.init(key: "meguriGuessAll", value: "1")]
+        })
+        #expect(encoded.shapes.last?.unknownProperties.isEmpty == true)
+        #expect(model.document.shapes.allSatisfy { $0.data.unknownProperties.isEmpty })
         let reopened = OcclusionDocumentTests().session(model.field, editing: true)
         #expect(reopened.mode == .hideAllGuessAll && !reopened.canUndo && !reopened.isDirty)
         #expect(reopened.field == model.field)
         draw(reopened)
         #expect(numbers(reopened) == [1, 1, 1, 1, 0, 1])
+        model.setMode(.hideAllGuessOne)
+        #expect(numbers(model) == [1, 2, 3, 4, 0] && model.errorKey == nil)
+        #expect(try OcclusionCodec(field: model.field).shapes.allSatisfy { $0.unknownProperties.isEmpty })
     }
 
     @Test func reopenedSharedCardModeRoundTripIsCleanAndPreservesHistory() {
-        let model = session([1, 1], editing: true)
+        let model = session([1, 1], editing: true, guessAll: true)
         let original = model.document, source = model.field
         #expect(model.mode == .hideAllGuessAll && original.guessOneOrdinals == nil && !model.isDirty)
         model.setMode(.hideAllGuessOne)
@@ -146,7 +234,7 @@ import Testing
         #expect(model.field == shared && numbers(model) == [0, 4, 4, 1])
         model.setMode(.hideAllGuessOne)
         #expect(numbers(model) == [0, 4, 9, 1])
-        let reopened = OcclusionDocumentTests().session(field([0, 7, 7]) + "<br>{{c0::image-occlusion:text:left=.1:top=.1:text=label}}")
+        let reopened = OcclusionDocumentTests().session(field([0, 7, 7], guessAll: true) + "<br>{{c0::image-occlusion:text:left=.1:top=.1:text=label}}")
         #expect(reopened.mode == .hideAllGuessAll)
         for source in [field([7]), field([0, 7]), field([7, 7], hideAll: false)] {
             let single = OcclusionDocumentTests().session(source)
@@ -197,7 +285,7 @@ import Testing
 
     @Test(arguments: [MaskCardMode.hideAllGuessOne, .hideOneGuessOne])
     func reopenedNotesWithoutOriginalMapUseCodecUngroup(mode: MaskCardMode) throws {
-        let source = field([0, 4, 4, 4]) + "<br>{{c1::image-occlusion:text:left=.1:top=.1:text=label:scale=1:oi=1}}"
+        let source = field([0, 4, 4, 4], guessAll: true) + "<br>{{c1::image-occlusion:text:left=.1:top=.1:text=label:scale=1:oi=1}}"
         let model = OcclusionDocumentTests().session(source)
         #expect(model.mode == .hideAllGuessAll && model.document.guessOneOrdinals == nil)
         model.setMode(mode)
@@ -210,21 +298,28 @@ import Testing
 
     @Test(arguments: [MaskCardMode.hideAllGuessOne, .hideOneGuessOne])
     func inheritedGuessAllWithOneRemainingNumberedMaskSwitchesNormally(mode: MaskCardMode) throws {
-        let model = session([0, 7, 7], editing: true)
+        let model = session([0, 7, 7], editing: true, guessAll: true)
         model.select(model.document.shapes[2].id)
         model.deleteSelection()
         let singleton = model.document
         #expect(model.mode == .hideAllGuessAll && singleton.guessOneOrdinals == nil)
         #expect(numbers(model) == [0, 7] && !model.canUngroup)
+        let reopened = OcclusionDocumentTests().session(model.field, editing: true)
+        #expect(reopened.mode == .hideAllGuessAll)
+        draw(reopened)
+        #expect(numbers(reopened) == [0, 7, 7])
         model.setMode(mode)
         #expect(model.mode == mode && numbers(model) == [0, 7] && model.errorKey == nil)
         let encoded = try OcclusionCodec(field: model.field)
         #expect(encoded.shapes.map(\.number) == [0, 7] && encoded.hideAll == (mode == .hideAllGuessOne))
+        #expect(encoded.shapes.allSatisfy { $0.unknownProperties.isEmpty })
         let switched = model.document
         model.undo()
         #expect(model.document == singleton)
+        #expect(try OcclusionCodec(field: model.field).shapes[1].unknownProperties == [.init(key: "meguriGuessAll", value: "1")])
         model.redo()
         #expect(model.document == switched)
+        #expect(try OcclusionCodec(field: model.field).shapes.allSatisfy { $0.unknownProperties.isEmpty })
     }
 
     @Test func explicitUngroupOfOriginalSingletonRestoresOtherManualGroups() {
@@ -254,7 +349,7 @@ import Testing
     }
 
     @Test func sharedCardHasIndependentAccessibleMasksAndCardSelectionIncludesAll() {
-        let model = session([6, 6])
+        let model = session([6, 6], guessAll: true)
         let viewport = CanvasViewport(reference: model.referenceSize, area: model.referenceSize)
         let items = model.document.accessibilityItems(in: viewport)
         #expect(items.count == 2 && Set(items.map(\.identifier)).count == 2)
@@ -282,6 +377,33 @@ import Testing
         #expect(model.errorKey == "io.editor.unwritable")
     }
 
+    @Test func foreignGuessAllValueRefusesEnablingButAllowsNormalModeWrites() throws {
+        let source = field([4]) + "<br>" + field([9]).replacingOccurrences(of: ":oi=1", with: ":meguriGuessAll=01:oi=1")
+        let model = OcclusionDocumentTests().session(source, editing: true)
+        #expect(model.isReadable && model.mode == .hideAllGuessOne)
+        model.select(model.document.shapes[1].id)
+        let original = model.document, selected = model.selection
+        var writes = 0
+        model.onWrite = { _ in writes += 1 }
+        model.setMode(.hideAllGuessAll)
+        #expect(model.errorKey == "io.editor.unwritable")
+        #expect(model.document == original && model.selection == selected && model.field == source)
+        #expect(writes == 0 && !model.isDirty && !model.canUndo && !model.canRedo)
+        #expect(model.removedNumbers.isEmpty && model.retainedCardNotice == nil)
+        model.setMode(.hideOneGuessOne)
+        let saved = model.field
+        #expect(model.mode == .hideOneGuessOne && numbers(model) == [4, 9] && writes == 1)
+        #expect(model.errorKey == nil && model.canUndo && !model.canRedo)
+        #expect(model.document.shapes == original.shapes && model.selection == selected)
+        let encoded = try OcclusionCodec(field: saved)
+        #expect(!encoded.hideAll && encoded.shapes[0].unknownProperties.isEmpty)
+        #expect(encoded.shapes[1].unknownProperties == [.init(key: "meguriGuessAll", value: "01")])
+        model.undo()
+        #expect(model.document == original && model.field == source && !model.isDirty && model.canRedo)
+        model.redo()
+        #expect(model.field == saved && writes == 3 && model.errorKey == nil)
+    }
+
     @Test func regroupingKeepsUnknownPropertiesAndUndoRestoresOriginalBytes() throws {
         let source = OcclusionDocumentTests().rect1 + " \t<br/>" + OcclusionDocumentTests().protected
         let model = OcclusionDocumentTests().session(source)
@@ -290,7 +412,7 @@ import Testing
         #expect(numbers(model) == [1, 1])
         #expect(model.document.shapes[1].data.sourceIndex == 1)
         #expect(model.document.shapes[1].data.unknownProperties == unknown)
-        #expect(try OcclusionCodec(field: model.field).shapes[1].unknownProperties == unknown)
+        #expect(try OcclusionCodec(field: model.field).shapes[1].unknownProperties == unknown + [.init(key: "meguriGuessAll", value: "1")])
         model.undo()
         #expect(model.field == source)
     }

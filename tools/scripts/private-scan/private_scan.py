@@ -886,7 +886,7 @@ PUBLIC_ARTIFACTS = {
     "app/Packages/MeguriKit/Tests/AppModelTests/OcclusionNoteFlowTests.swift": "0e8f1a2fcd5f09e4edaf59e4f10fb5a77735c523b3c557b44037257e334adbe6",
     "app/Packages/MeguriCore/Tests/CoreBridgeTests/ImageSourceRequestTests.swift": "96c21a3630fef1265be0330880d5f0bb7f4a9de93c4e77c3b7b330279ffff8da",
     "app/Packages/MeguriKit/Tests/ImageOcclusionTests/MaskEditorCommandTests.swift": "f49d8e7bba4c269018b381bd67d868346b0cc0e01e2f9227fe4b9dac7e398761",
-    "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Model/MaskEditorSession.swift": "267351200f591488a7119f65b7f1ce9b0d2b03b94ad753d5edb6d81ef08a14f1",
+    "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Model/MaskEditorSession.swift": "792dbc4139eacfc47bd41b0f6287e40dbb951f5d4e31b98df20ad3fcb058aaf0",
     "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Canvas/MaskAppearance.swift": "305387de7825b84b44734164254ff42482f184a2a2ba3b5bcc54b35ff6639988",
     "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/AGENTS.md": "0a18dd5cafe468b6c92183a5c3dc4a4ee2a130071b3fbec1f203b2687dcf56c6",
     "app/Packages/MeguriKit/Tests/AppModelTests/BrowseInspectorTests.swift": "acda9b6dd067f25466761458379bee01de21573786cdb365e6b99152f9f477b7",
