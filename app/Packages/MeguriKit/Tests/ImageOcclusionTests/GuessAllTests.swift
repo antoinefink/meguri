@@ -72,10 +72,81 @@ import Testing
             #expect(model.isReadable && model.mode != .hideAllGuessAll)
             #expect(model.field == source && !model.isDirty && !model.canUndo)
         }
-        let stale = OcclusionDocumentTests().session(sources[0], editing: true)
-        draw(stale)
-        #expect(numbers(stale) == [4, 9, 1])
-        #expect(try OcclusionCodec(field: stale.field).shapes.allSatisfy { $0.unknownProperties.isEmpty })
+        for source in sources.prefix(2) {
+            let original = " \t" + source.replacingOccurrences(of: "<br>", with: "<BR/>\n") + " <br />\n"
+            let stale = OcclusionDocumentTests().session(original, editing: true)
+            let document = stale.document
+            draw(stale)
+            let edited = stale.field
+            #expect(numbers(stale) == document.shapes.map { $0.data.number } + [1])
+            #expect(try OcclusionCodec(field: edited).shapes.allSatisfy { $0.unknownProperties.isEmpty })
+            stale.undo()
+            #expect(stale.field == original && stale.document == document && !stale.isDirty)
+            stale.redo()
+            #expect(stale.field == edited)
+            stale.undo()
+            #expect(stale.field == original)
+        }
+    }
+
+    @Test(arguments: ["width=.001:height=.1", "width=.2:height=.1:fill=transparent"],
+          [MaskCardMode.hideAllGuessOne, .hideOneGuessOne, .hideAllGuessAll])
+    func modeTransitionsRefuseDroppedImportedMasksAtomically(geometry: String, startingMode: MaskCardMode) {
+        let guessAll = startingMode == .hideAllGuessAll
+        let marker = guessAll ? ":meguriGuessAll=1" : ""
+        let oi = startingMode == .hideOneGuessOne ? "" : ":oi=1"
+        let fragile = "{{c7::image-occlusion:rect:left=.1:top=.1:\(geometry)\(marker)\(oi)}}"
+        // Keep another c7 so comparing sets would miss a lost shared mask.
+        let source = field([7], hideAll: startingMode != .hideOneGuessOne, guessAll: guessAll) + "<BR/>\n" + fragile
+        var writes: [String] = [], callbacks: [String] = []
+        let model = MaskEditorSession(field: source, isEditing: true, write: { writes.append($0) })
+        model.onWrite = { callbacks.append($0) }
+        model.setReferenceSizeIfNeeded(imageSize: .init(width: 1000, height: 1000),
+            area: .init(width: 1000, height: 1000), displayScale: 1)
+        #expect(model.mode == startingMode && model.document.shapes.count == 2)
+        draw(model); draw(model, ellipse: true)
+        let future = model.document, futureField = model.field
+        model.undo()
+        model.selectAll()
+        let original = model.document, selected = model.selection, before = model.field
+        let priorWrites = writes, priorCallbacks = callbacks, dirty = model.isDirty
+        let removed = model.removedNumbers, notice = model.retainedCardNotice
+        #expect(model.canUndo && model.canRedo)
+        let targets: [MaskCardMode] = guessAll ? [.hideAllGuessOne, .hideOneGuessOne] : [.hideAllGuessAll]
+        for target in targets {
+            model.setMode(target)
+            #expect(model.errorKey == "io.editor.unwritable")
+            #expect(model.document == original && model.field == before && model.selection == selected)
+            #expect(model.canUndo && model.canRedo && model.isDirty == dirty)
+            #expect(model.removedNumbers == removed && model.retainedCardNotice == notice)
+            #expect(writes == priorWrites && callbacks == priorCallbacks)
+        }
+        model.redo()
+        #expect(model.document == future && model.field == futureField && !model.canRedo)
+        model.undo(); model.undo()
+        #expect(model.field == source && !model.isDirty && !model.canUndo && model.canRedo)
+    }
+
+    @Test(arguments: [false, true])
+    func historyTransitionsRestoreUntouchedTinySourceAndRewriteOnlySafeMasks(guessAll: Bool) {
+        let source = " \t" + field([7], guessAll: guessAll)
+            .replacingOccurrences(of: "width=.2", with: "width=.001") + "<BR/>\n"
+        let model = OcclusionDocumentTests().session(source, editing: true)
+        let original = model.document
+        var next = original
+        next.shapes[0].data.kind = .rect(width: 0.2, height: 0.1)
+        next.mode = guessAll ? .hideAllGuessOne : .hideAllGuessAll
+        var writes: [String] = []
+        model.onWrite = { writes.append($0) }
+        #expect(model.commit(next))
+        let edited = model.field
+        model.undo()
+        #expect(model.document == original && model.field == source && !model.isDirty && model.canRedo)
+        model.redo()
+        #expect(model.document == next && model.field == edited && !model.canRedo && model.errorKey == nil)
+        #expect(writes == [edited, source, edited])
+        #expect(model.document.shapes[0].id == original.shapes[0].id)
+        #expect(model.document.shapes[0].data.sourceIndex == original.shapes[0].data.sourceIndex)
     }
 
     @Test func exitingSingletonRemovesOnlyExactMarkerAndUndoRestoresSourceOrder() throws {

@@ -180,8 +180,11 @@ enum MaskAlignment: String, CaseIterable {
     private func write(_ value: OcclusionDocument) -> String? {
         guard let codec else { return nil }
         do {
+            // History omits editor metadata; the original reading retains stale markers too.
+            // Empty Add drafts must still use their chosen hide mode.
+            let restoresSource = !initial.shapes.isEmpty && value.mode == initial.mode && value.shapes == initial.shapes
             let guessAll = value.mode == .hideAllGuessAll && numberedMasks(in: value).count == 1
-            if guessAll && value.shapes.contains(where: { shape in
+            if !restoresSource && guessAll && value.shapes.contains(where: { shape in
                 !shape.isLabel && shape.data.number > 0 && shape.data.unknownProperties.contains {
                     $0.key == Self.guessAllProperty.key && $0 != Self.guessAllProperty
                 }
@@ -202,8 +205,20 @@ enum MaskAlignment: String, CaseIterable {
                 }
                 return data
             }
-            return try codec.write(shapes: shapes, hideAll: value.hideAll,
-                                   width: referenceSize.width, height: referenceSize.height)
+            let output = try codec.write(shapes: restoresSource ? codec.shapes : shapes,
+                                         hideAll: restoresSource ? codec.hideAll : value.hideAll,
+                                         width: referenceSize.width, height: referenceSize.height)
+            if (document.mode == .hideAllGuessAll) != (value.mode == .hideAllGuessAll) {
+                // Marker changes can force otherwise untouched masks through F11's drop rules.
+                // Parse only to validate this transition, never as the new editing source.
+                let emitted = try OcclusionCodec(field: output).shapes.compactMap { shape -> UInt16? in
+                    if case .text = shape.kind { return nil }
+                    return shape.number > 0 ? shape.number : nil
+                }.sorted()
+                let intended = value.shapes.filter { !$0.isLabel && $0.data.number > 0 }.map { $0.data.number }.sorted()
+                guard emitted == intended else { errorKey = "io.editor.unwritable"; return nil }
+            }
+            return output
         } catch { errorKey = "io.editor.unwritable"; return nil }
     }
 
