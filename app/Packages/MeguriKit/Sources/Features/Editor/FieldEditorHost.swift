@@ -36,14 +36,14 @@ public final class FieldEditorHost: NSObject, WKNavigationDelegate, AddNoteField
 
     /// Called at host creation and field-change boundaries, never from body.
     /// Binding echoes keep the codec, original source and local history intact.
-    func refreshMaskSession(startingHideAll: Bool = true) {
+    func refreshMaskSession(startingMode: MaskCardMode = .hideAllGuessOne) {
         guard let roles = draft.occlusionRoles else { return }
         let field = draft.values[roles.occlusions], image = draft.values[roles.image]
         if field != readOcclusionField {
             if let maskSession { maskSession.receive(field, isEditing: draft.noteID != nil) }
             else {
                 maskSession = MaskEditorSession(field: field, isEditing: draft.noteID != nil,
-                    startingHideAll: startingHideAll,
+                    startingMode: startingMode,
                     acceptsWrite: { [weak self] session in
                         guard let self else { return false }
                         return self.maskSession === session && self.draft.occlusionRoles == roles && self.acceptsMaskInput
@@ -316,7 +316,7 @@ public final class FieldEditorHost: NSObject, WKNavigationDelegate, AddNoteField
         super.init()
         // O7/M2: seed the blank next canvas without an edit or a history step,
         // before its next image is acquired.
-        refreshMaskSession(startingHideAll: previous.maskSession?.hideAll ?? true)
+        refreshMaskSession(startingMode: previous.maskSession?.mode ?? .hideAllGuessOne)
         pageReady = true; loadID = previous.loadID; firstLoad = previous.loadID
         browsing = previous.browsing
         occlusionPhotoMaximumDimension = previous.occlusionPhotoMaximumDimension

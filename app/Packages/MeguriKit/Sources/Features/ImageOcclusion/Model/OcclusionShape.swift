@@ -123,16 +123,36 @@ struct OcclusionShape: Identifiable, Equatable {
     }
 }
 
+/// Authoring intent stays in the session/history; the field uses only F12
+/// numbers and the existing hideAll flag.
+public enum MaskCardMode: CaseIterable, Hashable, Sendable {
+    case hideAllGuessOne, hideOneGuessOne, hideAllGuessAll
+
+    var key: String {
+        switch self {
+        case .hideAllGuessOne: "io.mode.hideAll"
+        case .hideOneGuessOne: "io.mode.hideOne"
+        case .hideAllGuessAll: "io.mode.guessAll"
+        }
+    }
+}
+
 struct OcclusionDocument: Equatable {
     var shapes: [OcclusionShape] = []
-    var hideAll = true
+    var mode: MaskCardMode = .hideAllGuessOne
+    var hideAll: Bool { mode != .hideOneGuessOne }
+    // Preserve exact card identities while this session uses Guess All. Nil
+    // means a reopened note has no original ordinals to restore. Never serialized.
+    var guessOneOrdinals: [UUID: UInt16]?
 
-    /// Groups are derived from numbered masks; labels and c0 stay independent.
+    /// Guess All shares a card, not an editing selection: a fresh mask must
+    /// remain individually movable/deletable. Other modes derive manual groups
+    /// from numbered masks; labels and c0 always stay independent.
     var items: [[UUID]] {
         var result: [[UUID]] = []
         var used: Set<UUID> = []
         for shape in shapes where !used.contains(shape.id) {
-            let members = shape.isLabel || shape.data.number == 0 ? [shape] : shapes.filter {
+            let members = mode == .hideAllGuessAll || shape.isLabel || shape.data.number == 0 ? [shape] : shapes.filter {
                 !$0.isLabel && $0.data.number == shape.data.number
             }
             let ids = members.map(\.id)
@@ -142,7 +162,7 @@ struct OcclusionDocument: Equatable {
     }
     func item(containing id: UUID) -> [UUID] {
         guard let shape = shapes.first(where: { $0.id == id }) else { return [] }
-        if shape.isLabel || shape.data.number == 0 { return [id] }
+        if mode == .hideAllGuessAll || shape.isLabel || shape.data.number == 0 { return [id] }
         return shapes.filter { !$0.isLabel && $0.data.number == shape.data.number }.map(\.id)
     }
     func bounds(of ids: Set<UUID>, in size: CGSize) -> CGRect? {

@@ -835,6 +835,8 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
+    "docs/process/review-log/2026-12/14/image-occlusion-guess-all.md": "ce3459ed30464a2f1d9797ba611e41ffad93c19c7726751c39d2788001ea417d",
+    "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Model/OcclusionShape.swift": "762deab5a10b8bdf72624637a7b0a87b4120690c485b568a7ed70468210bfbff",
     "core/crates/meguri-stats/src/parts/by_deck/layout_tests.rs":
         "5b9f5dac67ba969e92d76c313382240d9a939ecc44b4ba8202a718dedda0b9d6",
     "docs/process/review-log/2026-12/12/media-download-cancel.md":
@@ -882,17 +884,17 @@ PUBLIC_ARTIFACTS = {
     "app/Packages/MeguriKit/Sources/Features/Home/DeckManagement/FilteredStudyForm.swift":
         "d0db213c3114ef389a48b32a68ea41581a6fb57d130c203188a3bdb44ba91ca6",
     "app/Packages/MeguriKit/Tests/AppModelTests/OcclusionImageSourceTests.swift": "cbabc674d9256e6fcc32718e346dff885f858d44a4480d5d2221d5e7e7abebe6",
-    "app/Packages/MeguriKit/Tests/AppModelTests/OcclusionNoteFlowTests.swift": "935861e65791369115fb3f0f901a97d0eed69cb673d50b210f24121af8c3179d",
+    "app/Packages/MeguriKit/Tests/AppModelTests/OcclusionNoteFlowTests.swift": "0e8f1a2fcd5f09e4edaf59e4f10fb5a77735c523b3c557b44037257e334adbe6",
     "app/Packages/MeguriCore/Tests/CoreBridgeTests/ImageSourceRequestTests.swift": "96c21a3630fef1265be0330880d5f0bb7f4a9de93c4e77c3b7b330279ffff8da",
     "app/Packages/MeguriKit/Tests/ImageOcclusionTests/MaskEditorCommandTests.swift": "f49d8e7bba4c269018b381bd67d868346b0cc0e01e2f9227fe4b9dac7e398761",
-    "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Model/MaskEditorSession.swift": "8d893577d0f6af47e59de02267d7a1dcd08a5f4eb63d5698cc1fe812e98e939a",
+    "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Model/MaskEditorSession.swift": "fd7807974149ad54cb7089fd25cec728e992934d1a2e29d43690ba6c2d455bc6",
     "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Canvas/MaskAppearance.swift": "305387de7825b84b44734164254ff42482f184a2a2ba3b5bcc54b35ff6639988",
     "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/AGENTS.md": "0a18dd5cafe468b6c92183a5c3dc4a4ee2a130071b3fbec1f203b2687dcf56c6",
     "app/Packages/MeguriKit/Tests/AppModelTests/BrowseInspectorTests.swift": "acda9b6dd067f25466761458379bee01de21573786cdb365e6b99152f9f477b7",
     "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Canvas/CanvasNavigationInput.swift": "7aac7f43d09803cfadfbaae3cb2ef0188379db9f370d658c38a586fd69e06f71",
-    "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Canvas/MaskCanvas.swift": "cbf1759e81c4c3ed80e3483342852c01c2707c2de2539a8a47f0a029de301387",
+    "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Canvas/MaskCanvas.swift": "d90dc091551d3d33f278f12953cdb5124b0e6e01b0d56b354a436175fd9930e1",
     "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Canvas/MaskCanvasInteraction.swift": "8e19a1ae38b62cbfe56e8a3f6fdeb10a63cd83b628a0fb9d2f6eae1825330d7a",
-    "app/MeguriUITests/IOAddEditUITests.swift": "d9dfc919b948ba01a476c03b2774d185656d8aba5fcc4a9413cc055b616ef532",
+    "app/MeguriUITests/IOAddEditUITests.swift": "631f5f9df3f82da97217d1d9d2e63fd7d32deb75468eee5f70e63f1806b199aa",
     "app/Packages/MeguriKit/Tests/CardRenderingTests/Runtime/GlobalsSurfaceTests.swift":
         "0aa34a950507d4d64ff1d0589b24d15552aefea764eaa0487e3c1f820f8b6bc1",
     # Complete public source review of the bundled card runtime.
@@ -1612,7 +1614,7 @@ PUBLIC_ARTIFACTS = {
         "2c9222832834a1a4251d5388c2e158f15d69be007739c0953c7980e1ba13e768",
     # Complete public-file review: owned_cleanup_diagnosis, 2026-11-18.
     "app/Packages/MeguriKit/Sources/Features/Editor/FieldEditorHost.swift":
-        "31540954e8eceb04a368a5c27c1e6406d9f1043e234710997f103cb18782dcf2",
+        "24eea8d892fadf7c65ab6bfbea75f67f6c0d90f71175cb2c5b0f43c3ceb853cd",
     # Complete public-file review: owned_diagnostic_review, 2026-11-18.
     "app/Packages/MeguriKit/Tests/AppModelTests/FieldEditorTests.swift":
         "f4cfb32a6987d170f6b435e40cb8ca839ac1887c14b753ca97bfb0f1ca959a30",

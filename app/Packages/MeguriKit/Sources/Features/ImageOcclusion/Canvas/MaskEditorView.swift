@@ -307,11 +307,11 @@ private struct MaskEditorContent: View {
             Menu {
                 modeChoices
             } label: {
-                Text(ioString(session.document.hideAll ? "io.mode.hideAll" : "io.mode.hideOne"))
+                Text(ioString(session.mode.key))
             }
             .fixedSize()
             .accessibilityLabel(ioString("io.cards"))
-            .accessibilityValue(ioString(session.document.hideAll ? "io.mode.hideAll" : "io.mode.hideOne"))
+            .accessibilityValue(ioString(session.mode.key))
             .accessibilityIdentifier("io.mode")
         }
     }
@@ -378,10 +378,12 @@ private struct MaskEditorContent: View {
     }
     #endif
     private var modeChoices: some View {
-        Picker(ioString("io.command.mode"), selection: Binding(get: { session.document.hideAll }, set: session.setMode)) {
-            Text(ioString("io.mode.hideAll")).tag(true)
-            Text(ioString("io.mode.hideOne")).tag(false)
+        Picker(ioString("io.command.mode"), selection: Binding(get: { session.mode }, set: session.setMode)) {
+            ForEach(MaskCardMode.allCases, id: \.self) { mode in
+                Text(ioString(mode.key)).tag(mode)
+            }
         }
+        .pickerStyle(.inline)
     }
     private var toolChoices: some View {
         ForEach(MaskEditorTool.allCases) { tool in
@@ -391,12 +393,9 @@ private struct MaskEditorContent: View {
     }
     private var modeMenu: some View {
         Menu {
-            Picker(ioString("io.command.mode"), selection: Binding(get: { session.document.hideAll }, set: session.setMode)) {
-                Text(ioString("io.mode.hideAll")).tag(true)
-                Text(ioString("io.mode.hideOne")).tag(false)
-            }
+            modeChoices
         } label: { Label(ioString("io.command.mode"), systemImage: "square.on.square") }
-        .accessibilityValue(ioString(session.document.hideAll ? "io.mode.hideAll" : "io.mode.hideOne"))
+        .accessibilityValue(ioString(session.mode.key))
         .accessibilityIdentifier("io.mode")
         .labelStyle(.iconOnly)
     }

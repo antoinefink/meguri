@@ -451,6 +451,16 @@
         }
       }
     },
+    "io.mode.guessAll": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide All, Guess All"
+          }
+        }
+      }
+    },
     "io.command.undo": {
       "localizations": {
         "en": {
