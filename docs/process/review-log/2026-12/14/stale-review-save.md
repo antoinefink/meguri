@@ -50,3 +50,17 @@ restoration to a different question, newer errors and the saved record.
 The wide iPhone review and Custom Study UI cases passed on the base
 (`ui-test/20261214T072012Z-79071`) and revised app
 (`ui-test/20261214T073501Z-87780`). These are synthetic simulator checks.
+
+## PR review follow-up
+
+CodeRabbit identified a missing isolation rule for the five-second writer
+readiness limit. Starting at `9e7ec10b49ab4d2ed6532cc7e5594dc1cdb53c5f`,
+`cleanroom/20261214T080035Z-599` added an exact nextest override for this
+case in the standalone `session_faults` binary. The same filter selected
+one passing test in `core-test/20261214T080212Z-1147`. All assertions
+and deadlines are unchanged.
+
+Independent `agy -p` review checked the override and the complete session
+record `s-20261214T080011Z-88b7a4af` against a previously admitted path.
+Only public operational metadata was present. Verified SHA-256
+`83995b99b58eb87c97bfa3e5e4d9aa0bd6d19f91909fc3fdcab5c6c4bef9a492`.
