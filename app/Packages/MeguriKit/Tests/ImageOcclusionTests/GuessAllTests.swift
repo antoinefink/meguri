@@ -73,20 +73,20 @@ import Testing
     }
 
     @Test(arguments: [MaskCardMode.hideAllGuessOne, .hideOneGuessOne])
-    func switchingBackSplitsSharedCardsWithRustAllocation(mode: MaskCardMode) throws {
+    func switchingBackRestoresOriginalOrdinalsAndAllocatesNewMasks(mode: MaskCardMode) throws {
         let model = session([4, 9])
         model.setMode(.hideAllGuessAll)
         draw(model)
         model.setMode(mode)
-        #expect(numbers(model) == [4, 1, 2])
+        #expect(numbers(model) == [4, 9, 1])
         #expect(model.mode == mode && model.hideAll == (mode == .hideAllGuessOne))
-        #expect(try OcclusionCodec(field: model.field).shapes.map(\.number) == [4, 1, 2])
+        #expect(try OcclusionCodec(field: model.field).shapes.map(\.number) == [4, 9, 1])
         model.undo()
         #expect(model.mode == .hideAllGuessAll && numbers(model) == [4, 4, 4])
         model.redo()
-        #expect(model.mode == mode && numbers(model) == [4, 1, 2])
+        #expect(model.mode == mode && numbers(model) == [4, 9, 1])
         draw(model)
-        #expect(numbers(model) == [4, 1, 2, 3])
+        #expect(numbers(model) == [4, 9, 1, 2])
     }
 
     @Test func manualGroupsSurviveModeSwitchButExplicitUngroupExitsGuessAll() {
@@ -94,18 +94,17 @@ import Testing
         model.setMode(.hideAllGuessAll)
         draw(model)
         model.setMode(.hideAllGuessOne)
-        #expect(numbers(model) == [1, 1, 3, 4])
+        #expect(numbers(model) == [2, 2, 8, 1])
         #expect(model.document.items.map(\.count) == [2, 1, 1])
         // A normal manual group still duplicates with a fresh shared number.
         model.select(model.document.shapes[0].id); model.duplicate()
-        #expect(Array(numbers(model).suffix(2)) == [2, 2])
+        #expect(Array(numbers(model).suffix(2)) == [3, 3])
         model.setMode(.hideAllGuessAll)
         model.select(model.document.shapes[0].id)
         #expect(model.canUngroup)
         model.ungroup()
         #expect(model.mode == .hideAllGuessOne)
-        #expect(numbers(model)[0] != numbers(model)[1])
-        #expect(numbers(model)[4] == numbers(model)[5], "Unrelated remembered groups survive")
+        #expect(numbers(model) == [2, 4, 8, 1, 3, 3], "Only the explicitly selected manual group splits")
         model.undo()
         #expect(model.mode == .hideAllGuessAll && Set(numbers(model)).count == 1)
     }
@@ -119,8 +118,12 @@ import Testing
         #expect([model.document.shapes[0].data, model.document.shapes[3].data] == special)
         model.selectAll()
         #expect(!model.canGroup && model.selectedNumber == nil)
+        let shared = model.field
+        model.group()
+        model.group(including: [model.document.shapes[0].id])
+        #expect(model.field == shared && numbers(model) == [0, 4, 4, 1])
         model.setMode(.hideAllGuessOne)
-        #expect(numbers(model) == [0, 4, 2, 1], "Rust allocation counts the label's occupied c1")
+        #expect(numbers(model) == [0, 4, 9, 1])
         let reopened = OcclusionDocumentTests().session(field([0, 7, 7]) + "<br>{{c0::image-occlusion:text:left=.1:top=.1:text=label}}")
         #expect(reopened.mode == .hideAllGuessAll)
         for source in [field([7]), field([0, 7]), field([7, 7], hideAll: false)] {
@@ -129,6 +132,80 @@ import Testing
             draw(single)
             #expect(numbers(single).last == 1)
         }
+    }
+
+    @Test(arguments: [[4, 2, 2, 1], [9, 4, 9, 2, 4]], [MaskCardMode.hideAllGuessOne, .hideOneGuessOne])
+    func exactOriginalNumbersSurviveGapsOrderManualGroupsAndHistory(original: [Int], mode: MaskCardMode) throws {
+        let model = session(original)
+        let shapes = model.document.shapes
+        model.setMode(.hideAllGuessAll)
+        let remembered = model.document
+        #expect(remembered.guessOneOrdinals == Dictionary(uniqueKeysWithValues: shapes.map { ($0.id, $0.data.number) }))
+        model.setMode(mode)
+        #expect(numbers(model) == original.map { UInt16($0) })
+        #expect(model.document.shapes.map(\.id) == shapes.map(\.id))
+        #expect(model.document.shapes.map { $0.data.sourceIndex } == shapes.map { $0.data.sourceIndex })
+        #expect(model.document.guessOneOrdinals == nil)
+        #expect(try OcclusionCodec(field: model.field).shapes.map(\.number) == numbers(model))
+        model.undo()
+        #expect(model.document == remembered)
+        model.redo()
+        #expect(numbers(model) == original.map { UInt16($0) })
+        model.setMode(.hideAllGuessAll)
+        model.setMode(mode)
+        #expect(numbers(model) == original.map { UInt16($0) })
+    }
+
+    @Test func survivingOriginalsReserveTheirNumbersBeforeAllocatingNewAndDuplicatedMasks() throws {
+        let source = field([4, 2, 2, 1, 0]) + "<br>{{c3::image-occlusion:text:left=.1:top=.1:text=label:scale=1:oi=1}}"
+        let model = OcclusionDocumentTests().session(source)
+        let original = model.document.shapes
+        model.setMode(.hideAllGuessAll)
+        model.select(original[0].id); model.deleteSelection()
+        model.select(original[1].id); model.duplicate()
+        draw(model)
+        #expect(Set(model.document.shapes.map(\.id)).count == model.document.shapes.count)
+        #expect(model.document.shapes.suffix(2).allSatisfy { $0.data.sourceIndex == nil })
+        model.setMode(.hideAllGuessOne)
+        #expect(numbers(model) == [2, 2, 1, 0, 3, 4, 5], "Surviving groups and text reserve their original numbers")
+        #expect(model.document.shapes[3].data == original[4].data)
+        #expect(model.document.shapes[4].data == original[5].data)
+        #expect(try OcclusionCodec(field: model.field).shapes.map(\.number) == numbers(model))
+    }
+
+    @Test(arguments: [MaskCardMode.hideAllGuessOne, .hideOneGuessOne])
+    func reopenedNotesWithoutOriginalMapUseCodecUngroup(mode: MaskCardMode) throws {
+        let source = field([0, 4, 4, 4]) + "<br>{{c1::image-occlusion:text:left=.1:top=.1:text=label:scale=1:oi=1}}"
+        let model = OcclusionDocumentTests().session(source)
+        #expect(model.mode == .hideAllGuessAll && model.document.guessOneOrdinals == nil)
+        model.setMode(mode)
+        #expect(numbers(model) == [0, 4, 2, 3, 1])
+        #expect(try OcclusionCodec(field: model.field).shapes.map(\.number) == numbers(model))
+    }
+
+    @Test func explicitUngroupOfOriginalSingletonRestoresOtherManualGroups() {
+        let model = session([4, 2, 2, 1])
+        let singleton = model.document.shapes[0].id
+        model.setMode(.hideAllGuessAll)
+        model.select(singleton)
+        model.ungroup()
+        #expect(model.mode == .hideAllGuessOne && numbers(model) == [4, 2, 2, 1])
+    }
+
+    @Test func oneNumberedMaskCannotUngroupAndDuplicateKeepsC0AndTextIndependent() {
+        let model = session([0, 7])
+        model.addLabel(at: .init(x: 800, y: 800))
+        model.setMode(.hideAllGuessAll)
+        model.selectAll()
+        #expect(!model.canUngroup && !model.canGroup)
+        let before = model.document
+        model.ungroup()
+        #expect(model.document == before)
+        model.duplicate()
+        #expect(numbers(model) == [0, 7, 0, 0, 7, 0])
+        #expect(Set(model.document.shapes.map(\.id)).count == 6)
+        model.setMode(.hideAllGuessOne)
+        #expect(numbers(model) == [0, 7, 0, 0, 1, 0])
     }
 
     @Test func sharedCardHasIndependentAccessibleMasksAndCardSelectionIncludesAll() {

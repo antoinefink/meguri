@@ -141,9 +141,9 @@ struct OcclusionDocument: Equatable {
     var shapes: [OcclusionShape] = []
     var mode: MaskCardMode = .hideAllGuessOne
     var hideAll: Bool { mode != .hideOneGuessOne }
-    // Remember only manual groups while this session uses Guess All. They are
-    // restored on a mode switch when their members still exist. Never serialized.
-    var guessOneGroups: [[UUID]] = []
+    // Preserve exact card identities while this session uses Guess All. Nil
+    // means a reopened note has no original ordinals to restore. Never serialized.
+    var guessOneOrdinals: [UUID: UInt16]?
 
     /// Guess All shares a card, not an editing selection: a fresh mask must
     /// remain individually movable/deletable. Other modes derive manual groups

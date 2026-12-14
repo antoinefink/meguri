@@ -69,7 +69,8 @@ enum MaskAlignment: String, CaseIterable {
     }
     var canUngroup: Bool {
         if mode == .hideAllGuessAll {
-            return document.shapes.contains { selection.contains($0.id) && !$0.isLabel && $0.data.number > 0 }
+            let masks = document.shapes.filter { !$0.isLabel && $0.data.number > 0 }
+            return masks.count > 1 && masks.contains { selection.contains($0.id) }
         }
         return document.items.contains { $0.count > 1 && selection.contains($0[0]) }
     }
@@ -207,23 +208,41 @@ enum MaskAlignment: String, CaseIterable {
         do {
             var next = document
             if mode == .hideAllGuessAll {
-                next.guessOneGroups = document.items.filter { $0.count > 1 }
+                next.guessOneOrdinals = Dictionary(uniqueKeysWithValues: document.shapes.compactMap {
+                    !$0.isLabel && $0.data.number > 0 ? ($0.id, $0.data.number) : nil
+                })
                 let selected = next.shapes.indices.filter {
                     !next.shapes[$0].isLabel && next.shapes[$0].data.number > 0
                 }.map { UInt32($0) }
                 let data = try codec.numbers(shapes: next.shapes.map(\.data), action: .group(selected: selected))
                 for i in data.indices { next.shapes[i].data = data[i] }
             } else if document.mode == .hideAllGuessAll {
-                if let number = numberedMasks(in: next).first {
+                if let ordinals = next.guessOneOrdinals {
+                    var fresh: [Int] = []
+                    var ungroupNumbers: Set<UInt16> = []
+                    var originalCounts: [UInt16: Int] = [:]
+                    for i in next.shapes.indices where !next.shapes[i].isLabel && next.shapes[i].data.number > 0 {
+                        if let number = ordinals[next.shapes[i].id] {
+                            next.shapes[i].data.number = number
+                            originalCounts[number, default: 0] += 1
+                            if ungrouping.contains(next.shapes[i].id) { ungroupNumbers.insert(number) }
+                        } else {
+                            // Reserve all surviving original ordinals before allocating new ones.
+                            next.shapes[i].data.number = 0
+                            fresh.append(i)
+                        }
+                    }
+                    var data = next.shapes.map(\.data)
+                    for i in fresh { data[i].number = try codec.allocate(shapes: data) }
+                    for number in ungroupNumbers.sorted() where originalCounts[number, default: 0] > 1 {
+                        data = try codec.numbers(shapes: data, action: .ungroup(number: number))
+                    }
+                    for i in data.indices { next.shapes[i].data = data[i] }
+                } else if let number = numberedMasks(in: next).first {
                     let data = try codec.numbers(shapes: next.shapes.map(\.data), action: .ungroup(number: number))
                     for i in data.indices { next.shapes[i].data = data[i] }
                 }
-                for group in next.guessOneGroups where ungrouping.isDisjoint(with: group) {
-                    let selected = next.shapes.indices.filter { group.contains(next.shapes[$0].id) }.map { UInt32($0) }
-                    let data = try codec.numbers(shapes: next.shapes.map(\.data), action: .group(selected: selected))
-                    for i in data.indices { next.shapes[i].data = data[i] }
-                }
-                next.guessOneGroups = []
+                next.guessOneOrdinals = nil
             }
             next.mode = mode
             commit(next, removingNumbers: true)
@@ -242,7 +261,8 @@ enum MaskAlignment: String, CaseIterable {
     }
 
     private func newMaskNumber() throws -> UInt16 {
-        if mode == .hideAllGuessAll, let number = numberedMasks(in: document).first { return number }
+        if mode == .hideAllGuessAll,
+           let mask = document.shapes.first(where: { !$0.isLabel && $0.data.number > 0 }) { return mask.data.number }
         guard let codec else { throw CocoaError(.coderInvalidValue) }
         return try codec.allocate(shapes: document.shapes.map(\.data))
     }
@@ -309,12 +329,11 @@ enum MaskAlignment: String, CaseIterable {
         } catch { errorKey = "io.editor.unwritable" }
     }
     func add(_ data: OcclusionShapeData) {
-        var data = data
+        var shape = OcclusionShape(data)
         if mode == .hideAllGuessAll, data.number > 0,
-           !OcclusionShape(data).isLabel, let number = numberedMasks(in: document).first {
-            data.number = number
+           !shape.isLabel, let mask = document.shapes.first(where: { !$0.isLabel && $0.data.number > 0 }) {
+            shape.data.number = mask.data.number
         }
-        let shape = OcclusionShape(data)
         var next = document; next.shapes.append(shape)
         if commit(next) { selection = [shape.id] }
     }
@@ -370,7 +389,7 @@ enum MaskAlignment: String, CaseIterable {
                 .map { OcclusionShape($0) }
             let shared = mode == .hideAllGuessAll ? try newMaskNumber() : nil
             for i in copies.indices {
-                if !copies[i].isLabel, let shared { copies[i].data.number = shared }
+                if !copies[i].isLabel, copies[i].data.number > 0, let shared { copies[i].data.number = shared }
                 copies[i].move(dx: 10 / referenceSize.width, dy: 10 / referenceSize.height)
             }
             var next = document; next.shapes += copies

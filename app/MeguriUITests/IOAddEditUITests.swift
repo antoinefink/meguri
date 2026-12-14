@@ -84,30 +84,36 @@ import XCTest
         let choices = ["Hide All, Guess One", "Hide One, Guess One", "Hide All, Guess All"]
         let menu = window.menuButtons["io.mode"]
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
-        XCTAssertEqual(menu.label, "Cards:")
+        XCTAssertTrue(menu.title == "Cards:" || menu.label == "Cards:")
         XCTAssertEqual(menu.value as? String, choices[0])
 
+        func choiceItem(_ title: String) -> XCUIElement {
+            app.menuItems.matching(NSPredicate(format: "title == %@", title)).firstMatch
+        }
         func openChoices(current: String, captureMenu: Bool = false) throws {
+            // Native menu item checkmarks use AXMenuItemMarkChar, not XCTest's
+            // selected/value-1 state. The menu exposes the selected mode as its value.
+            XCTAssertEqual(menu.value as? String, current)
             try click(menu)
             for choice in choices {
-                XCTAssertTrue(app.menuItems[choice].waitForExistence(timeout: 5))
-                XCTAssertTrue(app.menuItems[choice].isHittable, "The choice is directly in Cards, without opening Mode")
+                let item = choiceItem(choice)
+                XCTAssertTrue(item.waitForExistence(timeout: 5))
+                XCTAssertEqual(item.title, choice)
+                XCTAssertTrue(item.isHittable, "The choice is directly in Cards, without opening Mode")
             }
-            XCTAssertLessThan(app.menuItems[choices[0]].frame.minY, app.menuItems[choices[1]].frame.minY)
-            XCTAssertLessThan(app.menuItems[choices[1]].frame.minY, app.menuItems[choices[2]].frame.minY)
-            let checked = app.menuItems[current]
-            XCTAssertTrue(checked.isSelected || checked.value as? String == "1", "Native Picker checkmark follows the current mode")
+            XCTAssertLessThan(choiceItem(choices[0]).frame.minY, choiceItem(choices[1]).frame.minY)
+            XCTAssertLessThan(choiceItem(choices[1]).frame.minY, choiceItem(choices[2]).frame.minY)
             if captureMenu { capture(window, named: "image-occlusion-open-cards-menu-guess-all-synthetic") }
         }
         func choose(_ index: Int, from current: String) throws {
             try openChoices(current: current)
             // Foreground is already established; activating while the native
             // menu is tracking would dismiss it before selecting the item.
-            app.menuItems[choices[index]].click()
+            choiceItem(choices[index]).click()
             XCTAssertTrue(wait { menu.value as? String == choices[index] })
         }
         func expectCounts(_ masks: Int, _ cards: Int, in root: XCUIElement) {
-            let text = "\(masks) masks make \(cards) cards"
+            let text = "\(masks) masks make \(cards) \(cards == 1 ? "card" : "cards")"
             let summary = element(root, "io.editor.imageFooter").descendants(matching: .staticText)
                 .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text))
             XCTAssertTrue(wait { summary.count > 0 }, text)
@@ -119,7 +125,7 @@ import XCTest
         expectCounts(2, 1, in: window)
         XCTAssertEqual(window.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "io.mask.1.")).count, 2)
         try openChoices(current: choices[2], captureMenu: true)
-        app.menuItems[choices[0]].click()
+        choiceItem(choices[0]).click()
         expectCounts(2, 2, in: window)
         try choose(1, from: choices[0])
         expectCounts(2, 2, in: window)

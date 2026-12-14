@@ -524,8 +524,8 @@ extension FieldEditorTests {
 }
 
 extension ReviewCollectionStartupTests {
-    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
-    func occlusionNormalAddGeneratesCardsAndEditCurrentReopensExactMasksAndMetadata(customRoles: Bool) async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true], [MaskCardMode.hideOneGuessOne, .hideAllGuessAll]) @MainActor
+    func occlusionNormalAddGeneratesCardsAndEditCurrentReopensExactMasksAndMetadata(customRoles: Bool, cardMode: MaskCardMode) async throws {
         let path = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
         let root = URL(filePath: String(cString: path)).appending(path: UUID().uuidString)
         free(path)
@@ -610,9 +610,8 @@ extension ReviewCollectionStartupTests {
             let previousMasks = try #require(ioHost.maskSession)
             previousMasks.setReferenceSizeIfNeeded(imageSize: .init(width: 800, height: 200),
                 area: .init(width: 800, height: 200), displayScale: 1)
-            let cardMode: MaskCardMode = customRoles ? .hideAllGuessAll : .hideOneGuessOne
             previousMasks.setMode(cardMode)
-            let expectedCards = customRoles ? 1 : 2
+            let expectedCards = cardMode == .hideAllGuessAll ? 1 : 2
             let savedMasks = previousMasks.field
             ioHost.setHostField(savedMasks, at: roles.occlusions)
             #expect(previousMasks.mode == cardMode && previousMasks.canUndo)
