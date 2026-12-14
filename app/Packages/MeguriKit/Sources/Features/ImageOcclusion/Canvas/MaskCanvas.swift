@@ -213,7 +213,7 @@ struct MaskCanvas: View {
                             session.group(including: item.ids)
                         }
                     }
-                    if item.ids.count > 1 {
+                    if item.ids.count > 1 || (session.mode == .hideAllGuessAll && !item.first.isLabel && item.first.data.number > 0) {
                         Button(ioString("io.command.ungroup")) {
                             session.select(item.first.id); session.ungroup()
                         }
@@ -265,7 +265,7 @@ struct MaskCanvas: View {
             if session.canGroup(including: item.ids) {
                 actions.append((ioString("io.command.group"), { session.group(including: item.ids) }))
             }
-            if item.ids.count > 1 {
+            if item.ids.count > 1 || (session.mode == .hideAllGuessAll && !item.first.isLabel && item.first.data.number > 0) {
                 actions.append((ioString("io.command.ungroup"), { select(); session.ungroup() }))
             }
             for alignment in MaskAlignment.allCases {

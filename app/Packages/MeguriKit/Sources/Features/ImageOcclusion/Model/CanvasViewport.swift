@@ -179,6 +179,7 @@ extension OcclusionDocument {
             let identifier: String
             if first.isLabel { identifier = "io.label.\(id.uuidString)" }
             else if first.data.number == 0 { identifier = "io.mask.zero.\(id.uuidString)" }
+            else if mode == .hideAllGuessAll { identifier = "io.mask.\(first.data.number).\(id.uuidString)" }
             else { identifier = "io.mask.\(first.data.number)" }
             return .init(ids: ids, first: first, identifier: identifier, frame: viewport.screenRect(bounds))
         }

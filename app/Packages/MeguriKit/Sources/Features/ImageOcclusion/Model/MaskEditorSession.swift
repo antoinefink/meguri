@@ -60,17 +60,24 @@ enum MaskAlignment: String, CaseIterable {
 
     public var isDirty: Bool { document != initial }
     public var hideAll: Bool { document.hideAll }
+    public var mode: MaskCardMode { document.mode }
     public var canUndo: Bool { !polygon.isEmpty || historyIndex > 0 }
     public var canRedo: Bool { historyIndex + 1 < history.count }
     var canGroup: Bool {
-        Set(document.shapes.filter { selection.contains($0.id) && !$0.isLabel }.map { $0.data.number }).count > 1
+        guard mode != .hideAllGuessAll else { return false }
+        return Set(document.shapes.filter { selection.contains($0.id) && !$0.isLabel }.map { $0.data.number }).count > 1
     }
-    var canUngroup: Bool { document.items.contains { $0.count > 1 && selection.contains($0[0]) } }
+    var canUngroup: Bool {
+        if mode == .hideAllGuessAll {
+            return document.shapes.contains { selection.contains($0.id) && !$0.isLabel && $0.data.number > 0 }
+        }
+        return document.items.contains { $0.count > 1 && selection.contains($0[0]) }
+    }
     var displayed: OcclusionDocument { preview ?? document }
 
     /// A retained host can own the writer independently of canvas appearance.
     /// Admission is checked before changing the document, field or history.
-    public init(field: String, isEditing: Bool, startingHideAll: Bool = true,
+    public init(field: String, isEditing: Bool, startingHideAll: Bool = true, startingMode: MaskCardMode? = nil,
                 acceptsWrite: @escaping (MaskEditorSession) -> Bool = { _ in true },
                 write: ((String) -> Void)? = nil) {
         self.isEditing = isEditing
@@ -78,7 +85,7 @@ enum MaskAlignment: String, CaseIterable {
         self.acceptsWrite = acceptsWrite
         writeField = write
         tool = isEditing ? .select : .rectangle
-        load(field, isEditing: isEditing, startingHideAll: startingHideAll)
+        load(field, isEditing: isEditing, startingMode: startingMode ?? (startingHideAll ? .hideAllGuessOne : .hideOneGuessOne))
     }
 
     /// Host changes (including field editing and collection undo) replace the
@@ -89,13 +96,19 @@ enum MaskAlignment: String, CaseIterable {
         load(value, isEditing: isEditing)
     }
 
-    private func load(_ value: String, isEditing: Bool, startingHideAll: Bool = true) {
+    private func load(_ value: String, isEditing: Bool, startingMode: MaskCardMode = .hideAllGuessOne) {
         field = value; preview = nil; polygon = []; selection = []; errorKey = nil; readingError = nil
         do {
             let codec = try OcclusionCodec(field: value)
             self.codec = codec
-            document = .init(shapes: codec.shapes.map { OcclusionShape($0) },
-                             hideAll: value.isEmpty && !isEditing ? startingHideAll : codec.hideAll)
+            let shapes = codec.shapes.map { OcclusionShape($0) }
+            let masks = shapes.filter { !$0.isLabel && $0.data.number > 0 }
+            let mode: MaskCardMode
+            if value.isEmpty && !isEditing { mode = startingMode }
+            else if !codec.hideAll { mode = .hideOneGuessOne }
+            else if masks.count >= 2 && Set(masks.map { $0.data.number }).count == 1 { mode = .hideAllGuessAll }
+            else { mode = .hideAllGuessOne }
+            document = .init(shapes: shapes, mode: mode)
             isReadable = true
         } catch {
             codec = nil; document = .init(); isReadable = false
@@ -141,7 +154,7 @@ enum MaskAlignment: String, CaseIterable {
         history = Array(history.prefix(historyIndex + 1)); history.append(value); historyIndex += 1
         let removed = removingNumbers ? numberedMasks(in: document).subtracting(numberedMasks(in: value)) : []
         document = value
-        selection.formIntersection(Set(value.shapes.map(\.id)))
+        normalizeSelection()
         publish(output)
         removedNumbers.formUnion(removed)
         if isEditing, !showedRetainedCardNotice, let number = removed.min() {
@@ -179,10 +192,60 @@ enum MaskAlignment: String, CaseIterable {
         guard history.indices.contains(index), index != historyIndex, acceptsWrite(self),
               let output = write(history[index]) else { return }
         historyIndex = index; document = history[index]; preview = nil
-        selection.formIntersection(Set(document.shapes.map(\.id))); publish(output)
+        normalizeSelection(); publish(output)
     }
 
-    func setMode(_ hideAll: Bool) { var next = document; next.hideAll = hideAll; commit(next) }
+    // Keep the Bool entry point for existing callers choosing either Guess One mode.
+    func setMode(_ hideAll: Bool) { setMode(hideAll ? .hideAllGuessOne : .hideOneGuessOne) }
+
+    public func setMode(_ mode: MaskCardMode) {
+        changeMode(mode)
+    }
+
+    private func changeMode(_ mode: MaskCardMode, ungrouping: Set<UUID> = []) {
+        guard mode != document.mode, let codec else { return }
+        do {
+            var next = document
+            if mode == .hideAllGuessAll {
+                next.guessOneGroups = document.items.filter { $0.count > 1 }
+                let selected = next.shapes.indices.filter {
+                    !next.shapes[$0].isLabel && next.shapes[$0].data.number > 0
+                }.map { UInt32($0) }
+                let data = try codec.numbers(shapes: next.shapes.map(\.data), action: .group(selected: selected))
+                for i in data.indices { next.shapes[i].data = data[i] }
+            } else if document.mode == .hideAllGuessAll {
+                if let number = numberedMasks(in: next).first {
+                    let data = try codec.numbers(shapes: next.shapes.map(\.data), action: .ungroup(number: number))
+                    for i in data.indices { next.shapes[i].data = data[i] }
+                }
+                for group in next.guessOneGroups where ungrouping.isDisjoint(with: group) {
+                    let selected = next.shapes.indices.filter { group.contains(next.shapes[$0].id) }.map { UInt32($0) }
+                    let data = try codec.numbers(shapes: next.shapes.map(\.data), action: .group(selected: selected))
+                    for i in data.indices { next.shapes[i].data = data[i] }
+                }
+                next.guessOneGroups = []
+            }
+            next.mode = mode
+            commit(next, removingNumbers: true)
+        } catch { errorKey = "io.editor.unwritable" }
+    }
+
+    private func normalizeSelection() {
+        selection.formIntersection(Set(document.shapes.map(\.id)))
+        guard mode != .hideAllGuessAll else { return }
+        let numbers = Set(document.shapes.filter {
+            selection.contains($0.id) && !$0.isLabel && $0.data.number > 0
+        }.map { $0.data.number })
+        selection.formUnion(document.shapes.filter {
+            !$0.isLabel && $0.data.number > 0 && numbers.contains($0.data.number)
+        }.map(\.id))
+    }
+
+    private func newMaskNumber() throws -> UInt16 {
+        if mode == .hideAllGuessAll, let number = numberedMasks(in: document).first { return number }
+        guard let codec else { throw CocoaError(.coderInvalidValue) }
+        return try codec.allocate(shapes: document.shapes.map(\.data))
+    }
     func select(_ id: UUID, extending: Bool = false) {
         let item = Set(document.item(containing: id))
         if extending {
@@ -193,8 +256,10 @@ enum MaskAlignment: String, CaseIterable {
     /// The card of mask number `number`: every numbered mask with that number,
     /// a group included. An unknown number leaves the selection as it is.
     public func select(number: Int) {
-        guard number > 0, let shape = document.shapes.first(where: { !$0.isLabel && Int($0.data.number) == number }) else { return }
-        selection = Set(document.item(containing: shape.id))
+        guard number > 0 else { return }
+        let masks = document.shapes.filter { !$0.isLabel && Int($0.data.number) == number }
+        guard !masks.isEmpty else { return }
+        selection = Set(masks.map(\.id))
     }
     /// The one card number the selection's masks share; nil when nothing is
     /// selected, a label is selected or the masks make different cards.
@@ -207,7 +272,8 @@ enum MaskAlignment: String, CaseIterable {
     }
 
     func canGroup(including ids: [UUID]) -> Bool {
-        guard document.shapes.contains(where: { ids.contains($0.id) && !$0.isLabel }) else { return false }
+        guard mode != .hideAllGuessAll,
+              document.shapes.contains(where: { ids.contains($0.id) && !$0.isLabel }) else { return false }
         let included = selection.union(ids)
         return Set(document.shapes.filter { included.contains($0.id) && !$0.isLabel }.map { $0.data.number }).count > 1
     }
@@ -226,23 +292,28 @@ enum MaskAlignment: String, CaseIterable {
     // Preview allocation uses the same codec rule without publishing an error
     // before release. Failure still follows addBox's ordinary error path.
     func boxPreviewNumber() -> UInt16? {
-        guard let codec else { return nil }
-        return try? codec.allocate(shapes: document.shapes.map(\.data))
+        guard codec != nil else { return nil }
+        return try? newMaskNumber()
     }
 
     func addBox(from start: CGPoint, to end: CGPoint, ellipse: Bool = false, previewNumber: UInt16? = nil) {
-        guard inside(start), let codec else { return }
+        guard inside(start), codec != nil else { return }
         let box = CGRect(x: min(start.x, end.x), y: min(start.y, end.y),
                          width: abs(end.x - start.x), height: abs(end.y - start.y))
         guard box.width >= 5, box.height >= 5 else { return }
         do {
-            let number = try previewNumber ?? codec.allocate(shapes: document.shapes.map(\.data))
+            let number = try previewNumber ?? newMaskNumber()
             let width = box.width / referenceSize.width, height = box.height / referenceSize.height
             add(.init(number: number, left: box.minX / referenceSize.width, top: box.minY / referenceSize.height,
                       kind: ellipse ? .ellipse(rx: width / 2, ry: height / 2) : .rect(width: width, height: height)))
         } catch { errorKey = "io.editor.unwritable" }
     }
     func add(_ data: OcclusionShapeData) {
+        var data = data
+        if mode == .hideAllGuessAll, data.number > 0,
+           !OcclusionShape(data).isLabel, let number = numberedMasks(in: document).first {
+            data.number = number
+        }
         let shape = OcclusionShape(data)
         var next = document; next.shapes.append(shape)
         if commit(next) { selection = [shape.id] }
@@ -257,12 +328,12 @@ enum MaskAlignment: String, CaseIterable {
     func closePolygon() {
         let points = polygon
         polygon = []
-        guard points.count >= 3, let codec,
+        guard points.count >= 3, codec != nil,
               let minX = points.map(\.x).min(), let maxX = points.map(\.x).max(),
               let minY = points.map(\.y).min(), let maxY = points.map(\.y).max(),
               maxX - minX > 5, maxY - minY > 5 else { return }
         do {
-            let number = try codec.allocate(shapes: document.shapes.map(\.data))
+            let number = try newMaskNumber()
             add(.init(number: number, left: minX / referenceSize.width, top: minY / referenceSize.height,
                       kind: .polygon(points: points.map { .init(x: $0.x / referenceSize.width, y: $0.y / referenceSize.height) })))
         } catch { errorKey = "io.editor.unwritable" }
@@ -297,7 +368,11 @@ enum MaskAlignment: String, CaseIterable {
             let indices = document.shapes.indices.filter { selection.contains(document.shapes[$0].id) }.map { UInt32($0) }
             var copies = try codec.numbers(shapes: document.shapes.map(\.data), action: .duplicate(selected: indices))
                 .map { OcclusionShape($0) }
-            for i in copies.indices { copies[i].move(dx: 10 / referenceSize.width, dy: 10 / referenceSize.height) }
+            let shared = mode == .hideAllGuessAll ? try newMaskNumber() : nil
+            for i in copies.indices {
+                if !copies[i].isLabel, let shared { copies[i].data.number = shared }
+                copies[i].move(dx: 10 / referenceSize.width, dy: 10 / referenceSize.height)
+            }
             var next = document; next.shapes += copies
             if commit(next) { selection = Set(copies.map(\.id)) }
         } catch { errorKey = "io.editor.unwritable" }
@@ -308,6 +383,10 @@ enum MaskAlignment: String, CaseIterable {
     }
     func ungroup() {
         guard let codec, canUngroup else { return }
+        if mode == .hideAllGuessAll {
+            changeMode(.hideAllGuessOne, ungrouping: selection)
+            return
+        }
         do {
             var next = document
             let numbers = document.items.filter { $0.count > 1 && selection.contains($0[0]) }.compactMap { ids in

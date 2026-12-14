@@ -610,10 +610,12 @@ extension ReviewCollectionStartupTests {
             let previousMasks = try #require(ioHost.maskSession)
             previousMasks.setReferenceSizeIfNeeded(imageSize: .init(width: 800, height: 200),
                 area: .init(width: 800, height: 200), displayScale: 1)
-            previousMasks.setMode(false)
+            let cardMode: MaskCardMode = customRoles ? .hideAllGuessAll : .hideOneGuessOne
+            previousMasks.setMode(cardMode)
+            let expectedCards = customRoles ? 1 : 2
             let savedMasks = previousMasks.field
             ioHost.setHostField(savedMasks, at: roles.occlusions)
-            #expect(!previousMasks.hideAll && previousMasks.canUndo)
+            #expect(previousMasks.mode == cardMode && previousMasks.canUndo)
             draft.showsMaskEditor = false
             try await ioHost.setMode(.html, ord: roles.header)
             try #require(try await FieldEditorTests.replaceSource(ioHost, ord: roles.header, value: "<b>Diagram</b>"))
@@ -621,7 +623,7 @@ extension ReviewCollectionStartupTests {
             try #require(try await FieldEditorTests.replaceSource(ioHost, ord: roles.backExtra, value: "<i>Metadata</i>"))
             draft.setTags(["io::flow", "kept"])
             let added = try #require(await flow.save())
-            #expect(added.cards.count == 2)
+            #expect(added.cards.count == expectedCards)
             let note = try await CoreNoteService().readNote(id: added.id)
             #expect(note.fields[roles.occlusions] == savedMasks && note.fields[roles.header] == "<b>Diagram</b>")
             #expect(note.fields[roles.backExtra] == "<i>Metadata</i>" && note.tags == ["io::flow", "kept"])
@@ -671,7 +673,7 @@ extension ReviewCollectionStartupTests {
             #expect(next.values[roles.occlusions].isEmpty && next.values[roles.image].isEmpty && next.showsMaskEditor)
             let nextHost = try #require(flow.runtime as? FieldEditorHost)
             let nextMasks = try #require(nextHost.maskSession)
-            #expect(nextMasks !== previousMasks && !nextMasks.hideAll)
+            #expect(nextMasks !== previousMasks && nextMasks.mode == cardMode)
             #expect(nextMasks.document.shapes.isEmpty && !nextMasks.canUndo && !nextMasks.canRedo)
             #expect(nextHost.occlusionImage.image == nil && nextMasks.field.isEmpty)
             #expect(await flow.requestClose())
@@ -690,6 +692,7 @@ extension ReviewCollectionStartupTests {
             #expect(await edit.save() == false && edit.isPresented && editHost.occlusionImage.busy)
             editHost.occlusionImage.cancelSource(ticket: pendingImage)
             #expect(!editDraft.hasChanges)
+            #expect(editHost.maskSession?.mode == cardMode)
             let before = try await CoreUndoService().peekUndo(scope: .global)
             #expect(await edit.save()) // no completed change: no write/undo step
             #expect(try await CoreUndoService().peekUndo(scope: .global) == before)
@@ -711,7 +714,7 @@ extension ReviewCollectionStartupTests {
             let saved = try await CoreNoteService().readNote(id: added.id)
             #expect(saved.fields[roles.occlusions] == OcclusionFieldFlowTests.first + "<br>" + OcclusionFieldFlowTests.label)
             #expect(saved.fields[roles.backExtra] == note.fields[roles.backExtra] && saved.tags == ["edited"])
-            #expect(try await CoreNoteService().noteCards(noteId: added.id).count == 2, "Deleting a mask keeps the generated card")
+            #expect(try await CoreNoteService().noteCards(noteId: added.id).count == expectedCards, "Deleting a mask keeps the generated cards")
             surface.onRender = nil; refreshing.release()
             await review.settled()
             try #require(review.phase == .question && review.canEditNote)

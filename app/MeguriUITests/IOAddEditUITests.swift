@@ -40,6 +40,115 @@ import XCTest
         }
     }
 
+    func testCardsMenuDirectChoicesShareOneCardAndCarryToNextAdd() throws {
+        guard CardSwapTimingGate.hypervisorPresent() == true else {
+            throw XCTSkip("Image occlusion journey runs only in the Mac test VM")
+        }
+        continueAfterFailure = false
+        observations = []
+        defer { verifyObservations() }
+        let build = try BuildUnderTest.current(), bundle = try build.bundleIdentifier
+        guard build.hasHooks, bundle.hasSuffix(".dev") else {
+            throw XCTSkip("Requires disposable development collection hooks")
+        }
+        let app = XCUIApplication()
+        inputApplication = app; inputBundleIdentifier = bundle
+        app.launchArguments = MeguriLaunch(
+            fixture: build.repositoryRoot.appending(path: "app/Fixtures/CollectionEntry/EmptyCollection"),
+            now: "2030-01-15T10:00:00Z", timeZone: "UTC", locale: "en_US",
+            animations: false, windowSize: "1440x900", appearance: "light").arguments
+        app.launch()
+        defer { app.terminate() }
+        try app.bringToFront(bundleIdentifier: bundle)
+        try click(element(app, "home.collection.startEmpty"))
+        XCTAssertTrue(wait { HomeControls.hittable(HomeControls.deckRows(app, deckID: "1")) != nil })
+        try click(try XCTUnwrap(HomeControls.hittable(HomeControls.deckRows(app, deckID: "1"))))
+        let page = element(app, "home.deck.page.1")
+        XCTAssertTrue(page.waitForExistence(timeout: 20))
+        try prepareInput()
+        app.typeKey("n", modifierFlags: .command)
+        let window = app.windows["editor.add.window"]
+        XCTAssertTrue(window.waitForExistence(timeout: 15))
+        try sizeWindow(window)
+        try click(window.popUpButtons["editor.add.type"])
+        app.menuItems["Image Occlusion"].click()
+        let paste = window.buttons["Paste Image"]
+        XCTAssertTrue(paste.waitForExistence(timeout: 15))
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        defer { pasteboard.clearContents() }
+        XCTAssertTrue(pasteboard.setData(try geometryDiagram(), forType: .png))
+        try click(paste)
+        let imageSize = CGSize(width: 960, height: 540)
+        let canvas = try readableCanvas(in: window, imageSize: imageSize, stage: "guess-all-add")
+        let choices = ["Hide All, Guess One", "Hide One, Guess One", "Hide All, Guess All"]
+        let menu = window.menuButtons["io.mode"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        XCTAssertEqual(menu.label, "Cards:")
+        XCTAssertEqual(menu.value as? String, choices[0])
+
+        func openChoices(current: String, captureMenu: Bool = false) throws {
+            try click(menu)
+            for choice in choices {
+                XCTAssertTrue(app.menuItems[choice].waitForExistence(timeout: 5))
+                XCTAssertTrue(app.menuItems[choice].isHittable, "The choice is directly in Cards, without opening Mode")
+            }
+            XCTAssertLessThan(app.menuItems[choices[0]].frame.minY, app.menuItems[choices[1]].frame.minY)
+            XCTAssertLessThan(app.menuItems[choices[1]].frame.minY, app.menuItems[choices[2]].frame.minY)
+            let checked = app.menuItems[current]
+            XCTAssertTrue(checked.isSelected || checked.value as? String == "1", "Native Picker checkmark follows the current mode")
+            if captureMenu { capture(window, named: "image-occlusion-open-cards-menu-guess-all-synthetic") }
+        }
+        func choose(_ index: Int, from current: String) throws {
+            try openChoices(current: current)
+            // Foreground is already established; activating while the native
+            // menu is tracking would dismiss it before selecting the item.
+            app.menuItems[choices[index]].click()
+            XCTAssertTrue(wait { menu.value as? String == choices[index] })
+        }
+        func expectCounts(_ masks: Int, _ cards: Int, in root: XCUIElement) {
+            let text = "\(masks) masks make \(cards) cards"
+            let summary = element(root, "io.editor.imageFooter").descendants(matching: .staticText)
+                .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text))
+            XCTAssertTrue(wait { summary.count > 0 }, text)
+        }
+
+        try choose(2, from: choices[0]) // Choosing on a blank document carries into drawing.
+        try drag(canvas, from: CGVector(dx: 0.05, dy: 0.50), to: CGVector(dx: 0.31, dy: 0.62))
+        try drag(canvas, from: CGVector(dx: 0.69, dy: 0.50), to: CGVector(dx: 0.95, dy: 0.62))
+        expectCounts(2, 1, in: window)
+        XCTAssertEqual(window.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "io.mask.1.")).count, 2)
+        try openChoices(current: choices[2], captureMenu: true)
+        app.menuItems[choices[0]].click()
+        expectCounts(2, 2, in: window)
+        try choose(1, from: choices[0])
+        expectCounts(2, 2, in: window)
+        try choose(2, from: choices[1])
+        expectCounts(2, 1, in: window)
+        try click(window.buttons["io.command.undo"])
+        expectCounts(2, 2, in: window)
+        try click(window.buttons["io.command.redo"])
+        expectCounts(2, 1, in: window)
+        try click(window.buttons["editor.add.save"])
+        XCTAssertTrue(element(window, "editor.add.result").waitForExistence(timeout: 20))
+        XCTAssertTrue(paste.waitForExistence(timeout: 15))
+        try click(paste)
+        _ = try readableCanvas(in: window, imageSize: imageSize, stage: "guess-all-next-draft")
+        XCTAssertEqual(menu.value as? String, choices[2], "Next Add retains Guess All")
+        // The image made this next draft dirty. Close through its native discard prompt.
+        try click(window.buttons["editor.add.close"])
+        try click(window.sheets.buttons["Discard"])
+        XCTAssertTrue(window.waitForNonExistence(timeout: 15))
+        XCTAssertTrue(HomeControls.waitForDeckCounts(app, new: 1, learning: 0, review: 0))
+        try click(page.buttons["home.deck.study"])
+        XCTAssertTrue(element(app, "review.session.reveal").waitForExistence(timeout: 20))
+        let reopened = try openEditCurrent(app, bundle: bundle, imageSize: imageSize, viaToolbar: true)
+        expectCounts(2, 1, in: reopened)
+        XCTAssertEqual(reopened.menuButtons["io.mode"].value as? String, choices[2])
+        capture(reopened, named: "image-occlusion-guess-all-reopened-one-card-synthetic")
+        try click(reopened.buttons["review.editCurrent.cancel"])
+    }
+
     func testNativeImageOcclusionAddAndEditPersistsDraggedMasks() throws {
         // Must precede launch, synthetic input, and all clipboard access.
         guard CardSwapTimingGate.hypervisorPresent() == true else {
