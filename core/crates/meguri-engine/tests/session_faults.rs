@@ -77,6 +77,82 @@ fn c11_failure_three_of_five_cancels_later_answers_and_restores_failed_head() {
     assert!(failed, "failure must reach the existing ordered core stream");
 }
 #[test]
+fn c11_usn_only_ack_after_acceptance_rejects_stale_card_and_allows_explicit_reanswer() {
+    use meguri_engine::{EngineError, session::SessionEvent};
+    use meguri_model::usn::Usn;
+    use meguri_storage::{Cell, RowKey, StampMode};
+
+    let h = Harness::new(2);
+    let (id, original) = h.start();
+    let card = original.items[0].card_id;
+    let read_card = || {
+        h.collection
+            .reader(ReaderRole::Query)
+            .unwrap()
+            .row_image(Table::Cards, &RowKey::Id(card.0))
+            .unwrap()
+            .unwrap()
+    };
+    let before = read_card();
+    let stream = h.engine.stream().subscribe();
+    let (entered, ready) = mpsc::sync_channel(1);
+    let (release, held) = mpsc::channel();
+    let ack = h.collection.submit(
+        OpSpec::new(catalog::SYNC_INCOMING_MERGE, OpSource::SyncIncoming)
+            .stamp(StampMode::Raw)
+            .declare_long_write(Duration::from_secs(3)),
+        move |ctx| {
+            entered.send(()).unwrap();
+            held.recv().unwrap();
+            // A sync acknowledgment changes only the USN, preserving mtime.
+            Ok(ctx.scope().mark_usn(Table::Cards, &[RowKey::Id(card.0)], Usn(7))?)
+        },
+    );
+    ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(h.collection.write_delay().is_some());
+    let optimistic = accepted(&h, id, original);
+    assert_ne!(optimistic.items[0].card_id, card);
+    assert_eq!(read_card(), before);
+    assert!(h.logs().is_empty());
+
+    // The writer cannot stamp/commit until Accepted has returned; the queued
+    // answer cannot apply until this real writer operation has committed.
+    release.send(()).unwrap();
+    assert_eq!(ack.wait().unwrap().value, 1);
+    h.settle();
+    let mut acknowledged = before;
+    acknowledged[Table::Cards.usn_column().unwrap()] = Cell::Integer(7);
+    assert_eq!(read_card(), acknowledged);
+    assert!(h.logs().is_empty(), "the stale answer must write no review log");
+
+    let mut failures = 0;
+    while let Some(event) = stream.try_recv() {
+        if let meguri_engine::EventKind::Extension(extension) = &event.kind
+            && let Some(SessionEvent::CommitFailed { session_id, card_id, error }) =
+                extension.as_any().downcast_ref()
+        {
+            assert_eq!(*session_id, id);
+            assert_eq!(*card_id, card);
+            assert!(
+                matches!(error, EngineError::Stale { table: Table::Cards, key } if *key == card.0.to_string()),
+                "unexpected commit failure: {error:?}"
+            );
+            failures += 1;
+        }
+    }
+    assert_eq!(failures, 1);
+    let fresh = h.review.head(id, 3).unwrap();
+    assert_eq!(fresh.items[0].card_id, card);
+    accepted(&h, id, fresh);
+    h.settle();
+    let logs = h.logs();
+    assert_eq!(logs.len(), 1, "only the explicit re-answer may commit");
+    let reader = h.collection.reader(ReaderRole::Query).unwrap();
+    let log = reader.row_image(Table::Revlog, &RowKey::Id(logs[0])).unwrap().unwrap();
+    assert_eq!(log[1], Cell::Integer(card.0));
+    assert_eq!(reader.card(card).unwrap().unwrap().reps, 1);
+}
+#[test]
 fn c15_pending_undo_behind_declared_write_never_inserts_revlog() {
     let h = Harness::new(5);
     let (id, head) = h.start();

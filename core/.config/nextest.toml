@@ -104,6 +104,11 @@ threads-required = "num-test-threads"
 filter = 'package(meguri-engine) and (binary(session_durability) or (binary(engine_it) and test(/^session_lifecycle::/)) or test(=c15_committed_undo_returns_restored_head_during_real_200ms_sync_incoming) or test(=c12_every_acceptance_is_observed_fullsynced_while_a_later_writer_is_held))'
 threads-required = "num-test-threads"
 
+# C11's writer readiness wait has a five-second limit.
+[[profile.default.overrides]]
+filter = 'package(meguri-engine) and binary(=session_faults) and test(=c11_usn_only_ack_after_acceptance_rejects_stale_card_and_allows_explicit_reanswer)'
+threads-required = "num-test-threads"
+
 # C8 runs four internal collection-owning threads across its complete session set.
 # Reserve the whole test runner because its real journal has a wall-clock durability bound.
 [[profile.default.overrides]]

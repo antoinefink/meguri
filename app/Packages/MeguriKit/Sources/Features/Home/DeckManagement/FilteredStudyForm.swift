@@ -352,7 +352,7 @@ public enum StudyCommandText {
 /// R4: recorded settings only; saved positive suggestions are not active state.
 struct ActiveCustomStudySection: View {
     let model: FilteredStudyModel
-    let deck: Int64
+    let page: ReviewCollection.DeckPageRefreshRequest
     let active: ActiveCustomStudy
     var body: some View {
         Section {
@@ -393,14 +393,14 @@ struct ActiveCustomStudySection: View {
     }
     private func controls(_ setting: FilteredStudyModel.ActiveSetting, id: String) -> some View {
         HStack {
-            Button { model.editActive(deck, setting: setting) } label: { Text("Edit", bundle: .module) }
+            Button { model.editActive(page, setting: setting, expected: active) } label: { Text("Edit", bundle: .module) }
                 .accessibilityLabel(Text(actionLabel(setting, clear: false), bundle: .module))
                 .accessibilityIdentifier("home.customStudy.active." + id + ".edit")
-            Button { model.clearActive(deck, setting: setting) } label: { Text("Clear", bundle: .module) }
+            Button { model.clearActive(page, setting: setting, expected: active) } label: { Text("Clear", bundle: .module) }
                 .accessibilityLabel(Text(actionLabel(setting, clear: true), bundle: .module))
                 .accessibilityIdentifier("home.customStudy.active." + id + ".clear")
         }
         .buttonStyle(.borderless)
-        .disabled(!model.canCustom(deck))
+        .disabled(!model.canCustom(page.deckID))
     }
 }

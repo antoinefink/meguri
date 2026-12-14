@@ -378,8 +378,20 @@ public struct HomeView: View {
         let empty = nothingDue(deck)
         return List {
             deckSummary(deck, empty: empty)
-            if let active = collection.filteredStudy.activeSettings(deck: deck.id), !active.isEmpty {
-                ActiveCustomStudySection(model: collection.filteredStudy, deck: deck.id, active: active)
+            if let request = collection.deckPageRefreshRequest, request.deckID == deck.id {
+                if let active = collection.filteredStudy.activeSettings(deck: deck.id), !active.isEmpty {
+                    ActiveCustomStudySection(model: collection.filteredStudy, page: request, active: active)
+                }
+                if collection.filteredStudy.activeReadFailed(deck: deck.id) {
+                    Section {
+                        Text("Couldn’t read study settings. Try again.", bundle: .module)
+                            .accessibilityIdentifier("home.customStudy.active.error")
+                        Button {
+                            Task { await collection.filteredStudy.readActive(request) }
+                        } label: { Text("Try Again", bundle: .module) }
+                        .accessibilityIdentifier("home.customStudy.active.retry")
+                    }
+                }
             }
             // A regular deck's Custom Study is its finished action and in the deck menu (N14.3).
             if collection.deck(deck.id)?.filtered == true {

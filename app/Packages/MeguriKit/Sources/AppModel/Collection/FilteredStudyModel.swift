@@ -14,28 +14,56 @@ public final class FilteredStudyModel {
     private var expectedActive: ActiveCustomStudy?
     private var pageActive: (request: ReviewCollection.DeckPageRefreshRequest, value: ActiveCustomStudy)?
 
+    private var activeReadFailure: ReviewCollection.DeckPageRefreshRequest?
+
+    // A read has its own identity: identical requests can overlap, or outlive invalidation.
+    @ObservationIgnored private var activeReadRevision: UInt64 = 0
+
     public func activeSettings(deck: Int64) -> ActiveCustomStudy? {
-        guard let owner, let pageActive, pageActive.request == owner.deckPageRefreshRequest,
-              pageActive.request.deckID == deck, isNormalSource(deck) else { return nil }
+        guard let owner, let pageActive, let request = owner.deckPageRefreshRequest,
+              pageActive.request.sharesPage(with: request),
+              request.deckID == deck, isNormalSource(deck) else { return nil }
         return pageActive.value
     }
+    public func activeReadFailed(deck: Int64) -> Bool {
+        guard let request = owner?.deckPageRefreshRequest, request.deckID == deck,
+              isNormalSource(deck) else { return false }
+        return activeReadFailure?.sharesPage(with: request) == true
+    }
     public func readActive(_ request: ReviewCollection.DeckPageRefreshRequest) async {
-        guard let owner, owner.deckPageRefreshRequest == request, isNormalSource(request.deckID) else { return }
-        let expected = owner.generation
+        guard !Task.isCancelled, let owner, owner.deckPageRefreshRequest == request,
+              isNormalSource(request.deckID) else { return }
+        activeReadRevision &+= 1
+        let read = activeReadRevision, expected = owner.generation
         do {
             let value = try await service.customDefaults(deck: request.deckID, generation: expected).active
-            guard owner.generation == expected, owner.deckPageRefreshRequest == request, !Task.isCancelled else { return }
+            guard read == activeReadRevision, owner.generation == expected,
+                  owner.deckPageRefreshRequest == request, isNormalSource(request.deckID),
+                  !Task.isCancelled else { return }
+            // A successful empty read also replaces the last verified display.
             pageActive = (request, value)
-        } catch { if owner.deckPageRefreshRequest == request { pageActive = nil } }
+            activeReadFailure = nil
+        } catch {
+            guard read == activeReadRevision, owner.generation == expected,
+                  owner.deckPageRefreshRequest == request, isNormalSource(request.deckID),
+                  !Task.isCancelled else { return }
+            if case BridgeError.cancelled = error { return }
+            // Retain the receipt as an expectation, with visible read failure and retry.
+            activeReadFailure = request
+        }
     }
-    public func editActive(_ deck: Int64, setting: ActiveSetting) {
-        guard let active = activeSettings(deck: deck), !active.isEmpty, canCustom(deck) else { return }
-        custom(deck)
-        editingSetting = setting; expectedActive = active
+    private func activeActionAllowed(_ page: ReviewCollection.DeckPageRefreshRequest, expected: ActiveCustomStudy) -> Bool {
+        guard let current = owner?.deckPageRefreshRequest, activeSettings(deck: page.deckID) != nil else { return false }
+        return page.sharesPage(with: current) && !expected.isEmpty && canCustom(page.deckID)
     }
-    public func clearActive(_ deck: Int64, setting: ActiveSetting) {
-        guard let active = activeSettings(deck: deck), !active.isEmpty else { return }
-        mutate(deck, empty: false, active: active, setting: setting)
+    public func editActive(_ page: ReviewCollection.DeckPageRefreshRequest, setting: ActiveSetting, expected: ActiveCustomStudy) {
+        guard activeActionAllowed(page, expected: expected) else { return }
+        custom(page.deckID)
+        editingSetting = setting; expectedActive = expected
+    }
+    public func clearActive(_ page: ReviewCollection.DeckPageRefreshRequest, setting: ActiveSetting, expected: ActiveCustomStudy) {
+        guard activeActionAllowed(page, expected: expected) else { return }
+        mutate(page.deckID, empty: false, active: expected, setting: setting)
     }
     public var definition = FilteredStudyModel.blankDefinition
     public var secondTerm = FilteredStudyTerm(search: "", limit: 20, order: 6)
@@ -338,7 +366,8 @@ public final class FilteredStudyModel {
     }
     private func studyChanged() {
         failure = .changed; loaded = false
-        expectedActive = nil; defaults = nil; pageActive = nil
+        expectedActive = nil; defaults = nil; pageActive = nil; activeReadFailure = nil
+        activeReadRevision &+= 1
     }
     private func publish(_ revision: UInt64) async {
         guard let owner, writeCommitted, current(revision), owner.foreground, !owner.resuming else { return }
@@ -450,7 +479,8 @@ public final class FilteredStudyModel {
         }
     }
     func invalidate() {
-        pageActive = nil; expectedActive = nil; editingSetting = nil
+        activeReadRevision &+= 1
+        pageActive = nil; activeReadFailure = nil; expectedActive = nil; editingSetting = nil
         revision &+= 1; loaded = false; failure = nil; savedDeck = nil; writeCommitted = false; emptyCandidate = nil; operationFailed = false
         committedMutationGeneration = nil; operationNeedsRefresh = false
         if let owner, route != nil, owner.navigation.sheet == route { owner.navigation.dismissSheet() }
