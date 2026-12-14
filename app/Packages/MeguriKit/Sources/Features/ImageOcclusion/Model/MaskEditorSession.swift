@@ -121,7 +121,9 @@ enum MaskAlignment: String, CaseIterable {
                 $0.data.unknownProperties.contains(Self.guessAllProperty)
             }
             // Editor metadata stays at the codec boundary, outside shape history.
-            for i in shapes.indices { shapes[i].data.unknownProperties.removeAll { $0 == Self.guessAllProperty } }
+            for i in shapes.indices where !shapes[i].isLabel && shapes[i].data.number > 0 {
+                shapes[i].data.unknownProperties.removeAll { $0 == Self.guessAllProperty }
+            }
             document = .init(shapes: shapes, mode: mode)
             isReadable = true
         } catch {
@@ -199,7 +201,9 @@ enum MaskAlignment: String, CaseIterable {
             }
             let shapes = value.shapes.map { shape in
                 var data = shape.data
-                data.unknownProperties.removeAll { $0 == Self.guessAllProperty }
+                if !shape.isLabel && data.number > 0 {
+                    data.unknownProperties.removeAll { $0 == Self.guessAllProperty }
+                }
                 if guessAll && !shape.isLabel && data.number > 0 {
                     // Retain the original property order so undo can reuse source bytes.
                     let position = data.sourceIndex.flatMap { index in

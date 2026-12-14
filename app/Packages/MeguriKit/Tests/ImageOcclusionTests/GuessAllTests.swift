@@ -89,6 +89,39 @@ import Testing
         }
     }
 
+    @Test(arguments: [0, 7])
+    func c0AndLabelMarkersStayOpaqueAcrossDrawingAndGuessAll(labelNumber: Int) throws {
+        let zero = "{{c0::image-occlusion:rect:left=.1:top=.1:width=.001:height=.1:meguriGuessAll=1:oi=1}}"
+        let label = "{{c\(labelNumber)::image-occlusion:text:left=.1:top=.1:text=label:meguriGuessAll=1:oi=1}}"
+        let source = " \t" + [field([7]), zero, label].joined(separator: "<BR/>\n") + " <br />\n"
+        let model = OcclusionDocumentTests().session(source, editing: true)
+        let original = model.document
+        let marker = OcclusionProperty(key: "meguriGuessAll", value: "1")
+        #expect(model.isReadable && model.mode == .hideAllGuessOne)
+        #expect(model.field == source && !model.isDirty && !model.canUndo)
+        #expect(original.shapes.count == 3)
+        #expect(original.shapes.dropFirst().allSatisfy { $0.data.unknownProperties == [marker] })
+
+        draw(model)
+        #expect(model.errorKey == nil && model.mode == .hideAllGuessOne && model.canUndo)
+        #expect(numbers(model) == [7, 0, UInt16(labelNumber), 1])
+        #expect(model.field.contains(zero) && model.field.contains(label))
+        #expect(try OcclusionCodec(field: model.field).shapes.count == 4)
+        model.undo()
+        #expect(model.document == original && model.field == source && !model.isDirty && !model.canUndo)
+
+        model.setMode(.hideAllGuessAll)
+        #expect(model.errorKey == nil && model.mode == .hideAllGuessAll && model.canUndo)
+        #expect(model.document.shapes == original.shapes)
+        #expect(model.field.contains(zero) && model.field.contains(label))
+        let encoded = try OcclusionCodec(field: model.field)
+        #expect(encoded.shapes.count == 3)
+        #expect(encoded.shapes.allSatisfy { $0.unknownProperties == [marker] })
+        #expect(OcclusionDocumentTests().session(model.field, editing: true).mode == .hideAllGuessAll)
+        model.undo()
+        #expect(model.document == original && model.field == source && !model.isDirty && !model.canUndo)
+    }
+
     @Test(arguments: ["width=.001:height=.1", "width=.2:height=.1:fill=transparent"])
     func ordinaryEditRefusesDroppedPartiallyMarkedImportedMasksAtomically(geometry: String) {
         let fragile = "{{c7::image-occlusion:rect:left=.1:top=.1:\(geometry):meguriGuessAll=1:oi=1}}"

@@ -835,7 +835,7 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
-    "docs/process/review-log/2026-12/14/image-occlusion-guess-all.md": "f76c2b26bc5743f0fa2c5d96d5a8ec7b99ba8b57562e86e293ea13d866b1f8da",
+    "docs/process/review-log/2026-12/14/image-occlusion-guess-all.md": "ce3459ed30464a2f1d9797ba611e41ffad93c19c7726751c39d2788001ea417d",
     "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Model/OcclusionShape.swift": "762deab5a10b8bdf72624637a7b0a87b4120690c485b568a7ed70468210bfbff",
     "core/crates/meguri-stats/src/parts/by_deck/layout_tests.rs":
         "5b9f5dac67ba969e92d76c313382240d9a939ecc44b4ba8202a718dedda0b9d6",
@@ -887,7 +887,7 @@ PUBLIC_ARTIFACTS = {
     "app/Packages/MeguriKit/Tests/AppModelTests/OcclusionNoteFlowTests.swift": "0e8f1a2fcd5f09e4edaf59e4f10fb5a77735c523b3c557b44037257e334adbe6",
     "app/Packages/MeguriCore/Tests/CoreBridgeTests/ImageSourceRequestTests.swift": "96c21a3630fef1265be0330880d5f0bb7f4a9de93c4e77c3b7b330279ffff8da",
     "app/Packages/MeguriKit/Tests/ImageOcclusionTests/MaskEditorCommandTests.swift": "f49d8e7bba4c269018b381bd67d868346b0cc0e01e2f9227fe4b9dac7e398761",
-    "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Model/MaskEditorSession.swift": "c44f329b465ba116f8f84152c689c99580d43196b4215a0b55b33cac8e666f13",
+    "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Model/MaskEditorSession.swift": "fd7807974149ad54cb7089fd25cec728e992934d1a2e29d43690ba6c2d455bc6",
     "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Canvas/MaskAppearance.swift": "305387de7825b84b44734164254ff42482f184a2a2ba3b5bcc54b35ff6639988",
     "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/AGENTS.md": "0a18dd5cafe468b6c92183a5c3dc4a4ee2a130071b3fbec1f203b2687dcf56c6",
     "app/Packages/MeguriKit/Tests/AppModelTests/BrowseInspectorTests.swift": "acda9b6dd067f25466761458379bee01de21573786cdb365e6b99152f9f477b7",

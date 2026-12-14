@@ -83,8 +83,13 @@ only public operational metadata. Verified SHA-256
   The reviewer also identified ordinary edits of a partially marked
   import. The same guard now covers that path
   (`cleanroom/20261214T095810Z-55119`).
-
-- The final 115 focused Swift tests passed (`swift-test/20261214T095951Z-57930`). The PR records the final build and VM receipts.
+- All 115 focused Swift tests passed (`swift-test/20261214T095951Z-57930`).
+  Both Mac workflows passed in `ui-test/20261214T095812Z-55473` and
+  again in `ui-test/20261214T100255Z-64061`.
+- The final reviewer found that editor markers on unnumbered shapes or
+  labels could disappear when editing a partially marked import at
+  `3a3a4cbff`. Revision `cleanroom/20261214T100802Z-69036` leaves those
+  properties untouched. The PR records the final test and build receipts.
 
 ## Whole-file privacy checks
 
@@ -100,7 +105,7 @@ the exact entries in `PUBLIC_ARTIFACTS`.
 | `OcclusionNoteFlowTests.swift` | `0e8f1a2fcd5f09e4edaf59e4f10fb5a77735c523b3c557b44037257e334adbe6` |
 | `FieldEditorHost.swift` | `24eea8d892fadf7c65ab6bfbea75f67f6c0d90f71175cb2c5b0f43c3ceb853cd` |
 | `MaskCanvas.swift` | `d90dc091551d3d33f278f12953cdb5124b0e6e01b0d56b354a436175fd9930e1` |
-| `MaskEditorSession.swift` | `c44f329b465ba116f8f84152c689c99580d43196b4215a0b55b33cac8e666f13` |
+| `MaskEditorSession.swift` | `fd7807974149ad54cb7089fd25cec728e992934d1a2e29d43690ba6c2d455bc6` |
 | `OcclusionShape.swift` | `762deab5a10b8bdf72624637a7b0a87b4120690c485b568a7ed70468210bfbff` |
 
 Earlier reviewed versions in this branch used the following SHA-256 values.
@@ -113,6 +118,7 @@ Earlier reviewed versions in this branch used the following SHA-256 values.
 | MaskEditorSession.swift | `267351200f591488a7119f65b7f1ce9b0d2b03b94ad753d5edb6d81ef08a14f1` |
 | MaskEditorSession.swift | `792dbc4139eacfc47bd41b0f6287e40dbb951f5d4e31b98df20ad3fcb058aaf0` |
 | MaskEditorSession.swift | `58079e0254487c60244f71870c088f13ce5108da896cdb0c338410e5992a3339` |
+| MaskEditorSession.swift | `c44f329b465ba116f8f84152c689c99580d43196b4215a0b55b33cac8e666f13` |
 
 GitHub Actions covers similarity, provenance and Linux checks on the PR.
 The inherited integration gate remains open. This unit awaits its batch gate.
