@@ -391,6 +391,7 @@
         // Selection text wins over bitmap previews. Most formatted selections
         // need neither fetching their HTML nor building an inert DOM tree.
         const plain = text.trim();
+        if (bitmap && !plain) return "image";
         if (plain && !urls.includes(plain) && !/^[a-z][a-z\d+.-]*:\S+$/i.test(plain)) return null;
         const html = data.getData("text/html");
         return html && html.length <= 1048576 && copyImageHTML(html, urls, text) ? "image" : null;

@@ -933,7 +933,7 @@ PUBLIC_ARTIFACTS = {
     'app/Packages/MeguriKit/Tests/AppModelTests/BackupCancellationTests.swift':
         'a90f805688786a5a342c98ec3f16663ee81c4c38818c0046647a1e1d14661420',
     'app/Packages/MeguriKit/Tests/AppModelTests/BrowseFieldEditingTests.swift':
-        '6787a3c32ee277794212386ab783d0aba9e401764770805cc4c148272176bb80',
+        'dd3f8bf58381917ba8addccf601cf8d6fdcfa4769c64f09d08f7b4861e544125',
     'app/MeguriUITests/ReviewEditorRegressionMacUITests.swift':
         '6a57ac54396d71d2ae0c86abe197f2c72f393b1ea4463ce69481c560d0256728',
     'app/Packages/MeguriKit/Tests/AppModelTests/BrowseInspectorCoreTests.swift':

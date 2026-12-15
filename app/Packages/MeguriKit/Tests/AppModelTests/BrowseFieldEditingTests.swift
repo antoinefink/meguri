@@ -411,7 +411,7 @@ import AppKit
     }
 
     #if os(macOS)
-    @Test(arguments: ["png", "tiff", "corrupt-png-tiff", "file", "html", "html-alt", "archive", "url", "file-data", "html-url-data", "url-data"])
+    @Test(arguments: ["png", "tiff", "corrupt-png-tiff", "file", "html", "html-alt", "archive", "url", "file-data", "html-url-data", "url-data", "bitmap-html-data", "bitmap-html-whitespace-data"])
     func picturePasteImportsAtTheCaretAndKeepsMediaBytes(_ representation: String) async throws {
         let type: NSPasteboard.PasteboardType = representation.hasPrefix("file") ? .fileURL : representation == "tiff" ? .tiff : .png
         let host = try Self.host("<b>abcd</b>")
@@ -452,17 +452,26 @@ import AppKit
         // Exercise the runtime's real paste listener with a private native
         // pasteboard. The VM UI test supplies native Cmd-V as well.
         if representation.hasSuffix("-data") {
+            let bitmapHTML = representation.hasPrefix("bitmap-html")
             _ = try await host.webView.callAsyncJavaScript("""
                 const root = testFieldRoots.find(root => root.host.isConnected), rich = root.querySelector('meguri-field-content');
                 const selection = root.getSelection ? root.getSelection() : document.getSelection();
                 rich.focus(); selection.setBaseAndExtent(rich.querySelector('b').firstChild, 2, rich.querySelector('b').firstChild, 2);
-                const data = new DataTransfer(); data.setData('text/plain', url); data.setData('text/uri-list', url);
+                const data = new DataTransfer(); data.setData('text/plain', url);
+                if (!bitmapHTML) data.setData('text/uri-list', url);
                 if (html) data.setData('text/html', html);
                 if (bitmap) data.items.add(new File(['synthetic'], 'image.png', {type:'image/png'}));
+                if (bitmapHTML) {
+                    const getData = data.getData.bind(data);
+                    data.getData = type => {
+                        if (type === 'text/html') throw new Error('Bitmap paste unnecessarily fetched HTML');
+                        return getData(type);
+                    };
+                }
                 rich.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData:data}));
-                """, arguments: ["url": type == .fileURL ? source.absoluteString : remote,
-                                  "bitmap": representation == "url-data",
-                                  "html": representation == "html-url-data" ? "<img src='\(remote)' alt='3 > 2'>" : ""], contentWorld: Self.world)
+                """, arguments: ["url": bitmapHTML ? (representation == "bitmap-html-whitespace-data" ? " \t\n" : "") : type == .fileURL ? source.absoluteString : remote,
+                                  "bitmap": bitmapHTML || representation == "url-data", "bitmapHTML": bitmapHTML,
+                                  "html": bitmapHTML ? "<table><tr><td>Ancillary HTML</td></tr></table>" : representation == "html-url-data" ? "<img src='\(remote)' alt='3 > 2'>" : ""], contentWorld: Self.world)
         } else {
             try await Self.edit(host, "select(rich.querySelector('b').firstChild, 2); rich.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true}));")
         }
