@@ -860,7 +860,8 @@ public final class FieldEditorHost: NSObject, WKNavigationDelegate, AddNoteField
                     }
                 }
                 try await requirePictureTarget(ord: ord, request: request, load: expected)
-                _ = try await call(["type": "finishPicturePaste", "loadId": expected, "ord": ord, "request": request, "html": html], load: expected)
+                _ = try await call(["type": "finishPicturePaste", "loadId": expected, "ord": ord, "request": request,
+                    "html": html, "noSource": sources.isEmpty && !snapshot.urls.contains(where: \.isFileURL)], load: expected)
             } catch {
                 // A hold, reload, later edit or retired owner invalidates the
                 // request. Never clear a newer paste's state or restore its caret.

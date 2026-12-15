@@ -53,7 +53,7 @@ import AppKit
         #expect(host.draft.values[ord] == pasted)
     }
 
-    @Test(arguments: ["literal", "spacing", "lines", "trim", "empty"])
+    @Test(arguments: ["literal", "spacing", "edgeNBSP", "lines", "trim", "empty"])
     func plainPasteUsesP13StripRules(_ example: String) async throws {
         let text: String, expected: String
         switch example {
@@ -61,6 +61,7 @@ import AppKit
             text = "<img src=x onerror=alert(1)> & \"hi\" 'bye' https://example.invalid/a.png"
             expected = "&lt;img src=x onerror=alert(1)&gt; &amp; \"hi\" 'bye' https://example.invalid/a.png"
         case "spacing": text = "  x\ta   b\u{00a0}c\u{3000}d"; expected = "&nbsp; x&nbsp;&nbsp;&nbsp; a&nbsp;&nbsp; b&nbsp;c\u{3000}d"
+        case "edgeNBSP": text = " \u{00a0}x\u{00a0} "; expected = "&nbsp;x&nbsp;"
         case "lines": text = "a\r\nb\n\nc\n"; expected = "a\n<br>b<br><br>c<br>"
         case "trim": text = " x "; expected = "x"
         default: text = " "; expected = ""
@@ -78,6 +79,32 @@ import AppKit
         try await host.flush(hold: false)
         #expect(host.draft.values == [expected, "other field"])
         #expect(host.draft.hasChanges == !expected.isEmpty)
+    }
+
+    @Test func pasteEndingInNewlineKeepsTypingCaretHistoryAndReload() async throws {
+        let host = try Self.host("ab")
+        defer { host.shutDown() }
+        try await host.start()
+        try await Self.edit(host, """
+            select(rich.firstChild, 2); paste('P\\n');
+            rich.dispatchEvent(new InputEvent('beforeinput', {bubbles:true, cancelable:true, inputType:'insertText', data:'!'}));
+            document.execCommand('insertText', false, '!');
+            """)
+        try await host.flush(hold: false)
+        let saved = host.draft.values[0]
+        #expect(saved == "abP<br>!")
+        for (command, expected) in [("undo", "abP<br>"), ("undo", "ab"), ("redo", "abP<br>")] {
+            _ = try await host.webView.callAsyncJavaScript(
+                "return await meguriEditorRuntime.receive({type:command, loadId:1, ord:0});",
+                arguments: ["command": command], contentWorld: Self.world)
+            try await host.flush(hold: false)
+            #expect(host.draft.values[0] == expected)
+        }
+        let reopened = try Self.host(saved)
+        defer { reopened.shutDown() }
+        try await reopened.start()
+        try await reopened.flush(hold: true)
+        #expect(reopened.draft.values[0] == saved)
     }
 
     @Test func sourcePasteIsVerbatimAtSelectionAndHeldPasteDoesNothing() async throws {
@@ -101,6 +128,14 @@ import AppKit
             """)
         try await host.flush(hold: false)
         #expect(host.draft.values[0] == "a<i>&amp;</i>\n!d")
+        for (command, expected) in [("undo", "a<i>&amp;</i>\nd"), ("undo", "abcd"),
+                                    ("redo", "a<i>&amp;</i>\nd"), ("redo", "a<i>&amp;</i>\n!d")] {
+            _ = try await host.webView.callAsyncJavaScript(
+                "return await meguriEditorRuntime.receive({type:command, loadId:1, ord:0});",
+                arguments: ["command": command], contentWorld: Self.world)
+            try await host.flush(hold: false)
+            #expect(host.draft.values[0] == expected)
+        }
         try await host.flush(hold: true)
         try await Self.edit(host, """
             const source = root.host.closest('section').querySelector('textarea');
@@ -464,6 +499,71 @@ import AppKit
         try await reopened.start()
         try await reopened.flush(hold: true)
         #expect(reopened.draft.values[0] == saved)
+    }
+
+    @Test func formattedSelectionWinsOverItsBitmapPreview() async throws {
+        let host = try Self.host("abcd")
+        defer { host.shutDown() }
+        try await host.start()
+        let board = NSPasteboard(name: .init(UUID().uuidString))
+        defer { board.clearContents() }
+        host.picturePasteboard = board
+        board.setData(try Self.bitmap(.png), forType: .png)
+        board.setString("<table><tr><td>Selected text</td></tr></table>", forType: .html)
+        board.setString("Selected text", forType: .string)
+        try await Self.edit(host, """
+            select(rich.firstChild, 1, 3);
+            const data = new DataTransfer();
+            data.setData('text/plain', 'Selected text');
+            data.setData('text/html', '<table><tr><td>Selected text</td></tr></table>');
+            data.items.add(new File(['preview'], 'image.png', {type:'image/png'}));
+            const getData = data.getData.bind(data);
+            data.getData = type => {
+                if (type === 'text/html') throw new Error('Selection unnecessarily fetched HTML');
+                return getData(type);
+            };
+            rich.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData:data}));
+            """)
+        try await host.flush(hold: false)
+        #expect(host.draft.values[0] == "aSelected textd")
+        #expect(host.picturePasteCompletion == nil)
+    }
+
+    @Test(arguments: ["missing", "corrupt", "local", "stale"])
+    func copyImageAlternateFallsBackOnlyWithoutANativeSource(_ representation: String) async throws {
+        let host = try Self.host("<b>abcd</b>")
+        defer { host.shutDown() }
+        try await host.start()
+        let board = NSPasteboard(name: .init(UUID().uuidString))
+        defer { board.clearContents() }
+        host.picturePasteboard = board
+        let url = "https://example.invalid/image.png?x=1&y=2"
+        let html = "<a href='\(url)'><img src='\(url)'></a>"
+        let text = representation == "local" ? "note.txt" : url
+        board.setString(html, forType: .html)
+        board.setString(url, forType: .URL)
+        board.setString(text, forType: .string)
+        if representation == "corrupt" { board.setData(Data([0, 1, 2]), forType: .png) }
+        if representation == "local" { board.setString("file:///unreadable/note.txt", forType: .fileURL) }
+        try await Self.edit(host, """
+            select(rich.querySelector('b').firstChild, 2);
+            const data = new DataTransfer(); data.setData('text/plain', '\(text)'); data.setData('text/html', "\(html)");
+            if ('\(representation)' === 'local') data.setData('text/uri-list', 'file:///unreadable/note.txt');
+            rich.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData:data}));
+            if ('\(representation)' === 'stale') {
+                rich.dispatchEvent(new InputEvent('beforeinput', {bubbles:true, cancelable:true, inputType:'insertText', data:'X'}));
+                document.execCommand('insertText', false, 'X');
+            }
+            select(rich.querySelector('b').firstChild, 0);
+            """)
+        for _ in 0..<300 where host.picturePasteCompletion == nil { try await Task.sleep(for: .milliseconds(10)) }
+        await (try #require(host.picturePasteCompletion)).value
+        try await host.flush(hold: false)
+        #expect(host.draft.values[0] == (representation == "missing"
+            ? "<b>abhttps://example.invalid/image.png?x=1&amp;y=2cd</b>"
+            : representation == "stale" ? "<b>abXcd</b>" : "<b>abcd</b>"))
+        #expect(host.pictureFailures.count == (representation == "corrupt" ? 1 : 0))
+        #expect(host.draft.values[1] == "other field")
     }
 
     @Test(arguments: ["field", "note", "held", "source", "setField", "typing", "textPaste"])

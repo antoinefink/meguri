@@ -382,23 +382,27 @@
     }
     function pictureClipboard(data, text) {
         const types = [...data.types];
-        if (data.files.length || types.includes("Files") ||
-            types.some(type => type.startsWith("image/") || type === "public.file-url")) return true;
-        const urls = data.getData("text/uri-list").split(/\r?\n/).filter(url => url && !url.startsWith("#"));
-        if (urls.some(url => /^file:/i.test(url))) return true;
-        const html = data.getData("text/html");
+        const urls = types.includes("text/uri-list")
+            ? data.getData("text/uri-list").split(/\r?\n/).filter(url => url && !url.startsWith("#")) : [];
+        if (types.includes("public.file-url") || urls.some(url => /^file:/i.test(url))) return "file";
+        const bitmap = data.files.length || types.includes("Files") || types.some(type => type.startsWith("image/"));
+        if (!types.includes("text/html")) return bitmap ? "image" : null;
         // Copy Image can offer its URL as alternate text alongside HTML.
-        // Ordinary formatted selections use their plain representation below.
-        return !!html && html.length <= 1048576 && copyImageHTML(html, urls, text);
+        // Selection text wins over bitmap previews. Most formatted selections
+        // need neither fetching their HTML nor building an inert DOM tree.
+        const plain = text.trim();
+        if (plain && !urls.includes(plain) && !/^[a-z][a-z\d+.-]*:\S+$/i.test(plain)) return null;
+        const html = data.getData("text/html");
+        return html && html.length <= 1048576 && copyImageHTML(html, urls, text) ? "image" : null;
     }
     function plainPasteHTML(text) {
-        // P13 strip: LF becomes BR; CR is normalized by the inert HTML parse.
+        // P13 strip: LF becomes BR; remaining CR becomes LF as in HTML parsing.
         // Escape before making whitespace markup, so literal HTML stays text.
-        const html = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
             .replace(/"/g, "&quot;").replace(/'/g, "&#39;").replace(/\t/g, "    ")
+            .replace(/\u00a0/g, "&nbsp;")
             .replace(/ {2,}/g, spaces => "&nbsp;".repeat(spaces.length - 1) + " ")
-            .split("\n").join("<br>");
-        return serialized(parse(html), false).trim();
+            .split("\n").join("<br>").replace(/\r/g, "\n").trim();
     }
     function pasteText(field, text) {
         if (field.mode === "rich") return insert(field, plainPasteHTML(text), range(field));
@@ -456,15 +460,16 @@
             if (held || field.hidden || field.collapsed) return;
             fields.forEach(cancelPicture);
             const data = event.clipboardData, mac = document.documentElement.classList.contains("mac");
+            let text = "", picture = null;
             if (data && [...data.types].includes("text/plain")) {
-                const text = data.getData("text/plain");
-                if (field.mode === "html" || !mac || !pictureClipboard(data, text)) {
+                text = data.getData("text/plain");
+                if (field.mode === "html" || !mac || !(picture = pictureClipboard(data, text))) {
                     pasteText(field, text); return;
                 }
             }
             if (field.mode !== "rich" || !mac) return;
             const request = ++pictureID;
-            field.picture = {request, caret: range(field)};
+            field.picture = {request, caret: range(field), text: picture === "image" && !/^\s*file:/i.test(text) ? text : ""};
             field.rich.setAttribute("aria-busy", "true");
             void emit("pastePicture", {ord: field.ord, request}).catch(() => {
                 if (field.picture?.request === request) cancelPicture(field);
@@ -905,16 +910,18 @@
             return {copyImage: copyImageHTML(message.html, message.urls)};
         }
         case "finishPicturePaste": {
-            keys(message, ["type", "loadId", "ord", "request", "html"]);
-            if (!field || !Number.isSafeInteger(message.request) || typeof message.html !== "string") throw new Error("Invalid picture result");
+            keys(message, ["type", "loadId", "ord", "request", "html", "noSource"]);
+            if (!field || !Number.isSafeInteger(message.request) || typeof message.html !== "string" ||
+                typeof message.noSource !== "boolean") throw new Error("Invalid picture result");
             const picture = field.picture;
             if (picture?.request !== message.request) return {changed: false};
             cancelPicture(field);
-            if (held || field.hidden || field.collapsed || field.mode !== "rich" || !message.html) return {changed: false};
+            const html = message.html || (message.noSource ? plainPasteHTML(picture.text) : "");
+            if (held || field.hidden || field.collapsed || field.mode !== "rich" || !html) return {changed: false};
             // P25: restore the recorded field and selection, even after the
             // user focused another field while its file was being imported.
             field.caret = picture.caret; focus(field);
-            return {changed: insert(field, message.html, picture.caret)};
+            return {changed: insert(field, html, picture.caret)};
         }
         case "picturePasteCurrent":
             keys(message, ["type", "loadId", "ord", "request"]);
