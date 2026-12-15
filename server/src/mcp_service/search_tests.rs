@@ -80,6 +80,39 @@ async fn warm(bridge: &McpService, f: &Fixture) {
     assert_eq!(f.service.mcp_search_cache.test_is_building(), Some(false));
 }
 
+#[tokio::test]
+async fn metadata_only_searches_do_not_schedule_or_start_derived_builds() {
+    for relevant in [SearchInput {tag:Some("strasse".into()),..Default::default()},
+        SearchInput {query:Some("[a.b]".into()),..Default::default()},
+        SearchInput {deck_id:Some("2".into()),..Default::default()}] {
+        let f=Fixture::new(false).await;sparse(&f);
+        let bridge=McpService::new(f.service.clone());
+        let observed=Arc::new(Mutex::new(Vec::new()));
+        let events=observed.clone();
+        let (send,done)=oneshot::channel();let send=Mutex::new(Some(send));
+        f.service.mcp_search_cache.test_probe(Arc::new(move |boundary| {
+            events.lock().unwrap().push(boundary);
+            if boundary==BuildBoundary::Completed {
+                if let Some(send)=send.lock().unwrap().take() {let _=send.send(());}
+            }
+        }));
+        for input in [SearchInput::default(),
+            SearchInput {added_since:Some("1970-01-01T00:00:01Z".into()),..Default::default()},
+            SearchInput {edited_before:Some("9999-12-31T23:59:59Z".into()),..Default::default()},
+            SearchInput {note_type_id:Some("10".into()),..Default::default()}] {
+            search(&bridge,&f,input).await.unwrap();
+            // A queued reservation keeps flight set; a started or finished
+            // worker records Scanning. Neither may occur for these searches.
+            assert_eq!(f.service.mcp_search_cache.test_is_building(),Some(false));
+            assert!(observed.lock().unwrap().is_empty());
+        }
+        cold_search(&bridge,&f,relevant).await;
+        finished(done).await;
+        assert_eq!(f.service.mcp_search_cache.test_is_building(),Some(false));
+        assert!(*observed.lock().unwrap()==[BuildBoundary::Scanning,BuildBoundary::Completed]);
+    }
+}
+
 // The same native wire path/framing as the loopback protocol fixtures, with
 // generated rows encoded using the repository's native record types.
 struct Native {

@@ -33,9 +33,9 @@ impl ValidationError {
             Self::HeaderMismatch => "Make the MCP protocol, method and tool headers agree with the request metadata.",
             Self::Method => "Use a supported MCP method. To list tools, call tools/list.",
             Self::Arguments => "Use the tool's published argument names and types. Omit optional values instead of sending null.",
-            Self::ExactIdCombination => "Use note_id alone, without filters, limit or cursor.",
+            Self::ExactIdCombination => "Use note_id alone, without other filters, order, limit or cursor.",
             Self::Page => "Use a limit from 1 to 50 and a cursor within the published size limit.",
-            Self::Search => "Use positive decimal string IDs, search text within the published size limits, and RFC 3339 timestamps with seconds and an offset. Each since must be earlier than its before.",
+            Self::Search => "Use positive decimal string IDs, bounded search text, RFC 3339 timestamps with seconds and an offset, and order oldest_first or newest_first. Each since must be earlier than its before.",
             Self::CatalogKind => "Use kind all, deck or note_type, or omit kind.",
             Self::Create => "Provide deck_id and note_type_id as positive decimal strings, with fields and tags within the published limits.",
             Self::Edit => "Provide note_id as a positive decimal string. Use the revision returned for that note. Keep fields and tags within the published limits.",
@@ -157,6 +157,9 @@ fn page(limit: Option<u32>, cursor: &Option<String>) -> bool {
 /// The byte-level preflight must run first: a Value cannot retain duplicate keys.
 pub fn parse(name: &str, arguments: Map<String, Value>) -> Result<ToolCall, ValidationError> {
     use ValidationError as V;
+    if name=="search_notes" && arguments.get("order").is_some_and(|v| !matches!(v.as_str(), Some("oldest_first" | "newest_first"))) {
+        return Err(V::Search);
+    }
     // Optional does not admit explicit null: published schemas require real values.
     if arguments.values().any(Value::is_null) { return Err(V::Arguments); }
     let value = Value::Object(arguments);

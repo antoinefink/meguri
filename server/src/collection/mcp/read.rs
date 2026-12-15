@@ -134,8 +134,12 @@ impl MetadataFilter {
     }
     fn candidate(self, c: &Connection, id: i64) -> Result<bool> {
         if self.note_type.is_none() && self.since.is_none() && self.before.is_none() { return Ok(true); }
-        let (mid,modified) = c.query_row("SELECT mid,mod FROM notes WHERE id=?1",[id],|r|
-            Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).map_err(sql_error)?;
+        let (mid,modified) = c.query_row("SELECT CASE WHEN typeof(mid)='integer' THEN mid END,
+            CASE WHEN typeof(mod)='integer' THEN mod END FROM notes WHERE id=?1",[id],|r|
+            Ok((r.get::<_,Option<i64>>(0)?,r.get::<_,Option<i64>>(1)?))).map_err(sql_error)?;
+        let (Some(mid),Some(modified)) = (mid,modified) else {
+            return Err(unsupported().with_mcp_detail(Detail::SqliteAccess));
+        };
         Ok(self.matches(mid,modified))
     }
 }
@@ -248,7 +252,7 @@ impl Backend {
         let after = page.as_ref().map_or(match order { SearchOrder::OldestFirst=>window.lower, SearchOrder::NewestFirst=>window.upper },|p|p.after);
         if page.is_some() { window.advance(after,order); }
         self.transaction_with_deck_budget(path,a,false,deck_id.is_some(),|c,budget| {
-            let index = index(c);
+            let index = if deck_id.is_some() || tag.is_some() || query.is_some() { index(c) } else { None };
             // Even an empty scoped posting must not bypass legacy sibling
             // validation. On failure let the original global cursor reach its
             // next note and return the authoritative sibling error (or exhaust).
@@ -315,7 +319,12 @@ impl Backend {
                     if result.notes.len() == limit { break; }
                 }
                 let more = match &scoped {
-                    Some(ids) => ids.iter().any(|id|order.beyond(*id,position)),
+                    // Derived postings ascend; cold SQL is already in visit
+                    // order. Check only the last ID in visit order.
+                    Some(ids) => match (indexed.is_some(),order) {
+                        (true,SearchOrder::NewestFirst) => ids.first(),
+                        _ => ids.last(),
+                    }.is_some_and(|id|order.beyond(*id,position)),
                     None => c.query_row(&format!("SELECT id FROM notes WHERE id>?1 AND id<=?2 ORDER BY id {} LIMIT 1",order.sql()),
                         params![remaining.lower,remaining.upper],|r|r.get::<_,i64>(0)).optional().map_err(sql_error)?.is_some(),
                 };
@@ -350,7 +359,9 @@ impl Backend {
                AND octet_length(flds)+octet_length(tags)<=?2
                AND coalesce(octet_length(guid),0)+coalesce(octet_length(tags),0)+coalesce(octet_length(flds),0)+coalesce(octet_length(sfld),0)+coalesce(octet_length(data),0)<=?3
                THEN tags END,
-             typeof(mid)='integer', typeof(mod)='integer', mid, mod
+             typeof(mid)='integer', typeof(mod)='integer',
+             CASE WHEN typeof(mid)='integer' THEN mid END,
+             CASE WHEN typeof(mod)='integer' THEN mod END
              FROM notes WHERE id>?1 AND id<=?5 ORDER BY id {} LIMIT ?4",order.sql())).map_err(sql_error)?;
         let mut rows = q.query(params![window.lower,MAX_RECORD_BYTES as i64,MAX_OBJECT_BYTES as i64,
             scan.candidates.max(1).saturating_add(1) as i64,window.upper,text_needed,metadata.note_type,metadata.since,metadata.before]).map_err(sql_error)?;
@@ -369,15 +380,19 @@ impl Backend {
             let bytes = usize::try_from(row.get::<_,i64>(2).map_err(sql_error)?).map_err(|_|too_large())?;
             if raw>MAX_OBJECT_BYTES { return Err(too_large()); }
             let id = row.get(0).map_err(sql_error)?;
-            if !row.get::<_,bool>(5).map_err(sql_error)? || !row.get::<_,bool>(6).map_err(sql_error)? {
-                return Err(unsupported().with_mcp_detail(Detail::SqliteAccess));
-            }
-            let matches_metadata = metadata.matches(row.get(7).map_err(sql_error)?,row.get(8).map_err(sql_error)?);
+            let mid: Option<i64> = row.get(7).map_err(sql_error)?;
+            let modified: Option<i64> = row.get(8).map_err(sql_error)?;
+            let matches_metadata = mid.zip(modified).is_some_and(|(m,t)|metadata.matches(m,t));
             let text_bytes = if text_needed && matches_metadata {bytes} else {0};
             if text_needed && matches_metadata && bytes>MAX_RECORD_BYTES { return Err(too_large()); }
-            if count>0 && work.saturating_add(text_bytes)>scan.bytes {
+            // A saturated text budget stops before examining this row, even
+            // when its invalid metadata prevents charging any further bytes.
+            if count>0 && text_needed && (work>=scan.bytes || work.saturating_add(text_bytes)>scan.bytes) {
                 result.scan_incomplete = true;
                 return Ok((result,position,true));
+            }
+            if !row.get::<_,bool>(5).map_err(sql_error)? || !row.get::<_,bool>(6).map_err(sql_error)? {
+                return Err(unsupported().with_mcp_detail(Detail::SqliteAccess));
             }
             count += 1;
             work += text_bytes;
