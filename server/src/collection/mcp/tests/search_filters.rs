@@ -313,6 +313,10 @@ fn streamed_byte_stop_defers_noninteger_metadata_until_the_next_page() {
         let error=f.backend.test_search_notes_with_scan_limits(&f.path,&f.access,
             SearchInput {cursor:Some(cursor),..request.clone()},limits).unwrap_err();
         assert_eq!((error.code,error.mcp_detail),("unsupported_collection",Some(Detail::SqliteAccess)));
+        // A partly used budget that the invalid row would exceed also stops first.
+        let partial=f.backend.test_search_notes_with_scan_limits(&f.path,&f.access,request.clone(),
+            read::ScanLimits {bytes:bytes+1,..limits}).unwrap();
+        assert_eq!(ids(&partial),["1000"]);assert!(partial.scan_incomplete);
         // With spare work capacity the same row is examined on the first page.
         let error=f.backend.test_search_notes_with_scan_limits(&f.path,&f.access,request,
             read::ScanLimits {bytes:usize::MAX,..limits}).unwrap_err();

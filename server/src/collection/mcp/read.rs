@@ -383,7 +383,9 @@ impl Backend {
             let mid: Option<i64> = row.get(7).map_err(sql_error)?;
             let modified: Option<i64> = row.get(8).map_err(sql_error)?;
             let matches_metadata = mid.zip(modified).is_some_and(|(m,t)|metadata.matches(m,t));
-            let text_bytes = if text_needed && matches_metadata {bytes} else {0};
+            // A row with an invalid stored type is charged like a match, so a
+            // partly used byte budget still ends the page before its error.
+            let text_bytes = if text_needed && (matches_metadata || mid.is_none() || modified.is_none()) {bytes} else {0};
             if text_needed && matches_metadata && bytes>MAX_RECORD_BYTES { return Err(too_large()); }
             // A saturated text budget stops before examining this row, even
             // when its invalid metadata prevents charging any further bytes.

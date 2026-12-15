@@ -837,9 +837,11 @@ async fn upload_discovery_and_results_include_the_transfer_credential_once() {
 #[test]
 fn search_filter_inputs_and_descriptor_publish_optional_dates_types_and_order() {
     let parse=|v:Value|inputs::parse("search_notes",v.as_object().unwrap().clone());
-    for order in [json!("reverse"),json!(1),json!(true),json!([]),json!({}),json!(null)] {
+    for order in [json!("reverse"),json!(1),json!(true),json!([]),json!({})] {
         assert_eq!(parse(json!({"order":order})).unwrap_err(),ValidationError::Search);
     }
+    assert_eq!(parse(json!({"order":null})).unwrap_err(),ValidationError::Arguments);
+    assert_eq!(parse(json!({"note_id":"1","order":"reverse"})).unwrap_err(),ValidationError::ExactIdCombination);
     assert_eq!(ValidationError::ExactIdCombination.message(),"Use note_id alone, without other filters, order, limit or cursor.");
     for order in ["oldest_first","newest_first"] {assert!(ValidationError::Search.message().contains(order));}
     for input in [json!({}),json!({"order":"newest_first","limit":10}),json!({"note_type_id":"10"}),

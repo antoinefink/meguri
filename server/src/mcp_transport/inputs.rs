@@ -157,11 +157,11 @@ fn page(limit: Option<u32>, cursor: &Option<String>) -> bool {
 /// The byte-level preflight must run first: a Value cannot retain duplicate keys.
 pub fn parse(name: &str, arguments: Map<String, Value>) -> Result<ToolCall, ValidationError> {
     use ValidationError as V;
-    if name=="search_notes" && arguments.get("order").is_some_and(|v| !matches!(v.as_str(), Some("oldest_first" | "newest_first"))) {
-        return Err(V::Search);
-    }
     // Optional does not admit explicit null: published schemas require real values.
     if arguments.values().any(Value::is_null) { return Err(V::Arguments); }
+    if name=="search_notes" && arguments.get("order").is_some_and(|v| !matches!(v.as_str(), Some("oldest_first" | "newest_first"))) {
+        return Err(if arguments.contains_key("note_id") { V::ExactIdCombination } else { V::Search });
+    }
     let value = Value::Object(arguments);
     let call = match name {
         "search_notes" => {
