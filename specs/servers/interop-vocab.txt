@@ -593,3 +593,12 @@ remaining_local_points
 remote_points
 backup_storage_permanent
 backup_storage_unavailable
+note_type_id
+added_since
+added_before
+edited_since
+edited_before
+oldest_first
+newest_first
+added_at
+edited_at
