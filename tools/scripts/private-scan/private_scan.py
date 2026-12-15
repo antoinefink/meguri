@@ -933,7 +933,9 @@ PUBLIC_ARTIFACTS = {
     'app/Packages/MeguriKit/Tests/AppModelTests/BackupCancellationTests.swift':
         'a90f805688786a5a342c98ec3f16663ee81c4c38818c0046647a1e1d14661420',
     'app/Packages/MeguriKit/Tests/AppModelTests/BrowseFieldEditingTests.swift':
-        '404bf6becef924f30c15e86eee7fa80dce45010afff0a99de45f794a0127015f',
+        'dd3f8bf58381917ba8addccf601cf8d6fdcfa4769c64f09d08f7b4861e544125',
+    'app/MeguriUITests/ReviewEditorRegressionMacUITests.swift':
+        '6a57ac54396d71d2ae0c86abe197f2c72f393b1ea4463ce69481c560d0256728',
     'app/Packages/MeguriKit/Tests/AppModelTests/BrowseInspectorCoreTests.swift':
         '2ce95ae66faf33cfd5d50bc78a27d665df3d048913e5ba00ed1b07726f97c139',
     # Whole-file review in cleanroom 20261125T154052Z-94614.
@@ -1614,7 +1616,7 @@ PUBLIC_ARTIFACTS = {
         "2c9222832834a1a4251d5388c2e158f15d69be007739c0953c7980e1ba13e768",
     # Complete public-file review: owned_cleanup_diagnosis, 2026-11-18.
     "app/Packages/MeguriKit/Sources/Features/Editor/FieldEditorHost.swift":
-        "24eea8d892fadf7c65ab6bfbea75f67f6c0d90f71175cb2c5b0f43c3ceb853cd",
+        "561d9ae28fbe65f47f706dfed98ada322ad7960faef47e3da694901e8f065224",
     # Complete public-file review: owned_diagnostic_review, 2026-11-18.
     "app/Packages/MeguriKit/Tests/AppModelTests/FieldEditorTests.swift":
         "f4cfb32a6987d170f6b435e40cb8ca839ac1887c14b753ca97bfb0f1ca959a30",
