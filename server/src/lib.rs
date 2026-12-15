@@ -10,6 +10,7 @@ pub mod error;
 pub mod httpapi;
 pub mod limits;
 pub mod mcp_transport;
+mod mcp_dates;
 mod mcp_service;
 pub(crate) mod media;
 pub mod protocol;

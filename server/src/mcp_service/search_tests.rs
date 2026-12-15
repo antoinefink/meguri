@@ -513,3 +513,36 @@ async fn indexed_deck_combination_empty_progress_continues_through_cold_driver()
     assert!(next.next_cursor.is_none());
     finished(done).await;
 }
+
+#[tokio::test]
+async fn date_note_type_and_order_filters_use_completed_service_postings() {
+    use crate::collection::mcp::SearchOrder;
+    let f=Fixture::new(false).await;sparse(&f);
+    {
+        let c=crate::collection::schema::open(&f.path,true).unwrap();
+        c.execute("UPDATE notes SET mod=id WHERE id>=1000",[]).unwrap();
+    }
+    let bridge=McpService::new(f.service.clone());warm(&bridge,&f).await;
+    for order in [SearchOrder::OldestFirst,SearchOrder::NewestFirst] {
+        for mask in 1..8 {
+            let request=SearchInput {query:(mask&1!=0).then(||"[a.b]".into()),tag:(mask&2!=0).then(||"strasse".into()),
+                deck_id:(mask&4!=0).then(||"2".into()),note_type_id:Some("10".into()),order:Some(order),limit:Some(1),
+                added_since:Some("1970-01-01T00:00:01.000999999Z".into()),added_before:Some("1970-01-01T00:00:01.002Z".into()),
+                edited_since:Some("1970-01-01T00:16:40.999999999Z".into()),edited_before:Some("1970-01-01T00:16:42Z".into()),..Default::default()};
+            let mut cursor=None;let mut seen=Vec::new();let mut exhausted=false;
+            for _ in 0..3 {
+                let page=cached_search(&bridge,&f,SearchInput {cursor:cursor.clone(),..request.clone()}).await;
+                if page.scan_incomplete {assert!(page.next_cursor.is_some());}
+                seen.extend(page.notes.into_iter().map(|n| {
+                    assert_eq!(n.added_at.as_deref(),Some(if n.note_id=="1000" {"1970-01-01T00:00:01.000Z"} else {"1970-01-01T00:00:01.001Z"}));
+                    assert_eq!(n.edited_at.as_deref(),Some(if n.note_id=="1000" {"1970-01-01T00:16:40Z"} else {"1970-01-01T00:16:41Z"}));
+                    n.note_id
+                }));
+                if page.next_cursor.is_none() {exhausted=true;break;}
+                assert_ne!(cursor,page.next_cursor);cursor=page.next_cursor;
+            }
+            assert!(exhausted);
+            assert_eq!(seen,match order {SearchOrder::OldestFirst=>vec!["1000","1001"],SearchOrder::NewestFirst=>vec!["1001","1000"]});
+        }
+    }
+}

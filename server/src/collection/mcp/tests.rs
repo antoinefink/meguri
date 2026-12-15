@@ -13,6 +13,9 @@ mod size_scaling;
 #[path = "tests/streamed_search.rs"]
 mod streamed_search;
 
+#[path = "tests/search_filters.rs"]
+mod search_filters;
+
 struct Access { context: Context, fail: Cell<bool>, checks: Cell<usize>, admissions: Cell<usize> }
 impl Access {
     fn new() -> Self { Self { context:Context { account:"generated-account".into(),publication:"generated-publication".into() },fail:Cell::new(false),checks:Cell::new(0),admissions:Cell::new(0) } }
@@ -295,10 +298,10 @@ fn deck_candidates_keep_empty_combined_pages_resumable_and_fallback_local() {
     };
     {
         let tx=f.db.transaction().unwrap();
-        let ids=read::deck_candidates(&tx,2,0,&budget).unwrap().unwrap();
+        let ids=read::deck_candidates(&tx,2,read::IdWindow::default(),SearchOrder::OldestFirst,&budget).unwrap().unwrap();
         assert_eq!(ids.len(),MAX_CANDIDATES+1);
         ordinary_read(&tx);
-        assert_eq!(read::deck_candidates(&tx,2,2001,&budget).unwrap().unwrap(),[2002,2003,2004]);
+        assert_eq!(read::deck_candidates(&tx,2,read::IdWindow {lower:2001,..Default::default()},SearchOrder::OldestFirst,&budget).unwrap().unwrap(),[2002,2003,2004]);
         ordinary_read(&tx);
         tx.commit().unwrap();
     }
@@ -308,7 +311,7 @@ fn deck_candidates_keep_empty_combined_pages_resumable_and_fallback_local() {
         INSERT INTO cards SELECT n.id,99999,2,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,0,flags,data FROM n CROSS JOIN cards WHERE cards.id=2001;").unwrap();
     {
         let tx=f.db.transaction().unwrap();
-        assert!(read::deck_candidates(&tx,2,0,&budget).unwrap().is_none());
+        assert!(read::deck_candidates(&tx,2,read::IdWindow::default(),SearchOrder::OldestFirst,&budget).unwrap().is_none());
         ordinary_read(&tx);
         tx.commit().unwrap();
     }
@@ -317,7 +320,7 @@ fn deck_candidates_keep_empty_combined_pages_resumable_and_fallback_local() {
         if unavailable==2 { f.db.execute_batch("DROP INDEX ix_cards_sched").unwrap(); }
         {
             let tx=f.db.transaction().unwrap();
-            assert!(read::deck_candidates(&tx,2,0,&budget).unwrap().is_none());
+            assert!(read::deck_candidates(&tx,2,read::IdWindow::default(),SearchOrder::OldestFirst,&budget).unwrap().is_none());
             ordinary_read(&tx);
             tx.commit().unwrap();
         }
@@ -578,7 +581,7 @@ fn deck_drivers_validate_scheduling_only_after_home_deck_membership() {
         assert_eq!(index.candidates(Some(2),None,None),Some([1000].as_slice()));
         for driver in ["cold","warm","global"] {
             if driver=="global" { f.db.execute_batch("DROP INDEX ix_cards_sched").unwrap(); }
-            let scoped=read::deck_candidates(&f.db,1,0,&budget).unwrap();
+            let scoped=read::deck_candidates(&f.db,1,read::IdWindow::default(),SearchOrder::OldestFirst,&budget).unwrap();
             if driver=="global" { assert!(scoped.is_none()); }
             else { assert_eq!(scoped.unwrap(),[2000]); }
             let request=|deck:&str|SearchInput {deck_id:Some(deck.into()),..Default::default()};

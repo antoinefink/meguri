@@ -27,7 +27,7 @@ mod write;
 mod generation;
 #[cfg(test)] mod tests;
 
-pub use input::{CatalogInput, CatalogKind, CreateInput, EditInput, Fields, SearchInput};
+pub use input::{CatalogInput, CatalogKind, CreateInput, EditInput, Fields, SearchInput, SearchOrder};
 use crate::{Error, Result, error::McpDiagnosticDetail as Detail};
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -72,6 +72,10 @@ pub trait WriteRuntime {
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NoteResult {
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub added_at: Option<String>,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub edited_at: Option<String>,
     pub note_id: String,
     pub note_type_id: String,
     pub fields: BTreeMap<String, String>,
