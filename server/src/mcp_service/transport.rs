@@ -107,10 +107,11 @@ impl transport::Backend<oauth::Authority> for McpService {
                     ToolOutput::Upload {upload_id,upload_url,expires_at}
                 }
                 ToolCall::SearchNotes(input) => {
+                    let order = input.search_order();
                     let out = self.search_notes(authority, SearchInput {
                         query: input.query, deck_id: input.deck_id, tag: input.tag,
                         note_type_id:input.note_type_id, added_since:input.added_since, added_before:input.added_before,
-                        edited_since:input.edited_since, edited_before:input.edited_before, order:input.order,
+                        edited_since:input.edited_since, edited_before:input.edited_before, order,
                         note_id: input.note_id, limit: input.limit.map(|v| v as usize), cursor: input.cursor,
                     }).await.map_err(|e| self.dispatch_failure(e, write))?;
                     ToolOutput::Notes { next_cursor: out.next_cursor, scan_incomplete: out.scan_incomplete, notes: out.notes.into_iter().map(|n| transport::Note {

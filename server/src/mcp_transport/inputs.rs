@@ -52,13 +52,21 @@ pub struct SearchNotes {
     pub added_before: Option<String>,
     pub edited_since: Option<String>,
     pub edited_before: Option<String>,
-    pub order: Option<SearchOrder>,
+    /// Kept as text so an unknown value reports invalid_search after the
+    /// type, unknown-member, exact-lookup and paging checks.
+    pub order: Option<String>,
     pub query: Option<String>,
     pub deck_id: Option<String>,
     pub tag: Option<String>,
     pub note_id: Option<String>,
     pub limit: Option<u32>,
     pub cursor: Option<String>,
+}
+impl SearchNotes {
+    /// The validated order; parse rejects any other text.
+    pub fn search_order(&self) -> Option<SearchOrder> {
+        self.order.as_deref().map(|o| if o == "newest_first" { SearchOrder::NewestFirst } else { SearchOrder::OldestFirst })
+    }
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -159,9 +167,6 @@ pub fn parse(name: &str, arguments: Map<String, Value>) -> Result<ToolCall, Vali
     use ValidationError as V;
     // Optional does not admit explicit null: published schemas require real values.
     if arguments.values().any(Value::is_null) { return Err(V::Arguments); }
-    if name=="search_notes" && arguments.get("order").is_some_and(|v| !matches!(v.as_str(), Some("oldest_first" | "newest_first"))) {
-        return Err(if arguments.contains_key("note_id") { V::ExactIdCombination } else { V::Search });
-    }
     let value = Value::Object(arguments);
     let call = match name {
         "search_notes" => {
@@ -173,7 +178,8 @@ pub fn parse(name: &str, arguments: Map<String, Value>) -> Result<ToolCall, Vali
                 return Err(V::ExactIdCombination);
             }
             if !page(v.limit, &v.cursor) { return Err(V::Page); }
-            if v.query.as_ref().is_some_and(|v| !string(v, MAX_FILTER_BYTES))
+            if v.order.as_deref().is_some_and(|o| !matches!(o, "oldest_first" | "newest_first"))
+                || v.query.as_ref().is_some_and(|v| !string(v, MAX_FILTER_BYTES))
                 || v.tag.as_ref().is_some_and(|v| !string(v, MAX_FILTER_BYTES))
                 || v.deck_id.as_ref().is_some_and(|v| !id(v))
                 || v.note_id.as_ref().is_some_and(|v| !id(v))

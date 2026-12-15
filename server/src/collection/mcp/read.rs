@@ -387,8 +387,8 @@ impl Backend {
             // partly used byte budget still ends the page before its error.
             let text_bytes = if text_needed && (matches_metadata || mid.is_none() || modified.is_none()) {bytes} else {0};
             if text_needed && matches_metadata && bytes>MAX_RECORD_BYTES { return Err(too_large()); }
-            // A saturated text budget stops before examining this row, even
-            // when its invalid metadata prevents charging any further bytes.
+            // A full or exceeded text budget ends the page before this row is
+            // examined, including a row whose stored types are invalid.
             if count>0 && text_needed && (work>=scan.bytes || work.saturating_add(text_bytes)>scan.bytes) {
                 result.scan_incomplete = true;
                 return Ok((result,position,true));
