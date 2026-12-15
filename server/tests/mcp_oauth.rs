@@ -355,10 +355,10 @@ async fn note_write_tool(h: &Harness, c: &Client, access: &str, name: &str, argu
         assert_eq!(output.as_object().unwrap().len(),3);
         let id=output["upload_id"].as_str().unwrap();
         assert_eq!(id.len(),43); crypto::bearer(id).unwrap();
-        assert!(text.contains("Authorization: Bearer upload_id"));
+        assert!(text.contains(&format!("Authorization: Bearer {id}")));
         assert!(text.contains("Content-Type: application/octet-stream"));
-        assert!(text.contains("Keep upload_id out of URLs and user-facing chat"));
-        assert!(!text.contains(id));
+        assert!(text.contains("Do not repeat it in your reply or put it in a URL"));
+        assert_eq!(text.matches(id).count(),1);
     } else {
         assert_eq!(output,serde_json::from_str::<Value>(text).unwrap());
     }
@@ -1059,9 +1059,9 @@ async fn collection_ticket_revision(h: &Harness, c: &Client, access: &str, revis
     assert_ne!(token,access);
     let text=body["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains(output["download_url"].as_str().unwrap()));
-    assert!(text.contains("Authorization: Bearer download_token"));
-    assert!(text.contains("Keep download_token out of URLs and user-facing chat"));
-    assert!(!text.contains(token));
+    assert!(text.contains(&format!("Authorization: Bearer {token}")));
+    assert!(text.contains("Do not repeat it in your reply or put it in a URL"));
+    assert_eq!(text.matches(token).count(),1);
     let expiry=output["expires_at"].as_str().unwrap();
     assert!(expiry.ends_with('Z'));
     let now=time::OffsetDateTime::from_unix_timestamp(time::OffsetDateTime::now_utc().unix_timestamp()).unwrap();
@@ -1291,5 +1291,48 @@ async fn mcp_collection_download_and_staged_upload_are_fenced_by_online_backup_r
     // The original grant still authorizes fresh work in the new data epoch.
     let fresh=collection_ticket(&h,&c,access).await;
     assert_eq!(redeem_collection(&h,&c,&fresh).await.status(),200);
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn mcp_search_dates_note_types_and_order_reach_real_collection_over_http() {
+    let h=Harness::new().await;let c=local_client();let identity=h.setup().await;
+    let path=attachment_collection(&h,identity["id"].as_str().unwrap());
+    {
+        let db=meguri_sync_server::collection::schema::open(&path,true).unwrap();
+        for (id,modified) in [(1000,10),(1001,11),(1002,12)] {
+            db.execute("INSERT INTO notes VALUES(?1,printf('generated-%d',?1),10,?2,0,' chosen ',?3,0,0,0,'')",
+                rusqlite::params![id,modified,"generated\u{1f}answer"]).unwrap();
+            db.execute("INSERT INTO cards VALUES(?1,?1,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,'{}')",[id]).unwrap();
+        }
+    }
+    let cookie=h.login("root.admin",PASSWORD).await;let tokens=grant(&h,&c,&cookie,false,false).await;
+    let access=tokens["access_token"].as_str().unwrap();
+    // The helper compares structured and text results and goes through the
+    // real mapping from transport input to service input.
+    let all=note_write_tool(&h,&c,access,"search_notes",json!({})).await;
+    assert_eq!(all["notes"].as_array().unwrap().len(),3);
+    let exact=note_write_tool(&h,&c,access,"search_notes",json!({"note_id":"1000"})).await;
+    for order in ["oldest_first","newest_first"] {
+        let mut cursor=None;let mut seen=Vec::new();let mut exhausted=false;
+        for _ in 0..4 {
+            let mut args=json!({"query":"generated","deck_id":"1","tag":"CHOSEN","note_type_id":"10",
+                "added_since":"1970-01-01T01:00:01.000999999+01:00","added_before":"1970-01-01T00:00:01.002Z",
+                "edited_since":"1970-01-01T00:00:10.999999999Z","edited_before":"1970-01-01T00:00:12Z","order":order,"limit":1});
+            if let Some(ref cursor)=cursor {args["cursor"]=json!(cursor);}
+            let page=note_write_tool(&h,&c,access,"search_notes",args).await;
+            for note in page["notes"].as_array().unwrap() {
+                let id=note["note_id"].as_str().unwrap();
+                assert_eq!(note["added_at"],if id=="1000" {"1970-01-01T00:00:01.000Z"} else {"1970-01-01T00:00:01.001Z"});
+                assert_eq!(note["edited_at"],if id=="1000" {"1970-01-01T00:00:10Z"} else {"1970-01-01T00:00:11Z"});
+                if id=="1000" {assert_eq!(note["revision"],exact["notes"][0]["revision"]);}
+                seen.push(id.to_owned());
+            }
+            let next=page["next_cursor"].as_str().map(str::to_owned);
+            if next.is_none() {exhausted=true;break;}
+            assert_ne!(cursor,next);cursor=next;
+        }
+        assert!(exhausted);assert_eq!(seen,if order=="oldest_first" {vec!["1000","1001"]} else {vec!["1001","1000"]});
+    }
     h.stop().await;
 }

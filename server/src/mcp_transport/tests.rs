@@ -42,6 +42,7 @@ impl Backend<FixtureAuthority> for Fixture {
                         assert_eq!(input.note_id.as_deref(), Some("9007199254740993"));
                         ("search_notes", Ok(ToolOutput::Notes {
                             notes:vec![Note {
+                                added_at:None, edited_at:None,
                                 note_id:"9007199254740993".into(), note_type_id:"1".into(),
                                 fields:BTreeMap::from([("Front".into(), format!("generated {} <b>data</b>", authority.0))]),
                                 tags:vec!["generated".into()], revision:"generated-revision".into(),
@@ -259,7 +260,7 @@ async fn incomplete_search_wire_requires_cursor_and_guides_continuation() {
         let tool=listed["result"]["tools"].as_array().unwrap().iter()
             .find(|t|t["name"]=="search_notes").unwrap();
         let description=tool["description"].as_str().unwrap();
-        for guidance in ["scan_incomplete", "More matches may remain, even when notes is empty.", "same filters and limit"] {
+        for guidance in ["scan_incomplete", "more matches may remain even when notes is empty.", "same filters, order and limit"] {
             assert!(description.contains(guidance));
         }
     }
@@ -328,7 +329,7 @@ async fn exact_origin_post_only_no_resources_and_duplicate_member_rejection() {
 fn named_inputs_preserve_i64_ids_and_enforce_cross_field_constraints() {
     let parse = |name, v:Value| inputs::parse(name, v.as_object().unwrap().clone());
     assert!(parse("search_notes", json!({"note_id":"9223372036854775807"})).is_ok());
-    for args in [json!({}), json!({"note_id":"9223372036854775808"}), json!({"note_id":42}),
+    for args in [json!({"note_id":"9223372036854775808"}), json!({"note_id":42}),
         json!({"note_id":"01"}), json!({"note_id":"0"}), json!({"note_id":"1","limit":1}),
         json!({"note_id":"1","tag":"x"}), json!({"query":"x","limit":51}),
         json!({"query":"x","cursor":null}), json!({"query":"x","account_id":"b"})] {
@@ -462,8 +463,7 @@ async fn actionable_validation_preserves_http_rpc_codes_and_id_without_dispatch(
     let r = Running::start().await;
     for revision in SUPPORTED_REVISIONS {
         for (name, arguments, reason, message) in [
-            ("search_notes", json!({"limit":20}), "missing_filter",
-                "Provide query, deck_id or tag to search notes, or provide note_id alone for an exact lookup."),
+            ("search_notes", json!({"note_type_id":"0"}), "invalid_search", ValidationError::Search.message()),
             ("search_notes", json!({"note_id":"1","query":"generated-private-filter","cursor":"generated-private-cursor"}),
                 "exact_id_combination", ValidationError::ExactIdCombination.message()),
             ("search_notes", json!({"query":"generated-private-filter","limit":51}),
@@ -527,12 +527,12 @@ fn tool_error_messages_are_mirrored_and_busy_alone_promises_retry_without_a_writ
 #[test]
 fn typed_terminal_diagnostics_distinguish_http_success_errors_and_challenges_at_all_levels() {
     use crate::config::LogLevel;
-    let invalid = body("tools/call", json!({"name":"search_notes","arguments":{"limit":20}}));
+    let invalid = body("tools/call", json!({"name":"search_notes","arguments":{"note_type_id":"0"}}));
     let bytes = serde_json::to_vec(&invalid).unwrap();
     let response = wire::validate(&axum::http::HeaderMap::new(), invalid, &bytes).err().unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.extensions().get::<Diagnostic>().unwrap().outcome,
-        Outcome::InvalidParameters(ValidationError::MissingFilter));
+        Outcome::InvalidParameters(ValidationError::Search));
     for (response, expected) in [
         (authorization_response(StatusCode::OK.into_response(), AuthorizationDecision::StepUp), Outcome::StepUp),
         (authorization_response(StatusCode::UNAUTHORIZED.into_response(), AuthorizationDecision::Challenge), Outcome::Challenge),
@@ -543,7 +543,7 @@ fn typed_terminal_diagnostics_distinguish_http_success_errors_and_challenges_at_
     ] { assert_eq!(response.extensions().get::<Diagnostic>().unwrap().outcome, expected); }
     for (outcome, label) in [
         (Outcome::Success, "success"),
-        (Outcome::InvalidParameters(ValidationError::MissingFilter), "invalid_parameters"),
+        (Outcome::InvalidParameters(ValidationError::Search), "invalid_parameters"),
         (Outcome::ToolError(ToolFailure::Conflict), "tool_error"),
         (Outcome::StepUp, "step_up"), (Outcome::Challenge, "challenge"),
         (Outcome::Internal, "failure"),
@@ -792,17 +792,17 @@ async fn download_discovery_read_scope_and_empty_input_for_both_revisions() {
             "download_token":"A".repeat(43),"expires_at":"2026-11-23T14:00:00Z"}));
         let text = result["result"]["content"][0]["text"].as_str().unwrap();
         assert!(text.contains(output["download_url"].as_str().unwrap()));
-        assert!(text.contains("Authorization: Bearer download_token"));
+        assert!(text.contains(&format!("Authorization: Bearer {}",output["download_token"].as_str().unwrap())));
         assert!(text.contains("No user confirmation"));
-        assert!(text.contains("Keep download_token out of URLs and user-facing chat"));
-        assert!(!text.contains(output["download_token"].as_str().unwrap()));
+        assert!(text.contains("Do not repeat it in your reply or put it in a URL"));
+        assert_eq!(text.matches(output["download_token"].as_str().unwrap()).count(),1);
     }
     assert_eq!(*r.fixture.calls.lock().unwrap(), vec![("a","download_collection"),("a","download_collection")]);
     r.stop().await;
 }
 
 #[tokio::test]
-async fn upload_discovery_and_results_describe_automatic_transfer_without_visible_credentials() {
+async fn upload_discovery_and_results_include_the_transfer_credential_once() {
     let r=Running::start().await;
     for revision in SUPPORTED_REVISIONS {
         let listed=rpc(&r,revision,"generated-fixture-a","tools/list",json!({})).await;
@@ -823,12 +823,73 @@ async fn upload_discovery_and_results_describe_automatic_transfer_without_visibl
             "upload_url":"https://generated.example.test/api/mcp/media-upload","expires_at":"2026-11-22T14:00:00Z"}));
         let text=result["result"]["content"][0]["text"].as_str().unwrap();
         for instruction in ["POST local file bytes",output["upload_url"].as_str().unwrap(),
-            "Authorization: Bearer upload_id","Content-Type: application/octet-stream",
-            "create_note or edit_note with uploads","Keep upload_id out of URLs and user-facing chat",
-            "No browser, sign-in or user action is needed"] {
+            "Authorization: Bearer ","Content-Type: application/octet-stream",
+            "create_note or edit_note with uploads","Do not repeat it in your reply or put it in a URL",
+            "No user confirmation, browser or sign-in is needed"] {
             assert!(text.contains(instruction));
         }
-        assert!(!text.contains(output["upload_id"].as_str().unwrap()));
+        assert_eq!(text.matches(output["upload_id"].as_str().unwrap()).count(),1);
+        assert!(text.contains(&format!("Authorization: Bearer {}",output["upload_id"].as_str().unwrap())));
     }
     r.stop().await;
+}
+
+#[test]
+fn search_filter_inputs_and_descriptor_publish_optional_dates_types_and_order() {
+    let parse=|v:Value|inputs::parse("search_notes",v.as_object().unwrap().clone());
+    for order in ["reverse","","NEWEST_FIRST"] {
+        assert_eq!(parse(json!({"order":order})).unwrap_err(),ValidationError::Search);
+    }
+    for order in [json!(1),json!(true),json!([]),json!({}),json!(null)] {
+        assert_eq!(parse(json!({"order":order})).unwrap_err(),ValidationError::Arguments);
+    }
+    // Type, unknown-member, exact-lookup and paging errors keep their precedence.
+    assert_eq!(parse(json!({"note_id":"1","order":"reverse"})).unwrap_err(),ValidationError::ExactIdCombination);
+    assert_eq!(parse(json!({"note_id":123,"order":"reverse"})).unwrap_err(),ValidationError::Arguments);
+    assert_eq!(parse(json!({"order":"reverse","account_id":"other"})).unwrap_err(),ValidationError::Arguments);
+    assert_eq!(parse(json!({"order":"reverse","limit":0})).unwrap_err(),ValidationError::Page);
+    let ToolCall::SearchNotes(newest)=parse(json!({"order":"newest_first"})).unwrap() else { panic!() };
+    assert_eq!(newest.search_order(),Some(inputs::SearchOrder::NewestFirst));
+    assert_eq!(ValidationError::ExactIdCombination.message(),"Use note_id alone, without other filters, order, limit or cursor.");
+    for order in ["oldest_first","newest_first"] {assert!(ValidationError::Search.message().contains(order));}
+    for input in [json!({}),json!({"order":"newest_first","limit":10}),json!({"note_type_id":"10"}),
+        json!({"added_since":"2026-12-14T00:00:00+01:00","added_before":"2026-12-15T00:00:00+01:00",
+            "edited_since":"1970-01-01T00:00:00.123456789Z","edited_before":"9999-12-31T23:59:59.999999999Z"})] {
+        assert!(parse(input).is_ok());
+    }
+    let members=[("query",json!("generated")),("deck_id",json!("1")),("tag",json!("chosen")),("note_type_id",json!("10")),
+        ("added_since",json!("1970-01-01T00:00:00Z")),("added_before",json!("1970-01-01T00:00:01Z")),
+        ("edited_since",json!("1970-01-01T00:00:00Z")),("edited_before",json!("1970-01-01T00:00:01Z")),
+        ("order",json!("oldest_first")),("limit",json!(1)),("cursor",json!("generated"))];
+    for (member,value) in &members {
+        let mut input=json!({"note_id":"1"});input[*member]=value.clone();
+        assert_eq!(parse(input).unwrap_err(),ValidationError::ExactIdCombination);
+    }
+    for input in [json!({"note_type_id":"0"}),json!({"note_type_id":"01"}),json!({"note_type_id":"9223372036854775808"}),
+        json!({"order":"reverse"}),json!({"order":null}),json!({"added_since":"2026-12-14"}),
+        json!({"added_since":"1970-01-01T00:00:01Z","added_before":"1970-01-01T00:00:01.000999999Z"}),
+        json!({"edited_since":"1970-01-01T00:00:02Z","edited_before":"1970-01-01T00:00:01Z"})] {
+        assert!(parse(input).is_err());
+    }
+    for member in ["added_since","added_before","edited_since","edited_before"] {
+        for value in [json!(null),json!(42),json!("x".repeat(65)),json!("2026-12-14T00:00:60Z"),json!("9999-12-31T23:59:59-01:00")] {
+            let mut input=json!({});input[member]=value;assert!(parse(input).is_err());
+        }
+        let duplicate=format!(r#"{{"{member}":"1970-01-01T00:00:00Z","{member}":"1970-01-01T00:00:01Z"}}"#);
+        assert!(super::json::parse(duplicate.as_bytes()).is_err());
+    }
+    let tool=descriptors::descriptors().into_iter().find(|t|t["name"]=="search_notes").unwrap();
+    let schema=&tool["inputSchema"];
+    assert_eq!(schema["additionalProperties"],false);
+    assert_eq!(schema["properties"]["note_type_id"]["maxLength"],19);
+    assert_eq!(schema["properties"]["order"]["enum"],json!(["oldest_first","newest_first"]));
+    assert_eq!(schema["properties"]["order"]["default"],"oldest_first");
+    for member in ["added_since","added_before","edited_since","edited_before"] { assert_eq!(schema["properties"][member]["maxLength"],64); }
+    assert_eq!(schema["oneOf"][1],json!({"not":{"required":["note_id"]}}));
+    let excluded=schema["oneOf"][0]["not"]["anyOf"].as_array().unwrap();
+    for (member,_) in members {assert!(excluded.contains(&json!({"required":[member]})));}
+    let description=tool["description"].as_str().unwrap();
+    for guidance in ["note_id alone","optional and ANDed","2026-12-14T00:00:00+01:00","since is inclusive","before exclusive", "user's own time zone","newest_first","added_at/edited_at","next_cursor"] {
+        assert!(description.contains(guidance),"{guidance}");
+    }
 }

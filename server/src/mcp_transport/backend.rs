@@ -54,6 +54,10 @@ impl From<ToolFailure> for DispatchFailure {
 
 #[derive(Debug, Serialize)]
 pub struct Note {
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub added_at: Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub edited_at: Option<String>,
     pub note_id: String,
     pub note_type_id: String,
     pub fields: BTreeMap<String, String>,
@@ -92,6 +96,8 @@ impl ToolOutput {
                 && (!scan_incomplete || next_cursor.is_some())
                 && notes.iter().all(|n| n.fields.len() <= MAX_FIELDS && n.tags.len() <= MAX_TAGS
                     && n.revision.len() <= MAX_HANDLE_BYTES
+                    && n.added_at.as_ref().is_none_or(|v|v.len()<=64)
+                    && n.edited_at.as_ref().is_none_or(|v|v.len()<=64)
                     && n.fields.iter().all(|(k,v)| text(k) && text(v))
                     && n.tags.iter().all(|v| text(v))),
             Self::Catalog { decks, note_types, next_cursor } =>

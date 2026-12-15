@@ -41,6 +41,10 @@ fn id() -> Value {
 fn text(max: usize) -> Value {
     json!({"type":"string", "maxLength":max})
 }
+fn time(description: &str) -> Value {
+    json!({"type":"string", "format":"date-time", "maxLength":64,
+        "description":format!("{description} RFC 3339 with seconds and an offset, such as 2026-12-14T00:00:00+01:00.")})
+}
 fn fields() -> Value {
     json!({"type":"object", "maxProperties":MAX_FIELDS,
         "propertyNames":{"type":"string", "minLength":1, "maxLength":MAX_FILTER_BYTES},
@@ -78,15 +82,19 @@ fn descriptor(name: &str, description: &str, schema: Value, access: Access) -> V
 /// Length schemas count Unicode characters; admission additionally caps UTF-8 bytes.
 pub fn descriptors() -> Vec<Value> {
     let mut search = json!({"query":text(MAX_FILTER_BYTES), "deck_id":id(),
-        "tag":text(MAX_FILTER_BYTES), "note_id":id()});
+        "tag":text(MAX_FILTER_BYTES), "note_id":id(), "note_type_id":id(),
+        "added_since":time("Notes added at or after this time."), "added_before":time("Notes added before this time."),
+        "edited_since":time("Notes last edited at or after this time."), "edited_before":time("Notes last edited before this time."),
+        "order":{"type":"string","enum":["oldest_first","newest_first"],"default":"oldest_first"}});
     paging(&mut search);
     let mut search = object(search, &[]);
     search["oneOf"] = json!([
         {"required":["note_id"], "not":{"anyOf":[
             {"required":["query"]}, {"required":["deck_id"]}, {"required":["tag"]},
-            {"required":["limit"]}, {"required":["cursor"]}]}},
-        {"not":{"required":["note_id"]}, "anyOf":[
-            {"required":["query"]}, {"required":["deck_id"]}, {"required":["tag"]}]}
+            {"required":["limit"]}, {"required":["cursor"]}, {"required":["note_type_id"]},
+            {"required":["added_since"]}, {"required":["added_before"]}, {"required":["edited_since"]},
+            {"required":["edited_before"]}, {"required":["order"]}]}},
+        {"not":{"required":["note_id"]}}
     ]);
     let mut catalog = json!({"kind":{"type":"string",
         "enum":["all","deck","note_type"], "default":"all"}});
@@ -108,12 +116,12 @@ pub fn descriptors() -> Vec<Value> {
     edit["anyOf"] = json!([{"required":["fields"]}, {"required":["add_tags"]},
         {"required":["remove_tags"]},{"required":["files"]},{"required":["uploads"]}]);
     let mut tools = vec![
-        descriptor("download_collection", "Download the full committed SQLite collection as collection.anki2 for machine use. GET download_url with one Authorization: Bearer download_token header before expires_at. Keep download_token out of URLs and user-facing chat. No user confirmation, browser or sign-in is needed. The dedicated single-use token lasts up to ten minutes, limited by the original access token expiry. Includes the collection database only. Media and server account metadata are excluded.", object(json!({}), &[]), Access::Read),
-        descriptor("search_notes", "Use note_id alone for exact lookup. A bounded paged search requires at least one of query, deck_id or tag. Query matches literal substrings and filters combine with AND. The limit sets page size. For one note without a search term, use deck_id with limit 1. Use list_decks_and_note_types with kind set to deck if you need a deck ID. Returns complete fields, tags, opaque revisions and a continuation cursor. If scan_incomplete is true, the work budget ended before filling the page. More matches may remain, even when notes is empty. Continue from next_cursor, passing it as cursor with the same filters and limit. scan_incomplete is omitted otherwise. An empty ordinary page is exhausted.", search, Access::Read),
+        descriptor("download_collection", "Download the full committed SQLite collection as collection.anki2 for machine use. The credential is in text and structured content. GET download_url with one Authorization: Bearer download_token header before expires_at. Keep download_token out of URLs and user-facing chat. No user confirmation, browser or sign-in is needed. The dedicated single-use token lasts up to ten minutes, limited by the original access token expiry. Includes the collection database only. Media and server account metadata are excluded.", object(json!({}), &[]), Access::Read),
+        descriptor("search_notes", "Use note_id alone for exact lookup. All paged filters are optional and ANDed; omit them to list all notes. Query matches literal substrings. Added means creation time; edited means last modification. Use RFC 3339 timestamps with offset, e.g. 2026-12-14T00:00:00+01:00; since is inclusive and before exclusive. Compute yesterday in the user's own time zone. Use order newest_first for most recent notes. Results include added_at/edited_at when representable. If scan_incomplete is true, the work budget ended before filling the page; more matches may remain even when notes is empty. Continue from next_cursor as cursor with the same filters, order and limit. scan_incomplete is omitted otherwise. An empty ordinary page is exhausted.", search, Access::Read),
         descriptor("list_decks_and_note_types", "Read existing decks and note types, including field names in stored order. Pages list decks first, then note types, in increasing ID order within each kind.", object(catalog, &[]), Access::Read),
         descriptor("create_note", "Create a note in an existing normal deck with the named note type. Named fields and optional tags are saved and cards are generated; omitted fields start empty. Changes the synced collection. Attach up to four JPEG, PNG, GIF, WebP, AVIF, HEIC/HEIF, MP3, WAV, FLAC, AAC (ADTS), audio-only M4A, AIFF/AIFC, CAF, Ogg Opus/Vorbis or PDF files (8 MiB each, 16 MiB total). Use files + file_fields first where supported; if direct transfer is unavailable, use prepare_media_upload for each file, POST its bytes as instructed, then use uploads. Meguri appends safe media references.", create, Access::Write),
         descriptor("edit_note", "Change a note only when its opaque revision still matches. Replace named fields and add or remove named tags, preserving omitted values and existing cards. Changes the synced collection. Attachments append media references, including in an attachment-only edit. Use files + file_fields first where supported; if direct transfer is unavailable, use prepare_media_upload for each file, POST its bytes as instructed, then use uploads. Accepts up to four JPEG, PNG, GIF, WebP, AVIF, HEIC/HEIF, MP3, WAV, FLAC, AAC (ADTS), audio-only M4A, AIFF/AIFC, CAF, Ogg Opus/Vorbis or PDF files, 8 MiB each and 16 MiB total.", edit, Access::Write),
-        descriptor("prepare_media_upload", "Use files + file_fields first where supported. If direct transfer is unavailable, prepare one upload per local file (up to 8 MiB). POST local file bytes to upload_url with exactly one Authorization: Bearer upload_id header and Content-Type: application/octet-stream, then call create_note or edit_note with uploads containing upload_id and field before expires_at (ten minutes). The same OAuth grant may reuse staged bytes. Keep upload_id out of URLs and chat. No browser, sign-in or user action is needed. Preparation and POST do not edit a note.", object(json!({}), &[]), Access::Write),
+        descriptor("prepare_media_upload", "Use files + file_fields first where supported. If direct transfer is unavailable, prepare one upload per local file (up to 8 MiB). The upload_id is in text and structured content. POST local file bytes to upload_url with exactly one Authorization: Bearer upload_id header and Content-Type: application/octet-stream, then call create_note or edit_note with uploads containing upload_id and field before expires_at (ten minutes). The same OAuth grant may reuse staged bytes. Keep upload_id out of URLs and chat. No browser, sign-in or user action is needed. Preparation and POST do not edit a note.", object(json!({}), &[]), Access::Write),
     ];
     for tool in &mut tools {
         if matches!(tool["name"].as_str(),Some("create_note"|"edit_note")) {

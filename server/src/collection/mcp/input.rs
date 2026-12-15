@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
+pub use crate::mcp_dates::SearchOrder;
 use serde::de::{MapAccess, Visitor};
 use std::fmt;
 
@@ -31,9 +32,15 @@ impl<'de> Deserialize<'de> for Fields {
 fn non_null<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> std::result::Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
 }
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SearchInput {
+    #[serde(default, deserialize_with="non_null")] pub note_type_id: Option<String>,
+    #[serde(default, deserialize_with="non_null")] pub added_since: Option<String>,
+    #[serde(default, deserialize_with="non_null")] pub added_before: Option<String>,
+    #[serde(default, deserialize_with="non_null")] pub edited_since: Option<String>,
+    #[serde(default, deserialize_with="non_null")] pub edited_before: Option<String>,
+    #[serde(default, deserialize_with="non_null")] pub order: Option<SearchOrder>,
     #[serde(default, deserialize_with="non_null")] pub query: Option<String>,
     #[serde(default, deserialize_with="non_null")] pub deck_id: Option<String>,
     #[serde(default, deserialize_with="non_null")] pub tag: Option<String>,

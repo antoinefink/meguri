@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Typed, bounded named inputs. No tenant selector is accepted.
 use super::descriptors::*;
+pub use crate::mcp_dates::SearchOrder;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -9,7 +10,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ValidationError {
     Json, Envelope, Parameters, Version, HeaderMismatch, Method,
-    Arguments, MissingFilter, ExactIdCombination, Page, Search, CatalogKind, Create, Edit, NoChange,
+    Arguments, ExactIdCombination, Page, Search, CatalogKind, Create, Edit, NoChange,
 }
 impl ValidationError {
     pub fn reason(self) -> &'static str {
@@ -17,7 +18,7 @@ impl ValidationError {
             Self::Json => "invalid_json", Self::Envelope => "invalid_envelope",
             Self::Parameters => "invalid_parameters", Self::Version => "unsupported_version",
             Self::HeaderMismatch => "protocol_header_mismatch", Self::Method => "unsupported_method",
-            Self::Arguments => "invalid_arguments", Self::MissingFilter => "missing_filter",
+            Self::Arguments => "invalid_arguments",
             Self::ExactIdCombination => "exact_id_combination", Self::Page => "invalid_pagination",
             Self::Search => "invalid_search", Self::CatalogKind => "invalid_catalog_kind",
             Self::Create => "invalid_create", Self::Edit => "invalid_edit", Self::NoChange => "missing_change",
@@ -32,10 +33,9 @@ impl ValidationError {
             Self::HeaderMismatch => "Make the MCP protocol, method and tool headers agree with the request metadata.",
             Self::Method => "Use a supported MCP method. To list tools, call tools/list.",
             Self::Arguments => "Use the tool's published argument names and types. Omit optional values instead of sending null.",
-            Self::MissingFilter => "Provide query, deck_id or tag to search notes, or provide note_id alone for an exact lookup.",
-            Self::ExactIdCombination => "Use note_id alone, without filters, limit or cursor.",
+            Self::ExactIdCombination => "Use note_id alone, without other filters, order, limit or cursor.",
             Self::Page => "Use a limit from 1 to 50 and a cursor within the published size limit.",
-            Self::Search => "Use positive decimal string IDs and search text within the published size limits.",
+            Self::Search => "Use positive decimal string IDs, bounded search text, RFC 3339 timestamps with seconds and an offset, and order oldest_first or newest_first. Each since must be earlier than its before.",
             Self::CatalogKind => "Use kind all, deck or note_type, or omit kind.",
             Self::Create => "Provide deck_id and note_type_id as positive decimal strings, with fields and tags within the published limits.",
             Self::Edit => "Provide note_id as a positive decimal string. Use the revision returned for that note. Keep fields and tags within the published limits.",
@@ -47,12 +47,26 @@ impl ValidationError {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SearchNotes {
+    pub note_type_id: Option<String>,
+    pub added_since: Option<String>,
+    pub added_before: Option<String>,
+    pub edited_since: Option<String>,
+    pub edited_before: Option<String>,
+    /// Kept as text so an unknown value reports invalid_search after the
+    /// type, unknown-member, exact-lookup and paging checks.
+    pub order: Option<String>,
     pub query: Option<String>,
     pub deck_id: Option<String>,
     pub tag: Option<String>,
     pub note_id: Option<String>,
     pub limit: Option<u32>,
     pub cursor: Option<String>,
+}
+impl SearchNotes {
+    /// The validated order; parse rejects any other text.
+    pub fn search_order(&self) -> Option<SearchOrder> {
+        self.order.as_deref().map(|o| if o == "newest_first" { SearchOrder::NewestFirst } else { SearchOrder::OldestFirst })
+    }
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -157,16 +171,21 @@ pub fn parse(name: &str, arguments: Map<String, Value>) -> Result<ToolCall, Vali
     let call = match name {
         "search_notes" => {
             let v: SearchNotes = serde_json::from_value(value).map_err(|_| V::Arguments)?;
-            let filters = v.query.is_some() || v.deck_id.is_some() || v.tag.is_some();
+            let filters = v.query.is_some() || v.deck_id.is_some() || v.tag.is_some()
+                || v.note_type_id.is_some() || v.added_since.is_some() || v.added_before.is_some()
+                || v.edited_since.is_some() || v.edited_before.is_some() || v.order.is_some();
             if v.note_id.is_some() && (filters || v.limit.is_some() || v.cursor.is_some()) {
                 return Err(V::ExactIdCombination);
             }
-            if v.note_id.is_none() && !filters { return Err(V::MissingFilter); }
             if !page(v.limit, &v.cursor) { return Err(V::Page); }
-            if v.query.as_ref().is_some_and(|v| !string(v, MAX_FILTER_BYTES))
+            if v.order.as_deref().is_some_and(|o| !matches!(o, "oldest_first" | "newest_first"))
+                || v.query.as_ref().is_some_and(|v| !string(v, MAX_FILTER_BYTES))
                 || v.tag.as_ref().is_some_and(|v| !string(v, MAX_FILTER_BYTES))
                 || v.deck_id.as_ref().is_some_and(|v| !id(v))
                 || v.note_id.as_ref().is_some_and(|v| !id(v))
+                || v.note_type_id.as_ref().is_some_and(|v| !id(v))
+                || crate::mcp_dates::bounds(v.added_since.as_deref(),v.added_before.as_deref(),true).is_none()
+                || crate::mcp_dates::bounds(v.edited_since.as_deref(),v.edited_before.as_deref(),false).is_none()
             { return Err(V::Search); }
             ToolCall::SearchNotes(v)
         }

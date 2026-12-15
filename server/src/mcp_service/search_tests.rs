@@ -80,6 +80,39 @@ async fn warm(bridge: &McpService, f: &Fixture) {
     assert_eq!(f.service.mcp_search_cache.test_is_building(), Some(false));
 }
 
+#[tokio::test]
+async fn metadata_only_searches_do_not_schedule_or_start_derived_builds() {
+    for relevant in [SearchInput {tag:Some("strasse".into()),..Default::default()},
+        SearchInput {query:Some("[a.b]".into()),..Default::default()},
+        SearchInput {deck_id:Some("2".into()),..Default::default()}] {
+        let f=Fixture::new(false).await;sparse(&f);
+        let bridge=McpService::new(f.service.clone());
+        let observed=Arc::new(Mutex::new(Vec::new()));
+        let events=observed.clone();
+        let (send,done)=oneshot::channel();let send=Mutex::new(Some(send));
+        f.service.mcp_search_cache.test_probe(Arc::new(move |boundary| {
+            events.lock().unwrap().push(boundary);
+            if boundary==BuildBoundary::Completed {
+                if let Some(send)=send.lock().unwrap().take() {let _=send.send(());}
+            }
+        }));
+        for input in [SearchInput::default(),
+            SearchInput {added_since:Some("1970-01-01T00:00:01Z".into()),..Default::default()},
+            SearchInput {edited_before:Some("9999-12-31T23:59:59Z".into()),..Default::default()},
+            SearchInput {note_type_id:Some("10".into()),..Default::default()}] {
+            search(&bridge,&f,input).await.unwrap();
+            // A queued reservation keeps flight set; a started or finished
+            // worker records Scanning. Neither may occur for these searches.
+            assert_eq!(f.service.mcp_search_cache.test_is_building(),Some(false));
+            assert!(observed.lock().unwrap().is_empty());
+        }
+        cold_search(&bridge,&f,relevant).await;
+        finished(done).await;
+        assert_eq!(f.service.mcp_search_cache.test_is_building(),Some(false));
+        assert!(*observed.lock().unwrap()==[BuildBoundary::Scanning,BuildBoundary::Completed]);
+    }
+}
+
 // The same native wire path/framing as the loopback protocol fixtures, with
 // generated rows encoded using the repository's native record types.
 struct Native {
@@ -512,4 +545,37 @@ async fn indexed_deck_combination_empty_progress_continues_through_cold_driver()
     assert_eq!(ids(&next),["1000","1001"]);
     assert!(next.next_cursor.is_none());
     finished(done).await;
+}
+
+#[tokio::test]
+async fn date_note_type_and_order_filters_use_completed_service_postings() {
+    use crate::collection::mcp::SearchOrder;
+    let f=Fixture::new(false).await;sparse(&f);
+    {
+        let c=crate::collection::schema::open(&f.path,true).unwrap();
+        c.execute("UPDATE notes SET mod=id WHERE id>=1000",[]).unwrap();
+    }
+    let bridge=McpService::new(f.service.clone());warm(&bridge,&f).await;
+    for order in [SearchOrder::OldestFirst,SearchOrder::NewestFirst] {
+        for mask in 1..8 {
+            let request=SearchInput {query:(mask&1!=0).then(||"[a.b]".into()),tag:(mask&2!=0).then(||"strasse".into()),
+                deck_id:(mask&4!=0).then(||"2".into()),note_type_id:Some("10".into()),order:Some(order),limit:Some(1),
+                added_since:Some("1970-01-01T00:00:01.000999999Z".into()),added_before:Some("1970-01-01T00:00:01.002Z".into()),
+                edited_since:Some("1970-01-01T00:16:40.999999999Z".into()),edited_before:Some("1970-01-01T00:16:42Z".into()),..Default::default()};
+            let mut cursor=None;let mut seen=Vec::new();let mut exhausted=false;
+            for _ in 0..3 {
+                let page=cached_search(&bridge,&f,SearchInput {cursor:cursor.clone(),..request.clone()}).await;
+                if page.scan_incomplete {assert!(page.next_cursor.is_some());}
+                seen.extend(page.notes.into_iter().map(|n| {
+                    assert_eq!(n.added_at.as_deref(),Some(if n.note_id=="1000" {"1970-01-01T00:00:01.000Z"} else {"1970-01-01T00:00:01.001Z"}));
+                    assert_eq!(n.edited_at.as_deref(),Some(if n.note_id=="1000" {"1970-01-01T00:16:40Z"} else {"1970-01-01T00:16:41Z"}));
+                    n.note_id
+                }));
+                if page.next_cursor.is_none() {exhausted=true;break;}
+                assert_ne!(cursor,page.next_cursor);cursor=page.next_cursor;
+            }
+            assert!(exhausted);
+            assert_eq!(seen,match order {SearchOrder::OldestFirst=>vec!["1000","1001"],SearchOrder::NewestFirst=>vec!["1001","1000"]});
+        }
+    }
 }
