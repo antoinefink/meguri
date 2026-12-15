@@ -258,6 +258,23 @@ fn worker(path: &Path) -> Value {
     let query = SearchInput { query: Some("absent-generated-needle".into()), ..Default::default() };
     let (search, text) = sample(path, page, "bounded_text_search_page", || backend.search_notes(path, &access, query).unwrap());
     assert!(search.notes.is_empty());
+    // M5 date, note type and order searches: one bounded page each. The point
+    // operations above added notes at seeded 1_800_000_000_000-based IDs.
+    let day = |ms: i64| crate::mcp_dates::display(ms, true).unwrap();
+    let mut filters = Vec::new();
+    for (label, input) in [
+        ("newest_page_unfiltered", SearchInput { order: Some(SearchOrder::NewestFirst), ..Default::default() }),
+        ("added_one_day_newest", SearchInput { order: Some(SearchOrder::NewestFirst),
+            added_since: Some(day(1_800_000_000_000)), added_before: Some(day(1_800_000_000_000 + 86_400_000)), ..Default::default() }),
+        ("edited_since_metadata_scan", SearchInput { edited_since: Some(day(1_800_000_000_000)), ..Default::default() }),
+        ("note_type_newest_page", SearchInput { note_type_id: Some("10".into()), order: Some(SearchOrder::NewestFirst), ..Default::default() }),
+    ] {
+        let (found, measurement) = sample(path, page, label, || backend.search_notes(path, &access, input).unwrap());
+        // A loaded runner may end the edited scan at its deadline before a match.
+        assert!(!found.notes.is_empty() || (found.scan_incomplete && found.next_cursor.is_some()), "{label}");
+        filters.push(json!({"operation": label, "measurement": measurement, "notes": found.notes.len(),
+            "has_next_cursor": found.next_cursor.is_some(), "scan_incomplete": found.scan_incomplete}));
+    }
     let frames_before_checkpoint = wal_frames(path, page);
     let checkpoint_start = Instant::now(); crate::collection::schema::checkpoint(&db).unwrap();
     let checkpoint_ms = checkpoint_start.elapsed().as_secs_f64() * 1000.;
@@ -283,6 +300,7 @@ fn worker(path: &Path) -> Value {
         "worker_hwm_kib": end.hwm_kib, "incremental_worker_hwm_kib": end.hwm_kib.saturating_sub(baseline.hwm_kib),
         "warmup_iterations": WARMUP, "summaries": summaries, "raw_samples": samples,
         "bounded_text_search": {"measurement": text, "has_next_cursor": search.next_cursor.is_some(), "complete_search": !search.scan_incomplete, "scan_incomplete": search.scan_incomplete},
+        "filter_searches": filters,
         "checkpoint": {"latency_ms": checkpoint_ms, "preceding_wal_frames": frames_before_checkpoint},
         "reopen_after_checkpoint": reopen, "main_bytes_after": file_bytes(path),
         "observed_idle_p95_within_150ms": idle_ok, "observed_busy_max_within_250ms": busy_ok,
