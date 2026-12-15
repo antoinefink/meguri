@@ -87,15 +87,6 @@ pub fn descriptors() -> Vec<Value> {
         "edited_since":time("Notes last edited at or after this time."), "edited_before":time("Notes last edited before this time."),
         "order":{"type":"string","enum":["oldest_first","newest_first"],"default":"oldest_first"}});
     paging(&mut search);
-    let mut search = object(search, &[]);
-    search["oneOf"] = json!([
-        {"required":["note_id"], "not":{"anyOf":[
-            {"required":["query"]}, {"required":["deck_id"]}, {"required":["tag"]},
-            {"required":["limit"]}, {"required":["cursor"]}, {"required":["note_type_id"]},
-            {"required":["added_since"]}, {"required":["added_before"]}, {"required":["edited_since"]},
-            {"required":["edited_before"]}, {"required":["order"]}]}},
-        {"not":{"required":["note_id"]}}
-    ]);
     let mut catalog = json!({"kind":{"type":"string",
         "enum":["all","deck","note_type"], "default":"all"}});
     paging(&mut catalog);
@@ -117,7 +108,7 @@ pub fn descriptors() -> Vec<Value> {
         {"required":["remove_tags"]},{"required":["files"]},{"required":["uploads"]}]);
     let mut tools = vec![
         descriptor("download_collection", "Download the full committed SQLite collection as collection.anki2 for machine use. The credential is in text and structured content. GET download_url with one Authorization: Bearer download_token header before expires_at. Keep download_token out of URLs and user-facing chat. No user confirmation, browser or sign-in is needed. The dedicated single-use token lasts up to ten minutes, limited by the original access token expiry. Includes the collection database only. Media and server account metadata are excluded.", object(json!({}), &[]), Access::Read),
-        descriptor("search_notes", "Use note_id alone for exact lookup. All paged filters are optional and ANDed; omit them to list all notes. Query matches literal substrings. Added means creation time; edited means last modification. Use RFC 3339 timestamps with offset, e.g. 2026-12-14T00:00:00+01:00; since is inclusive and before exclusive. Compute yesterday in the user's own time zone. Use order newest_first for most recent notes. Results include added_at/edited_at when representable. If scan_incomplete is true, the work budget ended before filling the page; more matches may remain even when notes is empty. Continue from next_cursor as cursor with the same filters, order and limit. scan_incomplete is omitted otherwise. An empty ordinary page is exhausted.", search, Access::Read),
+        descriptor("search_notes", "Use note_id alone for exact lookup. All paged filters are optional and ANDed; omit them to list all notes. Query matches literal substrings. Added means creation time; edited means last modification. Use RFC 3339 timestamps with offset, e.g. 2026-12-14T00:00:00+01:00; since is inclusive and before exclusive. Compute yesterday in the user's own time zone. Use order newest_first for most recent notes. Results include added_at/edited_at when representable. If scan_incomplete is true, the work budget ended before filling the page; more matches may remain even when notes is empty. Continue from next_cursor as cursor with the same filters, order and limit. scan_incomplete is omitted otherwise. An empty ordinary page is exhausted.", object(search, &[]), Access::Read),
         descriptor("list_decks_and_note_types", "Read existing decks and note types, including field names in stored order. Pages list decks first, then note types, in increasing ID order within each kind.", object(catalog, &[]), Access::Read),
         descriptor("create_note", "Create a note in an existing normal deck with the named note type. Named fields and optional tags are saved and cards are generated; omitted fields start empty. Changes the synced collection. Attach up to four JPEG, PNG, GIF, WebP, AVIF, HEIC/HEIF, MP3, WAV, FLAC, AAC (ADTS), audio-only M4A, AIFF/AIFC, CAF, Ogg Opus/Vorbis or PDF files (8 MiB each, 16 MiB total). Use files + file_fields first where supported; if direct transfer is unavailable, use prepare_media_upload for each file, POST its bytes as instructed, then use uploads. Meguri appends safe media references.", create, Access::Write),
         descriptor("edit_note", "Change a note only when its opaque revision still matches. Replace named fields and add or remove named tags, preserving omitted values and existing cards. Changes the synced collection. Attachments append media references, including in an attachment-only edit. Use files + file_fields first where supported; if direct transfer is unavailable, use prepare_media_upload for each file, POST its bytes as instructed, then use uploads. Accepts up to four JPEG, PNG, GIF, WebP, AVIF, HEIC/HEIF, MP3, WAV, FLAC, AAC (ADTS), audio-only M4A, AIFF/AIFC, CAF, Ogg Opus/Vorbis or PDF files, 8 MiB each and 16 MiB total.", edit, Access::Write),

@@ -181,6 +181,7 @@ async fn rpc(r: &Running, revision: &str, bearer: &str, method: &str, params: Va
     assert_eq!(response.status(), StatusCode::OK);
     assert!(response.headers().get("mcp-session-id").is_none());
     assert!(response.headers()["content-type"].to_str().unwrap().starts_with("application/json"));
+    assert_eq!(response.headers()["cache-control"], "no-store");
     response.json().await.unwrap()
 }
 fn same_content(value: &Value) {
@@ -218,6 +219,14 @@ async fn both_lifecycles_list_real_descriptors_and_bind_each_call_to_its_bearer(
             assert_eq!(listed["result"]["resultType"], "complete");
             assert_eq!(listed["result"]["_meta"][wire::VERSION], revision);
         }
+        for value in [&identity, &listed] {
+            if revision == SUPPORTED_REVISIONS[0] {
+                assert_eq!(value["result"]["ttlMs"].as_u64(), Some(0));
+                assert_eq!(value["result"]["cacheScope"].as_str(), Some("private"));
+            } else {
+                for key in ["ttlMs", "cacheScope"] { assert!(value["result"].get(key).is_none()); }
+            }
+        }
         let tools = listed["result"]["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 6);
         for expected in descriptors::descriptors() {
@@ -234,15 +243,29 @@ async fn both_lifecycles_list_real_descriptors_and_bind_each_call_to_its_bearer(
                 assert_eq!(result["result"]["_meta"][wire::VERSION], revision);
             }
             assert_eq!(result["result"]["isError"], false);
+            for key in ["ttlMs", "cacheScope"] { assert!(result["result"].get(key).is_none()); }
             assert_eq!(result["result"]["structuredContent"]["notes"][0]["note_id"], "9007199254740993");
             assert_eq!(result["result"]["structuredContent"]["notes"][0]["fields"]["Front"],
                 format!("generated {account} <b>data</b>"));
             assert!(result["result"]["structuredContent"].get("scan_incomplete").is_none());
             same_content(&result);
         }
+        let conflict = rpc(&r, revision, "generated-fixture-a", "tools/call", json!({
+            "name":"edit_note", "arguments":{"note_id":"1", "revision":"generated-stale", "fields":{}}
+        })).await;
+        assert!(conflict.get("error").is_none());
+        assert_eq!(conflict["result"]["isError"], true);
+        assert_eq!(conflict["result"]["structuredContent"]["error"]["code"], "conflict");
+        same_content(&conflict);
+        let ping = rpc(&r, revision, "generated-fixture-a", "ping", json!({})).await;
+        assert!(ping.get("error").is_none());
+        assert!(ping["result"].is_object());
+        for value in [&conflict, &ping] {
+            for key in ["ttlMs", "cacheScope"] { assert!(value["result"].get(key).is_none()); }
+        }
     }
     assert_eq!(*r.fixture.calls.lock().unwrap(), vec![("a","search_notes"), ("b","search_notes"),
-        ("a","search_notes"), ("b","search_notes")]);
+        ("a","edit_note"), ("a","search_notes"), ("b","search_notes"), ("a","edit_note")]);
     r.stop().await;
 }
 
@@ -885,9 +908,11 @@ fn search_filter_inputs_and_descriptor_publish_optional_dates_types_and_order() 
     assert_eq!(schema["properties"]["order"]["enum"],json!(["oldest_first","newest_first"]));
     assert_eq!(schema["properties"]["order"]["default"],"oldest_first");
     for member in ["added_since","added_before","edited_since","edited_before"] { assert_eq!(schema["properties"][member]["maxLength"],64); }
-    assert_eq!(schema["oneOf"][1],json!({"not":{"required":["note_id"]}}));
-    let excluded=schema["oneOf"][0]["not"]["anyOf"].as_array().unwrap();
-    for (member,_) in members {assert!(excluded.contains(&json!({"required":[member]})));}
+    for keyword in ["oneOf","anyOf","allOf","not"] { assert!(schema.get(keyword).is_none()); }
+    let published:std::collections::BTreeSet<_>=schema["properties"].as_object().unwrap().keys().map(String::as_str).collect();
+    let covered:std::collections::BTreeSet<_>=members.iter().map(|(member,_)|*member).chain(["note_id"]).collect();
+    assert_eq!(published,covered);
+    assert_eq!(schema["required"],json!([]));
     let description=tool["description"].as_str().unwrap();
     for guidance in ["note_id alone","optional and ANDed","2026-12-14T00:00:00+01:00","since is inclusive","before exclusive", "user's own time zone","newest_first","added_at/edited_at","next_cursor"] {
         assert!(description.contains(guidance),"{guidance}");
