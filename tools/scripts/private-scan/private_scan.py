@@ -933,7 +933,9 @@ PUBLIC_ARTIFACTS = {
     'app/Packages/MeguriKit/Tests/AppModelTests/BackupCancellationTests.swift':
         'a90f805688786a5a342c98ec3f16663ee81c4c38818c0046647a1e1d14661420',
     'app/Packages/MeguriKit/Tests/AppModelTests/BrowseFieldEditingTests.swift':
-        '404bf6becef924f30c15e86eee7fa80dce45010afff0a99de45f794a0127015f',
+        'f844c1f5ee8062e44f4f70a80045185fa3b8087b44a3177ae5ae83075c4fc4a9',
+    'app/MeguriUITests/ReviewEditorRegressionMacUITests.swift':
+        '6a57ac54396d71d2ae0c86abe197f2c72f393b1ea4463ce69481c560d0256728',
     'app/Packages/MeguriKit/Tests/AppModelTests/BrowseInspectorCoreTests.swift':
         '2ce95ae66faf33cfd5d50bc78a27d665df3d048913e5ba00ed1b07726f97c139',
     # Whole-file review in cleanroom 20261125T154052Z-94614.

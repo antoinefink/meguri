@@ -12,6 +12,133 @@ import AppKit
 /// its selection and beforeinput dispatcher, rather than replacing HTML source.
 @MainActor
 @Suite(.serialized) struct BrowseFieldEditingTests {
+    @Test(arguments: [0, 1])
+    func plainPasteReplacesSelectionAndTypingFollowsItsCaret(_ ord: Int) async throws {
+        let host = try Self.host("abcd")
+        defer { host.shutDown() }
+        try await host.start()
+        let original = ord == 0 ? "abcd" : "other field"
+        try await Self.edit(host, """
+            select(rich.firstChild, 1, 3);
+            paste('P', '<b>P</b>');
+            const caret = selection.getComposedRanges ? selection.getComposedRanges({shadowRoots:[root]})[0]
+                : selection.getRangeAt(0);
+            if (!caret.collapsed && (caret.startContainer !== caret.endContainer || caret.startOffset !== caret.endOffset))
+                throw new Error('Paste selection was not collapsed');
+            const before = document.createRange(); before.selectNodeContents(rich);
+            before.setEnd(caret.startContainer, caret.startOffset);
+            if (before.toString() !== rich.textContent.slice(0, 1) + 'P' || rich.querySelector('b'))
+                throw new Error('Paste lost selection or inserted formatting');
+            rich.dispatchEvent(new InputEvent('beforeinput', {bubbles:true, cancelable:true, inputType:'insertText', data:'!'}));
+            document.execCommand('insertText', false, '!');
+            """, ord: ord)
+        try await host.flush(hold: false)
+        let pasted = String(original.prefix(1)) + "P" + String(original.dropFirst(3))
+        #expect(host.draft.values[ord] == String(original.prefix(1)) + "P!" + String(original.dropFirst(3)))
+        // Typing after paste and the paste itself are separate undo steps.
+        _ = try await host.webView.callAsyncJavaScript("""
+            return await meguriEditorRuntime.receive({type:'undo', loadId:1, ord});
+            """, arguments: ["ord": ord], contentWorld: Self.world)
+        try await host.flush(hold: false)
+        #expect(host.draft.values[ord] == pasted)
+        _ = try await host.webView.callAsyncJavaScript("""
+            return await meguriEditorRuntime.receive({type:'undo', loadId:1, ord});
+            """, arguments: ["ord": ord], contentWorld: Self.world)
+        try await host.flush(hold: false)
+        #expect(host.draft.values[ord] == original)
+        _ = try await host.webView.callAsyncJavaScript("""
+            return await meguriEditorRuntime.receive({type:'redo', loadId:1, ord});
+            """, arguments: ["ord": ord], contentWorld: Self.world)
+        try await host.flush(hold: false)
+        #expect(host.draft.values[ord] == pasted)
+    }
+
+    @Test(arguments: ["literal", "spacing", "lines", "trim", "empty"])
+    func plainPasteUsesP13StripRules(_ example: String) async throws {
+        let text: String, expected: String
+        switch example {
+        case "literal":
+            text = "<img src=x onerror=alert(1)> & \"hi\" 'bye' https://example.invalid/a.png"
+            expected = "&lt;img src=x onerror=alert(1)&gt; &amp; \"hi\" 'bye' https://example.invalid/a.png"
+        case "spacing": text = "  x\ta   b\u{00a0}c\u{3000}d"; expected = "&nbsp; x&nbsp;&nbsp;&nbsp; a&nbsp;&nbsp; b&nbsp;c\u{3000}d"
+        case "lines": text = "a\r\nb\n\nc\n"; expected = "a\n<br>b<br><br>c<br>"
+        case "trim": text = " x "; expected = "x"
+        default: text = " "; expected = ""
+        }
+        let host = try Self.host("")
+        defer { host.shutDown() }
+        try await host.start()
+        _ = try await host.webView.callAsyncJavaScript("""
+            const root = testFieldRoots.find(root => root.host.isConnected), rich = root.querySelector('meguri-field-content');
+            rich.focus();
+            const data = new DataTransfer(); data.setData('text/plain', text);
+            rich.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData:data}));
+            if (rich.querySelector('img,a,script')) throw new Error('Plain paste created active markup');
+            """, arguments: ["text": text], contentWorld: Self.world)
+        try await host.flush(hold: false)
+        #expect(host.draft.values == [expected, "other field"])
+        #expect(host.draft.hasChanges == !expected.isEmpty)
+    }
+
+    @Test func sourcePasteIsVerbatimAtSelectionAndHeldPasteDoesNothing() async throws {
+        let host = try Self.host("abcd")
+        defer { host.shutDown() }
+        try await host.start()
+        try await host.flush(hold: true)
+        try await Self.edit(host, "select(rich.firstChild, 1, 3); paste('refused');")
+        try await host.flush(hold: true)
+        #expect(host.draft.values[0] == "abcd" && !host.draft.hasChanges)
+        try await host.release()
+        try await host.setMode(.html, ord: 0)
+        try await Self.edit(host, """
+            const source = root.host.closest('section').querySelector('textarea');
+            source.focus(); source.setSelectionRange(1, 3);
+            paste('<i>&amp;</i>\\n', '<b>ignored</b>', source);
+            if (source.value !== 'a<i>&amp;</i>\\nd' || source.selectionStart !== 14 || source.selectionEnd !== 14)
+                throw new Error('Source paste changed literal data or caret');
+            source.dispatchEvent(new InputEvent('beforeinput', {bubbles:true, cancelable:true, inputType:'insertText', data:'!'}));
+            document.execCommand('insertText', false, '!');
+            """)
+        try await host.flush(hold: false)
+        #expect(host.draft.values[0] == "a<i>&amp;</i>\n!d")
+        try await host.flush(hold: true)
+        try await Self.edit(host, """
+            const source = root.host.closest('section').querySelector('textarea');
+            source.setSelectionRange(0, source.value.length); paste('refused', '', source);
+            """)
+        try await host.flush(hold: true)
+        #expect(host.draft.values[0] == "a<i>&amp;</i>\n!d")
+    }
+
+    @Test func typingDeduplicatesHistoryAndFlushSerializesLiveRichOnce() async throws {
+        let host = try Self.host("abcd")
+        defer { host.shutDown() }
+        host.webView.configuration.userContentController.addUserScript(WKUserScript(source: """
+            globalThis.work = {history:0, clones:0};
+            const bridge = window.webkit.messageHandlers.meguriEditor, post = bridge.postMessage.bind(bridge);
+            bridge.postMessage = message => { if (message.type === 'historyState') work.history++; return post(message); };
+            const clone = Node.prototype.cloneNode;
+            Node.prototype.cloneNode = function(deep) {
+                if (this.localName === 'meguri-field-content') work.clones++;
+                return clone.call(this, deep);
+            };
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.world))
+        try await host.start()
+        try await Self.edit(host, """
+            select(rich.firstChild, 2); work.history = 0;
+            paste('P');
+            for (const data of 'rapid typing') {
+                rich.dispatchEvent(new InputEvent('beforeinput', {bubbles:true, cancelable:true, inputType:'insertText', data}));
+                document.execCommand('insertText', false, data);
+            }
+            if (work.history !== 1) throw new Error('Redundant history messages during typing: ' + work.history);
+            work.clones = 0;
+            const result = await meguriEditorRuntime.receive({type:'flush', loadId:1, hold:false});
+            if (work.clones !== 1 || result.commits[0]?.html !== 'abPrapid typingcd')
+                throw new Error('Flush repeated live serialization or lost immediate input');
+            """)
+    }
+
     @Test(arguments: ["abc", "<div>abc</div>", "<section><div>abc</div></section>", "<span block=\"true\">abc</span>"])
     func consecutiveReturnsKeepVisibleLinesAndSurviveReload(_ stored: String) async throws {
         let host = try Self.host(stored)
@@ -249,9 +376,9 @@ import AppKit
     }
 
     #if os(macOS)
-    @Test(arguments: ["png", "tiff", "corrupt-png-tiff", "file", "html", "html-alt", "archive", "url"])
+    @Test(arguments: ["png", "tiff", "corrupt-png-tiff", "file", "html", "html-alt", "archive", "url", "file-data", "html-url-data", "url-data"])
     func picturePasteImportsAtTheCaretAndKeepsMediaBytes(_ representation: String) async throws {
-        let type: NSPasteboard.PasteboardType = representation == "file" ? .fileURL : representation == "tiff" ? .tiff : .png
+        let type: NSPasteboard.PasteboardType = representation.hasPrefix("file") ? .fileURL : representation == "tiff" ? .tiff : .png
         let host = try Self.host("<b>abcd</b>")
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -275,7 +402,7 @@ import AppKit
             board.writeObjects([item])
         } else { board.setData(bytes, forType: type) }
         let remote = "https://example.invalid/copy-image.png"
-        if representation == "html" { board.setString("<a href='\(remote)'><img src='\(remote)'></a>", forType: .html) }
+        if representation == "html" || representation == "html-url-data" { board.setString("<a href='\(remote)'><img src='\(remote)'></a>", forType: .html) }
         if representation == "html-alt" { board.setString("<div><a href='\(remote)'><img src='\(remote)' alt='3 > 2'></a></div>", forType: .html) }
         if representation == "archive" {
             let archive: [String: Any] = ["WebMainResource": ["WebResourceMIMEType": "text/html",
@@ -283,11 +410,27 @@ import AppKit
             board.setData(try PropertyListSerialization.data(fromPropertyList: archive, format: .binary, options: 0),
                 forType: .init("com.apple.webarchive"))
         }
-        if representation == "url" { board.setString(remote, forType: .URL); board.setString(remote, forType: .string) }
+        if representation.hasPrefix("url") || representation == "html-url-data" {
+            board.setString(remote, forType: .URL); board.setString(remote, forType: .string)
+        }
         defer { board.clearContents() }
         // Exercise the runtime's real paste listener with a private native
         // pasteboard. The VM UI test supplies native Cmd-V as well.
-        try await Self.edit(host, "select(rich.querySelector('b').firstChild, 2); rich.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true}));")
+        if representation.hasSuffix("-data") {
+            _ = try await host.webView.callAsyncJavaScript("""
+                const root = testFieldRoots.find(root => root.host.isConnected), rich = root.querySelector('meguri-field-content');
+                const selection = root.getSelection ? root.getSelection() : document.getSelection();
+                rich.focus(); selection.setBaseAndExtent(rich.querySelector('b').firstChild, 2, rich.querySelector('b').firstChild, 2);
+                const data = new DataTransfer(); data.setData('text/plain', url); data.setData('text/uri-list', url);
+                if (html) data.setData('text/html', html);
+                if (bitmap) data.items.add(new File(['synthetic'], 'image.png', {type:'image/png'}));
+                rich.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData:data}));
+                """, arguments: ["url": type == .fileURL ? source.absoluteString : remote,
+                                  "bitmap": representation == "url-data",
+                                  "html": representation == "html-url-data" ? "<img src='\(remote)' alt='3 > 2'>" : ""], contentWorld: Self.world)
+        } else {
+            try await Self.edit(host, "select(rich.querySelector('b').firstChild, 2); rich.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true}));")
+        }
         for _ in 0..<300 where media.added.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         try #require(media.added.count == 1)
         for _ in 0..<300 where !host.draft.values[0].contains("<img") { try await Task.sleep(for: .milliseconds(10)) }
@@ -323,7 +466,7 @@ import AppKit
         #expect(reopened.draft.values[0] == saved)
     }
 
-    @Test(arguments: ["field", "note", "held", "source", "setField", "typing"])
+    @Test(arguments: ["field", "note", "held", "source", "setField", "typing", "textPaste"])
     func delayedPicturePasteCannotChangeAnotherTarget(_ change: String) async throws {
         let owner = CurrentOwner()
         let host = try Self.host("abcd", current: { owner.isCurrent })
@@ -345,6 +488,7 @@ import AppKit
         else if change == "note" { owner.isCurrent = false; host.shutDown() }
         else if change == "held" { try await host.flush(hold: true) }
         else if change == "source" { try await host.setMode(.html, ord: 0) }
+        else if change == "textPaste" { try await Self.edit(host, "select(rich.firstChild, 2); paste('X');") }
         else if change == "typing" {
             try await Self.edit(host, """
                 select(rich.firstChild, 2);
@@ -358,7 +502,9 @@ import AppKit
             try await host.flush(hold: false)
             #expect(host.draft.values[1] == "other field")
             #expect(host.draft.values[0].contains("<img") == (change == "field"))
-            if change == "typing" { #expect(host.draft.values[0] == "abXcd", "a delayed paste cannot swallow or reorder subsequent typing") }
+            if change == "typing" || change == "textPaste" {
+                #expect(host.draft.values[0] == "abXcd", "a delayed picture cannot overtake subsequent text")
+            }
         } else { #expect(host.draft.values == ["abcd", "other field"]) }
         #expect(!hold.expired && media.added.count == 1)
     }
@@ -513,6 +659,12 @@ import AppKit
             function key(inputType) {
                 if (rich.dispatchEvent(new InputEvent('beforeinput', {bubbles:true, cancelable:true, inputType})))
                     throw new Error('Return was not handled');
+            }
+            function paste(text, html = '', target = rich) {
+                const data = new DataTransfer(); data.setData('text/plain', text);
+                if (html) data.setData('text/html', html);
+                if (target.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData:data})))
+                    throw new Error('Paste was not handled');
             }
             rich.focus();
             // A detached web view need not emit a focus event by itself.

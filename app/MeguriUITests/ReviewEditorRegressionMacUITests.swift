@@ -194,6 +194,48 @@ import XCTest
         XCTAssertTrue(window.waitForNonExistence(timeout: 10))
     }
 
+    func testCommandVPastesFrontAndBackThenAddsNote() throws {
+        // launch() guards the VM and isolated Dev fixture before clipboard access.
+        let (app, bundle) = try launch()
+        defer { app.terminate() }
+        try app.bringToFront(bundleIdentifier: bundle)
+        app.typeKey("n", modifierFlags: .command)
+        let window = app.windows["editor.add.window"]
+        XCTAssertTrue(window.waitForExistence(timeout: 15))
+        try app.bringToFront(bundleIdentifier: bundle)
+        window.popUpButtons["editor.add.type"].click()
+        try app.bringToFront(bundleIdentifier: bundle)
+        app.menuItems["Meguri Basic"].click()
+        let fields = window.descendants(matching: .any).matching(identifier: "editor.fields").firstMatch.textViews
+        XCTAssertTrue(wait { fields.count == 2 })
+        let board = NSPasteboard.general
+        defer { board.clearContents() }
+        for name in ["Front", "Back"] {
+            let field = fields.matching(NSPredicate(format: "label == %@", name)).firstMatch
+            XCTAssertTrue(wait { field.exists && field.isEnabled && field.isHittable })
+            try app.bringToFront(bundleIdentifier: bundle)
+            field.click()
+            board.clearContents()
+            let text = "Synthetic pasted \(name) <literal> & plain"
+            XCTAssertTrue(board.setString(text, forType: .string))
+            try app.bringToFront(bundleIdentifier: bundle)
+            app.typeKey("v", modifierFlags: .command)
+            // No wait between Cmd-V and typing: both must land in this field.
+            app.typeText("!")
+            XCTAssertTrue(wait { (field.value as? String ?? "").trimmingCharacters(in: .newlines) == text + "!" })
+        }
+        let add = window.buttons["editor.add.save"]
+        XCTAssertTrue(wait { add.isEnabled })
+        try app.bringToFront(bundleIdentifier: bundle)
+        add.click()
+        XCTAssertTrue(element(app, "editor.add.result").waitForExistence(timeout: 15))
+        XCTAssertTrue(wait {
+            !add.isEnabled && fields.count == 2 && fields.allElementsBoundByIndex.allSatisfy {
+                ($0.value as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+        }, "Add must accept both pasted fields and start the next blank note")
+    }
+
     func testFreshManyFieldAddWindowCapturesTheOpeningField() throws {
         let screen = try XCTUnwrap(NSScreen.main).frame
         // NSArgumentDomain overrides the autosaved frame for this VM launch only.

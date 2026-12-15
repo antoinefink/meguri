@@ -82,9 +82,9 @@
     const content = field => field.mode === "html" ? field.source.value : field.rich.innerHTML;
     const html12 = field => field.mode === "html" ? serialized(parse(field.source.value), false) : serialized(field.rich, true);
     const baseline12 = field => serialized(loadParse(field.baseline), true);
-    function unchanged(field) {
+    function unchanged(field, html) {
         if (!field.changed) return true;
-        return field.mode === "html" ? field.source.value === field.baseline : html12(field) === baseline12(field);
+        return field.mode === "html" ? field.source.value === field.baseline : (html ?? html12(field)) === baseline12(field);
     }
     const active = field => field.mode === "html" ? field.source : field.rich;
 
@@ -143,8 +143,12 @@
             selectRange(field, validRange(field, field.caret) ? field.caret : range(field));
         }
     }
-    function historyState(field) {
-        void emit("historyState", {ord: field.ord, canUndo: field.undo.length > 0, canRedo: field.redo.length > 0});
+    function historyState(field, force = false) {
+        const canUndo = field.undo.length > 0, canRedo = field.redo.length > 0;
+        const state = `${canUndo}:${canRedo}`;
+        if (!force && field.historyState === state) return;
+        field.historyState = state;
+        void emit("historyState", {ord: field.ord, canUndo, canRedo});
     }
     function dirty(field) {
         field.changed = true;
@@ -157,7 +161,7 @@
     function commitValue(field) {
         if (!field.pending) return null;
         clearTimeout(field.timer); field.timer = null; field.pending = false;
-        const same = unchanged(field), html = html12(field);
+        const html = html12(field), same = unchanged(field, html);
         field.changed = !same;
         return {ord: field.ord, html, unchanged: same};
     }
@@ -178,7 +182,7 @@
         if (field.mode === "html") { field.source.value = value; if (browsing) grow(field.source); }
         else field.rich.replaceChildren(parse(value));
         field.caret = null; field.sourceCaret = null;
-        dirty(field); focus(field); historyState(field);
+        dirty(field); focus(field); historyState(field, true);
     }
     function history(field, redo) {
         const from = redo ? field.redo : field.undo, to = redo ? field.undo : field.redo;
@@ -203,7 +207,7 @@
         field.caret = null; field.sourceCaret = null;
         show(field); focus(field);
         void emit("modeChanged", {ord: field.ord, mode: field.mode});
-        historyState(field);
+        historyState(field, true);
     }
     function collapse(field, value) {
         if (held || browsing) return;
@@ -362,8 +366,55 @@
         selectRange(field, caret); dirty(field); historyState(field); reportCaret(field);
         return true;
     }
+    function copyImageHTML(html, urls, alternate = "") {
+        const fragment = parse(html);
+        // Inspect inert nodes only; clipboard resources never enter the page.
+        for (const node of fragment.querySelectorAll("head,script,style,meta,link,base,title")) node.remove();
+        const elements = [...fragment.querySelectorAll("*")];
+        const wrappers = new Set(["a", "div", "span", "p", "figure"]);
+        const text = fragment.textContent.trim();
+        const images = elements.filter(node => node.localName === "img"), plain = alternate.trim();
+        return images.length === 1 &&
+            elements.every(node => node.localName === "img" || wrappers.has(node.localName)) &&
+            (!text || urls.includes(text)) &&
+            (!plain || urls.includes(plain) || images[0].getAttribute("src") === plain ||
+                elements.some(node => node.localName === "a" && node.getAttribute("href") === plain));
+    }
+    function pictureClipboard(data, text) {
+        const types = [...data.types];
+        if (data.files.length || types.includes("Files") ||
+            types.some(type => type.startsWith("image/") || type === "public.file-url")) return true;
+        const urls = data.getData("text/uri-list").split(/\r?\n/).filter(url => url && !url.startsWith("#"));
+        if (urls.some(url => /^file:/i.test(url))) return true;
+        const html = data.getData("text/html");
+        // Copy Image can offer its URL as alternate text alongside HTML.
+        // Ordinary formatted selections use their plain representation below.
+        return !!html && html.length <= 1048576 && copyImageHTML(html, urls, text);
+    }
+    function plainPasteHTML(text) {
+        // P13 strip: LF becomes BR; CR is normalized by the inert HTML parse.
+        // Escape before making whitespace markup, so literal HTML stays text.
+        const html = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;").replace(/'/g, "&#39;").replace(/\t/g, "    ")
+            .replace(/ {2,}/g, spaces => "&nbsp;".repeat(spaces.length - 1) + " ")
+            .split("\n").join("<br>");
+        return serialized(parse(html), false).trim();
+    }
+    function pasteText(field, text) {
+        if (field.mode === "rich") return insert(field, plainPasteHTML(text), range(field));
+        if (!text) return false;
+        beforeEdit(field, "insertFromPaste");
+        const source = field.source, start = source.selectionStart, end = source.selectionEnd;
+        source.setRangeText(text, start, end, "end");
+        field.sourceCaret = [source.selectionStart, source.selectionEnd];
+        if (browsing) grow(source);
+        dirty(field); historyState(field); reportCaret(field);
+        return true;
+    }
     function wire(field, input) {
-        input.addEventListener("focus", () => { current = field; void emit("focus", {ord: field.ord, mode: field.mode}); });
+        input.addEventListener("focus", () => {
+            current = field; void emit("focus", {ord: field.ord, mode: field.mode}); historyState(field, true);
+        });
         input.addEventListener("blur", () => {
             if (current === field) current = null;
             saveCaret(field); field.lastKind = null; commit(field, "blur"); void emit("blur", {ord: field.ord});
@@ -397,14 +448,21 @@
             if (event.metaKey && event.shiftKey && event.code === "KeyX") { event.preventDefault(); toggleMode(field); }
             if (event.metaKey && event.code === "KeyZ" && history(field, event.shiftKey)) event.preventDefault();
         });
-        // The system's paste event reaches the real editable, including its
-        // context menu. Native code snapshots local picture representations;
-        // unsupported content remains refused until U197 supplies that path.
+        // Read text during the actual paste event: clipboardData is ephemeral.
+        // Local pictures/files keep their existing native import path, including
+        // synthetic paste events without clipboardData used by its tests.
         input.addEventListener("paste", event => {
             event.preventDefault();
-            if (held || field.mode !== "rich" ||
-                !document.documentElement.classList.contains("mac")) return;
+            if (held || field.hidden || field.collapsed) return;
             fields.forEach(cancelPicture);
+            const data = event.clipboardData, mac = document.documentElement.classList.contains("mac");
+            if (data && [...data.types].includes("text/plain")) {
+                const text = data.getData("text/plain");
+                if (field.mode === "html" || !mac || !pictureClipboard(data, text)) {
+                    pasteText(field, text); return;
+                }
+            }
+            if (field.mode !== "rich" || !mac) return;
             const request = ++pictureID;
             field.picture = {request, caret: range(field)};
             field.rich.setAttribute("aria-busy", "true");
@@ -801,7 +859,7 @@
             clearTimeout(field.timer); field.pending = false; field.changed = false; field.baseline = message.html;
             field.rich.replaceChildren(loadParse(message.html)); field.source.value = message.html;
             field.undo = []; field.redo = []; field.caret = null; field.sourceCaret = null; field.lastKind = null;
-            placeholder(field); historyState(field); return {loadId};
+            placeholder(field); historyState(field, true); return {loadId};
         case "setMarks":
             keys(message, ["type", "loadId", "duplicate", "hint"]);
             if (typeof message.duplicate !== "boolean" || !(message.hint === null || typeof message.hint === "string")) throw new Error("Invalid marks");
@@ -844,16 +902,7 @@
             keys(message, ["type", "loadId", "html", "urls"]);
             if (typeof message.html !== "string" || message.html.length > 1048576 ||
                 !Array.isArray(message.urls) || message.urls.some(url => typeof url !== "string")) throw new Error("Invalid clipboard HTML");
-            const fragment = parse(message.html);
-            // Never attach clipboard nodes to the document. Attribute text,
-            // including > in alt, is not selection text or another element.
-            for (const node of fragment.querySelectorAll("head,script,style,meta,link,base,title")) node.remove();
-            const elements = [...fragment.querySelectorAll("*")];
-            const wrappers = new Set(["a", "div", "span", "p", "figure"]);
-            const text = fragment.textContent.trim();
-            return {copyImage: elements.filter(node => node.localName === "img").length === 1 &&
-                elements.every(node => node.localName === "img" || wrappers.has(node.localName)) &&
-                (!text || message.urls.includes(text))};
+            return {copyImage: copyImageHTML(message.html, message.urls)};
         }
         case "finishPicturePaste": {
             keys(message, ["type", "loadId", "ord", "request", "html"]);
