@@ -63,6 +63,9 @@ pub const MAX_RESULT_BYTES: usize = 512 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 3 * MAX_RESULT_BYTES + 64 * 1024;
 const CAPACITY: usize = 12;
 const BODY_TIMEOUT: Duration = Duration::from_secs(10);
+// Modern clients may reject a tool list without both caching hints.
+const CACHE_TTL_MS: u64 = 0;
+const CACHE_SCOPE: &str = "private";
 
 struct Admission {
     slots: Arc<Semaphore>,
@@ -302,6 +305,7 @@ async fn execute<A: Clone + Send + Sync + 'static>(
     use wire::Operation;
     let server_info = json!({"name":"Meguri", "version":env!("CARGO_PKG_VERSION")});
     let modern = context.dispatch.modern;
+    let cache_hints = matches!(&context.dispatch.operation, Operation::Discover | Operation::List);
     let mut outcome = Outcome::Success;
     let mut detail = None;
     let mut result = match context.dispatch.operation {
@@ -344,6 +348,10 @@ async fn execute<A: Clone + Send + Sync + 'static>(
     if modern {
         result["resultType"] = json!("complete");
         result["_meta"][wire::VERSION] = json!(SUPPORTED_REVISIONS[0]);
+        if cache_hints {
+            result["ttlMs"] = json!(CACHE_TTL_MS);
+            result["cacheScope"] = json!(CACHE_SCOPE);
+        }
     }
     let envelope = json!({"jsonrpc":"2.0", "id":context.dispatch.id, "result":result});
     match json::encode(&envelope, MAX_RESPONSE_BYTES) {

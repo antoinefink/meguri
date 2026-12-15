@@ -602,3 +602,6 @@ oldest_first
 newest_first
 added_at
 edited_at
+# servers/meguri-collection-mcp M1: required discovery and tool list caching hints.
+ttlMs
+cacheScope
