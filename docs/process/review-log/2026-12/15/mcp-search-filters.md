@@ -106,3 +106,21 @@ PUBLIC. It noted the note-type best case and a possible deadline stop on a
 loaded runner; the note is qualified and the assertion accepts that stop.
 `sync-server-test/20261215T122355Z-81967` passed 530 tests and
 `sync-server-lint/20261215T122532Z-82428` passed.
+
+## Production deployment
+
+At Antoine's request on 2026-12-15, the production Meguri Sync backend
+moved from revision `1e77f104` to `6f8d05c3b` (image digest
+`sha256:604e2b17092ce71ea6b69c4072597720d5e09e16c3c0b2ab1dabbcba8a45f4c3`).
+Between those revisions `server/` changed only this unit and test
+infrastructure, with no storage changes. Under the host's upgrade lock the
+backend was stopped, its data volume archived on the host, and the pinned
+runtime digest replaced with the previous environment file kept. The
+proxy was not changed.
+
+The backend took about four minutes of CPU-bound startup before listening;
+the proxy returned 502 meanwhile, as in the November 26 restart. After that
+`/api/status` returned 200. Through the Claude connector, an invalid
+`added_since` returned the new `invalid_search` message, and a
+newest-first search after 2099-01-01 returned an empty, exhausted page,
+which reads no notes.
