@@ -75,7 +75,34 @@ as PUBLIC. It found that the spec now agrees with the server code.
   existing M7 real-host evidence. Claude may still be unable to send an
   authenticated GET from its own tools; the date filters remove the need
   to download the collection for this question.
-- `sync-server-mcp-bench/20261215T115857Z-76637` covers point operations
-  only. Warm exact lookup p95 was 1.30 ms on the large fixture, with edits
-  and creates under 60 ms. No M7 acceptance is claimed; search latency for
-  the new filters was not measured by that probe.
+- `sync-server-mcp-bench/20261215T115857Z-76637` covers point operations.
+  Warm exact lookup p95 was 1.30 ms on the large fixture, with edits and
+  creates under 60 ms. No M7 acceptance is claimed.
+
+## Filter search benchmark
+
+Follow-up base `1ff09aee3811e42dd5054e4a68ce52c2c9f07a40`. The release
+benchmark now samples one bounded page for four new search shapes after its
+point operations. `sync-server-mcp-bench/20261215T121853Z-81171`, three runs
+per fixture, 20 MB and 200 MB generated collections, single samples:
+
+| Search | 20 MB | 200 MB |
+| --- | --- | --- |
+| Newest page, no filter | 1.2–2.0 ms | 1.2–1.3 ms |
+| One added day, newest first | 0.9–1.2 ms | 0.9–1.2 ms |
+| Edited since, metadata scan | 3.0–5.4 ms | 19.7–22.4 ms |
+| Note type, newest first | 0.8–1.5 ms | 0.9–1.0 ms |
+| Existing absent text term | 15–20 ms | 73–147 ms |
+
+Every filter page returned 20 notes with a cursor and no work-limit stop.
+All four use the streamed driver. Every generated note has note type 10, so
+the note-type row is a best case; a rare note type scans like the edited
+row. Deck-scoped date searches were not sampled.
+The shared runner does not meet the M7 resource conditions, so these are
+observations, not acceptance.
+
+Antigravity reviewed the benchmark change and note and classified them
+PUBLIC. It noted the note-type best case and a possible deadline stop on a
+loaded runner; the note is qualified and the assertion accepts that stop.
+`sync-server-test/20261215T122355Z-81967` passed 530 tests and
+`sync-server-lint/20261215T122532Z-82428` passed.
