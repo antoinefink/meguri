@@ -243,6 +243,7 @@ private struct DeckPreviewToolbarSearchField: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField()
+        field.setAccessibilityIdentifier("deckPreview.toolbar.search")
         field.delegate = context.coordinator
         field.target = context.coordinator
         field.action = #selector(Coordinator.searchChanged(_:))

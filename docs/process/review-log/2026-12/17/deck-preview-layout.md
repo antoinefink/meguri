@@ -48,3 +48,20 @@ D3, D4 and D6.
 - Antigravity's final review found no issues and classified both complete
   session records and paths as public operational metadata. Verified their
   hashes above. Design documents passed in `design-docs/20261217T162455Z-73135`.
+
+## PR 346
+
+- After the search field sizing adjustment, both Mac journeys passed in
+  `ui-test/20261217T163057Z-88236`. Inspected the light capture. The iOS
+  simulator build passed in `build-app/20261217T162559Z-76014`. No iOS runtime
+  check. After merging the widget changes, all 24 focused tests passed in
+  `swift-test/20261217T163337Z-95543`.
+- CodeRabbit found that the native search field lacked an identifier. Assigned
+  `deckPreview.toolbar.search` and used it for the Mac toolbar and query checks.
+- Antigravity found no functional issue in the follow-up and classified the
+  full session record `s-20261217T164147Z-d8573926` as public operational
+  metadata. Verified SHA-256
+  `4ab76560c5524f1943d3917ef2d7d9fa4bdf435d45208c83e89942c957cee01b`.
+- Both Mac tests passed with the new identifier in
+  `ui-test/20261217T164250Z-9012`. Design checks passed in
+  `design-docs/20261217T164337Z-11110`.

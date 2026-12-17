@@ -95,7 +95,7 @@ final class MacDeckPreviewTests: XCTestCase {
         capture(window, "deck-preview-pane-again-\(appearance)")
 
         // A search narrows the rows; clearing it brings them back.
-        let search = window.searchFields.firstMatch
+        let search = window.searchFields.matching(identifier: "deckPreview.toolbar.search").firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.click()
         search.typeText("zzz-no-such-word")
@@ -137,7 +137,8 @@ final class MacDeckPreviewTests: XCTestCase {
     /// Read each frame once, with the pane open and then hidden.
     private func assertToolbarLayout(_ window: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         let controls = [element(window, "deckPreview.mode"), element(window, "deckPreview.import"),
-                        element(window, "deckPreview.togglePane"), window.toolbars.searchFields.firstMatch]
+                        element(window, "deckPreview.togglePane"),
+                        window.toolbars.searchFields.matching(identifier: "deckPreview.toolbar.search").firstMatch]
         let frames = controls.map(\.frame)
         XCTAssertTrue(frames.allSatisfy { !$0.isEmpty }, "toolbar controls have frames: \(frames)", file: file, line: line)
         for (left, right) in zip(frames, frames.dropFirst()) {
