@@ -1,4 +1,5 @@
 import AppModel
+import DesignSystem
 import SwiftUI
 
 /// New Deck, New Subdeck and Rename (N20): a Name and a Parent Deck, never a
@@ -99,7 +100,7 @@ public struct DeckNameForm: View {
             .accessibilityIdentifier("home.deckName.savedName")
         } else {
             #if os(macOS)
-            nameField
+            nameField.macFormRowSpacing()
             #else
             LabeledContent { nameField } label: { Text("Name", bundle: .module) }
             #endif
@@ -131,6 +132,7 @@ public struct DeckNameForm: View {
                 if let parent = model.parent { Text(verbatim: parent.name) } else { Text("None", bundle: .module) }
             }
             .pickerStyle(.menu)
+            .macFormRowSpacing()
             .disabled(model.busy || model.needsRefresh)
             .accessibilityValue(model.parent.map { Text(verbatim: $0.spokenPath) } ?? Text("None", bundle: .module))
             .accessibilityIdentifier("home.deckName.parent")
@@ -168,7 +170,6 @@ public struct DeckNameForm: View {
     private func footerText(_ footer: DeckNaming.Footer) -> Text {
         switch footer {
         case .subdecksMove(let count): Text("Its \(count) subdecks move with it.", bundle: .module)
-        case .inside(let path): Text("Inside \(path).", bundle: .module)
         }
     }
 
@@ -181,6 +182,18 @@ public struct DeckNameForm: View {
     }
     private var confirmation: LocalizedStringKey {
         if case .rename = model.action { "Rename" } else { "Create" }
+    }
+}
+
+private extension View {
+    /// N20.3 (2026-12-17): on the Mac, more space between Name and Parent Deck
+    /// than the columns style gives. Touch forms are unchanged.
+    @ViewBuilder func macFormRowSpacing() -> some View {
+        #if os(macOS)
+        padding(.vertical, Spacing.xxSmall)
+        #else
+        self
+        #endif
     }
 }
 

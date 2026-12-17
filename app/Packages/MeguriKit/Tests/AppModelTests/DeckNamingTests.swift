@@ -52,14 +52,11 @@ import Testing
         #expect(DeckNaming.descendantCount(of: 99, in: Self.tree) == 0)
     }
 
-    @Test func footerSaysWhatMovesOrWhereTheDeckGoes() throws {
-        let parent = try #require(DeckNaming.parentChoices(in: Self.tree).first { $0.id == 2 })
-        #expect(DeckNaming.footer(renaming: true, descendants: 3, parent: parent) == .subdecksMove(3))
-        #expect(DeckNaming.footer(renaming: true, descendants: 1, parent: nil) == .subdecksMove(1))
-        #expect(DeckNaming.footer(renaming: true, descendants: 0, parent: parent) == .inside("Languages › 日本語"))
-        #expect(DeckNaming.footer(renaming: false, descendants: 0, parent: parent) == .inside("Languages › 日本語"))
-        #expect(DeckNaming.footer(renaming: false, descendants: 0, parent: nil) == nil)
-        #expect(DeckNaming.footer(renaming: true, descendants: 0, parent: nil) == nil)
+    @Test func footerSaysOnlyWhatMoves() {
+        #expect(DeckNaming.footer(renaming: true, descendants: 3) == .subdecksMove(3))
+        #expect(DeckNaming.footer(renaming: true, descendants: 1) == .subdecksMove(1))
+        #expect(DeckNaming.footer(renaming: true, descendants: 0) == nil)
+        #expect(DeckNaming.footer(renaming: false, descendants: 0) == nil)
     }
 
     @Test func formDefaultsComposeAndRefuseAnUnchangedRename() async {
@@ -76,7 +73,7 @@ import Testing
 
         model.present(.subdeck(2))
         #expect(model.name.isEmpty && model.parentID == 2)
-        #expect(model.footer == .inside("Languages › 日本語"))
+        #expect(model.footer == nil, "The Parent Deck row names the parent")
         model.name = "聴解"
         #expect(model.composedName == "Languages::日本語::聴解" && model.canSubmit)
         model.parentID = nil
@@ -97,7 +94,7 @@ import Testing
         model.cancel()
 
         model.present(.rename(5))
-        #expect(model.footer == .inside("Languages"))
+        #expect(model.footer == nil)
         model.cancel()
         #expect(!model.canPresent(.subdeck(6)))
     }

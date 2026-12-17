@@ -863,16 +863,6 @@
         }
       }
     },
-    "Inside %@.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Inside %@."
-          }
-        }
-      }
-    },
     "Name": {
       "localizations": {
         "en": {
