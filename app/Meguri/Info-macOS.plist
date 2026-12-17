@@ -12,7 +12,10 @@
 			<key>LSHandlerRank</key>
 			<string>Default</string>
 			<key>LSItemContentTypes</key>
-			<array><string>com.antoinefink.meguri.deck-package</string></array>
+			<array>
+				<string>com.antoinefink.meguri.deck-package</string>
+				<string>net.ankiweb.anki.apkg</string>
+			</array>
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
@@ -22,7 +25,10 @@
 			<key>LSHandlerRank</key>
 			<string>Default</string>
 			<key>LSItemContentTypes</key>
-			<array><string>com.antoinefink.meguri.collection-package</string></array>
+			<array>
+				<string>com.antoinefink.meguri.collection-package</string>
+				<string>net.ankiweb.anki.colpkg</string>
+			</array>
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>

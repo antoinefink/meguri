@@ -381,18 +381,28 @@ public final class DeckPreviewModel: Identifiable {
 @Observable @MainActor
 public final class DeckPreviewRegistry {
     public private(set) var previews: [DeckPreviewModel] = []
-    /// Mac: the previews whose windows have not opened yet, in order.
-    public private(set) var pendingOpens: [UUID] = []
     /// iPhone and iPad: the preview that covers the app.
     public private(set) var shown: UUID?
+    #if os(iOS)
     /// The preview whose window should come forward.
     public var focusRequest: UUID?
+    #endif
     /// Previews whose windows should close; the value asks for the main
     /// window to come forward first (after an import).
     public private(set) var closing: [UUID: Bool] = [:]
     /// Opens or brings forward the main window, even while it is closed
     /// (the app's shell sets it from SwiftUI's `openWindow`).
     @ObservationIgnored public var openMainWindow: (@MainActor () -> Void)?
+    #if os(macOS)
+    /// SwiftUI's window action outlives main. Deliver previews opened before
+    /// the shell first installed it, too.
+    @ObservationIgnored public var openPreviewWindow: (@MainActor (UUID) -> Void)? {
+        didSet {
+            guard oldValue == nil, let openPreviewWindow else { return }
+            for model in previews { openPreviewWindow(model.id) }
+        }
+    }
+    #endif
 
     @ObservationIgnored private weak var owner: ReviewCollection?
     @ObservationIgnored private let importService: any DeckPackageImportService
@@ -410,7 +420,11 @@ public final class DeckPreviewRegistry {
         let key = url.standardizedFileURL
         if let (id, _) = urls.first(where: { $0.value == key }), preview(id) != nil {
             release?()
+            #if os(macOS)
+            openPreviewWindow?(id)
+            #else
             focusRequest = id
+            #endif
             return
         }
         guard let owner else { release?(); return }
@@ -431,21 +445,14 @@ public final class DeckPreviewRegistry {
         urls[model.id] = key
         model.open()
         #if os(macOS)
-        pendingOpens.append(model.id)
+        openPreviewWindow?(model.id)
         #else
         shown = model.id
         #endif
     }
 
-    /// Mac: the main window's opener takes the windows to open.
-    public func takePendingOpens() -> [UUID] {
-        defer { pendingOpens = [] }
-        return pendingOpens
-    }
-
     /// The window of `id` closed.
     public func windowClosed(_ id: UUID) {
-        pendingOpens.removeAll { $0 == id }
         if shown == id { shown = nil }
         closing[id] = nil
         guard let model = preview(id) else { return }
@@ -461,7 +468,6 @@ public final class DeckPreviewRegistry {
         let all = previews
         previews = []
         urls = [:]
-        pendingOpens = []
         shown = nil
         closing = [:]
         for model in all { await model.close() }
@@ -474,7 +480,6 @@ public final class DeckPreviewRegistry {
         for model in reading {
             previews.removeAll { $0 === model }
             urls[model.id] = nil
-            pendingOpens.removeAll { $0 == model.id }
             if shown == model.id { shown = nil }
             await model.close()
         }
