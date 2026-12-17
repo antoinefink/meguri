@@ -32,32 +32,46 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Prepare Docker tools and locked dependencies
+        shell: bash
         run: |
-          tools/mg sync-cloudflare-image
-          tools/mg sync-cloudflare-resolve --locked
+          set -euo pipefail
+          # Match the hosted server jobs. The capability-restricted web tools
+          # must own the output directories that MG bind-mounts into Docker.
+          mg() {
+            sudo -n env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
+              GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/tools/mg" "$@"
+          }
+          mg sync-cloudflare-image
+          mg sync-cloudflare-resolve --locked
           git diff --exit-code -- server/cloudflare
-          tools/mg sync-web-image
-          tools/mg sync-web-deps --install
-          tools/mg sync-web-browser-install
-          tools/mg cloudflare-distribution rust-fetch
+          mg sync-web-image
+          mg sync-web-deps --install
+          mg sync-web-browser-install
+          mg cloudflare-distribution rust-fetch
       - name: Test the Worker and assemble a standalone deployment
         shell: bash
         run: |
           set -euo pipefail
-          tools/mg cloudflare-provider --selftest
-          tools/mg cloudflare-provider --proxy-selftest
-          tools/mg cloudflare-distribution selftest
-          tools/mg sync-cloudflare-format
-          web=$(tools/mg sync-web-build)
-          tools/mg sync-cloudflare-test --web-run "${web%/*}"
-          worker=$(tools/mg sync-cloudflare-build)
-          notices=$(tools/mg sync-cloudflare-notices --module "${worker%/*}/engine.wasm")
+          # Match the hosted server jobs. The capability-restricted web tools
+          # must own the output directories that MG bind-mounts into Docker.
+          mg() {
+            sudo -n env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
+              GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/tools/mg" "$@"
+          }
+          mg cloudflare-provider --selftest
+          mg cloudflare-provider --proxy-selftest
+          mg cloudflare-distribution selftest
+          mg sync-cloudflare-format
+          web=$(mg sync-web-build)
+          mg sync-cloudflare-test --web-run "${web%/*}"
+          worker=$(mg sync-cloudflare-build)
+          notices=$(mg sync-cloudflare-notices --module "${worker%/*}/engine.wasm")
           args=(--wasm "${worker%/*}/engine.wasm" --web-run "${web%/*}"
                 --engine-notices "${notices%/*}/dependency-notices.txt"
                 --engine-licenses "${notices%/*}/licenses"
                 --module service.mjs --module operator.mjs)
-          package=$(tools/mg cloudflare-distribution assemble "${args[@]}")
-          tools/mg sync-cloudflare-browser --distribution-run "${package%/*}"
+          package=$(mg cloudflare-distribution assemble "${args[@]}")
+          mg sync-cloudflare-browser --distribution-run "${package%/*}"
           changed=true
           if [[ -n "$BASE_REF" ]]; then
             if git diff --quiet "$BASE_REF" HEAD -- deploy/cloudflare; then
@@ -67,7 +81,7 @@ jobs:
             fi
           fi
           if [[ "$changed" == true ]]; then
-            tools/mg cloudflare-distribution check "${args[@]}" \
+            mg cloudflare-distribution check "${args[@]}" \
               --source-revision "$(jq -er .source_revision deploy/cloudflare/provenance.json)" \
               --package "$PWD/deploy/cloudflare"
           fi
