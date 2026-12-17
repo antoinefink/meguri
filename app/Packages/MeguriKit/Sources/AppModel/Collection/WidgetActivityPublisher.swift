@@ -98,10 +98,12 @@ public final class WidgetActivityPublisher {
     /// on a read that cannot change the file.
     func flushPending() async {
         if !dirty, !failed {
-            let before = queued
-            await chain?.value
             // A write queued while waiting runs after the one awaited: wait for it too.
-            if queued != before { await chain?.value }
+            var before: Int
+            repeat {
+                before = queued
+                await chain?.value
+            } while queued != before
             // An event or a failed write may have arrived while waiting.
             guard dirty || failed else { return }
         }

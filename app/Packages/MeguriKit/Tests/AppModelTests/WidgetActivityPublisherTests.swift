@@ -271,6 +271,7 @@ import Testing
         let before = try Data(contentsOf: file)
         service.set(value: 8, fails: true)
         service.hold()
+        defer { service.release() }
         publisher.sessionEnded()
         publisher.startFlush()
         await service.reads(atLeast: 2)
@@ -328,9 +329,22 @@ import Testing
         // The second write's read is held: the flush must still be waiting for it.
         await settle { finished.value }
         #expect(!finished.value)
+        // Another event during the second wait queues a third write.
+        service.set(value: 9)
+        publisher.dayChanged()
+        await settle { sleeper.started == 3 && sleeper.asleep == 1 }
+        #expect(sleeper.started == 3 && sleeper.asleep == 1)
+        sleeper.wake()
+        await settle { false }
+        service.releaseOne()
+        await service.reads(atLeast: 3)
+        #expect(written()?.counts.first == 8)
+        // The third read is held too: the flush must keep waiting.
+        await settle { finished.value }
+        #expect(!finished.value)
         service.release()
         await flushed.value
-        #expect(written()?.counts.first == 8)
+        #expect(written()?.counts.first == 9)
     }
 
     /// Leaving the screen inside the quiet period writes the pending change at once.
