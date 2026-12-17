@@ -9,16 +9,16 @@ A read-only look inside a deck package (`.apkg`, or a `.zip` read as one) before
 
 ## D1. Opening
 
-- A deck package opened with Meguri from Finder (double click, Open, Open With), the Dock or Open in Meguri from Files, Mail or the share sheet opens a Deck Preview, while the collection is `Ready` (`package/file-intake#K6`'s first two rows). Every other source of `package/file-intake#K1` (File › Import, Settings › Collection's Import, a drop on a window) still opens the import sheet at once: the person already chose to import.
+- A deck package opened with Meguri from Finder (double click, Open, Open With), the Dock or Open in Meguri from Files, Mail or the share sheet opens a Deck Preview, while the collection is `Ready` (`package/file-intake#K6`'s three `Ready` rows: a held long-operation slot does not stop a preview, which takes none; Import then meets the sheet's own rules). Every other source of `package/file-intake#K1` (File › Import, Settings › Collection's Import, a drop on a window) still opens the import sheet at once: the person already chose to import.
 - In the other collection states the file goes where `package/file-intake#K6` sends a deck package (K6.1's question at Welcome, the refusals).
 - The preview inspects the file as `package/apkg-import#I2` to `#I4` do (the source copy, the checks, the facts), then reads the inspected package collection once into memory. The intake's hold on the file (`package/file-intake#K3` steps 1 and 6) ends as soon as the source copy exists.
 - On the Mac each preview is a standard window of its own, beside the main window, titled with the file's name. Several previews may be open at once, and several files opened together each open one. Opening a file that a preview already shows brings that preview's window forward instead of opening a second one. On iPhone and iPad the newest preview covers the app; a new file replaces the one shown.
-- A file opened with Meguri is not refused because an import shows (`package/file-intake#K4`): a deck package opens its preview anyway; any other kind of file meets K4's rule once it is classified.
+- On the Mac, a file opened with Meguri is not refused because an import or another sheet shows (`package/file-intake#K4`): a deck package opens its preview in its own window anyway; any other kind of file meets K4's rule once it is classified. On iPhone and iPad the preview covers the app, so while a sheet shows an opened deck package is refused with K4's message that an import is already open.
 - While the file is read the preview shows nothing for half a second, then "Reading “<file name>”…" with a progress indicator. A refusal of the inspect (`package/apkg-import#I16`) shows one message in the window: a file that is not a deck package says so and names the accepted types; any other refusal says the file cannot be read. Nothing is imported or changed.
 
 ## D2. What is read
 
-- Every note whose note type the package holds, and every card of those notes, with its template's name (`Cloze <n>` for a cloze note type).
+- Every note whose note type the package holds and that has at least one card, and every card of those notes, with its template's name (`Cloze <n>` for a cloze note type). A note with no card is not shown and counts in no total.
 - The decks the shown cards name (their home deck, the original deck of a card in a filtered deck), with every parent, in tree order, each with the number of cards in it and the decks under it. A parent the package lacks is listed by name with no cards of its own. A card whose note is not shown names no deck.
 - The note types the notes use, each with its number of notes; the tags, each with its number of notes, compared without case (a note counts once per tag whatever its spellings).
 - The description of the first top-level deck that has one, as plain text: its line and paragraph breaks kept, its markup removed and its entities decoded once.
@@ -42,10 +42,10 @@ A read-only look inside a deck package (`.apkg`, or a `.zip` read as one) before
 ## D5. Rendering
 
 - A card renders as review renders it (`render/card-render-pipeline`, preview mode), with the package's own templates and styling. The package carries no review settings: play buttons show, and no review footer is added.
-- Before a card is shown, each media file its rendered sides name and the package holds is decoded from the session's copy of the package into a folder of the session's staging directory, once per preview. With the first card, every file of the package whose name starts with `_` is decoded too: a template's style sheet or script names these deck-wide files (fonts, style sheets, scripts) where no media reference shows them.
-- A name matches the package's media map as given or with its `%XX` sequences decoded, exactly after normalization to NFC, or else without case. Two names that differ only in case are one file on disk: the first decoded stays. A name the package lacks, or a payload that cannot be decoded, is left out, as review leaves out a missing file.
+- Before a card is shown, each media file its rendered sides name (media references, and the local files its style sheet's `url(...)` and any element's `src` or `href` link) and the package holds is decoded from the session's copy of the package into a folder of the session's staging directory, once per preview. With the first card, every file of the package whose name starts with `_` is decoded too: a template's style sheet or script names these deck-wide files (fonts, style sheets, scripts) where no media reference shows them.
+- A name matches the package's media map as given (as a sound tag names a file) and with its `%XX` sequences decoded (as a page's URL does); where both spellings are in the package, both are decoded. Each matches exactly after normalization to NFC, or else without case. Two names that differ only in case are one file on disk: the first decoded stays. A name the package lacks, or a payload that cannot be decoded, is left out for good, as review leaves out a missing file; a file that cannot be written (no space, no permission) is tried again by the next card that names it.
 - A file is written beside the media folder first and moved into it once complete, so a partly written file never shares a name with one of the package's.
-- Sounds never play by themselves: the card's own scripts may start sound only after a tap or click in the card, and the Play control plays the shown side's sounds. Showing the overview or hiding the card pane pauses them.
+- Sounds never play by themselves: the card's own scripts may start sound only after a tap or click in the card, and the Play control plays the shown side's sounds. Showing the overview or hiding the card pane stops them, and the card cannot start them again until it shows.
 
 ## D6. Import
 
@@ -57,7 +57,8 @@ A read-only look inside a deck package (`.apkg`, or a `.zip` read as one) before
 
 ## D7. Closing
 
-- Closing the preview's window ends its session (`package/apkg-import#I2`): the staging directory, with the decoded media, is removed. Any read still running is cancelled and waited for first.
+- Closing the preview's window ends its session (`package/apkg-import#I2`): the staging directory, with the decoded media, is removed. Any read still running is cancelled and waited for first, and a media decode still running stops.
+- On the Mac a preview window keeps the collection open by itself, as the main window does: closing the main window while a preview stays open does not suspend the collection, so Import still works.
 - Closing it while its import sheet shows: before the import runs, the sheet's flow ends with it; while the import runs, the sheet moves to the main window and takes the session over, closing it once the import ends.
 - When the collection closes, or is replaced (a restore, a collection import, a full download), every preview closes with it: its "in your collection" marks read the collection that is gone.
 - When the app goes to the background (iPhone, iPad), a preview still reading its file closes, so no read runs while the collection is suspended; a preview already read stays.
