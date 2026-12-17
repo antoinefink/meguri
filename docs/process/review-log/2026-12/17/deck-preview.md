@@ -112,3 +112,10 @@ under the standing delegation.
 - iPhone and iPad were built, not run: no simulator UI suite covers the cover.
 - Memory grows with the package (all notes in RAM, by design); a package
   near `apkg::MAX_ROWS` was not measured.
+
+## Acceptance
+
+The unit is complete at this commit: every GitHub check on PR #342 passed at
+`e8105d76c` (CodeRabbit's last pass was rate-limited; its earlier findings and
+the Antigravity rounds are addressed above), with the focused local checks and
+the VM run recorded in Checks. Screenshots are on the pull request.
