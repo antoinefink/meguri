@@ -123,6 +123,11 @@ struct RootView: View {
         .onPreferenceChange(BrowseBesideNoteKey.self) { browseBesideNote = $0 }
         #endif
         .modifier(FileIntakeDrop(collection: collection))
+        #if os(macOS)
+        .modifier(DeckPreviewWindowOpener(collection: collection))
+        #else
+        .modifier(DeckPreviewCover(collection: collection, features: features, configuration: configuration))
+        #endif
         .modifier(PresentationHost(
             navigation: navigation, features: features, configuration: configuration,
             isActive: !(layout == .compact && navigation.review != nil),
@@ -149,7 +154,7 @@ struct RootView: View {
         .onOpenURL { url in
             // K1: a file opened with Meguri (Finder, the Dock, Open in Meguri) goes to the intake.
             if url.isFileURL {
-                collection?.intake.receive([url], host: .main, release: FileIntakeInbox.release(url))
+                collection?.intake.receive([url], host: .main, opened: true, release: FileIntakeInbox.release(url))
                 return
             }
             Task { await open(url) }
@@ -165,6 +170,8 @@ struct RootView: View {
             #if os(macOS)
             AppDelegate.openMainWindow = { [openWindow] in openWindow(id: WindowMetrics.mainWindowID) }
             collection?.browse.cardWindow.openWorkspace = { [openWindow] in openWindow(id: WindowMetrics.mainWindowID) }
+            // A Deck Preview's import sheet or file picker moving to the main window (D6, D7).
+            collection?.deckPreviews.openMainWindow = { [openWindow] in openWindow(id: WindowMetrics.mainWindowID) }
             #endif
         }
         .onChange(of: navigation.uiState) { _, state in

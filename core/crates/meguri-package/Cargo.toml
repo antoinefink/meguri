@@ -24,6 +24,7 @@ meguri-sched.workspace = true
 zip.workspace = true
 zstd.workspace = true
 regex.workspace = true
+unicode-normalization.workspace = true
 
 [dev-dependencies]
 meguri-testkit.workspace = true

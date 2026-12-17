@@ -1149,6 +1149,24 @@ screens:
       preview with Meguri Sync's paragraph when the apply asks; progress only once the work is slow;
       the result's lines with their notes, Undo Import and Done; each refusal with its offer. Routes
       `collection/deck-import/*`; identifiers `settings.deckImport.*`.
+  - id: import.deckPreview
+    title: Deck Preview
+    units: [U162]
+    signature: false
+    platforms: [iphone, ipad, mac]
+    states: [typical, empty, error, loading]
+    variants: pairwise
+    references: [sidebar, table, inspector, grouped-form, content-unavailable]
+    purpose: >-
+      A deck file opened from Finder, the Dock or Files, shown read-only before it is imported
+      (`package/deck-preview`, native-interface-contract N33; Antoine's option A of 2026-12-17).
+      Mac: a window per file with Browse's three panes: a sidebar of Overview, All Cards, Not in
+      Your Collection, the file's decks, note types and tags; the overview form or a native table
+      with the toolbar's search and Cards / Notes; the inspector with the card as review draws it
+      and the note's fields. Import, the toolbar's prominent button, opens the deck package sheet
+      on the window with the preview's session; once imported the window closes. iPhone and iPad:
+      the same view as a full-screen cover. States: loading (Reading after half a second), error
+      (the file refused), empty (a search with no rows), typical. Identifiers deckPreview.*.
   - id: settings.backups
     title: Backups and Restore
     units: [U163a]

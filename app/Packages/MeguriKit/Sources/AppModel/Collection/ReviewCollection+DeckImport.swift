@@ -12,6 +12,8 @@ extension ReviewCollection: DeckImportHost {
         guard navigation.sheet != .deckImport else { return }
         // A sheet of another flow took the window meanwhile: the import waits behind nothing.
         guard navigation.sheet == nil else { return }
+        // A Deck Preview window that closed meanwhile cannot hold the sheet (D7).
+        if case .deckPreview(let id) = deckImportHost, deckPreviews.preview(id) == nil { deckImportHost = .main }
         let host = deckImportHost
         navigation.present(.deckImport)
         navigation.sheetHost = host
@@ -67,9 +69,40 @@ extension ReviewCollection: DeckImportHost {
         sync.providerState?.selection == .meguri ? sync : nil
     }
 
+    /// D6: after a Deck Preview's import, the main window shows the decks.
+    func showImportedDecks() {
+        navigation.endReview()
+        navigation.openHome()
+    }
+
+    /// D7: the Deck Preview holding the sheet closed while its import runs.
+    public func rehomeDeckImport() {
+        deckImportHost = .main
+        if navigation.sheet == .deckImport, case .deckPreview = navigation.sheetHost {
+            navigation.sheetHost = .main
+        } else if navigation.sheet == nil {
+            // The preview's window took its sheet down as it closed.
+            navigation.present(.deckImport)
+            navigation.sheetHost = .main
+        }
+        deckPreviews.openMainWindow?()
+    }
+
     public func chooseAnotherImportFile() {
-        // After the sheet's dismissal settles, on the window it was on.
-        let host = deckImportHost
+        // After the sheet's dismissal settles, on the window it was on; a
+        // Deck Preview's choice goes to the main window, as the new file is not its own.
+        var host = deckImportHost
+        if case .deckPreview(let id) = host {
+            host = .main
+            // The picker shows on the main window, opened again if it was closed.
+            deckPreviews.openMainWindow?()
+            #if os(iOS)
+            // The preview covers the app: it closes so the picker can show.
+            deckPreviews.windowClosed(id)
+            #else
+            _ = id
+            #endif
+        }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
             self?.intake.choose(host: host)

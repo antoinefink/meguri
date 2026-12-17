@@ -63,6 +63,30 @@ impl Capture {
         })
     }
 
+    /// A capture of rows read elsewhere: no collection config applies, so
+    /// play buttons show and review adds no footer.
+    pub(super) fn detached(
+        card: Card,
+        note: Note,
+        kind: Notetype,
+        home_name: Option<String>,
+        mode: RenderMode,
+        platform: Platform,
+    ) -> Result<Self, EngineError> {
+        let template = selected_template(&kind, &card)?.clone();
+        Ok(Self {
+            card,
+            note,
+            kind,
+            template,
+            home_name,
+            hide_play_buttons: false,
+            review_extra: String::new(),
+            mode,
+            platform,
+        })
+    }
+
     pub(super) fn fields(&self) -> meguri_template::FieldMap {
         special_fields::from_captured(
             &self.card,

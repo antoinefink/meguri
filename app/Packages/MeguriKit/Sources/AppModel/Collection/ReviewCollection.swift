@@ -446,6 +446,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     private var exportOwner: CollectionExportCoordinator?
     private var deckImportOwner: DeckImportModel?
     private let deckImportService: any DeckPackageImportService
+    private let deckPreviewService: any DeckPreviewService = CoreDeckPreviewService()
     /// The deck package import sheet (U162, `package/transfer-sheets` X2).
     public var deckImport: DeckImportModel {
         if let deckImportOwner { return deckImportOwner }
@@ -459,6 +460,14 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         if let intakeOwner { return intakeOwner }
         let value = ImportIntake(owner: self, service: deckImportService)
         intakeOwner = value
+        return value
+    }
+    private var deckPreviewOwner: DeckPreviewRegistry?
+    /// The open Deck Preview windows (`package/deck-preview`).
+    public var deckPreviews: DeckPreviewRegistry {
+        if let deckPreviewOwner { return deckPreviewOwner }
+        let value = DeckPreviewRegistry(owner: self, importService: deckImportService, previewService: deckPreviewService)
+        deckPreviewOwner = value
         return value
     }
     /// The window the deck import sheet shows on (K1).
@@ -1847,6 +1856,8 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             #if os(macOS)
             miningOwner?.collectionChanged(replaced: true)
             #endif
+            // D7: a preview's "in your collection" marks read the collection that was replaced.
+            if let deckPreviewOwner { Task { await deckPreviewOwner.closeAll() } }
             backupTrigger.own(next)
             backupOwner?.collectionChanged()
             sync.collectionReplaced(next)
@@ -2960,6 +2971,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             await cancelledEditor?.waitForFinish()
             await previous?.value
             if !active {
+                await deckPreviewOwner?.closeReading()
                 await mediaMaintenance.cancelAndDrain()
                 await backupOwner?.cancelAndDrain()
                 _ = await backupPreparationTask?.result
@@ -3188,6 +3200,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         await entryOwner?.cancelAndDrain()
         await exportOwner?.cancelAndDrain()
         await deckImportOwner?.collectionClosing()
+        await deckPreviewOwner?.closeAll()
         await openTask?.value
         _ = await providerHostPreparationTask?.result
         for task in Array(providerPreparationTasks.values) { _ = await task.result }

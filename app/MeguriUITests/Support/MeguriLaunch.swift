@@ -7,6 +7,8 @@ struct MeguriLaunch {
     var fixtureRunID: UUID?
     var ownedProviderFixture: Bool?
     var importSource: URL?
+    /// A file the app receives as Finder's Open once its collection is ready.
+    var openFile: URL?
     var now: String?
     var timeZone: String?
     var locale: String?
@@ -35,6 +37,7 @@ struct MeguriLaunch {
         add("FixtureRunID", fixtureRunID?.uuidString)
         add("OwnedProviderFixture", onOff(ownedProviderFixture))
         add("ImportSource", importSource?.path(percentEncoded: false))
+        add("OpenFile", openFile?.path(percentEncoded: false))
         add("Now", now)
         add("TimeZone", timeZone)
         if let locale {

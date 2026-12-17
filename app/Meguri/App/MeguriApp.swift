@@ -169,6 +169,14 @@ struct MeguriApp: App {
             MaskEditorCommands()
             SyncCommands(collection: collection)
         }
+        WindowGroup(DeckPreviewWindow.title, id: DeckPreviewWindow.id, for: UUID.self) { $id in
+            DeckPreviewWindowScene(id: id, collection: collection, features: features, configuration: configuration)
+        }
+        .handlesExternalEvents(matching: [])
+        .restorationBehavior(.disabled)
+        .defaultSize(DeckPreviewWindow.defaultSize)
+        .windowResizability(.contentMinSize)
+        .commandsRemoved()
         Window(BackupRestoreWindowLayout.title, id: BackupRestoreWindowLayout.id) {
             #if MEGURI_TEST_HOOKS
             if let state = TestHooks.BackupRestoreWindowPreview.state {

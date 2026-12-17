@@ -550,6 +550,11 @@ public final class CardPagePair {
         beginSuspension()
     }
     public func pauseAudio() { audio.pause() }
+    /// Sound tags and the pages' own HTML media (a hidden Deck Preview pane).
+    public func pauseAllMedia() {
+        audio.pause()
+        for page in pages { page.pauseMediaWithoutWaiting() }
+    }
     public func resumeAudio() { if !closed && !suspended && !lifecycleSuspended && !reviewPresentationInvalidated { audio.resume() } }
     public func seekAudio(by seconds: TimeInterval) async { await audio.seek(by: seconds) }
 

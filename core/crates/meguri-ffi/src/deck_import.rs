@@ -263,7 +263,7 @@ pub enum DeckImportRefusal {
     CommittedWithoutResult,
 }
 
-fn refusal(error: ApkgImportError) -> DeckImportRefusal {
+pub(crate) fn refusal(error: ApkgImportError) -> DeckImportRefusal {
     use DeckImportRefusal as R;
     match error {
         ApkgImportError::UnsupportedFile => R::UnsupportedFile,

@@ -39,6 +39,13 @@ enum TestHooks {
             }
             #endif
             shell?.prepare(navigation)
+            if let file = options.openFile, let collection {
+                // As Finder's Open delivers it (RootView's onOpenURL), once the collection is ready.
+                Task { @MainActor in
+                    for _ in 0..<600 where collection.state != .ready { try? await Task.sleep(for: .milliseconds(100)) }
+                    collection.intake.receive([file], host: .main, opened: true)
+                }
+            }
             if options.statsRollout == .open {
                 // After the app's own launch selection (Today), once the shell starts.
                 Task { @MainActor in

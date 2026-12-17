@@ -36,6 +36,8 @@ import Testing
     var deckImportSync: (any DeckImportMeguriSync)? { sync }
     func chooseAnotherImportFile() { anotherFile += 1 }
     func deckImportMessage(_ message: ImportIntake.Message) { messages.append(message) }
+    var rehomed = 0
+    func rehomeDeckImport() { rehomed += 1 }
     var foundCollections: [URL] = []
     func deckImportFoundCollection(_ url: URL, release: (@MainActor () -> Void)?) { foundCollections.append(url) }
 }
@@ -97,6 +99,12 @@ nonisolated private final class UnreadableOptions: DeckPackageImportService {
     func close(_ session: DeckImportSession) async { await base.close(session) }
 }
 
+/// Counts a scripted service's calls.
+nonisolated private final class Calls: Sendable {
+    private let value = Mutex(0)
+    func next() -> Int { value.withLock { $0 += 1; return $0 } }
+}
+
 /// A gate a scripted call waits on.
 nonisolated private final class Gate: Sendable {
     private let value = Mutex(false)
@@ -141,6 +149,76 @@ private func confirmation(_ token: UInt64, reasons: [DeckImportStructuralReason]
 }
 
 @MainActor @Suite struct DeckImportModelTests {
+    /// `package/deck-preview` D6: a preview's session opens the sheet on its
+    /// options without a second inspect, and the sheet never closes it.
+    @Test func anAdoptedSessionOpensOnTheOptionsAndStaysOpen() async throws {
+        let (model, service, host) = model(.init(inspect: .success(facts), applies: [.imported(result())]))
+        let session = try await service.inspect(file: file).value()
+        var finished: [DeckImportModel.AdoptedEnd] = []
+        #expect(model.begin(adopting: session) { finished.append($0) })
+        #expect(!model.begin(adopting: session) { _ in }, "one flow at a time")
+        await model.waitForWork()
+        #expect(model.step == .options && model.facts == facts && model.fileName == "Sample.apkg")
+        #expect(host.deckImportSheetShown)
+        model.done()
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(finished == [.cancelled] && service.openSessions == 1, "Cancel keeps the preview's session")
+        #expect(model.adoptedSession == nil)
+
+        #expect(model.begin(adopting: session) { finished.append($0) })
+        await model.waitForWork()
+        model.importPackage()
+        await model.waitForWork()
+        #expect(model.step == .result && service.applied.count == 1)
+        model.done()
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(finished == [.cancelled, .imported(browsing: false)] && service.openSessions == 1)
+    }
+
+    /// D7: the preview closing mid-import hands the session to the sheet, which
+    /// closes it once the import ends; before the import it ends the flow.
+    @Test func aClosedPreviewHandsARunningImportItsSession() async throws {
+        let gate = Gate(), calls = Calls()
+        var script = FakeDeckPackageImportService.Script(inspect: .success(facts), applies: [.imported(result())])
+        // The inspect passes; the apply waits for the gate.
+        script.hold = { if calls.next() > 1 { while !gate.open { try? await Task.sleep(for: .milliseconds(5)) } } }
+        let (model, service, host) = model(script)
+        let session = try await service.inspect(file: file).value()
+        var finished: [DeckImportModel.AdoptedEnd] = []
+        #expect(model.begin(adopting: session) { finished.append($0) })
+        await model.waitForWork()
+        #expect(!model.previewClosed(session), "before the import the flow ends")
+        #expect(model.step == .idle && service.openSessions == 1)
+
+        #expect(model.begin(adopting: session) { finished.append($0) })
+        await model.waitForWork()
+        model.importPackage()
+        for _ in 0..<300 where model.step != .importing { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.previewClosed(session), "a running import takes the session over")
+        #expect(host.rehomed == 1 && model.adoptedSession == nil)
+        gate.release()
+        await model.waitForWork()
+        #expect(model.step == .result)
+        model.done()
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(service.openSessions == 0, "the sheet closed the session it took over")
+        #expect(finished.isEmpty, "the closed preview hears nothing")
+    }
+
+    /// D6: an adopted session whose options cannot be read ends with the intake's message.
+    @Test func anAdoptedSessionWithoutOptionsEndsWithTheMessage() async throws {
+        let base = FakeDeckPackageImportService(.init(inspect: .success(facts), applies: []))
+        let host = FakeImportHost()
+        let model = DeckImportModel(host: host, service: UnreadableOptions(base))
+        let session = try await base.inspect(file: file).value()
+        var finished: [DeckImportModel.AdoptedEnd] = []
+        #expect(model.begin(adopting: session) { finished.append($0) })
+        await model.waitForWork()
+        #expect(model.step == .idle && host.messages == [.collectionUnavailable] && finished == [.cancelled])
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(base.openSessions == 1)
+    }
+
     @Test func inspectShowsTheFactsAndTheStoredOptions() async throws {
         var script = FakeDeckPackageImportService.Script(inspect: .success(facts), applies: [])
         script.storedOptions = DeckImportOptions(withScheduling: true, withDeckConfigs: false, mergeNotetypes: true,
