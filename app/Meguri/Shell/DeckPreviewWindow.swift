@@ -107,6 +107,8 @@ struct DeckPreviewWindowOpener: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .onAppear { collection?.deckPreviews.workspaceOpenerMounted = true }
+            .onDisappear { collection?.deckPreviews.workspaceOpenerMounted = false }
             .onChange(of: collection?.deckPreviews.pendingOpens, initial: true) { _, ids in
                 guard let registry = collection?.deckPreviews, ids?.isEmpty == false else { return }
                 for id in registry.takePendingOpens() { openWindow(id: DeckPreviewWindow.id, value: id) }

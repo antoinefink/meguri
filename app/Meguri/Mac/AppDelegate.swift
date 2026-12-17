@@ -5,11 +5,17 @@ import Observation
 /// Keeps deliveries made before the main workspace appears, for the app's whole run.
 @Observable @MainActor
 final class MacOpenURLInbox {
-    var urls: [URL] = []
+    private(set) var revision: UInt64 = 0
+    @ObservationIgnored private var pending: [URL] = []
+
+    func enqueue(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        pending.append(contentsOf: urls)
+        revision += 1
+    }
 
     func drain() -> [URL] {
-        let pending = urls
-        urls.removeAll()
+        defer { pending.removeAll() }
         return pending
     }
 }
@@ -40,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static let openURLs = MacOpenURLInbox()
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        Self.openURLs.urls.append(contentsOf: urls)
+        Self.openURLs.enqueue(urls)
         Self.openMainWindow?()
     }
 

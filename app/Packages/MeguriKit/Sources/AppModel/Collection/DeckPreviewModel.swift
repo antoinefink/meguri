@@ -393,6 +393,10 @@ public final class DeckPreviewRegistry {
     /// Opens or brings forward the main window, even while it is closed
     /// (the app's shell sets it from SwiftUI's `openWindow`).
     @ObservationIgnored public var openMainWindow: (@MainActor () -> Void)?
+    #if os(macOS)
+    /// Only a mounted workspace can consume pending opens and focus requests.
+    @ObservationIgnored public var workspaceOpenerMounted = false
+    #endif
 
     @ObservationIgnored private weak var owner: ReviewCollection?
     @ObservationIgnored private let importService: any DeckPackageImportService
@@ -407,6 +411,11 @@ public final class DeckPreviewRegistry {
 
     /// K6's deck package from Finder, the Dock or Files: a preview window.
     func open(_ url: URL, release: (@MainActor () -> Void)?) {
+        #if os(macOS)
+        // Classification or collection creation may have outlived the workspace.
+        // Reopen only when its opener is absent, before it presents the preview.
+        defer { if !workspaceOpenerMounted { openMainWindow?() } }
+        #endif
         let key = url.standardizedFileURL
         if let (id, _) = urls.first(where: { $0.value == key }), preview(id) != nil {
             release?()

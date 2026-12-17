@@ -154,7 +154,7 @@ struct RootView: View {
         #if os(iOS)
         .onOpenURL(perform: receive)
         #elseif os(macOS)
-        .onChange(of: AppDelegate.openURLs.urls) { _, _ in
+        .onChange(of: AppDelegate.openURLs.revision, initial: true) { _, _ in
             receivePendingURLs()
         }
         #endif
@@ -171,7 +171,6 @@ struct RootView: View {
             collection?.browse.cardWindow.openWorkspace = { [openWindow] in openWindow(id: WindowMetrics.mainWindowID) }
             // A Deck Preview's import sheet or file picker moving to the main window (D6, D7).
             collection?.deckPreviews.openMainWindow = { [openWindow] in openWindow(id: WindowMetrics.mainWindowID) }
-            receivePendingURLs()
             #endif
         }
         .onChange(of: navigation.uiState) { _, state in

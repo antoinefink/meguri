@@ -191,10 +191,6 @@ public final class ImportIntake {
             // Pickers and external opens show the read-only preview before Import options.
             if opened || fromPicker {
                 owner.deckPreviews.open(url, release: release)
-                #if os(macOS)
-                // The preview opener lives on main, which Settings may have outlived.
-                if fromPicker, host == .settings { owner.deckPreviews.openMainWindow?() }
-                #endif
                 return
             }
             owner.deckImportHost = host
@@ -248,9 +244,6 @@ public final class ImportIntake {
             guard owner.state == .ready, owner.hasCollection else { release?(); return }
             if preview {
                 owner.deckPreviews.open(url, release: release)
-                #if os(macOS)
-                if host == .settings { owner.deckPreviews.openMainWindow?() }
-                #endif
             } else {
                 owner.deckImportHost = .main
                 if !owner.deckImport.begin(url, release: release) { message = .alreadyOpen }
