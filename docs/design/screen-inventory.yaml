@@ -225,10 +225,11 @@ screens:
       (D19.4). Defaults: New Deck… None; New Subdeck… the deck it came from; Rename… the deck's last
       name component and its parent; the deck search's create row the query and None. Footer: "Its
       subdeck moves with it." or "Its N subdecks move with it." for a Rename of a deck with
-      subdecks, otherwise "Inside <parent path>." with a parent, none with None. No "::" is shown.
+      subdecks, otherwise none (the "Inside <parent path>." footer was removed on 2026-12-17). No
+      "::" is shown.
       iPhone and the Duo folded or held tall: a sheet; the Duo held wide: the form in the detail
-      half in place of what it showed; iPad: a sheet; Mac: a window sheet with leading labels.
-      Error: a refused name in one line under the form, which stays; a final name that differs from
+      half in place of what it showed; iPad: a sheet; Mac: a window sheet with leading labels and
+      extra space between the rows (2026-12-17). Error: a refused name in one line under the form, which stays; a final name that differs from
       the typed one is reported after saving.
   - id: home.goToDeck
     title: Deck search

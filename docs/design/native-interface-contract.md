@@ -856,7 +856,7 @@ Decided by Antoine in chat on 2026-11-20 (`decisions.md`, rows `home.goToDeck`, 
   1. **Name**: a text field labelled "Name", with focus and the cursor at the end when the form opens.
   2. **Parent Deck**: a menu-style `Picker` labelled "Parent Deck". Its items: "None" (top level), a separator, then D19.2's decks in tree order, each its last name component, indented one level per depth. Each item's accessibility label is its full path joined with " › ". The row shows the chosen deck's last name component; its accessibility value is the full path.
 - Title and confirm button: New Deck… gives "New Deck" and Create; New Subdeck… gives "New Subdeck" and Create; Rename… gives "Rename Deck" and Rename. Cancel is the cancellation action, the confirm button the confirmation action. Defaults and when the confirm button is enabled: D19.3 and D19.4.
-- Footer (D19.6): Rename of a deck with subdecks: "Its subdeck moves with it." or "Its N subdecks move with it.". Otherwise, with a parent: "Inside <parent path>.", the path joined with " › ". With None: no footer.
+- Footer (D19.6): Rename of a deck with subdecks: "Its subdeck moves with it." or "Its N subdecks move with it.". Otherwise no footer. Changed 2026-12-17 (Antoine, chat): the "Inside <parent path>." footer is removed, since the Parent Deck row already shows the parent.
 - Confirming composes the full name and runs the create or rename of D19.5. A refusal shows in one line under the form, which stays with the draft. The existing-name rule is `decks/deck-list` H7's. A created deck, and a renamed one, opens its deck page in every layout.
 - **Saved As** (H7's final-name report, D19.5): when the stored name differs from what D1 makes of the typed full name (a `+` was added, R61, or an existing deck's spelling adopted, R57), the form stays open after the write: its rows give way to one row, "Saved As", with the stored name as its value (its path joined with " › "), and a Done button replaces Cancel and the confirm button. Done closes the form and opens the deck page.
 - Meguri's interface never shows the `::` notation: a deck path in a label, help tag, accessibility label or value joins the components with " › ". A `::` typed in the Name still creates nested decks.
@@ -867,7 +867,7 @@ Decided by Antoine in chat on 2026-11-20 (`decisions.md`, rows `home.goToDeck`, 
 | iPhone; iPhone Duo folded or held tall | a sheet |
 | iPhone Duo held wide (iPhone at regular width with the list beside the detail, N14.10) | in the detail half, in place of what it showed, with Cancel and the confirm button in that half's navigation bar; no field crosses the fold. Cancel returns the detail to what it showed; the confirm button shows the deck's page. Choosing another row in the list closes the form as Cancel does |
 | iPad | a sheet |
-| Mac | a window sheet; the form keeps the macOS default style, with leading labels |
+| Mac | a window sheet; the form keeps the macOS default style, with leading labels. Each row has Spacing.xxSmall more padding above and below than the columns style gives (changed 2026-12-17, Antoine: the rows sat too close together) |
 
 - Replaces: R59's and R60's pre-filled paths and R60's "typing a different path moves the deck" (a changed Parent Deck moves it; R58 stays); `decks/deck-list` H7's Rename and New Subdeck pre-fills and its untouched-pre-fill rule (D19); `home.deckName`'s single name field and "Deck name" prompt; the `::` form of the full path in N2's and N11.5's hover help and accessibility text (now joined with " › ").
 
@@ -937,7 +937,6 @@ The English text of the screens above. "New" marks text not used before this rou
 | Done | the form's button after Saved As | |
 | Its subdeck moves with it. | footer, one subdeck | new |
 | Its %lld subdecks move with it. | footer, other counts; a String Catalog plural with the one form above | new |
-| Inside %@. | footer; %@ is the parent path joined with " › " | new |
 | Study, Add Note, Rename…, New Subdeck… | the deck menu; Rename…, New Subdeck… and Study in the Deck menu | Rename… new in the Deck menu |
 | Delete Deck | the deck menu, the Deck menu, the touch confirmation's button | new (N20.7) |
 | Deck, Card | top-level menu titles | Card new |

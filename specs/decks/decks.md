@@ -367,8 +367,7 @@ The Name field opens with focus and the cursor at the end.
 ### D19.6 Footer
 
 - Rename of a deck with descendants: the number of decks that move with it, which is all its descendants at every depth, not only its children. It is counted as the nodes under the deck in D12's tree; a descendant that D12 leaves out for a missing parent moves too but is not counted. Text (N20.3): 1 gives "Its subdeck moves with it."; any other number N gives "Its N subdecks move with it.".
-- Otherwise, with a Parent Deck: "Inside <path>.", where <path> is that deck's full human name with its components joined by " › ".
-- With None, and no subdeck footer: no footer.
+- Otherwise: no footer. The Parent Deck row already names the parent (changed 2026-12-17, Antoine: the "Inside <path>." footer repeated it).
 - The footer follows the form's values as they change.
 
 ### D19.7 Focused tests
@@ -384,4 +383,4 @@ Swift unit tests of the form's model; no core write is needed except where a row
 | Each entry point of D19.3; Rename of a top-level deck | The table's Name and Parent Deck; None for the top-level deck. |
 | Enablement: Name of spaces, of U+3000, `::`; Rename untouched; Parent Deck changed and changed back; a space added at the end of the Name | Disabled, disabled, enabled; disabled; disabled; enabled, and with the core, D6 writes nothing and records no step. |
 | Rename of `日本語` (2 subdecks) from `Languages` to None | Sends `日本語`; with the core, the subtree moves in one "Rename Deck" step. |
-| Footer: a deck with one child that has one child; a deck with one child; a parent `Languages::日本語`; None | "Its 2 subdecks move with it."; "Its subdeck moves with it."; "Inside Languages › 日本語."; no footer. |
+| Footer: a deck with one child that has one child; a deck with one child; a parent `Languages::日本語`; None | "Its 2 subdecks move with it."; "Its subdeck moves with it."; no footer; no footer. |
