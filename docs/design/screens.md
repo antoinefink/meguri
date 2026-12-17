@@ -8,7 +8,7 @@ States come from the five-state vocabulary: empty, typical, overflow, error, loa
 Signature screens use the full snapshot covering set and get a variant pick (R1972, R1988);
 the others use the pairwise set (U252).
 
-57 screens, 8 signature.
+58 screens, 8 signature.
 
 ## shell
 
@@ -173,6 +173,14 @@ the others use the pairwise set (U252).
 - `settings.integrations`: The AnkiConnect and Migaku servers, their state and access settings.
 - `settings.migakuProfiles`: Routing profiles that map Migaku cards to decks and note types.
 - `settings.recentlyReceived`: Notes the local servers created recently, with move actions.
+
+## import
+
+| Screen | Id | Units | Platforms | States | Variants | References |
+|---|---|---|---|---|---|---|
+| Deck Preview | `import.deckPreview` | U162 | iphone, ipad, mac | typical, empty, error, loading | pairwise set | `sidebar`, `table`, `inspector`, `grouped-form`, `content-unavailable` |
+
+- `import.deckPreview`: A deck file opened from Finder, the Dock or Files, shown read-only before it is imported (`package/deck-preview`, native-interface-contract N33; Antoine's option A of 2026-12-17). Mac: a window per file with Browse's three panes: a sidebar of Overview, All Cards, Not in Your Collection, the file's decks, note types and tags; the overview form or a native table with the toolbar's search and Cards / Notes; the inspector with the card as review draws it and the note's fields. Import, the toolbar's prominent button, opens the deck package sheet on the window with the preview's session; once imported the window closes. iPhone and iPad: the same view as a full-screen cover. States: loading (Reading after half a second), error (the file refused), empty (a search with no rows), typical. Identifiers deckPreview.*.
 
 ## sync
 

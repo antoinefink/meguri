@@ -1769,3 +1769,6 @@ screens:
   home.today:
     status: sketch
     fix_rounds: 0
+  import.deckPreview:
+    status: sketch
+    fix_rounds: 0
