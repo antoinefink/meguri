@@ -54,17 +54,34 @@ served bytes; provenance and checksums describe the compact package bytes.
 
 The Rust generator pins `prepare-assets.mjs` and `wrangler.toml` with
 `include_bytes!` alongside the existing controls. Wrangler's fixed local build
-command reconstructs and checks every served SHA256 and length before publishing
-a fresh ignored `.wrangler-assets/public` directory. Earlier output is retained
-under fresh `run-*` directories, with no recursive deletion. Package inputs must
-remain quiescent; concurrent preparations in one directory are unsupported.
+command reconstructs and checks every served SHA256 and length. First generation
+publication uses one atomic rename of a fresh `mkdtemp` sibling to the ignored
+`.wrangler-assets/public` directory. Later preparations assert the identical safe
+inventory and exact byte matches, then reuse that generation without run-directory
+litter. Different or unsafe output is preserved and refused with an instruction
+to deploy upgrades from a fresh verified package directory. Only unpublished
+staging created by the current invocation is cleaned up on failure. Package
+inputs must remain quiescent; concurrent preparations in one directory are
+unsupported. Package input paths, including the script, must not be symlinks;
+only the invoked script's parent is canonicalized to allow host ancestors such
+as macOS `/tmp`.
 
 `npm-tools.validateBundle` independently reconstructs the full banner in memory
-without importing or executing package modules. The offline browser validator
-needs only the existing `npm-tools.mjs` mount; do not mount or import the template
+without importing or executing package modules. It also checks hardcoded reviewed
+SHA256 pins for `prepare-assets.mjs` and `wrangler.toml`, independently of the
+package's self-consistent provenance and checksums, before isolated dev and
+browser checks execute package code. Intentional changes to either execution
+input require independent review and literal-pin updates in `npm-tools.mjs`.
+The offline browser validator needs only the existing `npm-tools.mjs` mount; do not mount or import the template
 script there. The standalone Wrangler smoke run executes the approved copied
-build script during dry-run and again during dev, then compares HTTPS responses
-to the original full-byte inventory.
+build script during dry-run and again during dev (verifying and reusing identical
+output), then compares HTTPS responses to the original full-byte inventory.
+
+For every deploy or dev invocation, always `cd` into the fresh verified standalone
+package and run its local Wrangler there. Never invoke Wrangler via `--config`
+from another working directory: its build command resolves relative to the
+caller's working directory. Use a separate fresh verified package for each
+upgrade or rollback; preserve the previous package and its generated output.
 
 Assembly records package bytes in provenance and checksums. Verification uses a
 standalone scratch copy without checkout, credentials, host ports or outbound

@@ -835,6 +835,8 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
+    'server/cloudflare/distribution/INTEGRATION.md':
+        '7f107e183508c94a39455a7cc27ce174d8409b97e8fe51217cd4ae28245ee0fd',
     'deploy/cloudflare/wrangler-notices.txt':
         'cfc6c6bc95b8e8f23ba0d6d750205bb198319224da89bffa3b84958a9b95e616',
     'deploy/cloudflare/worker/storage.mjs':
@@ -1044,7 +1046,7 @@ PUBLIC_ARTIFACTS = {
     'server/cloudflare/distribution/template/package-lock.json':
         '9ba9555368dab874fd352ffe5db779233dac3cde08fa557274807b303cfb5778',
     'server/cloudflare/distribution/template/DEPLOY.md':
-        '6741f3b3351d512cfcb2460d512168c825a98ae43bb602e5a784009839d5bbc5',
+        'd3bf796f9a856ee6dc307201c094b3af536b0e70f77fff61853fc85837c5135d',
     'server/cloudflare/VERIFICATION.md':
         '8e615a45b9f98cdb2d652fc3ca472adb50ee5be5de4637cd0968100629e6c8c3',
     'server/cloudflare/OPERATOR.md':

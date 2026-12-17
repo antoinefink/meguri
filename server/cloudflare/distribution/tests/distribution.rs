@@ -126,7 +126,7 @@ fn optional_vite_manifest_is_never_shipped() {
 
 #[test]
 fn web_inventory_binds_names_bytes_lengths_and_exact_dist_file_set() {
-    for case in 0..6 {
+    for case in 0..7 {
         let f = Fixture::new();
         put(f.inputs.web_run.join("dist/.vite/manifest.json"), "{}");
         let manifest = f.inputs.web_run.join("prepared/assets.json");
@@ -137,6 +137,12 @@ fn web_inventory_binds_names_bytes_lengths_and_exact_dist_file_set() {
             2 => { assets[0]["path"] = json!("/../escape"); json_put(manifest, &assets); }
             3 => { assets[0]["bytes"] = json!(1); json_put(manifest, &assets); }
             4 => put(f.inputs.web_run.join("dist/.vite/other.json"), "{}"),
+            5 => {
+                fs::rename(f.inputs.web_run.join("dist/assets/main-abcdefgh.js"),
+                    f.inputs.web_run.join("dist/assets/m@in-abcdefgh.js")).unwrap();
+                assets[1]["path"] = json!("/assets/m@in-abcdefgh.js");
+                json_put(manifest, &assets);
+            }
             _ => { let first=assets[0].clone(); assets.as_array_mut().unwrap().push(first); json_put(manifest, &assets); }
         }
         assert!(assemble(&f.inputs).is_err(), "case {case}");

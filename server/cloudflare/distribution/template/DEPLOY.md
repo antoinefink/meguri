@@ -16,9 +16,12 @@ other billing changes to complete these instructions.
    On macOS run `shasum -a 256 -c SHA256SUMS`. On Linux run
    `sha256sum -c SHA256SUMS`. Checksums in the directory alone do not establish
    authenticity. Retain the verified package and provenance.
-2. In this directory, use Node.js supported by the pinned Wrangler and run
-   `npm ci --ignore-scripts --no-audit --no-fund`. Use the locked local Wrangler,
-   rather than an unpinned global installation or npx.
+2. Always `cd` into the fresh verified standalone package directory before
+   running Wrangler deploy or dev. Never invoke Wrangler with `--config` from
+   another working directory: Wrangler resolves its build command relative to
+   the caller's working directory. Use Node.js supported by the pinned Wrangler
+   and run `npm ci --ignore-scripts --no-audit --no-fund` here. Use the locked
+   local Wrangler, rather than an unpinned global installation or npx.
 3. Run `./node_modules/.bin/wrangler login` and select your intended Cloudflare
    account. Choose a unique Worker name in `wrangler.toml` before first deploy.
    Keep the SQLite Durable Object binding and migration configuration intact.
@@ -29,10 +32,15 @@ other billing changes to complete these instructions.
    banner from `notices/web-third-party.txt` and `notices/web-runtime.txt`, then
    checks every served file against the original `assets.json` SHA256 and length.
    Keep both notices and the short license pointers in `public/assets/*.js`.
-   Wrangler serves the fresh `.wrangler-assets/public` output, preserving the
-   original asset URLs and full served bytes. Repeated dry runs and local dev
-   rebuild it; previous output is retained under ignored `.wrangler-assets/run-*`
-   directories without deleting existing paths. Keep generated output local.
+   Wrangler serves `.wrangler-assets/public`, preserving the original asset
+   URLs and full served bytes. First preparation publishes a fresh sibling with
+   one atomic rename. Repeated dry runs, deploys and local dev verify the exact
+   safe inventory and every byte, then reuse identical output without creating
+   run directories. Different or unsafe existing output is refused and preserved;
+   deploy upgrades from a fresh verified package directory. Keep generated output
+   local. The reviewed standalone verifier independently pins SHA256 for
+   `prepare-assets.mjs` and `wrangler.toml` before isolated execution; package
+   checksums alone cannot authorize modified scripts or configuration.
 5. Generate `SETUP_SECRET` locally with the CSPRNG command below. It encodes
    32 random bytes as 43 base64url characters without padding.
 
@@ -141,7 +149,9 @@ existing `SETUP_SECRET` and claimed HTTPS origin. Keep applied migration tags
 unchanged, including the existing `u1-storage-v1` tag. The historical tag is a
 persistent identifier, not a deployment step to repeat or rename.
 
-Deploy the verified replacement from its standalone directory. Check status,
+Always `cd` into a fresh verified replacement package directory for upgrade or
+rollback, then run its local Wrangler there. Never overlay an earlier package or
+invoke deploy/dev through `--config` from another working directory. Check status,
 authentication, collection access and client sync afterward. Roll back only to a
 version compatible with current storage and durable admission closure. Code
 rollback does not roll back data. Never delete storage, rewrite an applied

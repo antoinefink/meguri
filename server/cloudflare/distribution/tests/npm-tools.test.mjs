@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { versions, registryURL, templateNames, sha256, validateLock, validateBundle } from '../npm-tools.mjs';
@@ -74,7 +74,7 @@ async function bundle(root, change = () => {}) {
 }
 
 test('standalone verifier rejects tampering, extra files and omitted payloads', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'mg-bundle-'));
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'mg-bundle-'));
   try {
     await bundle(root); await validateBundle(root);
     await writeFile(join(root, 'unexpected.txt'), 'unlisted file');
@@ -90,10 +90,16 @@ test('standalone verifier rejects tampering, extra files and omitted payloads', 
 
 
 test('validator reconstructs original bytes without executing package modules', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'mg-independent-'));
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'mg-independent-'));
   try {
-    await bundle(root, content => content.set('prepare-assets.mjs', Buffer.from("throw Error('must never execute');")));
+    await bundle(root);
     await validateBundle(root);
+    // bundle() regenerates provenance and SHA256SUMS after each change.
+    for (const name of ['prepare-assets.mjs', 'wrangler.toml']) {
+      await bundle(root, content => content.set(name, Buffer.concat([content.get(name), Buffer.from(name === 'prepare-assets.mjs'
+        ? "\nthrow Error('must never execute');\n" : '\n[vars]\nTAMPERED = true\n')])));
+      await assert.rejects(() => validateBundle(root), /reviewed execution pin differs/);
+    }
     for (const change of [
       content => content.set('notices/web-runtime.txt', Buffer.from('changed notice')),
       content => content.set('public/assets/lazy-ijklmnop.js', Buffer.from('missing pointer')),
@@ -110,18 +116,57 @@ test('validator reconstructs original bytes without executing package modules', 
 });
 
 test('preparation restores exact served bytes repeatedly and refuses unsafe inputs', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'mg-prepare-'));
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'mg-prepare-'));
   const run = (...args) => spawnSync(process.execPath, [join(root, 'prepare-assets.mjs'), ...args], { cwd: root, encoding: 'utf8' });
   try {
     await bundle(root);
     const { assets } = await validateBundle(root);
-    for (let pass = 0; pass < 2; pass++) {
+    let original;
+    for (let pass = 0; pass < 3; pass++) {
       const result = run(); assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(await readdir(join(root, '.wrangler-assets')), ['public']);
+      const current = await stat(join(root, '.wrangler-assets/public'));
+      if (original) {
+        assert.equal(current.ino, original.ino);
+        assert.equal(current.mtimeMs, original.mtimeMs);
+      } else original = current;
       for (const asset of assets) {
         const bytes = await readFile(join(root, '.wrangler-assets/public', asset.path.slice(1)));
         assert.equal(bytes.length, asset.bytes); assert.equal(sha256(bytes), asset.sha256);
       }
     }
+    const output = join(root, '.wrangler-assets/public/index.html');
+    const index = await readFile(output);
+    for (const mismatch of ['bytes', 'extra', 'missing']) {
+      if (mismatch === 'bytes') await writeFile(output, Buffer.alloc(index.length, 120));
+      if (mismatch === 'extra') await writeFile(join(root, '.wrangler-assets/public/extra.txt'), 'extra');
+      if (mismatch === 'missing') await rm(output);
+      const result = run();
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /fresh verified package directory/);
+      assert.deepEqual(await readdir(join(root, '.wrangler-assets')), ['public']);
+      if (mismatch === 'bytes') assert.deepEqual(await readFile(output), Buffer.alloc(index.length, 120));
+      if (mismatch === 'extra') {
+        assert.equal(await readFile(join(root, '.wrangler-assets/public/extra.txt'), 'utf8'), 'extra');
+        await rm(join(root, '.wrangler-assets/public/extra.txt'));
+      }
+      if (mismatch === 'missing') await assert.rejects(() => readFile(output), { code: 'ENOENT' });
+      await writeFile(output, index);
+    }
+    // A valid replacement package must still refuse to replace the old generation.
+    await bundle(root, content => {
+      const bytes = Buffer.from('<html>upgraded index</html>');
+      content.set('public/index.html', bytes);
+      const assets = JSON.parse(content.get('assets.json'));
+      Object.assign(assets.find(asset => asset.path === '/index.html'), { bytes: bytes.length, sha256: sha256(bytes) });
+      content.set('assets.json', Buffer.from(JSON.stringify(assets)));
+    });
+    const upgrade = run();
+    assert.notEqual(upgrade.status, 0);
+    assert.match(upgrade.stderr, /fresh verified package directory/);
+    assert.deepEqual(await readFile(output), index);
+    assert.deepEqual(await readdir(join(root, '.wrangler-assets')), ['public']);
+    await bundle(root);
     assert.notEqual(run('../outside').status, 0);
     await writeFile(join(root, 'notices/web-runtime.txt'), 'changed notice');
     assert.notEqual(run().status, 0);
@@ -137,4 +182,25 @@ test('preparation restores exact served bytes repeatedly and refuses unsafe inpu
     assert.notEqual(run().status, 0);
     assert.equal((await readFile(join(root, 'public/index.html'))).toString(), '<html>synthetic index</html>');
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+test('preparation allows host ancestor aliases but rejects package script and directory symlinks', async () => {
+  const host = await mkdtemp(join(await realpath(tmpdir()), 'mg-host-'));
+  const root = join(host, 'package');
+  const run = script => spawnSync(process.execPath, [script], { cwd: host, encoding: 'utf8' });
+  try {
+    await bundle(root);
+    await symlink(host, join(host, 'alias'));
+    const result = run(join(host, 'alias/package/prepare-assets.mjs'));
+    assert.equal(result.status, 0, result.stderr);
+    await rename(join(root, 'prepare-assets.mjs'), join(root, 'original.mjs'));
+    await symlink(join(root, 'original.mjs'), join(root, 'prepare-assets.mjs'));
+    assert.notEqual(run(join(root, 'prepare-assets.mjs')).status, 0);
+    await rm(join(root, 'prepare-assets.mjs'));
+    await rename(join(root, 'original.mjs'), join(root, 'prepare-assets.mjs'));
+    await rename(join(root, 'notices'), join(host, 'notices'));
+    await symlink(join(host, 'notices'), join(root, 'notices'));
+    assert.notEqual(run(join(root, 'prepare-assets.mjs')).status, 0);
+  } finally { await rm(host, { recursive: true, force: true }); }
 });

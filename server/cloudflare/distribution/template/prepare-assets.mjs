@@ -2,16 +2,16 @@
 // Fixed local inputs only. No package imports, subprocesses, or network.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readFile, readdir, rename, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 assert.equal(process.argv.length, 2, 'prepare-assets takes no arguments');
 const root = dirname(fileURLToPath(import.meta.url));
 const limit = 64 * 1024 * 1024;
 async function noLinks(path) {
-  const parent = dirname(path);
-  if (parent !== path) await noLinks(parent);
+  assert(path === root || path.startsWith(root + sep), 'path outside package');
+  if (path !== root) await noLinks(dirname(path));
   assert(!(await lstat(path)).isSymbolicLink(), 'symlink refused');
 }
 async function regular(path) {
@@ -46,8 +46,11 @@ function assetPath(path) {
     && /^[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.(js|css|png|woff2)$/.test(name);
 }
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-await noLinks(resolve(process.argv[1]));
-assert.equal(resolve(process.argv[1]), join(root, 'prepare-assets.mjs'), 'script path differs');
+// Resolve host ancestors (for example macOS /tmp), never the script itself.
+const invoked = resolve(process.argv[1]);
+const script = join(await realpath(dirname(invoked)), basename(invoked));
+assert.equal(script, join(root, 'prepare-assets.mjs'), 'script path differs');
+await regular(script);
 await noLinks(root);
 const assets = JSON.parse(await regular(join(root, 'assets.json')));
 assert(Array.isArray(assets) && assets.length > 0 && assets.length < 4096);
@@ -80,27 +83,35 @@ assert(scripts > 0 && output.has('index.html'));
 const names = [...output.keys()].sort();
 assert.deepEqual(await inventory(join(root, 'public')), names, 'unlisted public file');
 
-// Build into a fresh sibling, then publish to Wrangler's fixed directory.
-// Retain the preceding generation: never recursively delete an existing path.
+// Reuse only an exact verified generation. Upgrades belong in a fresh package.
 const cache = join(root, '.wrangler-assets');
 try { await mkdir(cache); } catch (error) { if (error.code !== 'EEXIST') throw error; }
 await noLinks(cache);
 assert((await lstat(cache)).isDirectory());
 const current = join(cache, 'public');
-let previous = false;
-try { await lstat(current); previous = true; } catch (error) { if (error.code !== 'ENOENT') throw error; }
-if (previous) {
-  for (const name of await inventory(current)) {
-    assert(assetPath(`/${name}`), 'unexpected previous output');
-    await regular(join(current, name));
+let exists = false;
+try { await lstat(current); exists = true; } catch (error) { if (error.code !== 'ENOENT') throw error; }
+if (exists) {
+  try {
+    assert.deepEqual(await inventory(current), names, 'existing output inventory differs');
+    for (const [name, bytes] of output) {
+      assert((await regular(join(current, name))).equals(bytes), 'existing output bytes differ');
+    }
+  } catch (error) {
+    throw new Error('Existing asset output differs or is unsafe; deploy upgrades from a fresh verified package directory. Previous data was preserved.', { cause: error });
+  }
+} else {
+  // The fresh sibling becomes public in one atomic rename, with no run directory.
+  const next = await mkdtemp(join(cache, 'public-'));
+  try {
+    for (const [name, bytes] of output) {
+      await mkdir(dirname(join(next, name)), { recursive: true });
+      await writeFile(join(next, name), bytes, { flag: 'wx' });
+    }
+    await rename(next, current);
+  } catch (error) {
+    // Only this invocation's unpublished staging directory is ours to remove.
+    await rm(next, { recursive: true, force: true });
+    throw error;
   }
 }
-const run = await mkdtemp(join(cache, 'run-'));
-const next = join(run, 'next');
-await mkdir(next);
-for (const [name, bytes] of output) {
-  await mkdir(dirname(join(next, name)), { recursive: true });
-  await writeFile(join(next, name), bytes, { flag: 'wx' });
-}
-if (previous) await rename(current, join(run, 'previous'));
-await rename(next, current);

@@ -12,6 +12,11 @@ export const versions = { wrangler: '4.175.0', miniflare: '5.20261210.1' };
 export const templateNames = ['wrangler.toml', 'package.json', '.dev.vars.example', '.gitignore',
   'LICENSE', 'DEPLOY.md', 'package-lock.json', 'wrangler-notices.txt', 'registry-verification.json', 'prepare-assets.mjs'];
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+// Independent reviewed literals: never derive these from package manifests or templates.
+const executionPins = {
+  'prepare-assets.mjs': '486497c8ac2217ffb263420439114ea8b5eae673d6b71e7503bd44e77764e9ef',
+  'wrangler.toml': '75d92ee8752a64f31c30b12793f2c4e4b566ba61c067340b73e3eff81be55249',
+};
 const json = async path => JSON.parse(await readFile(path, 'utf8'));
 const jsonWrite = (path, value) => writeFile(path, JSON.stringify(value, null, 2) + '\n');
 
@@ -97,8 +102,8 @@ function allowed(name) {
     || /^notices\/(web-runtime|web-dependencies|web-third-party|engine-dependencies)\.txt$/.test(name);
 }
 
-// Used before npm install and again inside the offline container. Source-bound
-// Rust comparison is the independent anchor; self-checks alone are not trust.
+// Used before npm install and before isolated dev/browser checks execute package
+// code. Reviewed execution pins supplement source-bound Rust comparison.
 export async function validateBundle(root) {
   await noLinks(resolve(root));
   const files = await filesUnder(root);
@@ -120,6 +125,10 @@ export async function validateBundle(root) {
   const sums = files.filter(name => name !== 'SHA256SUMS')
     .map(name => `${sha256(content.get(name))}  ${name}\n`).join('');
   assert.equal(content.get('SHA256SUMS').toString(), sums);
+  for (const [name, expected] of Object.entries(executionPins)) {
+    assert(content.has(name), `missing pinned execution input: ${name}`);
+    assert.equal(sha256(content.get(name)), expected, `reviewed execution pin differs: ${name}`);
+  }
   const pkg = JSON.parse(content.get('package.json'));
   assert.deepEqual(pkg.devDependencies, { wrangler: versions.wrangler });
   assert.equal(pkg.scripts, undefined);

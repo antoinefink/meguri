@@ -109,7 +109,7 @@ pub fn inventory(root: &Path) -> Result<BTreeSet<String>> {
 fn asset_name(path: &str) -> bool {
     if path == "/index.html" { return true; }
     let Some(name) = path.strip_prefix("/assets/") else { return false; };
-    if !safe_name(name) || name.contains('/') || name.starts_with('.') { return false; }
+    if !safe_name(name) || name.contains('@') || name.contains('/') || name.starts_with('.') { return false; }
     let Some((stem, ext)) = name.rsplit_once('.') else { return false; };
     matches!(ext, "js" | "css" | "png" | "woff2") && stem.match_indices('-').any(|(at, _)| {
         at > 0 && stem.len() - at - 1 >= 8
