@@ -15,6 +15,7 @@ mod media;
 mod merge;
 mod notetypes;
 mod plan;
+mod preview;
 mod session;
 
 use std::path::PathBuf;
@@ -29,6 +30,9 @@ pub use apply::{apply, apply_confirming, apply_on, read_options};
 pub use archive::PackageFormat;
 pub use classify::{PackageClass, classify, classify_name};
 pub(crate) use gather::CardShaper;
+pub use preview::{
+    DeckPreview, PreviewDeck, PreviewNoteDetail, PreviewNotetype, PreviewOverview, PreviewQuery, PreviewRow, PreviewTag,
+};
 pub use session::{ImportSession, inspect};
 
 /// The most rows an import may bring: the package's notes and cards, and
