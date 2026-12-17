@@ -90,10 +90,11 @@ under the standing delegation.
 - After the PR review: `core-test` preview tests, `core-lint`, Swift
   `IntervalNames` and 54 focused MeguriKit tests, the iOS build, and
   `ui-test/20261217T091226Z-53760` (both appearances) passed.
-- Final tip: 53 focused MeguriKit Swift tests, the iOS build and
-  `ui-test/20261217T102711Z-90177` (light and dark, with the pane hidden and
-  shown again around a new selection) passed; local similarity on the tip
-  before the last Swift-only commits `similarity/20261217T100018Z-74070`.
+- Final tip: the preview `core-test` cases, `core-lint`, 53 focused MeguriKit
+  Swift tests, the iOS build and `ui-test/20261217T105300Z-99384` (light and
+  dark, with the pane hidden and shown again around a new selection) passed,
+  and local `similarity` on the final tip passed. CodeRabbit's last review
+  (render drain without a cap, unquoted and entity-encoded links) was fixed.
 - VM: `ui-test/20261217T083019Z-36532`, `MacDeckPreviewTests` light and
   dark passed: overview, table, rendered card, Front | Back, a second row,
   an empty search, Import on the preview window, the window closing after
