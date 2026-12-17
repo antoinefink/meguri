@@ -116,7 +116,9 @@ pub(super) fn readiness(doc: &ProviderDocument, settled: Option<&Publication>) -
     let Some(binding) = &doc.meguri_binding else {
         return MeguriReadiness::Unbound { intent: doc.meguri_bootstrap.as_ref().map(|i| i.operation.clone()) };
     };
-    if Some(&binding.connection) == doc.meguri.as_ref() && settled.map(|p| p.identity) == Some(binding.publication) {
+    // Revalidate saved bindings before Ready allows app reachability probes.
+    if Some(&binding.connection) == doc.meguri.as_ref() && settled.map(|p| p.identity) == Some(binding.publication)
+        && native_endpoint(&binding.connection.endpoint).is_ok() {
         MeguriReadiness::Ready
     } else { MeguriReadiness::Stale }
 }

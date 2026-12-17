@@ -8,7 +8,7 @@
 //! AnkiWeb host (U19) and the endpoint guard keeps every test build local
 //! (R1876).
 
-use crate::endpoint::Endpoint;
+use crate::endpoint::{Endpoint, EndpointRule};
 
 /// The host suffix of T7's redirect rule: this host or any name under it.
 pub const HOST_SUFFIX: &str = "ankiweb.net";
@@ -17,13 +17,14 @@ pub const HOST_SUFFIX: &str = "ankiweb.net";
 pub const DEFAULT_ENDPOINT: &str = "https://sync.ankiweb.net/";
 
 /// The base an AnkiWeb job starts from when the app holds no redirected
-/// endpoint (L3, L4).
-pub fn default_endpoint() -> Endpoint {
+/// endpoint (L3, L4). L1 refuses the real default; a local test stand-in
+/// remains usable.
+pub fn default_endpoint() -> Result<Endpoint, EndpointRule> {
     #[cfg(feature = "test-hooks")]
     if let Some((_, endpoint)) = stand_in() {
-        return endpoint;
+        return Ok(endpoint);
     }
-    Endpoint::parse(DEFAULT_ENDPOINT).expect("the AnkiWeb default endpoint is a valid base")
+    Endpoint::parse(DEFAULT_ENDPOINT)
 }
 
 /// Whether a host name (already in ASCII lower case) may receive an AnkiWeb

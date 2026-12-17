@@ -9,16 +9,17 @@ What a sync endpoint is and how a user-entered server URL becomes one, which ser
 
 ## L1. Endpoint normalisation (R1500)
 
-A base URL for sync comes from the AnkiWeb default (L3), from a redirect (`transport.md` T7) or from text the user typed for a self-hosted server. The core offers one function that turns such text into a base or refuses it; the app calls it to validate the settings field (U151) and passes only its result to jobs. The steps, in order:
+A base URL for sync comes from a stored URL, a provider, a redirect (`transport.md` T7) or text the user typed for a self-hosted server. The core offers one function that turns such text into a base or refuses it; the app calls it to validate the settings field (U151) and passes only its result to jobs. The steps, in order:
 
 1. Remove white space at both ends. Empty text is refused (`empty`).
-2. Parse the rest as an absolute URL with the WHATWG URL Standard (the parser browsers and the `url` crate use). A failure is refused (`unparseable`). Text without a scheme fails here or in step 3: `192.168.1.5:8080` does not parse, and `sync.local:8080` parses with the scheme `sync.local`.
-3. The scheme must be `http` or `https` (the parser lowers its case). Any other scheme is refused (`unsupported_scheme`).
-4. The URL must have a non-empty host (`missing_host`).
-5. A user name or password in the URL is refused (`credentials`): credentials never sit in a stored URL.
-6. A query or a fragment is refused (`query_or_fragment`), even an empty one (`https://h/?`).
-7. If the path does not end with `/`, append `/`.
-8. The result is the parser's serialisation: scheme and host in lower case, a default port (80 for `http`, 443 for `https`) dropped, an international host name in its ASCII form, the path as the parser percent-encodes it.
+2. Parse the rest as an absolute URL with the WHATWG URL Standard (the parser browsers and the `url` crate use). A failure is refused (`unparseable`). Text without a scheme fails here or in step 4: `192.168.1.5:8080` does not parse, and `sync.local:8080` parses with the scheme `sync.local`.
+3. In every build, refuse `ankiweb.net` and all its subdomains (`blocked_host`, typed `EndpointRule::BlockedHost`), regardless of scheme, port or path. Compare DNS labels after URL normalization, ASCII case folding and trimming all trailing dots. IPs, lookalikes and the local `.test` stand-in remain permitted. To preserve KTD21's no-feature byte scan, compare SHA-256 of the last two normalized domain labels to `be6dd1e098c09b2192e73acc9e50d25060f31eed6ace41a47b19985a2f2693d9`; do not compile the service name into no-feature code or metadata. Diagnostics name only the rule. This prohibition overrides the former permissive L3 and T7 behavior for real destinations.
+4. The scheme must be `http` or `https` (the parser lowers its case). Any other scheme is refused (`unsupported_scheme`).
+5. The URL must have a non-empty host (`missing_host`).
+6. A user name or password in the URL is refused (`credentials`): credentials never sit in a stored URL.
+7. A query or a fragment is refused (`query_or_fragment`), even an empty one (`https://h/?`).
+8. If the path does not end with `/`, append `/`.
+9. The result is the parser's serialisation: scheme and host in lower case, a default port (80 for `http`, 443 for `https`) dropped, an international host name in its ASCII form, the path as the parser percent-encodes it.
 
 | Text | Base or refusal |
 |---|---|
@@ -37,8 +38,8 @@ A base URL for sync comes from the AnkiWeb default (L3), from a redirect (`trans
 | `https://h/anki?x=1` | refused: `query_or_fragment` |
 | (empty or only spaces) | refused: `empty` |
 
-- Plain `http` is accepted for any host (R1501); asking for Local Network permission is the app's (U7, U160).
-- Anki's desktop accepts any URL its parser reads, drops a query when it builds method URLs, and turns the text into a base by resolving `./` against it, which keeps the URL up to its last `/` (`https://h/anki` becomes `https://h/`). Meguri appends the `/` instead, as R1500 asks; steps 3, 5 and 6 are Meguri's own stricter reading.
+- Plain `http` is accepted for any permitted host (R1501); asking for Local Network permission is the app's (U7, U160).
+- Anki's desktop accepts any URL its parser reads, drops a query when it builds method URLs, and turns the text into a base by resolving `./` against it, which keeps the URL up to its last `/` (`https://h/anki` becomes `https://h/`). Meguri appends the `/` instead, as R1500 asks; steps 3, 4, 6 and 7 are Meguri's own stricter reading.
 
 ## L2. Method URLs
 
@@ -57,12 +58,12 @@ The official server serves `/sync/` and `/msync/` at the root of its address; a 
 
   | Kind | Present | Base |
   |---|---|---|
-  | `ankiweb` | only with feature `ankiweb` | the AnkiWeb default endpoint `https://sync.ankiweb.net/`, or a redirect target that T7 accepted |
+  | `ankiweb` | only with feature `ankiweb` | real default `https://sync.ankiweb.net/` refused by L1; T12's local stand-in remains usable |
   | `self_hosted` | always | the user's URL after L1, or a redirect target that T7 accepted |
 
 - Without feature `ankiweb` the list holds only `self_hosted`, and the kind `ankiweb` does not exist at all (not even as a name in debug output). The AnkiWeb default endpoint, the AnkiWeb host suffix `ankiweb.net` of `transport.md` T7 and the AnkiWeb upload limits (U109) exist only with the feature. A case-insensitive byte scan for `ankiweb` of the core library built without `ankiweb` and without `test-hooks` finds nothing (U116 checks the app as a whole).
 - The words the UI shows for each kind ("Self-hosted sync server" and so on) are the app's (U151, U160); the core gives kinds only.
-- Without the feature, the core cannot tell an AnkiWeb URL that a user types as a self-hosted server from any other URL without naming AnkiWeb, and it does not try.
+- L1's host prohibition applies with or without the feature, including stored, native-provider and manual-transfer URLs. The feature's `default_endpoint()` returns `Result<Endpoint, EndpointRule>`: the real default returns `BlockedHost` without panicking; T12's local stand-in returns its base. Server kinds, frozen UI and other feature behavior remain intact.
 
 ## L4. Endpoint state (R1502, KTD12)
 
