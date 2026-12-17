@@ -270,7 +270,11 @@ impl Engine {
             if is_media {
                 return match media::small(&c, &a, method, &bytes)? {
                     media::Output::Json(out) => response(out),
-                    media::Output::Zip(file) => compress_file(file),
+                    media::Output::Zip(mut file) => {
+                        let output = compress_file(&mut file)?;
+                        file.retire()?;
+                        Ok(output)
+                    }
                 };
             }
             match method {
@@ -291,7 +295,7 @@ impl Engine {
                     self.round.take();
                     crate::data::snapshot(&c, &a, now)?;
                     let source = File::open(&a.current)?;
-                    let file = source.copy()?;
+                    let mut file = source.copy()?;
                     let db = authority::connection(&file.name, false)?;
                     let (usn, modified): (i32, i64) =
                         db.query_row("SELECT usn,mod FROM col WHERE id=1", [], |r| {
@@ -316,10 +320,9 @@ impl Engine {
                     )?;
                     crate::web::register_file(&c, &a.id, &file.name)?;
                     source.retire()?;
-                    // Encoder reads the newly committed private candidate before
-                    // publication; it never exposes an old mutable generation.
-                    let pinned = file.copy()?;
-                    compress_file(pinned)
+                    // Encode the candidate in this transaction before host
+                    // publication; the response pins these exact download bytes.
+                    compress_file(&mut file)
                 }
                 _ => Err(Error::new("route_not_found")),
             }
@@ -447,15 +450,13 @@ fn response(bytes: Vec<u8>) -> Result<Output> {
     let compressed = zstd::stream::encode_all(bytes.as_slice(), 1)?;
     Ok(Output::Bytes(compressed, len))
 }
-fn compress_file(mut source: File) -> Result<Output> {
+fn compress_file(source: &mut File) -> Result<Output> {
     source.seek(SeekFrom::Start(0))?;
     let len = source.len()?;
     let output = File::create("response")?;
     let mut encoder = zstd::stream::Encoder::new(output, 1)?;
     encoder.window_log(23)?;
-    std::io::copy(&mut source, &mut encoder)?;
+    std::io::copy(source, &mut encoder)?;
     let output = encoder.finish()?;
-    // Collection candidates with a published pointer must not be retired here.
-    source.retire()?;
     Ok(Output::File(output, len))
 }

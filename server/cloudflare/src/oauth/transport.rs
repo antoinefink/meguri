@@ -100,16 +100,12 @@ fn validate(req: &web::Request, body: &[u8]) -> std::result::Result<wire::Dispat
 fn authorized(c: &Connection, req: &web::Request, now: i64) -> Result<Authority> {
     resolve(c, &hash(bearer(req)?, "invalid_token")?, &req.origin, now)
 }
-pub(super) fn admit_body(
-    c: &Connection,
-    req: &web::Request,
-    now: i64,
-) -> Result<Option<web::Response>> {
+pub(super) fn admit_body(c: &Connection, req: &web::Request, now: i64) -> Result<BodyAdmission> {
     json_type(req)?;
     let a = match authorized(c, req, now) {
         Ok(a) => a,
         Err(e) if matches!(e.code, "capability_invalid" | "invalid_token") => {
-            return Ok(Some(denied(
+            return Ok(BodyAdmission::Denied(denied(
                 req,
                 req.headers
                     .contains_key("authorization")
@@ -120,7 +116,7 @@ pub(super) fn admit_body(
         Err(e) => return Err(e),
     };
     authority::bucket(c, &format!("mcp-body:{}", a.account.id), now, 120)?;
-    Ok(None)
+    Ok(BodyAdmission::Ready(Some(a.account)))
 }
 /// Optional host preflight to locate the server-resolved target for the active
 /// native-round check. Use only after transport admission; never cache the result.
@@ -157,11 +153,58 @@ fn completed(req: &wire::Dispatch, mut value: Value) -> Value {
     }
     json!({"jsonrpc":"2.0","id":req.id,"result":value})
 }
+/// Keep native descriptors intact; the Worker supports staged uploads only.
+fn worker_descriptors() -> Vec<Value> {
+    let mut tools = descriptors::descriptors();
+    for tool in &mut tools {
+        if let Some(meta) = tool["_meta"].as_object_mut() {
+            meta.remove("openai/fileParams");
+        }
+        match tool["name"].as_str() {
+            Some("create_note" | "edit_note") => {
+                let schema = &mut tool["inputSchema"];
+                if let Some(properties) = schema["properties"].as_object_mut() {
+                    properties.remove("files");
+                    properties.remove("file_fields");
+                }
+                if let Some(object) = schema.as_object_mut() {
+                    object.remove("dependentRequired");
+                }
+                if let Some(branches) = schema.get_mut("anyOf").and_then(Value::as_array_mut) {
+                    branches.retain(|branch| {
+                        !branch["required"].as_array().is_some_and(|required| {
+                            required
+                                .iter()
+                                .any(|name| name == "files" || name == "file_fields")
+                        })
+                    });
+                }
+                if let Some(description) = tool["description"].as_str() {
+                    tool["description"] = json!(description.replace(
+                        "Use files + file_fields first where supported; if direct transfer is unavailable, use prepare_media_upload",
+                        "Use prepare_media_upload",
+                    ));
+                }
+            }
+            Some("prepare_media_upload") => {
+                if let Some(description) = tool["description"].as_str() {
+                    tool["description"] = json!(description.replace(
+                        "Use files + file_fields first where supported. If direct transfer is unavailable, prepare",
+                        "Prepare",
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    tools
+}
 pub(super) fn handle(
     c: &Connection,
     req: &web::Request,
     body: &[u8],
     now: i64,
+    stage: &str,
 ) -> Result<web::Response> {
     if req.method != "POST" {
         let mut r = response(405, Value::Null)?;
@@ -211,6 +254,9 @@ pub(super) fn handle(
         }
         return denied(req, Some("insufficient_scope"), true);
     }
+    // Admission precedes the asynchronous body read. A durable grant can
+    // survive replacement, but this request must retain its admitted epoch.
+    recheck_body(c, stage, &a.account)?;
     let cache = matches!(
         &dispatch.operation,
         wire::Operation::Discover | wire::Operation::List
@@ -229,7 +275,7 @@ pub(super) fn handle(
             return Ok(r);
         }
         wire::Operation::Ping => json!({}),
-        wire::Operation::List => json!({"tools":descriptors::descriptors()}),
+        wire::Operation::List => json!({"tools":worker_descriptors()}),
         wire::Operation::Call { call, .. } => {
             let outcome = dispatch_tool(c, req, &a, call.clone(), body, now);
             let (value, error) = match outcome {
@@ -426,6 +472,9 @@ fn write_collection(
     operation: impl FnOnce(&std::path::Path, &[(String, String)]) -> Result<mcp::WriteResult>,
 ) -> Result<Value> {
     recheck(c, a, now, true)?;
+    // The host serializes this entire write. Check every name and its stored
+    // bytes before snapshot or media publication can change any files.
+    transfers::preflight_attachments(c, a, attachments, now)?;
     // Snapshot may publish files. Its failure must reach the host rollback
     // boundary, rather than become a successful HTTP tool-error envelope.
     crate::data::snapshot(c, &a.account, now).map_err(|_| Error::new("storage_unavailable"))?;

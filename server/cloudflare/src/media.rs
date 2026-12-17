@@ -438,7 +438,8 @@ pub(crate) fn upload(c: &Connection, a: &Authority, mut archive: File) -> Result
     crate::data::snapshot(c, a, crate::files::now())?;
     let changes = parse(&mut archive, crate::MEDIA_LIMIT, || File::create("blob"))?;
     let processed = changes.len();
-    let mut usn = cursor(c, &a.id)?;
+    let original_usn = cursor(c, &a.id)?;
+    let mut usn = original_usn;
     usn.checked_add(processed as i32)
         .ok_or(Error::new("storage_unavailable"))?;
     for (name, next) in changes {
@@ -477,7 +478,7 @@ pub(crate) fn upload(c: &Connection, a: &Authority, mut archive: File) -> Result
         }
     }
     admission(c, &a.id)?;
-    if c.execute("UPDATE accounts SET media_usn=?1,revision=revision+1 WHERE id=?2 AND generation=?3 AND epoch=?4 AND current=?5 AND revision=?6 AND revision<9223372036854775807",params![usn,a.id,a.generation,a.epoch,a.current,a.revision])?!=1 {return Err(Error::new("stale_authority"));}
+    if c.execute("UPDATE accounts SET media_usn=?1 WHERE id=?2 AND generation=?3 AND epoch=?4 AND current=?5 AND revision=?6 AND media_usn=?7",params![usn,a.id,a.generation,a.epoch,a.current,a.revision,original_usn])?!=1 {return Err(Error::new("stale_authority"));}
     envelope(&(processed, usn))
 }
 fn envelope(v: &impl serde::Serialize) -> Result<Vec<u8>> {

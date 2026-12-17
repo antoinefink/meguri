@@ -92,6 +92,46 @@ async function metadata(s,dir,operation,preserveRound=false) {
   await control.replaceMetadata(new Uint8Array(await readFile(path)),preserveRound);
   return result;
 }
+test('a missing account block rolls back daily capture without blocking healthy startup or pruning history',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'meguri-worker-maintenance-'));
+  const options={origin:'https://worker.test',harness:true};let s;
+  t.after(async()=>{try {await s?.stop();} finally {await rm(dir,{recursive:true,force:true});}});
+  s=await server(join(dir,'state'),undefined,options);
+  const claimed=await claim(s);assert.equal(claimed.status,201);
+  const owner=(await claimed.json()).data.id,a=new Client(s);
+  assert.equal((await a.browserLogin()).status,200);
+  const invitation=await a.browser('/api/admin/invitations',{});assert.equal(invitation.status,201);
+  const token=new URL((await invitation.json()).data.url).hash.slice('#token='.length);
+  const joined=await a.browser('/api/invitations/claim',{token,username:'member',password});assert.equal(joined.status,201);
+  const member=(await joined.json()).data.id;
+  const login=await a.browser('/api/login',{username:'member',password});assert.equal(login.status,200);
+  const cookies=new Map([[owner,a.cookie],[member,login.headers.get('set-cookie').split(';')[0]]]);
+  await (await s.control()).maintenance();
+  const day=Math.floor(Date.now()/86400000)*86400000;
+  const before=await metadata(s,dir,db=>{
+    const [bad,healthy]=db.prepare('SELECT id,current FROM accounts ORDER BY id').all();
+    db.prepare('UPDATE data_points SET created=?').run(day-90*86400000);
+    const point=db.prepare('SELECT file,size FROM data_points WHERE account=? LIMIT 1').get(bad.id);
+    for(let n=0;n<2;n++) db.prepare("INSERT INTO data_points VALUES(?,?,?,'daily',?,?)")
+      .run(randomBytes(32).toString('base64url'),bad.id,day-90*86400000+n,point.file,point.size);
+    return {bad,healthy,history:db.prepare('SELECT * FROM data_points WHERE account=? ORDER BY id').all(bad.id),
+      payloads:db.prepare('SELECT * FROM data_payloads WHERE account=? ORDER BY file').all(bad.id)};
+  });
+  assert.equal(await (await s.control()).removeBlock(before.bad.current,0),1);
+  const secret=s.secret;await s.stop();s=null;
+  s=await server(join(dir,'state'),secret,options);
+  assert.equal((await s.fetch('/api/me',{headers:{cookie:cookies.get(before.healthy.id)}})).status,200);
+  await metadata(s,dir,db=>{
+    assert.deepEqual(db.prepare('SELECT * FROM data_points WHERE account=? ORDER BY id').all(before.bad.id),before.history);
+    assert.deepEqual(db.prepare('SELECT * FROM data_payloads WHERE account=? ORDER BY file').all(before.bad.id),before.payloads);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM data_points WHERE account=? AND kind='daily' AND created>=?")
+      .get(before.healthy.id,day).n,1);
+  });
+  // The next sweep must revisit the bad account and still reach its successor.
+  await (await s.control()).maintenance();
+  assert.equal((await s.fetch('/api/me',{headers:{cookie:cookies.get(before.healthy.id)}})).status,200);
+  await metadata(s,dir,db=>assert.deepEqual(db.prepare('SELECT * FROM data_points WHERE account=? ORDER BY id').all(before.bad.id),before.history));
+});
 test('host publication failure cannot leak a dirty generation into the next route',async t=>{
   const {s,dir}=await isolated(t,{harness:true});
   assert.equal((await claim(s)).status,201);const a=new Client(s);assert.equal((await a.login()).status,200);

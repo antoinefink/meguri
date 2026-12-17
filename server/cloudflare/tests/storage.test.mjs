@@ -355,6 +355,8 @@ function installation(t) {
       if (stage.path === '/sync/start') { active = true; owner = stage.owner; }
       else if (stage.path === '/sync/abort') {
         if (stage.owner !== owner) result.status = 409; else active = false;
+      } else if (stage.path === '/sync/finish' && (!active || stage.owner !== owner)) {
+        result.status = 409; result.bytes = new TextEncoder().encode('invalid_session');
       } else if (['/api/password','/api/login','/api/setup','/api/invitations/claim','/api/resets/claim','/sync/hostKey'].includes(stage.path)) {
         pending = true; pendingRetires = stage.path === '/api/password'; result.kind = 3;
       }
@@ -410,10 +412,40 @@ test('a streamed start reserves fairly; another account cannot replace or downlo
   feed.enqueue(new Uint8Array([1])); feed.close(); assert.equal((await pending).status, 200);
   const owner = object.round;
   assert.equal((await object.fetch(request('/sync/download', 'B'))).status, 429);
-  assert.equal((await object.fetch(request('/sync/finish', 'B'))).status, 429);
+  assert.equal((await object.fetch(request('/sync/finish', 'B'))).status, 409);
   assert.equal((await object.fetch(request('/sync/abort', 'B'))).status, 409);
   assert.equal(object.round, owner); assert.equal(object.roundOwner, 'A');
 });
+
+for (const active of [true, false]) {
+  for (const status of [409, 403]) {
+    test(`outsider finish with round=${active} returns authoritative ${status} without a snapshot and cleans its stage`, async t => {
+      const h = installation(t), { object, stages, store, ops } = h;
+      if (active) assert.equal((await object.fetch(request('/sync/start'))).status, 200);
+      const round = object.round, epoch = object.roundEpoch, expiry = object.roundExpires;
+      ops.length = 0;
+      h.onOperation = (command, result) => {
+        if (command === 2 && status === 403) {
+          result.status = 403; result.bytes = new TextEncoder().encode('stale_authority');
+        }
+      };
+      const response = await object.fetch(request('/sync/finish', 'B'));
+      h.onOperation = undefined;
+      assert.equal(response.status, status);
+      assert.equal(await response.text(), status === 403 ? 'stale_authority' : 'invalid_session');
+      assert.equal(response.headers.get('retry-after'), null);
+      assert.equal(ops.filter(op => op.command === 2).length, 1);
+      assert.equal(ops.filter(op => op.command === 15).length, 0);
+      const admitted = ops.find(op => op.command === 8).fields[0];
+      assert.equal(stages.size, 0); assert.equal(store.row(admitted), undefined);
+      assert.equal(store.nextExpiry(), undefined); assert.equal(object.inflight, 0);
+      assert.equal(store.sql.exec('SELECT bytes FROM usage').one().bytes, 0);
+      assert.equal(object.round, round); assert.equal(object.roundOwner, active ? 'A' : '');
+      assert.equal(object.roundEpoch, epoch); assert.equal(object.roundExpires, expiry);
+      if (active) assert.equal((await object.fetch(request('/sync/abort', 'A'))).status, 200);
+    });
+  }
+}
 
 test('interrupted outsider bodies clean their spools without retiring the owner', async t => {
   const { object, stages, store } = installation(t);
@@ -470,6 +502,42 @@ test('network fragments coalesce before SQL writes and idle installations have n
   } });
   assert.equal((await h.object.fetch(request('/sync/meta', 'A', body))).status, 200);
   assert.equal(h.blockWrites, 2); assert.equal(h.alarm, null); assert.equal(h.object.inflight, 0);
+});
+
+test('fragmented web and MCP bodies write once per block through the service path', async t => {
+  for(const [path,size] of [['/api/login',1025],['/api/me/browse/page',BLOCK+1],['/mcp',BLOCK+1],['/api/mcp/media-upload',2*BLOCK+1]]) {
+    const h=installation(t);let sent=0;
+    const body=new ReadableStream({pull(c){
+      const n=Math.min(17,size-sent);
+      if(n) {sent+=n;c.enqueue(new Uint8Array(n).fill(1));} else c.close();
+    }});
+    assert.equal((await h.object.fetch(request(path,'A',body))).status,200,path);
+    assert.equal(h.blockWrites,Math.ceil(size/BLOCK),path);
+    assert.ok(h.ops.some(op=>op.command===10),path);
+    assert.equal(h.stages.size,0);assert.equal(h.object.serviceInflight,0);
+    assert.equal(h.object.uploads,0);assert.equal(h.object.passwords,0);
+    assert.equal(h.store.nextExpiry(),undefined);
+  }
+});
+
+test('buffered service body progress renews both leases without fragment writes', async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  const h=installation(t),waiting=deferred();let feed;
+  const body=new ReadableStream({start(c){feed=c;},pull(){waiting.resolve();}},{highWaterMark:0});
+  const pending=h.object.fetch(request('/api/login','A',body));
+  await waiting.promise;
+  const stage=[...h.stages.keys()][0];
+  for(let n=0;n<3;n++) {
+    const renewed=deferred();h.onRenew=()=>renewed.resolve();
+    t.mock.timers.tick(45000);feed.enqueue(new Uint8Array([1]));
+    await renewed.promise;await h.object.exclusive(async()=>{});
+    assert.equal(h.store.row(stage).len,0);
+    assert.ok(h.store.row(stage).expires>Date.now());
+    assert.ok(h.stages.get(stage).expires>Date.now());
+    assert.equal(h.blockWrites,0);assert.equal(h.object.passwords,0);
+  }
+  feed.close();assert.equal((await pending).status,200);
+  assert.equal(h.blockWrites,1);assert.equal(h.stages.size,0);
 });
 
 test('downloads progress beyond 120 seconds, but a 60-second stall releases all reservations', async t => {
@@ -588,6 +656,27 @@ function serviceRuntime(store,operation,active=()=>0) {
   Object.assign(r.instance.exports,{headers_len:()=>0,failed:()=>r.logicalFailure?1:0,active});
   return r;
 }
+test('maintenance keeps SQL faults and metadata damage fatal, and requires rollback for account damage',t=>{
+  for(const fault of ['SQL','metadata missing','metadata shape','other command','unrolled damage']) {
+    const h=host(t),{store}=h,collection=file(store,key('collection',90),new Uint8Array([1]),1000,true);
+    store.put('metadata',0,new Uint8Array(BLOCK));
+    store.sql.exec("UPDATE files SET len=1 WHERE name='metadata'");
+    const name=fault.startsWith('metadata')?'metadata':collection;
+    if(fault==='metadata shape') store.sql.exec('UPDATE blocks SET data=? WHERE file=?',new Uint8Array([1]),name);
+    else if(fault!=='SQL') store.sql.exec('DELETE FROM blocks WHERE file=?',name);
+    if(fault==='SQL') h.fault=(query,values)=>{
+      if(query.startsWith('SELECT data FROM blocks') && values[0]===name) throw Error('missing block');
+    };
+    const r=serviceRuntime(store,r=>{
+      try {r.read(name,0,new Uint8Array(1));assert.fail('expected damaged read');}
+      catch {r.logicalFailure=fault!=='unrolled damage';}
+      return r.logicalFailure?503:200;
+    });
+    assert.throws(()=>r.run(fault==='other command'?10:13,[],1001),/missing block|block shape/,fault);
+    assert.equal(r.poisoned,true,fault);assert.equal(r.files.size,0,fault);
+    h.fault=null;
+  }
+});
 test('inactive service commands publish metadata and files before base cleanup',t=>{
   const {store}=host(t), candidate=key('collection',91);
   const r=serviceRuntime(store,r=>{
@@ -614,32 +703,70 @@ test('failed service mutation rolls back private files but publishes accounting 
 });
 
 
-test('native finish rollback restores overlays and publishes accounting after outer rollback',t=>{
-  for (const active of [true,false]) {
+test('native finish rollback discards snapshot accounting; opcode 8 cancels only the restored original state',t=>{
+  for (const active of [true,false]) for (const size of [128,2*BLOCK+128]) for (const status of [400,403,409]) {
     const {store}=host(t), collection=file(store,key('collection',101),new Uint8Array([1]),1000,true);
-    const snapshot=key('collection',102);
+    const retained=file(store,key('collection',102),new Uint8Array([4]),1000,true);
+    const snapshot=key('collection',103),stage=file(store,key('stage',104),new Uint8Array([6]));
+    // Byte 0 models the stage row; every page also contains a snapshot reference
+    // and a generation marker, so mixing post-snapshot and original pages fails.
+    const original=new Uint8Array(size).fill(3),postSnapshot=new Uint8Array(size).fill(9);
+    for(let at=0;at<size;at+=BLOCK) {
+      original.set(new TextEncoder().encode(retained),at+8);
+      postSnapshot.set(new TextEncoder().encode(snapshot),at+8);
+    }
+    original[0]=1;postSnapshot[0]=1;
+    let cancellations=0;
     const r=serviceRuntime(store,(r,command)=>{
       r.logicalFailure=false;
+      if(command===0) {r.write('metadata',0,original);r.entry('metadata').publish=true;}
       if(command===1) r.write(collection,0,new Uint8Array([2]));
       if(command===15) {
         assert.deepEqual(bytes(r,collection,1),[1]);
         store.create(snapshot,r.now);r.write(snapshot,0,new Uint8Array([5]));r.entry(snapshot).publish=true;
+        r.entry(retained).retire=true;
+        r.write('metadata',0,postSnapshot);r.entry('metadata').publish=true;
       }
       if(command===2) {
+        assert.deepEqual(bytes(r,'metadata',size),[...postSnapshot]);
         r.write(collection,0,new Uint8Array([9]));r.entry(collection).publish=true;
+        // The rejected accounting changes only block 0, on top of snapshot
+        // references and generations that the outer transaction will undo.
         r.write('metadata',0,new Uint8Array([7]));r.entry('metadata').publish=true;
-        r.logicalFailure=true;return 409;
+        r.logicalFailure=true;return status;
+      }
+      if(command===8) {
+        cancellations++;
+        assert.deepEqual(bytes(r,'metadata',size),[...original],'cancel must read only restored metadata');
+        r.write('metadata',0,new Uint8Array([7]));r.entry('metadata').publish=true;
       }
       return 200;
     },()=>r.finishing ? Number(active) : 1);
+    r.run(0,[],1000);
+    const used=store.sql.exec('SELECT bytes FROM usage').one().bytes;
     r.run(1,[],1000);r.finishing=true;
-    const result=nativeExecute(r,'/sync/finish','stage','header',1001);
-    assert.equal(result.status,409);assert.equal(result.failed,true);assert.equal(result.active,active);
+    const result=nativeExecute(r,'/sync/finish',stage,'header',1001);
+    assert.equal(result.status,status);assert.equal(result.failed,true);assert.equal(result.active,active);
     assert.equal(r.poisoned,false);assert.equal(r.privatePage,null);
     assert.equal(store.row(snapshot),undefined);assert.equal(store.page(collection,0,1)[0],1);
-    assert.equal(store.page('metadata',0,1)[0],7);
+    assert.equal(store.row(retained).expires,null);assert.equal(store.page(retained,0,1)[0],4);
+    assert.deepEqual(bytes(r,'metadata',size),[...original]);
+    assert.equal(cancellations,0);assert.equal(store.page('metadata',0,size)[0],1);
+    // Match fetch's finally: cancel stage authority before retiring its spool.
+    assert.equal(r.run(8,[stage],1002).status,200);
+    if(!active) assert.equal(r.files.size,0);
+    store.retireStage(stage);
+    const cancelled=original.slice();cancelled[0]=7;
+    assert.equal(cancellations,1);assert.deepEqual(bytes(r,'metadata',size),[...cancelled]);
+    assert.equal(store.page('metadata',0,size)[0],7,'7 comes only from opcode 8 on original metadata');
+    assert.equal(Buffer.from(bytes(r,'metadata',size)).includes(Buffer.from(snapshot)),false);
+    assert.equal(store.row(stage),undefined);assert.equal(store.nextExpiry(),undefined);
+    assert.equal(store.row('metadata').len,size);
+    assert.equal(store.sql.exec('SELECT bytes FROM usage').one().bytes,used-BLOCK);
+    assert.equal(store.sql.exec('SELECT count(*) AS n FROM blocks WHERE file NOT IN (SELECT name FROM files)').one().n,0);
+    assert.equal(store.sql.exec('SELECT count(*) AS n FROM blocks').one().n*BLOCK,used-BLOCK);
+    assert.equal(store.sql.exec('PRAGMA integrity_check').one().integrity_check,'ok');
     if(active) assert.deepEqual(bytes(r,collection,1),[2]);
-    else assert.equal(r.files.size,0);
   }
 });
 

@@ -196,6 +196,7 @@ pub extern "C" fn op(command: u32) -> u32 {
                 (17, [request, stage]) => s.engine.service_renew(request, stage),
                 (20, []) => s.engine.cancel_proofs(),
                 (21, []) => s.engine.fence_round(),
+                (22, []) => s.engine.discard_transfers(),
                 (18, [after]) => s.engine.orphan(after),
                 (19, []) => s.engine.admission_state(),
                 (16, [request]) => s.engine.service_admit(request),

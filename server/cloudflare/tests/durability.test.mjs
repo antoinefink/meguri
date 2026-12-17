@@ -42,15 +42,81 @@ async function finishPinned(response,reader,first) {
   const bytes=decode(Buffer.concat(chunks));
   assert.equal(BigInt(bytes.length),BigInt(response.headers.get('anki-original-size')));return bytes;
 }
-async function session(t) {
-  const dir=await mkdtemp(join(tmpdir(),'meguri-worker-durable-'));let s=await server(join(dir,'state'));
+async function session(t,options={}) {
+  const dir=await mkdtemp(join(tmpdir(),'meguri-worker-durable-'));let s=await server(join(dir,'state'),undefined,options);
   t.after(async()=>{await s.stop();await rm(dir,{recursive:true,force:true});});
   assert.equal((await claim(s)).status,201);const a=new Client(s);assert.equal((await a.login()).status,200);
   assert.equal((await a.call('/sync/upload',await fixture())).status,200);
-  return {dir,a,get s(){return s;},async restart(){const secret=s.secret;await s.stop();s=await server(join(dir,'state'),secret);a.s=s;}};
+  return {dir,a,get s(){return s;},async restart(){const secret=s.secret;await s.stop();s=await server(join(dir,'state'),secret,options);a.s=s;}};
 }
 const start='{"minUsn":0,"lnewer":true,"graves":null}';
 const tags='{"changes":{"models":[],"decks":[[],[]],"tags":["uncommitted"]}}';
+async function delayed(env,path,value='{}') {
+  const installation=await env.s.control();await installation.watchBodies(1);
+  // An ignored JSON field keeps the compressed request larger than one block.
+  // Wait for that block's durable write, proving admission before replacement.
+  const padding=createHash('shake256',{outputLength:131072}).update('Meguri synthetic delayed body').digest('hex');
+  const payload=compress(JSON.stringify({...JSON.parse(value),padding})),block=65536;
+  assert.ok(payload.length>block);
+  let feed;const body=new ReadableStream({start(c){feed=c;c.enqueue(payload.subarray(0,block));}});
+  const pending=env.s.fetch(path,{method:'POST',headers:{'anki-sync':env.a.header()},body,duplex:'half'});
+  await installation.bodiesObserved();
+  return async()=>{feed.enqueue(payload.subarray(block));feed.close();return pending;};
+}
+for(const changed of [false,true]) {
+  test(`${changed?'changed':'unchanged'} media upload preserves the retained collection round and durable media`,async t=>{
+    const env=await session(t),a=env.a;
+    assert.deepEqual((await a.call('/msync/uploadChanges',uploadZip([['held.png','original']]))).json().data,[1,1]);
+    assert.equal((await a.call('/sync/start',start)).status,200);
+    assert.equal((await a.call('/sync/applyChanges',tags)).status,200);
+    const content=changed?'replacement':'original',usn=changed?2:1;
+    const media=await a.call('/msync/uploadChanges',uploadZip([['held.png',content]]));
+    assert.equal(media.status,200);assert.deepEqual(media.json().data,[1,usn]);
+    assert.equal((await a.call('/sync/chunk')).json().done,true);
+    assert.equal((await a.call('/sync/applyChunk','{"chunk":{"done":true}}')).status,200);
+    assert.equal((await a.call('/sync/sanityCheck2','{"client":[[0,0,0],0,0,0,0,0,0,0]}')).json().status,'ok');
+    assert.equal((await a.call('/sync/finish')).status,200);
+    await env.restart();
+    const full=await a.call('/sync/download');assert.equal(full.status,200);
+    assert.equal(await inspectUncommittedTag(full.bytes,join(env.dir,'media-round.sqlite')),1n);
+    const files=await a.call('/msync/downloadFiles','{"files":["held.png"]}');assert.equal(files.status,200);
+    const entries=downloadZip(files.bytes);
+    assert.deepEqual(JSON.parse(entries.get('_meta').toString()),{'0':'held.png'});
+    assert.equal(entries.get('0').toString(),content);
+    assert.equal((await a.call('/sync/meta','{"v":11,"cv":"synthetic"}')).json().media_usn,usn);
+  });
+}
+for(const [method,value] of [
+  ['abort','{}'],['applyGraves','{"chunk":{"cards":[],"notes":[],"decks":[]}}'],
+  ['applyChanges',tags],['chunk','{}'],['applyChunk','{"chunk":{"done":true}}'],
+  ['sanityCheck2','{"client":[[0,0,0],0,0,0,0,0,0,0]}'],['finish','{}'],
+]) {
+  test(`delayed ${method} cannot enter a replacement round with the same owner and key`,async t=>{
+    const env=await session(t,{harness:true}),a=env.a;
+    assert.equal((await a.call('/sync/start',start)).status,200);
+    const release=await delayed(env,`/sync/${method}`,value);
+    assert.equal((await a.call('/sync/start',start)).status,200);
+    const stale=await release();assert.equal(stale.status,409);assert.equal(await stale.text(),'invalid_session');
+    assert.equal((await a.call('/sync/applyChanges',tags)).status,200);
+    assert.equal((await a.call('/sync/abort')).status,200);
+  });
+}
+test('a delayed same-key start can establish a round after its predecessor is aborted',async t=>{
+  const env=await session(t,{harness:true}),a=env.a;
+  assert.equal((await a.call('/sync/start',start)).status,200);
+  const release=await delayed(env,'/sync/start',start);
+  assert.equal((await a.call('/sync/abort')).status,200);
+  const replacement=await release();assert.equal(replacement.status,200);await replacement.arrayBuffer();
+  assert.equal((await a.call('/sync/applyChanges',tags)).status,200);
+  assert.equal((await a.call('/sync/abort')).status,200);
+});
+test('a delayed abort after revocation retains the Rust authority error',async t=>{
+  const env=await session(t,{harness:true}),a=env.a;
+  assert.equal((await a.call('/sync/start',start)).status,200);
+  const release=await delayed(env,'/sync/abort');
+  assert.equal((await a.rotate()).status,200);
+  const revoked=await release();assert.equal(revoked.status,403);assert.equal(await revoked.text(),'authentication_failed');
+});
 test('wrong owner cannot abort, phase faults retire only the owner, and restart loses uncommitted rounds',async t=>{
   const env=await session(t),a=env.a,b=new Client(env.s,a.key,'different-session');
   assert.equal((await a.call('/sync/start',start)).status,200);

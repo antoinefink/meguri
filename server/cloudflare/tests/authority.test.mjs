@@ -21,6 +21,17 @@ test('durable bootstrap consumes setup; hostkeys and password rotation survive a
   await s.stop();s=await server(join(dir,'state'),setup());
   assert.equal((await claim(s)).status,403);assert.equal((await new Client(s,key).call('/sync/meta','{"v":11,"cv":"synthetic"}')).status,403);
 });
+test('hostKey directly rejects the previous password and accepts the rotated password after restart', async t => {
+  const dir=await mkdtemp(join(tmpdir(),'meguri-worker-hostkey-rotation-'));let s=await server(join(dir,'state'));
+  t.after(async()=>{await s.stop();await rm(dir,{recursive:true,force:true});});
+  assert.equal((await claim(s)).status,201);
+  const a=new Client(s);assert.equal((await a.login()).status,200);
+  const next='new synthetic password';assert.equal((await a.rotate(next)).status,200);
+  const secret=s.secret;await s.stop();s=await server(join(dir,'state'),secret);
+  const native=new Client(s);
+  assert.equal((await native.call('/sync/hostKey',JSON.stringify({u:'synthetic',p:password}))).status,403);
+  assert.equal((await native.call('/sync/hostKey',JSON.stringify({u:'synthetic',p:next}))).status,200);
+});
 test('parallel first-owner claims publish exactly one account', async t => {
   const dir=await mkdtemp(join(tmpdir(),'meguri-worker-claims-'));const s=await server(join(dir,'state'));
   t.after(async()=>{await s.stop();await rm(dir,{recursive:true,force:true});});

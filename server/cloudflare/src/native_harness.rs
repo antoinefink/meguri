@@ -15,11 +15,7 @@ pub(crate) mod error {
     }
 }
 pub(crate) mod crypto {
-    pub(crate) use crate::credential::same_digest;
-    pub(crate) fn digest(bytes: &[u8]) -> [u8; 32] {
-        use sha2::Digest;
-        sha2::Sha256::digest(bytes).into()
-    }
+    pub(crate) use crate::credential::{digest, same_digest};
 }
 pub(crate) mod storage {
     use crate::{Error, Result};

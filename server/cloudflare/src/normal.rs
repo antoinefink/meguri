@@ -58,6 +58,71 @@ fn snapshot_index(db: &Connection, table: &str) -> Result<String> {
     }
     Err(unsupported())
 }
+fn neutral_snapshot_statistics(db: &mut Connection) -> Result<()> {
+    // Never create a statistics table or analyze collection rows. This runs
+    // before our authorizer, inside the round's private write transaction.
+    let has_stats = db
+        .query_row(
+            "SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='sqlite_stat1'",
+            [],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if !has_stats {
+        return Ok(());
+    }
+    let savepoint = db.savepoint()?;
+    // Bound uploaded statistics before copying any field into Rust memory.
+    // Count one extra row to reject oversized sets without collecting them.
+    let (count, bytes): (i64, i64) = savepoint.query_row(
+        "SELECT count(*),coalesce(sum(
+            coalesce(length(CAST(tbl AS BLOB)),0)+
+            coalesce(length(CAST(idx AS BLOB)),0)+
+            coalesce(length(CAST(stat AS BLOB)),0)),0)
+        FROM (SELECT tbl,idx,stat FROM main.sqlite_stat1
+            WHERE tbl IN ('notes','cards','revlog') LIMIT 1025)",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if count > 1024 || bytes > 256 * 1024 {
+        return Err(unsupported());
+    }
+    let rows = {
+        let mut q = savepoint.prepare(
+            "SELECT rowid,tbl,idx,stat FROM main.sqlite_stat1 WHERE tbl IN ('notes','cards','revlog')",
+        )?;
+        let rows = q.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, rusqlite::types::Value>(1)?,
+                r.get::<_, rusqlite::types::Value>(2)?,
+                r.get::<_, rusqlite::types::Value>(3)?,
+            ))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    savepoint.execute_batch(
+        "DELETE FROM main.sqlite_stat1 WHERE tbl IN ('notes','cards','revlog');
+        ANALYZE main.sqlite_schema;",
+    )?;
+    // Reloading sqlite_schema only loads estimates. Restore the exact rows
+    // explicitly: rolling back a savepoint can invalidate the loaded schema
+    // and bring back the stale estimates. Plain DML leaves neutral estimates
+    // loaded for subsequent snapshots and chunk queries, without changing the
+    // schema cookie or leaving modified statistics for finish to publish.
+    {
+        let mut q = savepoint
+            .prepare("INSERT INTO main.sqlite_stat1(rowid,tbl,idx,stat) VALUES(?1,?2,?3,?4)")?;
+        for (rowid, table, index, stat) in rows {
+            q.execute(params![rowid, table, index, stat])?;
+        }
+    }
+    // On any earlier error the savepoint drops with rollback, so even a failed
+    // preparation cannot leave deleted statistics in the retained transaction.
+    savepoint.commit()?;
+    Ok(())
+}
 fn bounded_lookup(db: &Connection, table: &str, sql: &str, bound: i64) -> Result<()> {
     let mut q = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
     let plans = q
@@ -79,6 +144,10 @@ fn bounded_lookup(db: &Connection, table: &str, sql: &str, bound: i64) -> Result
     if larger.is_none() {
         Ok(())
     } else {
+        #[cfg(test)]
+        eprintln!(
+            "normal lookup rejected: table={table}, bound={bound}, sql={sql:?}, plans={plans:?}, real_rows>32"
+        );
         Err(unsupported())
     }
 }
@@ -112,6 +181,7 @@ impl Round {
         // Network phases forbid incoming row mutations until all outgoing rows
         // have been sent. Copy only IDs; views name only validated main tables.
         // Enabling our temporary views must not authorize uploaded programs.
+        neutral_snapshot_statistics(&mut self.db)?;
         for (table, cols) in [
             ("notes", "guid,mid,mod,usn,tags,flds,sfld,csum,flags,data"),
             (
@@ -127,21 +197,24 @@ impl Round {
             self.db.execute_batch(&format!(
                 "CREATE TEMP TABLE pending_{table}(id INTEGER PRIMARY KEY)"
             ))?;
-            // Probe the actual chunk join, rather than an unrelated id>0
-            // range. NOT INDEXED prevents stats from selecting a foreign index.
+            // Keep pending IDs as the outer loop and look up each exact rowid.
+            // NOT INDEXED prevents selection of a foreign index.
+            let join = format!(
+                "FROM temp.pending_{table} p CROSS JOIN main.{table} a NOT INDEXED ON a.id=p.id"
+            );
             bounded_lookup(
                 &self.db,
                 table,
-                &format!(
-                    "SELECT a.id FROM temp.pending_{table} p CROSS JOIN main.{table} a NOT INDEXED ON a.id=p.id WHERE p.id>?1 ORDER BY p.id LIMIT 1"
-                ),
+                &format!("SELECT a.id {join} WHERE p.id>?1 ORDER BY p.id LIMIT 1"),
                 0,
             )?;
             self.db.execute(
                 &format!("INSERT INTO temp.pending_{table} {snapshot}"),
                 [self.min_usn],
             )?;
-            self.db.execute_batch(&format!("CREATE TEMP VIEW outgoing_{table} AS SELECT p.id AS id,{cols} FROM temp.pending_{table} p CROSS JOIN main.{table} a NOT INDEXED ON a.id=p.id"))?;
+            self.db.execute_batch(&format!(
+                "CREATE TEMP VIEW outgoing_{table} AS SELECT p.id AS id,{cols} {join}"
+            ))?;
         }
         self.db
             .authorizer(Some(|context: rusqlite::hooks::AuthContext<'_>| {
@@ -458,6 +531,45 @@ mod tests {
     };
 
     #[test]
+    fn oversized_statistics_are_rejected_without_changes() {
+        for insert in [
+            "WITH RECURSIVE n(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM n WHERE id<1025)
+            INSERT INTO sqlite_stat1(rowid,tbl,idx,stat)
+            SELECT -id,CASE id%3 WHEN 0 THEN 'notes' WHEN 1 THEN 'cards' ELSE 'revlog' END,NULL,'1' FROM n;",
+            "INSERT INTO sqlite_stat1(rowid,tbl,idx,stat)
+            VALUES(-9223372036854775808,'cards',NULL,replace(hex(zeroblob(65536)),'0','é'));",
+            "INSERT INTO sqlite_stat1(rowid,tbl,idx,stat)
+            VALUES(9223372036854775807,'notes',zeroblob(131072),zeroblob(131072));",
+        ] {
+            let mut db = Connection::open_in_memory().unwrap();
+            db.execute_batch("CREATE TABLE cards(id INTEGER PRIMARY KEY); ANALYZE;")
+                .unwrap();
+            db.execute_batch(insert).unwrap();
+            let statistics = |db: &Connection| {
+                db.prepare("SELECT rowid,tbl,idx,stat FROM sqlite_stat1 ORDER BY rowid")
+                    .unwrap()
+                    .query_map([], |r| {
+                        Ok([
+                            r.get::<_, rusqlite::types::Value>(0)?,
+                            r.get::<_, rusqlite::types::Value>(1)?,
+                            r.get::<_, rusqlite::types::Value>(2)?,
+                            r.get::<_, rusqlite::types::Value>(3)?,
+                        ])
+                    })
+                    .unwrap()
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .unwrap()
+            };
+            let before = statistics(&db);
+            assert_eq!(
+                neutral_snapshot_statistics(&mut db).unwrap_err().code,
+                "unsupported_normal_case"
+            );
+            assert_eq!(statistics(&db), before);
+        }
+    }
+
+    #[test]
     fn sparse_snapshots_stay_bounded_with_hostile_statistics_and_exact_ids() {
         let mut db = Connection::open_in_memory().unwrap();
         authority::harden(&mut db).unwrap();
@@ -504,7 +616,8 @@ mod tests {
             original,
             completed: 0.0,
         };
-        r.snapshot_rows().unwrap();
+        r.snapshot_rows()
+            .expect("hostile-statistics snapshot setup");
         assert!(
             ticks.load(Relaxed) < 30_000,
             "sparse snapshot scanned unchanged rows: {}",
@@ -545,5 +658,135 @@ mod tests {
             bounded_lookup(&db, "cards", sql, 1).unwrap_err().code,
             "unsupported_normal_case"
         );
+    }
+
+    #[test]
+    fn normal_snapshots_and_chunks_seek_after_growth_with_one_row_statistics() {
+        let mut db = Connection::open_in_memory().unwrap();
+        authority::harden(&mut db).unwrap();
+        db.execute_batch(include_str!("../../src/collection/schema.sql"))
+            .unwrap();
+        db.execute_batch(
+            "INSERT INTO col VALUES(1,0,0,0,18,0,1,0,'','','','','');
+            INSERT INTO notes VALUES(1,'synthetic',1,1,0,'','field',0,0,0,'');
+            INSERT INTO cards VALUES(1,1,1,0,1,0,2,2,1,1,2500,1,0,0,0,0,0,'{}');
+            INSERT INTO revlog VALUES(1,1,0,1,1,1,2500,1,1);
+            ANALYZE;",
+        )
+        .unwrap();
+        for table in ["notes", "cards", "revlog"] {
+            let stat: String = db
+                .query_row(
+                    "SELECT stat FROM sqlite_stat1 WHERE idx=?1",
+                    [format!("ix_{table}_usn")],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(stat, "1 1");
+        }
+        // Normal sync inserts rows without ANALYZE. Keep changes near the end
+        // so an accidental main-table scan cannot hide behind an early LIMIT.
+        db.execute_batch(
+            "WITH RECURSIVE n(id) AS (VALUES(2) UNION ALL SELECT id+1 FROM n WHERE id<1000)
+            INSERT INTO notes SELECT id,'synthetic',1,1,id>=998,'','field',0,0,0,'' FROM n;
+            INSERT INTO cards SELECT id,1,1,0,1,usn,2,2,1,1,2500,1,0,0,0,0,0,'{}' FROM notes WHERE id>1;
+            INSERT INTO revlog SELECT id,1,usn,1,1,1,2500,1,1 FROM notes WHERE id>1;",
+        )
+        .unwrap();
+        crate::collection::schema::validate(&db).unwrap();
+        let ticks = Arc::new(AtomicU64::new(0));
+        let observed = ticks.clone();
+        db.progress_handler(
+            1,
+            Some(move || {
+                observed.fetch_add(1, Relaxed);
+                false
+            }),
+        )
+        .unwrap();
+        let mut r = Round {
+            db,
+            usn: 1,
+            min_usn: 1,
+            newer: true,
+            cursor: [None; 3],
+            exhausted: [false; 3],
+            turn: 0,
+            phase: Phase::Graves,
+            key: "synthetic".into(),
+            original: Authority {
+                id: "synthetic".into(),
+                generation: 1,
+                epoch: 1,
+                current: "synthetic".into(),
+                revision: 0,
+            },
+            completed: 0.0,
+        };
+        r.snapshot_rows()
+            .expect("grown one-row-statistics snapshot setup");
+        assert!(
+            ticks.load(Relaxed) < 10_000,
+            "snapshot scanned unchanged rows: {}",
+            ticks.load(Relaxed)
+        );
+        for table in ["notes", "cards", "revlog"] {
+            // Exercise the real views with both first-row and keyset queries,
+            // including exhaustion. FullscanStep counts execution, not estimates.
+            for after in [None, Some(998), Some(999), Some(1000)] {
+                let predicate = if after.is_some() { "WHERE id>?1" } else { "" };
+                let mut q =
+                    r.db.prepare(&format!(
+                        "SELECT * FROM temp.outgoing_{table} {predicate} ORDER BY id LIMIT 1"
+                    ))
+                    .unwrap();
+                let id = match after {
+                    Some(id) => q.query_row([id], |r| r.get::<_, i64>(0)).optional(),
+                    None => q.query_row([], |r| r.get::<_, i64>(0)).optional(),
+                }
+                .unwrap();
+                assert_eq!(
+                    id,
+                    after.map_or(Some(998), |id| (id < 1000).then_some(id + 1)),
+                    "outgoing_{table}, after={after:?}"
+                );
+                assert_eq!(
+                    q.get_status(rusqlite::StatementStatus::FullscanStep),
+                    0,
+                    "outgoing_{table} scanned, after={after:?}"
+                );
+            }
+        }
+        let chunk = chunks::outgoing(&mut r).unwrap();
+        assert_eq!(chunk["done"], true);
+        for table in ["notes", "cards", "revlog"] {
+            let ids: Vec<_> = chunk[table]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row[0].as_i64().unwrap())
+                .collect();
+            assert_eq!(ids, [998, 999, 1000], "chunk table={table}");
+        }
+        r.receiving().unwrap();
+        for table in ["notes", "cards", "revlog"] {
+            let stat: String =
+                r.db.query_row(
+                    "SELECT stat FROM sqlite_stat1 WHERE idx=?1",
+                    [format!("ix_{table}_usn")],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(
+                stat, "1 1",
+                "normal sync must preserve uploaded statistics for {table}"
+            );
+            r.db.execute_batch(&format!("DROP INDEX ix_{table}_usn"))
+                .unwrap();
+            assert_eq!(
+                snapshot_index(&r.db, table).unwrap_err().code,
+                "unsupported_normal_case"
+            );
+        }
     }
 }

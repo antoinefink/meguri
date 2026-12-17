@@ -207,7 +207,7 @@ fn pending_requires_same_live_session_and_decision_cannot_bind_it() {
     };
     let decision = serde_json::to_vec(&json!({"request":handle,"decision":"deny"})).unwrap();
     assert_eq!(
-        super::handle(&c, &req, &decision, Some(&a), 1000)
+        super::handle(&c, &req, &decision, Some(&a), 1000, "")
             .err()
             .unwrap()
             .code,
@@ -216,7 +216,7 @@ fn pending_requires_same_live_session_and_decision_cannot_bind_it() {
     req.path = "/api/mcp/authorization/read".into();
     let read = serde_json::to_vec(&json!({"request":handle})).unwrap();
     assert_eq!(
-        super::handle(&c, &req, &read, Some(&a), 1000)
+        super::handle(&c, &req, &read, Some(&a), 1000, "")
             .unwrap()
             .status,
         200
@@ -225,7 +225,7 @@ fn pending_requires_same_live_session_and_decision_cannot_bind_it() {
     req.path = "/api/mcp/authorization/decide".into();
     req.headers.insert("cookie".into(), other_cookie);
     assert_eq!(
-        super::handle(&c, &req, &decision, Some(&a), 1000)
+        super::handle(&c, &req, &decision, Some(&a), 1000, "")
             .err()
             .unwrap()
             .code,
@@ -240,7 +240,7 @@ fn pending_requires_same_live_session_and_decision_cannot_bind_it() {
     );
     req.path = "/api/mcp/authorization/preview".into();
     assert_eq!(
-        super::handle(&c, &req, &read, None, 1000)
+        super::handle(&c, &req, &read, None, 1000, "")
             .err()
             .unwrap()
             .code,
@@ -260,7 +260,7 @@ fn optional_service_is_private_and_disabling_never_resurrects_grants() {
         headers: BTreeMap::new(),
     };
     assert_eq!(
-        super::handle(&c, &req, &[], None, 1000).unwrap().status,
+        super::handle(&c, &req, &[], None, 1000, "").unwrap().status,
         404
     );
     set_enabled(&c, true).unwrap();
@@ -348,7 +348,7 @@ fn session_binding_survives_auxiliary_cookie_rotation_and_rejects_duplicates() {
     };
     let body = serde_json::to_vec(&json!({"request":handle})).unwrap();
     assert_eq!(
-        super::handle(&c, &req, &body, Some(&a), 1000)
+        super::handle(&c, &req, &body, Some(&a), 1000, "")
             .unwrap()
             .status,
         200
@@ -367,7 +367,7 @@ fn session_binding_survives_auxiliary_cookie_rotation_and_rejects_duplicates() {
     );
     req.headers.insert("cookie".into(), duplicate);
     assert_eq!(
-        super::handle(&c, &req, &body, Some(&a), 1000)
+        super::handle(&c, &req, &body, Some(&a), 1000, "")
             .err()
             .unwrap()
             .code,
@@ -401,7 +401,7 @@ fn session_binding_survives_auxiliary_cookie_rotation_and_rejects_duplicates() {
         .insert("cookie".into(), format!("__cf_bm=four; {cookie}"));
     let decision = serde_json::to_vec(&json!({"request":handle,"decision":"deny"})).unwrap();
     assert_eq!(
-        super::handle(&c, &req, &decision, Some(&a), 1000)
+        super::handle(&c, &req, &decision, Some(&a), 1000, "")
             .unwrap()
             .status,
         200
@@ -424,6 +424,13 @@ fn session_binding_survives_auxiliary_cookie_rotation_and_rejects_duplicates() {
 fn unauthenticated_protocol_errors_challenge_and_read_grants_allow_scope_step_up() {
     let c = setup();
     grant(&c, false);
+    let stage = format!("stage-{}", secret(14));
+    c.execute_batch("CREATE TABLE stages(id TEXT PRIMARY KEY,account TEXT,generation INTEGER,epoch INTEGER,expires INTEGER NOT NULL,route TEXT NOT NULL) WITHOUT ROWID;").unwrap();
+    c.execute(
+        "INSERT INTO stages(id,account,generation,epoch,expires,route) VALUES(?1,'owner',1,1,60000,'/mcp')",
+        [&stage],
+    )
+    .unwrap();
     let access = secret(11);
     c.execute(
         "INSERT INTO cf_oauth_tokens VALUES(?1,'grant','access',1000000,0)",
@@ -442,12 +449,12 @@ fn unauthenticated_protocol_errors_challenge_and_read_grants_allow_scope_step_up
         br#"{"jsonrpc":"2.0","id":1,"method":"unknown"}"#,
         br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
     ] {
-        let r = super::handle(&c, &req, body, None, 1000).unwrap();
+        let r = super::handle(&c, &req, body, None, 1000, "").unwrap();
         assert_eq!(r.status, 401);
         assert!(r.headers["www-authenticate"].contains("resource_metadata="));
         req.headers
             .insert("authorization".into(), format!("Bearer {}", secret(12)));
-        let r = super::handle(&c, &req, body, None, 1000).unwrap();
+        let r = super::handle(&c, &req, body, None, 1000, "").unwrap();
         assert_eq!(r.status, 401);
         assert!(r.headers["www-authenticate"].contains("invalid_token"));
         req.headers.remove("authorization");
@@ -457,7 +464,7 @@ fn unauthenticated_protocol_errors_challenge_and_read_grants_allow_scope_step_up
     req.headers
         .insert("authorization".into(), format!("Bearer {access}"));
     assert!(mutation_target(&c, &req, body, 1000).unwrap().is_none());
-    let r = super::handle(&c, &req, body, None, 1000).unwrap();
+    let r = super::handle(&c, &req, body, None, 1000, &stage).unwrap();
     assert_eq!(r.status, 200);
     assert!(
         String::from_utf8(r.body)
@@ -470,7 +477,7 @@ fn unauthenticated_protocol_errors_challenge_and_read_grants_allow_scope_step_up
     )
     .unwrap();
     assert!(mutation_target(&c, &req, body, 1000).unwrap().is_none());
-    let r = super::handle(&c, &req, body, None, 1000).unwrap();
+    let r = super::handle(&c, &req, body, None, 1000, &stage).unwrap();
     assert_eq!(r.status, 403);
     assert!(r.headers["www-authenticate"].contains("insufficient_scope"));
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Diagnostic and crypto seams for the small Wasm host error type.
+//! Diagnostic seams for the small Wasm host error type.
 use crate::Error;
 #[derive(Clone, Copy)]
 pub(super) enum Detail { CollectionAccess, SqliteAccess, SqliteAccessBusy, SqliteOpen, SqliteOpenBusy }
@@ -14,10 +14,4 @@ impl Diagnostics for Error {
         if self.code == "unsupported_collection" { Error::new("storage_unavailable") } else { self }
     }
     fn mcp_storage_detail(self, _: Detail) -> Self { self }
-}
-pub(super) mod crypto {
-    use sha2::{Digest, Sha256};
-    use subtle::ConstantTimeEq;
-    pub fn digest(bytes: &[u8]) -> [u8;32] { Sha256::digest(bytes).into() }
-    pub fn same_digest(a: &[u8], b: &[u8]) -> bool { bool::from(a.ct_eq(b)) }
 }

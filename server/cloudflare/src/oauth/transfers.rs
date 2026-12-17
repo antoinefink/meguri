@@ -369,15 +369,15 @@ pub(super) fn attachments(
     }
     Ok(result)
 }
-/// Publish only after collection validation succeeded, inside the host rollback
-/// boundary. Content-derived names never overwrite differing existing media.
-pub(super) fn publish_attachments(
+/// Read-only check of every referenced name before any file publication. The
+/// host keeps this and write_collection in the same serialized transaction.
+pub(super) fn preflight_attachments(
     c: &Connection,
     a: &Authority,
     attachments: &Attachments,
     now: i64,
 ) -> Result<()> {
-    for (t, name, sha1, sha256, _) in &attachments.items {
+    for (t, name, _, sha256, _) in &attachments.items {
         recheck(c, a, now, true)?;
         // Every supplied ticket is grant-bound, including aliases in one call.
         let origin = a
@@ -420,6 +420,33 @@ pub(super) fn publish_attachments(
             if occupied {
                 return Err(Error::new("attachment_conflict"));
             }
+        }
+    }
+    Ok(())
+}
+/// Publish only after all names passed preflight and collection validation
+/// succeeded. Every failure here must reach the host's file rollback boundary.
+pub(super) fn publish_attachments(
+    c: &Connection,
+    a: &Authority,
+    attachments: &Attachments,
+    now: i64,
+) -> Result<()> {
+    for (t, name, sha1, sha256, _) in &attachments.items {
+        recheck(c, a, now, true)?;
+        // Preflight verified any existing live name byte-for-byte. The host
+        // cannot interleave another mutation; repeated names in this call reuse
+        // the first publication too.
+        let exists: bool = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM media_names WHERE account=?1 AND name=?2 AND blob IS NOT NULL)",
+            params![a.account.id, name],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            let staged = t
+                .file
+                .as_deref()
+                .ok_or(Error::new("attachment_unavailable"))?;
             let source = files::File::open(staged)?;
             let size = source.len()?;
             let blob = files::File::create("blob")?;

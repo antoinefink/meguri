@@ -227,11 +227,14 @@ pub(crate) fn check_request(db: &Connection, req: &Request, body: &[u8]) -> Resu
         req.path.as_str(),
         "/mcp" | "/oauth/token" | "/api/mcp/media-upload" | "/api/mcp/collection-download"
     );
+    // The authorization entry point is reached by navigation from the client.
+    // Its GET only creates pending consent; browser decisions remain same-origin.
+    let oauth_navigation = req.method == "GET" && req.path == "/oauth/authorize";
     if !machine
-        && req
-            .headers
-            .get("sec-fetch-site")
-            .is_some_and(|s| !matches!(s.as_str(), "same-origin" | "none"))
+        && req.headers.get("sec-fetch-site").is_some_and(|s| {
+            !matches!(s.as_str(), "same-origin" | "none")
+                && !(oauth_navigation && s == "cross-site")
+        })
     {
         return Err(Error::new("origin_rejected"));
     }

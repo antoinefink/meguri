@@ -1006,33 +1006,33 @@ PUBLIC_ARTIFACTS = {
     'server/web/src/forms.tsx':
         'd9e1c358891a7ebc05c8e63399b027aade2f48a72077c670bf4c32d5f6c0b21e',
     'server/cloudflare/worker/storage.mjs':
-        '86d606ee661e3bdc190154bf05f2cb3e08a7acddf768c84711b4902748731631',
+        'eac59d29965647e3ab379f484c16ff580da081c40e5d63434e3fe43d89becbfa',
     'server/cloudflare/worker/service.mjs':
-        'b9277623271ce627d54bab409cb27be1ee0bfc3bfb9785284193aee7462a3206',
+        '7a0f2c990e23c07183ded9c17d69b6bd3d4a07aabdfe938d89bd4189d9c04e33',
     'server/cloudflare/worker/index.mjs':
-        '35e9ae10c85cd0df1e01511af7501853b8b769980b560c7f1afbf302676d2948',
+        '52846fc1a0f31a5baac815085534c5a8ae711f5a99290f18fb9c8d60f123a9ab',
     'server/cloudflare/tests/storage.test.mjs':
-        '5c2e449f4f06ef06e04e396b9967c8a3952a86bc0c034ecea6f918446bacfb08',
+        'ea96853be46d30019dbcd7819aeff3d0aeb4105b25a563ec6f1c171481825a68',
     'server/cloudflare/tests/service.test.mjs':
-        '68f31fd3fee8be8d072880289cc943ae2d28ca95f7e7eb76f06223c73494b1c0',
+        '47aaf84a16cdf9e05f8854cd21290a5b687840830ab2b06b69f1379b27e4f93b',
     'server/cloudflare/tests/routes.test.mjs':
-        '56567d3e7724de2d4898cffffb064b0caf8bc02b9ddfd8d217a0cffbb5d6d674',
+        '9b07f7d36de6d86b7918681ceebc5c5ff14f50c6e8831e3f247ec9915cec0548',
     'server/cloudflare/tests/operator.mjs':
         '2d20cbdd318ce7bacd5f6f95614653676f820c641cb398ceecbc70c8e0ed8c92',
     'server/cloudflare/tests/installation.mjs':
         '4fb4dc42d9b1c77767d75309ade49999398c3831a94e3179b6998aef85b8938c',
     'server/cloudflare/tests/harness-worker.mjs':
-        'd294fd21c5321be82066469b95338626509b84f1ace4f57d83a15641563f1f64',
+        'a6881eaabb20d418f0b4cdb4e9cf8a22365510f9cae591806b4f0b7ca251ac55',
     'server/cloudflare/src/vfs.rs':
         '89ac05f19e908a8e35460babcb4387b0e3ad9bd811868d1192954238be205266',
     'server/cloudflare/src/normal.rs':
-        'acdeab87b954b0e9c5108c17c2ead28dc9721535c3ac9b31b10faae5a1a9841d',
+        '8070b16d043233570e12244122dc1bab621f99f086be97dcbb9649b3c6a792a4',
     'server/cloudflare/src/data/HANDOFF.md':
         '83cd2b25fdf193ea2b72e191eb02b0e9ef052aea25f587f093cc832a4d963cbd',
     'server/cloudflare/src/authority.rs':
         '6ac0a8bccbdb9b850705ab9a404e2f1b42322e943ea9f92d36343103d0dbd7f6',
     'server/cloudflare/src/abi.rs':
-        'b8bceeddd24b320197e970567f7f95ed29952ca273c5977eb39a255105792d6b',
+        '7a8bd2039f1d4c4d8b17dc405aabbe2284d01d0f3f1c3b9056e1e91f16e65e5e',
     'server/cloudflare/package-lock.json':
         'b535b4516ee228bb2e633938629dc50d36601dc5fa1b7d9770d24c5ab3f4889c',
     'server/cloudflare/notices/gather.py':

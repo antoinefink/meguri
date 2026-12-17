@@ -9,7 +9,7 @@ mod policy;
 mod tokens;
 mod transfers;
 mod transport;
-use crate::{Error, Result, authority, credential, files, web};
+use crate::{Error, Result, authority, credential, files, timestamp, web};
 use policy::{Authorization, BOTH, READ, client, form, required, resource, scopes};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::de::DeserializeOwned;
@@ -18,10 +18,7 @@ use std::collections::BTreeMap;
 // The native policy uses this deliberately small crypto seam, without clocks,
 // entropy, filesystem operations, services or HTTP dependencies.
 mod crypto {
-    pub(crate) fn digest(value: &[u8]) -> [u8; 32] {
-        use sha2::Digest;
-        sha2::Sha256::digest(value).into()
-    }
+    pub(crate) use crate::credential::digest;
 }
 #[derive(Clone)]
 pub(crate) struct Authority {
@@ -82,12 +79,6 @@ fn plus(now: i64, duration: i64) -> Result<i64> {
     now.checked_add(duration)
         .filter(|_| now >= 0)
         .ok_or(Error::new("storage_unavailable"))
-}
-fn timestamp(now: i64) -> Result<String> {
-    time::OffsetDateTime::from_unix_timestamp(now / 1000)
-        .map_err(|_| Error::new("storage_unavailable"))?
-        .format(&time::format_description::well_known::Rfc3339)
-        .map_err(|_| Error::new("storage_unavailable"))
 }
 fn room(c: &Connection, table: &str, limit: i64, additional: i64) -> Result<()> {
     // Only module-owned literal table names reach this function.
@@ -284,24 +275,59 @@ fn browser_route(path: &str) -> bool {
             | "/api/me/mcp-grants"
     ) || path.starts_with("/api/me/mcp-grants/")
 }
-/// Authenticate large machine bodies before the host creates a private spool.
-/// Execution reauthorizes after reading; no capability is consumed here.
-pub(crate) fn admit_body(
+/// Only after browser authentication and the pinned-origin check. Keep the
+/// account UI usable while disabled without mirroring a session (which prunes
+/// grants), resolving capabilities or reading any grant records.
+pub(crate) fn disabled_grants(
     c: &Connection,
     req: &web::Request,
-    now: i64,
+    user: &authority::Authority,
 ) -> Result<Option<web::Response>> {
+    if req.method == "GET"
+        && req.path == "/api/me/mcp-grants"
+        && req.query.is_empty()
+        && !enabled(c)?
+    {
+        return Ok(Some(data(json!({"account_id":user.id,"grants":[]}))?));
+    }
+    Ok(None)
+}
+pub(crate) enum BodyAdmission {
+    Ready(Option<authority::Authority>),
+    Denied(web::Response),
+}
+/// Authenticate large machine bodies before the host creates a private spool.
+/// Execution reauthorizes after reading; no capability is consumed here.
+pub(crate) fn admit_body(c: &Connection, req: &web::Request, now: i64) -> Result<BodyAdmission> {
     if !matches!(req.path.as_str(), "/mcp" | "/api/mcp/media-upload") {
-        return Ok(None);
+        return Ok(BodyAdmission::Ready(None));
     }
     if !enabled(c)? {
-        return Ok(Some(response(404, json!({"error":"route_not_found"}))?));
+        return Ok(BodyAdmission::Denied(response(
+            404,
+            json!({"error":"route_not_found"}),
+        )?));
     }
     if req.path == "/mcp" {
         transport::admit_body(c, req, now)
     } else {
-        transfers::admit_body(c, req, now)
+        Ok(match transfers::admit_body(c, req, now)? {
+            Some(r) => BodyAdmission::Denied(r),
+            None => BodyAdmission::Ready(None),
+        })
     }
+}
+
+pub(crate) fn recheck_body(c: &Connection, stage: &str, a: &authority::Authority) -> Result<()> {
+    let valid: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM stages WHERE id=?1 AND account=?2 AND generation=?3 AND epoch=?4)",
+        params![stage, a.id, a.generation, a.epoch],
+        |r| r.get(0),
+    )?;
+    if !valid {
+        return Err(Error::new("stale_authority"));
+    }
+    Ok(())
 }
 
 pub(crate) fn handle(
@@ -310,6 +336,7 @@ pub(crate) fn handle(
     body: &[u8],
     user: Option<&authority::Authority>,
     now: i64,
+    stage: &str,
 ) -> Result<web::Response> {
     // The host rejects duplicate headers before constructing this map and never
     // derives the trusted origin from request headers. Optional stays off at boot.
@@ -323,7 +350,7 @@ pub(crate) fn handle(
         return response(403, json!({"error":"invalid_origin"}));
     }
     if req.path == "/mcp" {
-        return transport::handle(c, req, body, now);
+        return transport::handle(c, req, body, now, stage);
     }
     if req.path == "/api/mcp/collection-download" {
         // Streaming is intentionally a separate entry point; never buffer a DB.

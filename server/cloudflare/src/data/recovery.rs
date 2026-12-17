@@ -387,8 +387,6 @@ pub(super) fn cleanup(c: &Connection, account: &str) -> Result<()> {
     }
     Ok(())
 }
-/// Invoke before account reset/deletion, in that operation's host transaction.
-/// U1 still retires live collection/media/stages and revokes account authority.
 pub(crate) fn erase_account(c: &Connection, account: &str) -> Result<()> {
     c.execute(
         "DELETE FROM data_point_media WHERE point IN(SELECT id FROM data_points WHERE account=?1)",
@@ -423,25 +421,4 @@ pub(crate) fn maintain_account(c: &Connection, a: &Authority, now: i64) -> Resul
     // local history is never pruned without today's replacement point (L9).
     daily(c, a, now, false)?;
     crate::web::reconcile_files(c, &a.id)
-}
-/// Defensive orphan cleanup for a deletion whose integration forgot to erase
-/// history. Call before generation/blob GC and before accepting requests.
-pub(crate) fn sweep_orphans(c: &Connection) -> Result<usize> {
-    let mut q=c.prepare("SELECT DISTINCT account FROM data_points WHERE NOT EXISTS(SELECT 1 FROM accounts WHERE accounts.id=data_points.account) UNION SELECT DISTINCT account FROM data_payloads WHERE NOT EXISTS(SELECT 1 FROM accounts WHERE accounts.id=data_payloads.account) UNION SELECT DISTINCT account FROM data_media_files WHERE NOT EXISTS(SELECT 1 FROM accounts WHERE accounts.id=data_media_files.account) LIMIT 32")?;
-    let ids = q
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(q);
-    let count = ids.len();
-    for id in ids {
-        c.execute_batch("SAVEPOINT orphan_account")?;
-        match erase_account(c, &id) {
-            Ok(()) => c.execute_batch("RELEASE orphan_account")?,
-            Err(e) => {
-                c.execute_batch("ROLLBACK TO orphan_account; RELEASE orphan_account")?;
-                return Err(e);
-            }
-        }
-    }
-    Ok(count)
 }

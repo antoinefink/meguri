@@ -97,6 +97,19 @@ fn browser_oauth(path: &str) -> bool {
         "/api/mcp/authorization/read" | "/api/mcp/authorization/decide" | "/api/me/mcp-grants"
     ) || path.starts_with("/api/me/mcp-grants/")
 }
+fn authorize_body(c: &Connection, req: &web::Request, now: i64) -> Result<()> {
+    if data_route(&req.path) || browser_oauth(&req.path) || req.path == "/api/password" {
+        web::authorize(
+            c,
+            req,
+            &[],
+            now,
+            req.path == "/api/admin/backup-storage",
+            req.path.starts_with("/api/me/browse/"),
+        )?;
+    }
+    Ok(())
+}
 fn mutates_data(req: &web::Request) -> bool {
     req.method == "POST"
         && (req.path.ends_with("/restore")
@@ -165,6 +178,7 @@ fn dispatch(
     setup: &str,
     now: i64,
     busy: &str,
+    stage: &str,
 ) -> Result<(web::Step, Option<File>)> {
     web::check_request(c, req, bytes)?;
     authority::serving(c)?;
@@ -180,8 +194,12 @@ fn dispatch(
             req.path == "/api/admin/backup-storage",
             req.path.starts_with("/api/me/browse/"),
         )?;
-        web::mirror(c, req, now)?;
         let a = account(c, &browser.id)?;
+        if let Some(r) = oauth::disabled_grants(c, req, &a)? {
+            web::recheck(c, &browser, now)?;
+            return Ok((web::Step::Done(r), None));
+        }
+        web::mirror(c, req, now)?;
         if data_route(&req.path) {
             if mutates_data(req) && a.id == busy {
                 return Err(Error::new("busy"));
@@ -196,7 +214,7 @@ fn dispatch(
             }
             return Ok((web::Step::Done(r), None));
         }
-        let r = oauth::handle(c, req, bytes, Some(&a), now)?;
+        let r = oauth::handle(c, req, bytes, Some(&a), now, stage)?;
         web::recheck(c, &browser, now)?;
         return Ok((web::Step::Done(r), None));
     }
@@ -211,7 +229,7 @@ fn dispatch(
             }
         }
         return Ok((
-            web::Step::Done(oauth::handle(c, req, bytes, None, now)?),
+            web::Step::Done(oauth::handle(c, req, bytes, None, now, stage)?),
             None,
         ));
     }
@@ -240,28 +258,23 @@ impl Engine {
             authority::serving(&c)?;
             authority::sweep(&c, now)?;
             authority::bucket(&c, "service", now, 3000)?;
-            if data_route(&req.path) || browser_oauth(&req.path) || req.path == "/api/password" {
-                web::authorize(
-                    &c,
-                    &req,
-                    &[],
-                    now,
-                    req.path == "/api/admin/backup-storage",
-                    req.path.starts_with("/api/me/browse/"),
-                )?;
-            }
-            if let Some(response) = oauth::admit_body(&c, &req, now)? {
-                return Ok(Output::Web(response, None, false));
-            }
+            authorize_body(&c, &req, now)?;
+            let a = match oauth::admit_body(&c, &req, now)? {
+                oauth::BodyAdmission::Ready(a) => a,
+                oauth::BodyAdmission::Denied(r) => return Ok(Output::Web(r, None, false)),
+            };
             let count: i64 = c.query_row("SELECT count(*) FROM stages", [], |r| r.get(0))?;
             if count >= 20 {
                 return Err(Error::new("rate_limited"));
             }
             let file = File::create("stage")?;
             c.execute(
-                "INSERT INTO stages(id,expires,route) VALUES(?1,?2,?3)",
+                "INSERT INTO stages(id,account,generation,epoch,expires,route) VALUES(?1,?2,?3,?4,?5,?6)",
                 params![
                     file.name,
+                    a.as_ref().map(|a| &a.id),
+                    a.as_ref().map(|a| a.generation),
+                    a.as_ref().map(|a| a.epoch),
                     now.checked_add(crate::LEASE_MS)
                         .ok_or(Error::new("storage_unavailable"))?,
                     req.path
@@ -284,23 +297,16 @@ impl Engine {
         authority::serving(&c)?;
         web::check_request(&c, &req, &[])?;
         service_lease(&c, &req, stage, now)?;
-        if data_route(&req.path) || browser_oauth(&req.path) || req.path == "/api/password" {
-            web::authorize(
-                &c,
-                &req,
-                &[],
-                now,
-                req.path == "/api/admin/backup-storage",
-                req.path.starts_with("/api/me/browse/"),
-            )?;
-        }
+        authorize_body(&c, &req, now)?;
         // Preflight is read-only apart from its admission bucket. Renewal must
         // not charge another body admission; rollback that nested accounting.
         c.execute_batch("SAVEPOINT renewal_auth")?;
-        let denied = oauth::admit_body(&c, &req, now)?;
+        let admission = oauth::admit_body(&c, &req, now)?;
         c.execute_batch("ROLLBACK TO renewal_auth; RELEASE renewal_auth")?;
-        if denied.is_some() {
-            return Err(Error::new("authentication_failed"));
+        match admission {
+            oauth::BodyAdmission::Ready(Some(a)) => oauth::recheck_body(&c, stage, &a)?,
+            oauth::BodyAdmission::Ready(None) => (),
+            oauth::BodyAdmission::Denied(_) => return Err(Error::new("authentication_failed")),
         }
         c.execute(
             "UPDATE stages SET expires=?1 WHERE id=?2",
@@ -350,7 +356,7 @@ impl Engine {
             }
         }
         c.execute_batch("SAVEPOINT service_mutation")?;
-        let result = dispatch(&c, &mut req, &bytes, setup, now, busy);
+        let result = dispatch(&c, &mut req, &bytes, setup, now, busy, stage);
         let output = match result {
             Ok((web::Step::Pending(proof), _)) => {
                 self.service_pending = Some(proof);
@@ -406,8 +412,19 @@ impl Engine {
         c.execute_batch("BEGIN IMMEDIATE")?;
         web::configure_setup(&c, setup)?;
         oauth::configure(&c, enabled == "true")?;
+        c.execute_batch(
+            "CREATE INDEX IF NOT EXISTS media_blobs_by_blob_account ON media_blobs(blob,account);
+             CREATE INDEX IF NOT EXISTS media_names_by_blob_account ON media_names(blob,account)",
+        )?;
         oauth::discard_transfers(&c)?;
         web::pending_retirements(&c)?; // Validate the entire journal before startup cleanup.
+        persist(c)?;
+        Ok(Output::Bytes(Vec::new(), 0))
+    }
+    pub(crate) fn discard_transfers(&mut self) -> Result<Output> {
+        let c = authority::open()?;
+        c.execute_batch("BEGIN IMMEDIATE")?;
+        oauth::discard_transfers(&c)?;
         persist(c)?;
         Ok(Output::Bytes(Vec::new(), 0))
     }

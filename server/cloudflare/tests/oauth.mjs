@@ -5,7 +5,7 @@
 // or cookies and must preserve manual redirect responses.
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { zstdCompressSync, zstdDecompressSync } from 'node:zlib';
+import { crc32, zstdCompressSync, zstdDecompressSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -24,6 +24,33 @@ const textField = (field, text) => {
   assert.ok(bytes.length < 128);
   return Buffer.concat([Buffer.from([field * 8 + 2, bytes.length]), bytes]);
 };
+
+// Stored ZIP for a synthetic native media upload, including its name mapping.
+function mediaUpload(name, bytes) {
+  const entries = [['0', bytes], ['_meta', Buffer.from(JSON.stringify([[name, '0']]))]];
+  const local = [], directory = [];
+  let offset = 0;
+  for (const [label, content] of entries) {
+    const filename = Buffer.from(label), checksum = crc32(content);
+    const header = Buffer.alloc(30);
+    header.writeUInt32LE(0x04034b50); header.writeUInt16LE(20, 4);
+    header.writeUInt32LE(checksum, 14); header.writeUInt32LE(content.length, 18);
+    header.writeUInt32LE(content.length, 22); header.writeUInt16LE(filename.length, 26);
+    local.push(header, filename, content);
+    const index = Buffer.alloc(46);
+    index.writeUInt32LE(0x02014b50); index.writeUInt16LE(20, 4); index.writeUInt16LE(20, 6);
+    index.writeUInt32LE(checksum, 16); index.writeUInt32LE(content.length, 20);
+    index.writeUInt32LE(content.length, 24); index.writeUInt16LE(filename.length, 28);
+    index.writeUInt32LE(offset, 42);
+    directory.push(index, filename);
+    offset += header.length + filename.length + content.length;
+  }
+  const body = Buffer.concat(local), index = Buffer.concat(directory), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50); end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(index.length, 12);
+  end.writeUInt32LE(body.length, 16);
+  return Buffer.concat([body, index, end]);
+}
 
 // Native SQL is shared at test runtime, with ASCII-only fixture collation. No
 // generated fixture identity enters the production client registration table.
@@ -83,7 +110,7 @@ export async function testSurface(fetchOrigin, secret) {
   }
   async function native(path, value, key = '') {
     const body = Buffer.isBuffer(value) ? value : Buffer.from(JSON.stringify(value));
-    const r = await fetchOrigin(`/sync/${path}`, { method: 'POST', headers: {
+    const r = await fetchOrigin(path.startsWith('/') ? path : `/sync/${path}`, { method: 'POST', headers: {
       'content-type': 'application/octet-stream',
       'anki-sync': JSON.stringify({ v: 11, k: key, c: 'meguri,0.1.0 (dev),linux', s: 'OAuth123' }),
     }, body: zstdCompressSync(body) });
@@ -122,7 +149,10 @@ export async function testSurface(fetchOrigin, secret) {
     const [client_id, redirect_uri] = clients[client];
     const p = { response_type: 'code', client_id, redirect_uri, resource,
       scope, code_challenge_method: 'S256', code_challenge: digest(verifier), state };
-    const r = await fetchOrigin(`/oauth/authorize?${new URLSearchParams(p)}`, { redirect: 'manual' });
+    const r = await fetchOrigin(`/oauth/authorize?${new URLSearchParams(p)}`, {
+      headers: { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' },
+      redirect: 'manual',
+    });
     assert.equal(r.status, 302);
     assert.equal(r.headers.get('referrer-policy'), 'no-referrer');
     const location = new URL(r.headers.get('location'));
@@ -197,6 +227,25 @@ export async function testSurface(fetchOrigin, secret) {
   // Unknown clients never receive a redirect, and invalid requests can redirect
   // only to a reviewed exact callback, with issuer and opaque state intact.
   const p = await pending();
+  const crossSitePost = await fetchOrigin('/oauth/authorize', { method: 'POST', headers: {
+    origin, 'sec-fetch-site': 'cross-site', 'content-type': 'application/json',
+  }, body: '{}' });
+  assert.equal(crossSitePost.status, 405);
+  const foreignOrigin = await fetchOrigin(`/oauth/authorize?${new URLSearchParams(p.p)}`, {
+    headers: { origin: 'https://evil.test', 'sec-fetch-site': 'cross-site' }, redirect: 'manual',
+  });
+  assert.equal(foreignOrigin.status, 403);
+  assert.equal(foreignOrigin.headers.get('location'), null);
+  assert.equal((await fetchOrigin('/api/me', { headers: { cookie, 'sec-fetch-site': 'cross-site' } })).status, 403);
+  for (const [path, value] of [
+    ['/api/mcp/authorization/read', { request: p.request }],
+    ['/api/mcp/authorization/decide', { request: p.request, decision: 'read_write' }],
+  ]) {
+    const deniedPost = await fetchOrigin(path, { method: 'POST', headers: {
+      origin, cookie, 'sec-fetch-site': 'cross-site', 'content-type': 'application/json',
+    }, body: JSON.stringify(value) });
+    assert.equal(deniedPost.status, 403);
+  }
   const lookalike = { ...p.p, redirect_uri: `${clients.chatgpt[1]}/evil` };
   const bad = await fetchOrigin(`/oauth/authorize?${new URLSearchParams(lookalike)}`, { redirect: 'manual' });
   assert.equal(bad.status, 400);
@@ -236,6 +285,31 @@ export async function testSurface(fetchOrigin, secret) {
   const list = await rpc(read.access_token, 'tools/list');
   const tools = (await list.json()).result.tools;
   assert.equal(tools.length, 6);
+  for (const descriptor of tools) {
+    const writeTool = ['create_note', 'edit_note', 'prepare_media_upload'].includes(descriptor.name);
+    const security = [{ type: 'oauth2', scopes: writeTool
+      ? ['collection:read', 'collection:write'] : ['collection:read'] }];
+    assert.deepEqual(descriptor.securitySchemes, security);
+    assert.deepEqual(descriptor._meta.securitySchemes, security);
+    assert.equal(Object.hasOwn(descriptor._meta, 'openai/fileParams'), false);
+    assert.doesNotMatch(descriptor.description, /file_fields|direct transfer/);
+    if (['create_note', 'edit_note'].includes(descriptor.name)) {
+      assert.equal(Object.hasOwn(descriptor.inputSchema.properties, 'files'), false);
+      assert.equal(Object.hasOwn(descriptor.inputSchema.properties, 'file_fields'), false);
+      assert.equal(Object.hasOwn(descriptor.inputSchema, 'dependentRequired'), false);
+      assert.ok(descriptor.inputSchema.properties.uploads);
+      assert.match(descriptor.description, /prepare_media_upload/);
+      assert.match(descriptor.description, /then use uploads/);
+    }
+  }
+  const editSchema = tools.find(t => t.name === 'edit_note').inputSchema;
+  assert.deepEqual(editSchema.anyOf.map(branch => branch.required),
+    [['fields'], ['add_tags'], ['remove_tags'], ['uploads']]);
+  assert.equal(Object.hasOwn(tools.find(t => t.name === 'create_note').inputSchema, 'anyOf'), false);
+  const prepareDescription = tools.find(t => t.name === 'prepare_media_upload').description;
+  assert.match(prepareDescription, /Authorization: Bearer upload_id/);
+  assert.match(prepareDescription, /Content-Type: application\/octet-stream/);
+  assert.match(prepareDescription, /Keep upload_id out of URLs and chat/);
   const step = await tool(read.access_token, 'prepare_media_upload');
   assert.equal(step.isError, true);
   assert.match(step._meta['mcp/www_authenticate'][0], /insufficient_scope/);
@@ -254,6 +328,7 @@ export async function testSurface(fetchOrigin, secret) {
   assert.equal(modernResult.ttlMs, 0);
   assert.equal(modernResult.cacheScope, 'private');
   assert.equal(modernResult.resultType, 'complete');
+  assert.deepEqual(modernResult.tools, tools);
   const duplicates = await fetchOrigin('/mcp', { method: 'POST', headers: {
     authorization: `Bearer ${read.access_token}`, 'content-type': 'application/json',
   }, body: '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_notes","arguments":{"note_id":"1","note_id":"2"}}}' });
@@ -279,6 +354,7 @@ export async function testSurface(fetchOrigin, secret) {
   assert.equal(conflict.structuredContent.error.code, 'conflict');
   const outbound = await tool(write.access_token, 'edit_note', { note_id: made.note_id, revision: edited.revision,
     files: [{ download_url: 'https://files.oaiusercontent.com/fixture', file_id: 'fixture' }], file_fields: ['Back'] });
+  assert.equal(outbound.isError, true);
   assert.equal(outbound.structuredContent.error.code, 'attachment_unavailable');
 
   // A complete two-frame MP3 is synthesized locally, with no external fetch.
@@ -302,6 +378,50 @@ export async function testSurface(fetchOrigin, secret) {
   assert.equal((await fetchOrigin(uploadPath, { method: 'POST', headers: {
     'content-type': 'application/octet-stream', authorization: `Bearer ${upload.upload_id}`,
   }, body: audio })).status, 401);
+
+  // The second generated name is occupied by different bytes. Neither the
+  // first attachment nor either kind of note write may commit on that conflict.
+  const firstAudio = Buffer.from(audio), secondAudio = Buffer.from(audio);
+  firstAudio[100] = 1; secondAudio[100] = 2;
+  const generatedName = bytes => `meguri-${createHash('sha256').update(bytes).digest('hex')}.mp3`;
+  const occupiedName = generatedName(secondAudio);
+  await native('/msync/uploadChanges', mediaUpload(occupiedName, Buffer.from('Occupied synthetic media')), key);
+  const conflictUploads = [];
+  for (const bytes of [firstAudio, secondAudio]) {
+    const staged = await successTool(write.access_token, 'prepare_media_upload');
+    assert.equal((await fetchOrigin(uploadPath, { method: 'POST', headers: {
+      'content-type': 'application/octet-stream', authorization: `Bearer ${staged.upload_id}`,
+    }, body: bytes })).status, 200);
+    conflictUploads.push({ upload_id: staged.upload_id, field: 'Back' });
+  }
+  const mediaBefore = JSON.parse((await native('/msync/mediaChanges', { lastUsn: 0 }, key)).toString());
+  assert.deepEqual(mediaBefore.data.map(row => row[0]), [occupiedName]);
+  // MCP exports preserve committed bytes; native downloads advance sync state.
+  // Consume each ticket and body before the next export to release its quota.
+  async function collectionBytes() {
+    const snapshot = await successTool(claude.access_token, 'download_collection');
+    assert.equal(snapshot.download_url, `${origin}/api/mcp/collection-download`);
+    const response = await fetchOrigin(new URL(snapshot.download_url).pathname, {
+      headers: { authorization: `Bearer ${snapshot.download_token}` },
+    });
+    assert.equal(response.status, 200);
+    return Buffer.from(await response.arrayBuffer());
+  }
+  const collectionBefore = await collectionBytes();
+  const noteBefore = await successTool(read.access_token, 'search_notes', { note_id: made.note_id });
+  for (const [name, args] of [
+    ['edit_note', { note_id: made.note_id, revision: edited.revision, fields: { Back: 'Must not commit' } }],
+    ['create_note', { deck_id: '1', note_type_id: '10', fields: { Front: 'Must not exist' } }],
+  ]) {
+    const rejected = await tool(write.access_token, name, { ...args, uploads: conflictUploads });
+    assert.equal(rejected.isError, true);
+    assert.equal(rejected.structuredContent.error.code, 'attachment_conflict');
+    assert.ok((await collectionBytes()).equals(collectionBefore), `${name} conflict preserves collection bytes`);
+    assert.deepEqual(await successTool(read.access_token, 'search_notes', { note_id: made.note_id }), noteBefore);
+    const mediaAfter = JSON.parse((await native('/msync/mediaChanges', { lastUsn: 0 }, key)).toString());
+    assert.deepEqual(mediaAfter, mediaBefore);
+    assert.equal(mediaAfter.data.some(row => row[0] === generatedName(firstAudio)), false);
+  }
   const attached = await successTool(write.access_token, 'edit_note', {
     note_id: made.note_id, revision: edited.revision, uploads: [{ upload_id: upload.upload_id, field: 'Back' }],
   });
@@ -349,7 +469,46 @@ export async function testSurface(fetchOrigin, secret) {
   // A full native replacement fences pending and staged capabilities with
   // the same generic public errors, while preserving the original grant.
   const fencedPending = await successTool(refreshed.access_token, 'prepare_media_upload');
-  assert.equal((await native('upload', await collectionFixture(), key)).toString(), 'OK');
+  // Keep an admitted MCP body open while native sync replaces the collection.
+  // Backpressure drains a substantial prefix before issuing the replacement.
+  const stalledBody = new TransformStream();
+  const stalledWriter = stalledBody.writable.getWriter();
+  const stalledAbort = new AbortController();
+  const stalledCreate = fetchOrigin('/mcp', { method: 'POST', headers: {
+    'content-type': 'application/json', authorization: `Bearer ${refreshed.access_token}`,
+  }, body: stalledBody.readable, duplex: 'half', signal: stalledAbort.signal });
+  const earlyResponse = stalledCreate.then(response => {
+    assert.fail(`Stalled create returned ${response.status} before its body completed`);
+  });
+  let stalledTimer;
+  const stalledDeadline = new Promise((_, reject) => {
+    stalledTimer = setTimeout(() => reject(new Error('Stalled create did not make progress')), 15000);
+  });
+  const createArguments = {
+    deck_id: '1', note_type_id: '10', fields: { Front: 'Stalled create across replacement' },
+  };
+  try {
+    await Promise.race([stalledWriter.write(new Uint8Array(512 * 1024).fill(32)), earlyResponse, stalledDeadline]);
+    assert.equal((await native('upload', await collectionFixture(), key)).toString(), 'OK');
+    await Promise.race([stalledWriter.write(Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name: 'create_note', arguments: createArguments } }))), earlyResponse, stalledDeadline]);
+    await Promise.race([stalledWriter.close(), stalledDeadline]);
+    const stalledResponse = await Promise.race([stalledCreate, stalledDeadline]);
+    assert.equal(stalledResponse.status, 409);
+    assert.equal((await stalledResponse.json()).error.code, 'stale_authority');
+  } finally {
+    clearTimeout(stalledTimer);
+    stalledAbort.abort();
+    void stalledWriter.abort().catch(() => {});
+  }
+  await inspectCollection(await native('download', {}, key), db => {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM notes').get().n, 0);
+  });
+  const freshCreate = await successTool(refreshed.access_token, 'create_note', createArguments);
+  assert.ok(freshCreate.note_id);
+  await inspectCollection(await native('download', {}, key), db => {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM notes').get().n, 1);
+  });
   const fencedPost = await fetchOrigin(uploadPath, { method: 'POST', headers: {
     'content-type': 'application/octet-stream', authorization: `Bearer ${fencedPending.upload_id}`,
   }, body: audio });

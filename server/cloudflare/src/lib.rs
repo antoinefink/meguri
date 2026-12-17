@@ -129,6 +129,12 @@ pub(crate) const COLLECTION_LIMIT: u64 = 64 * 1024 * 1024;
 pub(crate) const MEDIA_LIMIT: u64 = 32 * 1024 * 1024;
 pub(crate) const FILE_LIMIT: u64 = 8 * 1024 * 1024;
 pub(crate) const LEASE_MS: i64 = 120_000;
+pub(crate) fn timestamp(now: i64) -> Result<String> {
+    time::OffsetDateTime::from_unix_timestamp(now / 1000)
+        .map_err(|_| Error::new("storage_unavailable"))?
+        .format(&time::format_description::well_known::Rfc3339)
+        .map_err(|_| Error::new("storage_unavailable"))
+}
 pub(crate) fn invalid() -> Error {
     Error::new("invalid_request")
 }

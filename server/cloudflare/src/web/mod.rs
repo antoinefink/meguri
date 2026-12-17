@@ -213,10 +213,6 @@ fn done(value: Value, created: bool) -> Result<Step> {
     Ok(Step::Done(Response::data(value, created)?))
 }
 
-/// The host bounds hash admission (max two workers, queue eight), then invokes
-/// this in a metadata transaction. After Pending, commit, await REAL host I/O,
-/// obtain fresh time and invoke finish in a NEW metadata transaction. No await
-/// or client wait is permitted with the transaction held.
 pub(crate) fn prepare(
     db: &Connection,
     req: &Request,

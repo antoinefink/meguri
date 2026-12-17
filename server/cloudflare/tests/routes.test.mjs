@@ -120,6 +120,16 @@ test('native route framing, duplicate headers, exact types and plain errors', as
   assert.equal((await a.call('/sync/meta','{"v":11,"v":11,"cv":"synthetic"}')).status,400);
   const wrong = new Client(s,'x'.repeat(43));assert.equal((await wrong.call('/sync/meta','{"v":11,"cv":"synthetic"}')).status,403);
 });
+test('meta rejects version, gzip and query framing with an otherwise valid request', async t => {
+  const { a } = await open(t);
+  const body = '{"v":11,"cv":"synthetic"}';
+  assert.equal((await a.call('/sync/meta',body)).status,200);
+  const version = await a.raw('/sync/meta',body,{'anki-sync':a.header({v:10})});
+  assert.equal(version.status,400);await version.arrayBuffer();
+  const gzip = await a.raw('/sync/meta',body,{'content-encoding':'gzip'});
+  assert.equal(gzip.status,400);await gzip.arrayBuffer();
+  assert.equal((await a.call('/sync/meta?x=1',body)).status,400);
+});
 test('hardened upload validation preserves last committed generation and uploaded programs stay inert', async t => {
   const { dir,a,b } = await open(t);
   assert.equal((await a.call('/sync/upload',await fixture('programs'))).status,200);

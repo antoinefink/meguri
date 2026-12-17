@@ -40,7 +40,9 @@ use crate::{error::McpDiagnosticDetail as Detail, crypto};
 #[cfg(target_arch = "wasm32")]
 mod portable;
 #[cfg(target_arch = "wasm32")]
-use portable::{Detail, Diagnostics, crypto};
+use crate::credential as crypto;
+#[cfg(target_arch = "wasm32")]
+use portable::{Detail, Diagnostics};
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{collections::BTreeMap, path::Path};

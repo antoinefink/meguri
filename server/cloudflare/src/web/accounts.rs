@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
+use crate::timestamp;
 
 pub(super) struct Capability {
     pub issuer: String,
@@ -92,25 +93,6 @@ pub(super) fn another_admin(db: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// The manifest intentionally has no time-formatting feature. Construct the
-/// RFC3339 UTC representation from time's checked calendar components.
-fn timestamp(ms: i64) -> Result<String> {
-    let t = time::OffsetDateTime::from_unix_timestamp(ms / 1000)
-        .map_err(|_| Error::new("storage_unavailable"))?;
-    if !(0..=9999).contains(&t.year()) {
-        return Err(Error::new("storage_unavailable"));
-    }
-    Ok(format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        t.year(),
-        u8::from(t.month()),
-        t.day(),
-        t.hour(),
-        t.minute(),
-        t.second()
-    ))
-}
-
 pub(super) fn link(
     db: &Connection,
     actor: &BrowserAuthority,
@@ -190,8 +172,6 @@ pub(super) fn disable(db: &Connection, actor: &BrowserAuthority, id: &str, now: 
     revoke(db, id)
 }
 
-/// U2b may replace null storage with its measured result, then recheck the
-/// original browser authority after releasing file snapshots before responding.
 pub(crate) fn summary(db: &Connection, id: &str) -> Result<Value> {
     let mut value = identity(db, id)?;
     let (enabled, current): (bool, String) = db.query_row(
