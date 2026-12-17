@@ -814,18 +814,26 @@ impl DeckPreview {
 fn linked_names(text: &str) -> Vec<String> {
     static LINKS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(
-            r#"(?i)url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s'"]+))\s*\)|\b(?:src|href)\s*=\s*(?:"([^"]+)"|'([^']+)')"#,
+            r#"(?i)url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s'"]+))\s*\)|\b(?:src|href)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'>]+))"#,
         )
         .expect("valid pattern")
     });
     LINKS
         .captures_iter(text)
-        .filter_map(|found| (1..=5).find_map(|group| found.get(group)))
-        .map(|address| address.as_str().trim())
+        .filter_map(|found| {
+            // A style sheet's url() is read as written; an attribute's value is
+            // HTML, so its entities name the file (`&amp;` is `&`).
+            if let Some(css) = (1..=3).find_map(|group| found.get(group)) {
+                return Some(css.as_str().trim().to_owned());
+            }
+            (4..=6)
+                .find_map(|group| found.get(group))
+                .map(|attribute| meguri_text::html::strip_markup(attribute.as_str().trim()).into_owned())
+        })
         .filter(|address| !address.is_empty() && !address.contains(':') && !address.starts_with("//") && !address.starts_with('#'))
         .map(|address| {
             // A page's base is the media folder: `/name` and `./name` name the same file.
-            let relative = address.strip_prefix("./").or_else(|| address.strip_prefix('/')).unwrap_or(address);
+            let relative = address.strip_prefix("./").or_else(|| address.strip_prefix('/')).unwrap_or(&address);
             relative.split(['?', '#']).next().unwrap_or_default().to_owned()
         })
         .filter(|name| safe_name(name))
@@ -900,6 +908,8 @@ mod tests {
         assert_eq!(linked_names(html), vec!["extra.css".to_owned(), "run.js".to_owned()]);
         let awkward = r#".a { background: url("bg (1).png") } .b { background: url('/top.png') } <script src="it's.js"></script>"#;
         assert_eq!(linked_names(awkward), vec!["bg (1).png".to_owned(), "top.png".to_owned(), "it's.js".to_owned()]);
+        let html = r#"<link rel=stylesheet href=extra.css><link href="run&amp;more.css"> .c { background: url(a&amp;b.png) }"#;
+        assert_eq!(linked_names(html), vec!["extra.css".to_owned(), "run&more.css".to_owned(), "a&amp;b.png".to_owned()]);
     }
 
     #[test]
