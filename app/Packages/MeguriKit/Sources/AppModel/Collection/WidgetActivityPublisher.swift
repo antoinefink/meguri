@@ -1,7 +1,7 @@
 import CoreBridge
 import Foundation
 import HeatmapKit
-#if os(iOS)
+#if os(iOS) || os(macOS)
 import WidgetKit
 #endif
 
@@ -9,8 +9,7 @@ import WidgetKit
 /// that moves the Home scope's counts it waits for 2 s of quiet, reads the scope, and writes
 /// `widget-activity.json` to the App Group only when its bytes changed, then asks WidgetKit
 /// for new timelines. The read, the encoding and the write all run off the main actor. The
-/// collection's background sequence flushes it before the collection suspends. iOS only:
-/// the widget is offered on iPhone and iPad.
+/// collection's background sequence flushes it before the collection suspends.
 @MainActor
 public final class WidgetActivityPublisher {
     private let service: any ActivityService
@@ -45,11 +44,10 @@ public final class WidgetActivityPublisher {
         self.init(service: service, locate: { file }, firstWeekday: firstWeekday, sleep: sleep, reload: reload)
     }
 
-    /// The publisher for this app's App Group, or nil where there is none (the Mac, a build
-    /// without the group). The container itself is looked up on the first write, off the
-    /// main actor.
+    /// The publisher for this app's App Group, or nil without an eligible group (including
+    /// Mac ad hoc builds). The container itself is looked up on the first write, off the main actor.
     static func forAppGroup(service: any ActivityService) -> WidgetActivityPublisher? {
-        #if os(iOS)
+        #if os(iOS) || os(macOS)
         guard WidgetActivitySnapshot.appGroupIdentifier() != nil else { return nil }
         return WidgetActivityPublisher(service: service, locate: { WidgetActivitySnapshot.appGroupFile() }) {
             WidgetCenter.shared.reloadTimelines(ofKind: WidgetActivitySnapshot.widgetKind)

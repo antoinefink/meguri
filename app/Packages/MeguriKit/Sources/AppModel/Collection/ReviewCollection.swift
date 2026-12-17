@@ -840,7 +840,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     private var day: ReviewDayMonitor?
     /// The activity heatmap's cache (N14.11), kept above the layouts so a revisited page draws at once.
     public let activity = ActivityHeatmapStore()
-    /// The Home Screen widget's file (iOS), fed the same events as the heatmap's cache.
+    /// The widget's file, fed the same events as the heatmap's cache.
     private let widgetActivity = WidgetActivityPublisher.forAppGroup(service: CoreActivityService())
     private var recoveryDrops: [Int64] = []
 
@@ -3250,6 +3250,11 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             // A close is the one reason to stop the step; the next open starts it again (F5.1).
             studyPreparation.collectionEnded(); await studyPreparation.drain()
             studyRefusal = nil
+            #if os(macOS)
+            // Quit can beat the widget's quiet period. Finish its read/write while the
+            // collection is still open, after review and sync work have drained.
+            await widgetActivity?.flushPending()
+            #endif
             do { try await collection.close() }
             catch {
                 // Still open: study must stay reachable.

@@ -3,6 +3,19 @@ import Testing
 @testable import HeatmapKit
 
 @Suite struct WidgetActivitySnapshotTests {
+    #if os(macOS)
+    @Test func macAppGroupRequiresTheConfiguredGroupInTheActualEntitlements() {
+        let group = "group.test.meguri.dev"
+        // Ad hoc app and extension plists name a group without granting access to it.
+        #expect(WidgetActivitySnapshot.macAppGroupIdentifier(configured: group, entitledGroups: nil) == nil)
+        #expect(WidgetActivitySnapshot.macAppGroupIdentifier(configured: group, entitledGroups: []) == nil)
+        #expect(WidgetActivitySnapshot.macAppGroupIdentifier(configured: group, entitledGroups: ["group.test.meguri"]) == nil)
+        #expect(WidgetActivitySnapshot.macAppGroupIdentifier(configured: nil, entitledGroups: [group]) == nil)
+        #expect(WidgetActivitySnapshot.macAppGroupIdentifier(configured: "", entitledGroups: [""]) == nil)
+        #expect(WidgetActivitySnapshot.macAppGroupIdentifier(configured: group, entitledGroups: ["group.test.other", group]) == group)
+    }
+    #endif
+
     /// Saturday 28 November 2026, weeks from Sunday, the next day at 04:00 local (03:00Z).
     static let defaultCounts: [UInt32] = (0..<371).map { (day: Int) -> UInt32 in day % 3 == 0 ? 0 : UInt32(day % 40 + 1) }
 
