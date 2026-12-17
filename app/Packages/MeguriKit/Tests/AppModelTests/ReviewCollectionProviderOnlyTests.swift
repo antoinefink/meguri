@@ -2,6 +2,7 @@
 import Instrumentation
 import Synchronization
 import Foundation
+import HeatmapKit
 import Testing
 @testable import AppModel
 
@@ -124,6 +125,40 @@ extension ReviewCollectionStartupTests {
             } catch { _ = await relaunched.owner.close(); throw error }
         }
     }
+
+    #if os(macOS)
+    @Test(.timeLimit(.minutes(1))) func quitWaitsForPendingWidgetPublicationBeforeClosingCollection() async throws {
+        try await withBackgroundSuspendOwner { owner, _ in
+            let service = WidgetActivityPublisherTests.FakeService()
+            let sleeper = WidgetActivityPublisherTests.Sleeper()
+            let file = owner.configuration.collectionLocation.directory.appending(path: WidgetActivitySnapshot.fileName)
+            var reloads = 0
+            let publisher = WidgetActivityPublisher(service: service, file: file, firstWeekday: { 1 },
+                sleep: { _ in try await sleeper.sleep() }, reload: { reloads += 1 })
+            owner.widgetActivity = publisher
+            await publisher.flushNow()
+            let before = try Data(contentsOf: file)
+            service.set(value: 8)
+            service.hold()
+            defer { service.release() }
+            // Still inside the quiet period when quit starts; only closeForQuit
+            // may flush this change, and the synthetic read cannot finish yet.
+            publisher.sessionEnded()
+            var finished = false
+            let quit = Task { let closed = await owner.closeForQuit(); finished = true; return closed }
+            await service.reads(atLeast: 2)
+            #expect(!finished)
+            #expect(try await CoreCollectionService().lifecycle() == .ready(generation: owner.generation))
+            #expect(try Data(contentsOf: file) == before)
+            #expect(reloads == 1)
+            service.release()
+            #expect(await quit.value)
+            #expect(service.reads == 2 && reloads == 2)
+            #expect(WidgetActivitySnapshot.decode(try Data(contentsOf: file))?.counts.first == 8)
+            #expect(try await CoreCollectionService().lifecycle() == .noCollection)
+        }
+    }
+    #endif
 
     @Test(arguments: ["derived-store", "thread registry"], [false, true])
     func finalSuspendDeadlineResumesWithoutReplacingUIError(phase: String, existingError: Bool) async throws {

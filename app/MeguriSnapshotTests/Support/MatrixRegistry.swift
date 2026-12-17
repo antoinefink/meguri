@@ -65,7 +65,7 @@ enum MatrixRegistry {
             [.typical, .error, .loading].contains(state) ? .pairwise : nil
         },
         ScreenRegistration(type: BackupsPreview.self) { _, _ in .pairwise },
-        ScreenRegistration(type: ActivityWidgetPreview.self) { platform, _ in platform == .mac ? nil : .keyVariants },
+        ScreenRegistration(type: ActivityWidgetPreview.self) { _, _ in .keyVariants },
         ScreenRegistration(type: CollectionEntryPreview.self) { _, _ in .pairwise },
         ScreenRegistration(type: ReviewQuestionPreview.self) { _, _ in .keyVariants },
         ScreenRegistration(type: ReviewAnswerPreview.self) { _, _ in .keyVariants },

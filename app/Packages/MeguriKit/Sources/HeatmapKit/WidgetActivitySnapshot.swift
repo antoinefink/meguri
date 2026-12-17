@@ -1,4 +1,7 @@
 import Foundation
+#if os(macOS)
+import Security
+#endif
 
 /// The file the app writes to the App Group for the Home Screen widget
 /// (`stats/widget-families` F0, the interim file noted in `stats/widget-snapshot`):
@@ -12,10 +15,26 @@ public nonisolated struct WidgetActivitySnapshot: Codable, Sendable, Equatable {
     public static let dayCount = 53 * 7
     public static let dayLength: Int64 = 86_400
 
-    /// The App Group the app and the widget share, from the bundle's Info.plist.
+    /// The App Group the app and the widget share. Mac ad hoc builds still name it in
+    /// Info.plist but have no entitlement, so neither process may look up its container.
     public static func appGroupIdentifier(bundle: Bundle = .main) -> String? {
-        (bundle.object(forInfoDictionaryKey: "MeguriAppGroupIdentifier") as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let configured = (bundle.object(forInfoDictionaryKey: "MeguriAppGroupIdentifier") as? String).flatMap { $0.isEmpty ? nil : $0 }
+        #if os(macOS)
+        guard configured != nil, let task = SecTaskCreateFromSelf(nil) else { return nil }
+        let groups = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil) as? [String]
+        return macAppGroupIdentifier(configured: configured, entitledGroups: groups)
+        #else
+        return configured
+        #endif
     }
+
+    #if os(macOS)
+    /// Pure eligibility decision, shared by app publishing and extension reads.
+    static func macAppGroupIdentifier(configured: String?, entitledGroups: [String]?) -> String? {
+        guard let configured, !configured.isEmpty, entitledGroups?.contains(configured) == true else { return nil }
+        return configured
+    }
+    #endif
 
     /// Where the file lives in the shared App Group container, or nil without one.
     public static func appGroupFile(bundle: Bundle = .main) -> URL? {

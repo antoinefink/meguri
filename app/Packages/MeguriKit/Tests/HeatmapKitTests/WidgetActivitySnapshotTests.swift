@@ -3,6 +3,38 @@ import Testing
 @testable import HeatmapKit
 
 @Suite struct WidgetActivitySnapshotTests {
+    #if os(macOS)
+    @Test func macAppGroupRequiresTheConfiguredGroupInTheActualEntitlements() {
+        let group = "group.test.meguri.dev"
+        // Ad hoc app and extension plists name a group without granting access to it.
+        #expect(WidgetActivitySnapshot.macAppGroupIdentifier(configured: group, entitledGroups: nil) == nil)
+        #expect(WidgetActivitySnapshot.macAppGroupIdentifier(configured: group, entitledGroups: []) == nil)
+        #expect(WidgetActivitySnapshot.macAppGroupIdentifier(configured: group, entitledGroups: ["group.test.meguri"]) == nil)
+        #expect(WidgetActivitySnapshot.macAppGroupIdentifier(configured: nil, entitledGroups: [group]) == nil)
+        #expect(WidgetActivitySnapshot.macAppGroupIdentifier(configured: "", entitledGroups: [""]) == nil)
+        #expect(WidgetActivitySnapshot.macAppGroupIdentifier(configured: group, entitledGroups: ["group.test.other", group]) == group)
+    }
+
+    @Test func macPlistConfiguredGroupWithoutProcessEntitlementIsUnavailable() throws {
+        let identifier = "test.meguri.widget.\(UUID().uuidString)"
+        let group = "group.\(identifier)"
+        let directory = FileManager.default.temporaryDirectory.appending(path: "\(identifier).bundle")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let contents = directory.appending(path: "Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let plist = try PropertyListSerialization.data(fromPropertyList: [
+            "CFBundleIdentifier": identifier,
+            "CFBundlePackageType": "BNDL",
+            "MeguriAppGroupIdentifier": group,
+        ], format: .xml, options: 0)
+        try plist.write(to: contents.appending(path: "Info.plist"))
+        let bundle = try #require(Bundle(url: directory))
+        try #require(bundle.object(forInfoDictionaryKey: "MeguriAppGroupIdentifier") as? String == group)
+        // Reads the package test process's actual SecTask entitlements.
+        #expect(WidgetActivitySnapshot.appGroupIdentifier(bundle: bundle) == nil)
+    }
+    #endif
+
     /// Saturday 28 November 2026, weeks from Sunday, the next day at 04:00 local (03:00Z).
     static let defaultCounts: [UInt32] = (0..<371).map { (day: Int) -> UInt32 in day % 3 == 0 ? 0 : UInt32(day % 40 + 1) }
 
