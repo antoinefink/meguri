@@ -16,7 +16,7 @@ Antoine chose one widget first, the medium family, in layout A of the 2026-11-30
 - **Layout.** The grid fills the content area inside WidgetKit's default margins with as many whole weeks as fit at a square pitch of at most 14 pt (up to 53), newest week trailing, days after today not drawn. Under it one line: a green `flame.fill` symbol (secondary colour at 0 days), then "23 days · 48 today · best 61": the current streak's value (F4's `activity.streak.current.value`), today's review count (the file's count for today after the day shift, so 0 on a new day) and the longest streak's day count, caption-2 semibold, secondary label colour, on one line. When the line does not fit (large text sizes), "best" goes first, then "today"; the streak always stays. No label, no staleness line. Today and best added 2026-11-30 at Antoine's request.
 - **Look.** Full colour: N14.11's Home look (`docs/design/native-interface-contract.md`): the system green at `ActivityGrid.opacity`'s levels over the secondary system fill, today outlined 1 pt in the primary label colour; F3's and F4's add-on ramps and level tints do not apply. Accented and vibrant: the mode's foreground colour, empty days at 0.14 opacity and levels 1 to 4 at 0.35, 0.55, 0.78 and 1.
 - **States.** F6's messages, each one line, centred, subheadline semibold, primary label colour.
-- **Where.** iPhone and iPad. The extension registers no widget on the Mac.
+- **Where.** The extension offers the same medium widget on iPhone, iPad and Mac.
 - **Gallery.** Named "Review Activity", described "See your recent reviews and current streak."; the gallery preview uses sample data.
 - **VoiceOver.** One element labelled "Review activity", valued "Current streak: 23 days, 48 reviews today, longest streak: 61 days" (the longest streak only when the file has it) or the state's message.
 
@@ -41,7 +41,7 @@ Antoine chose one widget first, the medium family, in layout A of the 2026-11-30
 | Family | WidgetKit family | Where | Grid | Text |
 |---|---|---|---|---|
 | small | `systemSmall` | iPhone, iPad, Mac | `trailing(8)` (`stats/heatmap-presentation` M5) | current streak (F4); today's count (F5) |
-| medium | `systemMedium` | iPhone, iPad (F0) | F0: as many weeks as fit | current streak (F0) |
+| medium | `systemMedium` | iPhone, iPad, Mac (F0) | F0: as many weeks as fit | current streak (F0) |
 | large | `systemLarge` | iPhone, iPad, Mac | `year` (F3) | the four streak stats (F4); the studied-today line (F5) |
 | extra large | `systemExtraLarge` | iPad, Mac | `year` (F3), larger cells | the four streak stats (F4); today's count (F5) |
 

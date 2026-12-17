@@ -1,7 +1,7 @@
 import CoreBridge
 import Foundation
 import HeatmapKit
-#if os(iOS)
+#if os(iOS) || os(macOS)
 import WidgetKit
 #endif
 
@@ -9,8 +9,7 @@ import WidgetKit
 /// that moves the Home scope's counts it waits for 2 s of quiet, reads the scope, and writes
 /// `widget-activity.json` to the App Group only when its bytes changed, then asks WidgetKit
 /// for new timelines. The read, the encoding and the write all run off the main actor. The
-/// collection's background sequence flushes it before the collection suspends. iOS only:
-/// the widget is offered on iPhone and iPad.
+/// collection's background sequence flushes it before the collection suspends.
 @MainActor
 public final class WidgetActivityPublisher {
     private let service: any ActivityService
@@ -45,11 +44,10 @@ public final class WidgetActivityPublisher {
         self.init(service: service, locate: { file }, firstWeekday: firstWeekday, sleep: sleep, reload: reload)
     }
 
-    /// The publisher for this app's App Group, or nil where there is none (the Mac, a build
-    /// without the group). The container itself is looked up on the first write, off the
-    /// main actor.
+    /// The publisher for this app's App Group, or nil without an eligible group (including
+    /// Mac ad hoc builds). The container itself is looked up on the first write, off the main actor.
     static func forAppGroup(service: any ActivityService) -> WidgetActivityPublisher? {
-        #if os(iOS)
+        #if os(iOS) || os(macOS)
         guard WidgetActivitySnapshot.appGroupIdentifier() != nil else { return nil }
         return WidgetActivityPublisher(service: service, locate: { WidgetActivitySnapshot.appGroupFile() }) {
             WidgetCenter.shared.reloadTimelines(ofKind: WidgetActivitySnapshot.widgetKind)
@@ -99,15 +97,18 @@ public final class WidgetActivityPublisher {
     /// is pending: the background sequence's flush, which must not use up the background time
     /// on a read that cannot change the file.
     func flushPending() async {
-        if !dirty, !failed {
+        var attempted = false
+        while true {
             let before = queued
             await chain?.value
-            // A write queued while waiting runs after the one awaited: wait for it too.
-            if queued != before { await chain?.value }
-            // An event that arrived meanwhile is still pending.
-            guard dirty else { return }
+            // Let every queued write settle before deciding whether another read is needed.
+            if before != queued { continue }
+            // Retry a previous failure once, but only new events justify further reads.
+            guard dirty || (!attempted && failed) else { return }
+            attempted = true
+            cancelPending()
+            _ = enqueue()
         }
-        await flushNow()
     }
 
     /// Starts a write of anything pending without waiting for it: the scene is leaving the

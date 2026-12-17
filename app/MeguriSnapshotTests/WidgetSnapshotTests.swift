@@ -17,15 +17,23 @@ enum ActivityWidgetPreview: PreviewStates {
     }
 }
 
-/// A 6.1-inch iPhone's medium widget as the Home Screen draws it: 338 × 158 pt, WidgetKit's
-/// default 16 pt content margins, the system background and the widget's rounded corners.
+/// A medium widget fixture: 360 × 170 pt on Mac, the existing 338 × 158 pt on iOS,
+/// with 16 pt content margins, the system background and the widget's rounded corners.
 struct MediumWidgetFrame<Content: View>: View {
     @ViewBuilder let content: Content
+
+    private var size: CGSize {
+        #if os(macOS)
+        CGSize(width: 360, height: 170)
+        #else
+        CGSize(width: 338, height: 158)
+        #endif
+    }
 
     var body: some View {
         content
             .padding(16)
-            .frame(width: 338, height: 158)
+            .frame(width: size.width, height: size.height)
             .background(.background, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 }
@@ -35,7 +43,7 @@ struct MediumWidgetFrame<Content: View>: View {
 @MainActor
 @Suite(.serialized) struct WidgetSnapshotTests {
     nonisolated static var cells: [MatrixCell] {
-        [SnapshotPlatform.iphone, .ipad].flatMap { platform in
+        SnapshotPlatform.allCases.flatMap { platform in
             Appearance.allCases.map { MatrixCell(appearance: $0, device: SnapshotMatrix.referenceDevice(platform)) }
         }
     }
