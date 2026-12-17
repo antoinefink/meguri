@@ -1044,7 +1044,7 @@ PUBLIC_ARTIFACTS = {
     'server/cloudflare/distribution/template/package-lock.json':
         '9ba9555368dab874fd352ffe5db779233dac3cde08fa557274807b303cfb5778',
     'server/cloudflare/distribution/template/DEPLOY.md':
-        'c529ceb04a6f1e8c5512c9ab08c1bf25586c99c4dd26df6db9f3223d746671a9',
+        '6741f3b3351d512cfcb2460d512168c825a98ae43bb602e5a784009839d5bbc5',
     'server/cloudflare/VERIFICATION.md':
         '8e615a45b9f98cdb2d652fc3ca472adb50ee5be5de4637cd0968100629e6c8c3',
     'server/cloudflare/OPERATOR.md':

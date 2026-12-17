@@ -17,7 +17,7 @@ pub const MINIFLARE: &str = "5.20261210.1";
 pub const TEMPLATE_FILES: &[&str] = &[
     "wrangler.toml", "package.json", ".dev.vars.example", ".gitignore",
     "LICENSE", "DEPLOY.md", "package-lock.json", "wrangler-notices.txt",
-    "registry-verification.json",
+    "registry-verification.json", "prepare-assets.mjs",
 ];
 
 #[derive(Clone)]
@@ -172,6 +172,7 @@ pub fn assemble(inputs: &Inputs) -> Result<Files> {
     for (name, expected) in [
         ("package.json", include_bytes!("../template/package.json").as_slice()),
         ("wrangler.toml", include_bytes!("../template/wrangler.toml").as_slice()),
+        ("prepare-assets.mjs", include_bytes!("../template/prepare-assets.mjs").as_slice()),
         (".dev.vars.example", include_bytes!("../template/.dev.vars.example").as_slice()),
     ] {
         require(files[name] == expected, "template security control changed; rebuild reviewed generator")?;
@@ -211,20 +212,23 @@ pub fn assemble(inputs: &Inputs) -> Result<Files> {
     require(!assets.is_empty() && assets.len() < MAX_FILES, "invalid prepared asset count")?;
     let mut expected = BTreeSet::new();
     let mut scripts = 0;
+    let banner = [b"/*!\nSPDX-License-Identifier: MIT\n".as_slice(),
+        files["notices/web-third-party.txt"].as_slice(), b"\n",
+        files["notices/web-runtime.txt"].as_slice(), b"\n*/"].concat();
+    let pointer = b"/*! SPDX-License-Identifier: MIT; licenses: ../../notices/web-third-party.txt, ../../notices/web-runtime.txt */\n";
     for asset in assets {
         require(asset.as_object().is_some_and(|a| a.len() == 3), "unexpected prepared asset fields")?;
         let path = asset["path"].as_str().ok_or("asset path missing")?;
         require(asset_name(path), "asset path outside strict web build allowlist")?;
         let relative = &path[1..];
         require(expected.insert(relative.to_string()), "duplicate prepared asset")?;
-        let bytes = read_file(&inputs.web_run.join("dist").join(relative))?;
+        let mut bytes = read_file(&inputs.web_run.join("dist").join(relative))?;
         let digest = asset["sha256"].as_str().ok_or("asset digest missing")?;
         require(hex_digest(digest) && hash(&bytes) == digest && asset["bytes"].as_u64() == Some(bytes.len() as u64), "dist differs from prepared inventory")?;
         if path.ends_with(".js") {
             scripts += 1;
-            for name in ["notices/web-runtime.txt", "notices/web-third-party.txt"] {
-                require(bytes.windows(files[name].len()).any(|w| w == files[name].as_slice()), "web bundle lacks full runtime notices")?;
-            }
+            require(bytes.starts_with(&banner), "web bundle lacks exact shared notice prefix")?;
+            bytes = [pointer.as_slice(), &bytes[banner.len()..]].concat();
         }
         insert(&mut files, &format!("public/{relative}"), bytes)?;
     }
@@ -249,7 +253,7 @@ pub fn assemble(inputs: &Inputs) -> Result<Files> {
                 "verify.mjs":hash(include_bytes!("../verify.mjs"))
             }},
         "tools": {"wrangler":WRANGLER, "miniflare":MINIFLARE},
-        "mapping": {"public":"MG sync-web-build dist", "worker/engine.wasm":"explicit reviewed Worker Wasm"},
+        "mapping": {"public":"MG sync-web-build dist; JS shared banner replaced by notice pointer", "worker/engine.wasm":"explicit reviewed Worker Wasm"},
         "files":payload
     });
     let mut bytes = serde_json::to_vec_pretty(&manifest).map_err(|_| "manifest encoding failed")?;

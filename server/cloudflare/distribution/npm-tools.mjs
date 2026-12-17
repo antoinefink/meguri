@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 export const registryURL = 'https://registry.npmjs.org/';
 export const versions = { wrangler: '4.175.0', miniflare: '5.20261210.1' };
 export const templateNames = ['wrangler.toml', 'package.json', '.dev.vars.example', '.gitignore',
-  'LICENSE', 'DEPLOY.md', 'package-lock.json', 'wrangler-notices.txt', 'registry-verification.json'];
+  'LICENSE', 'DEPLOY.md', 'package-lock.json', 'wrangler-notices.txt', 'registry-verification.json', 'prepare-assets.mjs'];
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const json = async path => JSON.parse(await readFile(path, 'utf8'));
 const jsonWrite = (path, value) => writeFile(path, JSON.stringify(value, null, 2) + '\n');
@@ -59,7 +59,13 @@ export function validateLock(lock, registry) {
   assert.equal(registry.wrangler.dependencies.miniflare, versions.miniflare);
 }
 
+async function noLinks(path) {
+  const parent = resolve(path, '..');
+  if (parent !== path) await noLinks(parent);
+  assert(!(await lstat(path)).isSymbolicLink(), 'package symlink');
+}
 async function regular(path) {
+  await noLinks(resolve(path));
   const stat = await lstat(path);
   assert(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && stat.size > 0 && stat.size <= 64 * 1024 * 1024,
     'expected a bounded nonempty regular file');
@@ -86,7 +92,7 @@ function allowed(name) {
   return templateNames.includes(name) || ['assets.json', 'provenance.json', 'SHA256SUMS'].includes(name)
     || /^worker\/[A-Za-z0-9_][A-Za-z0-9_.-]*\.mjs$/.test(name) || name === 'worker/engine.wasm'
     || name === 'public/index.html'
-    || /^public\/assets\/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.(js|css|png|woff2)$/.test(name)
+    || /^public\/assets\/[A-Za-z0-9_-][A-Za-z0-9_.-]*-[A-Za-z0-9_-]{8,}\.(js|css|png|woff2)$/.test(name)
     || /^licenses\/[A-Za-z0-9_][A-Za-z0-9_.-]*\.txt$/.test(name)
     || /^notices\/(web-runtime|web-dependencies|web-third-party|engine-dependencies)\.txt$/.test(name);
 }
@@ -94,6 +100,7 @@ function allowed(name) {
 // Used before npm install and again inside the offline container. Source-bound
 // Rust comparison is the independent anchor; self-checks alone are not trust.
 export async function validateBundle(root) {
+  await noLinks(resolve(root));
   const files = await filesUnder(root);
   assert(files.every(allowed), 'package allowlist differs');
   const manifest = await json(join(root, 'provenance.json'));
@@ -122,12 +129,30 @@ export async function validateBundle(root) {
   assert.equal(content.get('.dev.vars.example').toString().split('\n').filter(line => line && !line.startsWith('#')).join('\n'), 'SETUP_SECRET=');
   validateLock(JSON.parse(content.get('package-lock.json')), JSON.parse(content.get('registry-verification.json')));
   const assets = JSON.parse(content.get('assets.json'));
+  assert(Array.isArray(assets) && assets.length > 0 && assets.length < 4096);
+  // Deliberately reconstruct here, without importing/executing any package module.
+  const banner = Buffer.concat([Buffer.from('/*!\nSPDX-License-Identifier: MIT\n'),
+    content.get('notices/web-third-party.txt'), Buffer.from('\n'),
+    content.get('notices/web-runtime.txt'), Buffer.from('\n*/')]);
+  const pointer = Buffer.from('/*! SPDX-License-Identifier: MIT; licenses: ../../notices/web-third-party.txt, ../../notices/web-runtime.txt */\n');
+  let scripts = 0;
   for (const asset of assets) {
-    const bytes = content.get(`public${asset.path}`);
+    assert.deepEqual(Object.keys(asset).sort(), ['bytes', 'path', 'sha256']);
+    assert.equal(typeof asset.path, 'string');
+    assert(allowed(`public${asset.path}`) && asset.path.startsWith('/'));
+    assert.match(asset.sha256, /^[a-f0-9]{64}$/);
+    assert(Number.isSafeInteger(asset.bytes) && asset.bytes > 0 && asset.bytes <= 64 * 1024 * 1024);
+    let bytes = content.get(`public${asset.path}`);
     assert(bytes, 'asset missing from package');
+    if (asset.path.endsWith('.js')) {
+      scripts++;
+      assert(bytes.subarray(0, pointer.length).equals(pointer), 'JS notice pointer differs');
+      bytes = Buffer.concat([banner, bytes.subarray(pointer.length)]);
+    }
     assert.equal(asset.bytes, bytes.length);
     assert.equal(asset.sha256, sha256(bytes));
   }
+  assert(scripts > 0 && assets.some(a => a.path === '/index.html'));
   assert.deepEqual(files.filter(name => name.startsWith('public/')), assets.map(a => `public${a.path}`).sort());
   return { files, assets };
 }

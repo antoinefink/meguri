@@ -110,7 +110,8 @@ try {
   report.dry_run = true;
   await writeFile(join(root, '.dev.vars'), `SETUP_SECRET=${randomBytes(32).toString('base64url')}\n`,
     { mode: 0o600, flag: 'wx' });
-  // A local dev process serves the unchanged copied bundle over actual HTTPS.
+  // Dev repeats the approved preparation after dry-run; HTTPS must match the
+  // original full-byte inventory, including reconstructed JS notice banners.
   await start(['dev', '--local', '--ip', '127.0.0.1', '--port', '18787',
     '--inspector-port', '18788', '--local-protocol', 'https',
     '--https-key-path', '/tls/key.pem', '--https-cert-path', '/tls/cert.pem',

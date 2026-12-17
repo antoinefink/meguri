@@ -52,12 +52,14 @@ impl Fixture {
         put(&inputs.engine_notices, "engine dependency license\n");
         put(inputs.engine_licenses.join("MIT.txt"), "synthetic engine MIT text\n");
         let index = b"<html><script src='/assets/main-abcdefgh.js'></script></html>";
-        let js = b"/*runtime license\nthird-party license\n*/ console.log('fixture');";
+        let js = b"/*!\nSPDX-License-Identifier: MIT\nthird-party license\n\nruntime license\n\n*/ console.log('fixture');";
         put(inputs.web_run.join("dist/index.html"), index);
         put(inputs.web_run.join("dist/assets/main-abcdefgh.js"), js);
+        put(inputs.web_run.join("dist/assets/lazy-ijklmnop.js"), js);
         json_put(inputs.web_run.join("prepared/assets.json"), &json!([
             {"path":"/index.html","sha256":hash(index),"bytes":index.len()},
             {"path":"/assets/main-abcdefgh.js","sha256":hash(js),"bytes":js.len()},
+            {"path":"/assets/lazy-ijklmnop.js","sha256":hash(js),"bytes":js.len()},
         ]));
         Self {root, inputs}
     }
@@ -82,6 +84,17 @@ fn deterministic_standalone_has_only_logical_provenance_and_source_bound_checksu
             assert!(String::from_utf8_lossy(&files["SHA256SUMS"]).contains(&format!("{}  {name}\n", hash(bytes))));
         }
     }
+    let assets: Value = serde_json::from_slice(&files["assets.json"]).unwrap();
+    let full = fs::read(f.inputs.web_run.join("dist/assets/main-abcdefgh.js")).unwrap();
+    for (index, name) in [(1, "main-abcdefgh.js"), (2, "lazy-ijklmnop.js")] {
+        let compact = &files[&format!("public/assets/{name}")];
+        assert_eq!(compact.as_slice(), b"/*! SPDX-License-Identifier: MIT; licenses: ../../notices/web-third-party.txt, ../../notices/web-runtime.txt */\n console.log('fixture');");
+        assert_eq!(assets[index]["sha256"], hash(&full));
+        assert_eq!(assets[index]["bytes"], full.len());
+        assert_ne!(hash(compact), hash(&full));
+    }
+    assert_eq!(files["notices/web-runtime.txt"].as_slice(), b"runtime license\n");
+    assert_eq!(files["notices/web-third-party.txt"].as_slice(), b"third-party license\n");
     assert_eq!(files["worker/engine.wasm"].as_slice(), b"\0asm\x01\0\0\0".as_slice());
     assert_eq!(files[".dev.vars.example"].as_slice(), include_bytes!("../template/.dev.vars.example").as_slice());
 }
@@ -132,13 +145,15 @@ fn web_inventory_binds_names_bytes_lengths_and_exact_dist_file_set() {
 
 #[test]
 fn missing_notices_and_wrong_wasm_or_template_controls_fail_closed() {
-    for case in 0..4 {
+    for case in 0..6 {
         let f = Fixture::new();
         match case {
             0 => put(&f.inputs.wasm, "wrong Wasm"),
             1 => put(&f.inputs.engine_notices, ""),
             2 => put(f.inputs.template.join("package.json"), "{\"scripts\":{\"predeploy\":\"unsafe\"}}"),
-            _ => put(f.inputs.web_run.join("runtime-notices.txt"), "not embedded in the bundle"),
+            3 => put(f.inputs.web_run.join("runtime-notices.txt"), "not embedded in the bundle"),
+            4 => put(f.inputs.template.join("prepare-assets.mjs"), "throw Error('unapproved');"),
+            _ => put(f.inputs.template.join("wrangler.toml"), "[build]\ncommand = \"npm run build\""),
         }
         assert!(assemble(&f.inputs).is_err(), "case {case}");
     }
@@ -212,4 +227,21 @@ fn symlinks_hardlinks_and_symlinked_ancestors_are_refused() {
     symlink(&f.inputs.web_run, f.root.join("alias")).unwrap();
     f.inputs.web_run=f.root.join("alias");
     assert!(assemble(&f.inputs).is_err());
+}
+
+#[test]
+fn exact_banner_prefix_is_required_even_when_supplied_hashes_match() {
+    for prefix in [" ", "/*runtime license\nthird-party license\n*/", "/*!\nSPDX-License-Identifier: MIT\n"] {
+        let f = Fixture::new();
+        let path = f.inputs.web_run.join("dist/assets/lazy-ijklmnop.js");
+        let original = fs::read(&path).unwrap();
+        let changed = [prefix.as_bytes(), original.as_slice()].concat();
+        put(&path, &changed);
+        let manifest = f.inputs.web_run.join("prepared/assets.json");
+        let mut assets: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        assets[2]["sha256"] = json!(hash(&changed));
+        assets[2]["bytes"] = json!(changed.len());
+        json_put(manifest, &assets);
+        assert!(assemble(&f.inputs).is_err());
+    }
 }

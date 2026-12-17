@@ -24,6 +24,15 @@ other billing changes to complete these instructions.
    Keep the SQLite Durable Object binding and migration configuration intact.
 4. Run `./node_modules/.bin/wrangler deploy --dry-run`, then
    `./node_modules/.bin/wrangler deploy`.
+   The pinned build command runs `node prepare-assets.mjs` locally, with no npm
+   scripts, dependencies or network. It restores the shared JavaScript license
+   banner from `notices/web-third-party.txt` and `notices/web-runtime.txt`, then
+   checks every served file against the original `assets.json` SHA256 and length.
+   Keep both notices and the short license pointers in `public/assets/*.js`.
+   Wrangler serves the fresh `.wrangler-assets/public` output, preserving the
+   original asset URLs and full served bytes. Repeated dry runs and local dev
+   rebuild it; previous output is retained under ignored `.wrangler-assets/run-*`
+   directories without deleting existing paths. Keep generated output local.
 5. Generate `SETUP_SECRET` locally with the CSPRNG command below. It encodes
    32 random bytes as 43 base64url characters without padding.
 
