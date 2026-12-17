@@ -123,9 +123,7 @@ struct RootView: View {
         .onPreferenceChange(BrowseBesideNoteKey.self) { browseBesideNote = $0 }
         #endif
         .modifier(FileIntakeDrop(collection: collection))
-        #if os(macOS)
-        .modifier(DeckPreviewWindowOpener(collection: collection))
-        #else
+        #if os(iOS)
         .modifier(DeckPreviewCover(collection: collection, features: features, configuration: configuration))
         #endif
         .modifier(PresentationHost(
@@ -154,7 +152,7 @@ struct RootView: View {
         #if os(iOS)
         .onOpenURL(perform: receive)
         #elseif os(macOS)
-        .onChange(of: AppDelegate.openURLs.revision, initial: true) { _, _ in
+        .onChange(of: AppDelegate.openURLs.revision) { _, _ in
             receivePendingURLs()
         }
         #endif
@@ -171,6 +169,10 @@ struct RootView: View {
             collection?.browse.cardWindow.openWorkspace = { [openWindow] in openWindow(id: WindowMetrics.mainWindowID) }
             // A Deck Preview's import sheet or file picker moving to the main window (D6, D7).
             collection?.deckPreviews.openMainWindow = { [openWindow] in openWindow(id: WindowMetrics.mainWindowID) }
+            collection?.deckPreviews.openPreviewWindow = { [openWindow] id in
+                openWindow(id: DeckPreviewWindow.id, value: id)
+            }
+            receivePendingURLs()
             #endif
         }
         .onChange(of: navigation.uiState) { _, state in

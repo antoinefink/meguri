@@ -41,6 +41,10 @@ extension ReviewCollectionStartupTests {
             var released = false
             var mainOpens = 0
             owner.deckPreviews.openMainWindow = { mainOpens += 1 }
+            #if os(macOS)
+            var previewOpens: [UUID] = []
+            if entry != .opened { owner.deckPreviews.openPreviewWindow = { previewOpens.append($0) } }
+            #endif
             if entry == .opened {
                 owner.intake.receive([package], opened: true, release: { released = true })
             } else {
@@ -56,10 +60,13 @@ extension ReviewCollectionStartupTests {
                 try await Task.sleep(for: .milliseconds(10))
             }
             #if os(macOS)
-            #expect(mainOpens == 1, "without a mounted workspace opener, every entry reopens main")
-            #endif
-            #if os(macOS)
-            #expect(owner.deckPreviews.pendingOpens == [model.id])
+            if entry == .opened {
+                #expect(previewOpens.isEmpty)
+                // A delivery before the first shell mount opens once its action arrives.
+                owner.deckPreviews.openPreviewWindow = { previewOpens.append($0) }
+            }
+            #expect(previewOpens == [model.id])
+            #expect(mainOpens == 0, "opening a preview never reopens main")
             #else
             #expect(owner.deckPreviews.shown == model.id)
             #endif
@@ -74,9 +81,18 @@ extension ReviewCollectionStartupTests {
             #expect(model.fileName == "Shared Deck.apkg")
 
             // Opening the same file again brings its preview forward.
+            #if os(macOS)
+            for count in 2...3 {
+                owner.intake.receive([package], opened: true)
+                for _ in 0..<300 where previewOpens.count < count { try await Task.sleep(for: .milliseconds(10)) }
+                #expect(previewOpens == Array(repeating: model.id, count: count))
+                #expect(owner.deckPreviews.previews.count == 1)
+            }
+            #else
             owner.intake.receive([package], opened: true)
             for _ in 0..<300 where owner.deckPreviews.focusRequest == nil { try await Task.sleep(for: .milliseconds(10)) }
             #expect(owner.deckPreviews.focusRequest == model.id && owner.deckPreviews.previews.count == 1)
+            #endif
 
             // All Cards, then a search that matches nothing, then Notes mode.
             model.scope = .all
@@ -115,6 +131,7 @@ extension ReviewCollectionStartupTests {
             try #require(owner.deckImport.step == .options, "\(String(describing: owner.deckImport.refusal))")
             #expect(owner.navigation.sheet == .deckImport && owner.navigation.sheetHost == .deckPreview(model.id))
             #expect(owner.deckImport.facts == facts)
+            #expect(mainOpens == 0, "preview focus and Import options do not open main")
             owner.deckImport.importPackage()
             await owner.deckImport.waitForWork()
             try #require(owner.deckImport.step == .result, "\(String(describing: owner.deckImport.refusal))")

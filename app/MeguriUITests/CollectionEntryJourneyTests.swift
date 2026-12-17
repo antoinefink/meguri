@@ -441,9 +441,9 @@ import notify
         try click(importButton, app, bundle)
         try pick(build.repositoryRoot.appending(path: "app/Fixtures/DeckImport/shared-deck.apkg"), app, bundle)
         try importFromPickedDeckPreview(app, bundle)
-        XCTAssertTrue(main.waitForExistence(timeout: 10), "Settings reopens the main preview opener")
         let sheet = element(app, "settings.deckImport.content")
         XCTAssertTrue(sheet.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertFalse(main.exists, "Settings import options stay on the preview with main closed")
         XCTAssertFalse(element(app, "onboarding.collectionImport.content").exists)
         let title = "Import “shared-deck.apkg”"
         let heading = element(app, "settings.deckImport.title")

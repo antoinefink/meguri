@@ -180,7 +180,7 @@ public final class ImportIntake {
             // import: an empty collection is created at once. From any other
             // source Welcome asks first.
             if owner.state == .noFile, owner.acceptsImports {
-                if fromPicker { createCollection(then: url, owner: owner, preview: true, host: host, release: release) }
+                if fromPicker { createCollection(then: url, owner: owner, preview: true, release: release) }
                 else { askToCreate(url, release: release) }
                 return
             }
@@ -233,7 +233,7 @@ public final class ImportIntake {
     }
 
     private func createCollection(then url: URL, owner: ReviewCollection, preview: Bool = false,
-                                  host: AppNavigation.SheetHost = .main, release: (@MainActor () -> Void)?) {
+                                  release: (@MainActor () -> Void)?) {
         // A file Welcome still asks about is replaced by this one (K6.1).
         if pendingCreation != nil { cancelCreation() }
         creating = true

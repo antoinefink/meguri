@@ -100,26 +100,6 @@ struct DeckPreviewWindowScene: View {
     }
 }
 
-/// The main window opens each new preview's window, and brings an open one forward.
-struct DeckPreviewWindowOpener: ViewModifier {
-    let collection: ReviewCollection?
-    @Environment(\.openWindow) private var openWindow
-
-    func body(content: Content) -> some View {
-        content
-            .onAppear { collection?.deckPreviews.workspaceOpenerMounted = true }
-            .onDisappear { collection?.deckPreviews.workspaceOpenerMounted = false }
-            .onChange(of: collection?.deckPreviews.pendingOpens, initial: true) { _, ids in
-                guard let registry = collection?.deckPreviews, ids?.isEmpty == false else { return }
-                for id in registry.takePendingOpens() { openWindow(id: DeckPreviewWindow.id, value: id) }
-            }
-            .onChange(of: collection?.deckPreviews.focusRequest, initial: true) { _, id in
-                guard let id, let registry = collection?.deckPreviews else { return }
-                registry.focusRequest = nil
-                openWindow(id: DeckPreviewWindow.id, value: id)
-            }
-    }
-}
 #else
 /// On iPhone and iPad the newest preview covers the app until it closes.
 struct DeckPreviewCover: ViewModifier {
