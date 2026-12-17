@@ -98,12 +98,8 @@ public final class DeckPreviewModel: Identifiable {
     @ObservationIgnored private var searchRevision: UInt64 = 0
     @ObservationIgnored private var resolver: MediaPathResolver?
     @ObservationIgnored private var closed = false
-    /// D5: whether the card should be in sight, and whether it may show now
-    /// (in sight and resumed). The overview comes first: out of sight.
+    /// D5: whether the card is in sight; the overview comes first.
     @ObservationIgnored private var cardInSight = false
-    @ObservationIgnored private var cardReady = false
-    @ObservationIgnored private var visibilityRevision: UInt64 = 0
-    @ObservationIgnored private var suspension: Task<Void, Never>?
     /// Renders still running, which closing waits for (D7).
     @ObservationIgnored private var rendering = 0
     /// Called once the window should close after an import; the flag asks
@@ -224,28 +220,17 @@ public final class DeckPreviewModel: Identifiable {
     }
 
     /// D5: the card shows only outside the overview with the pane open.
-    /// Out of sight its page is suspended, so neither its media nor its
-    /// scripts play. Showing again waits until the page has resumed, then
-    /// draws the current card; a newer change supersedes an older one.
+    /// Out of sight its page pair closes, which stops its media, its scripts
+    /// and any render on its way at once; back in sight the current card
+    /// shows on a new pair.
     private func updateCardVisibility() {
         let visible = scope != .overview && showsPreviewPane
         guard visible != cardInSight else { return }
         cardInSight = visible
-        cardReady = false
-        visibilityRevision &+= 1
-        let revision = visibilityRevision
-        let previous = suspension
-        suspension = Task {
-            await previous?.value
-            guard revision == visibilityRevision, !closed else { return }
-            if visible {
-                await card.unhide()
-                guard revision == visibilityRevision, !closed else { return }
-                cardReady = true
-                if let shownCard { card.show(card: shownCard) }
-            } else {
-                await card.hide()
-            }
+        if visible {
+            if let shownCard { card.show(card: shownCard) }
+        } else {
+            card.close()
         }
     }
 
@@ -275,8 +260,8 @@ public final class DeckPreviewModel: Identifiable {
             return
         }
         shownCard = selection
-        // Out of sight the card shows once it is back (updateCardVisibility).
-        if cardReady { card.show(card: selection) }
+        // Out of sight the card shows once it is back in sight (updateCardVisibility).
+        if cardInSight { card.show(card: selection) }
         noteRead = Task {
             let value = try? await reader.note(card: selection)
             guard !Task.isCancelled, self.selection == selection else { return }
@@ -299,7 +284,7 @@ public final class DeckPreviewModel: Identifiable {
     public func showCard(_ cardID: Int64) {
         guard let reader, shownCard != cardID else { return }
         shownCard = cardID
-        if cardReady { card.show(card: cardID) }
+        if cardInSight { card.show(card: cardID) }
         noteRead?.cancel()
         noteRead = Task {
             let value = try? await reader.note(card: cardID)
@@ -368,7 +353,6 @@ public final class DeckPreviewModel: Identifiable {
         await reader?.close()
         await searching?.value
         await noteRead?.value
-        await suspension?.value
         // A render that a closed decode stopped returns at once.
         for _ in 0..<200 where rendering > 0 { try? await Task.sleep(for: .milliseconds(10)) }
         card.close()

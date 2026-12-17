@@ -229,22 +229,6 @@ public final class BrowseCardPreview {
         pair?.pauseAllMedia()
     }
 
-    /// Out of sight (a Deck Preview's hidden pane, D5): a show still on its
-    /// way stops before it presents, and the page is suspended, so neither
-    /// its media nor its scripts play. The card asked for stays.
-    func hide() async {
-        cancelCommit()
-        token &+= 1
-        pair?.pauseAllMedia()
-        await presentation?.value
-        await pair?.suspend()
-    }
-
-    /// Back in sight after `hide`; the caller shows the card again.
-    func unhide() async {
-        await pair?.resume()
-    }
-
     func close() {
         cancelCommit()
         token &+= 1
