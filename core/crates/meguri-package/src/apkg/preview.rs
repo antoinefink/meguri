@@ -293,13 +293,16 @@ impl DeckPreview {
             }
             Ok((decks, notes, cards))
         })();
-        let (deck_rows, note_rows, card_rows) = match read {
+        let (deck_rows, mut note_rows, card_rows) = match read {
             Ok(value) => value,
             Err(error) => {
                 let _ = opened.close();
                 return Err(error);
             }
         };
+        // D2: a note with no card is not shown, so it reads no note type either.
+        let carded: HashSet<NoteId> = card_rows.iter().map(|card| card.note_id).collect();
+        note_rows.retain(|note| carded.contains(&note.id));
         let mut kinds: Vec<Notetype> = Vec::new();
         {
             let rows = opened.writer();
@@ -390,10 +393,19 @@ impl DeckPreview {
         });
         // A parent the package lacks gets an id below every package deck's,
         // so it never shares an id with one (package ids may be negative).
-        let lowest = deck_rows.iter().map(|deck| deck.id.0).min().unwrap_or(0).min(0);
+        let taken: HashSet<i64> = deck_rows.iter().map(|deck| deck.id.0).collect();
+        let mut next_synthetic = taken.iter().copied().min().unwrap_or(0).min(0);
+        let mut synthetic_id = || {
+            loop {
+                next_synthetic = next_synthetic.wrapping_sub(1);
+                if !taken.contains(&next_synthetic) {
+                    return next_synthetic;
+                }
+            }
+        };
         let mut decks: Vec<DeckEntry> = Vec::with_capacity(paths.len());
         let mut path_index: HashMap<String, usize> = HashMap::new();
-        for (synthetic, path) in paths.iter().enumerate() {
+        for path in &paths {
             let deck = named.get(path).copied().flatten();
             let parts: Vec<&str> = path.split("::").collect();
             let description = deck
@@ -405,7 +417,7 @@ impl DeckPreview {
             path_index.insert(path.clone(), decks.len());
             decks.push(DeckEntry {
                 deck: PreviewDeck {
-                    id: deck.map_or_else(|| lowest.saturating_sub(synthetic as i64 + 1), |deck| deck.id.0),
+                    id: deck.map_or_else(&mut synthetic_id, |deck| deck.id.0),
                     name: path.clone(),
                     leaf: parts.last().copied().unwrap_or_default().to_owned(),
                     depth: (parts.len() - 1) as u32,
@@ -801,15 +813,21 @@ impl DeckPreview {
 /// and inline addresses are left out.
 fn linked_names(text: &str) -> Vec<String> {
     static LINKS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r#"(?i)url\(\s*['"]?([^'")]+?)['"]?\s*\)|\b(?:src|href)\s*=\s*["']([^"']+)["']"#)
-            .expect("valid pattern")
+        regex::Regex::new(
+            r#"(?i)url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s'"]+))\s*\)|\b(?:src|href)\s*=\s*(?:"([^"]+)"|'([^']+)')"#,
+        )
+        .expect("valid pattern")
     });
     LINKS
         .captures_iter(text)
-        .filter_map(|found| found.get(1).or_else(|| found.get(2)))
+        .filter_map(|found| (1..=5).find_map(|group| found.get(group)))
         .map(|address| address.as_str().trim())
         .filter(|address| !address.is_empty() && !address.contains(':') && !address.starts_with("//") && !address.starts_with('#'))
-        .map(|address| address.trim_start_matches("./").split(['?', '#']).next().unwrap_or_default().to_owned())
+        .map(|address| {
+            // A page's base is the media folder: `/name` and `./name` name the same file.
+            let relative = address.strip_prefix("./").or_else(|| address.strip_prefix('/')).unwrap_or(address);
+            relative.split(['?', '#']).next().unwrap_or_default().to_owned()
+        })
         .filter(|name| safe_name(name))
         .collect()
 }
@@ -880,6 +898,8 @@ mod tests {
         assert_eq!(linked_names(css), vec!["bg.png".to_owned(), "_f.woff2".to_owned()]);
         let html = r##"<link href="extra.css"><script src='./run.js?v=2'></script><a href="#top">t</a><img src="data:x">"##;
         assert_eq!(linked_names(html), vec!["extra.css".to_owned(), "run.js".to_owned()]);
+        let awkward = r#".a { background: url("bg (1).png") } .b { background: url('/top.png') } <script src="it's.js"></script>"#;
+        assert_eq!(linked_names(awkward), vec!["bg (1).png".to_owned(), "top.png".to_owned(), "it's.js".to_owned()]);
     }
 
     #[test]
