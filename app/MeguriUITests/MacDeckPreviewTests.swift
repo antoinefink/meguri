@@ -55,6 +55,8 @@ final class MacDeckPreviewTests: XCTestCase {
         XCTAssertEqual(app.windows.matching(identifier: "deckPreview.window").count, 1, "exactly one preview opens")
         XCTAssertTrue(element(window, "deckPreview.fact.inCollection").exists)
         XCTAssertTrue(window.title.contains("shared-deck"), "title: \(window.title)")
+        XCTAssertTrue(element(window, "deckPreview.import").exists, "Overview keeps Import")
+        XCTAssertFalse(element(window, "deckPreview.togglePane").exists)
         capture(window, "deck-preview-overview-\(appearance)")
 
         // All Cards: the table and the selected card.
@@ -67,6 +69,7 @@ final class MacDeckPreviewTests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 15), "the selected card renders")
         XCTAssertTrue(element(window, "deckPreview.fields").waitForExistence(timeout: 10))
         capture(window, "deck-preview-cards-\(appearance)")
+        assertToolbarLayout(window)
 
         // Back shows the answer side; a second row shows its own card.
         let side = element(window, "deckPreview.side")
@@ -80,6 +83,7 @@ final class MacDeckPreviewTests: XCTestCase {
         let toggle = element(window, "deckPreview.togglePane")
         toggle.click()
         XCTAssertTrue(waitUntil { !self.element(window, "deckPreview.pane").exists }, "the pane hides")
+        assertToolbarLayout(window)
         table.tableRows.element(boundBy: 2).click()
         toggle.click()
         XCTAssertTrue(waitUntil { self.element(window, "deckPreview.pane").exists }, "the pane shows again")
@@ -91,7 +95,7 @@ final class MacDeckPreviewTests: XCTestCase {
         capture(window, "deck-preview-pane-again-\(appearance)")
 
         // A search narrows the rows; clearing it brings them back.
-        let search = window.searchFields.firstMatch
+        let search = window.searchFields.matching(identifier: "deckPreview.toolbar.search").firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.click()
         search.typeText("zzz-no-such-word")
@@ -127,6 +131,27 @@ final class MacDeckPreviewTests: XCTestCase {
         let main = app.windows.matching(identifier: "main").firstMatch
         XCTAssertTrue(main.waitForExistence(timeout: 10))
         capture(main, "deck-preview-imported-\(appearance)")
+    }
+
+    /// N33: Import, inspector and native Search form one trailing group.
+    /// Read each frame once, with the pane open and then hidden.
+    private func assertToolbarLayout(_ window: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let controls = [element(window, "deckPreview.mode"), element(window, "deckPreview.import"),
+                        element(window, "deckPreview.togglePane"),
+                        window.toolbars.searchFields.matching(identifier: "deckPreview.toolbar.search").firstMatch]
+        let frames = controls.map(\.frame)
+        XCTAssertTrue(frames.allSatisfy { !$0.isEmpty }, "toolbar controls have frames: \(frames)", file: file, line: line)
+        for (left, right) in zip(frames, frames.dropFirst()) {
+            XCTAssertLessThanOrEqual(left.maxX, right.minX + 1,
+                                     "mode, Import, inspector, Search: \(frames)", file: file, line: line)
+        }
+        let nativeGap = frames.dropFirst().map(\.height).max() ?? 0
+        for (left, right) in zip(frames.dropFirst(), frames.dropFirst(2)) {
+            XCTAssertLessThanOrEqual(right.minX - left.maxX, nativeGap,
+                                     "actions stay beside Search: \(frames)", file: file, line: line)
+        }
+        XCTAssertLessThanOrEqual(window.frame.maxX - frames[3].maxX, nativeGap * 2,
+                                 "Search stays at the trailing window edge: \(frames)", file: file, line: line)
     }
 
     /// The rendered card's text, read from one snapshot.

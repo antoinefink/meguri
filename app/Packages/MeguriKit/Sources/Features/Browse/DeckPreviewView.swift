@@ -174,23 +174,47 @@ public struct DeckPreviewView: View {
                 .fixedSize()
                 .accessibilityIdentifier("deckPreview.mode")
             }
+        }
+        #if os(macOS)
+        ToolbarItemGroup(placement: .primaryAction) {
+            importButton
+            if model.scope != .overview {
+                paneToggleButton
+            }
+        }
+        if model.scope != .overview {
             ToolbarItem(placement: .primaryAction) {
-                Button { model.showsPreviewPane.toggle() } label: {
-                    Label { Text("deckPreview.togglePane", bundle: .module) }
-                        icon: { Image(systemName: "sidebar.trailing") }
-                }
-                .accessibilityIdentifier("deckPreview.togglePane")
+                DeckPreviewToolbarSearchField(
+                    text: $model.searchText,
+                    prompt: String(localized: "deckPreview.search", bundle: .module, locale: locale))
+                    .frame(minWidth: DeckPreviewMetrics.searchMinimum, idealWidth: DeckPreviewMetrics.searchIdeal,
+                           maxWidth: DeckPreviewMetrics.searchMaximum)
             }
         }
-        ToolbarItem(placement: .primaryAction) {
-            Button { model.importDeck() } label: {
-                Text("deckPreview.import", bundle: .module)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(!model.canImport)
-            .accessibilityIdentifier("deckPreview.import")
-            .help(Text("deckPreview.import.help", bundle: .module))
+        #else
+        if model.scope != .overview {
+            ToolbarItem(placement: .primaryAction) { paneToggleButton }
         }
+        ToolbarItem(placement: .primaryAction) { importButton }
+        #endif
+    }
+
+    private var paneToggleButton: some View {
+        Button { model.showsPreviewPane.toggle() } label: {
+            Label { Text("deckPreview.togglePane", bundle: .module) }
+                icon: { Image(systemName: "sidebar.trailing") }
+        }
+        .accessibilityIdentifier("deckPreview.togglePane")
+    }
+
+    private var importButton: some View {
+        Button { model.importDeck() } label: {
+            Text("deckPreview.import", bundle: .module)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(!model.canImport)
+        .accessibilityIdentifier("deckPreview.import")
+        .help(Text("deckPreview.import.help", bundle: .module))
     }
 
     @ViewBuilder private var detail: some View {
@@ -198,8 +222,10 @@ public struct DeckPreviewView: View {
             DeckPreviewOverviewPage(model: model)
         } else {
             DeckPreviewTable(model: model)
+                #if os(iOS)
                 .searchable(text: $model.searchText, placement: .toolbar,
                             prompt: Text("deckPreview.search", bundle: .module))
+                #endif
                 .inspector(isPresented: $model.showsPreviewPane) {
                     DeckPreviewCardPane(model: model)
                         .inspectorColumnWidth(min: 280, ideal: 340, max: 520)
@@ -207,6 +233,51 @@ public struct DeckPreviewView: View {
         }
     }
 }
+
+#if os(macOS)
+private struct DeckPreviewToolbarSearchField: NSViewRepresentable {
+    @Binding var text: String
+    let prompt: String
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.setAccessibilityIdentifier("deckPreview.toolbar.search")
+        field.delegate = context.coordinator
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.searchChanged(_:))
+        field.sendsSearchStringImmediately = true
+        field.stringValue = text
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return field
+    }
+
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        context.coordinator.parent = self
+        field.placeholderString = prompt
+        field.setAccessibilityLabel(prompt)
+        // Avoid replacing the field editor's selection during model updates.
+        if field.stringValue != text { field.stringValue = text }
+    }
+
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var parent: DeckPreviewToolbarSearchField
+        init(_ parent: DeckPreviewToolbarSearchField) { self.parent = parent }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSSearchField else { return }
+            searchChanged(field)
+        }
+
+        /// Native clear/cancel also sends the search field's action.
+        @objc func searchChanged(_ field: NSSearchField) {
+            if parent.text != field.stringValue { parent.text = field.stringValue }
+        }
+    }
+}
+#endif
 
 // MARK: - Sidebar
 
@@ -276,6 +347,11 @@ enum DeckPreviewMetrics {
     static let cardHeight: CGFloat = 260
     /// The overview's readable width.
     static let readable: CGFloat = 640
+    /// A compact toolbar search at 1100pt with a 220pt sidebar and 340pt inspector;
+    /// it can shrink or grow as the window is resized.
+    static let searchMinimum: CGFloat = 140
+    static let searchIdeal: CGFloat = 180
+    static let searchMaximum: CGFloat = 240
 }
 
 // MARK: - Table
