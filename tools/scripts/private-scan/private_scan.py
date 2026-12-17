@@ -842,17 +842,17 @@ PUBLIC_ARTIFACTS = {
     'deploy/cloudflare/worker/storage.mjs':
         'eac59d29965647e3ab379f484c16ff580da081c40e5d63434e3fe43d89becbfa',
     'deploy/cloudflare/worker/service.mjs':
-        '7a0f2c990e23c07183ded9c17d69b6bd3d4a07aabdfe938d89bd4189d9c04e33',
+        'eb4c21646d4e75f8b277fd68e27960a1f09633365e7a5c5ea9d7b0ba580c1693',
     'deploy/cloudflare/worker/index.mjs':
         '52846fc1a0f31a5baac815085534c5a8ae711f5a99290f18fb9c8d60f123a9ab',
     'deploy/cloudflare/worker/engine.wasm':
-        'a42c73c9329832e7abd3a317ef19d4a4a818da0a3cb30e7c99b4808cadf12799',
+        'b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36',
     'deploy/cloudflare/public/assets/style-BWSO2yaZ.css':
         'ae2405a533e80cd65c7f3d58a6cb12c8767338ed9dc322bbcdde1c9636de280b',
     'deploy/cloudflare/public/assets/mount-C4THOYMG.js':
-        '2cdba6f12501bc780d34ed554f1f57c635d28f836cad6596ab9d822289a7475d',
+        'a2c20230b549b1568be3bcd6112dfc48f059b01bef33eb1e0c5918a00fb51aa0',
     'deploy/cloudflare/public/assets/index-C1Bturuk.js':
-        '06da692b935eb94bd8bfb7b4158b0928998a576113a1c7a816dd9a5869a0b3c2',
+        '855ebb6feb043dd5a10a8d3237fcf2d232cf07e5e718957fba0286058e41a1bc',
     'deploy/cloudflare/public/assets/IBMPlexSans-Variable-DKYrB2Yq.woff2':
         'e978248b6b56da9e372975322a98dd9a51135d1b375e32ed6d5ca69f3aab792d',
     'deploy/cloudflare/package-lock.json':
@@ -998,7 +998,7 @@ PUBLIC_ARTIFACTS = {
     'deploy/cloudflare/licenses/aho-corasick-1.1.5-upstream-ae302a08427a66d9.txt':
         'ae302a08427a66d9b284a8f40e72035405a7a67daaa97b5fd0718e68754857b7',
     'deploy/cloudflare/DEPLOY.md':
-        'c529ceb04a6f1e8c5512c9ab08c1bf25586c99c4dd26df6db9f3223d746671a9',
+        'd3bf796f9a856ee6dc307201c094b3af536b0e70f77fff61853fc85837c5135d',
     'docs/process/review-log/2026-12/17/cloudflare-sync.md':
         '6133726fa227c156d7e8b58d10c6b0a97b33ef760ad225a4ea85bfb932c6279e',
     'tools/cloudflare-browser/run.mjs':

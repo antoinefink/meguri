@@ -37,7 +37,7 @@ function ingress(request) {
       request.url.endsWith('?') || url.search.length > 8192 || request.headers.has('content-encoding')) return false;
   // Workers combines duplicate singletons. Reject combined spellings before
   // conversion to a lowercase map. Cookie's session parser also rejects repeats.
-  for (const key of ['content-type','authorization','x-meguri-expected-account','sec-fetch-site','cookie','content-length']) {
+  for (const key of ['content-type','authorization','x-meguri-expected-account','sec-fetch-site','sec-fetch-mode','sec-fetch-dest','cookie','content-length']) {
     const value = request.headers.get(key);
     if (value !== null && (value.length > 8192 || (key !== 'cookie' && value.includes(',')) || /[\r\n\0]/.test(value))) return false;
   }
@@ -200,10 +200,15 @@ function allowed(path) {
 function descriptor(request) {
   const url = new URL(request.url), headers = {};
   for (const key of ['origin','cookie','content-type','authorization','x-meguri-expected-account',
-    'sec-fetch-site','mcp-protocol-version','mcp-method','mcp-name']) {
+    'sec-fetch-site','sec-fetch-mode','sec-fetch-dest','mcp-protocol-version','mcp-method','mcp-name']) {
     const value=request.headers.get(key);if(value!==null)headers[key]=value;
   }
   return JSON.stringify({method:request.method,path:url.pathname,query:url.search.slice(1),origin:url.origin,headers});
+}
+function admissionClosed(state) {
+  if (state.status!==200 || state.failed || state.kind!==0 || state.bytes.length!==1 ||
+      ![0,1].includes(state.bytes[0])) throw Error('admission unavailable');
+  return state.bytes[0]===1;
 }
 export function integrate(Base, wasm) {
   return class extends Base {
@@ -217,14 +222,17 @@ export function integrate(Base, wasm) {
       const runtime=new ServiceRuntime(wasm,this.store);
       // Replacement skips startup configuration. Commit ephemeral-ticket
       // retirement separately so a rejected first command cannot roll it back.
-      if (this.runtimeCreated && runtime.run(22,[],Date.now()).status!==200) throw Error('transfer cleanup unavailable');
+      if (this.runtimeCreated) {
+        // Closed installations stay untouched. Do not retain this engine: an
+        // eventual reopen must still retire tickets before accepting commands.
+        if (admissionClosed(runtime.run(19,[],Date.now()))) return runtime;
+        if (runtime.run(22,[],Date.now()).status!==200) throw Error('transfer cleanup unavailable');
+      }
       this.runtimeCreated=true;
       return this.worker=runtime;
     }
     closed() {
-      const state=this.run(19);
-      if (state.status!==200) throw Error('admission unavailable');
-      return state.bytes[0]===1;
+      return admissionClosed(this.run(19));
     }
     async initializeService() {
       if (this.closed()) return;

@@ -5,8 +5,12 @@ compatibility_date = "2026-12-10"
 workers_dev = true
 send_metrics = false
 
+[build]
+command = "node prepare-assets.mjs"
+watch_dir = ["public", "notices", "assets.json", "prepare-assets.mjs"]
+
 [assets]
-directory = "./public"
+directory = "./.wrangler-assets/public"
 binding = "ASSETS"
 run_worker_first = true
 html_handling = "none"

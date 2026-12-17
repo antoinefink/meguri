@@ -4,3 +4,5 @@ node_modules/
 !.gitignore
 !.dev.vars.example
 wrangler-out/
+
+.wrangler-assets/

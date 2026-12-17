@@ -5,12 +5,12 @@
       "sha256": "c791624488a32cc7e19ae92c75d87852fd1e4ec82e2bd64eb17ba0ede978e2c3"
     },
     ".gitignore": {
-      "bytes": 93,
-      "sha256": "8810a9f7f47054c586d24fae7bdc4fb12abceed9d023932c0076027b529d243d"
+      "bytes": 112,
+      "sha256": "077e38f2cc9d71669f3b8d5196a765607fe4daf47562b6f42ed8414eae977d26"
     },
     "DEPLOY.md": {
-      "bytes": 7833,
-      "sha256": "c529ceb04a6f1e8c5512c9ab08c1bf25586c99c4dd26df6db9f3223d746671a9"
+      "bytes": 9349,
+      "sha256": "d3bf796f9a856ee6dc307201c094b3af536b0e70f77fff61853fc85837c5135d"
     },
     "LICENSE": {
       "bytes": 1076,
@@ -602,7 +602,7 @@
     },
     "notices/engine-dependencies.txt": {
       "bytes": 44653,
-      "sha256": "f15450bdb017ea064b060ff6427c15150203c31007c58850c3ff06a02465f782"
+      "sha256": "ce121f6c00aa102e6e4b87e1e9ba40b50ebe88916144ae2f05ae9ac0f7acbc1e"
     },
     "notices/web-dependencies.txt": {
       "bytes": 381586,
@@ -624,6 +624,10 @@
       "bytes": 168,
       "sha256": "f02de035ccd0ba020a3afb8647db9e2bc4b7b427a519404ffd03f43cbd95050a"
     },
+    "prepare-assets.mjs": {
+      "bytes": 5709,
+      "sha256": "486497c8ac2217ffb263420439114ea8b5eae673d6b71e7503bd44e77764e9ef"
+    },
     "public/assets/IBMPlexSans-Variable-DKYrB2Yq.woff2": {
       "bytes": 230368,
       "sha256": "e978248b6b56da9e372975322a98dd9a51135d1b375e32ed6d5ca69f3aab792d"
@@ -641,12 +645,12 @@
       "sha256": "742e4ffc139cd94812762af5365279ed018ce2fd722606ad7a86037dfea2d66d"
     },
     "public/assets/index-C1Bturuk.js": {
-      "bytes": 17851,
-      "sha256": "06da692b935eb94bd8bfb7b4158b0928998a576113a1c7a816dd9a5869a0b3c2"
+      "bytes": 3077,
+      "sha256": "855ebb6feb043dd5a10a8d3237fcf2d232cf07e5e718957fba0286058e41a1bc"
     },
     "public/assets/mount-C4THOYMG.js": {
-      "bytes": 310659,
-      "sha256": "2cdba6f12501bc780d34ed554f1f57c635d28f836cad6596ab9d822289a7475d"
+      "bytes": 295885,
+      "sha256": "a2c20230b549b1568be3bcd6112dfc48f059b01bef33eb1e0c5918a00fb51aa0"
     },
     "public/assets/style-BWSO2yaZ.css": {
       "bytes": 26890,
@@ -661,8 +665,8 @@
       "sha256": "9203eafe540529e27b3c351e0f6bd49f1b0cdd64f20fd78cdd25321b9b5b537a"
     },
     "worker/engine.wasm": {
-      "bytes": 4659401,
-      "sha256": "a42c73c9329832e7abd3a317ef19d4a4a818da0a3cb30e7c99b4808cadf12799"
+      "bytes": 4659643,
+      "sha256": "b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36"
     },
     "worker/index.mjs": {
       "bytes": 17151,
@@ -673,8 +677,8 @@
       "sha256": "53298e9ac060425b579d98e955bd8b3e0e054fd7b990dd5c32d097946c82a63a"
     },
     "worker/service.mjs": {
-      "bytes": 19262,
-      "sha256": "7a0f2c990e23c07183ded9c17d69b6bd3d4a07aabdfe938d89bd4189d9c04e33"
+      "bytes": 19725,
+      "sha256": "eb4c21646d4e75f8b277fd68e27960a1f09633365e7a5c5ea9d7b0ba580c1693"
     },
     "worker/storage.mjs": {
       "bytes": 19577,
@@ -685,8 +689,8 @@
       "sha256": "cfc6c6bc95b8e8f23ba0d6d750205bb198319224da89bffa3b84958a9b95e616"
     },
     "wrangler.toml": {
-      "bytes": 596,
-      "sha256": "8e987853b4528b80103ec7f51139604529cc9affaea7a5928c66f5d71e8e3eb9"
+      "bytes": 729,
+      "sha256": "75d92ee8752a64f31c30b12793f2c4e4b566ba61c067340b73e3eff81be55249"
     }
   },
   "generator": {
@@ -694,19 +698,19 @@
     "sources": {
       "Cargo.lock": "a3d54e3b85a4f7fba02f53145bba940d2b84eda5afd5fab228b5a9fcc12b069d",
       "Cargo.toml": "689447212bf8a995a6954aa7cb3613e6fe602a15ae10f178e40f423eefdbd2f1",
-      "npm-tools.mjs": "953a8754586095776fd3522c55a30d4069f7eae80d13b399bc7989cc38eed284",
-      "src/lib.rs": "7053824f53ce52d8ecec779c7ad99d751835c60cc075b85903ea28aa09083a3f",
+      "npm-tools.mjs": "41520d8a73e369359ea232fe855d7d0cccd22f726a676cc47a8aa36ae374c45e",
+      "src/lib.rs": "e4ae0b71993f49d29fbb8f7dde485a2e79b7be1b7c4176f3db077e98d662c18b",
       "src/main.rs": "b3bfb93ffd6117bac2c05ead8fb019af0fd0157c3692e5b84ede9f108f38471b",
-      "verify.mjs": "850a3a91d7729a200d2171c32568e05b8751d25343f4767f23465246d56d6fd2"
+      "verify.mjs": "defd42545eac93f2bd95d33a6085cddac6f2fcf679eb2f985404bace9ad68e59"
     },
     "version": "0.1.0"
   },
   "mapping": {
-    "public": "MG sync-web-build dist",
+    "public": "MG sync-web-build dist; JS shared banner replaced by notice pointer",
     "worker/engine.wasm": "explicit reviewed Worker Wasm"
   },
   "schema": 1,
-  "source_revision": "9f421d28d70059819198c2dba5d1397105fe7501",
+  "source_revision": "44f3f1e81184c988241bac03eac04f9af95e424c",
   "tools": {
     "miniflare": "5.20261210.1",
     "wrangler": "4.175.0"
