@@ -4,6 +4,9 @@ import DesignSystem
 import Foundation
 import Stats
 import SwiftUI
+#if os(macOS)
+import CoreServices
+#endif
 
 /// Test-only launch hooks (KTD18, R1963, R1967), compiled into Debug and
 /// Profile builds only. `prepare` reads the `-Meguri…` launch arguments once,
@@ -44,14 +47,21 @@ enum TestHooks {
                 Task { @MainActor in
                     for _ in 0..<600 where collection.state != .ready { try? await Task.sleep(for: .milliseconds(100)) }
                     #if os(macOS)
-                    guard collection.state == .ready else { return }
+                    guard collection.state == .ready else {
+                        assertionFailure("Timed out waiting for the collection before sending Open Documents")
+                        return
+                    }
                     let files = NSAppleEventDescriptor.list()
                     files.insert(NSAppleEventDescriptor(fileURL: file), at: 1)
                     let event = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass),
                         eventID: AEEventID(kAEOpenDocuments), targetDescriptor: .currentProcess(),
                         returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
                     event.setParam(files, forKeyword: AEKeyword(keyDirectObject))
-                    _ = try event.sendEvent(options: .noReply, timeout: 0)
+                    do {
+                        _ = try event.sendEvent(options: .noReply, timeout: 1)
+                    } catch {
+                        assertionFailure("Failed to send Open Documents to this process: \(error)")
+                    }
                     #else
                     collection.intake.receive([file], host: .main, opened: true)
                     #endif

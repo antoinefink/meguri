@@ -47,13 +47,13 @@ final class MacDeckPreviewTests: XCTestCase {
         let window = app.windows.matching(identifier: "deckPreview.window").firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 30), app.debugDescription)
         let main = app.windows.matching(identifier: "main").firstMatch
-        XCTAssertTrue(main.waitForExistence(timeout: 10), "the main workspace stays open beside the preview: \(app.debugDescription)")
         XCTAssertFalse(element(app, "settings.deckImport.content").exists, "an opened file shows its preview first")
 
         // The overview comes first, with the file's facts.
         let overview = element(window, "deckPreview.overview")
         XCTAssertTrue(overview.waitForExistence(timeout: 30), window.debugDescription)
-        XCTAssertTrue(main.exists, "the main workspace remains open after the preview loads")
+        XCTAssertEqual(app.windows.matching(identifier: "main").count, 1, "exactly one main workspace remains open")
+        XCTAssertEqual(app.windows.matching(identifier: "deckPreview.window").count, 1, "exactly one preview opens")
         XCTAssertTrue(element(window, "deckPreview.fact.inCollection").exists)
         XCTAssertTrue(window.title.contains("shared-deck"), "title: \(window.title)")
         capture(window, "deck-preview-overview-\(appearance)")
