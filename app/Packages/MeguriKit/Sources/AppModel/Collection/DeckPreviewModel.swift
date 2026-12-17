@@ -118,7 +118,7 @@ public final class DeckPreviewModel: Identifiable {
         // A package's own scripts never start sound without the person (D5).
         card.requiresTapForPlay = true
         card.render = { [weak self] id in
-            guard let self, let reader else { throw BridgeError.unavailable(reason: "The preview is closed") }
+            guard let self, !closed, let reader else { throw BridgeError.unavailable(reason: "The preview is closed") }
             rendering += 1
             defer {
                 rendering -= 1
@@ -363,7 +363,7 @@ public final class DeckPreviewModel: Identifiable {
         await searching?.value
         await noteRead?.value
         // Every render still running ends first; a stopped decode returns at once.
-        if rendering > 0 { await withCheckedContinuation { renderWaiters.append($0) } }
+        while rendering > 0 { await withCheckedContinuation { renderWaiters.append($0) } }
         card.close()
         let resolver = self.resolver
         self.resolver = nil
