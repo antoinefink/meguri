@@ -766,7 +766,7 @@ pub(super) fn detect(b: &[u8]) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp_service::attachment_formats::{iso_box, m4a};
+    use super::super::fixtures::{iso_box, m4a};
 
     fn words(values: &[u32]) -> Vec<u8> {
         values.iter().flat_map(|v| v.to_be_bytes()).collect()
@@ -892,7 +892,7 @@ mod tests {
             assert_eq!(detect(&avif(1, &kinds, ipma.as_deref(), None)), None);
         }
         for brand in [b"heic", b"mif1"] {
-            assert!(detect(&crate::mcp_service::attachment_formats::heif(brand)).is_some(), "HEIC keeps its existing admission");
+            assert!(detect(&super::super::fixtures::heif(brand)).is_some(), "HEIC keeps its existing admission");
         }
     }
 
@@ -1233,7 +1233,7 @@ mod tests {
         let long = audio_table(&long, b"stsz", Some(&words(&[0, 2, count as u32])));
         let long = audio_table(&long, b"stsc", Some(&words(&[0, 1, 1, count as u32, 1])));
         let long = audio_table(&long, b"stts", Some(&words(&[0, 1, count as u32, 1])));
-        assert!(long.len() < crate::mcp_service::attachments::FILE_BYTES);
+        assert!(long.len() < super::super::super::FILE_BYTES);
         assert_eq!(detect(&long), Some("m4a"));
         // Many on-disk timing rows, like sizes and chunks, are bounded by bytes.
         let count = 70000;
@@ -1282,7 +1282,7 @@ mod tests {
         assert!(count > RECORDS);
         for (per_chunk, separate_runs) in [(count, false), (1, false), (1, true)] {
             let bytes = aac_like(count, per_chunk, separate_runs, false);
-            assert!(bytes.len() < crate::mcp_service::attachments::FILE_BYTES);
+            assert!(bytes.len() < super::super::super::FILE_BYTES);
             assert_eq!(detect(&bytes), Some("m4a"), "{per_chunk}, {separate_runs}");
             let mut overrun = bytes.clone();
             let last = overrun.windows(4).position(|v| v == b"stsz").unwrap() + 16 + (count - 1) * 4;

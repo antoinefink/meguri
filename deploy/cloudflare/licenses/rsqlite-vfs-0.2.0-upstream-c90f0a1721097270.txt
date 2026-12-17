@@ -1,0 +1,10 @@
+rsqlite-vfs 0.2.0
+
+Cargo.toml (authenticated licensing metadata; full selected terms referenced separately)
+
+{
+  "name": "rsqlite-vfs",
+  "version": "0.2.0",
+  "license": "MIT",
+  "authors": []
+}

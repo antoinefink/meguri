@@ -134,16 +134,16 @@
         "sha256": "c00aaf58b1f3b9b60336d526e5589bd571634180381f5da49dbe95f1898b2f34"
       },
       "src/app.tsx": {
-        "bytes": 15418,
-        "sha256": "fc843bc1734904e648346f4be62715fdce1dbb7be61bcbf5f7e95bfa5f62c2b0"
+        "bytes": 15621,
+        "sha256": "8652b65db8423ec8ffcdb4a56a0511483206a6f1b05a3ed5bbb8545d39e230cc"
       },
       "src/apple-touch-icon.png": {
         "bytes": 50588,
         "sha256": "99b018fd248f79257b07351374ba7b8799e4b81968486c389784990f26388b87"
       },
       "src/backup-storage.tsx": {
-        "bytes": 6254,
-        "sha256": "6664da5173982e73d520e7e5873e17b9b96f0e70283dde9f506f3f5341174389"
+        "bytes": 6770,
+        "sha256": "553f4ba1d0018f9563d268b2fc78fbe94d5ea2f6df51d1171059c9a82a3f4411"
       },
       "src/bootstrap.ts": {
         "bytes": 1111,
@@ -174,8 +174,8 @@
         "sha256": "742e4ffc139cd94812762af5365279ed018ce2fd722606ad7a86037dfea2d66d"
       },
       "src/forms.tsx": {
-        "bytes": 8876,
-        "sha256": "abef1bdecf89ce85548f905e008d2b1cdcb9de9a948ca4eb85b48a2e6bf307bb"
+        "bytes": 9055,
+        "sha256": "d9e1c358891a7ebc05c8e63399b027aade2f48a72077c670bf4c32d5f6c0b21e"
       },
       "src/mount.tsx": {
         "bytes": 222,
@@ -255,7 +255,7 @@
       },
       "upstream-records.json": {
         "bytes": 7364,
-        "sha256": "d2b24df32b0f2f168a749de53a64ca2e6fea206e88e905b4a4c0dd10a7ab51b3"
+        "sha256": "07fc684880272af0551e6ff2b66acd23142807eb9577ad7504e3c75542cb7356"
       },
       "vite.config.ts": {
         "bytes": 1520,

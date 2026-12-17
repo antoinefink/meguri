@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! SQL-to-public-model seam. No scheduler defaults or stock content enter it.
+#[path = "objects/preservation.rs"]
 pub(crate) mod preservation;
 
 use crate::{Result, collection::{model_adapter::blob, schema::invalid}};

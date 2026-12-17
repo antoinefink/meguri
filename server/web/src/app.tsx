@@ -59,6 +59,7 @@ export function App() {
   });
   const currentUrl = useRef(location.pathname + location.search);
   const [me, setMe] = useState<Me | null>(null), [setup, setSetup] = useState(false), [loading, setLoading] = useState(true);
+  const [deployment, setDeployment] = useState<"cloudflare" | undefined>();
   const [bootstrapError, setBootstrapError] = useState<OutcomeValue | null>(null), [notice, setNotice] = useState<OutcomeValue | null>(null);
   const [signingOut, setSigningOut] = useState(false), logoutBusy = useRef(false);
   const [identityVisit, setIdentityVisit] = useState(0);
@@ -80,12 +81,12 @@ export function App() {
     if (startup.current) return;
     startup.current = true; setLoading(true); setBootstrapError(null);
     try {
-      const status = await api<{ setup_required: boolean }>("/api/status");
+      const status = await api<{ setup_required: boolean; deployment?: "cloudflare" }>("/api/status");
       let identity: Me | null = null;
       try { identity = await api<Me>("/api/me"); }
       catch (caught) { if (asError(caught).status !== 401) throw caught; }
       if (!alive.current) return;
-      setSetup(status.setup_required); setMe(identity);
+      setSetup(status.setup_required); setDeployment(status.deployment); setMe(identity);
     } catch (caught) {
       if (alive.current) setBootstrapError({ error: true, text: errorMessage(asError(caught)) });
     } finally { startup.current = false; if (alive.current) setLoading(false); }
@@ -171,7 +172,7 @@ export function App() {
   else if (page.path === "/browse" && me) content = <Browse key={`${page.visit}:${me.id}`} accountId={me.id} sessionLoss={sessionLoss} refreshIdentity={() => setIdentityVisit(value => value + 1)} guardNavigation={guard => { navigationGuard.current = guard; }} />;
   else if (page.path === "/connection" && me) content = <Connection key={`${page.visit}:${me.id}`} me={me} sessionLoss={sessionLoss} refreshIdentity={() => setIdentityVisit(value => value + 1)} />;
   else if (page.path === "/login" && me) content = <Card className="auth-card"><CardHeader><CardTitle>Signed in as {me.username}</CardTitle></CardHeader><CardContent className="stack">{link(accountHomePath, "Open Collection")}<Button variant="outline" aria-disabled={signingOut} onClick={() => void logout()}>Sign out</Button></CardContent></Card>;
-  else if (["/login", "/setup", "/invite", "/reset", "/settings"].includes(page.path) && (!protectedPath(page.path) || me)) content = <CredentialsForm key={page.visit} mode={page.path.slice(1) as FormMode} token={page.token} clearToken={clearToken} onLogin={identity => { setMe(identity); go(accountHomePath, "Signed in.", true); }} onSuccess={message => { clearIdentity(); if (page.path === "/setup") setSetup(false); go("/login", message, true); }} onSessionLoss={sessionLoss} link={link} />;
+  else if (["/login", "/setup", "/invite", "/reset", "/settings"].includes(page.path) && (!protectedPath(page.path) || me)) content = <CredentialsForm key={page.visit} mode={page.path.slice(1) as FormMode} setupDeployment={page.path === "/setup" ? deployment : undefined} token={page.token} clearToken={clearToken} onLogin={identity => { setMe(identity); go(accountHomePath, "Signed in.", true); }} onSuccess={message => { clearIdentity(); if (page.path === "/setup") setSetup(false); go("/login", message, true); }} onSessionLoss={sessionLoss} link={link} />;
   else content = <p role="status">Opening account page…</p>;
   const links: [string, string][] = [["/collection", "Collection"], ["/browse", "Browse"], ["/connection", "Connection"], ["/settings", "Password"], ...(me?.role === "admin" ? [["/accounts", "Accounts"] as [string, string]] : [])];
   const accountIdentity = me && <>

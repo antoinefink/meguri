@@ -1,0 +1,80 @@
+name: Cloudflare Sync
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - '.github/workflows/meguri-sync-cloudflare.yml'
+      - 'server/cloudflare/**'
+      - 'server/src/**'
+      - 'server/web/**'
+      - 'core/crates/meguri-model/**'
+      - 'core/Cargo.toml'
+      - 'deploy/cloudflare/**'
+      - 'tools/cloudflare-*/**'
+      - 'tools/mg.d/*cloudflare*.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-sync-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  worker:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build, test and verify the standalone Worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The hosted helper owns bind-mounted outputs and checks each receipt
+          # against the job, arguments and clean checkout at GITHUB_SHA.
+          mg() {
+            local job="$1" run
+            .github/mg-step.sh "$job" "$@" >&2 || return 1
+            run=$(jq -er '.run_id | select(test("^[0-9]{8}T[0-9]{6}Z-[0-9]+$"))' \
+              "$RUNNER_TEMP/receipts/$job.json") || return 1
+            printf '%s/build/mg/%s/%s\n' "$GITHUB_WORKSPACE" "$job" "$run"
+          }
+          mg sync-cloudflare-image
+          mg sync-cloudflare-resolve --locked
+          git diff --exit-code -- server/cloudflare
+          mg sync-web-image
+          mg sync-web-deps --install
+          mg sync-web-browser-install
+          mg cloudflare-distribution rust-fetch
+          mg cloudflare-provider --selftest
+          mg cloudflare-provider --proxy-selftest
+          mg cloudflare-distribution selftest
+          mg sync-cloudflare-format
+          web=$(mg sync-web-build)
+          mg sync-cloudflare-test --web-run "${web}"
+          worker=$(mg sync-cloudflare-build)
+          notices=$(mg sync-cloudflare-notices --module "${worker}/engine.wasm")
+          args=(--wasm "${worker}/engine.wasm" --web-run "${web}"
+                --engine-notices "${notices}/dependency-notices.txt"
+                --engine-licenses "${notices}/licenses"
+                --module service.mjs --module operator.mjs)
+          package=$(mg cloudflare-distribution assemble "${args[@]}")
+          mg sync-cloudflare-browser --distribution-run "${package}"
+          changed=true
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            if git diff --quiet HEAD^1 HEAD -- deploy/cloudflare; then
+              changed=false
+            else
+              test "$?" -eq 1
+            fi
+          fi
+          if [[ "$changed" == true ]]; then
+            mg cloudflare-distribution check "${args[@]}" \
+              --source-revision "$(jq -er .source_revision deploy/cloudflare/provenance.json)" \
+              --package "$PWD/deploy/cloudflare"
+          fi

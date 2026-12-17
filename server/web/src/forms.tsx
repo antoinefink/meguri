@@ -16,10 +16,11 @@ const descriptions: Record<FormMode, string> = {
   reset: "Choose a new password for the account associated with this link. This does not enable a disabled account.",
   settings: "Replacing your password signs out every browser and native client using this account."
 };
-export function CredentialsForm({ mode, token, clearToken, onLogin, onSuccess, onSessionLoss, link, compactLoginCopy }: {
+export function CredentialsForm({ mode, token, clearToken, onLogin, onSuccess, onSessionLoss, link, compactLoginCopy, setupDeployment }: {
   mode: FormMode; token: string; clearToken: () => void; onLogin: (me: Me) => void;
   onSuccess: (message: string) => void; onSessionLoss: () => void; link: (path: string, label: string) => ReactNode;
   compactLoginCopy?: { description: ReactNode };
+  setupDeployment?: "cloudflare" | undefined;
 }) {
   const prefix = useId();
   const [username, setUsername] = useState("");
@@ -88,7 +89,7 @@ export function CredentialsForm({ mode, token, clearToken, onLogin, onSuccess, o
     <CardContent><form onSubmit={submit} noValidate aria-busy={busy}>
       <FieldGroup>
         <Outcome value={outcome} prefix={prefix} />
-        {mode === "setup" && <TextField {...inputProps("token")} label="One-time setup code" type="password" autoComplete="off" spellCheck={false} value={secret} onChange={e => { clearToken(); setManualToken(e.target.value); }} hint="Find the code in the server’s first-start console or Docker logs, or in the protected state/setup-token file." />}
+        {mode === "setup" && <TextField {...inputProps("token")} label="One-time setup code" type="password" autoComplete="off" spellCheck={false} value={secret} onChange={e => { clearToken(); setManualToken(e.target.value); }} hint={setupDeployment === "cloudflare" ? "Enter the SETUP_SECRET you saved when deploying this Worker to Cloudflare." : "Find the code in the server’s first-start console or Docker logs, or in the protected state/setup-token file."} />}
         {claim && mode !== "setup" && <p id={`${prefix}-token`} tabIndex={-1} className={errors.token ? "error" : "muted"}>{errors.token ?? (secret ? "Secure link received. It has been removed from the address bar." : "Open the original invitation or reset link to continue.")}</p>}
         {hasUsername && <TextField {...inputProps("username")} label="Username" autoComplete="username" autoCapitalize="none" spellCheck={false} value={username} onChange={e => setUsername(e.target.value)} {...(!compactLogin ? { hint: "3–64 letters, numbers, dots, underscores or hyphens." } : {})} />}
         {mode === "settings" && <TextField {...inputProps("current_password")} label="Current password" type="password" autoComplete="current-password" value={current} onChange={e => setCurrent(e.target.value)} />}

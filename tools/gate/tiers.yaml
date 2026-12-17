@@ -891,6 +891,17 @@ runs:
     user_step: device-run
 
 utilities:
+  - {job: cloudflare-distribution, why: "Manual Docker-only resolve, selftest, assemble and check with explicit reviewed artifacts; dedicated Cloudflare CI exercises this job"}
+  - {job: sync-cloudflare-image, why: "Manual tooling image preparation from this checkout's verified dev image"}
+  - {job: sync-cloudflare-resolve, why: "Explicit Cloudflare Cargo/npm lock generation or update and Docker dependency preparation; review both locks"}
+  - {job: sync-cloudflare-check, why: "Focused independent offline native and Wasm compilation diagnostics"}
+  - {job: sync-cloudflare-build, why: "Focused locked offline Worker Wasm production build"}
+  - {job: sync-cloudflare-rust-test, why: "Focused offline host-target Worker library tests without a Wasm or npm prerequisite"}
+  - {job: sync-cloudflare-test, why: "Focused isolated offline Worker library and synthetic workerd suites; no deployment or gate acceptance"}
+  - {job: sync-cloudflare-browser, why: "Manual offline browser proof requiring an explicit standalone distribution assembly and prepared locked browser dependencies; no deployment or gate acceptance"}
+  - {job: sync-cloudflare-format, why: "Optional Cloudflare Rust formatting only; shared native modules are excluded"}
+  - {job: sync-cloudflare-notices, why: "Manual offline Cloudflare dependency notice inventory; review generated evidence separately"}
+  - {job: cloudflare-provider, why: "Manual disposable Cloudflare provider verification; explicit admission and isolated Docker proxy self-tests; no gate or deployment acceptance"}
   - {job: meguri-native-route, why: "Explicit single leased-guest route/TLS/health diagnostic only; no app/T12, UI, account, bootstrap, review, Mobile, compatibility or gate credit"}
   - {job: sync-server-mobile-smoke, why: "Explicit temporary synthetic phone endpoint; no formal Mobile or compatibility credit"}
   - {job: sync-server-retained, why: "Explicit separate retained HTTP worker lock preparation/build; parent-owned final package and reviewed eight-case execution remain required"}

@@ -1,0 +1,5 @@
+# Keep aligned with .dockerignore: the build context is server/cloudflare.
+**
+!Dockerfile
+!.dockerignore
+!Dockerfile.dockerignore

@@ -1,0 +1,5 @@
+# Context is server/cloudflare; tooling builds must never send runtime sources.
+**
+!Dockerfile
+!.dockerignore
+!Dockerfile.dockerignore

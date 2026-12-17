@@ -430,7 +430,7 @@ impl Backend {
             let note=self.note_result(a.context(),&stored,&nt)?;
             let ids=siblings(c,id)?;
             let token=self.delete_confirmation(a.context(),&note.revision,&ids)?;
-            if !crate::crypto::same_digest(token.as_bytes(),input.confirmation.as_bytes()) || note.revision!=input.revision {return Err(conflict());}
+            if !crypto::same_digest(token.as_bytes(),input.confirmation.as_bytes()) || note.revision!=input.revision {return Err(conflict());}
             let stamps=write::Stamps::read(c,runtime.now_millis()?)?;
             for item in ids.iter().map(|s|input::id(s).map(|id|(id,0))).chain(std::iter::once(Ok((id,1)))) {
                 let (oid,kind)=item?;

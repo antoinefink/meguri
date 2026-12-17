@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: MIT
+[workspace]
+resolver = "3"
+members = ["."]
+
+[package]
+name = "meguri-sync-cloudflare"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+runtime-diagnostics = []
+
+[dependencies]
+meguri-model = { path = "../../core/crates/meguri-model", default-features = false }
+rusqlite = { version = "=0.41.1", features = ["bundled", "blob", "collation", "fallible_uint", "hooks", "limits"] }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["raw_value"] }
+zstd = { version = "=0.14.4", default-features = false }
+argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "password-hash"] }
+base64 = "=0.23.1"
+sha1 = { version = "=0.11.0", default-features = false }
+sha2 = { version = "=0.11.1", default-features = false }
+subtle = { version = "=2.6.1", default-features = false }
+regex = { version = "=1.11.2", default-features = false, features = ["std", "perf", "unicode"] }
+regex-syntax = { version = "=0.8.12", default-features = false, features = ["std", "unicode-case"] }
+unicase = { version = "=2.6.0", default-features = false }
+htmlescape = { version = "=0.3.1", default-features = false }
+unicode-normalization = "=0.1.24"
+flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
+crc32fast = "=1.5.0"
+zip = { version = "=9.0.5", default-features = false }
+time = { version = "=0.3.55", default-features = false, features = ["std", "formatting"] }
+
+rand = { version = "=0.9.4", default-features = false, features = ["std_rng"] }
+url = "=2.5.9"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { version = "=1.53.3", default-features = false, features = ["rt"] }
+rusqlite = { version = "=0.41.1", default-features = false, features = ["backup"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+libc = "=0.2.191"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true
+panic = "abort"
+codegen-units = 1
+
+# Local workerd evidence only; never copied to /out/engine.wasm.
+[profile.diagnostic]
+inherits = "release"
+debug = 1
+strip = false
+debug-assertions = true

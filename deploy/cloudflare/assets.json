@@ -1,0 +1,42 @@
+[
+  {
+    "path": "/index.html",
+    "sha256": "8aca963d6efd15c086a0539d0cc569da233164e5ffc1005194a9c39cf3f227a2",
+    "bytes": 713
+  },
+  {
+    "path": "/assets/IBMPlexSans-Variable-DKYrB2Yq.woff2",
+    "sha256": "e978248b6b56da9e372975322a98dd9a51135d1b375e32ed6d5ca69f3aab792d",
+    "bytes": 230368
+  },
+  {
+    "path": "/assets/apple-touch-icon-DmA78MkL.png",
+    "sha256": "99b018fd248f79257b07351374ba7b8799e4b81968486c389784990f26388b87",
+    "bytes": 50588
+  },
+  {
+    "path": "/assets/favicon-512-BF0nFGpb.png",
+    "sha256": "bce67ed2a7000451ec6d87fdff4730f482b9d8011408e4678e399076531a260c",
+    "bytes": 430567
+  },
+  {
+    "path": "/assets/favicon-64-Cnelrs1k.png",
+    "sha256": "742e4ffc139cd94812762af5365279ed018ce2fd722606ad7a86037dfea2d66d",
+    "bytes": 10081
+  },
+  {
+    "path": "/assets/index-C1Bturuk.js",
+    "sha256": "06da692b935eb94bd8bfb7b4158b0928998a576113a1c7a816dd9a5869a0b3c2",
+    "bytes": 17851
+  },
+  {
+    "path": "/assets/mount-C4THOYMG.js",
+    "sha256": "2cdba6f12501bc780d34ed554f1f57c635d28f836cad6596ab9d822289a7475d",
+    "bytes": 310659
+  },
+  {
+    "path": "/assets/style-BWSO2yaZ.css",
+    "sha256": "ae2405a533e80cd65c7f3d58a6cb12c8767338ed9dc322bbcdde1c9636de280b",
+    "bytes": 26890
+  }
+]

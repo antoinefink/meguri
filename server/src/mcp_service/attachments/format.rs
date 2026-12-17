@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: MIT
 //! Bounded structural recognition; media samples are never decoded or rewritten.
 //! Every walker is capped by both the 8 MiB caller limit and a record budget.
+#[path = "format/audio.rs"]
 mod audio;
+#[path = "format/images.rs"]
 mod images;
+#[path = "format/isobmff.rs"]
 mod isobmff;
+#[path = "format/pdf.rs"]
 mod pdf;
 #[cfg(test)]
+#[path = "format/tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "../../../tests/support/attachment_formats.rs"]
+mod fixtures;
 const RECORDS: usize = 65536;
 fn be16(b: &[u8]) -> u16 { u16::from_be_bytes(b[..2].try_into().unwrap()) }
 fn be32(b: &[u8]) -> u32 { u32::from_be_bytes(b[..4].try_into().unwrap()) }

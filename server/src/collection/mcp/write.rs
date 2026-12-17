@@ -198,7 +198,7 @@ impl Backend {
             let note=stored_note(c,id)?.ok_or_else(||Error::new("not_found"))?;
             let nt=notetype(c,note.mid)?;
             let current=self.revision(a.context(),&revision_state(note.state.clone(),&nt))?;
-            if !crate::crypto::same_digest(current.as_bytes(),input.revision.as_bytes()) { return Err(conflict()); }
+            if !crypto::same_digest(current.as_bytes(),input.revision.as_bytes()) { return Err(conflict()); }
             let fields=patch_fields(c,&nt,Some(&note.fields),input.fields.as_ref().unwrap_or(&Fields::default()),references)?;
             let (tags,registered)=edit_tags(c,&note.tags,input.add_tags.as_deref(),input.remove_tags.as_deref())?;
             if fields==note.fields && tags==note.tags { return Ok(WriteResult { note_id:id.to_string(),revision:current }); }

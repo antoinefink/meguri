@@ -1,0 +1,718 @@
+{
+  "files": {
+    ".dev.vars.example": {
+      "bytes": 171,
+      "sha256": "c791624488a32cc7e19ae92c75d87852fd1e4ec82e2bd64eb17ba0ede978e2c3"
+    },
+    ".gitignore": {
+      "bytes": 112,
+      "sha256": "077e38f2cc9d71669f3b8d5196a765607fe4daf47562b6f42ed8414eae977d26"
+    },
+    "DEPLOY.md": {
+      "bytes": 9349,
+      "sha256": "d3bf796f9a856ee6dc307201c094b3af536b0e70f77fff61853fc85837c5135d"
+    },
+    "LICENSE": {
+      "bytes": 1076,
+      "sha256": "69a460b3387fadfb592adc582b2e85a4171c2a49969b8cfcb5f0f888ba1796b2"
+    },
+    "assets.json": {
+      "bytes": 1242,
+      "sha256": "2c0debaecbce8073dc0a6ba170a0106a47fb9fbdcb55da3c301e80fc52bab573"
+    },
+    "licenses/aho-corasick-1.1.5-upstream-ae302a08427a66d9.txt": {
+      "bytes": 2711,
+      "sha256": "ae302a08427a66d9b284a8f40e72035405a7a67daaa97b5fd0718e68754857b7"
+    },
+    "licenses/argon2-0.6.0-upstream-aa3104a065af1322.txt": {
+      "bytes": 12194,
+      "sha256": "aa3104a065af1322a458b92766ed71c893538858d02f0acd32d8c47410077bea"
+    },
+    "licenses/base64-0.23.1-upstream-48b1f8183ca10ddf.txt": {
+      "bytes": 12222,
+      "sha256": "48b1f8183ca10ddf31a6b9d8e9b0662f00ed19c6c5c033ee896217b3d17b2df4"
+    },
+    "licenses/base64ct-1.8.3-upstream-dced1ebe6e0a5c99.txt": {
+      "bytes": 12264,
+      "sha256": "dced1ebe6e0a5c993cf13a1d057eda2b5e3a5ac3c91801df77005a9f0b34601d"
+    },
+    "licenses/bitflags-2.13.2-upstream-b4ce7447f01d5e7a.txt": {
+      "bytes": 12193,
+      "sha256": "b4ce7447f01d5e7a61b42709fcd0cbd6be1e349249aa31a22bd797f51598ffff"
+    },
+    "licenses/blake2-0.11.0-upstream-500b397cc3149f41.txt": {
+      "bytes": 12293,
+      "sha256": "500b397cc3149f41153e57518be0d3b2aa719d1eeb3475efe0b2eb7f3d2a6f23"
+    },
+    "licenses/block-buffer-0.12.2-upstream-d55ae3ea5a112388.txt": {
+      "bytes": 12208,
+      "sha256": "d55ae3ea5a112388ce6e1233e5710060d091c12e692b9805cdc6db60a836dfb9"
+    },
+    "licenses/cc-1.14.0-upstream-087e4855a1dea59b.txt": {
+      "bytes": 12130,
+      "sha256": "087e4855a1dea59b0568a79c752896dfa03924d1447164277ab51e59e5a1ad66"
+    },
+    "licenses/cfg-if-1.0.5-upstream-4886eb8541360b12.txt": {
+      "bytes": 12183,
+      "sha256": "4886eb8541360b125cf7a2a2513d0efa3cf3f34c4dbcf49eb51a20a6136d24c7"
+    },
+    "licenses/cmov-0.5.4-upstream-52ebcd20485f02b5.txt": {
+      "bytes": 12699,
+      "sha256": "52ebcd20485f02b519087d38c44c04ca2f1e5ec1dced2567a0e84cd034772555"
+    },
+    "licenses/crc32fast-1.5.0-upstream-becfd0e495e0d5bc.txt": {
+      "bytes": 12776,
+      "sha256": "becfd0e495e0d5bc81456ca5b43dc5b0490a53dee60af6ded1d31edd62d0f71e"
+    },
+    "licenses/crypto-common-0.2.2-upstream-11ced2fcd83a2575.txt": {
+      "bytes": 12196,
+      "sha256": "11ced2fcd83a257510014dc89f65e50d0674b55c13db08d55ffe7d40f298e1c1"
+    },
+    "licenses/ctutils-0.4.9-upstream-28f6e2ab4847883f.txt": {
+      "bytes": 12705,
+      "sha256": "28f6e2ab4847883f43811e1dbdb59572b37e83251f401e0151f81cd9da20fe08"
+    },
+    "licenses/deranged-0.5.9-upstream-b70ac37dbb9c0bf7.txt": {
+      "bytes": 12688,
+      "sha256": "b70ac37dbb9c0bf7a2b9620ee87427bafd7de88292ee16190023c18de94c0489"
+    },
+    "licenses/digest-0.11.3-upstream-cc49a47898425345.txt": {
+      "bytes": 12217,
+      "sha256": "cc49a47898425345f70eba3a88d08787d3d03acef463fc49489a32ddcae6716e"
+    },
+    "licenses/displaydoc-0.2.7-upstream-fb1e95d4428bd9b1.txt": {
+      "bytes": 12148,
+      "sha256": "fb1e95d4428bd9b1fe2bd99b41492c4482a01d9ed2f435f2af4c4c0b3ec6e00a"
+    },
+    "licenses/equivalent-1.0.3-upstream-9ad569d008227295.txt": {
+      "bytes": 12136,
+      "sha256": "9ad569d008227295290e8fb6022e5b94e30639ec4d97110da29f029b31bcc1e9"
+    },
+    "licenses/fallible-iterator-0.3.0-upstream-7ab037ee70e6cbee.txt": {
+      "bytes": 12732,
+      "sha256": "7ab037ee70e6cbee9f8d16def066ae3f719d7446adbd3c19474d61f4616b3815"
+    },
+    "licenses/fallible-streaming-iterator-0.1.9-upstream-4894bbeefa6e25cd.txt": {
+      "bytes": 12760,
+      "sha256": "4894bbeefa6e25cd702f1c48e0ec05aaba72a74451bf73abc95ac6318831b40c"
+    },
+    "licenses/fastrand-2.5.0-upstream-1043cb0991f754f7.txt": {
+      "bytes": 12152,
+      "sha256": "1043cb0991f754f77aa5ba01ff06171169712e9c9f2e7a3d0849750e61ed0329"
+    },
+    "licenses/find-msvc-tools-0.1.18-upstream-38d927b4dd3534d9.txt": {
+      "bytes": 12156,
+      "sha256": "38d927b4dd3534d98eb111eccaedd127e4db799a17f408868d1f940ccc86cc4b"
+    },
+    "licenses/flate2-1.1.11-upstream-4130fe4c951e0e77.txt": {
+      "bytes": 12235,
+      "sha256": "4130fe4c951e0e7732f2e86351864d9f8b75600170ef592bd4f4336525d327ea"
+    },
+    "licenses/foldhash-0.2.0-upstream-5f38883df352dfe1.txt": {
+      "bytes": 1103,
+      "sha256": "5f38883df352dfe16ea431e13eae782e97637a800dcda90ff05062dede4d5774"
+    },
+    "licenses/form_urlencoded-1.2.3-upstream-69396da219becb0e.txt": {
+      "bytes": 12202,
+      "sha256": "69396da219becb0e4bf049bad826d948ff04eb32c0f784e8f01dac39ec50631f"
+    },
+    "licenses/hashbrown-0.17.2-upstream-01c3682bc5eaaaa2.txt": {
+      "bytes": 12147,
+      "sha256": "01c3682bc5eaaaa2a623838f55da34235be395a46d37c66be8accea7b9c1559d"
+    },
+    "licenses/hashlink-0.12.3-upstream-5534a594abe79216.txt": {
+      "bytes": 12220,
+      "sha256": "5534a594abe79216164fba0b99e794528b0af625ed8e1bd3e01c8c06623d2346"
+    },
+    "licenses/htmlescape-0.3.1-upstream-2733b188a143f4ce.txt": {
+      "bytes": 262,
+      "sha256": "2733b188a143f4cecb8bc8323bed28f2e314258338a7a752d7b1020c8416e829"
+    },
+    "licenses/hybrid-array-0.4.16-upstream-b7699580a5b8ec9e.txt": {
+      "bytes": 12208,
+      "sha256": "b7699580a5b8ec9ef991c3352e351a609ffe5ef382261d4b3f1ac59a8e045470"
+    },
+    "licenses/icu_collections-2.4.0-upstream-4ab0c4a1b68a385e.txt": {
+      "bytes": 2455,
+      "sha256": "4ab0c4a1b68a385e3eb18711e3d2802efc4601407512b9ffdbd3c8013daf80e9"
+    },
+    "licenses/icu_locale_core-2.4.0-upstream-5bb80567c78bbb31.txt": {
+      "bytes": 2455,
+      "sha256": "5bb80567c78bbb31cfdf0b1c67b65ccdd1f06aa36fe4b9b6ed974cb178637630"
+    },
+    "licenses/icu_normalizer-2.4.0-upstream-49016f709b60a667.txt": {
+      "bytes": 2453,
+      "sha256": "49016f709b60a6671e87ad2a64e7d614837927c79050bd2a935d39d60ed2218a"
+    },
+    "licenses/icu_normalizer_data-2.4.0-upstream-5cf470b784c2ab50.txt": {
+      "bytes": 2463,
+      "sha256": "5cf470b784c2ab5086658f96bee4ec24522e5bf0d6e32deb954b8206fb598eeb"
+    },
+    "licenses/icu_properties-2.4.0-upstream-3c953158d2a13b83.txt": {
+      "bytes": 2453,
+      "sha256": "3c953158d2a13b833a5a603e7623dda82e182675efb88094c760f7b1614b8187"
+    },
+    "licenses/icu_properties_data-2.4.0-upstream-d6e6649a7fc2ee2c.txt": {
+      "bytes": 2463,
+      "sha256": "d6e6649a7fc2ee2c299d6e6494f4e895e494d71d3ec60020eb857024c98ba0d5"
+    },
+    "licenses/icu_provider-2.4.0-upstream-88b370f700531c28.txt": {
+      "bytes": 2449,
+      "sha256": "88b370f700531c282603f88aaaf021271506facc88107a1d25e6caa1eaec2db3"
+    },
+    "licenses/idna-1.1.0-upstream-ee21dd9acc0e972d.txt": {
+      "bytes": 12180,
+      "sha256": "ee21dd9acc0e972d8da3b7f2f5b14fce51195ba7b9b0daa4e4e1e00c3025835a"
+    },
+    "licenses/idna_adapter-1.2.2-upstream-864e2dc62e775850.txt": {
+      "bytes": 12186,
+      "sha256": "864e2dc62e7758504cb8451c691bfd07e2a3e9efc208e93a153572f3986970a2"
+    },
+    "licenses/indexmap-2.15.0-upstream-227a90501eac737b.txt": {
+      "bytes": 12134,
+      "sha256": "227a90501eac737b20fd19b4587ebc102ff1db97214c1f19649788f0060615b3"
+    },
+    "licenses/itoa-1.0.19-upstream-18f663f6589aeeda.txt": {
+      "bytes": 11018,
+      "sha256": "18f663f6589aeedabcc60e41bcdfefdd21edc8157db06deb594466878ca40606"
+    },
+    "licenses/jobserver-0.1.36-upstream-dbccc023d6acd51b.txt": {
+      "bytes": 12191,
+      "sha256": "dbccc023d6acd51b50bb71132f719b3fa91193c390fe423b5dc7896ac3e01a27"
+    },
+    "licenses/libc-0.2.191-upstream-16be1991de84b319.txt": {
+      "bytes": 11021,
+      "sha256": "16be1991de84b31962565aeb23f1a249acebc6d99a336230e9a960e5f4730078"
+    },
+    "licenses/libsqlite3-sys-0.39.1-upstream-925f93f973b52ee9.txt": {
+      "bytes": 2836,
+      "sha256": "925f93f973b52ee9d601fbd357a897869c50b0d786d5f2f5c64f5042364f8c75"
+    },
+    "licenses/litemap-0.8.3-upstream-a3fb31a9ba5c59cf.txt": {
+      "bytes": 2439,
+      "sha256": "a3fb31a9ba5c59cf235eba0a0d5e15315425071d18e0f9650e4f48137971001b"
+    },
+    "licenses/meguri-MIT-69a460b3387fadfb.txt": {
+      "bytes": 1076,
+      "sha256": "69a460b3387fadfb592adc582b2e85a4171c2a49969b8cfcb5f0f888ba1796b2"
+    },
+    "licenses/memchr-2.8.4-upstream-2460866c57949dc5.txt": {
+      "bytes": 2712,
+      "sha256": "2460866c57949dc5da5499e7a1c3e4b81303942fbf6fe6783d6307925d1bd4cc"
+    },
+    "licenses/num-conv-0.2.2-upstream-f7aa1cb883187bf5.txt": {
+      "bytes": 11501,
+      "sha256": "f7aa1cb883187bf5d5829822437ec4dae5fb145b49ebe40f5aa7c1fb73239147"
+    },
+    "licenses/once_cell-1.21.4-upstream-e4e902b9afba4167.txt": {
+      "bytes": 12161,
+      "sha256": "e4e902b9afba4167c32c1db5fb7b986a1c6ec022bf2ac7a520b8b074bc90f3d8"
+    },
+    "licenses/password-hash-0.6.1-upstream-66ea2672181d4d53.txt": {
+      "bytes": 12196,
+      "sha256": "66ea2672181d4d532ff388436ac1d382762627de7c552e5c3cab0734317f6483"
+    },
+    "licenses/percent-encoding-2.3.2-upstream-b67b4700c0922375.txt": {
+      "bytes": 12204,
+      "sha256": "b67b4700c0922375a65e5b124c9b6c73c9584adc9ebc4eaed5ef6896fe74a26b"
+    },
+    "licenses/phc-0.6.1-upstream-8b460d050ba8b969.txt": {
+      "bytes": 12188,
+      "sha256": "8b460d050ba8b9693967fa2799e7dcf56b5425b1547be092a2f89b0e255fc263"
+    },
+    "licenses/pkg-config-0.3.34-upstream-fc9df2f091b27d59.txt": {
+      "bytes": 12193,
+      "sha256": "fc9df2f091b27d5954404f3031986f4d4e9b359c1ba0ab7012f0878a08cf9510"
+    },
+    "licenses/potential_utf-0.1.6-upstream-1ffbdc1409b90f6c.txt": {
+      "bytes": 2451,
+      "sha256": "1ffbdc1409b90f6ceffec0949dc135856667b7a99e8da6048109ff3d99827a23"
+    },
+    "licenses/powerfmt-0.2.1-upstream-86c16862e0077bb0.txt": {
+      "bytes": 12688,
+      "sha256": "86c16862e0077bb0ae22225da88d53c7d35373943d4a48987b1b986b8a4db046"
+    },
+    "licenses/ppv-lite86-0.2.21-upstream-b0e852c904d853d3.txt": {
+      "bytes": 12214,
+      "sha256": "b0e852c904d853d35aaf9482c609705eb8b5eb50bbc526f79c6cebf250b70e74"
+    },
+    "licenses/proc-macro2-1.0.107-upstream-bfda50386e09f0e8.txt": {
+      "bytes": 11079,
+      "sha256": "bfda50386e09f0e84d42e401595fd9608379c4e7fa30b79d756ded8f70f46331"
+    },
+    "licenses/quote-1.0.47-upstream-4f062946bbeda8b0.txt": {
+      "bytes": 11020,
+      "sha256": "4f062946bbeda8b06bcc3e89f5692944b8a9442f2710a40386869d5518023170"
+    },
+    "licenses/rand-0.9.4-upstream-62242b77d628486e.txt": {
+      "bytes": 11723,
+      "sha256": "62242b77d628486e198372e699c0190d11df64924160f6a6e8015bd92d373843"
+    },
+    "licenses/rand_chacha-0.9.0-upstream-dffb49de4744ae2b.txt": {
+      "bytes": 11777,
+      "sha256": "dffb49de4744ae2b69e46da5b453523f71979b4b2304169e37b96c9a8e8570c1"
+    },
+    "licenses/rand_core-0.9.5-upstream-41c3d6452a1fa86f.txt": {
+      "bytes": 12291,
+      "sha256": "41c3d6452a1fa86f806923bfb616a8f69603f3adfd0b47fe4a5dec561268a245"
+    },
+    "licenses/regex-1.11.2-upstream-35a8f258b667d788.txt": {
+      "bytes": 12229,
+      "sha256": "35a8f258b667d788f8891b8be00ee6d8d6207b5de219718ec15a037a87f622b0"
+    },
+    "licenses/regex-automata-0.4.19-upstream-5b8c06efdb58f89d.txt": {
+      "bytes": 12247,
+      "sha256": "5b8c06efdb58f89dcabbdb900ef1776c04481a1d88b1739bc755c21dbc9b85f1"
+    },
+    "licenses/regex-syntax-0.8.12-upstream-be097ac9a682a697.txt": {
+      "bytes": 15128,
+      "sha256": "be097ac9a682a697c1f61225f432d6a36e74dbf421ea26140f6afc4193482185"
+    },
+    "licenses/rsqlite-vfs-0.2.0-upstream-c90f0a1721097270.txt": {
+      "bytes": 195,
+      "sha256": "c90f0a1721097270622d1957589d8855d6b0ad0ac6dffef27a894d907c14e022"
+    },
+    "licenses/rusqlite-0.41.1-upstream-1d65f18fbe36b1f5.txt": {
+      "bytes": 1302,
+      "sha256": "1d65f18fbe36b1f5a44e7cd1ca6cb05e12bef2d6cedd0325a9dd6aa8484efb40"
+    },
+    "licenses/rust-Apache-2.0.txt-074e6e32c86a4c0e.txt": {
+      "bytes": 10280,
+      "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+    },
+    "licenses/rust-COPYRIGHT-library.html-e9648db5964c1bbb.txt": {
+      "bytes": 1445162,
+      "sha256": "e9648db5964c1bbb66b6a613de6be1170e1713712e3ce8ce6385042e265b51e0"
+    },
+    "licenses/rust-MIT.txt-b85dcd3e453d0598.txt": {
+      "bytes": 1078,
+      "sha256": "b85dcd3e453d05982552c52b5fc9e0bdd6d23c6f8e844b984a88af32570b0cc0"
+    },
+    "licenses/ryu-1.0.23-upstream-a9ec8bf6dd5d729d.txt": {
+      "bytes": 11337,
+      "sha256": "a9ec8bf6dd5d729d49f16f0ca1fd3f8fe42873eb92d8f19ca87ae979a8bac5cd"
+    },
+    "licenses/serde-1.0.228-upstream-1bbb809ede859b0f.txt": {
+      "bytes": 11073,
+      "sha256": "1bbb809ede859b0f32fa98ea6ac474a41f46f1470226601076972f4d8adfb209"
+    },
+    "licenses/serde_core-1.0.228-upstream-74b20132a59fb498.txt": {
+      "bytes": 11083,
+      "sha256": "74b20132a59fb4981bf26fad021301c271adac35ca1a7890e196f39cd9e87570"
+    },
+    "licenses/serde_derive-1.0.228-upstream-dc5f508572bab0ba.txt": {
+      "bytes": 11087,
+      "sha256": "dc5f508572bab0ba2e06e7451156afc5a3c9c159826195402b78cd05245ba0d7"
+    },
+    "licenses/serde_json-1.0.157-upstream-d95305e72ccc1848.txt": {
+      "bytes": 10990,
+      "sha256": "d95305e72ccc184881029b39aa611df0a2267403eba257b03e5ecda55d8b7a89"
+    },
+    "licenses/sha1-0.11.0-upstream-e76bd4180738621c.txt": {
+      "bytes": 12306,
+      "sha256": "e76bd4180738621cef23fa9234729fcabb09d33490aee541827c8c52e5a5e840"
+    },
+    "licenses/sha2-0.11.1-upstream-d77e47ab58b6b8f9.txt": {
+      "bytes": 12306,
+      "sha256": "d77e47ab58b6b8f9f7935c0903e5f5ce7b8e0ce57761bc3fda0bd2f0ec9b4e8f"
+    },
+    "licenses/shlex-2.0.1-upstream-49a386462b046706.txt": {
+      "bytes": 2128,
+      "sha256": "49a386462b0467068d328ea30600e4f371a755722d4c660fcfd30ae1445e8440"
+    },
+    "licenses/smallvec-1.16.6-upstream-7eb2b4bf2acacd07.txt": {
+      "bytes": 12195,
+      "sha256": "7eb2b4bf2acacd073b50da43f873c839f99b6b33e051ef2fed4be7c9ef88caba"
+    },
+    "licenses/spdx-Apache-2.0-0218327e7a480793.txt": {
+      "bytes": 10854,
+      "sha256": "0218327e7a480793ffdd4eb792379a9709e5c135c7ba267f709d6f6d4d70af0a"
+    },
+    "licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt": {
+      "bytes": 10280,
+      "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+    },
+    "licenses/spdx-Apache-2.0-155420c6403d4e0f.txt": {
+      "bytes": 11349,
+      "sha256": "155420c6403d4e0fca34105e3c03fdd6939b64c393c7ec6f95f5b72c5474eab0"
+    },
+    "licenses/spdx-Apache-2.0-516b24e051bf5630.txt": {
+      "bytes": 10835,
+      "sha256": "516b24e051bf5630880ebbd55c40a25ce9552ebaf8970a53e8976eb70e522406"
+    },
+    "licenses/spdx-Apache-2.0-6df43f6f4b5d4587.txt": {
+      "bytes": 10282,
+      "sha256": "6df43f6f4b5d4587f3d8d71e45532c688fd168afa5fe89d571cb32fa09c4ef51"
+    },
+    "licenses/spdx-Apache-2.0-9d185ac6703c4b04.txt": {
+      "bytes": 11350,
+      "sha256": "9d185ac6703c4b0453974c0d85e9eee43e6941009296bb1f5eb0b54e2329e9f3"
+    },
+    "licenses/spdx-Apache-2.0-a60eea8175145316.txt": {
+      "bytes": 10847,
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    "licenses/spdx-Apache-2.0-a9040321c3712d8f.txt": {
+      "bytes": 10849,
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+    },
+    "licenses/spdx-Apache-2.0-c144680885b29e47.txt": {
+      "bytes": 10849,
+      "sha256": "c144680885b29e4719e2a51f0aab5439a1e02d980692b5aaf086cae12727f28b"
+    },
+    "licenses/spdx-Apache-2.0-c6596eb7be8581c1.txt": {
+      "bytes": 11358,
+      "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+    },
+    "licenses/spdx-Apache-2.0-cfc7749b96f63bd3.txt": {
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "licenses/spdx-Apache-2.0-edd65bdd88957a20.txt": {
+      "bytes": 11349,
+      "sha256": "edd65bdd88957a205c47d53fa499eed8865a70320f0f03f6391668cb304ea376"
+    },
+    "licenses/spdx-BSD-2-Clause-982cd76c8a6b5c59.txt": {
+      "bytes": 1401,
+      "sha256": "982cd76c8a6b5c597aa999be672c4f16b953eb6d074fe29c0a931d7aae2c8fc2"
+    },
+    "licenses/spdx-BSD-3-Clause-7055266497633c90.txt": {
+      "bytes": 1549,
+      "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8"
+    },
+    "licenses/spdx-BSD-3-Clause-bf7017a73a95ea63.txt": {
+      "bytes": 1614,
+      "sha256": "bf7017a73a95ea63bf3716b13ec2bcd79c92942356e3408c6fb66332bad6d977"
+    },
+    "licenses/spdx-BSD-3-Clause-ce4868c8e4ebe47a.txt": {
+      "bytes": 1501,
+      "sha256": "ce4868c8e4ebe47a7d4b3c93dbf6b802033e5ae2fa7638098173f80836daac60"
+    },
+    "licenses/spdx-BSD-3-Clause-d1fc1bc0d155df60.txt": {
+      "bytes": 1582,
+      "sha256": "d1fc1bc0d155df60b2e7705b6b2ae02a05c96f948e1cec6e2fb86360b09f346b"
+    },
+    "licenses/spdx-MIT-016d20f335060a70.txt": {
+      "bytes": 1082,
+      "sha256": "016d20f335060a70e79d9fcf8dfaa6201114d65d592211f4bdfb8ae9ca2bc1dc"
+    },
+    "licenses/spdx-MIT-0f96a83840e146e4.txt": {
+      "bytes": 1081,
+      "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+    },
+    "licenses/spdx-MIT-219920e865eee70b.txt": {
+      "bytes": 1052,
+      "sha256": "219920e865eee70b7dcfc948a86b099e7f4fe2de01bcca2ca9a20c0a033f2b59"
+    },
+    "licenses/spdx-MIT-23f18e03dc49df91.txt": {
+      "bytes": 1023,
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "licenses/spdx-MIT-2537228d9a1b44a5.txt": {
+      "bytes": 1057,
+      "sha256": "2537228d9a1b44a5dc595241349cae7090b326c8de165aaf89bfddef4a00d0fc"
+    },
+    "licenses/spdx-MIT-58545fed1565e42d.txt": {
+      "bytes": 1085,
+      "sha256": "58545fed1565e42d687aecec6897d35c6d37ccb71479a137c0deb2203e125c79"
+    },
+    "licenses/spdx-MIT-b05785f9f18e6716.txt": {
+      "bytes": 1078,
+      "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+    },
+    "licenses/spdx-MIT-c10c1f2733754647.txt": {
+      "bytes": 1067,
+      "sha256": "c10c1f27337546471e5f7e4e97fdd398b35b9d4e126115dcd22de8d8e65abf6f"
+    },
+    "licenses/spdx-MIT-e1c1975c3474cce3.txt": {
+      "bytes": 1061,
+      "sha256": "e1c1975c3474cce31722836f101a40ffaf1cc784e4d2f38ce3e77b9712934e78"
+    },
+    "licenses/spdx-Unicode-3.0-f367c1b8e1aa2624.txt": {
+      "bytes": 2195,
+      "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    },
+    "licenses/spdx-Unicode-3.0-f7db81051789b729.txt": {
+      "bytes": 1995,
+      "sha256": "f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1"
+    },
+    "licenses/spdx-Zlib-b1181a40b2a7b25c.txt": {
+      "bytes": 856,
+      "sha256": "b1181a40b2a7b25cf66fd01481713bc1005df082c53ef73e851e55071b102744"
+    },
+    "licenses/spdx-Zlib-e72111c52b7d96eb.txt": {
+      "bytes": 856,
+      "sha256": "e72111c52b7d96ebe25348dee19f0744f444d3c95ae6b1ecb6ccaecc5bce05ba"
+    },
+    "licenses/sqlite-wasm-rs-0.6.3-upstream-4d65cb59bf82805b.txt": {
+      "bytes": 1302,
+      "sha256": "4d65cb59bf82805b04b8f2d05b68f3d5bbf6073cfa9a29ab68b2eccc8d16892e"
+    },
+    "licenses/stable_deref_trait-1.2.1-upstream-413ab99d5bb2f09b.txt": {
+      "bytes": 12208,
+      "sha256": "413ab99d5bb2f09b2ce50d49c12cb43eb2d2704cb00f7a6c08685e8514c038d2"
+    },
+    "licenses/subtle-2.6.1-upstream-c3f1ba03d5168a95.txt": {
+      "bytes": 1891,
+      "sha256": "c3f1ba03d5168a95a4bee9888cc61150a110c16376d77f48436261e4c1098367"
+    },
+    "licenses/syn-2.0.119-upstream-bfae99c3407da3d1.txt": {
+      "bytes": 11018,
+      "sha256": "bfae99c3407da3d1d08fcb900cd91c7cb6fdc846485ca013a75663da4cf75afa"
+    },
+    "licenses/syn-3.0.10-upstream-d6388e921dc23b47.txt": {
+      "bytes": 11016,
+      "sha256": "d6388e921dc23b471ab898c55155aa893fe0c5f3141e6e75a5eca2775d43d238"
+    },
+    "licenses/synstructure-0.14.0-upstream-82d2be9a37be585d.txt": {
+      "bytes": 1307,
+      "sha256": "82d2be9a37be585d653f39883ffa25bbff81e5c534212b21ae9fc1004cb10c1b"
+    },
+    "licenses/tempfile-3.27.0-upstream-ea21842886fca02e.txt": {
+      "bytes": 12307,
+      "sha256": "ea21842886fca02ef4a53a9aeb59c846fd15af004b229a805e6e1532720b51cf"
+    },
+    "licenses/thiserror-2.0.21-upstream-aad5070063cec0f5.txt": {
+      "bytes": 11028,
+      "sha256": "aad5070063cec0f5eaac61df898297a4bee5f58a554aab986d610864dd3a7dff"
+    },
+    "licenses/thiserror-impl-2.0.21-upstream-c9821a48078b1072.txt": {
+      "bytes": 11038,
+      "sha256": "c9821a48078b10723137bbf6db8f2de8e80c24b666d94720113728005cc49f4e"
+    },
+    "licenses/time-0.3.55-upstream-5b8f62285c3017f3.txt": {
+      "bytes": 11533,
+      "sha256": "5b8f62285c3017f37e0cd8c02d8231b7c06ed5e795c2a13cac2c85ed08fe92a2"
+    },
+    "licenses/time-core-0.1.9-upstream-e74ca4e6e56af9ca.txt": {
+      "bytes": 11541,
+      "sha256": "e74ca4e6e56af9caae26609a368b1e21592db0db84490cdab64f84017b11ab85"
+    },
+    "licenses/time-macros-0.2.32-upstream-e5ec5208e38669c9.txt": {
+      "bytes": 11547,
+      "sha256": "e5ec5208e38669c93aac99492d6912ca1363672698ba6dbd3b5f95c8a538b065"
+    },
+    "licenses/tinystr-0.8.5-upstream-fde3f4b356b5ede2.txt": {
+      "bytes": 2439,
+      "sha256": "fde3f4b356b5ede2dc32be7563b39fe51f87faca8a4ca0e3a8d34d3d7ebfa72a"
+    },
+    "licenses/tinyvec-1.13.3-upstream-2d7e28506ccec609.txt": {
+      "bytes": 13538,
+      "sha256": "2d7e28506ccec609bb3695f8c15c1b7b9247be3c61728565a0af42927429802e"
+    },
+    "licenses/typed-path-0.12.4-upstream-a71e5ddfcf8b4726.txt": {
+      "bytes": 11031,
+      "sha256": "a71e5ddfcf8b4726aaed3ea66697c22c03ccaea42b9bcded6374ed6d6f0dfccd"
+    },
+    "licenses/typenum-1.20.1-upstream-9f08e71970dd82bb.txt": {
+      "bytes": 12182,
+      "sha256": "9f08e71970dd82bbde475aa3fe8ff7ff0483f94e1797a4d627693c896e16393d"
+    },
+    "licenses/unicase-2.6.0-upstream-7dd0cf89afda5656.txt": {
+      "bytes": 12187,
+      "sha256": "7dd0cf89afda565607507dc99169f99aad65553711e38cc39e8b3c174ebca614"
+    },
+    "licenses/unicode-ident-1.0.27-upstream-61267d82a2c2c4af.txt": {
+      "bytes": 13068,
+      "sha256": "61267d82a2c2c4af4708ee1e899b4436f0c52b88fd4817e5b15502a0ef0e70a1"
+    },
+    "licenses/unicode-normalization-0.1.24-upstream-0ef56d8ca85f8d93.txt": {
+      "bytes": 12599,
+      "sha256": "0ef56d8ca85f8d938edb5eb66f92a426331c09175d97b784a771f5a26c71b6a3"
+    },
+    "licenses/url-2.5.9-upstream-b93b78180810da72.txt": {
+      "bytes": 12178,
+      "sha256": "b93b78180810da72985c3e2311b7fbb3e363c9a34d9608f84dc1699740ab876d"
+    },
+    "licenses/utf8_iter-1.1.0-upstream-22dc6b57e28a7a5d.txt": {
+      "bytes": 14450,
+      "sha256": "22dc6b57e28a7a5da03ac3a7776cc76c640ef56f6d1d4d9d19deb9e30940e028"
+    },
+    "licenses/utf_types-1.0.0-upstream-4af9d2add81c8794.txt": {
+      "bytes": 13478,
+      "sha256": "4af9d2add81c879491d4a5550e8b6d1d6b03b4735b77df58e089296c2b525ff5"
+    },
+    "licenses/vcpkg-0.2.15-upstream-f697f1aa49a53d20.txt": {
+      "bytes": 12401,
+      "sha256": "f697f1aa49a53d20319e11ad737808447559429b8d32cf0962cf0a64b2751dbc"
+    },
+    "licenses/version_check-0.9.5-upstream-bf1659f6b3b2d940.txt": {
+      "bytes": 12214,
+      "sha256": "bf1659f6b3b2d9402988405355009bb9e8cd5a830000069eb20526c102587556"
+    },
+    "licenses/writeable-0.6.4-upstream-0171c12d7608853d.txt": {
+      "bytes": 2443,
+      "sha256": "0171c12d7608853dfc4bd9f5f24f7f2e13e9baa2aa6bf72df904e76fd6b7c93b"
+    },
+    "licenses/yoke-0.8.4-upstream-13dabe45a97b2689.txt": {
+      "bytes": 2446,
+      "sha256": "13dabe45a97b268927b81386e56a3366fdfd2ac54385a69f7c39e73862833edd"
+    },
+    "licenses/yoke-derive-0.8.4-upstream-1dbb99d42c32cf0d.txt": {
+      "bytes": 2460,
+      "sha256": "1dbb99d42c32cf0da2981279f6549afbc6fb72f7a6bbb4b322190e1e66f22e6b"
+    },
+    "licenses/zerocopy-0.8.66-upstream-ae5b752c0d8927fd.txt": {
+      "bytes": 13954,
+      "sha256": "ae5b752c0d8927fdcac453b83e651321aa1996440864279e06e41140cf670fb6"
+    },
+    "licenses/zerofrom-0.1.8-upstream-8f4f7a95d7c4e02c.txt": {
+      "bytes": 2441,
+      "sha256": "8f4f7a95d7c4e02ccfd920a6a91673764d15a596d23bb18a1313beabc1cdb99c"
+    },
+    "licenses/zerofrom-derive-0.1.8-upstream-4f667dd770e2a647.txt": {
+      "bytes": 2468,
+      "sha256": "4f667dd770e2a64745462a4102f913f8e66961bc100efd11558e86896cc1b4cc"
+    },
+    "licenses/zerotrie-0.2.5-upstream-a8ffeab5d9346ebd.txt": {
+      "bytes": 2441,
+      "sha256": "a8ffeab5d9346ebdf10b3d48f55234941d88d49d522bee928a08f187f95cc78d"
+    },
+    "licenses/zerovec-0.11.9-upstream-17dad21852679482.txt": {
+      "bytes": 2441,
+      "sha256": "17dad21852679482839526fc5851d731f89a7af64a6693af491759db50dc3f50"
+    },
+    "licenses/zerovec-derive-0.11.7-upstream-06a54832b72743a2.txt": {
+      "bytes": 2468,
+      "sha256": "06a54832b72743a207f0d11cf769c3335c5bf5a8d1a65c17923145506f0a10eb"
+    },
+    "licenses/zip-9.0.5-upstream-bcd34823cc4ec42a.txt": {
+      "bytes": 1450,
+      "sha256": "bcd34823cc4ec42a840229652eee64be3ed2f7d18a34ce1e234ef068342acc7a"
+    },
+    "licenses/zlib-rs-0.6.10-upstream-f1703b121bfee3f8.txt": {
+      "bytes": 1057,
+      "sha256": "f1703b121bfee3f80d4aa17eaba3ead8a441910f18afbca8149741b76b346bdc"
+    },
+    "licenses/zmij-1.0.23-upstream-629fb2f7c0a5a830.txt": {
+      "bytes": 1263,
+      "sha256": "629fb2f7c0a5a830cd004e3ace03d94a3a5f683aa77f816bb2f748d18788e5b4"
+    },
+    "licenses/zstd-0.14.4-upstream-5087a42c03bd4898.txt": {
+      "bytes": 1755,
+      "sha256": "5087a42c03bd48988760bbdf4a221479d300f0de27af3580e097be483102db48"
+    },
+    "licenses/zstd-safe-8.4.0-upstream-ba862ef3c44dd196.txt": {
+      "bytes": 1763,
+      "sha256": "ba862ef3c44dd196c3454d6355ed0f70df5c066b66906c084766d6e2eb406560"
+    },
+    "licenses/zstd-sys-2.2.0-zstd.1.6.0-upstream-e1e40e4e95f9a90a.txt": {
+      "bytes": 24990,
+      "sha256": "e1e40e4e95f9a90a558d6cda006cf2d546966d6e873b49b29294178c500256ba"
+    },
+    "notices/engine-dependencies.txt": {
+      "bytes": 44653,
+      "sha256": "ce121f6c00aa102e6e4b87e1e9ba40b50ebe88916144ae2f05ae9ac0f7acbc1e"
+    },
+    "notices/web-dependencies.txt": {
+      "bytes": 381586,
+      "sha256": "558236a1487e407eb6639bbfcab11b37ca4b924eb7a2c773549e80a975552382"
+    },
+    "notices/web-runtime.txt": {
+      "bytes": 9288,
+      "sha256": "2b94d13bdf9ddbd27d71be09d273cf68e896166ebd97d4641cb0e4c710286a6e"
+    },
+    "notices/web-third-party.txt": {
+      "bytes": 5561,
+      "sha256": "793118f2c4b41d07e802a9d465a3eb7424d68add574e1bf7695580e539e15ab9"
+    },
+    "package-lock.json": {
+      "bytes": 70179,
+      "sha256": "9ba9555368dab874fd352ffe5db779233dac3cde08fa557274807b303cfb5778"
+    },
+    "package.json": {
+      "bytes": 168,
+      "sha256": "f02de035ccd0ba020a3afb8647db9e2bc4b7b427a519404ffd03f43cbd95050a"
+    },
+    "prepare-assets.mjs": {
+      "bytes": 5709,
+      "sha256": "486497c8ac2217ffb263420439114ea8b5eae673d6b71e7503bd44e77764e9ef"
+    },
+    "public/assets/IBMPlexSans-Variable-DKYrB2Yq.woff2": {
+      "bytes": 230368,
+      "sha256": "e978248b6b56da9e372975322a98dd9a51135d1b375e32ed6d5ca69f3aab792d"
+    },
+    "public/assets/apple-touch-icon-DmA78MkL.png": {
+      "bytes": 50588,
+      "sha256": "99b018fd248f79257b07351374ba7b8799e4b81968486c389784990f26388b87"
+    },
+    "public/assets/favicon-512-BF0nFGpb.png": {
+      "bytes": 430567,
+      "sha256": "bce67ed2a7000451ec6d87fdff4730f482b9d8011408e4678e399076531a260c"
+    },
+    "public/assets/favicon-64-Cnelrs1k.png": {
+      "bytes": 10081,
+      "sha256": "742e4ffc139cd94812762af5365279ed018ce2fd722606ad7a86037dfea2d66d"
+    },
+    "public/assets/index-C1Bturuk.js": {
+      "bytes": 3077,
+      "sha256": "855ebb6feb043dd5a10a8d3237fcf2d232cf07e5e718957fba0286058e41a1bc"
+    },
+    "public/assets/mount-C4THOYMG.js": {
+      "bytes": 295885,
+      "sha256": "a2c20230b549b1568be3bcd6112dfc48f059b01bef33eb1e0c5918a00fb51aa0"
+    },
+    "public/assets/style-BWSO2yaZ.css": {
+      "bytes": 26890,
+      "sha256": "ae2405a533e80cd65c7f3d58a6cb12c8767338ed9dc322bbcdde1c9636de280b"
+    },
+    "public/index.html": {
+      "bytes": 713,
+      "sha256": "8aca963d6efd15c086a0539d0cc569da233164e5ffc1005194a9c39cf3f227a2"
+    },
+    "registry-verification.json": {
+      "bytes": 714,
+      "sha256": "9203eafe540529e27b3c351e0f6bd49f1b0cdd64f20fd78cdd25321b9b5b537a"
+    },
+    "worker/engine.wasm": {
+      "bytes": 4659643,
+      "sha256": "b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36"
+    },
+    "worker/index.mjs": {
+      "bytes": 17151,
+      "sha256": "52846fc1a0f31a5baac815085534c5a8ae711f5a99290f18fb9c8d60f123a9ab"
+    },
+    "worker/operator.mjs": {
+      "bytes": 3658,
+      "sha256": "53298e9ac060425b579d98e955bd8b3e0e054fd7b990dd5c32d097946c82a63a"
+    },
+    "worker/service.mjs": {
+      "bytes": 19725,
+      "sha256": "eb4c21646d4e75f8b277fd68e27960a1f09633365e7a5c5ea9d7b0ba580c1693"
+    },
+    "worker/storage.mjs": {
+      "bytes": 19577,
+      "sha256": "eac59d29965647e3ab379f484c16ff580da081c40e5d63434e3fe43d89becbfa"
+    },
+    "wrangler-notices.txt": {
+      "bytes": 130877,
+      "sha256": "cfc6c6bc95b8e8f23ba0d6d750205bb198319224da89bffa3b84958a9b95e616"
+    },
+    "wrangler.toml": {
+      "bytes": 729,
+      "sha256": "75d92ee8752a64f31c30b12793f2c4e4b566ba61c067340b73e3eff81be55249"
+    }
+  },
+  "generator": {
+    "name": "meguri-cloudflare-distribution",
+    "sources": {
+      "Cargo.lock": "a3d54e3b85a4f7fba02f53145bba940d2b84eda5afd5fab228b5a9fcc12b069d",
+      "Cargo.toml": "689447212bf8a995a6954aa7cb3613e6fe602a15ae10f178e40f423eefdbd2f1",
+      "npm-tools.mjs": "41520d8a73e369359ea232fe855d7d0cccd22f726a676cc47a8aa36ae374c45e",
+      "src/lib.rs": "e4ae0b71993f49d29fbb8f7dde485a2e79b7be1b7c4176f3db077e98d662c18b",
+      "src/main.rs": "b3bfb93ffd6117bac2c05ead8fb019af0fd0157c3692e5b84ede9f108f38471b",
+      "verify.mjs": "defd42545eac93f2bd95d33a6085cddac6f2fcf679eb2f985404bace9ad68e59"
+    },
+    "version": "0.1.0"
+  },
+  "mapping": {
+    "public": "MG sync-web-build dist; JS shared banner replaced by notice pointer",
+    "worker/engine.wasm": "explicit reviewed Worker Wasm"
+  },
+  "schema": 1,
+  "source_revision": "44f3f1e81184c988241bac03eac04f9af95e424c",
+  "tools": {
+    "miniflare": "5.20261210.1",
+    "wrangler": "4.175.0"
+  }
+}

@@ -6,7 +6,7 @@ import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Fiel
 import type { OutcomeValue } from "./ui";
 
 type Destination = { endpoint: string; bucket: string; region: string };
-type Status = { previous_storage: "disk"; current_storage: "disk" | "s3"; destination: Destination | null; remaining_local_points: number; remote_points: number };
+type Status = { deployment?: "cloudflare"; previous_storage: "disk"; current_storage: "disk" | "s3"; destination: Destination | null; remaining_local_points: number; remote_points: number };
 export function BackupStorage({ sessionLoss }: { sessionLoss: () => void }) {
   const [status, setStatus] = useState<Status | null>(null), [outcome, setOutcome] = useState<OutcomeValue | null>(null);
   const [loading, setLoading] = useState(true), [saving, setSaving] = useState(false);
@@ -33,7 +33,7 @@ export function BackupStorage({ sessionLoss }: { sessionLoss: () => void }) {
   }
   useEffect(() => { void refresh(); return () => { alive.current = false; }; }, []);
   async function save(event: FormEvent) {
-    event.preventDefault(); if (busy.current || status?.current_storage !== "disk") return;
+    event.preventDefault(); if (busy.current || status?.deployment === "cloudflare" || status?.current_storage !== "disk") return;
     busy.current = true; setSaving(true); setOutcome(null);
     const body = { endpoint, bucket, region, access_key_id: accessKey, secret_access_key: secretKey };
     // Credentials live only in this request and never in durable browser state.
@@ -45,10 +45,15 @@ export function BackupStorage({ sessionLoss }: { sessionLoss: () => void }) {
     finally { busy.current = false; if (alive.current) setSaving(false); }
   }
   const disabled = loading || saving;
-  return <Card><CardHeader><CardTitle>Backup storage</CardTitle><CardDescription>Choose where online collection and media recovery points are stored.</CardDescription></CardHeader>
+  const cloudflare = status?.deployment === "cloudflare";
+  return <Card><CardHeader><CardTitle>Backup storage</CardTitle><CardDescription>{cloudflare ? "Recovery points are stored locally in this Cloudflare Worker’s Durable Object." : "Choose where online collection and media recovery points are stored."}</CardDescription></CardHeader>
     <CardContent className="stack">
       <Outcome value={outcome} />
-      {status && <div className="stack" aria-label="Storage status">
+      {status && cloudflare && <div className="stack" aria-label="Storage status">
+        <p>{status.remaining_local_points} local recovery points.</p>
+        <p>An external backup destination is unavailable for this Cloudflare deployment.</p>
+      </div>}
+      {status && !cloudflare && <div className="stack" aria-label="Storage status">
         <p>Previous storage: Local volume</p>
         <p>Current storage: {status.current_storage === "s3" ? "S3-compatible storage" : "Local volume"}</p>
         <p>{status.remaining_local_points} local recovery points remaining; {status.remote_points} remote recovery points.</p>
@@ -58,7 +63,7 @@ export function BackupStorage({ sessionLoss }: { sessionLoss: () => void }) {
       </div>}
       {loading && <p role="status">Reading storage status…</p>}
       {saving && <p role="status">Testing write, read and delete access. Local volume storage remains active until the test succeeds.</p>}
-      {status?.current_storage === "disk" && <form onSubmit={event => void save(event)} className="stack" autoComplete="off">
+      {!cloudflare && status?.current_storage === "disk" && <form onSubmit={event => void save(event)} className="stack" autoComplete="off">
         <p id="backup-permanent">Saving permanently moves online recovery points to this destination. You cannot change credentials, remove it or move back to disk. A failed test leaves local storage active. Failed later uploads keep existing recovery points and do not fall back to disk.</p>
         <FieldGroup>
           <TextField id="backup-endpoint" label="HTTPS endpoint" value={endpoint} onChange={e => setEndpoint(e.target.value)} type="url" maxLength={2048} required disabled={disabled} spellCheck={false} hint="R2: https://ACCOUNT_ID.r2.cloudflarestorage.com. A safe prefix path and port are supported." />

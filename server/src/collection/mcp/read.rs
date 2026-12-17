@@ -5,7 +5,9 @@ use rusqlite::{OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, atomic::{AtomicBool, AtomicU32, Ordering}};
 use unicase::UniCase;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
 
 const MAX_SCAN_CANDIDATES: usize = 150_000;
 const MAX_SCAN_BYTES: usize = 128 * 1024 * 1024;
@@ -16,7 +18,11 @@ const SCAN_FOR: Duration = Duration::from_millis(500);
 pub(super) struct ScanLimits { pub candidates: usize, pub bytes: usize, pub duration: Duration }
 impl Default for ScanLimits {
     fn default() -> Self {
-        Self { candidates: MAX_SCAN_CANDIDATES, bytes: MAX_SCAN_BYTES, duration: SCAN_FOR }
+        #[cfg(not(target_arch = "wasm32"))]
+        let limits = Self { candidates: MAX_SCAN_CANDIDATES, bytes: MAX_SCAN_BYTES, duration: SCAN_FOR };
+        #[cfg(target_arch = "wasm32")]
+        let limits = Self { candidates: MAX_CANDIDATES, bytes: MAX_PAGE_WORK_BYTES, duration: SCAN_FOR };
+        limits
     }
 }
 
@@ -98,6 +104,7 @@ pub(super) fn tag_list(stored: &str) -> Vec<String> {
 #[derive(Default)]
 pub(super) struct DeckBudget { ticks: AtomicU32, interrupted: AtomicBool }
 impl DeckBudget {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn install(c: &mut Connection) -> rusqlite::Result<Arc<Self>> {
         let budget = Arc::new(Self::default());
         let handler = budget.clone();
@@ -343,6 +350,7 @@ impl Backend {
     fn streamed_search(&self, c: &Connection, context: &Context, window: IdWindow, after: i64, order: SearchOrder, metadata: MetadataFilter,
         tag: Option<&str>, query: Option<&regex::Regex>, limit: usize, scan: ScanLimits)
         -> Result<(SearchResult,i64,bool)> {
+        #[cfg(not(target_arch = "wasm32"))]
         let deadline = Instant::now() + scan.duration;
         let text_needed = query.is_some() || tag.is_some();
         let mut q = c.prepare(&format!(
@@ -372,7 +380,11 @@ impl Backend {
         while let Some(row) = rows.next().map_err(sql_error)? {
             // Always examine at least one row, even if the deadline has passed.
             // The clock is checked per bounded record, separate from admission.
-            if count>0 && (count>=scan.candidates || Instant::now()>=deadline) {
+            #[cfg(not(target_arch = "wasm32"))]
+            let timed_out = Instant::now() >= deadline;
+            #[cfg(target_arch = "wasm32")]
+            let timed_out = false;
+            if count>0 && (count>=scan.candidates || timed_out) {
                 result.scan_incomplete = true;
                 return Ok((result,position,true));
             }

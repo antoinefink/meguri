@@ -1,0 +1,10 @@
+{
+  "name": "meguri-sync-cloudflare",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": "26.13.1" },
+  "scripts": { "test": "node --test --test-concurrency=1 tests/*.test.mjs" },
+  "devDependencies": { "esbuild": "0.28.2", "miniflare": "5.20261210.1" }
+}

@@ -1,0 +1,801 @@
+Meguri Sync Cloudflare — Rust WASM software notices
+Conservative locked target graph, including build/dev dependencies.
+License choices and actual upstream attributions are included below.
+Build tools and JavaScript Worker assets require separate inventories.
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Cargo.lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+
+aho-corasick 1.1.5 — Unlicense OR MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba
+licenses/aho-corasick-1.1.5-upstream-ae302a08427a66d9.txt
+licenses/spdx-MIT-0f96a83840e146e4.txt
+
+argon2 0.6.0 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 134c52ddac6d63c576bef8168db10c83c49c26444ecbc68060fef078925a901c
+licenses/argon2-0.6.0-upstream-aa3104a065af1322.txt
+licenses/spdx-Apache-2.0-a9040321c3712d8f.txt
+
+base64 0.23.1 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5
+licenses/base64-0.23.1-upstream-48b1f8183ca10ddf.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+base64ct 1.8.3 — Apache-2.0 OR MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06
+licenses/base64ct-1.8.3-upstream-dced1ebe6e0a5c99.txt
+licenses/spdx-Apache-2.0-a9040321c3712d8f.txt
+
+bitflags 2.13.2 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06
+licenses/bitflags-2.13.2-upstream-b4ce7447f01d5e7a.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+blake2 0.11.0 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 5b5d4d889834ee8ecfc0f8426ad30faf7cdcb10f741a8e6d7224d95325479f6f
+licenses/blake2-0.11.0-upstream-500b397cc3149f41.txt
+licenses/spdx-Apache-2.0-a9040321c3712d8f.txt
+
+block-buffer 0.12.2 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: b0f73270c90b44a606fe795a9343b4dcdde2ba004e100a2657480afc6c70dfd7
+licenses/block-buffer-0.12.2-upstream-d55ae3ea5a112388.txt
+licenses/spdx-Apache-2.0-a9040321c3712d8f.txt
+
+cc 1.14.0 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: e2c83b047f9bcb5587644e37662f4d130495e397921920a78a9f7508bb9f9fc9
+licenses/cc-1.14.0-upstream-087e4855a1dea59b.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+cfg-if 1.0.5 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600
+licenses/cfg-if-1.0.5-upstream-4886eb8541360b12.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+cmov 0.5.4 — Apache-2.0 OR MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a
+licenses/cmov-0.5.4-upstream-52ebcd20485f02b5.txt
+licenses/spdx-Apache-2.0-cfc7749b96f63bd3.txt
+
+crc32fast 1.5.0 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 9481c1c90cbf2ac953f07c8d4a58aa3945c425b7185c9154d67a65e4230da511
+licenses/crc32fast-1.5.0-upstream-becfd0e495e0d5bc.txt
+licenses/spdx-Apache-2.0-c6596eb7be8581c1.txt
+
+crypto-common 0.2.2 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453
+licenses/crypto-common-0.2.2-upstream-11ced2fcd83a2575.txt
+licenses/spdx-Apache-2.0-a9040321c3712d8f.txt
+
+ctutils 0.4.9 — Apache-2.0 OR MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 46e5308b8efe0682b61acf9a49226e64aadfad52dfe9d6e21566550b0bc3ae13
+licenses/ctutils-0.4.9-upstream-28f6e2ab4847883f.txt
+licenses/spdx-Apache-2.0-cfc7749b96f63bd3.txt
+
+deranged 0.5.9 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e
+licenses/deranged-0.5.9-upstream-b70ac37dbb9c0bf7.txt
+licenses/spdx-Apache-2.0-edd65bdd88957a20.txt
+
+digest 0.11.3 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2
+licenses/digest-0.11.3-upstream-cc49a47898425345.txt
+licenses/spdx-Apache-2.0-a9040321c3712d8f.txt
+
+displaydoc 0.2.7 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: c6232dd377dcc64799954cbd3a9bb882e9cdc1308ccd87b1c098f1fb2eaf82a8
+licenses/displaydoc-0.2.7-upstream-fb1e95d4428bd9b1.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+equivalent 1.0.3 — Apache-2.0 OR MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826
+licenses/equivalent-1.0.3-upstream-9ad569d008227295.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+fallible-iterator 0.3.0 — MIT/Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 2acce4a10f12dc2fb14a218589d4f1f62ef011b2d0cc4b3cb1bba8e94da14649
+licenses/fallible-iterator-0.3.0-upstream-7ab037ee70e6cbee.txt
+licenses/spdx-Apache-2.0-c6596eb7be8581c1.txt
+
+fallible-streaming-iterator 0.1.9 — MIT/Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a
+licenses/fallible-streaming-iterator-0.1.9-upstream-4894bbeefa6e25cd.txt
+licenses/spdx-Apache-2.0-c6596eb7be8581c1.txt
+
+fastrand 2.5.0 — Apache-2.0 OR MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223
+licenses/fastrand-2.5.0-upstream-1043cb0991f754f7.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+find-msvc-tools 0.1.18 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1
+licenses/find-msvc-tools-0.1.18-upstream-38d927b4dd3534d9.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+flate2 1.1.11 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4
+licenses/flate2-1.1.11-upstream-4130fe4c951e0e77.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+foldhash 0.2.0 — Zlib
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb
+licenses/foldhash-0.2.0-upstream-5f38883df352dfe1.txt
+licenses/spdx-Zlib-b1181a40b2a7b25c.txt
+
+form_urlencoded 1.2.3 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e
+licenses/form_urlencoded-1.2.3-upstream-69396da219becb0e.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+hashbrown 0.17.2 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc
+licenses/hashbrown-0.17.2-upstream-01c3682bc5eaaaa2.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+hashlink 0.12.3 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 8fe4badf6aa94b0c8888a01da97c6c5b5757556ca683880f3bc77ff3ca3d2aae
+licenses/hashlink-0.12.3-upstream-5534a594abe79216.txt
+licenses/spdx-Apache-2.0-c144680885b29e47.txt
+
+htmlescape 0.3.1 — Apache-2.0 / MIT / MPL-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: e9025058dae765dee5070ec375f591e2ba14638c63feff74f13805a72e523163
+licenses/htmlescape-0.3.1-upstream-2733b188a143f4ce.txt
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+
+hybrid-array 0.4.16 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: bddab54b28b8a2c2c8b5c976a5a325b3f166910cf5b0f64f0a415e9317072a89
+licenses/hybrid-array-0.4.16-upstream-b7699580a5b8ec9e.txt
+licenses/spdx-Apache-2.0-a9040321c3712d8f.txt
+
+icu_collections 2.4.0 — Unicode-3.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: fe090a42a0d3140fed8c63263ed1fecc02422cb2f4bfe55cd8de2de1b8e105dd
+licenses/icu_collections-2.4.0-upstream-4ab0c4a1b68a385e.txt
+licenses/spdx-Unicode-3.0-f367c1b8e1aa2624.txt
+
+icu_locale_core 2.4.0 — Unicode-3.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 25d29b57c17c6528d0dc4c2141cfa2d08200465acb537a3909c8b9b8a4a984c0
+licenses/icu_locale_core-2.4.0-upstream-5bb80567c78bbb31.txt
+licenses/spdx-Unicode-3.0-f367c1b8e1aa2624.txt
+
+icu_normalizer 2.4.0 — Unicode-3.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 404a3b8c486f205c87fe7f23ab6894d84a4ad76d6e4671ae1981ba7def87c599
+licenses/icu_normalizer-2.4.0-upstream-49016f709b60a667.txt
+licenses/spdx-Unicode-3.0-f367c1b8e1aa2624.txt
+
+icu_normalizer_data 2.4.0 — Unicode-3.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 20f0088bfb7441f7a37fa0c9e20cb1e9cba1cac6b9ce8cd2a6dc44294f8e8cbc
+licenses/icu_normalizer_data-2.4.0-upstream-5cf470b784c2ab50.txt
+licenses/spdx-Unicode-3.0-f367c1b8e1aa2624.txt
+
+icu_properties 2.4.0 — Unicode-3.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 2ea83d991c56158f7cf898bf86436c1dfe7c07ee82fe88951f2695c9f37a379f
+licenses/icu_properties-2.4.0-upstream-3c953158d2a13b83.txt
+licenses/spdx-Unicode-3.0-f367c1b8e1aa2624.txt
+
+icu_properties_data 2.4.0 — Unicode-3.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: b98f29af82d02b163fe50161388350e743bb3107cc8e8c2f7314cb505faddfcf
+licenses/icu_properties_data-2.4.0-upstream-d6e6649a7fc2ee2c.txt
+licenses/spdx-Unicode-3.0-f367c1b8e1aa2624.txt
+
+icu_provider 2.4.0 — Unicode-3.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 413099315636c588ee8f011190b329b971a09a8fae9d157e01dcae8379468514
+licenses/icu_provider-2.4.0-upstream-88b370f700531c28.txt
+licenses/spdx-Unicode-3.0-f367c1b8e1aa2624.txt
+
+idna 1.1.0 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 3b0875f23caa03898994f6ddc501886a45c7d3d62d04d2d90788d47be1b1e4de
+licenses/idna-1.1.0-upstream-ee21dd9acc0e972d.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+idna_adapter 1.2.2 — Apache-2.0 OR MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714
+licenses/idna_adapter-1.2.2-upstream-864e2dc62e775850.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+indexmap 2.15.0 — Apache-2.0 OR MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78
+licenses/indexmap-2.15.0-upstream-227a90501eac737b.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+itoa 1.0.19 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4
+licenses/itoa-1.0.19-upstream-18f663f6589aeeda.txt
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+
+jobserver 0.1.36 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2
+licenses/jobserver-0.1.36-upstream-dbccc023d6acd51b.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+libc 0.2.191 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a
+licenses/libc-0.2.191-upstream-16be1991de84b319.txt
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+
+libsqlite3-sys 0.39.1 — MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 14a5f01b87b92705d07b433c06f96cbc764637d81a0bffb5734ce17cf0f9a2b3
+licenses/libsqlite3-sys-0.39.1-upstream-925f93f973b52ee9.txt
+licenses/spdx-MIT-c10c1f2733754647.txt
+
+litemap 0.8.3 — Unicode-3.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae
+licenses/litemap-0.8.3-upstream-a3fb31a9ba5c59cf.txt
+licenses/spdx-Unicode-3.0-f367c1b8e1aa2624.txt
+
+meguri-model 0.0.0 — MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+licenses/meguri-MIT-69a460b3387fadfb.txt
+
+meguri-sync-cloudflare 0.1.0 — MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+licenses/meguri-MIT-69a460b3387fadfb.txt
+
+memchr 2.8.4 — Unlicense OR MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36
+licenses/memchr-2.8.4-upstream-2460866c57949dc5.txt
+licenses/spdx-MIT-0f96a83840e146e4.txt
+
+num-conv 0.2.2 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441
+licenses/num-conv-0.2.2-upstream-f7aa1cb883187bf5.txt
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+
+once_cell 1.21.4 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50
+licenses/once_cell-1.21.4-upstream-e4e902b9afba4167.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+password-hash 0.6.1 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: aab41826031698d6ffcd9cff78ef56ef998e39dc7e5067cdfebe373842d4723b
+licenses/password-hash-0.6.1-upstream-66ea2672181d4d53.txt
+licenses/spdx-Apache-2.0-a9040321c3712d8f.txt
+
+percent-encoding 2.3.2 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220
+licenses/percent-encoding-2.3.2-upstream-b67b4700c0922375.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+phc 0.6.1 — Apache-2.0 OR MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 44dc769b75f93afdddd8c7fa12d685292ddeff1e66f7f0f3a234cf1818afe892
+licenses/phc-0.6.1-upstream-8b460d050ba8b969.txt
+licenses/spdx-Apache-2.0-a9040321c3712d8f.txt
+
+pkg-config 0.3.34 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548
+licenses/pkg-config-0.3.34-upstream-fc9df2f091b27d59.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+potential_utf 0.1.6 — Unicode-3.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661
+licenses/potential_utf-0.1.6-upstream-1ffbdc1409b90f6c.txt
+licenses/spdx-Unicode-3.0-f367c1b8e1aa2624.txt
+
+powerfmt 0.2.1 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958
+licenses/powerfmt-0.2.1-upstream-86c16862e0077bb0.txt
+licenses/spdx-Apache-2.0-155420c6403d4e0f.txt
+
+ppv-lite86 0.2.21 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9
+licenses/ppv-lite86-0.2.21-upstream-b0e852c904d853d3.txt
+licenses/spdx-Apache-2.0-0218327e7a480793.txt
+
+proc-macro2 1.0.107 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9
+licenses/proc-macro2-1.0.107-upstream-bfda50386e09f0e8.txt
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+
+quote 1.0.47 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001
+licenses/quote-1.0.47-upstream-4f062946bbeda8b0.txt
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+
+rand 0.9.4 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 44c5af06bb1b7d3216d91932aed5265164bf384dc89cd6ba05cf59a35f5f76ea
+licenses/rand-0.9.4-upstream-62242b77d628486e.txt
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+
+rand_chacha 0.9.0 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb
+licenses/rand_chacha-0.9.0-upstream-dffb49de4744ae2b.txt
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+
+rand_core 0.9.5 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c
+licenses/rand_core-0.9.5-upstream-41c3d6452a1fa86f.txt
+licenses/spdx-Apache-2.0-6df43f6f4b5d4587.txt
+
+regex 1.11.2 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 23d7fd106d8c02486a8d64e778353d1cffe08ce79ac2e82f540c86d0facf6912
+licenses/regex-1.11.2-upstream-35a8f258b667d788.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+regex-automata 0.4.19 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158
+licenses/regex-automata-0.4.19-upstream-5b8c06efdb58f89d.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+regex-syntax 0.8.12 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6
+licenses/regex-syntax-0.8.12-upstream-be097ac9a682a697.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+rsqlite-vfs 0.2.0 — MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7
+licenses/rsqlite-vfs-0.2.0-upstream-c90f0a1721097270.txt
+licenses/spdx-MIT-b05785f9f18e6716.txt
+licenses/spdx-MIT-e1c1975c3474cce3.txt
+
+rusqlite 0.41.1 — MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: da9bba6f3506135e120a6586df05be18b48d18896600646a4bec8f993d91a594
+licenses/rusqlite-0.41.1-upstream-1d65f18fbe36b1f5.txt
+licenses/spdx-MIT-c10c1f2733754647.txt
+
+ryu 1.0.23 — Apache-2.0 OR BSL-1.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f
+licenses/ryu-1.0.23-upstream-a9ec8bf6dd5d729d.txt
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+
+serde 1.0.228 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 9a8e94ea7f378bd32cbbd37198a4a91436180c5bb472411e48b5ec2e2124ae9e
+licenses/serde-1.0.228-upstream-1bbb809ede859b0f.txt
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+
+serde_core 1.0.228 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 41d385c7d4ca58e59fc732af25c3983b67ac852c1a25000afe1175de458b67ad
+licenses/serde_core-1.0.228-upstream-74b20132a59fb498.txt
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+
+serde_derive 1.0.228 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: d540f220d3187173da220f885ab66608367b6574e925011a9353e4badda91d79
+licenses/serde_derive-1.0.228-upstream-dc5f508572bab0ba.txt
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+
+serde_json 1.0.157 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc
+licenses/serde_json-1.0.157-upstream-d95305e72ccc1848.txt
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+
+sha1 0.11.0 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214
+licenses/sha1-0.11.0-upstream-e76bd4180738621c.txt
+licenses/spdx-Apache-2.0-a9040321c3712d8f.txt
+
+sha2 0.11.1 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19
+licenses/sha2-0.11.1-upstream-d77e47ab58b6b8f9.txt
+licenses/spdx-Apache-2.0-a9040321c3712d8f.txt
+
+shlex 2.0.1 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba
+licenses/shlex-2.0.1-upstream-49a386462b046706.txt
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+
+smallvec 1.16.6 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59
+licenses/smallvec-1.16.6-upstream-7eb2b4bf2acacd07.txt
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+
+sqlite-wasm-rs 0.6.3 — MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867
+licenses/spdx-MIT-e1c1975c3474cce3.txt
+licenses/sqlite-wasm-rs-0.6.3-upstream-4d65cb59bf82805b.txt
+
+stable_deref_trait 1.2.1 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+licenses/stable_deref_trait-1.2.1-upstream-413ab99d5bb2f09b.txt
+
+subtle 2.6.1 — BSD-3-Clause
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292
+licenses/spdx-BSD-3-Clause-d1fc1bc0d155df60.txt
+licenses/subtle-2.6.1-upstream-c3f1ba03d5168a95.txt
+
+syn 2.0.119 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+licenses/syn-2.0.119-upstream-bfae99c3407da3d1.txt
+
+syn 3.0.10 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+licenses/syn-3.0.10-upstream-d6388e921dc23b47.txt
+
+synstructure 0.14.0 — MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02
+licenses/spdx-MIT-219920e865eee70b.txt
+licenses/synstructure-0.14.0-upstream-82d2be9a37be585d.txt
+
+tempfile 3.27.0 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+licenses/tempfile-3.27.0-upstream-ea21842886fca02e.txt
+
+thiserror 2.0.21 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+licenses/thiserror-2.0.21-upstream-aad5070063cec0f5.txt
+
+thiserror-impl 2.0.21 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+licenses/thiserror-impl-2.0.21-upstream-c9821a48078b1072.txt
+
+time 0.3.55 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+licenses/time-0.3.55-upstream-5b8f62285c3017f3.txt
+
+time-core 0.1.9 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+licenses/time-core-0.1.9-upstream-e74ca4e6e56af9ca.txt
+
+time-macros 0.2.32 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 7e689342a48d2ea927c87ea50cabf8594854bf940e9310208848d680d668ed85
+licenses/spdx-MIT-2537228d9a1b44a5.txt
+licenses/time-macros-0.2.32-upstream-e5ec5208e38669c9.txt
+
+tinystr 0.8.5 — Unicode-3.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a
+licenses/spdx-Unicode-3.0-f367c1b8e1aa2624.txt
+licenses/tinystr-0.8.5-upstream-fde3f4b356b5ede2.txt
+
+tinyvec 1.13.3 — Zlib OR Apache-2.0 OR MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee
+licenses/spdx-Apache-2.0-cfc7749b96f63bd3.txt
+licenses/tinyvec-1.13.3-upstream-2d7e28506ccec609.txt
+
+typed-path 0.12.4 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 54ec2755506471f54baf5e4bb5499d8e510cc1caf271270e778a736bd2d7336c
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+licenses/typed-path-0.12.4-upstream-a71e5ddfcf8b4726.txt
+
+typenum 1.20.1 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20
+licenses/spdx-Apache-2.0-516b24e051bf5630.txt
+licenses/typenum-1.20.1-upstream-9f08e71970dd82bb.txt
+
+unicase 2.6.0 — MIT/Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 50f37be617794602aabbeee0be4f259dc1778fabe05e2d67ee8f79326d5cb4f6
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+licenses/unicase-2.6.0-upstream-7dd0cf89afda5656.txt
+
+unicode-ident 1.0.27 — (MIT OR Apache-2.0) AND Unicode-3.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563
+licenses/spdx-Apache-2.0-074e6e32c86a4c0e.txt
+licenses/spdx-Unicode-3.0-f7db81051789b729.txt
+licenses/unicode-ident-1.0.27-upstream-61267d82a2c2c4af.txt
+
+unicode-normalization 0.1.24 — MIT/Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 5033c97c4262335cded6d6fc3e5c18ab755e1a3dc96376350f3d8e9f009ad956
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+licenses/unicode-normalization-0.1.24-upstream-0ef56d8ca85f8d93.txt
+
+url 2.5.9 — MIT OR Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+licenses/url-2.5.9-upstream-b93b78180810da72.txt
+
+utf8_iter 1.1.0 — Apache-2.0 OR MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: af3bd9d3e571c26fcce9d033b87ea5ab061b8d2ffe9b7a5675d810d68f03edf0
+licenses/spdx-Apache-2.0-cfc7749b96f63bd3.txt
+licenses/utf8_iter-1.1.0-upstream-22dc6b57e28a7a5d.txt
+
+utf_types 1.0.0 — Apache-2.0 OR MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6
+licenses/spdx-Apache-2.0-cfc7749b96f63bd3.txt
+licenses/utf_types-1.0.0-upstream-4af9d2add81c8794.txt
+
+vcpkg 0.2.15 — MIT/Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426
+licenses/spdx-MIT-016d20f335060a70.txt
+licenses/vcpkg-0.2.15-upstream-f697f1aa49a53d20.txt
+
+version_check 0.9.5 — MIT/Apache-2.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a
+licenses/spdx-Apache-2.0-a60eea8175145316.txt
+licenses/version_check-0.9.5-upstream-bf1659f6b3b2d940.txt
+
+writeable 0.6.4 — Unicode-3.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc
+licenses/spdx-Unicode-3.0-f367c1b8e1aa2624.txt
+licenses/writeable-0.6.4-upstream-0171c12d7608853d.txt
+
+yoke 0.8.4 — Unicode-3.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 417ef3fcf6c300b7dbd25c85531a746931c02ad536f3cf4786ed1e88223340b3
+licenses/spdx-Unicode-3.0-f367c1b8e1aa2624.txt
+licenses/yoke-0.8.4-upstream-13dabe45a97b2689.txt
+
+yoke-derive 0.8.4 — Unicode-3.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71
+licenses/spdx-Unicode-3.0-f367c1b8e1aa2624.txt
+licenses/yoke-derive-0.8.4-upstream-1dbb99d42c32cf0d.txt
+
+zerocopy 0.8.66 — BSD-2-Clause OR Apache-2.0 OR MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a
+licenses/spdx-Apache-2.0-9d185ac6703c4b04.txt
+licenses/zerocopy-0.8.66-upstream-ae5b752c0d8927fd.txt
+
+zerofrom 0.1.8 — Unicode-3.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 0ec05a11813ea801ff6d75110ad09cd0824ddba17dfe17128ea0d5f68e6c5272
+licenses/spdx-Unicode-3.0-f367c1b8e1aa2624.txt
+licenses/zerofrom-0.1.8-upstream-8f4f7a95d7c4e02c.txt
+
+zerofrom-derive 0.1.8 — Unicode-3.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: f75b4683f6c7f45248d4d64056a24298c6281e0993356d7d1b4a1a962ef10d4a
+licenses/spdx-Unicode-3.0-f367c1b8e1aa2624.txt
+licenses/zerofrom-derive-0.1.8-upstream-4f667dd770e2a647.txt
+
+zerotrie 0.2.5 — Unicode-3.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 4ea269c3bd32f0a32c321907a2ae912ba6f4649bb0fc764a15627e99a7095a3f
+licenses/spdx-Unicode-3.0-f367c1b8e1aa2624.txt
+licenses/zerotrie-0.2.5-upstream-a8ffeab5d9346ebd.txt
+
+zerovec 0.11.9 — Unicode-3.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: f58a2799cfe9a1670c7ea8edbd52ef8edb93cb37a7f83bf31ba9e35d9dae6a40
+licenses/spdx-Unicode-3.0-f367c1b8e1aa2624.txt
+licenses/zerovec-0.11.9-upstream-17dad21852679482.txt
+
+zerovec-derive 0.11.7 — Unicode-3.0
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: c3743ddbf47738d929cd1ae2e199d40d0162979dfe31aef8ae646d2bf00bf97a
+licenses/spdx-Unicode-3.0-f367c1b8e1aa2624.txt
+licenses/zerovec-derive-0.11.7-upstream-06a54832b72743a2.txt
+
+zip 9.0.5 — MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 6e04976da629d3b04204ba8105b396a193af8ad2583b2c79bfb3ab8af580a11e
+licenses/spdx-MIT-58545fed1565e42d.txt
+licenses/zip-9.0.5-upstream-bcd34823cc4ec42a.txt
+
+zlib-rs 0.6.10 — Zlib
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14
+licenses/spdx-Zlib-e72111c52b7d96eb.txt
+licenses/zlib-rs-0.6.10-upstream-f1703b121bfee3f8.txt
+
+zmij 1.0.23 — MIT
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b
+licenses/spdx-MIT-23f18e03dc49df91.txt
+licenses/zmij-1.0.23-upstream-629fb2f7c0a5a830.txt
+
+zstd 0.14.4 — BSD-3-Clause
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: ad5020ab8f27bfc0024ad0a07aed6bf022a16208f479686fbed4fdd0c85eb0b3
+licenses/spdx-BSD-3-Clause-ce4868c8e4ebe47a.txt
+licenses/zstd-0.14.4-upstream-5087a42c03bd4898.txt
+
+zstd-safe 8.4.0 — BSD-3-Clause
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: 9b09bddd92c53b91833f4df03e0ea07e02d8367cfcd15a3b9acda94fc273f793
+licenses/spdx-BSD-3-Clause-ce4868c8e4ebe47a.txt
+licenses/zstd-safe-8.4.0-upstream-ba862ef3c44dd196.txt
+
+zstd-sys 2.2.0+zstd.1.6.0 — BSD-3-Clause AND BSD-2-Clause
+Module SHA-256: b670cf88c965c77fff342b5eaef7fcda4ac41052f4ae6161e648603e3927cf36
+Lock SHA-256: 4eba3c0cadabcedb09b6e8719d47a3253f7c83cc6cc724a924c4f87e4f11030f
+Registry package SHA-256: c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160
+licenses/spdx-BSD-2-Clause-982cd76c8a6b5c59.txt
+licenses/spdx-BSD-3-Clause-7055266497633c90.txt
+licenses/spdx-BSD-3-Clause-bf7017a73a95ea63.txt
+licenses/spdx-BSD-3-Clause-ce4868c8e4ebe47a.txt
+licenses/zstd-sys-2.2.0-zstd.1.6.0-upstream-e1e40e4e95f9a90a.txt
+Rust runtime: licenses/rust-COPYRIGHT-library.html-e9648db5964c1bbb.txt
+Rust runtime: licenses/rust-Apache-2.0.txt-074e6e32c86a4c0e.txt
+Rust runtime: licenses/rust-MIT.txt-b85dcd3e453d0598.txt

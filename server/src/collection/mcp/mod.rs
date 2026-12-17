@@ -16,19 +16,33 @@ pub(crate) mod browse;
 mod input;
 mod read;
 mod browse_projection;
+#[cfg(not(target_arch = "wasm32"))]
 mod search_index;
+#[cfg(target_arch = "wasm32")]
+#[path = "wasm_search.rs"]
+mod search_index;
+#[cfg(not(target_arch = "wasm32"))]
 mod search_cache;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use search_cache::SearchCache;
 pub(crate) use search_index::SearchIndex;
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use search_cache::BuildBoundary;
 mod tokens;
 mod write;
 mod generation;
-#[cfg(test)] mod tests;
+#[cfg(all(test, not(target_arch = "wasm32")))] mod tests;
 
 pub use input::{CatalogInput, CatalogKind, CreateInput, EditInput, Fields, SearchInput, SearchOrder};
-use crate::{Error, Result, error::McpDiagnosticDetail as Detail};
+use crate::{Error, Result};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{error::McpDiagnosticDetail as Detail, crypto};
+#[cfg(target_arch = "wasm32")]
+mod portable;
+#[cfg(target_arch = "wasm32")]
+use crate::credential as crypto;
+#[cfg(target_arch = "wasm32")]
+use portable::{Detail, Diagnostics};
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{collections::BTreeMap, path::Path};
@@ -129,8 +143,15 @@ impl Backend {
         let context = authority.context();
         if context.account.len() > 256 || context.publication.len() > 256 { return Err(unsupported()); }
         let guard = authority.admit(write)?;
+        #[cfg(not(target_arch = "wasm32"))]
         let mut c = super::schema::open_mcp(path, write)?;
+        #[cfg(target_arch = "wasm32")]
+        let mut c = crate::authority::connection(path.to_str().ok_or_else(unsupported)?, false)?;
+        #[cfg(not(target_arch = "wasm32"))]
         let budget = if deck_read { read::DeckBudget::install(&mut c).ok() } else { None };
+        // Keep the host's whole-request SQLite instruction bound installed.
+        #[cfg(target_arch = "wasm32")]
+        let budget: Option<std::sync::Arc<read::DeckBudget>> = { let _ = deck_read; None };
         let tx = c.transaction_with_behavior(if write { TransactionBehavior::Immediate } else { TransactionBehavior::Deferred })
             .map_err(sql_error)?;
         let version: i64 = tx.query_row("SELECT ver FROM col WHERE id=1", [], |r| r.get(0)).map_err(sql_error)?;
@@ -148,7 +169,10 @@ impl Backend {
         Ok(value)
     }
 }
+#[cfg(not(target_arch = "wasm32"))]
 pub fn busy() -> Error { Error { retry_after: Some(1), ..Error::new("busy") } }
+#[cfg(target_arch = "wasm32")]
+pub fn busy() -> Error { Error::new("busy") }
 fn invalid() -> Error { Error::new("invalid_input") }
 fn conflict() -> Error { Error::new("conflict") }
 fn unsupported() -> Error { Error::new("unsupported_collection") }
