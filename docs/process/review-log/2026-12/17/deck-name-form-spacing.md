@@ -35,6 +35,10 @@ added nothing.
   capture route kept device defaults and a live clock and mounted the form
   before presenting it. All four were fixed. The follow-up review found
   no bugs.
+- CodeRabbit: `DeckSearchTouchUITests` still expected the removed footer.
+  It now checks the Parent Deck row's value and that no footer shows;
+  it passed on an iPhone simulator in the VM (`a11y` run
+  `20261217T175846Z-99888`).
 
 ## Checks
 
