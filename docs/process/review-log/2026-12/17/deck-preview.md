@@ -69,6 +69,16 @@ under the standing delegation.
   writes marked done, a hidden card's sound restarting, and two spec gaps
   (iPhone and iPad refusal, the held-slot row). All were fixed.
 
+- CodeRabbit's later pushes were rate-limited, so Antigravity reviewed each
+  later delta. It found a decode that close() could not reach (close moved to
+  the control lane; renders are awaited), closing the last window mid-import
+  backgrounding the collection (the hand-off now runs first), linked-name
+  parsing gaps, note types of cardless notes, and races in suspending a
+  hidden card. Suspending the card's pages could wait on an off-screen page,
+  so a hidden card's pages now close and reopen on a new pair; the last
+  round's three minor points (one page in the host, no show after close, the
+  displayed side reset) were fixed.
+
 ## Checks
 
 - Rust: `core-test/20261217T083251Z-39644` (D2 to D6 preview tests),
@@ -80,6 +90,10 @@ under the standing delegation.
 - After the PR review: `core-test` preview tests, `core-lint`, Swift
   `IntervalNames` and 54 focused MeguriKit tests, the iOS build, and
   `ui-test/20261217T091226Z-53760` (both appearances) passed.
+- Final tip: 53 focused MeguriKit Swift tests, the iOS build and
+  `ui-test/20261217T102711Z-90177` (light and dark, with the pane hidden and
+  shown again around a new selection) passed; local similarity on the tip
+  before the last Swift-only commits `similarity/20261217T100018Z-74070`.
 - VM: `ui-test/20261217T083019Z-36532`, `MacDeckPreviewTests` light and
   dark passed: overview, table, rendered card, Front | Back, a second row,
   an empty search, Import on the preview window, the window closing after
