@@ -25,21 +25,24 @@ concurrency:
 jobs:
   worker:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 50
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Prepare Docker tools and locked dependencies
+      - name: Build, test and verify the standalone Worker
         shell: bash
         run: |
           set -euo pipefail
-          # Match the hosted server jobs. The capability-restricted web tools
-          # must own the output directories that MG bind-mounts into Docker.
+          # The hosted helper owns bind-mounted outputs and checks each receipt
+          # against the job, arguments and clean checkout at GITHUB_SHA.
           mg() {
-            sudo -n env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
-              GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/tools/mg" "$@"
+            local job="$1" run
+            .github/mg-step.sh "$job" "$@" >&2 || return 1
+            run=$(jq -er '.run_id | select(test("^[0-9]{8}T[0-9]{6}Z-[0-9]+$"))' \
+              "$RUNNER_TEMP/receipts/$job.json") || return 1
+            printf '%s/build/mg/%s/%s\n' "$GITHUB_WORKSPACE" "$job" "$run"
           }
           mg sync-cloudflare-image
           mg sync-cloudflare-resolve --locked
@@ -48,33 +51,23 @@ jobs:
           mg sync-web-deps --install
           mg sync-web-browser-install
           mg cloudflare-distribution rust-fetch
-      - name: Test the Worker and assemble a standalone deployment
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Match the hosted server jobs. The capability-restricted web tools
-          # must own the output directories that MG bind-mounts into Docker.
-          mg() {
-            sudo -n env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
-              GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/tools/mg" "$@"
-          }
           mg cloudflare-provider --selftest
           mg cloudflare-provider --proxy-selftest
           mg cloudflare-distribution selftest
           mg sync-cloudflare-format
           web=$(mg sync-web-build)
-          mg sync-cloudflare-test --web-run "${web%/*}"
+          mg sync-cloudflare-test --web-run "${web}"
           worker=$(mg sync-cloudflare-build)
-          notices=$(mg sync-cloudflare-notices --module "${worker%/*}/engine.wasm")
-          args=(--wasm "${worker%/*}/engine.wasm" --web-run "${web%/*}"
-                --engine-notices "${notices%/*}/dependency-notices.txt"
-                --engine-licenses "${notices%/*}/licenses"
+          notices=$(mg sync-cloudflare-notices --module "${worker}/engine.wasm")
+          args=(--wasm "${worker}/engine.wasm" --web-run "${web}"
+                --engine-notices "${notices}/dependency-notices.txt"
+                --engine-licenses "${notices}/licenses"
                 --module service.mjs --module operator.mjs)
           package=$(mg cloudflare-distribution assemble "${args[@]}")
-          mg sync-cloudflare-browser --distribution-run "${package%/*}"
+          mg sync-cloudflare-browser --distribution-run "${package}"
           changed=true
-          if [[ -n "$BASE_REF" ]]; then
-            if git diff --quiet "$BASE_REF" HEAD -- deploy/cloudflare; then
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            if git diff --quiet HEAD^1 HEAD -- deploy/cloudflare; then
               changed=false
             else
               test "$?" -eq 1
@@ -85,5 +78,3 @@ jobs:
               --source-revision "$(jq -er .source_revision deploy/cloudflare/provenance.json)" \
               --package "$PWD/deploy/cloudflare"
           fi
-        env:
-          BASE_REF: ${{ github.event.pull_request.base.sha }}

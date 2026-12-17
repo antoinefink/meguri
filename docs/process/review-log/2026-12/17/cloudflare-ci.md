@@ -47,3 +47,15 @@ correspond to the reviewed manifest. Its SHA-256 is
 
 These are server-focused checks. The inherited full application gate remains
 as recorded in the verification register.
+
+## Hosted receipt verification
+
+CF-receipts started at fd96e09d2. The hosted similarity job passed for the
+revised package. Antigravity found missing receipt checks and a stale base
+risk in the hosted workflow. The shared hosted helper now verifies job,
+arguments and a passing result at the clean merge commit before the workflow
+consumes the run directory. Independent review verified the merge parent,
+receipt paths, public workflow contents and digest
+60ccfc862d79b26550b77f5d639dfa35bd678b56cb6c7f5e8b2e3fa5cab7fc78.
+The dedicated build retains its own pinned tooling and allows extra time
+for cold Linux builds.
