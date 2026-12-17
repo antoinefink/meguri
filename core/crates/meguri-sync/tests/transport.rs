@@ -146,6 +146,7 @@ fn blocked_host_urls() -> Vec<String> {
         .collect();
     vec![
         format!("https://{ANKIWEB_HOST}/"),
+        format!("https://sync20.{ANKIWEB_HOST}/"),
         format!("http://sync.deep.{ANKIWEB_HOST}:8080/msync/begin"),
         format!("HTTPS://SYNC.{}.:8443/a", ANKIWEB_HOST.to_ascii_uppercase()),
         format!("https://{ANKIWEB_HOST}.../"),
@@ -161,6 +162,7 @@ fn blocked_host_urls() -> Vec<String> {
 fn endpoints_refuse_blocked_hosts_after_url_normalisation() {
     for url in blocked_host_urls() {
         assert_eq!(Endpoint::parse(&url), Err(EndpointRule::BlockedHost), "{url}");
+        assert!(meguri_sync::provider::native_endpoint(&url).is_err(), "{url}");
     }
     assert_eq!(EndpointRule::BlockedHost.as_str(), "blocked_host");
     assert_eq!(
@@ -962,6 +964,12 @@ fn no_redirect_is_ever_followed_automatically() {
         (Method::Meta, 307, Some(to.clone()), RedirectRefusal::NotPermanent),
         (Method::Meta, 302, Some(to.clone()), RedirectRefusal::NotPermanent),
         (Method::Meta, 308, None, RedirectRefusal::MissingLocation),
+        (
+            Method::Meta,
+            308,
+            Some(format!("https://sync20.{ANKIWEB_HOST}/")),
+            RedirectRefusal::Target(EndpointRule::BlockedHost),
+        ),
         (
             Method::Meta,
             308,
