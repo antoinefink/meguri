@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: MIT
+# Documentation only; the empty value is not a usable secret.
+# For the deployed Worker use Wrangler secret put SETUP_SECRET.
+SETUP_SECRET=

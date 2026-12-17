@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: MIT
+name = "meguri-sync"
+main = "worker/index.mjs"
+compatibility_date = "2026-12-10"
+workers_dev = true
+send_metrics = false
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+html_handling = "none"
+not_found_handling = "none"
+
+[[durable_objects.bindings]]
+name = "MEGURI"
+class_name = "MeguriInstallation"
+
+[[migrations]]
+tag = "u1-storage-v1"
+new_sqlite_classes = ["MeguriInstallation"]
+
+[[rules]]
+type = "CompiledWasm"
+globs = ["**/*.wasm"]
+fallthrough = false
+
+# SETUP_SECRET is supplied privately with Wrangler secret put, never as a var.
