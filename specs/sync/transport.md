@@ -17,6 +17,7 @@ Facts marked "verified" were observed against the official sync server of Anki 2
 
 - Meguri speaks only protocol version 11 (R1505). Every request is an HTTP/1.1 `POST`, never HTTP/2. Anki's own client is HTTP/1.1-only too, because servers often sit behind reverse proxies that only pass HTTP/1.1.
 - The URL is the base followed by `sync/<method>` for collection methods and by `msync/<method>` for media methods. Because the base ends with `/`, this is plain text concatenation: base `https://h/anki/` and method `meta` give `https://h/anki/sync/meta`.
+- Raw `HttpTransport::send` also parses the request URL and applies L1's shared parsed-host prohibition in every build, before the test guard, body polling, DNS or connection. It passes that same parsed URL to reqwest. A blocked host gives `invalid_endpoint: blocked_host`; this sync policy does not change unrelated editor image loading.
 - Method names are case-sensitive and spelled exactly:
 
   | Path | Methods | Used by |
@@ -107,7 +108,7 @@ The official server's error bodies are the bare status code as text (`403`) or a
   2. It is normalised like an endpoint (`login-endpoints.md` L1): `https://sync20.example.net` becomes `https://sync20.example.net/`.
   3. When the current base is `https`, the new base must be `https`.
   4. Host rule, by the job's server kind (`login-endpoints.md` L3):
-     - `ankiweb` (only with feature `ankiweb`): the new host is `ankiweb.net` or ends with `.ankiweb.net`, compared in ASCII lower case. An IP address never passes.
+     - `ankiweb` (only with feature `ankiweb`): the legacy host-suffix rule remains, but L1 refuses every real service destination before this check, in every build. T12's local `.test` stand-in retains the suffix rule; an IP address never passes.
      - `self_hosted`: the new host equals the current one (names compared in ASCII lower case, addresses as addresses). The port may change.
 - When every check passes, the job sends `meta` again, once, to the URL `<new base>sync/meta` (a protocol path, T1), with the same session key. Every later request of the job, collection and media, goes to the new base. The job's result carries the new base, exactly as normalised, as `newEndpoint`. The core keeps nothing: the app stores it as the account's endpoint and passes it as the base of later jobs until the user changes server or logs out (R1502, `login-endpoints.md` L4).
 - A job follows at most one redirect. A 3xx answer to the repeated `meta` is a `redirect` error.
@@ -116,9 +117,10 @@ The official server's error bodies are the bare status code as text (`403`) or a
 
 | Current base, kind | Response to `meta` | Outcome |
 |---|---|---|
-| `https://sync.ankiweb.net/`, `ankiweb` | 308, `Location: https://sync20.ankiweb.net/` | follow; `newEndpoint` `https://sync20.ankiweb.net/` (AE70) |
-| `https://sync.ankiweb.net/`, `ankiweb` | 308, `Location: http://sync20.ankiweb.net/` | `redirect` error (https lost) |
-| `https://sync.ankiweb.net/`, `ankiweb` | 308, `Location: https://sync20.example.org/` | `redirect` error (host) |
+| any permitted base, any kind | 308, `Location: https://sync20.ankiweb.net/` (or any L1-blocked host) | `redirect` error (`Target(BlockedHost)`); not followed |
+| `https://sync.aw.test/`, `ankiweb` stand-in | 308, `Location: https://sync20.aw.test/` | follow; `newEndpoint` `https://sync20.aw.test/` (AE70, T12) |
+| `https://sync.aw.test/`, `ankiweb` stand-in | 308, `Location: http://sync20.aw.test/` | `redirect` error (https lost) |
+| `https://sync.aw.test/`, `ankiweb` stand-in | 308, `Location: https://sync20.example.org/` | `redirect` error (host) |
 | `https://h.example/anki/`, `self_hosted` | 308, `Location: https://h.example:8443/v2` | follow; new base `https://h.example:8443/v2/` |
 | `https://h.example/`, `self_hosted` | 308, `Location: https://other.example/` | `redirect` error (host) |
 | `http://192.168.1.5:8080/`, `self_hosted` | 308, `Location: https://192.168.1.5:8443/` | follow (http may become https) |
@@ -127,7 +129,7 @@ The official server's error bodies are the bare status code as text (`403`) or a
 | any | 308 on `start` (or any method but `meta`) | `redirect` error; not followed |
 | any | 308 on `meta`, then 308 on the repeated `meta` | `redirect` error |
 
-The AnkiWeb rows hold only with feature `ankiweb`; tests use a `.test` stand-in for the AnkiWeb names (T12).
+The stand-in rows require features `ankiweb` and `test-hooks` (T12). Real service destinations are always refused (L1).
 
 ## T8. Stall timeout (R1504) and connecting
 
@@ -157,6 +159,7 @@ The AnkiWeb rows hold only with feature `ankiweb`; tests use a `.test` stand-in 
 - Proxy: a job carries either no proxy or one proxy that the app resolved from the system settings for the job's base, PAC files included (U114). The transport uses exactly that, for every request of the job, a redirected `meta` and later requests included. It never reads proxy environment variables (`http_proxy` and the like) or system settings itself.
   - A proxy is an `http://<host>:<port>` URL plus optional user name and password, which the transport sends as basic proxy credentials. An `https` target goes through a `CONNECT` tunnel; an `http` target is sent to the proxy in absolute form.
   - A proxy URL with another scheme is an `invalid_proxy` error before any connection. The transport never falls back to a direct connection.
+  - Before the scheme check and test guard, `reqwest_proxy` applies the same parsed-host prohibition as L1 in every build. A blocked proxy gives the generic `invalid_proxy: blocked_host`, before DNS or connection; the checked parsed URL is passed to reqwest.
   - A 407 from the proxy, either as the response or as the answer to `CONNECT`, is a `status` error with code 407.
 
 ## T11. Errors

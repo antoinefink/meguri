@@ -5,6 +5,7 @@
 
 use std::fmt;
 
+use sha2::{Digest, Sha256};
 use url::{Host, Url};
 
 use crate::error::RedirectRefusal;
@@ -25,6 +26,7 @@ impl Endpoint {
             return Err(EndpointRule::Empty);
         }
         let mut url = Url::parse(text).map_err(|_| EndpointRule::Unparseable)?;
+        check_host(&url)?;
         if !matches!(url.scheme(), "http" | "https") {
             return Err(EndpointRule::UnsupportedScheme);
         }
@@ -66,6 +68,31 @@ impl Endpoint {
     }
 }
 
+// L1's all-build host prohibition. Hash only the last two normalized DNS
+// labels, so subdomains share the rule without matching lookalikes or IPs.
+// The digest keeps the service name out of no-feature metadata (KTD21).
+pub(crate) fn check_host(url: &Url) -> Result<(), EndpointRule> {
+    const BLOCKED_DOMAIN: [u8; 32] = [
+        0xbe, 0x6d, 0xd1, 0xe0, 0x98, 0xc0, 0x9b, 0x21, 0x92, 0xe7, 0x3a, 0xcc, 0x9e, 0x50, 0xd2, 0x50,
+        0x60, 0xf3, 0x1e, 0xed, 0x6a, 0xce, 0x41, 0xa4, 0x7b, 0x19, 0x98, 0x5a, 0x2f, 0x26, 0x93, 0xd9,
+    ];
+    if let Some(Host::Domain(domain)) = url.host() {
+        let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+        let mut labels = domain.rsplitn(3, '.');
+        if let (Some(tld), Some(label)) = (labels.next(), labels.next()) {
+            let mut hash = Sha256::new();
+            hash.update(label.as_bytes());
+            hash.update(b".");
+            hash.update(tld.as_bytes());
+            let digest: [u8; 32] = hash.finalize().into();
+            if digest == BLOCKED_DOMAIN {
+                return Err(EndpointRule::BlockedHost);
+            }
+        }
+    }
+    Ok(())
+}
+
 impl fmt::Display for Endpoint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
@@ -83,6 +110,7 @@ impl fmt::Debug for Endpoint {
 pub enum EndpointRule {
     Empty,
     Unparseable,
+    BlockedHost,
     UnsupportedScheme,
     MissingHost,
     Credentials,
@@ -94,6 +122,7 @@ impl EndpointRule {
         match self {
             EndpointRule::Empty => "empty",
             EndpointRule::Unparseable => "unparseable",
+            EndpointRule::BlockedHost => "blocked_host",
             EndpointRule::UnsupportedScheme => "unsupported_scheme",
             EndpointRule::MissingHost => "missing_host",
             EndpointRule::Credentials => "credentials",

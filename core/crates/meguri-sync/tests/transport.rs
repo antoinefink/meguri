@@ -24,7 +24,8 @@ use meguri_engine::monotonic;
 use meguri_engine::{CancelToken, Progress, ProgressListener, ProgressSink, Qos, ThreadInfo, ThreadRegistry};
 use meguri_model::rng::SeededRandom;
 use meguri_sync::endpoint_guard::ANKIWEB_HOST;
-use meguri_sync::transport::runtime;
+use meguri_sync::transport::http::HttpTransport;
+use meguri_sync::transport::{SyncTransport, TransportRequest, runtime};
 use meguri_sync::{
     Endpoint, EndpointRule, HostKey, Job, JobOptions, Method, NetworkCause, Payload, ProtocolError, Proxy,
     RedirectRefusal, ResponseBody, SERVER_CHOICES, ServerKind, SyncError, ankiweb, client_identity, follow_redirect,
@@ -129,6 +130,101 @@ fn server_urls_normalise_as_l1_lists() {
     }
 }
 
+/// Real destinations are assembled only from the existing guard constant
+/// (U19). These cases must fail before the test-only guard or any I/O.
+fn blocked_host_urls() -> Vec<String> {
+    let escaped: String = ANKIWEB_HOST.bytes().map(|byte| format!("%{byte:02x}")).collect();
+    let wide: String = ANKIWEB_HOST
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                char::from_u32(u32::from(ch) + 0xfee0).unwrap()
+            } else {
+                ch
+            }
+        })
+        .collect();
+    vec![
+        format!("https://{ANKIWEB_HOST}/"),
+        format!("https://sync20.{ANKIWEB_HOST}/"),
+        format!("http://sync.deep.{ANKIWEB_HOST}:8080/msync/begin"),
+        format!("HTTPS://SYNC.{}.:8443/a", ANKIWEB_HOST.to_ascii_uppercase()),
+        format!("https://{ANKIWEB_HOST}.../"),
+        format!("https://{escaped}/"),
+        format!("https://sync.{}/", ANKIWEB_HOST.replace('.', "\u{3002}")),
+        format!("https://{wide}/"),
+        format!("ftp://sync.{ANKIWEB_HOST}:21/path"),
+        format!("https://private:secret@{ANKIWEB_HOST}/path?private#secret"),
+    ]
+}
+
+#[test]
+fn endpoints_refuse_blocked_hosts_after_url_normalisation() {
+    for url in blocked_host_urls() {
+        assert_eq!(Endpoint::parse(&url), Err(EndpointRule::BlockedHost), "{url}");
+        assert!(meguri_sync::provider::native_endpoint(&url).is_err(), "{url}");
+    }
+    assert_eq!(EndpointRule::BlockedHost.as_str(), "blocked_host");
+    assert_eq!(
+        SyncError::InvalidEndpoint(EndpointRule::BlockedHost).to_string(),
+        "invalid_endpoint: blocked_host"
+    );
+}
+
+#[test]
+fn the_host_policy_preserves_self_hosts_lookalikes_ips_and_the_stand_in() {
+    for url in [
+        format!("https://not{ANKIWEB_HOST}/"),
+        format!("https://{ANKIWEB_HOST}.example.org/"),
+        format!("https://sync.{ANKIWEB_HOST}.test/"),
+        "https://sync.example.org:8443/path".to_owned(),
+        "http://localhost:8080/".to_owned(),
+        "http://192.168.1.10:8080/".to_owned(),
+        "https://8.8.8.8/".to_owned(),
+        "http://[::1]:8080/".to_owned(),
+        "https://[2001:db8::1]/".to_owned(),
+        "https://sync.aw.test/".to_owned(),
+    ] {
+        assert!(Endpoint::parse(&url).is_ok(), "{url}");
+    }
+}
+
+#[test]
+fn raw_http_requests_refuse_blocked_hosts_before_polling_the_body() {
+    struct UnreadBody;
+    impl Stream for UnreadBody {
+        type Item = io::Result<Bytes>;
+
+        fn poll_next(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            panic!("a refused request must not read its body");
+        }
+    }
+
+    let transport = HttpTransport::new(&options("http://127.0.0.1:9/")).unwrap();
+    let cancel = CancelToken::new();
+    for url in blocked_host_urls() {
+        let request = TransportRequest {
+            url,
+            sync_header: "{}".to_owned(),
+            body: Box::pin(UnreadBody),
+            stall_timeout: STALL,
+        };
+        let result = runtime::block_on(threads(), &cancel, transport.post(request));
+        assert_eq!(result.err(), Some(SyncError::InvalidEndpoint(EndpointRule::BlockedHost)));
+    }
+}
+
+#[test]
+fn proxies_refuse_blocked_hosts_with_generic_diagnostics() {
+    for url in blocked_host_urls() {
+        let options = options("http://127.0.0.1:9/").proxy(Proxy::new(url));
+        assert_eq!(
+            HttpTransport::new(&options).err(),
+            Some(SyncError::InvalidProxy("blocked_host".to_owned()))
+        );
+    }
+}
+
 #[test]
 fn method_urls_append_the_method_path_to_the_base() {
     // L2's table, and T1's paths.
@@ -169,14 +265,28 @@ fn with_the_build_switch_both_server_kinds_are_offered() {
 }
 
 #[test]
-fn the_service_default_endpoint_is_a_base() {
-    // The real default parses as a base; tests then use the stand-in.
-    assert!(Endpoint::parse(ankiweb::DEFAULT_ENDPOINT).is_ok());
+fn the_service_default_is_refused_cleanly_but_the_stand_in_is_a_base() {
+    assert_eq!(Endpoint::parse(ankiweb::DEFAULT_ENDPOINT), Err(EndpointRule::BlockedHost));
+    assert_eq!(ankiweb::default_endpoint(), Err(EndpointRule::BlockedHost));
     ankiweb::use_stand_in(STAND_IN_SUFFIX, "https://sync.aw.test/").unwrap();
-    assert_eq!(ankiweb::default_endpoint().as_str(), "https://sync.aw.test/");
+    assert_eq!(ankiweb::default_endpoint().unwrap().as_str(), "https://sync.aw.test/");
 }
 
 // --- Redirect rules (transport.md T7) --------------------------------------
+
+#[test]
+fn redirects_to_blocked_hosts_fail_l1_for_every_server_kind() {
+    ankiweb::use_stand_in(STAND_IN_SUFFIX, "https://sync.aw.test/").unwrap();
+    let current = base("https://sync.aw.test/");
+    for kind in SERVER_CHOICES {
+        for target in blocked_host_urls() {
+            assert_eq!(
+                follow_redirect(&current, *kind, &target),
+                Err(RedirectRefusal::Target(EndpointRule::BlockedHost))
+            );
+        }
+    }
+}
 
 #[test]
 fn redirect_targets_follow_t7s_table() {
@@ -722,7 +832,7 @@ fn ae70_meta_follows_a_308_on_the_service_and_the_job_stays_there() {
         Reply::redirect(308, Some(location.as_str()))
     });
     ankiweb::use_stand_in(STAND_IN_SUFFIX, &first.url_for("sync.aw.test")).unwrap();
-    let options = JobOptions::new(ankiweb::default_endpoint(), ServerKind::AnkiWeb)
+    let options = JobOptions::new(ankiweb::default_endpoint().unwrap(), ServerKind::AnkiWeb)
         .pin_host("sync.aw.test", first.addr())
         .pin_host("sync20.aw.test", moved.addr())
         .trust_root(root.der());
@@ -854,6 +964,12 @@ fn no_redirect_is_ever_followed_automatically() {
         (Method::Meta, 307, Some(to.clone()), RedirectRefusal::NotPermanent),
         (Method::Meta, 302, Some(to.clone()), RedirectRefusal::NotPermanent),
         (Method::Meta, 308, None, RedirectRefusal::MissingLocation),
+        (
+            Method::Meta,
+            308,
+            Some(format!("https://sync20.{ANKIWEB_HOST}/")),
+            RedirectRefusal::Target(EndpointRule::BlockedHost),
+        ),
         (
             Method::Meta,
             308,
@@ -1388,10 +1504,8 @@ fn a_proxy_that_is_not_http_is_refused_before_anything_connects() {
 #[test]
 fn test_builds_refuse_every_endpoint_that_is_not_local() {
     let guarded = |result: Result<Vec<u8>, SyncError>| matches!(result, Err(SyncError::EndpointRefused(_)));
-    for url in [format!("https://sync.{ANKIWEB_HOST}/"), "http://8.8.8.8/".to_owned()] {
-        let mut job = new_job(&options(&url));
-        assert!(guarded(request(&mut job, Method::Meta, Payload::empty())), "{url}");
-    }
+    let mut job = new_job(&options("http://8.8.8.8/"));
+    assert!(guarded(request(&mut job, Method::Meta, Payload::empty())));
     // A proxy, and a pinned address, outside the local ranges.
     let options = self::options("http://127.0.0.1:9/").proxy(Proxy::new("http://8.8.8.8:3128"));
     assert!(matches!(

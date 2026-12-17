@@ -16,6 +16,7 @@ use futures_core::Stream;
 use reqwest::header::{CONTENT_TYPE, HeaderValue};
 use tokio::time::{Instant, sleep_until};
 
+use crate::endpoint::{EndpointRule, check_host};
 use crate::error::{NetworkCause, NetworkError, SyncError};
 use crate::job::JobOptions;
 use crate::transport::{BoxFuture, RawBody, RawStream, SyncTransport, TransportRequest, TransportResponse};
@@ -126,6 +127,9 @@ impl HttpTransport {
     }
 
     async fn send(&self, request: TransportRequest) -> Result<TransportResponse, SyncError> {
+        let url = url::Url::parse(&request.url)
+            .map_err(|_| SyncError::InvalidEndpoint(EndpointRule::Unparseable))?;
+        check_host(&url).map_err(SyncError::InvalidEndpoint)?;
         #[cfg(feature = "test-hooks")]
         guard(&request.url)?;
         let watchdog = Watchdog::new(request.stall_timeout);
@@ -145,7 +149,7 @@ impl HttpTransport {
         })?;
         let send = self
             .client
-            .post(&request.url)
+            .post(url)
             .header("anki-sync", header)
             .header(CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"))
             .body(reqwest::Body::wrap_stream(body))
@@ -187,6 +191,7 @@ fn reqwest_proxy(proxy: &crate::job::Proxy) -> Result<reqwest::Proxy, SyncError>
     // credentials.
     let invalid = |why: &str| SyncError::InvalidProxy(why.to_owned());
     let url = url::Url::parse(proxy.url()).map_err(|_| invalid("not a URL"))?;
+    check_host(&url).map_err(|rule| invalid(rule.as_str()))?;
     if url.scheme() != "http" {
         return Err(invalid("only http:// proxies are supported"));
     }
@@ -195,7 +200,7 @@ fn reqwest_proxy(proxy: &crate::job::Proxy) -> Result<reqwest::Proxy, SyncError>
     }
     #[cfg(feature = "test-hooks")]
     guard(proxy.url())?;
-    let mut out = reqwest::Proxy::all(url.as_str()).map_err(|_| invalid("the HTTP client refused it"))?;
+    let mut out = reqwest::Proxy::all(url).map_err(|_| invalid("the HTTP client refused it"))?;
     if let Some((user, password)) = proxy.credentials() {
         out = out.basic_auth(user, password);
     }
