@@ -828,7 +828,7 @@ fn linked_names(text: &str) -> Vec<String> {
             }
             (4..=6)
                 .find_map(|group| found.get(group))
-                .map(|attribute| meguri_text::html::strip_markup(attribute.as_str().trim()).into_owned())
+                .map(|attribute| attribute_text(attribute.as_str().trim()))
         })
         .filter(|address| !address.is_empty() && !address.contains(':') && !address.starts_with("//") && !address.starts_with('#'))
         .map(|address| {
@@ -838,6 +838,49 @@ fn linked_names(text: &str) -> Vec<String> {
         })
         .filter(|name| safe_name(name))
         .collect()
+}
+
+/// An attribute value's character references decoded as a page reads them
+/// (`&amp;`, `&apos;`, `&#39;`, `&#x27;`, ...); an `&` that starts none stays.
+fn attribute_text(value: &str) -> String {
+    let mut text = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(at) = rest.find('&') {
+        text.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let decoded = rest.find(';').filter(|end| *end <= 10).and_then(|end| {
+            let name = &rest[1..end];
+            let character = match name {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                "nbsp" => Some('\u{a0}'),
+                _ => {
+                    let number = name.strip_prefix('#')?;
+                    let code = match number.strip_prefix(['x', 'X']) {
+                        Some(digits) => u32::from_str_radix(digits, 16).ok(),
+                        None => number.parse().ok(),
+                    };
+                    code.and_then(char::from_u32)
+                }
+            };
+            character.map(|character| (character, end + 1))
+        });
+        match decoded {
+            Some((character, length)) => {
+                text.push(character);
+                rest = &rest[length..];
+            }
+            None => {
+                text.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    text.push_str(rest);
+    text
 }
 
 /// `%XX` sequences decoded, as a page's URL path is decoded before it names
@@ -910,6 +953,8 @@ mod tests {
         assert_eq!(linked_names(awkward), vec!["bg (1).png".to_owned(), "top.png".to_owned(), "it's.js".to_owned()]);
         let html = r#"<link rel=stylesheet href=extra.css><link href="run&amp;more.css"> .c { background: url(a&amp;b.png) }"#;
         assert_eq!(linked_names(html), vec!["extra.css".to_owned(), "run&more.css".to_owned(), "a&amp;b.png".to_owned()]);
+        let entities = r#"<script src='it&apos;s.js'></script><link href="a&#X27;b.css?v=1&t=2"><img src="&what.png">"#;
+        assert_eq!(linked_names(entities), vec!["it's.js".to_owned(), "a'b.css".to_owned(), "&what.png".to_owned()]);
     }
 
     #[test]
