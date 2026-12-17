@@ -228,15 +228,15 @@ impl DeckImportSession {
 #[uniffi::export]
 impl DeckPreviewHandle {
     /// D3: the rows of `query` in sort-field order, from memory.
-    pub fn search(&self, query: DeckPreviewQuery) -> Vec<DeckPreviewRow> {
+    pub fn search(&self, query: DeckPreviewQuery) -> Result<Vec<DeckPreviewRow>, CoreError> {
         callback::enter("DeckPreviewHandle::search");
-        self.inner.search(&query.into()).into_iter().map(Into::into).collect()
+        Ok(self.inner.search(&query.into()).into_iter().map(Into::into).collect())
     }
 
     /// D4: the note of `card_id`, none for a card the package lacks.
-    pub fn note(&self, card_id: i64) -> Option<DeckPreviewNote> {
+    pub fn note(&self, card_id: i64) -> Result<Option<DeckPreviewNote>, CoreError> {
         callback::enter("DeckPreviewHandle::note");
-        self.inner.note_detail(card_id).map(|note| {
+        Ok(self.inner.note_detail(card_id).map(|note| {
             let [deck, notetype, card] = note.labels;
             DeckPreviewNote {
                 note_id: note.note_id,
@@ -248,7 +248,14 @@ impl DeckPreviewHandle {
                 in_collection: note.in_collection,
                 cards: note.cards,
             }
-        })
+        }))
+    }
+
+    /// D7: the window closed; a media decode still running stops.
+    pub fn close(&self) -> Result<(), CoreError> {
+        callback::enter("DeckPreviewHandle::close");
+        self.inner.close();
+        Ok(())
     }
 
     /// D5: `card_id` as review renders it, its media decoded first.

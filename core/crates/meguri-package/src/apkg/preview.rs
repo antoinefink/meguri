@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{self, AtomicBool};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use meguri_engine::rendering::{DetachedCard, DetachedRenderer, Platform, RenderMode, RenderedCard};
@@ -193,6 +194,8 @@ pub struct DeckPreview {
     media: Mutex<MediaState>,
     media_dir: PathBuf,
     partial_dir: PathBuf,
+    /// Set when the preview's window closed: a decode still running stops.
+    closed: AtomicBool,
 }
 
 impl std::fmt::Debug for DeckPreview {
@@ -385,6 +388,9 @@ impl DeckPreview {
             }
             a.len().cmp(&b.len())
         });
+        // A parent the package lacks gets an id below every package deck's,
+        // so it never shares an id with one (package ids may be negative).
+        let lowest = deck_rows.iter().map(|deck| deck.id.0).min().unwrap_or(0).min(0);
         let mut decks: Vec<DeckEntry> = Vec::with_capacity(paths.len());
         let mut path_index: HashMap<String, usize> = HashMap::new();
         for (synthetic, path) in paths.iter().enumerate() {
@@ -399,8 +405,7 @@ impl DeckPreview {
             path_index.insert(path.clone(), decks.len());
             decks.push(DeckEntry {
                 deck: PreviewDeck {
-                    // A parent the package lacks gets a negative id of its own.
-                    id: deck.map_or(-(synthetic as i64) - 1, |deck| deck.id.0),
+                    id: deck.map_or_else(|| lowest.saturating_sub(synthetic as i64 + 1), |deck| deck.id.0),
                     name: path.clone(),
                     leaf: parts.last().copied().unwrap_or_default().to_owned(),
                     depth: (parts.len() - 1) as u32,
@@ -457,7 +462,8 @@ impl DeckPreview {
 
         let mut kind_notes = vec![0_u64; kinds.len()];
         let mut tag_notes: BTreeMap<String, (String, u64)> = BTreeMap::new();
-        for note in &notes {
+        // A note with no card is not shown (D2), so it counts nowhere.
+        for note in notes.iter().filter(|note| !note.cards.is_empty()) {
             kind_notes[note.kind] += 1;
             let mut seen = HashSet::new();
             for tag in &note.tags {
@@ -488,7 +494,7 @@ impl DeckPreview {
             decks: decks.iter().map(|entry| entry.deck.clone()).collect(),
             notetypes,
             tags,
-            notes_in_collection: notes.iter().filter(|note| note.in_collection).count() as u64,
+            notes_in_collection: notes.iter().filter(|note| note.in_collection && !note.cards.is_empty()).count() as u64,
             sample_rows: Vec::new(),
             media_names,
         };
@@ -527,10 +533,17 @@ impl DeckPreview {
             }),
             media_dir,
             partial_dir,
+            closed: AtomicBool::new(false),
         };
         preview.overview.sample_rows =
             preview.ordered.iter().take(SAMPLE_CARDS).map(|&index| preview.row(index)).collect();
         Ok(preview)
+    }
+
+    /// D7: the preview's window closed. Media decoding still running stops,
+    /// and later renders decode nothing.
+    pub fn close(&self) {
+        self.closed.store(true, atomic::Ordering::Relaxed);
     }
 
     pub fn session(&self) -> &Arc<ImportSession> {
@@ -665,7 +678,11 @@ impl DeckPreview {
         let rendered =
             self.renderer.render(parts, RenderMode::Preview, platform).map_err(|error| ApkgImportError::Engine(Box::new(error)))?;
         self.write_statics(cancel)?;
-        self.write_media(&rendered.media_refs, cancel)?;
+        let mut names = rendered.media_refs.clone();
+        for text in [Some(&rendered.css), rendered.question.as_ref(), rendered.answer.as_ref()].into_iter().flatten() {
+            names.extend(linked_names(text));
+        }
+        self.write_media(&names, cancel)?;
         Ok(rendered)
     }
 
@@ -695,48 +712,75 @@ impl DeckPreview {
     fn write_media_locked(&self, state: &mut MediaState, names: &[String], cancel: &CancelToken) -> ImportOutcome<()> {
         for name in names {
             cancel.check()?;
-            let found = [name.clone(), percent_decoded(name)].into_iter().find_map(|candidate| {
+            // A URL names the decoded file and a sound tag the literal one:
+            // where both spellings are in the package, both are staged.
+            let mut found: Vec<usize> = Vec::new();
+            for candidate in [name.clone(), percent_decoded(name)] {
                 let nfc: String = candidate.nfc().collect();
-                state.by_name.get(&nfc).or_else(|| state.by_case.get(&nfc.to_lowercase())).copied()
-            });
-            let Some(index) = found else {
-                continue;
-            };
-            if state.written.contains(&index) {
-                continue;
+                if let Some(&index) = state.by_name.get(&nfc).or_else(|| state.by_case.get(&nfc.to_lowercase()))
+                    && !found.contains(&index)
+                {
+                    found.push(index);
+                }
+            }
+            for index in found {
+                self.write_entry(state, index, cancel)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Stages one media entry once. A payload that cannot be decoded is left
+    /// out for good, as review leaves out a missing file; a file system
+    /// failure is returned and the entry tried again by the next render.
+    fn write_entry(&self, state: &mut MediaState, index: usize, cancel: &CancelToken) -> ImportOutcome<()> {
+        {
+            if state.written.contains(&index) || self.closed.load(atomic::Ordering::Relaxed) {
+                return Ok(());
             }
             let case_key = self.session.media[index].name.nfc().collect::<String>().to_lowercase();
             if state.on_disk.contains(&case_key) {
                 // Another spelling of this name is on disk already; the
                 // resolver finds it without case.
                 state.written.insert(index);
-                continue;
+                return Ok(());
             }
             if state.archive.is_none() {
-                let check = || cancel.is_cancelled();
+                let check = || cancel.is_cancelled() || self.closed.load(atomic::Ordering::Relaxed);
                 state.archive = Some(DeckArchive::open(&self.session.source_path(), &check, self.session.decoded)?);
             }
             let entry: MediaEntry = self.session.media[index].clone();
             let target = self.media_dir.join(&entry.name);
             let partial = self.partial_dir.join(index.to_string());
-            let written = (|| -> ImportOutcome<()> {
-                let _ = std::fs::remove_file(&partial);
-                let mut file = File::options().write(true).create_new(true).open(&partial)?;
-                let check = || cancel.is_cancelled();
+            let _ = std::fs::remove_file(&partial);
+            let mut file = File::options().write(true).create_new(true).open(&partial)?;
+            let mut write_failure: Option<std::io::Error> = None;
+            let decoded = {
+                let check = || cancel.is_cancelled() || self.closed.load(atomic::Ordering::Relaxed);
                 let archive = state.archive.as_mut().expect("opened above");
                 archive.read_payload(&entry, &check, |part| {
-                    file.write_all(part).map_err(|error| crate::Error::Io { detail: error.to_string() })
-                })?;
-                file.flush()?;
-                std::fs::rename(&partial, &target)?;
-                Ok(())
-            })();
-            match written {
-                Ok(()) => {
+                    file.write_all(part).map_err(|error| {
+                        let detail = error.to_string();
+                        write_failure = Some(error);
+                        crate::Error::Io { detail }
+                    })
+                })
+            };
+            if let Some(error) = write_failure {
+                let _ = std::fs::remove_file(&partial);
+                return Err(error.into());
+            }
+            match decoded {
+                Ok(_) => {
+                    let published = file.flush().and_then(|()| std::fs::rename(&partial, &target));
+                    if let Err(error) = published {
+                        let _ = std::fs::remove_file(&partial);
+                        return Err(error.into());
+                    }
                     state.written.insert(index);
                     state.on_disk.insert(case_key);
                 }
-                Err(ApkgImportError::Cancelled) => {
+                Err(crate::Error::Cancelled) => {
                     let _ = std::fs::remove_file(&partial);
                     return Err(ApkgImportError::Cancelled);
                 }
@@ -750,6 +794,24 @@ impl DeckPreview {
         }
         Ok(())
     }
+}
+
+/// The local files a card's style sheet or markup links beyond its media
+/// references: `url(...)` in CSS and any element's `src` or `href`. Remote
+/// and inline addresses are left out.
+fn linked_names(text: &str) -> Vec<String> {
+    static LINKS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?i)url\(\s*['"]?([^'")]+?)['"]?\s*\)|\b(?:src|href)\s*=\s*["']([^"']+)["']"#)
+            .expect("valid pattern")
+    });
+    LINKS
+        .captures_iter(text)
+        .filter_map(|found| found.get(1).or_else(|| found.get(2)))
+        .map(|address| address.as_str().trim())
+        .filter(|address| !address.is_empty() && !address.contains(':') && !address.starts_with("//") && !address.starts_with('#'))
+        .map(|address| address.trim_start_matches("./").split(['?', '#']).next().unwrap_or_default().to_owned())
+        .filter(|name| safe_name(name))
+        .collect()
 }
 
 /// `%XX` sequences decoded, as a page's URL path is decoded before it names
@@ -810,7 +872,15 @@ fn guids_held(collection: &Collection, notes: &[Note], cancel: &CancelToken) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{percent_decoded, plain_text};
+    use super::{linked_names, percent_decoded, plain_text};
+
+    #[test]
+    fn style_sheets_and_markup_name_their_local_files() {
+        let css = r#".card { background: url("bg.png"); } @font-face { src: url(_f.woff2) } .x { background: url(https://e.org/a.png) }"#;
+        assert_eq!(linked_names(css), vec!["bg.png".to_owned(), "_f.woff2".to_owned()]);
+        let html = r##"<link href="extra.css"><script src='./run.js?v=2'></script><a href="#top">t</a><img src="data:x">"##;
+        assert_eq!(linked_names(html), vec!["extra.css".to_owned(), "run.js".to_owned()]);
+    }
 
     #[test]
     fn percent_sequences_decode_and_others_stay() {
