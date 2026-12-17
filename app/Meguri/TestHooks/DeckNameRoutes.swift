@@ -1,5 +1,6 @@
 #if MEGURI_TEST_HOOKS
 @_spi(MeguriTestHooks) import AppModel
+import CoreBridge
 import Foundation
 import Home
 import Stats
