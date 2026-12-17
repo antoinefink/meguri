@@ -35,13 +35,12 @@ public final class DeckPreviewModel: Identifiable {
     public var scope: Scope = .overview {
         didSet {
             guard scope != oldValue else { return }
+            updateCardVisibility()
             if scope == .overview {
-                silenceCard()
                 // A search still running or waiting lands nothing on the overview.
                 searching?.cancel()
                 searchRevision &+= 1
             }
-            if oldValue == .overview { wakeCard() }
             search()
         }
     }
@@ -72,7 +71,7 @@ public final class DeckPreviewModel: Identifiable {
     public var showsPreviewPane = true {
         didSet {
             guard showsPreviewPane != oldValue else { return }
-            if showsPreviewPane { wakeCard() } else { silenceCard() }
+            updateCardVisibility()
         }
     }
 
@@ -99,7 +98,11 @@ public final class DeckPreviewModel: Identifiable {
     @ObservationIgnored private var searchRevision: UInt64 = 0
     @ObservationIgnored private var resolver: MediaPathResolver?
     @ObservationIgnored private var closed = false
-    @ObservationIgnored private var silenced = false
+    /// The card's page is suspended while out of sight (D5).
+    @ObservationIgnored private var cardSuspended = false
+    @ObservationIgnored private var suspension: Task<Void, Never>?
+    /// Renders still running, which closing waits for (D7).
+    @ObservationIgnored private var rendering = 0
     /// Called once the window should close after an import; the flag asks
     /// for the main window to come forward.
     @ObservationIgnored public var onClose: (@MainActor (_ showMain: Bool) -> Void)?
@@ -115,7 +118,9 @@ public final class DeckPreviewModel: Identifiable {
         // A package's own scripts never start sound without the person (D5).
         card.requiresTapForPlay = true
         card.render = { [weak self] id in
-            guard let reader = self?.reader else { throw BridgeError.unavailable(reason: "The preview is closed") }
+            guard let self, let reader else { throw BridgeError.unavailable(reason: "The preview is closed") }
+            rendering += 1
+            defer { rendering -= 1 }
             #if os(macOS)
             let platform: CardRenderPlatform = .mac
             #else
@@ -215,19 +220,23 @@ public final class DeckPreviewModel: Identifiable {
         }
     }
 
-    /// The card is out of sight: its media stops, and the card's own scripts
-    /// cannot start it again until it shows (D5).
-    private func silenceCard() {
-        guard !silenced, let pair = card.pair else { return }
-        silenced = true
-        pair.revokeReviewAudio()
-    }
-
-    private func wakeCard() {
-        guard silenced else { return }
-        silenced = false
-        guard let pair = card.pair else { return }
-        Task { await pair.resume() }
+    /// D5: the card shows only outside the overview with the pane open.
+    /// Out of sight its page is suspended, so neither its media nor its
+    /// scripts' play; it shows the current card again once back in sight.
+    private func updateCardVisibility() {
+        let visible = scope != .overview && showsPreviewPane
+        guard visible == cardSuspended else { return }
+        cardSuspended = !visible
+        let previous = suspension
+        suspension = Task {
+            await previous?.value
+            if visible {
+                await card.pair?.resume()
+                if let shownCard, !closed { card.show(card: shownCard) }
+            } else {
+                await card.pair?.suspend()
+            }
+        }
     }
 
     /// The overview's sample card: All Cards in Cards mode, with that card selected.
@@ -256,7 +265,8 @@ public final class DeckPreviewModel: Identifiable {
             return
         }
         shownCard = selection
-        card.show(card: selection)
+        // Out of sight the card shows once it is back (updateCardVisibility).
+        if !cardSuspended { card.show(card: selection) }
         noteRead = Task {
             let value = try? await reader.note(card: selection)
             guard !Task.isCancelled, self.selection == selection else { return }
@@ -279,7 +289,7 @@ public final class DeckPreviewModel: Identifiable {
     public func showCard(_ cardID: Int64) {
         guard let reader, shownCard != cardID else { return }
         shownCard = cardID
-        card.show(card: cardID)
+        if !cardSuspended { card.show(card: cardID) }
         noteRead?.cancel()
         noteRead = Task {
             let value = try? await reader.note(card: cardID)
@@ -348,6 +358,9 @@ public final class DeckPreviewModel: Identifiable {
         await reader?.close()
         await searching?.value
         await noteRead?.value
+        await suspension?.value
+        // A render that a closed decode stopped returns at once.
+        for _ in 0..<200 where rendering > 0 { try? await Task.sleep(for: .milliseconds(10)) }
         card.close()
         if let resolver { await resolver.close() }
         resolver = nil

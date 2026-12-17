@@ -74,6 +74,18 @@ final class MacDeckPreviewTests: XCTestCase {
         XCTAssertTrue(waitUntil { self.selected(side, "Front") }, "another card starts on Front")
         capture(window, "deck-preview-second-\(appearance)")
 
+        // Hiding the pane suspends the card; showing it again draws the same card.
+        let toggle = element(window, "deckPreview.togglePane")
+        toggle.click()
+        XCTAssertTrue(waitUntil { !self.element(window, "deckPreview.pane").exists }, "the pane hides")
+        table.tableRows.element(boundBy: 2).click()
+        toggle.click()
+        XCTAssertTrue(waitUntil { self.element(window, "deckPreview.pane").exists }, "the pane shows again")
+        XCTAssertTrue(waitUntil(timeout: 15) { window.webViews.firstMatch.exists && !window.staticTexts["Card Unavailable"].exists },
+                      "the card selected while hidden renders")
+        XCTAssertTrue(element(window, "deckPreview.fields").waitForExistence(timeout: 10))
+        capture(window, "deck-preview-pane-again-\(appearance)")
+
         // A search narrows the rows; clearing it brings them back.
         let search = window.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 5))

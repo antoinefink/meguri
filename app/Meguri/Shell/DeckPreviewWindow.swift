@@ -41,8 +41,12 @@ struct DeckPreviewWindowContent: View {
                 }
             }
             .onDisappear {
-                if collection.removeSceneActivity(model.id) { collection.setForeground(false) }
+                // First the import hand-off (D7): an import still running moves to
+                // the main window, which registers its own activity as it opens.
                 collection.deckPreviews.windowClosed(model.id)
+                if collection.removeSceneActivity(model.id), !collection.deckImport.active {
+                    collection.setForeground(false)
+                }
             }
             #endif
             .modifier(PresentationHost(navigation: collection.navigation, features: features,

@@ -104,7 +104,8 @@ public final class ImportIntake {
         // each classifies on its own, and a deck package opens its preview
         // whatever import shows; any other kind is checked once classified.
         guard opened || !importOpen else { message = .alreadyOpen; release?(); return }
-        self.host = host
+        // An opened file routes with its own host; a flow in progress keeps this one.
+        if !opened { self.host = host }
         if !opened { classifying = true }
         Task {
             defer { if !opened { classifying = false } }
@@ -237,7 +238,7 @@ public final class ImportIntake {
     /// K5: the deck sheet's inspect found a whole collection by its content.
     func routeCollection(_ url: URL, release: (@MainActor () -> Void)?) {
         guard let owner else { release?(); return }
-        route(url, kind: .collectionPackage, owner: owner, others: false, release: release)
+        route(url, kind: .collectionPackage, owner: owner, others: false, host: owner.deckImportHost, release: release)
     }
 
     /// The deck sheet's own message when it could not open (X2.6's `read_options` row).

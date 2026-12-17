@@ -213,7 +213,8 @@ final class CoreDeckPreviewReader: DeckPreviewReading {
 
     func close() async {
         let raw = raw
-        try? await QueryLane.shared.call(.deckPreviewClose) { try raw.close() }
+        // The control lane: a render holding the query lane must see it at once.
+        try? await ControlLane.shared.call(.deckPreviewClose) { try raw.close() }
     }
 
     func render(card: Int64, platform: CardRenderPlatform) async throws(BridgeError) -> RenderedCard {
