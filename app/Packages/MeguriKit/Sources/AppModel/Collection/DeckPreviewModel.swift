@@ -36,11 +36,12 @@ public final class DeckPreviewModel: Identifiable {
         didSet {
             guard scope != oldValue else { return }
             if scope == .overview {
-                card.pair?.pauseAllMedia()
+                silenceCard()
                 // A search still running or waiting lands nothing on the overview.
                 searching?.cancel()
                 searchRevision &+= 1
             }
+            if oldValue == .overview { wakeCard() }
             search()
         }
     }
@@ -69,7 +70,10 @@ public final class DeckPreviewModel: Identifiable {
     public let card = BrowseCardPreview()
     /// The trailing pane, which the window's toolbar toggles.
     public var showsPreviewPane = true {
-        didSet { if !showsPreviewPane { card.pair?.pauseAllMedia() } }
+        didSet {
+            guard showsPreviewPane != oldValue else { return }
+            if showsPreviewPane { wakeCard() } else { silenceCard() }
+        }
     }
 
     /// Import can open its sheet: the preview is read, the collection takes
@@ -95,6 +99,7 @@ public final class DeckPreviewModel: Identifiable {
     @ObservationIgnored private var searchRevision: UInt64 = 0
     @ObservationIgnored private var resolver: MediaPathResolver?
     @ObservationIgnored private var closed = false
+    @ObservationIgnored private var silenced = false
     /// Called once the window should close after an import; the flag asks
     /// for the main window to come forward.
     @ObservationIgnored public var onClose: (@MainActor (_ showMain: Bool) -> Void)?
@@ -208,6 +213,21 @@ public final class DeckPreviewModel: Identifiable {
             }
             selection = rows.first?.cardID
         }
+    }
+
+    /// The card is out of sight: its media stops, and the card's own scripts
+    /// cannot start it again until it shows (D5).
+    private func silenceCard() {
+        guard !silenced, let pair = card.pair else { return }
+        silenced = true
+        pair.revokeReviewAudio()
+    }
+
+    private func wakeCard() {
+        guard silenced else { return }
+        silenced = false
+        guard let pair = card.pair else { return }
+        Task { await pair.resume() }
     }
 
     /// The overview's sample card: All Cards in Cards mode, with that card selected.
@@ -324,6 +344,10 @@ public final class DeckPreviewModel: Identifiable {
         searching?.cancel(); noteRead?.cancel()
         inspection?.cancel(); previewOpening?.cancel(); opening?.cancel()
         await opening?.value
+        // A media decode still running stops; reads in flight end before the session does.
+        await reader?.close()
+        await searching?.value
+        await noteRead?.value
         card.close()
         if let resolver { await resolver.close() }
         resolver = nil

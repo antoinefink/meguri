@@ -72,7 +72,7 @@ extension ReviewCollection: DeckImportHost {
     /// D6: after a Deck Preview's import, the main window shows the decks.
     func showImportedDecks() {
         navigation.endReview()
-        navigation.show(.home)
+        navigation.openHome()
     }
 
     /// D7: the Deck Preview holding the sheet closed while its import runs.

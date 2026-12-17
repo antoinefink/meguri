@@ -109,6 +109,8 @@ public protocol DeckPreviewReading: Sendable {
     func search(_ query: DeckPreviewQuery) async throws(BridgeError) -> [DeckPreviewRow]
     func note(card: Int64) async throws(BridgeError) -> DeckPreviewNote?
     func render(card: Int64, platform: CardRenderPlatform) async throws(BridgeError) -> RenderedCard
+    /// D7: the window closed; a media decode still running stops.
+    func close() async
 }
 
 public struct DeckPreviewOpened: Sendable {
@@ -194,19 +196,24 @@ final class CoreDeckPreviewReader: DeckPreviewReading {
         let value = MeguriCoreBindings.DeckPreviewQuery(text: query.text, deck: query.deck, notetype: query.notetype,
             tag: query.tag, notInCollection: query.notInCollection, notes: query.notes)
         return try await QueryLane.shared.call(.deckPreviewSearch) {
-            raw.search(query: value).map { row($0, names) }
+            try raw.search(query: value).map { row($0, names) }
         }
     }
 
     func note(card: Int64) async throws(BridgeError) -> DeckPreviewNote? {
         let raw = raw
         return try await QueryLane.shared.call(.deckPreviewNote) {
-            raw.note(cardId: card).map {
+            try raw.note(cardId: card).map {
                 DeckPreviewNote(noteID: $0.noteId, notetype: $0.notetype, deck: $0.deck, card: $0.card,
                                 fields: $0.fields.map { ($0.name, $0.value) }, tags: $0.tags,
                                 inCollection: $0.inCollection, cards: $0.cards)
             }
         }
+    }
+
+    func close() async {
+        let raw = raw
+        try? await QueryLane.shared.call(.deckPreviewClose) { try raw.close() }
     }
 
     func render(card: Int64, platform: CardRenderPlatform) async throws(BridgeError) -> RenderedCard {

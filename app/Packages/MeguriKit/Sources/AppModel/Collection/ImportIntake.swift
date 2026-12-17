@@ -131,12 +131,15 @@ public final class ImportIntake {
                 return
             }
             route(url, kind: kind, owner: owner, others: urls.count > 1, fromPicker: fromPicker, opened: opened,
-                  release: release)
+                  host: host, release: release)
         }
     }
 
     private func route(_ url: URL, kind: PackageFileClass, owner: ReviewCollection, others: Bool,
-                       fromPicker: Bool = false, opened: Bool = false, release: (@MainActor () -> Void)?) {
+                       fromPicker: Bool = false, opened: Bool = false, host: AppNavigation.SheetHost? = nil,
+                       release: (@MainActor () -> Void)?) {
+        // This delivery's own window: another delivery may have changed `self.host` meanwhile.
+        let host = host ?? self.host
         // K4: a collection being created for an earlier file takes nothing else.
         if creating { message = .alreadyOpen; release?(); return }
         // An opened file that is not a deck package meets K4's rule here, once classified.

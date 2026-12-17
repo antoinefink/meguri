@@ -25,6 +25,7 @@ struct DeckPreviewWindowContent: View {
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.scenePhase) private var scenePhase
     @State private var closer = DeckPreviewWindowCloser()
     #endif
 
@@ -32,7 +33,17 @@ struct DeckPreviewWindowContent: View {
         preview
             #if os(macOS)
             .frame(minWidth: DeckPreviewWindow.minimumSize.width, minHeight: DeckPreviewWindow.minimumSize.height)
-            .onDisappear { collection.deckPreviews.windowClosed(model.id) }
+            // The window keeps the collection open on its own, so a preview
+            // whose main window closed can still import (scene activity).
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                if collection.updateSceneActivity(model.id, active: phase == .active, background: phase == .background) {
+                    collection.setForeground(false)
+                }
+            }
+            .onDisappear {
+                if collection.removeSceneActivity(model.id) { collection.setForeground(false) }
+                collection.deckPreviews.windowClosed(model.id)
+            }
             #endif
             .modifier(PresentationHost(navigation: collection.navigation, features: features,
                                        configuration: configuration, isActive: true, host: .deckPreview(model.id)))

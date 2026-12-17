@@ -88,6 +88,8 @@ import Testing
             "ProviderStructureJob.import_outcome", "package_file_class_of_name", "package_file_class", "deck_import_stored_options",
             "start_deck_import_inspect", "DeckImportInspectJob.outcome", "DeckImportSession.start_apply", "DeckImportApplyJob.outcome",
             "DeckImportSession.result", "DeckImportSession.log_page", "DeckImportSession.close",
+            "DeckImportSession.start_preview", "DeckPreviewOpenJob.outcome", "DeckPreviewHandle.search",
+            "DeckPreviewHandle.note", "DeckPreviewHandle.render", "DeckPreviewHandle.close",
             "ProviderConnection.pending_bootstrap_preparation", "ProviderConnection.discard_bootstrap_preview",
             "ProviderConnection.discard_bootstrap_operation", "ProviderConnection.start_bootstrap_recovery",
             ] + mediaExports + [
