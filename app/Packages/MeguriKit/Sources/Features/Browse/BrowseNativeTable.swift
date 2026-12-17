@@ -415,11 +415,8 @@ final class BrowseStateCellView: NSTableCellView {
     }
 }
 
-/// One cell (V3, V5): text leading, values trailing in tabular figures, a deck
-/// as its name and its parent path, secondary text for a suspended or buried
-/// row. The help tag gives the whole text the column cuts.
-final class BrowseTextCellView: NSTableCellView {
-    private let label = NSTextField(labelWithString: "")
+class SingleLineTableCellView: NSTableCellView {
+    let label = NSTextField(labelWithString: "")
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -438,7 +435,12 @@ final class BrowseTextCellView: NSTableCellView {
     }
 
     required init?(coder: NSCoder) { nil }
+}
 
+/// One cell (V3, V5): text leading, values trailing in tabular figures, a deck
+/// as its name and its parent path, secondary text for a suspended or buried
+/// row. The help tag gives the whole text the column cuts.
+final class BrowseTextCellView: SingleLineTableCellView {
     func configure(_ cell: BrowseShownCell?, row: BrowseShownRow?, key: String, mode: BrowseMode, dimmed: Bool, locale: Locale) {
         let secondary = dimmed || row?.isDimmed == true
         let color: NSColor = secondary ? .secondaryLabelColor : .labelColor

@@ -133,23 +133,22 @@ struct DeckPreviewNativeTable: NSViewRepresentable {
                 return view
             }
             let id = NSUserInterfaceItemIdentifier("deckPreview.cell.text")
-            let field = tableView.makeView(withIdentifier: id, owner: nil) as? NSTextField ?? {
-                let made = NSTextField(labelWithString: "")
+            let cell = tableView.makeView(withIdentifier: id, owner: nil) as? SingleLineTableCellView ?? {
+                let made = SingleLineTableCellView()
                 made.identifier = id
-                made.lineBreakMode = .byTruncatingTail
-                made.cell?.truncatesLastVisibleLine = true
                 return made
             }()
+            let label = cell.label
             switch column {
-            case .sortField: field.stringValue = value.sortField; field.textColor = .labelColor
+            case .sortField: label.stringValue = value.sortField; label.textColor = .labelColor
             case .card:
-                field.stringValue = notesMode ? DeckPreviewText.cards(value.noteCards, locale: locale) : value.card
-                field.textColor = .labelColor
-            case .deck: field.stringValue = DeckPreviewText.deckPath(value.deck); field.textColor = .labelColor
-            case .tags: field.stringValue = value.tags; field.textColor = .secondaryLabelColor
+                label.stringValue = notesMode ? DeckPreviewText.cards(value.noteCards, locale: locale) : value.card
+                label.textColor = .labelColor
+            case .deck: label.stringValue = DeckPreviewText.deckPath(value.deck); label.textColor = .labelColor
+            case .tags: label.stringValue = value.tags; label.textColor = .secondaryLabelColor
             case .held: break
             }
-            return field
+            return cell
         }
 
         func tableViewSelectionDidChange(_ notification: Notification) {
