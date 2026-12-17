@@ -5,9 +5,9 @@ import AppKit
 #endif
 
 /// The Deck Preview window on the Mac (`package/deck-preview`, N33): a deck
-/// package handed to the intake as Finder's Open hands it (`-MeguriOpenFile`,
-/// the same call RootView's onOpenURL makes) shows a
-/// window of its own on the real core: the overview first, then the cards
+/// package delivered by an open-documents Apple event (`-MeguriOpenFile`)
+/// keeps the main workspace open beside a preview window on the real core:
+/// the overview first, then the cards
 /// in a table with the selected card rendered; a search narrows the rows;
 /// Import opens the deck package sheet on that window, and once imported the
 /// window closes. Each step attaches the window as a capture. Run in the VM
@@ -46,11 +46,14 @@ final class MacDeckPreviewTests: XCTestCase {
         let (app, _, _) = try launch(appearance: appearance, openFile: package)
         let window = app.windows.matching(identifier: "deckPreview.window").firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 30), app.debugDescription)
+        let main = app.windows.matching(identifier: "main").firstMatch
+        XCTAssertTrue(main.waitForExistence(timeout: 10), "the main workspace stays open beside the preview: \(app.debugDescription)")
         XCTAssertFalse(element(app, "settings.deckImport.content").exists, "an opened file shows its preview first")
 
         // The overview comes first, with the file's facts.
         let overview = element(window, "deckPreview.overview")
         XCTAssertTrue(overview.waitForExistence(timeout: 30), window.debugDescription)
+        XCTAssertTrue(main.exists, "the main workspace remains open after the preview loads")
         XCTAssertTrue(element(window, "deckPreview.fact.inCollection").exists)
         XCTAssertTrue(window.title.contains("shared-deck"), "title: \(window.title)")
         capture(window, "deck-preview-overview-\(appearance)")
@@ -122,7 +125,6 @@ final class MacDeckPreviewTests: XCTestCase {
             add(tree)
         }
         XCTAssertTrue(closed, "the preview closes once imported")
-        let main = app.windows.matching(identifier: "main").firstMatch
         XCTAssertTrue(main.waitForExistence(timeout: 10))
         capture(main, "deck-preview-imported-\(appearance)")
     }
