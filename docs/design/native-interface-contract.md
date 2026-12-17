@@ -1666,7 +1666,7 @@ Antoine's explicit removal request supersedes iCloud availability and screen req
 
 ## N31. The Home Screen widget (2026-11-30)
 
-Antoine chose layout A of the 2026-11-30 design draft: one medium widget on iPhone and iPad showing the activity heatmap and the current streak. Behaviour and data: `stats/widget-families` F0.
+Antoine chose layout A of the 2026-11-30 design draft for iPhone and iPad and requested the same medium widget on Mac on 2026-12-17. It shows the activity heatmap and the current streak. Behaviour and data: `stats/widget-families` F0.
 
 - The grid is N14.11's: the same squares, colours, levels and today outline as Home, with as many whole weeks as fit the widget's content area (up to 53) at a pitch of at most 14 pt. Standard WidgetKit content margins and container background; no custom chrome.
 - One line under the grid: `flame.fill` in the system green (secondary at 0 days) and "23 days · 48 today · best 61" (current streak, today's reviews, longest streak) in caption-2 semibold and the secondary label colour, as the approved draft draws it. At large text sizes "best", then "today", drop so the line never wraps or truncates. Nothing else. (Today and best: Antoine, 2026-11-30.)
