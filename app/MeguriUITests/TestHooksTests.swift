@@ -375,6 +375,8 @@ final class TestHooksTests: XCTestCase {
             "settings/import-export/error",
             "settings/import-export/loading",
             "settings/import-export/typical",
+            "settings/media/collection",
+            "settings/media/report",
             "settings/sync/keep-collection",
             "settings/sync/meguri-applying",
             "settings/sync/meguri-checking-media",
