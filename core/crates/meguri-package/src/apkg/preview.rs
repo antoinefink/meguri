@@ -848,7 +848,10 @@ fn attribute_text(value: &str) -> String {
     while let Some(at) = rest.find('&') {
         text.push_str(&rest[..at]);
         rest = &rest[at..];
-        let decoded = rest.find(';').filter(|end| *end <= 10).and_then(|end| {
+        // A reference is short: look for its `;` in the next few bytes only.
+        let cut = (0..=rest.len().min(11)).rev().find(|at| rest.is_char_boundary(*at)).unwrap_or(0);
+        let window = &rest[..cut];
+        let decoded = window.find(';').and_then(|end| {
             let name = &rest[1..end];
             let character = match name {
                 "amp" => Some('&'),
@@ -955,6 +958,8 @@ mod tests {
         assert_eq!(linked_names(html), vec!["extra.css".to_owned(), "run&more.css".to_owned(), "a&amp;b.png".to_owned()]);
         let entities = r#"<script src='it&apos;s.js'></script><link href="a&#X27;b.css?v=1&t=2"><img src="&what.png">"#;
         assert_eq!(linked_names(entities), vec!["it's.js".to_owned(), "a'b.css".to_owned(), "&what.png".to_owned()]);
+        let long = format!("<img src=\"{}é;x.png\">", "&".repeat(20_000));
+        assert_eq!(linked_names(&long), vec![format!("{}é;x.png", "&".repeat(20_000))]);
     }
 
     #[test]
