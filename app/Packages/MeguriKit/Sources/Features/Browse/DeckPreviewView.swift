@@ -190,7 +190,6 @@ public struct DeckPreviewView: View {
                     .frame(minWidth: DeckPreviewMetrics.searchMinimum, idealWidth: DeckPreviewMetrics.searchIdeal,
                            maxWidth: DeckPreviewMetrics.searchMaximum)
             }
-            .sharedBackgroundVisibility(.hidden)
         }
         #else
         if model.scope != .overview {
@@ -250,6 +249,7 @@ private struct DeckPreviewToolbarSearchField: NSViewRepresentable {
         field.sendsSearchStringImmediately = true
         field.stringValue = text
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return field
     }
 
