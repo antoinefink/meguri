@@ -379,10 +379,8 @@ import notify
     }
     #if os(macOS)
     /// U162 (`package/file-intake` K1, K2.2): Settings' Import… offers deck
-    /// packages too. The chosen `.apkg` opens the deck package sheet, never the
-    /// collection confirmation, and its import adds its decks to the deck list.
-    /// K6.1: with no collection yet, a deck package chosen in Settings'
-    /// Import… creates an empty collection first, then opens its sheet.
+    /// packages too. The chosen `.apkg` opens Deck Preview before Import options.
+    /// At Welcome the picker creates an empty collection before the preview.
     func testADeckPackageAtWelcomeCreatesTheCollectionThenImports() throws {
         continueAfterFailure = false
         let build = try BuildUnderTest.current()
@@ -402,6 +400,7 @@ import notify
         }, object: nil)], timeout: 10), .completed, app.debugDescription)
         try click(importButton, app, bundle)
         try pick(build.repositoryRoot.appending(path: "app/Fixtures/DeckImport/shared-deck.apkg"), app, bundle)
+        try importFromPickedDeckPreview(app, bundle)
         let sheet = element(app, "settings.deckImport.content")
         XCTAssertTrue(sheet.waitForExistence(timeout: 40), app.debugDescription)
         capture(app, "deck-import-at-welcome")
@@ -431,6 +430,9 @@ import notify
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"), object: startEmpty)], timeout: 30), .completed)
         try openCollectionSettings(app, bundle)
+        let main = app.windows.matching(identifier: "main").firstMatch
+        try click(main.buttons[XCUIIdentifierCloseWindow].firstMatch, app, bundle)
+        XCTAssertTrue(main.waitForNonExistence(timeout: 10), "Settings must work with main closed")
         let importButton = app.buttons["settings.root.importCollection"].firstMatch
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             importButton.exists && importButton.isEnabled && importButton.isHittable
@@ -438,6 +440,8 @@ import notify
         XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: 10), .completed, app.debugDescription)
         try click(importButton, app, bundle)
         try pick(build.repositoryRoot.appending(path: "app/Fixtures/DeckImport/shared-deck.apkg"), app, bundle)
+        try importFromPickedDeckPreview(app, bundle)
+        XCTAssertTrue(main.waitForExistence(timeout: 10), "Settings reopens the main preview opener")
         let sheet = element(app, "settings.deckImport.content")
         XCTAssertTrue(sheet.waitForExistence(timeout: 30), app.debugDescription)
         XCTAssertFalse(element(app, "onboarding.collectionImport.content").exists)
@@ -453,6 +457,56 @@ import notify
         try click(done, app, bundle)
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"), object: sheet)], timeout: 10), .completed)
+    }
+    private func importFromPickedDeckPreview(_ app: XCUIApplication, _ bundle: String) throws {
+        let window = app.windows.matching(identifier: "deckPreview.window").firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 40), app.debugDescription)
+        XCTAssertTrue(element(app, "deckPreview.overview").waitForExistence(timeout: 30))
+        XCTAssertFalse(element(app, "settings.deckImport.content").exists, "Preview must precede Import options")
+        XCTAssertFalse(element(app, "onboarding.collectionImport.content").exists)
+        let button = try XCTUnwrap(waitForHittable(window.buttons.matching(identifier: "deckPreview.import")), app.debugDescription)
+        XCTAssertTrue(button.isEnabled)
+        try click(button, app, bundle)
+    }
+
+    func testFileImportPreviewCancelAndCloseLeavesCollectionEmpty() throws {
+        continueAfterFailure = false
+        let build = try BuildUnderTest.current()
+        let bundle = try build.bundleIdentifier
+        guard build.hasHooks, bundle.hasSuffix(".dev") else { throw XCTSkip("Requires development source setup") }
+        let app = XCUIApplication()
+        app.launchArguments = MeguriLaunch(
+            fixture: build.repositoryRoot.appending(path: "app/Fixtures/CollectionEntry/EmptyCollection"),
+            now: "2030-01-15T10:00:00Z", timeZone: "UTC", locale: "en_US", animations: false).arguments
+        app.launch()
+        addTeardownBlock { @MainActor in app.terminate() }
+        let start = try XCTUnwrap(waitForHittable(app.buttons.matching(identifier: "home.collection.startEmpty")))
+        try click(start, app, bundle)
+        let defaultRows = deckRows(app, identifier: "home.deck.row.1")
+        try waitForAdmission(defaultRows, app, bundle)
+        let deck = try XCTUnwrap(waitForHittable(defaultRows))
+        try click(deck, app, bundle)
+        XCTAssertTrue(HomeControls.waitForDeckCounts(app, new: 0, learning: 0, review: 0))
+        let initialDeckRows = app.outlines.outlineRows.count
+
+        let file = app.menuBars.menuBarItems["File"]
+        try click(file, app, bundle)
+        let importItem = file.menuItems.matching(NSPredicate(format: "title == %@ OR label == %@", "Import", "Import")).firstMatch
+        XCTAssertTrue(importItem.waitForExistence(timeout: 10) && importItem.isEnabled)
+        try click(importItem, app, bundle)
+        try pick(build.repositoryRoot.appending(path: "app/Fixtures/DeckImport/shared-deck.apkg"), app, bundle)
+        try importFromPickedDeckPreview(app, bundle)
+        let sheet = element(app, "settings.deckImport.content")
+        XCTAssertTrue(sheet.waitForExistence(timeout: 30))
+        try click(element(app, "settings.deckImport.cancel"), app, bundle)
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
+        let preview = app.windows.matching(identifier: "deckPreview.window").firstMatch
+        XCTAssertTrue(preview.exists, "Cancelling options preserves the preview")
+        try click(preview.buttons[XCUIIdentifierCloseWindow].firstMatch, app, bundle)
+        XCTAssertTrue(preview.waitForNonExistence(timeout: 10))
+        XCTAssertFalse(sheet.exists)
+        XCTAssertTrue(HomeControls.waitForDeckCounts(app, new: 0, learning: 0, review: 0))
+        XCTAssertEqual(app.outlines.outlineRows.count, initialDeckRows, "Closing without importing adds no decks")
     }
     #endif
 

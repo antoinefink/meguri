@@ -10,14 +10,21 @@ extension ReviewCollectionStartupTests {
     /// rows, search, Notes mode, note and render answer from the package; its
     /// Import opens the sheet on the preview's own session, and the preview
     /// closes once the import is done.
-    @Test func deckPackagePreviewsThenImportsItsOwnSession() async throws {
+    enum PreviewEntry: CaseIterable, Equatable, Sendable {
+        case opened, filePicker, settingsPicker, welcomePicker
+    }
+
+    @Test(arguments: PreviewEntry.allCases)
+    func deckPackagePreviewsThenImportsItsOwnSession(entry: PreviewEntry) async throws {
         let files = FileManager.default
         let directory = files.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? files.removeItem(at: directory) }
         let collection = directory.appending(path: "Collection", directoryHint: .isDirectory)
         try files.createDirectory(at: collection, withIntermediateDirectories: true)
-        try files.copyItem(at: #require(Bundle.module.url(forResource: "schema-18", withExtension: "anki2")),
-                           to: collection.appending(path: "collection.anki2"))
+        if entry != .welcomePicker {
+            try files.copyItem(at: #require(Bundle.module.url(forResource: "schema-18", withExtension: "anki2")),
+                               to: collection.appending(path: "collection.anki2"))
+        }
         let package = directory.appending(path: "Shared Deck.apkg")
         try files.copyItem(at: #require(Bundle.module.url(forResource: "deck-tree", withExtension: "apkg")), to: package)
         var configuration = LaunchConfiguration()
@@ -29,13 +36,28 @@ extension ReviewCollectionStartupTests {
             providerDirectory: directory.appending(path: "synthetic-installation", directoryHint: .isDirectory))
         await owner.start()
         do {
-            try #require(owner.state == .ready)
+            try #require(owner.state == (entry == .welcomePicker ? .noFile : .ready))
             owner.deckImport.progressDelay = .zero
             var released = false
-            owner.intake.receive([package], opened: true, release: { released = true })
+            var mainOpens = 0
+            owner.deckPreviews.openMainWindow = { mainOpens += 1 }
+            if entry == .opened {
+                owner.intake.receive([package], opened: true, release: { released = true })
+            } else {
+                owner.intake.choose(host: entry == .filePicker ? .main : .settings)
+                try #require(owner.intake.pickerActive)
+                owner.intake.selection(.success([package]))
+            }
             for _ in 0..<500 where owner.deckPreviews.previews.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
             let model = try #require(owner.deckPreviews.previews.first)
-            #expect(owner.navigation.sheet == nil, "an opened file shows its preview, not the sheet")
+            #expect(owner.navigation.sheet == nil, "the preview precedes the Import options")
+            #expect(owner.state == .ready && owner.hasCollection)
+            for _ in 0..<500 where owner.intake.classifying || owner.intake.creating {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #if os(macOS)
+            #expect(mainOpens == (entry == .settingsPicker || entry == .welcomePicker ? 1 : 0))
+            #endif
             #if os(macOS)
             #expect(owner.deckPreviews.pendingOpens == [model.id])
             #else
@@ -43,7 +65,8 @@ extension ReviewCollectionStartupTests {
             #endif
             for _ in 0..<500 where model.phase == .reading { try await Task.sleep(for: .milliseconds(10)) }
             try #require(model.phase == .ready, "\(model.phase)")
-            #expect(released, "the intake's hold ends once the staging copy exists")
+            if entry == .opened { #expect(released, "the intake's hold ends once the staging copy exists") }
+            #expect(!owner.deckImport.active, "previewing never starts an import")
             let facts = try #require(model.facts)
             let overview = try #require(model.overview)
             #expect(!overview.decks.isEmpty && !overview.notetypes.isEmpty)
@@ -130,11 +153,8 @@ extension ReviewCollectionStartupTests {
         do {
             try #require(owner.state == .ready)
             owner.deckImport.progressDelay = .zero
-            owner.intake.receive([package], opened: true)
-            for _ in 0..<500 where owner.deckPreviews.previews.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-            let model = try #require(owner.deckPreviews.previews.first)
-            for _ in 0..<500 where model.phase == .reading { try await Task.sleep(for: .milliseconds(10)) }
-            try #require(model.phase == .ready)
+            var model = try await pickedPreview(owner, package: package)
+            let initialNotesInCollection = try #require(model.overview).notesInCollection
             for attempt in 0..<2 {
                 model.importDeck()
                 await owner.deckImport.waitForWork()
@@ -143,7 +163,11 @@ extension ReviewCollectionStartupTests {
                 #expect(owner.deckImport.step == .idle && owner.navigation.sheet == nil)
                 #expect(owner.deckPreviews.closing[model.id] == nil, "a cancelled import keeps the preview")
             }
-            // The session is still open: the import commits on the second try's session.
+            // Closing the read-only preview after cancellation must not import either.
+            owner.deckPreviews.windowClosed(model.id)
+            #expect(owner.deckPreviews.previews.isEmpty && !owner.deckImport.active)
+            model = try await pickedPreview(owner, package: package)
+            #expect(try #require(model.overview).notesInCollection == initialNotesInCollection)
             model.importDeck()
             await owner.deckImport.waitForWork()
             owner.deckImport.importPackage()
@@ -156,5 +180,16 @@ extension ReviewCollectionStartupTests {
             _ = await owner.close()
             throw error
         }
+    }
+
+    private func pickedPreview(_ owner: ReviewCollection, package: URL) async throws -> DeckPreviewModel {
+        owner.intake.choose(host: .settings)
+        try #require(owner.intake.pickerActive)
+        owner.intake.selection(.success([package]))
+        for _ in 0..<500 where owner.deckPreviews.previews.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let model = try #require(owner.deckPreviews.previews.first)
+        for _ in 0..<500 where model.phase == .reading { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(model.phase == .ready)
+        return model
     }
 }

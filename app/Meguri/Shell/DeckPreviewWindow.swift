@@ -111,7 +111,7 @@ struct DeckPreviewWindowOpener: ViewModifier {
                 guard let registry = collection?.deckPreviews, ids?.isEmpty == false else { return }
                 for id in registry.takePendingOpens() { openWindow(id: DeckPreviewWindow.id, value: id) }
             }
-            .onChange(of: collection?.deckPreviews.focusRequest) { _, id in
+            .onChange(of: collection?.deckPreviews.focusRequest, initial: true) { _, id in
                 guard let id, let registry = collection?.deckPreviews else { return }
                 registry.focusRequest = nil
                 openWindow(id: DeckPreviewWindow.id, value: id)
