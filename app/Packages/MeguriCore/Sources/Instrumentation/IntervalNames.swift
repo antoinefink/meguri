@@ -225,6 +225,11 @@ public struct BridgeCall: Sendable, Hashable, CustomStringConvertible {
     public static let deckImportSessionResult = BridgeCall("DeckImportSession.result")
     public static let deckImportSessionLogPage = BridgeCall("DeckImportSession.log_page")
     public static let deckImportSessionClose = BridgeCall("DeckImportSession.close")
+    public static let deckImportSessionStartPreview = BridgeCall("DeckImportSession.start_preview")
+    public static let deckPreviewOpenJobOutcome = BridgeCall("DeckPreviewOpenJob.outcome")
+    public static let deckPreviewSearch = BridgeCall("DeckPreviewHandle.search")
+    public static let deckPreviewNote = BridgeCall("DeckPreviewHandle.note")
+    public static let deckPreviewRender = BridgeCall("DeckPreviewHandle.render")
     public static let providerBootstrapPendingPreparation = BridgeCall("ProviderConnection.pending_bootstrap_preparation")
     public static let providerBootstrapDiscardPreview = BridgeCall("ProviderConnection.discard_bootstrap_preview")
     public static let providerBootstrapDiscardOperation = BridgeCall("ProviderConnection.discard_bootstrap_operation")
@@ -571,6 +576,7 @@ public struct BridgeCall: Sendable, Hashable, CustomStringConvertible {
         providerStructureImportOutcome, packageFileClassOfName, packageFileClass, deckImportStoredOptions,
         startDeckImportInspect, deckImportInspectJobOutcome, deckImportSessionStartApply, deckImportApplyJobOutcome,
         deckImportSessionResult, deckImportSessionLogPage, deckImportSessionClose,
+        deckImportSessionStartPreview, deckPreviewOpenJobOutcome, deckPreviewSearch, deckPreviewNote, deckPreviewRender,
         providerBootstrapPendingPreparation, providerBootstrapDiscardPreview, providerBootstrapDiscardOperation, providerBootstrapRecovery,
         ManualMediaCalls.preview, ManualMediaCalls.run, ManualMediaCalls.cancelPrepared, ManualMediaCalls.forgetOwner, ManualMediaCalls.readPreview, ManualMediaCalls.readProgress, ManualMediaCalls.stop,
         normalizeManualEndpoint, manualTransferSessionNew, manualTransferSessionStartSetup, manualTransferSessionStartLogin, manualTransferSessionStartHistory, manualTransferSessionStartPrepare, manualTransferSessionStartConfirm, manualTransferSessionStartRecoveryPreview, manualTransferSessionStartCancelHistory, manualTransferSessionStartCancelPreview, manualTransferSessionStartSaveCopy, manualTransferResultOutcome, manualTransferResultOperationID, manualTransferPreviewRecord, manualTransferHistoryEntryRecord,

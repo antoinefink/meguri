@@ -6,7 +6,13 @@ import Observation
 /// sheet, the open collection's names and undo history, Browse, and Meguri
 /// Sync (`package/transfer-sheets` X2). `ReviewCollection` in the app; tests
 /// pass their own.
+extension DeckImportHost {
+    public func rehomeDeckImport() {}
+}
+
 @MainActor public protocol DeckImportHost: AnyObject {
+    /// D7: the window the sheet was on closed; the sheet moves to the main window.
+    func rehomeDeckImport()
     /// The sheet is the one shown.
     var deckImportSheetShown: Bool { get }
     /// Shows the sheet on the window the file came from (`package/file-intake` K1).
@@ -188,6 +194,69 @@ public final class DeckImportModel {
         fileName = url.lastPathComponent
         inspect(url)
         return true
+    }
+
+    /// D6 (`package/deck-preview`): a Deck Preview's Import. The preview
+    /// already inspected the file, so the sheet opens on its options with
+    /// that session. The preview keeps the session: ending the sheet leaves
+    /// it open, and `finished` says whether the import committed.
+    @discardableResult
+    public func begin(adopting session: DeckImportSession, finished: @escaping @MainActor (AdoptedEnd) -> Void) -> Bool {
+        guard step == .idle else { return false }
+        revision &+= 1
+        let expected = revision
+        resetForInspect()
+        source = nil; release = nil; otherFilesGiven = false
+        fileName = session.fileName
+        facts = session.facts
+        adoptedSession = session
+        adoptedFinished = finished
+        step = .inspecting
+        task = Task {
+            let options = try? await service.storedOptions()
+            guard expected == revision else { return }
+            guard let options else {
+                finish(message: .collectionUnavailable)
+                return
+            }
+            self.session = session
+            self.options = options
+            step = .options
+            ensurePresented()
+            task = nil
+        }
+        return true
+    }
+
+    /// How a borrowed session's flow ended (D6).
+    public enum AdoptedEnd: Equatable, Sendable {
+        /// Nothing committed: the session can import again.
+        case cancelled
+        /// Committed; `browsing` when the sheet ended in Browse (X2.5's Show).
+        case imported(browsing: Bool)
+        /// Committed, then undone from the sheet: the session cannot import again.
+        case undone
+    }
+
+    /// The session a Deck Preview handed the sheet; the preview closes it.
+    @ObservationIgnored public private(set) weak var adoptedSession: DeckImportSession?
+    @ObservationIgnored private var adoptedFinished: (@MainActor (AdoptedEnd) -> Void)?
+    @ObservationIgnored private var endsInBrowse = false
+
+    /// D7: the preview that handed over `session` closed. An import still running
+    /// takes the session over (it closes it when it ends) and its sheet moves
+    /// to the main window; any other step ends the flow, and the preview
+    /// closes the session. Answers whether the sheet took the session over.
+    public func previewClosed(_ session: DeckImportSession) -> Bool {
+        guard adoptedSession === session else { return false }
+        adoptedFinished = nil
+        if step == .importing || undoing {
+            adoptedSession = nil
+            host?.rehomeDeckImport()
+            return true
+        }
+        finish(message: nil)
+        return false
     }
 
     private func inspect(_ url: URL) {
@@ -512,6 +581,8 @@ public final class DeckImportModel {
             canUndo = false
             undone = done
             undoRefused = !done
+            // A sheet moved meanwhile (D7) shows the outcome again.
+            ensurePresented()
         }
     }
 
@@ -538,6 +609,7 @@ public final class DeckImportModel {
     public func showInBrowse(_ noteIds: [Int64]) {
         guard !noteIds.isEmpty, let show = host?.deckImportShowInBrowse else { return }
         show(noteIds)
+        endsInBrowse = true
         done()
     }
     /// A line's Show: Browse with every note of these categories, read in pages first.
@@ -609,11 +681,17 @@ public final class DeckImportModel {
         // A replacement apply (`.notReady`'s) is joined too.
         await waitForWork()
         if busy, cancellable { cancelWork(); await waitForWork() }
-        if let session { self.session = nil; await service.close(session) }
+        if let session, session !== adoptedSession { self.session = nil; await service.close(session) }
         finish(message: nil)
     }
 
     private func finish(message: ImportIntake.Message?, dismiss: Bool = true) {
+        let committed = step == .result || step == .importedWithoutResult
+        let end: AdoptedEnd = !committed ? .cancelled : undone ? .undone : .imported(browsing: endsInBrowse)
+        endsInBrowse = false
+        let finished = adoptedFinished
+        adoptedFinished = nil
+        defer { finished?(end) }
         revision &+= 1
         task?.cancel(); task = nil
         inspection?.cancel(); inspection = nil; application = nil
@@ -626,6 +704,7 @@ public final class DeckImportModel {
         source = nil
         let release = release; self.release = nil
         release?()
+        adoptedSession = nil
         if dismiss, shown { host?.dismissDeckImport() }
         if let message { host?.deckImportMessage(message) }
     }
@@ -633,6 +712,8 @@ public final class DeckImportModel {
     private func closeSession() {
         guard let session else { return }
         self.session = nil
+        // A Deck Preview's session stays open for its window (D6).
+        if session === adoptedSession { return }
         let service = service
         Task { await service.close(session) }
     }

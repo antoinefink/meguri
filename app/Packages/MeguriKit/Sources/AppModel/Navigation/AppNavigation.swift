@@ -39,7 +39,9 @@ public final class AppNavigation {
     /// row's tap sets it; the first row selected on its own does not, so the
     /// opened Duo's default note is never pushed when it folds (V14.1).
     public private(set) var showsBrowseNote = false
-    public enum SheetHost: Equatable { case main, settings }
+    /// The window a sheet shows on: the main window, Settings, or a Deck
+    /// Preview window (`package/deck-preview` D6).
+    public enum SheetHost: Equatable { case main, settings, deckPreview(UUID) }
     private var presentedSheetHost: SheetHost = .main
     public var sheetHost: SheetHost {
         get { presentedSheetHost }

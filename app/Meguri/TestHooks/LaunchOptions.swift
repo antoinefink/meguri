@@ -59,6 +59,9 @@ extension TestHooks {
         var ownedProviderFixture = false
         private(set) var ownedProviderSource: OwnedProviderFixture.Source = .localReview
         var importSource: URL?
+        /// `-MeguriOpenFile`: a file handed to the intake as Finder's Open
+        /// hands it, once the collection is ready (`package/deck-preview` D1).
+        var openFile: URL?
         var now: Date?
         var timeZone: TimeZone?
         var locale: Locale?
@@ -111,7 +114,7 @@ extension TestHooks {
             "Fixture", "FixtureRunID", "Now", "TimeZone", "Locale", "Animations", "ReduceMotion",
             "ReduceTransparency", "WindowSize", "Appearance", "AnkiConnectPort", "MigakuPort", "SizeClass",
             "Integrations", "Route", "BackgroundLaunch", "ImportSource", "OwnedProviderFixture", "StudyTimings", "SyncRender", "StatsRollout",
-            "HomeSnapshot", "HomeTrace", "Browse",
+            "HomeSnapshot", "HomeTrace", "Browse", "OpenFile",
             "NativeReviewRoot", "NativeReviewCase", "NativeReviewPlatform", "NativeReviewFreezeSHA256", "NativeReviewFreezeBytes",
         ]
 
@@ -229,6 +232,10 @@ extension TestHooks {
                 nativeReview = .init(root: URL(filePath: root), caseName: caseName, platform: platform, freezeSHA256: sha, freezeBytes: size)
             }
 
+            if let value = values["OpenFile"] {
+                guard value.hasPrefix("/") else { throw TestHookError("-MeguriOpenFile needs an absolute path") }
+                openFile = URL(filePath: value)
+            }
             if let value = values["ImportSource"] {
                 guard value.hasPrefix("/") else { throw TestHookError("-MeguriImportSource needs an absolute path") }
                 importSource = URL(filePath: value)

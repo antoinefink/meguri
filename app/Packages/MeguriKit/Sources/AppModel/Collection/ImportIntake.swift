@@ -92,16 +92,22 @@ public final class ImportIntake {
 
     /// K3 and K4 for the URLs a source gave. `release` ends a hold on them
     /// (a dropped file's copy) once the flow ends or they are refused.
+    /// `opened` marks a file opened with Meguri (Finder, the Dock, Open in
+    /// Meguri): a deck package then opens a Deck Preview window rather than
+    /// the import sheet (`package/deck-preview` D1).
     public func receive(_ urls: [URL], host: AppNavigation.SheetHost = .main, fromPicker: Bool = false,
-                        release: (@MainActor () -> Void)? = nil) {
+                        opened: Bool = false, release: (@MainActor () -> Void)? = nil) {
         guard let owner else { release?(); return }
         // A drop whose files could not be loaded still says so.
         guard !urls.isEmpty else { message = .unreadable(fileName: ""); release?(); return }
-        guard !importOpen else { message = .alreadyOpen; release?(); return }
+        // D1: files opened with Meguri may arrive together (several in Finder):
+        // each classifies on its own, and a deck package opens its preview
+        // whatever import shows; any other kind is checked once classified.
+        guard opened || !importOpen else { message = .alreadyOpen; release?(); return }
         self.host = host
-        classifying = true
+        if !opened { classifying = true }
         Task {
-            defer { classifying = false }
+            defer { if !opened { classifying = false } }
             // K6: a file that arrives while the collection opens waits until it settles.
             for _ in 0..<300 where owner.state == .unopened || owner.state == .loading {
                 try? await Task.sleep(for: .milliseconds(100))
@@ -124,15 +130,26 @@ public final class ImportIntake {
                 release?()
                 return
             }
-            route(url, kind: kind, owner: owner, others: urls.count > 1, fromPicker: fromPicker, release: release)
+            route(url, kind: kind, owner: owner, others: urls.count > 1, fromPicker: fromPicker, opened: opened,
+                  release: release)
         }
     }
 
     private func route(_ url: URL, kind: PackageFileClass, owner: ReviewCollection, others: Bool,
-                       fromPicker: Bool = false, release: (@MainActor () -> Void)?) {
+                       fromPicker: Bool = false, opened: Bool = false, release: (@MainActor () -> Void)?) {
         // K4: a collection being created for an earlier file takes nothing else.
         if creating { message = .alreadyOpen; release?(); return }
-        if owner.navigation.sheet != nil, owner.navigation.sheet != .deckImport {
+        // An opened file that is not a deck package meets K4's rule here, once classified.
+        if opened, kind != .deckPackage, importOpen { message = .alreadyOpen; release?(); return }
+        #if os(macOS)
+        // D1: a Mac preview opens in a window of its own, whatever sheet the main window shows.
+        let ownWindow = opened && kind == .deckPackage
+        #else
+        let ownWindow = false
+        // The preview covers the app: not over another sheet.
+        if opened, owner.navigation.sheet != nil { message = .alreadyOpen; release?(); return }
+        #endif
+        if !ownWindow, owner.navigation.sheet != nil, owner.navigation.sheet != .deckImport {
             message = .alreadyOpen; release?(); return
         }
         switch kind {
@@ -155,6 +172,11 @@ public final class ImportIntake {
             // K6: a deck package needs an open collection.
             guard owner.state == .ready, owner.hasCollection, owner.acceptsImports else {
                 message = .needsCollection; release?(); return
+            }
+            // D1: a deck package opened with Meguri shows its Deck Preview first.
+            if opened {
+                owner.deckPreviews.open(url, release: release)
+                return
             }
             owner.deckImportHost = host
             if !owner.deckImport.begin(url, otherFilesGiven: others, release: release) { message = .alreadyOpen }

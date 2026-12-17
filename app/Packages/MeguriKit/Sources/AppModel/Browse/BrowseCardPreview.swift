@@ -48,6 +48,9 @@ public final class BrowseCardPreview {
         let rendered = try await Core.renderCard(id: id, mode: .preview, platform: platform)
         return CardPayload(rendered, audioPolicy: CardAudioPolicy(autoplay: false, interrupt: true, replayQuestion: false))
     }
+    /// The card's own scripts may start sound only after a tap or click in
+    /// the page (a Deck Preview's package, D5).
+    @ObservationIgnored var requiresTapForPlay = false
     @ObservationIgnored private var appearance: CardRuntime.Appearance = .light
     /// The card text's size (the Card Preview window's Zoom In and Zoom Out).
     @ObservationIgnored private var zoom = CardZoom()
@@ -190,7 +193,7 @@ public final class BrowseCardPreview {
         failed = true
         // The card asked for never showed: the sounds of the card before are not its own.
         if card != requestedCard { hasAudio = false }
-        pair?.pauseAudio()
+        pair?.pauseAllMedia()
     }
 
     /// The side shown's sounds, from the start (they never play by themselves).
@@ -223,7 +226,7 @@ public final class BrowseCardPreview {
         side = .question
         hasAudio = false
         payload = nil
-        pair?.pauseAudio()
+        pair?.pauseAllMedia()
     }
 
     func close() {
@@ -284,8 +287,11 @@ public final class BrowseCardPreview {
         let work = Task { [self] () throws -> CardPagePair? in
             if pair == nil {
                 guard let resolver = await resolver(), generation == self.generation else { return nil }
-                let made = CardPagePair(resolver: resolver, appearance: appearance)
+                // A package's own media waits for a gesture too (D5): the preview configuration.
+                let made = CardPagePair(configuration: requiresTapForPlay ? .preview : .shared, resolver: resolver,
+                                        appearance: appearance)
                 if zoom != CardZoom() { made.cardZoom = zoom }
+                if requiresTapForPlay { made.playNeedsTap = true }
                 made.configureLinks(preferExternalBrowser: true, approvals: CardSchemeApprovals())
                 made.onInteraction = { [weak self] signal, body in
                     guard let self else { return }

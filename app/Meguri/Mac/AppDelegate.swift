@@ -40,9 +40,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let visibleWindows = sender.windows.filter(\.isVisible)
         // Match only Add: a visible workspace, Settings or system sheet keeps
         // AppKit's existing reopen behavior.
-        // The Card Preview window (N21.12) needs the workspace too.
+        // The Card Preview window (N21.12) and a Deck Preview window (N33) need the workspace too.
         let onlyAddIsVisible = !visibleWindows.isEmpty && visibleWindows.allSatisfy {
-            ["editor.add.window", "browse.cardWindow.window"].contains($0.identifier?.rawValue)
+            ["editor.add.window", "browse.cardWindow.window", "deckPreview.window"].contains($0.identifier?.rawValue)
         }
         guard !hasVisibleWindows || onlyAddIsVisible,
               let openMainWindow = Self.openMainWindow else { return true }
