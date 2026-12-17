@@ -81,8 +81,10 @@ final class MacDeckPreviewTests: XCTestCase {
         table.tableRows.element(boundBy: 2).click()
         toggle.click()
         XCTAssertTrue(waitUntil { self.element(window, "deckPreview.pane").exists }, "the pane shows again")
-        XCTAssertTrue(waitUntil(timeout: 15) { window.webViews.firstMatch.exists && !window.staticTexts["Card Unavailable"].exists },
-                      "the card selected while hidden renders")
+        // Row 3 is river's first card: its own text, not the earlier card's, shows.
+        XCTAssertTrue(waitUntil(timeout: 15) {
+            self.cardText(window.webViews.firstMatch).contains("river") && !window.staticTexts["Card Unavailable"].exists
+        }, "the card selected while hidden renders: \(cardText(window.webViews.firstMatch))")
         XCTAssertTrue(element(window, "deckPreview.fields").waitForExistence(timeout: 10))
         capture(window, "deck-preview-pane-again-\(appearance)")
 
@@ -123,6 +125,18 @@ final class MacDeckPreviewTests: XCTestCase {
         let main = app.windows.matching(identifier: "main").firstMatch
         XCTAssertTrue(main.waitForExistence(timeout: 10))
         capture(main, "deck-preview-imported-\(appearance)")
+    }
+
+    /// The rendered card's text, read from one snapshot.
+    private func cardText(_ card: XCUIElement) -> String {
+        guard let snapshot = try? card.snapshot() else { return "" }
+        var texts: [String] = []
+        func collect(_ node: any XCUIElementSnapshot) {
+            if node.elementType == .staticText, let text = node.value as? String { texts.append(text) }
+            node.children.forEach(collect)
+        }
+        collect(snapshot)
+        return texts.joined(separator: " | ")
     }
 
     private func selected(_ picker: XCUIElement, _ name: String) -> Bool {
