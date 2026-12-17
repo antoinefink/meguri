@@ -75,8 +75,9 @@ JS
 case "$mode" in
   fetch)
     [ "$(node --version)" = v26.13.1 ]
-    cargo fetch --locked --target wasm32-unknown-unknown
-    cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
+    # cargo-about reads unfiltered metadata offline, so cache all lockfile platforms.
+    cargo fetch --locked
+    cargo metadata --format-version 1 --offline --locked >/dev/null
     npm ci --ignore-scripts --no-audit --no-fund
     cp package-lock.json node_modules/.meguri-package-lock.json
     ;;
