@@ -32,7 +32,9 @@ under the standing delegation.
   the spec as PUBLIC: SHA-256
   `fe0525c8dad81c843da76321efcaf0e94fc9bf69b3345a1bdb8cc6aea78e611a`,
   `44f6ff0c9721d4d8e3bf8d62d9e1c7d44dcd82b9eef08b3cc99e6f8d59a34e41` and
-  `cb300a4230d072d313c55b04c40559a48e13cddeb23ea0ffc6a170507cea1add`.
+  `cb300a4230d072d313c55b04c40559a48e13cddeb23ea0ffc6a170507cea1add`; the
+  final spec again as PUBLIC at
+  `50a3bad03ef25ecd173fa50881e95059c0d5a1c7ad78b422d5ef7016fa611587`.
 - The pre-commit privacy scan flagged a test word pair, a variable name and
   one comment word; all were renamed and `private/20261217T083238Z-39173`
   passed.
@@ -49,6 +51,24 @@ under the standing delegation.
   closed, two Close buttons on iPad, media paused on clear, the table's
   locale reload. All were fixed; the final runs below follow them.
 
+## Pull request review (#342)
+
+- The hosted similarity check flagged structural runs in the FFI overview
+  conversion, the row and note detail records and two unit tests (implementer
+  view only). They were rewritten from D2 to D4; local scans
+  `similarity/20261217T084929Z-44949` and `similarity/20261217T091636Z-59087`
+  (on the final tip) pass.
+- CodeRabbit's review of the first push: the bridge-call registry test
+  expectation (fixed), a preview window not registering scene activity (Mac
+  windows now keep the collection open), the intake's shared host across
+  overlapping deliveries (each delivery routes with its own), `openHome()`
+  after an import, FFI reads without `Result`, decodes not cancellable on
+  close (a `close()` export stops them; reads are drained), synthetic deck ids
+  colliding with negative package ids, notes without cards counted, CSS
+  `url()` and linked files not staged, literal versus encoded names, failed
+  writes marked done, a hidden card's sound restarting, and two spec gaps
+  (iPhone and iPad refusal, the held-slot row). All were fixed.
+
 ## Checks
 
 - Rust: `core-test/20261217T083251Z-39644` (D2 to D6 preview tests),
@@ -57,6 +77,9 @@ under the standing delegation.
   real-core preview end to end, Browse card preview and window) and
   `swift-test/20261217T083308Z-39974` after the renames.
 - Builds: Mac in the UI run, iOS simulator `build-app/20261217T082725Z-31970`.
+- After the PR review: `core-test` preview tests, `core-lint`, Swift
+  `IntervalNames` and 54 focused MeguriKit tests, the iOS build, and
+  `ui-test/20261217T091226Z-53760` (both appearances) passed.
 - VM: `ui-test/20261217T083019Z-36532`, `MacDeckPreviewTests` light and
   dark passed: overview, table, rendered card, Front | Back, a second row,
   an empty search, Import on the preview window, the window closing after
