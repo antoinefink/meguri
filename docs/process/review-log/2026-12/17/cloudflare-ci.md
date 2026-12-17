@@ -59,3 +59,20 @@ receipt paths, public workflow contents and digest
 60ccfc862d79b26550b77f5d639dfa35bd678b56cb6c7f5e8b2e3fa5cab7fc78.
 The dedicated build retains its own pinned tooling and allows extra time
 for cold Linux builds.
+
+## Clean-cache rehearsal
+
+CF-cold started at 2bc55a0ca. The next hosted run passed all 105 workerd
+tests but failed the offline notice collector. A disposable checkout and
+fresh Docker cache reproduced the failure in 20261217T171844Z-67390.
+The target-specific fetch left out cfg_aliases 0.2.2, needed by cargo-about's
+unfiltered metadata query. The locked fetch now caches every platform and
+requires a complete offline metadata read. No registry access was added to
+the notice collector. Resolve 20261217T171957Z-72755 and notices
+20261217T172003Z-72745 passed. Build 20261217T171810Z-68793 and the regenerated
+notices matched the reviewed release byte for byte. Distribution check
+20261217T172029Z-74578 reproduced it from fresh web, engine and notice outputs.
+
+CF-diagnostics started at 3ca942482. The independent reviewer found a stale
+import in the optional scratch instrumentation. Both modules now require one
+storage import and preserve the original bindings. The release is unchanged.

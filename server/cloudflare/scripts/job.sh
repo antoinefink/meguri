@@ -173,6 +173,16 @@ function replaceOnce(source, before, after) {
   if (source.split(before).length !== 2) throw Error('diagnostic patch anchor changed');
   return source.replace(before, after);
 }
+// Extend the existing import so isolated host tests still rewrite one storage
+// module specifier when loading the coordinator through a data URL.
+function extendStorageImport(source) {
+  let imports = 0;
+  const result = source.replace(/\bimport\s*\{([^}]+)\}\s*from\s*(['"])\.\/storage\.mjs\2;/g, (_, bindings, quote) => {
+    imports++; return `import { ${bindings.trim()}, __mgDiagnostic } from ${quote}./storage.mjs${quote};`;
+  });
+  if (imports !== 1) throw Error('diagnostic storage import missing or ambiguous');
+  return result;
+}
 function catches(source, file) {
   let count = 0;
   const result = source.replace(/\bcatch\s*(?:\(\s*([A-Za-z_$][\w$]*)\s*\))?\s*\{/g,
@@ -182,17 +192,11 @@ function catches(source, file) {
 }
 index = catches(index, 'index'); storage = catches(storage, 'storage');
 service = catches(service, 'service'); operator = catches(operator, 'operator');
-service = service.replace("import { BlockRuntime } from './storage.mjs';", "import { BlockRuntime, __mgDiagnostic } from './storage.mjs';");
+index = extendStorageImport(index);
+service = extendStorageImport(service);
 operator = "import { __mgDiagnostic } from './storage.mjs';\n" + operator;
 // Catch initialization and other exclusive failures at the method boundary.
 // This does not depend on constructor formatting, import lists or alarm policy.
-// Extend the existing import so isolated host tests still rewrite one storage
-// module specifier when loading the coordinator through a data URL.
-let imports = 0;
-index = index.replace(/\bimport\s*\{([^}]+)\}\s*from\s*(['"])\.\/storage\.mjs\2;/g, (_, bindings, quote) => {
-  imports++; return `import { ${bindings.trim()}, __mgDiagnostic } from ${quote}./storage.mjs${quote};`;
-});
-if (imports !== 1) throw Error('diagnostic storage import missing or ambiguous');
 index += `
 const __mgExclusive = MeguriInstallation.prototype.exclusive;
 if (typeof __mgExclusive !== 'function') throw Error('diagnostic boundary missing');
