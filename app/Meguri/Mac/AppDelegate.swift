@@ -1,5 +1,24 @@
 #if os(macOS)
 import AppKit
+import Observation
+
+/// Keeps deliveries made before the main workspace appears, for the app's whole run.
+@Observable @MainActor
+final class MacOpenURLInbox {
+    private(set) var revision: UInt64 = 0
+    @ObservationIgnored private var pending: [URL] = []
+
+    func enqueue(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        pending.append(contentsOf: urls)
+        revision += 1
+    }
+
+    func drain() -> [URL] {
+        defer { pending.removeAll() }
+        return pending
+    }
+}
 
 /// The app delegate SwiftUI forwards to on the Mac (KTD10). It decides the
 /// app's lifetime around its one window (R11, R1667): closing the window
@@ -24,6 +43,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Opens the main window; the root view hands over SwiftUI's
     /// `openWindow` action, which outlives the window.
     static var openMainWindow: (() -> Void)?
+    static let openURLs = MacOpenURLInbox()
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        Self.openURLs.enqueue(urls)
+        Self.openMainWindow?()
+    }
 
     func applicationWillResignActive(_ notification: Notification) { Self.applicationActiveChanged?(false) }
     func applicationDidBecomeActive(_ notification: Notification) { Self.applicationActiveChanged?(!NSApp.isHidden) }

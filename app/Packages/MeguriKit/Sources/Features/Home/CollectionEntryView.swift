@@ -53,7 +53,7 @@ public struct CollectionImportPicker: ViewModifier {
                                      intake?.pickerPresented = false
                                  }),
             allowedContentTypes: intakePicks ? ImportIntake.pickerTypes
-                : [UTType(importedAs: "com.antoinefink.meguri.collection-package")],
+                : ImportIntake.collectionPickerTypes,
             allowsMultipleSelection: false,
             onCompletion: { result in
                 if intakePicks { intake?.selection(result) } else { coordinator?.selection(result) }

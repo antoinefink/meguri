@@ -1705,6 +1705,8 @@ and N26.4, and N26.6's description of search only beside Today.
 
 ## N33. The Deck Preview window (2026-12-17)
 
+Antoine's follow-up decision on 2026-12-17 supersedes the immediate import sheet for picked decks in D1 and K6. File → Import and Settings → Collection → Import open the same read-only preview as Finder and the Dock. At Welcome, picking a deck creates the empty collection first. Import in the preview opens the usual options. Cancelling those options returns to the preview. Dropping a file directly on a window and restoring a collection keep their existing routes.
+
 Decided by Antoine in chat on 2026-12-17 from an HTML options page ("Build option A."; `decisions.md`, row `import.deckPreview`); the options page's other recommendations (4A, 5B, the routes, deck packages only, closing after an import) were decided by Claude under his delegation. Behaviour is `package/deck-preview`; this section is the layout.
 
 - Main task: decide whether a deck file is worth importing. Primary action: Import, the window's one prominent button. Always visible: the file's name, its notes and cards, the selected card, Import. Read only: nothing grades, flags, suspends or edits.

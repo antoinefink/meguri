@@ -4,6 +4,9 @@ import DesignSystem
 import Foundation
 import Stats
 import SwiftUI
+#if os(macOS)
+import CoreServices
+#endif
 
 /// Test-only launch hooks (KTD18, R1963, R1967), compiled into Debug and
 /// Profile builds only. `prepare` reads the `-Meguri…` launch arguments once,
@@ -40,10 +43,34 @@ enum TestHooks {
             #endif
             shell?.prepare(navigation)
             if let file = options.openFile, let collection {
-                // As Finder's Open delivers it (RootView's onOpenURL), once the collection is ready.
+                // On Mac, exercise Finder/Dock's open-documents routing after the collection is ready.
                 Task { @MainActor in
                     for _ in 0..<600 where collection.state != .ready { try? await Task.sleep(for: .milliseconds(100)) }
+                    #if os(macOS)
+                    guard collection.state == .ready else {
+                        preconditionFailure("Timed out waiting for the collection before sending Open Documents")
+                    }
+                    let files = NSAppleEventDescriptor.list()
+                    files.insert(NSAppleEventDescriptor(fileURL: file), at: 1)
+                    let event = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass),
+                        eventID: AEEventID(kAEOpenDocuments), targetDescriptor: .currentProcess(),
+                        returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+                    event.setParam(files, forKeyword: AEKeyword(keyDirectObject))
+                    guard let descriptor = event.aeDesc else {
+                        preconditionFailure("Missing Open Documents event descriptor")
+                    }
+                    var reply = AppleEvent(descriptorType: DescType(typeNull), dataHandle: nil)
+                    var context: UInt8 = 0
+                    defer { AEDisposeDesc(&reply) }
+                    // Dispatch to the registered handler in process to avoid sandboxed self-send timeouts.
+                    let status = withExtendedLifetime(event) {
+                        NSAppleEventManager.shared().dispatchRawAppleEvent(
+                            descriptor, withRawReply: &reply, handlerRefCon: &context)
+                    }
+                    precondition(status == noErr, "Failed to dispatch Open Documents to this process: \(status)")
+                    #else
                     collection.intake.receive([file], host: .main, opened: true)
+                    #endif
                 }
             }
             if options.statsRollout == .open {

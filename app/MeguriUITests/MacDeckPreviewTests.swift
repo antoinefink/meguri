@@ -5,9 +5,9 @@ import AppKit
 #endif
 
 /// The Deck Preview window on the Mac (`package/deck-preview`, N33): a deck
-/// package handed to the intake as Finder's Open hands it (`-MeguriOpenFile`,
-/// the same call RootView's onOpenURL makes) shows a
-/// window of its own on the real core: the overview first, then the cards
+/// package delivered by an open-documents Apple event (`-MeguriOpenFile`)
+/// keeps the main workspace open beside a preview window on the real core:
+/// the overview first, then the cards
 /// in a table with the selected card rendered; a search narrows the rows;
 /// Import opens the deck package sheet on that window, and once imported the
 /// window closes. Each step attaches the window as a capture. Run in the VM
@@ -51,6 +51,8 @@ final class MacDeckPreviewTests: XCTestCase {
         // The overview comes first, with the file's facts.
         let overview = element(window, "deckPreview.overview")
         XCTAssertTrue(overview.waitForExistence(timeout: 30), window.debugDescription)
+        XCTAssertEqual(app.windows.matching(identifier: "main").count, 1, "exactly one main workspace remains open")
+        XCTAssertEqual(app.windows.matching(identifier: "deckPreview.window").count, 1, "exactly one preview opens")
         XCTAssertTrue(element(window, "deckPreview.fact.inCollection").exists)
         XCTAssertTrue(window.title.contains("shared-deck"), "title: \(window.title)")
         capture(window, "deck-preview-overview-\(appearance)")

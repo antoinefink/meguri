@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 /// U162's one file intake (`package/file-intake`): every source of K1 (File ›
 /// Import…, Settings › Collection's Import, a drop on a window or the Dock,
 /// Open in Meguri) hands its URLs here. P18 decides the flow: a deck package
-/// goes to `DeckImportModel`'s sheet, a whole collection to the collection
+/// shows Deck Preview first when picked or opened, a whole collection goes to the collection
 /// package flow and its replacement confirmation (K5), anything else is
 /// refused with a message (K3 step 4). No file is read before that.
 @Observable @MainActor
@@ -30,7 +30,18 @@ public final class ImportIntake {
     }
 
     /// The file types every picker of K1 offers (K2.2).
-    public static let pickerTypes: [UTType] = [.meguriDeckPackage, .meguriCollectionPackage, .zip]
+    public static let collectionPickerTypes = packagePickerTypes(fileExtension: "colpkg", fallback: .meguriCollectionPackage)
+    public static let pickerTypes: [UTType] = {
+        let types = packagePickerTypes(fileExtension: "apkg", fallback: .meguriDeckPackage) + collectionPickerTypes + [.zip]
+        var identifiers = Set<String>()
+        return types.filter { identifiers.insert($0.identifier).inserted }
+    }()
+
+    private static func packagePickerTypes(fileExtension: String, fallback: UTType) -> [UTType] {
+        var identifiers = Set<String>()
+        return ([fallback] + UTType.types(tag: fileExtension, tagClass: .filenameExtension, conformingTo: nil))
+            .filter { identifiers.insert($0.identifier).inserted }
+    }
 
     /// The picker this intake opened (not the collection sheet's own). The
     /// system sets it false before the choice arrives: `pickerActive` says
@@ -169,7 +180,7 @@ public final class ImportIntake {
             // import: an empty collection is created at once. From any other
             // source Welcome asks first.
             if owner.state == .noFile, owner.acceptsImports {
-                if fromPicker { createCollection(then: url, owner: owner, release: release) }
+                if fromPicker { createCollection(then: url, owner: owner, preview: true, release: release) }
                 else { askToCreate(url, release: release) }
                 return
             }
@@ -177,8 +188,8 @@ public final class ImportIntake {
             guard owner.state == .ready, owner.hasCollection, owner.acceptsImports else {
                 message = .needsCollection; release?(); return
             }
-            // D1: a deck package opened with Meguri shows its Deck Preview first.
-            if opened {
+            // Pickers and external opens show the read-only preview before Import options.
+            if opened || fromPicker {
                 owner.deckPreviews.open(url, release: release)
                 return
             }
@@ -221,7 +232,8 @@ public final class ImportIntake {
         release?()
     }
 
-    private func createCollection(then url: URL, owner: ReviewCollection, release: (@MainActor () -> Void)?) {
+    private func createCollection(then url: URL, owner: ReviewCollection, preview: Bool = false,
+                                  release: (@MainActor () -> Void)?) {
         // A file Welcome still asks about is replaced by this one (K6.1).
         if pendingCreation != nil { cancelCreation() }
         creating = true
@@ -230,8 +242,12 @@ public final class ImportIntake {
             await owner.startEmptyFromPress()
             // A creation failure shows its error on Welcome and drops the file.
             guard owner.state == .ready, owner.hasCollection else { release?(); return }
-            owner.deckImportHost = .main
-            if !owner.deckImport.begin(url, release: release) { message = .alreadyOpen }
+            if preview {
+                owner.deckPreviews.open(url, release: release)
+            } else {
+                owner.deckImportHost = .main
+                if !owner.deckImport.begin(url, release: release) { message = .alreadyOpen }
+            }
         }
     }
 
