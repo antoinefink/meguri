@@ -91,10 +91,11 @@ under the standing delegation.
   `IntervalNames` and 54 focused MeguriKit tests, the iOS build, and
   `ui-test/20261217T091226Z-53760` (both appearances) passed.
 - Final tip: the preview `core-test` cases, `core-lint`, 53 focused MeguriKit
-  Swift tests, the iOS build and `ui-test/20261217T105300Z-99384` (light and
+  Swift tests, the iOS build and `ui-test/20261217T112932Z-8487` (light and
   dark, with the pane hidden and shown again around a new selection) passed,
   and local `similarity` on the final tip passed. CodeRabbit's last review
-  (render drain without a cap, unquoted and entity-encoded links) was fixed.
+  (render drain without a cap, unquoted and entity-encoded links) and the
+  Antigravity check of those fixes were addressed.
 - VM: `ui-test/20261217T083019Z-36532`, `MacDeckPreviewTests` light and
   dark passed: overview, table, rendered card, Front | Back, a second row,
   an empty search, Import on the preview window, the window closing after
