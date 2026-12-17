@@ -1,6 +1,6 @@
 # Deck naming form: Mac row spacing, no Inside footer
 
-Started from `2227bd2437880bf6f7b2c6ae0d0c3a1f1458a5b1`. Antoine reported on
+Started from `2227bd243363b763491b112714d8c8910c07c587`. Antoine reported on
 2026-12-17 that in the New Subdeck sheet on the Mac, Name and Parent Deck
 sat too close together, and that the "Inside <parent>." line under them
 added nothing.
