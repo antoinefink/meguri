@@ -106,9 +106,9 @@ public final class DeckActionsModel {
     public var composedName: String { DeckNaming.fullName(name: name, parent: parent) }
     public var footer: DeckNaming.Footer? {
         if case .rename(let id) = action {
-            return DeckNaming.footer(renaming: true, descendants: DeckNaming.descendantCount(of: id, in: formTree), parent: parent)
+            return DeckNaming.footer(renaming: true, descendants: DeckNaming.descendantCount(of: id, in: formTree))
         }
-        return DeckNaming.footer(renaming: false, descendants: 0, parent: parent)
+        return nil
     }
 
     /// H7's blank rule (R58): empty, or Unicode White_Space only; "::" is not blank.

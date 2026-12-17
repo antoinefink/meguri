@@ -350,7 +350,7 @@ extension ReviewCollectionStartupTests {
             #expect(model.name.isEmpty && model.parentID == parentID)
             model.name = "Sibling"; model.submit(); await model.waitForCompletion(); model.cancel()
             model.present(.rename(childID))
-            #expect(model.name == "Child" && model.parentID == parentID && model.footer == .inside("Native Renamed"))
+            #expect(model.name == "Child" && model.parentID == parentID && model.footer == nil)
             model.name = "Sibling"
             model.submit(); await model.waitForCompletion()
             #expect(model.finalName == "Native Renamed::Sibling+")

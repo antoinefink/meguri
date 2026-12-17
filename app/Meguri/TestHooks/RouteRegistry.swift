@@ -57,6 +57,7 @@ extension TestHooks {
             ReplayAccessibilityRoute.register(in: &registry)
             #endif
             CollectionEntryRoutes.register(in: &registry)
+            DeckNameRoutes.register(in: &registry)
             DeckImportRoutes.register(in: &registry)
             MediaMaintenanceRoutes.register(in: &registry)
             SyncRoutes.register(in: &registry)

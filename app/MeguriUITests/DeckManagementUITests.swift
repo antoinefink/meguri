@@ -62,7 +62,8 @@ final class DeckManagementUITests: XCTestCase {
         try click(subdeck, app: app, bundle: bundle)
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertTrue(waitForValue(field, ""))
-        XCTAssertTrue(waitForLabel(element(app, "home.deckName.footer"), "Inside \(renamedName)."))
+        XCTAssertTrue(waitForValue(element(app, "home.deckName.parent"), renamedName))
+        XCTAssertFalse(element(app, "home.deckName.footer").exists, "The Parent Deck row names the parent; no footer repeats it")
         try app.bringToFront(bundleIdentifier: bundle)
         app.typeText("QZ34")
         XCTAssertTrue(waitForValue(field, "QZ34"))
@@ -79,7 +80,8 @@ final class DeckManagementUITests: XCTestCase {
         app.typeKey("r", modifierFlags: [.command, .shift])
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertTrue(waitForValue(field, "QZ34"))
-        XCTAssertTrue(waitForLabel(element(app, "home.deckName.footer"), "Inside \(renamedName)."))
+        XCTAssertTrue(waitForValue(element(app, "home.deckName.parent"), renamedName))
+        XCTAssertFalse(element(app, "home.deckName.footer").exists, "The Parent Deck row names the parent; no footer repeats it")
         try app.bringToFront(bundleIdentifier: bundle)
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(element(app, childPage).waitForExistence(timeout: 10))
@@ -105,13 +107,14 @@ final class DeckManagementUITests: XCTestCase {
         let choice = app.menuItems[renamedName].firstMatch
         XCTAssertTrue(choice.waitForExistence(timeout: 10))
         try click(choice, app: app, bundle: bundle)
-        XCTAssertTrue(waitForLabel(element(app, "home.deckName.footer"), "Inside \(renamedName)."))
+        XCTAssertTrue(waitForValue(element(app, "home.deckName.parent"), renamedName))
+        XCTAssertFalse(element(app, "home.deckName.footer").exists, "The Parent Deck row names the parent; no footer repeats it")
         try click(element(app, "home.deckName.confirm"), app: app, bundle: bundle)
         XCTAssertTrue(element(app, "home.deckName.sheet").waitForNonExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "value == %@", "QZ35")).firstMatch.waitForExistence(timeout: 10))
         try app.bringToFront(bundleIdentifier: bundle)
         app.typeKey("r", modifierFlags: [.command, .shift])
-        XCTAssertTrue(waitForLabel(element(app, "home.deckName.footer"), "Inside \(renamedName)."),
+        XCTAssertTrue(waitForValue(element(app, "home.deckName.parent"), renamedName),
             "Saved as QZ33::QZ35: the parent chosen in the menu")
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
     }

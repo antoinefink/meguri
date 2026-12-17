@@ -68,15 +68,14 @@ public nonisolated enum DeckNaming {
         return find(nodes).map(count) ?? 0
     }
 
-    /// The line under the form. A rename of a deck with subdecks says that they
-    /// follow; otherwise a parent is named in full; at the top level there is none.
+    /// The line under the form (D19.6): a rename of a deck with subdecks says
+    /// that they follow. Otherwise there is none; the Parent Deck row already
+    /// names the parent.
     public enum Footer: Equatable, Sendable {
         case subdecksMove(Int)
-        case inside(String)
     }
-    public static func footer(renaming: Bool, descendants: Int, parent: DeckParentChoice?) -> Footer? {
-        if renaming, descendants > 0 { return .subdecksMove(descendants) }
-        return parent.map { .inside($0.spokenPath) }
+    public static func footer(renaming: Bool, descendants: Int) -> Footer? {
+        renaming && descendants > 0 ? .subdecksMove(descendants) : nil
     }
 
     /// D1's conversion of a typed human name, in human form: each component
