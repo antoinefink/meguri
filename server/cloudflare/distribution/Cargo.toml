@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "meguri-cloudflare-distribution"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Independent from U1's runtime workspace and build tools.
+[workspace]
+
+[dependencies]
+serde_json = "=1.0.157"
+sha2 = "=0.11.1"

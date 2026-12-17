@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: MIT
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp,readFile,writeFile,rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join,resolve } from 'node:path';
+import { randomBytes,createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { transform } from 'esbuild';
+import { server,claim,Client,fixture,inspect,uploadZip,password } from './client.mjs';
+import { testOperator } from './operator.mjs';
+import { testWeb } from './web.mjs';
+import { testSurface as testData } from './data.mjs';
+import { testSurface as testOAuth } from './oauth.mjs';
+
+async function isolated(t,options={}) {
+  const dir=await mkdtemp(join(tmpdir(),'meguri-worker-service-'));
+  const s=await server(join(dir,'state'),undefined,{origin:'https://worker.test',...options});
+  t.after(async()=>{await s.stop();await rm(dir,{recursive:true,force:true});});
+  return {s,dir};
+}
+for (const [name,run,mcp] of [['web',testWeb,false],['data',testData,false],['oauth',testOAuth,true]]) {
+  test(`U2 ${name} runs against an isolated real workerd installation`,async t=>{
+    const {s}=await isolated(t,{mcp,harness:name==='data'});await run(s.fetch,s.secret);
+    if(name==='data')assert.equal((await (await s.control()).counters()).browseCleanupCalls,0);
+  });
+}
+test('MCP opt-in, internal controls, duplicate security fields and URL origin',async t=>{
+  const {s}=await isolated(t);
+  assert.equal((await claim(s)).status,201);
+  const a=new Client(s);assert.equal((await a.login()).status,200);
+  assert.equal((await s.fetch('/.well-known/oauth-authorization-server')).status,404);
+  for(const path of ['/api/v1/setup/claim','/api/v1/account/password','/api/recovery','/api/operator/recover']) {
+    assert.equal((await a.browser(path,{})).status,404,path);
+  }
+  assert.equal((await s.fetch('/api/me?',{headers:{cookie:a.cookie}})).status,400);
+  assert.equal((await s.fetch('/api/me',{headers:{cookie:a.cookie,'meguri-binding-version':'2'}})).status,400);
+  assert.equal((await s.fetch('/api/me',{headers:[['cookie',a.cookie],['origin',s.origin],['origin',s.origin]]})).status,403);
+  assert.equal((await a.browser('/api/password',{current_password:password,new_password:'Replacement fixture password'}, {'sec-fetch-site':'cross-site'})).status,403);
+  const alias=await s.mf.dispatchFetch('https://alias.test/api/me',{headers:{cookie:a.cookie,'x-forwarded-host':'worker.test'}});
+  assert.equal(alias.status,403);
+  assert.equal((await s.fetch('/api/me',{headers:{cookie:a.cookie}})).status,200);
+});
+test('the unmodified SPA API client and built assets use the Worker contract',async t=>{
+  const assets=resolve(process.env.MEGURI_CLOUDFLARE_WEB_ASSETS);
+  const {s}=await isolated(t,{assets});
+  const html=await readFile(join(assets,'index.html'),'utf8');
+  for(const path of ['/','/setup','/login','/collection','/browse','/accounts','/oauth/consent']) {
+    const response=await s.fetch(path);assert.equal(response.status,200);assert.equal(await response.text(),html);
+    assert.match(response.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+  }
+  for(const path of ['/index.html','/accounts/','/unknown','/assets/main.js','/assets/missing-Ab123456.js','/login?x=1']) {
+    assert.notEqual((await s.fetch(path)).status,200,path);
+  }
+  const paths=[...html.matchAll(/(?:src|href)="(\/assets\/[^"?#]+)"/g)].map(m=>m[1]);
+  assert.ok(paths.some(p=>p.endsWith('.js')));
+  for(const path of paths) {
+    const r=await s.fetch(path);assert.equal(r.status,200,path);
+    assert.deepEqual(Buffer.from(await r.arrayBuffer()),await readFile(join(assets,`.${path}`)));
+  }
+  // Transform syntax only; import the real SPA source without changing its API
+  // implementation. The fetch adapter supplies browser-generated Origin/cookie.
+  const source=await readFile(join(process.env.MEGURI_CLOUDFLARE_FIXTURES,'api.ts'),'utf8');
+  const {code}=await transform(source,{loader:'ts',format:'esm'});
+  const api=await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+  const original=globalThis.fetch;let cookie;
+  globalThis.fetch=async(path,init={})=>{
+    const headers=new Headers(init.headers);headers.set('sec-fetch-site','same-origin');
+    if(init.method==='POST')headers.set('origin',s.origin);
+    if(cookie)headers.set('cookie',cookie);
+    const response=await s.fetch(path,{...init,headers});
+    if(response.headers.has('set-cookie'))cookie=response.headers.get('set-cookie').split(';')[0];
+    return response;
+  };
+  try {
+    assert.equal((await api.api('/api/status')).setup_required,true);
+    const identity=await api.api('/api/setup',{token:s.secret,username:'spa-owner',password});
+    assert.equal(identity.role,'admin');
+    assert.deepEqual(await api.api('/api/login',{username:'spa-owner',password}),identity);
+    assert.equal((await api.api('/api/me')).id,identity.id);
+    const history=await api.api('/api/me/backups',undefined,undefined,identity.id);
+    assert.ok(Array.isArray(api.parseBackupHistory(history,identity.id)));
+    await assert.rejects(api.api('/api/me/browse/page',{limit:1},undefined,randomBytes(32).toString('base64url')),e=>e.code==='stale_authority'&&e.status===409);
+    assert.equal(await api.api('/api/logout',{}),null);
+  } finally {globalThis.fetch=original;}
+});
+async function metadata(s,dir,operation,preserveRound=false) {
+  const control=await s.control(),path=join(dir,`metadata-${randomBytes(8).toString('hex')}.sqlite`);
+  await writeFile(path,new Uint8Array(await control.metadata()));
+  const db=new DatabaseSync(path);let result;
+  try {result=operation(db);} finally {db.close();}
+  await control.replaceMetadata(new Uint8Array(await readFile(path)),preserveRound);
+  return result;
+}
+test('host publication failure cannot leak a dirty generation into the next route',async t=>{
+  const {s,dir}=await isolated(t,{harness:true});
+  assert.equal((await claim(s)).status,201);const a=new Client(s);assert.equal((await a.login()).status,200);
+  assert.equal((await a.call('/sync/upload',await fixture())).status,200);
+  const control=await s.control();await control.failPublicationOnce();
+  assert.equal((await a.call('/sync/upload',await fixture('large'))).status,503);
+  assert.equal((await a.call('/msync/uploadChanges',uploadZip([['after.txt','after failure']]))).status,200);
+  const received=await a.call('/sync/download');assert.equal(received.status,200);
+  assert.equal((await inspect(received.bytes,join(dir,'after.sqlite'),'SELECT count(*) AS n FROM foreign_opaque'))[0].n,1n);
+});
+test('last backup reference pruned while live, replaced, and physically swept', {timeout:150000},async t=>{
+  const {s,dir}=await isolated(t,{harness:true});
+  assert.equal((await claim(s)).status,201);const a=new Client(s);assert.equal((await a.login()).status,200);
+  assert.equal((await a.call('/msync/uploadChanges',uploadZip([['live.txt','original live media']]))).status,200);
+  const blob=await metadata(s,dir,db=>{
+    const owner=db.prepare('SELECT id FROM accounts').get().id;
+    const b=db.prepare('SELECT blob,size,sha1,sha256 FROM media_blobs WHERE account=?').get(owner);
+    const p=db.prepare('SELECT file,size FROM data_points WHERE account=? LIMIT 1').get(owner);
+    const day=Math.floor(Date.now()/86400000)*86400000-90*86400000;
+    const ids=[randomBytes(32).toString('base64url'),randomBytes(32).toString('base64url')];
+    for(let n=0;n<2;n++)db.prepare("INSERT INTO data_points VALUES(?,?,?,'daily',?,?)").run(ids[n],owner,day+n,p.file,p.size+(n===0?b.size:0));
+    db.prepare('INSERT INTO data_point_media VALUES(?,?,?,?,?,?)').run(ids[0],'live.txt',b.blob,b.size,b.sha1,b.sha256);
+    db.prepare('INSERT INTO data_media_files VALUES(?,?,?,?,?)').run(owner,b.blob,b.size,b.sha1,b.sha256);
+    return b.blob;
+  });
+  const control=await s.control();await control.maintenance();
+  await metadata(s,dir,db=>{
+    assert.equal(db.prepare('SELECT count(*) AS n FROM data_point_media WHERE blob=?').get(blob).n,0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM data_media_files WHERE blob=?').get(blob).n,0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM media_blobs WHERE blob=?').get(blob).n,1);
+  });
+  assert.equal((await a.call('/msync/downloadFiles','{"files":["live.txt"]}')).status,200);
+  assert.equal((await a.call('/msync/uploadChanges',uploadZip([['live.txt','replacement live media']]))).status,200);
+  await control.maintenance();
+  // Real expiry; no production clock/failure endpoint or timestamp override.
+  await new Promise(resolve=>setTimeout(resolve,121000));await control.sweep();
+  assert.equal((await control.files()).some(f=>f.name===blob),false);
+  await control.maintenance();
+  assert.equal((await a.call('/msync/mediaSanity','{"local":1}')).json().data,'OK');
+});
+
+test('stale credential generations cannot consume browser session capacity',async t=>{
+  const {s,dir}=await isolated(t,{harness:true});assert.equal((await claim(s)).status,201);
+  await metadata(s,dir,db=>{
+    const id=db.prepare('SELECT id FROM accounts').get().id;
+    const insert=db.prepare('INSERT INTO web_sessions VALUES(?,?,0,?,?,0)');
+    for(let n=0;n<64;n++)insert.run(randomBytes(32),id,Date.now()+365*86400000,Date.now());
+  });
+  const a=new Client(s);assert.equal((await a.browserLogin()).status,200);
+  assert.equal((await s.fetch('/api/me',{headers:{cookie:a.cookie}})).status,200);
+});
+
+test('private operator recovery runs through real initialization',testOperator);
+
+test('typed headers ignore irrelevant size and accept auxiliary comma cookies',async t=>{
+  const {s}=await isolated(t);assert.equal((await claim(s)).status,201);
+  const a=new Client(s);assert.equal((await a.browserLogin()).status,200);
+  const headers={cookie:`parent=a,b; ${a.cookie}; analytics=x,y`};
+  for(let n=0;n<40;n++)headers[`x-unused-${n}`]='x'.repeat(512);
+  const r=await s.fetch('/api/me',{headers});assert.equal(r.status,200);
+  assert.equal(r.headers.get('x-frame-options'),'DENY');
+  assert.equal((await s.fetch('/api/me',{headers:{cookie:`${a.cookie}; ${a.cookie}`}})).status,401);
+});
+test('large machine bodies require credentials before creating any spool',async t=>{
+  const {s}=await isolated(t,{harness:true,mcp:true});assert.equal((await claim(s)).status,201);
+  const control=await s.control();const before=(await control.files()).map(f=>f.name);
+  for(const [path,type] of [['/mcp','application/json'],['/api/mcp/media-upload','application/octet-stream']]) {
+    for(const authorization of [undefined,`Bearer ${randomBytes(32).toString('base64url')}`]) {
+      const r=await s.fetch(path,{method:'POST',headers:{'content-type':type,...(authorization?{authorization}:{})},body:Buffer.alloc(1024*1024)});
+      assert.equal(r.status,401);assert.ok(r.headers.has('www-authenticate'));
+      assert.deepEqual((await control.files()).map(f=>f.name),before);
+    }
+  }
+});
+test('stalled login bodies do not occupy password preparation slots',async t=>{
+  const {s}=await isolated(t,{harness:true});assert.equal((await claim(s)).status,201);
+  const control=await s.control();await control.watchBodies(2);
+  const feeds=[],requests=[];
+  try {
+    for(let n=0;n<2;n++) {
+      const body=new ReadableStream({start(c){feeds.push(c);c.enqueue(new TextEncoder().encode('{'));}});
+      requests.push(s.fetch('/api/login',{method:'POST',headers:{origin:s.origin,'content-type':'application/json'},body,duplex:'half'}));
+    }
+    await control.bodiesObserved();
+    assert.equal((await control.counters()).passwords,0);
+    assert.equal((await new Client(s).browserLogin()).status,200);
+  } finally {
+    for(const feed of feeds) {try {feed.error(Error('synthetic abandonment'));}catch{}}
+    await Promise.allSettled(requests);
+  }
+});
+test('failed finish mirroring rolls back the newly created browser session',async t=>{
+  const {s,dir}=await isolated(t,{harness:true});assert.equal((await claim(s)).status,201);
+  await metadata(s,dir,db=>db.exec('ALTER TABLE cf_oauth_sessions RENAME TO saved_oauth_sessions'));
+  assert.equal((await new Client(s).browserLogin()).status,503);
+  await metadata(s,dir,db=>{
+    assert.equal(db.prepare('SELECT count(*) AS n FROM web_sessions').get().n,0);
+    db.exec('ALTER TABLE saved_oauth_sessions RENAME TO cf_oauth_sessions');
+  });
+  assert.equal((await new Client(s).browserLogin()).status,200);
+});
+test('abort and invalid finish clear owner locks and clean staging on a fresh runtime',async t=>{
+  const {s,dir}=await isolated(t,{harness:true});const claimed=await claim(s);assert.equal(claimed.status,201);
+  const id=(await claimed.json()).data.id,a=new Client(s);assert.equal((await a.login()).status,200);
+  assert.equal((await a.call('/sync/upload',await fixture())).status,200);
+  const control=await s.control();
+  for(const ending of ['abort','finish']) {
+    assert.equal((await a.call('/sync/start','{"minUsn":0,"lnewer":true,"graves":null}')).status,200);
+    assert.equal((await a.call(`/sync/${ending}`)).status,ending==='abort'?200:409);
+    assert.deepEqual({round:(await control.counters()).round,owner:(await control.counters()).owner},{round:false,owner:''});
+    await metadata(s,dir,db=>assert.equal(db.prepare('SELECT count(*) AS n FROM stages').get().n,0));
+    assert.equal((await a.browser(`/api/admin/accounts/${id}/reset-data`,{})).status,200);
+    await control.maintenance();
+  }
+});
+async function machine(s,dir) {
+  const claimed=await claim(s);assert.equal(claimed.status,201);
+  const id=(await claimed.json()).data.id,a=new Client(s);assert.equal((await a.login()).status,200);
+  assert.equal((await a.call('/sync/upload',await fixture())).status,200);
+  const access=randomBytes(32).toString('base64url'),grant=randomBytes(32).toString('base64url');
+  await metadata(s,dir,db=>{
+    const state=db.prepare('SELECT generation,epoch FROM accounts WHERE id=?').get(id);
+    db.prepare('INSERT INTO cf_oauth_grants VALUES(?,?,?,?,?,?,1,?,?,0)').run(grant,id,state.generation,state.epoch,'https://chatgpt.com/oauth/client.json',`${s.origin}/mcp`,Date.now(),Date.now()+3600000);
+    db.prepare("INSERT INTO cf_oauth_tokens VALUES(?,?,'access',?,0)").run(createHash('sha256').update(access).digest(),grant,Date.now()+3600000);
+  });
+  return async name=>{
+    const r=await s.fetch('/mcp',{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${access}`},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:{}}})});
+    assert.equal(r.status,200);const v=await r.json();assert.equal(v.result.isError,false);return v.result.structuredContent;
+  };
+}
+test('export capacity rejects before redemption and short exports fail the stream',async t=>{
+  const {s,dir}=await isolated(t,{harness:true,mcp:true});const tool=await machine(s,dir),control=await s.control();
+  const ticket=await tool('download_collection');
+  const path=new URL(ticket.download_url).pathname,headers={authorization:`Bearer ${ticket.download_token}`};
+  assert.equal((await s.fetch(path,{method:'POST',headers})).status,405);
+  await control.exportCapacity(2);
+  assert.equal((await s.fetch(path,{headers})).status,429);
+  await control.exportCapacity(0);
+  const download=await s.fetch(path,{headers});assert.equal(download.status,200);await download.arrayBuffer();
+  assert.equal((await control.counters()).exports,0);
+  const short=await tool('download_collection');
+  // Observe the actual response inside workerd: undici can reject fetch itself
+  // when the body fails before its first chunk reaches the HTTP transport.
+  const r=await control.shortExport(path,short.download_token);
+  assert.equal(r.status,200);assert.equal(r.bodyRejected,true);
+  assert.equal((await control.counters()).exports,0);
+});
+
+test('service admission sweeps expired stage leases before reserving another',async t=>{
+  const {s,dir}=await isolated(t,{harness:true});assert.equal((await claim(s)).status,201);
+  const control=await s.control(),stage=await control.reserveStage();
+  await metadata(s,dir,db=>db.prepare('UPDATE stages SET expires=0 WHERE id=?').run(stage));
+  assert.equal((await s.fetch('/api/status')).status,200);
+  await metadata(s,dir,db=>assert.equal(db.prepare('SELECT count(*) AS n FROM stages').get().n,0));
+});
+test('failed native finish rolls back its pre-finish recovery snapshot',async t=>{
+  const {s,dir}=await isolated(t,{harness:true});assert.equal((await claim(s)).status,201);
+  const a=new Client(s);assert.equal((await a.login()).status,200);
+  assert.equal((await a.call('/sync/upload',await fixture())).status,200);
+  assert.equal((await a.call('/sync/start','{"minUsn":0,"lnewer":true,"graves":null}')).status,200);
+  const before=await metadata(s,dir,db=>{
+    db.prepare('UPDATE data_points SET created=?').run(Math.floor(Date.now()/86400000)*86400000-86400000);
+    return db.prepare('SELECT id,created FROM data_points ORDER BY id').all();
+  },true);
+  // No sanity proof: Rust must fail after the host has staged its new daily point.
+  assert.equal((await a.call('/sync/finish')).status,409);
+  await metadata(s,dir,db=>{
+    assert.deepEqual(db.prepare('SELECT id,created FROM data_points ORDER BY id').all(),before);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM stages').get().n,0);
+  });
+  assert.equal((await a.call('/sync/meta','{"v":11,"cv":"synthetic"}')).status,200);
+});

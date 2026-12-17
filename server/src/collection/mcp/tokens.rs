@@ -33,7 +33,7 @@ impl Backend {
         let (body,signature) = token.split_once('.').ok_or_else(invalid)?;
         let payload = URL_SAFE_NO_PAD.decode(body).map_err(|_| invalid())?;
         let signature = URL_SAFE_NO_PAD.decode(signature).map_err(|_| invalid())?;
-        if !crate::crypto::same_digest(&self.mac(b"mcp-page-v1", &payload), &signature) { return Err(invalid()); }
+        if !crypto::same_digest(&self.mac(b"mcp-page-v1", &payload), &signature) { return Err(invalid()); }
         let page: Page = serde_json::from_slice(&payload).map_err(|_| invalid())?;
         if page.context != *context { return Err(conflict()); }
         if page.tool != tool || page.shape != shape || page.after < 0 || page.kind > 1 { return Err(invalid()); }
@@ -46,7 +46,7 @@ impl Backend {
     }
 }
 pub(super) fn shape(value: &impl Serialize) -> Result<String> {
-    Ok(URL_SAFE_NO_PAD.encode(crate::crypto::digest(&serde_json::to_vec(value).map_err(|_| invalid())?)))
+    Ok(URL_SAFE_NO_PAD.encode(crypto::digest(&serde_json::to_vec(value).map_err(|_| invalid())?)))
 }
 /// Length-prefix every component and include its SQLite storage class.
 pub(super) fn hash_value(hash: &mut Sha256, v: rusqlite::types::ValueRef<'_>) {

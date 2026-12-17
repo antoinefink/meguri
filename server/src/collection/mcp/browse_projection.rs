@@ -6,7 +6,11 @@ use rusqlite::{MAIN_DB, OptionalExtension, params};
 
 pub(super) fn unavailable() -> Error { Error::new("browse_content_unavailable") }
 pub(super) fn is_content_error(e: &Error) -> bool {
-    e.code == "browse_content_unavailable" || (e.mcp_detail.is_none() && matches!(e.code, "unsupported_collection" | "result_too_large"))
+    #[cfg(not(target_arch = "wasm32"))]
+    let content = e.mcp_detail.is_none();
+    #[cfg(target_arch = "wasm32")]
+    let content = true;
+    e.code == "browse_content_unavailable" || (content && matches!(e.code, "unsupported_collection" | "result_too_large"))
 }
 pub(super) fn short(text: &str) -> String {
     let mut chars = text.chars(); let mut label: String = chars.by_ref().take(120).collect();

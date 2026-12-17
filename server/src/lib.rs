@@ -23,3 +23,5 @@ pub use accounts::{Identity, NativeAuthority, Service};
 pub use config::Config;
 pub use error::{Error, Result};
 pub use storage::DataRoot;
+
+mod credential;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 pub mod framing;
+pub mod codec;
 pub mod login;
 pub mod meta;
 pub(crate) mod full;

@@ -12,7 +12,13 @@ pub struct Meta {
     #[serde(rename="hostNum")] pub host_num:i32,
 }
 pub fn read(c:&Connection)->Result<Meta> {
+    let mut meta=read_at(c,0)?;
+    meta.ts=time::OffsetDateTime::now_utc().unix_timestamp();
+    Ok(meta)
+}
+/// The platform supplies fresh Unix seconds at its I/O boundary.
+pub fn read_at(c:&Connection, seconds:i64)->Result<Meta> {
     let (modified,scm,usn):(i64,i64,i32)=c.query_row("SELECT mod,scm,usn FROM col WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
     let empty=!c.prepare("SELECT 1 FROM cards LIMIT 1")?.exists([])?;
-    Ok(Meta {modified,scm,usn,ts:time::OffsetDateTime::now_utc().unix_timestamp(),msg:"",cont:true,empty,media_usn:0,host_num:0})
+    Ok(Meta {modified,scm,usn,ts:seconds,msg:"",cont:true,empty,media_usn:0,host_num:0})
 }

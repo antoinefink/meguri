@@ -244,3 +244,32 @@ fn check_upload(root: &DataRoot, record: &Record) -> Result<()> {
         || root.collection_path(record.authority.account_id())? != record.path { return Err(Error::new("capability_invalid")); }
     Ok(())
 }
+
+#[cfg(test)]
+mod reference_tests {
+    use super::super::attachment_formats as fixtures;
+    #[test]
+    fn references_use_detected_type() {
+        use crate::mcp_service::attachments::Validated;
+        for (bytes, extension, template) in [
+            (fixtures::gif(), "gif", "<img src=\"NAME\">"),
+            (fixtures::wav(), "wav", "[sound:NAME]"),
+            (
+                fixtures::ogg(true),
+                "ogg",
+                "<audio controls src=\"NAME\"></audio>",
+            ),
+            (
+                fixtures::pdf(),
+                "pdf",
+                "<a href=\"NAME\">Open PDF</a><object data=\"NAME\" hidden></object>",
+            ),
+        ] {
+            let value = Validated::new(bytes.clone()).unwrap();
+            assert_eq!(value.bytes, bytes);
+            assert!(value.name.ends_with(&format!(".{extension}")));
+            assert_eq!(value.reference(), template.replace("NAME", &value.name));
+            assert_eq!(value.name, Validated::new(bytes).unwrap().name);
+        }
+    }
+}

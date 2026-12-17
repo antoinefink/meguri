@@ -1,0 +1,5 @@
+# Integration creates locks deliberately; lock files are source artifacts.
+/target/
+/node_modules/
+/worker/engine.wasm
+/.wrangler/

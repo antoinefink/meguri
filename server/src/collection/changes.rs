@@ -3,7 +3,7 @@
 //! generation, scheduler defaults, or note-type service runs during a merge.
 use crate::{Error, Result};
 use super::{objects, session::{Round, unsupported}};
-use meguri_model::{schema11, proto::BlobMessage};
+use meguri_model::schema11;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
@@ -30,6 +30,10 @@ pub(crate) struct Outgoing {
     #[serde(skip_serializing_if="Option::is_none")] crt:Option<i64>,
 }
 fn invalid()->Error { Error::new("invalid_request") }
+fn now_seconds()->i64 {
+    #[cfg(target_arch="wasm32")] {crate::files::now()/1000}
+    #[cfg(not(target_arch="wasm32"))] {time::OffsetDateTime::now_utc().unix_timestamp()}
+}
 fn raw(text:String)->Result<Box<RawValue>> {RawValue::from_string(text).map_err(|_|Error::new("invalid_collection"))}
 fn compact(text:&str)->Vec<u8> {
     // Validated JSON only: remove insignificant whitespace without changing
@@ -98,7 +102,7 @@ pub(crate) fn apply(round:&Round, incoming:Changes)->Result<()> {
             objects::preservation::notetype(&old,&mut nt)?;
         }
         if unique(c,"notetypes",nt.id.0,&mut nt.name)? {
-            nt.mtime.0=time::OffsetDateTime::now_utc().unix_timestamp();nt.usn.0=round.usn;
+            nt.mtime.0=now_seconds();nt.usn.0=round.usn;
         }
         c.execute("INSERT INTO notetypes VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET name=excluded.name,mtime_secs=excluded.mtime_secs,usn=excluded.usn,config=excluded.config",params![nt.id.0,nt.name,nt.mtime.0,nt.usn.0,nt.config.to_bytes().as_ref()])?;
         c.execute("DELETE FROM fields WHERE ntid=?1",[nt.id.0])?;
@@ -120,7 +124,7 @@ pub(crate) fn apply(round:&Round, incoming:Changes)->Result<()> {
             objects::preservation::deck(&old,&mut deck)?;
         }
         if unique(c,"decks",deck.id.0,&mut deck.name)? {
-            deck.mtime.0=time::OffsetDateTime::now_utc().unix_timestamp();deck.usn.0=round.usn;
+            deck.mtime.0=now_seconds();deck.usn.0=round.usn;
         }
         c.execute("INSERT INTO decks VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET name=excluded.name,mtime_secs=excluded.mtime_secs,usn=excluded.usn,common=excluded.common,kind=excluded.kind",params![deck.id.0,deck.name,deck.mtime.0,deck.usn.0,deck.common.to_bytes().as_ref(),deck.kind.to_bytes().as_ref()])?;
     }
@@ -146,7 +150,7 @@ pub(crate) fn apply(round:&Round, incoming:Changes)->Result<()> {
         (Optional::Present(conf),Optional::Present(crt)) if round.newer && conf.get()!="null" && crt.get()!="null"=> {
             let values:std::collections::BTreeMap<String,Box<RawValue>>=serde_json::from_str(conf.get()).map_err(|_|invalid())?;
             let crt:i64=serde_json::from_str(crt.get()).map_err(|_|invalid())?;
-            let now=time::OffsetDateTime::now_utc().unix_timestamp();
+            let now=now_seconds();
             c.execute("DELETE FROM config",[])?;
             for (key,value) in values {
                 if meguri_model::json_text::parse(value.get()).is_none() {return Err(invalid());}

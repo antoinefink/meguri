@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use crate::mcp_service::attachment_formats as fixtures;
+use super::fixtures;
 #[test]
 fn expanded_type_matrix_requires_complete_structures_and_detects_original_bytes() {
     let cases = [
@@ -117,30 +117,6 @@ fn pdf_active_names_are_decoded_and_strings_are_data() {
         b"%PDF-1.7\n/Catalog /Pages\n%%EOF",
     ] {
         assert_eq!(detect(bytes), None);
-    }
-}
-#[test]
-fn references_use_detected_type() {
-    use crate::mcp_service::attachments::Validated;
-    for (bytes, extension, template) in [
-        (fixtures::gif(), "gif", "<img src=\"NAME\">"),
-        (fixtures::wav(), "wav", "[sound:NAME]"),
-        (
-            fixtures::ogg(true),
-            "ogg",
-            "<audio controls src=\"NAME\"></audio>",
-        ),
-        (
-            fixtures::pdf(),
-            "pdf",
-            "<a href=\"NAME\">Open PDF</a><object data=\"NAME\" hidden></object>",
-        ),
-    ] {
-        let value = Validated::new(bytes.clone()).unwrap();
-        assert_eq!(value.bytes, bytes);
-        assert!(value.name.ends_with(&format!(".{extension}")));
-        assert_eq!(value.reference(), template.replace("NAME", &value.name));
-        assert_eq!(value.name, Validated::new(bytes).unwrap().name);
     }
 }
 

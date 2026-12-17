@@ -10,3 +10,4 @@ pub(crate) mod changes;
 pub(crate) mod chunks;
 pub(crate) mod sanity;
 pub(crate) mod mcp;
+pub mod validation;

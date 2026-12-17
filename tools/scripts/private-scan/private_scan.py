@@ -835,6 +835,62 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
+    'docs/process/review-log/2026-12/17/cloudflare-sync.md':
+        '6133726fa227c156d7e8b58d10c6b0a97b33ef760ad225a4ea85bfb932c6279e',
+    'tools/cloudflare-browser/run.mjs':
+        '0cb508da37f58c09e5cac2ce562abef50837699e73a33dd5c15fe789b64a7cd7',
+    'tools/cloudflare-browser/flows.mjs':
+        '7c614bab0c5af4d6da26df29879535ceb01408e2b5b398f79219a57824a54c03',
+    'server/web/src/forms.tsx':
+        'd9e1c358891a7ebc05c8e63399b027aade2f48a72077c670bf4c32d5f6c0b21e',
+    'server/cloudflare/worker/storage.mjs':
+        '86d606ee661e3bdc190154bf05f2cb3e08a7acddf768c84711b4902748731631',
+    'server/cloudflare/worker/service.mjs':
+        'b9277623271ce627d54bab409cb27be1ee0bfc3bfb9785284193aee7462a3206',
+    'server/cloudflare/worker/index.mjs':
+        '35e9ae10c85cd0df1e01511af7501853b8b769980b560c7f1afbf302676d2948',
+    'server/cloudflare/tests/storage.test.mjs':
+        '5c2e449f4f06ef06e04e396b9967c8a3952a86bc0c034ecea6f918446bacfb08',
+    'server/cloudflare/tests/service.test.mjs':
+        '68f31fd3fee8be8d072880289cc943ae2d28ca95f7e7eb76f06223c73494b1c0',
+    'server/cloudflare/tests/routes.test.mjs':
+        '56567d3e7724de2d4898cffffb064b0caf8bc02b9ddfd8d217a0cffbb5d6d674',
+    'server/cloudflare/tests/operator.mjs':
+        '2d20cbdd318ce7bacd5f6f95614653676f820c641cb398ceecbc70c8e0ed8c92',
+    'server/cloudflare/tests/installation.mjs':
+        '4fb4dc42d9b1c77767d75309ade49999398c3831a94e3179b6998aef85b8938c',
+    'server/cloudflare/tests/harness-worker.mjs':
+        'd294fd21c5321be82066469b95338626509b84f1ace4f57d83a15641563f1f64',
+    'server/cloudflare/src/vfs.rs':
+        '89ac05f19e908a8e35460babcb4387b0e3ad9bd811868d1192954238be205266',
+    'server/cloudflare/src/normal.rs':
+        'acdeab87b954b0e9c5108c17c2ead28dc9721535c3ac9b31b10faae5a1a9841d',
+    'server/cloudflare/src/data/HANDOFF.md':
+        '83cd2b25fdf193ea2b72e191eb02b0e9ef052aea25f587f093cc832a4d963cbd',
+    'server/cloudflare/src/authority.rs':
+        '6ac0a8bccbdb9b850705ab9a404e2f1b42322e943ea9f92d36343103d0dbd7f6',
+    'server/cloudflare/src/abi.rs':
+        'b8bceeddd24b320197e970567f7f95ed29952ca273c5977eb39a255105792d6b',
+    'server/cloudflare/package-lock.json':
+        'b535b4516ee228bb2e633938629dc50d36601dc5fa1b7d9770d24c5ab3f4889c',
+    'server/cloudflare/notices/gather.py':
+        'b686cccb5b1f35786c413d1fa3926fd87ef2c6ae47cd431b6bddae10b63d1c06',
+    'server/cloudflare/examples/fixtures.rs':
+        '4198002acc07879b0e43286006637169513db4e578ffd68fecd7f274e1f2f6c3',
+    'server/cloudflare/distribution/template/wrangler-notices.txt':
+        'cfc6c6bc95b8e8f23ba0d6d750205bb198319224da89bffa3b84958a9b95e616',
+    'server/cloudflare/distribution/template/package-lock.json':
+        '9ba9555368dab874fd352ffe5db779233dac3cde08fa557274807b303cfb5778',
+    'server/cloudflare/distribution/template/DEPLOY.md':
+        'c529ceb04a6f1e8c5512c9ab08c1bf25586c99c4dd26df6db9f3223d746671a9',
+    'server/cloudflare/VERIFICATION.md':
+        '8e615a45b9f98cdb2d652fc3ca472adb50ee5be5de4637cd0968100629e6c8c3',
+    'server/cloudflare/OPERATOR.md':
+        '4483976b95b58d974977a4f7071a05079c4749ade9a969923fa9eff557c33761',
+    'server/cloudflare/API.md':
+        '4002473be6384b37b87ded901644d8c8cc8610770ef6ae1cbd0433b1783aa076',
+    'server/cloudflare/AGENTS.md':
+        '1f2ca793a09573b8754b9b194f370bba2132fcef5c6ae406812dc16c4ba8deb4',
     'tools/cloudflare-provider/verification.md':
         'ed12b1edd927ace3e0f9d6b8c70b1d34fef92dd407ac1fa126947495b8051382',
     "docs/plans/2026-12-17-1452-feat-cloudflare-sync-plan.md": "c5c89b8d04b2aca98a1583f00d011b65a06dc20015d2f1c2f8a151302d5dd561",
@@ -1106,7 +1162,7 @@ PUBLIC_ARTIFACTS = {
     'server/web/scripts/audit-applicability.py':
         '974bea89755ce61df03b7a8139ec7938cdbabd141339f30ae4904c64b1cfd5ad',
     'server/web/scripts/audit-assessment.json':
-        "07a3549be9d736ab0db7780aad109b5cfe2ea20225bd6efbb89848cc17e4cb97",
+        "b4972ed3b66888cce77ce7bec306924c69e3d62f0b8555e9950d937001d481b2",
     'tools/tests/meguri_sync.bats':
         '28f47c0344b00e5586431b8e2efca2e3f870b650d23ba5f6f268d191c4a9d4b5',
     'tools/tests/sync_web_applicability_test.py':
@@ -1310,11 +1366,11 @@ PUBLIC_ARTIFACTS = {
     'server/web/src/IBMPlexSans-Variable.woff2':
         'e978248b6b56da9e372975322a98dd9a51135d1b375e32ed6d5ca69f3aab792d',
     'server/web/upstream-records.json':
-        "68f9aab35e91111f608f4d056f4de7ffff153cf092c216fdbc6c0f48ab384385",
+        "07fc684880272af0551e6ff2b66acd23142807eb9577ad7504e3c75542cb7356",
     'server/web/src/style.css':
         "2f2cd42bbd0f8f21305d1c87832bb93341246b4b6a101e4cf38ae83683a7dc1b",
     'server/web/src/app.tsx':
-        "bade6fe1e0b7127118f7e52815f7ad26542a46706493aee86e798f3d5d6e8d69",
+        "8652b65db8423ec8ffcdb4a56a0511483206a6f1b05a3ed5bbb8545d39e230cc",
     'server/web/tests/browser/accounts.spec.ts':
         "8aa9c1df0f2e3b89cae275d25e57e7c8f46ba51644b07b63eac2fa38e57c076c",
     'server/web/scripts/run.sh':

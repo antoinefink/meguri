@@ -379,7 +379,7 @@ fn ogg(b: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::ogg;
-    use crate::mcp_service::attachment_formats as fixtures;
+    use super::super::fixtures;
 
     #[test]
     fn ogg_chains_require_serials_unique_across_the_whole_file() {

@@ -1,0 +1,75 @@
+name: Cloudflare Sync
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - '.github/workflows/meguri-sync-cloudflare.yml'
+      - 'server/cloudflare/**'
+      - 'server/src/**'
+      - 'server/web/**'
+      - 'core/crates/meguri-model/**'
+      - 'core/Cargo.toml'
+      - 'deploy/cloudflare/**'
+      - 'tools/cloudflare-*/**'
+      - 'tools/mg.d/*cloudflare*.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-sync-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  worker:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare Docker tools and locked dependencies
+        run: |
+          tools/mg sync-cloudflare-image
+          tools/mg sync-cloudflare-resolve --locked
+          git diff --exit-code -- server/cloudflare
+          tools/mg sync-web-image
+          tools/mg sync-web-deps --install
+          tools/mg sync-web-browser-install
+          tools/mg cloudflare-distribution rust-fetch
+      - name: Test the Worker and assemble a standalone deployment
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools/mg cloudflare-provider --selftest
+          tools/mg cloudflare-provider --proxy-selftest
+          tools/mg cloudflare-distribution selftest
+          tools/mg sync-cloudflare-format
+          web=$(tools/mg sync-web-build)
+          tools/mg sync-cloudflare-test --web-run "${web%/*}"
+          worker=$(tools/mg sync-cloudflare-build)
+          notices=$(tools/mg sync-cloudflare-notices --module "${worker%/*}/engine.wasm")
+          args=(--wasm "${worker%/*}/engine.wasm" --web-run "${web%/*}"
+                --engine-notices "${notices%/*}/dependency-notices.txt"
+                --engine-licenses "${notices%/*}/licenses"
+                --module service.mjs --module operator.mjs)
+          package=$(tools/mg cloudflare-distribution assemble "${args[@]}")
+          tools/mg sync-cloudflare-browser --distribution-run "${package%/*}"
+          changed=true
+          if [[ -n "$BASE_REF" ]]; then
+            if git diff --quiet "$BASE_REF" HEAD -- deploy/cloudflare; then
+              changed=false
+            else
+              test "$?" -eq 1
+            fi
+          fi
+          if [[ "$changed" == true ]]; then
+            tools/mg cloudflare-distribution check "${args[@]}" \
+              --source-revision "$(jq -er .source_revision deploy/cloudflare/provenance.json)" \
+              --package "$PWD/deploy/cloudflare"
+          fi
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha }}
