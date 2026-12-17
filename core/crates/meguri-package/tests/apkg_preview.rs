@@ -62,6 +62,7 @@ fn preview_reads_the_package_and_marks_the_notes_the_collection_holds() {
 
     let detail = preview.note_detail(cat[0].card_id).unwrap();
     assert_eq!(detail.fields[0].1, "El Gato");
+    assert_eq!(detail.labels[2], cat[0].card);
     assert_eq!(detail.cards, vec![cat[0].card_id]);
     assert!(preview.note_detail(-5).is_none());
     assert_eq!(dump(&target), before, "the preview writes nothing to the collection");

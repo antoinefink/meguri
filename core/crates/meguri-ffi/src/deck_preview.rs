@@ -169,17 +169,25 @@ pub struct DeckPreviewOpenStart {
     pub result: Arc<DeckPreviewOpenJob>,
 }
 
+/// Each item of `items` as its FFI record.
+fn records<'a, T: 'a, R: From<&'a T>>(items: &'a [T]) -> Vec<R> {
+    items.iter().map(R::from).collect()
+}
+
+/// D2's overview as it crosses, with the folder rendered cards read media from.
 fn overview(preview: &DeckPreview) -> DeckPreviewOverview {
-    let overview = preview.overview();
+    let read = preview.overview();
+    let media_directory = preview.media_directory().to_string_lossy().into_owned();
+    let sample_rows = read.sample_rows.iter().map(|row| DeckPreviewRow::from(row.clone())).collect();
     DeckPreviewOverview {
-        description: overview.description.clone(),
-        decks: overview.decks.iter().map(Into::into).collect(),
-        notetypes: overview.notetypes.iter().map(Into::into).collect(),
-        tags: overview.tags.iter().map(Into::into).collect(),
-        notes_in_collection: overview.notes_in_collection,
-        sample_rows: overview.sample_rows.iter().cloned().map(Into::into).collect(),
-        media_names: overview.media_names.clone(),
-        media_directory: preview.media_directory().to_string_lossy().into_owned(),
+        media_directory,
+        sample_rows,
+        decks: records(&read.decks),
+        tags: records(&read.tags),
+        notetypes: records(&read.notetypes),
+        media_names: read.media_names.clone(),
+        notes_in_collection: read.notes_in_collection,
+        description: read.description.clone(),
     }
 }
 
@@ -228,15 +236,18 @@ impl DeckPreviewHandle {
     /// D4: the note of `card_id`, none for a card the package lacks.
     pub fn note(&self, card_id: i64) -> Option<DeckPreviewNote> {
         callback::enter("DeckPreviewHandle::note");
-        self.inner.note_detail(card_id).map(|note| DeckPreviewNote {
-            note_id: note.note_id,
-            notetype: note.notetype,
-            deck: note.deck,
-            card: note.card,
-            fields: note.fields.into_iter().map(|(name, value)| DeckPreviewField { name, value }).collect(),
-            tags: note.tags,
-            in_collection: note.in_collection,
-            cards: note.cards,
+        self.inner.note_detail(card_id).map(|note| {
+            let [deck, notetype, card] = note.labels;
+            DeckPreviewNote {
+                note_id: note.note_id,
+                notetype,
+                deck,
+                card,
+                fields: note.fields.into_iter().map(|(name, value)| DeckPreviewField { name, value }).collect(),
+                tags: note.tags,
+                in_collection: note.in_collection,
+                cards: note.cards,
+            }
         })
     }
 

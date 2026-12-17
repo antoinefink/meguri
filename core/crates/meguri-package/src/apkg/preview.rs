@@ -100,37 +100,37 @@ pub struct PreviewQuery {
     pub notes: bool,
 }
 
-/// One table row. Decks and note types are indexes into the overview's
-/// lists, so a large result carries no repeated names.
+/// One table row (D3). Decks and note types are indexes into the
+/// overview's lists, so a large result carries no repeated names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreviewRow {
     /// The row's card; in notes mode, the note's first card that matched.
     pub card_id: i64,
-    pub note_id: i64,
-    /// The note's sort field as one line of text.
+    /// Whether the open collection holds the note.
+    pub in_collection: bool,
+    /// The home deck: an index into [`PreviewOverview::decks`].
+    pub deck: u32,
+    /// The note's sort field as one line of text, then its tags.
     pub sort_field: String,
-    /// The card's template name (`Cloze n` for cloze).
+    pub tags: String,
+    /// An index into [`PreviewOverview::notetypes`], and the card's
+    /// template name (`Cloze n` for cloze).
+    pub notetype: u32,
     pub card: String,
     /// The number of the note's cards (Notes mode shows it).
     pub note_cards: u32,
-    /// The home deck: an index into [`PreviewOverview::decks`].
-    pub deck: u32,
-    /// An index into [`PreviewOverview::notetypes`].
-    pub notetype: u32,
-    pub tags: String,
-    pub in_collection: bool,
+    pub note_id: i64,
 }
 
-/// One note's fields for the details below the card.
+/// D4: one note's details below the card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreviewNoteDetail {
-    pub note_id: i64,
-    pub notetype: String,
-    pub deck: String,
-    pub card: String,
     /// Field names and values, values as one line of text.
     pub fields: Vec<(String, String)>,
     pub tags: Vec<String>,
+    /// The deck, note type and template the shown card has.
+    pub labels: [String; 3],
+    pub note_id: i64,
     pub in_collection: bool,
     /// The note's cards, in template order.
     pub cards: Vec<i64>,
@@ -630,10 +630,8 @@ impl DeckPreview {
             })
             .collect();
         Some(PreviewNoteDetail {
+            labels: [self.decks[card.deck].deck.name.clone(), kind.name.clone(), card.name.clone()],
             note_id: note.note.id.0,
-            notetype: kind.name.clone(),
-            deck: self.decks[card.deck].deck.name.clone(),
-            card: card.name.clone(),
             fields,
             tags: note.tags.clone(),
             in_collection: note.in_collection,
@@ -816,17 +814,27 @@ mod tests {
 
     #[test]
     fn percent_sequences_decode_and_others_stay() {
-        assert_eq!(percent_decoded("my%20pic.png"), "my pic.png");
-        assert_eq!(percent_decoded("caf%C3%A9.mp3"), "café.mp3");
-        assert_eq!(percent_decoded("100%.png"), "100%.png");
-        assert_eq!(percent_decoded("a%2"), "a%2");
-        assert_eq!(percent_decoded("bad%FF.png"), "bad%FF.png");
+        let cases = [
+            ("my%20pic.png", "my pic.png"),
+            ("caf%C3%A9.mp3", "café.mp3"),
+            ("100%.png", "100%.png"),
+            ("a%2", "a%2"),
+            ("bad%FF.png", "bad%FF.png"),
+        ];
+        for (given, wanted) in cases {
+            assert_eq!(percent_decoded(given), wanted, "{given}");
+        }
     }
 
     #[test]
     fn a_description_keeps_its_lines_without_markup() {
-        assert_eq!(plain_text("<p>One &amp; two</p><p>Three<br>four</p>"), "One & two\nThree\nfour");
-        assert_eq!(plain_text("  <b>Bold</b>  "), "Bold");
-        assert_eq!(plain_text("&amp;lt;"), "&lt;");
+        let cases = [
+            ("<p>One &amp; two</p><p>Three<br>four</p>", "One & two\nThree\nfour"),
+            ("  <b>Bold</b>  ", "Bold"),
+            ("&amp;lt;", "&lt;"),
+        ];
+        for (given, wanted) in cases {
+            assert_eq!(plain_text(given), wanted, "{given}");
+        }
     }
 }
