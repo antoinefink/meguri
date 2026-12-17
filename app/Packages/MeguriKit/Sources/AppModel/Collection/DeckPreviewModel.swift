@@ -102,6 +102,7 @@ public final class DeckPreviewModel: Identifiable {
     @ObservationIgnored private var cardInSight = false
     /// Renders still running, which closing waits for (D7).
     @ObservationIgnored private var rendering = 0
+    @ObservationIgnored private var renderWaiters: [CheckedContinuation<Void, Never>] = []
     /// Called once the window should close after an import; the flag asks
     /// for the main window to come forward.
     @ObservationIgnored public var onClose: (@MainActor (_ showMain: Bool) -> Void)?
@@ -119,7 +120,14 @@ public final class DeckPreviewModel: Identifiable {
         card.render = { [weak self] id in
             guard let self, let reader else { throw BridgeError.unavailable(reason: "The preview is closed") }
             rendering += 1
-            defer { rendering -= 1 }
+            defer {
+                rendering -= 1
+                if rendering == 0 {
+                    let waiting = renderWaiters
+                    renderWaiters = []
+                    for waiter in waiting { waiter.resume() }
+                }
+            }
             #if os(macOS)
             let platform: CardRenderPlatform = .mac
             #else
@@ -354,8 +362,8 @@ public final class DeckPreviewModel: Identifiable {
         await reader?.close()
         await searching?.value
         await noteRead?.value
-        // A render that a closed decode stopped returns at once.
-        for _ in 0..<200 where rendering > 0 { try? await Task.sleep(for: .milliseconds(10)) }
+        // Every render still running ends first; a stopped decode returns at once.
+        if rendering > 0 { await withCheckedContinuation { renderWaiters.append($0) } }
         card.close()
         let resolver = self.resolver
         self.resolver = nil
