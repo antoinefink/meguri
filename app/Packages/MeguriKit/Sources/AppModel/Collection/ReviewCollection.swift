@@ -841,7 +841,8 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     /// The activity heatmap's cache (N14.11), kept above the layouts so a revisited page draws at once.
     public let activity = ActivityHeatmapStore()
     /// The widget's file, fed the same events as the heatmap's cache.
-    private let widgetActivity = WidgetActivityPublisher.forAppGroup(service: CoreActivityService())
+    // Internal injection keeps lifecycle tests on synthetic widget files.
+    @ObservationIgnored var widgetActivity = WidgetActivityPublisher.forAppGroup(service: CoreActivityService())
     private var recoveryDrops: [Int64] = []
 
     // MARK: Home before its first read (N27)

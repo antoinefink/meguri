@@ -102,8 +102,8 @@ public final class WidgetActivityPublisher {
             await chain?.value
             // A write queued while waiting runs after the one awaited: wait for it too.
             if queued != before { await chain?.value }
-            // An event that arrived meanwhile is still pending.
-            guard dirty else { return }
+            // An event or a failed write may have arrived while waiting.
+            guard dirty || failed else { return }
         }
         await flushNow()
     }

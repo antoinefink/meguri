@@ -262,6 +262,35 @@ import Testing
         #expect(service.reads == 2)
     }
 
+    @Test func flushPendingRetriesAReadThatFailsWhileItWaits() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let service = FakeService(), sleeper = Sleeper()
+        var reloads = 0
+        let publisher = try publisher(service, sleeper) { reloads += 1 }
+        await publisher.flushNow()
+        let before = try Data(contentsOf: file)
+        service.set(value: 8, fails: true)
+        service.hold()
+        publisher.sessionEnded()
+        publisher.startFlush()
+        await service.reads(atLeast: 2)
+        // Availability races the held failure, before the publisher knows to retry.
+        publisher.collectionReady()
+        service.set(fails: false)
+        #expect(try Data(contentsOf: file) == before)
+        #expect(reloads == 1)
+        // This actor cannot run the release task until flushPending yields to the
+        // in-flight write. That read captured its failure before being held.
+        let release = Task { @MainActor in service.release() }
+        await publisher.flushPending()
+        await release.value
+        #expect(service.reads == 3)
+        #expect(written()?.counts.first == 8)
+        #expect(reloads == 2)
+        await publisher.flushPending()
+        #expect(service.reads == 3 && reloads == 2)
+    }
+
     /// Whether the App Group container can be found, switched by the test.
     nonisolated final class Available: @unchecked Sendable {
         private let lock = NSLock()
