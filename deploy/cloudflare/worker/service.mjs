@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Platform service wiring; all authority, raw body interpretation and collection
 // work remain in Rust inside the installation Durable Object.
-import { BlockRuntime } from './storage.mjs';
+import { BlockRuntime, FileCorruption } from './storage.mjs';
 const VERSION = '2';
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const NAVIGATION = new Set(['/', '/setup', '/login', '/invite', '/reset', '/connection', '/collection', '/browse', '/settings', '/accounts', '/backup-storage', '/oauth/consent']);
@@ -94,10 +94,7 @@ export class ServiceRuntime extends BlockRuntime {
     super.publish(200);
   }
   dirtyBytes() {
-    const pages=new Set();
-    for (const files of [this.files,this.checkpoint,this.detached]) if (files)
-      for (const f of files.values()) for (const page of f.dirty.values()) pages.add(page);
-    return pages.size*65536;
+    return super.dirtyBytes(this.detached);
   }
   restoreRollback(result, previous, accounting) {
     // Rust reverted the mutation savepoint; only its accounting image may
@@ -123,15 +120,24 @@ export class ServiceRuntime extends BlockRuntime {
     const retained=[10,11,12,13,14,15,16,17,18,19].includes(command) ? this.files : null;
     if (retained) {this.detached=retained;this.files=new Map();}
     this.rollback = {}; this.accounting = null; this.previous = null; this.disposition = null;
-    let readFault, result;
+    let readFault, accountFault, result;
     const reads = ['row','page'].map(name => [name,this.store[name]]);
     for (const [name,read] of reads) this.store[name] = (...args) => {
-      try { return read.apply(this.store,args); } catch (e) { readFault ??= e; throw e; }
+      try { return read.apply(this.store,args); } catch (e) {
+        // Maintenance already rolls back one account and returns its cursor.
+        // Only confirmed collection/media damage may use that boundary; SQL
+        // faults and metadata damage must still discard the entire runtime.
+        if (command===13 && e instanceof FileCorruption && /^(collection|blob)-/.test(e.file)) accountFault ??= e;
+        else readFault ??= e;
+        throw e;
+      }
     };
     try {
       this.store.ctx.storage.transactionSync(() => {
         result = super.run(command,fields,now);
-        if (readFault) throw readFault;
+        // A damaged read is recoverable only through Rust's failed-operation
+        // rollback, never through an apparently successful publication.
+        if (readFault || accountFault) throw readFault ?? accountFault;
       });
       return Object.assign(result,this.disposition);
     } catch (e) {
@@ -171,7 +177,9 @@ export function nativeExecute(runtime,path,stage,header,now) {
     return result;
   } catch (e) {
     if (e instanceof NativeRollback) {
-      runtime.restoreRollback(e.result,previous,e.accounting);
+      // Accounting was derived from the snapshot's uncommitted metadata too.
+      // Discard it entirely; fetch's opcode 8 cancels the stage on restored state.
+      runtime.restoreRollback(e.result,previous,null);
       return e.result;
     }
     runtime.files.clear(); runtime.privatePage = null; runtime.poisoned = true;
@@ -204,7 +212,15 @@ export function integrate(Base, wasm) {
       this.serviceInflight=0; this.exports=0; this.uploads=0; this.passwords=0;
       this.maintenanceAt=null; this.deletionPending=false;
     }
-    runtime() { return this.worker ??= new ServiceRuntime(wasm,this.store); }
+    runtime() {
+      if (this.worker) return this.worker;
+      const runtime=new ServiceRuntime(wasm,this.store);
+      // Replacement skips startup configuration. Commit ephemeral-ticket
+      // retirement separately so a rejected first command cannot roll it back.
+      if (this.runtimeCreated && runtime.run(22,[],Date.now()).status!==200) throw Error('transfer cleanup unavailable');
+      this.runtimeCreated=true;
+      return this.worker=runtime;
+    }
     closed() {
       const state=this.run(19);
       if (state.status!==200) throw Error('admission unavailable');
@@ -278,7 +294,7 @@ export function integrate(Base, wasm) {
         });
         if (admitted instanceof Response) return admitted;
         if (!stage) return this.serviceResponse(admitted);
-        const read=await this.readBody(request,stage,limit(path),()=>this.run(17,[raw,stage]),bodyState,true);
+        const read=await this.readBody(request,stage,limit(path),()=>this.run(17,[raw,stage]),bodyState);
         if (read) return failure(read,read===413?'request_too_large':'invalid_request');
         return await this.exclusive(async()=>{
           await this.refresh();

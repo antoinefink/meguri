@@ -838,13 +838,13 @@ PUBLIC_ARTIFACTS = {
     'deploy/cloudflare/wrangler-notices.txt':
         'cfc6c6bc95b8e8f23ba0d6d750205bb198319224da89bffa3b84958a9b95e616',
     'deploy/cloudflare/worker/storage.mjs':
-        '86d606ee661e3bdc190154bf05f2cb3e08a7acddf768c84711b4902748731631',
+        'eac59d29965647e3ab379f484c16ff580da081c40e5d63434e3fe43d89becbfa',
     'deploy/cloudflare/worker/service.mjs':
-        'b9277623271ce627d54bab409cb27be1ee0bfc3bfb9785284193aee7462a3206',
+        '7a0f2c990e23c07183ded9c17d69b6bd3d4a07aabdfe938d89bd4189d9c04e33',
     'deploy/cloudflare/worker/index.mjs':
-        '35e9ae10c85cd0df1e01511af7501853b8b769980b560c7f1afbf302676d2948',
+        '52846fc1a0f31a5baac815085534c5a8ae711f5a99290f18fb9c8d60f123a9ab',
     'deploy/cloudflare/worker/engine.wasm':
-        '22507f0eb82eba1db8ddb62e64586bb94cc43e17f86b009304216194c9774fe6',
+        'a42c73c9329832e7abd3a317ef19d4a4a818da0a3cb30e7c99b4808cadf12799',
     'deploy/cloudflare/public/assets/style-BWSO2yaZ.css':
         'ae2405a533e80cd65c7f3d58a6cb12c8767338ed9dc322bbcdde1c9636de280b',
     'deploy/cloudflare/public/assets/mount-C4THOYMG.js':

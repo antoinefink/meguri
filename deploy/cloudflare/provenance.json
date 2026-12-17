@@ -602,7 +602,7 @@
     },
     "notices/engine-dependencies.txt": {
       "bytes": 44653,
-      "sha256": "5345561e76d3ad78be43f8ca78bb778affce0be84c469a7bfc818b47a71d8fce"
+      "sha256": "f15450bdb017ea064b060ff6427c15150203c31007c58850c3ff06a02465f782"
     },
     "notices/web-dependencies.txt": {
       "bytes": 381586,
@@ -661,24 +661,24 @@
       "sha256": "9203eafe540529e27b3c351e0f6bd49f1b0cdd64f20fd78cdd25321b9b5b537a"
     },
     "worker/engine.wasm": {
-      "bytes": 4640203,
-      "sha256": "22507f0eb82eba1db8ddb62e64586bb94cc43e17f86b009304216194c9774fe6"
+      "bytes": 4659401,
+      "sha256": "a42c73c9329832e7abd3a317ef19d4a4a818da0a3cb30e7c99b4808cadf12799"
     },
     "worker/index.mjs": {
-      "bytes": 16481,
-      "sha256": "35e9ae10c85cd0df1e01511af7501853b8b769980b560c7f1afbf302676d2948"
+      "bytes": 17151,
+      "sha256": "52846fc1a0f31a5baac815085534c5a8ae711f5a99290f18fb9c8d60f123a9ab"
     },
     "worker/operator.mjs": {
       "bytes": 3658,
       "sha256": "53298e9ac060425b579d98e955bd8b3e0e054fd7b990dd5c32d097946c82a63a"
     },
     "worker/service.mjs": {
-      "bytes": 18323,
-      "sha256": "b9277623271ce627d54bab409cb27be1ee0bfc3bfb9785284193aee7462a3206"
+      "bytes": 19262,
+      "sha256": "7a0f2c990e23c07183ded9c17d69b6bd3d4a07aabdfe938d89bd4189d9c04e33"
     },
     "worker/storage.mjs": {
-      "bytes": 19316,
-      "sha256": "86d606ee661e3bdc190154bf05f2cb3e08a7acddf768c84711b4902748731631"
+      "bytes": 19577,
+      "sha256": "eac59d29965647e3ab379f484c16ff580da081c40e5d63434e3fe43d89becbfa"
     },
     "wrangler-notices.txt": {
       "bytes": 130877,
@@ -706,7 +706,7 @@
     "worker/engine.wasm": "explicit reviewed Worker Wasm"
   },
   "schema": 1,
-  "source_revision": "fa4e755eb51166411594f8e10855f6edfc4ff079",
+  "source_revision": "9f421d28d70059819198c2dba5d1397105fe7501",
   "tools": {
     "miniflare": "5.20261210.1",
     "wrangler": "4.175.0"

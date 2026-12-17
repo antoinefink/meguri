@@ -27,8 +27,7 @@ function timed(promise, delay = STALL_MS) {
   return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(Error('stalled')), Math.max(0, delay)); })])
     .finally(() => clearTimeout(timer));
 }
-// All authority resides in the one installation object. Caller-supplied binding
-// headers are overwritten, never used to select an object or account.
+// All authority resides in the one installation object.
 export default { fetch: edgeFetch };
 class NativeInstallation extends DurableObject {
   constructor(ctx, env) {
@@ -103,7 +102,7 @@ class NativeInstallation extends DurableObject {
   }
   busy(path, owner, stage = null) {
     return path === '/sync/start' && this.starting && this.starting.stage !== stage
-      || this.round && owner !== this.roundOwner && (path === '/sync/start' || path === '/sync/finish' || REPLACES_ROUND.has(path));
+      || this.round && owner !== this.roundOwner && (path === '/sync/start' || REPLACES_ROUND.has(path));
   }
   async fetch(request) {
     if (request.headers.get('meguri-binding-version') !== BINDING_VERSION) return error(503, 'binding_version');
@@ -134,7 +133,7 @@ class NativeInstallation extends DurableObject {
         stage = admission.file;
         if (this.busy(path, admission.owner)) return error(429, 'rate_limited');
         if (path === '/sync/start') this.starting = { stage, owner: admission.owner };
-        await this.schedule(); return admission;
+        await this.schedule(); return { ...admission, roundEpoch: this.roundEpoch };
       });
       if (admitted instanceof Response) return admitted;
       if (!request.body) return error(400, 'invalid_request');
@@ -143,12 +142,22 @@ class NativeInstallation extends DurableObject {
       return await this.exclusive(async () => {
         await this.refresh();
         if (request.signal.aborted) return error(400, 'invalid_request');
-        if (this.busy(path, admitted.owner, stage)) return error(429, 'rate_limited');
         const method = path.startsWith('/sync/') ? path.slice(6) : '';
+        if (NORMAL.has(method) && method !== 'start' && admitted.roundEpoch !== this.roundEpoch) {
+          // Reauthorize the stage in Rust so revocation keeps its authority
+          // error, without executing against a replacement round.
+          const authority = this.run(7, [stage, rawHeader]);
+          return authority.status === 200 ? error(409, 'invalid_session') : this.response(authority, false, false, slot);
+        }
+        if (this.busy(path, admitted.owner, stage)) return error(429, 'rate_limited');
         const epoch = this.roundEpoch;
         let result, pendingProof=false;
         try {
-          const executed = nativeExecute(this.runtime(), path, stage, rawHeader, Date.now());
+          // A finish without an owned round must still reach Rust's authority
+          // checks, but cannot snapshot or disturb another owner's writer.
+          const executed = path === '/sync/finish' && (!this.round || admitted.owner !== this.roundOwner)
+            ? this.runtime().run(2, [stage, rawHeader, ''], Date.now())
+            : nativeExecute(this.runtime(), path, stage, rawHeader, Date.now());
           if (this.worker?.poisoned) {this.discardRuntime();executed.active=false;}
           result = this.observe(executed);
           if (result.kind === 3 && result.status === 200) {

@@ -13,6 +13,10 @@ function checked(n, maximum = FILE_MAX) {
   if (!Number.isSafeInteger(n) || n < 0 || n > maximum) throw Error('binding bounds');
   return n;
 }
+// Only confirmed file damage has this type; SQL failures retain their identity.
+export class FileCorruption extends Error {
+  constructor(file, message) { super(message); this.file = file; }
+}
 export class Storage {
   constructor(ctx) {
     this.ctx = ctx;
@@ -49,11 +53,11 @@ export class Storage {
     if (id * BLOCK >= len) return new Uint8Array(BLOCK);
     const row = this.sql.exec('SELECT data FROM blocks WHERE file=? AND id=?', name, id).toArray()[0];
     if (!row) {
-      if (id * BLOCK < len) throw Error('missing block');
+      if (id * BLOCK < len) throw new FileCorruption(name, 'missing block');
       return new Uint8Array(BLOCK);
     }
     const data = new Uint8Array(row.data);
-    if (data.length !== BLOCK) throw Error('block shape');
+    if (data.length !== BLOCK) throw new FileCorruption(name, 'block shape');
     return data;
   }
   put(name, id, data) {
@@ -277,9 +281,9 @@ export class BlockRuntime {
     }
     f.len = length; f.truncated = true;
   }
-  dirtyBytes() {
+  dirtyBytes(additional = null) {
     const pages = new Set();
-    for (const files of [this.files, this.checkpoint]) if (files) for (const f of files.values()) for (const page of f.dirty.values()) pages.add(page);
+    for (const files of [this.files, this.checkpoint, additional]) if (files) for (const f of files.values()) for (const page of f.dirty.values()) pages.add(page);
     return pages.size * BLOCK;
   }
   copy(source, destination) {
