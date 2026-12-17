@@ -18,6 +18,7 @@ import Testing
         private var _readWaits: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
         private var _holding = false
         private var _held: [CheckedContinuation<Void, Never>] = []
+        private let parkedReads = AsyncStream<Int>.makeStream()
         /// Reads that start from now on wait until `release()`.
         func hold() { lock.withLock { _holding = true } }
         /// Lets the oldest held read finish; later reads keep waiting.
@@ -34,6 +35,25 @@ import Testing
             held.forEach { $0.resume() }
         }
         var reads: Int { lock.withLock { _reads } }
+        var isHeld: Bool { lock.withLock { !_held.isEmpty } }
+        /// Waits for this exact read to park, bounded without polling or blocking cancellation.
+        func waitUntilHeld(_ read: Int) async -> Bool {
+            await withTaskGroup(of: Bool.self) { group in
+                group.addTask {
+                    for await number in self.parkedReads.stream {
+                        if number == read { return true }
+                    }
+                    return false
+                }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(5))
+                    return false
+                }
+                let held = await group.next() ?? false
+                group.cancelAll()
+                return held
+            }
+        }
         func set(studied: Set<Int>? = nil, value: UInt32? = nil, fails: Bool? = nil) {
             lock.withLock {
                 if let studied { _studied = studied }
@@ -56,11 +76,11 @@ import Testing
         func heatmap(deckID: Int64?) async throws(BridgeError) -> ActivityDays { try await heatmapHistory(deckID: deckID) }
 
         func heatmapHistory(deckID: Int64?) async throws(BridgeError) -> ActivityDays {
-            let (studied, value, fails, reached) = lock.withLock {
+            let (readNumber, studied, value, fails, reached) = lock.withLock {
                 _reads += 1
                 let reached = _readWaits.filter { $0.count <= _reads }
                 _readWaits.removeAll { $0.count <= _reads }
-                return (_studied, _value, _fails, reached.map(\.continuation))
+                return (_reads, _studied, _value, _fails, reached.map(\.continuation))
             }
             reached.forEach { $0.resume() }
             if lock.withLock({ _holding }) {
@@ -68,6 +88,7 @@ import Testing
                     let wait = lock.withLock { () -> Bool in
                         guard _holding else { return false }
                         _held.append(continuation)
+                        parkedReads.continuation.yield(readNumber)
                         return true
                     }
                     if !wait { continuation.resume() }
@@ -243,6 +264,23 @@ import Testing
         #expect(service.reads == 1)
     }
 
+    @Test func flushPendingWritesAnEventAcceptedDuringItsOwnWrite() async throws {
+        let service = FakeService(), sleeper = Sleeper()
+        let publisher = try publisher(service, sleeper)
+        service.hold()
+        defer { service.release() }
+        publisher.sessionEnded()
+        let flushed = Task { await publisher.flushPending() }
+        try #require(await service.waitUntilHeld(1))
+        try #require(service.isHeld)
+        service.set(value: 8)
+        publisher.dayChanged()
+        service.release()
+        await flushed.value
+        #expect(service.reads == 2)
+        #expect(written()?.counts.first == 8)
+    }
+
     /// A file that could not be written is written by the next flush; a later success clears
     /// the failure, so an unchanged flush reads nothing again.
     @Test func aFailedWriteIsRetriedAndASuccessEndsTheRetries() async throws {
@@ -274,7 +312,7 @@ import Testing
         defer { service.release() }
         publisher.sessionEnded()
         publisher.startFlush()
-        await service.reads(atLeast: 2)
+        try #require(await service.waitUntilHeld(2))
         // Availability races the held failure, before the publisher knows to retry.
         publisher.collectionReady()
         service.set(fails: false)
@@ -310,22 +348,25 @@ import Testing
         publisher.sessionEnded()
         await settle { sleeper.asleep == 1 }
         service.hold()
+        defer { service.release() }
         publisher.startFlush()
-        await service.reads(atLeast: 1)
+        try #require(await service.waitUntilHeld(1))
+        try #require(service.reads == 1 && service.isHeld)
         await settle { sleeper.asleep == 0 }
         let finished = Available()
         let flushed = Task { await publisher.flushPending(); finished.value = true }
         // The flush is now waiting for the held write.
         await settle { false }
-        // An event during the wait; its quiet period ends and queues a second write.
+        // An event during the wait; startFlush synchronously queues a second write.
         service.set(value: 8)
         publisher.dayChanged()
         await settle { sleeper.started == 2 && sleeper.asleep == 1 }
         #expect(sleeper.started == 2 && sleeper.asleep == 1)
-        sleeper.wake()
-        await settle { false }
+        publisher.startFlush()
+        try #require(service.isHeld)
         service.releaseOne()
-        await service.reads(atLeast: 2)
+        try #require(await service.waitUntilHeld(2))
+        try #require(service.reads == 2 && service.isHeld)
         // The second write's read is held: the flush must still be waiting for it.
         await settle { finished.value }
         #expect(!finished.value)
@@ -334,10 +375,11 @@ import Testing
         publisher.dayChanged()
         await settle { sleeper.started == 3 && sleeper.asleep == 1 }
         #expect(sleeper.started == 3 && sleeper.asleep == 1)
-        sleeper.wake()
-        await settle { false }
+        publisher.startFlush()
+        try #require(service.isHeld)
         service.releaseOne()
-        await service.reads(atLeast: 3)
+        try #require(await service.waitUntilHeld(3))
+        try #require(service.reads == 3 && service.isHeld)
         #expect(written()?.counts.first == 8)
         // The third read is held too: the flush must keep waiting.
         await settle { finished.value }

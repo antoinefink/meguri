@@ -48,3 +48,24 @@ releases held continuations on teardown. Antigravity found no further
 issues in the follow-up. All 48 tests passed again in
 `swift-test/20261217T153115Z-63180`. The final signed Mac Debug build passed
 in `build-app/20261217T153115Z-62848`.
+
+## PR review
+
+CodeRabbit identified a change arriving during the flush's own write and
+a test that could release a read before it parked. The publisher now checks
+the queue and pending events after every awaited write, with no repeat on
+failure alone after its own attempt. The test checks the parked continuation
+before each release. An additional test changes the count during an active
+flush and verifies the updated file before the flush returns.
+
+All 49 focused tests passed in `swift-test/20261217T155042Z-87801`. The
+team-signed Mac Debug and iOS Simulator builds passed in
+`build-app/20261217T155042Z-87995` and `build-app/20261217T155115Z-91484`.
+
+Antigravity identified redundant reads when a newer write had already
+queued after a failure, and sensitivity to slow disk I/O in the test.
+The publisher now drains the existing chain before deciding on a read.
+The fake service signals each parked read by number, and the test awaits
+that signal with a cancellation-safe timeout. The revised patch passed
+49 tests in `swift-test/20261217T155606Z-98373` and both builds in
+`build-app/20261217T155607Z-98898` and `build-app/20261217T155642Z-3212`.

@@ -97,17 +97,18 @@ public final class WidgetActivityPublisher {
     /// is pending: the background sequence's flush, which must not use up the background time
     /// on a read that cannot change the file.
     func flushPending() async {
-        if !dirty, !failed {
-            // A write queued while waiting runs after the one awaited: wait for it too.
-            var before: Int
-            repeat {
-                before = queued
-                await chain?.value
-            } while queued != before
-            // An event or a failed write may have arrived while waiting.
-            guard dirty || failed else { return }
+        var attempted = false
+        while true {
+            let before = queued
+            await chain?.value
+            // Let every queued write settle before deciding whether another read is needed.
+            if before != queued { continue }
+            // Retry a previous failure once, but only new events justify further reads.
+            guard dirty || (!attempted && failed) else { return }
+            attempted = true
+            cancelPending()
+            _ = enqueue()
         }
-        await flushNow()
     }
 
     /// Starts a write of anything pending without waiting for it: the scene is leaving the
