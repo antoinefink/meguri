@@ -229,7 +229,10 @@ pub(crate) fn check_request(db: &Connection, req: &Request, body: &[u8]) -> Resu
     );
     // The authorization entry point is reached by navigation from the client.
     // Its GET only creates pending consent; browser decisions remain same-origin.
-    let oauth_navigation = req.method == "GET" && req.path == "/oauth/authorize";
+    let oauth_navigation = req.method == "GET"
+        && req.path == "/oauth/authorize"
+        && req.headers.get("sec-fetch-mode").map(String::as_str) == Some("navigate")
+        && req.headers.get("sec-fetch-dest").map(String::as_str) == Some("document");
     if !machine
         && req.headers.get("sec-fetch-site").is_some_and(|s| {
             !matches!(s.as_str(), "same-origin" | "none")

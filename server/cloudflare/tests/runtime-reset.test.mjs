@@ -92,14 +92,39 @@ for (const cleanupFault of [false, true]) {
     const fresh=await prepare('download_collection');
     const response=await s.fetch('/api/mcp/collection-download',{headers:{authorization:`Bearer ${fresh.download_token}`}});
     assert.equal(response.status,200);await response.arrayBuffer();
+    const closedPending=await prepare('prepare_media_upload');
+    const closedStaged=await prepare('prepare_media_upload');
+    const closedDownload=await prepare('download_collection');
+    assert.equal((await post(closedStaged.upload_id)).status,200);
     await control.failPublicationOnce();
     assert.equal((await s.fetch('/api/status')).status,503);
     await metadata(db=>db.exec('UPDATE installation SET closed=1 WHERE id=1'));
+    const closedMetadata=new Uint8Array(await control.metadata());
     const closed=await s.fetch('/api/status');assert.equal(closed.status,503);
     assert.equal((await closed.json()).error.code,'admission_closed');
+    // Replacement must neither clean transfers nor change any metadata while
+    // closed, even across repeated requests. Reopening must still retire them.
+    assert.equal((await post(closedPending.upload_id)).status,503);
+    assert.deepEqual(new Uint8Array(await control.metadata()),closedMetadata);
     await metadata(db=>{
       assert.equal(db.prepare('SELECT closed FROM installation WHERE id=1').get().closed,1);
       assert.deepEqual(db.prepare('SELECT * FROM cf_oauth_grants').all(),grants);
+      assert.deepEqual(db.prepare('SELECT * FROM cf_oauth_tokens').all(),tokens);
+      assert.ok(db.prepare('SELECT count(*) AS n FROM cf_oauth_transfers').get().n>=3);
+      db.exec('UPDATE installation SET closed=0 WHERE id=1');
+    });
+    // Use an old ticket as the first command: its rejection cannot roll back
+    // replacement cleanup after an engine has been observed while closed.
+    assert.equal((await post(closedPending.upload_id)).status,401);
+    assert.equal((await post(closedStaged.upload_id)).status,401);
+    assert.equal((await s.fetch('/api/mcp/collection-download',{
+      headers:{authorization:`Bearer ${closedDownload.download_token}`},
+    })).status,401);
+    await metadata(db=>{
+      assert.equal(db.prepare('SELECT count(*) AS n FROM cf_oauth_transfers').get().n,0);
+      assert.equal(db.prepare('SELECT count(*) AS n FROM cf_oauth_upload_sizes').get().n,0);
+      assert.deepEqual(db.prepare('SELECT * FROM cf_oauth_grants').all(),grants);
+      assert.deepEqual(db.prepare('SELECT * FROM cf_oauth_tokens').all(),tokens);
     });
   });
 }

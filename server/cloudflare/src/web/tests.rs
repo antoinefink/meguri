@@ -114,6 +114,46 @@ fn origin_is_pinned_and_csrf_precedes_account_mutation() {
 }
 
 #[test]
+fn cross_site_authorization_requires_explicit_top_level_navigation() {
+    let db = db();
+    let mut r = req("GET", "/oauth/authorize");
+    r.headers.remove("origin");
+    // Nonbrowser clients may omit Fetch Metadata entirely.
+    check_request(&db, &r, b"").unwrap();
+    r.headers
+        .insert("sec-fetch-site".into(), "cross-site".into());
+    for (mode, dest) in [
+        (None, None),
+        (Some("navigate"), None),
+        (None, Some("document")),
+        (Some("no-cors"), Some("image")),
+        (Some("navigate"), Some("iframe")),
+    ] {
+        r.headers.remove("sec-fetch-mode");
+        r.headers.remove("sec-fetch-dest");
+        if let Some(mode) = mode {
+            r.headers.insert("sec-fetch-mode".into(), mode.into());
+        }
+        if let Some(dest) = dest {
+            r.headers.insert("sec-fetch-dest".into(), dest.into());
+        }
+        error(check_request(&db, &r, b""), "origin_rejected");
+    }
+    r.headers.insert("sec-fetch-mode".into(), "navigate".into());
+    r.headers.insert("sec-fetch-dest".into(), "document".into());
+    check_request(&db, &r, b"").unwrap();
+    r.headers
+        .insert("origin".into(), "https://evil.test".into());
+    error(check_request(&db, &r, b""), "origin_rejected");
+    r.headers.remove("origin");
+    r.path = "/api/me".into();
+    error(check_request(&db, &r, b""), "origin_rejected");
+    r.path = "/oauth/authorize".into();
+    r.method = "POST".into();
+    error(check_request(&db, &r, b""), "origin_rejected");
+}
+
+#[test]
 fn strict_original_json_and_content_type() {
     error(
         parse::<Login>(br#"{"username":"one","username":"two","password":"secret"}"#),

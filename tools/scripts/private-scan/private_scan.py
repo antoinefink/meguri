@@ -1008,7 +1008,7 @@ PUBLIC_ARTIFACTS = {
     'server/cloudflare/worker/storage.mjs':
         'eac59d29965647e3ab379f484c16ff580da081c40e5d63434e3fe43d89becbfa',
     'server/cloudflare/worker/service.mjs':
-        '7a0f2c990e23c07183ded9c17d69b6bd3d4a07aabdfe938d89bd4189d9c04e33',
+        'eb4c21646d4e75f8b277fd68e27960a1f09633365e7a5c5ea9d7b0ba580c1693',
     'server/cloudflare/worker/index.mjs':
         '52846fc1a0f31a5baac815085534c5a8ae711f5a99290f18fb9c8d60f123a9ab',
     'server/cloudflare/tests/storage.test.mjs':

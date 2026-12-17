@@ -227,12 +227,36 @@ export async function testSurface(fetchOrigin, secret) {
   // Unknown clients never receive a redirect, and invalid requests can redirect
   // only to a reviewed exact callback, with issuer and opaque state intact.
   const p = await pending();
+  const authorizePath = `/oauth/authorize?${new URLSearchParams(p.p)}`;
+  for (const metadata of [
+    {},
+    { 'sec-fetch-mode': 'navigate' },
+    { 'sec-fetch-dest': 'document' },
+    { 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'image' },
+    { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'iframe' },
+  ]) {
+    const rejected = await fetchOrigin(authorizePath, {
+      headers: { 'sec-fetch-site': 'cross-site', ...metadata }, redirect: 'manual',
+    });
+    assert.equal(rejected.status, 403);
+    assert.equal(rejected.headers.get('location'), null);
+  }
+  for (const field of ['sec-fetch-mode', 'sec-fetch-dest']) {
+    const rejected = await fetchOrigin(authorizePath, {
+      headers: { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate',
+        'sec-fetch-dest': 'document', [field]: 'navigate, document' }, redirect: 'manual',
+    });
+    assert.equal(rejected.status, 400);
+    assert.equal(rejected.headers.get('location'), null);
+  }
+  assert.equal((await fetchOrigin(authorizePath, { redirect: 'manual' })).status, 302);
   const crossSitePost = await fetchOrigin('/oauth/authorize', { method: 'POST', headers: {
     origin, 'sec-fetch-site': 'cross-site', 'content-type': 'application/json',
   }, body: '{}' });
   assert.equal(crossSitePost.status, 405);
   const foreignOrigin = await fetchOrigin(`/oauth/authorize?${new URLSearchParams(p.p)}`, {
-    headers: { origin: 'https://evil.test', 'sec-fetch-site': 'cross-site' }, redirect: 'manual',
+    headers: { origin: 'https://evil.test', 'sec-fetch-site': 'cross-site',
+      'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' }, redirect: 'manual',
   });
   assert.equal(foreignOrigin.status, 403);
   assert.equal(foreignOrigin.headers.get('location'), null);
