@@ -241,6 +241,7 @@ public final class BrowseCardPreview {
         editing = false; domEditable = false; composing = false
         requestedCard = nil
         side = .question
+        displayedSide = .question
         hasAudio = false
         card = nil
         payload = nil

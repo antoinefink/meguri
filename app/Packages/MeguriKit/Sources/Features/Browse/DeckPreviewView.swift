@@ -465,6 +465,8 @@ struct DeckPreviewCardHost: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) { attach(view) }
     private func attach(_ view: NSView) {
         guard pair.container.superview !== view else { return }
+        // A closed pair's page leaves with it: the card pane holds one page at a time.
+        for old in view.subviews where old !== pair.container { old.removeFromSuperview() }
         pair.container.removeFromSuperview()
         pair.container.frame = view.bounds
         pair.container.autoresizingMask = [.width, .height]
@@ -482,6 +484,7 @@ struct DeckPreviewCardHost: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) { attach(view) }
     private func attach(_ view: UIView) {
         guard pair.container.superview !== view else { return }
+        for old in view.subviews where old !== pair.container { old.removeFromSuperview() }
         pair.container.removeFromSuperview()
         pair.container.frame = view.bounds
         pair.container.autoresizingMask = [.flexibleWidth, .flexibleHeight]

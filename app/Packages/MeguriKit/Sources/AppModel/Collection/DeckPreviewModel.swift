@@ -225,7 +225,7 @@ public final class DeckPreviewModel: Identifiable {
     /// shows on a new pair.
     private func updateCardVisibility() {
         let visible = scope != .overview && showsPreviewPane
-        guard visible != cardInSight else { return }
+        guard visible != cardInSight, !closed else { return }
         cardInSight = visible
         if visible {
             if let shownCard { card.show(card: shownCard) }
@@ -294,8 +294,9 @@ public final class DeckPreviewModel: Identifiable {
     }
 
     private func mediaResolver() async -> MediaPathResolver? {
+        guard !closed else { return nil }
         if let resolver { return resolver }
-        guard let overview, !closed else { return nil }
+        guard let overview else { return nil }
         let names = overview.mediaNames.map {
             MediaPathResolver.TrackedName(name: $0, caseKey: $0.precomposedStringWithCanonicalMapping.lowercased())
         }
@@ -356,8 +357,9 @@ public final class DeckPreviewModel: Identifiable {
         // A render that a closed decode stopped returns at once.
         for _ in 0..<200 where rendering > 0 { try? await Task.sleep(for: .milliseconds(10)) }
         card.close()
-        if let resolver { await resolver.close() }
-        resolver = nil
+        let resolver = self.resolver
+        self.resolver = nil
+        await resolver?.close()
         reader = nil
         endRelease()
         if let session { await importService.close(session) }
