@@ -835,6 +835,8 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
+    'tools/cloudflare-provider/verification.md':
+        'ed12b1edd927ace3e0f9d6b8c70b1d34fef92dd407ac1fa126947495b8051382',
     "docs/plans/2026-12-17-1452-feat-cloudflare-sync-plan.md": "c5c89b8d04b2aca98a1583f00d011b65a06dc20015d2f1c2f8a151302d5dd561",
     "docs/process/review-log/2026-12/14/image-occlusion-guess-all.md": "ce3459ed30464a2f1d9797ba611e41ffad93c19c7726751c39d2788001ea417d",
     "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Model/OcclusionShape.swift": "762deab5a10b8bdf72624637a7b0a87b4120690c485b568a7ed70468210bfbff",

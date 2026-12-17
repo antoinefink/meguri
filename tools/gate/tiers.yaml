@@ -891,6 +891,7 @@ runs:
     user_step: device-run
 
 utilities:
+  - {job: cloudflare-provider, why: "Manual disposable Cloudflare provider verification; explicit admission and isolated Docker proxy self-tests; no gate or deployment acceptance"}
   - {job: meguri-native-route, why: "Explicit single leased-guest route/TLS/health diagnostic only; no app/T12, UI, account, bootstrap, review, Mobile, compatibility or gate credit"}
   - {job: sync-server-mobile-smoke, why: "Explicit temporary synthetic phone endpoint; no formal Mobile or compatibility credit"}
   - {job: sync-server-retained, why: "Explicit separate retained HTTP worker lock preparation/build; parent-owned final package and reviewed eight-case execution remain required"}

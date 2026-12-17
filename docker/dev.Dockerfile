@@ -52,10 +52,10 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends parallel \
  && rm -rf /var/lib/apt/lists/*
 
-# Independent generated-package proof: streaming public libzstd API only.
+# Independent generated-package proof and disposable provider TLS fixture.
 # Late layer preserves the Rust tool caches; no host package installation.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libzstd1 \
+ && apt-get install -y --no-install-recommends libzstd1 python3 openssl \
  && rm -rf /var/lib/apt/lists/*
 
 ENV MG_CONTAINER=dev
