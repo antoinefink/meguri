@@ -355,6 +355,8 @@ public final class DeckPreviewModel: Identifiable {
         guard !closed else { return }
         handOffImport()
         closed = true
+        // The card's page goes first, so its sound stops at once (D5).
+        card.close()
         searching?.cancel(); noteRead?.cancel()
         inspection?.cancel(); previewOpening?.cancel(); opening?.cancel()
         await opening?.value
@@ -364,7 +366,6 @@ public final class DeckPreviewModel: Identifiable {
         await noteRead?.value
         // Every render still running ends first; a stopped decode returns at once.
         while rendering > 0 { await withCheckedContinuation { renderWaiters.append($0) } }
-        card.close()
         let resolver = self.resolver
         self.resolver = nil
         await resolver?.close()
