@@ -151,14 +151,13 @@ struct RootView: View {
         } message: {
             linkRefusal.map(Self.message)
         }
-        .onOpenURL { url in
-            // K1: a file opened with Meguri (Finder, the Dock, Open in Meguri) goes to the intake.
-            if url.isFileURL {
-                collection?.intake.receive([url], host: .main, opened: true, release: FileIntakeInbox.release(url))
-                return
-            }
-            Task { await open(url) }
+        #if os(iOS)
+        .onOpenURL(perform: receive)
+        #elseif os(macOS)
+        .onChange(of: AppDelegate.openURLs.urls) { _, _ in
+            receivePendingURLs()
         }
+        #endif
         .onAppear {
             navigation.adoptLaunchLayout(layout)
             collection?.syncPresentation.showStatusForCommands = layout == .sidebar
@@ -172,6 +171,7 @@ struct RootView: View {
             collection?.browse.cardWindow.openWorkspace = { [openWindow] in openWindow(id: WindowMetrics.mainWindowID) }
             // A Deck Preview's import sheet or file picker moving to the main window (D6, D7).
             collection?.deckPreviews.openMainWindow = { [openWindow] in openWindow(id: WindowMetrics.mainWindowID) }
+            receivePendingURLs()
             #endif
         }
         .onChange(of: navigation.uiState) { _, state in
@@ -261,6 +261,21 @@ struct RootView: View {
             content
                 .modifier(LaunchEnvironment(configuration: configuration))
         }
+    }
+
+    #if os(macOS)
+    private func receivePendingURLs() {
+        for url in AppDelegate.openURLs.drain() { receive(url) }
+    }
+    #endif
+
+    private func receive(_ url: URL) {
+        // K1: a file opened with Meguri (Finder, the Dock, Open in Meguri) goes to the intake.
+        if url.isFileURL {
+            collection?.intake.receive([url], host: .main, opened: true, release: FileIntakeInbox.release(url))
+            return
+        }
+        Task { await open(url) }
     }
 
     /// Opens a `meguri://` link; a refused one is explained in a short alert

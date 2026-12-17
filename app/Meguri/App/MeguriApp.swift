@@ -159,10 +159,7 @@ struct MeguriApp: App {
         #if os(macOS)
         Window("Meguri", id: WindowMetrics.mainWindowID) {
             root
-                // Opened files route through the workspace; previews open beside it.
-                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         }
-        .handlesExternalEvents(matching: ["*"])
         .defaultSize(WindowMetrics.standard)
         .windowResizability(.contentMinSize)
         .commands {
