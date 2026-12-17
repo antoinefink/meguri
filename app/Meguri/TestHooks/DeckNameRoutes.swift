@@ -28,11 +28,14 @@ extension TestHooks {
     struct DeckNameFormPreview: View {
         let action: DeckActionsModel.Action
         @State private var collection: ReviewCollection
+        @State private var presented = false
 
         init(configuration input: LaunchConfiguration, action: DeckActionsModel.Action) {
             var configuration = input
             configuration.initialPresentation = nil
             configuration.homeSnapshotFile = nil
+            configuration.deviceDefaults = nil
+            configuration.clock = .fixed(Date(timeIntervalSince1970: 1_894_701_600))
             // An isolated nonexistent directory; never the real app's collection.
             configuration.collectionLocation = .init(directory: FileManager.default.temporaryDirectory
                 .appending(path: "MeguriDeckName-\(UUID().uuidString)", directoryHint: .isDirectory))
@@ -47,12 +50,17 @@ extension TestHooks {
         }
 
         var body: some View {
-            DeckNameForm(model: collection.deckActions)
-                .task {
-                    // The form reads the tree when it opens: wait for the fixture's read.
-                    while collection.decks.isEmpty, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
-                    collection.deckActions.present(action)
-                }
+            // The form shows once presented, so its own task places the cursor
+            // after the name it opens with (D19.3).
+            Group {
+                if presented { DeckNameForm(model: collection.deckActions) } else { ProgressView() }
+            }
+            .task {
+                // The form reads the tree when it opens: wait for the fixture's read.
+                while collection.decks.isEmpty, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
+                collection.deckActions.present(action)
+                presented = true
+            }
         }
     }
 }

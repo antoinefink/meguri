@@ -308,6 +308,8 @@ final class TestHooksTests: XCTestCase {
             "home/deck-list/empty",
             "home/deck-list/start-empty-waits",
             "home/deck-list/typical",
+            "home/deck-name/rename",
+            "home/deck-name/subdeck",
             "home/sidebar/typical",
             "home/today/after-walk",
             "home/today/nothing-waiting",
