@@ -368,7 +368,7 @@ The Name field opens with focus and the cursor at the end.
 
 - Rename of a deck with descendants: the number of decks that move with it, which is all its descendants at every depth, not only its children. It is counted as the nodes under the deck in D12's tree; a descendant that D12 leaves out for a missing parent moves too but is not counted. Text (N20.3): 1 gives "Its subdeck moves with it."; any other number N gives "Its N subdecks move with it.".
 - Otherwise: no footer. The Parent Deck row already names the parent (changed 2026-12-17, Antoine: the "Inside <path>." footer repeated it).
-- The footer follows the form's values as they change.
+- The count comes from the tree the form read when it opened (D19.2).
 
 ### D19.7 Focused tests
 
