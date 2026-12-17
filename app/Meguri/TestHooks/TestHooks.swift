@@ -48,8 +48,7 @@ enum TestHooks {
                     for _ in 0..<600 where collection.state != .ready { try? await Task.sleep(for: .milliseconds(100)) }
                     #if os(macOS)
                     guard collection.state == .ready else {
-                        assertionFailure("Timed out waiting for the collection before sending Open Documents")
-                        return
+                        preconditionFailure("Timed out waiting for the collection before sending Open Documents")
                     }
                     let files = NSAppleEventDescriptor.list()
                     files.insert(NSAppleEventDescriptor(fileURL: file), at: 1)
@@ -57,11 +56,18 @@ enum TestHooks {
                         eventID: AEEventID(kAEOpenDocuments), targetDescriptor: .currentProcess(),
                         returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
                     event.setParam(files, forKeyword: AEKeyword(keyDirectObject))
-                    do {
-                        _ = try event.sendEvent(options: .noReply, timeout: 1)
-                    } catch {
-                        assertionFailure("Failed to send Open Documents to this process: \(error)")
+                    guard let descriptor = event.aeDesc else {
+                        preconditionFailure("Missing Open Documents event descriptor")
                     }
+                    var reply = AppleEvent(descriptorType: DescType(typeNull), dataHandle: nil)
+                    var context: UInt8 = 0
+                    defer { AEDisposeDesc(&reply) }
+                    // Dispatch to the registered handler in process to avoid sandboxed self-send timeouts.
+                    let status = withExtendedLifetime(event) {
+                        NSAppleEventManager.shared().dispatchRawAppleEvent(
+                            descriptor, withRawReply: &reply, handlerRefCon: &context)
+                    }
+                    precondition(status == noErr, "Failed to dispatch Open Documents to this process: \(status)")
                     #else
                     collection.intake.receive([file], host: .main, opened: true)
                     #endif

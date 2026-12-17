@@ -46,7 +46,6 @@ final class MacDeckPreviewTests: XCTestCase {
         let (app, _, _) = try launch(appearance: appearance, openFile: package)
         let window = app.windows.matching(identifier: "deckPreview.window").firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 30), app.debugDescription)
-        let main = app.windows.matching(identifier: "main").firstMatch
         XCTAssertFalse(element(app, "settings.deckImport.content").exists, "an opened file shows its preview first")
 
         // The overview comes first, with the file's facts.
@@ -125,6 +124,7 @@ final class MacDeckPreviewTests: XCTestCase {
             add(tree)
         }
         XCTAssertTrue(closed, "the preview closes once imported")
+        let main = app.windows.matching(identifier: "main").firstMatch
         XCTAssertTrue(main.waitForExistence(timeout: 10))
         capture(main, "deck-preview-imported-\(appearance)")
     }
