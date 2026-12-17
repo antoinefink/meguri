@@ -101,6 +101,7 @@ The state is the lifecycle state of `engine/lifecycle#L1` when K3 step 5 hands t
 | `Opening`, `Upgrading` | kept pending until the state settles, then handled by its row | the same |
 
 - A refusal changes nothing; the intake closes the file's access (K3 step 1) and removes a system copy (K3 step 6). Its message is Meguri's wording, from the error kinds named here.
+- Changed 2026-12-17 (`package/deck-preview#D1`): in the two `Ready` rows, a deck package opened with Meguri (Finder, the Dock, Open in Meguri) opens a Deck Preview instead of the import sheet; its Import then opens the sheet. The pickers and drops of K1 still open the sheet at once.
 - An export, a backup or a Check Media run in progress does not hold the slot and does not stop a deck package import.
 
 ### K6.1 A deck package while there is no collection
