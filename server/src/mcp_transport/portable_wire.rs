@@ -196,7 +196,7 @@ fn backend_arguments(bytes: &[u8], name: &str) -> Result<(), ()> {
         }
         _ if mcp::Backend::read_descriptors().iter().any(|(n,_,_)|*n==name) => {
             let args=mcp::Backend::parse_read(raw).map_err(|_|())?;
-            mcp::Backend::validate_read(name,&args).map_err(|_|())
+            mcp::Backend::validate_read(name,&args)
         }
         _ => return Err(()),
     }.map_err(|_| ())
