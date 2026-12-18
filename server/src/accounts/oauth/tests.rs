@@ -400,11 +400,10 @@ async fn bounded_pending_state_prunes_expiry_and_refuses_live_overflow() {
     }).await.unwrap();
     let missing=f.s.mcp_challenge(BearerFailure::Missing,false);
     assert_eq!(missing.status,axum::http::StatusCode::UNAUTHORIZED);
-    assert!(missing.value.contains("scope=\"collection:read collection:write\""));
-    assert!(missing.value.contains(&format!("resource_metadata=\"{ORIGIN}/.well-known/oauth-protected-resource/mcp\"")));
-    assert!(!missing.value.contains("error="));
+    assert_eq!(missing.value,format!("Bearer resource_metadata=\"{ORIGIN}/.well-known/oauth-protected-resource/mcp\", scope=\"{}\"",policy::MANAGE));
     let invalid=f.s.mcp_challenge(BearerFailure::Invalid,false);
-    assert!(invalid.value.contains("error=\"invalid_token\""));
+    assert_eq!(invalid.status,axum::http::StatusCode::UNAUTHORIZED);
+    assert_eq!(invalid.value,format!("{}, error=\"invalid_token\", error_description=\"Credential unavailable\"",missing.value));
     let denied=f.s.mcp_challenge(BearerFailure::InsufficientScope,true);
     assert_eq!(denied.status,axum::http::StatusCode::FORBIDDEN);
     assert!(denied.value.contains("error=\"insufficient_scope\""));
@@ -452,9 +451,24 @@ fn management_scopes_require_complete_unique_sets_and_old_requests_default_to_no
     }
     assert_eq!(policy::permissions("collection:manage collection:write collection:read").unwrap(),(true,true));
     let verifier=crypto::random_token().unwrap();
-    let mut old=serde_json::to_value(request(true,&verifier)).unwrap();
-    old.as_object_mut().unwrap().remove("manage");
-    let decoded: Authorization=serde_json::from_value(old).unwrap();
+    let old=serde_json::to_value(request(true,&verifier)).unwrap();
+    assert!(old.get("manage").is_none());
+    let decoded: Authorization=serde_json::from_value(old.clone()).unwrap();
+    // Match the exact pre-management pending/code shape, including its strict
+    // unknown-field policy. New legacy approvals must remain readable there.
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct LegacyAuthorization {
+        client: String, redirect: String, resource: String, write: bool,
+        challenge: String, state: Option<String>,
+    }
+    let legacy:LegacyAuthorization=serde_json::from_value(old).unwrap();
+    assert_eq!((legacy.client,legacy.redirect,legacy.resource,legacy.write,legacy.challenge,legacy.state),
+        (decoded.client.clone(),decoded.redirect.clone(),decoded.resource.clone(),decoded.write,decoded.challenge.clone(),decoded.state.clone()));
+    let mut management=decoded.clone(); management.manage=true;
+    let stored=serde_json::to_value(management).unwrap();
+    assert_eq!(stored["manage"],true);
+    assert!(serde_json::from_value::<LegacyAuthorization>(stored).is_err());
     assert!(decoded.write);
     assert!(!decoded.manage);
     assert_eq!(Access::Manage.scopes(),&["collection:read","collection:write","collection:manage"]);
@@ -572,4 +586,25 @@ async fn management_upgrade_keeps_legacy_grant_rows_and_pre_management_pending_r
     assert_eq!(f.s.oauth_consent_decide(f.a.clone(),&pending,"manage").await.err().unwrap().code,"invalid_request");
     assert!(f.s.mcp_authority(tokens["access_token"].as_str().unwrap(),Access::Write).await.is_ok());
     assert_eq!(f.s.mcp_authority(tokens["access_token"].as_str().unwrap(),Access::Manage).await.err().unwrap().code,"insufficient_scope");
+}
+
+#[test]
+fn consent_rejects_unavailable_domains_and_strictly_validates_approval_fields() {
+    for flag in ["allow_review","allow_media","allow_backups"] {
+        for value in [json!(true),json!("true"),Value::Null,json!(1)] {
+            let mut input=json!({"request":"generated","decision":"manage"});
+            input[flag]=value;
+            // No optional domain can receive approval yet.
+            assert!(serde_json::from_value::<DecisionRequest>(input).is_err());
+        }
+        let mut input=json!({"request":"generated","decision":"read"});
+        input[flag]=json!(false);
+        assert!(serde_json::from_value::<DecisionRequest>(input).is_ok());
+    }
+    for input in [r#"{"request":"generated","decision":"read","decision":"manage"}"#,
+        r#"{"request":"generated","request":"other","decision":"read"}"#,
+        r#"{"request":"generated","decision":true}"#,
+        r#"{"request":"generated","decision":"read","allow_review":false,"allow_review":false}"#] {
+        assert!(serde_json::from_str::<DecisionRequest>(input).is_err());
+    }
 }

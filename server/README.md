@@ -136,6 +136,25 @@ only by the requesting OAuth grant; staged bytes may be reused until expiry.
 Restart discards uploads. Grant invalidation, data reset and collection replacement
 fence them. The former `/mcp/upload` page is removed.
 
+MCP consent defaults to read, including cards and review history in the collection
+SQLite download. Legacy write also permits attaching images, audio and PDFs.
+Native discovery and initial authentication challenges advertise read, write and
+manage scopes. Management consent covers implemented management actions only;
+review, new media management and backup management approvals are not enabled.
+Existing write grants never acquire management permission on upgrade or refresh.
+
+Pre-management binaries can read newly written read/write pending requests and
+codes: the false `manage` member is omitted. Management requests/codes contain
+`manage: true`, and grants retain a separate management approval row. Do not
+start a pre-management binary against those records. Before a downgrade, use the
+current release to revoke affected grants and retire pending requests, codes and
+derived transfers; wait for pending/code expiry and credential cleanup, then
+verify no management records remain. Revocation alone may leave retained records
+until cleanup. Do not strip approval fields or tables to make an older binary
+accept them: that can reinterpret an approval as legacy write. If cleanup cannot
+be established, stay on the current release. This compatibility rule does not
+waive the older release's other schema/version requirements.
+
 After deploying changes to MCP tool descriptions, refresh the Meguri Testing
 connection in [ChatGPT Plugins](https://chatgpt.com/plugins). In a new
 conversation, check that `prepare_media_upload` describes posting the file

@@ -388,7 +388,7 @@ pub(crate) fn handle(
                 return response(
                     200,
                     json!({
-                "resource":format!("{}/mcp",req.origin),"authorization_servers":[req.origin],"scopes_supported":[READ,"collection:write","collection:manage"],"bearer_methods_supported":["header"]}),
+                "resource":format!("{}/mcp",req.origin),"authorization_servers":[req.origin],"scopes_supported":[READ,"collection:write"],"bearer_methods_supported":["header"]}),
                 );
             }
             "/.well-known/oauth-authorization-server" if req.query.is_empty() => {
@@ -397,7 +397,7 @@ pub(crate) fn handle(
                     json!({
                 "issuer":req.origin,"authorization_endpoint":format!("{}/oauth/authorize",req.origin),"token_endpoint":format!("{}/oauth/token",req.origin),
                 "response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],"code_challenge_methods_supported":["S256"],
-                "token_endpoint_auth_methods_supported":["none"],"scopes_supported":[READ,"collection:write","collection:manage"],"client_id_metadata_document_supported":true,"authorization_response_iss_parameter_supported":true}),
+                "token_endpoint_auth_methods_supported":["none"],"scopes_supported":[READ,"collection:write"],"client_id_metadata_document_supported":true,"authorization_response_iss_parameter_supported":true}),
                 );
             }
             "/oauth/authorize" => return consent::begin(c, req, now),
@@ -454,6 +454,9 @@ pub(crate) fn discard_transfers(c: &Connection) -> Result<()> {
 
 /// Account deletion removes metadata as well as revoking credential authority.
 pub(crate) fn erase_account(c: &Connection, id: &str) -> Result<()> {
+    // This additive table has no FK: remove approvals while the account
+    // relationship is still available, before deleting its grants.
+    c.execute("DELETE FROM cf_oauth_management WHERE grant_id IN (SELECT id FROM cf_oauth_grants WHERE account=?1)",[id])?;
     c.execute("DELETE FROM cf_oauth_tokens WHERE grant_id IN (SELECT id FROM cf_oauth_grants WHERE account=?1)",[id])?;
     c.execute("DELETE FROM cf_oauth_grants WHERE account=?1", [id])?;
     c.execute("DELETE FROM cf_oauth_publications WHERE account=?1", [id])?;

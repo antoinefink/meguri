@@ -605,13 +605,14 @@ async fn mounted_mcp_uses_real_oauth_collection_and_preserves_native_and_browser
         let r=c.post(format!("{}/mcp",h.base)).header("authorization",authorization)
             .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).send().await.unwrap();
         assert_eq!(r.status(),401);
-        assert!(r.headers()["www-authenticate"].to_str().unwrap().contains("invalid_token"));
+        assert_eq!(r.headers()["www-authenticate"],format!("Bearer resource_metadata=\"{ORIGIN}/.well-known/oauth-protected-resource/mcp\", scope=\"collection:read collection:write collection:manage\", error=\"invalid_token\", error_description=\"Credential unavailable\""));
         assert!(!r.text().await.unwrap().contains("mcp/www_authenticate"));
     }
     // Browser cookie authority never substitutes for a bearer.
     let r=c.post(format!("{}/mcp",h.base)).header("cookie",&cookie)
         .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).send().await.unwrap();
     assert_eq!(r.status(),401);
+    assert_eq!(r.headers()["www-authenticate"],format!("Bearer resource_metadata=\"{ORIGIN}/.well-known/oauth-protected-resource/mcp\", scope=\"collection:read collection:write collection:manage\""));
     h.stop().await;
 }
 
@@ -1339,18 +1340,22 @@ async fn mcp_search_dates_note_types_and_order_reach_real_collection_over_http()
 
 #[tokio::test]
 async fn management_http_consent_exchange_refresh_metadata_and_legacy_access_regression() {
-    let h=Harness::new().await;
-    h.setup().await;
-    let cookie=h.login("root.admin",PASSWORD).await;
     let c=local_client();
     let manage_scope="collection:read collection:write collection:manage";
+    let h=Harness::new().await;
+    h.setup().await;
     for path in ["/.well-known/oauth-protected-resource/mcp","/.well-known/oauth-authorization-server"] {
         let response=c.get(format!("{}{path}",h.base)).send().await.unwrap();
         assert_eq!(response.status(),200);
         assert_eq!(response.json::<Value>().await.unwrap()["scopes_supported"],json!(["collection:read","collection:write","collection:manage"]));
     }
+    h.stop().await;
     for (requested,decision) in [("collection:read","read"),("collection:read collection:write","read_write"),
         (manage_scope,"read"),(manage_scope,"read_write"),(manage_scope,"manage")] {
+        // Each consent case owns its attempt buckets and generated account.
+        let h=Harness::new().await;
+        h.setup().await;
+        let cookie=h.login("root.admin",PASSWORD).await;
         let verifier=crypto::random_token().unwrap();
         let mut p=authorization(&verifier,true);
         p.insert("scope".into(),requested.into());
@@ -1388,13 +1393,26 @@ async fn management_http_consent_exchange_refresh_metadata_and_legacy_access_reg
         refresh.insert("scope".into(),expected.into());
         let rotated=c.post(format!("{}/oauth/token",h.base)).header("content-type","application/x-www-form-urlencoded").body(encoded(&refresh)).send().await.unwrap();
         assert_eq!(rotated.status(),200);
-        assert_eq!(rotated.json::<Value>().await.unwrap()["scope"],expected);
+        let rotated:Value=rotated.json().await.unwrap();
+        assert_eq!(rotated["scope"],expected);
         let list:Value=h.get("/api/me/mcp-grants",Some(&cookie)).await.json().await.unwrap();
         let grants=list["data"]["grants"].as_array().unwrap();
         assert_eq!(grants.len(),1);
         assert_eq!(grants[0]["access"],decision);
+        for flag in ["allow_review","allow_media","allow_backups"] {
+            assert!(grants[0].get(flag).is_none());
+        }
         let grant=grants[0]["id"].as_str().unwrap();
         assert_eq!(h.post(&format!("/api/me/mcp-grants/{grant}/revoke"),json!({}),Some(&cookie)).await.status(),200);
+        for access in [tokens["access_token"].as_str().unwrap(),rotated["access_token"].as_str().unwrap()] {
+            assert_eq!(mcp_request(&h,&c,access,"ping",json!({})).send().await.unwrap().status(),401);
+        }
+        refresh.insert("refresh_token".into(),rotated["refresh_token"].as_str().unwrap().into());
+        let ended=c.post(format!("{}/oauth/token",h.base)).header("content-type","application/x-www-form-urlencoded").body(encoded(&refresh)).send().await.unwrap();
+        assert_eq!(ended.status(),400);
+        assert_eq!(ended.json::<Value>().await.unwrap()["error"],"invalid_grant");
+        let list:Value=h.get("/api/me/mcp-grants",Some(&cookie)).await.json().await.unwrap();
+        assert_eq!(list["data"]["grants"],json!([]));
+        h.stop().await;
     }
-    h.stop().await;
 }

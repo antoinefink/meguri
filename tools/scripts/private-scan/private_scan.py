@@ -1631,11 +1631,15 @@ PUBLIC_ARTIFACTS = {
     "server/cloudflare/src/authority.rs":
         "bb43e49e213be44da9e80157c3d1676d28ee48b6452eb2b8a55f368cc8a9f82e",
     "server/cloudflare/tests/oauth.mjs":
-        "5c990c119846121b4f6b7ffd8319e0fad839c2e62f38782adcd07b7d83abd1e0",
+        "8ecb4656a6dbdbcf5037b513355d9e15707dc85efa1cfe37006c9416e2b4f77a",
     "server/web/src/consent.tsx":
         "6c49358ce5bbd722b99765e3cdfee9473bbbcd04ad1746cd0b51e2bb005bfba4",
     "server/web/tests/browser/mcp.spec.ts":
         "a5e5530a55ec9fa630facf8d440380293e62e476ff945d8c4a2f8020ba418c82",
+    "server/README.md":
+        "ab09da0ed88d63fe9e11a3f489d4ec3b2f0591199666dd363d93ce0401f66ea4",
+    "server/cloudflare/API.md":
+        "45a9b332393c91ca6208501f08c786ed383de24a32ca532e8a16037d225a64b5",
     "specs/servers/meguri-sync-web.md":
         "a01af9db078838ac36d43cf71ee18341ab343c898a2d2c7680304225a6976201",
     # Complete-content PUBLIC review: diag_review, 2026-11-26.

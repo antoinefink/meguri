@@ -121,6 +121,16 @@ pub(crate) fn verifier(value: &str) -> Result<String> {
     }
     Ok(URL_SAFE_NO_PAD.encode(crypto::digest(value.as_bytes())))
 }
+/// No optional management domain is enabled yet. Accept the W3 omitted/false
+/// shape, but reject true approvals and non-booleans before issuing any code.
+pub(crate) fn disabled_domain<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<bool, D::Error> {
+    if <bool as serde::Deserialize>::deserialize(deserializer)? {
+        Err(serde::de::Error::custom("Management domain unavailable"))
+    } else { Ok(false) }
+}
+
+fn is_false(value: &bool) -> bool { !*value }
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Authorization {
@@ -128,7 +138,7 @@ pub(crate) struct Authorization {
     pub redirect: String,
     pub resource: String,
     pub write: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub manage: bool,
     pub challenge: String,
     pub state: Option<String>,

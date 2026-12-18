@@ -4,7 +4,7 @@ mod policy;
 mod tokens;
 #[cfg(test)]
 mod tests;
-pub(crate) use policy::{Authorization, BOTH, READ, granted_scopes, callback, client, direct_file_client, form, required, resource, scopes};
+pub(crate) use policy::{Authorization, READ, granted_scopes, callback, client, direct_file_client, form, required, resource, scopes};
 use super::*;
 use crate::mcp_transport::Access;
 use rusqlite::TransactionBehavior;
@@ -56,7 +56,16 @@ pub(crate) struct Consent {
 pub(crate) struct ReadRequest { pub request: String }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct DecisionRequest { pub request: String, pub decision: String }
+pub(crate) struct DecisionRequest {
+    pub request: String,
+    pub decision: String,
+    #[serde(default, rename="allow_review", deserialize_with="policy::disabled_domain")]
+    _allow_review: bool,
+    #[serde(default, rename="allow_media", deserialize_with="policy::disabled_domain")]
+    _allow_media: bool,
+    #[serde(default, rename="allow_backups", deserialize_with="policy::disabled_domain")]
+    _allow_backups: bool,
+}
 #[derive(Serialize)]
 pub(crate) struct GrantSummary {
     id: String,
@@ -365,8 +374,8 @@ impl Service {
         use axum::http::StatusCode;
         let access = access.into();
         let (status,error,scope) = match failure {
-            BearerFailure::Missing => (StatusCode::UNAUTHORIZED,"",BOTH),
-            BearerFailure::Invalid => (StatusCode::UNAUTHORIZED,", error=\"invalid_token\", error_description=\"Credential unavailable\"",BOTH),
+            BearerFailure::Missing => (StatusCode::UNAUTHORIZED,"",policy::MANAGE),
+            BearerFailure::Invalid => (StatusCode::UNAUTHORIZED,", error=\"invalid_token\", error_description=\"Credential unavailable\"",policy::MANAGE),
             BearerFailure::InsufficientScope => (StatusCode::FORBIDDEN,", error=\"insufficient_scope\", error_description=\"Additional collection permission required\"",access.scope()),
         };
         BearerChallenge { status,value:format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\", scope=\"{scope}\"{error}",self.config.origin()) }
