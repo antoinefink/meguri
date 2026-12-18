@@ -181,7 +181,13 @@ pub(super) fn update(c: &Connection, a: UpdateDeck, now: i64, s: &Stamps, out: &
             // in the first pass, so recreate any now missing ancestors.
             // D6 step 8 recreates ancestors, without applying D3's initial
             // nesting refusal a second time after the old root moved.
-            let missing: Vec<_> = (1..name.split('\u{1f}').count()).rev().collect();
+            let parts: Vec<_> = name.split('\u{1f}').collect();
+            let mut missing = Vec::new();
+            for count in (1..parts.len()).rev() {
+                let parent = parts[..count].join("\u{1f}");
+                if find(c,&parent)?.is_some() { break; }
+                missing.push(count);
+            }
             insert_ancestors(c,&name,&missing,now,s,out)?;
         } else { save(c,&d,s,out)?; }
     }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use meguri_model::{card_data::{CardData, extractors}, proto::deck::DeckKind};
+use meguri_model::{card_data::{CardData, extractors}, proto::{ProtoBlob, deck::DeckKind, deck_config::DeckConfigMessage}};
 
 pub(super) struct Card {
     pub(super) id: i64, pub(super) nid: i64,
@@ -11,13 +11,16 @@ pub(super) struct Card {
 pub(super) fn load(c: &Connection, id: i64) -> Result<Card> {
     let mut q = c.prepare("SELECT id,nid,did,ord,type,queue,
         CASE WHEN typeof(due)='integer' AND due BETWEEN -2147483648 AND 2147483647 THEN due ELSE 0 END,
-        CAST(ivl AS INTEGER),factor,reps,lapses,left,
+        CASE WHEN typeof(ivl) IN ('integer','real') THEN CAST(ivl AS INTEGER) END,factor,reps,lapses,left,
         CASE WHEN typeof(odue)='integer' AND odue BETWEEN -2147483648 AND 2147483647 THEN odue ELSE 0 END,
-        odid,flags,CAST(mod AS INTEGER),
-        CASE WHEN typeof(data)!='text' THEN '' WHEN octet_length(data)<=65536 THEN data END FROM cards WHERE id=?1").map_err(sql_error)?;
+        odid,flags,CASE WHEN typeof(mod) IN ('integer','real') THEN CAST(mod AS INTEGER) END,
+        CASE WHEN typeof(data)!='text' THEN '' WHEN octet_length(data)<=65536 THEN data END,usn FROM cards WHERE id=?1").map_err(sql_error)?;
     let mut rows = q.query([id]).map_err(sql_error)?;
     let r = rows.next().map_err(sql_error)?.ok_or_else(not_found)?;
     let data: Option<String> = r.get(16).map_err(sql_error)?;
+    // R1 accepts every INTEGER USN (including values outside i32), but no
+    // other storage class, even when the action would otherwise be a no-op.
+    let _: i64 = r.get(17).map_err(sql_error)?;
     let card = Card {
         id:r.get(0).map_err(sql_error)?, nid:r.get(1).map_err(sql_error)?, did:r.get(2).map_err(sql_error)?, ord:r.get(3).map_err(sql_error)?,
         kind:r.get::<_,i64>(4).map_err(sql_error)? as u8, queue:r.get::<_,i64>(5).map_err(sql_error)? as i8, due:r.get(6).map_err(sql_error)?, ivl:r.get(7).map_err(sql_error)?,
@@ -104,15 +107,55 @@ fn steps(c: &Connection, deck: i64, kind: u8, out: &mut Effects) -> Result<Vec<f
     let built_in = || if kind==1 {vec![1.0,10.0]} else {vec![10.0]};
     let Some(d) = super::decks::optional_load(c,deck,out)? else { return Ok(built_in()); };
     let DeckKind::Normal(n) = &d.kind.kind else { return Ok(built_in()); };
-    for id in if n.config_id==1 {vec![1]} else {vec![n.config_id,1]} {
-        let blob: Option<Option<Vec<u8>>> = c.query_row("SELECT CASE WHEN octet_length(config)<=65536 THEN config END FROM deck_config WHERE id=?1",[id],|r|r.get(0)).optional().map_err(sql_error)?;
-        if let Some(blob) = blob {
-            let blob = blob.ok_or_else(too_large)?; out.work(blob.len())?;
-            let config = meguri_model::proto::ProtoBlob::<meguri_model::proto::deck_config::DeckConfigMessage>::decode(&blob).map_err(|_| unsupported())?;
-            return Ok(if kind==1 {config.learn_steps.clone()} else {config.relearn_steps.clone()});
+    Ok(match preset(c,n.config_id,out)? {
+        Some(config) => if kind==1 {config.learn_steps.clone()} else {config.relearn_steps.clone()},
+        None => built_in(),
+    })
+}
+fn preset(c: &Connection, config_id: i64, out: &mut Effects) -> Result<Option<ProtoBlob<DeckConfigMessage>>> {
+    for id in if config_id==1 {vec![1]} else {vec![config_id,1]} {
+        let row: Option<(bool,Option<Vec<u8>>)> = c.query_row("SELECT octet_length(config)>65536,CASE WHEN octet_length(config)<=65536 THEN config END FROM deck_config WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(sql_error)?;
+        if let Some((oversized,blob)) = row {
+            if oversized { return Err(too_large()); }
+            let blob = blob.ok_or_else(unsupported)?; out.work(blob.len())?;
+            return ProtoBlob::decode(&blob).map(Some).map_err(|_| unsupported());
         }
     }
-    Ok(built_in())
+    Ok(None)
+}
+/// Validate I1.3's lenient proleptic Gregorian date without needing a history
+/// reducer or imposing the narrower year range of the server's time library.
+fn valid_cutoff(text: &str) -> bool {
+    fn number(text: &str, max_digits: usize) -> Option<(i32,&str)> {
+        let text = text.trim_start_matches(char::is_whitespace);
+        let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+        if digits==0 || digits>max_digits { return None; }
+        Some((text[..digits].parse().ok()?,&text[digits..]))
+    }
+    if text.is_empty() { return true; }
+    let text = text.trim_start_matches(char::is_whitespace);
+    let (sign,year_text,signed) = match text.as_bytes().first() {
+        Some(b'+') => (1,&text[1..],true),
+        Some(b'-') => (-1,&text[1..],true),
+        _ => (1,text,false),
+    };
+    // Whitespace is allowed before a number, but not between its sign and digits.
+    if signed && !year_text.as_bytes().first().is_some_and(u8::is_ascii_digit) { return false; }
+    let Some((year,rest)) = number(year_text,if signed {usize::MAX} else {4}) else { return false; };
+    let year = sign*year;
+    if !(-262143..=262142).contains(&year) { return false; }
+    let Some(rest) = rest.strip_prefix('-') else { return false; };
+    let Some((month,rest)) = number(rest,2) else { return false; };
+    let Some(rest) = rest.strip_prefix('-') else { return false; };
+    let Some((day,rest)) = number(rest,2) else { return false; };
+    let days = match month {
+        1|3|5|7|8|10|12 => 31,
+        4|6|9|11 => 30,
+        2 if year%4==0 && (year%100!=0 || year%400==0) => 29,
+        2 => 28,
+        _ => return false,
+    };
+    rest.is_empty() && (1..=days).contains(&day)
 }
 fn remap(left: u32, old: &[f32], new: &[f32]) -> u32 {
     if old.is_empty() { return left; }
@@ -131,6 +174,12 @@ pub(super) fn move_cards(c: &Connection, a: MoveCards, s: &Stamps, out: &mut Eff
     let any_move = cards.iter().any(|card| card.did!=target);
     let fsrs = read_config(c,"fsrs")?.and_then(|v| v.as_bool()).unwrap_or(false);
     if any_move && fsrs {
+        // M4.3 validates the target's effective preset even when M7.2 has
+        // only new cards or cards without history. Missing presets use P3.
+        let DeckKind::Normal(n) = &d.kind.kind else { return Err(unsupported()); };
+        if let Some(config) = preset(c,n.config_id,out)? {
+            if !valid_cutoff(&config.ignore_revlogs_before_date) { return Err(unsupported()); }
+        }
         // This server has no FSRS history reducer. Refuse before effects if
         // any card of M7.2's recompute set needs one, including existing target
         // cards rather than only the explicit targets. Bounded indexed reads.

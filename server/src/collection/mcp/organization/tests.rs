@@ -37,6 +37,14 @@ impl Fixture {
     fn set_config(&self, key: &str, value: &str) {
         self.c.execute("INSERT INTO config VALUES(?1,4,3,?2) ON CONFLICT(key) DO UPDATE SET val=excluded.val",params![key,value.as_bytes()]).unwrap();
     }
+    fn preset(&self, id: i64, cutoff: &str) {
+        let mut preset=DeckConfigMessage::default();preset.ignore_revlogs_before_date=cutoff.into();
+        self.c.execute("INSERT OR REPLACE INTO deck_config VALUES(?1,'Generated preset',3,4,?2)",params![id,ProtoBlob::new(preset).to_bytes().as_ref()]).unwrap();
+    }
+    fn assign_preset(&self, deck: i64, preset: i64) {
+        let mut normal=NormalDeck::default();normal.config_id=preset;
+        self.c.execute("UPDATE decks SET kind=?1 WHERE id=?2",params![ProtoBlob::new(DeckKindMessage::new(DeckKind::Normal(normal))).to_bytes().as_ref(),deck]).unwrap();
+    }
     fn call(&self, name: &str, args: Value) -> Result<Value> {
         let tx=self.c.unchecked_transaction().unwrap();
         let result=execute(&self.backend,&tx,&self.ctx,name,&args,&Runtime)?;
@@ -584,4 +592,125 @@ fn equal_blob_config_keeps_bytes_and_invalid_config_usn_rolls_back() {
     let before=f.state();
     assert_eq!(f.call("delete_decks",json!({"deck_ids":["2"]})).unwrap_err().code,"unsupported_collection");
     assert_eq!(f.state(),before);
+}
+
+#[test]
+fn card_reads_reject_nonnumeric_storage_before_flags_or_reset() {
+    for column in ["usn","ivl","mod"] {
+        let mut values=vec![SqlValue::Text("damaged".into()),SqlValue::Blob(b"12".to_vec())];
+        if column=="usn" {values.push(SqlValue::Real(4.5));}
+        for value in values {
+            let f=Fixture::new();f.card(10,100,1,2,2,8);
+            f.c.execute(&format!("UPDATE cards SET {column}=?1 WHERE id=10"),[value]).unwrap();
+            let before=f.state();
+            for (tool,args) in [
+                ("set_card_flags",json!({"card_ids":["10"],"flag":3})),
+                ("set_card_flags",json!({"card_ids":["10"],"flag":5})),
+                ("forget_cards",json!({"card_ids":["10"],"restore_position":false,"reset_counts":false})),
+            ] {
+                assert_eq!(f.call(tool,args).unwrap_err().code,"unsupported_collection","{column}");
+                assert_eq!(f.state(),before,"{column}");
+            }
+        }
+    }
+}
+
+#[test]
+fn card_reads_accept_full_integer_usns_and_truncate_numeric_mod_and_interval() {
+    for usn in [i64::MIN,2147483648,4294967297,i64::MAX] {
+        let f=Fixture::new();f.card(10,100,1,2,2,8);
+        f.c.execute("UPDATE cards SET usn=?1,mod=3.9,ivl=12.9 WHERE id=10",[usn]).unwrap();
+        let before=f.state();
+        assert_eq!(f.call("set_card_flags",json!({"card_ids":["10"],"flag":3})).unwrap()["changed"],0);
+        assert_eq!(f.state(),before);
+        f.call("set_card_flags",json!({"card_ids":["10"],"flag":5})).unwrap();
+        let row:(i64,i64,i64)=f.c.query_row("SELECT usn,mod,ivl FROM cards WHERE id=10",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+        assert_eq!(row,(7,3,12));assert_eq!(f.stamp(),(10000,8,5));
+        f.call("forget_cards",json!({"card_ids":["10"],"restore_position":false,"reset_counts":false})).unwrap();
+        assert_eq!(f.c.query_row("SELECT lastIvl FROM revlog",[],|r|r.get::<_,i64>(0)).unwrap(),12);
+    }
+}
+
+#[test]
+fn rename_recreation_stops_at_existing_ancestor_in_damaged_tree() {
+    let f=Fixture::new();f.deck(2,"F",Some(false));f.deck(3,"F\u{1f}A\u{1f}B",None);
+    f.deck(4,"Source",None);f.deck(5,"Source\u{1f}Child",None);
+    let ancestor:Vec<SqlValue>=f.c.query_row("SELECT * FROM decks WHERE id=3",[],|r|(0..6).map(|i|r.get(i)).collect()).unwrap();
+    let r=f.call("update_deck",json!({"deck_id":"4","name":"f::a::b::C"})).unwrap();
+    assert_eq!(r["counts"]["decks_created"],0);
+    assert_eq!(r["affected"]["deck_ids"],json!(["4","5"]));
+    assert!(f.names().contains(&(4,"F\u{1f}A\u{1f}B\u{1f}C".into())));
+    assert!(f.names().contains(&(5,"F\u{1f}A\u{1f}B\u{1f}C\u{1f}Child".into())));
+    assert!(!f.names().iter().any(|(_,name)|name=="F\u{1f}A"));
+    let after:Vec<SqlValue>=f.c.query_row("SELECT * FROM decks WHERE id=3",[],|r|(0..6).map(|i|r.get(i)).collect()).unwrap();
+    assert_eq!(ancestor,after);assert_eq!(f.stamp(),(10000,8,5));
+    let stamps:Vec<(i64,i64)>=f.c.prepare("SELECT mtime_secs,usn FROM decks WHERE id IN (4,5)").unwrap().query_map([],|r|Ok((r.get(0)?,r.get(1)?))).unwrap().map(|r|r.unwrap()).collect();
+    assert_eq!(stamps,vec![(10,7);2]);
+}
+
+#[test]
+fn fsrs_move_validates_effective_preset_before_any_write_without_processed_cards() {
+    // Both direct and missing-preset fallback reads must validate, for new
+    // cards as well as review cards without history.
+    for (assigned,effective) in [(7,7),(7,1),(1,1)] {
+        for kind in [0,2] {
+            for corrupt_blob in [false,true] {
+                let f=Fixture::new();f.deck(2,"Target",None);f.assign_preset(2,assigned);
+                f.set_config("fsrs","true");f.card(10,100,1,kind,kind as i8,8);
+                f.preset(effective,"2026-02-30");
+                if corrupt_blob {
+                    f.c.execute("UPDATE deck_config SET config=x'ff' WHERE id=?1",[effective]).unwrap();
+                }
+                let before=f.state();let changes=f.c.total_changes();
+                assert_eq!(f.call("move_cards",json!({"card_ids":["10"],"deck_id":"2"})).unwrap_err().code,"unsupported_collection");
+                assert_eq!(f.c.total_changes(),changes);assert_eq!(f.state(),before);
+            }
+        }
+    }
+}
+
+#[test]
+fn fsrs_move_cutoff_validation_follows_lenient_gregorian_dates() {
+    for (cutoff,valid) in [
+        ("",true),("2026-01-03",true),("2026-1-3",true),("\u{2003}2026- 1-\t3",true),
+        ("+2026-01-03",true),("26-01-03",true),("-2026-01-03",true),("0000-2-29",true),
+        ("2000-2-29",true),("-262143-1-1",true),("+262142-12-31",true),
+        ("2026-01-03 ",false),("02026-01-03",false),("2026-02-30",false),("1900-2-29",false),
+        ("2026-13-01",false),("2026/01/03",false),("2026-01-03T00:00",false),("garbage",false),
+        ("+ 2026-1-1",false),("+262143-1-1",false),("-262144-1-1",false),
+        ("+999999999999999999999-1-1",false),("2026-001-1",false),("2026-1-0",false),
+    ] {
+        let f=Fixture::new();f.deck(2,"Target",None);f.preset(1,cutoff);
+        f.set_config("fsrs","true");f.card(10,100,1,0,0,8);
+        let before=f.state();let result=f.call("move_cards",json!({"card_ids":["10"],"deck_id":"2"}));
+        if valid {
+            let r=result.unwrap();assert_eq!(r["readback"]["cards"][0]["deck_id"],"2");
+            assert_eq!(f.stamp(),(10000,8,5));
+        } else {
+            assert_eq!(result.unwrap_err().code,"unsupported_collection","{cutoff:?}");
+            assert_eq!(f.state(),before);
+        }
+    }
+}
+
+#[test]
+fn fsrs_target_preset_fallback_and_validation_apply_only_to_effective_fsrs_moves() {
+    for (fsrs,moved) in [(false,true),(true,false)] {
+        let f=Fixture::new();f.deck(2,"Target",None);f.preset(1,"invalid");
+        f.set_config("fsrs",if fsrs {"true"} else {"false"});
+        f.card(10,100,if moved {1} else {2},0,0,8);
+        let before=f.state();
+        let r=f.call("move_cards",json!({"card_ids":["10"],"deck_id":"2"})).unwrap();
+        assert_eq!(r["changed"],usize::from(moved));
+        if !moved {assert_eq!(f.state(),before);}
+    }
+    // A valid assigned preset wins over an invalid default; when both are
+    // missing the built-in cutoff is empty and no preset is written.
+    for have_preset in [false,true] {
+        let f=Fixture::new();f.deck(2,"Target",None);f.assign_preset(2,7);
+        if have_preset {f.preset(7,"");f.preset(1,"invalid");}
+        f.set_config("fsrs","true");f.card(10,100,1,0,0,8);
+        f.call("move_cards",json!({"card_ids":["10"],"deck_id":"2"})).unwrap();
+        assert_eq!(f.c.query_row("SELECT count(*) FROM deck_config",[],|r|r.get::<_,i64>(0)).unwrap(),if have_preset {2} else {0});
+    }
 }
