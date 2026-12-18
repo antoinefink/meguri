@@ -74,8 +74,15 @@ async fn new_read_registry_is_exact_and_dispatches_real_data_on_both_revisions()
         assert!(schema["properties"].get("request_id").is_none());
         let denied=request("tools/call",json!({"name":"manage_empty_cards","arguments":{"note_ids":[generated::BIG_ID]}}))
             .send().await.unwrap();
-        assert_eq!(denied.status(),403);
-        assert!(denied.headers()["www-authenticate"].to_str().unwrap().contains("collection:manage"));
+        assert_eq!(denied.status(),200);
+        let mut expected_denial=json!({"jsonrpc":"2.0","id":"generated-read","result":{
+            "isError":true,"content":[{"type":"text","text":"Additional collection permission required"}],
+            "_meta":{"mcp/www_authenticate":[format!("Bearer resource_metadata=\"{ORIGIN}/.well-known/oauth-protected-resource/mcp\", scope=\"collection:read collection:write collection:manage\", error=\"insufficient_scope\", error_description=\"Additional collection permission required\"")]}}});
+        if revision=="2026-07-28" {
+            expected_denial["result"]["resultType"]=json!("complete");
+            expected_denial["result"]["_meta"]["io.modelcontextprotocol/protocolVersion"]=json!(revision);
+        }
+        assert_eq!(denied.json::<Value>().await.unwrap(),expected_denial);
         for args in [json!({}),json!({"note_ids":[]}),json!({"note_ids":[1]}),
             json!({"note_ids":["1","1"]}),json!({"note_ids":(1..=51).map(|id|id.to_string()).collect::<Vec<_>>()}),
             json!({"note_ids":["1"],"keep_notes":null}),json!({"note_ids":["1"],"keep_notes":"true"}),
@@ -103,9 +110,10 @@ async fn new_read_registry_is_exact_and_dispatches_real_data_on_both_revisions()
             let rejected=request("tools/call",json!({"name":"manage_empty_cards","arguments":{}}))
                 .body(raw).send().await.unwrap();
             assert_eq!(rejected.status(),400);
-            let rejected:Value=rejected.json().await.unwrap();
-            assert_eq!(rejected["error"]["code"],-32600);
-            assert_eq!(rejected["error"]["data"]["reason"],"invalid_json");
+            assert_eq!(rejected.json::<Value>().await.unwrap(),json!({"jsonrpc":"2.0","id":null,
+                "error":{"code":-32600,
+                    "message":"Send a JSON-RPC 2.0 request object with a supported method and a string or integer id.",
+                    "data":{"reason":"invalid_envelope"}}}));
         }
         if revision=="2026-07-28" {assert_eq!(list["result"]["ttlMs"],0);assert_eq!(list["result"]["cacheScope"],"private");}
         else {assert!(list["result"].get("ttlMs").is_none());assert!(list["result"].get("cacheScope").is_none());}
