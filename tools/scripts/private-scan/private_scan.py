@@ -1032,7 +1032,7 @@ PUBLIC_ARTIFACTS = {
     'server/cloudflare/src/data/HANDOFF.md':
         '83cd2b25fdf193ea2b72e191eb02b0e9ef052aea25f587f093cc832a4d963cbd',
     'server/cloudflare/src/authority.rs':
-        '6ac0a8bccbdb9b850705ab9a404e2f1b42322e943ea9f92d36343103d0dbd7f6',
+        'bb43e49e213be44da9e80157c3d1676d28ee48b6452eb2b8a55f368cc8a9f82e',
     'server/cloudflare/src/abi.rs':
         '7a8bd2039f1d4c4d8b17dc405aabbe2284d01d0f3f1c3b9056e1e91f16e65e5e',
     'server/cloudflare/package-lock.json':
@@ -1052,7 +1052,7 @@ PUBLIC_ARTIFACTS = {
     'server/cloudflare/OPERATOR.md':
         '4483976b95b58d974977a4f7071a05079c4749ade9a969923fa9eff557c33761',
     'server/cloudflare/API.md':
-        '4002473be6384b37b87ded901644d8c8cc8610770ef6ae1cbd0433b1783aa076',
+        '45a9b332393c91ca6208501f08c786ed383de24a32ca532e8a16037d225a64b5',
     'server/cloudflare/AGENTS.md':
         '1f2ca793a09573b8754b9b194f370bba2132fcef5c6ae406812dc16c4ba8deb4',
     'tools/cloudflare-provider/verification.md':
@@ -1198,7 +1198,7 @@ PUBLIC_ARTIFACTS = {
     'server/web/tests/api.test.ts':
         '07eedde417f5b6a0a338c665cf42673b01d56a852fda07c5fc011cccd9ea19be',
     'server/web/tests/browser/mcp.spec.ts':
-        '261b286236452b954829529242b040eb4d3784019eeb0e321b2f10ae7ece1f10',
+        'f5e21f4f46f169abb8814aee8b24625378b8400c1fdfb21785468f6d7c392543',
     'server/web/tests/browser/backups.spec.ts':
         '415de8426361101e7835eb600665c7af271f7553c7f573090d576a8cf7cc25ba',
     # Complete-content public review, collection recovery fixture, 2026-11-25.
@@ -1437,7 +1437,7 @@ PUBLIC_ARTIFACTS = {
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     # Complete-content PUBLIC review: docs/process/review-log/2026-12/10/backup-storage-20261210.md.
     'server/README.md':
-        '1a955df9295da1df41813cbd6cc3bd54e2a764c5d7288204cb74bf94ed640e89',
+        'ab09da0ed88d63fe9e11a3f489d4ec3b2f0591199666dd363d93ce0401f66ea4',
     'server/compose.yaml':
         '03737d36cd35810513c04e39a193b707e14228ca997e116ca93557c09e7a0d9b',
     'server/tools/package-context.py':
@@ -1628,18 +1628,10 @@ PUBLIC_ARTIFACTS = {
         "c4938ac87a6802feb0814fffe3ebc92d1d35a970b949de59778bbcab9bdf3ee2",
     "docs/plans/2026-12-18-1403-feat-mcp-collection-management-plan.md":
         "bba25d52c97e7841a37b0362618265afed61b59cd0b8a635d487a81f1ea1fa2f",
-    "server/cloudflare/src/authority.rs":
-        "bb43e49e213be44da9e80157c3d1676d28ee48b6452eb2b8a55f368cc8a9f82e",
     "server/cloudflare/tests/oauth.mjs":
         "8ecb4656a6dbdbcf5037b513355d9e15707dc85efa1cfe37006c9416e2b4f77a",
     "server/web/src/consent.tsx":
-        "6c49358ce5bbd722b99765e3cdfee9473bbbcd04ad1746cd0b51e2bb005bfba4",
-    "server/web/tests/browser/mcp.spec.ts":
-        "a5e5530a55ec9fa630facf8d440380293e62e476ff945d8c4a2f8020ba418c82",
-    "server/README.md":
-        "ab09da0ed88d63fe9e11a3f489d4ec3b2f0591199666dd363d93ce0401f66ea4",
-    "server/cloudflare/API.md":
-        "45a9b332393c91ca6208501f08c786ed383de24a32ca532e8a16037d225a64b5",
+        "023515b5fab9cd91db8a9ba8a483630a9910e2e40c8eac00a5ad4832fc78d09b",
     "specs/servers/meguri-sync-web.md":
         "a01af9db078838ac36d43cf71ee18341ab343c898a2d2c7680304225a6976201",
     # Complete-content PUBLIC review: diag_review, 2026-11-26.

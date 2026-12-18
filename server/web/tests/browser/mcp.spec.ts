@@ -217,9 +217,9 @@ for (const status of [200, 410]) {
 
 test("permission descriptions select the whole labeled row without replacing native radios", async ({ page, baseURL }) => {
   const state = await synthetic(page, baseURL!); await entry(page);
-  await page.getByText("Read and download your collection database, add and edit notes, and attach images and audio.", { exact: true }).click();
+  await page.getByText("Read and download your collection database, add and edit notes, and attach images, audio and PDFs.", { exact: true }).click();
   await expect(page.getByRole("radio", { name: "Read and edit collection", exact: true })).toBeChecked();
-  await page.getByText("Find notes, see decks and note types, and download the full collection database.", { exact: true }).click();
+  await page.getByText("Read notes, cards and review history, see decks and note types, and download the full collection database.", { exact: true }).click();
   await expect(page.getByRole("radio", { name: "Read collection", exact: true })).toBeChecked();
   for (const row of await page.locator(".consent-option").all()) {
     const bounds = await row.boundingBox(); expect(bounds!.height).toBeGreaterThanOrEqual(44);
@@ -580,9 +580,15 @@ test("management consent defaults to read and its complete description wraps at 
   await expect(page.getByRole("radio", { name: "Manage collection", exact: true })).not.toBeChecked();
   await page.getByText(/bulk changes and deletion/).click();
   await expect(page.getByRole("radio", { name: "Manage collection", exact: true })).toBeChecked();
-  for (const text of ["decks, templates and scheduling", "recording reviews", "accessing and modifying media", "managing backups"]) {
+  for (const text of ["bulk changes and deletion", "decks, templates and scheduling"]) {
     await expect(page.getByText(/bulk changes and deletion/)).toContainText(text);
   }
+  for (const text of ["recording reviews", "accessing and modifying media", "managing backups"]) {
+    await expect(page.getByText(/bulk changes and deletion/)).not.toContainText(text);
+  }
+  await expect(page.getByText(/Read notes, cards and review history/)).toBeVisible();
+  await expect(page.getByText(/attach images, audio and PDFs/)).toBeVisible();
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   for (const row of await page.locator(".consent-option").all()) expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
