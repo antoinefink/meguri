@@ -4,6 +4,7 @@
 use super::*;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::LazyLock;
 
 pub(crate) mod images;
@@ -20,26 +21,33 @@ pub(crate) const MAX_CHANGES: usize = 2000;
 pub(crate) const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 
 type Descriptor = (&'static str, &'static str, Value);
+type Patterns = BTreeMap<String, Option<regex::Regex>>;
 #[derive(Clone, Copy)]
 enum Domain { Batch, Organization, Authoring, Manual }
 struct Registry {
     domains: Vec<Descriptor>,
     routes: std::collections::BTreeMap<&'static str, Domain>,
     descriptors: Vec<Descriptor>,
+    patterns: Patterns,
 }
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     let mut domains = Vec::new();
     let mut routes = std::collections::BTreeMap::new();
     // Registry collisions are a source integration error; never choose one.
-    let mut names = std::collections::BTreeSet::new();
+    let mut names = BTreeSet::from([
+        "search_notes", "list_decks_and_note_types", "create_note", "edit_note",
+        "download_collection", "prepare_media_upload",
+    ]);
+    reserve_names(&mut names, &Backend::read_descriptors());
+    reserve_names(&mut names, &build_descriptors(&[]));
     for (domain, entries) in [
         (Domain::Batch, super::batch::descriptors()),
         (Domain::Organization, super::organization::descriptors()),
         (Domain::Authoring, super::authoring::descriptors()),
         (Domain::Manual, super::manual::descriptors()),
     ] {
+        reserve_names(&mut names, &entries);
         for (name, description, schema) in entries {
-            assert!(names.insert(name) && schema["type"] == "object");
             if gated_name(name) {continue;}
             if let Some(schema) = safe_schema(&schema) {
                 domains.push((name, description, schema));
@@ -48,8 +56,34 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
         }
     }
     let descriptors = build_descriptors(&domains);
-    Registry {domains, routes, descriptors}
+    // Compile only server-owned schemas, once. This initializer never calls
+    // admission or any helper that reads REGISTRY.
+    let mut patterns = Patterns::new();
+    for (_, _, schema) in &descriptors { collect_patterns(schema, &mut patterns); }
+    assert!(patterns.values().all(Option::is_some));
+    Registry {domains, routes, descriptors, patterns}
 });
+fn reserve_names(names: &mut BTreeSet<&'static str>, entries: &[Descriptor]) {
+    for (name, _, schema) in entries {
+        assert!(names.insert(*name) && schema["type"] == "object", "invalid MCP tool registry");
+    }
+}
+fn collect_patterns(schema: &Value, patterns: &mut Patterns) {
+    if let Some(pattern) = schema["pattern"].as_str() {
+        patterns.entry(pattern.to_owned()).or_insert_with(|| regex::Regex::new(pattern).ok());
+    }
+    if let Some(properties) = schema["properties"].as_object() {
+        for child in properties.values() { collect_patterns(child, patterns); }
+    }
+    for key in ["items", "additionalProperties", "propertyNames"] {
+        if let Some(child) = schema.get(key) { collect_patterns(child, patterns); }
+    }
+    for key in ["oneOf", "anyOf", "allOf"] {
+        if let Some(children) = schema[key].as_array() {
+            for child in children { collect_patterns(child, patterns); }
+        }
+    }
+}
 pub(crate) fn domains() -> &'static [Descriptor] { &REGISTRY.domains }
 fn domain(name: &str) -> Option<&'static Descriptor> {
     domains().iter().find(|d| d.0 == name)
@@ -151,24 +185,32 @@ pub(crate) fn validate(name: &str, args: &Value) -> Result<()> {
     input::bounded_input(args)?;
     if unsafe_mode(args) {return Err(invalid());}
     let schema = &tool(name).ok_or_else(invalid)?.2;
-    if !matches_schema(schema,args,0) { return Err(invalid()); }
+    if !matches_schema_with_patterns(schema,args,0,&REGISTRY.patterns) { return Err(invalid()); }
     if name == "preview_changes" {
         let domain = domain(args["action"].as_str().ok_or_else(invalid)?).ok_or_else(invalid)?;
-        if !matches_schema(&domain.2,&args["arguments"],0) { return Err(invalid()); }
+        if !matches_schema_with_patterns(&domain.2,&args["arguments"],0,&REGISTRY.patterns) { return Err(invalid()); }
     }
     Ok(())
 }
+// Generated tests may supply schemas absent from the fixed catalog. Compile
+// those locally without extending the production registry or retaining input.
+#[cfg(test)]
 fn matches_schema(s: &Value, v: &Value, depth: usize) -> bool {
+    let mut patterns = Patterns::new();
+    collect_patterns(s, &mut patterns);
+    matches_schema_with_patterns(s, v, depth, &patterns)
+}
+fn matches_schema_with_patterns(s: &Value, v: &Value, depth: usize, patterns: &Patterns) -> bool {
     if depth > 16 || v.is_null() || s == &Value::Bool(false) { return false; }
-    if s == &Value::Bool(true) { return match v {Value::Object(m)=>m.values().all(|v|matches_schema(s,v,depth+1)),Value::Array(a)=>a.iter().all(|v|matches_schema(s,v,depth+1)),_=>true}; }
+    if s == &Value::Bool(true) { return match v {Value::Object(m)=>m.values().all(|v|matches_schema_with_patterns(s,v,depth+1,patterns)),Value::Array(a)=>a.iter().all(|v|matches_schema_with_patterns(s,v,depth+1,patterns)),_=>true}; }
     if let Some(options)=s.get("anyOf").and_then(Value::as_array) {
-        if !options.iter().any(|s|matches_schema(s,v,depth+1)) { return false; }
+        if !options.iter().any(|s|matches_schema_with_patterns(s,v,depth+1,patterns)) { return false; }
     }
     if let Some(options)=s.get("oneOf").and_then(Value::as_array) {
-        if options.iter().filter(|s|matches_schema(s,v,depth+1)).count()!=1 { return false; }
+        if options.iter().filter(|s|matches_schema_with_patterns(s,v,depth+1,patterns)).count()!=1 { return false; }
     }
     if let Some(options)=s.get("allOf").and_then(Value::as_array) {
-        if !options.iter().all(|s|matches_schema(s,v,depth+1)) { return false; }
+        if !options.iter().all(|s|matches_schema_with_patterns(s,v,depth+1,patterns)) { return false; }
     }
     if s.get("const").is_some_and(|x|x!=v) || s.get("enum").and_then(Value::as_array).is_some_and(|xs|!xs.contains(v)) { return false; }
     if let Some(t)=s["type"].as_str() {
@@ -179,20 +221,27 @@ fn matches_schema(s: &Value, v: &Value, depth: usize) -> bool {
         Value::Object(map) => {
             if !bounds(map.len(),"minProperties","maxProperties") || s["required"].as_array().is_some_and(|r|r.iter().any(|k|k.as_str().is_none_or(|k|!map.contains_key(k)))) {return false;}
             for (key,value) in map {
-                if let Some(names)=s.get("propertyNames") { if !matches_schema(names,&json!(key),depth+1) {return false;} }
+                if let Some(names)=s.get("propertyNames") { if !matches_schema_with_patterns(names,&json!(key),depth+1,patterns) {return false;} }
                 let allow=Value::Bool(true);
                 let sub=s["properties"].get(key).or_else(||s.get("additionalProperties")).unwrap_or(&allow);
-                if !matches_schema(sub,value,depth+1) {return false;}
+                if !matches_schema_with_patterns(sub,value,depth+1,patterns) {return false;}
             }
             if let Some(deps)=s["dependentRequired"].as_object() { for (key,req) in deps { if map.contains_key(key) && req.as_array().is_none_or(|r|r.iter().any(|k|k.as_str().is_none_or(|k|!map.contains_key(k)))) {return false;} } }
         }
         Value::Array(xs) => {
-            if !bounds(xs.len(),"minItems","maxItems") || xs.iter().any(|x|!matches_schema(s.get("items").unwrap_or(&Value::Bool(true)),x,depth+1)) {return false;}
-            if s["uniqueItems"] == true && xs.iter().enumerate().any(|(i,x)|xs[..i].contains(x)) {return false;}
+            if !bounds(xs.len(),"minItems","maxItems") || xs.iter().any(|x|!matches_schema_with_patterns(s.get("items").unwrap_or(&Value::Bool(true)),x,depth+1,patterns)) {return false;}
+            if s["uniqueItems"] == true {
+                if xs.iter().all(Value::is_string) {
+                    let mut seen = HashSet::with_capacity(xs.len());
+                    if !xs.iter().all(|x|seen.insert(x.as_str().unwrap())) {return false;}
+                } else if xs.iter().enumerate().any(|(i,x)|xs[..i].contains(x)) {return false;}
+            }
         }
         Value::String(x) => {
             if !bounds(x.chars().count(),"minLength","maxLength") {return false;}
-            if let Some(pattern)=s["pattern"].as_str() { if regex::Regex::new(pattern).map_or(true,|p|!p.is_match(x)) {return false;} }
+            if let Some(pattern)=s["pattern"].as_str() {
+                if !patterns.get(pattern).and_then(Option::as_ref).is_some_and(|p|p.is_match(x)) {return false;}
+            }
         }
         Value::Number(x) => { let n=x.as_f64().unwrap_or(f64::NAN); if s["minimum"].as_f64().is_some_and(|m|n<m) || s["maximum"].as_f64().is_some_and(|m|n>m) {return false;} }
         _ => {}
@@ -202,7 +251,7 @@ fn matches_schema(s: &Value, v: &Value, depth: usize) -> bool {
 
 pub(crate) fn execute_domain(backend: &Backend, c: &Connection, ctx: &Context, name: &str, args: &Value, runtime: &impl WriteRuntime) -> Result<Value> {
     let schema=&domain(name).ok_or_else(invalid)?.2;
-    if unsafe_mode(args) || !matches_schema(schema,args,0) {return Err(invalid());}
+    if unsafe_mode(args) || !matches_schema_with_patterns(schema,args,0,&REGISTRY.patterns) {return Err(invalid());}
     match REGISTRY.routes.get(name).copied().ok_or_else(invalid)? {
     Domain::Batch => {
         let mut result=super::batch::execute(backend,c,ctx,name,args,runtime)?;

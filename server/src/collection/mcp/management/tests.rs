@@ -749,3 +749,82 @@ fn undo_preview_bounds_escaped_output_and_checks_live_post_state_first() {
     f.c.execute("UPDATE notes SET flds='intervening value'",[]).unwrap();let current=f.state();
     assert_eq!(images::compensate(&f.c,&changes,1700000000000).err().unwrap().code,"conflict");assert_eq!(f.state(),current);
 }
+
+#[test]
+fn fixed_catalog_patterns_are_reused_for_direct_and_wrapped_admission() {
+    let patterns=&REGISTRY.patterns;
+    let count=patterns.len();
+    assert!(count>0);
+    for (_,_,schema) in descriptors() {
+        let mut expected=Patterns::new();collect_patterns(&schema,&mut expected);
+        assert!(expected.keys().all(|pattern|patterns.get(pattern).is_some_and(Option::is_some)));
+    }
+    let args=json!({"card_ids":["9007199254740993","9223372036854775807"],"days":"2-4!"});
+    for _ in 0..8 {
+        validate("set_due_date",&args).unwrap();
+        validate("preview_changes",&json!({"action":"set_due_date","arguments":args})).unwrap();
+        for days in ["2--4!","-2","2-4!!","2x"] {
+            let mut bad=args.clone();bad["days"]=json!(days);
+            assert_eq!(validate("set_due_date",&bad).unwrap_err().code,"invalid_input");
+            assert_eq!(validate("preview_changes",&json!({"action":"set_due_date","arguments":bad})).unwrap_err().code,"invalid_input");
+        }
+    }
+    assert!(std::ptr::eq(patterns,&REGISTRY.patterns));assert_eq!(patterns.len(),count);
+}
+
+#[test]
+fn generated_schema_patterns_cover_nested_positions_without_a_global_cache() {
+    let schema=object(json!({
+        "values":{"type":"array","items":{"type":"string","pattern":"^generated-[0-9]+$"}},
+        "fields":{"type":"object","propertyNames":{"pattern":"^field_[a-z]+$"},
+            "additionalProperties":{"oneOf":[{"pattern":"^first$"},{"pattern":"^second$"}]}}
+    }),&["values","fields"]);
+    let args=json!({"values":["generated-1","generated-99"],"fields":{"field_a":"first","field_b":"second"}});
+    let count=REGISTRY.patterns.len();
+    assert!(matches_schema(&schema,&args,0));
+    // Unknown patterns fail closed in production; only the test wrapper
+    // compiles a supplied schema, and it retains nothing in REGISTRY.
+    assert!(!matches_schema_with_patterns(&schema,&args,0,&REGISTRY.patterns));
+    for bad in [json!({"values":["generated-x"],"fields":{"field_a":"first"}}),
+        json!({"values":[],"fields":{"wrong":"first"}}),
+        json!({"values":[],"fields":{"field_a":"third"}})] {
+        assert!(!matches_schema(&schema,&bad,0));
+    }
+    assert!(!matches_schema(&json!({"type":"string","pattern":"["}),&json!("generated"),0));
+    assert_eq!(REGISTRY.patterns.len(),count);
+}
+
+#[test]
+fn generated_long_string_arrays_keep_exact_duplicate_and_type_rules() {
+    let schema=json!({"type":"array","uniqueItems":true,"maxItems":2048,"items":{"type":"string"}});
+    let prefix="generated-common-prefix-".repeat(3);
+    let mut values=(0..2048).map(|i|json!(format!("{prefix}{i}"))).collect::<Vec<_>>();
+    assert!(matches_schema(&schema,&json!(values),0));
+    values[2047]=values[0].clone();
+    assert!(!matches_schema(&schema,&json!(values),0));
+    values[2047]=json!(2047);
+    assert!(!matches_schema(&schema,&json!(values),0));
+    let untyped=json!({"type":"array","uniqueItems":true});
+    for values in [json!([{"a":1},{"a":1}]),json!([["x"],["x"]]),json!([1,1]),json!([true,true]),json!(["x",1,"x"])] {
+        assert!(!matches_schema(&untyped,&values,0));
+    }
+    assert!(matches_schema(&untyped,&json!(["1",1,true,{"a":1},[1]]),0));
+    assert!(matches_schema(&json!({"type":"array","items":{"type":"string"}}),&json!(["same","same"]),0));
+    assert!(!matches_schema(&untyped,&json!([null]),0));
+}
+
+#[test]
+fn registry_rejects_collisions_with_every_non_domain_management_tool() {
+    let wrappers=build_descriptors(&[]);
+    for (name,_,_) in &wrappers {
+        assert!(std::panic::catch_unwind(|| {
+            let mut names=BTreeSet::new();reserve_names(&mut names,&wrappers);
+            reserve_names(&mut names,&[(*name,"Generated collision",object(json!({}),&[]))]);
+        }).is_err(),"{name}");
+    }
+    let mut names=BTreeSet::from(["search_notes","list_decks_and_note_types","create_note","edit_note","download_collection","prepare_media_upload"]);
+    reserve_names(&mut names,&Backend::read_descriptors());
+    reserve_names(&mut names,&descriptors());
+    let entries=vec![("generated_duplicate","Generated",object(json!({}),&[]));2];
+    assert!(std::panic::catch_unwind(||reserve_names(&mut BTreeSet::new(),&entries)).is_err());
+}

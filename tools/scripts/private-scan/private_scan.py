@@ -1641,13 +1641,13 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/authoring/syntax.rs":
         "dde43d0bbbed281cb2025553f1b65971e42bf57d3804046d9f2699fd2b52e95e",
     "server/src/collection/mcp/management.rs":
-        "f6581da1345930da97e488a4cdda68fa17d07f9808e498a0f2420618ec9b137d",
+        "85f0b9e2fef681b0b981b8050db3119c7b8dc36e053280a8890509ed0a4351a1",
     "server/src/collection/mcp/management/images.rs":
         "f7a3148670c91de93c7506a7df1a2443babd48c71e76930b022cf98ccb09d79d",
     "server/src/collection/mcp/management/journal.rs":
         "ba553496abe0ba23a5247411d068938ba9740cdc47f4ea42024bce8374a32ae2",
     "server/src/collection/mcp/management/tests.rs":
-        "9900a749476b7475c09aed6e6857fc921d706b46180d08de6cda21f10cfbf39f",
+        "a1bdc27c7b0afa0e791258c9c8b280f96bd02be7eff1f8326c2fe53dc9759467",
     "server/src/mcp_service/management_tests.rs":
         "64e6b169bb3201a71b7863c39bcc3b82edd4b7f49dc004e24ed47248e7635a97",
     "server/src/collection/mcp/read_registry.rs":
