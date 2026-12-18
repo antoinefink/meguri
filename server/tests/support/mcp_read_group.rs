@@ -3,6 +3,18 @@ use super::*;
 #[path = "../../src/mcp_transport/mcp_read_fixture.rs"]
 mod generated;
 
+// Independent acceptance inventory: never derive expected names from the
+// production registry, which could omit the same tool on both sides.
+const EXPECTED_MANAGEMENT_TOOLS: [&str; 29] = [
+    "preview_changes", "apply_changes", "get_operation", "list_operations", "undo_operation",
+    "create_notes", "edit_notes", "delete_notes", "find_and_replace", "generate_cards",
+    "import_notes", "manage_tags", "merge_notes",
+    "create_deck", "update_deck", "move_decks", "delete_decks", "move_cards",
+    "set_card_flags", "set_card_state", "forget_cards", "manage_filtered_deck",
+    "create_note_type", "update_note_type", "update_deck_options", "manage_presets",
+    "update_scheduling_preferences", "reposition_cards", "set_due_date",
+];
+
 #[tokio::test]
 async fn new_read_registry_is_exact_and_dispatches_real_data_on_both_revisions() {
     let h=Harness::new().await;let c=local_client();let identity=h.setup().await;
@@ -31,14 +43,24 @@ async fn new_read_registry_is_exact_and_dispatches_real_data_on_both_revisions()
         let list:Value=request("tools/list",json!({})).send().await.unwrap().json().await.unwrap();
         let tools=list["result"]["tools"].as_array().unwrap();
         let actual:std::collections::BTreeSet<_>=tools.iter().map(|t|t["name"].as_str().unwrap()).collect();
-        let native=meguri_sync_server::mcp_transport::descriptors::descriptors();
+        let management:std::collections::BTreeSet<_>=EXPECTED_MANAGEMENT_TOOLS.into_iter().collect();
+        assert_eq!(management.len(),29);
         let mut expected:std::collections::BTreeSet<_>=generated::EXPECTED_TOOLS.iter().copied().collect();
-        expected.extend(native.iter().filter(|d|d["securitySchemes"][0]["scopes"].as_array().unwrap().iter()
-            .any(|scope|scope=="collection:manage")).map(|d|d["name"].as_str().unwrap()));
+        assert!(expected.is_disjoint(&management));
+        expected.extend(management.iter().copied());
         assert_eq!(tools.len(),expected.len());
         assert_eq!(actual,expected);
+        let advertised_management:std::collections::BTreeSet<_>=tools.iter().filter(|t|
+            t["securitySchemes"][0]["scopes"].as_array().unwrap().iter().any(|scope|scope=="collection:manage"))
+            .map(|t|t["name"].as_str().unwrap()).collect();
+        assert_eq!(advertised_management,management);
+        for tool in tools.iter().filter(|t|management.contains(t["name"].as_str().unwrap())) {
+            assert_eq!(tool["securitySchemes"],json!([{"type":"oauth2","scopes":["collection:read","collection:write","collection:manage"]}]));
+            assert_eq!(tool["_meta"]["securitySchemes"],tool["securitySchemes"]);
+            assert_eq!(tool["inputSchema"]["type"],"object");
+        }
         if revision=="2026-07-28" {assert_eq!(list["result"]["ttlMs"],0);assert_eq!(list["result"]["cacheScope"],"private");}
-        else {assert!(list["result"].get("ttlMs").is_none());}
+        else {assert!(list["result"].get("ttlMs").is_none());assert!(list["result"].get("cacheScope").is_none());}
         let mut calls=generated::calls();
         for tool in tools {let name=tool["name"].as_str().unwrap();if name.starts_with("get_") && generated::EXPECTED_TOOLS.contains(&name) && !calls.iter().any(|(n,_)|*n==name) {
             calls.push((generated::EXPECTED_TOOLS.iter().copied().find(|n|*n==name).unwrap(),generated::required_args(&tool["inputSchema"])));
@@ -58,9 +80,11 @@ async fn new_read_registry_is_exact_and_dispatches_real_data_on_both_revisions()
                 "validate_note_type"=>{assert_eq!(data["valid"],true);assert_eq!(data["issues"],json!([]));},
                 "get_capabilities"=>{
                     assert_eq!(data["granted_scopes"],json!(["collection:read"]));
-                    let capabilities:std::collections::BTreeSet<_>=data["tools"].as_array().unwrap().iter()
+                    let entries=data["tools"].as_array().unwrap();
+                    assert_eq!(entries.len(),expected.len());
+                    let capabilities:std::collections::BTreeSet<_>=entries.iter()
                         .map(|t|t["name"].as_str().unwrap()).collect();
-                    assert_eq!(capabilities,actual);
+                    assert_eq!(capabilities,expected);
                 },
                 _=>{},
             }

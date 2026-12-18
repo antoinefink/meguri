@@ -1341,6 +1341,207 @@ async fn mcp_search_dates_note_types_and_order_reach_real_collection_over_http()
 }
 
 #[tokio::test]
+async fn management_http_batch_create_and_delete_retry_reach_native_peer_with_exact_graves() {
+    use meguri_model::proto::{ProtoBlob,notetype::TemplateConfig};
+    use rusqlite::{Connection,types::ValueRef};
+
+    // Independent persisted-row readback, including opaque bytes. Never use
+    // the management executor or its image/receipt helpers to predict effects.
+    fn rows(db:&Connection,sql:&str)->Vec<Value> {
+        let mut query=db.prepare(sql).unwrap();
+        let columns=query.column_count();
+        query.query_map([],|row|Ok(Value::Array((0..columns).map(|i|match row.get_ref(i).unwrap() {
+            ValueRef::Null=>Value::Null,
+            ValueRef::Integer(n)=>json!(n),
+            ValueRef::Real(n)=>json!(n),
+            ValueRef::Text(s)=>json!(std::str::from_utf8(s).unwrap()),
+            ValueRef::Blob(b)=>json!(b),
+        }).collect()))).unwrap().map(Result::unwrap).collect()
+    }
+    fn snapshot(db:&Connection)->Value {
+        let tables=["col","notes","cards","revlog","graves","config","tags",
+            "decks","deck_config","notetypes","fields","templates"];
+        Value::Object(tables.into_iter().map(|table|
+            (table.into(),json!(rows(db,&format!("SELECT * FROM {table} ORDER BY 1,2"))))).collect())
+    }
+    async fn call(h:&Harness,c:&Client,access:&str,revision:&str,name:&str,args:Value)->Value {
+        let mut params=json!({"name":name,"arguments":args});
+        let mut request=c.post(format!("{}/mcp",h.base)).bearer_auth(access)
+            .header("mcp-protocol-version",revision);
+        if revision=="2026-07-28" {
+            params["_meta"]=json!({"io.modelcontextprotocol/protocolVersion":revision,
+                "io.modelcontextprotocol/clientInfo":{"name":"Generated management fixture","version":"1"},
+                "io.modelcontextprotocol/clientCapabilities":{}});
+            request=request.header("mcp-method","tools/call").header("mcp-name",name);
+        }
+        let response=request.json(&json!({"jsonrpc":"2.0","id":"generated-management","method":"tools/call","params":params}))
+            .timeout(std::time::Duration::from_secs(15)).send().await.unwrap();
+        assert_eq!(response.status(),200,"{name}");
+        assert_eq!(response.headers()["cache-control"],"no-store");
+        let bytes=response.bytes().await.unwrap();
+        assert!(bytes.len()<=meguri_sync_server::mcp_transport::MAX_RESPONSE_BYTES);
+        let body:Value=serde_json::from_slice(&bytes).unwrap();
+        let result=&body["result"];
+        assert_eq!(result["isError"],false,"{name}: {body}");
+        assert!(result.get("ttlMs").is_none());assert!(result.get("cacheScope").is_none());
+        let output=result["structuredContent"].clone();
+        assert!(serde_json::to_vec(&output).unwrap().len()<=meguri_sync_server::mcp_transport::MAX_RESULT_BYTES);
+        assert_eq!(output,serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap());
+        output
+    }
+    async fn receive(h:&Harness,c:&Client,key:&str,peer_usn:i64,cards:u32,notes:u32,graves:&Value)->(i64,Value) {
+        let admission=native_exchange(h,c,"meta",key,json!({"v":11,"cv":"synthetic"})).await;
+        let outgoing=native_exchange(h,c,"start",key,json!({"minUsn":peer_usn,"lnewer":false,"graves":null})).await;
+        assert_eq!(outgoing.as_object().unwrap().len(),3);
+        for kind in ["cards","notes","decks"] {
+            let mut ids=outgoing[kind].as_array().unwrap().iter().map(|v|v.as_i64().unwrap()).collect::<Vec<_>>();
+            ids.sort_unstable();
+            assert_eq!(json!(ids),graves[kind],"exact native {kind} graves");
+        }
+        native_exchange(h,c,"applyChanges",key,json!({"changes":{"models":[],"decks":[[],[]],"tags":[]}})).await;
+        let chunk=native_exchange(h,c,"chunk",key,json!({})).await;
+        assert_eq!(chunk["done"],true);
+        assert_eq!(chunk["revlog"],json!([]));
+        assert_eq!(native_exchange(h,c,"applyChunk",key,json!({"chunk":{"done":true}})).await,Value::Null);
+        let counts=json!([[0,0,0],cards,notes,0,0,1,1,1]);
+        assert_eq!(native_exchange(h,c,"sanityCheck2",key,json!({"client":counts})).await,
+            json!({"status":"ok","c":counts,"s":counts}));
+        let finish=native_exchange(h,c,"finish",key,json!({})).await;
+        let after=native_exchange(h,c,"meta",key,json!({"v":11,"cv":"synthetic"})).await;
+        assert_eq!(after["mod"],finish);
+        let admitted_usn=admission["usn"].as_i64().unwrap();
+        assert_eq!(after["usn"].as_i64().unwrap(),admitted_usn+1);
+        // A peer retains the admission USN, not the server's post-finish USN.
+        (admitted_usn,chunk)
+    }
+
+    const NOTES:&str="SELECT id,guid,mid,mod,usn,tags,flds,'','',0,'' FROM notes ORDER BY id";
+    const CARDS:&str="SELECT * FROM cards ORDER BY id";
+    for revision in ["2026-07-28","2025-11-25"] {
+        let h=Harness::new().await;let c=local_client();let identity=h.setup().await;
+        let path=attachment_collection(&h,identity["id"].as_str().unwrap());
+        // The generated type has two independently required templates, so a
+        // deletion must remove both siblings, while another pair survives.
+        {
+            let db=meguri_sync_server::collection::schema::open(&path,true).unwrap();
+            let mut reverse=TemplateConfig::default();reverse.q_format="{{Back}}".into();
+            db.execute("INSERT INTO templates VALUES(10,1,'Generated reverse',0,0,?1)",
+                [ProtoBlob::new(reverse).to_bytes().into_owned()]).unwrap();
+        }
+        let cookie=h.login("root.admin",PASSWORD).await;
+        let verifier=crypto::random_token().unwrap();
+        let mut authorization=authorization(&verifier,true);
+        authorization.insert("scope".into(),"collection:read collection:write collection:manage".into());
+        let started=c.get(format!("{}/oauth/authorize?{}",h.base,encoded(&authorization))).send().await.unwrap();
+        assert_eq!(started.status(),302);
+        let handle=started.headers()["location"].to_str().unwrap().split_once("#request=").unwrap().1.to_owned();
+        assert_eq!(h.post("/api/mcp/authorization/read",json!({"request":handle}),Some(&cookie)).await.status(),200);
+        let approved=h.post("/api/mcp/authorization/decide",json!({"request":handle,"decision":"manage"}),Some(&cookie)).await;
+        assert_eq!(approved.status(),200);
+        let approved:Value=approved.json().await.unwrap();
+        let callback=url::Url::parse(approved["data"]["redirect_to"].as_str().unwrap()).unwrap();
+        let code=callback.query_pairs().find(|(k,_)|k=="code").unwrap().1.into_owned();
+        let exchanged=token(&h,&c,&code,&verifier).await;assert_eq!(exchanged.status(),200);
+        let tokens:Value=exchanged.json().await.unwrap();
+        assert_eq!(tokens["scope"],"collection:read collection:write collection:manage");
+        let access=tokens["access_token"].as_str().unwrap();
+        let key=native_exchange(&h,&c,"hostKey","",json!({"u":"root.admin","p":PASSWORD})).await["key"].as_str().unwrap().to_owned();
+        let baseline=native_exchange(&h,&c,"meta",&key,json!({"v":11,"cv":"synthetic"})).await;
+        let db=meguri_sync_server::collection::schema::open(&path,false).unwrap();
+        let before=snapshot(&db);
+        let proposals=json!({"notes":[
+            {"deck_id":"1","note_type_id":"10","fields":{"Front":"generated first","Back":"first answer"}},
+            {"deck_id":"1","note_type_id":"10","fields":{"Front":"generated second","Back":"second answer"}},
+            {"deck_id":"1","note_type_id":"10","fields":{"Front":"generated survivor","Back":"surviving answer"}}
+        ]});
+        let preview=call(&h,&c,access,revision,"preview_changes",json!({"action":"create_notes","arguments":proposals})).await;
+        assert_eq!(preview["status"],"preview");assert_eq!(preview["apply_allowed"],true);
+        assert_eq!(preview["backup_required"],false);assert_eq!(preview["full_sync_required"],false);
+        assert_eq!(snapshot(&db),before,"creation preview leaves all collection rows untouched");
+        let apply=json!({"plan_id":preview["plan_id"],"request_id":"generated-batch-create"});
+        let created=call(&h,&c,access,revision,"apply_changes",apply.clone()).await;
+        assert_eq!(created["status"],"committed");assert_eq!(created["committed"],true);
+        assert_eq!(created["effects"],preview["effects"]);
+        assert_eq!(created["effects"]["changed"],3);assert_eq!(created["effects"]["unchanged"],0);
+        assert_eq!(created["effects"]["counts"]["notes_created"],3);
+        assert_eq!(created["effects"]["counts"]["cards_generated"],6);
+        let created_state=snapshot(&db);
+        assert_eq!(created_state["col"][0][6].as_i64().unwrap(),baseline["usn"].as_i64().unwrap()+1);
+        assert_eq!(call(&h,&c,access,revision,"apply_changes",apply).await,created);
+        assert_eq!(snapshot(&db),created_state,"creation retry never allocates again or advances stamps");
+        assert_eq!(call(&h,&c,access,revision,"get_operation",json!({"operation_id":created["operation_id"]})).await,created);
+
+        let saved_notes=rows(&db,NOTES);let saved_cards=rows(&db,CARDS);
+        assert_eq!(saved_notes.len(),3);assert_eq!(saved_cards.len(),6);
+        let readback=created["effects"]["readback"].as_array().unwrap();assert_eq!(readback.len(),3);
+        for (index,front) in ["generated first","generated second","generated survivor"].into_iter().enumerate() {
+            let note=&readback[index]["note"];
+            assert_eq!(note["fields"]["Front"],front);
+            assert_eq!(note["note_id"],saved_notes[index][0].as_i64().unwrap().to_string());
+            assert_eq!(saved_notes[index][4],baseline["usn"]);
+            let siblings=saved_cards.iter().filter(|row|row[1]==saved_notes[index][0]).collect::<Vec<_>>();
+            assert_eq!(siblings.len(),2);
+            assert_eq!(siblings.iter().map(|row|row[3].as_i64().unwrap()).collect::<Vec<_>>(),vec![0,1]);
+            assert_eq!(readback[index]["card_ids"],json!(siblings.iter().map(|row|row[0].as_i64().unwrap().to_string()).collect::<Vec<_>>()));
+        }
+        assert!(saved_cards.iter().all(|row|row[5]==baseline["usn"]));
+        let empty_graves=json!({"cards":[],"notes":[],"decks":[]});
+        let (peer_usn,chunk)=receive(&h,&c,&key,baseline["usn"].as_i64().unwrap(),6,3,&empty_graves).await;
+        assert_eq!(chunk["notes"],json!(saved_notes));assert_eq!(chunk["cards"],json!(saved_cards));
+        let mut peer_notes:BTreeMap<i64,Value>=chunk["notes"].as_array().unwrap().iter().map(|row|(row[0].as_i64().unwrap(),row.clone())).collect();
+        let mut peer_cards:BTreeMap<i64,Value>=chunk["cards"].as_array().unwrap().iter().map(|row|(row[0].as_i64().unwrap(),row.clone())).collect();
+
+        // Reverse input order to check ordered outcomes as well as exact sets.
+        let mut targets=Vec::new();
+        for index in [1,0] {
+            let note=&readback[index]["note"];
+            let live=call(&h,&c,access,revision,"search_notes",json!({"note_id":note["note_id"]})).await;
+            assert_eq!(live["notes"][0]["revision"],note["revision"]);
+            targets.push(json!({"note_id":note["note_id"],"revision":note["revision"],"card_ids":readback[index]["card_ids"]}));
+        }
+        let before_delete=snapshot(&db);
+        let preview=call(&h,&c,access,revision,"preview_changes",json!({"action":"delete_notes","arguments":{"notes":targets}})).await;
+        assert_eq!(preview["status"],"preview");assert_eq!(preview["apply_allowed"],true);
+        assert_eq!(preview["backup_required"],true);assert_eq!(preview["backup_retained"],true);
+        assert_eq!(preview["full_sync_required"],false);
+        assert_eq!(preview["effects"]["counts"]["notes_deleted"],2);
+        assert_eq!(preview["effects"]["counts"]["cards_deleted"],4);
+        assert_eq!(snapshot(&db),before_delete,"destructive preview leaves all collection rows untouched");
+        let apply=json!({"plan_id":preview["plan_id"],"request_id":"generated-batch-delete"});
+        let deleted=call(&h,&c,access,revision,"apply_changes",apply.clone()).await;
+        assert_eq!(deleted["status"],"committed");assert_eq!(deleted["committed"],true);
+        assert_eq!(deleted["effects"],preview["effects"]);
+        assert_eq!(deleted["effects"]["changed"],2);assert_eq!(deleted["effects"]["unchanged"],0);
+        assert_eq!(deleted["effects"]["deleted_note_ids"],json!([targets[0]["note_id"],targets[1]["note_id"]]));
+        let deleted_state=snapshot(&db);
+        assert_eq!(deleted_state["col"][0][6].as_i64().unwrap(),before_delete["col"][0][6].as_i64().unwrap()+1);
+        assert_eq!(call(&h,&c,access,revision,"apply_changes",apply).await,deleted);
+        assert_eq!(snapshot(&db),deleted_state,"deletion retry never adds graves or advances stamps");
+        assert_eq!(call(&h,&c,access,revision,"get_operation",json!({"operation_id":deleted["operation_id"]})).await,deleted);
+
+        let survivor_id=saved_notes[2][0].as_i64().unwrap();
+        let surviving_cards=saved_cards.iter().filter(|row|row[1]==survivor_id).cloned().collect::<Vec<_>>();
+        assert_eq!(rows(&db,NOTES),vec![saved_notes[2].clone()]);
+        assert_eq!(rows(&db,CARDS),surviving_cards,"both surviving siblings keep every stored scheduling column");
+        let deleted_notes=saved_notes[..2].iter().map(|row|row[0].as_i64().unwrap()).collect::<Vec<_>>();
+        let deleted_cards=saved_cards.iter().filter(|row|row[1]!=survivor_id).map(|row|row[0].as_i64().unwrap()).collect::<Vec<_>>();
+        let deletion_usn=before_delete["col"][0][6].as_i64().unwrap();
+        let expected_graves=deleted_cards.iter().map(|id|json!([id,0,deletion_usn]))
+            .chain(deleted_notes.iter().map(|id|json!([id,1,deletion_usn]))).collect::<Vec<_>>();
+        assert_eq!(rows(&db,"SELECT oid,type,usn FROM graves ORDER BY type,oid"),expected_graves);
+        let graves=json!({"cards":deleted_cards,"notes":deleted_notes,"decks":[]});
+        let (_,chunk)=receive(&h,&c,&key,peer_usn,2,1,&graves).await;
+        assert_eq!(chunk["cards"],json!([]));assert_eq!(chunk["notes"],json!([]));
+        for id in graves["cards"].as_array().unwrap() {assert!(peer_cards.remove(&id.as_i64().unwrap()).is_some());}
+        for id in graves["notes"].as_array().unwrap() {assert!(peer_notes.remove(&id.as_i64().unwrap()).is_some());}
+        assert_eq!(peer_notes.into_values().collect::<Vec<_>>(),rows(&db,NOTES));
+        assert_eq!(peer_cards.into_values().collect::<Vec<_>>(),surviving_cards);
+        assert_eq!(rows(&db,"SELECT oid,type,usn FROM graves ORDER BY type,oid"),expected_graves);
+        drop(db);h.stop().await;
+    }
+}
+
+#[tokio::test]
 async fn management_http_consent_exchange_refresh_metadata_and_legacy_access_regression() {
     let c=local_client();
     let manage_scope="collection:read collection:write collection:manage";
