@@ -1670,6 +1670,8 @@ PUBLIC_ARTIFACTS = {
         "6149e8258aef5a404a9d6fee7c9a886789160844821219a0f68e383bce5f39ae",
     "server/src/collection/mcp/management/startup_tests.rs":
         "35496db6a1d5f0f73020c520a037f405d780b8af89cd45318a160d3c448516fb",
+    "docs/process/review-log/2026-12/18/mcp-empty-cards.md":
+        "215d05c5865eec5963305f0fb9a7b51daec19d7230350ff555959ad9f06b9f46",
     "specs/servers/meguri-sync-web.md":
         "a01af9db078838ac36d43cf71ee18341ab343c898a2d2c7680304225a6976201",
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
