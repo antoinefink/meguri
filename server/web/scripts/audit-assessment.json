@@ -297,8 +297,8 @@
         "sha256": "0c76b1726f2886f1580c302ddefb3aa989864e0b9f8b7b4e0e7e8887982faee1"
       },
       "server/build.rs": {
-        "bytes": 3126,
-        "sha256": "a4dba10f1d809a0c05836778c7c075b2e2243d7c4aeeff12ddc6f9eec3cfc6e4"
+        "bytes": 3321,
+        "sha256": "b3f880010158073993a756e88e4fc4aebda3fa9cfc0d91c8c1c3ef1898c0bf6e"
       },
       "server/compose.yaml": {
         "bytes": 1008,
