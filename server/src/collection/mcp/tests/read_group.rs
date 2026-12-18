@@ -10,14 +10,17 @@ fn real_inspection_orders_siblings_keeps_template_text_inert_and_binds_revisions
     let mut filtered=meguri_model::proto::deck::FilteredDeck::default();filtered.reschedule=true;
     f.db.execute("INSERT INTO decks VALUES(2,'Filtered',0,0,?1,?2)",params![ProtoBlob::new(DeckCommon::default()).to_bytes().into_owned(),ProtoBlob::new(DeckKindMessage::new(DeckKind::Filtered(filtered))).to_bytes().into_owned()]).unwrap();
     f.db.execute("UPDATE cards SET did=2,odid=1,type=2,queue=-1,due=125,ivl=7,reps=8,lapses=2,flags=13,data='{\"s\":2.5,\"d\":4}' WHERE ord=1",[]).unwrap();
-    let ids=f.db.prepare("SELECT id FROM cards ORDER BY id").unwrap().query_map([],|r|r.get::<_,i64>(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
-    let result=call(&f,"get_cards",json!({"card_ids":[ids[1].to_string(),"77",ids[0].to_string()]})).unwrap();
-    assert_eq!(result["cards"][0]["card_id"],ids[1].to_string());assert_eq!(result["missing_card_ids"],json!(["77"]));
+    let card_id=|ord:i64| f.db.query_row("SELECT id FROM cards WHERE nid=?1 AND ord=?2",params![first.note_id,ord],|r|r.get::<_,i64>(0)).unwrap().to_string();
+    let forward=card_id(0);let reverse=card_id(1);
+    let result=call(&f,"get_cards",json!({"card_ids":[reverse,"77",forward]})).unwrap();
+    let returned:Vec<_>=result["cards"].as_array().unwrap().iter().map(|card|card["card_id"].clone()).collect();
+    assert_eq!(returned,vec![json!(reverse),json!(forward)]);assert_eq!(result["missing_card_ids"],json!(["77"]));
+    assert_eq!(result["cards"][0]["template_ordinal"],1);assert_eq!(result["cards"][1]["template_ordinal"],0);
     assert_eq!(result["cards"][0]["home_deck_id"],"1");assert_eq!(result["cards"][0]["current_deck_id"],"2");
     assert_eq!(result["cards"][0]["flag"],5);assert_eq!(result["cards"][0]["memory_state"],json!({"stability":2.5,"difficulty":4.0}));
     assert_eq!(result["cards"][0]["due"],json!({"value":125,"unit":"collection_day"}));
     let home=call(&f,"search_cards",json!({"home_deck_id":"1","template_ordinal":1,"tag":"canonical::child","flag":5})).unwrap();
-    assert_eq!(home["cards"].as_array().unwrap().len(),1);assert_eq!(home["cards"][0]["card_id"],ids[1].to_string());
+    assert_eq!(home["cards"].as_array().unwrap().len(),1);assert_eq!(home["cards"][0]["card_id"],reverse);
     let before=call(&f,"get_note_type",json!({"note_type_id":"10"})).unwrap();
     let mut template=TemplateConfig::default();template.q_format="<script>opaque()</script>{{Front}}".into();template.a_format="{{Back}}".into();
     let config=ProtoBlob::new(template).to_bytes().into_owned();
@@ -25,7 +28,7 @@ fn real_inspection_orders_siblings_keeps_template_text_inert_and_binds_revisions
     let after=call(&f,"get_note_type",json!({"note_type_id":"10"})).unwrap();
     assert_ne!(before["revision"],after["revision"]);assert_eq!(after["templates"][0]["front"],"<script>opaque()</script>{{Front}}");
     assert_eq!(after["fields"][0]["name"],"Front");assert_eq!(after["note_count"],1);assert_eq!(after["card_count"],2);
-    let cards=call(&f,"get_cards",json!({"card_ids":[ids[1].to_string()]})).unwrap();assert_ne!(cards["cards"][0]["revision"],result["cards"][0]["revision"]);
+    let cards=call(&f,"get_cards",json!({"card_ids":[reverse]})).unwrap();assert_ne!(cards["cards"][0]["revision"],result["cards"][0]["revision"]);
     assert_eq!(f.exact(&first.note_id).revision,changed.revision); // existing M5 revision behavior stays intact
 }
 
@@ -203,7 +206,7 @@ fn card_storage_tolerances_preserve_raw_revision_and_filtered_units() {
     let second=call(&f,"get_cards",json!({"card_ids":["1000"]})).unwrap()["cards"][0].clone();
     assert_ne!(first["revision"],second["revision"]);assert_eq!(second["due"]["unit"],"filtered_position");
     assert_eq!(second["original_due"],json!({"value":120,"unit":"collection_day"}));
-    let mut config=TemplateConfig::default();config.target_deck_id=-5;
+    let mut config=TemplateConfig::default();config.target_deck_id = -5;
     let template=ProtoBlob::new(config).to_bytes().into_owned();
     f.db.execute("UPDATE templates SET config=?1 WHERE ord=0",[template]).unwrap();
     assert!(call(&f,"get_note_type",json!({"note_type_id":"10"})).unwrap()["templates"][0]["options"]["target_deck_id"].is_null());

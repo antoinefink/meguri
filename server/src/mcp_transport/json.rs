@@ -48,7 +48,7 @@ impl<'de> Visitor<'de> for Seed<'_> {
         Ok(Value::Object(values))
     }
 }
-pub(super) fn parse(bytes: &[u8]) -> Result<Value, serde_json::Error> {
+pub(crate) fn parse(bytes: &[u8]) -> Result<Value, serde_json::Error> {
     let mut remaining = MAX_NODES;
     let mut d = serde_json::Deserializer::from_slice(bytes);
     let value = Seed { remaining:&mut remaining, depth:0 }.deserialize(&mut d)?;
@@ -65,7 +65,7 @@ impl io::Write for Limited {
     }
     fn flush(&mut self) -> io::Result<()> { Ok(()) }
 }
-pub(super) fn encode(value: &impl serde::Serialize, max: usize) -> Result<Vec<u8>, ()> {
+pub(crate) fn encode(value: &impl serde::Serialize, max: usize) -> Result<Vec<u8>, ()> {
     let mut out = Limited { bytes:Vec::new(), max };
     serde_json::to_writer(&mut out, value).map_err(|_| ())?;
     Ok(out.bytes)

@@ -2,8 +2,7 @@
 //! Synchronous HTTP boundary using the native wire/input/descriptor/result code.
 use super::*;
 use crate::collection::mcp;
-#[path = "../../../src/mcp_transport/json.rs"]
-mod bounded;
+use crate::collection::mcp::read_json as bounded;
 #[path = "../../../src/mcp_transport/descriptors.rs"]
 pub(super) mod descriptors;
 #[path = "../../../src/mcp_transport/failure.rs"]

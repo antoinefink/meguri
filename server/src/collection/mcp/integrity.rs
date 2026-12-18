@@ -4,7 +4,7 @@
 //! module never installs a SQLite hook (the Worker owns its instruction budget).
 use super::{Backend, Context, input, invalid, sql_error, too_large, unsupported,
     MAX_CANDIDATES, MAX_FIELDS, MAX_TEMPLATES, MAX_OBJECT_BYTES, MAX_PAGE_WORK_BYTES,
-    MAX_RECORD_BYTES, MAX_REQUEST_BYTES, MAX_RESULT_BYTES, TOKEN_RESERVE};
+    MAX_RECORD_BYTES, MAX_RESULT_BYTES, TOKEN_RESERVE};
 use crate::{Error, Result};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use meguri_model::proto::{BlobMessage, notetype::{NotetypeConfig, FieldConfig, TemplateConfig}};
@@ -71,7 +71,9 @@ struct Template { name: String, front: String, back: String }
 
 pub(super) fn query(backend: &Backend, c: &Connection, ctx: &Context, name: &str, args: &Value) -> Result<Value> {
     if ctx.account.len() > 256 || ctx.publication.len() > 256 { return Err(unsupported()); }
-    if super::size(args)? > MAX_REQUEST_BYTES { return Err(invalid()); }
+    // Serde structs also accept positional arrays. Enforce the published
+    // object shapes, including nested drafts/templates, before typed decoding.
+    Backend::validate_read(name, args)?;
     let result = match name {
         "check_collection" => check(backend, c, ctx, serde_json::from_value(args.clone()).map_err(|_| invalid())?)?,
         "validate_note_type" => validate(c, serde_json::from_value(args.clone()).map_err(|_| invalid())?)?,
@@ -629,11 +631,12 @@ mod tests {
     #[test]
     fn strict_shapes_nulls_types_ids_and_raw_duplicate_members() {
         let (b,c,ctx) = fixture();
-        for args in [json!(null), json!([]), json!({"repair":true}), json!({"limit":null}), json!({"limit":0}),
+        for args in [json!(null), json!(false), json!(20), json!(""), json!([]), json!([20]), json!([20,"cursor"]),
+            json!({"repair":true}), json!({"limit":null}), json!({"limit":0}),
             json!({"limit":51}), json!({"limit":1.0}), json!({"limit":"20"}), json!({"cursor":null}), json!({"cursor":""})] {
             assert_eq!(query(&b,&c,&ctx,"check_collection",&args).unwrap_err().code,"invalid_input");
         }
-        for mutate in 0..10 {
+        for mutate in 0..14 {
             let mut args = draft("{{A}}", "{{B}}");
             match mutate {
                 0 => args["extra"] = json!(0),
@@ -645,7 +648,13 @@ mod tests {
                 6 => args["note_type_id"] = json!(9007199254740993_i64),
                 7 => args["note_type_id"] = json!("9223372036854775808"),
                 8 => args["note_type_id"] = json!("0"),
-                _ => args["draft"]["fields"] = json!([null]),
+                9 => args["draft"]["fields"] = json!([null]),
+                // Struct derives accept these positional forms unless the
+                // published object schema is checked before deserialization.
+                10 => args = json!([args["draft"].clone()]),
+                11 => args["draft"] = json!(["X","normal",["A"],0,[{"name":"One","front":"{{A}}","back":""}],""]),
+                12 => args["draft"]["templates"][0] = json!(["One","{{A}}",""]),
+                _ => args["draft"]["templates"][0] = json!([]),
             }
             assert_eq!(query(&b,&c,&ctx,"validate_note_type",&args).unwrap_err().code,"invalid_input", "{args}");
         }

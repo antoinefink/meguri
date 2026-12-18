@@ -25,7 +25,7 @@
 pub mod backend;
 pub mod descriptors;
 pub mod inputs;
-mod json;
+pub(crate) mod json;
 mod wire;
 mod portable_wire;
 mod failure;

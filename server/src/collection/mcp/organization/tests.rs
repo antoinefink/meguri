@@ -26,7 +26,7 @@ impl Fixture {
         let mut normal = NormalDeck::default(); normal.config_id=1;
         let kind = match preview {
             None => DeckKind::Normal(normal),
-            Some(preview) => {let mut f=FilteredDeck::default();f.reschedule=!preview;DeckKind::Filtered(f)},
+            Some(preview) => {let mut f=FilteredDeck::default();f.reschedule = !preview;DeckKind::Filtered(f)},
         };
         self.c.execute("INSERT INTO decks VALUES(?1,?2,3,4,?3,?4)",params![id,native,ProtoBlob::new(common).to_bytes().as_ref(),ProtoBlob::new(DeckKindMessage::new(kind)).to_bytes().as_ref()]).unwrap();
     }

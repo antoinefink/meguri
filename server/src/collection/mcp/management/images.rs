@@ -114,7 +114,7 @@ pub(crate) fn compensate(c:&Connection,changes:&[Change],now:i64)->Result<Value>
     let mut ids=vec![];
     for ch in &targets {
         let mut row=ch.before.clone().ok_or_else(conflict)?;let l=&ch.layout;
-        for (i,col) in l.columns.iter().enumerate() {if col=="mod" {row[i]=Atom::Integer(now.div_euclid(1000));}if col=="usn" {row[i]=Atom::Integer(i64::from(stamps.usn));}}
+        for (i,col) in l.columns.iter().enumerate() {if col=="mod" {row[i]=Atom::Integer(now.div_euclid(1000));}else if col=="usn" {row[i]=Atom::Integer(i64::from(stamps.usn));}}
         let sql=format!("UPDATE {} SET {} WHERE {}",quote(&l.table),l.columns.iter().map(|s|format!("{}=?",quote(s))).collect::<Vec<_>>().join(","),l.keys.iter().map(|i|format!("{} IS ?",quote(&l.columns[*i]))).collect::<Vec<_>>().join(" AND "));
         row.extend(ch.key.clone());let n=c.execute(&sql,rusqlite::params_from_iter(row.iter())).map_err(sql_error)?;if n!=1 {return Err(conflict());}
         let id=match ch.key.as_slice() {[Atom::Integer(id)] if *id>0=>id.to_string(),_=>return Err(unsupported())};

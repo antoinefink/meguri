@@ -1637,13 +1637,13 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/batch.rs":
         "5c444be10861f19b75e076234d18472e2a82c49a5876cf1d830c6fb98cc2b3e2",
     "server/src/collection/mcp/organization/tests.rs":
-        "11bbee87fe4b7005d1b43e148113864d77e01cc42fdc20de5d72fb8b828a42ea",
+        "704eb333018c07f0d3f33ed13ba0fb4be962699fc8dc3043fad60c4a21d530e8",
     "server/src/collection/mcp/authoring/syntax.rs":
         "28d4ecc6db14b2985b5101ea3036695e05e87f4a99837d082d778fe96c7515f4",
     "server/src/collection/mcp/management.rs":
         "6b55908759b50e31418776453a3632430eaedca0be2d4836c7efccfb631fb095",
     "server/src/collection/mcp/management/images.rs":
-        "ed173c7a696d991da062f92cbb6b2d9d567ea93610c3e622586959fc3de9aaa1",
+        "dc8515a0b48b50eba41a626a5ee745ccd38c2ed8c40cc681760d012c48f095f3",
     "server/src/collection/mcp/management/journal.rs":
         "6241acc093cd82a6de2b1681aab483c005ea63c9ba5853873e6901b219007903",
     "server/src/collection/mcp/management/tests.rs":
@@ -1655,7 +1655,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/management/journal_tests.rs":
         "51c05ab654a75ac71e81cfdd0bcff7e138c6130ceb99ec78448bc4dd152f9916",
     "server/src/collection/mcp/integrity.rs":
-        "dd1410c6c89a6eb5c5eb8217b95a2d67327fe2b95ca44d988d1e9b174e6671f8",
+        "2ed7ca0495512a3326b3f2558baabc536465018692ec3598e97dcd915ba5e739",
     "server/src/mcp_service/management.rs":
         "639335f000d4c2256a19281a69952ae6b46c9382c6c117e3b99630ce056cf92b",
     "specs/servers/meguri-sync-web.md":

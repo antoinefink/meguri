@@ -19,8 +19,11 @@ mod read_registry;
 mod inspect;
 mod history;
 mod integrity;
+#[cfg(meguri_native_server)]
+pub(crate) use crate::mcp_transport::json as read_json;
+#[cfg(not(meguri_native_server))]
 #[path = "../../mcp_transport/json.rs"]
-mod read_json;
+pub(crate) mod read_json;
 mod browse_projection;
 #[cfg(not(target_arch = "wasm32"))]
 mod search_index;
