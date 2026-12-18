@@ -549,22 +549,42 @@ impl Fixture {
 async fn destructive_dispatch_captures_unmodified_snapshot_and_complete_media_then_operator_recovers() {
     let f=Fixture::new(true).await;
     f.safety_media(b"generated original media").await;
+    let preview_started=crate::accounts::now();
     let preview=f.deletion_preview().await;
+    let preview_finished=crate::accounts::now();
     assert_eq!(preview["backup_required"],true);assert_eq!(preview["backup_retained"],true);assert_eq!(preview["apply_allowed"],true);
-    assert_eq!(preview["recovery"]["retention_seconds"],mcp::safety::RETENTION_SECONDS);
-    assert_eq!(preview["recovery"]["restore"],"authenticated_local_operator_service_stopped");
-    assert!(preview["recovery"]["expires_at"].is_string());
     let point=preview["recovery"]["point_id"].as_str().unwrap().to_owned();
+    assert_eq!(preview["recovery"],json!({"point_id":point,"expires_at":preview["expires_at"],
+        "retention_seconds":mcp::safety::RETENTION_SECONDS,"retention_starts_at":"apply",
+        "restore":"authenticated_local_operator_service_stopped"}));
+    let provisional_deadline=preview["expires_at"].as_str().unwrap();
+    assert!(provisional_deadline>=mg::expires_at(preview_started+mg::PLAN_SECONDS).unwrap().as_str());
+    assert!(provisional_deadline<=mg::expires_at(preview_finished+mg::PLAN_SECONDS).unwrap().as_str());
     let (safety_path,account)=f.safety_path().await;
     let safety=rusqlite::Connection::open(&safety_path).unwrap();
     let stored:(i64,i64,i64)=safety.query_row("SELECT expires-created,(SELECT count(*) FROM media WHERE point=?1),expires FROM points WHERE id=?1",[&point],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
     assert_eq!((stored.0,stored.1),(mcp::safety::RETENTION_SECONDS,1));
-    assert_eq!(preview["recovery"]["expires_at"],mg::expires_at(stored.2).unwrap());drop(safety);
+    let reservations:Vec<(String,i64)>=safety.prepare("SELECT point,too_old FROM preview_points").unwrap().query_map([],|r|Ok((r.get(0)?,r.get(1)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+    assert_eq!(reservations.len(),1);assert_eq!(reservations[0].0,point);
+    assert!(mg::expires_at(reservations[0].1).unwrap().as_str()>=provisional_deadline);
+    assert!(reservations[0].1<=preview_finished+mg::PLAN_SECONDS);
+    assert!(stored.2>reservations[0].1);drop(safety);
     assert_eq!(f.service.temp.used(),0);
     let c=crate::collection::schema::open(&f.path,false).unwrap();assert_eq!(c.query_row("SELECT count(*) FROM notes",[],|r|r.get::<_,i64>(0)).unwrap(),1);drop(c);
     let args=json!({"plan_id":preview["plan_id"],"request_id":"generated-delete-and-recover"});
-    let receipt=f.call("apply_changes",args.clone()).await.ok().unwrap();assert_eq!(receipt["committed"],true);assert_eq!(receipt["recovery"],preview["recovery"]);
+    let apply_started=crate::accounts::now();
+    let receipt=f.call("apply_changes",args.clone()).await.ok().unwrap();assert_eq!(receipt["committed"],true);assert_eq!(receipt["backup_retained"],true);
+    let safety=rusqlite::Connection::open(&safety_path).unwrap();
+    let retained:(i64,i64)=safety.query_row("SELECT expires,(SELECT count(*) FROM media WHERE point=?1) FROM points WHERE id=?1",[&point],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+    assert!(retained.0>=stored.2);assert!(retained.0>=apply_started+mcp::safety::RETENTION_SECONDS);assert_eq!(retained.1,1);
+    assert_eq!(safety.query_row("SELECT count(*) FROM preview_points",[],|r|r.get::<_,i64>(0)).unwrap(),0);drop(safety);
+    // Promotion changes only the deadline and removes the provisional marker.
+    let mut recovery=preview["recovery"].clone();
+    recovery.as_object_mut().unwrap().remove("retention_starts_at");
+    recovery["expires_at"]=json!(mg::expires_at(retained.0).unwrap());
+    assert_eq!(receipt["recovery"],recovery);
     assert_eq!(f.call("apply_changes",args).await.ok().unwrap(),receipt);
+    assert_eq!(f.call("get_operation",json!({"operation_id":receipt["operation_id"]})).await.ok().unwrap(),receipt);
     let c=crate::collection::schema::open(&f.path,false).unwrap();
     assert_eq!(c.query_row("SELECT count(*) FROM notes",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     assert_eq!(c.query_row("SELECT count(*) FROM cards",[],|r|r.get::<_,i64>(0)).unwrap(),0);
