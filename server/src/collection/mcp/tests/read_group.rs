@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use serde_json::{Value,json};
+fn call(f:&Fixture,name:&str,args:Value)->Result<Value> {f.backend.read_tool(&f.path,&f.access,name,args)}
+
+#[test]
+fn real_inspection_orders_siblings_keeps_template_text_inert_and_binds_revisions() {
+    let f=Fixture::new();let first=f.create("front",vec!["Canonical::Child".into()],9007199254740993).unwrap();
+    let changed=f.edit(&first.note_id,&first.revision,&[("Back","back"),("Reverse","yes")]).unwrap();
+    let mut filtered=meguri_model::proto::deck::FilteredDeck::default();filtered.reschedule=true;
+    f.db.execute("INSERT INTO decks VALUES(2,'Filtered',0,0,?1,?2)",params![ProtoBlob::new(DeckCommon::default()).to_bytes().into_owned(),ProtoBlob::new(DeckKindMessage::new(DeckKind::Filtered(filtered))).to_bytes().into_owned()]).unwrap();
+    f.db.execute("UPDATE cards SET did=2,odid=1,type=2,queue=-1,due=125,ivl=7,reps=8,lapses=2,flags=13,data='{\"s\":2.5,\"d\":4}' WHERE ord=1",[]).unwrap();
+    let ids=f.db.prepare("SELECT id FROM cards ORDER BY id").unwrap().query_map([],|r|r.get::<_,i64>(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+    let result=call(&f,"get_cards",json!({"card_ids":[ids[1].to_string(),"77",ids[0].to_string()]})).unwrap();
+    assert_eq!(result["cards"][0]["card_id"],ids[1].to_string());assert_eq!(result["missing_card_ids"],json!(["77"]));
+    assert_eq!(result["cards"][0]["home_deck_id"],"1");assert_eq!(result["cards"][0]["current_deck_id"],"2");
+    assert_eq!(result["cards"][0]["flag"],5);assert_eq!(result["cards"][0]["memory_state"],json!({"stability":2.5,"difficulty":4.0}));
+    assert_eq!(result["cards"][0]["due"],json!({"value":125,"unit":"collection_day"}));
+    let home=call(&f,"search_cards",json!({"home_deck_id":"1","template_ordinal":1,"tag":"canonical::child","flag":5})).unwrap();
+    assert_eq!(home["cards"].as_array().unwrap().len(),1);assert_eq!(home["cards"][0]["card_id"],ids[1].to_string());
+    let before=call(&f,"get_note_type",json!({"note_type_id":"10"})).unwrap();
+    let config=ProtoBlob::new(TemplateConfig {q_format:"<script>opaque()</script>{{Front}}".into(),a_format:"{{Back}}".into(),..Default::default()}).to_bytes().into_owned();
+    f.db.execute("UPDATE templates SET config=?1 WHERE ntid=10 AND ord=0",[config]).unwrap();
+    let after=call(&f,"get_note_type",json!({"note_type_id":"10"})).unwrap();
+    assert_ne!(before["revision"],after["revision"]);assert_eq!(after["templates"][0]["front"],"<script>opaque()</script>{{Front}}");
+    assert_eq!(after["fields"][0]["name"],"Front");assert_eq!(after["note_count"],1);assert_eq!(after["card_count"],2);
+    let cards=call(&f,"get_cards",json!({"card_ids":[ids[1].to_string()]})).unwrap();assert_ne!(cards["cards"][0]["revision"],result["cards"][0]["revision"]);
+    assert_eq!(f.exact(&first.note_id).revision,changed.revision); // existing M5 revision behavior stays intact
+}
+
+#[test]
+fn read_inputs_reject_wrong_types_duplicates_nulls_unknowns_and_overflow_before_admission() {
+    let f=Fixture::new();
+    for args in [json!({"card_ids":[1]}),json!({"card_ids":["1","1"]}),json!({"card_ids":[]}),json!({"card_ids":["01"]}),
+        json!({"card_ids":["9223372036854775808"]}),json!({"card_ids":["1"],"account":"other"}),json!({"card_ids":null})] {
+        assert_eq!(call(&f,"get_cards",args).unwrap_err().code,"invalid_input");
+    }
+    for args in [json!({"include_descendants":true}),json!({"limit":1.0}),json!({"flag":"1"}),json!({"due_min":9,"due_max":1}),json!({"limit":51}),json!({"query":null})] {
+        assert_eq!(call(&f,"search_cards",args).unwrap_err().code,"invalid_input");
+    }
+    for raw in [br#"{"card_ids":["1"],"card_ids":["2"]}"#.as_slice(),br#"{"notes":[{"fields":{"Front":"a","Front":"b"}}]}"#] {
+        assert_eq!(Backend::parse_read(raw).unwrap_err().code,"invalid_input");
+    }
+    assert_eq!(f.access.admissions.get(),0);
+}
+
+#[test]
+fn sparse_card_paging_progresses_and_cursors_bind_tool_filters_limit_and_publication() {
+    let mut f=Fixture::new();f.create("generated",vec![],1000).unwrap();
+    f.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(1001) UNION ALL SELECT id+1 FROM n WHERE id<1201)
+        INSERT INTO cards SELECT n.id,c.nid,c.did,c.ord,c.mod,c.usn,c.type,c.queue,c.due,c.ivl,c.factor,c.reps,c.lapses,c.left,c.odue,c.odid,CASE WHEN n.id=1201 THEN 7 ELSE 0 END,c.data FROM n CROSS JOIN cards c WHERE c.id=1000").unwrap();
+    let first=call(&f,"search_cards",json!({"flag":7,"limit":1})).unwrap();
+    assert_eq!(first["cards"],json!([]));assert_eq!(first["scan_incomplete"],true);
+    let cursor=first["next_cursor"].as_str().unwrap();
+    let second=call(&f,"search_cards",json!({"flag":7,"limit":1,"cursor":cursor})).unwrap();
+    assert_eq!(second["cards"][0]["card_id"],"1201");assert!(second["next_cursor"].is_null());
+    assert_eq!(call(&f,"search_cards",json!({"flag":6,"limit":1,"cursor":cursor})).unwrap_err().code,"invalid_input");
+    assert_eq!(call(&f,"search_cards",json!({"flag":7,"limit":2,"cursor":cursor})).unwrap_err().code,"invalid_input");
+    assert_eq!(call(&f,"export_notes",json!({"cursor":cursor})).unwrap_err().code,"invalid_input");
+    f.access.context.publication="replacement".into();
+    assert_eq!(call(&f,"search_cards",json!({"flag":7,"limit":1,"cursor":cursor})).unwrap_err().code,"conflict");
+}
+
+#[test]
+fn proposals_and_duplicate_groups_are_real_read_only_and_refuse_incomplete_scopes() {
+    let f=Fixture::new();let a=f.create("&lt;b&gt;Cat",vec![],1000).unwrap();
+    f.create("<b>Σ</b>   sample",vec![],2000).unwrap();f.create("ς sample",vec![],3000).unwrap();
+    let stamp=f.stamp();let counter=write::config(&f.db,"nextPos").unwrap();
+    let validated=call(&f,"validate_notes",json!({"notes":[{"deck_id":"1","note_type_id":"10","fields":{"Front":"&lt;b&gt;Cat","Back":"answer","Reverse":"yes"},"tags":["New::Tag"]}]})).unwrap();
+    assert_eq!(validated["notes"][0]["duplicate_note_ids"],json!([a.note_id]));
+    assert_eq!(validated["notes"][0]["generated_template_ordinals"],json!([0,1]));
+    assert_eq!(f.stamp(),stamp);assert_eq!(write::config(&f.db,"nextPos").unwrap(),counter);
+    assert_eq!(f.db.query_row::<i64,_,_>("SELECT count(*) FROM tags WHERE tag='New::Tag'",[],|r|r.get(0)).unwrap(),0);
+    let groups=call(&f,"find_duplicates",json!({"field":"Front"})).unwrap();
+    assert_eq!(groups["groups"].as_array().unwrap().len(),1);assert_eq!(groups["groups"][0]["note_ids"],json!(["2000","3000"]));
+    f.db.execute("UPDATE notes SET csum=0 WHERE id=1000",[]).unwrap();
+    let checked=call(&f,"validate_notes",json!({"notes":[{"deck_id":"1","note_type_id":"10","fields":{"Front":"&lt;b&gt;Cat"}}]})).unwrap();
+    assert_eq!(checked["notes"][0]["duplicate_note_ids"],json!([]));
+    f.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(5000) UNION ALL SELECT id+1 FROM n WHERE id<5200) INSERT INTO notes SELECT n.id,guid,mid,mod,usn,tags,flds,sfld,csum,flags,data FROM n CROSS JOIN notes WHERE notes.id=1000").unwrap();
+    assert_eq!(call(&f,"find_duplicates",json!({"field":"Front"})).unwrap_err().code,"result_too_large");
+}
+
+#[test]
+fn tags_options_exports_and_final_authority_checks_have_no_write_effects() {
+    let f=Fixture::new();let first=f.create("front",vec!["Canonical::Child".into()],1000).unwrap();
+    f.db.execute("INSERT INTO tags VALUES('Unused',0,0,NULL)",[]).unwrap();let stamp=f.stamp();
+    let first_page=call(&f,"list_tags",json!({"limit":1})).unwrap();assert_eq!(first_page["tags"][0]["parent_name"],"Canonical");assert_eq!(first_page["tags"][0]["note_count"],1);
+    let next=call(&f,"list_tags",json!({"limit":1,"cursor":first_page["next_cursor"]})).unwrap();assert_eq!(next["tags"][0]["name"],"Unused");assert_eq!(next["tags"][0]["note_count"],0);
+    let presets=call(&f,"list_presets",json!({})).unwrap();assert_eq!(presets["presets"][0]["deck_count"],1);
+    assert_eq!(presets["presets"][0]["settings"]["initial_ease"],2.5);
+    let options=call(&f,"get_deck_options",json!({"deck_id":"1"})).unwrap();assert_eq!(options["values"]["initial_ease"]["source"],"default");
+    let exported=call(&f,"export_notes",json!({"note_type_id":"10"})).unwrap();assert_eq!(exported["notes"][0]["note_id"],first.note_id);
+    let prefs=call(&f,"get_scheduling_preferences",json!({})).unwrap();assert_eq!(prefs["settings"]["rollover"]["value"],4);assert_eq!(prefs["settings"]["rollover"]["source"],"default");
+    f.access.fail.set(true);assert_eq!(call(&f,"get_deck",json!({"deck_id":"1"})).unwrap_err().code,"permission_denied");
+    assert_eq!(f.stamp(),stamp);
+}
+
+#[test]
+fn name_cursors_hide_long_escaped_names_and_keep_empty_registry_names() {
+    use base64::{Engine as _,engine::general_purpose::URL_SAFE_NO_PAD};
+    let f=Fixture::new();let long="\"\\".repeat(512);
+    for tag in ["",long.as_str(),"z"] {f.db.execute("INSERT INTO tags VALUES(?1,0,0,NULL)",[tag]).unwrap();}
+    let first=call(&f,"list_tags",json!({"limit":1})).unwrap();assert_eq!(first["tags"][0]["name"],"");
+    let second=call(&f,"list_tags",json!({"limit":1,"cursor":first["next_cursor"]})).unwrap();
+    assert_eq!(second["tags"][0]["name"],long);
+    let token=second["next_cursor"].as_str().unwrap();assert!(token.len()<=TOKEN_RESERVE);
+    let payload:Value=serde_json::from_slice(&URL_SAFE_NO_PAD.decode(token.split_once('.').unwrap().0).unwrap()).unwrap();
+    assert_ne!(payload["after"],long);assert_eq!(payload["after"].as_str().unwrap().len(),43);
+    let last=call(&f,"list_tags",json!({"limit":1,"cursor":token})).unwrap();assert_eq!(last["tags"][0]["name"],"z");assert!(last["next_cursor"].is_null());
+}
+
+#[test]
+fn tag_counts_reject_non_text_and_bound_even_empty_note_rows() {
+    let f=Fixture::new();f.create("generated",vec!["tag".into()],1000).unwrap();
+    f.db.execute("UPDATE notes SET tags=x'00'",[]).unwrap();
+    assert_eq!(call(&f,"list_tags",json!({})).unwrap_err().code,"unsupported_collection");
+    f.db.execute_batch("ALTER TABLE notes RENAME TO generated_notes; CREATE TABLE notes AS SELECT * FROM generated_notes; UPDATE notes SET tags=NULL").unwrap();
+    assert_eq!(call(&f,"list_tags",json!({})).unwrap_err().code,"unsupported_collection");
+    f.db.execute("UPDATE notes SET tags=''",[]).unwrap();
+    f.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(2000) UNION ALL SELECT id+1 FROM n WHERE id<67536)
+        INSERT INTO notes SELECT n.id,guid,mid,mod,usn,'',flds,sfld,csum,flags,data FROM n CROSS JOIN generated_notes").unwrap();
+    assert_eq!(call(&f,"list_tags",json!({})).unwrap_err().code,"result_too_large");
+}
+
+#[test]
+fn preset_usage_accepts_more_than_two_hundred_small_decks_but_shares_byte_budget() {
+    let f=Fixture::new();
+    f.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(2) UNION ALL SELECT id+1 FROM n WHERE id<251)
+        INSERT INTO decks SELECT n.id,'Generated '||n.id,mtime_secs,usn,common,kind FROM n CROSS JOIN decks WHERE decks.id=1").unwrap();
+    assert_eq!(call(&f,"list_presets",json!({})).unwrap()["presets"][0]["deck_count"],251);
+    let kind=ProtoBlob::new(DeckKindMessage::new(DeckKind::Normal(NormalDeck {config_id:1,description:"x".repeat(400_000),..Default::default()}))).to_bytes().into_owned();
+    f.db.execute("UPDATE decks SET kind=?1 WHERE id<8",[kind]).unwrap();
+    assert_eq!(call(&f,"list_presets",json!({})).unwrap_err().code,"result_too_large");
+}
+
+#[test]
+fn non_finite_unbounded_settings_are_refused_and_clamped_sources_are_explicit() {
+    let f=Fixture::new();
+    for which in 0..5 {
+        let mut p=DeckConfigMessage::builtin_defaults();
+        match which {0=>p.learn_steps=vec![f32::NAN],1=>p.relearn_steps=vec![f32::INFINITY],
+            2=>p.easy_days_percentages=vec![f32::NEG_INFINITY],3=>p.seconds_to_show_question=f32::NAN,
+            _=>p.set_fsrs_params_6(vec![f32::INFINITY])}
+        f.db.execute("UPDATE deck_config SET config=?1",[ProtoBlob::new(p).to_bytes().into_owned()]).unwrap();
+        assert_eq!(call(&f,"list_presets",json!({})).unwrap_err().code,"unsupported_collection");
+    }
+    let mut p=DeckConfigMessage::builtin_defaults();p.initial_ease=f32::NAN;p.review_order=99;
+    f.db.execute("UPDATE deck_config SET config=?1",[ProtoBlob::new(p).to_bytes().into_owned()]).unwrap();
+    let values=call(&f,"get_deck_options",json!({"deck_id":"1"})).unwrap()["values"].clone();
+    assert_eq!(values["initial_ease"]["value"],2.5);assert_eq!(values["initial_ease"]["source"],"default");
+    assert_eq!(values["review_order"]["value"],0);assert_eq!(values["review_order"]["source"],"default");
+    let kind=ProtoBlob::new(DeckKindMessage::new(DeckKind::Normal(NormalDeck {config_id:1,desired_retention:Some(f32::INFINITY),..Default::default()}))).to_bytes().into_owned();
+    f.db.execute("UPDATE decks SET kind=?1",[kind]).unwrap();
+    assert_eq!(call(&f,"get_deck_options",json!({"deck_id":"1"})).unwrap_err().code,"unsupported_collection");
+}
+
+#[test]
+fn scheduling_preferences_use_blob_shapes_clock_ranges_and_full_config_cap() {
+    let f=Fixture::new();
+    for (key,value) in [("rollover","255"),("creationOffset","1440"),("localOffset","-1440"),("collapseTime"," 1201 ")] {
+        f.db.execute("INSERT INTO config VALUES(?1,0,0,?2)",params![key,value.as_bytes()]).unwrap();
+    }
+    let settings=call(&f,"get_scheduling_preferences",json!({})).unwrap()["settings"].clone();
+    assert_eq!(settings["rollover"],json!({"value":23,"source":"clamped"}));
+    assert_eq!(settings["creationOffset"]["value"],Value::Null);assert_eq!(settings["localOffset"]["value"],0);
+    f.db.execute("UPDATE config SET val='23' WHERE key='rollover'",[]).unwrap();
+    let padded=format!("{}1202", " ".repeat(2048));
+    f.db.execute("UPDATE config SET val=?1 WHERE key='collapseTime'",[padded.as_bytes()]).unwrap();
+    let settings=call(&f,"get_scheduling_preferences",json!({})).unwrap()["settings"].clone();
+    assert_eq!(settings["rollover"],json!({"value":4,"source":"default"}));assert_eq!(settings["collapseTime"]["value"],1202);
+    f.db.execute_batch("ALTER TABLE config RENAME TO generated_config; CREATE TABLE config AS SELECT * FROM generated_config; UPDATE config SET val=NULL WHERE key='rollover'").unwrap();
+    assert_eq!(call(&f,"get_scheduling_preferences",json!({})).unwrap()["settings"]["rollover"]["value"],4);
+}
+
+#[test]
+fn deck_option_fallback_reports_distinct_editor_and_scheduling_defaults() {
+    let f=Fixture::new();let mut p=DeckConfigMessage::builtin_defaults();p.initial_ease=3.0;
+    f.db.execute("UPDATE deck_config SET config=?1",[ProtoBlob::new(p).to_bytes().into_owned()]).unwrap();
+    let normal=NormalDeck {config_id:999,..Default::default()};
+    f.db.execute("UPDATE decks SET kind=?1",[ProtoBlob::new(DeckKindMessage::new(DeckKind::Normal(normal))).to_bytes().into_owned()]).unwrap();
+    let fallback=call(&f,"get_deck_options",json!({"deck_id":"1"})).unwrap();
+    assert_eq!(fallback["effective_preset_id"],"1");assert_eq!(fallback["values"]["initial_ease"]["source"],"fallback_preset");
+    assert_eq!(fallback["values"]["initial_ease"]["value"],3.0);assert_eq!(fallback["scheduling_values"]["initial_ease"]["value"],2.5);
+    f.db.execute("DELETE FROM deck_config",[]).unwrap();
+    let defaults=call(&f,"get_deck_options",json!({"deck_id":"1"})).unwrap();
+    assert!(defaults["effective_preset_id"].is_null());assert_eq!(defaults["values"]["initial_ease"]["source"],"builtin_default");
+    let filtered=ProtoBlob::new(DeckKindMessage::new(DeckKind::Filtered(Default::default()))).to_bytes().into_owned();
+    f.db.execute("UPDATE decks SET kind=?1",[filtered]).unwrap();
+    assert_eq!(call(&f,"get_deck_options",json!({"deck_id":"1"})).unwrap_err().code,"invalid_input");
+}
+
+#[test]
+fn card_storage_tolerances_preserve_raw_revision_and_filtered_units() {
+    let f=Fixture::new();f.create("generated",vec![],1000).unwrap();
+    f.db.execute("UPDATE cards SET type=258,queue=258,due=4.5,odue='unreadable',ivl=7.5,mod=1.5,data=x'00'",[]).unwrap();
+    let first=call(&f,"get_cards",json!({"card_ids":["1000"]})).unwrap()["cards"][0].clone();
+    assert_eq!(first["due"],json!({"value":0,"unit":"collection_day"}));assert_eq!(first["interval"],7);
+    assert!(first["memory_state"].is_null());assert_eq!(first["original_due"]["value"],0);
+    f.db.execute("UPDATE cards SET ivl=7.9,did=2,odid=1,due=-5,odue=120",[]).unwrap();
+    let second=call(&f,"get_cards",json!({"card_ids":["1000"]})).unwrap()["cards"][0].clone();
+    assert_ne!(first["revision"],second["revision"]);assert_eq!(second["due"]["unit"],"filtered_position");
+    assert_eq!(second["original_due"],json!({"value":120,"unit":"collection_day"}));
+    let template=ProtoBlob::new(TemplateConfig {target_deck_id:-5,..Default::default()}).to_bytes().into_owned();
+    f.db.execute("UPDATE templates SET config=?1 WHERE ord=0",[template]).unwrap();
+    assert!(call(&f,"get_note_type",json!({"note_type_id":"10"})).unwrap()["templates"][0]["options"]["target_deck_id"].is_null());
+}
+
+#[test]
+fn cheap_card_filters_skip_unneeded_layouts_and_normalized_defaults_keep_cursors() {
+    let f=Fixture::new();f.create("generated",vec![],1000).unwrap();
+    f.db.execute("UPDATE templates SET config=x'ff'",[]).unwrap();
+    let result=call(&f,"search_cards",json!({"flag":7})).unwrap();assert_eq!(result["cards"],json!([]));
+    let g=Fixture::new();g.create("generated",vec!["e\u{301}".into()],1000).unwrap();
+    g.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(1001) UNION ALL SELECT id+1 FROM n WHERE id<1021)
+        INSERT INTO cards SELECT n.id,c.nid,c.did,c.ord,c.mod,c.usn,c.type,c.queue,c.due,c.ivl,c.factor,c.reps,c.lapses,c.left,c.odue,c.odid,c.flags,c.data FROM n CROSS JOIN cards c WHERE c.id=1000").unwrap();
+    let first=call(&g,"search_cards",json!({"tag":"e\u{301}"})).unwrap();assert_eq!(first["cards"].as_array().unwrap().len(),20);
+    let second=call(&g,"search_cards",json!({"tag":"é","limit":20,"include_descendants":false,"cursor":first["next_cursor"]})).unwrap();
+    assert_eq!(second["cards"].as_array().unwrap().len(),2);
+    for args in [json!({"query":""}),json!({"tag":""}),json!({"cursor":"x".repeat(2049)})] {
+        assert_eq!(call(&g,"search_cards",args).unwrap_err().code,"invalid_input");
+    }
+    assert_eq!(input::id("01").unwrap_err().code,"invalid_input");
+}
+
+#[test]
+fn work_stop_is_incomplete_but_full_pages_and_result_fit_stops_are_not() {
+    let f=Fixture::new();f.create("generated",vec![],1000).unwrap();
+    let config=ProtoBlob::new(NotetypeConfig {css:"x".repeat(120_000),..Default::default()}).to_bytes().into_owned();
+    f.db.execute("UPDATE notetypes SET config=?1",[config]).unwrap();
+    f.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(1001) UNION ALL SELECT id+1 FROM n WHERE id<1049)
+        INSERT INTO cards SELECT n.id,c.nid,c.did,c.ord,c.mod,c.usn,c.type,c.queue,c.due,c.ivl,c.factor,c.reps,c.lapses,c.left,c.odue,c.odid,c.flags,c.data FROM n CROSS JOIN cards c WHERE c.id=1000").unwrap();
+    let page=call(&f,"search_cards",json!({"limit":50})).unwrap();
+    assert_eq!(page["scan_incomplete"],true);assert!(page["cards"].as_array().unwrap().len()<50);assert!(page["next_cursor"].is_string());
+    let full=call(&f,"search_cards",json!({"limit":1})).unwrap();assert!(full.get("scan_incomplete").is_none());
+    f.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(2000) UNION ALL SELECT id+1 FROM n WHERE id<2049)
+        INSERT INTO notes SELECT n.id,guid,mid,mod,usn,tags,flds,sfld,csum,flags,data FROM n CROSS JOIN notes WHERE notes.id=1000").unwrap();
+    let export=call(&f,"export_notes",json!({"limit":50})).unwrap();assert_eq!(export["scan_incomplete"],true);
+    let h=Fixture::new();h.create("generated",vec![],1000).unwrap();
+    h.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(1001) UNION ALL SELECT id+1 FROM n WHERE id<1200)
+        INSERT INTO cards SELECT n.id,c.nid,c.did,c.ord,c.mod,c.usn,c.type,c.queue,c.due,c.ivl,c.factor,c.reps,c.lapses,c.left,c.odue,c.odid,CASE WHEN n.id=1199 THEN 7 ELSE 0 END,c.data FROM n CROSS JOIN cards c WHERE c.id=1000").unwrap();
+    let full=call(&h,"search_cards",json!({"flag":7,"limit":1})).unwrap();assert_eq!(full["cards"][0]["card_id"],"1199");
+    assert!(full["next_cursor"].is_string());assert!(full.get("scan_incomplete").is_none());
+    let g=Fixture::new();g.create("generated",vec![],1000).unwrap();
+    g.db.execute("UPDATE notes SET flds=?1",[format!("{}\u{1f}\u{1f}","x".repeat(110_000))]).unwrap();
+    g.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(2000) UNION ALL SELECT id+1 FROM n WHERE id<2005)
+        INSERT INTO notes SELECT n.id,guid,mid,mod,usn,tags,flds,sfld,csum,flags,data FROM n CROSS JOIN notes WHERE notes.id=1000").unwrap();
+    let page=call(&g,"export_notes",json!({"limit":50})).unwrap();
+    assert!(page.get("scan_incomplete").is_none());assert!(page["next_cursor"].is_string());
+    let next=call(&g,"export_notes",json!({"limit":50,"cursor":page["next_cursor"]})).unwrap();
+    let seen=page["notes"].as_array().unwrap().len()+next["notes"].as_array().unwrap().len();assert_eq!(seen,7);
+}
+
+#[test]
+fn proposal_missing_types_blob_config_and_batch_duplicate_work_are_checked() {
+    let f=Fixture::new();
+    let proposal=json!({"deck_id":"1","note_type_id":"10","fields":{"Front":"e\u{301}"}});
+    let mut missing=proposal.clone();missing["note_type_id"]=json!("99");
+    assert_eq!(call(&f,"validate_notes",json!({"notes":[missing]})).unwrap_err().code,"not_found");
+    let original=f.create("é",vec![],1000).unwrap();
+    f.db.execute("INSERT INTO config VALUES('normalize_note_text',0,0,'false')",[]).unwrap();
+    assert_eq!(call(&f,"validate_notes",json!({"notes":[proposal.clone()]})).unwrap()["notes"][0]["duplicate_note_ids"],json!([original.note_id]));
+    f.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(2000) UNION ALL SELECT id+1 FROM n WHERE id<2010)
+        INSERT INTO notes SELECT n.id,guid,mid,mod,usn,tags,flds,sfld,csum,flags,data FROM n CROSS JOIN notes WHERE notes.id=1000").unwrap();
+    assert_eq!(call(&f,"validate_notes",json!({"notes":vec![proposal;20]})).unwrap_err().code,"result_too_large");
+}
+
+#[test]
+fn duplicate_name_paging_caches_large_layouts_and_object_reads_ignore_extra_columns() {
+    let f=Fixture::new();
+    for id in 1000..1020 {f.create(if id<1010 {"a"}else{"b"},vec![],id).unwrap();}
+    let config=ProtoBlob::new(NotetypeConfig {css:"x".repeat(150_000),..Default::default()}).to_bytes().into_owned();
+    f.db.execute("UPDATE notetypes SET config=?1",[config]).unwrap();
+    let first=call(&f,"find_duplicates",json!({"field":"Front","limit":1})).unwrap();
+    let second=call(&f,"find_duplicates",json!({"field":"Front","limit":1,"cursor":first["next_cursor"]})).unwrap();
+    assert_ne!(first["groups"][0]["key"],second["groups"][0]["key"]);assert_eq!(second["groups"][0]["note_ids"].as_array().unwrap().len(),10);
+    let before=call(&f,"get_deck",json!({"deck_id":"1"})).unwrap();
+    f.db.execute_batch("ALTER TABLE decks ADD COLUMN extra BLOB; UPDATE decks SET extra=zeroblob(1048576)").unwrap();
+    assert_eq!(call(&f,"get_deck",json!({"deck_id":"1"})).unwrap(),before);
+}
+
+#[test]
+fn capability_discovery_needs_live_authority_but_no_sqlite_collection() {
+    let f=Fixture::new();let path=f.path.with_file_name("absent.anki2");
+    let value=f.backend.read_tool(&path,&f.access,"get_capabilities",json!({})).unwrap();
+    assert!(value["tools"].as_array().unwrap().iter().all(|t|t["input_schema"].is_object()));
+    f.access.fail.set(true);
+    assert_eq!(f.backend.read_tool(&path,&f.access,"get_capabilities",json!({})).unwrap_err().code,"permission_denied");
+    assert!(!path.exists());
+}
+
+
+#[test]
+fn first_large_card_and_note_fail_instead_of_returning_a_nonprogressing_cursor() {
+    let f=Fixture::new();f.create("generated",vec![],1000).unwrap();
+    // Each provisional card charge fits, and the combined dependency work
+    // fits 2 MiB. The old double charge stopped before examining this first
+    // card, concealing the oversized note and returning the same cursor.
+    f.db.execute("UPDATE cards SET data=?1",[" ".repeat(400_000)]).unwrap();
+    f.db.execute("UPDATE notes SET data=?1",["x".repeat(1_500_000)]).unwrap();
+    assert_eq!(call(&f,"search_cards",json!({})).unwrap_err().code,"result_too_large");
+    // Even larger dependencies must fail before loading note/layout content.
+    f.db.execute("UPDATE notes SET data=?1",["x".repeat(MAX_PAGE_WORK_BYTES)]).unwrap();
+    assert_eq!(call(&f,"search_cards",json!({})).unwrap_err().code,"result_too_large");
+}
+
+#[test]
+fn integrity_reads_use_the_registry_strict_inputs_and_live_final_authority() {
+    let f=Fixture::new();f.create("generated",vec![],1000).unwrap();
+    let draft=json!({"draft":{"name":"Generated validation draft","kind":"normal",
+        "fields":["Front","Back"],"sort_field":0,
+        "templates":[{"name":"Generated card","front":"{{Front}}","back":"{{Back}}"}]}});
+    let names=Backend::read_descriptors().into_iter().map(|(name,_,_)|name).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(names.len(),21);
+    for name in ["check_collection","validate_note_type"] {assert!(names.contains(name));}
+    for (name,args) in [("check_collection",json!({"limit":null})),("check_collection",json!({"limit":1.0})),
+        ("check_collection",json!({"account":"other"})),("validate_note_type",json!({"draft":null}))] {
+        assert_eq!(call(&f,name,args).unwrap_err().code,"invalid_input");
+    }
+    let mut bad=draft.clone();bad["draft"]["templates"][0]["unknown"]=json!(true);
+    assert_eq!(call(&f,"validate_note_type",bad).unwrap_err().code,"invalid_input");
+    assert_eq!(f.access.admissions.get(),1); // only the fixture's create
+    assert!(Backend::parse_read(br#"{"draft":{"fields":["A"],"fields":["B"]}}"#).is_err());
+    let stamp=f.stamp();let checks=f.access.checks.get();
+    assert_eq!(call(&f,"check_collection",json!({})).unwrap()["findings"],json!([]));
+    assert_eq!(call(&f,"validate_note_type",draft.clone()).unwrap()["valid"],true);
+    assert_eq!(f.access.checks.get(),checks+2);assert_eq!(f.stamp(),stamp);
+    f.access.fail.set(true);
+    for (name,args) in [("check_collection",json!({})),("validate_note_type",draft)] {
+        assert_eq!(call(&f,name,args).unwrap_err().code,"permission_denied");
+    }
+    assert_eq!(f.stamp(),stamp);
+}

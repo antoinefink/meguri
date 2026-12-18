@@ -48,6 +48,7 @@ pub fn access(name: &str) -> Option<Access> {
     match name {
         "download_collection" | "search_notes" | "list_decks_and_note_types" => Some(Access::Read),
         "create_note" | "edit_note" | "prepare_media_upload" => Some(Access::Write),
+        _ if crate::collection::mcp::Backend::read_descriptors().iter().any(|(n,_,_)|*n==name) => Some(Access::Read),
         _ => None,
     }
 }
@@ -148,5 +149,7 @@ pub fn descriptors() -> Vec<Value> {
         d["annotations"]["readOnlyHint"]=json!(!crate::collection::mcp::management::writes(name));
         d
     }));
+    tools.extend(crate::collection::mcp::Backend::read_descriptors().into_iter()
+        .map(|(name,description,schema)|descriptor(name,description,schema,Access::Read)));
     tools
 }

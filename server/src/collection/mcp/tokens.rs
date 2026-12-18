@@ -25,7 +25,8 @@ impl Backend {
     pub(crate) fn page_token(&self, context: &Context, tool: &str, shape: &str, kind: u8, after: i64) -> Result<String> {
         let payload = serde_json::to_vec(&Page { context: context.clone(), tool:tool.into(), shape:shape.into(), kind, after })
             .map_err(|_| unsupported())?;
-        Ok(format!("{}.{}", URL_SAFE_NO_PAD.encode(&payload), URL_SAFE_NO_PAD.encode(self.mac(b"mcp-page-v1", &payload))))
+        let token=format!("{}.{}", URL_SAFE_NO_PAD.encode(&payload), URL_SAFE_NO_PAD.encode(self.mac(b"mcp-page-v1", &payload)));
+        if token.len()>TOKEN_RESERVE {return Err(too_large());} Ok(token)
     }
     pub(crate) fn page(&self, token: Option<&str>, context: &Context, tool: &str, shape: &str) -> Result<Option<Page>> {
         let Some(token) = token else { return Ok(None); };
@@ -56,4 +57,32 @@ pub(super) fn hash_value(hash: &mut Sha256, v: rusqlite::types::ValueRef<'_>) {
         Real(f) => (2,f.to_bits().to_le_bytes().to_vec()), Text(t) => (3,t.to_vec()), Blob(b) => (4,b.to_vec()),
     };
     hash.update([kind]); hash.update((bytes.len() as u64).to_le_bytes()); hash.update(bytes);
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NamePage { context: Context, tool: String, shape: String, after: String }
+impl Backend {
+    // The cursor contains only a keyed binding to the unique name. Resolve it
+    // against the server's bounded registry/scope; no collection text is sent.
+    pub(super) fn name_binding(&self,context:&Context,tool:&str,shape:&str,name:&str)->Result<String> {
+        let payload=serde_json::to_vec(&(context,tool,shape,name)).map_err(|_|unsupported())?;
+        Ok(URL_SAFE_NO_PAD.encode(self.mac(b"mcp-name-binding-v1",&payload)))
+    }
+    pub(super) fn name_page_token(&self, context:&Context, tool:&str, shape:&str, after:&str)->Result<String> {
+        let payload=serde_json::to_vec(&NamePage {context:context.clone(),tool:tool.into(),shape:shape.into(),after:self.name_binding(context,tool,shape,after)?}).map_err(|_|unsupported())?;
+        let token=format!("{}.{}",URL_SAFE_NO_PAD.encode(&payload),URL_SAFE_NO_PAD.encode(self.mac(b"mcp-name-page-v1",&payload)));
+        if token.len()>TOKEN_RESERVE {return Err(too_large());} Ok(token)
+    }
+    pub(super) fn name_page(&self, token:Option<&str>, context:&Context, tool:&str, shape:&str)->Result<Option<String>> {
+        let Some(token)=token else {return Ok(None);};
+        if token.len()>TOKEN_RESERVE {return Err(invalid());}
+        let (body,signature)=token.split_once('.').ok_or_else(invalid)?;
+        let payload=URL_SAFE_NO_PAD.decode(body).map_err(|_|invalid())?;
+        let signature=URL_SAFE_NO_PAD.decode(signature).map_err(|_|invalid())?;
+        if !crypto::same_digest(&self.mac(b"mcp-name-page-v1",&payload),&signature) {return Err(invalid());}
+        let page:NamePage=serde_json::from_slice(&payload).map_err(|_|invalid())?;
+        if page.context!=*context {return Err(conflict());}
+        if page.tool!=tool || page.shape!=shape {return Err(invalid());} Ok(Some(page.after))
+    }
 }

@@ -139,7 +139,7 @@ fn cloze_ordinals(text: &str) -> BTreeSet<u16> {
     }
     result
 }
-fn required(nt: &Notetype, fields: &str, tags: &str) -> BTreeSet<u16> {
+pub(super) fn required(nt: &Notetype, fields: &str, tags: &str) -> BTreeSet<u16> {
     if nt.config.kind==1 { return fields.split('\u{1f}').flat_map(cloze_ordinals).collect(); }
     let mut names:BTreeSet<&str>=nt.fields.iter().zip(fields.split('\u{1f}')).filter(|(_,value)|!empty(value)).map(|(f,_)|f.name.as_str()).collect();
     for special in ["Type","Deck","Subdeck","Card","CardFlag","CardID","Tags"] {

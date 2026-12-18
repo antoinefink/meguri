@@ -36,7 +36,7 @@ pub(super) fn derive_saved_values(stored: &str, sort_field_index: usize) -> Deri
     DerivedNoteValues { fields: stored.to_owned(), sort_field, checksum }
 }
 
-fn comparison_text(field: &str) -> String {
+pub(super) fn comparison_text(field: &str) -> String {
     static MEDIA: LazyLock<Regex> = LazyLock::new(|| Regex::new(
         r#"(?is)<(?:img|audio|video|object|source)\b(?:[^>]|"[^"]+"|'[^']+')+?\b(?:src|data)=(?:"(?P<double>[^"]+?)"[^>]*>|'(?P<single>[^']+?)'[^>]*>|(?P<bare>[^>]+?)(?:>| [^>]*>))"#
     ).expect("neutral media grammar"));

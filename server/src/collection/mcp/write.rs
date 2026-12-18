@@ -9,15 +9,23 @@ use unicase::UniCase;
 pub(super) fn config(c: &Connection, key: &str) -> Result<Option<serde_json::Value>> {
     // Config is typed only for the keys this operation needs. Preserve opaque
     // unrelated entries, and never allocate a large malformed config value.
-    let value: Option<Option<Vec<u8>>> = c.query_row("SELECT CASE WHEN octet_length(val)<=1024 THEN CAST(val AS BLOB) END FROM config WHERE key=?1",[key],|r|r.get(0))
+    let value: Option<Option<Vec<u8>>> = c.query_row("SELECT CASE WHEN typeof(val)='blob' AND octet_length(val)<=524288 THEN val END FROM config WHERE key=?1",[key],|r|r.get(0))
         .optional().map_err(sql_error)?;
     Ok(value.flatten().and_then(|b|serde_json::from_slice(&b).ok()))
 }
 pub(super) fn normalized(c: &Connection, value: &str) -> Result<String> {
+    let normalize=config(c,"normalize_note_text")?.and_then(|v|v.as_bool()).unwrap_or(true);
+    Ok(normalized_text(normalize,value))
+}
+fn normalized_text(normalize: bool, value: &str) -> String {
     let text: String = value.chars().filter(|c|!c.is_ascii_control() || matches!(*c,'\t'|'\n')).collect();
-    Ok(if config(c,"normalize_note_text")?.and_then(|v|v.as_bool()).unwrap_or(true) { text.nfc().collect() } else { text })
+    if normalize { text.nfc().collect() } else { text }
 }
 pub(super) fn patch_fields(c: &Connection, nt: &Notetype, old: Option<&str>, patch: &Fields, references: &[(String, String)]) -> Result<String> {
+    let normalize=config(c,"normalize_note_text")?.and_then(|v|v.as_bool()).unwrap_or(true);
+    patch_fields_normalized(nt,old,patch,references,normalize)
+}
+pub(super) fn patch_fields_normalized(nt: &Notetype, old: Option<&str>, patch: &Fields, references: &[(String,String)], normalize: bool) -> Result<String> {
     if patch.0.len() > MAX_FIELDS || patch.0.keys().any(|name|!nt.fields.iter().any(|f|f.name == *name)) { return Err(invalid()); }
     let mut values = match old {
         Some(old) => old.split('\u{1f}').map(str::to_owned).collect::<Vec<_>>(),
@@ -25,7 +33,7 @@ pub(super) fn patch_fields(c: &Connection, nt: &Notetype, old: Option<&str>, pat
     };
     if values.len() != nt.fields.len() { return Err(unsupported()); }
     for (i,f) in nt.fields.iter().enumerate() {
-        if let Some(value) = patch.0.get(&f.name) { values[i] = normalized(c,value)?; }
+        if let Some(value) = patch.0.get(&f.name) { values[i] = normalized_text(normalize,value); }
     }
     for (field, reference) in references {
         let i = nt.fields.iter().position(|f| f.name == *field).ok_or_else(invalid)?;

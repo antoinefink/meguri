@@ -16,6 +16,9 @@ mod streamed_search;
 #[path = "tests/search_filters.rs"]
 mod search_filters;
 
+#[path = "tests/read_group.rs"]
+mod read_group;
+
 struct Access { context: Context, fail: Cell<bool>, checks: Cell<usize>, admissions: Cell<usize> }
 impl Access {
     fn new() -> Self { Self { context:Context { account:"generated-account".into(),publication:"generated-publication".into() },fail:Cell::new(false),checks:Cell::new(0),admissions:Cell::new(0) } }

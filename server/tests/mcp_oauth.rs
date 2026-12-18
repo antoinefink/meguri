@@ -4,6 +4,8 @@
 #[path = "support/attachment_formats.rs"]
 mod attachment_formats;
 mod support;
+#[path = "support/mcp_read_group.rs"]
+mod read_group;
 use support::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use meguri_sync_server::crypto;
@@ -1382,6 +1384,9 @@ async fn management_http_consent_exchange_refresh_metadata_and_legacy_access_reg
         let tokens:Value=response.json().await.unwrap();
         let expected=match decision {"manage"=>manage_scope,"read_write"=>"collection:read collection:write",_=>"collection:read"};
         assert_eq!(tokens["scope"],expected);
+        let capabilities=note_write_tool(&h,&c,tokens["access_token"].as_str().unwrap(),"get_capabilities",json!({})).await;
+        assert_eq!(capabilities["granted_scopes"],json!(expected.split(' ').collect::<Vec<_>>()));
+        assert!(capabilities["tools"].as_array().unwrap().iter().all(|t|t["input_schema"].is_object()));
         let mut refresh:BTreeMap<String,String>=[("grant_type","refresh_token".into()),("refresh_token",tokens["refresh_token"].as_str().unwrap().into()),("resource",format!("{ORIGIN}/mcp"))]
             .into_iter().map(|(k,v)|(k.into(),v)).collect();
         if decision!="manage" {

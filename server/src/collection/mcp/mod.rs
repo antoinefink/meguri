@@ -15,6 +15,12 @@
 pub(crate) mod browse;
 mod input;
 mod read;
+mod read_registry;
+mod inspect;
+mod history;
+mod integrity;
+#[path = "../../mcp_transport/json.rs"]
+mod read_json;
 mod browse_projection;
 #[cfg(not(target_arch = "wasm32"))]
 mod search_index;
@@ -31,6 +37,8 @@ pub(crate) use search_cache::BuildBoundary;
 pub(crate) mod tokens;
 mod write;
 mod generation;
+#[cfg(meguri_native_server)]
+mod manual;
 #[cfg(meguri_native_server)]
 mod batch;
 #[cfg(meguri_native_server)]
@@ -147,6 +155,10 @@ impl Backend {
         self.transaction_with_deck_budget(path, authority, write, false, |c,_| f(c), before_commit)
     }
     fn transaction_with_deck_budget<A: Authority, T>(&self, path: &Path, authority: &A, write: bool, deck_read: bool,
+        f: impl FnOnce(&Connection, Option<&read::DeckBudget>) -> Result<T>, before_commit: Option<&mut dyn FnMut() -> Result<()>>) -> Result<T> {
+        self.transaction_inner(path, authority, write, deck_read, false, f, before_commit)
+    }
+    fn transaction_inner<A: Authority, T>(&self, path: &Path, authority: &A, write: bool, deck_read: bool, bounded_read: bool,
         f: impl FnOnce(&Connection, Option<&read::DeckBudget>) -> Result<T>, mut before_commit: Option<&mut dyn FnMut() -> Result<()>>) -> Result<T> {
         let context = authority.context();
         if context.account.len() > 256 || context.publication.len() > 256 { return Err(unsupported()); }
@@ -157,6 +169,22 @@ impl Backend {
         let mut c = crate::authority::connection(path.to_str().ok_or_else(unsupported)?, false)?;
         #[cfg(not(target_arch = "wasm32"))]
         let budget = if deck_read { read::DeckBudget::install(&mut c).ok() } else { None };
+        #[cfg(not(target_arch = "wasm32"))]
+        let read_interrupted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        #[cfg(not(target_arch = "wasm32"))]
+        if bounded_read {
+            let started = std::time::Instant::now();
+            let ticks = std::sync::atomic::AtomicU32::new(2000);
+            let interrupted = read_interrupted.clone();
+            c.progress_handler(1000, Some(move || {
+                let stop = ticks.fetch_sub(1, std::sync::atomic::Ordering::Relaxed) <= 1
+                    || started.elapsed() > std::time::Duration::from_millis(500);
+                if stop { interrupted.store(true, std::sync::atomic::Ordering::Relaxed); }
+                stop
+            })).map_err(sql_error)?;
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = bounded_read;
         // Keep the host's whole-request SQLite instruction bound installed.
         #[cfg(target_arch = "wasm32")]
         let budget: Option<std::sync::Arc<read::DeckBudget>> = { let _ = deck_read; None };
@@ -164,7 +192,10 @@ impl Backend {
             .map_err(sql_error)?;
         let version: i64 = tx.query_row("SELECT ver FROM col WHERE id=1", [], |r| r.get(0)).map_err(sql_error)?;
         if version != 18 { return Err(unsupported()); }
-        let value = f(&tx, budget.as_deref()).map_err(|e| e.mcp_storage_detail(Detail::CollectionAccess))?;
+        let outcome = f(&tx, budget.as_deref());
+        #[cfg(not(target_arch = "wasm32"))]
+        if read_interrupted.load(std::sync::atomic::Ordering::Relaxed) { return Err(too_large()); }
+        let value = outcome.map_err(|e| e.mcp_storage_detail(Detail::CollectionAccess))?;
         authority.recheck(&guard)?;
         if let Some(hook) = before_commit.as_mut() {
             hook()?;

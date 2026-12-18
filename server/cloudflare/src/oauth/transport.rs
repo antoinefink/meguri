@@ -420,6 +420,16 @@ fn dispatch_tool(
     let backend = crate::data::backend(c)?;
     let path = std::path::Path::new(&a.account.current);
     match call {
+        ToolCall::Read {name,arguments} => {
+            if name=="get_capabilities" {
+                let held=mcp::Authority::admit(&guard,false)?;
+                let value=mcp::Backend::runtime_capabilities(worker_descriptors(),
+                    if a.write && a.manage {Access::Manage.scopes()} else if a.write {Access::Write.scopes()} else {Access::Read.scopes()},false);
+                mcp::Authority::recheck(&guard,&held)?;
+                return Ok(value);
+            }
+            backend.read_tool(path,&guard,&name,arguments)
+        }
         ToolCall::SearchNotes(_) => {
             let v = backend.search_notes(path, &guard, mcp::Backend::parse(raw(body)?)?)?;
             Ok(serde_json::to_value(v)?)
@@ -641,3 +651,6 @@ mod management_tests {
         assert!(!challenge(&req, None, Access::Manage).contains("collection:manage"));
     }
 }
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "transport_read_tests.rs"]
+mod read_tests;

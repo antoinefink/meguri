@@ -1629,7 +1629,7 @@ PUBLIC_ARTIFACTS = {
     "docs/plans/2026-12-18-1403-feat-mcp-collection-management-plan.md":
         "bba25d52c97e7841a37b0362618265afed61b59cd0b8a635d487a81f1ea1fa2f",
     "server/cloudflare/tests/oauth.mjs":
-        "8ecb4656a6dbdbcf5037b513355d9e15707dc85efa1cfe37006c9416e2b4f77a",
+        "7de9a92d6105c4b2e4ccc157e4427856ba5dad17611605c6e54bec1574811b1b",
     "server/web/src/consent.tsx":
         "023515b5fab9cd91db8a9ba8a483630a9910e2e40c8eac00a5ad4832fc78d09b",
     "docs/process/review-log/2026-12/18/mcp-collection-management.md":
@@ -1650,6 +1650,8 @@ PUBLIC_ARTIFACTS = {
         "7c479dd51e862f47b59f19d4a537aa345db7f807fb94959880280fe747031919",
     "server/src/mcp_service/management_tests.rs":
         "786a2dc084a8b38a282cd952e6fb8dacd96e0f6da7adf7cba0758ddd1127af93",
+    "server/src/collection/mcp/read_registry.rs":
+        "9160111738a3d1bf612f5c3646785c3b5cca7daae60cbaf618311ac8c3baa166",
     "specs/servers/meguri-sync-web.md":
         "a01af9db078838ac36d43cf71ee18341ab343c898a2d2c7680304225a6976201",
     # Complete-content PUBLIC review: diag_review, 2026-11-26.

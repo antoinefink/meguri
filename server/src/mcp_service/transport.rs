@@ -100,6 +100,22 @@ impl transport::Backend<oauth::Authority> for McpService {
                     if !authority.can_manage() { return Err(self.dispatch_failure(Error::new("insufficient_scope"),Access::Manage)); }
                     ToolOutput::Management(self.management(authority,name,arguments).await.map_err(|e|self.dispatch_failure(e,Access::Manage))?)
                 }
+                ToolCall::Read {name,arguments} => {
+                    let value = if name == "get_capabilities" {
+                        let granted=if authority.can_write() && authority.can_manage() {Access::Manage.scopes()}
+                            else if authority.can_write() {Access::Write.scopes()} else {Access::Read.scopes()};
+                        let value=mcp::Backend::runtime_capabilities(transport::descriptors::descriptors(),granted,true);
+                        self.execute(authority,false,move |_,_,a| {
+                            let guard=mcp::Authority::admit(a,false)?;
+                            mcp::Authority::recheck(a,&guard)?;
+                            Ok(value)
+                        }).await.map_err(|e|self.dispatch_failure(e,access))?
+                    } else {
+                        self.execute(authority,false,move |backend,path,a|
+                            backend.read_tool(path,a,&name,arguments)).await.map_err(|e|self.dispatch_failure(e,access))?
+                    };
+                    ToolOutput::Read(value)
+                }
                 ToolCall::DownloadCollection => {
                     let (download_url, download_token, expires) = self.download_collection(authority).await.map_err(|e|self.dispatch_failure(e,access))?;
                     let expires_at = time::OffsetDateTime::from_unix_timestamp(expires).map_err(|_|DispatchFailure::Tool(ToolFailure::Internal))?

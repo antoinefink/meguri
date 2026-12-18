@@ -11,6 +11,14 @@ import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+const READ = [
+  'get_capabilities', 'search_cards', 'get_cards', 'get_deck_tree', 'get_deck', 'get_note_type',
+  'list_tags', 'list_presets', 'get_deck_options', 'get_scheduling_preferences', 'validate_notes',
+  'find_duplicates', 'export_notes', 'get_review_history', 'get_card_history', 'get_collection_stats',
+  'get_study_activity', 'get_due_forecast', 'get_sync_status', 'check_collection', 'validate_note_type',
+];
+const EXISTING = ['search_notes', 'list_decks_and_note_types', 'create_note', 'edit_note',
+  'prepare_media_upload', 'download_collection'];
 const origin = 'https://worker.test';
 const resource = `${origin}/mcp`;
 const clients = {
@@ -370,7 +378,7 @@ export async function testSurface(fetchOrigin, secret) {
   const read = await authorize();
   const list = await rpc(read.access_token, 'tools/list');
   const tools = (await list.json()).result.tools;
-  assert.equal(tools.length, 6);
+  assert.deepEqual(tools.map(t => t.name).sort(), [...READ, ...EXISTING].sort());
   for (const descriptor of tools) {
     const writeTool = ['create_note', 'edit_note', 'prepare_media_upload'].includes(descriptor.name);
     const security = [{ type: 'oauth2', scopes: writeTool
@@ -430,6 +438,63 @@ export async function testSurface(fetchOrigin, secret) {
   const found = await successTool(read.access_token, 'search_notes', { note_id: made.note_id });
   assert.equal(found.notes[0].fields.Front, 'MCP fixture question');
   assert.equal(found.notes[0].revision, made.revision);
+  // Every read traverses the actual Rust/Worker transport against the native
+  // uploaded database. Match returned identities and contents to the real write.
+  const cards = await successTool(read.access_token, 'search_cards', { note_id: made.note_id });
+  assert.equal(cards.cards.length, 1);
+  assert.equal(cards.cards[0].note_id, made.note_id);
+  const cardId = cards.cards[0].card_id;
+  const calls = new Map([
+    ['get_capabilities', {}], ['search_cards', { note_id: made.note_id }],
+    ['get_cards', { card_ids: [cardId, '77'] }], ['get_deck_tree', {}], ['get_deck', { deck_id: '1' }],
+    ['get_note_type', { note_type_id: '10' }], ['list_tags', {}], ['list_presets', {}],
+    ['get_deck_options', { deck_id: '1' }], ['get_scheduling_preferences', {}],
+    ['validate_notes', { notes: [{ deck_id: '1', note_type_id: '10', fields: { Front: 'MCP fixture question' } }] }],
+    ['find_duplicates', { field: 'Front' }], ['export_notes', {}], ['check_collection', {}],
+    ['validate_note_type', { draft: { name: 'Generated validation draft', kind: 'normal',
+      fields: ['Front', 'Back'], sort_field: 0, templates: [{ name: 'Generated card', front: '{{Front}}', back: '{{Back}}' }] } }],
+  ]);
+  const requiredArgs = schema => {
+    if (schema.type === 'object') return Object.fromEntries((schema.required ?? []).map(k =>
+      [k, k === 'card_id' ? cardId : requiredArgs(schema.properties[k])]));
+    if (schema.enum) return schema.enum[0];
+    if (schema.type === 'array') return [requiredArgs(schema.items)];
+    if (schema.type === 'integer' || schema.type === 'number') return schema.minimum ?? 1;
+    if (schema.type === 'boolean') return false;
+    return schema.format === 'date-time' ? '2026-01-01T00:00:00Z' : cardId;
+  };
+  for (const revision of ['2025-11-25', '2026-07-28']) {
+    for (const name of READ) {
+      const args = calls.get(name) ?? requiredArgs(tools.find(t => t.name === name).inputSchema);
+      const modern = revision === '2026-07-28';
+      const reply = await rpc(read.access_token, 'tools/call', { name, arguments: args,
+        ...(modern ? { _meta: modernMeta } : {}) }, { 'mcp-protocol-version': revision,
+        ...(modern ? { 'mcp-method': 'tools/call', 'mcp-name': name } : {}) });
+      assert.equal(reply.status, 200, name);
+      const result = (await reply.json()).result;
+      assert.equal(result.isError, false, `${name}: ${JSON.stringify(result)}`);
+      const value = result.structuredContent;
+      assert.deepEqual(value, JSON.parse(result.content[0].text));
+      if (name === 'get_cards') { assert.equal(value.cards[0].note_id, made.note_id); assert.deepEqual(value.missing_card_ids, ['77']); }
+      if (name === 'get_deck') assert.equal(value.stored_home_card_count, 1);
+      if (name === 'get_note_type') assert.equal(value.templates[0].front, '{{Front}}');
+      if (name === 'list_tags') assert.equal(value.tags.find(t => t.name === 'fixture').note_count, 1);
+      if (name === 'export_notes') assert.equal(value.notes[0].fields.Front, 'MCP fixture question');
+      if (name === 'validate_notes') { assert.equal(value.writes, false); assert.deepEqual(value.notes[0].duplicate_note_ids, [made.note_id]); }
+      if (name === 'check_collection') { assert.deepEqual(value.findings, []); assert.equal(value.next_cursor, null); }
+      if (name === 'validate_note_type') assert.equal(value.valid, true);
+      if (name === 'get_capabilities') {
+        assert.deepEqual(value.granted_scopes, ['collection:read']);
+        assert.deepEqual(value.tools.map(t => t.name).sort(), [...READ, ...EXISTING].sort());
+        assert.ok(value.tools.every(t => t.input_schema?.type === 'object'));
+        assert.equal(value.tools.find(t => t.name === 'create_note').input_schema.properties.files, undefined);
+      }
+    }
+  }
+  for (const args of [{ card_ids: ['1', '01'] }, { card_ids: [1] }, { card_ids: ['9223372036854775808'] }]) {
+    const reply = await rpc(read.access_token, 'tools/call', { name: 'get_cards', arguments: args });
+    assert.ok((await reply.json()).error);
+  }
   const edited = await successTool(write.access_token, 'edit_note', {
     note_id: made.note_id, revision: made.revision, fields: { Back: 'Edited answer' },
   });

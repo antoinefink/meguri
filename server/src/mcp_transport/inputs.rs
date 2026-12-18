@@ -130,6 +130,7 @@ pub fn validate_attachments(files: &Option<Vec<FileInput>>, fields: &Option<Vec<
 pub enum ToolCall {
     #[cfg(meguri_native_server)]
     Management { name:String, arguments:Value },
+    Read { name: String, arguments: Value },
     SearchNotes(SearchNotes),
     ListDecksAndNoteTypes(ListCatalog),
     CreateNote(CreateNote),
@@ -149,7 +150,7 @@ impl ToolCall {
         match self {
             #[cfg(meguri_native_server)]
             Self::Management { .. } => Access::Manage,
-            Self::DownloadCollection | Self::SearchNotes(_) | Self::ListDecksAndNoteTypes(_) => Access::Read,
+            Self::Read { .. } | Self::DownloadCollection | Self::SearchNotes(_) | Self::ListDecksAndNoteTypes(_) => Access::Read,
             Self::CreateNote(_) | Self::EditNote(_) | Self::PrepareMediaUpload => Access::Write,
         }
     }
@@ -232,6 +233,10 @@ pub fn parse(name: &str, arguments: Map<String, Value>) -> Result<ToolCall, Vali
         }
         "download_collection" if value.as_object().is_some_and(|v|v.is_empty()) => ToolCall::DownloadCollection,
         "prepare_media_upload" if value.as_object().is_some_and(|v|v.is_empty()) => ToolCall::PrepareMediaUpload,
+        _ if crate::collection::mcp::Backend::read_descriptors().iter().any(|(n,_,_)|*n==name) => {
+            crate::collection::mcp::Backend::validate_read(name,&value).map_err(|_|V::Arguments)?;
+            ToolCall::Read {name:name.into(),arguments:value}
+        }
         _ => return Err(V::Arguments),
     };
     Ok(call)

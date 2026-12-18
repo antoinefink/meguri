@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: MIT
+//! Bounded M11 inspection. Collection strings are always inert output data.
+use super::*;
+use meguri_model::proto::deck::DeckKind;
+use rusqlite::{OptionalExtension, params};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+mod objects;
+mod notes;
+
+impl Backend {
+    pub fn read_tool<A: Authority>(&self, path: &Path, authority: &A, name: &str, args: Value) -> Result<Value> {
+        Self::validate_read(name,&args)?;
+        if name=="get_capabilities" {
+            let guard=authority.admit(false)?;
+            let value=capabilities();
+            authority.recheck(&guard)?;
+            return Ok(value);
+        }
+        self.transaction_inner(path,authority,false,false,true,|c,_| {
+            let ctx=authority.context();
+            let value=match name {
+                "get_capabilities"=>capabilities(),
+                "get_cards"=>self.cards(c,ctx,&args)?,
+                "search_cards"=>self.search_cards(c,ctx,&args)?,
+                "get_deck"=>self.deck_info(c,ctx,arg_id(&args,"deck_id")?)?,
+                "get_deck_tree"=>self.object_page(c,ctx,name,&args,"decks","decks")?,
+                "get_note_type"=>self.note_type_info(c,ctx,arg_id(&args,"note_type_id")?)?,
+                "list_presets"=>self.object_page(c,ctx,name,&args,"deck_config","presets")?,
+                "get_deck_options"=>self.deck_options(c,ctx,arg_id(&args,"deck_id")?)?,
+                "get_scheduling_preferences"=>self.preferences(c,ctx)?,
+                "list_tags"=>self.tags(c,ctx,&args)?,
+                "validate_notes"=>self.validate_notes(c,ctx,&args)?,
+                "find_duplicates"=>self.duplicates(c,ctx,&args)?,
+                "export_notes"=>self.export_notes(c,ctx,&args)?,
+                "check_collection" | "validate_note_type"=>super::integrity::query(self,c,ctx,name,&args)?,
+                _=>super::history::query(self,c,ctx,name,&args)?,
+            };
+            Backend::result_json(&value)?;
+            Ok(value)
+        },None)
+    }
+    fn cards(&self, c: &Connection, ctx: &Context, args: &Value) -> Result<Value> {
+        let mut cards=Vec::new(); let mut missing=Vec::new(); let mut bytes=0;let mut work=0;
+        for id in args["card_ids"].as_array().ok_or_else(invalid)? {
+            let id=input::id(id.as_str().ok_or_else(invalid)?)?;
+            if c.query_row("SELECT EXISTS(SELECT 1 FROM cards WHERE id=?1)",[id],|r|r.get::<_,bool>(0)).map_err(sql_error)? {
+                work+=card_work(c,id)?;if work>MAX_PAGE_WORK_BYTES {return Err(too_large());}
+                let card=self.card(c,ctx,id)?.ok_or_else(unsupported)?;
+                push(&mut cards,card,&mut bytes)?;
+            }
+            else {missing.push(id.to_string());}
+        }
+        Ok(json!({"cards":cards,"missing_card_ids":missing}))
+    }
+    fn card(&self, c: &Connection, ctx: &Context, id: i64) -> Result<Option<Value>> {
+        let Some((mut value,mut state))=card_header(c,id)? else {return Ok(None);};
+        let note=arg_id(&value,"note_id")?;
+        let stored=read::stored_note(c,note)?.ok_or_else(unsupported)?;
+        self.complete_card(c,ctx,&mut value,&mut state,stored)?;
+        Ok(Some(value))
+    }
+    fn complete_card(&self,c:&Connection,ctx:&Context,value:&mut Value,state:&mut Sha256,stored:read::StoredNote)->Result<()> {
+        let nt=read::notetype(c,stored.mid)?;
+        state.update(read::revision_state(stored.state,&nt));
+        hash_query(c,state,"SELECT id,name,mtime_secs,usn,config FROM notetypes WHERE id=?1",stored.mid)?;
+        hash_query(c,state,"SELECT ntid,ord,name,mtime_secs,usn,config FROM templates WHERE ntid=?1 ORDER BY ord",stored.mid)?;
+        value["note_type_id"]=json!(stored.mid.to_string());
+        value["revision"]=json!(self.revision(ctx,&state.clone().finalize().into())?);
+        checked_record(value)
+    }
+    fn search_cards(&self, c: &Connection, ctx: &Context, args: &Value) -> Result<Value> {
+        let (limit,shape,mut after)=self.start_page(ctx,"search_cards",args)?;
+        let args=normalized_page(args)?;
+        let mut q=c.prepare("SELECT id FROM cards WHERE id>?1 ORDER BY id LIMIT 201").map_err(sql_error)?;
+        let ids=q.query_map([after],|r|r.get::<_,i64>(0)).map_err(sql_error)?.collect::<rusqlite::Result<Vec<_>>>().map_err(sql_error)?;
+        let mut out=Vec::new();let mut bytes=0;let mut work=0;let mut examined=0;let mut more=false;let mut fit_stop=false;
+        for id in ids {
+            if examined==MAX_CANDIDATES || out.len()==limit {more=true;break;}
+            let raw:i64=c.query_row("SELECT coalesce(octet_length(data),0)+144 FROM cards WHERE id=?1",[id],|r|r.get(0)).map_err(sql_error)?;
+            let raw=usize::try_from(raw).map_err(|_|too_large())?;
+            if raw>MAX_PAGE_WORK_BYTES {return Err(too_large());}
+            if work+raw>MAX_PAGE_WORK_BYTES {more=true;break;}
+            work+=raw;
+            let (mut value,mut state)=card_header(c,id)?.ok_or_else(unsupported)?;
+            if !card_matches(&args,&value)? {examined+=1;after=id;continue;}
+            // Reject numeric card filters before loading note text or layouts.
+            let n=card_work(c,id)?;
+            if n>MAX_PAGE_WORK_BYTES {return Err(too_large());}
+            // card_work includes the card bytes already charged above. Replace
+            // that provisional charge, so each candidate consumes its full work
+            // once. A first candidate must either advance or fail closed.
+            let full_work=work.checked_sub(raw).and_then(|used|used.checked_add(n)).ok_or_else(too_large)?;
+            if full_work>MAX_PAGE_WORK_BYTES {
+                if examined==0 {return Err(too_large());}
+                more=true;break;
+            }
+            work=full_work;examined+=1;
+            let note=read::stored_note(c,arg_id(&value,"note_id")?)?.ok_or_else(unsupported)?;
+            let matches=args["note_type_id"].as_str().is_none_or(|mid|mid==note.mid.to_string())
+                && args["query"].as_str().is_none_or(|q|note.fields.split('\u{1f}').any(|f|f.contains(q)))
+                && args["tag"].as_str().is_none_or(|tag|read::tag_list(&note.tags).iter().any(|t|unicase::UniCase::new(t.as_str())==unicase::UniCase::new(tag)));
+            if matches {
+                self.complete_card(c,ctx,&mut value,&mut state,note)?;
+                if !fits(&out,&value,bytes)? {more=true;fit_stop=true;break;}
+                push(&mut out,value,&mut bytes)?;
+            }
+            after=id;
+        }
+        let incomplete=more && out.len()<limit && !fit_stop;
+        self.finish_page(ctx,"search_cards",&shape,after,"cards",out,more,incomplete)
+    }
+    fn start_page(&self, ctx: &Context, name: &str, args: &Value) -> Result<(usize,String,i64)> {
+        let limit=input::limit(args.get("limit").and_then(Value::as_u64).map(|v|v as usize))?;
+        let filters=normalized_page(args)?;
+        let shape=tokens::shape(&filters)?;
+        let page=self.page(args.get("cursor").and_then(Value::as_str),ctx,name,&shape)?;
+        if page.as_ref().is_some_and(|p|p.kind!=0) {return Err(invalid());}
+        let after=page.map_or(0,|p|p.after);
+        Ok((limit,shape,after))
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn finish_page(&self,ctx:&Context,name:&str,shape:&str,after:i64,key:&str,items:Vec<Value>,more:bool,incomplete:bool)->Result<Value> {
+        let mut value=json!({"next_cursor":if more {Some(self.page_token(ctx,name,shape,0,after)?)} else {None}});
+        value[key]=json!(items);
+        if incomplete {value["scan_incomplete"]=json!(true);}
+        Ok(value)
+    }
+}
+fn card_header(c:&Connection,id:i64)->Result<Option<(Value,Sha256)>> {
+        if !record(c,"cards",id,"data")? {return Ok(None);}
+        let mut q=c.prepare("SELECT id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data,CAST(ivl AS INTEGER) FROM cards WHERE id=?1").map_err(sql_error)?;
+        let mut rows=q.query([id]).map_err(sql_error)?;
+        let r=rows.next().map_err(sql_error)?.ok_or_else(unsupported)?;
+        let mut state=object_state("card"); hash_row(&mut state,r)?;
+        let num=|n|r.get::<_,i64>(n).map_err(sql_error);
+        let note=num(1)?; let current=num(2)?; let home=num(15)?;
+        if note<=0 || current<=0 || home<0 {return Err(unsupported());}
+        let ordinal=u16::try_from(num(3)?).map_err(|_|unsupported())?;
+        let kind=meguri_model::card::CardType::from_stored(num(6)?).ok_or_else(unsupported)?;
+        let queue=meguri_model::card::CardQueue::from_stored(num(7)?).ok_or_else(unsupported)?;
+        let unsigned=|n|num(n).and_then(|v|u32::try_from(v).map_err(|_|unsupported()));
+        let tolerant_due=|n|->Result<i32> {match r.get_ref(n).map_err(sql_error)? {rusqlite::types::ValueRef::Integer(n)=>Ok(meguri_model::card::Card::i32_or_zero(n)),_=>Ok(0)}};
+        let due=tolerant_due(8)?;let original=tolerant_due(14)?;
+        let unit=if home!=0 && due<=0 {"filtered_position"} else {match queue {
+            meguri_model::card::CardQueue::New=>if home!=0 {"filtered_position"}else{"position"},
+            meguri_model::card::CardQueue::Learning|meguri_model::card::CardQueue::Preview=>"unix_seconds",
+            meguri_model::card::CardQueue::Review|meguri_model::card::CardQueue::InterdayLearning=>"collection_day",
+            _=>match kind {meguri_model::card::CardType::New=>if home!=0 {"filtered_position"}else{"position"},meguri_model::card::CardType::Learning|meguri_model::card::CardType::Relearning if due>1_000_000_000=>"unix_seconds",_=>"collection_day"},
+        }};
+        let data=meguri_model::card_data::CardData::parse(r.get_ref(17).map_err(sql_error)?.as_str().unwrap_or(""));
+        if data.memory_state.as_ref().is_some_and(|m|!m.stability.is_finite() || !m.difficulty.is_finite()) {return Err(unsupported());}
+        let original_unit=match kind {meguri_model::card::CardType::New=>"position",meguri_model::card::CardType::Learning|meguri_model::card::CardType::Relearning if original>1_000_000_000=>"unix_seconds",_=>"collection_day"};
+        let value=json!({"card_id":id.to_string(),"note_id":note.to_string(),
+            "template_ordinal":ordinal,"current_deck_id":current.to_string(),"home_deck_id":if home==0 {current}else{home}.to_string(),
+            "flag":u8::try_from(num(16)?).map_err(|_|unsupported())? & 7,"type":kind.stored(),"queue":queue.stored(),
+            "due":{"value":due,"unit":unit},"original_due":{"value":original,"unit":original_unit},
+            "interval":unsigned(18)?,"interval_unit":"days","repetitions":unsigned(11)?,"lapses":unsigned(12)?,
+            "memory_state":data.memory_state.map(|m|json!({"stability":m.stability,"difficulty":m.difficulty})),
+        });
+        checked_record(&value)?; Ok(Some((value,state)))
+}
+fn arg_id(args:&Value,key:&str)->Result<i64> {input::id(args[key].as_str().ok_or_else(invalid)?)}
+fn checked_record(v:&Value)->Result<()> {if size(v)?>MAX_RECORD_BYTES {Err(too_large())}else{Ok(())}}
+fn fits(out:&[Value],v:&Value,bytes:usize)->Result<bool> {
+    checked_record(v)?;
+    if bytes+size(v)?+TOKEN_RESERVE+4096>MAX_RESULT_BYTES {
+        if out.is_empty() {return Err(too_large());} return Ok(false);
+    } Ok(true)
+}
+fn push(out:&mut Vec<Value>,v:Value,bytes:&mut usize)->Result<()> {
+    if !fits(out,&v,*bytes)? {return Err(too_large());} *bytes+=size(&v)?+1;out.push(v);Ok(())
+}
+fn record(c:&Connection,table:&str,id:i64,columns:&str)->Result<bool> {
+    let expr=columns.split(',').map(|s|format!("coalesce(octet_length({s}),0)")).collect::<Vec<_>>().join("+");
+    let n:Option<i64>=c.query_row(&format!("SELECT {expr} FROM {table} WHERE id=?1"),[id],|r|r.get(0)).optional().map_err(sql_error)?;
+    match n {Some(n) if n<0 || n as u64>MAX_OBJECT_BYTES as u64=>Err(too_large()),_=>Ok(n.is_some())}
+}
+fn object_state(kind:&str)->Sha256 {
+    let mut state=Sha256::new();state.update(b"mcp-object-v2");state.update((kind.len() as u64).to_le_bytes());state.update(kind.as_bytes());state
+}
+fn hash_row(hash:&mut Sha256,r:&rusqlite::Row<'_>)->Result<()> {
+    hash.update((r.as_ref().column_count() as u64).to_le_bytes());
+    for i in 0..r.as_ref().column_count() {tokens::hash_value(hash,r.get_ref(i).map_err(sql_error)?);} Ok(())
+}
+fn hash_query(c:&Connection,hash:&mut Sha256,sql:&str,id:impl rusqlite::ToSql)->Result<()> {
+    hash.update((sql.len() as u64).to_le_bytes());hash.update(sql.as_bytes());
+    let mut q=c.prepare(sql).map_err(sql_error)?;let mut rows=q.query([id]).map_err(sql_error)?;let mut count=0u64;
+    while let Some(r)=rows.next().map_err(sql_error)? {hash.update([1]);hash_row(hash,r)?;count+=1;}
+    hash.update([0]);hash.update(count.to_le_bytes());Ok(())
+}
+fn card_matches(args:&Value,v:&Value)->Result<bool> {
+    for key in ["note_id","home_deck_id","current_deck_id","template_ordinal","flag"] {
+        if args.get(key).is_some_and(|x|*x!=v[key]) {return Ok(false);}
+    }
+    if let Some(state)=args["state"].as_str() {
+        let kind=v["type"].as_i64().ok_or_else(unsupported)?;let queue=v["queue"].as_i64().ok_or_else(unsupported)?;
+        let matched=match state {"new"=>kind==0,"learning"=>kind==1,"review"=>kind==2,"relearning"=>kind==3,"suspended"=>queue== -1,"buried"=>matches!(queue,-2|-3),_=>false};
+        if !matched {return Ok(false);}
+    }
+    for (field,lo,hi) in [("due","due_min","due_max"),("interval","interval_min","interval_max"),("lapses","lapses_min","lapses_max")] {
+        let n=if field=="due" {&v[field]["value"]} else {&v[field]};
+        let n=n.as_i64().ok_or_else(unsupported)?;
+        if args[lo].as_i64().is_some_and(|lo|n<lo) || args[hi].as_i64().is_some_and(|hi|n>hi) {return Ok(false);}
+    }
+    Ok(true)
+}
+fn normalized_page(args:&Value)->Result<Value> {
+    let mut filters=args.clone();let object=filters.as_object_mut().ok_or_else(invalid)?;object.remove("cursor");
+    object.entry("limit").or_insert(json!(20));
+    if object.get("include_descendants")==Some(&json!(false)) {object.remove("include_descendants");}
+    if let Some(tag)=object.get_mut("tag") {let value=write::normalize_tag(tag.as_str().ok_or_else(invalid)?);*tag=json!(value);}
+    Ok(filters)
+}
+fn capabilities()->Value {
+    let tools=Backend::read_descriptors().into_iter().map(|(name,_,schema)|json!({"name":name,"inputSchema":schema,"securitySchemes":[{"scopes":["collection:read"]}]})).collect();
+    Backend::runtime_capabilities(tools,&[],false)
+}
+impl Backend {
+    pub fn runtime_capabilities(descriptors:Vec<Value>,granted:&[&str],direct_attachments:bool)->Value {
+        let tools=descriptors.into_iter().map(|d|json!({"name":d["name"],"required_scopes":d["securitySchemes"][0]["scopes"],"input_schema":d["inputSchema"]})).collect::<Vec<_>>();
+        json!({"tools":tools,"granted_scopes":granted,"modes":{"direct_attachments":direct_attachments,"staged_uploads":true},
+            "limits":{"page_default":20,"page_max":50,"request_bytes":MAX_REQUEST_BYTES,"result_bytes":MAX_RESULT_BYTES,
+                "record_bytes":MAX_RECORD_BYTES,"candidate_rows":MAX_CANDIDATES,"page_work_bytes":MAX_PAGE_WORK_BYTES,
+                "validate_notes_batch_max":20,"duplicate_scope_max":200,"count_rows_max":MAX_COUNT_ROWS}})
+    }
+}
+const MAX_COUNT_ROWS:usize=65_536;
+#[derive(Default)]
+struct Work {rows:usize,bytes:usize}
+impl Work {
+    fn charge(&mut self,bytes:usize)->Result<()> {
+        self.rows+=1;self.bytes=self.bytes.checked_add(bytes+32).ok_or_else(too_large)?;
+        if self.rows>MAX_COUNT_ROWS || self.bytes>MAX_PAGE_WORK_BYTES {Err(too_large())} else {Ok(())}
+    }
+}
+
+fn card_work(c:&Connection,id:i64)->Result<usize> {
+    // Account for dependent bytes even though compact card output omits them.
+    let n:i64=c.query_row("SELECT coalesce(octet_length(c.data),0)+coalesce(octet_length(n.guid),0)+coalesce(octet_length(n.tags),0)+coalesce(octet_length(n.flds),0)+coalesce(octet_length(n.sfld),0)+coalesce(octet_length(n.data),0)+octet_length(t.name)+octet_length(t.config) FROM cards c JOIN notes n ON n.id=c.nid JOIN notetypes t ON t.id=n.mid WHERE c.id=?1",[id],|r|r.get(0)).map_err(sql_error)?;
+    let layout:i64=c.query_row("SELECT coalesce((SELECT sum(octet_length(name)+octet_length(config)) FROM fields WHERE ntid=n.mid),0)+coalesce((SELECT sum(octet_length(name)+octet_length(config)) FROM templates WHERE ntid=n.mid),0) FROM cards c JOIN notes n ON n.id=c.nid WHERE c.id=?1",[id],|r|r.get(0)).map_err(sql_error)?;
+    let total=n.checked_add(layout).and_then(|n|n.checked_add(160)).ok_or_else(too_large)?;
+    usize::try_from(total).map_err(|_|too_large())
+}
+
+fn notetype_work(nt:&meguri_model::notetype::Notetype)->usize {
+    nt.name.len()+nt.config.to_bytes().len()
+        +nt.fields.iter().map(|f|f.name.len()+f.config.to_bytes().len()).sum::<usize>()
+        +nt.templates.iter().map(|t|t.name.len()+t.config.to_bytes().len()).sum::<usize>()
+}
+
+fn note_work(c:&Connection,id:i64,layout:bool)->Result<usize> {
+    let n:i64=c.query_row("SELECT coalesce(octet_length(guid),0)+coalesce(octet_length(tags),0)+coalesce(octet_length(flds),0)+coalesce(octet_length(sfld),0)+coalesce(octet_length(data),0)+80 FROM notes WHERE id=?1",[id],|r|r.get(0)).map_err(sql_error)?;
+    let mut total=usize::try_from(n).map_err(|_|too_large())?;
+    if layout {
+        let n:i64=c.query_row("SELECT octet_length(t.name)+octet_length(t.config)+coalesce((SELECT sum(octet_length(name)+octet_length(config)+32) FROM fields WHERE ntid=t.id),0)+coalesce((SELECT sum(octet_length(name)+octet_length(config)+48) FROM templates WHERE ntid=t.id),0) FROM notes n JOIN notetypes t ON t.id=n.mid WHERE n.id=?1",[id],|r|r.get(0)).map_err(sql_error)?;
+        total=total.checked_add(usize::try_from(n).map_err(|_|too_large())?).ok_or_else(too_large)?;
+    }
+    Ok(total)
+}
