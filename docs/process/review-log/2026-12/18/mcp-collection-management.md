@@ -102,6 +102,27 @@ The recovery group at cd8e7b668 and edf6b504e required checked SQLite integer co
 - Antigravity independently reviewed the combined transport, lifecycle and recovery. The structured cross-model adapter returned no usable report. Separate direct Antigravity reviews found the inaccessible first preview revision, ambiguous retries, storage reuse, interrupted restore and snapshot risks. Independent agent reviews covered correctness, security, agent usability, tests, standards and maintenance. Subsequent changes made revision input optional at preview, preserved apply checks, reused card generation, cached descriptors, limited account usage, represented uncertain receipt status separately and bound safety snapshots to the initial media cursor.
 - The native runtime advertises 56 operations, including 29 requiring the additional management grant. Worker advertises the 27 shared tools only. The operator guide in server/README.md lists supported modes. No hosted connector refresh, production changes, real collection access or destructive recovery against user data.
 
+## Integration follow-up
+
+The complete checkpoint review log at 5590836e6 was independently read by parity and classified PUBLIC at 7226bd40878b9b6789db7989dd6a3d9c314a5e95b41c9d081365e83dd00d0f43. All new session records and scanner admissions in that checkpoint were verified. The Worker metadata section describes a fresh version 3 installation and the version 2 upgrade.
+
+The operation and recovery work since that checkpoint used these additional implementation records.
+
+- The 558 focused native checks passed in 20261218T141649Z-50836, including both crash paths and the separate live purge. Static session and trailer checks passed in 20261218T141639Z-47206.
+- The combined integration at 590802f2a includes the independent cleanroom exports from s-20261218T141157Z-f7fc7238 (startup reconciliation), s-20261218T141159Z-c802e9aa (sync compatibility and rollback bounds) and s-20261218T141426Z-5f970c16 (undo effects). Each used its own recorded base. Final integrated file hashes were reviewed as a whole. The same applies to 328eb6577 (offline recovery), 6a9be6a5f (actual incremental exchange), cec863586 (capability limits and Unicode search), 655195db9 (precompiled admission patterns) and e2c661354 (bounded background expiry from s-20261218T141428Z-c7809285 with assessment update by s-20261218T141910Z-6e16ea18).
+- Antigravity found repeated work on the unauthenticated path. The registry now compiles only fixed catalog patterns at initialization and validates string uniqueness in linear expected time. The 105 management and maintenance tests passed in 20261218T142413Z-65897.
+- Both protocol versions passed loopback discovery and managed batch creation and deletion with retry. Independent incremental sync observed four card and two note graves and intact siblings. The native run passed 852/853. The only failure reproduced alone because a new test tried to change an immutable role. Its fixture now creates separate accounts, reservations and opaque grants.
+- Worker runtime 20261218T141952Z-58891 passed 285 Rust tests (one ignored) and all 106 workerd tests. Browser verification 20261218T141614Z-45684 passed all 107 tests. The browser fixtures check consent UI. The service tests check authority.
+- Hosted structural similarity flagged repeated row decoders and checks in three Rust files at 5590836e6. A separate coordinator returned only the implementer coordinates. The fixer re-expressed the affected operations from Meguri specifications, preserved the assertions and added range cases in bc29e81c5. No allowlist entry or gate change.
+- The independent follow-up similarity check passed bc29e81c5. The hosted check on the final PR head remains the merge gate. All 74 focused checks passed in 20261218T142633Z-73806 and the corrected restore case passed in 20261218T142714Z-75417. The subsequent native suite passed all 866 cases in 20261218T142804Z-76284. Browser verification with the current assessment passed 107 cases in 20261218T142427Z-66211.
+- Antigravity found additional cases involving outbound note and review rows, prepared startup work and aged operator rollback. The changes now use the native decoder for all surviving modified rows in the three outgoing chunk tables. Historical indeterminate rows retain their fences. Only prepared operations use the startup reconciliation budget. An authenticated operator retry may reuse an unexpired, fully verified rollback against the same state and refresh its retention.
+- The receipt list projects an oversized result to bounded metadata with an explicit reference to individual readback. Destructive previews reserve provisional safety points. The next capture may reclaim abandoned reservations. Durable promotion precedes recording an intent. Failure after promotion may conservatively leave a durable point. The revised guide records both the account and global quotas.
+- After the promotion work, native lint passed in 20261218T143350Z-80110. The next native test build rejected a new startup count read into an unsupported Rust integer type. An independent reviewer also identified a synthetic account identifier that failed admission. The revised Worker check and Rust run passed 285 cases with one ignored in 20261218T143543Z-83751.
+- The integration at 39b4ed960 promotes provisional points before committing a destructive change. Commits 5a23def17 and 701676fa1 address the remaining chunk, startup and rollback checks. The independent analysis found potential contention between expiry and preview capture as well as a journal rebuild using default temporary storage. Commit 1a8001291 makes cleanup yield to media work and verifies secure deletion, in-memory temporary storage, write-ahead logging, full synchronization and checkpoint completion. Previews distinguish the plan deadline from durable retention after apply. The test authority now implements promotion. The startup fixture correction at f83419cae restores valid identities and reads the count as a signed SQL integer.
+- Antigravity found a split read during safety verification. The change at 88bb5598d reads the reservation and its deadline from the same SQLite snapshot at a single timestamp. The writer still checks promotion again before intent. Acquiring the safety writer during preview verification can contend with apply. It fails closed and never authorizes an unprotected commit.
+- Native run 20261218T143704Z-85769 passed 851 of 884. Two functional failures reproduced alone in 20261218T143815Z-92507 and 20261218T143827Z-92907. A handcrafted startup fixture used the initial metadata schema without the account deletion upgrade, causing the per-account recovery check to skip it. The destructive service case assumed the preview deadline and committed retention were identical. The other 31 failures were denied test binary launches while a parallel build was writing the same target. Subsequent server builds and native test jobs ran serially.
+- The 33 isolated session and transport cases passed in 20261218T143948Z-95765. The real service now verifies provisional reservation, promotion, exact replay, readback and offline recovery. The restart regression now uses the real provisioning and migration path and checks 1,024 preexisting unresolved rows through two restarts. The independent privacy reviewers read the complete revised test fixtures. The remaining agent-visible limitations and staged coverage are in server/README.md. Real connector refresh is a release check. All collection tests here used generated data.
+
 ## Independent privacy follow-up
 
 The parity, review and patterns reviewers classified each new session below as PUBLIC operational metadata after reading all fields. The review log at 754a4fc10 was independently read in full by parity and classified PUBLIC at 332c459d5f7d5edf417265df3204f69e90612a303689bc896c10ed15578169cf.
@@ -144,6 +165,22 @@ d712fc8e0608541d9835d9ca34e4ad6b74406ba6bd8781b367465231b2694c0c s-20261218T1414
 b535cb635363492eea783d83aa66df4208549036332b93a7f343391f738cf3c5 s-20261218T141428Z-c7809285.json
 081b352dece657f68c3f73cdc7b4d3aac2e91708249a7e6024df49a6f1cb401e s-20261218T141430Z-5bf09068.json
 a6efdf21f96b0586a89d796687cb95514933f90f38cb2b2d17a59116d67cf92b s-20261218T141431Z-5e21351f.json
+485fc3b2f7e1c0c4405bf21d4b18f8dcc817b513e7325bdc6fb18fc08e2d9575 s-20261218T141908Z-18201207.json
+93848adb1fa8387c5891daeafdf0f384604538f6cd4e788019bd6e7783a522a6 s-20261218T141909Z-d3e13a21.json
+62dadbec08e1df1d4079646f0ba3878efedf3bebc50e5e1ae1416eee7713ecbd s-20261218T141910Z-6e16ea18.json
+ca7959c3b13bb6eafe7630c325d2f5a964fcf51368740628e9c18ed37366cce1 s-20261218T141911Z-fc56be11.json
+3d84dadf6d4b3938275ccbdbc118085f1f4f044ca9e4655b0e6ef2fb52b31e04 s-20261218T142512Z-98e56d49.json
+f1fd58276d857a2fad1b76f35be6289d3a8d75d5177c64affd54336907fa0282 s-20261218T142514Z-20f0804d.json
+2f3e57ccc54d6b81b1297333e94c23611f9fce218704e6406c840c9be443b4ea s-20261218T142515Z-2c7ae416.json
+23fa4b6c906d0b4dbb3fd7ab1fc0e89189ed03328630905a4734131e4302628c s-20261218T142516Z-041e67b6.json
+cbeaee687e347e4bdea865bf25aaae62f25ebdf830e536fadef0d633cc396ab5 s-20261218T142518Z-fb52c8f5.json
+6b16620594d60970de96a88501d463afbc67c5091a9905bb5594ea068b7be852 s-20261218T143203Z-7564edab.json
+0288a704408f9f654264d3202d446154ffb17e0d5090cad0213f9eee250ac668 s-20261218T143204Z-4bd168a1.json
+011eaad691e53046838b14462a817946a0d0a799e467770a94eb512e1c0a3df5 s-20261218T143503Z-fc257ff9.json
+fdf33e4237809d65485d0e0a63852e9c9d394957149222235f98130e5882f64f s-20261218T143504Z-be7e34f7.json
+785df291a9b552f031f69b8fabdbca4f654b895fa28d869ae88108e99f82a6dc s-20261218T143830Z-2fa17447.json
+b645c85a87fb8046910767cb79f7a762a8e46ec0a2f6b577c44a0d5377d932b0 s-20261218T143833Z-0a33cb9d.json
+41dbf86a9df67f6e8e03f706c6a4ff715e6cbe612fc0789ed3b27b4324049e7c s-20261218T143835Z-a538bf05.json
 
 For review continuity the following list includes superseded intermediate revisions. Each hash identifies a complete PUBLIC snapshot reviewed independently by parity, review or patterns before admission. Only the current digest for each path is authorized by the scanner.
 
@@ -204,3 +241,34 @@ f3bad0d64 dd04a419bdf8dd78598db046e4ae9c13a6c720ef75df24f4ef8f72ba6f160e23 serve
 81945e6ed 698689f3cdde67d13d2e285ce10b433c7846fad3f72253d10412fbacc3b08ba5 server/README.md
 dd5ffa198 8c9c9b08b3b09d6ac115cca1fed742b8ff6680c2b1a6e01a09c3f3c4dd5d130c server/web/scripts/audit-assessment.json
 6afafbd74 ba553496abe0ba23a5247411d068938ba9740cdc47f4ea42024bce8374a32ae2 server/src/collection/mcp/management/journal.rs
+cec863586 d848b4cb35517e514754a4048bb74c632bfd5ba1f3cba39071e7b4c754e6257d server/src/collection/mcp/read_registry.rs
+328eb6577 2adcd2af1c6786e1cf39175c8086b44426d8a92ae69f6eb97531e4721c099313 server/src/collection/mcp/safety/recovery.rs
+328eb6577 cf736aae13f809982b1495c69b4d969e6dbd13dfbd431620648ea73b30cc28d1 server/src/collection/mcp/safety/tests.rs
+6a9be6a5f 40f0984b4fa6f2afba8f85fbafc11bc0424e5eea032bc13085a0440ca0e72c98 server/tests/mcp_oauth.rs
+590802f2a f6581da1345930da97e488a4cdda68fa17d07f9808e498a0f2420618ec9b137d server/src/collection/mcp/management.rs
+590802f2a f7a3148670c91de93c7506a7df1a2443babd48c71e76930b022cf98ccb09d79d server/src/collection/mcp/management/images.rs
+590802f2a 9900a749476b7475c09aed6e6857fc921d706b46180d08de6cda21f10cfbf39f server/src/collection/mcp/management/tests.rs
+590802f2a 64e6b169bb3201a71b7863c39bcc3b82edd4b7f49dc004e24ed47248e7635a97 server/src/mcp_service/management_tests.rs
+590802f2a 8ec71c0a9143e4e2a55d8c77a1e3963ae4bc2260867e74ec5820170d689d4375 server/src/mcp_service/management_tests/startup.rs
+655195db9 85f0b9e2fef681b0b981b8050db3119c7b8dc36e053280a8890509ed0a4351a1 server/src/collection/mcp/management.rs
+655195db9 a1bdc27c7b0afa0e791258c9c8b280f96bd02be7eff1f8326c2fe53dc9759467 server/src/collection/mcp/management/tests.rs
+e2c661354 15bcb1a71a7ac22208b79ddf1c06b17e9d0157a4fa92e47afdf4e52bbe323ce7 server/src/httpapi/mod.rs
+e2c661354 15fa7f19dda034fc1f4c157aec802ac9aeada105962a110037e5154b16a2414b server/web/scripts/audit-assessment.json
+bc29e81c5 3d615972a8d57ba228c00b2b3a6521fbd7fd3e39e801e066c1a591e188d9fa70 server/src/collection/mcp/manual.rs
+bc29e81c5 0d091f3bca4349a474c1756fc44661280892db6a09b86a33a2b4d9d636216e6d server/src/mcp_service/management_tests.rs
+d81fad0f8 74ec594ac170e3f54ed301c1c3d6b68d573875f3c012482c4ea35d2105ca194e server/src/collection/mcp/safety/tests.rs
+9e8711886 728d8f84bf218b8aab87465aec01c8ef414e323732d38d88dc1c0d86bc1defc8 server/src/mcp_service/management.rs
+222510d86 f69b74560fab4874a4f1b0d7c9ce5b141843df1dade3847462793315132a09c9 server/README.md
+39b4ed960 8535ce97f66b2f220fd5ba27eee2e5d4d8ecd73946d034526cfd5392cdeb280a server/src/collection/mcp/management.rs
+39b4ed960 6149e8258aef5a404a9d6fee7c9a886789160844821219a0f68e383bce5f39ae server/src/collection/mcp/safety/provisional_tests.rs
+5a23def17 367532383fd44de9dd6e9173c529524678734d106ad367a5547f46189f166fab server/src/collection/mcp/management/images.rs
+5a23def17 3f9bf88e314256e46685535fbe9b6fb8138deabb846ab4c06a962f530a207242 server/src/collection/mcp/management/startup_tests.rs
+5a23def17 e00c94e03966f8f21e3c270b415cf841b4ef59e94c37d8bb15d7d02c71f20e89 server/src/collection/mcp/management/tests.rs
+701676fa1 cd7f3c8f1260079428e4c8de179613336c666707910fccceb7e235a001e5a60d server/src/collection/mcp/safety/tests.rs
+1a8001291 6945137358af8bfa9cea750a80728ad9f3180ba47f048710c8a4f991b3cfe802 server/src/collection/mcp/management.rs
+1a8001291 7dba2fb8928ca247c198e2098291301153b52af629d4bd9a0cb1c265cc218c24 server/src/collection/mcp/management/journal.rs
+1a8001291 b426eae5937cc4b07e2d1656e4f5dad738871de1bf51366c066feb96aa782cf0 server/src/collection/mcp/management/tests.rs
+f83419cae 980a61660442512e4fdaee033df0e8f1dc3387e63068c8509069f434bb7bebeb server/src/collection/mcp/management/startup_tests.rs
+e73580620 28e6c711a0be856e57922d65a5ba166fb196c939e80b0da89e38671d5e995f99 server/src/mcp_service/management_tests.rs
+665d8b6ea 35496db6a1d5f0f73020c520a037f405d780b8af89cd45318a160d3c448516fb server/src/collection/mcp/management/startup_tests.rs
+665d8b6ea 8fcf6e23eb8318cdd223ba27c90a25a1b4ade4ac7ab8a3f0b27f264592eda217 server/src/mcp_service/management_tests/startup.rs
