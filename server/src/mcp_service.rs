@@ -174,6 +174,11 @@ impl CollectionAuthority {
     }
 }
 impl mcp::Authority for CollectionAuthority {
+    fn retain_safety(&self, point:&str)->Result<i64> {
+        self.check()?;
+        mcp::safety::retain_for_apply(&self.held.root,&self.context.account,&self.context.publication,point)
+            .map_err(|_|Error::new("conflict"))
+    }
     fn verify_safety(&self, point:&str)->Result<()> {
         self.check()?;
         mcp::safety::verify(&self.held.root,&self.context.account,&self.context.publication,point)

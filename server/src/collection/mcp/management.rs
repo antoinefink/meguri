@@ -323,6 +323,10 @@ fn prepare_using<R:WriteRuntime>(backend:&Backend,c:&Connection,binding:journal:
         let after=images::capture(c)?;
         let changes=images::diff(&before,&after)?;
         images::outgoing(c,&changes)?;
+        if destructive_name(&action) || (action=="manage_tags" && arguments["mode"]=="remove")
+            || changes.iter().any(|ch|ch.after.is_none()) {
+            if !changes.is_empty() {images::recoverable_size(c)?;}
+        }
         let post_revision=expected_revision(backend,c,&binding.context)?;
         if changes.is_empty() != (result["changed"].as_u64()==Some(0)) {return Err(unsupported());}
         if !changes.is_empty() && post_revision==before_revision {return Err(unsupported());}
@@ -338,6 +342,52 @@ fn prepare_using<R:WriteRuntime>(backend:&Backend,c:&Connection,binding:journal:
 }
 pub(crate) fn safe_changes(changes:&[images::Change])->bool {
     !images::structural(changes) && (DESTRUCTIVE_RECOVERY_QUALIFIED || changes.iter().all(|c|c.after.is_some()))
+}
+
+#[cfg(test)]
+mod preview_recovery_size_tests {
+    use super::*;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    struct Runtime;
+    impl WriteRuntime for Runtime {
+        fn now_millis(&self)->Result<i64> {Ok(1_800_000_000_000)}
+        fn guid_random_u64(&self)->Result<u64> {panic!("fixture allocates no identity")}
+        fn random_position(&self,_:u32)->Result<u32> {panic!("fixture allocates no position")}
+    }
+
+    #[test]
+    fn preview_checks_staged_writer_pages_at_exact_recovery_boundary_and_rolls_back() {
+        for spare in [1,0] {
+            let dir=tempfile::tempdir().unwrap();let path=dir.path().join("generated.anki2");
+            std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&path).unwrap();
+            super::super::super::schema::create_blank(&path,123,456).unwrap();
+            let c=super::super::super::schema::open(&path,true).unwrap();
+            c.execute_batch("INSERT INTO cards VALUES(1,1,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,''); CREATE TABLE generated_padding(payload BLOB);").unwrap();
+            let page_size:i64=c.pragma_query_value(None,"page_size",|r|r.get(0)).unwrap();
+            let pages:i64=c.pragma_query_value(None,"page_count",|r|r.get(0)).unwrap();
+            let limit=super::super::safety::MAX_COLLECTION_BYTES as i64/page_size;
+            let target=limit-spare;
+            c.execute("INSERT INTO generated_padding VALUES(zeroblob(?1))",[(target-pages)*(page_size-4)]).unwrap();
+            assert_eq!(c.pragma_query_value(None,"page_count",|r|r.get::<_,i64>(0)).unwrap(),target);
+            let backend=Backend::new([7;32]);
+            let binding=journal::Binding {context:Context {account:"generated".into(),publication:"generated".into()},grant:"generated".into()};
+            // A generated executor models a destructive action growing pages
+            // outside managed images. Resulting writer pages, including WAL,
+            // must fit even though the pre-state is within the recovery cap.
+            let plan=prepare_using(&backend,&c,binding,"forget_cards".into(),json!({}),None,&Runtime,|_,c,_,_,_,runtime| {
+                c.execute_batch("CREATE TABLE generated_staged_growth(value INTEGER); UPDATE cards SET flags=3 WHERE id=1;").map_err(sql_error)?;
+                super::super::write::Stamps::read(c,runtime.now_millis()?)?.save(c)?;
+                assert_eq!(c.pragma_query_value(None,"page_count",|r|r.get::<_,i64>(0)).unwrap(),target+1);
+                Ok(json!({"changed":1,"unchanged":0,"affected":["1"],"counts":{"cards":1},"losses":[],"readback":{"flags":3}}))
+            });
+            if spare==0 {assert_eq!(plan.err().unwrap().code,"result_too_large");}
+            else {assert!(plan.unwrap().destructive());}
+            assert_eq!(c.pragma_query_value(None,"page_count",|r|r.get::<_,i64>(0)).unwrap(),target);
+            assert_eq!(c.query_row("SELECT flags FROM cards WHERE id=1",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+            assert!(!c.prepare("SELECT 1 FROM sqlite_schema WHERE name='generated_staged_growth'").unwrap().exists([]).unwrap());
+        }
+    }
 }
 fn validate_result(result:&Value)->Result<()> {
     Backend::result_json(result)?;
@@ -387,7 +437,7 @@ impl Backend {
             let version:i64=c.query_row("SELECT ver FROM col WHERE id=1",[],|r|r.get(0)).map_err(sql_error)?;
             if version!=18 {return Err(unsupported());}
             reconcile_account(self,c,journal,&b.context)?;
-            let plan=journal.plan(b,id)?;
+            let mut plan=journal.plan(b,id)?;
             if plan.binding!=*b || plan.expires<=crate::accounts::now() || !safe_changes(&plan.changes) {return Err(conflict());}
             if expected_revision(self,c,&b.context)?!=plan.expected_revision {return Err(conflict());}
             images::check(c,&plan.changes,false)?;
@@ -407,6 +457,14 @@ impl Backend {
             images::outgoing(c,&plan.changes)?;
             if plan.destructive() {images::recoverable_size(c)?;}
             a.recheck(&guard)?;
+            // Promotion and reclamation serialize in the safety DB. No journal
+            // intent or collection commit may precede durable full retention.
+            if plan.destructive() {
+                let safety=plan.safety.as_mut().ok_or_else(conflict)?;
+                let required=crate::accounts::now().checked_add(super::safety::RETENTION_SECONDS).ok_or_else(conflict)?;
+                safety.expires=a.retain_safety(&safety.point_id)?;
+                if safety.expires<required {return Err(conflict());}
+            }
             // Validate execution and live authority before making an intent
             // durable. Only receipt serialization and COMMIT remain afterwards.
             // A no-op has no distinguishable commit image; keep it terminal-only.

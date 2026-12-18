@@ -99,6 +99,9 @@ pub trait Authority {
     /// Native M12 only: verify a durable point under the held publication guard.
     #[cfg(meguri_native_server)]
     fn verify_safety(&self, _point: &str) -> Result<()> { Err(Error::new("conflict")) }
+    /// Promote verified preview recovery to full durable retention before intent.
+    #[cfg(meguri_native_server)]
+    fn retain_safety(&self, _point: &str) -> Result<i64> { Err(Error::new("conflict")) }
 }
 
 /// Core-owned seams, so collection work needs no new dependency graph. The

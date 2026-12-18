@@ -19,6 +19,8 @@ mod recovery;
 pub use recovery::{OperatorRequest, operator};
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod provisional_tests;
 
 pub const RETENTION_SECONDS: i64 = 7 * 86400;
 const PREVIEW_REUSE_SECONDS: i64 = 6 * 86400;
@@ -42,6 +44,16 @@ CREATE TABLE points(id TEXT PRIMARY KEY,created INTEGER NOT NULL,expires INTEGER
 CREATE TABLE media(point TEXT NOT NULL REFERENCES points(id) ON DELETE CASCADE,
  name TEXT NOT NULL,bytes BLOB NOT NULL,PRIMARY KEY(point,name)) WITHOUT ROWID;
 PRAGMA user_version=1;
+";
+// Absence is durable, including every point predating this table. Only new
+// preview captures acquire a marker. Retention updates by offline recovery also
+// claim a point, even when max(expires, deadline) leaves its value unchanged.
+const PREVIEW_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS preview_points(
+ point TEXT PRIMARY KEY REFERENCES points(id) ON DELETE CASCADE,
+ too_old INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS retain_preview_point AFTER UPDATE OF expires ON points
+ BEGIN DELETE FROM preview_points WHERE point=NEW.id; END;
 ";
 
 fn unavailable() -> Error { Error::new("safety_unavailable") }
@@ -126,7 +138,22 @@ fn database_mode(root: &DataRoot, account: &str, create: bool, readonly: bool) -
         || at::identity(&file)? != at::identity(&at::open(&directory,"safety.sqlite",false,false)?)? {
         return Err(unavailable());
     }
+    // Capture-only migration, outside publication admission. Final checks and
+    // operator opens never migrate; legacy points remain conservatively durable.
+    if create && !readonly {
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(PREVIEW_SCHEMA)?;
+        tx.commit()?;
+    }
     Ok(c)
+}
+
+fn has_preview_points(db: &Connection) -> Result<bool> {
+    Ok(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='preview_points'")?.exists([])?)
+}
+fn preview_live(db: &Connection, point: &str, stamp: i64) -> Result<bool> {
+    Ok(!has_preview_points(db)? || !db.prepare("SELECT 1 FROM preview_points WHERE point=?1 AND too_old<=?2")?
+        .exists(params![point,stamp])?)
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -178,8 +205,9 @@ pub(crate) fn capture(root: &DataRoot, account: &str, publication: &str, bytes: 
     capture_inner(root,account,publication,bytes,false).map_err(|_| unavailable())
 }
 /// Preview retries may share an intact point for the exact same baseline. Its
-/// original expiry is preserved; ordinary captures and offline rollback never
-/// deduplicate. The media cursor must be read with the collection snapshot under
+/// original expiry is preserved, but all sharing plans refresh the provisional
+/// deadline. Apply must claim full retention. Ordinary captures never deduplicate.
+/// The media cursor must be read with the collection snapshot under
 /// initial publication admission. The caller still performs final checks.
 pub(crate) fn capture_for_preview(root: &DataRoot, account: &str, publication: &str, bytes: &[u8], media_usn: i32) -> Result<String> {
     capture_mode(root,account,publication,bytes,false,Some(media_usn)).map_err(|_| unavailable())
@@ -203,6 +231,10 @@ fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8],
     baseline.media_usn.checked_add(i32::try_from(2 * MAX_MEDIA_NAMES).map_err(|_| unavailable())?).ok_or_else(unavailable)?;
     let mut db = database(root,account,true)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let stamp = now();
+    // The same write lock serializes reclamation, refresh and apply promotion.
+    // Durable captures and operator rollback points have no provisional marker.
+    tx.execute("DELETE FROM points WHERE expires<=?1 OR id IN (SELECT point FROM preview_points WHERE too_old<=?1)",[stamp])?;
     if preview_media_usn.is_some() {
         if let Some(point) = reusable_preview(&tx,&snapshot,root,account,publication,&original_generation,&baseline,bytes,start)? {
             drop(snapshot); drop(metadata);
@@ -211,15 +243,16 @@ fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8],
             if state(&fresh,account,true)? != baseline || generation(root,account)? != original_generation { return Err(conflict()); }
             let expiry: i64 = tx.query_row("SELECT expires FROM points WHERE id=?1",[&point],|r|r.get(0))?;
             if expiry < now().checked_add(PREVIEW_REUSE_SECONDS).ok_or_else(unavailable)? { return Err(unavailable()); }
+            // UPDATE only: reusing a durable point must never demote it.
+            tx.execute("UPDATE preview_points SET too_old=max(too_old,?2) WHERE point=?1",
+                params![point,now().checked_add(super::management::PLAN_SECONDS).ok_or_else(unavailable)?])?;
             check_deadline(start)?;
             tx.commit()?;
             return Ok(point);
         }
     }
-    // Never evict an unexpired point. Reserve two complete rollback slots so
+    // Never evict an unexpired durable point. Reserve two rollback slots so
     // the offline operator can restore and immediately restore its rollback.
-    let stamp = now();
-    tx.execute("DELETE FROM points WHERE expires<=?1",[stamp])?;
     let (count,total): (i64,i64) = tx.query_row("SELECT count(*),coalesce(sum(size),0) FROM points",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
     let (count,total) = (sql_size(count)?,sql_size(total)?);
     let (limit,capacity) = if rollback { (MAX_POINTS,MAX_STORED_BYTES) }
@@ -265,6 +298,10 @@ fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8],
     tx.execute("INSERT INTO points VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
         params![point,stamp,stamp.checked_add(RETENTION_SECONDS).ok_or_else(unavailable)?,publication,
             baseline.epoch,baseline.credential,baseline.media_usn,original_generation,sql_integer(size)?,hash(&encoded),encoded,bytes])?;
+    if preview_media_usn.is_some() {
+        tx.execute("INSERT INTO preview_points VALUES(?1,?2)",params![point,
+            now().checked_add(super::management::PLAN_SECONDS).ok_or_else(unavailable)?])?;
+    }
     check_deadline(start)?;
     tx.commit()?;
     Ok(point)
@@ -326,9 +363,37 @@ pub(crate) fn verify(root: &DataRoot, account: &str, publication: &str, point: &
         let db = database_mode(root,account,false,true)?;
         let retained = db.prepare("SELECT 1 FROM points WHERE id=?1 AND publication=?2 AND epoch=?3 AND credential=?4 AND media_usn=?5 AND generation=?6 AND created<=?7 AND expires>?7")?
             .exists(params![point,publication,s.epoch,s.credential,s.media_usn,generation(root,account)?,now()])?;
-        if !retained { return Err(conflict()); }
+        if !retained || !preview_live(&db,point,now())? { return Err(conflict()); }
         Ok(())
     })().map_err(|_| conflict())
+}
+
+/// Final-writer promotion, before journal intent. Capture already verified the
+/// complete immutable payload off-barrier; the caller checks the exact live
+/// collection image. Only bounded metadata is touched here. FULL + DELETE commit
+/// makes retention durable before returning, including across service restart.
+pub(crate) fn retain_for_apply(root: &DataRoot, account: &str, publication: &str, point: &str) -> Result<i64> {
+    (|| {
+        crypto::bearer(point).map_err(|_| conflict())?;
+        let mut metadata = crate::storage::inspect(root.database())?;
+        metadata.busy_timeout(Duration::ZERO)?;
+        let current = metadata.transaction()?;
+        let s = state(&current,account,true)?;
+        let mut db = database(root,account,false)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let stamp = now();
+        if !preview_live(&tx,point,stamp)? { return Err(conflict()); }
+        let changed = tx.execute("UPDATE points SET expires=max(expires,?8) WHERE id=?1 AND publication=?2 AND epoch=?3 AND credential=?4 AND media_usn=?5 AND generation=?6 AND created<=?7 AND expires>?7",
+            params![point,publication,s.epoch,s.credential,s.media_usn,generation(root,account)?,stamp,
+                stamp.checked_add(RETENTION_SECONDS).ok_or_else(unavailable)?])?;
+        if changed != 1 { return Err(conflict()); }
+        // Explicit deletion also covers a legacy store without the trigger.
+        if has_preview_points(&tx)? { tx.execute("DELETE FROM preview_points WHERE point=?1",[point])?; }
+        let expiry = tx.query_row("SELECT expires FROM points WHERE id=?1",[point],|r|r.get(0))?;
+        crate::accounts::phase("mcp_safety_before_retain_commit")?;
+        tx.commit()?;
+        Ok(expiry)
+    })().map_err(|_: Error| conflict())
 }
 
 fn load(db: &Connection, account: &str, point: &str, allow_expired: bool) -> Result<Payload> {
