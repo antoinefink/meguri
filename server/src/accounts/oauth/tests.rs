@@ -442,3 +442,134 @@ async fn reset_data_preserves_oauth_grants_and_tokens_but_fences_captured_author
     f.s.oauth_token(refresh_request(tokens["refresh_token"].as_str().unwrap())).await.unwrap();
     assert_eq!(f.s.me(f.a.clone()).await.unwrap().id,f.a.identity().id);
 }
+
+#[test]
+fn management_scopes_require_complete_unique_sets_and_old_requests_default_to_no_management() {
+    for value in ["collection:manage", "collection:read collection:manage",
+        "collection:write collection:manage", "collection:read collection:write collection:manage collection:manage",
+        "collection:read collection:write  collection:manage", "collection:read collection:write COLLECTION:MANAGE"] {
+        assert_eq!(policy::permissions(value).err().unwrap().code,"invalid_scope","{value}");
+    }
+    assert_eq!(policy::permissions("collection:manage collection:write collection:read").unwrap(),(true,true));
+    let verifier=crypto::random_token().unwrap();
+    let mut old=serde_json::to_value(request(true,&verifier)).unwrap();
+    old.as_object_mut().unwrap().remove("manage");
+    let decoded: Authorization=serde_json::from_value(old).unwrap();
+    assert!(decoded.write);
+    assert!(!decoded.manage);
+    assert_eq!(Access::Manage.scopes(),&["collection:read","collection:write","collection:manage"]);
+    assert!(!Access::Manage.permits(true,false));
+    assert!(!Access::Manage.permits(false,true));
+    assert!(Access::Manage.permits(true,true));
+}
+
+#[tokio::test]
+async fn management_requires_fresh_consent_survives_rotation_and_rechecks_exact_approval() {
+    let f=Fixture::new().await;
+    for write in [false,true] {
+        let (_,old)=f.tokens(write).await;
+        let access=old["access_token"].as_str().unwrap();
+        assert_eq!(f.s.mcp_authority(access,Access::Manage).await.err().unwrap().code,"insufficient_scope");
+        let mut refresh=refresh_request(old["refresh_token"].as_str().unwrap());
+        refresh.insert("scope".into(),policy::MANAGE.into());
+        assert_eq!(f.s.oauth_token(refresh).await.err().unwrap().code,"invalid_scope");
+        // Failed scope expansion leaves the original refresh usable and unchanged.
+        let rotated=serde_json::to_value(f.s.oauth_token(refresh_request(old["refresh_token"].as_str().unwrap())).await.unwrap()).unwrap();
+        assert_eq!(rotated["scope"],scopes(write));
+        assert_eq!(f.s.mcp_authority(rotated["access_token"].as_str().unwrap(),Access::Manage).await.err().unwrap().code,"insufficient_scope");
+        let verifier=crypto::random_token().unwrap();
+        let pending=f.pending(write,&verifier).await;
+        f.s.oauth_consent_read(f.a.clone(),&pending).await.unwrap();
+        assert_eq!(f.s.oauth_consent_decide(f.a.clone(),&pending,"manage").await.err().unwrap().code,"invalid_request");
+        // A forged decision consumes nothing: a permitted decision still works.
+        f.s.oauth_consent_decide(f.a.clone(),&pending,"read").await.unwrap();
+    }
+    for decision in ["read","read_write","manage"] {
+        let verifier=crypto::random_token().unwrap();
+        let mut req=request(true,&verifier);
+        req.manage=true;
+        let pending=f.s.oauth_begin(req).await.unwrap();
+        let handle=pending.split_once("#request=").unwrap().1;
+        let consent=f.s.oauth_consent_read(f.a.clone(),handle).await.unwrap();
+        assert_eq!(consent.access_options,vec!["read","read_write","manage"]);
+        let redirect=f.s.oauth_consent_decide(f.a.clone(),handle,decision).await.unwrap();
+        assert!(f.s.oauth_consent_decide(f.a.clone(),handle,"manage").await.is_err());
+        let callback=url::Url::parse(&redirect).unwrap();
+        let code=callback.query_pairs().find(|(k,_)|k=="code").unwrap().1.into_owned();
+        let tokens=serde_json::to_value(f.s.oauth_token(exchange(&code,&verifier)).await.unwrap()).unwrap();
+        assert_eq!(tokens["scope"],granted_scopes(decision!="read",decision=="manage"));
+        let a=f.s.mcp_authority(tokens["access_token"].as_str().unwrap(),false).await.unwrap();
+        let listing=f.s.oauth_grants(f.a.clone()).await.unwrap();
+        assert_eq!(listing.grants.iter().find(|g|g.id==a.grant_id()).unwrap().access,decision);
+        if decision!="manage" { assert!(!a.can_manage()); continue; }
+        let a=a.require(Access::Manage).unwrap();
+        f.s.mcp_recheck(a.clone(),true).await.unwrap();
+        let mut refresh=refresh_request(tokens["refresh_token"].as_str().unwrap());
+        refresh.insert("scope".into(),policy::MANAGE.into());
+        let rotated=serde_json::to_value(f.s.oauth_token(refresh).await.unwrap()).unwrap();
+        assert_eq!(rotated["scope"],policy::MANAGE);
+        f.s.mcp_authority(rotated["access_token"].as_str().unwrap(),Access::Manage).await.unwrap();
+        // A changed scope record must invalidate the captured authority at both
+        // read release and write commit rechecks, even if the bearer is live.
+        let grant=a.grant_id().to_owned();
+        f.s.metadata.run(move |c| { c.execute("DELETE FROM oauth_management WHERE grant_id=?1",[grant])?; Ok(()) }).await.unwrap();
+        for write in [false,true] {
+            assert_eq!(f.s.mcp_recheck(a.clone(),write).await.err().unwrap().code,"invalid_token");
+        }
+        assert_eq!(f.s.mcp_authority(rotated["access_token"].as_str().unwrap(),Access::Manage).await.err().unwrap().code,"insufficient_scope");
+    }
+}
+
+#[tokio::test]
+async fn management_authorizer_uses_complete_transport_and_hosted_scope_challenges() {
+    use crate::mcp_transport::{Authorizer,AuthorizationRequest};
+    let f=Fixture::new().await;
+    let (_,tokens)=f.tokens(true).await;
+    let bridge=crate::mcp_service::McpService::new(f.s.clone());
+    let mut headers=axum::http::HeaderMap::new();
+    headers.insert("authorization",format!("Bearer {}",tokens["access_token"].as_str().unwrap()).parse().unwrap());
+    // Exercise the authorization seam without registering an unavailable tool.
+    let denied=bridge.authorize(AuthorizationRequest {headers:&headers,required:Access::Manage,rpc_id:None,tool_name:None}).await.err().unwrap();
+    assert_eq!(denied.status(),403);
+    let challenge=denied.headers()["www-authenticate"].to_str().unwrap();
+    assert!(challenge.contains(&format!("scope=\"{}\"",policy::MANAGE)));
+    assert!(challenge.contains("insufficient_scope"));
+    let id=serde_json::json!(17);
+    let denied=bridge.authorize(AuthorizationRequest {headers:&headers,required:Access::Manage,rpc_id:Some(&id),tool_name:Some("generated_management_requirement")}).await.err().unwrap();
+    assert_eq!(denied.status(),200);
+    let body=axum::body::to_bytes(denied.into_body(),4096).await.unwrap();
+    let value:Value=serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["result"]["isError"],true);
+    assert!(value["result"]["_meta"]["mcp/www_authenticate"][0].as_str().unwrap().contains(&format!("scope=\"{}\"",policy::MANAGE)));
+}
+
+#[tokio::test]
+async fn management_upgrade_keeps_legacy_grant_rows_and_pre_management_pending_requests() {
+    let f=Fixture::new().await;
+    let (_,tokens)=f.tokens(true).await;
+    let verifier=crypto::random_token().unwrap();
+    let pending=f.pending(true,&verifier).await;
+    let hash=crypto::bearer(&pending).unwrap();
+    let before=f.s.metadata.run(move |c| {
+        c.execute_batch("DROP TABLE oauth_management")?;
+        let serialized:String=c.query_row("SELECT request FROM oauth_pending WHERE hash=?1",[hash.as_slice()],|r|r.get(0))?;
+        let mut old:Value=serde_json::from_str(&serialized).unwrap();
+        old.as_object_mut().unwrap().remove("manage");
+        c.execute("UPDATE oauth_pending SET request=?2 WHERE hash=?1",params![hash.as_slice(),old.to_string()])?;
+        let row:(String,String,i64,i64,i64)=c.query_row("SELECT id,client,write_scope,created_at,expires_at FROM oauth_grants",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
+        Ok(row)
+    }).await.unwrap();
+    let root=f.s.metadata.owner();
+    root.upgrade_oauth().unwrap(); root.upgrade_oauth().unwrap();
+    let after=f.s.metadata.run(|c| {
+        assert_eq!(c.query_row::<i64,_,_>("SELECT count(*) FROM oauth_management",[],|r|r.get(0))?,0);
+        let row:(String,String,i64,i64,i64)=c.query_row("SELECT id,client,write_scope,created_at,expires_at FROM oauth_grants",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
+        Ok(row)
+    }).await.unwrap();
+    assert_eq!(before,after);
+    let consent=f.s.oauth_consent_read(f.a.clone(),&pending).await.unwrap();
+    assert_eq!(consent.access_options,vec!["read","read_write"]);
+    assert_eq!(f.s.oauth_consent_decide(f.a.clone(),&pending,"manage").await.err().unwrap().code,"invalid_request");
+    assert!(f.s.mcp_authority(tokens["access_token"].as_str().unwrap(),Access::Write).await.is_ok());
+    assert_eq!(f.s.mcp_authority(tokens["access_token"].as_str().unwrap(),Access::Manage).await.err().unwrap().code,"insufficient_scope");
+}

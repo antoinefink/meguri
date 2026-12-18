@@ -1628,6 +1628,14 @@ PUBLIC_ARTIFACTS = {
         "c4938ac87a6802feb0814fffe3ebc92d1d35a970b949de59778bbcab9bdf3ee2",
     "docs/plans/2026-12-18-1403-feat-mcp-collection-management-plan.md":
         "bba25d52c97e7841a37b0362618265afed61b59cd0b8a635d487a81f1ea1fa2f",
+    "server/cloudflare/src/authority.rs":
+        "bb43e49e213be44da9e80157c3d1676d28ee48b6452eb2b8a55f368cc8a9f82e",
+    "server/cloudflare/tests/oauth.mjs":
+        "5c990c119846121b4f6b7ffd8319e0fad839c2e62f38782adcd07b7d83abd1e0",
+    "server/web/src/consent.tsx":
+        "6c49358ce5bbd722b99765e3cdfee9473bbbcd04ad1746cd0b51e2bb005bfba4",
+    "server/web/tests/browser/mcp.spec.ts":
+        "a5e5530a55ec9fa630facf8d440380293e62e476ff945d8c4a2f8020ba418c82",
     "specs/servers/meguri-sync-web.md":
         "a01af9db078838ac36d43cf71ee18341ab343c898a2d2c7680304225a6976201",
     # Complete-content PUBLIC review: diag_review, 2026-11-26.

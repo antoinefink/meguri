@@ -27,9 +27,9 @@ impl wire::Headers for BTreeMap<String, String> {
         Ok(self.get(name).map(String::as_str))
     }
 }
-fn challenge(req: &web::Request, error: Option<&str>, write: bool) -> String {
+fn challenge(req: &web::Request, error: Option<&str>, access: impl Into<Access>) -> String {
     let scope = if error == Some("insufficient_scope") {
-        scopes(write)
+        access.into().scope()
     } else {
         BOTH
     };
@@ -45,7 +45,7 @@ fn challenge(req: &web::Request, error: Option<&str>, write: bool) -> String {
         req.origin
     )
 }
-fn denied(req: &web::Request, error: Option<&str>, write: bool) -> Result<web::Response> {
+fn denied(req: &web::Request, error: Option<&str>, access: impl Into<Access>) -> Result<web::Response> {
     let mut r = response(
         if error == Some("insufficient_scope") {
             403
@@ -56,8 +56,17 @@ fn denied(req: &web::Request, error: Option<&str>, write: bool) -> Result<web::R
     )?;
     r.body.clear();
     r.headers
-        .insert("www-authenticate".into(), challenge(req, error, write));
+        .insert("www-authenticate".into(), challenge(req, error, access));
     Ok(r)
+}
+fn scope_denial(req: &web::Request, a: &Authority, dispatch: &wire::Dispatch, access: Access) -> Result<Option<web::Response>> {
+    if access.permits(a.write,a.manage) { return Ok(None); }
+    if a.client == "https://chatgpt.com/oauth/client.json" && dispatch.name().is_some() {
+        return Ok(Some(response(200,completed(dispatch,
+            json!({"isError":true,"content":[{"type":"text","text":"Additional collection permission required"}],"_meta":{"mcp/www_authenticate":[challenge(req,Some("insufficient_scope"),access)]}})
+        ))?));
+    }
+    Ok(Some(denied(req,Some("insufficient_scope"),access)?))
 }
 fn protocol_error(e: wire::Failure) -> Result<web::Response> {
     let mut data = json!({"reason":e.reason.reason()});
@@ -133,7 +142,7 @@ pub(crate) fn mutation_target(
         Ok(v) => v,
         Err(_) => return Ok(None),
     };
-    if dispatch.access() != Access::Write {
+    if dispatch.access() == Access::Read {
         return Ok(None);
     }
     let a = match authorized(c, req, now) {
@@ -141,7 +150,7 @@ pub(crate) fn mutation_target(
         Err(e) if matches!(e.code, "capability_invalid" | "invalid_token") => return Ok(None),
         Err(e) => return Err(e),
     };
-    if !a.write {
+    if !dispatch.access().permits(a.write,a.manage) {
         return Ok(None);
     }
     Ok(Some(a.account))
@@ -241,19 +250,8 @@ pub(super) fn handle(
         Ok(v) => v,
         Err(r) => return Ok(r),
     };
-    let write = dispatch.access() == Access::Write;
-    if write && !a.write {
-        if a.client == "https://chatgpt.com/oauth/client.json" && dispatch.name().is_some() {
-            return response(
-                200,
-                completed(
-                    &dispatch,
-                    json!({"isError":true,"content":[{"type":"text","text":"Additional collection permission required"}],"_meta":{"mcp/www_authenticate":[challenge(req,Some("insufficient_scope"),true)]}}),
-                ),
-            );
-        }
-        return denied(req, Some("insufficient_scope"), true);
-    }
+    let access = dispatch.access();
+    if let Some(denied) = scope_denial(req,&a,&dispatch,access)? { return Ok(denied); }
     // Admission precedes the asynchronous body read. A durable grant can
     // survive replacement, but this request must retain its admitted epoch.
     recheck_body(c, stage, &a.account)?;
@@ -281,7 +279,10 @@ pub(super) fn handle(
             let (value, error) = match outcome {
                 Ok(v) => (v, false),
                 Err(e) if e.code == "invalid_token" => {
-                    return denied(req, Some("invalid_token"), write);
+                    return denied(req, Some("invalid_token"), access);
+                }
+                Err(e) if e.code == "insufficient_scope" => {
+                    return scope_denial(req,&a,&dispatch,access)?.ok_or(Error::new("invalid_token"));
                 }
                 // A failed publish/metadata write must roll back host file changes.
                 Err(e) if matches!(e.code, "storage_unavailable" | "admission_closed") => {
@@ -333,6 +334,7 @@ struct Guarded<'a> {
     context: mcp::Context,
     now: i64,
     write: bool,
+    required: Access,
 }
 impl mcp::Authority for Guarded<'_> {
     type Guard = ();
@@ -343,10 +345,10 @@ impl mcp::Authority for Guarded<'_> {
         if write != self.write {
             return Err(Error::new("invalid_token"));
         }
-        recheck(self.metadata, self.original, self.now, write)
+        recheck(self.metadata, self.original, self.now, self.required)
     }
     fn recheck(&self, _: &()) -> Result<()> {
-        recheck(self.metadata, self.original, self.now, self.write)
+        recheck(self.metadata, self.original, self.now, self.required)
     }
 }
 #[derive(serde::Deserialize)]
@@ -383,8 +385,8 @@ fn dispatch_tool(
     body: &[u8],
     now: i64,
 ) -> Result<Value> {
-    recheck(c, a, now, call.access() == Access::Write)?;
-    let write = call.access() == Access::Write;
+    recheck(c, a, now, call.access())?;
+    let write = call.access() != Access::Read;
     let context = mcp::Context {
         account: a.account.id.clone(),
         publication: format!("{}:{}", a.account.generation, a.account.epoch),
@@ -395,6 +397,7 @@ fn dispatch_tool(
         context,
         now,
         write,
+        required: call.access(),
     };
     let backend = crate::data::backend(c)?;
     let path = std::path::Path::new(&a.account.current);
@@ -554,4 +557,36 @@ pub(crate) fn busy(req: &web::Request, body: &[u8]) -> Result<web::Response> {
             ),
         ),
     )
+}
+
+
+#[cfg(test)]
+mod management_tests {
+    use super::*;
+    use super::super::tests::{setup,grant,secret,ORIGIN};
+    #[test]
+    fn complete_management_challenges_do_not_grant_old_writers_management() {
+        let c=setup(); grant(&c,true);
+        let digest=hash(&secret(24),"invalid_token").unwrap();
+        c.execute("INSERT INTO cf_oauth_tokens VALUES(?1,'grant','access',1000000,0)",[&digest]).unwrap();
+        let mut a=resolve(&c,&digest,ORIGIN,1000).unwrap();
+        let req=web::Request {method:"POST".into(),path:"/mcp".into(),query:String::new(),origin:ORIGIN.into(),headers:BTreeMap::new()};
+        // Drive the authorization seam without registering an unavailable tool.
+        let dispatch=wire::Dispatch {id:json!(9),modern:true,operation:wire::Operation::Call {
+            name:"generated_management_requirement".into(),call:ToolCall::PrepareMediaUpload }};
+        let r=scope_denial(&req,&a,&dispatch,Access::Manage).unwrap().unwrap();
+        assert_eq!(r.status,200);
+        let value:Value=serde_json::from_slice(&r.body).unwrap();
+        assert_eq!(value["result"]["isError"],true);
+        assert!(value["result"]["_meta"]["mcp/www_authenticate"][0].as_str().unwrap().contains(&format!("scope=\"{}\"",policy::MANAGE)));
+        a.client="https://claude.ai/oauth/mcp-oauth-client-metadata".into();
+        let r=scope_denial(&req,&a,&dispatch,Access::Manage).unwrap().unwrap();
+        assert_eq!(r.status,403);
+        assert!(r.headers["www-authenticate"].contains(&format!("scope=\"{}\"",policy::MANAGE)));
+        assert!(r.headers["www-authenticate"].contains("insufficient_scope"));
+        assert!(scope_denial(&req,&a,&dispatch,Access::Write).unwrap().is_none());
+        a.manage=true;
+        assert!(scope_denial(&req,&a,&dispatch,Access::Manage).unwrap().is_none());
+        assert!(!challenge(&req,None,Access::Manage).contains("collection:manage"));
+    }
 }

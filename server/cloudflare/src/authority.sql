@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-PRAGMA user_version=2;
+PRAGMA user_version=3;
 CREATE TABLE installation(id INTEGER PRIMARY KEY CHECK(id=1), claimed INTEGER NOT NULL, closed INTEGER NOT NULL, high_clock INTEGER NOT NULL);
 INSERT INTO installation VALUES(1,0,0,0);
 CREATE TABLE accounts(

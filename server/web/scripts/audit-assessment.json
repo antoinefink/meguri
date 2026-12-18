@@ -130,8 +130,8 @@
         "sha256": "45c164d50eb4e334827fa389feaaf23c52af4359e30ef37cd0943bff0e3fb5c6"
       },
       "src/api.ts": {
-        "bytes": 12135,
-        "sha256": "c00aaf58b1f3b9b60336d526e5589bd571634180381f5da49dbe95f1898b2f34"
+        "bytes": 12175,
+        "sha256": "a60648b715700259ceab4e631a005159e74257435001f263a8a754a10439b34b"
       },
       "src/app.tsx": {
         "bytes": 15621,
@@ -162,8 +162,8 @@
         "sha256": "e9537f0f1998c487e7636b5951eaa355cf6655d568457f044c7af339d7604e76"
       },
       "src/consent.tsx": {
-        "bytes": 9095,
-        "sha256": "8d8afbb0c6dbc78639d6291b7c9c2177102848f72c451a88adc4fbe4c7db6e2a"
+        "bytes": 9432,
+        "sha256": "6c49358ce5bbd722b99765e3cdfee9473bbbcd04ad1746cd0b51e2bb005bfba4"
       },
       "src/favicon-512.png": {
         "bytes": 430567,
@@ -230,8 +230,8 @@
         "sha256": "5b91ea83795f61e2ec88871e699c908d623d91cb808e325d29cdb566e7ec1da2"
       },
       "tests/browser/mcp.spec.ts": {
-        "bytes": 37730,
-        "sha256": "261b286236452b954829529242b040eb4d3784019eeb0e321b2f10ae7ece1f10"
+        "bytes": 41632,
+        "sha256": "a5e5530a55ec9fa630facf8d440380293e62e476ff945d8c4a2f8020ba418c82"
       },
       "tests/policy.test.ts": {
         "bytes": 1642,

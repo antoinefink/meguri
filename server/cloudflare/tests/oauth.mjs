@@ -172,7 +172,7 @@ export async function testSurface(fetchOrigin, secret) {
     return callback;
   }
   async function authorize(client = 'chatgpt', decision = 'read') {
-    const p = await pending(client);
+    const p = await pending(client, decision === 'manage' ? 'collection:read collection:write collection:manage' : 'collection:read collection:write');
     const callback = await consent(p, decision);
     const parameters = { grant_type: 'authorization_code', client_id: p.p.client_id,
       code: callback.searchParams.get('code'), code_verifier: p.verifier, resource };
@@ -187,7 +187,7 @@ export async function testSurface(fetchOrigin, secret) {
     assert.equal(r.status, 200);
     assert.equal(r.headers.get('cache-control'), 'no-store');
     const credentials = await r.json();
-    assert.equal(credentials.scope, decision === 'read_write' ? 'collection:read collection:write' : 'collection:read');
+    assert.equal(credentials.scope, decision === 'manage' ? 'collection:read collection:write collection:manage' : decision === 'read_write' ? 'collection:read collection:write' : 'collection:read');
     assert.ok(credentials.expires_in > 0 && credentials.expires_in <= 900);
     return { ...credentials, parameters };
   }
@@ -196,6 +196,67 @@ export async function testSurface(fetchOrigin, secret) {
   cookie = await login();
   const key = JSON.parse((await native('hostKey', { u: username, p: password })).toString()).key;
   assert.equal((await native('upload', await collectionFixture(), key)).toString(), 'OK');
+
+  {
+    const managementScope = 'collection:read collection:write collection:manage';
+    for (const scope of ['collection:read', 'collection:read collection:write']) {
+      const p = await pending('chatgpt', scope);
+      const view = await okData(await browser('/api/mcp/authorization/read', { request: p.request }));
+      assert.deepEqual(view.access_options, scope === 'collection:read' ? ['read'] : ['read', 'read_write']);
+      const forged = await browser('/api/mcp/authorization/decide', { request: p.request, decision: 'manage' });
+      assert.equal(forged.status, 400);
+      // Forgery cannot consume a request or broaden a permitted decision.
+      await consent(p, 'deny');
+    }
+    for (const scope of ['collection:manage', 'collection:read collection:manage',
+      `${managementScope} collection:manage`]) {
+      const p = await pending('chatgpt');
+      const invalid = await fetchOrigin(`/oauth/authorize?${new URLSearchParams({ ...p.p, scope })}`, { redirect: 'manual' });
+      assert.equal(invalid.status, 302);
+      assert.equal(new URL(invalid.headers.get('location')).searchParams.get('error'), 'invalid_scope');
+      await consent(p, 'deny');
+    }
+    for (const decision of ['read', 'read_write', 'manage']) {
+      const p = await pending('chatgpt', managementScope);
+      const view = await okData(await browser('/api/mcp/authorization/read', { request: p.request }));
+      assert.deepEqual(view.access_options, ['read', 'read_write', 'manage']);
+      const callback = await consent(p, decision);
+      const parameters = { grant_type: 'authorization_code', client_id: p.p.client_id,
+        code: callback.searchParams.get('code'), code_verifier: p.verifier, resource };
+      const response = await exchange(parameters);
+      assert.equal(response.status, 200);
+      const original = await response.json();
+      const expected = decision === 'manage' ? managementScope : decision === 'read_write' ? 'collection:read collection:write' : 'collection:read';
+      assert.equal(original.scope, expected);
+      const refresh = { grant_type: 'refresh_token', refresh_token: original.refresh_token, resource };
+      if (decision !== 'manage') {
+        const denied = await exchange({ ...refresh, scope: managementScope });
+        assert.equal(denied.status, 400);
+        assert.equal((await denied.json()).error, 'invalid_scope');
+      }
+      const rotatedResponse = await exchange({ ...refresh, scope: expected });
+      assert.equal(rotatedResponse.status, 200);
+      const rotated = await rotatedResponse.json();
+      assert.equal(rotated.scope, expected);
+      await successTool(rotated.access_token, 'search_notes', { limit: 1 });
+      const grants = await okData(await fetchOrigin('/api/me/mcp-grants', { headers: { cookie } }));
+      assert.equal(grants.grants.length, 1);
+      assert.equal(grants.grants[0].access, decision);
+      const revoked = await browser(`/api/me/mcp-grants/${grants.grants[0].id}/revoke`, {});
+      assert.equal(revoked.status, 200);
+      const ended = await exchange({ grant_type: 'refresh_token', refresh_token: rotated.refresh_token, resource });
+      assert.equal(ended.status, 400);
+      const refused = await fetchOrigin('/mcp', { method: 'POST', headers: { authorization: `Bearer ${rotated.access_token}`,
+        'content-type': 'application/json', accept: 'application/json', 'mcp-protocol-version': '2025-11-25' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) });
+      assert.equal(refused.status, 401);
+    }
+    for (const path of ['/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server']) {
+      const response = await fetchOrigin(path);
+      assert.equal(response.status, 200);
+      assert.deepEqual((await response.json()).scopes_supported, ['collection:read', 'collection:write', 'collection:manage']);
+    }
+  }
 
   const discovery = await fetchOrigin('/.well-known/oauth-protected-resource/mcp');
   assert.equal(discovery.status, 200);

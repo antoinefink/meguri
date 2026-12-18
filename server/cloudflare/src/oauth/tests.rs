@@ -38,6 +38,7 @@ fn request() -> Authorization {
         redirect: "https://chatgpt.com/connector_platform_oauth_redirect".into(),
         resource: format!("{ORIGIN}/mcp"),
         write: true,
+        manage: false,
         challenge: policy::verifier(&secret(2)).unwrap(),
         state: Some("opaque+&=".into()),
     }
@@ -480,4 +481,50 @@ fn unauthenticated_protocol_errors_challenge_and_read_grants_allow_scope_step_up
     let r = super::handle(&c, &req, body, None, 1000, &stage).unwrap();
     assert_eq!(r.status, 403);
     assert!(r.headers["www-authenticate"].contains("insufficient_scope"));
+}
+
+#[test]
+fn management_migration_preserves_old_grants_and_refresh_cannot_expand_them() {
+    let c=setup();
+    grant(&c,true);
+    // Model an existing installation with only the original write flag.
+    c.execute_batch("DROP TABLE cf_oauth_management").unwrap();
+    upgrade_management(&c).unwrap();
+    upgrade_management(&c).unwrap();
+    assert_eq!(c.query_row::<i64,_,_>("SELECT count(*) FROM cf_oauth_management",[],|r|r.get(0)).unwrap(),0);
+    let access=hash(&secret(21),"invalid_token").unwrap();
+    c.execute("INSERT INTO cf_oauth_tokens VALUES(?1,'grant','access',1000000,0)",[&access]).unwrap();
+    let a=resolve(&c,&access,ORIGIN,1000).unwrap();
+    assert!(a.write);
+    assert!(!a.manage);
+    assert_eq!(recheck(&c,&a,1000,transport::descriptors::Access::Manage).err().unwrap().code,"insufficient_scope");
+    let refresh=secret(22);
+    c.execute("INSERT INTO cf_oauth_tokens VALUES(?1,'grant','refresh',1000000,0)",[hash(&refresh,"invalid_grant").unwrap()]).unwrap();
+    let parameters=BTreeMap::from([
+        ("grant_type".into(),"refresh_token".into()),("refresh_token".into(),refresh),
+        ("resource".into(),format!("{ORIGIN}/mcp")),("scope".into(),policy::MANAGE.into()),
+    ]);
+    assert_eq!(tokens::exchange(&c,ORIGIN,parameters,1000).err().unwrap().code,"invalid_scope");
+    assert_eq!(c.query_row::<i64,_,_>("SELECT count(*) FROM cf_oauth_tokens WHERE consumed<>0",[],|r|r.get(0)).unwrap(),0);
+    assert!(recheck(&c,&a,1000,true).is_ok());
+}
+
+#[test]
+fn management_authority_rechecks_scope_record_publication_and_revocation() {
+    let c=setup();
+    grant(&c,true);
+    c.execute("INSERT INTO cf_oauth_management VALUES('grant')",[]).unwrap();
+    let digest=hash(&secret(23),"invalid_token").unwrap();
+    c.execute("INSERT INTO cf_oauth_tokens VALUES(?1,'grant','access',1000000,0)",[&digest]).unwrap();
+    let a=resolve(&c,&digest,ORIGIN,1000).unwrap();
+    let manage=transport::descriptors::Access::Manage;
+    assert!(recheck(&c,&a,1000,manage).is_ok());
+    c.execute("UPDATE accounts SET revision=1",[]).unwrap();
+    assert_eq!(recheck(&c,&a,1000,manage).err().unwrap().code,"conflict");
+    c.execute("UPDATE accounts SET revision=0",[]).unwrap();
+    c.execute("DELETE FROM cf_oauth_management",[]).unwrap();
+    assert_eq!(recheck(&c,&a,1000,manage).err().unwrap().code,"invalid_token");
+    c.execute("INSERT INTO cf_oauth_management VALUES('grant')",[]).unwrap();
+    revoke_grant(&c,"grant","owner").unwrap();
+    assert_eq!(recheck(&c,&a,1000,manage).err().unwrap().code,"invalid_token");
 }

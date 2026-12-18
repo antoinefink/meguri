@@ -7,12 +7,12 @@ export type BackupHistory = { account_id: string; backups: CollectionBackup[] };
 export type BackupRestore = { account_id: string };
 export type Account = Identity & { enabled: boolean; provisioning_state: "provisioning" | "ready"; storage?: AccountStorage | null };
 export type GeneratedLink = { url: string; expires_at: string };
-export type MCPAccess = "read" | "read_write";
+export type MCPAccess = "read" | "read_write" | "manage";
 export type MCPGrant = { id: string; client_name: string; access: MCPAccess; created_at: string };
 export type MCPGrants = { account_id: string; grants: MCPGrant[] };
 export type MCPRevocation = { account_id: string };
 export type MCPAuthorization = { username: string; client_name: string; redirect_host: string; access_options: MCPAccess[] };
-export const accessLabel: Record<MCPAccess, string> = { read: "Read collection", read_write: "Read and edit collection" };
+export const accessLabel: Record<MCPAccess, string> = { read: "Read collection", read_write: "Read and edit collection", manage: "Manage collection" };
 export type ErrorField = "username" | "password" | "token" | "current_password" | "new_password" | "confirmation";
 export class ApiError extends Error {
   constructor(public code: string, public status = 0, public field: ErrorField | undefined = undefined) { super("Account request failed"); }

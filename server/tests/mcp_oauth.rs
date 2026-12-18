@@ -1336,3 +1336,65 @@ async fn mcp_search_dates_note_types_and_order_reach_real_collection_over_http()
     }
     h.stop().await;
 }
+
+#[tokio::test]
+async fn management_http_consent_exchange_refresh_metadata_and_legacy_access_regression() {
+    let h=Harness::new().await;
+    h.setup().await;
+    let cookie=h.login("root.admin",PASSWORD).await;
+    let c=local_client();
+    let manage_scope="collection:read collection:write collection:manage";
+    for path in ["/.well-known/oauth-protected-resource/mcp","/.well-known/oauth-authorization-server"] {
+        let response=c.get(format!("{}{path}",h.base)).send().await.unwrap();
+        assert_eq!(response.status(),200);
+        assert_eq!(response.json::<Value>().await.unwrap()["scopes_supported"],json!(["collection:read","collection:write","collection:manage"]));
+    }
+    for (requested,decision) in [("collection:read","read"),("collection:read collection:write","read_write"),
+        (manage_scope,"read"),(manage_scope,"read_write"),(manage_scope,"manage")] {
+        let verifier=crypto::random_token().unwrap();
+        let mut p=authorization(&verifier,true);
+        p.insert("scope".into(),requested.into());
+        let response=c.get(format!("{}/oauth/authorize?{}",h.base,encoded(&p))).send().await.unwrap();
+        assert_eq!(response.status(),302);
+        let handle=response.headers()["location"].to_str().unwrap().split_once("#request=").unwrap().1.to_owned();
+        let view=h.post("/api/mcp/authorization/read",json!({"request":handle}),Some(&cookie)).await;
+        assert_eq!(view.status(),200);
+        let view:Value=view.json().await.unwrap();
+        assert_eq!(view["data"]["access_options"],if requested==manage_scope {json!(["read","read_write","manage"])}
+            else if requested=="collection:read" {json!(["read"])} else {json!(["read","read_write"])});
+        if requested!=manage_scope {
+            let forged=h.post("/api/mcp/authorization/decide",json!({"request":handle,"decision":"manage"}),Some(&cookie)).await;
+            assert_eq!(forged.status(),400);
+            assert_eq!(forged.json::<Value>().await.unwrap()["error"]["code"],"invalid_request");
+        }
+        let approved=h.post("/api/mcp/authorization/decide",json!({"request":handle,"decision":decision}),Some(&cookie)).await;
+        assert_eq!(approved.status(),200);
+        let approved:Value=approved.json().await.unwrap();
+        let callback=url::Url::parse(approved["data"]["redirect_to"].as_str().unwrap()).unwrap();
+        let code=callback.query_pairs().find(|(k,_)|k=="code").unwrap().1.into_owned();
+        let response=token(&h,&c,&code,&verifier).await;
+        assert_eq!(response.status(),200);
+        let tokens:Value=response.json().await.unwrap();
+        let expected=match decision {"manage"=>manage_scope,"read_write"=>"collection:read collection:write",_=>"collection:read"};
+        assert_eq!(tokens["scope"],expected);
+        let mut refresh:BTreeMap<String,String>=[("grant_type","refresh_token".into()),("refresh_token",tokens["refresh_token"].as_str().unwrap().into()),("resource",format!("{ORIGIN}/mcp"))]
+            .into_iter().map(|(k,v)|(k.into(),v)).collect();
+        if decision!="manage" {
+            refresh.insert("scope".into(),manage_scope.into());
+            let refused=c.post(format!("{}/oauth/token",h.base)).header("content-type","application/x-www-form-urlencoded").body(encoded(&refresh)).send().await.unwrap();
+            assert_eq!(refused.status(),400);
+            assert_eq!(refused.json::<Value>().await.unwrap()["error"],"invalid_scope");
+        }
+        refresh.insert("scope".into(),expected.into());
+        let rotated=c.post(format!("{}/oauth/token",h.base)).header("content-type","application/x-www-form-urlencoded").body(encoded(&refresh)).send().await.unwrap();
+        assert_eq!(rotated.status(),200);
+        assert_eq!(rotated.json::<Value>().await.unwrap()["scope"],expected);
+        let list:Value=h.get("/api/me/mcp-grants",Some(&cookie)).await.json().await.unwrap();
+        let grants=list["data"]["grants"].as_array().unwrap();
+        assert_eq!(grants.len(),1);
+        assert_eq!(grants[0]["access"],decision);
+        let grant=grants[0]["id"].as_str().unwrap();
+        assert_eq!(h.post(&format!("/api/me/mcp-grants/{grant}/revoke"),json!({}),Some(&cookie)).await.status(),200);
+    }
+    h.stop().await;
+}

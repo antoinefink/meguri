@@ -4,8 +4,9 @@ mod policy;
 mod tokens;
 #[cfg(test)]
 mod tests;
-pub(crate) use policy::{Authorization, BOTH, READ, callback, client, direct_file_client, form, required, resource, scopes};
+pub(crate) use policy::{Authorization, BOTH, READ, granted_scopes, callback, client, direct_file_client, form, required, resource, scopes};
 use super::*;
+use crate::mcp_transport::Access;
 use rusqlite::TransactionBehavior;
 use serde::{Deserialize, Serialize};
 
@@ -129,7 +130,7 @@ impl Service {
             let client = client(&request.client)?;
             let result = Consent { username:account.identity.username,client_name:client.name,
                 redirect_host:url::Url::parse(client.redirect).expect("reviewed URI").host_str().expect("reviewed host").into(),
-                access_options:if request.write { vec!["read","read_write"] } else { vec!["read"] } };
+                access_options:policy::access_options(request.write, request.manage) };
             tx.commit()?;
             Ok(result)
         }).await
@@ -145,7 +146,7 @@ impl Service {
             admission(&tx)?;
             let account = check_browser(&tx,&authority,"authentication_failed")?;
             let mut request = pending(&tx,&hash,&authority)?;
-            if decision != "deny" && decision != "read" && !(decision == "read_write" && request.write) {
+            if decision != "deny" && decision != "read" && !(decision == "read_write" && request.write) && !(decision == "manage" && request.manage) {
                 return Err(Error::new("invalid_request"));
             }
             let redirect = if decision == "deny" {
@@ -153,7 +154,8 @@ impl Service {
             } else {
                 prune(&tx)?;
                 room(&tx,"oauth_codes",RECORD_LIMIT,1)?;
-                request.write = decision == "read_write";
+                request.write = decision == "read_write" || decision == "manage";
+                request.manage = decision == "manage";
                 let json = serde_json::to_string(&request).map_err(|_| Error::new("internal_error"))?;
                 tx.execute("INSERT INTO oauth_codes(hash,account_id,generation,request,expires_at) VALUES(?1,?2,?3,?4,?5)",
                     params![code_hash.as_slice(),account.identity.id,account.generation,json,now()+CODE_SECONDS])?;
@@ -169,13 +171,13 @@ impl Service {
             let tx = c.transaction()?;
             admission(&tx)?;
             let account = check_browser(&tx,&authority,"authentication_failed")?;
-            let mut q = tx.prepare("SELECT id,client,write_scope,created_at FROM oauth_grants WHERE account_id=?1 AND generation=?2 AND revoked=0 AND expires_at>?3 ORDER BY created_at,id")?;
+            let mut q = tx.prepare("SELECT id,client,write_scope,created_at,EXISTS(SELECT 1 FROM oauth_management m WHERE m.grant_id=oauth_grants.id) FROM oauth_grants WHERE account_id=?1 AND generation=?2 AND revoked=0 AND expires_at>?3 ORDER BY created_at,id")?;
             let mut rows = q.query(params![account.identity.id,account.generation,now()])?;
             let mut grants = Vec::new();
             while let Some(row) = rows.next()? {
                 let client_id: String = row.get(1)?;
                 grants.push(GrantSummary { id:row.get(0)?,client_name:client(&client_id)?.name,
-                    access:if row.get::<_,bool>(2)? {"read_write"} else {"read"},created_at:timestamp(row.get(3)?)? });
+                    access:policy::access_label(row.get(2)?,row.get(4)?),created_at:timestamp(row.get(3)?)? });
             }
             Ok(GrantList { account_id:account.identity.id,grants })
         }).await
@@ -217,6 +219,8 @@ pub(crate) struct Authority {
     client: String,
     resource: String,
     write: bool,
+    manage: bool,
+    required: Access,
     hash: [u8;32],
     expires: i64,
 }
@@ -231,14 +235,20 @@ impl Authority {
     pub(crate) fn grant_id(&self) -> &str { &self.grant }
     pub(crate) fn client_id(&self) -> &str { &self.client }
     pub(crate) fn can_write(&self) -> bool { self.write }
+    pub(crate) fn can_manage(&self) -> bool { self.write && self.manage }
+    pub(crate) fn require(mut self, access: Access) -> Result<Self> {
+        if !access.permits(self.write, self.manage) { return Err(Error::new("insufficient_scope")); }
+        self.required = access;
+        Ok(self)
+    }
     pub(crate) fn same_upload_binding(&self, other: &Self) -> bool {
         self.id == other.id && self.generation == other.generation && self.data_epoch == other.data_epoch
             && self.grant == other.grant && self.client == other.client && self.resource == other.resource && self.write && other.write
     }
 }
 fn resolve_authority(c: &Connection, hash: [u8;32]) -> Result<Authority> {
-    let mut authority = c.query_row("SELECT g.account_id,g.generation,g.id,g.client,g.resource,g.write_scope,t.expires_at FROM oauth_tokens t JOIN oauth_grants g ON g.id=t.grant_id JOIN accounts a ON a.id=g.account_id WHERE t.hash=?1 AND t.kind='access' AND t.consumed=0 AND t.expires_at>?2 AND g.expires_at>?2 AND g.revoked=0 AND a.enabled=1 AND a.provisioning_state='ready' AND a.generation=g.generation",
-        params![hash.as_slice(),now()],|r| Ok(Authority {data_epoch:0,id:r.get(0)?,generation:r.get(1)?,grant:r.get(2)?,client:r.get(3)?,resource:r.get(4)?,write:r.get(5)?,expires:r.get(6)?,hash}))
+    let mut authority = c.query_row("SELECT g.account_id,g.generation,g.id,g.client,g.resource,g.write_scope,t.expires_at,EXISTS(SELECT 1 FROM oauth_management m WHERE m.grant_id=g.id) FROM oauth_tokens t JOIN oauth_grants g ON g.id=t.grant_id JOIN accounts a ON a.id=g.account_id WHERE t.hash=?1 AND t.kind='access' AND t.consumed=0 AND t.expires_at>?2 AND g.expires_at>?2 AND g.revoked=0 AND a.enabled=1 AND a.provisioning_state='ready' AND a.generation=g.generation",
+        params![hash.as_slice(),now()],|r| Ok(Authority {data_epoch:0,id:r.get(0)?,generation:r.get(1)?,grant:r.get(2)?,client:r.get(3)?,resource:r.get(4)?,write:r.get(5)?,expires:r.get(6)?,manage:r.get(7)?,required:Access::Read,hash}))
         .optional()?.ok_or(Error::new("invalid_token"))?;
     authority.data_epoch = crate::storage::reset::admitted_epoch(c, &authority.id)?;
     Ok(authority)
@@ -250,9 +260,9 @@ pub(crate) fn check_authority(c: &Connection, original: &Authority, write: bool)
     admission(c)?;
     let a = resolve_authority(c,original.hash)?;
     if a.data_epoch != original.data_epoch || a.id != original.id || a.generation != original.generation || a.grant != original.grant
-        || a.client != original.client || a.resource != original.resource || a.write != original.write || a.expires != original.expires
+        || a.client != original.client || a.resource != original.resource || a.write != original.write || a.manage != original.manage || a.expires != original.expires
     { return Err(Error::new("invalid_token")); }
-    if write && !a.write { return Err(Error::new("insufficient_scope")); }
+    if (write && !a.write) || !original.required.permits(a.write,a.manage) { return Err(Error::new("insufficient_scope")); }
     Ok(())
 }
 /// Pending machine uploads survive access-token rotation, but never their grant,
@@ -265,7 +275,8 @@ pub(crate) fn check_upload_binding(c: &Connection, original: &Authority) -> Resu
     Ok(())
 }
 impl Service {
-    pub(crate) async fn mcp_authority(&self, token: &str, write: bool) -> Result<Authority> {
+    pub(crate) async fn mcp_authority(&self, token: &str, required_access: impl Into<Access>) -> Result<Authority> {
+        let required_access = required_access.into();
         let hash = secret_hash(token,"invalid_token")?;
         let resource = format!("{}/mcp",self.config.origin());
         self.metadata.run(move |c| {
@@ -273,8 +284,7 @@ impl Service {
             admission(&tx)?;
             let a = resolve_authority(&tx,hash)?;
             if a.resource != resource { return Err(Error::new("invalid_token")); }
-            if write && !a.write { return Err(Error::new("insufficient_scope")); }
-            Ok(a)
+            a.require(required_access)
         }).await
     }
     /// Recheck the original bearer, never substitute a newly resolved grant.
@@ -318,8 +328,13 @@ pub(crate) fn validate(c: &Connection) -> Result<()> {
             let identity = client(&request.client).map_err(|_| bad())?;
             let url = url::Url::parse(&request.resource).map_err(|_| bad())?;
             if identity.redirect != request.redirect || resource(&url.origin().ascii_serialization(),&request.resource).is_err()
-                || policy::challenge(&request.challenge).is_err() { return Err(bad()); }
+                || (request.manage && !request.write) || policy::challenge(&request.challenge).is_err() { return Err(bad()); }
         }
+    }
+    // Pre-management metadata remains valid before the additive startup upgrade.
+    let management: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='oauth_management')",[],|r|r.get(0))?;
+    if management && c.prepare("SELECT 1 FROM oauth_management m LEFT JOIN oauth_grants g ON g.id=m.grant_id WHERE g.id IS NULL OR g.write_scope<>1")?.exists([])? {
+        return Err(bad());
     }
     let mut q = c.prepare("SELECT id,client,resource FROM oauth_grants")?;
     let mut rows = q.query([])?;
@@ -346,12 +361,13 @@ pub(crate) struct BearerChallenge {
     pub value: String,
 }
 impl Service {
-    pub(crate) fn mcp_challenge(&self, failure: BearerFailure, write: bool) -> BearerChallenge {
+    pub(crate) fn mcp_challenge(&self, failure: BearerFailure, access: impl Into<Access>) -> BearerChallenge {
         use axum::http::StatusCode;
+        let access = access.into();
         let (status,error,scope) = match failure {
             BearerFailure::Missing => (StatusCode::UNAUTHORIZED,"",BOTH),
             BearerFailure::Invalid => (StatusCode::UNAUTHORIZED,", error=\"invalid_token\", error_description=\"Credential unavailable\"",BOTH),
-            BearerFailure::InsufficientScope => (StatusCode::FORBIDDEN,", error=\"insufficient_scope\", error_description=\"Additional collection permission required\"",scopes(write)),
+            BearerFailure::InsufficientScope => (StatusCode::FORBIDDEN,", error=\"insufficient_scope\", error_description=\"Additional collection permission required\"",access.scope()),
         };
         BearerChallenge { status,value:format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\", scope=\"{scope}\"{error}",self.config.origin()) }
     }

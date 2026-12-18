@@ -4,6 +4,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::collections::BTreeMap;
 
 pub(crate) const READ: &str = "collection:read";
+pub(crate) const MANAGE: &str = "collection:read collection:write collection:manage";
 pub(crate) const BOTH: &str = "collection:read collection:write";
 
 /// Reviewed published identities from M2. All support public-client code and
@@ -22,20 +23,37 @@ const CLIENTS: &[Client] = &[
 pub(crate) fn client(id: &str) -> Result<Client> {
     CLIENTS.iter().find(|c| c.id == id).copied().ok_or(Error::new("invalid_client"))
 }
+#[cfg(test)]
 pub(crate) fn scope(value: &str) -> Result<bool> {
+    Ok(permissions(value)?.0)
+}
+pub(crate) fn permissions(value: &str) -> Result<(bool, bool)> {
+    let mut manage = false;
     let mut read = false;
     let mut write = false;
     for item in value.split(' ') {
         match item {
             READ if !read => read = true,
             "collection:write" if !write => write = true,
+            "collection:manage" if !manage => manage = true,
             _ => return Err(Error::new("invalid_scope")),
         }
     }
-    if !read { return Err(Error::new("invalid_scope")); }
-    Ok(write)
+    if !read || (manage && !write) { return Err(Error::new("invalid_scope")); }
+    Ok((write, manage))
 }
 pub(crate) fn scopes(write: bool) -> &'static str { if write { BOTH } else { READ } }
+
+pub(crate) fn granted_scopes(write: bool, manage: bool) -> &'static str {
+    if manage { MANAGE } else { scopes(write) }
+}
+pub(crate) fn access_options(write: bool, manage: bool) -> Vec<&'static str> {
+    if manage { vec!["read", "read_write", "manage"] }
+    else if write { vec!["read", "read_write"] } else { vec!["read"] }
+}
+pub(crate) fn access_label(write: bool, manage: bool) -> &'static str {
+    if manage { "manage" } else if write { "read_write" } else { "read" }
+}
 
 /// URL parsing alone also accepts dot segments, default ports and escaped paths.
 /// M2 permits only scheme/host case aliases, so compare the original components.
@@ -110,6 +128,8 @@ pub(crate) struct Authorization {
     pub redirect: String,
     pub resource: String,
     pub write: bool,
+    #[serde(default)]
+    pub manage: bool,
     pub challenge: String,
     pub state: Option<String>,
 }
@@ -121,8 +141,9 @@ impl Authorization {
         if required(p,"code_challenge_method")? != "S256" { return Err(Error::new("invalid_request")); }
         let challenge_value = required(p,"code_challenge")?;
         challenge(challenge_value)?;
+        let (write, manage) = permissions(p.get("scope").map_or(READ, String::as_str))?;
         Ok(Self { client:c.id.into(), redirect:c.redirect.into(), resource:resource(origin,required(p,"resource")?)?,
-            write:scope(p.get("scope").map_or(READ, String::as_str))?, challenge:challenge_value.into(), state:p.get("state").cloned() })
+            write, manage, challenge:challenge_value.into(), state:p.get("state").cloned() })
     }
     pub fn callback(&self, origin: &str, key: &str, value: &str) -> String {
         callback(origin, &self.redirect, self.state.as_deref(), key, value)

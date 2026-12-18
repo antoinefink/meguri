@@ -274,9 +274,10 @@ for (const decision of ["read", "deny"] as const) {
   });
 }
 
-for (const decision of ["read", "read_write", "deny"] as const) {
+for (const decision of ["read", "read_write", "manage", "deny"] as const) {
   test(`signed-in consent ${decision} sends one exact decision and follows server callback`, async ({ page, baseURL }) => {
     const state = await synthetic(page, baseURL!);
+    if (decision === "manage") state.options = ["read", "read_write", "manage"];
     let resume!: () => void;
     state.pauseDecision = new Promise<void>(resolve => { resume = resolve; });
     await entry(page);
@@ -287,6 +288,13 @@ for (const decision of ["read", "read_write", "deny"] as const) {
       await page.keyboard.press("ArrowDown");
       await expect(page.getByRole("radio", { name: "Read and edit collection", exact: true })).toBeChecked();
       await audit(page, "consent-read-write");
+    }
+    if (decision === "manage") {
+      await page.getByRole("radio", { name: "Read collection", exact: true }).focus();
+      await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown");
+      await expect(page.getByRole("radio", { name: "Manage collection", exact: true })).toBeChecked();
+      await expect(page.getByText(/bulk changes and deletion/)).toBeVisible();
+      await audit(page, "consent-manage");
     }
     const action = page.getByRole("button", { name: decision === "deny" ? "Deny" : "Allow", exact: true });
     await action.focus(); await page.keyboard.press("Enter");
@@ -562,4 +570,54 @@ test("lost Connection session returns to sign in without keeping grants", async 
   await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "Your session is no longer available" })).toBeVisible();
   await expect(page.getByRole("region", { name: "MCP connections", exact: true })).toHaveCount(0);
+});
+
+
+test("management consent defaults to read and its complete description wraps at narrow width", async ({ page, baseURL }) => {
+  const state = await synthetic(page, baseURL!); state.options = ["read", "read_write", "manage"];
+  await page.setViewportSize({ width: 320, height: 844 }); await entry(page);
+  await expect(page.getByRole("radio", { name: "Read collection", exact: true })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "Manage collection", exact: true })).not.toBeChecked();
+  await page.getByText(/bulk changes and deletion/).click();
+  await expect(page.getByRole("radio", { name: "Manage collection", exact: true })).toBeChecked();
+  for (const text of ["decks, templates and scheduling", "recording reviews", "accessing and modifying media", "managing backups"]) {
+    await expect(page.getByText(/bulk changes and deletion/)).toContainText(text);
+  }
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  for (const row of await page.locator(".consent-option").all()) expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect(state.decisions).toEqual([]); await audit(page, "consent-manage-narrow");
+});
+
+for (const options of [["read"], ["read", "read_write"]] as MCPAccess[][]) {
+  test(`older ${options.join("+")} requests never offer management`, async ({ page, baseURL }) => {
+    const state = await synthetic(page, baseURL!); state.options = options; await entry(page);
+    await expect(page.getByRole("radio", { name: "Read collection", exact: true })).toBeChecked();
+    await expect(page.getByRole("radio", { name: "Manage collection", exact: true })).toHaveCount(0);
+    expect(state.decisions).toEqual([]);
+  });
+}
+
+test("management grant labels survive revoke cancellation, failure, success and focus recovery", async ({ page, baseURL }) => {
+  const state = await synthetic(page, baseURL!);
+  const grant: MCPGrant = { ...firstGrant, access: "manage" }; state.grants = [grant];
+  await page.goto("/connection");
+  const section = page.getByRole("region", { name: "MCP connections", exact: true });
+  const row = section.getByRole("listitem", { name: `Connection ${client}`, exact: true });
+  await expect(row.getByText("Manage collection", { exact: true })).toBeVisible();
+  const revoke = row.getByRole("button", { name: `Revoke ${client}`, exact: true });
+  await revoke.click();
+  const confirmation = row.getByRole("region", { name: `Confirm revoking ${client}`, exact: true });
+  await expect(confirmation).toContainText("manage collection permission");
+  await page.keyboard.press("Escape"); await expect(revoke).toBeFocused();
+  expect(state.revocations).toEqual([]);
+  state.revokeError = 503;
+  await revoke.click(); await confirmation.getByRole("button", { name: `Confirm revoke ${client}`, exact: true }).click();
+  await expect(section.getByRole("alert")).toBeVisible();
+  await expect(row.getByText("Manage collection", { exact: true })).toBeVisible();
+  state.revokeError = 0;
+  await confirmation.getByRole("button", { name: `Confirm revoke ${client}`, exact: true }).click();
+  await expect(row).toHaveCount(0);
+  await expect(section.getByRole("status").filter({ hasText: `Revoked ${client}.` })).toBeVisible();
+  await expect(section).toBeFocused();
 });

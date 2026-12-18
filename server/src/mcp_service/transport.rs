@@ -20,8 +20,8 @@ pub(crate) fn bearer(headers: &HeaderMap) -> std::result::Result<&str, oauth::Be
     Ok(token)
 }
 impl McpService {
-    fn denial(&self, failure: oauth::BearerFailure, write: bool) -> Response {
-        let challenge = self.service.mcp_challenge(failure, write);
+    fn denial(&self, failure: oauth::BearerFailure, access: Access) -> Response {
+        let challenge = self.service.mcp_challenge(failure, access);
         transport::authorization_response(
             (challenge.status, [("www-authenticate", challenge.value)]).into_response(), AuthorizationDecision::Challenge)
     }
@@ -30,20 +30,20 @@ impl transport::Authorizer<oauth::Authority> for McpService {
     fn authorize<'a>(&'a self, request: AuthorizationRequest<'a>)
         -> BoxFuture<'a, std::result::Result<oauth::Authority, Response>> {
         Box::pin(async move {
-            let write = request.required == Access::Write;
-            let token = bearer(request.headers).map_err(|failure| self.denial(failure, write))?;
+            let access = request.required;
+            let token = bearer(request.headers).map_err(|failure| self.denial(failure, access))?;
             // Resolve the actual grant before scope selection, so client identity
             // and effective permissions always come from the verified bearer.
             let authority = self.service.mcp_authority(token, false).await
                 .map_err(|error| match error.code {
-                    "invalid_token" => self.denial(oauth::BearerFailure::Invalid, write),
+                    "invalid_token" => self.denial(oauth::BearerFailure::Invalid, access),
                     _ => transport::authorization_response(axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response(),
                         AuthorizationDecision::Unavailable),
                 })?;
-            if write && !authority.can_write() {
+            if !access.permits(authority.can_write(),authority.can_manage()) {
                 if authority.client_id() == "https://chatgpt.com/oauth/client.json"
                     && request.tool_name.is_some() && request.rpc_id.is_some() {
-                    let challenge = self.service.mcp_challenge(oauth::BearerFailure::InsufficientScope, true);
+                    let challenge = self.service.mcp_challenge(oauth::BearerFailure::InsufficientScope, access);
                     let mut result = json!({"isError":true,
                         "content":[{"type":"text","text":"Additional collection permission required"}],
                         "_meta":{"mcp/www_authenticate":[challenge.value]}});
@@ -55,9 +55,9 @@ impl transport::Authorizer<oauth::Authority> for McpService {
                     return Err(transport::authorization_response(crate::response::json(axum::http::StatusCode::OK,json!({"jsonrpc":"2.0","id":request.rpc_id,
                         "result":result})), AuthorizationDecision::StepUp));
                 }
-                return Err(self.denial(oauth::BearerFailure::InsufficientScope, true));
+                return Err(self.denial(oauth::BearerFailure::InsufficientScope, access));
             }
-            Ok(authority)
+            authority.require(access).map_err(|_|self.denial(oauth::BearerFailure::InsufficientScope,access))
         })
     }
 }
@@ -77,10 +77,10 @@ fn failure(error: Error) -> ToolFailure {
     }
 }
 impl McpService {
-    fn dispatch_failure(&self, error: Error, write: bool) -> DispatchFailure {
+    fn dispatch_failure(&self, error: Error, access: Access) -> DispatchFailure {
         match error.code {
-            "invalid_token" => DispatchFailure::Challenge(self.denial(oauth::BearerFailure::Invalid, write)),
-            "insufficient_scope" => DispatchFailure::Challenge(self.denial(oauth::BearerFailure::InsufficientScope, write)),
+            "invalid_token" => DispatchFailure::Challenge(self.denial(oauth::BearerFailure::Invalid, access)),
+            "insufficient_scope" => DispatchFailure::Challenge(self.denial(oauth::BearerFailure::InsufficientScope, access)),
             _ => match error.mcp_detail {
                 Some(detail) => DispatchFailure::Diagnosed { failure: failure(error), detail },
                 None => DispatchFailure::Tool(failure(error)),
@@ -92,16 +92,16 @@ impl transport::Backend<oauth::Authority> for McpService {
     fn dispatch(&self, authority: oauth::Authority, call: ToolCall)
         -> BoxFuture<'_, std::result::Result<ToolOutput, DispatchFailure>> {
         Box::pin(async move {
-            let write = call.access() == Access::Write;
+            let access = call.access();
             Ok(match call {
                 ToolCall::DownloadCollection => {
-                    let (download_url, download_token, expires) = self.download_collection(authority).await.map_err(|e|self.dispatch_failure(e,write))?;
+                    let (download_url, download_token, expires) = self.download_collection(authority).await.map_err(|e|self.dispatch_failure(e,access))?;
                     let expires_at = time::OffsetDateTime::from_unix_timestamp(expires).map_err(|_|DispatchFailure::Tool(ToolFailure::Internal))?
                         .format(&time::format_description::well_known::Rfc3339).map_err(|_|DispatchFailure::Tool(ToolFailure::Internal))?;
                     ToolOutput::Download { download_url, download_token, expires_at }
                 }
                 ToolCall::PrepareMediaUpload => {
-                    let (upload_id, upload_url, expires) = self.prepare_media_upload(authority).await.map_err(|e|self.dispatch_failure(e,write))?;
+                    let (upload_id, upload_url, expires) = self.prepare_media_upload(authority).await.map_err(|e|self.dispatch_failure(e,access))?;
                     let expires_at = time::OffsetDateTime::from_unix_timestamp(expires).map_err(|_|DispatchFailure::Tool(ToolFailure::Internal))?
                         .format(&time::format_description::well_known::Rfc3339).map_err(|_|DispatchFailure::Tool(ToolFailure::Internal))?;
                     ToolOutput::Upload {upload_id,upload_url,expires_at}
@@ -113,7 +113,7 @@ impl transport::Backend<oauth::Authority> for McpService {
                         note_type_id:input.note_type_id, added_since:input.added_since, added_before:input.added_before,
                         edited_since:input.edited_since, edited_before:input.edited_before, order,
                         note_id: input.note_id, limit: input.limit.map(|v| v as usize), cursor: input.cursor,
-                    }).await.map_err(|e| self.dispatch_failure(e, write))?;
+                    }).await.map_err(|e| self.dispatch_failure(e, access))?;
                     ToolOutput::Notes { next_cursor: out.next_cursor, scan_incomplete: out.scan_incomplete, notes: out.notes.into_iter().map(|n| transport::Note {
                         note_id:n.note_id, note_type_id:n.note_type_id, added_at:n.added_at, edited_at:n.edited_at, fields:n.fields, tags:n.tags, revision:n.revision,
                     }).collect() }
@@ -124,7 +124,7 @@ impl transport::Backend<oauth::Authority> for McpService {
                         kind:input.kind.map(|k| match k { CatalogKind::All=>mcp::CatalogKind::All,
                             CatalogKind::Deck=>mcp::CatalogKind::Deck, CatalogKind::NoteType=>mcp::CatalogKind::NoteType }),
                         limit:input.limit.map(|v| v as usize), cursor:input.cursor,
-                    }).await.map_err(|e| self.dispatch_failure(e, write))?;
+                    }).await.map_err(|e| self.dispatch_failure(e, access))?;
                     ToolOutput::Catalog { next_cursor:out.next_cursor,
                         decks:out.decks.into_iter().map(|d| transport::Deck { deck_id:d.deck_id, name:d.name, filtered:d.filtered }).collect(),
                         note_types:out.note_types.into_iter().map(|n| transport::NoteType { note_type_id:n.note_type_id, name:n.name, field_names:n.field_names }).collect() }
@@ -134,7 +134,7 @@ impl transport::Backend<oauth::Authority> for McpService {
                     let out = if input.files.is_some() || input.uploads.is_some() {
                         self.write_with_media(authority,input.files,input.file_fields,input.uploads,move |backend,path,a,refs,hook|
                             backend.create_note_with_media(path,a,plain,&Runtime,refs,Some(hook))).await
-                    } else { self.create_note(authority,plain).await }.map_err(|e| self.dispatch_failure(e,write))?;
+                    } else { self.create_note(authority,plain).await }.map_err(|e| self.dispatch_failure(e,access))?;
                     ToolOutput::Changed { note_id:out.note_id, revision:out.revision }
                 }
                 ToolCall::EditNote(input) => {
@@ -142,7 +142,7 @@ impl transport::Backend<oauth::Authority> for McpService {
                     let out = if input.files.is_some() || input.uploads.is_some() {
                         self.write_with_media(authority,input.files,input.file_fields,input.uploads,move |backend,path,a,refs,hook|
                             backend.edit_note_with_media(path,a,plain,&Runtime,refs,Some(hook))).await
-                    } else { self.edit_note(authority,plain).await }.map_err(|e| self.dispatch_failure(e,write))?;
+                    } else { self.edit_note(authority,plain).await }.map_err(|e| self.dispatch_failure(e,access))?;
                     ToolOutput::Changed { note_id:out.note_id, revision:out.revision }
                 }
             })

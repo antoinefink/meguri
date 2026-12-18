@@ -47,8 +47,8 @@ export function Consent({ request, clearRequest, me, onLogin, onSessionLoss, lin
     void api<MCPAuthorization>("/api/mcp/authorization/read", { request }, controller.signal).then(result => {
       if (controller.signal.aborted) return;
       if (!result || typeof result.username !== "string" || !result.username || typeof result.client_name !== "string" || !result.client_name || typeof result.redirect_host !== "string" || !result.redirect_host
-        || !Array.isArray(result.access_options) || !result.access_options.length || result.access_options.some(option => option !== "read" && option !== "read_write")) throw new ApiError("invalid_response");
-      setAuthorization(result); setAccess(result.access_options.includes("read") ? "read" : "read_write"); setPhase("ready");
+        || !Array.isArray(result.access_options) || !result.access_options.includes("read") || (result.access_options.includes("manage") && !result.access_options.includes("read_write")) || new Set(result.access_options).size !== result.access_options.length || result.access_options.some(option => option !== "read" && option !== "read_write" && option !== "manage")) throw new ApiError("invalid_response");
+      setAuthorization(result); setAccess("read"); setPhase("ready");
       setOutcome(null);
     }).catch(caught => {
       if (controller.signal.aborted) return;
@@ -90,9 +90,9 @@ export function Consent({ request, clearRequest, me, onLogin, onSessionLoss, lin
         {authorization && phase === "ready" && <form noValidate aria-busy={pending} onSubmit={event => { event.preventDefault(); void decide(access); }}>
           <FieldGroup><dl className="consent-details"><div><dt>Account</dt><dd><strong>{authorization.username}</strong></dd></div><div><dt>Callback hostname</dt><dd>{authorization.redirect_host}</dd></div></dl>
             <fieldset className="consent-choices" disabled={pending}><legend>Collection access</legend>
-              {(["read", "read_write"] as const).filter(option => authorization.access_options.includes(option)).map(option => <Field key={option}>
+              {(["read", "read_write", "manage"] as const).filter(option => authorization.access_options.includes(option)).map(option => <Field key={option}>
                 <FieldLabel className="consent-option" htmlFor={`${prefix}-${option}`}><input id={`${prefix}-${option}`} type="radio" name="access" value={option} checked={access === option} onChange={() => setAccess(option)} aria-labelledby={`${prefix}-${option}-label`} aria-describedby={`${prefix}-${option}-description`} />
-                  <span><span id={`${prefix}-${option}-label`}>{accessLabel[option]}</span><span className="muted" id={`${prefix}-${option}-description`}>{option === "read" ? "Find notes, see decks and note types, and download the full collection database." : "Read and download your collection database, add and edit notes, and attach images and audio."}</span></span>
+                  <span><span id={`${prefix}-${option}-label`}>{accessLabel[option]}</span><span className="muted" id={`${prefix}-${option}-description`}>{option === "read" ? "Find notes, see decks and note types, and download the full collection database." : option === "read_write" ? "Read and download your collection database, add and edit notes, and attach images and audio." : "Also allows bulk changes and deletion, changing decks, templates and scheduling, recording reviews, accessing and modifying media, and managing backups."}</span></span>
                 </FieldLabel>
               </Field>)}
             </fieldset>

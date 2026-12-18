@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 
 pub const READ_SCOPE: &str = "collection:read";
+pub const MANAGE_SCOPE: &str = "collection:manage";
 pub const WRITE_SCOPE: &str = "collection:write";
 pub const MAX_PAGE_ITEMS: usize = 50;
 pub const MAX_FIELDS: usize = 128;
@@ -15,14 +16,30 @@ pub const MAX_HANDLE_BYTES: usize = 4096;
 pub enum Access {
     Read,
     Write,
+    Manage,
 }
 impl Access {
+    pub fn permits(self, write: bool, manage: bool) -> bool {
+        match self { Self::Read => true, Self::Write => write, Self::Manage => write && manage }
+    }
+    pub fn scope(self) -> &'static str {
+        match self {
+            Self::Read => READ_SCOPE,
+            Self::Write => "collection:read collection:write",
+            Self::Manage => "collection:read collection:write collection:manage",
+        }
+    }
     pub fn scopes(self) -> &'static [&'static str] {
         match self {
             Self::Read => &[READ_SCOPE],
             Self::Write => &[READ_SCOPE, WRITE_SCOPE],
+            Self::Manage => &[READ_SCOPE, WRITE_SCOPE, MANAGE_SCOPE],
         }
     }
+}
+
+impl From<bool> for Access {
+    fn from(write: bool) -> Self { if write { Self::Write } else { Self::Read } }
 }
 
 pub fn access(name: &str) -> Option<Access> {
