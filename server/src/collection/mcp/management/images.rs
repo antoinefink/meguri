@@ -84,13 +84,18 @@ pub(crate) fn check(c:&Connection,changes:&[Change],after:bool)->Result<()> {
     }
     Ok(())
 }
+fn column_changed(c:&Change,name:&str)->bool {
+    c.layout.columns.iter().position(|column|column==name)
+        .and_then(|i|c.before.as_ref()?.get(i).zip(c.after.as_ref()?.get(i)))
+        .is_none_or(|(a,b)|a!=b)
+}
 pub(crate) fn structural(changes:&[Change])->bool {
     let added_types:Vec<_>=changes.iter().filter(|c|c.layout.table=="notetypes" && c.before.is_none()).map(|c|&c.key[0]).collect();
     changes.iter().any(|c| match c.layout.table.as_str() {
-        "col"=>c.before.as_ref().zip(c.after.as_ref()).is_none_or(|(a,b)|a[3]!=b[3]),
+        "col"=>column_changed(c,"scm"),
         "fields"|"templates"=>!added_types.contains(&&c.key[0]) && (c.before.is_none() || c.after.is_none()),
         "notetypes"=>c.after.is_none(),
-        "notes"=>c.before.as_ref().zip(c.after.as_ref()).is_some_and(|(a,b)|a[2]!=b[2]),
+        "notes"=>c.before.is_some() && c.after.is_some() && column_changed(c,"mid"),
         "deck_config"=>c.after.is_none(),_=>false,
     })
 }

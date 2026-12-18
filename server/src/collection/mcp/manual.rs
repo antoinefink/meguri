@@ -165,6 +165,8 @@ fn base_result(backend: &Backend, c: &Connection, ctx: &Context, cards: &[Card],
     let rows = cards.iter().map(|card| readback(backend, c, ctx, card.id)).collect::<Result<Vec<_>>>()?;
     let notes: BTreeSet<_> = cards.iter().map(|card| card.note.to_string()).collect();
     Ok(json!({"changed":changed+config,"unchanged":unchanged,
+        "affected":{"card_ids":cards.iter().map(|card|card.id.to_string()).collect::<Vec<_>>(),
+            "note_ids":notes,"review_log_ids":logs.iter().map(ToString::to_string).collect::<Vec<_>>()},
         "card_ids":cards.iter().map(|card|card.id.to_string()).collect::<Vec<_>>(),
         "note_ids":notes,"review_log_ids":logs.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "counts":{"target_cards":cards.len(),"changed_cards":changed,"unchanged_cards":unchanged,

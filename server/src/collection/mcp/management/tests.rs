@@ -29,7 +29,7 @@ impl Fixture {
         Self {_dir:dir,path,journal_path,c,backend:Backend::new([7;32]),a:AuthorityFixture {context:Context {account:"generated-account".into(),publication:"9:3:generated-publication".into()},deny:Cell::new(false),checks:Cell::new(0)}}
     }
     fn binding(&self)->journal::Binding {journal::Binding {context:self.a.context.clone(),grant:"generated-grant".into()}}
-    fn plan(&self,flag:i64)->journal::Plan {prepare_using(&self.backend,&self.c,self.binding(),"generated-fixture-action".into(),json!({"flag":flag}),None,&Fixed,change_flag).unwrap()}
+    fn plan(&self,flag:i64)->journal::Plan {prepare_using(&self.backend,&self.c,self.binding(),"generated-fixture-action".into(),json!({"flag":flag}),None,&Fixed,|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).unwrap()}
     fn state(&self)->String {tokens::shape(&images::capture(&self.c).unwrap()).unwrap()}
     fn journal(&self)->journal::Journal {journal::Journal::open(&self.journal_path).unwrap()}
 }
@@ -47,7 +47,7 @@ fn preview_rolls_back_and_apply_replays_exact_runtime_and_receipt_across_key_rot
     let f=Fixture::new();let before=f.state();let plan=f.plan(4);assert_eq!(f.state(),before);
     assert_eq!(plan.tape.random,vec![u64::MAX-4]);assert_eq!(plan.tape.positions,vec![(1,825)]);
     let j=f.journal();let id=j.insert_plan(&plan).unwrap();
-    let result=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"generated-request",change_flag).unwrap();
+    let result=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"generated-request",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).unwrap();
     assert_eq!(result["status"],"committed");assert_eq!(result["effects"],plan.result);assert_ne!(f.state(),before);
     let after=f.state();drop(j);
     let restarted=f.journal();let backend=Backend::new([19;32]);
@@ -62,7 +62,7 @@ fn preview_rolls_back_and_apply_replays_exact_runtime_and_receipt_across_key_rot
 fn authority_loss_rolls_back_and_durable_intent_resolves_without_reapplying() {
     let f=Fixture::new();let plan=f.plan(3);let before=f.state();let j=f.journal();let id=j.insert_plan(&plan).unwrap();
     f.a.deny.set(true);
-    assert_eq!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"lost-authority",change_flag).err().unwrap().code,"invalid_token");
+    assert_eq!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"lost-authority",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).err().unwrap().code,"invalid_token");
     assert_eq!(f.state(),before);f.a.deny.set(false);drop(j);
     let j=f.journal();let result=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"lost-authority",|_,_,_,_,_,_|panic!("a failed request must retain its outcome")).unwrap();
     assert_eq!(result["status"],"not_committed");assert_eq!(f.state(),before);
@@ -82,12 +82,12 @@ fn stale_baseline_expiry_and_request_rebinding_fail_without_writes() {
     f.c.execute("UPDATE cards SET flags=7 WHERE id=1",[]).unwrap();
     // Equal row counts and even unchanged collection stamps cannot hide an
     // exact target swap from the per-row guard.
-    let before=f.state();assert!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"stale-target",change_flag).is_err());assert_eq!(f.state(),before);
+    let before=f.state();assert!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"stale-target",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).is_err());assert_eq!(f.state(),before);
     let mut expired=f.plan(2);expired.expires=0;let id=j.insert_plan(&expired).unwrap();
-    assert!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"expired",change_flag).is_err());assert_eq!(f.state(),before);
-    let current=f.plan(2);let id=j.insert_plan(&current).unwrap();let receipt=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"once",change_flag).unwrap();
+    assert!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"expired",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).is_err());assert_eq!(f.state(),before);
+    let current=f.plan(2);let id=j.insert_plan(&current).unwrap();let receipt=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"once",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).unwrap();
     let next=f.plan(1);let next_id=j.insert_plan(&next).unwrap();let after=f.state();
-    assert!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&next_id,"once",change_flag).is_err());assert_eq!(f.state(),after);
+    assert!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&next_id,"once",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).is_err());assert_eq!(f.state(),after);
     assert_eq!(j.operation(&f.binding(),receipt["operation_id"].as_str().unwrap()).unwrap().status,"committed");
 }
 #[test]
@@ -100,24 +100,25 @@ fn ambiguous_crash_intent_is_fenced_after_a_later_unrelated_stamp() {
 #[test]
 fn safe_compensation_preserves_unrelated_rows_and_refuses_target_changes() {
     let f=Fixture::new();let j=f.journal();let plan=f.plan(6);assert!(images::undoable(&plan.changes));let id=j.insert_plan(&plan).unwrap();
-    f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"flags",change_flag).unwrap();
+    f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"flags",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).unwrap();
     f.c.execute("INSERT INTO notes VALUES(2,'other-generated',10,0,0,'','later unrelated note',0,0,0,'')",[]).unwrap();
-    let undo=prepare(&f.backend,&f.c,f.binding(),"undo_operation".into(),json!({}),Some(plan.changes.clone()),&Fixed).unwrap();
+    let mut staged=super::super::super::schema::open_mcp(&f.path,true).unwrap();
+    let undo=prepare(&f.backend,&mut staged,f.binding(),"undo_operation".into(),json!({}),Some(plan.changes.clone()),&Fixed).unwrap();
     let id=j.insert_plan(&undo).unwrap();f.backend.apply_management(&f.path,&f.a,&j,&f.binding(),&id,"undo-flags").unwrap();
     assert_eq!(f.c.query_row("SELECT flags FROM cards WHERE id=1",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     assert_eq!(f.c.query_row("SELECT flds FROM notes WHERE id=2",[],|r|r.get::<_,String>(0)).unwrap(),"later unrelated note");
-    assert!(prepare(&f.backend,&f.c,f.binding(),"undo_operation".into(),json!({}),Some(plan.changes),&Fixed).is_err());
+    assert!(prepare(&f.backend,&mut staged,f.binding(),"undo_operation".into(),json!({}),Some(plan.changes),&Fixed).is_err());
 }
 #[test]
 fn no_op_leaves_stamps_alone_and_oversize_or_structural_effects_cannot_commit() {
     let f=Fixture::new();let before=f.state();let plan=f.plan(0);assert!(plan.changes.is_empty());let j=f.journal();let id=j.insert_plan(&plan).unwrap();
-    f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"no-op",change_flag).unwrap();assert_eq!(f.state(),before);
+    f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"no-op",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).unwrap();assert_eq!(f.state(),before);
     let structural=prepare_using(&f.backend,&f.c,f.binding(),"generated-structural".into(),json!({}),None,&Fixed,|_,c,_,_,_,r| {
         c.execute("UPDATE col SET scm=?1,mod=?1,usn=usn+1",[r.now_millis()?]).map_err(sql_error)?;
         Ok(json!({"changed":1,"unchanged":0,"affected":[],"counts":{},"losses":[],"readback":{}}))
     }).unwrap();assert!(images::structural(&structural.changes));
     let id=j.insert_plan(&structural).unwrap();assert_eq!(structural.preview(&id).unwrap()["apply_allowed"],false);
-    assert!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"unsafe",change_flag).is_err());assert_eq!(f.state(),before);
+    assert!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"unsafe",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).is_err());assert_eq!(f.state(),before);
     let oversized=prepare_using(&f.backend,&f.c,f.binding(),"generated-oversize".into(),json!({}),None,&Fixed,|_,c,_,_,_,_| {
         c.execute("UPDATE cards SET flags=3 WHERE id=1",[]).map_err(sql_error)?;
         Ok(json!({"changed":1,"unchanged":0,"readback":"x".repeat(MAX_RESULT_BYTES)}))
@@ -134,14 +135,14 @@ fn runtime_tape_rejects_extra_missing_and_different_seeded_calls() {
 #[test]
 fn no_op_plan_is_claimed_once_and_replay_survives_plan_pruning_and_writer_contention() {
     let f=Fixture::new();let j=f.journal();let plan=f.plan(0);let id=j.insert_plan(&plan).unwrap();
-    let receipt=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"once-only",change_flag).unwrap();
-    assert_eq!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"different-request",change_flag).err().unwrap().code,"conflict");
+    let receipt=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"once-only",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).unwrap();
+    assert_eq!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"different-request",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).err().unwrap().code,"conflict");
     j.test_connection().execute("DELETE FROM mcp_plans",[]).unwrap();
     f.c.execute_batch("BEGIN IMMEDIATE").unwrap();
     let replay=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"once-only",|_,_,_,_,_,_|panic!("replay must precede plan lookup and writer admission")).unwrap();
     assert_eq!(receipt,replay);f.c.execute_batch("ROLLBACK").unwrap();
     drop(j);let restarted=f.journal();
-    assert_eq!(f.backend.apply_management_using(&f.path,&f.a,&restarted,&f.binding(),&id,"once-only",change_flag).unwrap(),receipt);
+    assert_eq!(f.backend.apply_management_using(&f.path,&f.a,&restarted,&f.binding(),&id,"once-only",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).unwrap(),receipt);
 }
 
 #[test]
@@ -163,7 +164,7 @@ fn unresolved_intent_outlives_plan_and_retry_expiry_and_fences_only_its_account(
 fn committed_write_returns_receipt_when_journal_status_fails_and_keeps_durable_fence() {
     let f=Fixture::new();let j=f.journal();let plan=f.plan(6);let id=j.insert_plan(&plan).unwrap();
     j.test_connection().execute_batch("CREATE TRIGGER generated_status_failure BEFORE UPDATE OF body ON mcp_operations BEGIN SELECT RAISE(FAIL,'generated status failure'); END;").unwrap();
-    let receipt=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"receipt-failure",change_flag).unwrap();
+    let receipt=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"receipt-failure",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).unwrap();
     assert_eq!(receipt["committed"],true);assert_eq!(receipt["status"],"committed");
     assert_eq!(f.c.query_row("SELECT flags FROM cards WHERE id=1",[],|r|r.get::<_,i64>(0)).unwrap(),6);
     assert_eq!(j.replay(&f.binding(),"receipt-failure").unwrap().unwrap().status,"prepared");
@@ -180,10 +181,10 @@ fn indeterminate_intent_prevents_a_new_operation_in_process_and_after_restart() 
     j.prepare(&f.binding(),&id,"uncertain",first).unwrap();
     f.c.execute("UPDATE col SET mod=mod+1,usn=usn+1",[]).unwrap();
     let next=f.plan(2);let next_id=j.insert_plan(&next).unwrap();let before=f.state();
-    assert!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&next_id,"next",change_flag).is_err());
+    assert!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&next_id,"next",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).is_err());
     assert_eq!(f.state(),before);drop(j);let restarted=f.journal();
     assert!(journal::check_account(&f.journal_path,&f.a.context.account).is_err());
-    assert!(f.backend.apply_management_using(&f.path,&f.a,&restarted,&f.binding(),&next_id,"after-restart",change_flag).is_err());assert_eq!(f.state(),before);
+    assert!(f.backend.apply_management_using(&f.path,&f.a,&restarted,&f.binding(),&next_id,"after-restart",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).is_err());assert_eq!(f.state(),before);
 }
 
 #[test]
@@ -227,5 +228,93 @@ fn typed_schema_preserves_strict_union_branches_when_revision_is_added() {
     }
     for (name,_,schema) in descriptors() {
         if domains().iter().any(|d|d.0==name) {assert!(schema["required"].as_array().unwrap().contains(&json!("expected_revision")));}
+    }
+}
+
+#[test]
+fn denied_noop_has_no_receipt_or_claim_and_authorized_retry_is_terminal() {
+    let f=Fixture::new();let plan=f.plan(0);let j=f.journal();let id=j.insert_plan(&plan).unwrap();let before=f.state();
+    let denied=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"denied-noop",|b,c,ctx,n,args,r| {
+        let result=change_flag(b,c,ctx,n,args,r)?;f.a.deny.set(true);Ok(result)
+    });
+    assert_eq!(denied.err().unwrap().code,"invalid_token");
+    assert!(j.replay(&f.binding(),"denied-noop").unwrap().is_none());
+    assert!(j.unresolved(&f.a.context.account).unwrap().is_empty());
+    assert_eq!(j.test_connection().query_row("SELECT count(*) FROM mcp_plan_claims",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(f.state(),before);f.a.deny.set(false);
+    let receipt=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"denied-noop",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).unwrap();
+    assert_eq!(receipt["status"],"committed");assert_eq!(f.state(),before);
+    assert!(j.unresolved(&f.a.context.account).unwrap().is_empty());
+    drop(j);let restarted=f.journal();
+    assert_eq!(f.backend.apply_management_using(&f.path,&f.a,&restarted,&f.binding(),&id,"denied-noop",|_,_,_,_,_,_|panic!("terminal no-op receipt must replay")).unwrap(),receipt);
+}
+
+#[test]
+fn legacy_prepared_noop_is_never_certified_from_identical_images() {
+    let f=Fixture::new();let plan=f.plan(0);let j=f.journal();let id=j.insert_plan(&plan).unwrap();
+    let mut op=j.prepare(&f.binding(),&id,"legacy-noop",plan).unwrap();
+    reconcile(&f.backend,&f.c,&j,&mut op).unwrap();assert_eq!(op.status,"indeterminate");
+}
+
+#[test]
+fn structural_classification_uses_named_columns_in_permuted_layouts() {
+    use images::{Atom::Integer as I,Change,Layout};
+    for (table,columns,stamped,structural) in [
+        ("col",vec!["scm","mod","id","opaque"],vec![I(7),I(2),I(1),I(99)],vec![I(8),I(1),I(1),I(99)]),
+        ("notes",vec!["mid","id","mod","opaque"],vec![I(7),I(1),I(2),I(99)],vec![I(8),I(1),I(1),I(99)]),
+    ] {
+        let mut ch=Change {layout:Layout {table:table.into(),columns:columns.into_iter().map(str::to_owned).collect(),keys:vec![if table=="col" {2} else {1}]},
+            key:vec![I(1)],before:Some(vec![I(7),I(1),I(1),I(99)]),after:Some(stamped)};
+        assert!(!images::structural(&[ch.clone()]));
+        ch.after=Some(structural);assert!(images::structural(&[ch]));
+    }
+}
+
+#[test]
+fn registry_only_tag_write_has_an_effective_count_and_replays() {
+    let f=Fixture::new();
+    let created=super::super::authoring::execute(&f.backend,&f.c,&f.a.context,"create_note_type",&json!({
+        "name":"Generated registry fixture","kind":"standard","css":"",
+        "fields":[{"name":"Front"}],"templates":[{"name":"Generated card","front":"{{Front}}","back":"{{Front}}"}]
+    }),&Fixed).unwrap();
+    let mid=input::id(created["readback"]["note_type_id"].as_str().unwrap()).unwrap();
+    f.c.execute("UPDATE notes SET mid=?1,tags=' GeneratedTag ' WHERE id=1",[mid]).unwrap();
+    let note=read::stored_note(&f.c,1).unwrap().unwrap();let nt=read::notetype(&f.c,mid).unwrap();
+    let revision=f.backend.revision(&f.a.context,&read::revision_state(note.state.clone(),&nt)).unwrap();
+    let args=json!({"mode":"apply","notes":[{"note_id":"1","revision":revision}],"tags":["GeneratedTag"]});
+    let before=f.state();let mut staged=super::super::super::schema::open_mcp(&f.path,true).unwrap();
+    let plan=prepare(&f.backend,&mut staged,f.binding(),"manage_tags".into(),args,None,&Fixed).unwrap();
+    assert_eq!(plan.result["changed"],1);assert_eq!(plan.result["counts"]["notes_changed"],0);
+    assert_eq!(plan.result["counts"]["tags_registered"],1);assert_eq!(f.state(),before);
+    let j=f.journal();let id=j.insert_plan(&plan).unwrap();
+    let receipt=f.backend.apply_management(&f.path,&f.a,&j,&f.binding(),&id,"register-only").unwrap();
+    assert_eq!(receipt["status"],"committed");assert_eq!(receipt["effects"],plan.result);
+    assert_eq!(f.c.query_row("SELECT count(*) FROM tags WHERE tag='GeneratedTag'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    let after=read::stored_note(&f.c,1).unwrap().unwrap();
+    assert_eq!(read::revision_state(after.state,&nt),read::revision_state(note.state,&nt));
+    assert_eq!(f.backend.apply_management(&f.path,&f.a,&j,&f.binding(),&id,"register-only").unwrap(),receipt);
+}
+
+#[test]
+fn sqlite_work_budget_interrupts_unbounded_work_and_is_removed_on_drop() {
+    let mut c=Connection::open_in_memory().unwrap();
+    {
+        let work=WorkBudget::install(&mut c);
+        let error=work.0.query_row("WITH RECURSIVE generated(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM generated WHERE n<5000000) SELECT sum(n) FROM generated",[],|r|r.get::<_,i64>(0)).unwrap_err();
+        assert_eq!(error.sqlite_error_code(),Some(rusqlite::ErrorCode::OperationInterrupted));
+    }
+    assert_eq!(c.query_row("SELECT 42",[],|r|r.get::<_,i64>(0)).unwrap(),42);
+}
+
+#[test]
+fn manual_scheduling_tools_are_discoverable_and_strictly_validated() {
+    for (name,args) in [
+        ("reposition_cards",json!({"card_ids":["1"],"start":1})),
+        ("set_due_date",json!({"card_ids":["1"],"days":"2-4!"})),
+    ] {
+        assert!(domains().iter().any(|d|d.0==name));
+        validate("preview_changes",&json!({"action":name,"arguments":args})).unwrap();
+        let mut direct=args.clone();direct["expected_revision"]=json!("r".repeat(43));validate(name,&direct).unwrap();
+        direct["card_ids"]=json!([1]);assert_eq!(validate(name,&direct).unwrap_err().code,"invalid_input");
     }
 }

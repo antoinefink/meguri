@@ -99,6 +99,13 @@ impl Journal {
         if op.as_ref().is_some_and(|op|op.plan.binding!=*b) {return Err(conflict());}Ok(op)
     }
     pub fn prepare(&self,b:&Binding,plan_id:&str,request_id:&str,plan:Plan)->Result<Operation> {
+        self.record(b,plan_id,request_id,plan,"prepared")
+    }
+    pub fn complete_noop(&self,b:&Binding,plan_id:&str,request_id:&str,plan:Plan)->Result<Operation> {
+        if !plan.changes.is_empty() || plan.expected_revision!=plan.post_revision {return Err(unsupported());}
+        self.record(b,plan_id,request_id,plan,"committed")
+    }
+    fn record(&self,b:&Binding,plan_id:&str,request_id:&str,plan:Plan,status:&str)->Result<Operation> {
         let tx=self.c.unchecked_transaction().map_err(sql_error)?;
         // Request lookup precedes consumption, and the claim and complete intent
         // are one FULL-synchronous transaction outside transferable data.
@@ -109,12 +116,12 @@ impl Journal {
         if plan.binding!=*b {return Err(conflict());}
         let count:i64=tx.query_row("SELECT count(*) FROM mcp_operations",[],|r|r.get(0)).map_err(sql_error)?;
         if count>=1024 {return Err(busy());}
-        let op=Operation {plan_id:plan_id.into(),request_id:request_id.into(),plan,operation_id:crypto::random_token()?,created:crate::accounts::now(),status:"prepared".into()};
+        let op=Operation {plan_id:plan_id.into(),request_id:request_id.into(),plan,operation_id:crypto::random_token()?,created:crate::accounts::now(),status:status.into()};
         // Bound total durable receipt storage as well as row count.
         let body=serde_json::to_string(&op).map_err(|_|unsupported())?;
         let bytes:i64=tx.query_row("SELECT coalesce(sum(octet_length(body)),0) FROM mcp_operations",[],|r|r.get(0)).map_err(sql_error)?;
         if bytes+body.len() as i64>64*1024*1024 {return Err(busy());}
-        tx.execute("INSERT INTO mcp_operations(id,account,grant_id,publication,request_id,created,body,summary) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![op.operation_id,b.context.account,b.grant,b.context.publication,request_id,op.created,body,Backend::result_json(&op.receipt()?)?]).map_err(sql_error)?;
+        tx.execute("INSERT INTO mcp_operations(id,account,grant_id,publication,request_id,created,body,summary,status) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![op.operation_id,b.context.account,b.grant,b.context.publication,request_id,op.created,body,Backend::result_json(&op.receipt()?)?,status]).map_err(sql_error)?;
         tx.execute("INSERT INTO mcp_plan_claims VALUES(?1,?2)",params![plan_id,op.operation_id]).map_err(sql_error)?;
         tx.commit().map_err(sql_error)?;Ok(op)
     }

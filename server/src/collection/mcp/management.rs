@@ -19,6 +19,7 @@ pub(crate) fn domains() -> Vec<(&'static str, &'static str, Value)> {
     let mut out = super::batch::descriptors();
     out.extend(super::organization::descriptors());
     out.extend(super::authoring::descriptors());
+    out.extend(super::manual::descriptors());
     // Registry collisions are a source integration error; never choose one.
     let mut names = std::collections::BTreeSet::new();
     assert!(out.iter().all(|(name,_,schema)| names.insert(*name) && schema["type"] == "object"));
@@ -152,9 +153,19 @@ fn matches_schema(s: &Value, v: &Value, depth: usize) -> bool {
 pub(crate) fn execute_domain(backend: &Backend, c: &Connection, ctx: &Context, name: &str, args: &Value, runtime: &impl WriteRuntime) -> Result<Value> {
     let schema=domains().into_iter().find(|d|d.0==name).ok_or_else(invalid)?.2;
     if unsafe_mode(args) || !matches_schema(&schema,args,0) {return Err(invalid());}
-    if super::batch::descriptors().iter().any(|d|d.0==name) {super::batch::execute(backend,c,ctx,name,args,runtime)}
+    if super::batch::descriptors().iter().any(|d|d.0==name) {
+        let mut result=super::batch::execute(backend,c,ctx,name,args,runtime)?;
+        // Batch's changed count describes notes; registry writes are separate
+        // effective changes even when every note already has the requested tag.
+        let changed=result["changed"].as_u64().ok_or_else(unsupported)?;
+        let registered=result["counts"]["tags_registered"].as_u64().ok_or_else(unsupported)?;
+        result["changed"]=json!(changed.checked_add(registered).ok_or_else(too_large)?);
+        result["affected"]=json!({"note_ids":result["affected_note_ids"],"card_ids":result["affected_card_ids"],"tags_registered":registered});
+        Ok(result)
+    }
     else if super::organization::descriptors().iter().any(|d|d.0==name) {super::organization::execute(backend,c,ctx,name,args,runtime)}
     else if super::authoring::descriptors().iter().any(|d|d.0==name) {super::authoring::execute(backend,c,ctx,name,args,runtime)}
+    else if super::manual::descriptors().iter().any(|d|d.0==name) {super::manual::execute(backend,c,ctx,name,args,runtime)}
     else {Err(invalid())}
 }
 
@@ -195,11 +206,11 @@ pub(crate) fn dependencies(image:&images::Image)->Result<String> {
 }
 /// Runs exclusively on the private staged snapshot. The exact executor and its
 /// captured runtime are reused under the live SQLite writer by apply().
-pub(crate) fn prepare(backend:&Backend,c:&Connection,binding:journal::Binding,action:String,arguments:Value,undo:Option<Vec<images::Change>>,runtime:&impl WriteRuntime)->Result<journal::Plan> {
-    prepare_using(backend,c,binding,action,arguments,undo,runtime,execute_domain)
+pub(crate) fn prepare(backend:&Backend,c:&mut Connection,binding:journal::Binding,action:String,arguments:Value,undo:Option<Vec<images::Change>>,runtime:&impl WriteRuntime)->Result<journal::Plan> {
+    let work=WorkBudget::install(c);
+    prepare_using(backend,work.0,binding,action,arguments,undo,runtime,|b,c,ctx,name,args,r|execute_domain(b,c,ctx,name,args,r))
 }
 fn prepare_using<R:WriteRuntime>(backend:&Backend,c:&Connection,binding:journal::Binding,action:String,arguments:Value,undo:Option<Vec<images::Change>>,runtime:&R,execute:impl FnOnce(&Backend,&Connection,&Context,&str,&Value,&Recording<'_,R>)->Result<Value>)->Result<journal::Plan> {
-    let _work=WorkBudget::install(c);
     let before=images::capture(c)?;
     let dependencies=dependencies(&before)?;
     let expected_revision=expected_revision(backend,c,&binding.context)?;
@@ -232,12 +243,12 @@ fn validate_result(result:&Value)->Result<()> {
     Backend::result_json(result)?;
     if !result.is_object() || result["changed"].as_u64().is_none() || result["unchanged"].as_u64().is_none()
         || !(result["affected"].is_array() || result["affected"].is_object()) || !result["counts"].is_object()
-        || !result["losses"].is_array() || !(result["readback"].is_object() || result["readback"].is_array()) {return Err(unsupported());}
+        || !(result["losses"].is_array() || result["losses"].is_object()) || !(result["readback"].is_object() || result["readback"].is_array()) {return Err(unsupported());}
     Ok(())
 }
 impl Backend {
     pub(crate) fn apply_management<A:Authority>(&self,path:&Path,a:&A,journal:&journal::Journal,b:&journal::Binding,id:&str,request:&str)->Result<Value> {
-        self.apply_management_using(path,a,journal,b,id,request,execute_domain)
+        self.apply_management_using(path,a,journal,b,id,request,|b,c,ctx,name,args,r|execute_domain(b,c,ctx,name,args,r))
     }
     fn apply_management_using<A:Authority>(&self,path:&Path,a:&A,journal:&journal::Journal,b:&journal::Binding,id:&str,request:&str,execute:impl FnOnce(&Backend,&Connection,&Context,&str,&Value,&Replay<'_>)->Result<Value>)->Result<Value> {
         // Authorize and recover an exact request before checking consumption,
@@ -255,29 +266,45 @@ impl Backend {
         }
         drop(guard);
         let mut operation=None;
-        let result=self.transaction(path,a,true,|c| {
-            let _work=WorkBudget::install(c);
+        let result=(|| {
+            // Install the budget on the mutable owner before borrowing a
+            // transaction. The publication/authority guard spans receipt writes.
+            if b.context.account.len()>256 || b.context.publication.len()>256 {return Err(unsupported());}
+            let guard=a.admit(true)?;
+            let mut connection=super::super::schema::open_mcp(path,true)?;
+            let work=WorkBudget::install(&mut connection);
+            let tx=work.0.transaction_with_behavior(TransactionBehavior::Immediate).map_err(sql_error)?;
+            let c=&*tx;
+            let version:i64=c.query_row("SELECT ver FROM col WHERE id=1",[],|r|r.get(0)).map_err(sql_error)?;
+            if version!=18 {return Err(unsupported());}
             reconcile_account(self,c,journal,&b.context)?;
             let plan=journal.plan(b,id)?;
             if plan.binding!=*b || plan.expires<=crate::accounts::now() || !safe_changes(&plan.changes) {return Err(conflict());}
             if expected_revision(self,c,&b.context)?!=plan.expected_revision {return Err(conflict());}
             images::check(c,&plan.changes,false)?;
-            let mut op=journal.prepare(b,id,request,plan)?;
-            // From this point every error keeps a durable fence. In particular
-            // a COMMIT error must not claim that a write certainly did not commit.
-            operation=Some(op.clone());
-            let replay=Replay::new(&op.plan.tape);
-            let effects=if let Some(changes)=&op.plan.undo {images::compensate(c,changes,replay.now_millis()?)}
-                else {execute(self,c,&b.context,&op.plan.action,&op.plan.arguments,&replay)}?;
+            let noop=plan.changes.is_empty();
+            // Effective writes require a durable intent before execution. A
+            // no-op has no distinguishable commit image, so never prepare one.
+            if !noop {operation=Some(journal.prepare(b,id,request,plan.clone())?);}
+            let replay=Replay::new(&plan.tape);
+            let effects=if let Some(changes)=&plan.undo {images::compensate(c,changes,replay.now_millis()?)}
+                else {execute(self,c,&b.context,&plan.action,&plan.arguments,&replay)}?;
             replay.complete()?;
-            if effects!=op.plan.result || expected_revision(self,c,&b.context)?!=op.plan.post_revision {return Err(conflict());}
-            images::check(c,&op.plan.changes,true)?;
-            // Durable intent contains the complete outcome BEFORE COMMIT. If
-            // process death interrupts status publication, exact reconciliation
-            // recovers it without executing this action a second time.
-            op.status="committed".into();let receipt=op.receipt()?;
-            op.status="prepared".into();operation=Some(op);Ok(receipt)
-        });
+            if effects!=plan.result || expected_revision(self,c,&b.context)?!=plan.post_revision {return Err(conflict());}
+            images::check(c,&plan.changes,true)?;
+            let receipt=if let Some(op)=operation.as_mut() {
+                op.status="committed".into();let receipt=op.receipt()?;
+                op.status="prepared".into();Some(receipt)
+            } else {None};
+            a.recheck(&guard)?;
+            tx.commit().map_err(sql_error)?;
+            if noop {
+                // Only a terminal receipt is durable, after the final live
+                // authority check. Denial leaves the plan unconsumed.
+                a.recheck(&guard)?;
+                journal.complete_noop(b,id,request,plan)?.receipt()
+            } else {receipt.ok_or_else(unsupported)}
+        })().map_err(|e:Error|e.mcp_storage_detail(Detail::CollectionAccess));
         match result {
             Ok(value)=>{
                 if let Some(mut op)=operation {
@@ -294,6 +321,8 @@ impl Backend {
 }
 pub(crate) fn reconcile(backend:&Backend,c:&Connection,journal:&journal::Journal,op:&mut journal::Operation)->Result<()> {
     if op.status!="prepared" {return Ok(());}
+    // Historical prepared no-ops cannot prove whether final authority passed.
+    if op.plan.changes.is_empty() {return journal.status(op,"indeterminate");}
     let revision=expected_revision(backend,c,&op.plan.binding.context)?;
     let matches=|after| match images::check(c,&op.plan.changes,after) {Ok(())=>Ok(true),Err(e) if e.code=="conflict"=>Ok(false),Err(e)=>Err(e)};
     let status=if revision==op.plan.post_revision && matches(true)? {"committed"}
@@ -319,9 +348,9 @@ fn uncertain_error(e:Error)->Error {
 
 // Hard instruction/time caps also cover executors that discover more rows than
 // their explicit target list. Drop restores the ordinary point-operation path.
-struct WorkBudget<'a>(&'a Connection);
+struct WorkBudget<'a>(&'a mut Connection);
 impl<'a> WorkBudget<'a> {
-    fn install(c:&'a Connection)->Self {
+    fn install(c:&'a mut Connection)->Self {
         let start=std::time::Instant::now();let mut ticks=0u32;
         c.progress_handler(1000,Some(move || {
             ticks+=1;ticks>20_000 || start.elapsed()>std::time::Duration::from_secs(5)

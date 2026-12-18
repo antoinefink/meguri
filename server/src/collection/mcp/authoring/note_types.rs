@@ -218,6 +218,12 @@ fn create(b: &Backend,c: &Connection,ctx: &Context,args: &Value,runtime: &impl W
         Notetype { id:0.into(),name:String::new(),mtime:meguri_model::time::EpochSecs(0),usn:meguri_model::usn::Usn(0),config:ProtoBlob::new(config),fields,templates }
     };
     nt.id=write::allocate(c,"notetypes",s.now)?.into();nt.name=name;
+    // A new aggregate must not revive dangling references from a foreign file.
+    // Force the indexed note probe; fields/templates use their ntid PK prefix.
+    require_binary_index(c,"idx_notes_mid","mid")?;
+    let orphan:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM notes INDEXED BY idx_notes_mid WHERE mid=?1) OR EXISTS(SELECT 1 FROM fields WHERE ntid=?1) OR EXISTS(SELECT 1 FROM templates WHERE ntid=?1)",
+        [nt.id.0],|r|r.get(0)).map_err(sql_error)?;
+    if orphan {return Err(unsupported());}
     if m.contains_key("source_note_type_id") {
         // N7 preserves inherited names verbatim, including synced names that
         // have never gone through N4. Only the new aggregate name is normalized.
@@ -322,4 +328,45 @@ fn generation_notes(c: &Connection,nt: &Notetype) -> Result<(Vec<(read::StoredNo
         out.push((note,cards));
     }
     Ok((out,examined))
+}
+
+#[cfg(test)]
+mod orphan_tests {
+    use super::*;
+    struct Fixed;
+    impl WriteRuntime for Fixed {
+        fn now_millis(&self)->Result<i64> {Ok(100_000)}
+        fn guid_random_u64(&self)->Result<u64> {Ok(17)}
+        fn random_position(&self,_:u32)->Result<u32> {Ok(1)}
+    }
+    #[test]
+    fn new_and_cloned_types_refuse_all_three_orphan_reference_kinds_before_insert() {
+        for clone in [false,true] {
+            for table in ["notes","fields","templates"] {
+                let c=Connection::open_in_memory().unwrap();
+                super::super::super::super::unicase::register(&c).unwrap();
+                c.execute_batch(include_str!("../../schema.sql")).unwrap();
+                c.execute("INSERT INTO col VALUES(1,1,1,1,18,0,0,0,'','','','','')",[]).unwrap();
+                let draft=json!({"name":"Generated source","kind":"standard","css":"",
+                    "fields":[{"name":"Front"}],"templates":[{"name":"Generated template","front":"{{Front}}","back":"{{Front}}"}]});
+                let b=Backend::new([12;32]);let ctx=Context {account:"generated-orphans".into(),publication:"generated-publication".into()};
+                let args=if clone {
+                    let source=super::super::execute(&b,&c,&ctx,"create_note_type",&draft,&Fixed).unwrap();
+                    json!({"name":"Generated clone","source_note_type_id":source["readback"]["note_type_id"]})
+                } else {draft};
+                let candidate=if clone {100_001} else {100_000};
+                match table {
+                    "notes"=>{c.execute("INSERT INTO notes VALUES(1,'generated-orphan',?1,0,0,'','generated','generated',0,0,'opaque')",[candidate]).unwrap();},
+                    "fields"=>{c.execute("INSERT INTO fields VALUES(?1,0,'Generated orphan',X'')",[candidate]).unwrap();},
+                    "templates"=>{c.execute("INSERT INTO templates VALUES(?1,0,'Generated orphan',0,0,X'')",[candidate]).unwrap();},
+                    _=>unreachable!(),
+                }
+                let before=c.total_changes();
+                let error=super::super::execute(&b,&c,&ctx,"create_note_type",&args,&Fixed).unwrap_err();
+                assert_eq!(error.code,"unsupported_collection","{table}, clone={clone}");
+                assert_eq!(c.total_changes(),before,"refusal must precede every write");
+                assert_eq!(c.query_row("SELECT count(*) FROM notetypes WHERE id=?1",[candidate],|r|r.get::<_,i64>(0)).unwrap(),0);
+            }
+        }
+    }
 }

@@ -82,13 +82,13 @@ impl McpService {
         let backend=self.backend.clone();
         let (plan,stage,path)=tokio::task::spawn_blocking(move ||->Result<_> {
             schema::snapshot(&source.c,&stage.generation.path)?;let path=source.path.clone();drop(source);
-            let c=schema::open_mcp(&stage.generation.path,true)?;
+            let mut c=schema::open_mcp(&stage.generation.path,true)?;
             if supplied_revision.as_ref().is_some_and(|r|mg::expected_revision(&backend,&c,&binding.context).as_ref().ok()!=Some(r)) {return Err(Error::new("conflict"));}
             if let Some(old)=&undo {
                 let image=mg::images::capture(&c)?;
                 if mg::dependencies(&image)?!=old.dependencies {return Err(Error::new("conflict"));}
             }
-            let plan=mg::prepare(&backend,&c,binding,action,arguments,undo.map(|p|p.changes),&Runtime)?;
+            let plan=mg::prepare(&backend,&mut c,binding,action,arguments,undo.map(|p|p.changes),&Runtime)?;
             drop(c);Ok((plan,stage,path))
         }).await.map_err(|_|Error::new("storage_unavailable"))??;
         self.execute_scoped(original,false,true,None,move |backend,current,a| {
