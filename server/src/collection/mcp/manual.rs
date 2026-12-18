@@ -140,7 +140,12 @@ fn protect_unknown(text: &str, data: &CardData) -> Result<()> {
                     "pos" | "lrt" | "s" | "d" | "dr" | "decay" if raw=="null" => Some(true),
                     "pos" => Some(serde_json::from_str::<u32>(raw).is_ok()),
                     "lrt" => Some(serde_json::from_str::<i64>(raw).is_ok()),
-                    "s" | "d" | "dr" | "decay" => Some(serde_json::from_str::<f32>(raw).is_ok_and(f32::is_finite)),
+                    // C4 scales in f32 before rounding. A finite input can
+                    // still overflow there and be silently encoded as null.
+                    "s" | "d" | "dr" | "decay" => {
+                        let scale = match key.as_str() { "s" => 10_000.0, "dr" => 100.0, _ => 1_000.0 };
+                        Some(serde_json::from_str::<f32>(raw).is_ok_and(|value| (value * scale).is_finite()))
+                    }
                     "cd" => Some(serde_json::from_str::<String>(raw).is_ok()),
                     _ => None,
                 };
@@ -155,6 +160,12 @@ fn protect_unknown(text: &str, data: &CardData) -> Result<()> {
     let mut de = serde_json::Deserializer::from_str(text);
     let object = serde::de::Deserializer::deserialize_map(&mut de,Members).map_err(|_|unsupported())?;
     de.end().map_err(|_|unsupported())?;
+    // C3 discards both memory components when either is absent. A mutation
+    // must not silently erase the surviving numeric component on rewrite.
+    if data.memory_state.is_none() && ["s", "d"].iter()
+        .any(|key| object.get(*key).is_some_and(|value| value.get() != "null")) {
+        return Err(unsupported());
+    }
     {
         let kept: BTreeMap<_, _> = data.unknown_keys().collect();
         for (key, value) in object {
@@ -650,6 +661,96 @@ mod tests {
         let before = snapshot(&c);
         assert_eq!(run(&mut c,"set_due_date",json!({"card_ids":["2","3","4"],"days":"1"}),&Runtime::new()).unwrap_err().code,"result_too_large");
         assert_eq!(snapshot(&c),before);
+    }
+
+    #[test]
+    fn scaled_finite_card_data_overflow_rejects_the_whole_generated_batch() {
+        for data in [
+            r#"{"s":1e36,"d":5}"#, r#"{"s":-1e36,"d":5}"#,
+            r#"{"s":1,"d":1e36}"#, r#"{"s":1,"d":-1e36}"#,
+            r#"{"dr":1e37}"#, r#"{"dr":-1e37}"#,
+            r#"{"decay":1e36}"#, r#"{"decay":-1e36}"#,
+        ] {
+            let mut c = fixture();
+            card(&c,1,0,0,1,0,"{}"); card(&c,2,0,0,2,0,data);
+            let before = snapshot(&c);
+            for (name,args) in [
+                ("set_due_date",json!({"card_ids":["1","2"],"days":"1-3","context":"browser"})),
+                ("reposition_cards",json!({"card_ids":["1","2"],"start":10})),
+            ] {
+                let runtime = Runtime::new();
+                assert_eq!(run(&mut c,name,args,&runtime).unwrap_err().code,"unsupported_collection","{data}");
+                assert_eq!(runtime.random.get(),0);
+                assert_eq!(snapshot(&c),before,"{data}");
+            }
+        }
+    }
+
+    #[test]
+    fn incomplete_memory_rejects_instead_of_erasing_the_surviving_component() {
+        for data in [r#"{"s":1.5}"#, r#"{"d":5}"#,
+            r#"{"s":1.5,"d":null}"#, r#"{"s":null,"d":5}"#] {
+            let mut c = fixture(); card(&c,1,2,2,1,1,data);
+            let before = snapshot(&c);
+            assert_eq!(run(&mut c,"set_due_date",json!({"card_ids":["1"],"days":"1"}),&Runtime::new()).unwrap_err().code,"unsupported_collection");
+            assert_eq!(snapshot(&c),before);
+        }
+    }
+
+    #[test]
+    fn large_safe_scaled_values_and_absent_memory_remain_supported() {
+        for data in [r#"{"s":1e34,"d":1e35,"dr":1e36,"decay":1e35}"#,
+            r#"{"s":-1e34,"d":-1e35,"dr":-1e36,"decay":-1e35}"#,
+            r#"{"s":null,"d":null,"dr":null,"decay":null}"#] {
+            let mut c = fixture(); card(&c,1,2,2,1,1,data);
+            run(&mut c,"set_due_date",json!({"card_ids":["1"],"days":"1"}),&Runtime::new()).unwrap();
+            let stored: String = c.query_row("SELECT data FROM cards WHERE id=1",[],|r|r.get(0)).unwrap();
+            assert_eq!(stored,CardData::parse(data).to_text());
+            let decoded = CardData::parse(&stored);
+            let original = CardData::parse(data);
+            assert_eq!(decoded.memory_state.is_some(),original.memory_state.is_some());
+            assert_eq!(decoded.desired_retention.is_some(),original.desired_retention.is_some());
+            assert_eq!(decoded.decay.is_some(),original.decay.is_some());
+            if let Some(memory) = decoded.memory_state {
+                assert!(memory.stability.is_finite() && memory.difficulty.is_finite());
+            }
+            assert!(decoded.desired_retention.is_none_or(f32::is_finite));
+            assert!(decoded.decay.is_none_or(f32::is_finite));
+        }
+    }
+
+    #[test]
+    fn manual_usns_reject_out_of_range_integers_without_truncation_or_effects() {
+        for table in ["cards","col","decks","deck_config"] {
+            for usn in [i64::from(i32::MIN)-1,i64::from(i32::MAX)+1,4_294_967_297,i64::MIN,i64::MAX] {
+                let mut c = fixture(); card(&c,1,0,0,1,0,"{}");
+                c.execute(&format!("UPDATE {table} SET usn=?1 WHERE id=1"),[usn]).unwrap();
+                let before = snapshot(&c);
+                for (name,args) in [
+                    ("set_due_date",json!({"card_ids":["1"],"days":"1","context":"browser"})),
+                    ("reposition_cards",json!({"card_ids":["1"],"start":10})),
+                ] {
+                    // Reposition reads the deck but does not use a preset.
+                    if table=="deck_config" && name=="reposition_cards" { continue; }
+                    assert_eq!(run(&mut c,name,args,&Runtime::new()).unwrap_err().code,"unsupported_collection","{table}:{usn}");
+                    assert_eq!(snapshot(&c),before,"{table}:{usn}");
+                }
+            }
+        }
+        for (name,args) in [
+            ("set_due_date",json!({"card_ids":["1"],"days":"1","context":"browser"})),
+            ("reposition_cards",json!({"card_ids":["1"],"start":10})),
+        ] {
+            let mut c = fixture(); card(&c,1,0,0,1,0,"{}");
+            c.execute("UPDATE col SET usn=?1",[i32::MAX]).unwrap();
+            let before = snapshot(&c);
+            assert_eq!(run(&mut c,name,args.clone(),&Runtime::new()).unwrap_err().code,"unsupported_collection");
+            assert_eq!(snapshot(&c),before);
+            c.execute("UPDATE col SET usn=?1",[i32::MAX-1]).unwrap();
+            run(&mut c,name,args,&Runtime::new()).unwrap();
+            assert_eq!(c.query_row("SELECT usn FROM col",[],|r|r.get::<_,i64>(0)).unwrap(),i64::from(i32::MAX));
+            assert_eq!(c.query_row("SELECT usn FROM cards",[],|r|r.get::<_,i64>(0)).unwrap(),i64::from(i32::MAX)-1);
+        }
     }
 
     #[test]

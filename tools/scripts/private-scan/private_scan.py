@@ -1645,7 +1645,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/management/images.rs":
         "dc8515a0b48b50eba41a626a5ee745ccd38c2ed8c40cc681760d012c48f095f3",
     "server/src/collection/mcp/management/journal.rs":
-        "86f1b10737599cdeb403e6a85894ff8e5334ccc89d513353ea4b22ce6cb61d70",
+        "7b54eac46e9414f3407894d8a75070395f2526eb905f2131883de1e11acc51a1",
     "server/src/collection/mcp/management/tests.rs":
         "c072d505a14c33de13e5be3b06b6172f591051e124dc89be3dc7365cfe859bed",
     "server/src/mcp_service/management_tests.rs":
@@ -1658,6 +1658,8 @@ PUBLIC_ARTIFACTS = {
         "2ed7ca0495512a3326b3f2558baabc536465018692ec3598e97dcd915ba5e739",
     "server/src/mcp_service/management.rs":
         "70eaf89d1143468f7a3f9ead9c82e7ad5d0bb232be23e20695a2781c7b3a0241",
+    "server/src/collection/mcp/manual.rs":
+        "302ffa457dfacaf95331789f15723b2c0462ba51c268244a737e93722ec75dae",
     "specs/servers/meguri-sync-web.md":
         "a01af9db078838ac36d43cf71ee18341ab343c898a2d2c7680304225a6976201",
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
