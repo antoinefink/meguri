@@ -216,8 +216,7 @@ pub(super) fn move_decks(c: &Connection, a: MoveDecks, s: &Stamps, out: &mut Eff
 }
 
 fn grave(c: &Connection, id: i64, kind: i64, s: &Stamps) -> Result<()> {
-    c.execute("INSERT INTO graves(oid,type,usn) VALUES(?1,?2,?3) ON CONFLICT(oid,type) DO UPDATE SET usn=excluded.usn",params![id,kind,s.usn]).map_err(sql_error)?;
-    Ok(())
+    super::super::browse::record_local_grave(c,id,kind,s.usn)
 }
 fn remove_card(c: &Connection, card: &cards::Card, s: &Stamps, out: &mut Effects) -> Result<()> {
     out.card_ids.insert(card.id); out.deleted_cards.insert(card.id); out.bound()?;

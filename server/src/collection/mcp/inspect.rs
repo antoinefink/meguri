@@ -20,7 +20,6 @@ impl Backend {
         self.transaction_inner(path,authority,false,false,true,|c,_| {
             let ctx=authority.context();
             let value=match name {
-                "get_capabilities"=>capabilities(),
                 "get_cards"=>self.cards(c,ctx,&args)?,
                 "search_cards"=>self.search_cards(c,ctx,&args)?,
                 "get_deck"=>self.deck_info(c,ctx,arg_id(&args,"deck_id")?)?,

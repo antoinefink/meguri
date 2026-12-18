@@ -91,11 +91,9 @@ fn text<'a>(a: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>> {
     a.get(key).map(|v| v.as_str().ok_or_else(invalid)).transpose()
 }
 fn decimal(s: &str, positive: bool) -> Result<i64> {
-    if s.is_empty() || s.len() > 19 || !s.bytes().all(|c| c.is_ascii_digit())
-        || (s.len() > 1 && s.starts_with('0')) { return Err(invalid()); }
-    let n: i64 = s.parse().map_err(|_| invalid())?;
-    if positive && n == 0 { return Err(invalid()); }
-    Ok(n)
+    // Review timestamps admit the epoch; object identities remain positive.
+    if !positive && s=="0" { return Ok(0); }
+    super::input::id(s)
 }
 fn id(a: &Map<String, Value>, key: &str) -> Result<Option<i64>> {
     text(a, key)?.map(|s| decimal(s, true)).transpose()
@@ -573,6 +571,33 @@ mod tests {
             error(&c,name,json!({"deck_id":"99"}),"not_found");
         }
         error(&c,"get_sync_status",json!({"days":1}),"invalid_input");
+    }
+
+    #[test]
+    fn generated_decimal_vectors_preserve_positive_ids_and_zero_timestamp_bounds() {
+        let mut valid=vec![1,9_007_199_254_740_993,i64::MAX];
+        for power in 0..19 {valid.push(10_i64.pow(power));}
+        for n in valid {
+            let value=n.to_string();
+            assert_eq!(decimal(&value,true).unwrap(),n);
+            assert_eq!(decimal(&value,false).unwrap(),n);
+            for malformed in [format!("0{value}"),format!("+{value}"),format!("-{value}"),
+                format!(" {value}"),format!("{value}\0"),format!("{value} ")] {
+                for positive in [false,true] {
+                    assert_eq!(decimal(&malformed,positive).unwrap_err().code,"invalid_input");
+                }
+            }
+        }
+        for value in ["","00","01","1e3","1.0","１","9223372036854775808","99999999999999999999"] {
+            for positive in [false,true] {assert_eq!(decimal(value,positive).unwrap_err().code,"invalid_input");}
+        }
+        assert_eq!(decimal("0",false).unwrap(),0);
+        assert_eq!(decimal("0",true).unwrap_err().code,"invalid_input");
+        let c=fixture();review(&c,0,BIG,1,3,7,100,500);
+        let page=run(&c,"get_review_history",json!({"start_time_ms":"0","end_time_ms":"1"}));
+        assert_eq!(page["events"].as_array().unwrap().len(),1);
+        assert_eq!(page["events"][0]["review_id"],"0");
+        assert_eq!(page["start_time_ms"],"0");assert!(page["next_cursor"].is_null());
     }
 
     #[test]

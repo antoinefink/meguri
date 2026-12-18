@@ -156,51 +156,109 @@ pub(super) fn requirements(nt: &mut Notetype) -> Result<()> {
 
 /// G3/G4/G7 pre-save count, for G9's already bounded notes with siblings.
 pub(super) fn missing_cards(nt: &Notetype,fields: &str,tags: &str,existing: &BTreeSet<u16>) -> Result<usize> {
-    let required=if nt.config.kind==1 {
-        fields.split('\u{1f}').flat_map(cloze_ordinals).collect::<BTreeSet<_>>()
-    } else {
-        static EMPTY:std::sync::LazyLock<regex::Regex>=std::sync::LazyLock::new(||regex::Regex::new(
-            r"\A(?:[\t\n\x0b\x0c\r ]|</?(?i:br|div) ?/?>)*\z").expect("E1 grammar"));
-        let mut names=nt.fields.iter().zip(fields.split('\u{1f}')).filter(|(_,v)|!EMPTY.is_match(v))
-            .map(|(f,_)|f.name.as_str()).collect::<BTreeSet<_>>();
-        for key in ["Type","Deck","Subdeck","Card","CardFlag","CardID","Tags"] {
-            if !nt.fields.iter().any(|f|f.name==key) && (key!="Tags" || !tags.trim().is_empty()) { names.insert(key); }
-        }
-        let mut ordinals=BTreeSet::new();
+    // Keep authoring's parse cap and error precedence. Cloze generation never
+    // reads templates; malformed standard fronts require no cards.
+    if nt.config.kind!=1 {
         for t in &nt.templates {
             match parse(&t.config.q_format) {
-                Ok(p) if renders(&p,&names,false)=>{ordinals.insert(t.ord as u16);},
                 Ok(_)=>(),Err(e) if e.code=="invalid_input"=>(),Err(e)=>return Err(e),
             }
         }
-        ordinals
-    };
-    Ok(required.difference(existing).count())
+    }
+    Ok(super::super::generation::required(nt,fields,tags).difference(existing).count())
 }
 
-// C2–C5: keep only finished cloze trees, union descendants when their parent
-// closes, and discard dropped depth-11 markers. Only 500 distinct ordinals fit.
-fn cloze_ordinals(text: &str) -> BTreeSet<u16> {
-    let mut open=Vec::<BTreeSet<u16>>::new();let mut result=BTreeSet::new();
-    let bytes=text.as_bytes();let mut at=0;
-    while at<bytes.len() {
-        if bytes[at..].starts_with(b"{{c") {
-            let start=at+3;let mut end=start;
-            while end<bytes.len() && (bytes[end].is_ascii_digit() || bytes[end]==b',') { end+=1; }
-            if bytes[end..].starts_with(b"::") {
-                let numbers=text[start..end].split(',').filter_map(|s|s.parse::<u16>().ok()).collect::<Vec<_>>();
-                if !numbers.is_empty() {
-                    if open.len()<10 { open.push(numbers.into_iter().filter(|n|*n>0).map(|n|(n-1).min(499)).collect()); }
-                    at=end+2;continue;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meguri_model::{notetype::{NotetypeField,NotetypeTemplate},
+        proto::notetype::{FieldConfig,NotetypeConfig,TemplateConfig}};
+
+    fn fixture(kind: i32, names: &[&str], fronts: &[&str]) -> Notetype {
+        let mut config=NotetypeConfig::default();config.kind=kind;
+        Notetype {id:1.into(),name:"Generated syntax".into(),mtime:meguri_model::time::EpochSecs(0),
+            usn:meguri_model::usn::Usn(0),config:ProtoBlob::new(config),
+            fields:names.iter().enumerate().map(|(i,name)|NotetypeField {
+                ord:i as u32,name:(*name).into(),config:ProtoBlob::new(FieldConfig::default()),prior_ord:None,
+            }).collect(),
+            templates:fronts.iter().enumerate().map(|(i,front)| {
+                let mut config=TemplateConfig::default();config.q_format=(*front).into();
+                // The back must remain irrelevant to missing-card analysis.
+                config.a_format="{{#broken}}".into();
+                NotetypeTemplate {ord:i as u32,name:format!("Generated {i}"),
+                    mtime:meguri_model::time::EpochSecs(0),usn:meguri_model::usn::Usn(0),
+                    config:ProtoBlob::new(config),prior_ord:None}
+            }).collect()}
+    }
+    fn check(nt: &Notetype, fields: &str, tags: &str, expected: &[u16]) {
+        let required=super::super::super::generation::required(nt,fields,tags);
+        assert_eq!(required,expected.iter().copied().collect(),"{fields:?}, {tags:?}");
+        for mask in 0..8 {
+            let existing=[0,1,499].into_iter().enumerate().filter(|(i,_)|mask & (1<<i)!=0)
+                .map(|(_,n)|n).chain([u16::MAX]).collect::<BTreeSet<_>>();
+            let count=expected.iter().filter(|&&n|!existing.contains(&n)).count();
+            assert_eq!(missing_cards(nt,fields,tags,&existing).unwrap(),count);
+        }
+    }
+
+    #[test]
+    fn generated_standard_vectors_preserve_e1_sections_specials_and_existing_ordinals() {
+        let nt=fixture(0,&["A","B"],&["{{A}}","{{^A}}{{B}}{{/A}}","{{#Tags}}{{B}}{{/Tags}}",
+            "<!--{{B}}-->","{{#B}}{{B}}","{{=<% %>=}}<%text:B%>","{{Deck}}","{{FrontSide}}",
+            "{{#A}}literal{{/A}}","{{#B}}{{A}}{{/A}}"]);
+        let empty=["","\t\n\x0b\x0c\r ","<br>","</BR />","<div> </div>\n"];
+        let nonempty=["&nbsp;","\u{a0}","\u{3000}","<span></span>","<!-- -->","<br  >","<br\t>","<br/ >","<div class=\"x\">","value"];
+        for (values,is_empty) in [(&empty[..],true),(&nonempty[..],false)] {
+            for value in values {
+                for tags in [""," generated "] {
+                    let mut expected=if is_empty {vec![1,5,6]} else {vec![0,5,6]};
+                    if !tags.is_empty() {expected.push(2);expected.sort_unstable();}
+                    check(&nt,&format!("{value}\u{1f}answer"),tags,&expected);
                 }
             }
         }
-        if bytes[at..].starts_with(b"}}") {
-            if let Some(done)=open.pop() {
-                if let Some(parent)=open.last_mut() { parent.extend(done); } else { result.extend(done); }
-            }
-            at+=2;
-        } else { at+=1; }
+        for name in ["Type","Deck","Subdeck","Card","CardFlag","CardID","Tags","FrontSide"] {
+            let front=format!("{{{{{name}}}}}");
+            let nt=fixture(0,&[name],&[&front]);
+            check(&nt,""," generated ",&[]);
+            check(&nt,"value","",&[0]);
+        }
     }
-    result
+
+    #[test]
+    fn generated_cloze_vectors_ignore_fronts_and_preserve_number_union_and_depth_cap() {
+        let nt=fixture(1,&["A","B"],&["{{#broken}}"]);
+        for (fields,expected) in [
+            ("{{c2::a {{c4::b}}}}\u{1f}{{c1,3::list}} {{c500,501,999::once}}",vec![0,1,2,3,499]),
+            ("plain\u{1f}{{c2::extra}}",vec![1]),
+            ("{{c0::label}} {{c65536::overflow}} {{c1::open",vec![]),
+            ("{{c2::unfinished {{c4::nested}}}\u{1f}{{c500::x}}",vec![499]),
+            ("{{c0::{{c3::nested}}}} {{c65535::maximum}}",vec![2,499]),
+            ("{{c1,1,0,2,65536::list}}",vec![0,1]),
+        ] {check(&nt,fields,"",&expected);}
+        let nested=(1..=12).map(|n|format!("{{{{c{n}::")).collect::<String>()+"value"+&"}}".repeat(12);
+        check(&nt,&nested,"",&(0..10).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn authoring_keeps_parse_limit_error_order_and_cloze_template_bypass() {
+        let existing=BTreeSet::new();
+        for (prefix,token) in [("","{{A}}"),("{{=<% %>=}}","<%A%>")] {
+            let at_limit=format!("{prefix}{}",token.repeat(8192));
+            let nt=fixture(0,&["A"],&[&at_limit]);
+            check(&nt,"value","",&[0]);
+            let over_limit=format!("{at_limit}{token}");
+            let nt=fixture(0,&["A"],&[&over_limit]);
+            assert_eq!(missing_cards(&nt,"value","",&existing).unwrap_err().code,"result_too_large");
+            let commented=format!("{prefix}<!--{}-->{token}",token.repeat(8193));
+            check(&fixture(0,&["A"],&[&commented]),"value","",&[0]);
+            check(&fixture(1,&["A"],&[&over_limit]),"{{c2::x}}","",&[1]);
+        }
+        let over_limit="{{A}}".repeat(8193);
+        check(&fixture(0,&["A"],&[&format!("{{{{/A}}}}{over_limit}")]),"value","",&[]);
+        let nt=fixture(0,&["A"],&[&format!("{over_limit}{{{{/A}}}}")]);
+        assert_eq!(missing_cards(&nt,"value","",&existing).unwrap_err().code,"result_too_large");
+        let nt=fixture(0,&["A"],&[&"{{#A}}".repeat(8192)]);
+        check(&nt,"value","",&[]);
+    }
 }

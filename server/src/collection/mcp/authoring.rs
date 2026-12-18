@@ -70,9 +70,7 @@ fn name_text(v: &Value) -> Result<&str> {
     if s.is_empty() { return Err(invalid()); } Ok(s)
 }
 fn id(v: &Value) -> Result<i64> {
-    let value=text(v,19)?;
-    if value.starts_with('0') { return Err(invalid()); }
-    input::id(value)
+    input::id(v.as_str().ok_or_else(invalid)?)
 }
 fn uint(v: &Value, lo: u64, hi: u64) -> Result<u64> {
     let n=v.as_u64().ok_or_else(invalid)?;
@@ -158,4 +156,27 @@ fn require_binary_index(c: &Connection,index: &str,column: &str) -> Result<()> {
     let good:bool=c.query_row("SELECT count(*)=1 FROM pragma_index_xinfo(?1) WHERE key=1 AND seqno=0 AND name=?2 AND coll='BINARY'",
         params![index,column],|r|r.get(0)).map_err(sql_error)?;
     if !good { return Err(unsupported()); } Ok(())
+}
+
+#[cfg(test)]
+mod id_tests {
+    use super::*;
+
+    #[test]
+    fn generated_id_vectors_keep_strict_string_and_canonical_positive_validation() {
+        for n in [1,9_007_199_254_740_993,i64::MAX] {
+            let value=n.to_string();
+            assert_eq!(id(&json!(value)).unwrap(),n);
+            for malformed in [format!("0{value}"),format!("+{value}"),format!("-{value}"),
+                format!(" {value}"),format!("{value}\0"),format!("{value} ")] {
+                assert_eq!(id(&json!(malformed)).unwrap_err().code,"invalid_input");
+            }
+        }
+        for value in [json!(null),json!(true),json!(1),json!(1.0),json!([]),json!({}),
+            json!(""),json!("0"),json!("00"),json!("１"),json!("1e3"),json!("1.0"),
+            json!("9223372036854775808"),json!("99999999999999999999")] {
+            assert_eq!(id(&value).unwrap_err().code,"invalid_input");
+        }
+        assert_eq!(ids(&json!(["1","1"])).unwrap_err().code,"invalid_input");
+    }
 }
