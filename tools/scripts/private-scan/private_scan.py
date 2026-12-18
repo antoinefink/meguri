@@ -1326,7 +1326,7 @@ PUBLIC_ARTIFACTS = {
     'server/web/scripts/audit-applicability.py':
         '974bea89755ce61df03b7a8139ec7938cdbabd141339f30ae4904c64b1cfd5ad',
     'server/web/scripts/audit-assessment.json':
-        "8c9c9b08b3b09d6ac115cca1fed742b8ff6680c2b1a6e01a09c3f3c4dd5d130c",
+        "15fa7f19dda034fc1f4c157aec802ac9aeada105962a110037e5154b16a2414b",
     'tools/tests/meguri_sync.bats':
         '28f47c0344b00e5586431b8e2efca2e3f870b650d23ba5f6f268d191c4a9d4b5',
     'tools/tests/sync_web_applicability_test.py':
@@ -1738,7 +1738,7 @@ PUBLIC_ARTIFACTS = {
     'server/src/httpapi/ingress.rs':
         'aaee8e568d0a2c915288942b847f45ec262874d13887ce2911bbe0dac4f39ef6',
     'server/src/httpapi/mod.rs':
-        'd3c7d5e496d2d59a7f5afd2f1ebd4b5b8e51063f6c5a71947a6aac1bb6f8cb67',
+        '15bcb1a71a7ac22208b79ddf1c06b17e9d0157a4fa92e47afdf4e52bbe323ce7',
     'server/src/httpapi/tests.rs':
         '502eb8ce076fa4fb2e8f81ce6a5efc00a3c4da7d4dad0c56eedaefece095704c',
     'server/src/storage/schema.sql':

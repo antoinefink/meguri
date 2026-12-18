@@ -52,6 +52,8 @@ mod authoring;
 pub(crate) mod management;
 #[cfg(meguri_native_server)]
 pub mod safety;
+#[cfg(meguri_native_server)]
+pub(crate) mod maintenance;
 #[cfg(all(test, not(target_arch = "wasm32")))] mod tests;
 
 pub use input::{CatalogInput, CatalogKind, CreateInput, EditInput, Fields, SearchInput, SearchOrder};

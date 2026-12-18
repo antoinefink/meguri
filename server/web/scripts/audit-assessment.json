@@ -305,8 +305,8 @@
         "sha256": "303972069cba005453abe7939235e27b5622e986968adb0344836cb0475875d9"
       },
       "server/src/httpapi/mod.rs": {
-        "bytes": 29746,
-        "sha256": "9748e46603c520e65636e66e0900e80be156ca282e7fa780461157348e835fff"
+        "bytes": 29984,
+        "sha256": "15bcb1a71a7ac22208b79ddf1c06b17e9d0157a4fa92e47afdf4e52bbe323ce7"
       },
       "server/src/webassets/mod.rs": {
         "bytes": 4542,

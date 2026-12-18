@@ -237,6 +237,7 @@ pub async fn serve(
     result
 }
 async fn backup_sweeps(service: Arc<Service>, mut stopped: tokio::sync::oneshot::Receiver<()>, background: crate::accounts::BackupStop) {
+    let mut mcp = crate::collection::mcp::maintenance::Cursor::default();
     #[cfg(feature = "test-hooks")]
     crate::test_hooks::before_initial_backup_sweep().await.expect("backup startup fixture gate");
     loop {
@@ -252,6 +253,10 @@ async fn backup_sweeps(service: Arc<Service>, mut stopped: tokio::sync::oneshot:
         if background.stopped() {break;}
         if service.sweep_media(crate::accounts::now()).await.is_err() {
             eprintln!("media phase=maintenance outcome=deferred");
+        }
+        if background.stopped() {break;}
+        if mcp.sweep(&service).await.is_err() {
+            eprintln!("mcp phase=maintenance outcome=deferred");
         }
         #[cfg(feature = "test-hooks")]
         service.hooks.hit("backup_sweep_complete").await;
