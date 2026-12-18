@@ -219,6 +219,43 @@ fn cell(text: String) -> String {
     short
 }
 
+/// Inspector-only block spacing; H6 still owns media names and entities.
+fn field_text(html: &str) -> String {
+    static MARKUP: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        // Consume hidden blocks and other complete tags intact, so fragments
+        // inside them cannot become boundaries. Quotes must be balanced.
+        let attributes = r#"(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?"#;
+        let boundary = format!(
+            r"</?(?:p|div|li|ul|ol|dl|dt|dd|blockquote|pre|h[1-6]|table|thead|tbody|tfoot|tr|th|td|br|hr){attributes}/?>"
+        );
+        let tag = r#"<(?:[^<>"']|"[^"]*"|'[^']*')*>"#;
+        // Consume unclosed blocks to EOF to avoid repeated scans; pass their
+        // full text intact to H6 for its malformed-markup fallback.
+        regex::Regex::new(&format!(
+            r"(?si)<!--.*?(?:-->|\z)|<style.*?(?:</style>|\z)|<script.*?(?:</script>|\z)|(?P<boundary>(?:{boundary})+)|{tag}"
+        ))
+        .expect("valid inspector markup pattern")
+    });
+    let mut spaced = String::with_capacity(html.len());
+    let mut copied = 0;
+    for markup in MARKUP.captures_iter(html) {
+        let found = markup.get(0).expect("markup match");
+        spaced.push_str(&html[copied..found.start()]);
+        if markup.name("boundary").is_some() {
+            // Adjacent boundary tags are one match. Keep authored whitespace
+            // on either side instead of adding another separator.
+            if !spaced.ends_with(char::is_whitespace) && !html[found.end()..].starts_with(char::is_whitespace) {
+                spaced.push(' ');
+            }
+        } else {
+            spaced.push_str(found.as_str());
+        }
+        copied = found.end();
+    }
+    spaced.push_str(&html[copied..]);
+    meguri_text::html::text_line_keep_media(&spaced)
+}
+
 /// A deck description as plain text: line breaks kept, markup removed and
 /// entities decoded once.
 fn plain_text(html: &str) -> String {
@@ -651,7 +688,7 @@ impl DeckPreview {
             .enumerate()
             .map(|(index, field)| {
                 let value = values.get(index).copied().unwrap_or_default();
-                (field.name.clone(), meguri_text::html::text_line_keep_media(value))
+                (field.name.clone(), field_text(value))
             })
             .collect();
         Some(PreviewNoteDetail {
@@ -944,7 +981,15 @@ fn guids_held(collection: &Collection, notes: &[Note], cancel: &CancelToken) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{linked_names, percent_decoded, plain_text};
+    use super::{field_text, linked_names, percent_decoded, plain_text};
+
+    #[test]
+    fn repeated_unclosed_field_blocks_keep_h6_fallback() {
+        for opening in ["<script>", "<style>", "<!-- >", "<script", "<style", "<!--"] {
+            let html = format!("{opening}<p>A</p><p>B</p>&amp;[sound:voice.mp3]").repeat(128);
+            assert_eq!(field_text(&html), "AB&voice.mp3".repeat(128), "{opening}");
+        }
+    }
 
     #[test]
     fn style_sheets_and_markup_name_their_local_files() {
