@@ -97,7 +97,7 @@ const OUTGOING_AFTER_SQL: [&str; 3] = [
     "SELECT * FROM outgoing_cards WHERE id>?1 ORDER BY id LIMIT 1",
 ];
 
-fn decode_outgoing_row(n: usize, r: &rusqlite::Row<'_>) -> Result<(i64, Value)> {
+pub(crate) fn decode_outgoing_row(n: usize, r: &rusqlite::Row<'_>) -> Result<(i64, Value)> {
     let id: i64 = r.get(0)?;
     let row = match n {
         0 => {

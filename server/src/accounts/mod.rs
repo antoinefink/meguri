@@ -162,6 +162,10 @@ impl Service {
         service.recover_deletions().await?;
         if service.admission_open().await? {
             service.metadata.files(crate::media::recovery::startup).await?;
+            let key = service.mcp_key;
+            service.metadata.files(move |root| {
+                crate::collection::mcp::management::startup::reconcile(root, key)
+            }).await?;
         }
         service.oauth_start_clients().await?;
         Ok(service)

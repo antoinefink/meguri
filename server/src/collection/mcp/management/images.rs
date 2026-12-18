@@ -84,6 +84,30 @@ pub(crate) fn check(c:&Connection,changes:&[Change],after:bool)->Result<()> {
     }
     Ok(())
 }
+/// Every surviving changed card must fit the production native outgoing
+/// channel. Use its conversion, including typed SQL reads and CardData checks;
+/// never normalize the stored row or discard future data to make it sendable.
+pub(crate) fn outgoing(c:&Connection,changes:&[Change])->Result<()> {
+    let mut q=c.prepare("SELECT id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data FROM cards WHERE id=?1").map_err(sql_error)?;
+    for ch in changes.iter().filter(|ch|ch.layout.table=="cards" && ch.after.is_some()) {
+        let [Atom::Integer(id)]=ch.key.as_slice() else {return Err(unsupported());};
+        let mut rows=q.query([id]).map_err(sql_error)?;
+        let row=rows.next().map_err(sql_error)?.ok_or_else(unsupported)?;
+        crate::collection::chunks::decode_outgoing_row(2,row).map_err(|_|unsupported())?;
+    }
+    Ok(())
+}
+/// Read from the active writer after effects: the main file's metadata can
+/// omit WAL growth. Recovery must also be able to retain this resulting state.
+pub(crate) fn recoverable_size(c:&Connection)->Result<()> {
+    let pages:i64=c.pragma_query_value(None,"page_count",|r|r.get(0)).map_err(sql_error)?;
+    let page_size:i64=c.pragma_query_value(None,"page_size",|r|r.get(0)).map_err(sql_error)?;
+    let bytes=u64::try_from(pages).ok().filter(|n|*n>0)
+        .and_then(|pages|u64::try_from(page_size).ok().filter(|n|*n>0).and_then(|size|pages.checked_mul(size)))
+        .ok_or_else(too_large)?;
+    if bytes>super::super::safety::MAX_COLLECTION_BYTES as u64 {return Err(too_large());}
+    Ok(())
+}
 fn column_changed(c:&Change,name:&str)->bool {
     c.layout.columns.iter().position(|column|column==name)
         .and_then(|i|c.before.as_ref()?.get(i).zip(c.after.as_ref()?.get(i)))
@@ -106,20 +130,63 @@ pub(crate) fn undoable(changes:&[Change])->bool {
         c.before.as_ref().zip(c.after.as_ref()).is_some_and(|(a,b)|a.iter().zip(b).enumerate().all(|(i,(a,b))|a==b || allowed.contains(&c.layout.columns[i].as_str())))
     })
 }
+// Only project supported domain values. Opaque columns remain in the exact
+// images/checks and are restored byte-for-byte, never exposed in the response.
+fn undo_values(ch:&Change,row:&[Atom])->Result<Value> {
+    let before=ch.before.as_ref().ok_or_else(conflict)?;
+    let after=ch.after.as_ref().ok_or_else(conflict)?;
+    let mut values=serde_json::Map::new();
+    for (i,column) in ch.layout.columns.iter().enumerate() {
+        if before.get(i).ok_or_else(unsupported)?==after.get(i).ok_or_else(unsupported)? {continue;}
+        let name=match (ch.layout.table.as_str(),column.as_str()) {
+            ("notes","flds")=>"fields",("notes","tags")=>"tags",
+            ("cards","flags")=>"flags",("cards","did")=>"deck_id",
+            ("cards","odid")=>"original_deck_id",_=>continue,
+        };
+        let value=match (name,row.get(i).ok_or_else(unsupported)?) {
+            ("fields"|"tags",Atom::Text(bytes))=> {
+                if bytes.len()>MAX_RECORD_BYTES {return Err(too_large());}
+                let text=std::str::from_utf8(bytes).map_err(|_|unsupported())?;
+                let limit=if name=="fields" {MAX_FIELDS} else {MAX_TAGS};
+                let parts:Vec<_>=if name=="fields" {text.split('\u{1f}').take(limit+1).collect()}
+                    else {text.split([' ','\u{3000}']).filter(|s|!s.is_empty()).take(limit+1).collect()};
+                if parts.len()>limit {return Err(too_large());}
+                json!(parts)
+            }
+            ("flags",Atom::Integer(n)) if (0..=255).contains(n)=>json!(n),
+            ("deck_id",Atom::Integer(n)) if *n>0=>json!(n.to_string()),
+            ("original_deck_id",Atom::Integer(n)) if *n>=0=>if *n==0 {Value::Null} else {json!(n.to_string())},
+            _=>return Err(unsupported()),
+        };
+        values.insert(name.into(),value);
+    }
+    Ok(Value::Object(values))
+}
 pub(crate) fn compensate(c:&Connection,changes:&[Change],now:i64)->Result<Value> {
     if !undoable(changes) {return Err(conflict());}
     let targets:Vec<_>=changes.iter().filter(|ch|ch.layout.table!="col").cloned().collect();
     check(c,&targets,true)?;
+    let mut ids=vec![];let mut readback=vec![];let mut bytes=0usize;
+    for ch in &targets {
+        let id=match ch.key.as_slice() {[Atom::Integer(id)] if *id>0=>id.to_string(),_=>return Err(unsupported())};
+        let identity=json!({"kind":ch.layout.table,"id":id});
+        let mut item=identity.clone();
+        item["current"]=undo_values(ch,ch.after.as_deref().ok_or_else(conflict)?)?;
+        item["restored"]=undo_values(ch,ch.before.as_deref().ok_or_else(conflict)?)?;
+        let item_bytes=size(&item)?;
+        bytes=bytes.checked_add(size(&identity)?).and_then(|n|n.checked_add(item_bytes)).ok_or_else(too_large)?;
+        if bytes>MAX_RESULT_BYTES {return Err(too_large());}
+        ids.push(identity);readback.push(item);
+    }
+    let result=json!({"changed":targets.len(),"unchanged":0,"affected":ids,"counts":{"rows":targets.len()},"losses":[],"readback":readback});
+    Backend::result_json(&result)?;
     let stamps=super::super::write::Stamps::read(c,now)?;
-    let mut ids=vec![];
     for ch in &targets {
         let mut row=ch.before.clone().ok_or_else(conflict)?;let l=&ch.layout;
         for (i,col) in l.columns.iter().enumerate() {if col=="mod" {row[i]=Atom::Integer(now.div_euclid(1000));}else if col=="usn" {row[i]=Atom::Integer(i64::from(stamps.usn));}}
         let sql=format!("UPDATE {} SET {} WHERE {}",quote(&l.table),l.columns.iter().map(|s|format!("{}=?",quote(s))).collect::<Vec<_>>().join(","),l.keys.iter().map(|i|format!("{} IS ?",quote(&l.columns[*i]))).collect::<Vec<_>>().join(" AND "));
         row.extend(ch.key.clone());let n=c.execute(&sql,rusqlite::params_from_iter(row.iter())).map_err(sql_error)?;if n!=1 {return Err(conflict());}
-        let id=match ch.key.as_slice() {[Atom::Integer(id)] if *id>0=>id.to_string(),_=>return Err(unsupported())};
-        ids.push(json!({"kind":l.table,"id":id}));
     }
     if !targets.is_empty() {stamps.save(c)?;}
-    Ok(json!({"changed":targets.len(),"unchanged":0,"affected":ids,"counts":{"rows":targets.len()},"losses":[],"readback":ids}))
+    Ok(result)
 }

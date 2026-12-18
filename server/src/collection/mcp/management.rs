@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 
 pub(crate) mod images;
 pub(crate) mod journal;
+pub(crate) mod startup;
 #[cfg(test)] mod tests;
 
 pub(crate) const DESTRUCTIVE_RECOVERY_QUALIFIED: bool = true;
@@ -272,6 +273,7 @@ fn prepare_using<R:WriteRuntime>(backend:&Backend,c:&Connection,binding:journal:
         validate_result(&result)?;
         let after=images::capture(c)?;
         let changes=images::diff(&before,&after)?;
+        images::outgoing(c,&changes)?;
         let post_revision=expected_revision(backend,c,&binding.context)?;
         if changes.is_empty() != (result["changed"].as_u64()==Some(0)) {return Err(unsupported());}
         if !changes.is_empty() && post_revision==before_revision {return Err(unsupported());}
@@ -353,6 +355,8 @@ impl Backend {
             replay.complete()?;
             if effects!=plan.result || expected_revision(self,c,&b.context)?!=plan.post_revision {return Err(conflict());}
             images::check(c,&plan.changes,true)?;
+            images::outgoing(c,&plan.changes)?;
+            if plan.destructive() {images::recoverable_size(c)?;}
             a.recheck(&guard)?;
             // Validate execution and live authority before making an intent
             // durable. Only receipt serialization and COMMIT remain afterwards.

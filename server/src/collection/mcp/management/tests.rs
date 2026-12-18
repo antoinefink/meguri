@@ -43,6 +43,94 @@ fn change_flag(_: &Backend,c:&Connection,_:&Context,_:&str,args:&Value,r:&impl W
     Ok(json!({"changed":1,"unchanged":0,"affected":["1"],"counts":{"cards":1},"losses":[],"readback":{"flags":flag},"generated_random":r.guid_random_u64()?.to_string(),"position":r.random_position(1)?}))
 }
 #[test]
+fn outgoing_guard_refuses_every_unsendable_changed_card_and_rolls_back_the_batch() {
+    for sql in [
+        "UPDATE cards SET data='{\"generated_future\":1e400}' WHERE id=2",
+        "UPDATE cards SET ord=65536 WHERE id=2",
+        "UPDATE cards SET usn=2147483648 WHERE id=2",
+        "UPDATE cards SET ivl=-1 WHERE id=2",
+        "UPDATE cards SET factor=65536 WHERE id=2",
+        "UPDATE cards SET flags=256 WHERE id=2",
+    ] {
+        let f=Fixture::new();
+        f.c.execute_batch("INSERT INTO cards SELECT 2,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data,future FROM cards WHERE id=1").unwrap();
+        let before=f.state();
+        let result=prepare_using(&f.backend,&f.c,f.binding(),"generated-batch".into(),json!({"flag":3}),None,&Fixed,|b,c,ctx,n,args,r| {
+            let result=change_flag(b,c,ctx,n,args,r)?;
+            c.execute(sql,[]).map_err(sql_error)?;
+            Ok(result)
+        });
+        assert_eq!(result.err().unwrap().code,"unsupported_collection","{sql}");
+        assert_eq!(f.state(),before,"the first card, opaque columns and collection stamps must roll back");
+    }
+}
+
+#[test]
+fn replay_rechecks_native_outgoing_before_creating_an_intent() {
+    let f=Fixture::new();let mut plan=f.plan(3);
+    let future=r#"{"generated_future":{"retain":[1, 2]}}"#;
+    // Model an old persisted plan made before outgoing compatibility admission.
+    let card=plan.changes.iter_mut().find(|ch|ch.layout.table=="cards").unwrap();
+    let data=card.layout.columns.iter().position(|name|name=="data").unwrap();
+    card.after.as_mut().unwrap()[data]=images::Atom::Text(future.as_bytes().to_vec());
+    let j=f.journal();let id=j.insert_plan(&plan).unwrap();let before=f.state();
+    let result=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"generated-unsendable-replay",|b,c,ctx,n,args,r| {
+        let result=change_flag(b,c,ctx,n,args,r)?;
+        c.execute("UPDATE cards SET data=?1 WHERE id=1",[future]).map_err(sql_error)?;
+        Ok(result)
+    });
+    assert_eq!(result.err().unwrap().code,"unsupported_collection");assert_eq!(f.state(),before);
+    assert!(j.replay(&f.binding(),"generated-unsendable-replay").unwrap().is_none());
+    assert!(j.unresolved(&f.binding().context.account).unwrap().is_empty());
+    assert!(j.plan(&f.binding(),&id).is_ok(),"refusal must not consume the plan");
+}
+
+#[test]
+fn destructive_apply_bounds_resulting_writer_pages_including_exact_recovery_boundary() {
+    struct Verified<'a>(&'a AuthorityFixture);
+    impl Authority for Verified<'_> {
+        type Guard=();fn context(&self)->&Context {self.0.context()}
+        fn admit(&self,write:bool)->Result<()> {self.0.admit(write)}
+        fn recheck(&self,g:&())->Result<()> {self.0.recheck(g)}
+        fn verify_safety(&self,point:&str)->Result<()> {assert_eq!(point,"generated-verified-point");Ok(())}
+    }
+    for spare in [2,1,0] {
+        let f=Fixture::new();let j=f.journal();let mut plan=f.plan(3);
+        plan.action="forget_cards".into();
+        plan.safety=Some(journal::SafetyPoint {point_id:"generated-verified-point".into(),expires:crate::accounts::now()+600});
+        let id=j.insert_plan(&plan).unwrap();
+        // A foreign table is deliberately outside managed row images. Its
+        // pages still count, including growth after the preview's snapshot.
+        f.c.execute_batch("CREATE TABLE generated_padding(payload BLOB)").unwrap();
+        let page_size:i64=f.c.pragma_query_value(None,"page_size",|r|r.get(0)).unwrap();
+        let pages:i64=f.c.pragma_query_value(None,"page_count",|r|r.get(0)).unwrap();
+        let limit=super::super::safety::MAX_COLLECTION_BYTES as i64/page_size;
+        let target=limit-spare;
+        // One overflow page carries page_size-4 bytes; the short record header
+        // and local payload fit in the table's existing root page.
+        f.c.execute("INSERT INTO generated_padding VALUES(zeroblob(?1))",[(target-pages)*(page_size-4)]).unwrap();
+        assert_eq!(f.c.pragma_query_value(None,"page_count",|r|r.get::<_,i64>(0)).unwrap(),target);
+        let before=f.state();let main_bytes=std::fs::metadata(&f.path).unwrap().len();
+        let result=f.backend.apply_management_using(&f.path,&Verified(&f.a),&j,&f.binding(),&id,"generated-size-boundary",|b,c,ctx,n,args,r| {
+            let result=change_flag(b,c,ctx,n,args,r)?;
+            c.execute_batch("CREATE TABLE generated_writer_growth(value INTEGER)").map_err(sql_error)?;
+            assert_eq!(c.pragma_query_value(None,"page_count",|r|r.get::<_,i64>(0)).unwrap(),target+1);
+            assert_eq!(std::fs::metadata(&f.path).unwrap().len(),main_bytes,"uncommitted WAL growth must not be measured by the main file");
+            Ok(result)
+        });
+        if spare==0 {
+            assert_eq!(result.err().unwrap().code,"result_too_large");assert_eq!(f.state(),before);
+            assert_eq!(f.c.pragma_query_value(None,"page_count",|r|r.get::<_,i64>(0)).unwrap(),target);
+            assert_eq!(f.c.query_row("SELECT count(*) FROM sqlite_schema WHERE name='generated_writer_growth'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+            assert!(j.replay(&f.binding(),"generated-size-boundary").unwrap().is_none());
+            assert!(j.unresolved(&f.binding().context.account).unwrap().is_empty());
+        } else {
+            assert_eq!(result.unwrap()["status"],"committed");
+            assert_eq!(f.c.pragma_query_value(None,"page_count",|r|r.get::<_,i64>(0)).unwrap(),target+1);
+        }
+    }
+}
+#[test]
 fn preview_rolls_back_and_apply_replays_exact_runtime_and_receipt_across_key_rotation() {
     let f=Fixture::new();let before=f.state();let plan=f.plan(4);assert_eq!(f.state(),before);
     assert_eq!(plan.tape.random,vec![u64::MAX-4]);assert_eq!(plan.tape.positions,vec![(1,825)]);
@@ -569,4 +657,95 @@ fn authority_expiry_after_intent_rolls_back_and_replays_definite_failure() {
     f.a.deny_at.set(0);let restarted=f.journal();
     let receipt=f.backend.apply_management_using(&f.path,&f.a,&restarted,&f.binding(),&id,"expires-at-commit",|_,_,_,_,_,_|panic!("rolled back expiry must replay")).unwrap();
     assert_eq!(receipt["status"],"not_committed");assert_eq!(f.state(),before);
+}
+
+fn generated_undo_preview(f:&Fixture,before:&images::Image)->Result<journal::Plan> {
+    let changes=images::diff(before,&images::capture(&f.c)?)?;
+    prepare_using(&f.backend,&f.c,f.binding(),"undo_operation".into(),json!({}),Some(changes),&Fixed,
+        |_,_,_,_,_,_|panic!("undo must use the checked row images"))
+}
+
+#[test]
+fn undo_preview_exposes_values_and_matches_committed_note_and_card_readback() {
+    let f=Fixture::new();
+    f.c.execute_batch("ALTER TABLE notes ADD COLUMN future BLOB DEFAULT X'FE00'; UPDATE cards SET id=9007199254740993,flags=131,did=9007199254740995,odid=1;").unwrap();
+    let old_fields="<b>generated</b>\u{1f}\u{1f}café\n🦀";
+    f.c.execute("UPDATE notes SET flds=?1,tags=' Alpha Alpha Parent::Child ' WHERE id=1",[old_fields]).unwrap();
+    let before=images::capture(&f.c).unwrap();
+    f.c.execute("UPDATE notes SET flds=?1,tags=' Beta ' WHERE id=1",["changed\u{1f}middle\u{1f}end"]).unwrap();
+    f.c.execute_batch("UPDATE cards SET flags=133,did=2,odid=0; UPDATE col SET mod=mod+1,usn=usn+1;").unwrap();
+    let current=f.state();let plan=generated_undo_preview(&f,&before).unwrap();assert_eq!(f.state(),current);
+    let preview=plan.preview(&"p".repeat(43)).unwrap();let effects=&preview["effects"];
+    let entries=effects["readback"].as_array().unwrap();
+    let note=entries.iter().find(|r|r["kind"]=="notes").unwrap();
+    assert_eq!(note["id"],"1");
+    assert_eq!(note["current"],json!({"fields":["changed","middle","end"],"tags":["Beta"]}));
+    assert_eq!(note["restored"],json!({"fields":["<b>generated</b>","","café\n🦀"],"tags":["Alpha","Alpha","Parent::Child"]}));
+    let card=entries.iter().find(|r|r["kind"]=="cards").unwrap();
+    assert_eq!(card["id"],"9007199254740993");
+    assert_eq!(card["current"],json!({"flags":133,"deck_id":"2","original_deck_id":null}));
+    assert_eq!(card["restored"],json!({"flags":131,"deck_id":"9007199254740995","original_deck_id":"1"}));
+    assert!(entries.iter().all(|r|r.get("future").is_none() && r["restored"].get("future").is_none()));
+    assert_eq!(effects["changed"],2);assert_eq!(effects["unchanged"],0);assert_eq!(effects["counts"],json!({"rows":2}));assert_eq!(effects["losses"],json!([]));
+    assert_eq!(effects["affected"],json!([{"kind":"notes","id":"1"},{"kind":"cards","id":"9007199254740993"}]));
+    let j=f.journal();let id=j.insert_plan(&plan).unwrap();
+    let receipt=f.backend.apply_management(&f.path,&f.a,&j,&f.binding(),&id,"generated-undo-values").unwrap();
+    assert_eq!(receipt["status"],"committed");assert_eq!(&receipt["effects"],effects);
+    let (fields,tags,opaque):(String,String,Vec<u8>)=f.c.query_row("SELECT flds,tags,future FROM notes WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+    assert_eq!(fields,old_fields);assert_eq!(note["restored"]["fields"],json!(fields.split('\u{1f}').collect::<Vec<_>>()));
+    assert_eq!(note["restored"]["tags"],json!(tags.split(' ').filter(|s|!s.is_empty()).collect::<Vec<_>>()));assert_eq!(opaque,[254,0]);
+    let (flags,did,odid,opaque):(i64,i64,i64,Vec<u8>)=f.c.query_row("SELECT flags,did,odid,future FROM cards WHERE id=9007199254740993",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
+    assert_eq!(card["restored"],json!({"flags":flags,"deck_id":did.to_string(),"original_deck_id":odid.to_string()}));assert_eq!(opaque,[0,255,1]);
+}
+
+#[test]
+fn undo_preview_projects_only_changed_values_and_keeps_unknown_storage_classes() {
+    let f=Fixture::new();
+    // Unchanged domain values and future columns need not be decodable for a
+    // flag-only compensation. They still participate in the exact row guard.
+    f.c.execute_batch("UPDATE cards SET data=X'FF',future=3.25;").unwrap();
+    let before=images::capture(&f.c).unwrap();f.c.execute("UPDATE cards SET flags=4",[]).unwrap();
+    let plan=generated_undo_preview(&f,&before).unwrap();
+    assert_eq!(plan.result["readback"],json!([{"kind":"cards","id":"1","current":{"flags":4},"restored":{"flags":0}}]));
+    let j=f.journal();let id=j.insert_plan(&plan).unwrap();f.backend.apply_management(&f.path,&f.a,&j,&f.binding(),&id,"opaque-undo").unwrap();
+    let actual=images::capture(&f.c).unwrap();
+    let card=actual.tables.iter().find(|t|t.layout.table=="cards").unwrap();
+    let row=card.rows.values().next().unwrap();
+    assert_eq!(row[card.layout.columns.iter().position(|c|c=="future").unwrap()],images::Atom::Real(3.25f64.to_bits()));
+    assert_eq!(row[card.layout.columns.iter().position(|c|c=="data").unwrap()],images::Atom::Blob(vec![255]));
+    let after=images::capture(&f.c).unwrap();f.c.execute("UPDATE cards SET future=X'FF'",[]).unwrap();
+    let changes=images::diff(&after,&images::capture(&f.c).unwrap()).unwrap();assert!(!images::undoable(&changes));
+}
+
+#[test]
+fn undo_preview_rejects_unrepresentable_and_oversize_values_without_writes() {
+    for (table,column,bad,good,code) in [
+        ("notes","flds",json!("x".repeat(MAX_RECORD_BYTES+1)),json!("ok"),"result_too_large"),
+        ("notes","flds",json!(vec!["";MAX_FIELDS+1].join("\u{1f}")),json!("ok"),"result_too_large"),
+        ("notes","tags",json!(vec!["tag";MAX_TAGS+1].join(" ")),json!(""),"result_too_large"),
+        ("cards","flags",json!(256),json!(4),"unsupported_collection"),
+        ("cards","did",json!(0),json!(1),"unsupported_collection"),
+        ("cards","odid",json!(-1),json!(0),"unsupported_collection"),
+    ] {
+        let f=Fixture::new();let sql=format!("UPDATE {table} SET {column}=?1");
+        let value=|v:&Value|if let Some(n)=v.as_i64() {rusqlite::types::Value::Integer(n)} else {rusqlite::types::Value::Text(v.as_str().unwrap().into())};
+        f.c.execute(&sql,[value(&bad)]).unwrap();let before=images::capture(&f.c).unwrap();f.c.execute(&sql,[value(&good)]).unwrap();
+        let current=f.state();assert_eq!(generated_undo_preview(&f,&before).err().unwrap().code,code);assert_eq!(f.state(),current);
+    }
+    for sql in ["UPDATE notes SET flds=CAST(X'FF' AS TEXT)","UPDATE notes SET tags=X'FF'"] {
+        let f=Fixture::new();f.c.execute(sql,[]).unwrap();let before=images::capture(&f.c).unwrap();
+        f.c.execute("UPDATE notes SET flds='ok',tags=''",[]).unwrap();let current=f.state();
+        assert_eq!(generated_undo_preview(&f,&before).err().unwrap().code,"unsupported_collection");assert_eq!(f.state(),current);
+    }
+}
+
+#[test]
+fn undo_preview_bounds_escaped_output_and_checks_live_post_state_first() {
+    let f=Fixture::new();let text="\n".repeat(120_000);
+    f.c.execute("UPDATE notes SET flds=?1,tags=?1",[&text]).unwrap();let before=images::capture(&f.c).unwrap();
+    f.c.execute("UPDATE notes SET flds=?1,tags=?1",[format!("{text}x")]).unwrap();
+    let current=f.state();assert_eq!(generated_undo_preview(&f,&before).err().unwrap().code,"result_too_large");assert_eq!(f.state(),current);
+    let changes=images::diff(&before,&images::capture(&f.c).unwrap()).unwrap();
+    f.c.execute("UPDATE notes SET flds='intervening value'",[]).unwrap();let current=f.state();
+    assert_eq!(images::compensate(&f.c,&changes,1700000000000).err().unwrap().code,"conflict");assert_eq!(f.state(),current);
 }

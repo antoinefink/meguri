@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Generated disposable OAuth accounts, private collections and the production
 //! dispatcher. No private collection, hosted endpoint or oracle is involved.
+mod startup;
 use super::*;
 use crate::collection::mcp::management::{self as mg,journal::{Binding,Journal}};
 use crate::mcp_transport::{self as transport,Backend as _,ToolCall,ToolOutput,DispatchFailure,ToolFailure};
@@ -89,6 +90,37 @@ impl Fixture {
         let call=transport::inputs::parse(name,args.as_object().unwrap().clone()).unwrap();assert_eq!(call.access(),transport::Access::Read);
         let out=McpService::new(self.service.clone()).dispatch(a,call).await.ok().unwrap();
         serde_json::to_value(out).unwrap()
+    }
+    // Exercise actual native round admission, row snapshotting and outgoing
+    // framing. Abort afterwards so inspection cannot advance collection stamps.
+    async fn native_outgoing(&self)->std::result::Result<Value,String> {
+        async fn exchange(client:&reqwest::Client,base:&str,key:&str,method:&str,body:Value)->std::result::Result<Value,String> {
+            let response=client.post(format!("{base}/sync/{method}"))
+                .header("content-type","application/octet-stream")
+                .header("anki-sync",json!({"v":11,"k":key,"c":"synthetic","s":"management-readback"}).to_string())
+                .body(zstd::stream::encode_all(serde_json::to_vec(&body).unwrap().as_slice(),0).unwrap())
+                .timeout(std::time::Duration::from_secs(15)).send().await.unwrap();
+            if response.status()!=200 {return Err(response.text().await.unwrap());}
+            let size:usize=response.headers()["anki-original-size"].to_str().unwrap().parse().unwrap();
+            let bytes=zstd::stream::decode_all(response.bytes().await.unwrap().as_ref()).unwrap();assert_eq!(bytes.len(),size);
+            Ok(serde_json::from_slice(&bytes).unwrap())
+        }
+        let (_,key)=self.service.native_login("127.0.0.1".parse().unwrap(),"generated.admin","generated management password".into()).await.unwrap();
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let base=format!("http://{}",listener.local_addr().unwrap());
+        let (stop,stopped)=tokio::sync::oneshot::channel();let service=self.service.clone();
+        let server=tokio::spawn(async move {
+            axum::serve(listener,crate::httpapi::router(service).into_make_service_with_connect_info::<std::net::SocketAddr>())
+                .with_graceful_shutdown(async {let _=stopped.await;}).await.unwrap();
+        });
+        let client=reqwest::Client::builder().no_proxy().build().unwrap();let before=self.state();
+        exchange(&client,&base,&key,"start",json!({"minUsn":0,"lnewer":false,"graves":null})).await.unwrap();
+        exchange(&client,&base,&key,"applyChanges",json!({"changes":{"models":[],"decks":[[],[]],"tags":[]}})).await.unwrap();
+        let result=exchange(&client,&base,&key,"chunk",json!({})).await;
+        if let Ok(chunk)=&result {
+            assert_eq!(chunk["done"],true,"generated readback fits one native chunk");
+            exchange(&client,&base,&key,"abort",json!({})).await.unwrap();
+        }
+        stop.send(()).unwrap();server.await.unwrap();assert_eq!(self.state(),before);result
     }
     async fn seed_committed_flag_change(&self)->(String,String) {
         let original=self.service.mcp_authority(&self.token,true).await.unwrap();
@@ -219,6 +251,46 @@ async fn real_organization_and_batch_actions_preview_apply_read_back_replay_and_
 }
 
 #[tokio::test]
+async fn management_refuses_unsyncable_cards_atomically_then_supported_flags_reach_native_outgoing() {
+    let f=Fixture::new(true).await;
+    let deck=f.preview("create_deck",json!({"name":"Generated outgoing destination"})).await;
+    let receipt=f.commit(&deck,"generated-outgoing-deck").await;
+    let did=receipt["effects"]["results"][0]["deck_id"].as_str().unwrap();
+    let future=r#"{"generated_future":{"retain":[1, 2],"large":1e400}}"#;
+    let c=crate::collection::schema::open(&f.path,true).unwrap();
+    c.execute_batch("UPDATE cards SET flags=128,data='{}' WHERE id=1; INSERT INTO cards SELECT 2,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,0,data,future FROM cards WHERE id=1;").unwrap();
+    c.execute("UPDATE cards SET data=?1 WHERE id=2",[future]).unwrap();drop(c);
+    let before=f.state();
+    assert_eq!(f.native_outgoing().await.unwrap_err(),"unsupported_normal_case");
+    for (name,args) in [
+        ("set_card_flags",json!({"card_ids":["1","2"],"flag":2})),
+        ("set_card_state",json!({"card_ids":["1","2"],"state":"suspend"})),
+        ("move_cards",json!({"card_ids":["1","2"],"deck_id":did})),
+    ] {
+        assert!(matches!(f.call(name,args.clone()).await,Err(DispatchFailure::Tool(ToolFailure::UnsupportedCollection))),"{name}");
+        assert!(matches!(f.call("preview_changes",json!({"action":name,"arguments":args})).await,Err(DispatchFailure::Tool(ToolFailure::UnsupportedCollection))),"{name}");
+        assert_eq!(f.state(),before,"refusal must retain flags, opaque SQL columns, history, unknown JSON and stamps");
+    }
+    let noop=f.preview("set_card_flags",json!({"card_ids":["2"],"flag":0})).await;
+    f.commit(&noop,"generated-unknown-noop").await;assert_eq!(f.state(),before);
+    // An untouched future card cannot block an independently sendable write.
+    let supported=f.preview("set_card_flags",json!({"card_ids":["1"],"flag":2})).await;
+    f.commit(&supported,"generated-supported-sibling").await;
+    let c=crate::collection::schema::open(&f.path,true).unwrap();
+    assert_eq!(c.query_row("SELECT data FROM cards WHERE id=2",[],|r|r.get::<_,String>(0)).unwrap(),future);
+    c.execute("UPDATE cards SET data='{}' WHERE id=2",[]).unwrap();drop(c);
+    let supported=f.preview("set_card_flags",json!({"card_ids":["1","2"],"flag":4})).await;
+    f.commit(&supported,"generated-supported-flags").await;
+    let chunk=f.native_outgoing().await.unwrap();
+    let cards:Vec<crate::collection::chunks::Card>=serde_json::from_value(chunk["cards"].clone()).unwrap();
+    assert_eq!(cards.iter().map(|card|(card.0,card.16,card.17.as_str())).collect::<Vec<_>>(),vec![(1,132,"{}"),(2,4,"{}")]);
+    assert_eq!(chunk["revlog"][0],json!([1,1,0,3,7,3,2500,100,1]));
+    let c=crate::collection::schema::open(&f.path,false).unwrap();
+    assert_eq!(c.query_row("SELECT count(*) FROM cards WHERE future=X'00FF'",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+    assert_eq!(c.query_row("SELECT data FROM notes WHERE id=1",[],|r|r.get::<_,String>(0)).unwrap(),"opaque-note");
+}
+
+#[tokio::test]
 async fn real_authoring_type_and_preset_edits_use_collection_revision_and_persist() {
     let f=Fixture::new(true).await;
     let created=f.preview("create_note_type",json!({"name":"Generated custom type","kind":"standard","css":".card { color: navy; }",
@@ -269,15 +341,29 @@ async fn real_manual_actions_preserve_noop_stamps_and_commit_scheduling_and_hist
     }
     assert_eq!(f.call("list_operations",json!({})).await.ok().unwrap()["operations"],json!([]));
     let unknown=r#"{"label":"keep","values":[1, 2]}"#;
-    let supported_data=format!(r#"{{"generated_future":{unknown}}}"#);
+    let future_data=format!(r#"{{"generated_future":{unknown}}}"#);
     let c=crate::collection::schema::open(&f.path,true).unwrap();
-    c.execute("UPDATE cards SET data=?1 WHERE id=1",[&supported_data]).unwrap();
+    c.execute("UPDATE cards SET data=?1 WHERE id=1",[&future_data]).unwrap();
     // Supply explicit UTC day-clock inputs as well as a normal home deck and
     // preset (already seeded by Fixture), as required by Set Due Date.
     for (key,value) in [("creationOffset",b"0".as_slice()),("rollover",b"4".as_slice())] {
         c.execute("INSERT INTO config VALUES(?1,0,0,?2)",rusqlite::params![key,value]).unwrap();
     }
     drop(c);
+    let before=f.state();
+    assert_eq!(f.native_outgoing().await.unwrap_err(),"unsupported_normal_case");
+    for (name,args) in [
+        ("reposition_cards",json!({"card_ids":["1"],"start":17})),
+        ("set_due_date",json!({"card_ids":["1"],"days":"2!","context":"browser"})),
+    ] {
+        assert!(matches!(f.call(name,args).await,Err(DispatchFailure::Tool(ToolFailure::UnsupportedCollection))));
+        assert_eq!(f.state(),before,"future JSON must be retained by refusing the complete scheduling write");
+    }
+    assert_eq!(f.call("list_operations",json!({})).await.ok().unwrap()["operations"],json!([]));
+    // Opaque custom scheduling data is a supported native string member.
+    let supported_data=json!({"cd":unknown}).to_string();
+    let c=crate::collection::schema::open(&f.path,true).unwrap();
+    c.execute("UPDATE cards SET data=?1,flags=132 WHERE id=1",[&supported_data]).unwrap();drop(c);
     let positions=f.preview("reposition_cards",json!({"card_ids":["1"],"start":17})).await;
     assert_eq!(positions["effects"]["card_ids"],json!(["1"]));assert_eq!(positions["effects"]["readback"]["cards"][0]["due"],17);
     f.commit(&positions,"generated-reposition").await;
@@ -299,12 +385,21 @@ async fn real_manual_actions_preserve_noop_stamps_and_commit_scheduling_and_hist
     assert_eq!(row.2,(receipt["effects"]["day"]["today"].as_u64().unwrap() as u32).wrapping_add(2) as i32 as i64);
     let data:String=c.query_row("SELECT data FROM cards WHERE id=1",[],|r|r.get(0)).unwrap();
     let data:BTreeMap<String,Box<serde_json::value::RawValue>>=serde_json::from_str(&data).unwrap();
-    assert_eq!(data["pos"].get(),"17");assert_eq!(data["generated_future"].get(),unknown);
+    assert_eq!(data["pos"].get(),"17");assert_eq!(serde_json::from_str::<String>(data["cd"].get()).unwrap(),unknown);
     assert_eq!(c.query_row("SELECT count(*) FROM revlog WHERE cid=1",[],|r|r.get::<_,i64>(0)).unwrap(),2);
     assert_eq!(c.query_row("SELECT ease,ivl,lastIvl,factor,time,type FROM revlog WHERE id=1",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?))).unwrap(),(3,7,3,2500,100,1));
     assert_eq!(c.query_row("SELECT count(*) FROM revlog WHERE cid=1 AND ease=0 AND ivl=0 AND lastIvl=0 AND factor=2500 AND time=0 AND type=4",[],|r|r.get::<_,i64>(0)).unwrap(),1);
     let remembered:Vec<u8>=c.query_row("SELECT val FROM config WHERE key='setDueBrowser'",[],|r|r.get(0)).unwrap();
     assert_eq!(serde_json::from_slice::<Value>(&remembered).unwrap(),"2!");
+    assert_eq!(c.query_row("SELECT flags FROM cards WHERE id=1",[],|r|r.get::<_,i64>(0)).unwrap(),132);drop(c);
+    let chunk=f.native_outgoing().await.unwrap();
+    let cards:Vec<crate::collection::chunks::Card>=serde_json::from_value(chunk["cards"].clone()).unwrap();
+    assert_eq!(cards.len(),1);let card=&cards[0];
+    assert_eq!((card.0,card.6,card.7,card.16),(1,2,2,132));
+    assert_eq!(card.8.0,receipt["effects"]["readback"]["cards"][0]["due"].as_i64().unwrap());
+    let native_data:Value=serde_json::from_str(&card.17).unwrap();
+    assert_eq!(native_data["pos"],17);assert_eq!(native_data["cd"],unknown);
+    assert_eq!(chunk["revlog"].as_array().unwrap().len(),2);
 }
 
 #[tokio::test]
