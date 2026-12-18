@@ -111,6 +111,71 @@ fn empty_card_replay_refuses_became_valid_equal_count_swap_and_new_sibling() {
 }
 
 #[test]
+fn empty_card_frozen_plan_binds_templates_without_stamp_or_emptiness_changes() {
+    for ord in [0,1] {
+        for change in ["answer","name","mtime","usn","opaque"] {
+            let f=fixture(); let p=with_safety(plan(&f,true));
+            assert_eq!(plan(&f,true).result,p.result,"template binding must be stable");
+            let j=f.journal(); let id=j.insert_plan(&p).unwrap();
+            match change {
+                "answer"=>{
+                    let mut template=TemplateConfig::default();
+                    template.q_format=if ord==0 {"{{Front}}"} else {"{{Back}}"}.into();
+                    template.a_format="Changed answer only".into();
+                    f.c.execute("UPDATE templates SET config=?1 WHERE ntid=10 AND ord=?2",
+                        params![ProtoBlob::new(template).to_bytes().into_owned(),ord]).unwrap();
+                },
+                "name"=>{f.c.execute("UPDATE templates SET name='Renamed template' WHERE ntid=10 AND ord=?1",[ord]).unwrap();},
+                "mtime"=>{f.c.execute("UPDATE templates SET mtime_secs=1 WHERE ntid=10 AND ord=?1",[ord]).unwrap();},
+                "usn"=>{f.c.execute("UPDATE templates SET usn=1 WHERE ntid=10 AND ord=?1",[ord]).unwrap();},
+                "opaque"=>{
+                    let mut bytes:Vec<u8>=f.c.query_row("SELECT config FROM templates WHERE ntid=10 AND ord=?1",[ord],|r|r.get(0)).unwrap();
+                    bytes.extend_from_slice(&[0xf8,0x07,0x01]); // unknown protobuf field 127
+                    f.c.execute("UPDATE templates SET config=?1 WHERE ntid=10 AND ord=?2",params![bytes,ord]).unwrap();
+                },
+                _=>unreachable!(),
+            }
+            let before=f.state(); let current=plan(&f,true);
+            assert_eq!(current.expected_revision,p.expected_revision,"{ord}: {change}");
+            assert_eq!(current.result["rows"][0]["revision"],p.result["rows"][0]["revision"],"{ord}: {change}");
+            assert_eq!(current.result["empty_card_ids"],p.result["empty_card_ids"],"{ord}: {change}");
+            assert_eq!(current.result["kept_card_ids"],p.result["kept_card_ids"],"{ord}: {change}");
+            assert_ne!(current.result["rows"][0]["template_revision"],p.result["rows"][0]["template_revision"],"{ord}: {change}");
+            let a=Safety::new(&f);
+            assert_eq!(f.backend.apply_management(&f.path,&a,&j,&f.binding(),&id,"empty-template-stale").unwrap_err().code,"conflict","{ord}: {change}");
+            assert_eq!(f.state(),before); assert_eq!(a.promoted.get(),0);
+            assert!(j.replay(&f.binding(),"empty-template-stale").unwrap().is_none());
+            assert!(j.plan(&f.binding(),&id).is_ok());
+        }
+    }
+}
+
+#[test]
+fn empty_card_cleanup_without_keep_notes_preserves_nbsp_tag_required_card() {
+    let f=fixture();
+    f.c.execute("UPDATE notes SET tags=?1 WHERE id=1",[" \u{a0} "]).unwrap();
+    let mut template=TemplateConfig::default(); template.q_format="{{#Tags}}{{Front}}{{/Tags}}".into();
+    f.c.execute("UPDATE templates SET config=?1 WHERE ntid=10 AND ord=0",
+        [ProtoBlob::new(template).to_bytes().into_owned()]).unwrap();
+    let before=f.state(); let p=with_safety(plan(&f,false));
+    assert_eq!(f.state(),before);
+    assert_eq!(p.result["empty_card_ids"],json!(["2"]));
+    assert_eq!(p.result["kept_card_ids"],json!(["1"]));
+    assert_eq!(p.result["kept_empty_card_ids"],json!([]));
+    assert_eq!(p.result["deleted_note_ids"],json!([]));
+    assert_eq!(p.result["rows"][0]["all_empty"],false);
+    let expected=p.result.clone(); let j=f.journal(); let id=j.insert_plan(&p).unwrap(); let a=Safety::new(&f);
+    let receipt=f.backend.apply_management(&f.path,&a,&j,&f.binding(),&id,"empty-nbsp-tag").unwrap();
+    assert_eq!(receipt["status"],"committed"); assert_eq!(receipt["effects"],expected);
+    assert_eq!(f.c.query_row("SELECT tags FROM notes WHERE id=1",[],|r|r.get::<_,String>(0)).unwrap()," \u{a0} ");
+    assert_eq!(f.c.query_row("SELECT id FROM cards WHERE nid=1",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    assert_eq!(f.c.query_row("SELECT count(*) FROM cards WHERE id=2",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(f.c.query_row("SELECT count(*) FROM graves WHERE oid=2 AND type=0",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    assert_eq!(f.c.query_row("SELECT count(*) FROM graves WHERE type=1",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(a.verified.get(),1); assert_eq!(a.promoted.get(),1);
+}
+
+#[test]
 fn empty_card_noop_receipt_preserves_stamps_and_still_rechecks_sibling_set() {
     let f=fixture(); f.c.execute("DELETE FROM cards WHERE id=2",[]).unwrap();
     f.c.execute("UPDATE notes SET flds=?1",["\u{1f}"]).unwrap();

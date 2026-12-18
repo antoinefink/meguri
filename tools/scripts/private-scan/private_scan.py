@@ -1437,7 +1437,7 @@ PUBLIC_ARTIFACTS = {
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     # Complete-content PUBLIC review: docs/process/review-log/2026-12/10/backup-storage-20261210.md.
     'server/README.md':
-        'd1cb515aad8bbb0fd88af4d10d62f11d8665d111cff8539a200b4f5b8cde64e1',
+        'c9aa6ea0825a50721c5f65f9dca9c986b1a0985633a235e46cbcac216908f390',
     'server/compose.yaml':
         '03737d36cd35810513c04e39a193b707e14228ca997e116ca93557c09e7a0d9b',
     'server/tools/package-context.py':
@@ -1635,7 +1635,7 @@ PUBLIC_ARTIFACTS = {
     "docs/process/review-log/2026-12/18/mcp-collection-management.md":
         "fc93222feb690b3f1c118e1fc3f9ff71caed37b585df122d56c08715e6b17c64",
     "server/src/collection/mcp/batch.rs":
-        "09473ebe7a01394d115e140eb06169b099ee1be5d1ff4247e22cbc2117cfbd77",
+        "4c6d1c2eba9a80196c6f5a83c6f18f24b531af93706e97ded1ce60b3b2233d8e",
     "server/src/collection/mcp/organization/tests.rs":
         "704eb333018c07f0d3f33ed13ba0fb4be962699fc8dc3043fad60c4a21d530e8",
     "server/src/collection/mcp/authoring/syntax.rs":

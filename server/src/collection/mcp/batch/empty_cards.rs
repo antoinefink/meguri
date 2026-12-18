@@ -27,6 +27,10 @@ pub(super) fn execute(backend:&Backend,c:&Connection,ctx:&Context,input:Input,ru
         budget.note(&note)?;
         let nt=read::notetype(c,note.mid)?; generation::validate_type(&nt)?;
         let before=backend.note_result(ctx,&note,&nt)?;
+        // Note revisions omit templates. Bind their exact stored state to this
+        // frozen result even when a back-only edit leaves required cards alone.
+        let template_revision=tokens::shape(&nt.templates.iter().map(|t|
+            (t.ord,&t.name,t.mtime.0,t.usn.0,t.config.to_bytes().into_owned())).collect::<Vec<_>>())?;
         let required=generation::required(&nt,&note.fields,&note.tags);
         drop(generation::prepare_siblings(c)?);
         let mut q=c.prepare("SELECT id,ord FROM cards INDEXED BY ix_cards_nid WHERE nid=?1 ORDER BY id LIMIT 2049").map_err(sql_error)?;
@@ -44,18 +48,18 @@ pub(super) fn execute(backend:&Backend,c:&Connection,ctx:&Context,input:Input,ru
         let all_empty=!all.is_empty() && empty.len()==all.len();
         let preserved=if input.keep_notes && all_empty { empty.first().cloned() } else { None };
         let removed=empty.iter().filter(|id|Some(*id)!=preserved.as_ref()).cloned().collect::<Vec<_>>();
-        plans.push((note.id,before,all,empty,removed,preserved,all_empty,ordinals));
+        plans.push((note.id,before,template_revision,all,empty,removed,preserved,all_empty,ordinals));
     }
     let mut out=Outcome::default();
     let mut empty_ids=Vec::new(); let mut kept_ids=Vec::new(); let mut kept_empty_ids=Vec::new();
     let mut stamps:Option<Stamps>=None;
-    for (id,before,all,empty,removed,preserved,all_empty,ordinals) in plans {
+    for (id,before,template_revision,all,empty,removed,preserved,all_empty,ordinals) in plans {
         let kept=all.iter().filter(|id|!removed.contains(id)).cloned().collect::<Vec<_>>();
         // A pre-existing cardless note is not a last-card loss of this action.
         let deleted=!removed.is_empty() && kept.is_empty();
         empty_ids.extend_from_slice(&empty); kept_ids.extend_from_slice(&kept);
         kept_empty_ids.extend(preserved.iter().cloned());
-        out.rows.push(json!({"note_id":id.to_string(),"revision":before.revision,
+        out.rows.push(json!({"note_id":id.to_string(),"revision":before.revision,"template_revision":template_revision,
             "card_ids":all,"cards":ordinals,"empty_card_ids":empty,"kept_card_ids":kept,
             "kept_empty_card_ids":preserved.into_iter().collect::<Vec<_>>(),
             "deleted_card_ids":removed,"all_empty":all_empty,"note_deleted":deleted}));
