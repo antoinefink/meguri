@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 const ORIGIN: &str = "https://oauth.example.test";
