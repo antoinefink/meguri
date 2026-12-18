@@ -34,31 +34,43 @@ fn gated_name(name:&str)->bool {
 }
 fn gated_mode(value:&Value)->bool {value.as_str().is_some_and(|s|gated_name(s) || s=="remove")}
 fn safe_schema(schema:&Value)->Option<Value> {
-    let mut s=schema.clone();
-    if s.get("const").is_some_and(gated_mode) {return None;}
-    if let Some(values)=s.get_mut("enum").and_then(Value::as_array_mut) {
-        values.retain(|v|!gated_mode(v));if values.is_empty() {return None;}
-    }
-    for key in ["oneOf","anyOf"] {
-        if let Some(values)=s.get_mut(key).and_then(Value::as_array_mut) {
-            *values=values.iter().filter_map(safe_schema).collect();
-            if values.is_empty() {return None;}
+    fn walk(schema:&Value,control:bool)->Option<Value> {
+        let mut s=schema.clone();
+        // Only typed discriminators describe operations. Enums and constants
+        // in user data (field names, mappings, text) are not destructive modes.
+        if control {
+            if s.get("const").is_some_and(gated_mode) {return None;}
+            if let Some(values)=s.get_mut("enum").and_then(Value::as_array_mut) {
+                values.retain(|v|!gated_mode(v));if values.is_empty() {return None;}
+            }
         }
-    }
-    if let Some(properties)=s.get_mut("properties").and_then(Value::as_object_mut) {
-        for (key,value) in properties.iter_mut() {
-            let _=key;*value=safe_schema(value)?;
+        for key in ["oneOf","anyOf"] {
+            if let Some(values)=s.get_mut(key).and_then(Value::as_array_mut) {
+                *values=values.iter().filter_map(|v|walk(v,control)).collect();
+                if values.is_empty() {return None;}
+            }
         }
+        if let Some(values)=s.get_mut("allOf").and_then(Value::as_array_mut) {
+            for value in values {*value=walk(value,control)?;}
+        }
+        if let Some(properties)=s.get_mut("properties").and_then(Value::as_object_mut) {
+            for (key,value) in properties {
+                *value=walk(value,matches!(key.as_str(),"mode"|"action"|"operation"|"kind"|"op"))?;
+            }
+        }
+        if let Some(items)=s.get_mut("items") {*items=walk(items,false)?;}
+        Some(s)
     }
-    if let Some(items)=s.get_mut("items") {*items=safe_schema(items)?;}
-    Some(s)
+    walk(schema,false)
 }
 fn unsafe_mode(args:&Value)->bool {
-    match args {
-        Value::Object(map)=>map.iter().any(|(key,value)|
-            (matches!(key.as_str(),"mode"|"action"|"operation"|"kind"|"op") && gated_mode(value)) || unsafe_mode(value)),
-        Value::Array(values)=>values.iter().any(unsafe_mode),_=>false,
-    }
+    let Some(map)=args.as_object() else {return false;};
+    // The root is a typed action; preview_changes adds exactly one typed
+    // arguments node. Nested discriminators are constrained by safe_schema.
+    // Never recursively interpret user-authored maps as operation controls.
+    map.iter().any(|(key,value)|matches!(key.as_str(),"mode"|"action"|"operation"|"kind"|"op") && gated_mode(value))
+        || (map.get("action").is_some_and(Value::is_string)
+            && map.get("arguments").is_some_and(unsafe_mode))
 }
 fn revision_schema()->Value {handle()}
 /// Authorization always uses Manage; busy classification follows parsed mode.
@@ -246,6 +258,7 @@ fn validate_result(result:&Value)->Result<()> {
         || !(result["losses"].is_array() || result["losses"].is_object()) || !(result["readback"].is_object() || result["readback"].is_array()) {return Err(unsupported());}
     Ok(())
 }
+
 impl Backend {
     pub(crate) fn apply_management<A:Authority>(&self,path:&Path,a:&A,journal:&journal::Journal,b:&journal::Binding,id:&str,request:&str)->Result<Value> {
         self.apply_management_using(path,a,journal,b,id,request,|b,c,ctx,name,args,r|execute_domain(b,c,ctx,name,args,r))

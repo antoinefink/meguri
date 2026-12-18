@@ -5,7 +5,9 @@ use super::*;
 use crate::collection::mcp::management::{self as mg,journal::{Binding,Journal}};
 use crate::mcp_transport::{self as transport,Backend as _,ToolCall,ToolOutput,DispatchFailure,ToolFailure};
 use serde_json::{Value,json};
-use std::{collections::BTreeMap};
+use std::collections::BTreeMap;
+use meguri_model::proto::{ProtoBlob, deck::{DeckCommon,DeckKind,DeckKindMessage,NormalDeck},
+    deck_config::DeckConfigMessage, notetype::{NotetypeConfig,FieldConfig,TemplateConfig}};
 const ORIGIN:&str="https://generated-management.example.test";
 struct Fixture {_dir:tempfile::TempDir,service:Arc<Service>,browser:crate::accounts::BrowserAuthority,token:String,path:PathBuf}
 impl Fixture {
@@ -20,13 +22,73 @@ impl Fixture {
         let authority=service.mcp_authority(&token,true).await.unwrap();let path=service.metadata.owner().collection_path(authority.account_id()).unwrap();
         let c=crate::collection::schema::open(&path,true).unwrap();
         c.execute_batch("INSERT INTO notes VALUES(1,'generated-note',10,0,0,'','generated content',0,0,0,'opaque-note'); INSERT INTO cards VALUES(1,1,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,'opaque-card'); INSERT INTO revlog VALUES(1,1,0,3,7,3,2500,100,1); ALTER TABLE cards ADD COLUMN future BLOB DEFAULT X'00FF';").unwrap();
+        let common=ProtoBlob::new(DeckCommon::default()).to_bytes().into_owned();
+        let mut normal=NormalDeck::default();normal.config_id=1;
+        let kind=ProtoBlob::new(DeckKindMessage::new(DeckKind::Normal(normal))).to_bytes().into_owned();
+        c.execute("INSERT INTO decks VALUES(1,'Generated deck',0,0,?1,?2)",rusqlite::params![common,kind]).unwrap();
+        c.execute("INSERT INTO deck_config VALUES(1,'Generated preset',0,0,?1)",[ProtoBlob::new(DeckConfigMessage::builtin_defaults()).to_bytes().into_owned()]).unwrap();
+        c.execute("INSERT INTO notetypes VALUES(10,'Generated type',0,0,?1)",[ProtoBlob::new(NotetypeConfig::default()).to_bytes().into_owned()]).unwrap();
+        c.execute("INSERT INTO fields VALUES(10,0,'action',?1)",[ProtoBlob::new(FieldConfig::default()).to_bytes().into_owned()]).unwrap();
+        let mut template=TemplateConfig::default();template.q_format="{{action}}".into();template.a_format="{{FrontSide}}".into();
+        c.execute("INSERT INTO templates VALUES(10,0,'Generated card',0,0,?1)",[ProtoBlob::new(template).to_bytes().into_owned()]).unwrap();
+        c.execute("INSERT INTO config VALUES('nextPos',0,0,?1)",[b"2".as_slice()]).unwrap();
         Self {_dir:dir,service,browser,token,path}
     }
     async fn call(&self,name:&str,args:Value)->std::result::Result<Value,DispatchFailure> {
-        let a=self.service.mcp_authority(&self.token,false).await.unwrap();
+        self.call_as(&self.token,name,args).await
+    }
+    async fn call_as(&self,token:&str,name:&str,args:Value)->std::result::Result<Value,DispatchFailure> {
+        let registry=transport::descriptors::descriptors();
+        let descriptor=registry.iter().find(|d|d["name"]==name).expect("must be advertised by the production registry");
+        assert_eq!(descriptor["inputSchema"]["type"],"object");
+        let a=self.service.mcp_authority(token,false).await.unwrap();
         let call=transport::inputs::parse(name,args.as_object().unwrap().clone()).unwrap();assert_eq!(call.access(),transport::Access::Manage);
         let out=McpService::new(self.service.clone()).dispatch(a,call).await?;
-        match out {ToolOutput::Management(v)=>Ok(v),_=>panic!("management must have one bounded object result")}
+        match out {ToolOutput::Management(v)=>{Backend::result_json(&v).unwrap();Ok(v)},_=>panic!("management must have one bounded object result")}
+    }
+    fn state(&self)->String {
+        let c=crate::collection::schema::open(&self.path,false).unwrap();
+        mcp::tokens::shape(&mg::images::capture(&c).unwrap()).unwrap()
+    }
+    async fn revision(&self)->String {
+        // Collection revisions include the authoritative generation, epoch and
+        // publication, rather than a note/type/preset's entity revision.
+        let a=self.service.mcp_authority(&self.token,false).await.unwrap();
+        let path=self.service.metadata.owner().collection_path(a.account_id()).unwrap();
+        let ctx=Context {account:a.account_id().into(),publication:a.publication_context(path.parent().unwrap().file_name().unwrap().to_str().unwrap())};
+        let c=crate::collection::schema::open(&path,false).unwrap();
+        mg::expected_revision(&Backend::new(self.service.mcp_key),&c,&ctx).unwrap()
+    }
+    async fn preview(&self,name:&str,mut args:Value)->Value {
+        let before=self.state();let revision=self.revision().await;
+        args["expected_revision"]=json!(revision);
+        let out=self.call(name,args).await.ok().expect("named domain preview must succeed");
+        assert_eq!(out["status"],"preview");assert_eq!(out["expected_revision"],revision);
+        assert_eq!(out["apply_allowed"],true);assert_eq!(out["backup_retained"],false);
+        assert_eq!(self.state(),before,"preview must leave the entire collection unchanged");out
+    }
+    async fn preview_action(&self,name:&str,args:Value)->Value {
+        let before=self.state();let revision=self.revision().await;
+        let out=self.call("preview_changes",json!({"action":name,"arguments":args,"expected_revision":revision})).await.ok().expect("typed action preview must succeed");
+        assert_eq!(out["status"],"preview");assert_eq!(out["expected_revision"],revision);
+        assert_eq!(out["apply_allowed"],true);assert_eq!(self.state(),before);out
+    }
+    async fn commit(&self,preview:&Value,request:&str)->Value {
+        let args=json!({"plan_id":preview["plan_id"],"request_id":request});
+        let receipt=self.call("apply_changes",args.clone()).await.ok().expect("domain apply must succeed");
+        assert_eq!(receipt["status"],"committed");assert_eq!(receipt["committed"],true);
+        assert_eq!(receipt["effects"],preview["effects"]);assert_eq!(receipt["expected_revision"],self.revision().await);
+        let state=self.state();
+        assert_eq!(self.call("apply_changes",args).await.ok().unwrap(),receipt);
+        assert_eq!(self.state(),state,"replay must not repeat effects or advance stamps");
+        assert_eq!(self.call("get_operation",json!({"operation_id":receipt["operation_id"]})).await.ok().unwrap(),receipt);
+        receipt
+    }
+    async fn read(&self,name:&str,args:Value)->Value {
+        let a=self.service.mcp_authority(&self.token,false).await.unwrap();
+        let call=transport::inputs::parse(name,args.as_object().unwrap().clone()).unwrap();assert_eq!(call.access(),transport::Access::Read);
+        let out=McpService::new(self.service.clone()).dispatch(a,call).await.ok().unwrap();
+        serde_json::to_value(out).unwrap()
     }
     async fn seed_committed_flag_change(&self)->(String,String) {
         let original=self.service.mcp_authority(&self.token,true).await.unwrap();
@@ -112,4 +174,197 @@ async fn production_dispatcher_pending_journal_fences_native_and_legacy_mcp_writ
     assert_eq!(rejected.err().unwrap().code,"storage_unavailable");
     let recovered=f.call("get_operation",json!({"operation_id":operation})).await.ok().unwrap();assert_eq!(recovered["status"],"committed");
     mg::journal::check_metadata(&c,&op.plan.binding.context.account).unwrap();
+}
+
+#[tokio::test]
+async fn real_organization_and_batch_actions_preview_apply_read_back_replay_and_undo() {
+    let f=Fixture::new(true).await;
+    // A real flag operation may retain high bits and future columns. Keep data
+    // valid so this test isolates flags rather than damaged-JSON normalization.
+    let c=crate::collection::schema::open(&f.path,true).unwrap();
+    c.execute("UPDATE cards SET flags=128,data='{}' WHERE id=1",[]).unwrap();drop(c);
+    let deck=f.preview("create_deck",json!({"name":"Generated child"})).await;
+    assert_eq!(deck["effects"]["counts"]["decks_created"],1);
+    let did=deck["effects"]["results"][0]["deck_id"].as_str().unwrap().to_owned();
+    f.commit(&deck,"generated-create-deck").await;
+    let catalog=f.read("list_decks_and_note_types",json!({})).await;
+    assert!(catalog["decks"].as_array().unwrap().iter().any(|d|d["deck_id"]==did && d["name"]=="Generated child"));
+
+    // These are user field values, despite their operation-like spelling.
+    let notes=f.preview_action("create_notes",json!({"notes":[
+        {"deck_id":did,"note_type_id":"10","fields":{"action":"delete"}},
+        {"deck_id":did,"note_type_id":"10","fields":{"action":"merge"}}
+    ]})).await;
+    assert_eq!(notes["effects"]["changed"],2);assert_eq!(notes["effects"]["counts"]["notes_created"],2);
+    assert_eq!(notes["effects"]["generated_card_ids"].as_array().unwrap().len(),2);
+    f.commit(&notes,"generated-create-notes").await;
+    for (index,text) in ["delete","merge"].into_iter().enumerate() {
+        let note_id=&notes["effects"]["affected_note_ids"][index];
+        let read=f.read("search_notes",json!({"note_id":note_id})).await;
+        assert_eq!(read["notes"][0]["fields"]["action"],text);
+        assert_eq!(read["notes"][0]["revision"],notes["effects"]["readback"][index]["note"]["revision"]);
+    }
+    let flags=f.preview("set_card_flags",json!({"card_ids":["1"],"flag":4})).await;
+    assert_eq!(flags["effects"]["affected"]["card_ids"],json!(["1"]));
+    assert_eq!(flags["effects"]["readback"]["cards"][0]["flags"],132);
+    assert_eq!(flags["effects"]["readback"]["cards"][0]["modified_at"],0);
+    let receipt=f.commit(&flags,"generated-real-flags").await;
+    let undo=f.call("undo_operation",json!({"operation_id":receipt["operation_id"]})).await.ok().unwrap();
+    assert_eq!(undo["effects"]["affected"],json!([{"kind":"cards","id":"1"}]));
+    f.commit(&undo,"generated-real-undo").await;
+    let c=crate::collection::schema::open(&f.path,false).unwrap();
+    assert_eq!(c.query_row("SELECT flags,future FROM cards WHERE id=1",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Vec<u8>>(1)?))).unwrap(),(128,vec![0,255]));
+    assert_eq!(c.query_row("SELECT count(*) FROM revlog",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    assert_eq!(c.query_row("SELECT count(*) FROM notes",[],|r|r.get::<_,i64>(0)).unwrap(),3);
+}
+
+#[tokio::test]
+async fn real_authoring_type_and_preset_edits_use_collection_revision_and_persist() {
+    let f=Fixture::new(true).await;
+    let created=f.preview("create_note_type",json!({"name":"Generated custom type","kind":"standard","css":".card { color: navy; }",
+        "fields":[{"name":"action"},{"name":"mode"},{"name":"operation"},{"name":"kind"},{"name":"op"}],"templates":[{"name":"Generated template","front":"{{action}}","back":"{{FrontSide}}"}]})).await;
+    let mid=created["effects"]["readback"]["note_type_id"].as_str().unwrap().to_owned();
+    f.commit(&created,"generated-create-type").await;
+    let before=f.state();
+    // The entity revision looks like a handle but is not expected_revision.
+    assert_ne!(created["effects"]["readback"]["revision"],f.revision().await);
+    let wrong=f.call("update_note_type",json!({"note_type_id":mid,"css":".card { color: green; }","expected_revision":created["effects"]["readback"]["revision"]})).await;
+    assert!(matches!(wrong,Err(DispatchFailure::Tool(ToolFailure::Conflict))));assert_eq!(f.state(),before);
+    let edited=f.preview("update_note_type",json!({"note_type_id":mid,"name":"Generated edited type","css":".card { color: green; }"})).await;
+    assert_eq!(edited["effects"]["counts"]["note_types_changed"],1);
+    f.commit(&edited,"generated-edit-type").await;
+    let data=json!({"action":"delete","mode":"remove","operation":"merge","kind":"forget","op":"delete"});
+    let notes=f.preview("create_notes",json!({"notes":[{"deck_id":"1","note_type_id":mid,"fields":data}]})).await;
+    f.commit(&notes,"generated-control-field-names").await;
+    let read=f.read("search_notes",json!({"note_id":notes["effects"]["affected_note_ids"][0]})).await;
+    assert_eq!(read["notes"][0]["fields"],data);
+    let preset=f.preview("manage_presets",json!({"mode":"create","name":"Generated custom preset"})).await;
+    let pid=preset["effects"]["readback"]["preset_id"].as_str().unwrap().to_owned();
+    f.commit(&preset,"generated-create-preset").await;
+    let settings=f.preview_action("manage_presets",json!({"mode":"update","preset_id":pid,"settings":{"new_per_day":37,"bury_new":true}})).await;
+    assert_eq!(settings["effects"]["counts"]["presets_changed"],1);
+    f.commit(&settings,"generated-edit-preset").await;
+    let c=crate::collection::schema::open(&f.path,false).unwrap();
+    let raw:Vec<u8>=c.query_row("SELECT config FROM notetypes WHERE id=?1",[&mid],|r|r.get(0)).unwrap();
+    assert_eq!(ProtoBlob::<NotetypeConfig>::decode(&raw).unwrap().css,".card { color: green; }");
+    let raw:Vec<u8>=c.query_row("SELECT config FROM deck_config WHERE id=?1",[&pid],|r|r.get(0)).unwrap();
+    let config=ProtoBlob::<DeckConfigMessage>::decode(&raw).unwrap();assert_eq!(config.new_per_day,37);assert!(config.bury_new);
+    drop(c);
+    let catalog=f.read("list_decks_and_note_types",json!({"kind":"note_type"})).await;
+    assert!(catalog["note_types"].as_array().unwrap().iter().any(|nt|nt["note_type_id"]==mid && nt["name"]=="Generated edited type"));
+}
+
+#[tokio::test]
+async fn real_manual_actions_preserve_noop_stamps_and_commit_scheduling_and_history_once() {
+    let f=Fixture::new(true).await;
+    let positions=f.preview("reposition_cards",json!({"card_ids":["1"],"start":17})).await;
+    assert_eq!(positions["effects"]["card_ids"],json!(["1"]));assert_eq!(positions["effects"]["readback"]["cards"][0]["due"],17);
+    f.commit(&positions,"generated-reposition").await;
+    let before=f.state();
+    let noop=f.preview("reposition_cards",json!({"card_ids":["1"],"start":17})).await;
+    assert_eq!(noop["effects"]["changed"],0);assert_eq!(noop["effects"]["unchanged"],1);
+    f.commit(&noop,"generated-noop-reposition").await;assert_eq!(f.state(),before);
+    let due=f.preview_action("set_due_date",json!({"card_ids":["1"],"days":"2!","context":"browser"})).await;
+    assert_eq!(due["effects"]["counts"]["review_log_rows"],1);
+    assert_eq!(due["effects"]["losses"][0]["replaced_scheduling"],true);
+    assert_eq!(due["effects"]["day"]["unit"],"days");
+    let receipt=f.commit(&due,"generated-set-due").await;
+    let c=crate::collection::schema::open(&f.path,false).unwrap();
+    let row:(i64,i64,i64,Vec<u8>)=c.query_row("SELECT type,queue,due,future FROM cards WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
+    assert_eq!(row,(2,2,receipt["effects"]["readback"]["cards"][0]["due"].as_i64().unwrap(),vec![0,255]));
+    assert_eq!(c.query_row("SELECT count(*) FROM revlog WHERE cid=1",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+    let remembered:Vec<u8>=c.query_row("SELECT val FROM config WHERE key='setDueBrowser'",[],|r|r.get(0)).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&remembered).unwrap(),"2!");
+}
+
+#[tokio::test]
+async fn real_actions_refuse_stale_targets_and_mid_batch_failure_without_partial_publication() {
+    let f=Fixture::new(true).await;let before=f.state();
+    // Import writes its first staged row before detecting this duplicate in the
+    // second row. No part of the failed batch may escape to the live collection.
+    let result=f.call("preview_changes",json!({"action":"import_notes","arguments":{"deck_id":"1","note_type_id":"10",
+        "field_mapping":{"action":"action"},"duplicate_policy":"reject","rows":[
+            {"values":{"action":"delete"},"tags":[]},{"values":{"action":"delete"},"tags":[]}]}})).await;
+    assert!(matches!(result,Err(DispatchFailure::Tool(ToolFailure::Conflict))));assert_eq!(f.state(),before);
+    assert_eq!(f.call("list_operations",json!({})).await.ok().unwrap()["operations"],json!([]));
+    let plan=f.preview("set_card_flags",json!({"card_ids":["1"],"flag":2})).await;
+    let c=crate::collection::schema::open(&f.path,true).unwrap();
+    c.execute("UPDATE cards SET flags=7 WHERE id=1",[]).unwrap();drop(c);
+    // Exact row checking must catch an equal-count swap with unchanged col stamps.
+    assert_eq!(f.revision().await,plan["expected_revision"]);
+    let before=f.state();let result=f.call("apply_changes",json!({"plan_id":plan["plan_id"],"request_id":"generated-stale-real"})).await;
+    assert!(matches!(result,Err(DispatchFailure::Tool(ToolFailure::Conflict))));assert_eq!(f.state(),before);
+}
+
+#[tokio::test]
+async fn real_plan_receipt_and_replay_require_the_original_live_managed_grant() {
+    let f=Fixture::new(true).await;
+    let preview=f.preview("create_deck",json!({"name":"Generated private plan"})).await;
+    let args=json!({"plan_id":preview["plan_id"],"request_id":"generated-private-plan"});
+    let unmanaged=grant(&f.service,&f.browser,false).await;
+    let other=grant(&f.service,&f.browser,true).await;let before=f.state();
+    assert!(matches!(f.call_as(&unmanaged,"apply_changes",args.clone()).await,Err(DispatchFailure::Challenge(_))));
+    assert!(matches!(f.call_as(&other,"apply_changes",args.clone()).await,Err(DispatchFailure::Tool(ToolFailure::NotFound))));
+    assert_eq!(f.state(),before);
+    let receipt=f.commit(&preview,"generated-private-plan").await;
+    assert!(matches!(f.call_as(&other,"get_operation",json!({"operation_id":receipt["operation_id"]})).await,Err(DispatchFailure::Tool(ToolFailure::NotFound))));
+    assert_eq!(f.call_as(&other,"list_operations",json!({})).await.ok().unwrap()["operations"],json!([]));
+    let a=f.service.mcp_authority(&f.token,false).await.unwrap();
+    let replay=transport::inputs::parse("apply_changes",args.as_object().unwrap().clone()).unwrap();
+    f.service.oauth_revoke(f.browser.clone(),a.grant_id().into()).await.unwrap();
+    let before=f.state();
+    assert!(matches!(McpService::new(f.service.clone()).dispatch(a,replay).await,Err(DispatchFailure::Challenge(_))));
+    assert_eq!(f.state(),before);
+}
+
+#[tokio::test]
+async fn real_apply_rolls_back_when_its_grant_is_revoked_before_commit() {
+    use std::sync::atomic::{AtomicBool,Ordering};
+    let f=Fixture::new(true).await;
+    let preview=f.preview("set_card_flags",json!({"card_ids":["1"],"flag":3})).await;
+    let a=f.service.mcp_authority(&f.token,false).await.unwrap();
+    let database=f.service.metadata.owner().database();let grant_id=a.grant_id().to_owned();
+    let revoked=Arc::new(AtomicBool::new(false));let observed=revoked.clone();
+    let bridge=McpService::new(f.service.clone()).with_test_probe(Arc::new(move |boundary| {
+        if boundary==TestBoundary::BeforeCompletion && !observed.swap(true,Ordering::SeqCst) {
+            let c=storage::open(database.clone(),false).unwrap();
+            assert_eq!(c.execute("UPDATE oauth_grants SET revoked=1 WHERE id=?1",[&grant_id]).unwrap(),1);
+        }
+    }));
+    let before=f.state();
+    let args=json!({"plan_id":preview["plan_id"],"request_id":"generated-revoke-at-commit"});
+    let call=transport::inputs::parse("apply_changes",args.as_object().unwrap().clone()).unwrap();
+    assert!(matches!(bridge.dispatch(a,call).await,Err(DispatchFailure::Challenge(_))));
+    assert!(revoked.load(Ordering::SeqCst));assert_eq!(f.state(),before);
+    let c=crate::collection::schema::open(&f.path,false).unwrap();
+    assert_eq!(c.query_row("SELECT count(*) FROM revlog",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+}
+
+#[tokio::test]
+async fn real_registry_keeps_strict_types_limits_duplicates_and_destructive_gates() {
+    let f=Fixture::new(true).await;let before=f.state();let revision=f.revision().await;
+    for (name,args) in [
+        ("create_deck",json!({"name":"Generated","expected_revision":1})),
+        ("create_deck",json!({"name":"Generated","expected_revision":revision,"account_id":"other"})),
+        ("set_card_flags",json!({"card_ids":["1"],"flag":1.0,"expected_revision":revision})),
+        ("set_card_flags",json!({"card_ids":["1"],"flag":8,"expected_revision":revision})),
+        ("set_card_flags",json!({"card_ids":["1","1"],"flag":1,"expected_revision":revision})),
+        ("create_notes",json!({"notes":[{"deck_id":"1","note_type_id":"10","fields":{"action":null}}],"expected_revision":revision})),
+        ("create_notes",json!({"notes":vec![json!({"deck_id":"1","note_type_id":"10","fields":{"action":"delete"}});51],"expected_revision":revision})),
+        ("manage_presets",json!({"mode":"remove","preset_id":"1","expected_revision":revision})),
+        ("preview_changes",json!({"action":"delete_notes","arguments":{"notes":[]}})),
+        ("preview_changes",json!({"action":"manage_tags","arguments":{"mode":"remove","notes":[],"tags":[]}})),
+        ("preview_changes",json!({"action":"find_and_replace","arguments":{"notes":[],"find":"x","replacement":"y","regular_expression":false,"match_case":true,"target":{"mode":"delete"}}})),
+    ] {
+        assert!(transport::inputs::parse(name,args.as_object().unwrap().clone()).is_err(),"{name} must reject malformed or gated input");
+    }
+    // Distinct JSON spellings of the same identity pass uniqueItems but must
+    // still fail the domain's numeric duplicate check, without partial writes.
+    let duplicate=f.call("preview_changes",json!({"action":"set_card_flags","arguments":{"card_ids":["1","01"],"flag":1}})).await;
+    assert!(matches!(duplicate,Err(DispatchFailure::Tool(ToolFailure::InvalidInput))));
+    let missing=f.call("preview_changes",json!({"action":"set_card_flags","arguments":{"card_ids":["1","999"],"flag":1}})).await;
+    assert!(matches!(missing,Err(DispatchFailure::Tool(ToolFailure::NotFound))));
+    let ordinals=f.call("preview_changes",json!({"action":"update_note_type","arguments":{"note_type_id":"10","fields":[{"ordinal":0,"name":"one"},{"ordinal":0,"name":"two"}]}})).await;
+    assert!(matches!(ordinals,Err(DispatchFailure::Tool(ToolFailure::InvalidInput))));
+    assert_eq!(f.state(),before);
 }

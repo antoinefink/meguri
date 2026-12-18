@@ -1641,7 +1641,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/authoring/syntax.rs":
         "28d4ecc6db14b2985b5101ea3036695e05e87f4a99837d082d778fe96c7515f4",
     "server/src/collection/mcp/management.rs":
-        "e86b51d6e5c3ec395f84d50d2c3a0fa6e0f2c0f33ab0241d88662d7f9faa3b6e",
+        "4b781f04d3525a88db25420ce41b7a1853f2f3fe6ecd242e539e5ecbe42fa73a",
     "server/src/collection/mcp/management/images.rs":
         "ed173c7a696d991da062f92cbb6b2d9d567ea93610c3e622586959fc3de9aaa1",
     "server/src/collection/mcp/management/journal.rs":
@@ -1649,7 +1649,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/management/tests.rs":
         "7c479dd51e862f47b59f19d4a537aa345db7f807fb94959880280fe747031919",
     "server/src/mcp_service/management_tests.rs":
-        "786a2dc084a8b38a282cd952e6fb8dacd96e0f6da7adf7cba0758ddd1127af93",
+        "8e2a7f49253c7643977d291f8f4c2cbbfb3e783ba9233a4174826b11cd62c944",
     "server/src/collection/mcp/read_registry.rs":
         "9160111738a3d1bf612f5c3646785c3b5cca7daae60cbaf618311ac8c3baa166",
     "server/src/collection/mcp/management/journal_tests.rs":
