@@ -153,6 +153,11 @@ fn build_descriptors() -> Vec<Value> {
         if crate::collection::mcp::management::domains().iter().any(|d|d.0==name) {
             d["description"]=json!(format!("{description} Returns a frozen preview; expected_revision is optional and rejects stale input when supplied. The server always captures the revision and enforces it at apply. Commit with apply_changes and request_id. Plans expire within ten minutes. Structural changes requiring full-sync recovery are withheld."));
         }
+        if name=="preview_changes" || name=="undo_operation"
+            || crate::collection::mcp::management::domains().iter().any(|d|d.0==name) {
+            let description=d["description"].as_str().expect("tool description");
+            d["description"]=json!(format!("{description} {}",crate::collection::mcp::Backend::preview_limits_description()));
+        }
         d["annotations"]["destructiveHint"]=json!(crate::collection::mcp::management::writes(name));
         d["annotations"]["readOnlyHint"]=json!(!crate::collection::mcp::management::writes(name));
         d["annotations"]["idempotentHint"]=json!(matches!(name,"get_operation"|"list_operations"));
@@ -166,6 +171,40 @@ fn build_descriptors() -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_preview_discovery_reports_collection_wide_caps_only_on_native() {
+        let tools=descriptors();
+        let capabilities=crate::collection::mcp::Backend::runtime_capabilities(tools.clone(),&[READ_SCOPE],false);
+        let limits=&capabilities["limits"];
+        #[cfg(meguri_native_server)]
+        {
+            use crate::collection::mcp::management;
+            assert_eq!(limits["preview_snapshot_bytes"],management::MAX_SNAPSHOT_BYTES);
+            assert_eq!(limits["preview_snapshot_rows"],100_000);
+            assert_eq!(limits["preview_changes_max"],management::MAX_CHANGES);
+            assert_eq!(limits["preview_change_bytes"],management::MAX_IMAGE_BYTES);
+            let guidance=crate::collection::mcp::Backend::preview_limits_description();
+            for tool in &tools {
+                let name=tool["name"].as_str().unwrap();
+                if matches!(name,"preview_changes"|"undo_operation") || management::domains().iter().any(|d|d.0==name) {
+                    assert!(tool["description"].as_str().unwrap().contains(&guidance),"{name}");
+                }
+            }
+            assert!(guidance.contains("entire collection, including unrelated rows"));
+            assert!(guidance.contains("result_too_large"));
+        }
+        #[cfg(not(meguri_native_server))]
+        {
+            for key in ["preview_snapshot_bytes","preview_snapshot_rows","preview_changes_max","preview_change_bytes"] {
+                assert!(limits.get(key).is_none());
+            }
+            for name in ["preview_changes","apply_changes","undo_operation"] {
+                assert!(tools.iter().all(|d|d["name"]!=name));
+            }
+            assert!(tools.iter().all(|d|!d["description"].as_str().unwrap().contains("Preview captures the entire collection")));
+        }
+    }
 
     #[test]
     fn cached_discovery_preserves_access_and_metadata_after_a_caller_edits_its_copy() {

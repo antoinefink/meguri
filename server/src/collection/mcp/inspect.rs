@@ -71,6 +71,8 @@ impl Backend {
     fn search_cards(&self, c: &Connection, ctx: &Context, args: &Value) -> Result<Value> {
         let (limit,shape,mut after)=self.start_page(ctx,"search_cards",args)?;
         let args=normalized_page(args)?;
+        let query=args["query"].as_str().map(|q|regex::RegexBuilder::new(&regex::escape(q))
+            .case_insensitive(true).build().map_err(|_|invalid())).transpose()?;
         let mut q=c.prepare("SELECT id FROM cards WHERE id>?1 ORDER BY id LIMIT 201").map_err(sql_error)?;
         let ids=q.query_map([after],|r|r.get::<_,i64>(0)).map_err(sql_error)?.collect::<rusqlite::Result<Vec<_>>>().map_err(sql_error)?;
         let mut out=Vec::new();let mut bytes=0;let mut work=0;let mut examined=0;let mut more=false;let mut fit_stop=false;
@@ -96,7 +98,7 @@ impl Backend {
             work=full_work;examined+=1;
             let note=read::stored_note(c,arg_id(&value,"note_id")?)?.ok_or_else(unsupported)?;
             let matches=args["note_type_id"].as_str().is_none_or(|mid|mid==note.mid.to_string())
-                && args["query"].as_str().is_none_or(|q|note.fields.split('\u{1f}').any(|f|f.contains(q)))
+                && query.as_ref().is_none_or(|q|note.fields.split('\u{1f}').any(|f|q.is_match(f)))
                 && args["tag"].as_str().is_none_or(|tag|read::tag_list(&note.tags).iter().any(|t|unicase::UniCase::new(t.as_str())==unicase::UniCase::new(tag)));
             if matches {
                 self.complete_card(c,ctx,&mut value,&mut state,note)?;
@@ -217,12 +219,31 @@ fn capabilities()->Value {
 impl Backend {
     pub fn runtime_capabilities(descriptors:Vec<Value>,granted:&[&str],direct_attachments:bool)->Value {
         let tools=descriptors.into_iter().map(|d|json!({"name":d["name"],"required_scopes":d["securitySchemes"][0]["scopes"],"input_schema":d["inputSchema"]})).collect::<Vec<_>>();
-        json!({"tools":tools,"granted_scopes":granted,"modes":{"direct_attachments":direct_attachments,"staged_uploads":true},
+        let value=json!({"tools":tools,"granted_scopes":granted,"modes":{"direct_attachments":direct_attachments,"staged_uploads":true},
             "limits":{"page_default":20,"page_max":50,"request_bytes":MAX_REQUEST_BYTES,"result_bytes":MAX_RESULT_BYTES,
                 "record_bytes":MAX_RECORD_BYTES,"candidate_rows":MAX_CANDIDATES,"page_work_bytes":MAX_PAGE_WORK_BYTES,
-                "validate_notes_batch_max":20,"duplicate_scope_max":200,"count_rows_max":MAX_COUNT_ROWS}})
+                "validate_notes_batch_max":20,"duplicate_scope_max":200,"count_rows_max":MAX_COUNT_ROWS}});
+        #[cfg(meguri_native_server)]
+        let value={
+            let mut value=value;
+            value["limits"]["preview_snapshot_bytes"]=json!(super::management::MAX_SNAPSHOT_BYTES);
+            value["limits"]["preview_snapshot_rows"]=json!(MAX_PREVIEW_SNAPSHOT_ROWS);
+            value["limits"]["preview_changes_max"]=json!(super::management::MAX_CHANGES);
+            value["limits"]["preview_change_bytes"]=json!(super::management::MAX_IMAGE_BYTES);
+            value
+        };
+        value
+    }
+    #[cfg(meguri_native_server)]
+    pub(crate) fn preview_limits_description()->String {
+        format!("Preview captures the entire collection, including unrelated rows: at most {} snapshot bytes and {} total rows across all collection tables. The plan permits at most {} changed rows and {} serialized change bytes. Exceeding any cap returns result_too_large, even for one target.",
+            super::management::MAX_SNAPSHOT_BYTES,MAX_PREVIEW_SNAPSHOT_ROWS,
+            super::management::MAX_CHANGES,super::management::MAX_IMAGE_BYTES)
     }
 }
+// Collection-wide capture cap in management::images::capture.
+#[cfg(meguri_native_server)]
+pub(crate) const MAX_PREVIEW_SNAPSHOT_ROWS:usize=100_000;
 const MAX_COUNT_ROWS:usize=65_536;
 #[derive(Default)]
 struct Work {rows:usize,bytes:usize}
@@ -288,6 +309,46 @@ mod card_bound_tests {
         c.execute("INSERT INTO cards VALUES(?1,10,1,0,1,0,0,0,1,0,0,0,0,0,0,0,0,'{}')",[id]).unwrap();
     }
     fn context()->Context {Context {account:"generated-card-bounds".into(),publication:"generated-publication".into()}}
+
+    #[test]
+    fn card_queries_fold_unicode_escape_literals_and_keep_field_boundaries_across_pages() {
+        use meguri_model::proto::{ProtoBlob,notetype::{NotetypeConfig,FieldConfig,TemplateConfig}};
+        let c=fixture();
+        let config=ProtoBlob::new(NotetypeConfig::default()).to_bytes().into_owned();
+        c.execute("INSERT INTO notetypes VALUES(10,'Generated',0,0,?1)",[config]).unwrap();
+        let field=ProtoBlob::new(FieldConfig::default()).to_bytes().into_owned();
+        for (ord,name) in [(0,"Front"),(1,"Back")] {
+            c.execute("INSERT INTO fields VALUES(10,?1,?2,?3)",params![ord,name,field]).unwrap();
+        }
+        let template=ProtoBlob::new(TemplateConfig::default()).to_bytes().into_owned();
+        c.execute("INSERT INTO templates VALUES(10,0,'Generated',0,0,?1)",[template]).unwrap();
+        c.execute("INSERT INTO notes VALUES(10,'generated-guid',10,0,0,' Generated ',?1,'',0,0,'')",
+            ["CAFÉ K ς A.+[x]\\b\u{1f}tail"]).unwrap();
+        card(&c,2);
+        let b=Backend::new([8;32]);let ctx=context();let changes=c.total_changes();
+        for query in ["café","K","Σ",r"a.+[X]\b","TAIL"] {
+            let args=json!({"query":query,"tag":"generated","limit":1});
+            Backend::validate_read("search_cards",&args).unwrap();
+            let first=b.search_cards(&c,&ctx,&args).unwrap();
+            assert_eq!(first["cards"].as_array().unwrap().len(),1,"{query}");
+            assert_eq!(first["cards"][0]["card_id"],"1","{query}");
+            assert!(first["next_cursor"].is_string());
+            let mut next=args.clone();next["cursor"]=first["next_cursor"].clone();
+            let second=b.search_cards(&c,&ctx,&next).unwrap();
+            assert_eq!(second["cards"].as_array().unwrap().len(),1,"{query}");
+            assert_eq!(second["cards"][0]["card_id"],"2","{query}");
+            assert!(second["next_cursor"].is_null());
+        }
+        for query in ["Azzx",r"a\.+\[x\]\\b","b\u{1f}tail","absent"] {
+            let page=b.search_cards(&c,&ctx,&json!({"query":query})).unwrap();
+            assert_eq!(page["cards"],json!([]),"{query}");
+            assert!(page["next_cursor"].is_null());
+            assert!(page.get("scan_incomplete").is_none());
+        }
+        let page=b.search_cards(&c,&ctx,&json!({"query":"café","tag":"absent"})).unwrap();
+        assert_eq!(page["cards"],json!([]));
+        assert_eq!(c.total_changes(),changes);
+    }
 
     #[test]
     fn oversized_raw_columns_fail_before_header_hash_or_dependent_loads() {

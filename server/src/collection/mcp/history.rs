@@ -260,11 +260,17 @@ fn history(backend: &Backend, c: &Connection, ctx: &Context, name: &str, args: &
 }
 
 struct Timing { today: u32, next: i64, rollover: i64, now: i64 }
+const MAX_TIMING_CONFIG_BYTES:usize=1024;
 fn config(c: &Connection, key: &str) -> Result<Option<Value>> {
-    let bytes: Option<Option<Vec<u8>>> = c.query_row(
-        "SELECT CASE WHEN typeof(val)='blob' AND octet_length(val)<=1024 THEN val END FROM main.config WHERE key=?1",
-        [key],|r|r.get(0)).optional().map_err(sql_error)?;
-    Ok(bytes.flatten().and_then(|b|serde_json::from_slice(&b).ok()))
+    let row: Option<(bool,Option<Vec<u8>>)> = c.query_row(
+        "SELECT typeof(val)='blob' AND octet_length(val)>?2,
+            CASE WHEN typeof(val)='blob' AND octet_length(val)<=?2 THEN val END FROM main.config WHERE key=?1",
+        params![key,MAX_TIMING_CONFIG_BYTES as i64],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(sql_error)?;
+    match row {
+        Some((true,_))=>Err(too_large()),
+        Some((false,bytes))=>Ok(bytes.and_then(|b|serde_json::from_slice(&b).ok())),
+        None=>Ok(None),
+    }
 }
 impl Timing {
     fn read(c: &Connection, now: i64) -> Result<Self> {
@@ -888,6 +894,34 @@ mod tests {
         assert_eq!(Timing::read(&c,0).unwrap().today,0);
         c.execute("DELETE FROM config WHERE key='creationOffset'",[]).unwrap();
         assert_eq!(Timing::read(&c,0).unwrap().today,(-10_i64 as u32));
+    }
+
+    #[test]
+    fn oversized_timing_blobs_refuse_exact_summaries_instead_of_defaulting() {
+        for (key,value) in [("rollover","23"),("creationOffset","-60")] {
+            let c=fixture();
+            let mut bytes=value.as_bytes().to_vec();
+            bytes.resize(MAX_TIMING_CONFIG_BYTES,b' ');
+            c.execute("INSERT OR REPLACE INTO config VALUES(?1,0,0,?2)",params![key,bytes]).unwrap();
+            let timing=Timing::read(&c,NOW).unwrap();
+            if key=="rollover" {assert_eq!(timing.rollover,23);}
+            else {assert_eq!(config(&c,key).unwrap(),Some(json!(-60)));}
+            for name in ["get_collection_stats","get_study_activity","get_due_forecast"] {
+                assert!(run(&c,name,json!({})).is_object());
+            }
+            // Both valid padded JSON and malformed blobs are oversized. Include
+            // an embedded NUL to ensure bytes after it cannot evade the cap.
+            for suffix in [b' ',0] {
+                let mut oversized=bytes.clone();oversized.push(suffix);
+                c.execute("UPDATE config SET val=?1 WHERE key=?2",params![oversized,key]).unwrap();
+                let before=dump(&c);let changes=c.total_changes();
+                assert_eq!(Timing::read(&c,NOW).err().unwrap().code,"result_too_large");
+                for name in ["get_collection_stats","get_study_activity","get_due_forecast"] {
+                    error(&c,name,json!({}),"result_too_large");
+                }
+                assert_eq!(dump(&c),before);assert_eq!(c.total_changes(),changes);
+            }
+        }
     }
 
     #[test]
