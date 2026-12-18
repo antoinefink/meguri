@@ -93,17 +93,14 @@ fn object(properties: Value, required: &[&str]) -> Value {
 fn handle() -> Value { json!({"type":"string","minLength":43,"maxLength":43,"pattern":"^[A-Za-z0-9_-]{43}$"}) }
 pub(crate) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
     let mut out = vec![
-        ("preview_changes", "Preview one typed action on a committed snapshot. Never commits collection changes. The frozen plan expires within ten minutes; inspect exact losses and affected identities before apply_changes.", object(json!({"action":{"type":"string","enum":domains().iter().map(|d|d.0).collect::<Vec<_>>()},"arguments":{"type":"object","additionalProperties":true},"expected_revision":revision_schema()}), &["action","arguments"])),
+        ("preview_changes", "Preview one typed action on a committed snapshot. expected_revision is optional; when supplied, a stale revision is rejected. The server always captures the exact revision and enforces it at apply. Never commits collection changes. The frozen plan expires within ten minutes; inspect exact losses and affected identities before apply_changes.", object(json!({"action":{"type":"string","enum":domains().iter().map(|d|d.0).collect::<Vec<_>>()},"arguments":{"type":"object","additionalProperties":true},"expected_revision":revision_schema()}), &["action","arguments"])),
         ("apply_changes", "Commit an unchanged, unexpired preview atomically. Use a unique caller request_id; identical retries recover the same durable receipt for 24 hours. Stale dependencies refuse the whole plan. Structural full-sync operations are withheld.", object(json!({"plan_id":handle(),"request_id":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9._:-]+$"}}), &["plan_id","request_id"])),
         ("get_operation", "Read only this grant's durable operation receipt, including indeterminate crash recovery status. Never retries an ambiguous write.", object(json!({"operation_id":handle()}), &["operation_id"])),
         ("list_operations", "Page only this grant's receipts in creation order, with an opaque publication-bound cursor. Terminal receipts expire after 24 hours; unresolved intents retain their write fence.", object(json!({"limit":{"type":"integer","minimum":1,"maximum":50},"cursor":{"type":"string","maxLength":4096}}), &[])),
         ("undo_operation", "Prepare a compensating preview for an eligible operation within ten minutes. Supports existing note field/tag and card flag/home-deck changes only, with exact post-state and dependency checks. Preserves unrelated later rows. Apply the returned plan with apply_changes. Other changes require backup recovery.", object(json!({"operation_id":handle()}), &["operation_id"])),
     ];
-    out[0].2["oneOf"]=json!(domains().into_iter().map(|(name,_,schema)|object(json!({"action":{"const":name},"arguments":schema,"expected_revision":revision_schema()}), &["action","arguments"])).collect::<Vec<_>>());
     out.extend(domains().into_iter().map(|(name,description,mut schema)| {
         add_revision(&mut schema);
-        let required=schema.as_object_mut().expect("typed domain object").entry("required").or_insert_with(||json!([]));
-        required.as_array_mut().expect("typed required array").push(json!("expected_revision"));
         (name,description,schema)
     }));
     out
@@ -285,7 +282,7 @@ impl Backend {
         // expiry, a native writer, or attempting BEGIN IMMEDIATE. Receipt reads
         // must never falsely certify write_committed=false for a past commit.
         let guard=a.admit(false).map_err(uncertain_error)?;
-        if let Some(mut op)=journal.replay(b,request)? {
+        if let Some(mut op)=journal.replay(b,request).map_err(uncertain_error)? {
             if op.plan_id!=id {return Err(conflict());}
             if op.status=="prepared" {
                 self.transaction(path,a,false,|c|reconcile(self,c,journal,&mut op))
@@ -295,6 +292,8 @@ impl Backend {
             return op.receipt();
         }
         drop(guard);
+        // From here, busy is safe only before durable intent/receipt creation.
+        // Journal writes below erase busy even when their outcome is unknown.
         let mut operation=None;
         let result=(|| {
             // Install the budget on the mutable owner before borrowing a
@@ -330,7 +329,7 @@ impl Backend {
             // Validate execution and live authority before making an intent
             // durable. Only receipt serialization and COMMIT remain afterwards.
             // A no-op has no distinguishable commit image; keep it terminal-only.
-            if !noop {operation=Some(journal.prepare(b,id,request,plan.clone())?);}
+            if !noop {operation=Some(journal.prepare(b,id,request,plan.clone()).map_err(uncertain_error)?);}
             let commit:Result<Option<Value>>=(|| {
                 let receipt=if let Some(op)=operation.as_mut() {
                     op.status="committed".into();let receipt=op.receipt()?;
@@ -356,7 +355,7 @@ impl Backend {
                 // Only a terminal receipt is durable, after the final live
                 // authority check. Denial leaves the plan unconsumed.
                 a.recheck(&guard)?;
-                journal.complete_noop(b,id,request,plan)?.receipt()
+                journal.complete_noop(b,id,request,plan).map_err(uncertain_error)?.receipt()
             } else {receipt.ok_or_else(unsupported)}
         })().map_err(|e:Error|e.mcp_storage_detail(Detail::CollectionAccess));
         match result {

@@ -53,15 +53,18 @@ impl Backend {
     }
     pub fn validate_read(name: &str, args: &Value) -> Result<()> {
         if !args.is_object() || size(args)? > MAX_REQUEST_BYTES { return Err(invalid()); }
-        if let Some((_,_,schema))=descriptors().into_iter().chain(super::integrity::descriptors()).find(|(n,_,_)|*n==name) {
+        if let Some((_,_,schema))=Self::read_descriptors().into_iter().find(|(n,_,_)|*n==name) {
             validate(&schema,args)?;
             for (lo,hi) in [("due_min","due_max"),("interval_min","interval_max"),("lapses_min","lapses_max")] {
                 if args.get(lo).zip(args.get(hi)).is_some_and(|(a,b)|a.as_i64()>b.as_i64()) { return Err(invalid()); }
             }
             if name=="search_cards" && args["tag"].as_str().is_some_and(|tag|write::normalize_tag(tag).len()>1024) {return Err(invalid());}
-            Ok(())
-        } else if super::history::descriptors().iter().any(|(n,_,_)|*n==name) {
-            // History owns its typed inputs and unknown-member validation.
+            if args["include_descendants"]==true && args.get("deck_id").is_none() {return Err(invalid());}
+            if matches!(name,"get_card_history"|"get_review_history") {
+                let start=args["start_time_ms"].as_str().map(|s|s.parse::<i64>()).transpose().map_err(|_|invalid())?.unwrap_or(0);
+                let end=args["end_time_ms"].as_str().map(|s|s.parse::<i64>()).transpose().map_err(|_|invalid())?;
+                if end.is_some_and(|end|end<=start) {return Err(invalid());}
+            }
             Ok(())
         } else { Err(invalid()) }
     }
@@ -94,11 +97,69 @@ fn validate(schema: &Value, value: &Value) -> Result<()> {
         Some("string")=>value.as_str().is_some_and(|s| {
             !schema["minLength"].as_u64().is_some_and(|n|(s.len() as u64)<n)
                 && !schema["maxLength"].as_u64().is_some_and(|n|s.len() as u64>n)
-                && (schema.get("pattern").is_none() || (!s.starts_with('0') && input::id(s).is_ok()))
+                && (schema.get("pattern").is_none() || decimal_pattern(schema,s))
         }),
         Some("integer")=>value.as_i64().is_some_and(|n|schema["minimum"].as_i64().is_none_or(|lo|n>=lo) && schema["maximum"].as_i64().is_none_or(|hi|n<=hi)),
         Some("boolean")=>value.is_boolean(),
         _=>false,
     };
     if !good || schema["enum"].as_array().is_some_and(|allowed|!allowed.contains(value)) { Err(invalid()) } else { Ok(()) }
+}
+
+// Every patterned read input is a decimal identity or timestamp. Timestamp
+// bounds permit exactly "0"; identities retain their positive canonical form.
+fn decimal_pattern(schema:&Value,s:&str)->bool {
+    let zero_allowed=schema["pattern"]=="^(0|[1-9][0-9]{0,18})$";
+    (zero_allowed && s=="0") || (!s.starts_with('0') && input::id(s).is_ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_admission_validates_types_ranges_and_cross_fields_without_storage() {
+        for name in ["get_review_history","get_card_history"] {
+            let base=if name=="get_card_history" {json!({"card_id":"9007199254740993"})} else {json!({})};
+            Backend::validate_read(name,&base).unwrap();
+            for extra in [json!({"start_time_ms":"0","end_time_ms":"1"}),
+                json!({"start_time_ms":"9223372036854775806","end_time_ms":"9223372036854775807"}),
+                json!({"deck_id":"9223372036854775807","include_descendants":true,"kind":0,"limit":50}),
+                json!({"include_descendants":false})] {
+                let mut args=base.clone();args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+                Backend::validate_read(name,&args).unwrap();
+            }
+            for extra in [json!({"unknown":1}),json!({"card_id":1}),json!({"card_id":"0"}),
+                json!({"card_id":"01"}),json!({"deck_id":"9223372036854775808"}),
+                json!({"start_time_ms":0}),json!({"start_time_ms":"00"}),json!({"start_time_ms":"-1"}),
+                json!({"start_time_ms":"9223372036854775808"}),json!({"start_time_ms":null}),
+                json!({"end_time_ms":"0"}),json!({"start_time_ms":"2","end_time_ms":"1"}),
+                json!({"start_time_ms":"1","end_time_ms":"1"}),json!({"kind":1.0}),json!({"kind":6}),
+                json!({"limit":0}),json!({"limit":51}),json!({"cursor":null}),json!({"cursor":"c".repeat(2049)}),
+                json!({"include_descendants":true}),json!({"deck_id":"1","include_descendants":1})] {
+                let mut args=base.clone();args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+                assert_eq!(Backend::validate_read(name,&args).unwrap_err().code,"invalid_input","{name}: {extra}");
+            }
+        }
+        assert!(Backend::validate_read("get_card_history",&json!({})).is_err());
+        for name in ["get_collection_stats","get_study_activity","get_due_forecast"] {
+            Backend::validate_read(name,&json!({"days":366,"deck_id":"1","include_descendants":true})).unwrap();
+            for args in [json!({"days":0}),json!({"days":367}),json!({"days":1.0}),json!({"days":null}),
+                json!({"include_descendants":true}),json!({"deck_id":"0"}),json!({"limit":1})] {
+                assert_eq!(Backend::validate_read(name,&args).unwrap_err().code,"invalid_input");
+            }
+        }
+        Backend::validate_read("get_sync_status",&json!({})).unwrap();
+        assert!(Backend::validate_read("get_sync_status",&json!({"days":1})).is_err());
+    }
+
+    #[test]
+    fn history_raw_admission_preserves_duplicate_member_evidence() {
+        for raw in [br#"{"start_time_ms":"0","start_time_ms":"1"}"#.as_slice(),
+            br#"{"deck_id":"1","include_descendants":false,"include_descendants":true}"#.as_slice()] {
+            assert!(Backend::parse_read(raw).is_err());
+        }
+        let args=Backend::parse_read(br#"{"start_time_ms":"0","end_time_ms":"1"}"#).unwrap();
+        Backend::validate_read("get_review_history",&args).unwrap();
+    }
 }

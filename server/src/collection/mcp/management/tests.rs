@@ -232,12 +232,16 @@ fn typed_schema_preserves_strict_union_branches_when_revision_is_added() {
     ]);
     let mut schema=safe_schema_for(&schema,false).unwrap();add_revision(&mut schema);
     let revision="r".repeat(43);
+    assert!(matches_schema(&schema,&json!({"mode":"scan","limit":1}),0));
     assert!(matches_schema(&schema,&json!({"mode":"scan","limit":1,"expected_revision":revision}),0));
     for value in [json!({"mode":"scan","limit":1,"expected_revision":null}),json!({"mode":"scan","limit":1,"expected_revision":1}),json!({"mode":"scan","limit":51,"expected_revision":revision}),json!({"mode":"scan","limit":1,"extra":true,"expected_revision":revision}),json!({"mode":"delete","ids":["1"],"expected_revision":revision})] {
         assert!(!matches_schema(&schema,&value,0));
     }
     for (name,_,schema) in descriptors() {
-        if domains().iter().any(|d|d.0==name) {assert!(schema["required"].as_array().unwrap().contains(&json!("expected_revision")));}
+        if domains().iter().any(|d|d.0==name) {
+            assert!(schema["required"].as_array().is_none_or(|r|!r.contains(&json!("expected_revision"))));
+            assert_eq!(schema["properties"]["expected_revision"],revision_schema());
+        }
     }
 }
 
@@ -326,8 +330,68 @@ fn manual_scheduling_tools_are_discoverable_and_strictly_validated() {
     ] {
         assert!(domains().iter().any(|d|d.0==name));
         validate("preview_changes",&json!({"action":name,"arguments":args})).unwrap();
+        validate(name,&args).unwrap();
         let mut direct=args.clone();direct["expected_revision"]=json!("r".repeat(43));validate(name,&direct).unwrap();
         direct["card_ids"]=json!([1]);assert_eq!(validate(name,&direct).unwrap_err().code,"invalid_input");
+    }
+}
+
+#[test]
+fn optional_preview_revision_keeps_strict_domain_admission() {
+    let schema=descriptors().into_iter().find(|d|d.0=="preview_changes").unwrap().2;
+    assert_eq!(schema["type"],"object");assert!(schema.get("oneOf").is_none());
+    let args=json!({"card_ids":["1"],"flag":3});
+    for revision in [None,Some(json!("r".repeat(43)))] {
+        let mut direct=args.clone();let mut wrapper=json!({"action":"set_card_flags","arguments":args});
+        if let Some(revision)=revision {direct["expected_revision"]=revision.clone();wrapper["expected_revision"]=revision;}
+        validate("set_card_flags",&direct).unwrap();validate("preview_changes",&wrapper).unwrap();
+        for bad in [json!({"card_ids":["1","1"],"flag":3}),json!({"card_ids":[1],"flag":3}),
+            json!({"card_ids":["1"],"flag":3.0}),json!({"card_ids":["1"],"flag":8}),
+            json!({"card_ids":["1"],"flag":null}),json!({"card_ids":["1"],"flag":3,"extra":true}),
+            json!({"card_ids":["1"],"flag":3,"expected_revision":"r".repeat(43)})] {
+            wrapper["arguments"]=bad;
+            assert_eq!(validate("preview_changes",&wrapper).unwrap_err().code,"invalid_input");
+        }
+    }
+    for revision in [json!(null),json!(1),json!("short"),json!("!".repeat(43))] {
+        let mut direct=args.clone();direct["expected_revision"]=revision.clone();
+        assert_eq!(validate("set_card_flags",&direct).unwrap_err().code,"invalid_input");
+        assert_eq!(validate("preview_changes",&json!({"action":"set_card_flags","arguments":args,"expected_revision":revision})).unwrap_err().code,"invalid_input");
+    }
+    assert!(validate("set_card_flags",&json!({"card_ids":["1"],"flag":3,"plan_id":"p".repeat(43)})).is_err());
+    assert!(validate("apply_changes",&json!({"plan_id":"p".repeat(43),"request_id":"r","expected_revision":"r".repeat(43)})).is_err());
+}
+
+#[test]
+fn journal_lookup_contention_never_promises_a_safe_retry() {
+    let f=Fixture::new();let plan=f.plan(4);let j=f.journal();let id=j.insert_plan(&plan).unwrap();
+    let receipt=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"lost-lookup",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).unwrap();
+    let before=f.state();
+    // DELETE journal mode with an exclusive lock makes SELECT itself busy.
+    j.test_connection().execute_batch("PRAGMA journal_mode=DELETE").unwrap();
+    let lock=Connection::open(&f.journal_path).unwrap();
+    lock.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let error=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"lost-lookup",|_,_,_,_,_,_|panic!("replay must precede effects")).unwrap_err();
+    assert_eq!(error.code,"storage_unavailable");assert_eq!(f.state(),before);
+    lock.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"lost-lookup",|_,_,_,_,_,_|panic!("replay must not execute")).unwrap(),receipt);
+}
+
+#[test]
+fn intent_and_noop_receipt_contention_never_trigger_blind_retries() {
+    for flag in [0,4] {
+        let f=Fixture::new();let plan=f.plan(flag);let j=f.journal();let id=j.insert_plan(&plan).unwrap();
+        let before=f.state();let calls=Cell::new(0);let lock=Connection::open(&f.journal_path).unwrap();
+        // Take the journal writer only after the backend's replay lookup.
+        let error=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"journal-busy",|b,c,ctx,n,args,r| {
+            calls.set(calls.get()+1);lock.execute_batch("BEGIN IMMEDIATE").unwrap();change_flag(b,c,ctx,n,args,r)
+        }).unwrap_err();
+        assert_eq!(error.code,"storage_unavailable");assert_eq!(calls.get(),1);assert_eq!(f.state(),before);
+        lock.execute_batch("ROLLBACK").unwrap();
+        assert!(j.replay(&f.binding(),"journal-busy").unwrap().is_none());
+        assert!(j.plan(&f.binding(),&id).is_ok());
+        let receipt=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"journal-busy",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).unwrap();
+        assert_eq!(receipt["status"],"committed");
     }
 }
 

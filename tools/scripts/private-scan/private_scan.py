@@ -1641,23 +1641,23 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/authoring/syntax.rs":
         "dde43d0bbbed281cb2025553f1b65971e42bf57d3804046d9f2699fd2b52e95e",
     "server/src/collection/mcp/management.rs":
-        "ff212bf4e90dadf5d87870057c73d39e891663c87f6560e8be2f5ab28c210a12",
+        "b0d45a975c490abb1c5df5471b2970169dd9e037398e1ddfb1370de3f3cc1a78",
     "server/src/collection/mcp/management/images.rs":
         "dc8515a0b48b50eba41a626a5ee745ccd38c2ed8c40cc681760d012c48f095f3",
     "server/src/collection/mcp/management/journal.rs":
         "516be3208823949fcb1deef4b5144040e620aebdfdc6714f49beea3658fe22f1",
     "server/src/collection/mcp/management/tests.rs":
-        "c072d505a14c33de13e5be3b06b6172f591051e124dc89be3dc7365cfe859bed",
+        "57ad26f79f7dbaafe9923c32febbd59e18e3f1c56c5eb4a5e8ec46358888100f",
     "server/src/mcp_service/management_tests.rs":
         "bfc433a1c051fb5ee78640f6aecb8421faa87d180f82fc08ed286d2544e4bf7f",
     "server/src/collection/mcp/read_registry.rs":
-        "9160111738a3d1bf612f5c3646785c3b5cca7daae60cbaf618311ac8c3baa166",
+        "e275ae5220858f602bcfb280e0d30d056d987c0418097901223b158b7a0592bc",
     "server/src/collection/mcp/management/journal_tests.rs":
         "cd22e15f652c1c91407abaa3083eaf1dfb98efd81c1acbbb372e5f1a73ed881b",
     "server/src/collection/mcp/integrity.rs":
         "340cff6415d66d766af1a6467ede808d12e1a176cf9ed34ba9ada84133365b73",
     "server/src/mcp_service/management.rs":
-        "70eaf89d1143468f7a3f9ead9c82e7ad5d0bb232be23e20695a2781c7b3a0241",
+        "ee9089841ceb0e34e6815f697d888991795c4ef3bb058eee46ddbd59b3623b26",
     "server/src/collection/mcp/manual.rs":
         "302ffa457dfacaf95331789f15723b2c0462ba51c268244a737e93722ec75dae",
     "specs/servers/meguri-sync-web.md":

@@ -143,10 +143,11 @@ pub fn descriptors() -> Vec<Value> {
     tools.extend(crate::collection::mcp::management::descriptors().into_iter().map(|(name,description,schema)| {
         let mut d=descriptor(name,description,schema,Access::Manage);
         if crate::collection::mcp::management::domains().iter().any(|d|d.0==name) {
-            d["description"]=json!(format!("{description} Requires expected_revision from preview_changes. Returns a frozen preview; commit with apply_changes and request_id. Plans expire within ten minutes. Structural changes requiring full-sync recovery are withheld."));
+            d["description"]=json!(format!("{description} Returns a frozen preview; expected_revision is optional and rejects stale input when supplied. The server always captures the revision and enforces it at apply. Commit with apply_changes and request_id. Plans expire within ten minutes. Structural changes requiring full-sync recovery are withheld."));
         }
         d["annotations"]["destructiveHint"]=json!(crate::collection::mcp::management::writes(name));
         d["annotations"]["readOnlyHint"]=json!(!crate::collection::mcp::management::writes(name));
+        d["annotations"]["idempotentHint"]=json!(matches!(name,"get_operation"|"list_operations"));
         d
     }));
     tools.extend(crate::collection::mcp::Backend::read_descriptors().into_iter()

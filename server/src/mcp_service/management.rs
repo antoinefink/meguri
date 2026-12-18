@@ -20,7 +20,10 @@ impl McpService {
                 a.check()?;
                 let journal=Journal::open(&a.held.root.state().join("mcp-operations.sqlite"))?;
                 mg::retire_superseded(&journal,&a.held.root.state().join("mcp-operations.sqlite"),&binding.context)?;
-                if name=="apply_changes" {return backend.apply_management(path,a,&journal,&binding,args["plan_id"].as_str().ok_or_else(||Error::new("invalid_input"))?,args["request_id"].as_str().ok_or_else(||Error::new("invalid_input"))?);}
+                // Only the backend can prove that request replay was ruled out
+                // and no durable intent/commit was attempted. Keep its outcome
+                // separate from admission and journal-open errors below.
+                if name=="apply_changes" {return Ok(backend.apply_management(path,a,&journal,&binding,args["plan_id"].as_str().ok_or_else(||Error::new("invalid_input"))?,args["request_id"].as_str().ok_or_else(||Error::new("invalid_input"))?));}
                 backend.transaction(path,a,false,|c| {
                     mg::reconcile_current(backend,c,&journal,&binding.context)?;
                     if name=="get_operation" {
@@ -45,11 +48,11 @@ impl McpService {
                         operations.push(receipt);last=seq;
                     }
                     Ok(json!({"operations":operations,"next_cursor":if more {Some(backend.page_token(&binding.context,"list_operations",&shape,0,last)?)} else {None}}))
-                })
+                }).map(Ok)
             }).await;
             // Even a queue timeout can precede lookup of a past commit. Preserve
             // the diagnostic phase, but never certify committed=false on apply.
-            return if apply {result.map_err(mg::uncertain_error)} else {result};
+            return if apply {result.map_err(mg::uncertain_error)?} else {result?};
         }
         let supplied_revision=args["expected_revision"].as_str().map(str::to_owned);
         let undo_id=if name=="undo_operation" {args["operation_id"].as_str().map(str::to_owned)} else {None};
@@ -89,7 +92,9 @@ impl McpService {
         let (mut plan,stage,path)=tokio::task::spawn_blocking(move ||->Result<_> {
             schema::snapshot(&source.c,&stage.generation.path)?;let path=source.path.clone();drop(source);
             let mut c=schema::open_mcp(&stage.generation.path,true)?;
-            if supplied_revision.as_ref().is_some_and(|r|mg::expected_revision(&backend,&c,&binding.context).as_ref().ok()!=Some(r)) {return Err(Error::new("conflict"));}
+            if let Some(revision)=supplied_revision {
+                if mg::expected_revision(&backend,&c,&binding.context)?!=revision {return Err(Error::new("conflict"));}
+            }
             if let Some(old)=&undo {
                 let image=mg::images::capture(&c)?;
                 if mg::dependencies(&image)?!=old.dependencies {return Err(Error::new("conflict"));}
@@ -162,8 +167,7 @@ mod admission_regressions {
     use super::*;
     use std::collections::BTreeMap;
 
-    #[tokio::test]
-    async fn lost_apply_response_queue_timeout_and_gate_busy_never_certify_no_commit() {
+    async fn fixture()->(tempfile::TempDir,Arc<Service>,oauth::Authority) {
         let dir=tempfile::tempdir().unwrap();let origin="https://generated-retry.example.test";
         let mut root=DataRoot::acquire(&dir.path().join("owner"),true).unwrap();root.init().unwrap();
         let setup=std::fs::read_to_string(root.setup_file()).unwrap().trim().to_owned();
@@ -186,7 +190,13 @@ mod admission_regressions {
         let p=[("grant_type","authorization_code".into()),("client_id","https://chatgpt.com/oauth/client.json".into()),
             ("code",code),("code_verifier",verifier),("resource",format!("{origin}/mcp"))].into_iter().map(|(k,v)|(k.into(),v)).collect();
         let token=serde_json::to_value(service.oauth_token(p).await.unwrap()).unwrap()["access_token"].as_str().unwrap().to_owned();
-        let a=service.mcp_authority(&token,true).await.unwrap();let root=service.metadata.owner();
+        let a=service.mcp_authority(&token,true).await.unwrap();
+        (dir,service,a)
+    }
+
+    #[tokio::test]
+    async fn lost_apply_response_queue_timeout_and_gate_busy_never_certify_no_commit() {
+        let (_dir,service,a)=fixture().await;let root=service.metadata.owner();
         let path=root.collection_path(a.account_id()).unwrap();let c=schema::open_mcp(&path,false).unwrap();
         let binding=Binding {context:Context {account:a.account_id().into(),publication:a.publication_context(path.parent().unwrap().file_name().unwrap().to_str().unwrap())},grant:a.grant_id().into()};
         let backend=Backend::new(service.mcp_key);let revision=mg::expected_revision(&backend,&c,&binding.context).unwrap();drop(c);
@@ -205,5 +215,55 @@ mod admission_regressions {
         let error=bridge.management(a.clone(),"apply_changes".into(),args.clone()).await.unwrap_err();
         assert_eq!(error.code,"storage_unavailable");assert_eq!(error.mcp_detail,Some(Detail::PublicationGate));drop(publication);
         assert_eq!(bridge.management(a,"apply_changes".into(),args).await.unwrap(),receipt);
+    }
+
+    #[tokio::test]
+    async fn named_and_generic_previews_capture_revision_and_refuse_stale_apply() {
+        let (_dir,service,a)=fixture().await;let root=service.metadata.owner();
+        let path=root.collection_path(a.account_id()).unwrap();let bridge=McpService::new(service);
+        for generic in [false,true] {
+            let name=if generic {"preview_changes"} else {"create_deck"};
+            let arguments=json!({"name":if generic {"Generated generic deck"} else {"Generated named deck"}});
+            let args=if generic {json!({"action":"create_deck","arguments":arguments})} else {arguments};
+            let c=schema::open_mcp(&path,false).unwrap();
+            let before:i64=c.query_row("SELECT count(*) FROM decks",[],|r|r.get(0)).unwrap();drop(c);
+            let preview=bridge.management(a.clone(),name.into(),args.clone()).await.unwrap();
+            assert_eq!(preview["status"],"preview");assert_eq!(preview["expected_revision"].as_str().unwrap().len(),43);
+            let c=schema::open_mcp(&path,true).unwrap();
+            assert_eq!(c.query_row("SELECT count(*) FROM decks",[],|r|r.get::<_,i64>(0)).unwrap(),before);
+            c.execute("UPDATE col SET mod=mod+1,usn=usn+1",[]).unwrap();drop(c);
+            let mut explicit=args.clone();explicit["expected_revision"]=preview["expected_revision"].clone();
+            assert_eq!(bridge.management(a.clone(),name.into(),explicit).await.unwrap_err().code,"conflict");
+            let apply=json!({"plan_id":preview["plan_id"],"request_id":format!("generated-stale-{generic}")});
+            assert_eq!(bridge.management(a.clone(),"apply_changes".into(),apply.clone()).await.unwrap_err().code,"conflict");
+            let journal=Journal::open(&root.state().join("mcp-operations.sqlite")).unwrap();
+            let binding=Binding {context:Context {account:a.account_id().into(),publication:a.publication_context(path.parent().unwrap().file_name().unwrap().to_str().unwrap())},grant:a.grant_id().into()};
+            assert!(journal.replay(&binding,apply["request_id"].as_str().unwrap()).unwrap().is_none());drop(journal);
+            let fresh=bridge.management(a.clone(),name.into(),args.clone()).await.unwrap();
+            let mut explicit=args;explicit["expected_revision"]=fresh["expected_revision"].clone();
+            let matching=bridge.management(a.clone(),name.into(),explicit).await.unwrap();
+            assert_eq!(matching["expected_revision"],fresh["expected_revision"]);
+            let receipt=bridge.management(a.clone(),"apply_changes".into(),json!({"plan_id":fresh["plan_id"],"request_id":format!("generated-fresh-{generic}")})).await.unwrap();
+            assert_eq!(receipt["status"],"committed");
+            let c=schema::open_mcp(&path,false).unwrap();
+            assert_eq!(c.query_row("SELECT count(*) FROM decks",[],|r|r.get::<_,i64>(0)).unwrap(),before+1);
+        }
+    }
+
+    #[tokio::test]
+    async fn fresh_apply_busy_is_retryable_only_after_receipt_lookup_and_replay_stays_first() {
+        let (_dir,service,a)=fixture().await;let root=service.metadata.owner();
+        let path=root.collection_path(a.account_id()).unwrap();let bridge=McpService::new(service);
+        let preview=bridge.management(a.clone(),"create_deck".into(),json!({"name":"Generated busy deck"})).await.unwrap();
+        let args=json!({"plan_id":preview["plan_id"],"request_id":"generated-safe-busy"});
+        let lock=schema::open_mcp(&path,true).unwrap();lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let error=bridge.management(a.clone(),"apply_changes".into(),args.clone()).await.unwrap_err();
+        assert_eq!(error.code,"busy");assert_eq!(error.mcp_detail,Some(Detail::SqliteAccessBusy));
+        lock.execute_batch("ROLLBACK").unwrap();
+        let receipt=bridge.management(a.clone(),"apply_changes".into(),args.clone()).await.unwrap();
+        assert_eq!(receipt["status"],"committed");
+        lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+        assert_eq!(bridge.management(a,"apply_changes".into(),args).await.unwrap(),receipt);
+        lock.execute_batch("ROLLBACK").unwrap();
     }
 }
