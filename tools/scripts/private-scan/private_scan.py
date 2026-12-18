@@ -1052,7 +1052,7 @@ PUBLIC_ARTIFACTS = {
     'server/cloudflare/OPERATOR.md':
         '4483976b95b58d974977a4f7071a05079c4749ade9a969923fa9eff557c33761',
     'server/cloudflare/API.md':
-        '45a9b332393c91ca6208501f08c786ed383de24a32ca532e8a16037d225a64b5',
+        '478cf56267d6104d1167913d898757ef9ec4cf162f6e12815e7034c22559617a',
     'server/cloudflare/AGENTS.md':
         '1f2ca793a09573b8754b9b194f370bba2132fcef5c6ae406812dc16c4ba8deb4',
     'tools/cloudflare-provider/verification.md':

@@ -45,14 +45,54 @@ pub(crate) fn permissions(value: &str) -> Result<(bool, bool)> {
 pub(crate) fn scopes(write: bool) -> &'static str { if write { BOTH } else { READ } }
 
 pub(crate) fn granted_scopes(write: bool, manage: bool) -> &'static str {
-    if manage { MANAGE } else { scopes(write) }
+    if write && manage {
+        MANAGE
+    } else {
+        scopes(write)
+    }
 }
 pub(crate) fn access_options(write: bool, manage: bool) -> Vec<&'static str> {
-    if manage { vec!["read", "read_write", "manage"] }
-    else if write { vec!["read", "read_write"] } else { vec!["read"] }
+    if write && manage {
+        vec!["read", "read_write", "manage"]
+    } else if write {
+        vec!["read", "read_write"]
+    } else {
+        vec!["read"]
+    }
 }
 pub(crate) fn access_label(write: bool, manage: bool) -> &'static str {
-    if manage { "manage" } else if write { "read_write" } else { "read" }
+    if write && manage {
+        "manage"
+    } else if write {
+        "read_write"
+    } else {
+        "read"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn management_scopes_and_display_require_write() {
+        for (write, manage, expected_scopes, options, label) in [
+            (false, false, READ, vec!["read"], "read"),
+            (false, true, READ, vec!["read"], "read"),
+            (true, false, BOTH, vec!["read", "read_write"], "read_write"),
+            (
+                true,
+                true,
+                MANAGE,
+                vec!["read", "read_write", "manage"],
+                "manage",
+            ),
+        ] {
+            assert_eq!(granted_scopes(write, manage), expected_scopes);
+            assert_eq!(access_options(write, manage), options);
+            assert_eq!(access_label(write, manage), label);
+        }
+    }
 }
 
 /// URL parsing alone also accepts dot segments, default ports and escaped paths.

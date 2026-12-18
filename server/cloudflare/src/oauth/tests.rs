@@ -554,6 +554,31 @@ fn management_migration_preserves_old_grants_and_refresh_cannot_expand_them() {
 }
 
 #[test]
+fn malformed_management_approval_without_write_cannot_authorize_management() {
+    let c = setup();
+    grant(&c, false);
+    c.execute("INSERT INTO cf_oauth_management VALUES('grant')", [])
+        .unwrap();
+    let digest = hash(&secret(29), "invalid_token").unwrap();
+    c.execute(
+        "INSERT INTO cf_oauth_tokens VALUES(?1,'grant','access',1000000,0)",
+        [&digest],
+    )
+    .unwrap();
+    let a = resolve(&c, &digest, ORIGIN, 1000).unwrap();
+    assert!(recheck(&c, &a, 1000, transport::descriptors::Access::Read).is_ok());
+    for access in [
+        transport::descriptors::Access::Write,
+        transport::descriptors::Access::Manage,
+    ] {
+        assert_eq!(
+            recheck(&c, &a, 1000, access).err().unwrap().code,
+            "insufficient_scope"
+        );
+    }
+}
+
+#[test]
 fn management_authority_rechecks_scope_record_publication_and_revocation() {
     let c = setup();
     grant(&c, true);

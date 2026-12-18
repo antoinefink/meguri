@@ -4,6 +4,8 @@ mod policy;
 mod tokens;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod pruning_tests;
 pub(crate) use policy::{Authorization, READ, granted_scopes, callback, client, direct_file_client, form, required, resource, scopes};
 use super::*;
 use crate::mcp_transport::Access;
@@ -32,6 +34,12 @@ fn prune(c: &Connection) -> Result<()> {
     let t = now();
     c.execute("DELETE FROM oauth_pending WHERE expires_at<=?1", [t])?;
     c.execute("DELETE FROM oauth_codes WHERE expires_at<=?1", [t])?;
+    // Revoked grants retain their history and replay correlations until expiry.
+    // Retire only their approval: revocation has already ended all authority.
+    c.execute(
+        "DELETE FROM oauth_management WHERE grant_id IN (SELECT id FROM oauth_grants WHERE revoked=1)",
+        [],
+    )?;
     c.execute("DELETE FROM oauth_grants WHERE expires_at<=?1", [t])?;
     c.execute("DELETE FROM oauth_tokens WHERE kind='access' AND expires_at<=?1", [t])?;
     Ok(())

@@ -99,10 +99,11 @@ remote data. No external storage service is provisioned.
 
 ## Persistence and internal interface
 
-Metadata schema version 2 installs authority, browser, data, OAuth and operator
-state atomically on empty storage. Version 1, partial and unknown schemas are
-refused. An upgrade requires explicit schema compatibility or a reviewed
-migration. Refusal must never trigger automatic setup repair or data reset.
+Metadata schema version 3 installs authority, browser, data, OAuth and operator
+state atomically on empty storage. Version 2 upgrades atomically to version 3
+through `oauth::upgrade_management`, adding management approval storage without
+expanding existing grants. Version 1, partial and unknown schemas are refused.
+Refusal must never trigger automatic setup repair or data reset.
 
 The host byte ABI carries length-prefixed UTF-8 control fields bounded at
 16 KiB and raw file bodies. Protocol bodies never pass through JavaScript JSON.
