@@ -346,6 +346,7 @@ mod orphan_tests {
                 let c=Connection::open_in_memory().unwrap();
                 super::super::super::super::unicase::register(&c).unwrap();
                 c.execute_batch(include_str!("../../schema.sql")).unwrap();
+                let c=c.unchecked_transaction().unwrap();
                 c.execute("INSERT INTO col VALUES(1,1,1,1,18,0,0,0,'','','','','')",[]).unwrap();
                 let draft=json!({"name":"Generated source","kind":"standard","css":"",
                     "fields":[{"name":"Front"}],"templates":[{"name":"Generated template","front":"{{Front}}","back":"{{Front}}"}]});

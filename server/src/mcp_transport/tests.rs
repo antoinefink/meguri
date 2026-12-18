@@ -2,7 +2,7 @@
 //! Disposable loopback protocol fixtures only; no accounts, credentials or data
 //! from a real installation. These do not establish hosted-client compatibility.
 use super::*;
-#[path = "../../tests/support/mcp_read_fixture.rs"]
+#[path = "mcp_read_fixture.rs"]
 mod generated_reads;
 use std::{collections::BTreeMap, sync::Mutex};
 

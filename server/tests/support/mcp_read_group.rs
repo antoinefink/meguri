@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-#[path = "mcp_read_fixture.rs"]
+#[path = "../../src/mcp_transport/mcp_read_fixture.rs"]
 mod generated;
 
 #[tokio::test]

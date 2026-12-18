@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Worker HTTP dispatch against a private, generated schema-18 database.
 use super::*;
-#[path = "../../../tests/support/mcp_read_fixture.rs"]
+#[path = "../../../src/mcp_transport/mcp_read_fixture.rs"]
 mod generated;
 use std::os::unix::fs::OpenOptionsExt;
 

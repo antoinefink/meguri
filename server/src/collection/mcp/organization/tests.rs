@@ -136,8 +136,8 @@ fn rename_into_existing_descendant_is_refused_and_collision_gets_plus() {
 #[test]
 fn description_preserves_opaque_blobs_and_exact_text_and_equal_edit_is_noop() {
     let f=Fixture::new();f.deck(2,"A",None);
-    let common=vec![8,1,16,1,0xa0,6,7];
-    let kind=vec![10,5,8,1,0xa0,6,9,0xa8,6,11];
+    let common:Vec<u8>=vec![8,1,16,1,0xa0,6,7];
+    let kind:Vec<u8>=vec![10,5,8,1,0xa0,6,9,0xa8,6,11];
     f.c.execute("UPDATE decks SET common=?1,kind=?2 WHERE id=2",params![common,kind]).unwrap();
     let args=json!({"deck_id":"2","description":"  e\u{301}\r\n<div>inert</div>  ","markdown_description":true});
     f.call("update_deck",args.clone()).unwrap();
