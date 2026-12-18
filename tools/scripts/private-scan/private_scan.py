@@ -1084,8 +1084,8 @@ PUBLIC_ARTIFACTS = {
         "c2334b3fbfbc2b626a04ede308de17817333e22aea4b89aef390b0214e9c4859",
     "server/src/backup_storage/AGENTS.md":
         "279645f261b85a1f3431b6315888ea889a489129cfc6d2263bb5a9522734b6e9",
-    # Complete public-file review: docs/process/review-log/2026-12/03/readme-gallery-20261203.md.
-    "README.md": "5a77c1ce66a5841f79be8d51982688c4ec318a248dce3314a2bb58240d231b80",
+    # Complete public-file review: docs/process/review-log/2026-12/18/readme-license.md.
+    "README.md": "763551ee208b111e5cba7e7ba7e66ac977414142a9edfa59e16b04436d8a8c99",
     'app/MeguriUITests/NavigationFeedbackUITests.swift': '1b7aa440e531065224b2cc1545b40c959d864c8785f43c8841ab77651250a3b5',
     "app/Packages/MeguriKit/Sources/AppModel/Collection/BackupTrigger.swift":
         "dde4dd4b82894df3eb270cded5a9abdac5ada95a203dea7c30e7a9e3bbb10859",

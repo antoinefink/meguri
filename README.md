@@ -26,3 +26,11 @@ The main features are:
 
 ### Download
 On the Releases page, you can download the latest version of Meguri for macOS. For iOS and iPadOS, you will have to build it yourself for now (Claude or Codex can do that for you).
+
+### License
+
+Meguri's independently authored code is released under the [MIT License](LICENSE).
+
+Because Anki's core is licensed under the AGPL, I used a clean-room development process to achieve compatibility. The agents writing specifications were kept separate from those implementing them. You can read more about [how the clean room worked](docs/process/provenance.md).
+
+I'm not a lawyer. If your use of Meguri depends on its licensing status, I encourage you to conduct your own assessment.
