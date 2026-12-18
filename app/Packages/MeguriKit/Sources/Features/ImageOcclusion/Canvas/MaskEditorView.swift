@@ -43,10 +43,14 @@ public struct MaskEditorView: View {
     }
 
     public var body: some View {
+        let binding = $occlusions
         Group {
             if let session = suppliedSession ?? retainedSession {
+                // A closure-based binding in the focused/sheet-bearing child
+                // loops on iOS 27.2. Read it here and pass only its value/writer.
                 MaskEditorContent(image: image, imageSize: imageSize, isEditing: isEditing,
-                                  occlusions: $occlusions, session: session, layout: layout,
+                                  occlusions: occlusions, write: { binding.wrappedValue = $0 },
+                                  session: session, layout: layout,
                                   changeImage: changeImage)
                     .id(ObjectIdentifier(session))
             } else {
@@ -65,7 +69,8 @@ private struct MaskEditorContent: View {
     let image: Image
     let imageSize: CGSize
     let isEditing: Bool
-    @Binding var occlusions: String
+    let occlusions: String
+    let write: (String) -> Void
     @Bindable var session: MaskEditorSession
     let layout: MaskEditorLayout
     let changeImage: (() -> Void)?
@@ -129,8 +134,7 @@ private struct MaskEditorContent: View {
         .focusedValue(\.maskEditorCommands, commandContext)
         .onAppear {
             if !session.hasIndependentWriter {
-                let binding = $occlusions
-                session.onWrite = { binding.wrappedValue = $0 }
+                session.onWrite = write
             }
             session.receive(occlusions, isEditing: isEditing)
         }
