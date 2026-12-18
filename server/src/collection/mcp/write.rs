@@ -13,11 +13,11 @@ pub(super) fn config(c: &Connection, key: &str) -> Result<Option<serde_json::Val
         .optional().map_err(sql_error)?;
     Ok(value.flatten().and_then(|b|serde_json::from_slice(&b).ok()))
 }
-fn normalized(c: &Connection, value: &str) -> Result<String> {
+pub(super) fn normalized(c: &Connection, value: &str) -> Result<String> {
     let text: String = value.chars().filter(|c|!c.is_ascii_control() || matches!(*c,'\t'|'\n')).collect();
     Ok(if config(c,"normalize_note_text")?.and_then(|v|v.as_bool()).unwrap_or(true) { text.nfc().collect() } else { text })
 }
-fn patch_fields(c: &Connection, nt: &Notetype, old: Option<&str>, patch: &Fields, references: &[(String, String)]) -> Result<String> {
+pub(super) fn patch_fields(c: &Connection, nt: &Notetype, old: Option<&str>, patch: &Fields, references: &[(String, String)]) -> Result<String> {
     if patch.0.len() > MAX_FIELDS || patch.0.keys().any(|name|!nt.fields.iter().any(|f|f.name == *name)) { return Err(invalid()); }
     let mut values = match old {
         Some(old) => old.split('\u{1f}').map(str::to_owned).collect::<Vec<_>>(),
@@ -81,16 +81,18 @@ fn registry_spelling(c: &Connection, name: &str, pending: &[String]) -> Result<O
     }
     Ok(None)
 }
-fn canonical_tags(c: &Connection, input: &[String]) -> Result<(String,Vec<String>)> {
+pub(super) fn canonical_tags(c: &Connection, input: &[String]) -> Result<(String,Vec<String>)> {
     input::tag_inputs(input)?;
     let mut pending=Vec::new(); let mut tags=Vec::<String>::new();
     for item in input {
         for text in item.split([' ','\u{3000}']).filter(|s|!s.is_empty()) {
-            if tags.len()>=MAX_TAGS { return Err(invalid()); }
             let name=normalize_tag(text);
             if name.len()>1024 { return Err(invalid()); }
             let name=registry_spelling(c,&name,&pending)?.unwrap_or(name);
-            if !tags.iter().any(|t|same(t,&name)) { tags.push(name.clone()); }
+            if !tags.iter().any(|t|same(t,&name)) {
+                if tags.len()>=MAX_TAGS { return Err(too_large()); }
+                tags.push(name.clone());
+            }
             if !pending.iter().any(|t|same(t,&name)) { pending.push(name); }
         }
     }
@@ -98,7 +100,7 @@ fn canonical_tags(c: &Connection, input: &[String]) -> Result<(String,Vec<String
     let text=if tags.is_empty() { String::new() } else { format!(" {} ",tags.join(" ")) };
     Ok((text,pending))
 }
-fn edit_tags(c: &Connection, old: &str, add: Option<&[String]>, remove: Option<&[String]>) -> Result<(String,Vec<String>)> {
+pub(super) fn edit_tags(c: &Connection, old: &str, add: Option<&[String]>, remove: Option<&[String]>) -> Result<(String,Vec<String>)> {
     if add.is_none() && remove.is_none() { return Ok((old.to_owned(),Vec::new())); }
     let names=|items:&[String]| -> Result<Vec<String>> {
         input::tag_inputs(items)?;
@@ -113,13 +115,17 @@ fn edit_tags(c: &Connection, old: &str, add: Option<&[String]>, remove: Option<&
     // command. In particular removing a parent does not remove its children.
     tags.retain(|t|!remove.iter().any(|r|same(t,r)));
     tags.extend(add);
+    let mut seen=std::collections::BTreeSet::new();
+    tags.retain(|tag|seen.insert(UniCase::new(normalize_tag(tag))));
+    if tags.len()>MAX_TAGS { return Err(too_large()); }
     canonical_tags(c,&tags)
 }
-fn register_tags(c: &Connection, tags: &[String], usn: i32) -> Result<()> {
+pub(super) fn register_tags(c: &Connection, tags: &[String], usn: i32) -> Result<usize> {
+    let mut changed=0;
     for tag in tags {
-        c.execute("INSERT INTO tags(tag,usn,collapsed,config) VALUES(?1,?2,1,NULL) ON CONFLICT(tag) DO NOTHING",params![tag,usn]).map_err(sql_error)?;
+        changed+=c.execute("INSERT INTO tags(tag,usn,collapsed,config) VALUES(?1,?2,1,NULL) ON CONFLICT(tag) DO NOTHING",params![tag,usn]).map_err(sql_error)?;
     }
-    Ok(())
+    Ok(changed)
 }
 pub(super) fn allocate(c: &Connection, table: &str, now: i64) -> Result<i64> {
     if now<=0 { return Err(unsupported()); }
@@ -147,7 +153,7 @@ fn guid(mut number: u64) -> String {
     while number>0 { out.push(DIGITS[(number%91) as usize]);number/=91; }
     out.reverse();String::from_utf8(out).expect("ASCII alphabet")
 }
-pub(super) struct Stamps { pub(super) usn: i32, next: i32, millis: i64, seconds: i64 }
+pub(super) struct Stamps { pub(super) usn: i32, next: i32, millis: i64, pub(super) seconds: i64 }
 impl Stamps {
     pub(super) fn read(c: &Connection, now: i64) -> Result<Self> {
         let (usn,old):(i32,i64)=c.query_row("SELECT usn,mod FROM col WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?))).map_err(sql_error)?;
@@ -165,26 +171,35 @@ impl Backend {
     pub(crate) fn create_note_with_media<A: Authority>(&self, path: &Path, a: &A, input: CreateInput,
         runtime: &impl WriteRuntime, references: &[(String, String)], hook: Option<&mut dyn FnMut() -> Result<()>>) -> Result<WriteResult> {
         input::bounded_input(&input)?;
-        let did=input::id(&input.deck_id)?; let mid=input::id(&input.note_type_id)?;
+        input::id(&input.deck_id)?; input::id(&input.note_type_id)?;
         input::tag_inputs(input.tags.as_deref().unwrap_or(&[]))?;
         self.transaction_with_hook(path,a,true,|c| {
-            let d=read::deck(c,did)?.ok_or_else(invalid)?;
-            if !matches!(&d.kind.kind,DeckKind::Normal(_)) { return Err(invalid()); }
-            if c.query_row("SELECT id FROM notetypes WHERE id=?1",[mid],|r|r.get::<_,i64>(0)).optional().map_err(sql_error)?.is_none() { return Err(invalid()); }
-            let nt=notetype(c,mid)?;
-            generation::validate_type(&nt)?;
-            let fields=patch_fields(c,&nt,None,&input.fields,references)?;
-            let (tags,registered)=canonical_tags(c,input.tags.as_deref().unwrap_or(&[]))?;
-            let now=runtime.now_millis()?; let stamps=Stamps::read(c,now)?;
-            let id=allocate(c,"notes",now)?;
-            let derived=super::super::notes::derive_saved_values(&fields,nt.config.sort_field_idx as usize);
-            c.execute("INSERT INTO notes(id,guid,mid,mod,usn,tags,flds,sfld,csum,flags,data) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,0,'')",
-                params![id,guid(runtime.guid_random_u64()?),mid,stamps.seconds,stamps.usn,tags,fields,derived.sort_field,derived.checksum]).map_err(sql_error)?;
-            register_tags(c,&registered,stamps.usn)?;
-            generation::generate(c,id,&nt,&fields,&tags,Some(did),now,stamps.usn,runtime)?;
+            let (result, stamps, _) = self.create_note_in_transaction(c,a.context(),&input,runtime,references)?;
             stamps.save(c)?;
-            self.write_result(c,a.context(),id,&nt)
+            Ok(result)
         }, hook)
+    }
+    /// Caller owns the existing transaction and the single collection stamp save.
+    pub(super) fn create_note_in_transaction(&self, c: &Connection, context: &Context,
+        input: &CreateInput, runtime: &impl WriteRuntime, references: &[(String,String)]) -> Result<(WriteResult,Stamps,usize)> {
+        input::bounded_input(input)?;
+        let did=input::id(&input.deck_id)?; let mid=input::id(&input.note_type_id)?;
+        input::tag_inputs(input.tags.as_deref().unwrap_or(&[]))?;
+        let d=read::deck(c,did)?.ok_or_else(invalid)?;
+        if !matches!(&d.kind.kind,DeckKind::Normal(_)) { return Err(invalid()); }
+        if c.query_row("SELECT id FROM notetypes WHERE id=?1",[mid],|r|r.get::<_,i64>(0)).optional().map_err(sql_error)?.is_none() { return Err(invalid()); }
+        let nt=notetype(c,mid)?;
+        generation::validate_type(&nt)?;
+        let fields=patch_fields(c,&nt,None,&input.fields,references)?;
+        let (tags,registered)=canonical_tags(c,input.tags.as_deref().unwrap_or(&[]))?;
+        let now=runtime.now_millis()?; let stamps=Stamps::read(c,now)?;
+        let id=allocate(c,"notes",now)?;
+        let derived=super::super::notes::derive_saved_values(&fields,nt.config.sort_field_idx as usize);
+        c.execute("INSERT INTO notes(id,guid,mid,mod,usn,tags,flds,sfld,csum,flags,data) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,0,'')",
+            params![id,guid(runtime.guid_random_u64()?),mid,stamps.seconds,stamps.usn,tags,fields,derived.sort_field,derived.checksum]).map_err(sql_error)?;
+        let registered=register_tags(c,&registered,stamps.usn)?;
+        generation::generate(c,id,&nt,&fields,&tags,Some(did),now,stamps.usn,runtime)?;
+        Ok((self.write_result(c,context,id,&nt)?,stamps,registered))
     }
     pub fn edit_note<A: Authority>(&self, path: &Path, a: &A, input: EditInput, runtime: &impl WriteRuntime) -> Result<WriteResult> {
         self.edit_note_with_media(path, a, input, runtime, &[], None)
@@ -192,25 +207,34 @@ impl Backend {
     pub(crate) fn edit_note_with_media<A: Authority>(&self, path: &Path, a: &A, input: EditInput,
         runtime: &impl WriteRuntime, references: &[(String, String)], hook: Option<&mut dyn FnMut() -> Result<()>>) -> Result<WriteResult> {
         input::bounded_input(&input)?;
-        let id=input::id(&input.note_id)?;
+        input::id(&input.note_id)?;
         if input.revision.len()>128 || (input.fields.is_none() && input.add_tags.is_none() && input.remove_tags.is_none() && references.is_empty()) { return Err(invalid()); }
         self.transaction_with_hook(path,a,true,|c| {
-            let note=stored_note(c,id)?.ok_or_else(||Error::new("not_found"))?;
-            let nt=notetype(c,note.mid)?;
-            let current=self.revision(a.context(),&revision_state(note.state.clone(),&nt))?;
-            if !crypto::same_digest(current.as_bytes(),input.revision.as_bytes()) { return Err(conflict()); }
-            let fields=patch_fields(c,&nt,Some(&note.fields),input.fields.as_ref().unwrap_or(&Fields::default()),references)?;
-            let (tags,registered)=edit_tags(c,&note.tags,input.add_tags.as_deref(),input.remove_tags.as_deref())?;
-            if fields==note.fields && tags==note.tags { return Ok(WriteResult { note_id:id.to_string(),revision:current }); }
-            generation::validate_type(&nt)?;
-            let now=runtime.now_millis()?; let stamps=Stamps::read(c,now)?;
-            let derived=super::super::notes::derive_saved_values(&fields,nt.config.sort_field_idx as usize);
-            c.execute("UPDATE notes SET flds=?1,tags=?2,sfld=?3,csum=?4,mod=?5,usn=?6 WHERE id=?7",params![fields,tags,derived.sort_field,derived.checksum,stamps.seconds,stamps.usn,id]).map_err(sql_error)?;
-            register_tags(c,&registered,stamps.usn)?;
-            generation::generate(c,id,&nt,&fields,&tags,None,now,stamps.usn,runtime)?;
-            stamps.save(c)?;
-            self.write_result(c,a.context(),id,&nt)
+            let (result, stamps, _) = self.edit_note_in_transaction(c,a.context(),&input,runtime,references)?;
+            if let Some(stamps) = stamps { stamps.save(c)?; }
+            Ok(result)
         }, hook)
+    }
+    /// Returns no stamps for a validated no-op. Existing cards stay untouched.
+    pub(super) fn edit_note_in_transaction(&self, c: &Connection, context: &Context,
+        input: &EditInput, runtime: &impl WriteRuntime, references: &[(String,String)]) -> Result<(WriteResult,Option<Stamps>,usize)> {
+        input::bounded_input(input)?;
+        let id=input::id(&input.note_id)?;
+        if input.revision.len()>128 || (input.fields.is_none() && input.add_tags.is_none() && input.remove_tags.is_none() && references.is_empty()) { return Err(invalid()); }
+        let note=stored_note(c,id)?.ok_or_else(||Error::new("not_found"))?;
+        let nt=notetype(c,note.mid)?;
+        let current=self.revision(context,&revision_state(note.state.clone(),&nt))?;
+        if !crypto::same_digest(current.as_bytes(),input.revision.as_bytes()) { return Err(conflict()); }
+        let fields=patch_fields(c,&nt,Some(&note.fields),input.fields.as_ref().unwrap_or(&Fields::default()),references)?;
+        let (tags,registered)=edit_tags(c,&note.tags,input.add_tags.as_deref(),input.remove_tags.as_deref())?;
+        if fields==note.fields && tags==note.tags { return Ok((WriteResult { note_id:id.to_string(),revision:current },None,0)); }
+        generation::validate_type(&nt)?;
+        let now=runtime.now_millis()?; let stamps=Stamps::read(c,now)?;
+        let derived=super::super::notes::derive_saved_values(&fields,nt.config.sort_field_idx as usize);
+        c.execute("UPDATE notes SET flds=?1,tags=?2,sfld=?3,csum=?4,mod=?5,usn=?6 WHERE id=?7",params![fields,tags,derived.sort_field,derived.checksum,stamps.seconds,stamps.usn,id]).map_err(sql_error)?;
+        let registered=register_tags(c,&registered,stamps.usn)?;
+        generation::generate(c,id,&nt,&fields,&tags,None,now,stamps.usn,runtime)?;
+        Ok((self.write_result(c,context,id,&nt)?,Some(stamps),registered))
     }
     fn write_result(&self, c: &Connection, context: &Context, id: i64, nt: &Notetype) -> Result<WriteResult> {
         let note=stored_note(c,id)?.ok_or_else(unsupported)?;

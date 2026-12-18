@@ -222,7 +222,7 @@ fn card(c:&Connection, id:i64) -> Result<Card> {
     c.query_row("SELECT id,nid,did,ord FROM cards WHERE id=?1",[id],|r|Ok(Card {id:r.get(0)?,nid:r.get(1)?,did:r.get(2)?,ord:r.get(3)?}))
         .optional().map_err(sql_error)?.ok_or_else(||Error::new("not_found"))
 }
-fn siblings(c:&Connection, id:i64) -> Result<Vec<String>> {
+pub(super) fn siblings(c:&Connection, id:i64) -> Result<Vec<String>> {
     // Qualify the index before using it, as in the shared note transactions.
     drop(generation::prepare_siblings(c)?);
     let mut q=c.prepare("SELECT id FROM cards INDEXED BY ix_cards_nid WHERE nid=?1 ORDER BY id LIMIT 2049").map_err(sql_error)?;
@@ -294,6 +294,13 @@ pub(crate) struct Catalog { decks:Vec<CatalogDeck>, note_types:Vec<CatalogType>,
 struct CatalogDeck { deck_id:String, name:String, filtered:bool, #[serde(skip_serializing_if="Option::is_none")] unavailable:Option<String> }
 #[derive(Serialize)]
 struct CatalogType { note_type_id:String, name:String, field_names:Vec<String>, #[serde(skip_serializing_if="Option::is_none")] unavailable:Option<String> }
+
+// Local deletions publish a fresh tombstone even after an ID was reinserted.
+// Incoming native-sync graves keep their separate same-round merge semantics.
+pub(super) fn record_local_grave(c: &Connection, oid: i64, kind: i64, usn: i32) -> Result<()> {
+    c.execute("INSERT INTO graves(oid,type,usn) VALUES(?1,?2,?3) ON CONFLICT(oid,type) DO UPDATE SET usn=excluded.usn",params![oid,kind,usn]).map_err(sql_error)?;
+    Ok(())
+}
 
 impl Backend {
     pub(crate) fn browse_catalog<A:Authority>(&self,path:&Path,a:&A,input:CatalogInput) -> Result<Catalog> {
@@ -434,7 +441,7 @@ impl Backend {
             let stamps=write::Stamps::read(c,runtime.now_millis()?)?;
             for item in ids.iter().map(|s|input::id(s).map(|id|(id,0))).chain(std::iter::once(Ok((id,1)))) {
                 let (oid,kind)=item?;
-                c.execute("INSERT INTO graves(oid,type,usn) VALUES(?1,?2,?3) ON CONFLICT(oid,type) DO UPDATE SET usn=excluded.usn",params![oid,kind,stamps.usn]).map_err(sql_error)?;
+                record_local_grave(c,oid,kind,stamps.usn)?;
             }
             c.execute("DELETE FROM cards WHERE nid=?1",[id]).map_err(sql_error)?;
             c.execute("DELETE FROM notes WHERE id=?1",[id]).map_err(sql_error)?;
