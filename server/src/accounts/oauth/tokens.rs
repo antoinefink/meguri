@@ -89,7 +89,7 @@ impl Service {
     async fn oauth_exchange(&self, p: BTreeMap<String,String>) -> Result<TokenResponse> {
         let hash = secret_hash(required(&p,"code")?,"invalid_grant")?;
         let client_id = required(&p,"client_id")?.to_owned();
-        client(&client_id)?;
+        self.oauth_client(&client_id)?;
         let resource = resource(self.config.origin(),required(&p,"resource")?)?;
         let challenge = policy::verifier(required(&p,"code_verifier")?)?;
         let redirect = p.get("redirect_uri").cloned();

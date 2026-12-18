@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: MIT
+//! Operator identities are immutable historical records. The active allowlist
+//! is a startup-only snapshot, never recovered from the metadata history.
+use super::*;
+use crate::config::OperatorClient;
+
+fn builtin(id: &str) -> Option<OperatorClient> {
+    client(id).ok().map(|c| OperatorClient { id:c.id.into(), redirect:c.redirect.into(), name:c.name.into() })
+}
+fn has_history(c: &Connection) -> Result<bool> {
+    Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='oauth_operator_clients')", [], |r| r.get(0))?)
+}
+pub(super) fn stored_client(c: &Connection, id: &str) -> Result<OperatorClient> {
+    if let Some(record) = builtin(id) { return Ok(record); }
+    if !has_history(c)? { return Err(Error::new("invalid_client")); }
+    c.query_row("SELECT id,redirect,name FROM oauth_operator_clients WHERE id=?1", [id], |r| {
+        Ok(OperatorClient { id:r.get(0)?, redirect:r.get(1)?, name:r.get(2)? })
+    }).optional()?.ok_or(Error::new("invalid_client"))
+}
+pub(super) fn validate_history(c: &Connection) -> Result<()> {
+    if !has_history(c)? { return Ok(()); }
+    let mut q = c.prepare("SELECT id,redirect,name FROM oauth_operator_clients")?;
+    let records = q.query_map([], |r| Ok(OperatorClient { id:r.get(0)?, redirect:r.get(1)?, name:r.get(2)? }))?;
+    for (count, record) in records.enumerate() {
+        if count >= crate::config::operator_clients::MAX_HISTORY
+            || record?.validate().is_err() { return Err(Error::new("storage_unavailable")); }
+    }
+    Ok(())
+}
+impl Service {
+    /// External IDs select only the immutable built-ins or this process's
+    /// explicitly configured allowlist. History is never admission authority.
+    pub(crate) fn oauth_client(&self, id: &str) -> Result<OperatorClient> {
+        builtin(id).or_else(|| self.oauth_clients.iter().find(|c| c.id == id).cloned())
+            .ok_or(Error::new("invalid_client"))
+    }
+    pub(crate) fn oauth_authorization(&self, p: &std::collections::BTreeMap<String,String>) -> Result<Authorization> {
+        let c = self.oauth_client(required(p,"client_id")?)?;
+        Authorization::parse_registered(self.config.origin(), p, &c.id, &c.redirect)
+    }
+    /// Exclusive startup ownership, before any request can run. Invalidate all
+    /// operator authority even for unchanged configuration or restored state.
+    /// Existing derived handles also require these grants and do not survive a
+    /// process restart. No live publication barrier is needed before serving.
+    pub(crate) async fn oauth_start_clients(&self) -> Result<()> {
+        let configured = self.oauth_clients.clone();
+        self.metadata.run(move |c| {
+            let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            tx.execute_batch("CREATE TABLE IF NOT EXISTS oauth_operator_clients (
+                id TEXT PRIMARY KEY NOT NULL, redirect TEXT NOT NULL, name TEXT NOT NULL
+            )")?;
+            validate_history(&tx)?;
+            for record in configured.iter() {
+                match stored_client(&tx, &record.id) {
+                    Ok(old) if &old != record => return Err(Error::field("mcp_clients")),
+                    Ok(_) => {},
+                    Err(e) if e.code == "invalid_client" => {
+                        room(&tx, "oauth_operator_clients", crate::config::operator_clients::MAX_HISTORY as i64, 1)?;
+                        tx.execute("INSERT INTO oauth_operator_clients(id,redirect,name) VALUES(?1,?2,?3)",
+                            params![record.id, record.redirect, record.name])?;
+                    },
+                    Err(e) => return Err(e),
+                }
+            }
+            // Built-in identities are deliberately unchanged. Every other
+            // record must already have passed the historical identity checks.
+            let first = "https://chatgpt.com/oauth/client.json";
+            let second = "https://claude.ai/oauth/mcp-oauth-client-metadata";
+            tx.execute("UPDATE oauth_grants SET revoked=1 WHERE client<>?1 AND client<>?2", params![first,second])?;
+            for table in ["oauth_pending", "oauth_codes"] {
+                let mut q = tx.prepare(&format!("SELECT hash,request FROM {table}"))?;
+                let mut rows = q.query([])?;
+                let mut retire = Vec::new();
+                while let Some(row) = rows.next()? {
+                    let json: String = row.get(1)?;
+                    let request: Authorization = serde_json::from_str(&json).map_err(|_| Error::new("storage_unavailable"))?;
+                    if client(&request.client).is_err() { retire.push(row.get::<_,Vec<u8>>(0)?); }
+                }
+                drop(rows); drop(q);
+                for hash in retire { tx.execute(&format!("DELETE FROM {table} WHERE hash=?1"), [hash])?; }
+            }
+            tx.commit()?;
+            Ok(())
+        }).await
+    }
+}

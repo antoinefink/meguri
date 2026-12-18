@@ -2,6 +2,7 @@
 //! Collection OAuth authority; no collection operations or native credentials.
 mod policy;
 mod tokens;
+mod clients;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -51,11 +52,11 @@ fn room(c: &Connection, table: &'static str, limit: i64, additional: i64) -> Res
     Ok(())
 }
 #[derive(Serialize)]
-pub(crate) struct ConsentPreview { client_name: &'static str }
+pub(crate) struct ConsentPreview { client_name: String }
 #[derive(Serialize)]
 pub(crate) struct Consent {
     username: String,
-    client_name: &'static str,
+    client_name: String,
     redirect_host: String,
     access_options: Vec<&'static str>,
 }
@@ -77,7 +78,7 @@ pub(crate) struct DecisionRequest {
 #[derive(Serialize)]
 pub(crate) struct GrantSummary {
     id: String,
-    client_name: &'static str,
+    client_name: String,
     access: &'static str,
     created_at: String,
 }
@@ -116,11 +117,14 @@ impl Service {
                 params![hash.as_slice(),now()], |r| r.get(0))
                 .optional()?.ok_or(Error::new("capability_invalid"))?;
             let request: Authorization = serde_json::from_str(&json).map_err(|_| Error::new("storage_unavailable"))?;
-            let identity = client(&request.client).map_err(|_| Error::new("capability_invalid"))?;
+            let identity = clients::stored_client(&tx, &request.client).map_err(|_| Error::new("capability_invalid"))?;
+            if identity.redirect != request.redirect { return Err(Error::new("capability_invalid")); }
             Ok(ConsentPreview { client_name: identity.name })
         }).await
     }
     pub(crate) async fn oauth_begin(&self, request: Authorization) -> Result<String> {
+        let identity = self.oauth_client(&request.client)?;
+        if identity.redirect != request.redirect { return Err(Error::new("invalid_request")); }
         let handle = crypto::random_token()?;
         let hash = crypto::bearer(&handle)?;
         let json = serde_json::to_string(&request).map_err(|_| Error::new("internal_error"))?;
@@ -144,9 +148,9 @@ impl Service {
             tx.execute("UPDATE oauth_pending SET session=?2,account_id=?3,generation=?4 WHERE hash=?1 AND session IS NULL AND expires_at>?5",
                 params![hash.as_slice(),authority.hash.as_slice(),account.identity.id,account.generation,now()])?;
             let request = pending(&tx,&hash,&authority)?;
-            let client = client(&request.client)?;
+            let client = clients::stored_client(&tx, &request.client)?;
             let result = Consent { username:account.identity.username,client_name:client.name,
-                redirect_host:url::Url::parse(client.redirect).expect("reviewed URI").host_str().expect("reviewed host").into(),
+                redirect_host:url::Url::parse(&client.redirect).expect("reviewed URI").host_str().expect("reviewed host").into(),
                 access_options:policy::access_options(request.write, request.manage) };
             tx.commit()?;
             Ok(result)
@@ -193,7 +197,7 @@ impl Service {
             let mut grants = Vec::new();
             while let Some(row) = rows.next()? {
                 let client_id: String = row.get(1)?;
-                grants.push(GrantSummary { id:row.get(0)?,client_name:client(&client_id)?.name,
+                grants.push(GrantSummary { id:row.get(0)?,client_name:clients::stored_client(&tx, &client_id)?.name,
                     access:policy::access_label(row.get(2)?,row.get(4)?),created_at:timestamp(row.get(3)?)? });
             }
             Ok(GrantList { account_id:account.identity.id,grants })
@@ -336,13 +340,14 @@ pub(crate) fn revoke_account(c: &Connection, id: &str) -> Result<()> {
 /// Fail closed on unsupported restored records before serving or migration.
 pub(crate) fn validate(c: &Connection) -> Result<()> {
     let bad = || Error::new("storage_unavailable");
+    clients::validate_history(c)?;
     for table in ["oauth_pending","oauth_codes"] {
         let mut q = c.prepare(&format!("SELECT request FROM {table}"))?;
         let mut rows = q.query([])?;
         while let Some(row) = rows.next()? {
             let json: String = row.get(0)?;
             let request: Authorization = serde_json::from_str(&json).map_err(|_| bad())?;
-            let identity = client(&request.client).map_err(|_| bad())?;
+            let identity = clients::stored_client(c, &request.client).map_err(|_| bad())?;
             let url = url::Url::parse(&request.resource).map_err(|_| bad())?;
             if identity.redirect != request.redirect || resource(&url.origin().ascii_serialization(),&request.resource).is_err()
                 || (request.manage && !request.write) || policy::challenge(&request.challenge).is_err() { return Err(bad()); }
@@ -360,7 +365,7 @@ pub(crate) fn validate(c: &Connection) -> Result<()> {
         let identity: String = row.get(1)?;
         let target: String = row.get(2)?;
         let url = url::Url::parse(&target).map_err(|_| bad())?;
-        if crypto::bearer(&id).is_err() || client(&identity).is_err()
+        if crypto::bearer(&id).is_err() || clients::stored_client(c, &identity).is_err()
             || resource(&url.origin().ascii_serialization(),&target).is_err() { return Err(bad()); }
     }
     if c.prepare("SELECT 1 FROM oauth_grants g JOIN accounts a ON a.id=g.account_id WHERE g.generation>a.generation OR (g.revoked=0 AND (g.generation<>a.generation OR a.enabled<>1 OR a.provisioning_state<>'ready'))")?.exists([])? {

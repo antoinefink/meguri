@@ -143,6 +143,61 @@ manage scopes. Management consent covers implemented management actions only;
 review, new media management and backup management approvals are not enabled.
 Existing write grants never acquire management permission on upgrade or refresh.
 
+### Optional native operator MCP clients
+
+Additional OAuth clients are disabled by default. The native executable's `serve`
+command accepts `MEGURI_SYNC_MCP_CLIENTS` as inline JSON, not a filename or URL.
+Unset the variable to disable additional clients. Administrative commands ignore
+it. Container/Worker configuration and deployment are not wired to this option;
+the two built-in client records remain fixed. No HTTP or MCP operation registers,
+edits or enables a client. Do not put credentials in this configuration.
+
+The JSON object requires exactly `reviewed` (boolean `true`) and `clients` (one
+to eight records). Each record requires exactly three strings: `id` (published
+client ID), `redirect` (one exact callback), and `name` (consent display name).
+Review all three against the client's publisher information before setting
+`reviewed`; the server does no metadata lookup or URL fetch. No additional client
+has hosted compatibility credit from the synthetic tests. Validate its negotiated
+MCP revision and real code/refresh flow in a disposable account before rollout.
+Enable only individually reviewed clients, with read consent first.
+
+IDs and callbacks must be canonical ASCII HTTPS DNS URLs, at most 2,048 bytes,
+with no explicit port, userinfo, query, fragment, wildcard, percent escape or URL
+normalization. Paths use letters, digits, `/`, `-`, `.`, `_` and `~` only. Names
+are trimmed, nonempty ASCII letters/digits/spaces plus `-`, `.` and `_`, at most
+80 bytes. Duplicate IDs, callbacks, cross-collisions between those fields and
+case-insensitive duplicate names are refused. Built-in hosts and consent names
+are reserved. Unknown/duplicate JSON fields, wrong types, an empty value and
+configuration over 40 KiB fail closed. Configuration errors report only
+`validation_failed field=mcp_clients`; values are never included in diagnostics.
+
+The active allowlist is fixed when the service opens. An ID's first callback and
+name are retained as immutable metadata history, outside collection files; an
+attempt to change either under that ID refuses startup. Callback/name rotation
+requires a fresh client ID and a stopped-service configuration change. To retire
+a client, stop the service, remove its record (or unset the variable), then start
+again. Do not edit the database or prune registration history. History is capped
+at 256 identities; exhaustion refuses new identities rather than forgetting old
+bindings. Retired history never enables admission.
+
+Every service startup revokes **all additional-client grants**, including when
+the allowlist is unchanged. Before serving, it also removes their pending
+requests and codes. Access/refresh credentials and derived handles cannot regain
+authority after restart, restored metadata or exact re-registration; the user
+must consent again. Historical registrations and revoked grant records remain
+subject to normal credential retention. This intentionally conservative policy
+does not revoke built-in client connections. Restored metadata is validated
+before admission; history cannot override the explicit active configuration.
+Ordinary browser connection listing and revocation support these clients.
+
+Additional clients are public clients using the existing S256 code and rotating
+refresh flow, exact resource/redirect bindings and explicit consent scopes. They
+never receive the built-in ChatGPT direct-file acquisition capability. Existing
+scoped staged uploads remain available. No client secret, direct file URL,
+filesystem path or dynamic registration capability is added. A pre-option binary
+cannot validate records for additional clients: do not downgrade a volume with
+this history to such a binary or remove history to force a downgrade.
+
 Pre-management binaries can read newly written read/write pending requests and
 codes: the false `manage` member is omitted. Management requests/codes contain
 `manage: true`, and grants retain a separate management approval row. Do not

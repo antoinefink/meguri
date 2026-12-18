@@ -2,6 +2,7 @@
 use super::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+mod operator_clients;
 
 const ORIGIN: &str = "https://oauth.example.test";
 const CLIENT: &str = "https://chatgpt.com/oauth/client.json";
@@ -27,11 +28,14 @@ fn refresh_request(token: &str) -> BTreeMap<String,String> {
 struct Fixture { _temp: tempfile::TempDir, s: Arc<Service>, a: BrowserAuthority, session: String }
 impl Fixture {
     async fn new() -> Self {
+        Self::configured(Config::new(ORIGIN,"127.0.0.1:0".parse().unwrap()).unwrap()).await
+    }
+    async fn configured(config: Config) -> Self {
         let temp=tempfile::tempdir().unwrap();
         let mut root=DataRoot::acquire(&temp.path().join("owner"),true).unwrap();
         root.init().unwrap();
         let setup=std::fs::read_to_string(root.setup_file()).unwrap().trim().to_owned();
-        let s=Service::open(root,Config::new(ORIGIN,"127.0.0.1:0".parse().unwrap()).unwrap()).await.unwrap();
+        let s=Service::open(root,config).await.unwrap();
         let ip="127.0.0.1".parse().unwrap();
         s.claim(ip,"setup",setup,"generated.admin","generated password for oauth".into()).await.unwrap();
         let (_,session)=s.browser_login(ip,"generated.admin","generated password for oauth".into()).await.unwrap();

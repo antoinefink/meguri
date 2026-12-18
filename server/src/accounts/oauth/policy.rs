@@ -186,13 +186,17 @@ pub(crate) struct Authorization {
 impl Authorization {
     pub fn parse(origin: &str, p: &BTreeMap<String,String>) -> Result<Self> {
         let c = client(required(p,"client_id")?)?;
-        if required(p,"redirect_uri")? != c.redirect { return Err(Error::new("invalid_request")); }
+        Self::parse_registered(origin, p, c.id, c.redirect)
+    }
+    pub(crate) fn parse_registered(origin: &str, p: &BTreeMap<String,String>, id: &str, redirect: &str) -> Result<Self> {
+        if required(p,"client_id")? != id { return Err(Error::new("invalid_client")); }
+        if required(p,"redirect_uri")? != redirect { return Err(Error::new("invalid_request")); }
         if required(p,"response_type")? != "code" { return Err(Error::new("unsupported_response_type")); }
         if required(p,"code_challenge_method")? != "S256" { return Err(Error::new("invalid_request")); }
         let challenge_value = required(p,"code_challenge")?;
         challenge(challenge_value)?;
         let (write, manage) = permissions(p.get("scope").map_or(READ, String::as_str))?;
-        Ok(Self { client:c.id.into(), redirect:c.redirect.into(), resource:resource(origin,required(p,"resource")?)?,
+        Ok(Self { client:id.into(), redirect:redirect.into(), resource:resource(origin,required(p,"resource")?)?,
             write, manage, challenge:challenge_value.into(), state:p.get("state").cloned() })
     }
     pub fn callback(&self, origin: &str, key: &str, value: &str) -> String {

@@ -5,7 +5,11 @@ use std::{io::Write, net::SocketAddr, path::PathBuf};
 #[tokio::main]
 async fn main() {
     if let Err(error) = run().await {
-        let field = if error.field == Some("log_level") { " field=log_level" } else { "" };
+        let field = match error.field {
+            Some("log_level") => " field=log_level",
+            Some("mcp_clients") => " field=mcp_clients",
+            _ => "",
+        };
         let _ = writeln!(std::io::stderr().lock(), "meguri-sync-server: {}{field}", error.code);
         std::process::exit(1);
     }
@@ -29,6 +33,11 @@ async fn run() -> Result<()> {
     };
     let mut config = Config::new(&args[2], listen)?;
     if command == "serve" {
+        config = match std::env::var("MEGURI_SYNC_MCP_CLIENTS") {
+            Ok(value) => config.with_operator_clients(&value)?,
+            Err(std::env::VarError::NotPresent) => config,
+            Err(std::env::VarError::NotUnicode(_)) => return Err(Error::field("mcp_clients")),
+        };
         config.log_level = match std::env::var("MEGURI_SYNC_LOG_LEVEL") {
             Ok(value) => meguri_sync_server::config::LogLevel::parse(&value)?,
             Err(std::env::VarError::NotPresent) => meguri_sync_server::config::LogLevel::Off,
