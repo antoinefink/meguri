@@ -19,7 +19,8 @@ fn real_inspection_orders_siblings_keeps_template_text_inert_and_binds_revisions
     let home=call(&f,"search_cards",json!({"home_deck_id":"1","template_ordinal":1,"tag":"canonical::child","flag":5})).unwrap();
     assert_eq!(home["cards"].as_array().unwrap().len(),1);assert_eq!(home["cards"][0]["card_id"],ids[1].to_string());
     let before=call(&f,"get_note_type",json!({"note_type_id":"10"})).unwrap();
-    let config=ProtoBlob::new(TemplateConfig {q_format:"<script>opaque()</script>{{Front}}".into(),a_format:"{{Back}}".into(),..Default::default()}).to_bytes().into_owned();
+    let mut template=TemplateConfig::default();template.q_format="<script>opaque()</script>{{Front}}".into();template.a_format="{{Back}}".into();
+    let config=ProtoBlob::new(template).to_bytes().into_owned();
     f.db.execute("UPDATE templates SET config=?1 WHERE ntid=10 AND ord=0",[config]).unwrap();
     let after=call(&f,"get_note_type",json!({"note_type_id":"10"})).unwrap();
     assert_ne!(before["revision"],after["revision"]);assert_eq!(after["templates"][0]["front"],"<script>opaque()</script>{{Front}}");
@@ -128,7 +129,8 @@ fn preset_usage_accepts_more_than_two_hundred_small_decks_but_shares_byte_budget
     f.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(2) UNION ALL SELECT id+1 FROM n WHERE id<251)
         INSERT INTO decks SELECT n.id,'Generated '||n.id,mtime_secs,usn,common,kind FROM n CROSS JOIN decks WHERE decks.id=1").unwrap();
     assert_eq!(call(&f,"list_presets",json!({})).unwrap()["presets"][0]["deck_count"],251);
-    let kind=ProtoBlob::new(DeckKindMessage::new(DeckKind::Normal(NormalDeck {config_id:1,description:"x".repeat(400_000),..Default::default()}))).to_bytes().into_owned();
+    let mut normal=NormalDeck::default();normal.config_id=1;normal.description="x".repeat(400_000);
+    let kind=ProtoBlob::new(DeckKindMessage::new(DeckKind::Normal(normal))).to_bytes().into_owned();
     f.db.execute("UPDATE decks SET kind=?1 WHERE id<8",[kind]).unwrap();
     assert_eq!(call(&f,"list_presets",json!({})).unwrap_err().code,"result_too_large");
 }
@@ -149,7 +151,8 @@ fn non_finite_unbounded_settings_are_refused_and_clamped_sources_are_explicit() 
     let values=call(&f,"get_deck_options",json!({"deck_id":"1"})).unwrap()["values"].clone();
     assert_eq!(values["initial_ease"]["value"],2.5);assert_eq!(values["initial_ease"]["source"],"default");
     assert_eq!(values["review_order"]["value"],0);assert_eq!(values["review_order"]["source"],"default");
-    let kind=ProtoBlob::new(DeckKindMessage::new(DeckKind::Normal(NormalDeck {config_id:1,desired_retention:Some(f32::INFINITY),..Default::default()}))).to_bytes().into_owned();
+    let mut normal=NormalDeck::default();normal.config_id=1;normal.desired_retention=Some(f32::INFINITY);
+    let kind=ProtoBlob::new(DeckKindMessage::new(DeckKind::Normal(normal))).to_bytes().into_owned();
     f.db.execute("UPDATE decks SET kind=?1",[kind]).unwrap();
     assert_eq!(call(&f,"get_deck_options",json!({"deck_id":"1"})).unwrap_err().code,"unsupported_collection");
 }
@@ -176,7 +179,7 @@ fn scheduling_preferences_use_blob_shapes_clock_ranges_and_full_config_cap() {
 fn deck_option_fallback_reports_distinct_editor_and_scheduling_defaults() {
     let f=Fixture::new();let mut p=DeckConfigMessage::builtin_defaults();p.initial_ease=3.0;
     f.db.execute("UPDATE deck_config SET config=?1",[ProtoBlob::new(p).to_bytes().into_owned()]).unwrap();
-    let normal=NormalDeck {config_id:999,..Default::default()};
+    let mut normal=NormalDeck::default();normal.config_id=999;
     f.db.execute("UPDATE decks SET kind=?1",[ProtoBlob::new(DeckKindMessage::new(DeckKind::Normal(normal))).to_bytes().into_owned()]).unwrap();
     let fallback=call(&f,"get_deck_options",json!({"deck_id":"1"})).unwrap();
     assert_eq!(fallback["effective_preset_id"],"1");assert_eq!(fallback["values"]["initial_ease"]["source"],"fallback_preset");
@@ -200,7 +203,8 @@ fn card_storage_tolerances_preserve_raw_revision_and_filtered_units() {
     let second=call(&f,"get_cards",json!({"card_ids":["1000"]})).unwrap()["cards"][0].clone();
     assert_ne!(first["revision"],second["revision"]);assert_eq!(second["due"]["unit"],"filtered_position");
     assert_eq!(second["original_due"],json!({"value":120,"unit":"collection_day"}));
-    let template=ProtoBlob::new(TemplateConfig {target_deck_id:-5,..Default::default()}).to_bytes().into_owned();
+    let mut config=TemplateConfig::default();config.target_deck_id=-5;
+    let template=ProtoBlob::new(config).to_bytes().into_owned();
     f.db.execute("UPDATE templates SET config=?1 WHERE ord=0",[template]).unwrap();
     assert!(call(&f,"get_note_type",json!({"note_type_id":"10"})).unwrap()["templates"][0]["options"]["target_deck_id"].is_null());
 }
@@ -225,7 +229,8 @@ fn cheap_card_filters_skip_unneeded_layouts_and_normalized_defaults_keep_cursors
 #[test]
 fn work_stop_is_incomplete_but_full_pages_and_result_fit_stops_are_not() {
     let f=Fixture::new();f.create("generated",vec![],1000).unwrap();
-    let config=ProtoBlob::new(NotetypeConfig {css:"x".repeat(120_000),..Default::default()}).to_bytes().into_owned();
+    let mut nt=NotetypeConfig::default();nt.css="x".repeat(120_000);
+    let config=ProtoBlob::new(nt).to_bytes().into_owned();
     f.db.execute("UPDATE notetypes SET config=?1",[config]).unwrap();
     f.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(1001) UNION ALL SELECT id+1 FROM n WHERE id<1049)
         INSERT INTO cards SELECT n.id,c.nid,c.did,c.ord,c.mod,c.usn,c.type,c.queue,c.due,c.ivl,c.factor,c.reps,c.lapses,c.left,c.odue,c.odid,c.flags,c.data FROM n CROSS JOIN cards c WHERE c.id=1000").unwrap();
@@ -268,7 +273,8 @@ fn proposal_missing_types_blob_config_and_batch_duplicate_work_are_checked() {
 fn duplicate_name_paging_caches_large_layouts_and_object_reads_ignore_extra_columns() {
     let f=Fixture::new();
     for id in 1000..1020 {f.create(if id<1010 {"a"}else{"b"},vec![],id).unwrap();}
-    let config=ProtoBlob::new(NotetypeConfig {css:"x".repeat(150_000),..Default::default()}).to_bytes().into_owned();
+    let mut nt=NotetypeConfig::default();nt.css="x".repeat(150_000);
+    let config=ProtoBlob::new(nt).to_bytes().into_owned();
     f.db.execute("UPDATE notetypes SET config=?1",[config]).unwrap();
     let first=call(&f,"find_duplicates",json!({"field":"Front","limit":1})).unwrap();
     let second=call(&f,"find_duplicates",json!({"field":"Front","limit":1,"cursor":first["next_cursor"]})).unwrap();

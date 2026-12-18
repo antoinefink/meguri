@@ -12,18 +12,20 @@ pub const EXPECTED_TOOLS:&[&str]=&[
 pub fn populate(db:&Connection) {
     use meguri_model::proto::{ProtoBlob,deck::{DeckCommon,DeckKind,DeckKindMessage,NormalDeck,FilteredDeck},
         deck_config::DeckConfigMessage,notetype::{NotetypeConfig,FieldConfig,TemplateConfig}};
-    for (id,name,kind) in [(1,"Generated",DeckKind::Normal(NormalDeck {config_id:1,..Default::default()})),
-        (2,"Generated\u{1f}Child",DeckKind::Normal(NormalDeck {config_id:1,description:"<b>inert deck text</b>".into(),..Default::default()})),
+    let mut normal=NormalDeck::default();normal.config_id=1;
+    let mut child=NormalDeck::default();child.config_id=1;child.description="<b>inert deck text</b>".into();
+    for (id,name,kind) in [(1,"Generated",DeckKind::Normal(normal)),
+        (2,"Generated\u{1f}Child",DeckKind::Normal(child)),
         (3,"Filtered",DeckKind::Filtered(FilteredDeck::default()))] {
         db.execute("INSERT INTO decks VALUES(?1,?2,0,0,?3,?4)",params![id,name,ProtoBlob::new(DeckCommon::default()).to_bytes().into_owned(),ProtoBlob::new(DeckKindMessage::new(kind)).to_bytes().into_owned()]).unwrap();
     }
     let mut preset=DeckConfigMessage::builtin_defaults();preset.initial_ease=0.0;
     db.execute("INSERT INTO deck_config VALUES(1,'Generated preset',0,0,?1)",[ProtoBlob::new(preset).to_bytes().into_owned()]).unwrap();
-    let nt=NotetypeConfig {css:".card { color: teal; }".into(),..Default::default()};
+    let mut nt=NotetypeConfig::default();nt.css=".card { color: teal; }".into();
     db.execute("INSERT INTO notetypes VALUES(10,'Generated type',0,0,?1)",[ProtoBlob::new(nt).to_bytes().into_owned()]).unwrap();
     for (ord,name) in [(0,"Front"),(1,"Back")] {
         db.execute("INSERT INTO fields VALUES(10,?1,?2,?3)",params![ord,name,ProtoBlob::new(FieldConfig::default()).to_bytes().into_owned()]).unwrap();
-        let t=TemplateConfig {q_format:format!("{{{{{name}}}}}"),a_format:"<script>inert()</script>{{Back}}".into(),..Default::default()};
+        let mut t=TemplateConfig::default();t.q_format=format!("{{{{{name}}}}}");t.a_format="<script>inert()</script>{{Back}}".into();
         db.execute("INSERT INTO templates VALUES(10,?1,?2,0,0,?3)",params![ord,format!("Generated {ord}"),ProtoBlob::new(t).to_bytes().into_owned()]).unwrap();
     }
     // These are independently generated rows, including a filtered sibling.
