@@ -25,7 +25,7 @@ pub(crate) fn reconcile(root: &DataRoot, key: [u8; 32]) -> Result<()> {
     catalogue.pragma_update(None, "secure_delete", true)?;
     let mut accounts = BTreeMap::<String, Vec<i64>>::new();
     {
-        let mut q = catalogue.prepare("SELECT seq,account FROM mcp_operations WHERE status IN ('prepared','indeterminate') ORDER BY seq LIMIT ?1")?;
+        let mut q = catalogue.prepare("SELECT seq,account FROM mcp_operations WHERE status='prepared' ORDER BY seq LIMIT ?1")?;
         let mut rows = q.query([MAX_OPERATIONS as i64])?;
         while let Some(row) = rows.next()? {
             // Opaque synthetic rows are fences, never startup failures or paths.
@@ -80,7 +80,7 @@ fn reconcile_account(root: &DataRoot, metadata: &Connection, catalogue: &Connect
 fn read_operation(c: &Connection, seq: i64, account: &str, remaining: &mut usize)
     -> Result<Option<journal::Operation>>
 {
-    let mut q = c.prepare("SELECT id,grant_id,publication,request_id,created,status,CASE WHEN typeof(body)='text' AND octet_length(body)<=?3 THEN body END FROM mcp_operations WHERE seq=?1 AND account=?2")?;
+    let mut q = c.prepare("SELECT id,grant_id,publication,request_id,created,status,CASE WHEN typeof(body)='text' AND octet_length(body)<=?3 THEN body END FROM mcp_operations WHERE seq=?1 AND account=?2 AND status='prepared'")?;
     let mut rows = q.query(rusqlite::params![seq, account, *remaining as i64])?;
     let Some(row) = rows.next()? else { return Ok(None) };
     let Some(body) = row.get_ref(6)?.as_str_or_null().map_err(|_| unsupported())? else { return Ok(None) };
@@ -92,7 +92,7 @@ fn read_operation(c: &Connection, seq: i64, account: &str, remaining: &mut usize
         || op.plan.binding.grant != row.get::<_, String>(1)?
         || op.plan.binding.context.publication != row.get::<_, String>(2)?
         || op.request_id != row.get::<_, String>(3)? || op.created != row.get::<_, i64>(4)?
-        || op.status != row.get::<_, String>(5)? || !matches!(op.status.as_str(), "prepared" | "indeterminate")
+        || op.status != row.get::<_, String>(5)? || op.status != "prepared"
         || op.created.checked_add(RETRY_SECONDS).is_none() || op.created.checked_add(PLAN_SECONDS).is_none()
         || op.plan.changes.len() > MAX_CHANGES || !valid_images(&op.plan.changes)
     { return Ok(None); }
@@ -110,3 +110,7 @@ fn valid_images(changes: &[images::Change]) -> bool {
                 && l.keys.iter().enumerate().all(|(k, i)| row[*i] == ch.key[k]))
     })
 }
+
+#[cfg(test)]
+#[path = "startup_tests.rs"]
+mod tests;

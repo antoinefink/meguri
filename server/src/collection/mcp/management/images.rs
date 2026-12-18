@@ -84,16 +84,22 @@ pub(crate) fn check(c:&Connection,changes:&[Change],after:bool)->Result<()> {
     }
     Ok(())
 }
-/// Every surviving changed card must fit the production native outgoing
+/// Every surviving changed note, card and review must fit the native outgoing
 /// channel. Use its conversion, including typed SQL reads and CardData checks;
 /// never normalize the stored row or discard future data to make it sendable.
 pub(crate) fn outgoing(c:&Connection,changes:&[Change])->Result<()> {
-    let mut q=c.prepare("SELECT id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data FROM cards WHERE id=?1").map_err(sql_error)?;
-    for ch in changes.iter().filter(|ch|ch.layout.table=="cards" && ch.after.is_some()) {
-        let [Atom::Integer(id)]=ch.key.as_slice() else {return Err(unsupported());};
-        let mut rows=q.query([id]).map_err(sql_error)?;
-        let row=rows.next().map_err(sql_error)?.ok_or_else(unsupported)?;
-        crate::collection::chunks::decode_outgoing_row(2,row).map_err(|_|unsupported())?;
+    for (n,table,sql) in [
+        (0,"revlog","SELECT id,cid,usn,ease,CAST(ivl AS INTEGER),CAST(lastIvl AS INTEGER),factor,time,type FROM revlog WHERE id=?1"),
+        (1,"notes","SELECT id,guid,mid,mod,usn,tags,flds,sfld,csum,flags,data FROM notes WHERE id=?1"),
+        (2,"cards","SELECT id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data FROM cards WHERE id=?1"),
+    ] {
+        let mut q=c.prepare(sql).map_err(sql_error)?;
+        for ch in changes.iter().filter(|ch|ch.layout.table==table && ch.after.is_some()) {
+            let [Atom::Integer(id)]=ch.key.as_slice() else {return Err(unsupported());};
+            let mut rows=q.query([id]).map_err(sql_error)?;
+            let row=rows.next().map_err(sql_error)?.ok_or_else(unsupported)?;
+            crate::collection::chunks::decode_outgoing_row(n,row).map_err(|_|unsupported())?;
+        }
     }
     Ok(())
 }

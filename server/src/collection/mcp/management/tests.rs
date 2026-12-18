@@ -66,6 +66,40 @@ fn outgoing_guard_refuses_every_unsendable_changed_card_and_rolls_back_the_batch
 }
 
 #[test]
+fn outgoing_guard_refuses_unsendable_changed_notes_and_reviews_and_rolls_back() {
+    for sql in [
+        "UPDATE notes SET guid=X'67656E657261746564' WHERE id=1",
+        "UPDATE notes SET usn=2147483648 WHERE id=1",
+        "INSERT INTO revlog VALUES(1,1,0,256,1,1,2500,100,1)",
+        "INSERT INTO revlog VALUES(1,1,0,3,2147483648,1,2500,100,1)",
+    ] {
+        let f=Fixture::new();let before=f.state();
+        let result=prepare_using(&f.backend,&f.c,f.binding(),"generated-batch".into(),json!({"flag":3}),None,&Fixed,|b,c,ctx,n,args,r| {
+            let result=change_flag(b,c,ctx,n,args,r)?;
+            c.execute(sql,[]).map_err(sql_error)?;
+            Ok(result)
+        });
+        assert_eq!(result.err().unwrap().code,"unsupported_collection","{sql}");
+        assert_eq!(f.state(),before,"the whole batch and collection stamps must roll back: {sql}");
+    }
+}
+
+#[test]
+fn outgoing_guard_uses_native_review_coercions_and_ignores_untouched_bad_notes() {
+    let f=Fixture::new();
+    f.c.execute("UPDATE notes SET guid=X'67656E657261746564' WHERE id=1",[]).unwrap();
+    let before=f.state();
+    let plan=prepare_using(&f.backend,&f.c,f.binding(),"generated-batch".into(),json!({"flag":3}),None,&Fixed,|b,c,ctx,n,args,r| {
+        let result=change_flag(b,c,ctx,n,args,r)?;
+        // Native review chunks cast interval columns and default invalid time.
+        c.execute("INSERT INTO revlog VALUES(1,1,0,3,1.5,-1.5,2500,-1,1)",[]).map_err(sql_error)?;
+        Ok(result)
+    }).unwrap();
+    assert!(plan.changes.iter().any(|ch|ch.layout.table=="revlog"));
+    assert_eq!(f.state(),before,"a successful preview still leaves the collection untouched");
+}
+
+#[test]
 fn replay_rechecks_native_outgoing_before_creating_an_intent() {
     let f=Fixture::new();let mut plan=f.plan(3);
     let future=r#"{"generated_future":{"retain":[1, 2]}}"#;
