@@ -428,7 +428,7 @@ fn commit_refusal_rolls_back_and_publishes_definite_outcome_before_restart() {
                 },
                 _=>rusqlite::hooks::Authorization::Allow,
             }
-        }));
+        })).map_err(sql_error)?;
         Ok(())
     },|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r));
     assert_eq!(result.unwrap_err().code,"unsupported_collection");assert_eq!(f.state(),before);
@@ -482,6 +482,30 @@ fn obsolete_epoch_retires_ambiguous_intent_but_other_publications_and_accounts_s
     assert!(restarted.plan(&f.binding(),&id).is_err());drop(restarted);
     let reboot=f.journal();assert!(reboot.unresolved(&current.account).unwrap().is_empty());
     assert_eq!(reboot.test_connection().query_row("SELECT count(*) FROM mcp_plan_claims",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+}
+
+#[test]
+fn retirement_erases_obsolete_journal_payload_without_touching_live_receipts() {
+    let f=Fixture::new();let j=f.journal();
+    // DELETE mode exposes the committed database bytes without old WAL frames.
+    j.test_connection().execute_batch("PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON").unwrap();
+    let marker="generated-private-retired-payload-".repeat(128);
+    let mut obsolete=f.plan(4);obsolete.arguments["private_fixture"]=json!(marker);
+    let id=j.insert_plan(&obsolete).unwrap();
+    j.prepare(&f.binding(),&id,"retired-private-fixture",obsolete).unwrap();
+    // Keep an unrelated receipt live, exercising selective retirement as well
+    // as erasure of payloads that spill onto SQLite overflow pages.
+    let mut live=f.plan(5);live.binding.context.publication="10:4:replacement".into();
+    let live_binding=live.binding.clone();let live_id=j.insert_plan(&live).unwrap();
+    let live_op=j.prepare(&live_binding,&live_id,"live-fixture",live).unwrap();
+    j.test_connection().execute_batch("PRAGMA secure_delete=OFF").unwrap();
+    let contains_marker=||std::fs::read(&f.journal_path).unwrap().windows(64).any(|w|w==&marker.as_bytes()[..64]);
+    assert!(contains_marker());let before=f.state();
+    retire_superseded(&j,&f.journal_path,&live_binding.context).unwrap();
+    assert!(!contains_marker());assert_eq!(f.state(),before);
+    assert!(j.replay(&f.binding(),"retired-private-fixture").unwrap().is_none());
+    assert_eq!(j.operation(&live_binding,&live_op.operation_id).unwrap().status,"prepared");
+    assert_eq!(j.unresolved(&live_binding.context.account).unwrap().len(),1);
 }
 
 #[test]

@@ -4,13 +4,12 @@
 use super::*;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
+use std::sync::LazyLock;
 
 pub(crate) mod images;
 pub(crate) mod journal;
 #[cfg(test)] mod tests;
 
-// Candidate enablement: the coordinator must qualify recovery and deletion
-// on this runtime before release. Structural operations remain withheld.
 pub(crate) const DESTRUCTIVE_RECOVERY_QUALIFIED: bool = true;
 
 pub(crate) const PLAN_SECONDS: i64 = 600;
@@ -19,17 +18,43 @@ pub(crate) const MAX_SNAPSHOT_BYTES: u64 = 16 * 1024 * 1024;
 pub(crate) const MAX_CHANGES: usize = 2000;
 pub(crate) const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 
-pub(crate) fn domains() -> Vec<(&'static str, &'static str, Value)> {
-    let mut out = super::batch::descriptors();
-    out.extend(super::organization::descriptors());
-    out.extend(super::authoring::descriptors());
-    out.extend(super::manual::descriptors());
+type Descriptor = (&'static str, &'static str, Value);
+#[derive(Clone, Copy)]
+enum Domain { Batch, Organization, Authoring, Manual }
+struct Registry {
+    domains: Vec<Descriptor>,
+    routes: std::collections::BTreeMap<&'static str, Domain>,
+    descriptors: Vec<Descriptor>,
+}
+static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
+    let mut domains = Vec::new();
+    let mut routes = std::collections::BTreeMap::new();
     // Registry collisions are a source integration error; never choose one.
     let mut names = std::collections::BTreeSet::new();
-    assert!(out.iter().all(|(name,_,schema)| names.insert(*name) && schema["type"] == "object"));
-    out.into_iter().filter_map(|(name,description,schema)| {
-        if gated_name(name) {None} else {safe_schema(&schema).map(|schema|(name,description,schema))}
-    }).collect()
+    for (domain, entries) in [
+        (Domain::Batch, super::batch::descriptors()),
+        (Domain::Organization, super::organization::descriptors()),
+        (Domain::Authoring, super::authoring::descriptors()),
+        (Domain::Manual, super::manual::descriptors()),
+    ] {
+        for (name, description, schema) in entries {
+            assert!(names.insert(name) && schema["type"] == "object");
+            if gated_name(name) {continue;}
+            if let Some(schema) = safe_schema(&schema) {
+                domains.push((name, description, schema));
+                routes.insert(name, domain);
+            }
+        }
+    }
+    let descriptors = build_descriptors(&domains);
+    Registry {domains, routes, descriptors}
+});
+pub(crate) fn domains() -> &'static [Descriptor] { &REGISTRY.domains }
+fn domain(name: &str) -> Option<&'static Descriptor> {
+    domains().iter().find(|d| d.0 == name)
+}
+fn tool(name: &str) -> Option<&'static Descriptor> {
+    REGISTRY.descriptors.iter().find(|d| d.0 == name)
 }
 fn destructive_name(name:&str)->bool {
     matches!(name,"delete_notes"|"merge_notes"|"delete_decks"|"forget_cards")
@@ -92,14 +117,17 @@ fn object(properties: Value, required: &[&str]) -> Value {
 }
 fn handle() -> Value { json!({"type":"string","minLength":43,"maxLength":43,"pattern":"^[A-Za-z0-9_-]{43}$"}) }
 pub(crate) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
+    REGISTRY.descriptors.clone()
+}
+fn build_descriptors(domains: &[Descriptor]) -> Vec<Descriptor> {
     let mut out = vec![
-        ("preview_changes", "Preview one typed action on a committed snapshot. expected_revision is optional; when supplied, a stale revision is rejected. The server always captures the exact revision and enforces it at apply. Never commits collection changes. The frozen plan expires within ten minutes; inspect exact losses and affected identities before apply_changes.", object(json!({"action":{"type":"string","enum":domains().iter().map(|d|d.0).collect::<Vec<_>>()},"arguments":{"type":"object","additionalProperties":true},"expected_revision":revision_schema()}), &["action","arguments"])),
+        ("preview_changes", "Preview one typed action on a committed snapshot. expected_revision is optional; when supplied, a stale revision is rejected. The server always captures the exact revision and enforces it at apply. Never commits collection changes. The frozen plan expires within ten minutes; inspect exact losses and affected identities before apply_changes.", object(json!({"action":{"type":"string","enum":domains.iter().map(|d|d.0).collect::<Vec<_>>()},"arguments":{"type":"object","additionalProperties":true},"expected_revision":revision_schema()}), &["action","arguments"])),
         ("apply_changes", "Commit an unchanged, unexpired preview atomically. Use a unique caller request_id; identical retries recover the same durable receipt for 24 hours. Stale dependencies refuse the whole plan. Structural full-sync operations are withheld.", object(json!({"plan_id":handle(),"request_id":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9._:-]+$"}}), &["plan_id","request_id"])),
         ("get_operation", "Read only this grant's durable operation receipt, including indeterminate crash recovery status. Never retries an ambiguous write.", object(json!({"operation_id":handle()}), &["operation_id"])),
         ("list_operations", "Page only this grant's receipts in creation order, with an opaque publication-bound cursor. Terminal receipts expire after 24 hours; unresolved intents retain their write fence.", object(json!({"limit":{"type":"integer","minimum":1,"maximum":50},"cursor":{"type":"string","maxLength":4096}}), &[])),
         ("undo_operation", "Prepare a compensating preview for an eligible operation within ten minutes. Supports existing note field/tag and card flag/home-deck changes only, with exact post-state and dependency checks. Preserves unrelated later rows. Apply the returned plan with apply_changes. Other changes require backup recovery.", object(json!({"operation_id":handle()}), &["operation_id"])),
     ];
-    out.extend(domains().into_iter().map(|(name,description,mut schema)| {
+    out.extend(domains.iter().cloned().map(|(name,description,mut schema)| {
         add_revision(&mut schema);
         (name,description,schema)
     }));
@@ -114,17 +142,17 @@ fn add_revision(schema:&mut Value) {
         }
     }
 }
-pub(crate) fn known(name: &str) -> bool { descriptors().iter().any(|d|d.0 == name) }
+pub(crate) fn known(name: &str) -> bool { tool(name).is_some() }
 
 /// The wire's duplicate-preserving parser runs before this Value-based check.
 /// Domain executors also deserialize typed arguments inside their transaction.
 pub(crate) fn validate(name: &str, args: &Value) -> Result<()> {
     input::bounded_input(args)?;
     if unsafe_mode(args) {return Err(invalid());}
-    let schema = descriptors().into_iter().find(|d| d.0 == name).ok_or_else(invalid)?.2;
-    if !matches_schema(&schema,args,0) { return Err(invalid()); }
+    let schema = &tool(name).ok_or_else(invalid)?.2;
+    if !matches_schema(schema,args,0) { return Err(invalid()); }
     if name == "preview_changes" {
-        let domain = domains().into_iter().find(|d| Some(d.0)==args["action"].as_str()).ok_or_else(invalid)?;
+        let domain = domain(args["action"].as_str().ok_or_else(invalid)?).ok_or_else(invalid)?;
         if !matches_schema(&domain.2,&args["arguments"],0) { return Err(invalid()); }
     }
     Ok(())
@@ -172,9 +200,10 @@ fn matches_schema(s: &Value, v: &Value, depth: usize) -> bool {
 }
 
 pub(crate) fn execute_domain(backend: &Backend, c: &Connection, ctx: &Context, name: &str, args: &Value, runtime: &impl WriteRuntime) -> Result<Value> {
-    let schema=domains().into_iter().find(|d|d.0==name).ok_or_else(invalid)?.2;
-    if unsafe_mode(args) || !matches_schema(&schema,args,0) {return Err(invalid());}
-    if super::batch::descriptors().iter().any(|d|d.0==name) {
+    let schema=&domain(name).ok_or_else(invalid)?.2;
+    if unsafe_mode(args) || !matches_schema(schema,args,0) {return Err(invalid());}
+    match REGISTRY.routes.get(name).copied().ok_or_else(invalid)? {
+    Domain::Batch => {
         let mut result=super::batch::execute(backend,c,ctx,name,args,runtime)?;
         // Batch's changed count describes notes; registry writes are separate
         // effective changes even when every note already has the requested tag.
@@ -184,10 +213,10 @@ pub(crate) fn execute_domain(backend: &Backend, c: &Connection, ctx: &Context, n
         result["affected"]=json!({"note_ids":result["affected_note_ids"],"card_ids":result["affected_card_ids"],"tags_registered":registered});
         Ok(result)
     }
-    else if super::organization::descriptors().iter().any(|d|d.0==name) {super::organization::execute(backend,c,ctx,name,args,runtime)}
-    else if super::authoring::descriptors().iter().any(|d|d.0==name) {super::authoring::execute(backend,c,ctx,name,args,runtime)}
-    else if super::manual::descriptors().iter().any(|d|d.0==name) {super::manual::execute(backend,c,ctx,name,args,runtime)}
-    else {Err(invalid())}
+    Domain::Organization => super::organization::execute(backend,c,ctx,name,args,runtime),
+    Domain::Authoring => super::authoring::execute(backend,c,ctx,name,args,runtime),
+    Domain::Manual => super::manual::execute(backend,c,ctx,name,args,runtime),
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -234,7 +263,7 @@ pub(crate) fn prepare(backend:&Backend,c:&mut Connection,binding:journal::Bindin
 fn prepare_using<R:WriteRuntime>(backend:&Backend,c:&Connection,binding:journal::Binding,action:String,arguments:Value,undo:Option<Vec<images::Change>>,runtime:&R,execute:impl FnOnce(&Backend,&Connection,&Context,&str,&Value,&Recording<'_,R>)->Result<Value>)->Result<journal::Plan> {
     let before=images::capture(c)?;
     let dependencies=dependencies(&before)?;
-    let expected_revision=expected_revision(backend,c,&binding.context)?;
+    let before_revision=expected_revision(backend,c,&binding.context)?;
     let runtime=Recording::new(runtime)?;
     c.execute_batch("BEGIN IMMEDIATE").map_err(sql_error)?;
     let result=(|| {
@@ -243,20 +272,19 @@ fn prepare_using<R:WriteRuntime>(backend:&Backend,c:&Connection,binding:journal:
         validate_result(&result)?;
         let after=images::capture(c)?;
         let changes=images::diff(&before,&after)?;
-        let post_revision=expected_revision_fn(backend,c,&binding.context)?;
+        let post_revision=expected_revision(backend,c,&binding.context)?;
         if changes.is_empty() != (result["changed"].as_u64()==Some(0)) {return Err(unsupported());}
-        if !changes.is_empty() && post_revision==expected_revision {return Err(unsupported());}
+        if !changes.is_empty() && post_revision==before_revision {return Err(unsupported());}
         Ok((result,changes,post_revision))
     })();
     // Roll back even a failed executor; never use its snapshot again on error.
     c.execute_batch("ROLLBACK").map_err(sql_error)?;
     let (result,changes,post_revision)=result?;
     let expires=crate::accounts::now()+PLAN_SECONDS;
-    let plan=journal::Plan {binding,action,arguments,expected_revision,post_revision,tape:runtime.finish(),changes,result,expires,dependencies,undo,safety:None};
+    let plan=journal::Plan {binding,action,arguments,expected_revision:before_revision,post_revision,tape:runtime.finish(),changes,result,expires,dependencies,undo,safety:None};
     plan.preview(&"p".repeat(43))?;
     Ok(plan)
 }
-fn expected_revision_fn(backend:&Backend,c:&Connection,ctx:&Context)->Result<String> {expected_revision(backend,c,ctx)}
 pub(crate) fn safe_changes(changes:&[images::Change])->bool {
     !images::structural(changes) && (DESTRUCTIVE_RECOVERY_QUALIFIED || changes.iter().all(|c|c.after.is_some()))
 }
@@ -437,6 +465,7 @@ pub(crate) fn retire_superseded(journal:&journal::Journal,path:&Path,ctx:&Contex
     c.busy_timeout(std::time::Duration::ZERO).map_err(|_|Error::new("storage_unavailable"))?;
     c.pragma_update(None,"trusted_schema",false).map_err(|_|Error::new("storage_unavailable"))?;
     c.pragma_update(None,"synchronous","FULL").map_err(|_|Error::new("storage_unavailable"))?;
+    c.pragma_update(None,"secure_delete",true).map_err(|_|Error::new("storage_unavailable"))?;
     let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|_|Error::new("storage_unavailable"))?;
     for op in obsolete {
         let b=&op.plan.binding;

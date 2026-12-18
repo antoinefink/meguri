@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
 //! Independently authored from specs/servers/meguri-collection-mcp.md M4–M6.
 use serde_json::{Value, json};
+use std::sync::LazyLock;
+
+static READ_DESCRIPTORS: LazyLock<Vec<(&'static str, &'static str, Value)>> =
+    LazyLock::new(crate::collection::mcp::Backend::read_descriptors);
+static DESCRIPTORS: LazyLock<Vec<Value>> = LazyLock::new(build_descriptors);
 
 pub const READ_SCOPE: &str = "collection:read";
 pub const MANAGE_SCOPE: &str = "collection:manage";
@@ -48,7 +53,7 @@ pub fn access(name: &str) -> Option<Access> {
     match name {
         "download_collection" | "search_notes" | "list_decks_and_note_types" => Some(Access::Read),
         "create_note" | "edit_note" | "prepare_media_upload" => Some(Access::Write),
-        _ if crate::collection::mcp::Backend::read_descriptors().iter().any(|(n,_,_)|*n==name) => Some(Access::Read),
+        _ if READ_DESCRIPTORS.iter().any(|(n,_,_)|*n==name) => Some(Access::Read),
         _ => None,
     }
 }
@@ -101,6 +106,9 @@ fn descriptor(name: &str, description: &str, schema: Value, access: Access) -> V
 /// The complete wire descriptors, including older clients' metadata mirror.
 /// Length schemas count Unicode characters; admission additionally caps UTF-8 bytes.
 pub fn descriptors() -> Vec<Value> {
+    DESCRIPTORS.clone()
+}
+fn build_descriptors() -> Vec<Value> {
     let mut search = json!({"query":text(MAX_FILTER_BYTES), "deck_id":id(),
         "tag":text(MAX_FILTER_BYTES), "note_id":id(), "note_type_id":id(),
         "added_since":time("Notes added at or after this time."), "added_before":time("Notes added before this time."),
@@ -150,7 +158,37 @@ pub fn descriptors() -> Vec<Value> {
         d["annotations"]["idempotentHint"]=json!(matches!(name,"get_operation"|"list_operations"));
         d
     }));
-    tools.extend(crate::collection::mcp::Backend::read_descriptors().into_iter()
-        .map(|(name,description,schema)|descriptor(name,description,schema,Access::Read)));
+    tools.extend(READ_DESCRIPTORS.iter()
+        .map(|(name,description,schema)|descriptor(name,description,schema.clone(),Access::Read)));
     tools
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_discovery_preserves_access_and_metadata_after_a_caller_edits_its_copy() {
+        let expected = descriptors();
+        let mut edited = descriptors();
+        edited[0]["inputSchema"] = json!({});
+        edited.clear();
+        assert_eq!(descriptors(), expected);
+        let mut names = std::collections::BTreeSet::new();
+        for tool in &expected {
+            let name = tool["name"].as_str().unwrap();
+            assert!(names.insert(name));
+            let access = access(name).unwrap();
+            assert_eq!(tool["inputSchema"]["type"], "object");
+            assert_eq!(tool["securitySchemes"][0]["scopes"], json!(access.scopes()));
+            assert_eq!(tool["securitySchemes"], tool["_meta"]["securitySchemes"]);
+        }
+        for (name, _, schema) in READ_DESCRIPTORS.iter() {
+            assert_eq!(access(name), Some(Access::Read));
+            assert_eq!(expected.iter().find(|d| d["name"] == *name).unwrap()["inputSchema"], *schema);
+        }
+        assert_eq!(access("unsupported"), None);
+        #[cfg(not(meguri_native_server))]
+        assert_eq!(access("apply_changes"), None);
+    }
 }
