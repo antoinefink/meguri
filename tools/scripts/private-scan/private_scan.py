@@ -1654,6 +1654,8 @@ PUBLIC_ARTIFACTS = {
         "9160111738a3d1bf612f5c3646785c3b5cca7daae60cbaf618311ac8c3baa166",
     "server/src/collection/mcp/management/journal_tests.rs":
         "51c05ab654a75ac71e81cfdd0bcff7e138c6130ceb99ec78448bc4dd152f9916",
+    "server/src/collection/mcp/integrity.rs":
+        "dd1410c6c89a6eb5c5eb8217b95a2d67327fe2b95ca44d988d1e9b174e6671f8",
     "specs/servers/meguri-sync-web.md":
         "a01af9db078838ac36d43cf71ee18341ab343c898a2d2c7680304225a6976201",
     # Complete-content PUBLIC review: diag_review, 2026-11-26.

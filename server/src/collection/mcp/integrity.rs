@@ -23,7 +23,7 @@ const MAX_NAME: usize = 1024;
 pub(super) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
     let name = json!({"type":"string","maxLength":1024});
     vec![
-        ("check_collection", "Read-only stored-reference and layout inspection, ordered by notes, cards, fields, templates, note types, then decks and by stored key. Returns findings (object, stored_key decimal strings, issue codes), examined_rows, scope and next_cursor; scan_incomplete appears only on a work-limited page. limit defaults to 20, maximum 50 finding records; at most 200 candidates and 2 MiB decoded work per page, with at most 256 fields and 500 templates examined per candidate. Native stops after 500 ms between point operations; Worker retains its host instruction ceiling. Single objects above 128 KiB (aggregate note types above 512 KiB) fail result_too_large. Checks note field counts, missing note types/notes/current and home decks/templates/presets, orphan layout children and invalid layout/configuration. No repair, whole-file SQLite integrity scan, scheduling audit, media check, card generation or exact totals. Findings describe committed server data, not unsent device edits.",
+        ("check_collection", "Read-only stored-reference and layout inspection, ordered by notes, cards, fields, templates, note types, then decks and by stored key. Returns findings (object, stored_key decimal strings, issue codes), examined_rows, scope and next_cursor; scan_incomplete appears only on a work-limited page. limit defaults to 20, maximum 50 finding records; at most 200 candidates and 2 MiB decoded work per page, with at most 256 fields and 500 templates examined per candidate. Native stops after 500 ms between point operations; Worker retains its host instruction ceiling. Note fields plus tags above 128 KiB or raw notes above 512 KiB fail result_too_large; other single objects are capped at 128 KiB and aggregate note types at 512 KiB. Checks note field counts, missing note types/notes/current and home decks/templates/presets, orphan layout children and invalid layout/configuration. No repair, whole-file SQLite integrity scan, scheduling audit, media check, card generation or exact totals. Findings describe committed server data, not unsent device edits.",
             json!({"type":"object","additionalProperties":false,"properties":{
                 "limit":{"type":"integer","minimum":1,"maximum":50,"default":20},
                 "cursor":{"type":"string","minLength":1,"maxLength":2048}}})),
@@ -103,6 +103,8 @@ fn validate(c: &Connection, input: ValidateInput) -> Result<Value> {
         return Err(invalid());
     }
     let id = input.note_type_id.as_deref().map(input::id).transpose()?;
+    table_keys(c, "notetypes", false)?;
+    name_index(c)?;
     if let Some(id) = id {
         if !exists(c, "notetypes", id)? { return Err(Error::new("not_found")); }
     }
@@ -123,13 +125,15 @@ fn validate(c: &Connection, input: ValidateInput) -> Result<Value> {
     for (t, name) in draft.templates.iter_mut().zip(normalized) { t.name = name; }
     draft.fields = unique_names(draft.fields.into_iter())?;
     draft.sort_field = draft.sort_field.min(draft.fields.len() - 1);
-    // The unique name index gives bounded point lookups. Refuse rather than
+    // The verified name index gives bounded point lookups. Refuse rather than
     // loop through an arbitrarily large live collision chain.
     let mut available = false;
     for _ in 0..MAX_CANDIDATES {
-        let other: Option<i64> = c.query_row("SELECT id FROM notetypes WHERE name=?1 COLLATE unicase", [&draft.name], |r| r.get(0))
+        let other: Option<i64> = c.query_row(
+            "SELECT id FROM notetypes INDEXED BY idx_notetypes_name WHERE name=?1 COLLATE unicase AND (?2 IS NULL OR id!=?2) LIMIT 1",
+            params![draft.name, id], |r| r.get(0))
             .optional().map_err(sql_error)?;
-        if other.is_none() || other == id { available = true; break; }
+        if other.is_none() { available = true; break; }
         draft.name.push('+');
         if draft.name.len() > MAX_NAME { return Err(too_large()); }
     }
@@ -151,25 +155,45 @@ fn analyze(mut text: &str) -> Analysis<'_> {
         while let Some(rest) = text.strip_prefix(DIRECTIVE) { text = rest; }
         ("<%", "%>")
     } else { ("{{", "}}") };
-    fn token(text: &str, from: usize, open: &str, close: &str) -> Option<(usize, usize)> {
-        let start = from + text[from..].find(open)?;
-        let end = start + open.len() + text[start + open.len()..].find(close)? + close.len();
-        Some((start, end))
+    // Cache each next opener, including an exhausted search. Only the winning
+    // opener searches for a closer; a losing opener never scans a suffix again.
+    fn opener(text: &str, from: usize, needle: &str, cached: &mut Option<Option<usize>>) -> Option<usize> {
+        if let Some(found) = *cached {
+            if found.is_none_or(|at| at >= from) { return found; }
+        }
+        let found = text[from..].find(needle).map(|at| from + at);
+        *cached = Some(found);
+        found
     }
-    let mut tag = token(text, 0, open, close);
-    let mut comment = token(text, 0, "<!--", "-->");
+    let last_tag = text.rfind(close);
+    let last_comment = text.rfind("-->");
+    let mut tag = None;
+    let mut comment = None;
+    let mut at = 0;
     let mut stack = Vec::new();
     let mut result = Analysis::default();
-    while tag.is_some() || comment.is_some() {
-        let is_comment = match (tag, comment) { (None, _) => true, (_, None) => false, (Some(t), Some(c)) => c.0 < t.0 };
-        let end = if is_comment { comment.unwrap().1 } else {
-            let (start, end) = tag.unwrap();
+    while at < text.len() {
+        let tag_start = opener(text, at, open, &mut tag)
+            .filter(|start| last_tag.is_some_and(|end| end >= start + open.len()));
+        let comment_start = opener(text, at, "<!--", &mut comment)
+            .filter(|start| last_comment.is_some_and(|end| end >= start + 4));
+        let (start, is_comment) = match (tag_start, comment_start) {
+            (Some(t), Some(c)) if c < t => (c, true),
+            (Some(t), _) => (t, false),
+            (None, Some(c)) => (c, true),
+            (None, None) => break,
+        };
+        let (opening, closing) = if is_comment { ("<!--", "-->") } else { (open, close) };
+        let inner = start + opening.len();
+        // rfind above proves that this closer exists after the opener.
+        let end = inner + text[inner..].find(closing).unwrap() + closing.len();
+        if !is_comment {
             let content = text[start + open.len()..end - close.len()].trim_start_matches('{').trim();
             let marker = content.as_bytes().first().copied();
             if content.len() >= 2 && matches!(marker, Some(b'#' | b'^' | b'/')) {
                 let key = content[1..].trim_start();
                 if marker == Some(b'/') {
-                    if stack.pop() != Some(key) { result.error = true; return result; }
+                    if stack.pop() != Some(key) { result.error = true; }
                 } else {
                     stack.push(key);
                     if !cloze_section(key) { result.references.push(key); }
@@ -179,12 +203,10 @@ fn analyze(mut text: &str) -> Analysis<'_> {
                 result.references.push(pieces.next().unwrap_or(""));
                 result.cloze |= pieces.any(|p| p == "cloze");
             }
-            end
-        };
-        if tag.is_some_and(|t| t.0 < end) { tag = token(text, end, open, close); }
-        if comment.is_some_and(|t| t.0 < end) { comment = token(text, end, "<!--", "-->"); }
+        }
+        at = end;
     }
-    result.error = !stack.is_empty();
+    result.error |= !stack.is_empty();
     result
 }
 fn cloze_section(key: &str) -> bool {
@@ -206,7 +228,7 @@ fn template_issues(draft: &Draft) -> Vec<Value> {
     for (position, t) in draft.templates.iter().enumerate() {
         if card_special(&t.front) { continue; }
         if let Some(&earlier) = fronts.get(t.front.as_str()) {
-            let mut found = issue("duplicate_front", position, None); found["earlier_template"] = json!(earlier); issues.push(found);
+            let mut found = issue("duplicate_front", position, Some("front")); found["earlier_template"] = json!(earlier); issues.push(found);
         } else { fronts.insert(t.front.as_str(), position); }
     }
     let mut first_cloze = (false, false);
@@ -265,6 +287,87 @@ fn encode(backend: &Backend, cursor: &Cursor) -> Result<String> {
     Ok(token)
 }
 const TABLES: [&str; 6] = ["notes", "cards", "fields", "templates", "notetypes", "decks"];
+
+// Every point lookup and keyset step below depends on these parsed key shapes.
+// Bound metadata reads as well: uploaded DDL must never introduce a view,
+// generated key, sort or duplicate-key join into a candidate operation.
+fn table_keys(c: &Connection, table: &str, compound: bool) -> Result<()> {
+    let shape: Option<(String, i64)> = c.query_row(
+        "SELECT type,wr FROM pragma_table_list(?1) WHERE schema='main' LIMIT 1", [table],
+        |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql_error)?;
+    if shape != Some(("table".into(), i64::from(compound))) { return Err(unsupported()); }
+    let mut q = c.prepare("SELECT name,type,pk,hidden FROM pragma_table_xinfo(?1,'main') LIMIT 65").map_err(sql_error)?;
+    let mut rows = q.query([table]).map_err(sql_error)?;
+    let mut count = 0;
+    let mut keys = 0;
+    while let Some(r) = rows.next().map_err(sql_error)? {
+        count += 1;
+        if count > 64 || r.get::<_, i64>(3).map_err(sql_error)? != 0 { return Err(unsupported()); }
+        let pk: i64 = r.get(2).map_err(sql_error)?;
+        if pk == 0 { continue; }
+        let name: String = r.get(0).map_err(sql_error)?;
+        let ty: String = r.get(1).map_err(sql_error)?;
+        let expected = match (compound, pk) {
+            (false, 1) => "id", (true, 1) => "ntid", (true, 2) => "ord",
+            _ => return Err(unsupported()),
+        };
+        if !name.eq_ignore_ascii_case(expected) || !ty.eq_ignore_ascii_case("INTEGER") { return Err(unsupported()); }
+        keys += 1;
+    }
+    if keys != (if compound { 2 } else { 1 }) { return Err(unsupported()); }
+    let mut q = c.prepare("SELECT name,origin FROM pragma_index_list(?1,'main') LIMIT 65").map_err(sql_error)?;
+    let mut rows = q.query([table]).map_err(sql_error)?;
+    let mut count = 0;
+    let mut primary = None;
+    while let Some(r) = rows.next().map_err(sql_error)? {
+        count += 1;
+        if count > 64 { return Err(unsupported()); }
+        if r.get::<_, String>(1).map_err(sql_error)? == "pk" {
+            if !compound || primary.is_some() { return Err(unsupported()); }
+            primary = Some(r.get::<_, String>(0).map_err(sql_error)?);
+        }
+    }
+    // A rowid alias has no separate PK index (in particular, no PK DESC).
+    if compound { index_keys(c, primary.as_deref().ok_or_else(unsupported)?, &["ntid", "ord"], "BINARY")?; }
+    Ok(())
+}
+fn index_keys(c: &Connection, index: &str, expected: &[&str], collation: &str) -> Result<()> {
+    let mut q = c.prepare("SELECT name,coll,[desc],key FROM pragma_index_xinfo(?1,'main') LIMIT 65").map_err(sql_error)?;
+    let mut rows = q.query([index]).map_err(sql_error)?;
+    let mut count = 0;
+    let mut keys = 0;
+    while let Some(r) = rows.next().map_err(sql_error)? {
+        count += 1;
+        if count > 64 { return Err(unsupported()); }
+        if !r.get::<_, bool>(3).map_err(sql_error)? { continue; }
+        let name: Option<String> = r.get(0).map_err(sql_error)?;
+        let coll: Option<String> = r.get(1).map_err(sql_error)?;
+        if expected.get(keys).is_none_or(|e| name.as_deref().is_none_or(|n| !n.eq_ignore_ascii_case(e)))
+            || coll.as_deref().is_none_or(|s| !s.eq_ignore_ascii_case(collation))
+            || r.get::<_, bool>(2).map_err(sql_error)? { return Err(unsupported()); }
+        keys += 1;
+    }
+    if keys != expected.len() { return Err(unsupported()); }
+    Ok(())
+}
+fn name_index(c: &Connection) -> Result<()> {
+    let mut q = c.prepare("SELECT name,partial FROM pragma_index_list('notetypes','main') LIMIT 65").map_err(sql_error)?;
+    let mut rows = q.query([]).map_err(sql_error)?;
+    let mut count = 0;
+    let mut found = false;
+    while let Some(r) = rows.next().map_err(sql_error)? {
+        count += 1;
+        if count > 64 { return Err(unsupported()); }
+        if r.get::<_, String>(0).map_err(sql_error)? == "idx_notetypes_name" {
+            if r.get::<_, bool>(1).map_err(sql_error)? { return Err(unsupported()); }
+            found = true;
+        }
+    }
+    if !found { return Err(unsupported()); }
+    // Nonunique is sufficient: excluding the one edited row visits at most
+    // two entries. This also detects a second live colliding name in damaged data.
+    index_keys(c, "idx_notetypes_name", &["name"], "unicase")
+}
 fn next_key(c: &Connection, cursor: &Cursor) -> Result<Option<(i64, i64)>> {
     let table = TABLES[cursor.phase as usize];
     let compound = matches!(cursor.phase, 2 | 3);
@@ -301,7 +404,7 @@ impl Work {
     }
 }
 fn children(c: &Connection, table: &str, id: i64, cap: usize, work: &mut Work) -> Result<(Vec<i64>, bool)> {
-    let mut q = c.prepare(&format!("SELECT ord,octet_length(name)+octet_length(config) FROM {table} WHERE ntid=?1 ORDER BY ord LIMIT ?2")).map_err(sql_error)?;
+    let mut q = c.prepare(&format!("SELECT CASE WHEN typeof(ord)='integer' THEN ord END,coalesce(octet_length(name),0)+coalesce(octet_length(config),0) FROM {table} WHERE ntid=?1 ORDER BY ord LIMIT ?2")).map_err(sql_error)?;
     let mut rows = q.query(params![id, (cap + 1) as i64]).map_err(sql_error)?;
     let mut ords = Vec::new(); let mut bytes = 0usize;
     while let Some(r) = rows.next().map_err(sql_error)? {
@@ -309,7 +412,7 @@ fn children(c: &Connection, table: &str, id: i64, cap: usize, work: &mut Work) -
         let n = usize::try_from(r.get::<_, i64>(1).map_err(sql_error)?).map_err(|_| too_large())?;
         bytes = bytes.checked_add(n).ok_or_else(too_large)?;
         if bytes > MAX_OBJECT_BYTES { return Err(too_large()); }
-        ords.push(r.get(0).map_err(sql_error)?);
+        ords.push(r.get::<_, Option<i64>>(0).map_err(sql_error)?.unwrap_or(-1));
     }
     work.charge(bytes)?;
     let valid = !ords.is_empty() && ords.iter().enumerate().all(|(i, ord)| *ord == i as i64);
@@ -320,47 +423,70 @@ fn inspect(c: &Connection, phase: u8, key: (i64, i64), work: &mut Work) -> Resul
     if id <= 0 { issues.push("invalid_identity"); }
     match phase {
         0 => {
-            work.charge(bounded_len(c, "notes", "guid,tags,flds,sfld,data", id, MAX_RECORD_BYTES)?)?;
-            let (mid, fields): (i64, Vec<u8>) = c.query_row("SELECT mid,CAST(flds AS BLOB) FROM notes WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql_error)?;
-            if mid <= 0 { issues.push("invalid_note_type_reference"); }
-            if !exists(c, "notetypes", mid)? { issues.push("missing_note_type"); }
-            else {
-                let (ords, _) = children(c, "fields", mid, MAX_FIELDS, work)?;
-                if fields.iter().filter(|b| **b == 0x1f).count() + 1 != ords.len() { issues.push("field_count_mismatch"); }
+            work.charge(bounded_len(c, "notes", "guid,tags,flds,sfld,data", id, MAX_OBJECT_BYTES)?)?;
+            bounded_len(c, "notes", "flds,tags", id, MAX_RECORD_BYTES)?;
+            let (mid, fields): (Option<i64>, Option<Vec<u8>>) = c.query_row(
+                "SELECT CASE WHEN typeof(mid)='integer' THEN mid END,
+                 CASE WHEN typeof(flds)='text' THEN CAST(flds AS BLOB) END FROM notes WHERE id=?1", [id],
+                |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql_error)?;
+            if mid.is_none_or(|mid| mid <= 0) { issues.push("invalid_note_type_reference"); }
+            if let Some(mid) = mid {
+                if !exists(c, "notetypes", mid)? { issues.push("missing_note_type"); }
+                else {
+                    let (ords, _) = children(c, "fields", mid, MAX_FIELDS, work)?;
+                    if fields.as_ref().is_some_and(|f| f.iter().filter(|b| **b == 0x1f).count() + 1 != ords.len()) {
+                        issues.push("field_count_mismatch");
+                    }
+                }
             }
-            if std::str::from_utf8(&fields).is_err() { issues.push("invalid_field_utf8"); }
+            if fields.as_deref().is_none_or(|f| std::str::from_utf8(f).is_err()) { issues.push("invalid_field_utf8"); }
         }
         1 => {
-            let (nid, did, odid, ordinal): (i64, i64, i64, i64) = c.query_row("SELECT nid,did,odid,ord FROM cards WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(sql_error)?;
-            if nid <= 0 || did <= 0 || odid < 0 { issues.push("invalid_card_reference"); }
-            if !exists(c, "notes", nid)? { issues.push("missing_note"); }
-            else {
-                let mid: i64 = c.query_row("SELECT mid FROM notes WHERE id=?1", [nid], |r| r.get(0)).map_err(sql_error)?;
-                if exists(c, "notetypes", mid)? {
-                    work.charge(bounded_len(c, "notetypes", "config", mid, MAX_RECORD_BYTES)?)?;
-                    let config: Vec<u8> = c.query_row("SELECT config FROM notetypes WHERE id=?1", [mid], |r| r.get(0)).map_err(sql_error)?;
-                    if let Some(config) = blob::<NotetypeConfig>(&config) {
-                        if config.kind == 0 {
-                            let exists: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM templates WHERE ntid=?1 AND ord=?2)", params![mid, ordinal], |r| r.get(0)).map_err(sql_error)?;
-                            if !exists { issues.push("missing_template"); }
+            let (nid, did, odid, ordinal): (Option<i64>, Option<i64>, Option<i64>, Option<i64>) = c.query_row(
+                "SELECT CASE WHEN typeof(nid)='integer' THEN nid END, CASE WHEN typeof(did)='integer' THEN did END,
+                 CASE WHEN typeof(odid)='integer' THEN odid END, CASE WHEN typeof(ord)='integer' THEN ord END
+                 FROM cards WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(sql_error)?;
+            if nid.is_none_or(|v| v <= 0) || did.is_none_or(|v| v <= 0) || odid.is_none_or(|v| v < 0) { issues.push("invalid_card_reference"); }
+            if let Some(nid) = nid {
+                if !exists(c, "notes", nid)? { issues.push("missing_note"); }
+                else {
+                    let mid: Option<i64> = c.query_row("SELECT CASE WHEN typeof(mid)='integer' THEN mid END FROM notes WHERE id=?1", [nid], |r| r.get(0)).map_err(sql_error)?;
+                    if let Some(mid) = mid {
+                        if exists(c, "notetypes", mid)? {
+                            work.charge(bounded_len(c, "notetypes", "config", mid, MAX_RECORD_BYTES)?)?;
+                            let config: Option<Vec<u8>> = c.query_row("SELECT CASE WHEN typeof(config)='blob' THEN config END FROM notetypes WHERE id=?1", [mid], |r| r.get(0)).map_err(sql_error)?;
+                            if let Some(config) = config.as_deref().and_then(blob::<NotetypeConfig>) {
+                                if config.kind == 0 {
+                                    let (templates, _) = children(c, "templates", mid, MAX_TEMPLATES, work)?;
+                                    if ordinal.is_some_and(|v| v < 0 || v as u64 >= templates.len() as u64) { issues.push("missing_template"); }
+                                }
+                            }
                         }
                     }
                 }
             }
-            if !exists(c, "decks", did)? { issues.push("missing_current_deck"); }
-            if odid != 0 && !exists(c, "decks", odid)? { issues.push("missing_home_deck"); }
-            if !(0..=30000).contains(&ordinal) { issues.push("invalid_template_ordinal"); }
+            if let Some(did) = did {
+                if !exists(c, "decks", did)? { issues.push("missing_current_deck"); }
+            }
+            if let Some(odid) = odid {
+                if odid != 0 && !exists(c, "decks", odid)? { issues.push("missing_home_deck"); }
+            }
+            if ordinal.is_none_or(|v| !(0..=30000).contains(&v)) { issues.push("invalid_template_ordinal"); }
         }
         2 | 3 => {
-            if ord < 0 { issues.push("invalid_layout_ordinal"); }
+            if !(0..=u32::MAX as i64).contains(&ord) { issues.push("invalid_layout_ordinal"); }
             if !exists(c, "notetypes", id)? { issues.push("orphan_layout_child"); }
             let table = TABLES[phase as usize];
-            let n: i64 = c.query_row(&format!("SELECT octet_length(name)+octet_length(config) FROM {table} WHERE ntid=?1 AND ord=?2"), params![id, ord], |r| r.get(0)).map_err(sql_error)?;
+            let n: i64 = c.query_row(&format!("SELECT coalesce(octet_length(name),0)+coalesce(octet_length(config),0) FROM {table} WHERE ntid=?1 AND ord=?2"), params![id, ord], |r| r.get(0)).map_err(sql_error)?;
             let n = usize::try_from(n).map_err(|_| too_large())?;
             if n > MAX_RECORD_BYTES { return Err(too_large()); } work.charge(n)?;
-            let (name, config): (Vec<u8>, Vec<u8>) = c.query_row(&format!("SELECT CAST(name AS BLOB),config FROM {table} WHERE ntid=?1 AND ord=?2"), params![id, ord], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql_error)?;
-            if name.is_empty() || std::str::from_utf8(&name).is_err() { issues.push("invalid_layout_name"); }
-            let valid = if phase == 2 { blob::<FieldConfig>(&config).is_some() } else { blob::<TemplateConfig>(&config).is_some() };
+            let (name, config): (Option<Vec<u8>>, Option<Vec<u8>>) = c.query_row(&format!(
+                "SELECT CASE WHEN typeof(name)='text' THEN CAST(name AS BLOB) END,
+                 CASE WHEN typeof(config)='blob' THEN config END FROM {table} WHERE ntid=?1 AND ord=?2"), params![id, ord],
+                |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql_error)?;
+            if name.as_deref().is_none_or(|n| n.is_empty() || std::str::from_utf8(n).is_err()) { issues.push("invalid_layout_name"); }
+            let valid = if phase == 2 { config.as_deref().and_then(blob::<FieldConfig>).is_some() }
+                else { config.as_deref().and_then(blob::<TemplateConfig>).is_some() };
             if !valid { issues.push("invalid_layout_config"); }
         }
         4 => {
@@ -370,9 +496,12 @@ fn inspect(c: &Connection, phase: u8, key: (i64, i64), work: &mut Work) -> Resul
             let (_, valid_templates) = children(c, "templates", id, MAX_TEMPLATES, work)?;
             if head + work.bytes - start_bytes > MAX_OBJECT_BYTES { return Err(too_large()); }
             if !valid_fields || !valid_templates { issues.push("invalid_note_type_layout"); }
-            let (name, config): (Vec<u8>, Vec<u8>) = c.query_row("SELECT CAST(name AS BLOB),config FROM notetypes WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql_error)?;
-            if name.is_empty() || std::str::from_utf8(&name).is_err() { issues.push("invalid_note_type_name"); }
-            match blob::<NotetypeConfig>(&config) {
+            let (name, config): (Option<Vec<u8>>, Option<Vec<u8>>) = c.query_row(
+                "SELECT CASE WHEN typeof(name)='text' THEN CAST(name AS BLOB) END,
+                 CASE WHEN typeof(config)='blob' THEN config END FROM notetypes WHERE id=?1", [id],
+                |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql_error)?;
+            if name.as_deref().is_none_or(|n| n.is_empty() || std::str::from_utf8(n).is_err()) { issues.push("invalid_note_type_name"); }
+            match config.as_deref().and_then(blob::<NotetypeConfig>) {
                 None => issues.push("invalid_note_type_config"),
                 Some(config) => {
                     if !matches!(config.kind, 0 | 1) { issues.push("unsupported_note_type_kind"); }
@@ -383,11 +512,12 @@ fn inspect(c: &Connection, phase: u8, key: (i64, i64), work: &mut Work) -> Resul
         5 => {
             work.charge(bounded_len(c, "decks", "name,common,kind", id, MAX_RECORD_BYTES)?)?;
             use meguri_model::proto::deck::{DeckCommon, DeckKind, DeckKindMessage};
-            let (name, common, kind): (Vec<u8>, Vec<u8>, Vec<u8>) = c.query_row(
-                "SELECT CAST(name AS BLOB),common,kind FROM decks WHERE id=?1", [id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(sql_error)?;
-            if name.is_empty() || std::str::from_utf8(&name).is_err() { issues.push("invalid_deck_name"); }
-            match (blob::<DeckCommon>(&common), blob::<DeckKindMessage>(&kind)) {
+            let (name, common, kind): (Option<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>) = c.query_row(
+                "SELECT CASE WHEN typeof(name)='text' THEN CAST(name AS BLOB) END,
+                 CASE WHEN typeof(common)='blob' THEN common END, CASE WHEN typeof(kind)='blob' THEN kind END
+                 FROM decks WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(sql_error)?;
+            if name.as_deref().is_none_or(|n| n.is_empty() || std::str::from_utf8(n).is_err()) { issues.push("invalid_deck_name"); }
+            match (common.as_deref().and_then(blob::<DeckCommon>), kind.as_deref().and_then(blob::<DeckKindMessage>)) {
                 (Some(_), Some(kind)) => {
                     if let DeckKind::Normal(normal) = &kind.kind {
                         if !exists(c, "deck_config", normal.config_id)? { issues.push("missing_preset"); }
@@ -403,6 +533,10 @@ fn inspect(c: &Connection, phase: u8, key: (i64, i64), work: &mut Work) -> Resul
 fn check(backend: &Backend, c: &Connection, ctx: &Context, input: CheckInput) -> Result<Value> {
     let limit = input::limit(input.limit)?;
     let mut cursor = decode(backend, ctx, limit, input.cursor.as_deref())?;
+    for table in TABLES.into_iter().chain(["deck_config"]) {
+        table_keys(c, table, matches!(table, "fields" | "templates"))?;
+    }
+    name_index(c)?;
     let mut findings = Vec::new(); let mut examined = 0;
     let mut work = Work { bytes: 0 };
     #[cfg(not(target_arch = "wasm32"))]
@@ -413,7 +547,7 @@ fn check(backend: &Backend, c: &Connection, ctx: &Context, input: CheckInput) ->
         if findings.len() == limit { break; }
         // Always admit one bounded candidate, guaranteeing cursor progress.
         // Reserve an entire candidate before starting. The largest candidate
-        // is a note (128 KiB) plus its bounded field layout (512 KiB). This
+        // is a note (512 KiB) plus its bounded field layout (512 KiB). This
         // conservative 1 MiB reservation prevents any page-byte overshoot.
         let stop = examined >= MAX_CANDIDATES || work.bytes > MAX_PAGE_WORK_BYTES - 2 * MAX_OBJECT_BYTES;
         #[cfg(not(target_arch = "wasm32"))]
@@ -563,7 +697,7 @@ mod tests {
             {"name":"Four","front":"<!--{{A}}-->","back":""}]);
         let result = call(&b,&c,&ctx,"validate_note_type",args);
         assert_eq!(codes(&result),["duplicate_front","unknown_field","unknown_field","template_parse_error","no_front_field","missing_cloze"]);
-        assert_eq!(result["issues"][0],json!({"code":"duplicate_front","template":1,"earlier_template":0}));
+        assert_eq!(result["issues"][0],json!({"code":"duplicate_front","template":1,"side":"front","earlier_template":0}));
         assert_eq!(result["issues"][1],json!({"code":"unknown_field","template":0,"side":"front","field":"Missing"}));
         assert_eq!(result["issues"][3]["side"],"back");
     }
@@ -690,4 +824,298 @@ mod tests {
         assert_eq!(page["findings"],json!([]));
         assert!(Backend::result_json(&page).unwrap().len() <= MAX_RESULT_BYTES);
     }
+
+    #[test]
+    fn competing_openers_and_unterminated_tokens_preserve_linear_analysis() {
+        // Both adversarial forms used to rescan nearly the whole suffix for
+        // the losing token's closer on every iteration. Stay within 128 KiB.
+        for count in [1, 100, 10_000] {
+            let comments = format!("{} }}}}", "<!-- {{ -->".repeat(count));
+            assert!(comments.len() <= MAX_RECORD_BYTES);
+            let result = analyze(&comments);
+            assert!(result.references.is_empty());
+            assert!(!result.error);
+            let tags = format!("{} -->", "{{ <!-- }}".repeat(count));
+            assert!(tags.len() <= MAX_RECORD_BYTES);
+            let result = analyze(&tags);
+            assert_eq!(result.references, vec!["<!--"; count]);
+            assert!(!result.error);
+            assert!(analyze(&"<!-- {{ ".repeat(count)).references.is_empty());
+        }
+        let (b,c,ctx) = fixture();
+        for bad in ["{{/A}}", "{{#A}}{{/B}}"] {
+            for side in ["front", "back"] {
+                let mut args = draft("{{cloze:A}}", "{{cloze:B}}");
+                args["draft"]["kind"] = json!("cloze");
+                args["draft"]["templates"][0][side] = json!(format!("{bad}{{{{cloze:A}}}}"));
+                let result = call(&b,&c,&ctx,"validate_note_type",args);
+                assert_eq!(result["issues"],json!([{"code":"template_parse_error","template":0,"side":side}]));
+            }
+        }
+        let mut args = draft("{{cloze:A}}", "{{B}}");
+        args["draft"]["kind"] = json!("cloze");
+        assert_eq!(call(&b,&c,&ctx,"validate_note_type",args)["issues"],
+            json!([{"code":"missing_cloze","template":0,"side":"back"}]));
+    }
+
+    #[test]
+    fn raw_note_budget_allows_duplicated_sort_text_but_caps_content_and_raw_bytes() {
+        let (b,c,ctx) = fixture();
+        let first = "x".repeat(70 * 1024);
+        note(&c,1,10,&format!("{first}\u{1f}b"));
+        c.execute("UPDATE notes SET sfld=?1 WHERE id=1", [&first]).unwrap();
+        let page = call(&b,&c,&ctx,"check_collection",json!({}));
+        assert_eq!(page["findings"],json!([]));
+        assert!(page["next_cursor"].is_null());
+        c.execute("UPDATE notes SET tags=?1 WHERE id=1", ["t".repeat(MAX_RECORD_BYTES-first.len())]).unwrap();
+        assert_eq!(query(&b,&c,&ctx,"check_collection",&json!({})).unwrap_err().code,"result_too_large");
+        c.execute("UPDATE notes SET tags='',data=?1 WHERE id=1", ["d".repeat(MAX_OBJECT_BYTES)]).unwrap();
+        assert_eq!(query(&b,&c,&ctx,"check_collection",&json!({})).unwrap_err().code,"result_too_large");
+    }
+
+    #[test]
+    fn schema_and_index_shapes_fail_closed_before_scanning_records() {
+        for sql in [
+            "DROP INDEX idx_notetypes_name",
+            "DROP INDEX idx_notetypes_name; CREATE INDEX idx_notetypes_name ON notetypes(name COLLATE BINARY)",
+            "DROP INDEX idx_notetypes_name; CREATE INDEX idx_notetypes_name ON notetypes(name) WHERE id>0",
+            "DROP INDEX idx_notetypes_name; CREATE INDEX idx_notetypes_name ON notetypes(lower(name))",
+            "DROP INDEX idx_notetypes_name; CREATE INDEX idx_notetypes_name ON notetypes(name,id)",
+            "DROP INDEX idx_notetypes_name; CREATE INDEX idx_notetypes_name ON notetypes(name DESC)",
+            "DROP TABLE notetypes; CREATE TABLE notetypes(id INTEGER, name TEXT, config BLOB); CREATE INDEX idx_notetypes_name ON notetypes(name COLLATE unicase)",
+        ] {
+            let (b,c,ctx) = fixture();
+            c.execute_batch(sql).unwrap();
+            for (tool,args) in [("check_collection",json!({})), ("validate_note_type",draft("{{A}}",""))] {
+                assert_eq!(query(&b,&c,&ctx,tool,&args).unwrap_err().code,"unsupported_collection","{sql}");
+            }
+        }
+        for sql in [
+            "DROP TABLE notes; CREATE TABLE notes(id INTEGER, mid INTEGER, flds TEXT)",
+            "DROP TABLE notes; CREATE TABLE notes(id BIGINT PRIMARY KEY)",
+            "DROP TABLE cards; CREATE TABLE cards(id INTEGER PRIMARY KEY DESC)",
+            "DROP TABLE decks; CREATE TABLE decks(id INTEGER PRIMARY KEY) WITHOUT ROWID",
+            "DROP TABLE deck_config; CREATE TABLE deck_config(id INTEGER, name TEXT)",
+            "ALTER TABLE notes RENAME TO displaced; CREATE VIEW notes AS SELECT * FROM displaced",
+            "DROP TABLE fields; CREATE TABLE fields(ntid INTEGER,ord INTEGER,PRIMARY KEY(ord,ntid)) WITHOUT ROWID",
+            "DROP TABLE templates; CREATE TABLE templates(ntid INTEGER,ord INTEGER,PRIMARY KEY(ntid,ord))",
+            "DROP TABLE fields; CREATE TABLE fields(ntid INTEGER,ord INTEGER,PRIMARY KEY(ntid,ord DESC)) WITHOUT ROWID",
+            "DROP TABLE fields; CREATE TABLE fields(ntid INTEGER,ord INTEGER,PRIMARY KEY(ntid COLLATE NOCASE,ord)) WITHOUT ROWID",
+        ] {
+            let (b,c,ctx) = fixture();
+            c.execute_batch(sql).unwrap();
+            assert_eq!(query(&b,&c,&ctx,"check_collection",&json!({})).unwrap_err().code,"unsupported_collection","{sql}");
+        }
+    }
+
+    #[test]
+    fn live_name_collision_excludes_self_and_bounds_deduplication_and_name_growth() {
+        let (b,c,ctx) = fixture();
+        // A nonunique but otherwise usable name index still bounds a lookup
+        // to at most the edited row and one other collision.
+        c.execute_batch("DROP INDEX idx_notetypes_name; CREATE INDEX idx_notetypes_name ON notetypes(name)").unwrap();
+        c.execute("INSERT INTO notetypes SELECT 11,'SYNTHETIC',mtime_secs,usn,config FROM notetypes WHERE id=10",[]).unwrap();
+        let mut args = draft("{{A}}", "{{B}}");
+        args["draft"]["name"] = json!("Synthetic"); args["note_type_id"] = json!("10");
+        assert_eq!(call(&b,&c,&ctx,"validate_note_type",args)["draft"]["name"],"Synthetic+");
+        let mut args = draft("{{A}}", "{{B}}");
+        args["draft"]["templates"] = json!([
+            {"name":"Straße","front":"{{A}}","back":""},
+            {"name":"STRASSE","front":"{{B}}","back":""},
+            {"name":"STRASSE+","front":"{{A}}{{B}}","back":""}]);
+        let result = call(&b,&c,&ctx,"validate_note_type",args);
+        assert_eq!(result["valid"],true);
+        let names: Vec<_> = result["draft"]["templates"].as_array().unwrap().iter().map(|t|t["name"].as_str().unwrap()).collect();
+        assert_eq!(names,["Straße","STRASSE+","STRASSE++"]);
+        let long = "n".repeat(MAX_NAME);
+        c.execute("INSERT INTO notetypes SELECT 12,?1,mtime_secs,usn,config FROM notetypes WHERE id=10",[&long]).unwrap();
+        let mut args = draft("{{A}}", ""); args["draft"]["name"] = json!(long);
+        assert_eq!(query(&b,&c,&ctx,"validate_note_type",&args).unwrap_err().code,"result_too_large");
+        args["draft"]["name"] = json!("n".repeat(MAX_NAME+1));
+        assert_eq!(query(&b,&c,&ctx,"validate_note_type",&args).unwrap_err().code,"invalid_input");
+        let mut args = draft("{{A}}", ""); args["draft"]["name"] = json!("Chain");
+        for n in 0..MAX_CANDIDATES {
+            c.execute("INSERT INTO notetypes SELECT ?1,?2,mtime_secs,usn,config FROM notetypes WHERE id=10",
+                params![1000+n as i64, format!("Chain{}", "+".repeat(n))]).unwrap();
+        }
+        assert_eq!(query(&b,&c,&ctx,"validate_note_type",&args).unwrap_err().code,"result_too_large");
+        // Normalization can grow a maximum-length field/template name too.
+        for part in ["fields", "templates"] {
+            let mut args = draft("{{A}}", "");
+            if part == "fields" { args["draft"][part] = json!(["f".repeat(MAX_NAME),"f".repeat(MAX_NAME)]); }
+            else { args["draft"][part] = json!([
+                {"name":"t".repeat(MAX_NAME),"front":"{{A}}","back":""},
+                {"name":"t".repeat(MAX_NAME),"front":"{{B}}","back":""}]); }
+            assert_eq!(query(&b,&c,&ctx,"validate_note_type",&args).unwrap_err().code,"result_too_large");
+        }
+    }
+
+    #[test]
+    fn compound_keys_page_through_layouts_note_types_and_decks_without_skips() {
+        let (b,c,ctx) = fixture();
+        c.execute_batch("UPDATE fields SET name='',config=x'ff' WHERE ord=0;
+            INSERT INTO fields VALUES(9,4294967296,'Orphan',x'');
+            INSERT INTO fields VALUES(11,0,'Later orphan',x'');
+            UPDATE templates SET ord=2,name='',config=x'ff';
+            INSERT INTO templates VALUES(9,-1,'Orphan',0,0,x'');
+            INSERT INTO templates VALUES(11,0,'Later orphan',0,0,x'');
+            UPDATE notetypes SET name='';
+            UPDATE decks SET name=''").unwrap();
+        let mut args = json!({"limit":1});
+        let mut actual = Vec::new(); let mut finished = false;
+        for _ in 0..20 {
+            let page = call(&b,&c,&ctx,"check_collection",args.clone());
+            for finding in page["findings"].as_array().unwrap() { actual.push(finding.clone()); }
+            if page["next_cursor"].is_null() { finished = true; break; }
+            args["cursor"] = page["next_cursor"].clone();
+        }
+        assert!(finished);
+        let keys: Vec<_> = actual.iter().map(|f| (f["object"].clone(),f["stored_key"].clone())).collect();
+        assert_eq!(keys, vec![
+            (json!("fields"),json!(["9","4294967296"])), (json!("fields"),json!(["10","0"])),
+            (json!("fields"),json!(["11","0"])), (json!("templates"),json!(["9","-1"])),
+            (json!("templates"),json!(["10","2"])), (json!("templates"),json!(["11","0"])),
+            (json!("notetypes"),json!(["10"])), (json!("decks"),json!(["1"]))]);
+        assert_eq!(actual[0]["issues"],json!(["invalid_layout_ordinal","orphan_layout_child"]));
+        assert_eq!(actual[4]["issues"],json!(["invalid_layout_name","invalid_layout_config"]));
+        assert_eq!(actual[6]["issues"],json!(["invalid_note_type_layout","invalid_note_type_name"]));
+        assert_eq!(actual[7]["issues"],json!(["invalid_deck_name"]));
+    }
+
+    #[test]
+    fn template_positions_use_counts_and_cloze_cards_keep_their_exemption() {
+        let (b,c,ctx) = fixture();
+        note(&c,1,10,"a\u{1f}b");
+        c.execute("UPDATE templates SET ord=7",[]).unwrap();
+        card(&c,20,1,1,0,0); card(&c,21,1,1,7,0); card(&c,22,1,1,30001,0);
+        let page = call(&b,&c,&ctx,"check_collection",json!({}));
+        assert_eq!(page["findings"],json!([
+            {"object":"cards","stored_key":["21"],"issues":["missing_template"]},
+            {"object":"cards","stored_key":["22"],"issues":["missing_template","invalid_template_ordinal"]},
+            {"object":"notetypes","stored_key":["10"],"issues":["invalid_note_type_layout"]}]));
+        let mut config = NotetypeConfig::default(); config.kind = 1;
+        c.execute("UPDATE notetypes SET config=?1",[ProtoBlob::new(config).to_bytes().into_owned()]).unwrap();
+        let page = call(&b,&c,&ctx,"check_collection",json!({}));
+        assert_eq!(page["findings"][0],json!({"object":"cards","stored_key":["22"],"issues":["invalid_template_ordinal"]}));
+        assert_eq!(page["findings"].as_array().unwrap().len(),2);
+    }
+
+    #[test]
+    fn stored_configuration_findings_cover_templates_note_types_and_decks() {
+        let (b,c,ctx) = fixture();
+        c.execute("UPDATE templates SET name=CAST(x'ff' AS TEXT),config=x'ff'",[]).unwrap();
+        let mut config = NotetypeConfig::default(); config.kind = 7; config.sort_field_idx = 9;
+        c.execute("UPDATE notetypes SET config=?1",[ProtoBlob::new(config).to_bytes().into_owned()]).unwrap();
+        c.execute("DELETE FROM deck_config",[]).unwrap();
+        let page = call(&b,&c,&ctx,"check_collection",json!({}));
+        assert_eq!(page["findings"],json!([
+            {"object":"templates","stored_key":["10","0"],"issues":["invalid_layout_name","invalid_layout_config"]},
+            {"object":"notetypes","stored_key":["10"],"issues":["unsupported_note_type_kind","invalid_sort_field"]},
+            {"object":"decks","stored_key":["1"],"issues":["missing_preset"]}]));
+        c.execute("UPDATE notetypes SET config=x'ff'",[]).unwrap();
+        c.execute("UPDATE decks SET common=x'ff'",[]).unwrap();
+        let page = call(&b,&c,&ctx,"check_collection",json!({}));
+        assert_eq!(page["findings"][1]["issues"],json!(["invalid_note_type_config"]));
+        assert_eq!(page["findings"][2]["issues"],json!(["invalid_deck_config"]));
+    }
+
+    #[test]
+    fn corrupt_storage_classes_are_findings_and_continuations_keep_progressing() {
+        let (b,c,ctx) = fixture();
+        c.execute_batch("DROP TABLE notes;
+            CREATE TABLE notes(id INTEGER PRIMARY KEY,guid TEXT,mid INTEGER,mod INTEGER,usn INTEGER,
+                tags TEXT,flds,sfld,csum INTEGER,flags INTEGER,data TEXT)").unwrap();
+        for id in 1..=4 { note(&c,id,10,"a\u{1f}b"); }
+        card(&c,20,1,1,0,0); card(&c,21,2,1,0,0);
+        c.execute_batch("UPDATE notes SET flds=x'611f62' WHERE id=1;
+            UPDATE notes SET flds=CAST(x'61ff1f62' AS TEXT) WHERE id=2;
+            UPDATE notes SET mid=x'3130' WHERE id=3;
+            UPDATE notes SET flds=123 WHERE id=4;
+            UPDATE cards SET nid=x'31',did=1.5,odid='broken',ord=x'30' WHERE id=20;
+            UPDATE fields SET name=x'41',config=0 WHERE ord=0;
+            UPDATE templates SET name=x'4f6e65',config='' WHERE ord=0;
+            UPDATE notetypes SET name=x'53796e746865746963',config='';
+            UPDATE decks SET name=x'4465636b',common='',kind=0").unwrap();
+        let mut args = json!({"limit":1}); let mut actual = Vec::new(); let mut finished = false;
+        for _ in 0..30 {
+            let page = call(&b,&c,&ctx,"check_collection",args.clone());
+            actual.extend(page["findings"].as_array().unwrap().iter().cloned());
+            if page["next_cursor"].is_null() { finished = true; break; }
+            args["cursor"] = page["next_cursor"].clone();
+        }
+        assert!(finished);
+        assert_eq!(actual,json!([
+            {"object":"notes","stored_key":["1"],"issues":["invalid_field_utf8"]},
+            {"object":"notes","stored_key":["2"],"issues":["invalid_field_utf8"]},
+            {"object":"notes","stored_key":["3"],"issues":["invalid_note_type_reference"]},
+            {"object":"notes","stored_key":["4"],"issues":["invalid_field_utf8"]},
+            {"object":"cards","stored_key":["20"],"issues":["invalid_card_reference","invalid_template_ordinal"]},
+            {"object":"fields","stored_key":["10","0"],"issues":["invalid_layout_name","invalid_layout_config"]},
+            {"object":"templates","stored_key":["10","0"],"issues":["invalid_layout_name","invalid_layout_config"]},
+            {"object":"notetypes","stored_key":["10"],"issues":["invalid_note_type_name","invalid_note_type_config"]},
+            {"object":"decks","stored_key":["1"],"issues":["invalid_deck_name","invalid_deck_config"]}
+        ]).as_array().unwrap().to_vec());
+    }
+
+    #[test]
+    fn nullable_corrupt_payloads_do_not_abort_candidate_or_child_reads() {
+        let (b,c,ctx) = fixture();
+        // Recreate only payload nullability, retaining the indexed key shapes.
+        c.execute_batch("ALTER TABLE fields RENAME TO old_fields;
+            CREATE TABLE fields(ntid INTEGER NOT NULL,ord INTEGER NOT NULL,name TEXT,config BLOB,PRIMARY KEY(ntid,ord)) WITHOUT ROWID;
+            INSERT INTO fields SELECT * FROM old_fields; DROP TABLE old_fields;
+            UPDATE fields SET name=NULL,config=NULL WHERE ord=0;
+            ALTER TABLE templates RENAME TO old_templates;
+            CREATE TABLE templates(ntid INTEGER NOT NULL,ord INTEGER NOT NULL,name TEXT,mtime_secs INTEGER,usn INTEGER,config BLOB,PRIMARY KEY(ntid,ord)) WITHOUT ROWID;
+            INSERT INTO templates SELECT * FROM old_templates; DROP TABLE old_templates;
+            UPDATE templates SET name=NULL,config=NULL;
+            ALTER TABLE notetypes RENAME TO old_notetypes;
+            CREATE TABLE notetypes(id INTEGER PRIMARY KEY,name TEXT COLLATE unicase,mtime_secs INTEGER,usn INTEGER,config BLOB);
+            INSERT INTO notetypes SELECT * FROM old_notetypes; DROP TABLE old_notetypes;
+            CREATE INDEX idx_notetypes_name ON notetypes(name);
+            UPDATE notetypes SET name=NULL,config=NULL;
+            ALTER TABLE decks RENAME TO old_decks;
+            CREATE TABLE decks(id INTEGER PRIMARY KEY,name TEXT,mtime_secs INTEGER,usn INTEGER,common BLOB,kind BLOB);
+            INSERT INTO decks SELECT * FROM old_decks; DROP TABLE old_decks;
+            UPDATE decks SET name=NULL,common=NULL,kind=NULL;
+            DROP TABLE notes;
+            CREATE TABLE notes(id INTEGER PRIMARY KEY,guid TEXT,mid,mod INTEGER,usn INTEGER,
+                tags TEXT,flds,sfld,csum INTEGER,flags INTEGER,data TEXT);
+            DROP TABLE cards;
+            CREATE TABLE cards(id INTEGER PRIMARY KEY,nid,did,ord,mod,usn,type,queue,due,ivl,
+                factor,reps,lapses,left,odue,odid,flags,data)").unwrap();
+        note(&c,1,10,"a\u{1f}b"); card(&c,2,1,1,0,0);
+        note(&c,3,10,"a\u{1f}b"); card(&c,4,3,1,0,0);
+        c.execute_batch("UPDATE notes SET mid=NULL,flds=NULL,tags=NULL WHERE id=3;
+            UPDATE cards SET nid=NULL,did=NULL,odid=NULL,ord=NULL WHERE id=4").unwrap();
+        let page = call(&b,&c,&ctx,"check_collection",json!({}));
+        assert_eq!(page["findings"],json!([
+            {"object":"notes","stored_key":["3"],"issues":["invalid_note_type_reference","invalid_field_utf8"]},
+            {"object":"cards","stored_key":["4"],"issues":["invalid_card_reference","invalid_template_ordinal"]},
+            {"object":"fields","stored_key":["10","0"],"issues":["invalid_layout_name","invalid_layout_config"]},
+            {"object":"templates","stored_key":["10","0"],"issues":["invalid_layout_name","invalid_layout_config"]},
+            {"object":"notetypes","stored_key":["10"],"issues":["invalid_note_type_name","invalid_note_type_config"]},
+            {"object":"decks","stored_key":["1"],"issues":["invalid_deck_name","invalid_deck_config"]}]));
+        assert!(page["next_cursor"].is_null());
+    }
+
+    #[test]
+    fn descriptors_advertise_only_the_two_bounded_read_tools() {
+        let descriptors = descriptors();
+        assert_eq!(descriptors.len(),2);
+        let (name,description,schema) = &descriptors[0];
+        assert_eq!(*name,"check_collection");
+        for text in ["Read-only", "200 candidates", "512 KiB", "scan_incomplete", "committed server data"] { assert!(description.contains(text)); }
+        assert_eq!(schema["type"],"object"); assert_eq!(schema["additionalProperties"],false);
+        assert_eq!(schema["properties"]["limit"]["maximum"],50);
+        assert_eq!(schema["properties"]["cursor"]["maxLength"],2048);
+        let (name,description,schema) = &descriptors[1];
+        assert_eq!(*name,"validate_note_type");
+        assert!(description.contains("128 KiB normalized draft"));
+        assert_eq!(schema["required"],json!(["draft"]));
+        assert_eq!(schema["properties"]["draft"]["additionalProperties"],false);
+        assert_eq!(schema["properties"]["draft"]["properties"]["fields"]["maxItems"],MAX_FIELDS);
+        assert_eq!(schema["properties"]["draft"]["properties"]["templates"]["maxItems"],MAX_TEMPLATES);
+    }
+
 }
