@@ -80,6 +80,7 @@ An upload replaces the server copy. A download replaces the copy on the device.
 10. If Meguri asks which collection to keep, select **Keep the Meguri Sync Collection**.
     If Meguri offers only a download, select **Download the Collection**.
 11. Check that the second device shows your cards and media.
+12. After all transfers finish, turn **Sync Automatically** back on wherever you turned it off.
 
 ## If setup fails
 

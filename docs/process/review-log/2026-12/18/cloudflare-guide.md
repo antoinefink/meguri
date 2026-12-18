@@ -18,3 +18,6 @@ The command removes the final newline and the Base64 padding.
 
 The preliminary privacy scan and all six static checks passed.
 The final branch checks cover both documents.
+
+CodeRabbit identified a missing step at 91c13f26d.
+The guide now tells users to restore automatic sync after the transfers.
