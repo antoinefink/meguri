@@ -92,7 +92,7 @@ fn tool(name: &str) -> Option<&'static Descriptor> {
     REGISTRY.descriptors.iter().find(|d| d.0 == name)
 }
 fn destructive_name(name:&str)->bool {
-    matches!(name,"delete_notes"|"merge_notes"|"delete_decks"|"forget_cards")
+    matches!(name,"delete_notes"|"merge_notes"|"delete_decks"|"forget_cards"|"manage_empty_cards")
 }
 fn gated_name(name:&str)->bool {gated_name_for(name,DESTRUCTIVE_RECOVERY_QUALIFIED)}
 fn gated_name_for(name:&str,qualified:bool)->bool {

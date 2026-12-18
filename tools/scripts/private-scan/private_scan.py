@@ -1437,7 +1437,7 @@ PUBLIC_ARTIFACTS = {
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     # Complete-content PUBLIC review: docs/process/review-log/2026-12/10/backup-storage-20261210.md.
     'server/README.md':
-        'f69b74560fab4874a4f1b0d7c9ce5b141843df1dade3847462793315132a09c9',
+        'd1cb515aad8bbb0fd88af4d10d62f11d8665d111cff8539a200b4f5b8cde64e1',
     'server/compose.yaml':
         '03737d36cd35810513c04e39a193b707e14228ca997e116ca93557c09e7a0d9b',
     'server/tools/package-context.py':
@@ -1635,19 +1635,19 @@ PUBLIC_ARTIFACTS = {
     "docs/process/review-log/2026-12/18/mcp-collection-management.md":
         "fc93222feb690b3f1c118e1fc3f9ff71caed37b585df122d56c08715e6b17c64",
     "server/src/collection/mcp/batch.rs":
-        "5c444be10861f19b75e076234d18472e2a82c49a5876cf1d830c6fb98cc2b3e2",
+        "09473ebe7a01394d115e140eb06169b099ee1be5d1ff4247e22cbc2117cfbd77",
     "server/src/collection/mcp/organization/tests.rs":
         "704eb333018c07f0d3f33ed13ba0fb4be962699fc8dc3043fad60c4a21d530e8",
     "server/src/collection/mcp/authoring/syntax.rs":
         "dde43d0bbbed281cb2025553f1b65971e42bf57d3804046d9f2699fd2b52e95e",
     "server/src/collection/mcp/management.rs":
-        "6945137358af8bfa9cea750a80728ad9f3180ba47f048710c8a4f991b3cfe802",
+        "f71b3cf8dc460826f87dd1fc89ac4c5f954c42043a1a726cb71597dfefb65065",
     "server/src/collection/mcp/management/images.rs":
         "367532383fd44de9dd6e9173c529524678734d106ad367a5547f46189f166fab",
     "server/src/collection/mcp/management/journal.rs":
         "7dba2fb8928ca247c198e2098291301153b52af629d4bd9a0cb1c265cc218c24",
     "server/src/collection/mcp/management/tests.rs":
-        "b426eae5937cc4b07e2d1656e4f5dad738871de1bf51366c066feb96aa782cf0",
+        "973aceeaa5f91b6fb8ee0ba59518d7b9fffcd0b8c8226c7e07021245f62e905d",
     "server/src/mcp_service/management_tests.rs":
         "28e6c711a0be856e57922d65a5ba166fb196c939e80b0da89e38671d5e995f99",
     "server/src/collection/mcp/read_registry.rs":

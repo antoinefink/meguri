@@ -5,6 +5,7 @@
 use super::*;
 use std::{cell::Cell,os::unix::fs::OpenOptionsExt,path::PathBuf};
 use rusqlite::params;
+mod empty_cards;
 struct AuthorityFixture {context:Context,deny:Cell<bool>,deny_at:Cell<usize>,checks:Cell<usize>}
 impl Authority for AuthorityFixture {
     type Guard=();fn context(&self)->&Context {&self.context}
@@ -636,7 +637,7 @@ fn retirement_erases_obsolete_journal_payload_without_touching_live_receipts() {
 
 #[test]
 fn destructive_plans_without_real_recovery_never_apply_or_claim_a_request() {
-    for action in ["delete_notes","merge_notes","delete_decks","forget_cards","manage_tags","generated-row-removal"] {
+    for action in ["delete_notes","merge_notes","delete_decks","forget_cards","manage_empty_cards","manage_tags","generated-row-removal"] {
         let f=Fixture::new();let mut plan=f.plan(3);
         // Forget and tag removal need recovery even without deleting a row.
         // Any actual row removal needs recovery regardless of action name.

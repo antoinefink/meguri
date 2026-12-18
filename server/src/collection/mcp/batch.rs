@@ -11,6 +11,8 @@ use std::collections::BTreeSet;
 use unicase::UniCase;
 use unicode_normalization::UnicodeNormalization;
 
+mod empty_cards;
+
 const MAX_NOTES: usize = 50;
 const MAX_CARDS: usize = 2048;
 const MAX_DUPLICATE_CANDIDATES: usize = 200;
@@ -118,6 +120,7 @@ pub(super) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
         ("delete_notes", "Delete 1–50 revision-checked notes and their exact supplied sibling sets (at most 2048 cards). Preserve review history and write graves.", object(json!({"notes":list(target_schema(true))}), &["notes"])),
         ("find_and_replace", "Replace literal or regex text in explicit revision-checked notes, fields or tags; 50 notes, 2048 cards, 2 MiB of note work and replacement work, 16 KiB find text, 64 KiB replacement, and at most 256 capture references.", object(json!({"notes":list(target_schema(false)),"find":text(),"replacement":text(),"regular_expression":{"type":"boolean"},"match_case":{"type":"boolean"},"target":{"oneOf":[object(json!({"mode":{"const":"all_fields"}}), &["mode"]),object(json!({"mode":{"const":"tags"}}), &["mode"]),object(json!({"mode":{"const":"field"},"name":{"type":"string","minLength":1,"maxLength":1024}}), &["mode","name"])]}}), &["notes","find","replacement","regular_expression","match_case","target"])),
         ("generate_cards", "Generate required missing card ordinals for 1–50 revision-checked notes; preserve existing cards, at most 2048 affected cards and 2 MiB of note work.", object(json!({"notes":list(target_schema(false))}), &["notes"])),
+        ("manage_empty_cards", "Preview removal of every currently empty card in 1–50 distinct explicit notes. Preserve required cards; keep_notes defaults to true and preserves the lowest ordinal then ID when all siblings are empty. Reports every empty, kept and deleted sibling, last-card note losses and scheduling losses. At most 2048 inspected cards and 2 MiB of note work. Only apply_changes commits; deletions require safety recovery.", empty_cards::schema()),
         ("import_notes", "Import 1–50 structured rows with explicit source-column to field mapping. Duplicate policy allow, reject or skip compares the first field within the note type; at most 200 checksum candidates per row, 2048 cards and 2 MiB of note work. No CSV or updates.", object(json!({"deck_id":id_schema(),"note_type_id":id_schema(),"field_mapping":fields_schema(),"rows":list(object(json!({"values":fields_schema(),"tags":tags_schema()}), &["values","tags"])),"duplicate_policy":{"enum":["allow","reject","skip"]}}), &["deck_id","note_type_id","field_mapping","rows","duplicate_policy"])),
         ("manage_tags", "Apply tags or remove tags and their descendants from 1–50 explicit revision-checked notes; 2048 cards and 2 MiB of note work. Registry rename, move, merge, delete and clear-unused are unavailable.", object(json!({"mode":{"enum":["apply","remove"]},"notes":list(target_schema(false)),"tags":tags_schema()}), &["mode","notes","tags"])),
         ("merge_notes", "Merge 2–50 same-type notes with an explicit survivor, source for every field, tag choice and discard-source-card choice. Preserve survivor cards and all review history; report discarded values and cards. At most 2048 cards and 2 MiB of note work.", object(json!({"notes":merge_targets_schema(),"survivor_note_id":id_schema(),"field_sources":fields_schema(),"tags":{"enum":["keep_survivor","union"]},"cards":{"enum":["keep_survivor_discard_sources"]}}), &["notes","survivor_note_id","field_sources","tags","cards"])),
@@ -238,8 +241,9 @@ fn delete(c: &Connection,id: i64,cards: &[String],stamps: &Stamps,out: &mut Outc
 pub(super) fn execute(backend: &Backend,c: &Connection,ctx: &Context,name: &str,args: &Value,runtime: &impl WriteRuntime) -> Result<Value> {
     #[cfg(not(target_arch="wasm32"))]
     if c.is_autocommit() { return Err(unsupported()); }
-    if !matches!(name,"create_notes"|"edit_notes"|"delete_notes"|"find_and_replace"|"generate_cards"|"import_notes"|"manage_tags"|"merge_notes") { return Err(Error::new("unknown_tool")); }
+    if !matches!(name,"create_notes"|"edit_notes"|"delete_notes"|"find_and_replace"|"generate_cards"|"manage_empty_cards"|"import_notes"|"manage_tags"|"merge_notes") { return Err(Error::new("unknown_tool")); }
     let runtime=At { runtime,now:runtime.now_millis()? };
+    if name=="manage_empty_cards" { return empty_cards::execute(backend,c,ctx,parse(args)?,&runtime); }
     let mut out=Outcome::default(); let mut budget=Budget::default(); let mut saved=None;
     match name {
         "create_notes" => {
@@ -962,6 +966,143 @@ mod tests {
         assert_eq!(f.run("generate_cards",json!({"notes":[f.target(&id)]}),3000).unwrap()["changed"],0); assert_eq!(f.stamps(),stamp); assert_eq!(f.cards(&id),cards);
     }
 
+    fn extra_empty_sibling(f:&Fixture,note:&str,id:i64,ord:i64) {
+        f.c.execute("INSERT INTO cards SELECT ?1,nid,did,?2,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data FROM cards WHERE nid=?3 LIMIT 1",
+            params![id,ord,input::id(note).unwrap()]).unwrap();
+    }
+
+    #[test]
+    fn empty_cards_standard_preserves_required_siblings_and_opaque_schedule() {
+        let f=Fixture::new(); let id=f.create("front","yes",9007199254740993);
+        f.c.execute("UPDATE notes SET flds=?1 WHERE id=?2",params!["front\u{1f}answer\u{1f}",input::id(&id).unwrap()]).unwrap();
+        f.c.execute("UPDATE cards SET type=2,queue=2,due=444,data='opaque-schedule' WHERE nid=?1",[input::id(&id).unwrap()]).unwrap();
+        extra_empty_sibling(&f,&id,7,9); // An ordinal without a template is empty.
+        extra_empty_sibling(&f,&id,8,0); // Every required ordinal is preserved, including duplicates.
+        let before=f.cards(&id); let reverse=before.iter().find(|c|c.1==1).unwrap().0.to_string();
+        let required=before.iter().filter(|c|c.1==0).cloned().collect::<Vec<_>>();
+        let stamp=f.stamps();
+        let result=f.run("manage_empty_cards",json!({"note_ids":[id]}),9007199254741993).unwrap();
+        assert_eq!(f.cards(&id),required);
+        assert_eq!(result["deleted_card_ids"],json!([reverse,"7"]));
+        assert_eq!(result["empty_card_ids"],result["deleted_card_ids"]);
+        assert_eq!(result["kept_card_ids"],json!(["8",required[1].0.to_string()]));
+        assert_eq!(result["rows"][0]["card_ids"],json!(["8",required[1].0.to_string(),reverse,"7"]));
+        assert_eq!(result["rows"][0]["all_empty"],false); assert_eq!(result["deleted_note_ids"],json!([]));
+        assert_eq!(result["losses"]["scheduling_card_ids"],result["deleted_card_ids"]);
+        assert_eq!(result["readback"][0]["note"]["fields"]["Front"],"front");
+        let graves=super::super::super::graves::outgoing(&f.c,stamp.1 as i32).unwrap();
+        assert_eq!(graves.cards.len(),2); assert!(graves.notes.is_empty());
+        let stamp=f.stamps(); let cards=f.cards(&id);
+        assert_eq!(f.run("manage_empty_cards",json!({"note_ids":[id],"keep_notes":false}),9007199254742993).unwrap()["changed"],0);
+        assert_eq!(f.stamps(),stamp); assert_eq!(f.cards(&id),cards);
+    }
+
+    #[test]
+    fn empty_cards_all_empty_keeps_lowest_ordinal_then_id_without_g6() {
+        let f=Fixture::new(); let id=f.create("front","yes",1000);
+        let cards=f.cards(&id);
+        f.c.execute("UPDATE notes SET flds=?1 WHERE id=?2",params!["\u{1f}\u{1f}",input::id(&id).unwrap()]).unwrap();
+        f.c.execute("UPDATE cards SET ord=9 WHERE id=?1",[cards[0].0]).unwrap();
+        f.c.execute("UPDATE cards SET ord=2 WHERE id=?1",[cards[1].0]).unwrap();
+        extra_empty_sibling(&f,&id,7,2);
+        let result=f.run("manage_empty_cards",json!({"note_ids":[id]}),2000).unwrap();
+        assert_eq!(result["rows"][0]["all_empty"],true);
+        assert_eq!(result["empty_card_ids"],json!(["7",cards[1].0.to_string(),cards[0].0.to_string()]));
+        assert_eq!(result["kept_empty_card_ids"],json!(["7"])); assert_eq!(f.cards(&id)[0].1,2);
+        assert_eq!(result["generated_card_ids"],json!([])); assert_eq!(result["deleted_note_ids"],json!([]));
+        let stamp=f.stamps(); let note=f.note(&id); let cards=f.cards(&id);
+        assert_eq!(f.run("manage_empty_cards",json!({"note_ids":[id]}),3000).unwrap()["changed"],0);
+        assert_eq!(f.stamps(),stamp); assert_eq!(f.note(&id),note); assert_eq!(f.cards(&id),cards);
+    }
+
+    #[test]
+    fn empty_cards_delete_last_card_writes_both_graves_retains_revlog_and_schema() {
+        let f=Fixture::new(); let id=f.create("","",1000); let card=f.cards(&id)[0].0;
+        // The creation fallback exists, but E1 does not deem it required.
+        f.c.execute("INSERT INTO revlog VALUES(5000,?1,0,3,1,1,2500,100,1)",[card]).unwrap();
+        let scm=f.c.query_row("SELECT scm FROM col",[],|r|r.get::<_,i64>(0)).unwrap(); let stamp=f.stamps();
+        let result=f.run("manage_empty_cards",json!({"note_ids":[id],"keep_notes":false}),2000).unwrap();
+        assert_eq!(result["deleted_card_ids"],json!([card.to_string()])); assert_eq!(result["deleted_note_ids"],json!([id]));
+        assert_eq!(result["losses"]["last_card_note_ids"],json!([id]));
+        assert_eq!(result["losses"]["discarded_fields"][0]["fields"]["Back"],"answer");
+        assert_eq!(result["readback"][0]["deleted"],true);
+        assert!(read::stored_note(&f.c,input::id(&id).unwrap()).unwrap().is_none());
+        let graves=super::super::super::graves::outgoing(&f.c,stamp.1 as i32).unwrap();
+        assert_eq!(graves.cards,vec![card]); assert_eq!(graves.notes,vec![input::id(&id).unwrap()]);
+        assert_eq!(f.c.query_row("SELECT count(*) FROM revlog WHERE cid=?1",[card],|r|r.get::<_,i64>(0)).unwrap(),1);
+        assert_eq!(f.c.query_row("SELECT scm FROM col",[],|r|r.get::<_,i64>(0)).unwrap(),scm); assert_eq!(f.stamps(),(2000,stamp.1+1));
+    }
+
+    #[test]
+    fn empty_cards_cloze_uses_all_fields_and_caps_ordinals_at_499() {
+        let f=Fixture::new(); let id=f.create("{{c1::a}}","",1000);
+        let mut config=NotetypeConfig::default(); config.kind=1;
+        f.c.execute("UPDATE notetypes SET config=?1 WHERE id=10",[ProtoBlob::new(config).to_bytes().into_owned()]).unwrap();
+        for (card,ord) in [(7,1),(8,2),(9,499)] { extra_empty_sibling(&f,&id,card,ord); }
+        f.c.execute("UPDATE notes SET flds=?1 WHERE id=?2",params!["{{c1::a}}\u{1f}{{c3::extra}} {{c700::high}}\u{1f}",input::id(&id).unwrap()]).unwrap();
+        let result=f.run("manage_empty_cards",json!({"note_ids":[id],"keep_notes":false}),2000).unwrap();
+        assert_eq!(result["deleted_card_ids"],json!(["7"])); assert_eq!(result["kept_card_ids"],json!(["1000","8","9"]));
+        assert_eq!(f.cards(&id).len(),3);
+        f.c.execute("UPDATE notes SET flds=?1 WHERE id=?2",params!["plain\u{1f}{{c0::label}}\u{1f}",input::id(&id).unwrap()]).unwrap();
+        let result=f.run("manage_empty_cards",json!({"note_ids":[id]}),3000).unwrap();
+        assert_eq!(result["kept_empty_card_ids"],json!(["1000"])); assert_eq!(result["deleted_card_ids"],json!(["8","9"]));
+    }
+
+    #[test]
+    fn empty_cards_standard_invalid_and_special_fronts_follow_required_analysis() {
+        for front in ["{{Front}}{{#Back}}", "{{^Deck}}{{Front}}{{/Deck}}", "static text"] {
+            let f=Fixture::new(); let id=f.create("front","",1000);
+            let mut config=TemplateConfig::default(); config.q_format=front.into();
+            f.c.execute("UPDATE templates SET config=?1 WHERE ntid=10 AND ord=0",[ProtoBlob::new(config).to_bytes().into_owned()]).unwrap();
+            let result=f.run("manage_empty_cards",json!({"note_ids":[id],"keep_notes":false}),2000).unwrap();
+            assert_eq!(result["deleted_card_ids"],json!(["1000"]),"{front}"); assert_eq!(result["deleted_note_ids"],json!([id]));
+        }
+    }
+
+    #[test]
+    fn empty_cards_bounds_full_noop_readback_and_rejects_malformed_ordinals() {
+        let f=Fixture::new(); let id=f.create("front","",1000);
+        f.c.execute("UPDATE cards SET ord=-1",[]).unwrap(); let stamp=f.stamps();
+        assert_eq!(f.run("manage_empty_cards",json!({"note_ids":[id]}),2000).unwrap_err().code,"unsupported_collection"); assert_eq!(f.stamps(),stamp);
+        let f=Fixture::new(); let mut notes=Vec::new(); let large="x".repeat(60*1024);
+        for now in 1000..1005 {
+            let mut item=proposal(&large,""); item["fields"]["Back"]=json!(large);
+            notes.push(f.run("create_notes",json!({"notes":[item]}),now).unwrap()["affected_note_ids"][0].as_str().unwrap().to_owned());
+        }
+        let stamp=f.stamps();
+        assert_eq!(f.run("manage_empty_cards",json!({"note_ids":notes}),2000).unwrap_err().code,"result_too_large");
+        assert_eq!(f.stamps(),stamp); assert_eq!(f.c.query_row("SELECT count(*) FROM graves",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
+
+    #[test]
+    fn empty_cards_cardless_notes_are_noops_and_missing_notes_refuse_whole_batch() {
+        let f=Fixture::new(); let id=f.create("","",1000);
+        f.c.execute("DELETE FROM cards WHERE nid=?1",[input::id(&id).unwrap()]).unwrap(); let stamp=f.stamps(); let note=f.note(&id);
+        let result=f.run("manage_empty_cards",json!({"note_ids":[id],"keep_notes":false}),2000).unwrap();
+        assert_eq!(result["changed"],0); assert_eq!(result["unchanged"],1); assert_eq!(result["rows"][0]["all_empty"],false);
+        assert_eq!(f.note(&id),note); assert_eq!(f.stamps(),stamp); assert!(f.cards(&id).is_empty());
+        assert_eq!(f.run("manage_empty_cards",json!({"note_ids":[id,"999"],"keep_notes":false}),2000).unwrap_err().code,"conflict");
+        assert_eq!(f.stamps(),stamp);
+    }
+
+    #[test]
+    fn empty_cards_strict_arguments_and_limits_leave_no_effects() {
+        let f=Fixture::new(); let id=f.create("","",1000); let stamp=f.stamps(); let cards=f.cards(&id);
+        for args in [json!({"note_ids":[]}),json!({"note_ids":[id,id]}),json!({"note_ids":[1]}),
+            json!({"note_ids":[id],"keep_notes":null}),json!({"note_ids":[id],"keep_notes":"false"}),
+            json!({"note_ids":[id],"card_ids":["1"]}),json!({"note_ids":["01"]}),json!({"note_ids":["9223372036854775808"]}),
+            json!({"note_ids":(1..=51).map(|id|id.to_string()).collect::<Vec<_>>()}),json!([[id],false])] {
+            assert_eq!(f.run("manage_empty_cards",args,2000).unwrap_err().code,"invalid_input");
+        }
+        assert!(Backend::parse::<empty_cards::Input>(br#"{"note_ids":["1"],"note_ids":["2"]}"#).is_err());
+        assert!(Backend::parse::<empty_cards::Input>(br#"{"note_ids":["1"],"keep_notes":true,"keep_notes":false}"#).is_err());
+        assert_eq!(f.stamps(),stamp); assert_eq!(f.cards(&id),cards);
+        // Bound inspected siblings even if the keep-one result would be tiny.
+        for card in 2000..4048 { extra_empty_sibling(&f,&id,card,1); }
+        assert_eq!(f.run("manage_empty_cards",json!({"note_ids":[id]}),5000).unwrap_err().code,"result_too_large");
+        assert_eq!(f.stamps(),stamp); assert_eq!(f.cards(&id).len(),2049);
+    }
+
     #[test]
     fn typed_validation_rejects_unknown_null_duplicate_ids_types_and_modes() {
         let f=Fixture::new(); let id=f.create("a","",1000); let stamp=f.stamps();
@@ -1003,9 +1144,9 @@ mod tests {
     }
 
     #[test]
-    fn descriptors_keep_eight_tools_and_merge_minimum_matches_validation() {
+    fn descriptors_keep_nine_tools_and_merge_minimum_matches_validation() {
         let schemas=descriptors();
-        assert_eq!(schemas.iter().map(|(name,_,_)|*name).collect::<Vec<_>>(),vec!["create_notes","edit_notes","delete_notes","find_and_replace","generate_cards","import_notes","manage_tags","merge_notes"]);
+        assert_eq!(schemas.iter().map(|(name,_,_)|*name).collect::<Vec<_>>(),vec!["create_notes","edit_notes","delete_notes","find_and_replace","generate_cards","manage_empty_cards","import_notes","manage_tags","merge_notes"]);
         let merge=&schemas.iter().find(|(name,_,_)|*name=="merge_notes").unwrap().2;
         assert_eq!(merge["properties"]["notes"]["minItems"],2);
         let f=Fixture::new(); let id=f.create("a","",1000); let stamp=f.stamps();
