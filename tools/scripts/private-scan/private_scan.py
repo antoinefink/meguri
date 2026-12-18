@@ -1115,7 +1115,7 @@ PUBLIC_ARTIFACTS = {
     "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/AGENTS.md": "0a18dd5cafe468b6c92183a5c3dc4a4ee2a130071b3fbec1f203b2687dcf56c6",
     "app/Packages/MeguriKit/Tests/AppModelTests/BrowseInspectorTests.swift": "acda9b6dd067f25466761458379bee01de21573786cdb365e6b99152f9f477b7",
     "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Canvas/CanvasNavigationInput.swift": "7aac7f43d09803cfadfbaae3cb2ef0188379db9f370d658c38a586fd69e06f71",
-    "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Canvas/MaskCanvas.swift": "d90dc091551d3d33f278f12953cdb5124b0e6e01b0d56b354a436175fd9930e1",
+    "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Canvas/MaskCanvas.swift": "b93de36dac2e4dd990cc947726e618ef3385cc31e4784ada59f1c80eff1c17d2",
     "app/Packages/MeguriKit/Sources/Features/ImageOcclusion/Canvas/MaskCanvasInteraction.swift": "8e19a1ae38b62cbfe56e8a3f6fdeb10a63cd83b628a0fb9d2f6eae1825330d7a",
     "app/MeguriUITests/IOAddEditUITests.swift": "631f5f9df3f82da97217d1d9d2e63fd7d32deb75468eee5f70e63f1806b199aa",
     "app/Packages/MeguriKit/Tests/CardRenderingTests/Runtime/GlobalsSurfaceTests.swift":

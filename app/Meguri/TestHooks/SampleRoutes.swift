@@ -4,6 +4,9 @@ import CoreBridge
 import CryptoKit
 import DesignSystem
 import SwiftUI
+#if os(iOS) && targetEnvironment(simulator)
+import ImageOcclusion
+#endif
 #if !os(macOS)
 import UIKit
 #endif
@@ -28,6 +31,11 @@ extension TestHooks {
                     SampleSheet(configuration: context.configuration)
                 }
             }
+            #if os(iOS) && targetEnvironment(simulator)
+            registry.register("sample/mask-editor") { _ in
+                .sheet { SampleMaskEditor() }
+            }
+            #endif
             registry.register("sample/defects") { _ in
                 .screen {
                     SampleDefects()
@@ -47,6 +55,19 @@ extension TestHooks {
             }
         }
     }
+
+    #if os(iOS) && targetEnvironment(simulator)
+    struct SampleMaskEditor: View {
+        @State private var field = "{{c1::image-occlusion:rect:left=.18:top=.4:width=.24:height=.2:oi=1}}"
+
+        var body: some View {
+            // Match the note editor: $field alone does not reproduce the
+            // iOS 27.2 binding invalidation loop with focus and sheet modifiers.
+            MaskEditorView(image: Image(systemName: "photo"), imageSize: CGSize(width: 1200, height: 800),
+                           occlusions: Binding(get: { field }, set: { field = $0 }), isEditing: true)
+        }
+    }
+    #endif
 
     /// Deliberate defects that `hierarchy-check` must find (U8, R1964,
     /// R1965): a button without an identifier and two overlapping labels. A

@@ -196,7 +196,6 @@ struct MaskCanvas: View {
                 }
                 .buttonStyle(.plain)
                 .frame(width: item.frame.width, height: item.frame.height)
-                .offset(x: item.frame.minX, y: item.frame.minY)
                 .accessibilityElement(children: .ignore)
                 .accessibilityRespondsToUserInteraction(true)
                 .accessibilityLabel(itemLabel(item.ids, first: item.first))
@@ -230,6 +229,8 @@ struct MaskCanvas: View {
                     let delta = direction == .increment ? 5.0 : -5.0
                     session.commit(session.moved(dx: delta, dy: 0, finishing: true))
                 }
+                // Offset the whole accessibility element so its frame follows the mask on iOS.
+                .offset(x: item.frame.minX, y: item.frame.minY)
             }
             if let frame = viewport.polygonFrame(session.polygon) {
                 Button { if session.polygon.count >= 3 { session.closePolygon() } } label: {
