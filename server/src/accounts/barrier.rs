@@ -307,12 +307,37 @@ impl Service {
     }
 }
 pub(crate) fn check_native_generation(c: &Connection, a: &NativeAuthority) -> Result<()> {
-    crate::collection::mcp::management::journal::check_metadata(c,&a.id)?;
     read_account(c, &a.id)?
         .filter(|r| r.usable() && r.generation == a.generation)
         .ok_or(Error::new("authentication_failed"))?;
     if crate::storage::reset::admitted_epoch(c, &a.id)? != a.data_epoch {
         return Err(Error::new("authentication_failed"));
     }
+    crate::collection::mcp::management::journal::check_metadata(c,&a.id)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod credential_fence_tests {
+    use super::*;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    #[test]
+    fn invalid_native_authority_is_denied_before_unreadable_journal_fence() {
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("generated-metadata.sqlite");
+        let c=Connection::open(path).unwrap();
+        c.execute_batch("CREATE TABLE accounts(id TEXT,username TEXT,role TEXT,enabled INTEGER,provisioning_state TEXT,password_phc TEXT,password_revision INTEGER,generation INTEGER);
+            INSERT INTO accounts VALUES('generated','generated','member',1,'ready','generated-unused-proof',1,4);").unwrap();
+        let journal=dir.path().join("mcp-operations.sqlite");
+        let mut file=std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(journal).unwrap();
+        std::io::Write::write_all(&mut file,b"generated unreadable journal").unwrap();drop(file);
+        let valid=NativeAuthority {id:"generated".into(),generation:4,data_epoch:0};
+        assert_eq!(check_native_generation(&c,&valid).unwrap_err().code,"storage_unavailable");
+        for invalid in [NativeAuthority {generation:3,..valid.clone()},NativeAuthority {id:"missing".into(),..valid.clone()},NativeAuthority {data_epoch:1,..valid.clone()}] {
+            assert_eq!(check_native_generation(&c,&invalid).unwrap_err().code,"authentication_failed");
+        }
+        c.execute("UPDATE accounts SET enabled=0",[]).unwrap();
+        assert_eq!(check_native_generation(&c,&valid).unwrap_err().code,"authentication_failed");
+    }
 }

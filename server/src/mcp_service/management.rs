@@ -14,22 +14,21 @@ impl McpService {
         if !original.can_manage() {return Err(Error::new("insufficient_scope"));}
         if matches!(name.as_str(),"apply_changes"|"get_operation"|"list_operations") {
             let write=mg::writes(&name);
-            return self.execute_scoped(original,write,true,None,move |backend,path,a| {
+            let apply=name=="apply_changes";
+            let result=self.execute_scoped(original,write,true,None,move |backend,path,a| {
                 let binding=Binding {context:a.context.clone(),grant:a.original.grant_id().into()};
                 a.check()?;
                 let journal=Journal::open(&a.held.root.state().join("mcp-operations.sqlite"))?;
+                mg::retire_superseded(&journal,&a.held.root.state().join("mcp-operations.sqlite"),&binding.context)?;
                 if name=="apply_changes" {return backend.apply_management(path,a,&journal,&binding,args["plan_id"].as_str().ok_or_else(||Error::new("invalid_input"))?,args["request_id"].as_str().ok_or_else(||Error::new("invalid_input"))?);}
                 backend.transaction(path,a,false,|c| {
+                    mg::reconcile_current(backend,c,&journal,&binding.context)?;
                     if name=="get_operation" {
                         let mut op=journal.operation(&binding,args["operation_id"].as_str().ok_or_else(||Error::new("invalid_input"))?)?;
                         mg::reconcile(backend,c,&journal,&mut op)?;return op.receipt();
                     }
-                    // Reconcile before publishing a page of statuses. Other
-                    // grants' receipts remain private even though account-wide
-                    // unresolved intents fence every writer.
-                    for mut op in journal.unresolved(&binding.context.account)? {
-                        if op.plan.binding==binding {mg::reconcile(backend,c,&journal,&mut op)?;}
-                    }
+                    // Account-wide recovery above releases only proven fences;
+                    // the journal still pages this exact grant and context.
                     let limit=args["limit"].as_u64().unwrap_or(20) as usize;
                     let shape=mcp::tokens::shape(&binding.grant)?;
                     let after=backend.page(args["cursor"].as_str(),&binding.context,"list_operations",&shape)?.map_or(0,|p|p.after);
@@ -48,6 +47,9 @@ impl McpService {
                     Ok(json!({"operations":operations,"next_cursor":if more {Some(backend.page_token(&binding.context,"list_operations",&shape,0,last)?)} else {None}}))
                 })
             }).await;
+            // Even a queue timeout can precede lookup of a past commit. Preserve
+            // the diagnostic phase, but never certify committed=false on apply.
+            return if apply {result.map_err(mg::uncertain_error)} else {result};
         }
         let supplied_revision=args["expected_revision"].as_str().map(str::to_owned);
         let undo_id=if name=="undo_operation" {args["operation_id"].as_str().map(str::to_owned)} else {None};
@@ -61,6 +63,10 @@ impl McpService {
         let (source,stage,binding,undo)=self.execute_scoped(original.clone(),false,true,None,move |backend,path,a| {
             a.check()?;
             let binding=Binding {context:a.context.clone(),grant:a.original.grant_id().into()};
+            let journal_path=a.held.root.state().join("mcp-operations.sqlite");
+            let journal=Journal::open(&journal_path)?;
+            mg::retire_superseded(&journal,&journal_path,&binding.context)?;
+            backend.transaction(path,a,false,|c|mg::reconcile_current(backend,c,&journal,&binding.context))?;
             let undo=if let Some(id)=undo_id {
                 let journal=Journal::open(&a.held.root.state().join("mcp-operations.sqlite"))?;
                 let mut op=journal.operation(&binding,&id)?;
@@ -103,5 +109,56 @@ impl McpService {
                 plan.preview(&id)
             })
         }).await
+    }
+}
+
+#[cfg(test)]
+mod admission_regressions {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[tokio::test]
+    async fn lost_apply_response_queue_timeout_and_gate_busy_never_certify_no_commit() {
+        let dir=tempfile::tempdir().unwrap();let origin="https://generated-retry.example.test";
+        let mut root=DataRoot::acquire(&dir.path().join("owner"),true).unwrap();root.init().unwrap();
+        let setup=std::fs::read_to_string(root.setup_file()).unwrap().trim().to_owned();
+        let service=Service::open(root,crate::Config::new(origin,"127.0.0.1:0".parse().unwrap()).unwrap()).await.unwrap();
+        let ip="127.0.0.1".parse().unwrap();
+        service.claim(ip,"setup",setup,"generated.admin","generated retry password".into()).await.unwrap();
+        let (_,session)=service.browser_login(ip,"generated.admin","generated retry password".into()).await.unwrap();
+        let browser=service.browser_authority(&session).await.unwrap();
+        let verifier=crypto::random_token().unwrap();
+        let challenge=base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD,crypto::digest(verifier.as_bytes()));
+        let p:BTreeMap<String,String>=[("response_type","code".into()),("client_id","https://chatgpt.com/oauth/client.json".into()),
+            ("redirect_uri","https://chatgpt.com/connector_platform_oauth_redirect".into()),("resource",format!("{origin}/mcp")),
+            ("scope","collection:read collection:write collection:manage".into()),("code_challenge_method","S256".into()),("code_challenge",challenge)]
+            .into_iter().map(|(k,v)|(k.into(),v)).collect();
+        let redirect=service.oauth_begin(oauth::Authorization::parse(origin,&p).unwrap()).await.unwrap();
+        let handle=redirect.split_once("#request=").unwrap().1;
+        service.oauth_consent_read(browser.clone(),handle).await.unwrap();
+        let redirect=service.oauth_consent_decide(browser,handle,"manage").await.unwrap();
+        let code=url::Url::parse(&redirect).unwrap().query_pairs().find(|(k,_)|k=="code").unwrap().1.into_owned();
+        let p=[("grant_type","authorization_code".into()),("client_id","https://chatgpt.com/oauth/client.json".into()),
+            ("code",code),("code_verifier",verifier),("resource",format!("{origin}/mcp"))].into_iter().map(|(k,v)|(k.into(),v)).collect();
+        let token=serde_json::to_value(service.oauth_token(p).await.unwrap()).unwrap()["access_token"].as_str().unwrap().to_owned();
+        let a=service.mcp_authority(&token,true).await.unwrap();let root=service.metadata.owner();
+        let path=root.collection_path(a.account_id()).unwrap();let c=schema::open_mcp(&path,false).unwrap();
+        let binding=Binding {context:Context {account:a.account_id().into(),publication:a.publication_context(path.parent().unwrap().file_name().unwrap().to_str().unwrap())},grant:a.grant_id().into()};
+        let backend=Backend::new(service.mcp_key);let revision=mg::expected_revision(&backend,&c,&binding.context).unwrap();drop(c);
+        // A terminal no-op models an acknowledged COMMIT whose response was lost.
+        let plan=mg::journal::Plan {binding:binding.clone(),action:"generated-queue-fixture".into(),arguments:json!({}),
+            expected_revision:revision.clone(),post_revision:revision,tape:mg::Tape {now:1,random:vec![],positions:vec![]},changes:vec![],
+            result:json!({"changed":0,"unchanged":1,"affected":[],"counts":{},"losses":[],"readback":{}}),
+            expires:crate::accounts::now()+600,dependencies:String::new(),undo:None};
+        let journal=Journal::open(&root.state().join("mcp-operations.sqlite")).unwrap();let id=journal.insert_plan(&plan).unwrap();
+        let receipt=journal.complete_noop(&binding,&id,"lost-response",plan).unwrap().receipt().unwrap();drop(journal);
+        let args=json!({"plan_id":id,"request_id":"lost-response"});let bridge=McpService::new(service.clone());
+        let gate=service.mcp_publication_barrier(&a).await.unwrap();let queue=gate.enter_mcp().await;
+        let error=bridge.management(a.clone(),"apply_changes".into(),args.clone()).await.unwrap_err();
+        assert_eq!(error.code,"storage_unavailable");assert_eq!(error.mcp_detail,Some(Detail::McpQueue));drop(queue);
+        let publication=gate.enter().await;
+        let error=bridge.management(a.clone(),"apply_changes".into(),args.clone()).await.unwrap_err();
+        assert_eq!(error.code,"storage_unavailable");assert_eq!(error.mcp_detail,Some(Detail::PublicationGate));drop(publication);
+        assert_eq!(bridge.management(a,"apply_changes".into(),args).await.unwrap(),receipt);
     }
 }

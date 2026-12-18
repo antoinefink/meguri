@@ -267,14 +267,14 @@ impl Backend {
         // Authorize and recover an exact request before checking consumption,
         // expiry, a native writer, or attempting BEGIN IMMEDIATE. Receipt reads
         // must never falsely certify write_committed=false for a past commit.
-        let guard=a.admit(false)?;
+        let guard=a.admit(false).map_err(uncertain_error)?;
         if let Some(mut op)=journal.replay(b,request)? {
             if op.plan_id!=id {return Err(conflict());}
             if op.status=="prepared" {
                 self.transaction(path,a,false,|c|reconcile(self,c,journal,&mut op))
                     .map_err(uncertain_error)?;
             }
-            a.recheck(&guard)?;
+            a.recheck(&guard).map_err(uncertain_error)?;
             return op.receipt();
         }
         drop(guard);
@@ -286,7 +286,7 @@ impl Backend {
             let guard=a.admit(true)?;
             let mut connection=super::super::schema::open_mcp(path,true)?;
             let work=WorkBudget::install(&mut connection);
-            let tx=work.0.transaction_with_behavior(TransactionBehavior::Immediate).map_err(sql_error)?;
+            let mut tx=work.0.transaction_with_behavior(TransactionBehavior::Immediate).map_err(sql_error)?;
             let c=&*tx;
             let version:i64=c.query_row("SELECT ver FROM col WHERE id=1",[],|r|r.get(0)).map_err(sql_error)?;
             if version!=18 {return Err(unsupported());}
@@ -296,21 +296,37 @@ impl Backend {
             if expected_revision(self,c,&b.context)?!=plan.expected_revision {return Err(conflict());}
             images::check(c,&plan.changes,false)?;
             let noop=plan.changes.is_empty();
-            // Effective writes require a durable intent before execution. A
-            // no-op has no distinguishable commit image, so never prepare one.
-            if !noop {operation=Some(journal.prepare(b,id,request,plan.clone())?);}
             let replay=Replay::new(&plan.tape);
             let effects=if let Some(changes)=&plan.undo {images::compensate(c,changes,replay.now_millis()?)}
                 else {execute(self,c,&b.context,&plan.action,&plan.arguments,&replay)}?;
             replay.complete()?;
             if effects!=plan.result || expected_revision(self,c,&b.context)?!=plan.post_revision {return Err(conflict());}
             images::check(c,&plan.changes,true)?;
-            let receipt=if let Some(op)=operation.as_mut() {
-                op.status="committed".into();let receipt=op.receipt()?;
-                op.status="prepared".into();Some(receipt)
-            } else {None};
             a.recheck(&guard)?;
-            tx.commit().map_err(sql_error)?;
+            // Validate execution and live authority before making an intent
+            // durable. Only receipt serialization and COMMIT remain afterwards.
+            // A no-op has no distinguishable commit image; keep it terminal-only.
+            if !noop {operation=Some(journal.prepare(b,id,request,plan.clone())?);}
+            let commit:Result<Option<Value>>=(|| {
+                let receipt=if let Some(op)=operation.as_mut() {
+                    op.status="committed".into();let receipt=op.receipt()?;
+                    op.status="prepared".into();Some(receipt)
+                } else {None};
+                tx.execute_batch("COMMIT").map_err(sql_error)?;
+                Ok(receipt)
+            })();
+            // A failed COMMIT may leave an active transaction. Only an explicit
+            // successful ROLLBACK proves that this attempt did not commit. Keep
+            // the publication guard while resolving its durable intent.
+            let receipt=match commit {
+                Ok(receipt)=>{tx.set_drop_behavior(rusqlite::DropBehavior::Ignore);drop(tx);receipt},
+                Err(e)=>{
+                    if tx.rollback().is_ok() {
+                        if let Some(op)=operation.as_mut() {let _=journal.status(op,"not_committed");}
+                    }
+                    return Err(e);
+                },
+            };
             if noop {
                 // Only a terminal receipt is durable, after the final live
                 // authority check. Denial leaves the plan unconsumed.
@@ -347,16 +363,69 @@ pub(crate) fn reconcile(backend:&Backend,c:&Connection,journal:&journal::Journal
 /// Run only while retaining the account publication guard and a committed
 /// collection snapshot. Never inspect another account or publication's bytes.
 pub(crate) fn reconcile_account(backend:&Backend,c:&Connection,journal:&journal::Journal,ctx:&Context)->Result<()> {
+    reconcile_current(backend,c,journal,ctx)?;
+    if !journal.unresolved(&ctx.account)?.is_empty() {return Err(Error::new("storage_unavailable"));}
+    Ok(())
+}
+
+/// Inspections may report this grant's indeterminate receipts while other grants
+/// remain private. Only writes require every unresolved fence to be released.
+pub(crate) fn reconcile_current(backend:&Backend,c:&Connection,journal:&journal::Journal,ctx:&Context)->Result<()> {
     for mut op in journal.unresolved(&ctx.account)? {
-        if op.plan.binding.context!=*ctx {return Err(Error::new("storage_unavailable"));}
-        reconcile(backend,c,journal,&mut op)?;
-        if op.status=="indeterminate" {return Err(Error::new("storage_unavailable"));}
+        // Credential rotation changes the revision context, not the physical
+        // collection. Reconcile with the ORIGINAL context inside reconcile().
+        if same_collection(&op.plan.binding.context,ctx) {reconcile(backend,c,journal,&mut op)?;}
     }
     Ok(())
 }
 
-fn uncertain_error(e:Error)->Error {
-    if e.code=="busy" {Error::new("storage_unavailable")} else {e}
+// Service-generated contexts are generation:epoch:directory. Fail closed on
+// malformed contexts and on a same-epoch directory change.
+fn publication_parts(ctx:&Context)->Option<(i64,i64,&str)> {
+    let mut parts=ctx.publication.splitn(3,':');
+    let generation=parts.next()?.parse::<i64>().ok()?;
+    let epoch=parts.next()?.parse::<i64>().ok()?;
+    let directory=parts.next()?;
+    (generation>0 && epoch>=0 && !directory.is_empty()).then_some((generation,epoch,directory))
+}
+fn same_collection(old:&Context,current:&Context)->bool {
+    if old.account!=current.account {return false;}
+    if old==current {return true;}
+    match (publication_parts(old),publication_parts(current)) {
+        (Some((_,epoch,directory)),Some((_,now_epoch,now_directory)))=>epoch==now_epoch && directory==now_directory,
+        _=>false,
+    }
+}
+
+/// The caller owns current live authority and its publication barrier. An epoch
+/// advance permanently invalidates every old plan/receipt handle. Retire only
+/// those obsolete unresolved records, without assigning a guessed outcome or
+/// inspecting replacement collection bytes. Same-epoch replacements stay fenced.
+/// Journal::open must have validated this private path before calling here.
+pub(crate) fn retire_superseded(journal:&journal::Journal,path:&Path,ctx:&Context)->Result<()> {
+    let Some((_,epoch,_))=publication_parts(ctx) else {return Err(Error::new("storage_unavailable"));};
+    let obsolete=journal.unresolved(&ctx.account)?.into_iter().filter(|op| {
+        op.plan.binding.context.account==ctx.account && publication_parts(&op.plan.binding.context).is_some_and(|(_,old,_)|old<epoch)
+    }).collect::<Vec<_>>();
+    if obsolete.is_empty() {return Ok(());}
+    crate::storage::private_collection_file(path)?;
+    let mut c=Connection::open_with_flags(path,rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE|rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW|rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|_|Error::new("storage_unavailable"))?;
+    c.busy_timeout(std::time::Duration::ZERO).map_err(|_|Error::new("storage_unavailable"))?;
+    c.pragma_update(None,"trusted_schema",false).map_err(|_|Error::new("storage_unavailable"))?;
+    c.pragma_update(None,"synchronous","FULL").map_err(|_|Error::new("storage_unavailable"))?;
+    let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|_|Error::new("storage_unavailable"))?;
+    for op in obsolete {
+        let b=&op.plan.binding;
+        tx.execute("DELETE FROM mcp_operations WHERE id=?1 AND account=?2 AND grant_id=?3 AND publication=?4 AND status IN ('prepared','indeterminate')",rusqlite::params![op.operation_id,b.context.account,b.grant,b.context.publication]).map_err(|_|Error::new("storage_unavailable"))?;
+        tx.execute("DELETE FROM mcp_plans WHERE id=?1 AND account=?2 AND grant_id=?3 AND publication=?4",rusqlite::params![op.plan_id,b.context.account,b.grant,b.context.publication]).map_err(|_|Error::new("storage_unavailable"))?;
+        tx.execute("DELETE FROM mcp_plan_claims WHERE operation_id=?1",[op.operation_id]).map_err(|_|Error::new("storage_unavailable"))?;
+    }
+    tx.commit().map_err(|_|Error::new("storage_unavailable"))
+}
+
+pub(crate) fn uncertain_error(mut e:Error)->Error {
+    if e.code=="busy" {e.code="storage_unavailable";}
+    e
 }
 
 // Hard instruction/time caps also cover executors that discover more rows than

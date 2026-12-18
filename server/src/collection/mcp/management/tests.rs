@@ -59,13 +59,15 @@ fn preview_rolls_back_and_apply_replays_exact_runtime_and_receipt_across_key_rot
     assert!(restarted.plan(&other,&id).is_err());
 }
 #[test]
-fn authority_loss_rolls_back_and_durable_intent_resolves_without_reapplying() {
+fn authority_loss_rolls_back_before_intent_and_allows_authorized_retry() {
     let f=Fixture::new();let plan=f.plan(3);let before=f.state();let j=f.journal();let id=j.insert_plan(&plan).unwrap();
     f.a.deny.set(true);
     assert_eq!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"lost-authority",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).err().unwrap().code,"invalid_token");
     assert_eq!(f.state(),before);f.a.deny.set(false);drop(j);
-    let j=f.journal();let result=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"lost-authority",|_,_,_,_,_,_|panic!("a failed request must retain its outcome")).unwrap();
-    assert_eq!(result["status"],"not_committed");assert_eq!(f.state(),before);
+    let j=f.journal();assert!(j.replay(&f.binding(),"lost-authority").unwrap().is_none());
+    assert!(j.unresolved(&f.a.context.account).unwrap().is_empty());
+    let result=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"lost-authority",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).unwrap();
+    assert_eq!(result["status"],"committed");assert_ne!(f.state(),before);
     assert!(f.a.checks.get()>=2);
 }
 #[test]
@@ -273,10 +275,12 @@ fn structural_classification_uses_named_columns_in_permuted_layouts() {
 #[test]
 fn registry_only_tag_write_has_an_effective_count_and_replays() {
     let f=Fixture::new();
+    f.c.execute_batch("BEGIN IMMEDIATE").unwrap();
     let created=super::super::authoring::execute(&f.backend,&f.c,&f.a.context,"create_note_type",&json!({
         "name":"Generated registry fixture","kind":"standard","css":"",
         "fields":[{"name":"Front"}],"templates":[{"name":"Generated card","front":"{{Front}}","back":"{{Front}}"}]
     }),&Fixed).unwrap();
+    f.c.execute_batch("COMMIT").unwrap();
     let mid=input::id(created["readback"]["note_type_id"].as_str().unwrap()).unwrap();
     f.c.execute("UPDATE notes SET mid=?1,tags=' GeneratedTag ' WHERE id=1",[mid]).unwrap();
     let note=read::stored_note(&f.c,1).unwrap().unwrap();let nt=read::notetype(&f.c,mid).unwrap();
@@ -317,4 +321,81 @@ fn manual_scheduling_tools_are_discoverable_and_strictly_validated() {
         let mut direct=args.clone();direct["expected_revision"]=json!("r".repeat(43));validate(name,&direct).unwrap();
         direct["card_ids"]=json!([1]);assert_eq!(validate(name,&direct).unwrap_err().code,"invalid_input");
     }
+}
+
+#[test]
+fn invalid_effects_roll_back_without_creating_or_consuming_an_intent() {
+    let f=Fixture::new();let plan=f.plan(4);let j=f.journal();let id=j.insert_plan(&plan).unwrap();let before=f.state();
+    let result=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"invalid-effects",|b,c,ctx,n,args,r| {
+        let mut result=change_flag(b,c,ctx,n,args,r)?;result["changed"]=json!(2);Ok(result)
+    });
+    assert_eq!(result.unwrap_err().code,"conflict");assert_eq!(f.state(),before);
+    assert!(j.replay(&f.binding(),"invalid-effects").unwrap().is_none());
+    assert!(j.unresolved(&f.a.context.account).unwrap().is_empty());
+    assert_eq!(j.test_connection().query_row("SELECT count(*) FROM mcp_plan_claims",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"invalid-effects",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).unwrap()["status"],"committed");
+}
+
+#[test]
+fn commit_refusal_rolls_back_and_publishes_definite_outcome_before_restart() {
+    let f=Fixture::new();let plan=f.plan(5);let j=f.journal();let id=j.insert_plan(&plan).unwrap();let before=f.state();
+    let result=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"commit-refused",|b,c,ctx,n,args,r| {
+        let result=change_flag(b,c,ctx,n,args,r)?;
+        c.authorizer(Some(|ctx:rusqlite::hooks::AuthContext<'_>| {
+            if matches!(ctx.action,rusqlite::hooks::AuthAction::Transaction {operation} if !matches!(operation,rusqlite::hooks::TransactionOperation::Rollback)) {
+                rusqlite::hooks::Authorization::Deny
+            } else {rusqlite::hooks::Authorization::Allow}
+        }));
+        Ok(result)
+    });
+    assert!(result.is_err());assert_eq!(f.state(),before);
+    assert_eq!(j.replay(&f.binding(),"commit-refused").unwrap().unwrap().status,"not_committed");
+    journal::check_account(&f.journal_path,&f.a.context.account).unwrap();drop(j);
+    let restarted=f.journal();
+    let receipt=f.backend.apply_management_using(&f.path,&f.a,&restarted,&f.binding(),&id,"commit-refused",|_,_,_,_,_,_|panic!("definite rollback must replay")).unwrap();
+    assert_eq!(receipt["status"],"not_committed");assert_eq!(f.state(),before);
+}
+
+#[test]
+fn reboot_and_password_rotation_reconcile_original_revision_without_grant_disclosure() {
+    for committed in [false,true] {
+        let f=Fixture::new();let plan=f.plan(5);let j=f.journal();let id=j.insert_plan(&plan).unwrap();
+        let op=j.prepare(&f.binding(),&id,"rotated",plan.clone()).unwrap();
+        if committed {
+            f.backend.transaction(&f.path,&f.a,true,|c| {
+                let replay=Replay::new(&plan.tape);change_flag(&f.backend,c,&f.a.context,"",&plan.arguments,&replay)?;replay.complete()
+            }).unwrap();
+        }
+        drop(j);let restarted=f.journal();let backend=Backend::new([83;32]);
+        let mut current=f.binding();current.context.publication="10:3:generated-publication".into();current.grant="new-generation-grant".into();
+        assert_ne!(expected_revision(&backend,&f.c,&current.context).unwrap(),if committed {plan.post_revision.clone()} else {plan.expected_revision.clone()});
+        reconcile_account(&backend,&f.c,&restarted,&current.context).unwrap();
+        journal::check_account(&f.journal_path,&current.context.account).unwrap();
+        assert!(restarted.replay(&current,"rotated").unwrap().is_none());
+        assert_eq!(restarted.operation(&current,&op.operation_id).err().unwrap().code,"not_found");
+        assert!(restarted.list(&current,0,50).unwrap().is_empty());
+        assert!(restarted.plan(&current,&id).is_err());
+        assert_eq!(restarted.operation(&f.binding(),&op.operation_id).unwrap().status,if committed {"committed"} else {"not_committed"});
+    }
+}
+
+#[test]
+fn obsolete_epoch_retires_ambiguous_intent_but_other_publications_and_accounts_stay_fenced() {
+    let f=Fixture::new();let plan=f.plan(5);let j=f.journal();let id=j.insert_plan(&plan).unwrap();
+    let mut op=j.prepare(&f.binding(),&id,"old-epoch",plan).unwrap();
+    f.c.execute("UPDATE col SET mod=mod+1",[]).unwrap();reconcile(&f.backend,&f.c,&j,&mut op).unwrap();
+    assert_eq!(op.status,"indeterminate");drop(j);let restarted=f.journal();
+    for (account,publication) in [("other-account","10:4:replacement"),("generated-account","10:3:replacement"),("generated-account","10:2:replacement")] {
+        let ctx=Context {account:account.into(),publication:publication.into()};
+        retire_superseded(&restarted,&f.journal_path,&ctx).unwrap();
+        if account=="generated-account" {assert!(reconcile_account(&f.backend,&f.c,&restarted,&ctx).is_err());}
+        assert!(journal::check_account(&f.journal_path,&f.a.context.account).is_err());
+    }
+    let before=f.state();let current=Context {account:f.a.context.account.clone(),publication:"10:4:replacement".into()};
+    retire_superseded(&restarted,&f.journal_path,&current).unwrap();
+    journal::check_account(&f.journal_path,&current.account).unwrap();
+    assert_eq!(f.state(),before);assert!(restarted.replay(&f.binding(),"old-epoch").unwrap().is_none());
+    assert!(restarted.plan(&f.binding(),&id).is_err());drop(restarted);
+    let reboot=f.journal();assert!(reboot.unresolved(&current.account).unwrap().is_empty());
+    assert_eq!(reboot.test_connection().query_row("SELECT count(*) FROM mcp_plan_claims",[],|r|r.get::<_,i64>(0)).unwrap(),0);
 }
