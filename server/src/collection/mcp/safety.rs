@@ -97,6 +97,7 @@ fn database_mode(root: &DataRoot, account: &str, create: bool, readonly: bool) -
     c.pragma_update(None,"trusted_schema",false)?;
     c.pragma_update(None,"foreign_keys",true)?;
     if !readonly {
+        c.pragma_update(None,"secure_delete",true)?;
         c.pragma_update(None,"journal_mode","DELETE")?;
         c.pragma_update(None,"synchronous","FULL")?;
     }
@@ -178,21 +179,23 @@ pub(crate) fn capture(root: &DataRoot, account: &str, publication: &str, bytes: 
 }
 /// Preview retries may share an intact point for the exact same baseline. Its
 /// original expiry is preserved; ordinary captures and offline rollback never
-/// deduplicate. The caller still performs final publication/revision checks.
-pub(crate) fn capture_for_preview(root: &DataRoot, account: &str, publication: &str, bytes: &[u8]) -> Result<String> {
-    capture_mode(root,account,publication,bytes,false,true).map_err(|_| unavailable())
+/// deduplicate. The media cursor must be read with the collection snapshot under
+/// initial publication admission. The caller still performs final checks.
+pub(crate) fn capture_for_preview(root: &DataRoot, account: &str, publication: &str, bytes: &[u8], media_usn: i32) -> Result<String> {
+    capture_mode(root,account,publication,bytes,false,Some(media_usn)).map_err(|_| unavailable())
 }
 fn capture_inner(root: &DataRoot, account: &str, publication: &str, bytes: &[u8], rollback: bool) -> Result<String> {
-    capture_mode(root,account,publication,bytes,rollback,false)
+    capture_mode(root,account,publication,bytes,rollback,None)
 }
-fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8], rollback: bool, preview: bool) -> Result<String> {
+fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8], rollback: bool, preview_media_usn: Option<i32>) -> Result<String> {
     let start = Instant::now();
     if bytes.is_empty() || bytes.len() > MAX_COLLECTION_BYTES || publication.is_empty() || publication.len() > 256 { return Err(unavailable()); }
     let mut metadata = crate::storage::open(root.database(),false)?;
     let snapshot = metadata.transaction()?;
     let baseline = state(&snapshot,account,true)?; // Establish snapshot first.
     let original_generation = generation(root,account)?;
-    if !rollback && publication != format!("{}:{}:{}",baseline.credential,baseline.epoch,original_generation) {
+    if !rollback && (publication != format!("{}:{}:{}",baseline.credential,baseline.epoch,original_generation)
+        || preview_media_usn.is_some_and(|usn|usn != baseline.media_usn)) {
         return Err(conflict());
     }
     baseline.epoch.checked_add(1).ok_or_else(unavailable)?;
@@ -200,7 +203,7 @@ fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8],
     baseline.media_usn.checked_add(i32::try_from(2 * MAX_MEDIA_NAMES).map_err(|_| unavailable())?).ok_or_else(unavailable)?;
     let mut db = database(root,account,true)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if preview {
+    if preview_media_usn.is_some() {
         if let Some(point) = reusable_preview(&tx,&snapshot,root,account,publication,&original_generation,&baseline,bytes,start)? {
             drop(snapshot); drop(metadata);
             let mut metadata = crate::storage::open(root.database(),false)?;

@@ -60,6 +60,13 @@ fn publication(root: &DataRoot, account: &str) -> String {
 fn capture_current(root: &DataRoot, account: &str) -> String {
     capture(root,account,&publication(root,account),&recovery::snapshot_current(root,account).unwrap()).unwrap()
 }
+// Existing fixtures capture immediately; stale-baseline tests pass their pinned
+// cursor explicitly to the production entry point.
+fn capture_for_preview(root: &DataRoot, account: &str, publication: &str, bytes: &[u8]) -> Result<String> {
+    let c = crate::storage::inspect(root.database())?;
+    c.busy_timeout(Duration::ZERO)?;
+    super::capture_for_preview(root,account,publication,bytes,index::cursor(&c,account)?)
+}
 fn admission(root: &DataRoot) -> bool {
     crate::storage::inspect(root.database()).unwrap().query_row("SELECT admission_open FROM service_state",[],|r|r.get(0)).unwrap()
 }
@@ -192,6 +199,41 @@ fn capture_refuses_stale_credential_epoch_and_generation_before_creating_storage
         // The current baseline remains usable after the stale attempt.
         let point = capture_current(&root,&f.account);
         verify(&root,&f.account,&publication(&root,&f.account),&point).unwrap();
+    }
+}
+
+#[test]
+fn preview_refuses_torn_collection_and_media_baseline_before_creating_storage() {
+    let f = Fixture::new(); let root = f.root();
+    mark(&root,&f.account,123);
+    add_media(&root,&f.account,"baseline.bin",b"generated baseline media");
+    let original_publication = publication(&root,&f.account);
+    let bytes = recovery::snapshot_current(&root,&f.account).unwrap();
+    let cursor = index::cursor(&crate::storage::inspect(root.database()).unwrap(),&f.account).unwrap();
+    // Ordinary collection and media writes retain the same publication.
+    mark(&root,&f.account,456);
+    schema::open(&root.collection_path(&f.account).unwrap(),true).unwrap()
+        .execute("UPDATE col SET mod=mod+1,usn=usn+1 WHERE id=1",[]).unwrap();
+    add_media(&root,&f.account,"baseline.bin",b"generated advanced media");
+    assert_eq!(publication(&root,&f.account),original_publication);
+    assert!(index::cursor(&crate::storage::inspect(root.database()).unwrap(),&f.account).unwrap()>cursor);
+    assert_ne!(recovery::snapshot_current(&root,&f.account).unwrap(),bytes);
+    assert_eq!(super::capture_for_preview(&root,&f.account,&original_publication,&bytes,cursor).unwrap_err().code,"safety_unavailable");
+    assert!(!root.stores(&f.account).unwrap().directory.join("mcp-safety").exists(),"torn baseline must fail before safety storage opens");
+    assert_eq!(marker(&root,&f.account),456);
+    assert!(admission(&root));
+    let current = recovery::snapshot_current(&root,&f.account).unwrap();
+    let point = capture_for_preview(&root,&f.account,&original_publication,&current).unwrap();
+    verify(&root,&f.account,&original_publication,&point).unwrap();
+    assert_eq!(load(&database(&root,&f.account,false).unwrap(),&f.account,&point,false).unwrap().collection,current);
+}
+
+#[test]
+fn safety_database_writes_enable_secure_delete_on_create_and_reopen() {
+    let f = Fixture::new(); let root = f.root();
+    for create in [true,false] {
+        let db = database(&root,&f.account,create).unwrap();
+        assert_eq!(db.pragma_query_value::<i64,_>(None,"secure_delete",|r|r.get(0)).unwrap(),1);
     }
 }
 

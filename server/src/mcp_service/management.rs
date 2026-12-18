@@ -7,7 +7,7 @@ use crate::{collection::{mcp::management::{self as mg, journal::{Binding,Journal
 use serde_json::{Value,json};
 use tokio::sync::OwnedSemaphorePermit;
 struct Source {c:rusqlite::Connection,_pin:ReadPin,path:PathBuf,_root:Arc<DataRoot>}
-struct Stage {generation:Generation,_budget:Vec<TempReservation>,_capacity:OwnedSemaphorePermit,_root:Arc<DataRoot>}
+struct Stage {generation:Generation,media_usn:i32,_budget:Vec<TempReservation>,_capacity:OwnedSemaphorePermit,_root:Arc<DataRoot>}
 impl McpService {
     pub(crate) async fn management(&self,original:oauth::Authority,name:String,args:Value)->Result<Value> {
         mg::validate(&name,&args)?;
@@ -80,13 +80,17 @@ impl McpService {
             let capacity=capacity.try_acquire_owned().map_err(|_|mcp::busy())?;
             let pin=a.held.root.pin_collection(path)?;let c=schema::open_mcp(path,false)?;
             c.execute_batch("BEGIN DEFERRED")?;c.query_row("SELECT mod FROM col WHERE id=1",[],|r|r.get::<_,i64>(0))?;
+            let metadata=storage::inspect(a.held.root.database())?;
+            metadata.busy_timeout(Duration::ZERO)?;
+            let media_usn=crate::media::index::cursor(&metadata,a.original.account_id())?;
+            drop(metadata);
             let pages:i64=c.pragma_query_value(None,"page_count",|r|r.get(0))?;let page_size:i64=c.pragma_query_value(None,"page_size",|r|r.get(0))?;
             let bytes=pages.checked_mul(page_size).filter(|n|*n>0 && *n as u64<=mg::MAX_SNAPSHOT_BYTES).ok_or_else(||Error::new("result_too_large"))? as u64;
             let reservation=budget.reserve(schema::snapshot_reservation_bytes(pages,page_size).ok_or_else(||Error::new("storage_unavailable"))?)?;
             let memory=budget.reserve(bytes*4+mg::MAX_IMAGE_BYTES as u64*4)?;
             let root=a.held.root.clone();let generation=root.stage_collection(a.original.account_id())?;
             generation.writer()?;
-            Ok((Source {c,_pin:pin,path:path.into(),_root:root.clone()},Stage {generation,_budget:vec![reservation,memory],_capacity:capacity,_root:root},binding,undo))
+            Ok((Source {c,_pin:pin,path:path.into(),_root:root.clone()},Stage {generation,media_usn,_budget:vec![reservation,memory],_capacity:capacity,_root:root},binding,undo))
         }).await?;
         let backend=self.backend.clone();
         let (mut plan,stage,path)=tokio::task::spawn_blocking(move ||->Result<_> {
@@ -131,7 +135,7 @@ impl McpService {
                     return Err(Error::new("result_too_large"));
                 }
                 let root=&stage._root;let ctx=&plan.binding.context;
-                let point=mcp::safety::capture_for_preview(root,&ctx.account,&ctx.publication,&bytes)
+                let point=mcp::safety::capture_for_preview(root,&ctx.account,&ctx.publication,&bytes,stage.media_usn)
                     .map_err(|_|Error::new("storage_unavailable"))?;
                 let expires=mcp::safety::expires(root,&ctx.account,&point)
                     .map_err(|_|Error::new("storage_unavailable"))?;
