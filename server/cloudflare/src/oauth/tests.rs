@@ -38,6 +38,7 @@ fn request() -> Authorization {
         redirect: "https://chatgpt.com/connector_platform_oauth_redirect".into(),
         resource: format!("{ORIGIN}/mcp"),
         write: true,
+        manage: false,
         challenge: policy::verifier(&secret(2)).unwrap(),
         state: Some("opaque+&=".into()),
     }
@@ -451,12 +452,22 @@ fn unauthenticated_protocol_errors_challenge_and_read_grants_allow_scope_step_up
     ] {
         let r = super::handle(&c, &req, body, None, 1000, "").unwrap();
         assert_eq!(r.status, 401);
-        assert!(r.headers["www-authenticate"].contains("resource_metadata="));
+        assert_eq!(
+            r.headers["www-authenticate"],
+            format!(
+                "Bearer resource_metadata=\"{ORIGIN}/.well-known/oauth-protected-resource/mcp\", scope=\"collection:read collection:write\""
+            )
+        );
         req.headers
             .insert("authorization".into(), format!("Bearer {}", secret(12)));
         let r = super::handle(&c, &req, body, None, 1000, "").unwrap();
         assert_eq!(r.status, 401);
-        assert!(r.headers["www-authenticate"].contains("invalid_token"));
+        assert_eq!(
+            r.headers["www-authenticate"],
+            format!(
+                "Bearer resource_metadata=\"{ORIGIN}/.well-known/oauth-protected-resource/mcp\", scope=\"collection:read collection:write\", error=\"invalid_token\", error_description=\"Credential unavailable\""
+            )
+        );
         req.headers.remove("authorization");
     }
     let body=br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"prepare_media_upload","arguments":{}}}"#;
@@ -480,4 +491,293 @@ fn unauthenticated_protocol_errors_challenge_and_read_grants_allow_scope_step_up
     let r = super::handle(&c, &req, body, None, 1000, &stage).unwrap();
     assert_eq!(r.status, 403);
     assert!(r.headers["www-authenticate"].contains("insufficient_scope"));
+}
+
+#[test]
+fn management_migration_preserves_old_grants_and_refresh_cannot_expand_them() {
+    let c = setup();
+    grant(&c, true);
+    // Model an existing installation with only the original write flag.
+    c.execute_batch("DROP TABLE cf_oauth_management").unwrap();
+    upgrade_management(&c).unwrap();
+    upgrade_management(&c).unwrap();
+    assert_eq!(
+        c.query_row::<i64, _, _>("SELECT count(*) FROM cf_oauth_management", [], |r| r.get(0))
+            .unwrap(),
+        0
+    );
+    let access = hash(&secret(21), "invalid_token").unwrap();
+    c.execute(
+        "INSERT INTO cf_oauth_tokens VALUES(?1,'grant','access',1000000,0)",
+        [&access],
+    )
+    .unwrap();
+    let a = resolve(&c, &access, ORIGIN, 1000).unwrap();
+    assert!(a.write);
+    assert!(!a.manage);
+    assert_eq!(
+        recheck(&c, &a, 1000, transport::descriptors::Access::Manage)
+            .err()
+            .unwrap()
+            .code,
+        "insufficient_scope"
+    );
+    let refresh = secret(22);
+    c.execute(
+        "INSERT INTO cf_oauth_tokens VALUES(?1,'grant','refresh',1000000,0)",
+        [hash(&refresh, "invalid_grant").unwrap()],
+    )
+    .unwrap();
+    let parameters = BTreeMap::from([
+        ("grant_type".into(), "refresh_token".into()),
+        ("refresh_token".into(), refresh),
+        ("resource".into(), format!("{ORIGIN}/mcp")),
+        ("scope".into(), policy::MANAGE.into()),
+    ]);
+    assert_eq!(
+        tokens::exchange(&c, ORIGIN, parameters, 1000)
+            .err()
+            .unwrap()
+            .code,
+        "invalid_scope"
+    );
+    assert_eq!(
+        c.query_row::<i64, _, _>(
+            "SELECT count(*) FROM cf_oauth_tokens WHERE consumed<>0",
+            [],
+            |r| r.get(0)
+        )
+        .unwrap(),
+        0
+    );
+    assert!(recheck(&c, &a, 1000, true).is_ok());
+}
+
+#[test]
+fn malformed_management_approval_without_write_cannot_authorize_management() {
+    let c = setup();
+    grant(&c, false);
+    c.execute("INSERT INTO cf_oauth_management VALUES('grant')", [])
+        .unwrap();
+    let digest = hash(&secret(29), "invalid_token").unwrap();
+    c.execute(
+        "INSERT INTO cf_oauth_tokens VALUES(?1,'grant','access',1000000,0)",
+        [&digest],
+    )
+    .unwrap();
+    let a = resolve(&c, &digest, ORIGIN, 1000).unwrap();
+    assert!(recheck(&c, &a, 1000, transport::descriptors::Access::Read).is_ok());
+    for access in [
+        transport::descriptors::Access::Write,
+        transport::descriptors::Access::Manage,
+    ] {
+        assert_eq!(
+            recheck(&c, &a, 1000, access).err().unwrap().code,
+            "insufficient_scope"
+        );
+    }
+}
+
+#[test]
+fn management_authority_rechecks_scope_record_publication_and_revocation() {
+    let c = setup();
+    grant(&c, true);
+    c.execute("INSERT INTO cf_oauth_management VALUES('grant')", [])
+        .unwrap();
+    let digest = hash(&secret(23), "invalid_token").unwrap();
+    c.execute(
+        "INSERT INTO cf_oauth_tokens VALUES(?1,'grant','access',1000000,0)",
+        [&digest],
+    )
+    .unwrap();
+    let a = resolve(&c, &digest, ORIGIN, 1000).unwrap();
+    let manage = transport::descriptors::Access::Manage;
+    assert!(recheck(&c, &a, 1000, manage).is_ok());
+    c.execute("UPDATE accounts SET revision=1", []).unwrap();
+    assert_eq!(
+        recheck(&c, &a, 1000, manage).err().unwrap().code,
+        "conflict"
+    );
+    c.execute("UPDATE accounts SET revision=0", []).unwrap();
+    c.execute("DELETE FROM cf_oauth_management", []).unwrap();
+    assert_eq!(
+        recheck(&c, &a, 1000, manage).err().unwrap().code,
+        "invalid_token"
+    );
+    c.execute("INSERT INTO cf_oauth_management VALUES('grant')", [])
+        .unwrap();
+    revoke_grant(&c, "grant", "owner").unwrap();
+    assert_eq!(
+        recheck(&c, &a, 1000, manage).err().unwrap().code,
+        "invalid_token"
+    );
+}
+
+#[test]
+fn unavailable_management_cannot_be_approved_from_an_existing_pending_request() {
+    let c = setup();
+    let a = current(&c, "owner", 1, 1).unwrap();
+    let mut management = request();
+    management.manage = true;
+    let serialized = serde_json::to_string(&management).unwrap();
+    assert!(
+        serde_json::from_str::<Authorization>(&serialized)
+            .unwrap()
+            .manage
+    );
+    let handle = secret(25);
+    c.execute(
+        "INSERT INTO cf_oauth_pending(hash,request,expires) VALUES(?1,?2,60000)",
+        params![hash(&handle, "capability_invalid").unwrap(), serialized],
+    )
+    .unwrap();
+    let cookie = format!("__Host-meguri-session={}", secret(26));
+    track_session(&c, &a, &cookie, 60000, 1000).unwrap();
+    let mut req = web::Request {
+        method: "POST".into(),
+        path: "/api/mcp/authorization/read".into(),
+        query: String::new(),
+        origin: ORIGIN.into(),
+        headers: BTreeMap::from([
+            ("origin".into(), ORIGIN.into()),
+            ("content-type".into(), "application/json".into()),
+            ("cookie".into(), cookie),
+        ]),
+    };
+    let response = super::handle(
+        &c,
+        &req,
+        &serde_json::to_vec(&json!({"request":handle})).unwrap(),
+        Some(&a),
+        1000,
+        "",
+    )
+    .unwrap();
+    let view: Value = serde_json::from_slice(&response.body).unwrap();
+    assert_eq!(
+        view["data"]["access_options"],
+        json!(["read", "read_write"])
+    );
+    for flag in ["allow_review", "allow_media", "allow_backups"] {
+        assert!(view["data"].get(flag).is_none());
+    }
+    req.path = "/api/mcp/authorization/decide".into();
+    let body = serde_json::to_vec(&json!({"request":handle,"decision":"manage"})).unwrap();
+    assert_eq!(
+        super::handle(&c, &req, &body, Some(&a), 1000, "")
+            .err()
+            .unwrap()
+            .code,
+        "invalid_request"
+    );
+    assert_eq!(
+        c.query_row::<i64, _, _>("SELECT count(*) FROM cf_oauth_pending", [], |r| r.get(0))
+            .unwrap(),
+        1
+    );
+    for table in [
+        "cf_oauth_codes",
+        "cf_oauth_grants",
+        "cf_oauth_tokens",
+        "cf_oauth_management",
+    ] {
+        assert_eq!(
+            c.query_row::<i64, _, _>(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap(),
+            0
+        );
+    }
+    let body = serde_json::to_vec(&json!({"request":handle,"decision":"deny"})).unwrap();
+    assert_eq!(
+        super::handle(&c, &req, &body, Some(&a), 1000, "")
+            .unwrap()
+            .status,
+        200
+    );
+}
+
+#[test]
+fn management_code_replay_revokes_the_existing_approved_grant() {
+    let c = setup();
+    grant(&c, true);
+    c.execute("INSERT INTO cf_oauth_management VALUES('grant')", [])
+        .unwrap();
+    let mut management = request();
+    management.manage = true;
+    c.execute(
+        "INSERT INTO cf_oauth_codes VALUES(?1,'owner',1,1,?2,60000,'grant')",
+        params![
+            hash(&secret(1), "invalid_grant").unwrap(),
+            serde_json::to_string(&management).unwrap()
+        ],
+    )
+    .unwrap();
+    let digest = hash(&secret(27), "invalid_token").unwrap();
+    c.execute(
+        "INSERT INTO cf_oauth_tokens VALUES(?1,'grant','access',1000000,0)",
+        [&digest],
+    )
+    .unwrap();
+    let original = resolve(&c, &digest, ORIGIN, 1000).unwrap();
+    assert!(original.manage);
+    let response = tokens::exchange(&c, ORIGIN, code_form(), 1000).unwrap();
+    assert_eq!(response.status, 400);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&response.body).unwrap()["error"],
+        "invalid_grant"
+    );
+    assert_eq!(
+        recheck(&c, &original, 1000, transport::descriptors::Access::Manage)
+            .err()
+            .unwrap()
+            .code,
+        "invalid_token"
+    );
+}
+
+#[test]
+fn account_erasure_removes_management_approvals_before_their_grants() {
+    let c = setup();
+    grant(&c, true);
+    c.execute("INSERT INTO cf_oauth_management VALUES('grant')", [])
+        .unwrap();
+    c.execute("INSERT INTO cf_oauth_grants SELECT 'other-grant','other',generation,epoch,client,resource,write_scope,created,expires,revoked FROM cf_oauth_grants WHERE id='grant'",[]).unwrap();
+    c.execute("INSERT INTO cf_oauth_management VALUES('other-grant')", [])
+        .unwrap();
+    c.execute(
+        "INSERT INTO cf_oauth_tokens VALUES(?1,'grant','refresh',1000000,0)",
+        [hash(&secret(28), "invalid_grant").unwrap()],
+    )
+    .unwrap();
+    c.execute_batch(
+        "CREATE TRIGGER require_management_cleanup BEFORE DELETE ON cf_oauth_grants
+        WHEN EXISTS(SELECT 1 FROM cf_oauth_management WHERE grant_id=OLD.id)
+        BEGIN SELECT RAISE(ABORT,'approval must be removed first'); END;",
+    )
+    .unwrap();
+    erase_account(&c, "owner").unwrap();
+    erase_account(&c, "owner").unwrap();
+    assert_eq!(c.query_row::<i64,_,_>("SELECT count(*) FROM cf_oauth_management m LEFT JOIN cf_oauth_grants g ON m.grant_id=g.id WHERE g.id IS NULL",[],|r|r.get(0)).unwrap(),0);
+    assert_eq!(
+        c.query_row::<String, _, _>("SELECT grant_id FROM cf_oauth_management", [], |r| r.get(0))
+            .unwrap(),
+        "other-grant"
+    );
+    assert_eq!(
+        c.query_row::<i64, _, _>("SELECT count(*) FROM cf_oauth_tokens", [], |r| r.get(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn legacy_pending_and_code_encoding_omits_management() {
+    let encoded = serde_json::to_value(request()).unwrap();
+    assert!(encoded.get("manage").is_none());
+    let decoded: Authorization = serde_json::from_value(encoded).unwrap();
+    assert!(decoded.write);
+    assert!(!decoded.manage);
+    let mut manage = decoded;
+    manage.manage = true;
+    assert_eq!(serde_json::to_value(manage).unwrap()["manage"], true);
 }

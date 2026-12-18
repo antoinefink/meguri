@@ -10,7 +10,7 @@ mod tokens;
 mod transfers;
 mod transport;
 use crate::{Error, Result, authority, credential, files, timestamp, web};
-use policy::{Authorization, BOTH, READ, client, form, required, resource, scopes};
+use policy::{Authorization, BOTH, READ, client, form, granted_scopes, required, resource};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -28,6 +28,7 @@ pub(crate) struct Authority {
     client: String,
     resource: String,
     write: bool,
+    manage: bool,
     expires: i64,
 }
 impl Authority {
@@ -37,6 +38,12 @@ impl Authority {
     fn client_id(&self) -> &str {
         &self.client
     }
+}
+/// Additive metadata extension. Absence of an approval always means no manage
+/// access; neither upgrading nor enabling MCP changes an existing grant.
+pub(crate) fn upgrade_management(c: &Connection) -> Result<()> {
+    c.execute_batch("CREATE TABLE IF NOT EXISTS cf_oauth_management(grant_id TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;")?;
+    Ok(())
 }
 pub(crate) fn install(c: &Connection) -> Result<()> {
     c.execute_batch(include_str!("schema.sql"))?;
@@ -92,6 +99,7 @@ fn prune_credentials(c: &Connection, now: i64) -> Result<()> {
     for table in ["cf_oauth_pending", "cf_oauth_codes", "cf_oauth_sessions"] {
         c.execute(&format!("DELETE FROM {table} WHERE expires<=?1"), [now])?;
     }
+    c.execute("DELETE FROM cf_oauth_management WHERE grant_id NOT IN (SELECT id FROM cf_oauth_grants WHERE expires>?1 AND revoked=0)",[now])?;
     c.execute("DELETE FROM cf_oauth_tokens WHERE expires<=?1", [now])?;
     c.execute("DELETE FROM cf_oauth_tokens WHERE grant_id IN (SELECT id FROM cf_oauth_grants WHERE expires<=?1 OR revoked=1)",[now])?;
     c.execute(
@@ -154,10 +162,10 @@ fn identity_current(c: &Connection, id: &str, generation: i64) -> Result<authori
     .ok_or(Error::new("invalid_token"))
 }
 fn resolve(c: &Connection, digest: &[u8], origin: &str, now: i64) -> Result<Authority> {
-    let row:Option<(String,String,i64,i64,String,String,bool,i64)>=c.query_row(
-        "SELECT g.id,g.account,g.generation,g.epoch,g.client,g.resource,g.write_scope,t.expires FROM cf_oauth_tokens t JOIN cf_oauth_grants g ON g.id=t.grant_id WHERE t.hash=?1 AND t.kind='access' AND t.expires>?2 AND g.expires>?2 AND g.revoked=0",
-        params![digest,now],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?))).optional()?;
-    let (grant, id, generation, _epoch, client, target, write, expires) =
+    let row:Option<(String,String,i64,i64,String,String,bool,i64,bool)>=c.query_row(
+        "SELECT g.id,g.account,g.generation,g.epoch,g.client,g.resource,g.write_scope,t.expires,EXISTS(SELECT 1 FROM cf_oauth_management m WHERE m.grant_id=g.id) FROM cf_oauth_tokens t JOIN cf_oauth_grants g ON g.id=t.grant_id WHERE t.hash=?1 AND t.kind='access' AND t.expires>?2 AND g.expires>?2 AND g.revoked=0",
+        params![digest,now],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?))).optional()?;
+    let (grant, id, generation, _epoch, client, target, write, expires, manage) =
         row.ok_or(Error::new("invalid_token"))?;
     if target != format!("{origin}/mcp") || policy::client(&client).is_err() {
         return Err(Error::new("invalid_token"));
@@ -169,10 +177,17 @@ fn resolve(c: &Connection, digest: &[u8], origin: &str, now: i64) -> Result<Auth
         client,
         resource: target,
         write,
+        manage,
         expires,
     })
 }
-fn recheck(c: &Connection, a: &Authority, now: i64, write: bool) -> Result<()> {
+fn recheck(
+    c: &Connection,
+    a: &Authority,
+    now: i64,
+    access: impl Into<transport::descriptors::Access>,
+) -> Result<()> {
+    let access = access.into();
     if !enabled(c)? {
         return Err(Error::new("invalid_token"));
     }
@@ -187,10 +202,13 @@ fn recheck(c: &Connection, a: &Authority, now: i64, write: bool) -> Result<()> {
         || next.client != a.client
         || next.resource != a.resource
         || next.write != a.write
+        || next.manage != a.manage
         || next.expires != a.expires
-        || (write && !next.write)
     {
         return Err(Error::new("invalid_token"));
+    }
+    if !access.permits(next.write, next.manage) {
+        return Err(Error::new("insufficient_scope"));
     }
     if next.account.epoch != a.account.epoch
         || next.account.current != a.account.current
@@ -443,6 +461,9 @@ pub(crate) fn discard_transfers(c: &Connection) -> Result<()> {
 
 /// Account deletion removes metadata as well as revoking credential authority.
 pub(crate) fn erase_account(c: &Connection, id: &str) -> Result<()> {
+    // This additive table has no FK: remove approvals while the account
+    // relationship is still available, before deleting its grants.
+    c.execute("DELETE FROM cf_oauth_management WHERE grant_id IN (SELECT id FROM cf_oauth_grants WHERE account=?1)",[id])?;
     c.execute("DELETE FROM cf_oauth_tokens WHERE grant_id IN (SELECT id FROM cf_oauth_grants WHERE account=?1)",[id])?;
     c.execute("DELETE FROM cf_oauth_grants WHERE account=?1", [id])?;
     c.execute("DELETE FROM cf_oauth_publications WHERE account=?1", [id])?;

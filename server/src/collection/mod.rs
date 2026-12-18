@@ -11,3 +11,6 @@ pub(crate) mod chunks;
 pub(crate) mod sanity;
 pub(crate) mod mcp;
 pub mod validation;
+
+#[cfg(meguri_native_server)]
+pub use mcp::safety;

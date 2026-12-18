@@ -50,6 +50,11 @@ fn bound(c: &Connection, t: &Transfer, origin: &str, now: i64, upload: bool) -> 
             client,
             resource,
             write: true,
+            manage: c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM cf_oauth_management WHERE grant_id=?1)",
+                [&t.grant],
+                |r| r.get(0),
+            )?,
             expires,
         })
     })();

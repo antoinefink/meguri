@@ -11,6 +11,24 @@ struct Read {
 struct Decide {
     request: String,
     decision: String,
+    #[serde(
+        default,
+        rename = "allow_review",
+        deserialize_with = "policy::disabled_domain"
+    )]
+    _allow_review: bool,
+    #[serde(
+        default,
+        rename = "allow_media",
+        deserialize_with = "policy::disabled_domain"
+    )]
+    _allow_media: bool,
+    #[serde(
+        default,
+        rename = "allow_backups",
+        deserialize_with = "policy::disabled_domain"
+    )]
+    _allow_backups: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -150,7 +168,8 @@ pub(super) fn begin(c: &Connection, req: &web::Request, now: i64) -> Result<web:
         .and_then(|id| client(id).ok())
         .filter(|v| p.get("redirect_uri").is_some_and(|r| r == v.redirect));
     let request = match Authorization::parse(&req.origin, &p) {
-        Ok(r) => r,
+        Ok(r) if !r.manage => r,
+        Ok(r) => return redirect(r.callback(&req.origin, "error", "invalid_scope")),
         Err(e) => {
             return match approved {
                 Some(v) => redirect(policy::callback(
@@ -191,12 +210,12 @@ pub(super) fn handle(
     if req.path == "/api/me/mcp-grants" && req.method == "GET" {
         let a = user.ok_or(Error::new("authentication_failed"))?;
         session(c, req, a, now)?;
-        let mut q=c.prepare("SELECT id,client,write_scope,created FROM cf_oauth_grants WHERE account=?1 AND generation=?2 AND revoked=0 AND expires>?3 ORDER BY created,id")?;
+        let mut q=c.prepare("SELECT id,client,write_scope,created,EXISTS(SELECT 1 FROM cf_oauth_management m WHERE m.grant_id=cf_oauth_grants.id) FROM cf_oauth_grants WHERE account=?1 AND generation=?2 AND revoked=0 AND expires>?3 ORDER BY created,id")?;
         let mut rows = q.query(params![a.id, a.generation, now])?;
         let mut grants = Vec::new();
         while let Some(r) = rows.next()? {
             let identity: String = r.get(1)?;
-            grants.push(json!({"id":r.get::<_,String>(0)?,"client_name":client(&identity)?.name,"access":if r.get::<_,bool>(2)? {"read_write"} else {"read"},"created_at":timestamp(r.get(3)?)?}));
+            grants.push(json!({"id":r.get::<_,String>(0)?,"client_name":client(&identity)?.name,"access":policy::access_label(r.get(2)?,r.get(4)?),"created_at":timestamp(r.get(3)?)?}));
         }
         return data(json!({"account_id":a.id,"grants":grants}));
     }
@@ -227,7 +246,7 @@ pub(super) fn handle(
                     r.get(0)
                 })?;
             data(
-                json!({"account_id":a.id,"username":username,"client_name":identity.name,"redirect_host":url::Url::parse(identity.redirect).map_err(|_|Error::new("storage_unavailable"))?.host_str(),"access_options":if request.write {vec!["read","read_write"]} else {vec!["read"]}}),
+                json!({"account_id":a.id,"username":username,"client_name":identity.name,"redirect_host":url::Url::parse(identity.redirect).map_err(|_|Error::new("storage_unavailable"))?.host_str(),"access_options":policy::access_options(request.write,false)}),
             )
         }
         "/api/mcp/authorization/decide" => {
@@ -237,6 +256,8 @@ pub(super) fn handle(
             let a = user.ok_or(Error::new("authentication_failed"))?;
             let s = session(c, req, a, now)?;
             let mut request = bound(c, &digest, &s, a, now)?;
+            // Management consent records remain supported, but no management
+            // actions are enabled here, so no new management approval is offered.
             if input.decision != "deny"
                 && input.decision != "read"
                 && !(input.decision == "read_write" && request.write)
@@ -248,7 +269,8 @@ pub(super) fn handle(
             } else {
                 room(c, "cf_oauth_codes", 10_000, 1)?;
                 let code = files::token();
-                request.write = input.decision == "read_write";
+                request.write = input.decision == "read_write" || input.decision == "manage";
+                request.manage = input.decision == "manage";
                 c.execute(
                     "INSERT INTO cf_oauth_codes VALUES(?1,?2,?3,?4,?5,?6,NULL)",
                     params![
@@ -278,6 +300,30 @@ pub(super) fn handle(
                 return data(json!({"account_id":a.id}));
             }
             Err(Error::new("route_not_found"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unsupported_domains_and_duplicate_decisions_are_rejected() {
+        for flag in ["allow_review", "allow_media", "allow_backups"] {
+            for value in [json!(true), json!("true"), Value::Null, json!(1)] {
+                let mut input = json!({"request":"generated","decision":"manage"});
+                input[flag] = value;
+                assert!(serde_json::from_value::<Decide>(input).is_err());
+            }
+            let mut input = json!({"request":"generated","decision":"read"});
+            input[flag] = json!(false);
+            assert!(serde_json::from_value::<Decide>(input).is_ok());
+        }
+        for input in [
+            r#"{"request":"generated","decision":"read","decision":"manage"}"#,
+            r#"{"request":"generated","decision":"read","allow_media":false,"allow_media":false}"#,
+        ] {
+            assert!(serde_json::from_str::<Decide>(input).is_err());
         }
     }
 }

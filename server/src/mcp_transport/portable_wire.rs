@@ -178,6 +178,11 @@ fn backend_arguments(bytes: &[u8], name: &str) -> Result<(), ()> {
     struct Arguments<'a> { #[serde(borrow)] arguments: Option<&'a RawValue> }
     let envelope: Envelope<'_> = serde_json::from_slice(bytes).map_err(|_| ())?;
     let raw = envelope.params.arguments.map_or("{}", RawValue::get).as_bytes();
+    #[cfg(meguri_native_server)]
+    if mcp::management::known(name) {
+        let value=super::json::parse(raw).map_err(|_|())?;
+        return mcp::management::validate(name,&value).map_err(|_|());
+    }
     match name {
         "search_notes" => mcp::Backend::parse::<mcp::SearchInput>(raw).map(|_| ()),
         "list_decks_and_note_types" => mcp::Backend::parse::<mcp::CatalogInput>(raw).map(|_| ()),
@@ -188,6 +193,10 @@ fn backend_arguments(bytes: &[u8], name: &str) -> Result<(), ()> {
             #[serde(deny_unknown_fields)]
             struct Prepare {}
             mcp::Backend::parse::<Prepare>(raw).map(|_| ())
+        }
+        _ if mcp::Backend::read_descriptors().iter().any(|(n,_,_)|*n==name) => {
+            let args=mcp::Backend::parse_read(raw).map_err(|_|())?;
+            mcp::Backend::validate_read(name,&args)
         }
         _ => return Err(()),
     }.map_err(|_| ())

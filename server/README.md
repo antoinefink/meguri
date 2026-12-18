@@ -124,6 +124,63 @@ tools/mg sync-server-local start
 Remove the private password file after recovery. Keep failed MG evidence. This
 workflow does not publish, deploy, upgrade, back up or restore a service.
 
+### Collection MCP: shipped tools and recovery
+
+POST to the configured origin's `/mcp`, acting on the consenting account's committed server collection. Unsent device edits are invisible. Discover again when tools change; discovery never grants authority.
+Shared tools run on native and Worker backends; management tools below are native-only. Use live `tools/list` and `get_capabilities` for schemas, modes, limits and granted scopes.
+
+| Runtime / scope | Shipped tools |
+| --- | --- |
+| Shared / read: discovery and notes | `get_capabilities`, `download_collection`, `search_notes`, `list_decks_and_note_types`, `export_notes` |
+| Shared / read: cards and history | `search_cards`, `get_cards`, `get_card_history`, `get_review_history` |
+| Shared / read: objects and settings | `get_deck_tree`, `get_deck`, `get_note_type`, `list_tags`, `get_deck_options`, `list_presets`, `get_scheduling_preferences` |
+| Shared / read: checks and statistics | `validate_notes`, `find_duplicates`, `validate_note_type`, `check_collection`, `get_collection_stats`, `get_due_forecast`, `get_study_activity`, `get_sync_status` |
+| Shared / write: immediate legacy note writes and staging | `create_note`, `edit_note`, `prepare_media_upload` |
+| Native / manage: plans and receipts | `preview_changes`, `apply_changes`, `get_operation`, `list_operations`, `undo_operation` |
+| Native / manage: note previews | `create_notes`, `edit_notes`, `delete_notes`, `find_and_replace`, `merge_notes`, `generate_cards`, `manage_empty_cards`, `import_notes`, `manage_tags` |
+| Native / manage: deck and card previews | `create_deck`, `update_deck`, `move_decks`, `delete_decks`, `move_cards`, `set_card_flags`, `set_card_state`, `forget_cards`, `manage_filtered_deck`, `set_due_date`, `reposition_cards` |
+| Native / manage: authoring previews | `create_note_type`, `update_note_type`, `update_deck_options`, `manage_presets`, `update_scheduling_preferences` |
+
+Consent defaults to `collection:read`; legacy writes also require `collection:write`. Every native management call, including previews and receipt reads, requires all three scopes: read, write and `collection:manage`. Reconnect for explicit management consent; refreshing an old write grant cannot upgrade it.
+For `2026-07-28`, start with `server/discover`; for `2025-11-25`, use `initialize`, then `notifications/initialized` and `tools/list`. Use the negotiated revision's headers and one OAuth bearer per request. The following are JSON-RPC `method` / `params` pairs for a native connection:
+
+```text
+tools/list   {}
+tools/call   {"name":"get_capabilities","arguments":{}}
+tools/call   {"name":"create_deck","arguments":{"name":"MCP example"}}
+tools/call   {"name":"apply_changes","arguments":{"plan_id":"<returned plan_id>","request_id":"create-deck-example-1"}}
+tools/call   {"name":"get_deck","arguments":{"deck_id":"<ID from committed effects.readback.decks>"}}
+```
+
+`create_deck` returns `status: preview`, not a saved deck. No revision input is needed: the server captures and freezes it. Optional `expected_revision` rejects an already stale baseline. Inspect effects, losses, `apply_allowed`, recovery and expiry before applying; only `apply_changes` commits management mutations. Read the actual committed deck ID as a string, never infer an ID from the name.
+Plans last at most ten minutes and bind the grant, account, publication and exact state. Changes or lost authority refuse apply. Use a fresh caller-generated `request_id` (1–128 ASCII letters/digits or `._:-`) per commit; reuse the identical plan/request pair after a lost response. Durable receipts survive restart for 24 hours; reuse with another plan conflicts. `get_operation` / `list_operations` expose only that grant's receipts. For an oversized receipt, `list_operations` returns metadata with `effects_omitted` and `effects_tool: get_operation`; use `get_operation` for its effects. Never create a new request to repeat an ambiguous commit; unresolved journal intents fence writes until reconciled.
+Unknown/duplicate members, wrong types, explicit nulls and duplicate targets are rejected. Collection IDs are positive canonical decimal strings through signed 64-bit maximum. HTTP bodies cap at 1 MiB, collection arguments at 256 KiB and result JSON at 512 KiB; pages normally default to 20, maximum 50. Respect per-tool caps and continue `scan_incomplete` pages with the same filters and returned cursor, even when empty.
+
+`manage_empty_cards` takes `{"note_ids":["1","2"],"keep_notes":true}` with 1–50 unique string note IDs; `keep_notes` defaults to true. It previews removal of cards no longer required by current generation rules in those notes, inspecting at most 2,048 siblings and 2 MiB of note text. Empty includes a card with a malformed or static-only front, a missing template, or an obsolete cloze ordinal. Required cards always stay. For a note whose cards are all empty, the default keeps the lowest ordinal, then lowest card ID; `keep_notes:false` removes the note if its last card is removed, even when its fields contain nonblank text. Inspect `effects.rows` for every original, empty, kept and deleted sibling, `effects.deleted_card_ids` / `deleted_note_ids`, and `effects.losses` for discarded note fields/tags and scheduling losses before applying. Each row's `template_revision` binds template names, ordinals, exact config bytes and stamps. Surviving notes have full readback. Apply only the returned frozen plan with `apply_changes`; stale notes, siblings or templates (including answer-only edits) require a new preview. Deletions write card/note graves and retain review history; a no-op preserves collection stamps. This tool accepts no arbitrary card selection and offers no collection-wide scan.
+
+Invalid arguments may be JSON-RPC invalid-params; domain failures use `isError` with fixed codes such as `invalid_input`, `not_found`, `conflict`, `result_too_large`, `unsupported_collection`, `busy` or `internal_error`. Missing/invalid OAuth gets 401; insufficient scope gets 403 or the bound ChatGPT authentication challenge. Re-read/re-preview conflicts; narrow oversized requests. Diagnostics contain fixed labels, never arguments or collection content.
+MCP collection admission queues for at most six seconds; reads wait at most 500 ms for publication, writes fail fast. Native sync writers retain priority. A retryable `busy` asks for a one-second delay; an uncertain apply does not certify no commit. Retry only the original plan/request pair or inspect its receipt, including after disconnect/restart. Run one offline operator command at a time; never run two servers on volume copies.
+
+Destructive native previews include note deletion/merge, empty-card removal, deck subtree deletion, forgetting cards and tag removal. They require a verified account safety point before apply; failure to reserve recovery refuses the operation. Note/deck deletion retains review history. Structural full-sync changes remain withheld. `undo_operation` offers a ten-minute compensating preview only for eligible note field/tag and card flag/home-deck changes whose post-state still matches; other changes need operator recovery.
+Safety points are separate from browser backups: at most 16 points / 256 MiB payload per account. New preview-only points are reclaimable on a subsequent capture after their ten-minute provisional deadline; deduplication refreshes that deadline without demoting durable points. Before an intent is written, its point is promoted to durable seven-day retention. Committed and operator rollback points retain durable retention. Cleanup is bounded and may lag expiry. Each point allows 16 MiB collection, 64 MiB media, 1 MiB manifest and 1,024 media names including aliases/tombstones. Two maximum-size rollback slots are reserved (ordinary captures: at most 14 points / 94 MiB); unexpired points are never evicted. The safety SQLite file and rollback journal each cap at 320 MiB; capture has a 30-second work bound. Protect the whole server volume; this is bounded local recovery, not an external backup.
+Management snapshots also cap at 16 MiB. Plan storage admits eight per grant, 64 globally / 64 MiB; receipts cap at 128 / 16 MiB per account and 1,024 / 64 MiB globally. Exhaustion refuses admission. Keep external bookkeeping with the volume, never edit it to clear a fence.
+
+Offline native recovery uses the shipped `meguri-sync-server` executable directly; there is no MCP restore or MG local-wrapper safety command. Stop the service and all other volume users first. Run as the existing owner with exclusive root ownership; keep the root and stable lock inode in place. Authenticate with an enabled, ready administrator's opaque account ID and current password; the target account ID is also opaque.
+Prepare an owned private mode-0600 file locally containing that administrator password, never a command-line value. Stdin accepts protected pipes or a terminal with echo explicitly disabled; regular files must belong to the effective UID and have no group/other permissions. Input must be UTF-8; one final LF/CRLF is stripped, other password bytes are preserved. No password is printed. Set the nonsecret placeholders below from the existing instance:
+
+```sh
+meguri-sync-server safety-list "$SERVER_ROOT" "$PUBLIC_ORIGIN" "$ADMIN_ACCOUNT_ID" "$TARGET_ACCOUNT_ID" < /absolute/private/admin-password.txt
+# Review account, points, current_generation, admission_open and recovery locally.
+# Set POINT_ID and CURRENT_GENERATION to the exact selected values from that list.
+meguri-sync-server safety-restore "$SERVER_ROOT" "$PUBLIC_ORIGIN" "$ADMIN_ACCOUNT_ID" "$TARGET_ACCOUNT_ID" "$POINT_ID" "$CURRENT_GENERATION" < /absolute/private/admin-password.txt
+meguri-sync-server safety-list "$SERVER_ROOT" "$PUBLIC_ORIGIN" "$ADMIN_ACCOUNT_ID" "$TARGET_ACCOUNT_ID" < /absolute/private/admin-password.txt
+```
+
+Restore verifies ownership, manifest, collection and media, retains the current state as a rollback point, publishes a fresh generation and advances account data/credential authority; reconnect clients afterwards. Other accounts are preserved. On interruption keep the service stopped and evidence intact; repeat the same restore tuple, including the original generation confirmation, to reconcile its durable intent. Confirm `admission_open: true` and no pending recovery before restart. Do not remove locks, databases or intents. Remove the private input file when finished.
+Before downgrade, reconcile unresolved operations and establish that the older release understands all retained journal/safety data and schemas. Follow the management-grant and additional-client history restrictions below; revocation alone may leave records until cleanup. If compatibility or cleanup cannot be established, stay on the current release. Never strip approval/history/journal data to force admission.
+
+Unavailable: advanced expressions/frozen selections; `render_cards`, `analyze_fsrs`, `change_note_type`, `delete_note_type`; media inventory/management and image-occlusion editing; study sessions; package import/export; MCP backup management/restore. `import_notes` accepts structured rows only, not CSV/updates; tags only apply/remove, filtered decks only empty, repositioning neither randomizes nor shifts others. Note-type edits preserve layout/order/kind; preset removal, FSRS transitions/parameter edits and changes needing secondary scheduling recomputation remain withheld. No external executor fallback exists. Live discovery and domain validation remain authoritative for narrower modes.
+
 MCP note attachments use `files` with matching `file_fields` first where the
 client supports the official OpenAI file path. When direct transfer is unavailable,
 call `prepare_media_upload` for each local file, then POST its bytes to the returned
@@ -135,6 +192,80 @@ action is needed. An ID stages one file, expires after ten minutes and is redeem
 only by the requesting OAuth grant; staged bytes may be reused until expiry.
 Restart discards uploads. Grant invalidation, data reset and collection replacement
 fence them. The former `/mcp/upload` page is removed.
+
+MCP consent defaults to read, including cards and review history in the collection
+SQLite download. Legacy write also permits attaching images, audio and PDFs.
+Native discovery and initial authentication challenges advertise read, write and
+manage scopes. Management consent covers implemented management actions only;
+review, new media management and backup management approvals are not enabled.
+Existing write grants never acquire management permission on upgrade or refresh.
+
+### Optional native operator MCP clients
+
+Additional OAuth clients are disabled by default. The native executable's `serve`
+command accepts `MEGURI_SYNC_MCP_CLIENTS` as inline JSON, not a filename or URL.
+Unset the variable to disable additional clients. Administrative commands ignore
+it. Container/Worker configuration and deployment are not wired to this option;
+the two built-in client records remain fixed. No HTTP or MCP operation registers,
+edits or enables a client. Do not put credentials in this configuration.
+
+The JSON object requires exactly `reviewed` (boolean `true`) and `clients` (one
+to eight records). Each record requires exactly three strings: `id` (published
+client ID), `redirect` (one exact callback), and `name` (consent display name).
+Review all three against the client's publisher information before setting
+`reviewed`; the server does no metadata lookup or URL fetch. No additional client
+has hosted compatibility credit from the synthetic tests. Validate its negotiated
+MCP revision and real code/refresh flow in a disposable account before rollout.
+Enable only individually reviewed clients, with read consent first.
+
+IDs and callbacks must be canonical ASCII HTTPS DNS URLs, at most 2,048 bytes,
+with no explicit port, userinfo, query, fragment, wildcard, percent escape or URL
+normalization. Paths use letters, digits, `/`, `-`, `.`, `_` and `~` only. Names
+are trimmed, nonempty ASCII letters/digits/spaces plus `-`, `.` and `_`, at most
+80 bytes. Duplicate IDs, callbacks, cross-collisions between those fields and
+case-insensitive duplicate names are refused. Built-in hosts and consent names
+are reserved. Unknown/duplicate JSON fields, wrong types, an empty value and
+configuration over 40 KiB fail closed. Configuration errors report only
+`validation_failed field=mcp_clients`; values are never included in diagnostics.
+
+The active allowlist is fixed when the service opens. An ID's first callback and
+name are retained as immutable metadata history, outside collection files; an
+attempt to change either under that ID refuses startup. Callback/name rotation
+requires a fresh client ID and a stopped-service configuration change. To retire
+a client, stop the service, remove its record (or unset the variable), then start
+again. Do not edit the database or prune registration history. History is capped
+at 256 identities; exhaustion refuses new identities rather than forgetting old
+bindings. Retired history never enables admission.
+
+Every service startup revokes **all additional-client grants**, including when
+the allowlist is unchanged. Before serving, it also removes their pending
+requests and codes. Access/refresh credentials and derived handles cannot regain
+authority after restart, restored metadata or exact re-registration; the user
+must consent again. Historical registrations and revoked grant records remain
+subject to normal credential retention. This intentionally conservative policy
+does not revoke built-in client connections. Restored metadata is validated
+before admission; history cannot override the explicit active configuration.
+Ordinary browser connection listing and revocation support these clients.
+
+Additional clients are public clients using the existing S256 code and rotating
+refresh flow, exact resource/redirect bindings and explicit consent scopes. They
+never receive the built-in ChatGPT direct-file acquisition capability. Existing
+scoped staged uploads remain available. No client secret, direct file URL,
+filesystem path or dynamic registration capability is added. A pre-option binary
+cannot validate records for additional clients: do not downgrade a volume with
+this history to such a binary or remove history to force a downgrade.
+
+Pre-management binaries can read newly written read/write pending requests and
+codes: the false `manage` member is omitted. Management requests/codes contain
+`manage: true`, and grants retain a separate management approval row. Do not
+start a pre-management binary against those records. Before a downgrade, use the
+current release to revoke affected grants and retire pending requests, codes and
+derived transfers; wait for pending/code expiry and credential cleanup, then
+verify no management records remain. Revocation alone may leave retained records
+until cleanup. Do not strip approval fields or tables to make an older binary
+accept them: that can reinterpret an approval as legacy write. If cleanup cannot
+be established, stay on the current release. This compatibility rule does not
+waive the older release's other schema/version requirements.
 
 After deploying changes to MCP tool descriptions, refresh the Meguri Testing
 connection in [ChatGPT Plugins](https://chatgpt.com/plugins). In a new

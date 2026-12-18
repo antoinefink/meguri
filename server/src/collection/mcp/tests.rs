@@ -16,6 +16,9 @@ mod streamed_search;
 #[path = "tests/search_filters.rs"]
 mod search_filters;
 
+#[path = "tests/read_group.rs"]
+mod read_group;
+
 struct Access { context: Context, fail: Cell<bool>, checks: Cell<usize>, admissions: Cell<usize> }
 impl Access {
     fn new() -> Self { Self { context:Context { account:"generated-account".into(),publication:"generated-publication".into() },fail:Cell::new(false),checks:Cell::new(0),admissions:Cell::new(0) } }
@@ -27,6 +30,43 @@ impl Authority for Access {
     fn recheck(&self,_guard:&())->Result<()> { self.checks.set(self.checks.get()+1);if self.fail.get() {Err(Error::new("permission_denied"))} else {Ok(())} }
 }
 struct Runtime(i64);
+#[test]
+fn generation_config_rejections_roll_back_notes_cards_tags_and_stamps() {
+    fn state(c:&rusqlite::Connection)->Vec<Vec<Vec<rusqlite::types::Value>>> {
+        ["col","notes","cards","tags","config"].into_iter().map(|table| {
+            let mut q=c.prepare(&format!("SELECT * FROM {table} ORDER BY 1")).unwrap();
+            let columns=q.column_count();
+            q.query_map([],|r|(0..columns).map(|i|r.get(i)).collect::<rusqlite::Result<Vec<_>>>()).unwrap()
+                .map(|r|r.unwrap()).collect()
+        }).collect()
+    }
+    for key in ["nextPos","_nt_10_lastDeck"] {
+        for (usn,val,code) in [
+            (rusqlite::types::Value::Integer(0),format!("{}1"," ".repeat(MAX_OBJECT_BYTES)).into_bytes(),"result_too_large"),
+            (rusqlite::types::Value::Text("broken".into()),b"1".to_vec(),"unsupported_collection"),
+            (rusqlite::types::Value::Real(0.5),b"1".to_vec(),"unsupported_collection"),
+        ] {
+            let f=Fixture::new();
+            f.db.execute("INSERT OR REPLACE INTO config VALUES(?1,?2,0,?3)",params![key,usn,val]).unwrap();
+            let before=state(&f.db);
+            assert_eq!(f.create("generated new card",vec!["generated-tag".into()],1000).unwrap_err().code,code,"{key}");
+            assert_eq!(state(&f.db),before,"{key}");
+        }
+    }
+}
+
+#[test]
+fn generation_ignores_text_config_and_keeps_unwritten_last_deck_bytes() {
+    let f=Fixture::new();
+    f.db.execute("UPDATE config SET val='99' WHERE key='nextPos'",[]).unwrap();
+    f.db.execute("INSERT INTO config VALUES('_nt_10_lastDeck',4294967297,0,'999')",[]).unwrap();
+    f.create("generated new card",vec![],1000).unwrap();
+    let (due,deck):(i64,i64)=f.db.query_row("SELECT due,did FROM cards",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+    assert_eq!((due,deck),(0,1));
+    assert_eq!(write::config(&f.db,"nextPos").unwrap(),Some(serde_json::json!(1)));
+    assert_eq!(f.db.query_row("SELECT typeof(val) FROM config WHERE key='nextPos'",[],|r|r.get::<_,String>(0)).unwrap(),"blob");
+    assert_eq!(f.db.query_row("SELECT val FROM config WHERE key='_nt_10_lastDeck'",[],|r|r.get::<_,String>(0)).unwrap(),"999");
+}
 impl WriteRuntime for Runtime {
     fn now_millis(&self)->Result<i64> { Ok(self.0) }
     fn guid_random_u64(&self)->Result<u64> { Ok(1700000000000) }

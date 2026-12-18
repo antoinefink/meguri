@@ -442,7 +442,7 @@ async fn media_blob_durability_failure_rolls_back_note_before_metadata_commit() 
         let publication=path.parent().unwrap().file_name().unwrap().to_str().unwrap().to_owned();
         let context=Context {account:original.account_id().to_owned(),publication:original.publication_context(&publication)};
         let held=Arc::new(HeldPublication {root:root.clone(),path:path.clone(),_pin:pin,_barrier:barrier,_guard:guard,_queue:queue});
-        let authority=CollectionAuthority {original,context,held,sessions,write:true,probe:None};
+        let authority=CollectionAuthority {original,context,held,sessions,write:true,manage:false,probe:None};
         let mut install=||crate::test_hooks::storage_failure("media_before_blob_durability",||media::install_insert(&root,&authority.original,&mut prepared));
         backend.create_note_with_media(&path,&authority,CreateInput {deck_id:"1".into(),note_type_id:"10".into(),
             fields:mcp::Fields(BTreeMap::from([("Front".into(),"new question".into())])),tags:None},&Runtime,&[],Some(&mut install))

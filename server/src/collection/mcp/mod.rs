@@ -15,6 +15,15 @@
 pub(crate) mod browse;
 mod input;
 mod read;
+mod read_registry;
+mod inspect;
+mod history;
+mod integrity;
+#[cfg(meguri_native_server)]
+pub(crate) use crate::mcp_transport::json as read_json;
+#[cfg(not(meguri_native_server))]
+#[path = "../../mcp_transport/json.rs"]
+pub(crate) mod read_json;
 mod browse_projection;
 #[cfg(not(target_arch = "wasm32"))]
 mod search_index;
@@ -28,9 +37,23 @@ pub(crate) use search_cache::SearchCache;
 pub(crate) use search_index::SearchIndex;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use search_cache::BuildBoundary;
-mod tokens;
+pub(crate) mod tokens;
 mod write;
 mod generation;
+#[cfg(meguri_native_server)]
+mod manual;
+#[cfg(meguri_native_server)]
+mod batch;
+#[cfg(meguri_native_server)]
+mod organization;
+#[cfg(meguri_native_server)]
+mod authoring;
+#[cfg(meguri_native_server)]
+pub(crate) mod management;
+#[cfg(meguri_native_server)]
+pub mod safety;
+#[cfg(meguri_native_server)]
+pub(crate) mod maintenance;
 #[cfg(all(test, not(target_arch = "wasm32")))] mod tests;
 
 pub use input::{CatalogInput, CatalogKind, CreateInput, EditInput, Fields, SearchInput, SearchOrder};
@@ -73,6 +96,12 @@ pub trait Authority {
     /// Revalidate the same authority and publication. Called before releasing
     /// reads and immediately before COMMIT, with the admission guard still held.
     fn recheck(&self, guard: &Self::Guard) -> Result<()>;
+    /// Native M12 only: verify a durable point under the held publication guard.
+    #[cfg(meguri_native_server)]
+    fn verify_safety(&self, _point: &str) -> Result<()> { Err(Error::new("conflict")) }
+    /// Promote verified preview recovery to full durable retention before intent.
+    #[cfg(meguri_native_server)]
+    fn retain_safety(&self, _point: &str) -> Result<i64> { Err(Error::new("conflict")) }
 }
 
 /// Core-owned seams, so collection work needs no new dependency graph. The
@@ -130,7 +159,7 @@ impl Backend {
         if bytes.len() > MAX_RESULT_BYTES { return Err(too_large()); }
         Ok(bytes)
     }
-    fn transaction<A: Authority, T>(&self, path: &Path, authority: &A, write: bool,
+    pub(crate) fn transaction<A: Authority, T>(&self, path: &Path, authority: &A, write: bool,
         f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         self.transaction_with_hook(path, authority, write, f, None)
     }
@@ -139,6 +168,10 @@ impl Backend {
         self.transaction_with_deck_budget(path, authority, write, false, |c,_| f(c), before_commit)
     }
     fn transaction_with_deck_budget<A: Authority, T>(&self, path: &Path, authority: &A, write: bool, deck_read: bool,
+        f: impl FnOnce(&Connection, Option<&read::DeckBudget>) -> Result<T>, before_commit: Option<&mut dyn FnMut() -> Result<()>>) -> Result<T> {
+        self.transaction_inner(path, authority, write, deck_read, false, f, before_commit)
+    }
+    fn transaction_inner<A: Authority, T>(&self, path: &Path, authority: &A, write: bool, deck_read: bool, bounded_read: bool,
         f: impl FnOnce(&Connection, Option<&read::DeckBudget>) -> Result<T>, mut before_commit: Option<&mut dyn FnMut() -> Result<()>>) -> Result<T> {
         let context = authority.context();
         if context.account.len() > 256 || context.publication.len() > 256 { return Err(unsupported()); }
@@ -149,6 +182,22 @@ impl Backend {
         let mut c = crate::authority::connection(path.to_str().ok_or_else(unsupported)?, false)?;
         #[cfg(not(target_arch = "wasm32"))]
         let budget = if deck_read { read::DeckBudget::install(&mut c).ok() } else { None };
+        #[cfg(not(target_arch = "wasm32"))]
+        let read_interrupted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        #[cfg(not(target_arch = "wasm32"))]
+        if bounded_read {
+            let started = std::time::Instant::now();
+            let ticks = std::sync::atomic::AtomicU32::new(2000);
+            let interrupted = read_interrupted.clone();
+            c.progress_handler(1000, Some(move || {
+                let stop = ticks.fetch_sub(1, std::sync::atomic::Ordering::Relaxed) <= 1
+                    || started.elapsed() > std::time::Duration::from_millis(500);
+                if stop { interrupted.store(true, std::sync::atomic::Ordering::Relaxed); }
+                stop
+            })).map_err(sql_error)?;
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = bounded_read;
         // Keep the host's whole-request SQLite instruction bound installed.
         #[cfg(target_arch = "wasm32")]
         let budget: Option<std::sync::Arc<read::DeckBudget>> = { let _ = deck_read; None };
@@ -156,7 +205,10 @@ impl Backend {
             .map_err(sql_error)?;
         let version: i64 = tx.query_row("SELECT ver FROM col WHERE id=1", [], |r| r.get(0)).map_err(sql_error)?;
         if version != 18 { return Err(unsupported()); }
-        let value = f(&tx, budget.as_deref()).map_err(|e| e.mcp_storage_detail(Detail::CollectionAccess))?;
+        let outcome = f(&tx, budget.as_deref());
+        #[cfg(not(target_arch = "wasm32"))]
+        if read_interrupted.load(std::sync::atomic::Ordering::Relaxed) { return Err(too_large()); }
+        let value = outcome.map_err(|e| e.mcp_storage_detail(Detail::CollectionAccess))?;
         authority.recheck(&guard)?;
         if let Some(hook) = before_commit.as_mut() {
             hook()?;

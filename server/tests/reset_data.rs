@@ -5,6 +5,10 @@ use support::*;
 use serde_json::{Value,json};
 use std::io::Write;
 
+#[cfg(feature="test-hooks")]
+#[path="support/mcp_lifecycle.rs"]
+mod mcp_lifecycle;
+
 async fn native(h: &Harness, family: &str, method: &str, key: &str, bytes: &[u8]) -> reqwest::Response {
     h.client.post(format!("{}/{family}/{method}",h.base))
         .header("anki-sync",json!({"v":11,"k":key,"c":"synthetic-reset","s":"reset-round"}).to_string())
@@ -238,6 +242,8 @@ async fn reset_crash_boundaries_recover_before_ready_validation_and_never_purge_
     for (phase,committed) in [
         ("reset_data_before_metadata_commit",false),
         ("reset_data_after_metadata_commit",true),
+        ("mcp_purge_before_commit",true),
+        ("mcp_purge_after_commit",true),
         ("delete_after_quarantine",true),
         ("reset_data_after_purge",true),
         ("reset_data_before_provision",true),
@@ -254,6 +260,7 @@ async fn reset_crash_boundaries_recover_before_ready_validation_and_never_purge_
         // Harness has joined startup, and this sweep joins its own cleanup.
         h.service.capture_backups_at(time::OffsetDateTime::now_utc().unix_timestamp()).await.unwrap();
         let other=store_bytes(&h.path().join("state/accounts")).into_iter().filter(|(p,_)|!p.starts_with(id)).collect::<std::collections::BTreeMap<_,_>>();
+        let journal=mcp_lifecycle::Fixture::seed(&h.path(),id,h.service.browser_authority(secret(&admin)).await.unwrap().identity().id.as_str());
         let temp=h.stop().await; let owner=temp.path().join("owner"); let signal=temp.path().join("reset-phase");
         let (mut child,base)=child_service(&owner,phase,true,&signal).await;
         let client=reqwest::Client::builder().no_proxy().build().unwrap();
@@ -261,6 +268,8 @@ async fn reset_crash_boundaries_recover_before_ready_validation_and_never_purge_
         let request=tokio::spawn(async move {request.send().await});
         wait_file(&signal,&mut child).await; child.0.kill().unwrap(); child.0.wait().unwrap(); drop(child);
         assert!(within(request).await.unwrap().is_err());
+        journal.assert_other();
+        if matches!(phase,"reset_data_before_metadata_commit"|"reset_data_after_metadata_commit"|"mcp_purge_before_commit") {journal.assert_retained();}
         let c=rusqlite::Connection::open(owner.join("state/accounts.sqlite")).unwrap();
         assert_eq!(c.query_row("SELECT count(*) FROM account_resets WHERE id=?1",[id],|r|r.get::<_,i64>(0)).unwrap(),i64::from(committed));
         let recreated=phase=="reset_data_after_provision" || phase=="reset_data_before_journal_clear";
@@ -272,10 +281,18 @@ async fn reset_crash_boundaries_recover_before_ready_validation_and_never_purge_
             use std::os::unix::fs::OpenOptionsExt;
             let mut f=std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(account.join("recreated-proof")).unwrap();
             f.write_all(b"new generation must survive recovery").unwrap(); f.sync_all().unwrap();
+            journal.restore_target_history();
         }
         let h=Harness::reopen(temp).await;
         assert_eq!(h.get("/api/me",Some(&cookie)).await.status(),200);
-        assert!(h.service.validate_hostkey(&key).await.is_ok());
+        if committed {
+            journal.assert_purged();
+            let authority=h.service.validate_hostkey(&key).await.unwrap();
+            h.service.publish(authority,|_|Ok(())).await.unwrap();
+        } else {
+            journal.assert_retained();
+            assert_eq!(h.service.validate_hostkey(&key).await.unwrap_err().code,"storage_unavailable");
+        }
         assert!(account.join("generations/initial/collection.anki2").exists());
         if recreated {assert_eq!(std::fs::read(account.join("recreated-proof")).unwrap(),b"new generation must survive recovery");}
         assert_eq!(store_bytes(&h.path().join("state/accounts")).into_iter().filter(|(p,_)|!p.starts_with(id)).collect::<std::collections::BTreeMap<_,_>>(),other);
@@ -338,4 +355,43 @@ async fn earlier_media_upload_cannot_republish_names_or_blobs_after_reset() {
     }
     drop(c);
     assert!(h.service.validate_hostkey(&key).await.is_ok());
+}
+
+#[cfg(feature="test-hooks")]
+#[tokio::test]
+async fn live_reset_and_deletion_purge_private_mcp_history_without_touching_siblings() {
+    for (action,self_admin) in [("reset-data",false),("reset-data",true),("delete",false)] {
+        let h=Harness::new().await;
+        let administrator=h.setup().await;
+        let admin=h.login("root.admin",PASSWORD).await;
+        let member=h.member(&admin,"journal.member").await;
+        let (target,other)=if self_admin {(&administrator,&member)} else {(&member,&administrator)};
+        let id=target["id"].as_str().unwrap();
+        let (_,key)=h.service.native_login(IP,target["username"].as_str().unwrap(),PASSWORD.into()).await.unwrap();
+        let journal=mcp_lifecycle::Fixture::seed(&h.path(),id,other["id"].as_str().unwrap());
+        assert_eq!(h.service.validate_hostkey(&key).await.unwrap_err().code,"storage_unavailable");
+        assert_eq!(h.post(&format!("/api/admin/accounts/{id}/{action}"),json!({}),Some(&admin)).await.status(),200);
+        journal.assert_purged();
+        if action=="reset-data" {
+            let authority=h.service.validate_hostkey(&key).await.unwrap();
+            h.service.publish(authority,|_|Ok(())).await.unwrap();
+            // Capture while another account still has unexpired private MCP
+            // payloads. Online backups must contain collection data alone.
+            h.service.capture_backups_at(time::OffsetDateTime::now_utc().unix_timestamp()).await.unwrap();
+            let c=rusqlite::Connection::open(h.database()).unwrap();
+            let payload:String=c.query_row("SELECT payload FROM backup_points WHERE account_id=?1 LIMIT 1",[id],|r|r.get(0)).unwrap();
+            drop(c);
+            let c=rusqlite::Connection::open(h.path().join("state/accounts").join(id).join("backups").join(payload)).unwrap();
+            assert!(!c.prepare("SELECT 1 FROM sqlite_schema WHERE name LIKE 'mcp_%'").unwrap().exists([]).unwrap());
+            assert_eq!(c.query_row("SELECT count(*) FROM notes",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+            drop(c);
+            journal.assert_purged();
+        } else {
+            assert_eq!(h.service.validate_hostkey(&key).await.unwrap_err().code,"authentication_failed");
+        }
+        let temp=h.stop().await;
+        let h=Harness::reopen(temp).await;
+        journal.assert_purged();
+        let _=h.stop().await;
+    }
 }

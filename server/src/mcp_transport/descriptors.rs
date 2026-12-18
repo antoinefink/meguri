@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: MIT
 //! Independently authored from specs/servers/meguri-collection-mcp.md M4–M6.
 use serde_json::{Value, json};
+use std::sync::LazyLock;
+
+static READ_DESCRIPTORS: LazyLock<Vec<(&'static str, &'static str, Value)>> =
+    LazyLock::new(crate::collection::mcp::Backend::read_descriptors);
+static DESCRIPTORS: LazyLock<Vec<Value>> = LazyLock::new(build_descriptors);
 
 pub const READ_SCOPE: &str = "collection:read";
+pub const MANAGE_SCOPE: &str = "collection:manage";
 pub const WRITE_SCOPE: &str = "collection:write";
 pub const MAX_PAGE_ITEMS: usize = 50;
 pub const MAX_FIELDS: usize = 128;
@@ -15,20 +21,39 @@ pub const MAX_HANDLE_BYTES: usize = 4096;
 pub enum Access {
     Read,
     Write,
+    Manage,
 }
 impl Access {
+    pub fn permits(self, write: bool, manage: bool) -> bool {
+        match self { Self::Read => true, Self::Write => write, Self::Manage => write && manage }
+    }
+    pub fn scope(self) -> &'static str {
+        match self {
+            Self::Read => READ_SCOPE,
+            Self::Write => "collection:read collection:write",
+            Self::Manage => "collection:read collection:write collection:manage",
+        }
+    }
     pub fn scopes(self) -> &'static [&'static str] {
         match self {
             Self::Read => &[READ_SCOPE],
             Self::Write => &[READ_SCOPE, WRITE_SCOPE],
+            Self::Manage => &[READ_SCOPE, WRITE_SCOPE, MANAGE_SCOPE],
         }
     }
 }
 
+impl From<bool> for Access {
+    fn from(write: bool) -> Self { if write { Self::Write } else { Self::Read } }
+}
+
 pub fn access(name: &str) -> Option<Access> {
+    #[cfg(meguri_native_server)]
+    if crate::collection::mcp::management::known(name) { return Some(Access::Manage); }
     match name {
         "download_collection" | "search_notes" | "list_decks_and_note_types" => Some(Access::Read),
         "create_note" | "edit_note" | "prepare_media_upload" => Some(Access::Write),
+        _ if READ_DESCRIPTORS.iter().any(|(n,_,_)|*n==name) => Some(Access::Read),
         _ => None,
     }
 }
@@ -81,6 +106,9 @@ fn descriptor(name: &str, description: &str, schema: Value, access: Access) -> V
 /// The complete wire descriptors, including older clients' metadata mirror.
 /// Length schemas count Unicode characters; admission additionally caps UTF-8 bytes.
 pub fn descriptors() -> Vec<Value> {
+    DESCRIPTORS.clone()
+}
+fn build_descriptors() -> Vec<Value> {
     let mut search = json!({"query":text(MAX_FILTER_BYTES), "deck_id":id(),
         "tag":text(MAX_FILTER_BYTES), "note_id":id(), "note_type_id":id(),
         "added_since":time("Notes added at or after this time."), "added_before":time("Notes added before this time."),
@@ -119,5 +147,87 @@ pub fn descriptors() -> Vec<Value> {
             tool["_meta"]["openai/fileParams"] = json!(["files"]);
         }
     }
+    #[cfg(meguri_native_server)]
+    tools.extend(crate::collection::mcp::management::descriptors().into_iter().map(|(name,description,schema)| {
+        let mut d=descriptor(name,description,schema,Access::Manage);
+        if crate::collection::mcp::management::domains().iter().any(|d|d.0==name) {
+            d["description"]=json!(format!("{description} Returns a frozen preview; expected_revision is optional and rejects stale input when supplied. The server always captures the revision and enforces it at apply. Commit with apply_changes and request_id. Plans expire within ten minutes. Structural changes requiring full-sync recovery are withheld."));
+        }
+        if name=="preview_changes" || name=="undo_operation"
+            || crate::collection::mcp::management::domains().iter().any(|d|d.0==name) {
+            let description=d["description"].as_str().expect("tool description");
+            d["description"]=json!(format!("{description} {}",crate::collection::mcp::Backend::preview_limits_description()));
+        }
+        d["annotations"]["destructiveHint"]=json!(crate::collection::mcp::management::writes(name));
+        d["annotations"]["readOnlyHint"]=json!(!crate::collection::mcp::management::writes(name));
+        d["annotations"]["idempotentHint"]=json!(matches!(name,"get_operation"|"list_operations"));
+        d
+    }));
+    tools.extend(READ_DESCRIPTORS.iter()
+        .map(|(name,description,schema)|descriptor(name,description,schema.clone(),Access::Read)));
     tools
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_preview_discovery_reports_collection_wide_caps_only_on_native() {
+        let tools=descriptors();
+        let capabilities=crate::collection::mcp::Backend::runtime_capabilities(tools.clone(),&[READ_SCOPE],false);
+        let limits=&capabilities["limits"];
+        #[cfg(meguri_native_server)]
+        {
+            use crate::collection::mcp::management;
+            assert_eq!(limits["preview_snapshot_bytes"],management::MAX_SNAPSHOT_BYTES);
+            assert_eq!(limits["preview_snapshot_rows"],100_000);
+            assert_eq!(limits["preview_changes_max"],management::MAX_CHANGES);
+            assert_eq!(limits["preview_change_bytes"],management::MAX_IMAGE_BYTES);
+            let guidance=crate::collection::mcp::Backend::preview_limits_description();
+            for tool in &tools {
+                let name=tool["name"].as_str().unwrap();
+                if matches!(name,"preview_changes"|"undo_operation") || management::domains().iter().any(|d|d.0==name) {
+                    assert!(tool["description"].as_str().unwrap().contains(&guidance),"{name}");
+                }
+            }
+            assert!(guidance.contains("entire collection, including unrelated rows"));
+            assert!(guidance.contains("result_too_large"));
+        }
+        #[cfg(not(meguri_native_server))]
+        {
+            for key in ["preview_snapshot_bytes","preview_snapshot_rows","preview_changes_max","preview_change_bytes"] {
+                assert!(limits.get(key).is_none());
+            }
+            for name in ["preview_changes","apply_changes","undo_operation"] {
+                assert!(tools.iter().all(|d|d["name"]!=name));
+            }
+            assert!(tools.iter().all(|d|!d["description"].as_str().unwrap().contains("Preview captures the entire collection")));
+        }
+    }
+
+    #[test]
+    fn cached_discovery_preserves_access_and_metadata_after_a_caller_edits_its_copy() {
+        let expected = descriptors();
+        let mut edited = descriptors();
+        edited[0]["inputSchema"] = json!({});
+        edited.clear();
+        assert_eq!(descriptors(), expected);
+        let mut names = std::collections::BTreeSet::new();
+        for tool in &expected {
+            let name = tool["name"].as_str().unwrap();
+            assert!(names.insert(name));
+            let access = access(name).unwrap();
+            assert_eq!(tool["inputSchema"]["type"], "object");
+            assert_eq!(tool["securitySchemes"][0]["scopes"], json!(access.scopes()));
+            assert_eq!(tool["securitySchemes"], tool["_meta"]["securitySchemes"]);
+        }
+        for (name, _, schema) in READ_DESCRIPTORS.iter() {
+            assert_eq!(access(name), Some(Access::Read));
+            assert_eq!(expected.iter().find(|d| d["name"] == *name).unwrap()["inputSchema"], *schema);
+        }
+        assert_eq!(access("unsupported"), None);
+        #[cfg(not(meguri_native_server))]
+        assert_eq!(access("apply_changes"), None);
+    }
 }

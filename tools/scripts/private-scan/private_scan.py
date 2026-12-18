@@ -1032,7 +1032,7 @@ PUBLIC_ARTIFACTS = {
     'server/cloudflare/src/data/HANDOFF.md':
         '83cd2b25fdf193ea2b72e191eb02b0e9ef052aea25f587f093cc832a4d963cbd',
     'server/cloudflare/src/authority.rs':
-        '6ac0a8bccbdb9b850705ab9a404e2f1b42322e943ea9f92d36343103d0dbd7f6',
+        '9b79754d569925e3de25462a82b1d52c294bad95434c7c4af23afbbf7ce3940c',
     'server/cloudflare/src/abi.rs':
         '7a8bd2039f1d4c4d8b17dc405aabbe2284d01d0f3f1c3b9056e1e91f16e65e5e',
     'server/cloudflare/package-lock.json':
@@ -1040,7 +1040,7 @@ PUBLIC_ARTIFACTS = {
     'server/cloudflare/notices/gather.py':
         'b686cccb5b1f35786c413d1fa3926fd87ef2c6ae47cd431b6bddae10b63d1c06',
     'server/cloudflare/examples/fixtures.rs':
-        '4198002acc07879b0e43286006637169513db4e578ffd68fecd7f274e1f2f6c3',
+        '6a4d37385200e0af2d1bdf3bfeb194c30583b405ddbebf8e28b8fa2b23c84956',
     'server/cloudflare/distribution/template/wrangler-notices.txt':
         'cfc6c6bc95b8e8f23ba0d6d750205bb198319224da89bffa3b84958a9b95e616',
     'server/cloudflare/distribution/template/package-lock.json':
@@ -1052,7 +1052,7 @@ PUBLIC_ARTIFACTS = {
     'server/cloudflare/OPERATOR.md':
         '4483976b95b58d974977a4f7071a05079c4749ade9a969923fa9eff557c33761',
     'server/cloudflare/API.md':
-        '4002473be6384b37b87ded901644d8c8cc8610770ef6ae1cbd0433b1783aa076',
+        '478cf56267d6104d1167913d898757ef9ec4cf162f6e12815e7034c22559617a',
     'server/cloudflare/AGENTS.md':
         '1f2ca793a09573b8754b9b194f370bba2132fcef5c6ae406812dc16c4ba8deb4',
     'tools/cloudflare-provider/verification.md':
@@ -1198,7 +1198,7 @@ PUBLIC_ARTIFACTS = {
     'server/web/tests/api.test.ts':
         '07eedde417f5b6a0a338c665cf42673b01d56a852fda07c5fc011cccd9ea19be',
     'server/web/tests/browser/mcp.spec.ts':
-        '261b286236452b954829529242b040eb4d3784019eeb0e321b2f10ae7ece1f10',
+        'f5e21f4f46f169abb8814aee8b24625378b8400c1fdfb21785468f6d7c392543',
     'server/web/tests/browser/backups.spec.ts':
         '415de8426361101e7835eb600665c7af271f7553c7f573090d576a8cf7cc25ba',
     # Complete-content public review, collection recovery fixture, 2026-11-25.
@@ -1263,7 +1263,7 @@ PUBLIC_ARTIFACTS = {
     'server/src/mcp_transport/descriptors.rs':
         'c23fa9bc748dca54d7fc9464f896894b55ad21a238acd0128da736dd9e0accf8',
     'server/tests/mcp_oauth.rs':
-        'fb74eaa7b7aa836199eb566f51034baf429477c3303d7c8dd049dd56932cc578',
+        '1396eda3b34b6058f1b2d7fe14e9cbe60389ac8603ae99dc72da8b38fa48c8f1',
     'server/src/mcp_service/transport.rs':
         '6c0fed2e3865fbdf02cd4faa84340fc70e8b888f3834cd64529ade113705bab9',
     # Complete-content PUBLIC review: mcp-search-candidates, 2026-11-22.
@@ -1326,7 +1326,7 @@ PUBLIC_ARTIFACTS = {
     'server/web/scripts/audit-applicability.py':
         '974bea89755ce61df03b7a8139ec7938cdbabd141339f30ae4904c64b1cfd5ad',
     'server/web/scripts/audit-assessment.json':
-        "b4972ed3b66888cce77ce7bec306924c69e3d62f0b8555e9950d937001d481b2",
+        "15fa7f19dda034fc1f4c157aec802ac9aeada105962a110037e5154b16a2414b",
     'tools/tests/meguri_sync.bats':
         '28f47c0344b00e5586431b8e2efca2e3f870b650d23ba5f6f268d191c4a9d4b5',
     'tools/tests/sync_web_applicability_test.py':
@@ -1437,7 +1437,7 @@ PUBLIC_ARTIFACTS = {
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     # Complete-content PUBLIC review: docs/process/review-log/2026-12/10/backup-storage-20261210.md.
     'server/README.md':
-        '1a955df9295da1df41813cbd6cc3bd54e2a764c5d7288204cb74bf94ed640e89',
+        'c9aa6ea0825a50721c5f65f9dca9c986b1a0985633a235e46cbcac216908f390',
     'server/compose.yaml':
         '03737d36cd35810513c04e39a193b707e14228ca997e116ca93557c09e7a0d9b',
     'server/tools/package-context.py':
@@ -1626,11 +1626,57 @@ PUBLIC_ARTIFACTS = {
         "b57b679c7c2ad0b0a60fbbb7f849125fe8f1f52b24e0ace28c9391bd8234a9f2",
     "docs/process/review-log/2026-11/26/browse-two-layouts-20261126.md":
         "c4938ac87a6802feb0814fffe3ebc92d1d35a970b949de59778bbcab9bdf3ee2",
+    "docs/plans/2026-12-18-1403-feat-mcp-collection-management-plan.md":
+        "bba25d52c97e7841a37b0362618265afed61b59cd0b8a635d487a81f1ea1fa2f",
+    "server/cloudflare/tests/oauth.mjs":
+        "c1bdd867ef5ad171975cbec24af2bbf71ea4c606c5c5a1fcfd3d7b73130207bb",
+    "server/web/src/consent.tsx":
+        "023515b5fab9cd91db8a9ba8a483630a9910e2e40c8eac00a5ad4832fc78d09b",
+    "docs/process/review-log/2026-12/18/mcp-collection-management.md":
+        "fc93222feb690b3f1c118e1fc3f9ff71caed37b585df122d56c08715e6b17c64",
+    "server/src/collection/mcp/batch.rs":
+        "4c6d1c2eba9a80196c6f5a83c6f18f24b531af93706e97ded1ce60b3b2233d8e",
+    "server/src/collection/mcp/organization/tests.rs":
+        "704eb333018c07f0d3f33ed13ba0fb4be962699fc8dc3043fad60c4a21d530e8",
+    "server/src/collection/mcp/authoring/syntax.rs":
+        "dde43d0bbbed281cb2025553f1b65971e42bf57d3804046d9f2699fd2b52e95e",
+    "server/src/collection/mcp/management.rs":
+        "f71b3cf8dc460826f87dd1fc89ac4c5f954c42043a1a726cb71597dfefb65065",
+    "server/src/collection/mcp/management/images.rs":
+        "367532383fd44de9dd6e9173c529524678734d106ad367a5547f46189f166fab",
+    "server/src/collection/mcp/management/journal.rs":
+        "7dba2fb8928ca247c198e2098291301153b52af629d4bd9a0cb1c265cc218c24",
+    "server/src/collection/mcp/management/tests.rs":
+        "973aceeaa5f91b6fb8ee0ba59518d7b9fffcd0b8c8226c7e07021245f62e905d",
+    "server/src/mcp_service/management_tests.rs":
+        "28e6c711a0be856e57922d65a5ba166fb196c939e80b0da89e38671d5e995f99",
+    "server/src/collection/mcp/read_registry.rs":
+        "d848b4cb35517e514754a4048bb74c632bfd5ba1f3cba39071e7b4c754e6257d",
+    "server/src/collection/mcp/management/journal_tests.rs":
+        "cd22e15f652c1c91407abaa3083eaf1dfb98efd81c1acbbb372e5f1a73ed881b",
+    "server/src/collection/mcp/integrity.rs":
+        "340cff6415d66d766af1a6467ede808d12e1a176cf9ed34ba9ada84133365b73",
+    "server/src/mcp_service/management.rs":
+        "728d8f84bf218b8aab87465aec01c8ef414e323732d38d88dc1c0d86bc1defc8",
+    "server/src/collection/mcp/manual.rs":
+        "3d615972a8d57ba228c00b2b3a6521fbd7fd3e39e801e066c1a591e188d9fa70",
+    "server/src/collection/mcp/safety/tests.rs":
+        "cd7f3c8f1260079428e4c8de179613336c666707910fccceb7e235a001e5a60d",
+    "server/src/collection/mcp/safety/recovery.rs":
+        "2adcd2af1c6786e1cf39175c8086b44426d8a92ae69f6eb97531e4721c099313",
+    "server/src/mcp_service/management_tests/startup.rs":
+        "8fcf6e23eb8318cdd223ba27c90a25a1b4ade4ac7ab8a3f0b27f264592eda217",
+    "server/src/collection/mcp/safety/provisional_tests.rs":
+        "6149e8258aef5a404a9d6fee7c9a886789160844821219a0f68e383bce5f39ae",
+    "server/src/collection/mcp/management/startup_tests.rs":
+        "35496db6a1d5f0f73020c520a037f405d780b8af89cd45318a160d3c448516fb",
+    "docs/process/review-log/2026-12/18/mcp-empty-cards.md":
+        "215d05c5865eec5963305f0fb9a7b51daec19d7230350ff555959ad9f06b9f46",
     "specs/servers/meguri-sync-web.md":
-        "a3f3a7f7e74eff0d37295a6a045eebb72ad2ba514cc94b2b9b0be9aeee1a77bb",
+        "a01af9db078838ac36d43cf71ee18341ab343c898a2d2c7680304225a6976201",
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     "specs/servers/meguri-collection-mcp.md":
-        "eb25747d1e1cb4b4986a595d482bd07a9eddf08077c604d064c415dd2bbe8c0d",
+        "ab5ff06468aaa41d427f1f4cb61e2c124946578d8650c0c3537d354ab1a34ed4",
     "docs/plans/2026-11-22-1323-feat-mcp-note-attachments-plan.md":
         "81191321d7af0a18c682b5bff490ea26beea3ccfa4ce1ad28b53f38dcc5f1adb",
     "specs/conformance/meguri-sync-server.md":
@@ -1698,7 +1744,7 @@ PUBLIC_ARTIFACTS = {
     'server/src/httpapi/ingress.rs':
         'aaee8e568d0a2c915288942b847f45ec262874d13887ce2911bbe0dac4f39ef6',
     'server/src/httpapi/mod.rs':
-        'd3c7d5e496d2d59a7f5afd2f1ebd4b5b8e51063f6c5a71947a6aac1bb6f8cb67',
+        '15bcb1a71a7ac22208b79ddf1c06b17e9d0157a4fa92e47afdf4e52bbe323ce7',
     'server/src/httpapi/tests.rs':
         '502eb8ce076fa4fb2e8f81ce6a5efc00a3c4da7d4dad0c56eedaefece095704c',
     'server/src/storage/schema.sql':

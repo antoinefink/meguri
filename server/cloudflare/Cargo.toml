@@ -18,6 +18,9 @@ crate-type = ["cdylib", "rlib"]
 default = []
 runtime-diagnostics = []
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(meguri_native_server)'] }
+
 [dependencies]
 meguri-model = { path = "../../core/crates/meguri-model", default-features = false }
 rusqlite = { version = "=0.41.1", features = ["bundled", "blob", "collation", "fallible_uint", "hooks", "limits"] }

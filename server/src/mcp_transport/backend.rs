@@ -79,6 +79,9 @@ pub struct NoteType {
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum ToolOutput {
+    #[cfg(meguri_native_server)]
+    Management(serde_json::Value),
+    Read(serde_json::Value),
     Notes { notes: Vec<Note>, next_cursor: Option<String>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         scan_incomplete: bool },
@@ -92,6 +95,9 @@ impl ToolOutput {
         let text = |s: &str| s.len() <= MAX_STRING_BYTES;
         let handle = |v: &Option<String>| v.as_ref().is_none_or(|s| s.len() <= MAX_HANDLE_BYTES);
         match self {
+            #[cfg(meguri_native_server)]
+            Self::Management(value) => value.is_object() && super::json::encode(value,super::MAX_RESULT_BYTES).is_ok(),
+            Self::Read(value) => value.is_object() && super::json::encode(value,512*1024).is_ok(),
             Self::Notes { notes, next_cursor, scan_incomplete } => notes.len() <= MAX_PAGE_ITEMS && handle(next_cursor)
                 && (!scan_incomplete || next_cursor.is_some())
                 && notes.iter().all(|n| n.fields.len() <= MAX_FIELDS && n.tags.len() <= MAX_TAGS

@@ -6,7 +6,7 @@ use crate::{
     files::{self, File},
 };
 use rusqlite::{Connection, OptionalExtension, config::DbConfig, params};
-pub(crate) const VERSION: i64 = 2;
+pub(crate) const VERSION: i64 = 3;
 #[derive(Clone)]
 pub(crate) struct Authority {
     pub id: String,
@@ -79,6 +79,11 @@ pub(crate) fn open() -> Result<Connection> {
         crate::data::install(&db)?;
         crate::oauth::install(&db)?;
         crate::operator::install(&db)?;
+        db.execute_batch("COMMIT")?;
+    } else if version == 2 {
+        db.execute_batch("BEGIN IMMEDIATE")?;
+        crate::oauth::upgrade_management(&db)?;
+        db.pragma_update(None, "user_version", VERSION)?;
         db.execute_batch("COMMIT")?;
     } else if version != VERSION {
         return Err(Error::new("storage_version"));

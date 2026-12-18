@@ -7,11 +7,14 @@ mod transport;
 pub(crate) use transport::bearer;
 pub(crate) mod export;
 pub(crate) mod attachments;
+mod management;
 #[cfg(test)]
 #[path = "../tests/support/attachment_formats.rs"]
 pub(crate) mod attachment_formats;
 #[cfg(test)]
 mod authority_tests;
+#[cfg(test)]
+mod management_tests;
 
 use crate::{
     Error, Result, Service, accounts::{PublicationBarrier, oauth},
@@ -84,6 +87,11 @@ impl McpService {
     async fn execute_pinned<T: Send + 'static>(&self, original: oauth::Authority, write: bool, pinned: Option<attachments::Pinned>,
         operation: impl FnOnce(&Backend, &Path, &CollectionAuthority) -> Result<T> + Send + 'static,
     ) -> Result<T> {
+        self.execute_scoped(original, write, false, pinned, operation).await
+    }
+    async fn execute_scoped<T: Send + 'static>(&self, original: oauth::Authority, write: bool, manage: bool, pinned: Option<attachments::Pinned>,
+        operation: impl FnOnce(&Backend, &Path, &CollectionAuthority) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
         // OAuth owns account resolution and barrier identity. Do not manufacture
         // a NativeAuthority or use a tool's note/deck IDs to select storage.
         let barrier = self.service.mcp_publication_barrier(&original).await
@@ -121,10 +129,13 @@ impl McpService {
             let context = Context { account: original.account_id().into(), publication: original.publication_context(&publication) };
             let held = Arc::new(HeldPublication { root, path: path.clone(), _pin: pin,
                 _barrier: _publication.0, _guard: _publication.1, _queue: _publication.2 });
-            let authority = CollectionAuthority { original, context, held, sessions, write,
+            let authority = CollectionAuthority { original, context, held, sessions, write, manage,
                 #[cfg(any(test, feature = "test-hooks"))]
                 probe,
             };
+            if write && !manage {
+                mcp::management::journal::check_account(&authority.held.root.state().join("mcp-operations.sqlite"),authority.original.account_id())?;
+            }
             // Also covers refusals made before Backend::transaction is reached.
             authority.check()?;
             operation(&backend, &path, &authority).map_err(|e| e.mcp_storage_detail(Detail::CollectionStorage))
@@ -148,12 +159,14 @@ struct CollectionAuthority {
     held: Arc<HeldPublication>,
     sessions: Arc<Sessions>,
     write: bool,
+    manage: bool,
     #[cfg(any(test, feature = "test-hooks"))]
     probe: Option<Arc<dyn Fn(TestBoundary) + Send + Sync>>,
 }
 impl CollectionAuthority {
     fn check(&self) -> Result<()> {
         check_oauth(&self.held.root, &self.original, self.write)?;
+        if self.manage && !self.original.can_manage() { return Err(Error::new("insufficient_scope")); }
         if self.held.root.collection_path(self.original.account_id()).map_err(|e| e.mcp_storage_detail(Detail::CollectionPath))? != self.held.path {
             return Err(Error::new("conflict"));
         }
@@ -161,10 +174,20 @@ impl CollectionAuthority {
     }
 }
 impl mcp::Authority for CollectionAuthority {
+    fn retain_safety(&self, point:&str)->Result<i64> {
+        self.check()?;
+        mcp::safety::retain_for_apply(&self.held.root,&self.context.account,&self.context.publication,point)
+            .map_err(|_|Error::new("conflict"))
+    }
+    fn verify_safety(&self, point:&str)->Result<()> {
+        self.check()?;
+        mcp::safety::verify(&self.held.root,&self.context.account,&self.context.publication,point)
+            .map_err(|_|Error::new("conflict"))
+    }
     type Guard = Arc<HeldPublication>;
     fn context(&self) -> &Context { &self.context }
     fn admit(&self, write: bool) -> Result<Self::Guard> {
-        if write != self.write { return Err(Error::new("internal_error")); }
+        if write && !self.write { return Err(Error::new("internal_error")); }
         self.check()?;
         // A retained BEGIN IMMEDIATE writer remains live between native HTTP
         // requests. Inspect before even opening a writable SQLite connection.

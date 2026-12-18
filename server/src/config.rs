@@ -6,6 +6,8 @@ use std::{
     num::NonZeroU64,
 };
 use url::Url;
+pub(crate) mod operator_clients;
+pub(crate) use operator_clients::OperatorClient;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum LogLevel {
@@ -34,6 +36,7 @@ pub struct Config {
     pub native_compressed_bytes: NonZeroU64,
     pub native_decompressed_bytes: NonZeroU64,
     pub log_level: LogLevel,
+    operator_clients: Vec<OperatorClient>,
 }
 impl Config {
     pub fn new(origin: &str, listen: SocketAddr) -> Result<Self> {
@@ -60,10 +63,19 @@ impl Config {
             native_compressed_bytes: NonZeroU64::new(104_857_600).unwrap(),
             native_decompressed_bytes: NonZeroU64::new(314_572_800).unwrap(),
             log_level: LogLevel::Off,
+            operator_clients: Vec::new(),
         })
     }
     pub fn origin(&self) -> &str {
         &self.origin
+    }
+    /// Explicit operator-reviewed startup configuration, never protocol input.
+    pub fn with_operator_clients(mut self, json: &str) -> Result<Self> {
+        self.operator_clients = operator_clients::parse(json)?;
+        Ok(self)
+    }
+    pub(crate) fn operator_clients(&self) -> &[OperatorClient] {
+        &self.operator_clients
     }
     pub fn server_url(&self) -> String {
         format!("{}/", self.origin)

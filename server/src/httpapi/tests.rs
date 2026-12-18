@@ -23,6 +23,46 @@ async fn fixture(trusted: bool) -> (tempfile::TempDir, Arc<Service>) {
 }
 
 #[tokio::test]
+async fn operator_oauth_http_allows_only_exact_configured_callback_without_dynamic_registration() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut root = crate::DataRoot::acquire(&temp.path().join("owner"),true).unwrap();
+    root.init().unwrap();
+    let config = crate::Config::new("https://example.test","127.0.0.1:0".parse().unwrap()).unwrap()
+        .with_operator_clients(r#"{"reviewed":true,"clients":[{"id":"https://generated.example.test/client.json","redirect":"https://generated.example.test/callback","name":"Generated client"}]}"#).unwrap();
+    let s = Service::open(root,config).await.unwrap();
+    let query = |redirect: &str, response: &str| url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([("client_id","https://generated.example.test/client.json"),("redirect_uri",redirect),
+            ("response_type",response),("resource","https://example.test/mcp"),
+            ("code_challenge_method","S256"),("code_challenge","AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")]).finish();
+    let get = |path: String| {
+        let mut r = Request::builder().method(Method::GET).uri(path).body(Body::empty()).unwrap();
+        r.extensions_mut().insert(ConnectInfo("127.0.0.1:1234".parse::<SocketAddr>().unwrap()));
+        r
+    };
+    let good = query("https://generated.example.test/callback","code");
+    let response = handle(State(s.clone()),get(format!("/oauth/authorize?{good}"))).await;
+    assert_eq!(response.status(),StatusCode::FOUND);
+    assert!(response.headers()["location"].to_str().unwrap().starts_with("https://example.test/oauth/consent#request="));
+    assert_eq!(response.headers()["cache-control"],"no-store");
+    assert_eq!(response.headers()["referrer-policy"],"no-referrer");
+    for redirect in ["https://generated.example.test/callback/", "https://generated.example.test/callback#x",
+        "https://user@generated.example.test/callback", "https://generated.example.test.evil/callback"] {
+        let response = handle(State(s.clone()),get(format!("/oauth/authorize?{}",query(redirect,"code")))).await;
+        assert_eq!(response.status(),StatusCode::BAD_REQUEST);
+        assert!(!response.headers().contains_key("location"));
+    }
+    let response = handle(State(s.clone()),get(format!("/oauth/authorize?{good}&client_id=https%3A%2F%2Fgenerated.example.test%2Fclient.json"))).await;
+    assert_eq!(response.status(),StatusCode::BAD_REQUEST);
+    assert!(!response.headers().contains_key("location"));
+    let response = handle(State(s.clone()),get(format!("/oauth/authorize?{}",query("https://generated.example.test/callback","token")))).await;
+    assert_eq!(response.status(),StatusCode::FOUND);
+    assert!(response.headers()["location"].to_str().unwrap().starts_with("https://generated.example.test/callback?error=unsupported_response_type&iss="));
+    // No registration HTTP surface is introduced; configuration is startup-only.
+    let response = handle(State(s),request("/oauth/register",Body::from(r#"{"client_id":"https://unreviewed.example.test/client.json"}"#))).await;
+    assert_eq!(response.status(),StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn ticket_errors_hide_credentials_but_preserve_operational_failures() {
     for code in ["authentication_failed", "capability_invalid", "invalid_token"] {
         let response = api_error(Error::new(code), true);

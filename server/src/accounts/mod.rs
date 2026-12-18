@@ -86,6 +86,8 @@ impl NativeAuthority {
 
 pub struct Service {
     pub config: Config,
+    // Separate immutable admission snapshot; public Config is not live policy.
+    pub(crate) oauth_clients: Vec<crate::config::OperatorClient>,
     pub temp: TempBudget,
     pub collections: CollectionCapacity,
     pub(crate) browser_ingress: Arc<crate::httpapi::ingress::Ingress>,
@@ -113,8 +115,14 @@ impl Service {
     pub async fn open(root: DataRoot, config: Config) -> Result<Arc<Self>> {
         let root = Arc::new(root);
         let metadata = Metadata::open(root).await?;
+        metadata.files(|root| {
+            crate::collection::mcp::management::journal::Journal::initialize(
+                &root.state().join("mcp-operations.sqlite"),
+            )
+        }).await?;
         let service = Arc::new(Self {
             temp: TempBudget::new(config.temp_bytes),
+            oauth_clients: config.operator_clients().to_vec(),
             config,
             collections: CollectionCapacity::default(),
             browser_ingress: Arc::new(crate::httpapi::ingress::Ingress::default()),
@@ -154,7 +162,12 @@ impl Service {
         service.recover_deletions().await?;
         if service.admission_open().await? {
             service.metadata.files(crate::media::recovery::startup).await?;
+            let key = service.mcp_key;
+            service.metadata.files(move |root| {
+                crate::collection::mcp::management::startup::reconcile(root, key)
+            }).await?;
         }
+        service.oauth_start_clients().await?;
         Ok(service)
     }
     pub async fn status(&self) -> Result<bool> {

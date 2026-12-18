@@ -2,6 +2,8 @@
 //! Disposable loopback protocol fixtures only; no accounts, credentials or data
 //! from a real installation. These do not establish hosted-client compatibility.
 use super::*;
+#[path = "mcp_read_fixture.rs"]
+mod generated_reads;
 use std::{collections::BTreeMap, sync::Mutex};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,7 +21,7 @@ impl Authorizer<FixtureAuthority> for Fixture {
                 Some("Bearer generated-fixture-read") => ("a", false),
                 _ => return Err(StatusCode::UNAUTHORIZED.into_response()),
             };
-            if request.required == Access::Write && !write {
+            if !request.required.permits(write,false) {
                 let mut response = StatusCode::FORBIDDEN.into_response();
                 response.headers_mut().insert("www-authenticate",
                     "Bearer error=\"insufficient_scope\", scope=\"collection:read collection:write\"".parse().unwrap());
@@ -34,6 +36,13 @@ impl Backend<FixtureAuthority> for Fixture {
         -> BoxFuture<'_, Result<ToolOutput, DispatchFailure>> {
         Box::pin(async move {
             let (name, result) = match call {
+                #[cfg(meguri_native_server)]
+                ToolCall::Management {..} => return Err(ToolFailure::InvalidInput.into()),
+                ToolCall::Read {name,arguments} => {
+                    let fixed=crate::collection::mcp::Backend::read_descriptors().into_iter()
+                        .find(|(n,_,_)|*n==name).unwrap().0;
+                    (fixed,generated_read(authority.0,&name,arguments))
+                },
                 ToolCall::SearchNotes(input) => {
                     if input.query.as_deref()==Some("generated sparse") {
                         ("search_notes", Ok(ToolOutput::Notes { notes:vec![],
@@ -228,7 +237,16 @@ async fn both_lifecycles_list_real_descriptors_and_bind_each_call_to_its_bearer(
             }
         }
         let tools = listed["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 6);
+        assert_eq!(tools.len(), descriptors::descriptors().len());
+        let mut expected: std::collections::BTreeSet<_> = [
+            "search_notes","list_decks_and_note_types","create_note","edit_note","prepare_media_upload","download_collection",
+            "get_capabilities","search_cards","get_cards","get_deck_tree","get_deck","get_note_type","list_tags","list_presets",
+            "get_deck_options","get_scheduling_preferences","validate_notes","find_duplicates","export_notes",
+            "get_review_history","get_card_history","get_collection_stats","get_study_activity","get_due_forecast","get_sync_status","check_collection","validate_note_type",
+        ].into_iter().collect();
+        #[cfg(meguri_native_server)]
+        expected.extend(crate::collection::mcp::management::descriptors().into_iter().map(|(name,_,_)|name));
+        assert_eq!(tools.iter().map(|t|t["name"].as_str().unwrap()).collect::<std::collections::BTreeSet<_>>(),expected);
         for expected in descriptors::descriptors() {
             let actual = tools.iter().find(|v| v["name"] == expected["name"]).unwrap();
             for key in ["inputSchema", "annotations", "securitySchemes", "_meta"] {
@@ -476,7 +494,7 @@ async fn legacy_initialize_negotiates_only_its_proposal_and_rejects_old_calls() 
     // After a lower proposal, both currently supported lanes remain usable.
     for revision in SUPPORTED_REVISIONS {
         let result=rpc(&r,revision,"generated-fixture-a","tools/list",json!({})).await;
-        assert_eq!(result["result"]["tools"].as_array().unwrap().len(),6);
+        assert_eq!(result["result"]["tools"].as_array().unwrap().len(),descriptors::descriptors().len());
     }
     r.stop().await;
 }
@@ -917,4 +935,27 @@ fn search_filter_inputs_and_descriptor_publish_optional_dates_types_and_order() 
     for guidance in ["note_id alone","optional and ANDed","2026-12-14T00:00:00+01:00","since is inclusive","before exclusive", "user's own time zone","newest_first","added_at/edited_at","next_cursor"] {
         assert!(description.contains(guidance),"{guidance}");
     }
+}
+
+fn generated_read(account:&str,name:&str,args:Value)->Result<ToolOutput,DispatchFailure> {
+    use crate::collection::mcp;
+    use std::os::unix::fs::OpenOptionsExt;
+    struct ReadAuthority(mcp::Context);
+    impl mcp::Authority for ReadAuthority {
+        type Guard=();
+        fn context(&self)->&mcp::Context {&self.0}
+        fn admit(&self,write:bool)->crate::Result<()> {assert!(!write);Ok(())}
+        fn recheck(&self,_:&())->crate::Result<()> {Ok(())}
+    }
+    let temp=tempfile::tempdir().unwrap();let path=temp.path().join("generated.anki2");
+    std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&path).unwrap();
+    crate::collection::schema::create_blank(&path,123,456).unwrap();
+    let db=crate::collection::schema::open(&path,true).unwrap();generated_reads::populate(&db);
+    let a=ReadAuthority(mcp::Context {account:account.into(),publication:"generated".into()});
+    mcp::Backend::new([1;32]).read_tool(&path,&a,name,args).map(ToolOutput::Read)
+        .map_err(|e|DispatchFailure::Tool(match e.code {
+            "invalid_input"=>ToolFailure::InvalidInput,"not_found"=>ToolFailure::NotFound,
+            "result_too_large"=>ToolFailure::ResultTooLarge,"busy"=>ToolFailure::Busy,
+            "unsupported_collection"=>ToolFailure::UnsupportedCollection,_=>ToolFailure::Internal,
+        }))
 }

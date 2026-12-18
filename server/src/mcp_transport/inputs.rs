@@ -128,6 +128,9 @@ pub fn validate_attachments(files: &Option<Vec<FileInput>>, fields: &Option<Vec<
 }
 #[derive(Clone, Debug)]
 pub enum ToolCall {
+    #[cfg(meguri_native_server)]
+    Management { name:String, arguments:Value },
+    Read { name: String, arguments: Value },
     SearchNotes(SearchNotes),
     ListDecksAndNoteTypes(ListCatalog),
     CreateNote(CreateNote),
@@ -136,9 +139,18 @@ pub enum ToolCall {
     DownloadCollection,
 }
 impl ToolCall {
+    pub(super) fn busy_access(&self)->Access {
+        #[cfg(meguri_native_server)]
+        if let Self::Management {name,..}=self {
+            return if crate::collection::mcp::management::writes(name) {Access::Manage} else {Access::Read};
+        }
+        self.access()
+    }
     pub fn access(&self) -> Access {
         match self {
-            Self::DownloadCollection | Self::SearchNotes(_) | Self::ListDecksAndNoteTypes(_) => Access::Read,
+            #[cfg(meguri_native_server)]
+            Self::Management { .. } => Access::Manage,
+            Self::Read { .. } | Self::DownloadCollection | Self::SearchNotes(_) | Self::ListDecksAndNoteTypes(_) => Access::Read,
             Self::CreateNote(_) | Self::EditNote(_) | Self::PrepareMediaUpload => Access::Write,
         }
     }
@@ -168,6 +180,11 @@ pub fn parse(name: &str, arguments: Map<String, Value>) -> Result<ToolCall, Vali
     // Optional does not admit explicit null: published schemas require real values.
     if arguments.values().any(Value::is_null) { return Err(V::Arguments); }
     let value = Value::Object(arguments);
+    #[cfg(meguri_native_server)]
+    if crate::collection::mcp::management::known(name) {
+        crate::collection::mcp::management::validate(name,&value).map_err(|_|V::Arguments)?;
+        return Ok(ToolCall::Management {name:name.into(),arguments:value});
+    }
     let call = match name {
         "search_notes" => {
             let v: SearchNotes = serde_json::from_value(value).map_err(|_| V::Arguments)?;
@@ -216,6 +233,10 @@ pub fn parse(name: &str, arguments: Map<String, Value>) -> Result<ToolCall, Vali
         }
         "download_collection" if value.as_object().is_some_and(|v|v.is_empty()) => ToolCall::DownloadCollection,
         "prepare_media_upload" if value.as_object().is_some_and(|v|v.is_empty()) => ToolCall::PrepareMediaUpload,
+        _ if crate::collection::mcp::Backend::read_descriptors().iter().any(|(n,_,_)|*n==name) => {
+            crate::collection::mcp::Backend::validate_read(name,&value).map_err(|_|V::Arguments)?;
+            ToolCall::Read {name:name.into(),arguments:value}
+        }
         _ => return Err(V::Arguments),
     };
     Ok(call)

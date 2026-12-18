@@ -29,7 +29,14 @@ pub(super) fn content_type(req: &web::Request) -> Result<()> {
     }
     Ok(())
 }
-fn pair(c: &Connection, grant: &str, write: bool, expiry: i64, now: i64) -> Result<web::Response> {
+fn pair(
+    c: &Connection,
+    grant: &str,
+    write: bool,
+    manage: bool,
+    expiry: i64,
+    now: i64,
+) -> Result<web::Response> {
     room(c, "cf_oauth_tokens", 100_000, 2)?;
     let access = files::token();
     let refresh = files::token();
@@ -45,7 +52,7 @@ fn pair(c: &Connection, grant: &str, write: bool, expiry: i64, now: i64) -> Resu
     }
     response(
         200,
-        json!({"access_token":access,"token_type":"Bearer","expires_in":(access_expiry-now)/1000,"refresh_token":refresh,"scope":scopes(write)}),
+        json!({"access_token":access,"token_type":"Bearer","expires_in":(access_expiry-now)/1000,"refresh_token":refresh,"scope":granted_scopes(write,manage)}),
     )
 }
 /// Keep replay revocation as Ok(Response); returning Err would undo revocation
@@ -120,7 +127,13 @@ fn inner(
                     expiry
                 ],
             )?;
-            let r = pair(c, &grant, request.write, expiry, now)?;
+            if request.manage {
+                c.execute(
+                    "INSERT INTO cf_oauth_management(grant_id) VALUES(?1)",
+                    [&grant],
+                )?;
+            }
+            let r = pair(c, &grant, request.write, request.manage, expiry, now)?;
             c.execute(
                 "UPDATE cf_oauth_codes SET grant_id=?2 WHERE hash=?1",
                 params![digest, grant],
@@ -129,8 +142,8 @@ fn inner(
         }
         "refresh_token" => {
             let digest = hash(required(&p, "refresh_token")?, "invalid_grant")?;
-            let row:Option<(String,String,i64,i64,String,String,bool,i64,bool)>=c.query_row("SELECT g.id,g.account,g.generation,g.epoch,g.client,g.resource,g.write_scope,g.expires,t.consumed FROM cf_oauth_tokens t JOIN cf_oauth_grants g ON g.id=t.grant_id WHERE t.hash=?1 AND t.kind='refresh' AND t.expires>?2 AND g.expires>?2 AND g.revoked=0",params![digest,now],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?))).optional()?;
-            let (grant, id, generation, _epoch, identity, bound, write, expiry, consumed) =
+            let row:Option<(String,String,i64,i64,String,String,bool,i64,bool,bool)>=c.query_row("SELECT g.id,g.account,g.generation,g.epoch,g.client,g.resource,g.write_scope,g.expires,t.consumed,EXISTS(SELECT 1 FROM cf_oauth_management m WHERE m.grant_id=g.id) FROM cf_oauth_tokens t JOIN cf_oauth_grants g ON g.id=t.grant_id WHERE t.hash=?1 AND t.kind='refresh' AND t.expires>?2 AND g.expires>?2 AND g.revoked=0",params![digest,now],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?))).optional()?;
+            let (grant, id, generation, _epoch, identity, bound, write, expiry, consumed, manage) =
                 row.ok_or(Error::new("invalid_grant"))?;
             if target != bound || p.get("client_id").is_some_and(|v| v != &identity) {
                 return Err(Error::new("invalid_grant"));
@@ -147,14 +160,14 @@ fn inner(
                 return oauth_error(Error::new("invalid_grant"));
             }
             if p.get("scope")
-                .map(|v| policy::scope(v))
+                .map(|v| policy::permissions(v))
                 .transpose()?
-                .is_some_and(|v| v != write)
+                .is_some_and(|v| v != (write, manage))
             {
                 return Err(Error::new("invalid_scope"));
             }
             prune_credentials(c, now)?;
-            let r = pair(c, &grant, write, expiry, now)?;
+            let r = pair(c, &grant, write, manage, expiry, now)?;
             c.execute(
                 "UPDATE cf_oauth_tokens SET consumed=1 WHERE hash=?1",
                 [digest],

@@ -72,6 +72,25 @@ access with PKCE and resource binding. Account holders must opt in to grants.
 Revocation applies to grants and attachment tickets. Restart discards ephemeral
 transfers. There is no public HTTP enable operation.
 
+The Worker currently offers read and read/write consent only. Its discovery
+metadata and missing/invalid authentication challenges advertise exactly
+`collection:read collection:write`. Requests for management scope receive
+`invalid_scope`; retained management pending records can offer only their
+read/write subset, and a forged Manage decision is rejected. Management record,
+refresh, revocation and scope-check machinery remains compatible for existing
+approvals. No review, new media management or backup management domain is enabled.
+The internal management scope-denial seam still challenges for all three scopes;
+no management action is dispatched by this runtime yet.
+
+The shared pending/code encoding omits false `manage` for pre-management readers.
+Do not downgrade with `manage: true` pending requests/codes or management grant
+rows present. Use the current release to revoke affected grants, retire their
+transfers and allow pending/code expiry and credential cleanup before verifying
+that management records are gone. Revoked grants may retain approval rows until
+cleanup. Never erase just an approval field/table to bypass compatibility: an
+older runtime could interpret that authority as legacy write. Other schema and
+ABI downgrade restrictions still apply.
+
 External backup storage and attachment URL imports are disabled. The
 `/api/admin/backup-storage` GET reports `deployment` as `cloudflare` and storage
 as `disk` for API compatibility, meaning local Durable Object blocks. POST fails
@@ -80,10 +99,11 @@ remote data. No external storage service is provisioned.
 
 ## Persistence and internal interface
 
-Metadata schema version 2 installs authority, browser, data, OAuth and operator
-state atomically on empty storage. Version 1, partial and unknown schemas are
-refused. An upgrade requires explicit schema compatibility or a reviewed
-migration. Refusal must never trigger automatic setup repair or data reset.
+Metadata schema version 3 installs authority, browser, data, OAuth and operator
+state atomically on empty storage. Version 2 upgrades atomically to version 3
+through `oauth::upgrade_management`, adding management approval storage without
+expanding existing grants. Version 1, partial and unknown schemas are refused.
+Refusal must never trigger automatic setup repair or data reset.
 
 The host byte ABI carries length-prefixed UTF-8 control fields bounded at
 16 KiB and raw file bodies. Protocol bodies never pass through JavaScript JSON.

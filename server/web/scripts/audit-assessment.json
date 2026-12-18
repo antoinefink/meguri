@@ -130,8 +130,8 @@
         "sha256": "45c164d50eb4e334827fa389feaaf23c52af4359e30ef37cd0943bff0e3fb5c6"
       },
       "src/api.ts": {
-        "bytes": 12135,
-        "sha256": "c00aaf58b1f3b9b60336d526e5589bd571634180381f5da49dbe95f1898b2f34"
+        "bytes": 12175,
+        "sha256": "a60648b715700259ceab4e631a005159e74257435001f263a8a754a10439b34b"
       },
       "src/app.tsx": {
         "bytes": 15621,
@@ -162,8 +162,8 @@
         "sha256": "e9537f0f1998c487e7636b5951eaa355cf6655d568457f044c7af339d7604e76"
       },
       "src/consent.tsx": {
-        "bytes": 9095,
-        "sha256": "8d8afbb0c6dbc78639d6291b7c9c2177102848f72c451a88adc4fbe4c7db6e2a"
+        "bytes": 9396,
+        "sha256": "023515b5fab9cd91db8a9ba8a483630a9910e2e40c8eac00a5ad4832fc78d09b"
       },
       "src/favicon-512.png": {
         "bytes": 430567,
@@ -230,8 +230,8 @@
         "sha256": "5b91ea83795f61e2ec88871e699c908d623d91cb808e325d29cdb566e7ec1da2"
       },
       "tests/browser/mcp.spec.ts": {
-        "bytes": 37730,
-        "sha256": "261b286236452b954829529242b040eb4d3784019eeb0e321b2f10ae7ece1f10"
+        "bytes": 42033,
+        "sha256": "f5e21f4f46f169abb8814aee8b24625378b8400c1fdfb21785468f6d7c392543"
       },
       "tests/policy.test.ts": {
         "bytes": 1642,
@@ -297,16 +297,16 @@
         "sha256": "0c76b1726f2886f1580c302ddefb3aa989864e0b9f8b7b4e0e7e8887982faee1"
       },
       "server/build.rs": {
-        "bytes": 3126,
-        "sha256": "a4dba10f1d809a0c05836778c7c075b2e2243d7c4aeeff12ddc6f9eec3cfc6e4"
+        "bytes": 3321,
+        "sha256": "b3f880010158073993a756e88e4fc4aebda3fa9cfc0d91c8c1c3ef1898c0bf6e"
       },
       "server/compose.yaml": {
         "bytes": 1008,
         "sha256": "303972069cba005453abe7939235e27b5622e986968adb0344836cb0475875d9"
       },
       "server/src/httpapi/mod.rs": {
-        "bytes": 29746,
-        "sha256": "9748e46603c520e65636e66e0900e80be156ca282e7fa780461157348e835fff"
+        "bytes": 29984,
+        "sha256": "15bcb1a71a7ac22208b79ddf1c06b17e9d0157a4fa92e47afdf4e52bbe323ce7"
       },
       "server/src/webassets/mod.rs": {
         "bytes": 4542,

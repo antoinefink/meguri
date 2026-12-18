@@ -7,7 +7,8 @@ use crate::config::LogLevel;
 use std::io::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Operation { Unknown, Discover, Initialize, Initialized, Ping, List, Search, Catalog, Create, Edit, Download, PrepareUpload }
+pub(super) enum Operation { Unknown, Discover, Initialize, Initialized, Ping, List, Search, Catalog, Create, Edit, Download, PrepareUpload, CollectionRead,
+    #[cfg(meguri_native_server)] Management }
 impl Operation {
     pub fn classify(value: &serde_json::Value) -> Self {
         match value.get("method").and_then(serde_json::Value::as_str) {
@@ -23,6 +24,9 @@ impl Operation {
                 Some("edit_note") => Self::Edit,
                 Some("download_collection") => Self::Download,
                 Some("prepare_media_upload") => Self::PrepareUpload,
+                #[cfg(meguri_native_server)]
+                Some(name) if crate::collection::mcp::management::known(name) => Self::Management,
+                Some(name) if super::descriptors::access(name) == Some(super::descriptors::Access::Read) => Self::CollectionRead,
                 _ => Self::Unknown,
             },
             _ => Self::Unknown,
@@ -35,6 +39,9 @@ impl Operation {
             Self::Search => "search_notes", Self::Catalog => "list_decks_and_note_types",
             Self::Create => "create_note", Self::Edit => "edit_note", Self::Download => "download_collection",
             Self::PrepareUpload => "prepare_media_upload",
+            Self::CollectionRead => "collection_read",
+            #[cfg(meguri_native_server)]
+            Self::Management => "collection_management",
         }
     }
 }
@@ -103,6 +110,49 @@ impl Diagnostic {
     pub fn emit(self, level: LogLevel, status: StatusCode, elapsed_ms: u128) {
         if let Some(record) = self.record(level, status, elapsed_ms) {
             let _ = writeln!(std::io::stderr().lock(), "{record}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn shared_read_registry_classifies_fixed_labels_without_private_input() {
+        for (name,_,_) in crate::collection::mcp::Backend::read_descriptors() {
+            let request=json!({"method":"tools/call","id":"generated-private-id",
+                "params":{"name":name,"arguments":{"generated-private-argument":"generated-private-content"}}});
+            let operation=Operation::classify(&request);
+            assert_eq!(operation,Operation::CollectionRead,"{name}");
+            let record=Diagnostic {stage:Stage::Protocol,operation,
+                outcome:Outcome::InvalidParameters(ValidationError::Arguments),detail:None}
+                .record(LogLevel::Debug,StatusCode::OK,7).unwrap();
+            assert_eq!(record,"mcp_response_ready stage=protocol operation=collection_read status=200 outcome=invalid_parameters reason=invalid_arguments elapsed_ms=7");
+        }
+        for name in ["generated-private-tool","search_cards_generated_private"] {
+            let request=json!({"method":"tools/call","params":{"name":name,
+                "arguments":{"generated-private-argument":"generated-private-content"}}});
+            let operation=Operation::classify(&request);
+            assert_eq!(operation,Operation::Unknown);
+            let record=Diagnostic {stage:Stage::Protocol,operation,
+                outcome:Outcome::InvalidParameters(ValidationError::Arguments),detail:None}
+                .record(LogLevel::Debug,StatusCode::OK,7).unwrap();
+            assert!(record.contains("operation=unknown "));assert!(!record.contains("generated-private"));
+        }
+    }
+
+    #[test]
+    fn legacy_and_management_diagnostic_labels_remain_fixed() {
+        for (name,label) in [("search_notes","search_notes"),("list_decks_and_note_types","list_decks_and_note_types"),
+            ("create_note","create_note"),("edit_note","edit_note"),("download_collection","download_collection"),
+            ("prepare_media_upload","prepare_media_upload")] {
+            assert_eq!(Operation::classify(&json!({"method":"tools/call","params":{"name":name}})).label(),label);
+        }
+        #[cfg(meguri_native_server)]
+        for (name,_,_) in crate::collection::mcp::management::descriptors() {
+            assert_eq!(Operation::classify(&json!({"method":"tools/call","params":{"name":name}})),Operation::Management);
         }
     }
 }

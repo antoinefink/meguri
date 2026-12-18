@@ -2,7 +2,7 @@
 //! OAuth HTTP boundary. Browser consent uses the parent JSON/cookie/Origin path;
 //! token exchange is form encoded and never authenticates with a cookie.
 use super::*;
-use crate::accounts::oauth::{self, Authorization};
+use crate::accounts::oauth;
 
 pub(super) fn route(path: &str) -> bool {
     matches!(path,"/oauth/authorize"|"/oauth/token"|"/.well-known/oauth-protected-resource/mcp"|"/.well-known/oauth-authorization-server")
@@ -53,24 +53,24 @@ pub(super) async fn dispatch(service: &Service, parts: &axum::http::request::Par
     if parts.method==Method::GET {
         match path {
             "/.well-known/oauth-protected-resource/mcp" if parts.uri.query().is_none() => return Ok(crate::response::json(StatusCode::OK,serde_json::json!({
-                "resource":format!("{origin}/mcp"),"authorization_servers":[origin],"scopes_supported":[oauth::READ,"collection:write"],"bearer_methods_supported":["header"]
+                "resource":format!("{origin}/mcp"),"authorization_servers":[origin],"scopes_supported":[oauth::READ,"collection:write","collection:manage"],"bearer_methods_supported":["header"]
             }))),
             "/.well-known/oauth-authorization-server" if parts.uri.query().is_none() => return Ok(crate::response::json(StatusCode::OK,serde_json::json!({
                 "issuer":origin,"authorization_endpoint":format!("{origin}/oauth/authorize"),"token_endpoint":format!("{origin}/oauth/token"),
                 "response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],
                 "code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"],
-                "scopes_supported":[oauth::READ,"collection:write"],"client_id_metadata_document_supported":true,
+                "scopes_supported":[oauth::READ,"collection:write","collection:manage"],"client_id_metadata_document_supported":true,
                 "authorization_response_iss_parameter_supported":true
             }))),
             "/oauth/authorize" => {
                 let p=match oauth::form(parts.uri.query().unwrap_or("").as_bytes()) {Ok(p)=>p,Err(_)=>return Ok(local_error())};
                 // Only this exact reviewed callback can receive an OAuth error.
-                let approved=p.get("client_id").and_then(|id| oauth::client(id).ok())
-                    .filter(|c| p.get("redirect_uri").is_some_and(|r| r==c.redirect));
-                let request=match Authorization::parse(origin,&p) {
+                let approved=p.get("client_id").and_then(|id| service.oauth_client(id).ok())
+                    .filter(|c| p.get("redirect_uri").is_some_and(|r| r==&c.redirect));
+                let request=match service.oauth_authorization(&p) {
                     Ok(r)=>r,
                     Err(e)=>return match approved {
-                        Some(c)=>redirect(oauth::callback(origin,c.redirect,p.get("state").map(String::as_str),"error",e.code)),
+                        Some(c)=>redirect(oauth::callback(origin,&c.redirect,p.get("state").map(String::as_str),"error",e.code)),
                         None=>Ok(local_error()),
                     },
                 };

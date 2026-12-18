@@ -29,8 +29,8 @@ impl Pair {
         c.execute("INSERT INTO oauth_tokens(hash,grant_id,kind,expires_at) VALUES(?1,?2,'refresh',?3)",params![self.refresh_hash.as_slice(),grant,expires])?;
         Ok(access_expiry)
     }
-    fn response(self, write: bool, access_expiry: i64) -> TokenResponse {
-        TokenResponse { access_token:self.access,token_type:"Bearer",expires_in:(access_expiry-now()).max(0),refresh_token:self.refresh,scope:scopes(write) }
+    fn response(self, write: bool, manage: bool, access_expiry: i64) -> TokenResponse {
+        TokenResponse { access_token:self.access,token_type:"Bearer",expires_in:(access_expiry-now()).max(0),refresh_token:self.refresh,scope:granted_scopes(write,manage) }
     }
 }
 struct Code {
@@ -65,12 +65,13 @@ struct Refresh {
     client: String,
     resource: String,
     write: bool,
+    manage: bool,
     expires: i64,
     consumed: bool,
 }
 fn refresh(c: &Connection, hash: &[u8;32]) -> Result<Refresh> {
-    c.query_row("SELECT g.account_id,g.generation,g.id,g.client,g.resource,g.write_scope,g.expires_at,t.consumed FROM oauth_tokens t JOIN oauth_grants g ON g.id=t.grant_id WHERE t.hash=?1 AND t.kind='refresh' AND t.expires_at>?2 AND g.expires_at>?2 AND g.revoked=0",
-        params![hash.as_slice(),now()],|r| Ok(Refresh {account:r.get(0)?,generation:r.get(1)?,grant:r.get(2)?,client:r.get(3)?,resource:r.get(4)?,write:r.get(5)?,expires:r.get(6)?,consumed:r.get(7)?}))
+    c.query_row("SELECT g.account_id,g.generation,g.id,g.client,g.resource,g.write_scope,g.expires_at,t.consumed,EXISTS(SELECT 1 FROM oauth_management m WHERE m.grant_id=g.id) FROM oauth_tokens t JOIN oauth_grants g ON g.id=t.grant_id WHERE t.hash=?1 AND t.kind='refresh' AND t.expires_at>?2 AND g.expires_at>?2 AND g.revoked=0",
+        params![hash.as_slice(),now()],|r| Ok(Refresh {account:r.get(0)?,generation:r.get(1)?,grant:r.get(2)?,client:r.get(3)?,resource:r.get(4)?,write:r.get(5)?,expires:r.get(6)?,consumed:r.get(7)?,manage:r.get(8)?}))
         .optional()?.ok_or(Error::new("invalid_grant"))
 }
 fn refresh_binding(r: &Refresh, client: Option<&str>, resource: &str) -> Result<()> {
@@ -88,7 +89,7 @@ impl Service {
     async fn oauth_exchange(&self, p: BTreeMap<String,String>) -> Result<TokenResponse> {
         let hash = secret_hash(required(&p,"code")?,"invalid_grant")?;
         let client_id = required(&p,"client_id")?.to_owned();
-        client(&client_id)?;
+        self.oauth_client(&client_id)?;
         let resource = resource(self.config.origin(),required(&p,"resource")?)?;
         let challenge = policy::verifier(required(&p,"code_verifier")?)?;
         let redirect = p.get("redirect_uri").cloned();
@@ -130,10 +131,13 @@ impl Service {
             let expires=t+FAMILY_SECONDS;
             tx.execute("INSERT INTO oauth_grants(id,account_id,generation,client,resource,write_scope,created_at,expires_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
                 params![grant_id,row.account,row.generation,row.request.client,row.request.resource,row.request.write,t,expires])?;
+            if row.request.manage {
+                tx.execute("INSERT INTO oauth_management(grant_id) VALUES(?1)",[&grant_id])?;
+            }
             let access_expiry=pair.insert(&tx,&grant_id,expires)?;
             tx.execute("UPDATE oauth_codes SET grant_id=?2 WHERE hash=?1",params![hash.as_slice(),grant_id])?;
             tx.commit()?;
-            Ok(Some(pair.response(row.request.write,access_expiry)))
+            Ok(Some(pair.response(row.request.write,row.request.manage,access_expiry)))
         }).await?;
         result.ok_or(Error::new("invalid_grant"))
     }
@@ -170,13 +174,13 @@ impl Service {
                 return Ok(None);
             }
             // The grant's consent is immutable. A refresh cannot alter it.
-            let requested_scope=requested_scope.as_deref().map(policy::scope).transpose()?;
-            if requested_scope.is_some_and(|w| w != row.write) { return Err(Error::new("invalid_scope")); }
+            let requested_scope=requested_scope.as_deref().map(policy::permissions).transpose()?;
+            if requested_scope.is_some_and(|w| w != (row.write,row.manage)) { return Err(Error::new("invalid_scope")); }
             prune(&tx)?;
             let access_expiry=pair.insert(&tx,&row.grant,row.expires)?;
             tx.execute("UPDATE oauth_tokens SET consumed=1 WHERE hash=?1",[hash.as_slice()])?;
             tx.commit()?;
-            Ok(Some(pair.response(row.write,access_expiry)))
+            Ok(Some(pair.response(row.write,row.manage,access_expiry)))
         }).await?;
         result.ok_or(Error::new("invalid_grant"))
     }

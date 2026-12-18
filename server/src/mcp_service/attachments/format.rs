@@ -12,7 +12,9 @@ mod pdf;
 #[cfg(test)]
 #[path = "format/tests.rs"]
 mod tests;
-#[cfg(test)]
+#[cfg(all(test, meguri_native_server))]
+use crate::mcp_service::attachment_formats as fixtures;
+#[cfg(all(test, not(meguri_native_server)))]
 #[path = "../../../tests/support/attachment_formats.rs"]
 mod fixtures;
 const RECORDS: usize = 65536;

@@ -73,7 +73,7 @@ pub struct EditInput {
     #[serde(default, deserialize_with="non_null")] pub remove_tags: Option<Vec<String>>,
 }
 pub(super) fn id(text: &str) -> Result<i64> {
-    if text.is_empty() || text.len() > 19 || !text.bytes().all(|b| b.is_ascii_digit()) { return Err(invalid()); }
+    if text.is_empty() || text.starts_with('0') || text.len() > 19 || !text.bytes().all(|b| b.is_ascii_digit()) { return Err(invalid()); }
     text.parse::<i64>().ok().filter(|v| *v > 0).ok_or_else(invalid)
 }
 pub(super) fn limit(value: Option<usize>) -> Result<usize> {

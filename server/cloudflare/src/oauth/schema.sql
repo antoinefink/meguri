@@ -12,3 +12,4 @@ CREATE INDEX cf_oauth_transfers_account ON cf_oauth_transfers(account);
 CREATE INDEX cf_oauth_transfers_grant ON cf_oauth_transfers(grant_id);
 CREATE TABLE cf_oauth_publications(account TEXT PRIMARY KEY,publication TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE cf_oauth_upload_sizes(file TEXT PRIMARY KEY,size INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS cf_oauth_management(grant_id TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;

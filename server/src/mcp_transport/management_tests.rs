@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: MIT
+//! Both wire revisions use the production registry and typed domain schemas.
+use super::*;
+use axum::http::HeaderMap;
+#[test]
+fn every_native_management_descriptor_uses_all_three_scopes_and_dispatches_as_manage() {
+    for (name,_,schema) in crate::collection::mcp::management::descriptors() {
+        assert_eq!(descriptors::access(name),Some(Access::Manage));
+        assert_eq!(schema["type"],"object");
+        let d=descriptors::descriptors().into_iter().find(|d|d["name"]==name).unwrap();
+        assert_eq!(d["securitySchemes"],d["_meta"]["securitySchemes"]);
+        assert_eq!(d["securitySchemes"][0]["scopes"],json!(["collection:read","collection:write","collection:manage"]));
+        assert_eq!(d["annotations"]["idempotentHint"],json!(matches!(name,"get_operation"|"list_operations")));
+        if name=="preview_changes" {
+            assert!(d["inputSchema"].get("oneOf").is_none());
+            assert_eq!(d["inputSchema"]["additionalProperties"],false);
+        }
+        if crate::collection::mcp::management::domains().iter().any(|d|d.0==name) {
+            assert!(d["description"].as_str().unwrap().contains("expected_revision is optional"));
+            assert!(schema["required"].as_array().is_none_or(|r|!r.contains(&json!("expected_revision"))));
+        }
+        assert!(inputs::parse(name,json!({"account_id":"other"}).as_object().unwrap().clone()).is_err());
+    }
+}
+#[test]
+fn wire_rejects_duplicate_nested_members_unknowns_nulls_and_invalid_request_ids() {
+    let h=HeaderMap::new();
+    for arguments in [r#"{"plan_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","request_id":"a","request_id":"b"}"#,
+        r#"{"plan_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","request_id":null}"#,
+        r#"{"plan_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","request_id":"a","extra":1}"#,
+        r#"{"plan_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","request_id":"contains spaces"}"#] {
+        let bytes=format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"apply_changes","arguments":{arguments}}}}}"#).into_bytes();
+        let rejected=match json::parse(&bytes) {Err(_)=>true,Ok(v)=>wire::validate(&h,v,&bytes).is_err()};assert!(rejected);
+    }
+    for revision in SUPPORTED_REVISIONS {
+        let modern=revision==SUPPORTED_REVISIONS[0];let mut h=HeaderMap::new();h.insert("mcp-protocol-version",revision.parse().unwrap());
+        let mut v=json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_operations","arguments":{}}});
+        if modern {h.insert("mcp-method","tools/call".parse().unwrap());h.insert("mcp-name","list_operations".parse().unwrap());v["params"]["_meta"]=json!({"io.modelcontextprotocol/protocolVersion":revision,"io.modelcontextprotocol/clientInfo":{"name":"generated","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}});}
+        let bytes=serde_json::to_vec(&v).unwrap();let dispatch=wire::validate(&h,v,&bytes).ok().unwrap();assert_eq!(dispatch.access(),Access::Manage);
+    }
+}
+
+#[test]
+fn management_busy_results_follow_parsed_mode_without_reducing_required_scopes() {
+    for name in ["preview_changes","undo_operation","get_operation","list_operations","apply_changes"] {
+        let call=ToolCall::Management {name:name.into(),arguments:json!({})};
+        assert_eq!(call.access(),Access::Manage);
+        let busy=ToolFailure::Busy.value_for_access(call.busy_access());
+        if name=="apply_changes" {assert_eq!(busy["error"]["write_committed"],false);}
+        else {assert!(busy["error"].get("write_committed").is_none());}
+    }
+}
+
+#[test]
+fn wire_duplicate_preflight_keeps_nested_domain_evidence() {
+    let raw=br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"preview_changes","arguments":{"action":"set_card_flags","arguments":{"flag":1,"flag":2}}}}"#;
+    assert!(json::parse(raw).is_err());
+}
+
+fn accepts_call(revision:&str,name:&str,arguments:Value)->bool {
+    let mut h=HeaderMap::new();h.insert("mcp-protocol-version",revision.parse().unwrap());
+    let mut v=json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}});
+    if revision==SUPPORTED_REVISIONS[0] {
+        h.insert("mcp-method","tools/call".parse().unwrap());h.insert("mcp-name",name.parse().unwrap());
+        v["params"]["_meta"]=json!({"io.modelcontextprotocol/protocolVersion":revision,
+            "io.modelcontextprotocol/clientInfo":{"name":"generated","version":"1"},
+            "io.modelcontextprotocol/clientCapabilities":{}});
+    }
+    let raw=serde_json::to_vec(&v).unwrap();wire::validate(&h,v,&raw).is_ok()
+}
+
+#[test]
+fn both_revisions_admit_optional_preview_revisions_but_validate_typed_arguments() {
+    for revision in SUPPORTED_REVISIONS {
+        for expected in [None,Some(json!("r".repeat(43)))] {
+            let arguments=json!({"card_ids":["9007199254740993"],"flag":2});
+            let mut direct=arguments.clone();let mut wrapper=json!({"action":"set_card_flags","arguments":arguments});
+            if let Some(expected)=expected {direct["expected_revision"]=expected.clone();wrapper["expected_revision"]=expected;}
+            assert!(accepts_call(revision,"set_card_flags",direct));
+            assert!(accepts_call(revision,"preview_changes",wrapper));
+        }
+        for arguments in [json!({"card_ids":["1","1"],"flag":2}),json!({"card_ids":[1],"flag":2}),
+            json!({"card_ids":["1"],"flag":null}),json!({"card_ids":["1"],"flag":8}),
+            json!({"card_ids":["1"],"flag":2,"plan_id":"p".repeat(43)})] {
+            assert!(!accepts_call(revision,"set_card_flags",arguments.clone()));
+            assert!(!accepts_call(revision,"preview_changes",json!({"action":"set_card_flags","arguments":arguments})));
+        }
+        assert!(!accepts_call(revision,"preview_changes",json!({"action":"unsupported","arguments":{}})));
+        assert!(!accepts_call(revision,"preview_changes",json!({"action":"set_card_flags","arguments":{"card_ids":["1"],"flag":2},"expected_revision":"bad"})));
+    }
+}
+
+#[test]
+fn both_revisions_reject_invalid_history_before_dispatch_and_accept_epoch_start() {
+    for revision in SUPPORTED_REVISIONS {
+        assert!(accepts_call(revision,"get_review_history",json!({"start_time_ms":"0","end_time_ms":"1"})));
+        assert!(accepts_call(revision,"get_card_history",json!({"card_id":"9007199254740993","start_time_ms":"0"})));
+        assert!(accepts_call(revision,"get_review_history",json!({"end_time_ms":"9223372036854775807","deck_id":"1","include_descendants":true})));
+        for arguments in [json!({"start_time_ms":0}),json!({"start_time_ms":"00"}),json!({"end_time_ms":"0"}),
+            json!({"start_time_ms":"1","end_time_ms":"1"}),json!({"start_time_ms":"2","end_time_ms":"1"}),
+            json!({"end_time_ms":"9223372036854775808"}),json!({"include_descendants":true}),
+            json!({"limit":1.0}),json!({"card_id":1}),json!({"unknown":true})] {
+            assert!(!accepts_call(revision,"get_review_history",arguments));
+        }
+        assert!(!accepts_call(revision,"get_card_history",json!({})));
+        for name in ["get_collection_stats","get_study_activity","get_due_forecast"] {
+            assert!(accepts_call(revision,name,json!({"days":366,"deck_id":"1","include_descendants":true})));
+            assert!(!accepts_call(revision,name,json!({"days":367})));
+            assert!(!accepts_call(revision,name,json!({"include_descendants":true})));
+        }
+        assert!(!accepts_call(revision,"get_sync_status",json!({"days":1})));
+    }
+}
