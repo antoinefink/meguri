@@ -82,6 +82,9 @@ pub(crate) fn insert(c: &Connection, job: &Pending) -> Result<()> {
 /// Caller owns the target barrier, including across cancellation. Recursive
 /// removal and provisioning hold no metadata writer or global directory mutex.
 pub(crate) fn finish(root: &DataRoot, mut job: Pending, reservation: super::root::ProvisionReservation) -> Result<Option<crate::accounts::AccountStorage>> {
+    // Also cover recreate intents left by older/interrupted cleanup. The
+    // lifecycle barrier remains held until this purge and provisioning finish.
+    crate::collection::mcp::management::journal::purge_account(&root.state().join("mcp-operations.sqlite"),&job.id)?;
     if job.phase=="purge" {
         root.remove_account_directory(&job.id,Some(job.binding))?;
         crate::accounts::phase("reset_data_after_purge")?;

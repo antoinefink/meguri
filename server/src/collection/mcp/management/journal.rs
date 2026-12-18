@@ -223,3 +223,65 @@ pub(crate) fn check_metadata(c:&Connection,account:&str)->Result<()> {
 #[cfg(test)]
 #[path = "journal_tests.rs"]
 mod tests;
+
+/// Caller retains the account lifecycle barrier and has already committed the
+/// reset/deletion intent. Do not run request expiry here: unrelated accounts'
+/// history and unresolved receipts belong to their own lifecycle.
+pub(crate) fn purge_account(path:&Path,account:&str)->Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(()),
+        Err(e)=>return Err(e.into()),Ok(_)=>{},
+    }
+    let (mut c,_)=Journal::connect(path)?;
+    // DELETE alone leaves plaintext row images on freelist/overflow pages.
+    // Scrub deleted cells, then discard the WAL containing their older images.
+    c.pragma_update(None,"secure_delete",true).map_err(sql_error)?;
+    let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(sql_error)?;
+    tx.execute("DELETE FROM mcp_plan_claims WHERE operation_id IN (SELECT id FROM mcp_operations WHERE account=?1) OR plan_id IN (SELECT id FROM mcp_plans WHERE account=?1)",[account]).map_err(sql_error)?;
+    tx.execute("DELETE FROM mcp_plans WHERE account=?1",[account]).map_err(sql_error)?;
+    tx.execute("DELETE FROM mcp_operations WHERE account=?1",[account]).map_err(sql_error)?;
+    crate::accounts::phase("mcp_purge_before_commit")?;
+    tx.commit().map_err(sql_error)?;
+    crate::accounts::phase("mcp_purge_after_commit")?;
+    let (blocked,_,_):(i64,i64,i64)=c.query_row("PRAGMA wal_checkpoint(TRUNCATE)",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(sql_error)?;
+    // A concurrent journal reader/writer may prevent truncation. Preserve the
+    // durable lifecycle intent; retry must finish this even if rows are gone.
+    if blocked!=0 {return Err(Error::new("storage_unavailable"));}
+    Ok(())
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn missing_journal_purge_does_not_create_a_database() {
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("journal.sqlite");
+        purge_account(&path,"generated-account").unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn pinned_wal_keeps_purge_incomplete_until_idempotent_retry() {
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("journal.sqlite");
+        let journal=Journal::open(&path).unwrap();
+        journal.c.execute("INSERT INTO mcp_plans VALUES('generated-plan','generated-account','generated-grant','generated-publication',?1,?2,?2)",params![crate::accounts::now()+600,"generated private before/after image".repeat(500)]).unwrap();
+        let reader=Connection::open(&path).unwrap();
+        reader.execute_batch("BEGIN").unwrap();
+        assert_eq!(reader.query_row("SELECT count(*) FROM mcp_plans",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        assert_eq!(purge_account(&path,"generated-account").unwrap_err().code,"storage_unavailable");
+        assert_eq!(journal.c.query_row("SELECT count(*) FROM mcp_plans",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        // The old plaintext remains visible to this pre-purge snapshot. The
+        // lifecycle must not complete while its WAL cannot be discarded.
+        assert_eq!(reader.query_row("SELECT count(*) FROM mcp_plans",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        reader.execute_batch("ROLLBACK").unwrap();
+        drop(reader);
+        purge_account(&path,"generated-account").unwrap();
+        purge_account(&path,"generated-account").unwrap();
+        assert_eq!(journal.c.query_row("SELECT count(*) FROM mcp_plans",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        let wal=path.with_file_name("journal.sqlite-wal");
+        assert!(!wal.exists() || std::fs::metadata(wal).unwrap().len()==0);
+    }
+}

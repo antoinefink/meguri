@@ -5,6 +5,9 @@ mod support;
 use support::*;
 use serde_json::json;
 
+#[path="support/mcp_lifecycle.rs"]
+mod mcp_lifecycle;
+
 #[cfg(feature = "test-hooks")]
 async fn child_service(path: &std::path::Path, phase: &str, kill: bool, signal: &std::path::Path) -> (Child, String) {
     use std::{io::BufRead, process::{Command, Stdio}};
@@ -27,6 +30,8 @@ async fn deletion_kill_boundaries_preserve_intent_and_restart_only_selected_clea
     for (phase, committed) in [
         ("delete_before_metadata_commit", false),
         ("delete_after_metadata_commit", true),
+        ("mcp_purge_before_commit", true),
+        ("mcp_purge_after_commit", true),
         ("delete_after_quarantine", true),
         ("delete_after_remove", true),
         ("delete_after_parent_sync", true),
@@ -44,6 +49,7 @@ async fn deletion_kill_boundaries_preserve_intent_and_restart_only_selected_clea
         // baseline; Harness has already joined the serving startup sweep.
         h.service.capture_backups_at(time::OffsetDateTime::now_utc().unix_timestamp()).await.unwrap();
         let before = store_bytes(&kept).into_iter().filter(|(path, _)| !path.starts_with(id)).collect::<std::collections::BTreeMap<_,_>>();
+        let journal=mcp_lifecycle::Fixture::seed(&h.path(),id,h.service.browser_authority(secret(&admin)).await.unwrap().identity().id.as_str());
         let temp = h.stop().await;
         let owner = temp.path().join("owner");
         let signal = temp.path().join("delete-phase");
@@ -56,6 +62,8 @@ async fn deletion_kill_boundaries_preserve_intent_and_restart_only_selected_clea
         assert_eq!(std::fs::read(&signal).unwrap(), phase.as_bytes());
         child.0.kill().unwrap(); child.0.wait().unwrap(); drop(child);
         assert!(within(request).await.unwrap().is_err());
+        journal.assert_other();
+        if matches!(phase,"delete_before_metadata_commit"|"delete_after_metadata_commit"|"mcp_purge_before_commit") {journal.assert_retained();}
         let db = rusqlite::Connection::open(owner.join("state/accounts.sqlite")).unwrap();
         assert_eq!(db.query_row("SELECT count(*) FROM account_deletions WHERE id=?1", [id], |r| r.get::<_,i64>(0)).unwrap(), i64::from(committed));
         assert_eq!(db.query_row("SELECT count(*) FROM accounts WHERE id=?1", [id], |r| r.get::<_,i64>(0)).unwrap(), i64::from(!committed));
@@ -71,6 +79,7 @@ async fn deletion_kill_boundaries_preserve_intent_and_restart_only_selected_clea
             assert_eq!(h.get("/api/me", Some(&cookie)).await.status(), 200);
             assert_eq!(h.post(&format!("/api/admin/accounts/{id}/delete"), json!({}), Some(&admin)).await.status(), 200);
         }
+        journal.assert_purged();
         assert!(!account.exists());
         assert!(!kept.join(format!(".delete-{id}")).exists());
         assert_eq!(store_bytes(&kept), before);
