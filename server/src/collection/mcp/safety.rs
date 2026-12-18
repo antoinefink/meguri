@@ -21,6 +21,7 @@ pub use recovery::{OperatorRequest, operator};
 mod tests;
 
 pub const RETENTION_SECONDS: i64 = 7 * 86400;
+const PREVIEW_REUSE_SECONDS: i64 = 6 * 86400;
 pub const MAX_COLLECTION_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_MEDIA_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
@@ -127,7 +128,7 @@ fn database_mode(root: &DataRoot, account: &str, create: bool, readonly: bool) -
     Ok(c)
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct Media {
     name: String, usn: i32, blob: Option<String>, size: usize,
     sha1: String, sha256: Vec<u8>,
@@ -175,7 +176,16 @@ fn media_integrity(m: &Media, bytes: &[u8]) -> Result<()> {
 pub(crate) fn capture(root: &DataRoot, account: &str, publication: &str, bytes: &[u8]) -> Result<String> {
     capture_inner(root,account,publication,bytes,false).map_err(|_| unavailable())
 }
+/// Preview retries may share an intact point for the exact same baseline. Its
+/// original expiry is preserved; ordinary captures and offline rollback never
+/// deduplicate. The caller still performs final publication/revision checks.
+pub(crate) fn capture_for_preview(root: &DataRoot, account: &str, publication: &str, bytes: &[u8]) -> Result<String> {
+    capture_mode(root,account,publication,bytes,false,true).map_err(|_| unavailable())
+}
 fn capture_inner(root: &DataRoot, account: &str, publication: &str, bytes: &[u8], rollback: bool) -> Result<String> {
+    capture_mode(root,account,publication,bytes,rollback,false)
+}
+fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8], rollback: bool, preview: bool) -> Result<String> {
     let start = Instant::now();
     if bytes.is_empty() || bytes.len() > MAX_COLLECTION_BYTES || publication.is_empty() || publication.len() > 256 { return Err(unavailable()); }
     let mut metadata = crate::storage::open(root.database(),false)?;
@@ -190,6 +200,19 @@ fn capture_inner(root: &DataRoot, account: &str, publication: &str, bytes: &[u8]
     baseline.media_usn.checked_add(i32::try_from(2 * MAX_MEDIA_NAMES).map_err(|_| unavailable())?).ok_or_else(unavailable)?;
     let mut db = database(root,account,true)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if preview {
+        if let Some(point) = reusable_preview(&tx,&snapshot,root,account,publication,&original_generation,&baseline,bytes,start)? {
+            drop(snapshot); drop(metadata);
+            let mut metadata = crate::storage::open(root.database(),false)?;
+            let fresh = metadata.transaction()?;
+            if state(&fresh,account,true)? != baseline || generation(root,account)? != original_generation { return Err(conflict()); }
+            let expiry: i64 = tx.query_row("SELECT expires FROM points WHERE id=?1",[&point],|r|r.get(0))?;
+            if expiry < now().checked_add(PREVIEW_REUSE_SECONDS).ok_or_else(unavailable)? { return Err(unavailable()); }
+            check_deadline(start)?;
+            tx.commit()?;
+            return Ok(point);
+        }
+    }
     // Never evict an unexpired point. Reserve two complete rollback slots so
     // the offline operator can restore and immediately restore its rollback.
     let stamp = now();
@@ -244,6 +267,43 @@ fn capture_inner(root: &DataRoot, account: &str, publication: &str, bytes: &[u8]
     Ok(point)
 }
 
+// At most MAX_POINTS bounded payloads are inspected under the capture deadline.
+// SQL metadata is only a candidate filter: verify the complete retained payload,
+// exact collection bytes, manifest binding and current media before reuse.
+fn reusable_preview(db: &Connection, snapshot: &Connection, root: &DataRoot, account: &str,
+    publication: &str, generation: &str, baseline: &State, bytes: &[u8], start: Instant) -> Result<Option<String>> {
+    let stamp = now();
+    let earliest = stamp.checked_add(PREVIEW_REUSE_SECONDS).ok_or_else(unavailable)?;
+    let mut q = db.prepare("SELECT id FROM points WHERE publication=?1 AND epoch=?2 AND credential=?3 AND media_usn=?4 AND generation=?5 AND created<=?6 AND expires>=?7 AND collection=?8 ORDER BY created DESC,id LIMIT ?9")?;
+    let mut rows = q.query(params![publication,baseline.epoch,baseline.credential,baseline.media_usn,generation,stamp,earliest,bytes,sql_integer(MAX_POINTS)?])?;
+    while let Some(row) = rows.next()? {
+        check_deadline(start)?;
+        let point: String = row.get(0)?;
+        let payload = load_inner(db,account,&point,false,Some(start))?;
+        let manifest = &payload.manifest;
+        if payload.collection != bytes || manifest.publication != publication
+            || manifest.generation != generation || manifest.state != *baseline { continue; }
+        let mut media = snapshot.prepare("SELECT n.name,n.usn,n.blob,coalesce(b.size,0),coalesce(b.sha1,''),coalesce(b.sha256,x'') FROM media_names n LEFT JOIN media_blobs b ON b.account_id=n.account_id AND b.blob=n.blob WHERE n.account_id=?1 ORDER BY n.name LIMIT ?2")?;
+        let mut current = media.query(params![account,sql_integer(MAX_MEDIA_NAMES+1)?])?;
+        let mut matched = true;
+        for (m,retained) in manifest.media.iter().zip(&payload.media) {
+            check_deadline(start)?;
+            let Some(row) = current.next()? else { matched=false; break; };
+            let live = Media { name:row.get(0)?,usn:row.get(1)?,blob:row.get(2)?,size:sql_size(row.get::<_,i64>(3)?)?,sha1:row.get(4)?,sha256:row.get(5)? };
+            if live != *m { matched=false; break; }
+            let content = match &live.blob { Some(blob) => read_bounded(root.media_blob(account,blob)?,live.size)?, None => Vec::new() };
+            media_integrity(&live,&content)?;
+            if content != *retained { return Err(unavailable()); }
+        }
+        if matched && current.next()?.is_none() {
+            check_deadline(start)?;
+            return Ok(Some(point));
+        }
+    }
+    check_deadline(start)?;
+    Ok(None)
+}
+
 pub(crate) fn expires(root: &DataRoot, account: &str, point: &str) -> Result<i64> {
     (|| {
         let db = database_mode(root,account,false,true)?;
@@ -269,7 +329,15 @@ pub(crate) fn verify(root: &DataRoot, account: &str, publication: &str, point: &
 }
 
 fn load(db: &Connection, account: &str, point: &str, allow_expired: bool) -> Result<Payload> {
+    load_inner(db,account,point,allow_expired,None)
+}
+fn load_inner(db: &Connection, account: &str, point: &str, allow_expired: bool, deadline: Option<Instant>) -> Result<Payload> {
+    if let Some(start) = deadline { check_deadline(start)?; }
     crypto::bearer(point).map_err(|_| unavailable())?;
+    if deadline.is_some() {
+        let digest_size: i64 = db.query_row("SELECT length(digest) FROM points WHERE id=?1",[point],|r|r.get(0))?;
+        if digest_size != 32 { return Err(unavailable()); }
+    }
     // Read sizes before allocating BLOBs, even for operator-tampered storage.
     let (ml,cl,expires): (i64,i64,i64) = db.query_row("SELECT length(manifest),length(collection),expires FROM points WHERE id=?1",[point],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
     let (ml,cl) = (sql_size(ml)?,sql_size(cl)?);
@@ -282,6 +350,7 @@ fn load(db: &Connection, account: &str, point: &str, allow_expired: bool) -> Res
     if sql_size(count)? != manifest.media.len() { return Err(unavailable()); }
     let mut media = Vec::new(); let mut total = 0usize; let mut previous: Option<&str> = None;
     for m in &manifest.media {
+        if let Some(start) = deadline { check_deadline(start)?; }
         if previous.is_some_and(|p| p>=m.name.as_str()) || m.usn > manifest.state.media_usn { return Err(unavailable()); }
         previous = Some(&m.name);
         let size: i64 = db.query_row("SELECT length(bytes) FROM media WHERE point=?1 AND name=?2",params![point,m.name],|r|r.get(0))?;
@@ -292,5 +361,6 @@ fn load(db: &Connection, account: &str, point: &str, allow_expired: bool) -> Res
         media_integrity(m,&bytes)?;
         media.push(bytes);
     }
+    if let Some(start) = deadline { check_deadline(start)?; }
     Ok(Payload { manifest,collection,media })
 }

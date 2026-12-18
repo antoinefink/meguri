@@ -213,6 +213,137 @@ fn corrupt_media_and_collection_fail_before_admission_closes() {
 }
 
 #[test]
+fn duplicate_previews_reuse_verified_point_without_spending_slots_or_extending_retention() {
+    let f = Fixture::new(); let root = f.root();
+    mark(&root,&f.account,123);
+    add_media(&root,&f.account,"preview.bin",b"generated preview media");
+    add_media(&root,&f.account,"alias.bin",b"generated alias media");
+    let bytes = recovery::snapshot_current(&root,&f.account).unwrap();
+    let publication = publication(&root,&f.account);
+    let point = capture_for_preview(&root,&f.account,&publication,&bytes).unwrap();
+    let db = database(&root,&f.account,false).unwrap();
+    // Give the retained point an older timestamp so an accidental retention
+    // refresh cannot hide behind captures finishing within the same second.
+    let stamp = now()-3600;
+    let expiry = stamp+RETENTION_SECONDS;
+    db.execute("UPDATE points SET created=?2,expires=?3 WHERE id=?1",params![point,stamp,expiry]).unwrap();
+    for _ in 0..MAX_POINTS+2 {
+        assert_eq!(capture_for_preview(&root,&f.account,&publication,&bytes).unwrap(),point);
+    }
+    assert_eq!(db.query_row("SELECT count(*) FROM points",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    assert_eq!(db.query_row("SELECT count(*) FROM media",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+    assert_eq!(db.query_row("SELECT created,expires FROM points WHERE id=?1",[&point],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).unwrap(),(stamp,expiry));
+    verify(&root,&f.account,&publication,&point).unwrap();
+    assert_eq!(load(&db,&f.account,&point,false).unwrap().collection,bytes);
+    assert_eq!(marker(&root,&f.account),123);
+}
+
+#[test]
+fn preview_reuse_requires_exact_collection_bytes_even_when_slots_are_full() {
+    let f = Fixture::new(); let root = f.root();
+    mark(&root,&f.account,123);
+    let publication = publication(&root,&f.account);
+    let original = recovery::snapshot_current(&root,&f.account).unwrap();
+    let first = capture_for_preview(&root,&f.account,&publication,&original).unwrap();
+    mark(&root,&f.account,456);
+    let changed = recovery::snapshot_current(&root,&f.account).unwrap();
+    assert_ne!(changed,original);
+    let second = capture_for_preview(&root,&f.account,&publication,&changed).unwrap();
+    assert_ne!(first,second);
+    for _ in 2..MAX_POINTS-2 { capture(&root,&f.account,&publication,&changed).unwrap(); }
+    // Reuse works at capacity; neither a fresh point nor an eviction is needed.
+    let reused = capture_for_preview(&root,&f.account,&publication,&changed).unwrap();
+    let db = database(&root,&f.account,false).unwrap();
+    assert_eq!(load(&db,&f.account,&reused,false).unwrap().collection,changed);
+    mark(&root,&f.account,789);
+    let newest = recovery::snapshot_current(&root,&f.account).unwrap();
+    assert_ne!(newest,changed);
+    assert_eq!(capture_for_preview(&root,&f.account,&publication,&newest).unwrap_err().code,"safety_unavailable");
+    assert_eq!(db.query_row("SELECT count(*) FROM points",[],|r|r.get::<_,i64>(0)).unwrap(),sql_integer(MAX_POINTS-2).unwrap());
+    assert_eq!(load(&db,&f.account,&first,false).unwrap().collection,original);
+    assert_eq!(load(&db,&f.account,&second,false).unwrap().collection,changed);
+    assert_eq!(marker(&root,&f.account),789);
+}
+
+#[test]
+fn preview_skips_near_expiry_without_refreshing_or_evicting_it() {
+    let f = Fixture::new(); let root = f.root();
+    let publication = publication(&root,&f.account);
+    let bytes = recovery::snapshot_current(&root,&f.account).unwrap();
+    let first = capture_for_preview(&root,&f.account,&publication,&bytes).unwrap();
+    let db = database(&root,&f.account,false).unwrap();
+    let expiry = now()+PREVIEW_REUSE_SECONDS-60;
+    db.execute("UPDATE points SET created=?2,expires=?3 WHERE id=?1",params![first,expiry-RETENTION_SECONDS,expiry]).unwrap();
+    let second = capture_for_preview(&root,&f.account,&publication,&bytes).unwrap();
+    assert_ne!(first,second);
+    assert_eq!(expires(&root,&f.account,&first).unwrap(),expiry);
+    assert_eq!(capture_for_preview(&root,&f.account,&publication,&bytes).unwrap(),second);
+    assert_eq!(db.query_row("SELECT count(*) FROM points",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+}
+
+#[test]
+fn preview_reuse_requires_current_authority_generation_and_complete_media_state() {
+    for changed in ["credential","epoch","generation","media","media_same_cursor"] {
+        let f = Fixture::new(); let root = f.root();
+        add_media(&root,&f.account,"original.bin",b"generated original preview bytes");
+        let bytes = recovery::snapshot_current(&root,&f.account).unwrap();
+        let old_publication = publication(&root,&f.account);
+        let first = capture_for_preview(&root,&f.account,&old_publication,&bytes).unwrap();
+        let c = crate::storage::open(root.database(),false).unwrap();
+        match changed {
+            "credential" => { c.execute("UPDATE accounts SET generation=generation+1 WHERE id=?1",[&f.account]).unwrap(); },
+            "epoch" => { c.execute("INSERT INTO account_data_epochs VALUES(?1,1)",[&f.account]).unwrap(); },
+            "generation" => {
+                let mut stage = root.stage_collection(&f.account).unwrap();
+                stage.writer().unwrap().write_all(&bytes).unwrap();
+                stage.durable().unwrap();
+                stage.activate_notifying(||{}).unwrap();
+            },
+            "media" => add_media(&root,&f.account,"original.bin",b"generated replaced preview bytes"),
+            "media_same_cursor" => { c.execute("UPDATE media_names SET name='renamed.bin' WHERE account_id=?1",[&f.account]).unwrap(); },
+            _ => unreachable!(),
+        }
+        let current_publication = publication(&root,&f.account);
+        if current_publication != old_publication {
+            assert_eq!(capture_for_preview(&root,&f.account,&old_publication,&bytes).unwrap_err().code,"safety_unavailable","{changed}");
+        }
+        let second = capture_for_preview(&root,&f.account,&current_publication,&bytes).unwrap();
+        assert_ne!(first,second,"{changed}");
+        assert_eq!(capture_for_preview(&root,&f.account,&current_publication,&bytes).unwrap(),second,"{changed}");
+        let db = database(&root,&f.account,false).unwrap();
+        assert_eq!(db.query_row("SELECT count(*) FROM points",[],|r|r.get::<_,i64>(0)).unwrap(),2,"{changed}");
+        assert_eq!(load(&db,&f.account,&first,false).unwrap().collection,bytes);
+        assert_eq!(capture_for_preview(&root,&f.account,"wrong-publication",&bytes).unwrap_err().code,"safety_unavailable");
+    }
+}
+
+#[test]
+fn preview_never_reuses_corrupt_retained_payload_or_damaged_live_media() {
+    for damaged in ["manifest","media","live_media"] {
+        let f = Fixture::new(); let root = f.root();
+        add_media(&root,&f.account,"preview.bin",b"generated integrity preview media");
+        let bytes = recovery::snapshot_current(&root,&f.account).unwrap();
+        let publication = publication(&root,&f.account);
+        let point = capture_for_preview(&root,&f.account,&publication,&bytes).unwrap();
+        let db = database(&root,&f.account,false).unwrap();
+        match damaged {
+            "manifest" => { db.execute("UPDATE points SET digest=zeroblob(32) WHERE id=?1",[&point]).unwrap(); },
+            "media" => { db.execute("UPDATE media SET bytes=zeroblob(length(bytes)) WHERE point=?1",[&point]).unwrap(); },
+            "live_media" => {
+                let c = crate::storage::inspect(root.database()).unwrap();
+                let blob: String = c.query_row("SELECT blob FROM media_names WHERE account_id=?1 AND name='preview.bin'",[&f.account],|r|r.get(0)).unwrap();
+                let file = at::open(&root.media_directory(&f.account).unwrap(),&blob,false,false).unwrap();
+                file.set_len(0).unwrap(); file.sync_all().unwrap();
+            },
+            _ => unreachable!(),
+        }
+        assert_eq!(capture_for_preview(&root,&f.account,&publication,&bytes).unwrap_err().code,"safety_unavailable","{damaged}");
+        assert_eq!(db.query_row("SELECT count(*) FROM points",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        assert!(admission(&root));
+    }
+}
+
+#[test]
 fn capacity_keeps_unexpired_points_and_reserves_two_offline_rollback_slots() {
     let f = Fixture::new(); let root = f.root();
     mark(&root,&f.account,123);

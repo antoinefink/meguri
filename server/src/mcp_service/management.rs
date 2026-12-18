@@ -131,7 +131,7 @@ impl McpService {
                     return Err(Error::new("result_too_large"));
                 }
                 let root=&stage._root;let ctx=&plan.binding.context;
-                let point=mcp::safety::capture(root,&ctx.account,&ctx.publication,&bytes)
+                let point=mcp::safety::capture_for_preview(root,&ctx.account,&ctx.publication,&bytes)
                     .map_err(|_|Error::new("storage_unavailable"))?;
                 let expires=mcp::safety::expires(root,&ctx.account,&point)
                     .map_err(|_|Error::new("storage_unavailable"))?;
