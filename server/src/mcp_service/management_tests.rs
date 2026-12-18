@@ -257,9 +257,33 @@ async fn real_authoring_type_and_preset_edits_use_collection_revision_and_persis
 #[tokio::test]
 async fn real_manual_actions_preserve_noop_stamps_and_commit_scheduling_and_history_once() {
     let f=Fixture::new(true).await;
+    let before=f.state();let revision=f.revision().await;
+    // The shared fixture deliberately contains opaque, non-JSON card data.
+    // Manual scheduling must refuse it rather than silently discard it.
+    for (name,args) in [
+        ("reposition_cards",json!({"card_ids":["1"],"start":17,"expected_revision":revision})),
+        ("set_due_date",json!({"card_ids":["1"],"days":"2!","context":"browser","expected_revision":revision})),
+    ] {
+        assert!(matches!(f.call(name,args).await,Err(DispatchFailure::Tool(ToolFailure::UnsupportedCollection))));
+        assert_eq!(f.state(),before,"refused manual preview must preserve the entire collection");
+    }
+    assert_eq!(f.call("list_operations",json!({})).await.ok().unwrap()["operations"],json!([]));
+    let unknown=r#"{"label":"keep","values":[1, 2]}"#;
+    let supported_data=format!(r#"{{"generated_future":{unknown}}}"#);
+    let c=crate::collection::schema::open(&f.path,true).unwrap();
+    c.execute("UPDATE cards SET data=?1 WHERE id=1",[&supported_data]).unwrap();
+    // Supply explicit UTC day-clock inputs as well as a normal home deck and
+    // preset (already seeded by Fixture), as required by Set Due Date.
+    for (key,value) in [("creationOffset",b"0".as_slice()),("rollover",b"4".as_slice())] {
+        c.execute("INSERT INTO config VALUES(?1,0,0,?2)",rusqlite::params![key,value]).unwrap();
+    }
+    drop(c);
     let positions=f.preview("reposition_cards",json!({"card_ids":["1"],"start":17})).await;
     assert_eq!(positions["effects"]["card_ids"],json!(["1"]));assert_eq!(positions["effects"]["readback"]["cards"][0]["due"],17);
     f.commit(&positions,"generated-reposition").await;
+    let c=crate::collection::schema::open(&f.path,false).unwrap();
+    assert_eq!(c.query_row("SELECT data FROM cards WHERE id=1",[],|r|r.get::<_,String>(0)).unwrap(),supported_data);
+    drop(c);
     let before=f.state();
     let noop=f.preview("reposition_cards",json!({"card_ids":["1"],"start":17})).await;
     assert_eq!(noop["effects"]["changed"],0);assert_eq!(noop["effects"]["unchanged"],1);
@@ -272,9 +296,37 @@ async fn real_manual_actions_preserve_noop_stamps_and_commit_scheduling_and_hist
     let c=crate::collection::schema::open(&f.path,false).unwrap();
     let row:(i64,i64,i64,Vec<u8>)=c.query_row("SELECT type,queue,due,future FROM cards WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
     assert_eq!(row,(2,2,receipt["effects"]["readback"]["cards"][0]["due"].as_i64().unwrap(),vec![0,255]));
+    assert_eq!(row.2,(receipt["effects"]["day"]["today"].as_u64().unwrap() as u32).wrapping_add(2) as i32 as i64);
+    let data:String=c.query_row("SELECT data FROM cards WHERE id=1",[],|r|r.get(0)).unwrap();
+    let data:BTreeMap<String,Box<serde_json::value::RawValue>>=serde_json::from_str(&data).unwrap();
+    assert_eq!(data["pos"].get(),"17");assert_eq!(data["generated_future"].get(),unknown);
     assert_eq!(c.query_row("SELECT count(*) FROM revlog WHERE cid=1",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+    assert_eq!(c.query_row("SELECT ease,ivl,lastIvl,factor,time,type FROM revlog WHERE id=1",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?))).unwrap(),(3,7,3,2500,100,1));
+    assert_eq!(c.query_row("SELECT count(*) FROM revlog WHERE cid=1 AND ease=0 AND ivl=0 AND lastIvl=0 AND factor=2500 AND time=0 AND type=4",[],|r|r.get::<_,i64>(0)).unwrap(),1);
     let remembered:Vec<u8>=c.query_row("SELECT val FROM config WHERE key='setDueBrowser'",[],|r|r.get(0)).unwrap();
     assert_eq!(serde_json::from_slice::<Value>(&remembered).unwrap(),"2!");
+}
+
+#[tokio::test]
+async fn named_service_preview_without_expected_revision_pins_apply_to_snapshot() {
+    let f=Fixture::new(true).await;let before=f.state();let revision=f.revision().await;
+    let bridge=McpService::new(f.service.clone());
+    let authority=f.service.mcp_authority(&f.token,false).await.unwrap();
+    // Exercise the service directly; transport parsing has its own coverage.
+    let output=bridge.dispatch(authority,ToolCall::Management {name:"set_card_flags".into(),
+        arguments:json!({"card_ids":["1"],"flag":4})}).await.ok().expect("named service preview must accept an omitted expected_revision");
+    let ToolOutput::Management(preview)=output else {panic!("management must return one object")};
+    Backend::result_json(&preview).unwrap();
+    assert_eq!(preview["status"],"preview");assert_eq!(preview["expected_revision"],revision);
+    assert_eq!(preview["apply_allowed"],true);assert_eq!(preview["effects"]["changed"],1);
+    assert_eq!(f.state(),before,"preview must leave the entire collection unchanged");
+    let c=crate::collection::schema::open(&f.path,true).unwrap();
+    c.execute("UPDATE col SET mod=mod+1 WHERE id=1",[]).unwrap();drop(c);
+    assert_ne!(f.revision().await,revision);
+    let before=f.state();
+    let result=f.call("apply_changes",json!({"plan_id":preview["plan_id"],"request_id":"generated-service-preview-stale"})).await;
+    assert!(matches!(result,Err(DispatchFailure::Tool(ToolFailure::Conflict))));
+    assert_eq!(f.state(),before,"omitting the preview revision must not bypass apply's revision check");
 }
 
 #[tokio::test]
