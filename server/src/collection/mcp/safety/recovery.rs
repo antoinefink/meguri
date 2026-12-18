@@ -28,8 +28,8 @@ fn intent(db: &Connection) -> Result<Option<Intent>> {
     if !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='mcp_safety_recovery'")?.exists([])? {
         return Ok(None);
     }
-    let size: Option<usize> = db.query_row("SELECT length(intent) FROM mcp_safety_recovery WHERE singleton=1",[],|r|r.get(0)).optional()?;
-    if size.is_some_and(|n|n>4096) { return Err(unavailable()); }
+    let size: Option<i64> = db.query_row("SELECT length(intent) FROM mcp_safety_recovery WHERE singleton=1",[],|r|r.get(0)).optional()?;
+    if size.map(sql_size).transpose()?.is_some_and(|n|n>4096) { return Err(unavailable()); }
     let bytes: Option<Vec<u8>> = db.query_row("SELECT intent FROM mcp_safety_recovery WHERE singleton=1",[],|r|r.get(0)).optional()?;
     bytes.map(|b|serde_json::from_slice(&b).map_err(|_|unavailable())).transpose()
 }
@@ -74,8 +74,9 @@ fn list(root: &DataRoot, account: &str) -> Result<String> {
         Ok(_) => {
             let db = database_mode(root,account,false,true)?;
             let mut q = db.prepare("SELECT id,created,expires,size FROM points ORDER BY created DESC,id LIMIT ?1")?;
-            for row in q.query_map([(MAX_POINTS+1) as i64],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,u64>(3)?)))? {
+            for row in q.query_map([sql_integer(MAX_POINTS+1)?],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?)))? {
                 let (id,created,expires,size) = row?;
+                let size = u64::try_from(size).map_err(|_| unavailable())?;
                 points.push(serde_json::json!({"point":id,"created":created,"expires":expires,"bytes":size}));
             }
             if points.len()>MAX_POINTS { return Err(unavailable()); }

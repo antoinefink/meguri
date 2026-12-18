@@ -393,7 +393,7 @@ impl Fixture {
         let directory=root.media_directory(a.account_id()).unwrap();
         let mut file=crate::storage::owned::open(&directory,&blob,false,true).unwrap();file.write_all(bytes).unwrap();file.sync_all().unwrap();directory.sync_all().unwrap();
         let mut c=crate::storage::open(root.database(),false).unwrap();let tx=c.transaction().unwrap();
-        let content=crate::media::blobs::Content {blob,size:bytes.len() as u64,sha1:format!("{:x}",sha1::Sha1::digest(bytes)),sha256:sha2::Sha256::digest(bytes).to_vec()};
+        let content=crate::media::blobs::Content {blob,size:u64::try_from(bytes.len()).unwrap(),sha1:crate::media::blobs::hex(&sha1::Sha1::digest(bytes)),sha256:sha2::Sha256::digest(bytes).to_vec()};
         crate::media::index::apply(&tx,a.account_id(),&[("generated.bin".into(),Some(content))],&[true]).unwrap();tx.commit().unwrap();
     }
 }

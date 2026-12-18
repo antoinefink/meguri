@@ -47,6 +47,8 @@ fn unavailable() -> Error { Error::new("safety_unavailable") }
 fn conflict() -> Error { Error::new("safety_conflict") }
 fn now() -> i64 { time::OffsetDateTime::now_utc().unix_timestamp() }
 fn hash(bytes: &[u8]) -> Vec<u8> { Sha256::digest(bytes).to_vec() }
+fn sql_size(value: i64) -> Result<usize> { usize::try_from(value).map_err(|_| unavailable()) }
+fn sql_integer(value: usize) -> Result<i64> { i64::try_from(value).map_err(|_| unavailable()) }
 fn check_deadline(start: Instant) -> Result<()> {
     if start.elapsed() > Duration::from_secs(MAX_WORK_SECONDS) { Err(unavailable()) } else { Ok(()) }
 }
@@ -100,9 +102,9 @@ fn database_mode(root: &DataRoot, account: &str, create: bool, readonly: bool) -
     c.pragma_update(None,"temp_store",2)?;
     // Query schema first: page_count/max_page_count are not snapshot witnesses.
     let _: i64 = c.query_row("SELECT count(*) FROM sqlite_schema",[],|r|r.get(0))?;
-    let page_size: usize = c.pragma_query_value(None,"page_size",|r|r.get(0))?;
+    let page_size = sql_size(c.pragma_query_value(None,"page_size",|r|r.get::<_,i64>(0))?)?;
     if !(512..=65536).contains(&page_size) { return Err(unavailable()); }
-    if !readonly { c.pragma_update(None,"max_page_count",MAX_DATABASE_BYTES / page_size)?; }
+    if !readonly { c.pragma_update(None,"max_page_count",sql_integer(MAX_DATABASE_BYTES / page_size)?)?; }
     if create && !readonly {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i64 = tx.pragma_query_value(None,"user_version",|r|r.get(0))?;
@@ -161,7 +163,7 @@ fn media_integrity(m: &Media, bytes: &[u8]) -> Result<()> {
         if !crate::media::blobs::generated(blob,"blob-") || m.size == 0
             || m.size != bytes.len() || m.size > MAX_MEDIA_BYTES
             || m.sha256 != hash(bytes)
-            || m.sha1 != format!("{:x}", sha1::Sha1::digest(bytes)) { return Err(unavailable()); }
+            || m.sha1 != crate::media::blobs::hex(&sha1::Sha1::digest(bytes)) { return Err(unavailable()); }
     } else if m.size != 0 || !bytes.is_empty() || !m.sha1.is_empty() || !m.sha256.is_empty() {
         return Err(unavailable());
     }
@@ -179,17 +181,21 @@ fn capture_inner(root: &DataRoot, account: &str, publication: &str, bytes: &[u8]
     let mut metadata = crate::storage::open(root.database(),false)?;
     let snapshot = metadata.transaction()?;
     let baseline = state(&snapshot,account,true)?; // Establish snapshot first.
+    let original_generation = generation(root,account)?;
+    if !rollback && publication != format!("{}:{}:{}",baseline.credential,baseline.epoch,original_generation) {
+        return Err(conflict());
+    }
     baseline.epoch.checked_add(1).ok_or_else(unavailable)?;
     baseline.credential.checked_add(1).ok_or_else(unavailable)?;
-    baseline.media_usn.checked_add((2 * MAX_MEDIA_NAMES) as i32).ok_or_else(unavailable)?;
-    let original_generation = generation(root,account)?;
+    baseline.media_usn.checked_add(i32::try_from(2 * MAX_MEDIA_NAMES).map_err(|_| unavailable())?).ok_or_else(unavailable)?;
     let mut db = database(root,account,true)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // Never evict an unexpired point. Reserve two complete rollback slots so
     // the offline operator can restore and immediately restore its rollback.
     let stamp = now();
     tx.execute("DELETE FROM points WHERE expires<=?1",[stamp])?;
-    let (count,total): (usize,usize) = tx.query_row("SELECT count(*),coalesce(sum(size),0) FROM points",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    let (count,total): (i64,i64) = tx.query_row("SELECT count(*),coalesce(sum(size),0) FROM points",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    let (count,total) = (sql_size(count)?,sql_size(total)?);
     let (limit,capacity) = if rollback { (MAX_POINTS,MAX_STORED_BYTES) }
         else { (MAX_POINTS-2,MAX_STORED_BYTES-2*MAX_POINT_BYTES) };
     if count >= limit { return Err(unavailable()); }
@@ -205,7 +211,7 @@ fn capture_inner(root: &DataRoot, account: &str, publication: &str, bytes: &[u8]
     let mut manifest = Manifest { account:account.into(), publication:publication.into(),
         generation:original_generation.clone(),state:baseline.clone(),collection_digest:hash(bytes),media:Vec::new() };
     let mut q = snapshot.prepare("SELECT n.name,n.usn,n.blob,coalesce(b.size,0),coalesce(b.sha1,''),coalesce(b.sha256,x'') FROM media_names n LEFT JOIN media_blobs b ON b.account_id=n.account_id AND b.blob=n.blob WHERE n.account_id=?1 ORDER BY n.name LIMIT ?2")?;
-    let mut rows = q.query(params![account,(MAX_MEDIA_NAMES+1) as i64])?;
+    let mut rows = q.query(params![account,sql_integer(MAX_MEDIA_NAMES+1)?])?;
     let point = crypto::random_token()?;
     // FK is deferred explicitly so media may be streamed before the point row.
     tx.pragma_update(None,"defer_foreign_keys",true)?;
@@ -213,7 +219,7 @@ fn capture_inner(root: &DataRoot, account: &str, publication: &str, bytes: &[u8]
     while let Some(row) = rows.next()? {
         check_deadline(start)?;
         if manifest.media.len() >= MAX_MEDIA_NAMES { return Err(unavailable()); }
-        let m = Media { name:row.get(0)?,usn:row.get(1)?,blob:row.get(2)?,size:row.get(3)?,sha1:row.get(4)?,sha256:row.get(5)? };
+        let m = Media { name:row.get(0)?,usn:row.get(1)?,blob:row.get(2)?,size:sql_size(row.get::<_,i64>(3)?)?,sha1:row.get(4)?,sha256:row.get(5)? };
         if m.usn > baseline.media_usn { return Err(unavailable()); }
         media_bytes = media_bytes.checked_add(m.size).filter(|n|*n<=MAX_MEDIA_BYTES).ok_or_else(unavailable)?;
         let content = match &m.blob { Some(blob) => read_bounded(root.media_blob(account,blob)?,m.size)?, None => Vec::new() };
@@ -232,7 +238,7 @@ fn capture_inner(root: &DataRoot, account: &str, publication: &str, bytes: &[u8]
     if size > MAX_POINT_BYTES || total.checked_add(size).filter(|n|*n<=capacity).is_none() { return Err(unavailable()); }
     tx.execute("INSERT INTO points VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
         params![point,stamp,stamp.checked_add(RETENTION_SECONDS).ok_or_else(unavailable)?,publication,
-            baseline.epoch,baseline.credential,baseline.media_usn,original_generation,size,hash(&encoded),encoded,bytes])?;
+            baseline.epoch,baseline.credential,baseline.media_usn,original_generation,sql_integer(size)?,hash(&encoded),encoded,bytes])?;
     check_deadline(start)?;
     tx.commit()?;
     Ok(point)
@@ -265,19 +271,21 @@ pub(crate) fn verify(root: &DataRoot, account: &str, publication: &str, point: &
 fn load(db: &Connection, account: &str, point: &str, allow_expired: bool) -> Result<Payload> {
     crypto::bearer(point).map_err(|_| unavailable())?;
     // Read sizes before allocating BLOBs, even for operator-tampered storage.
-    let (ml,cl,expires): (usize,usize,i64) = db.query_row("SELECT length(manifest),length(collection),expires FROM points WHERE id=?1",[point],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+    let (ml,cl,expires): (i64,i64,i64) = db.query_row("SELECT length(manifest),length(collection),expires FROM points WHERE id=?1",[point],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+    let (ml,cl) = (sql_size(ml)?,sql_size(cl)?);
     if ml > MAX_MANIFEST_BYTES || cl == 0 || cl > MAX_COLLECTION_BYTES || (!allow_expired && expires <= now()) { return Err(unavailable()); }
     let (encoded,collection,digest): (Vec<u8>,Vec<u8>,Vec<u8>) = db.query_row("SELECT manifest,collection,digest FROM points WHERE id=?1",[point],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
     if hash(&encoded) != digest { return Err(unavailable()); }
     let manifest: Manifest = serde_json::from_slice(&encoded).map_err(|_| unavailable())?;
     if manifest.account != account || manifest.collection_digest != hash(&collection) || manifest.media.len() > MAX_MEDIA_NAMES { return Err(unavailable()); }
-    let count: usize = db.query_row("SELECT count(*) FROM media WHERE point=?1",[point],|r|r.get(0))?;
-    if count != manifest.media.len() { return Err(unavailable()); }
+    let count: i64 = db.query_row("SELECT count(*) FROM media WHERE point=?1",[point],|r|r.get(0))?;
+    if sql_size(count)? != manifest.media.len() { return Err(unavailable()); }
     let mut media = Vec::new(); let mut total = 0usize; let mut previous: Option<&str> = None;
     for m in &manifest.media {
         if previous.is_some_and(|p| p>=m.name.as_str()) || m.usn > manifest.state.media_usn { return Err(unavailable()); }
         previous = Some(&m.name);
-        let size: usize = db.query_row("SELECT length(bytes) FROM media WHERE point=?1 AND name=?2",params![point,m.name],|r|r.get(0))?;
+        let size: i64 = db.query_row("SELECT length(bytes) FROM media WHERE point=?1 AND name=?2",params![point,m.name],|r|r.get(0))?;
+        let size = sql_size(size)?;
         total = total.checked_add(size).filter(|n|*n<=MAX_MEDIA_BYTES).ok_or_else(unavailable)?;
         if size != m.size { return Err(unavailable()); }
         let bytes: Vec<u8> = db.query_row("SELECT bytes FROM media WHERE point=?1 AND name=?2",params![point,m.name],|r|r.get(0))?;

@@ -49,12 +49,16 @@ fn add_media(root: &DataRoot, account: &str, name: &str, bytes: &[u8]) {
     root.media_directory(account).unwrap().sync_all().unwrap();
     let mut c = crate::storage::open(root.database(),false).unwrap();
     let tx = c.transaction().unwrap();
-    let content = Content {blob,size:bytes.len() as u64,sha1:format!("{:x}",sha1::Sha1::digest(bytes)),sha256:hash(bytes)};
+    let content = Content {blob,size:u64::try_from(bytes.len()).unwrap(),sha1:crate::media::blobs::hex(&sha1::Sha1::digest(bytes)),sha256:hash(bytes)};
     index::apply(&tx,account,&[(name.into(),Some(content))],&[true]).unwrap();
     tx.commit().unwrap();
 }
+fn publication(root: &DataRoot, account: &str) -> String {
+    let live = state(&crate::storage::inspect(root.database()).unwrap(),account,true).unwrap();
+    format!("{}:{}:{}",live.credential,live.epoch,generation(root,account).unwrap())
+}
 fn capture_current(root: &DataRoot, account: &str) -> String {
-    capture(root,account,"opaque-publication",&recovery::snapshot_current(root,account).unwrap()).unwrap()
+    capture(root,account,&publication(root,account),&recovery::snapshot_current(root,account).unwrap()).unwrap()
 }
 fn admission(root: &DataRoot) -> bool {
     crate::storage::inspect(root.database()).unwrap().query_row("SELECT admission_open FROM service_state",[],|r|r.get(0)).unwrap()
@@ -66,7 +70,7 @@ fn disposable_restore_preserves_sibling_and_rollback_invalidates_credentials_and
     mark(&root,&f.account,123);
     add_media(&root,&f.account,"retained.bin",b"generated original media");
     let point = capture_current(&root,&f.account);
-    verify(&root,&f.account,"opaque-publication",&point).unwrap();
+    verify(&root,&f.account,&publication(&root,&f.account),&point).unwrap();
     let sibling_bytes = recovery::snapshot_current(&root,&f.sibling).unwrap();
     let sibling_state = state(&crate::storage::inspect(root.database()).unwrap(),&f.sibling,false).unwrap();
     mark(&root,&f.account,456);
@@ -95,7 +99,7 @@ fn disposable_restore_preserves_sibling_and_rollback_invalidates_credentials_and
     assert_eq!(media.len(),1);
     assert_eq!(read_bounded(root.media_blob(&f.account,&media["retained.bin"].blob).unwrap(),1024).unwrap(),b"generated original media");
     assert!(index::state(&c,&f.account,"later.bin").unwrap().unwrap().content.is_none());
-    assert!(verify(&root,&f.account,"opaque-publication",&point).is_err());
+    assert!(verify(&root,&f.account,&publication(&root,&f.account),&point).is_err());
     let db = database(&root,&f.account,false).unwrap();
     let rollback: String = db.query_row("SELECT id FROM points WHERE id<>?1",[&point],|r|r.get(0)).unwrap();
     let payload = load(&db,&f.account,&rollback,false).unwrap();
@@ -125,24 +129,70 @@ fn foreign_point_wrong_confirmation_and_unauthenticated_operator_have_no_effects
     let root = f.root();
     assert!(admission(&root));
     assert_eq!(generation(&root,&f.account).unwrap(),before);
-    assert_eq!(database(&root,&f.account,false).unwrap().query_row("SELECT count(*) FROM points",[],|r|r.get::<_,usize>(0)).unwrap(),1);
+    assert_eq!(database(&root,&f.account,false).unwrap().query_row("SELECT count(*) FROM points",[],|r|r.get::<_,i64>(0)).unwrap(),1);
 }
 
 #[test]
-fn final_check_refuses_publication_epoch_media_and_expiry_changes() {
+fn final_check_refuses_publication_epoch_media_expiry_and_generation_changes() {
     let f = Fixture::new(); let root = f.root();
     let point = capture_current(&root,&f.account);
     assert!(verify(&root,&f.account,"other-publication",&point).is_err());
-    assert!(verify(&root,&f.sibling,"opaque-publication",&point).is_err());
+    assert!(verify(&root,&f.sibling,&publication(&root,&f.sibling),&point).is_err());
     add_media(&root,&f.account,"change.bin",b"generated media change");
-    assert!(verify(&root,&f.account,"opaque-publication",&point).is_err());
+    assert!(verify(&root,&f.account,&publication(&root,&f.account),&point).is_err());
     let fresh = capture_current(&root,&f.account);
     let c = crate::storage::open(root.database(),false).unwrap();
     c.execute("INSERT INTO account_data_epochs VALUES(?1,1)",[&f.account]).unwrap();
-    assert!(verify(&root,&f.account,"opaque-publication",&fresh).is_err());
+    assert!(verify(&root,&f.account,&publication(&root,&f.account),&fresh).is_err());
     let fresh = capture_current(&root,&f.account);
     database(&root,&f.account,false).unwrap().execute("UPDATE points SET expires=?2 WHERE id=?1",params![fresh,now()]).unwrap();
-    assert!(verify(&root,&f.account,"opaque-publication",&fresh).is_err());
+    assert!(verify(&root,&f.account,&publication(&root,&f.account),&fresh).is_err());
+    let fresh = capture_current(&root,&f.account);
+    let original_publication = publication(&root,&f.account);
+    let bytes = recovery::snapshot_current(&root,&f.account).unwrap();
+    let mut stage = root.stage_collection(&f.account).unwrap();
+    stage.writer().unwrap().write_all(&bytes).unwrap();
+    stage.durable().unwrap();
+    stage.activate_notifying(||{}).unwrap();
+    assert!(verify(&root,&f.account,&original_publication,&fresh).is_err());
+    assert!(verify(&root,&f.account,&publication(&root,&f.account),&fresh).is_err());
+}
+
+#[test]
+fn capture_refuses_stale_credential_epoch_and_generation_before_creating_storage() {
+    for changed in ["credential","epoch","generation"] {
+        let f = Fixture::new(); let root = f.root();
+        mark(&root,&f.account,123);
+        let original_publication = publication(&root,&f.account);
+        let bytes = recovery::snapshot_current(&root,&f.account).unwrap();
+        match changed {
+            "credential" => {
+                crate::storage::open(root.database(),false).unwrap()
+                    .execute("UPDATE accounts SET generation=generation+1 WHERE id=?1",[&f.account]).unwrap();
+            },
+            "epoch" => {
+                crate::storage::open(root.database(),false).unwrap()
+                    .execute("INSERT INTO account_data_epochs VALUES(?1,1)",[&f.account]).unwrap();
+            },
+            "generation" => {
+                let mut stage = root.stage_collection(&f.account).unwrap();
+                stage.writer().unwrap().write_all(&bytes).unwrap();
+                stage.durable().unwrap();
+                stage.activate_notifying(||{}).unwrap();
+            },
+            _ => unreachable!(),
+        }
+        mark(&root,&f.account,456);
+        assert_ne!(publication(&root,&f.account),original_publication);
+        assert_eq!(capture(&root,&f.account,&original_publication,&bytes).unwrap_err().code,"safety_unavailable","{changed}");
+        let path = root.stores(&f.account).unwrap().directory.join("mcp-safety");
+        assert!(!path.exists(),"stale {changed} must fail before safety storage opens");
+        assert_eq!(marker(&root,&f.account),456);
+        assert!(admission(&root));
+        // The current baseline remains usable after the stale attempt.
+        let point = capture_current(&root,&f.account);
+        verify(&root,&f.account,&publication(&root,&f.account),&point).unwrap();
+    }
 }
 
 #[test]
@@ -167,58 +217,58 @@ fn capacity_keeps_unexpired_points_and_reserves_two_offline_rollback_slots() {
     let f = Fixture::new(); let root = f.root();
     mark(&root,&f.account,123);
     let bytes = recovery::snapshot_current(&root,&f.account).unwrap();
-    let first = capture(&root,&f.account,"opaque-publication",&bytes).unwrap();
-    for _ in 1..MAX_POINTS-2 { capture(&root,&f.account,"opaque-publication",&bytes).unwrap(); }
-    assert!(capture(&root,&f.account,"opaque-publication",&bytes).is_err());
+    let first = capture(&root,&f.account,&publication(&root,&f.account),&bytes).unwrap();
+    for _ in 1..MAX_POINTS-2 { capture(&root,&f.account,&publication(&root,&f.account),&bytes).unwrap(); }
+    assert!(capture(&root,&f.account,&publication(&root,&f.account),&bytes).is_err());
     // Fill the advertised byte allowance too, without allocating dummy blobs.
     let db = database(&root,&f.account,false).unwrap();
-    let total: usize = db.query_row("SELECT sum(size) FROM points",[],|r|r.get(0)).unwrap();
-    db.execute("UPDATE points SET size=size+?2 WHERE id=?1",params![first,(MAX_STORED_BYTES-2*MAX_POINT_BYTES-total) as i64]).unwrap();
+    let total = sql_size(db.query_row("SELECT sum(size) FROM points",[],|r|r.get::<_,i64>(0)).unwrap()).unwrap();
+    db.execute("UPDATE points SET size=size+?2 WHERE id=?1",params![first,sql_integer(MAX_STORED_BYTES-2*MAX_POINT_BYTES-total).unwrap()]).unwrap();
     drop(db);
-    verify(&root,&f.account,"opaque-publication",&first).unwrap();
+    verify(&root,&f.account,&publication(&root,&f.account),&first).unwrap();
     mark(&root,&f.account,456);
     let current = generation(&root,&f.account).unwrap();
     operator(root,f.account.clone(),PASSWORD.into(),f.request(&first,&current)).unwrap();
     let root = f.root(); let db = database(&root,&f.account,false).unwrap();
     assert_eq!(marker(&root,&f.account),123);
-    assert_eq!(db.query_row("SELECT count(*) FROM points",[],|r|r.get::<_,usize>(0)).unwrap(),MAX_POINTS-1);
+    assert_eq!(db.query_row("SELECT count(*) FROM points",[],|r|r.get::<_,i64>(0)).unwrap(),sql_integer(MAX_POINTS-1).unwrap());
     let rollback: String = db.query_row("SELECT id FROM points WHERE publication=?1",[format!("operator:{current}")],|r|r.get(0)).unwrap();
     drop(db);
     let current = generation(&root,&f.account).unwrap();
     operator(root,f.account.clone(),PASSWORD.into(),f.request(&rollback,&current)).unwrap();
     let root = f.root(); let db = database(&root,&f.account,false).unwrap();
     assert_eq!(marker(&root,&f.account),456);
-    assert_eq!(db.query_row("SELECT count(*) FROM points",[],|r|r.get::<_,usize>(0)).unwrap(),MAX_POINTS);
-    assert!(db.query_row("SELECT sum(size) FROM points",[],|r|r.get::<_,usize>(0)).unwrap()<=MAX_STORED_BYTES);
-    assert_eq!(crate::storage::inspect(root.database()).unwrap().query_row("SELECT count(*) FROM backup_points",[],|r|r.get::<_,usize>(0)).unwrap(),0);
+    assert_eq!(db.query_row("SELECT count(*) FROM points",[],|r|r.get::<_,i64>(0)).unwrap(),sql_integer(MAX_POINTS).unwrap());
+    assert!(db.query_row("SELECT sum(size) FROM points",[],|r|r.get::<_,i64>(0)).unwrap()<=sql_integer(MAX_STORED_BYTES).unwrap());
+    assert_eq!(crate::storage::inspect(root.database()).unwrap().query_row("SELECT count(*) FROM backup_points",[],|r|r.get::<_,i64>(0)).unwrap(),0);
 }
 
 #[test]
 fn oversized_collection_media_manifest_and_full_storage_refuse_closed() {
     let f = Fixture::new(); let root = f.root();
-    assert!(capture(&root,&f.account,"publication",&vec![0;MAX_COLLECTION_BYTES+1]).is_err());
+    assert!(capture(&root,&f.account,&publication(&root,&f.account),&vec![0;MAX_COLLECTION_BYTES+1]).is_err());
     let point = capture_current(&root,&f.account);
     let db = database(&root,&f.account,false).unwrap();
-    db.execute("UPDATE points SET size=?1",[(MAX_STORED_BYTES-2*MAX_POINT_BYTES) as i64]).unwrap();
-    assert!(capture(&root,&f.account,"publication",&recovery::snapshot_current(&root,&f.account).unwrap()).is_err());
-    verify(&root,&f.account,"opaque-publication",&point).unwrap();
+    db.execute("UPDATE points SET size=?1",[sql_integer(MAX_STORED_BYTES-2*MAX_POINT_BYTES).unwrap()]).unwrap();
+    assert!(capture(&root,&f.account,&publication(&root,&f.account),&recovery::snapshot_current(&root,&f.account).unwrap()).is_err());
+    verify(&root,&f.account,&publication(&root,&f.account),&point).unwrap();
     db.execute("UPDATE points SET size=1",[]).unwrap();
     let mut c = crate::storage::open(root.database(),false).unwrap();
     let tx = c.transaction().unwrap();
     let blob = format!("blob-{}",crypto::random_token().unwrap());
-    tx.execute("INSERT INTO media_blobs(account_id,blob,size,sha1,sha256) VALUES(?1,?2,?3,?4,?5)",params![f.account,blob,(MAX_MEDIA_BYTES+1) as i64,"0".repeat(40),vec![0;32]]).unwrap();
+    tx.execute("INSERT INTO media_blobs(account_id,blob,size,sha1,sha256) VALUES(?1,?2,?3,?4,?5)",params![f.account,blob,sql_integer(MAX_MEDIA_BYTES+1).unwrap(),"0".repeat(40),vec![0u8;32]]).unwrap();
     tx.execute("INSERT INTO media_names VALUES(?1,'oversized.bin',1,?2)",params![f.account,blob]).unwrap();
     tx.execute("UPDATE accounts SET media_usn=1 WHERE id=?1",[&f.account]).unwrap();
     tx.commit().unwrap();
-    assert!(capture(&root,&f.account,"publication",&recovery::snapshot_current(&root,&f.account).unwrap()).is_err());
+    assert!(capture(&root,&f.account,&publication(&root,&f.account),&recovery::snapshot_current(&root,&f.account).unwrap()).is_err());
     c.execute("DELETE FROM media_names WHERE account_id=?1",[&f.account]).unwrap();
     let tx = c.transaction().unwrap();
     for n in 1..=MAX_MEDIA_NAMES+1 {
-        tx.execute("INSERT INTO media_names VALUES(?1,?2,?3,NULL)",params![f.account,format!("generated-{n}"),n as i64]).unwrap();
+        tx.execute("INSERT INTO media_names VALUES(?1,?2,?3,NULL)",params![f.account,format!("generated-{n}"),sql_integer(n).unwrap()]).unwrap();
     }
-    tx.execute("UPDATE accounts SET media_usn=?2 WHERE id=?1",params![f.account,(MAX_MEDIA_NAMES+1) as i64]).unwrap();
+    tx.execute("UPDATE accounts SET media_usn=?2 WHERE id=?1",params![f.account,sql_integer(MAX_MEDIA_NAMES+1).unwrap()]).unwrap();
     tx.commit().unwrap();
-    assert!(capture(&root,&f.account,"publication",&recovery::snapshot_current(&root,&f.account).unwrap()).is_err());
+    assert!(capture(&root,&f.account,&publication(&root,&f.account),&recovery::snapshot_current(&root,&f.account).unwrap()).is_err());
     assert!(admission(&root));
 }
 
@@ -234,8 +284,8 @@ fn symlinks_and_cross_account_storage_copies_are_refused() {
     let moved = source.with_file_name("original.sqlite");
     std::fs::rename(&source,&moved).unwrap();
     std::os::unix::fs::symlink(&moved,&source).unwrap();
-    assert!(verify(&root,&f.account,"opaque-publication",&point).is_err());
-    assert!(capture(&root,&f.account,"publication",&recovery::snapshot_current(&root,&f.account).unwrap()).is_err());
+    assert!(verify(&root,&f.account,&publication(&root,&f.account),&point).is_err());
+    assert!(capture(&root,&f.account,&publication(&root,&f.account),&recovery::snapshot_current(&root,&f.account).unwrap()).is_err());
 }
 
 #[cfg(feature="test-hooks")]
@@ -252,7 +302,7 @@ fn interrupted_empty_database_initialization_retries_atomically() {
     assert!(database(&root,&f.account,false).is_err());
     assert!(database_mode(&root,&f.account,true,true).is_err());
     let point = capture_current(&root,&f.account);
-    verify(&root,&f.account,"opaque-publication",&point).unwrap();
+    verify(&root,&f.account,&publication(&root,&f.account),&point).unwrap();
     let db = database(&root,&f.account,false).unwrap();
     assert_eq!(db.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0)).unwrap(),1);
     assert_eq!(db.query_row("SELECT count(*) FROM owner",[],|r|r.get::<_,i64>(0)).unwrap(),1);
@@ -309,7 +359,7 @@ fn twice_interrupted_published_recovery_keeps_generation_and_original_request() 
     let root = f.root(); assert!(admission(&root));
     assert_eq!(generation(&root,&f.account).unwrap(),published);
     assert_eq!(marker(&root,&f.account),321);
-    assert_eq!(crate::storage::inspect(root.database()).unwrap().query_row("SELECT count(*) FROM mcp_safety_recovery",[],|r|r.get::<_,usize>(0)).unwrap(),0);
+    assert_eq!(crate::storage::inspect(root.database()).unwrap().query_row("SELECT count(*) FROM mcp_safety_recovery",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     root.check_initialized().unwrap();
 }
 
@@ -352,7 +402,7 @@ fn interrupted_recovery_stays_closed_on_restart_and_authenticated_resumption_suc
         let root = f.root(); assert!(!admission(&root));
         operator(root,f.account.clone(),PASSWORD.into(),f.request(&point,&current)).unwrap();
         let root = f.root(); assert!(admission(&root));
-        assert_eq!(crate::storage::inspect(root.database()).unwrap().query_row("SELECT count(*) FROM mcp_safety_recovery",[],|r|r.get::<_,usize>(0)).unwrap(),0);
+        assert_eq!(crate::storage::inspect(root.database()).unwrap().query_row("SELECT count(*) FROM mcp_safety_recovery",[],|r|r.get::<_,i64>(0)).unwrap(),0);
         assert_eq!(marker(&root,&f.account),321);
         root.check_initialized().unwrap();
     }
@@ -373,7 +423,7 @@ fn interrupted_close_transaction_leaves_admission_open_without_an_intent() {
     assert_eq!(marker(&root,&f.account),456);
     let c = crate::storage::inspect(root.database()).unwrap();
     let table: bool = c.prepare("SELECT 1 FROM sqlite_schema WHERE name='mcp_safety_recovery'").unwrap().exists([]).unwrap();
-    if table { assert_eq!(c.query_row("SELECT count(*) FROM mcp_safety_recovery",[],|r|r.get::<_,usize>(0)).unwrap(),0); }
+    if table { assert_eq!(c.query_row("SELECT count(*) FROM mcp_safety_recovery",[],|r|r.get::<_,i64>(0)).unwrap(),0); }
     drop(c);
     operator(root,f.account.clone(),PASSWORD.into(),f.request(&point,&current)).unwrap();
     let root = f.root(); assert!(admission(&root));
