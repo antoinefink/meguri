@@ -5,9 +5,9 @@ mod generated;
 
 // Independent acceptance inventory: never derive expected names from the
 // production registry, which could omit the same tool on both sides.
-const EXPECTED_MANAGEMENT_TOOLS: [&str; 29] = [
+const EXPECTED_MANAGEMENT_TOOLS: [&str; 30] = [
     "preview_changes", "apply_changes", "get_operation", "list_operations", "undo_operation",
-    "create_notes", "edit_notes", "delete_notes", "find_and_replace", "generate_cards",
+    "create_notes", "edit_notes", "delete_notes", "find_and_replace", "generate_cards", "manage_empty_cards",
     "import_notes", "manage_tags", "merge_notes",
     "create_deck", "update_deck", "move_decks", "delete_decks", "move_cards",
     "set_card_flags", "set_card_state", "forget_cards", "manage_filtered_deck",
@@ -44,7 +44,8 @@ async fn new_read_registry_is_exact_and_dispatches_real_data_on_both_revisions()
         let tools=list["result"]["tools"].as_array().unwrap();
         let actual:std::collections::BTreeSet<_>=tools.iter().map(|t|t["name"].as_str().unwrap()).collect();
         let management:std::collections::BTreeSet<_>=EXPECTED_MANAGEMENT_TOOLS.into_iter().collect();
-        assert_eq!(management.len(),29);
+        assert_eq!(management.len(),30);
+        assert_eq!(generated::EXPECTED_TOOLS.len(),27);
         let mut expected:std::collections::BTreeSet<_>=generated::EXPECTED_TOOLS.iter().copied().collect();
         assert!(expected.is_disjoint(&management));
         expected.extend(management.iter().copied());
@@ -58,6 +59,53 @@ async fn new_read_registry_is_exact_and_dispatches_real_data_on_both_revisions()
             assert_eq!(tool["securitySchemes"],json!([{"type":"oauth2","scopes":["collection:read","collection:write","collection:manage"]}]));
             assert_eq!(tool["_meta"]["securitySchemes"],tool["securitySchemes"]);
             assert_eq!(tool["inputSchema"]["type"],"object");
+        }
+        let empty_cards=tools.iter().find(|t|t["name"]=="manage_empty_cards").unwrap();
+        let schema=&empty_cards["inputSchema"];
+        assert_eq!(schema["additionalProperties"],false);
+        assert_eq!(schema["required"],json!(["note_ids"]));
+        assert_eq!(schema["properties"]["note_ids"]["type"],"array");
+        assert_eq!(schema["properties"]["note_ids"]["minItems"],1);
+        assert_eq!(schema["properties"]["note_ids"]["maxItems"],50);
+        assert_eq!(schema["properties"]["note_ids"]["uniqueItems"],true);
+        assert_eq!(schema["properties"]["note_ids"]["items"]["type"],"string");
+        assert_eq!(schema["properties"]["keep_notes"]["type"],"boolean");
+        assert!(schema["properties"].get("plan_id").is_none());
+        assert!(schema["properties"].get("request_id").is_none());
+        let denied=request("tools/call",json!({"name":"manage_empty_cards","arguments":{"note_ids":[generated::BIG_ID]}}))
+            .send().await.unwrap();
+        assert_eq!(denied.status(),403);
+        assert!(denied.headers()["www-authenticate"].to_str().unwrap().contains("collection:manage"));
+        for args in [json!({}),json!({"note_ids":[]}),json!({"note_ids":[1]}),
+            json!({"note_ids":["1","1"]}),json!({"note_ids":(1..=51).map(|id|id.to_string()).collect::<Vec<_>>()}),
+            json!({"note_ids":["1"],"keep_notes":null}),json!({"note_ids":["1"],"keep_notes":"true"}),
+            json!({"note_ids":["1"],"card_ids":["2"]}),json!({"note_ids":["1"],"account_id":"other"}),
+            json!({"note_ids":["1"],"plan_id":"supplied"}),json!({"note_ids":["1"],"request_id":"supplied"})] {
+            for (name,arguments) in [("manage_empty_cards",args.clone()),
+                ("preview_changes",json!({"action":"manage_empty_cards","arguments":args}))] {
+                let rejected=request("tools/call",json!({"name":name,"arguments":arguments})).send().await.unwrap();
+                assert_eq!(rejected.status(),200);
+                assert_eq!(rejected.json::<Value>().await.unwrap(),json!({"jsonrpc":"2.0","id":"generated-read",
+                    "error":{"code":-32602,"message":"Use the tool's published argument names and types. Omit optional values instead of sending null.",
+                        "data":{"reason":"invalid_arguments"}}}));
+            }
+        }
+        // Send duplicate members as bytes; constructing a Value would erase
+        // the evidence before the server's strict parser can inspect it.
+        for arguments in [r#"{"note_ids":["1"],"note_ids":["2"]}"#,
+            r#"{"note_ids":["1"],"keep_notes":true,"keep_notes":false}"#] {
+            let mut envelope=json!({"jsonrpc":"2.0","id":"generated-read","method":"tools/call",
+                "params":{"name":"manage_empty_cards","arguments":"duplicate_fixture"}});
+            if revision=="2026-07-28" {envelope["params"]["_meta"]=json!({"io.modelcontextprotocol/protocolVersion":revision,
+                "io.modelcontextprotocol/clientInfo":{"name":"Generated read fixture","version":"1"},
+                "io.modelcontextprotocol/clientCapabilities":{}});}
+            let raw=serde_json::to_string(&envelope).unwrap().replace("\"duplicate_fixture\"",arguments);
+            let rejected=request("tools/call",json!({"name":"manage_empty_cards","arguments":{}}))
+                .body(raw).send().await.unwrap();
+            assert_eq!(rejected.status(),400);
+            let rejected:Value=rejected.json().await.unwrap();
+            assert_eq!(rejected["error"]["code"],-32600);
+            assert_eq!(rejected["error"]["data"]["reason"],"invalid_json");
         }
         if revision=="2026-07-28" {assert_eq!(list["result"]["ttlMs"],0);assert_eq!(list["result"]["cacheScope"],"private");}
         else {assert!(list["result"].get("ttlMs").is_none());assert!(list["result"].get("cacheScope").is_none());}

@@ -1263,7 +1263,7 @@ PUBLIC_ARTIFACTS = {
     'server/src/mcp_transport/descriptors.rs':
         'c23fa9bc748dca54d7fc9464f896894b55ad21a238acd0128da736dd9e0accf8',
     'server/tests/mcp_oauth.rs':
-        '40f0984b4fa6f2afba8f85fbafc11bc0424e5eea032bc13085a0440ca0e72c98',
+        '1396eda3b34b6058f1b2d7fe14e9cbe60389ac8603ae99dc72da8b38fa48c8f1',
     'server/src/mcp_service/transport.rs':
         '6c0fed2e3865fbdf02cd4faa84340fc70e8b888f3834cd64529ade113705bab9',
     # Complete-content PUBLIC review: mcp-search-candidates, 2026-11-22.

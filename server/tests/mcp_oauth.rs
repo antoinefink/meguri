@@ -1530,13 +1530,94 @@ async fn management_http_batch_create_and_delete_retry_reach_native_peer_with_ex
             .chain(deleted_notes.iter().map(|id|json!([id,1,deletion_usn]))).collect::<Vec<_>>();
         assert_eq!(rows(&db,"SELECT oid,type,usn FROM graves ORDER BY type,oid"),expected_graves);
         let graves=json!({"cards":deleted_cards,"notes":deleted_notes,"decks":[]});
-        let (_,chunk)=receive(&h,&c,&key,peer_usn,2,1,&graves).await;
+        let (peer_usn,chunk)=receive(&h,&c,&key,peer_usn,2,1,&graves).await;
         assert_eq!(chunk["cards"],json!([]));assert_eq!(chunk["notes"],json!([]));
         for id in graves["cards"].as_array().unwrap() {assert!(peer_cards.remove(&id.as_i64().unwrap()).is_some());}
         for id in graves["notes"].as_array().unwrap() {assert!(peer_notes.remove(&id.as_i64().unwrap()).is_some());}
-        assert_eq!(peer_notes.into_values().collect::<Vec<_>>(),rows(&db,NOTES));
-        assert_eq!(peer_cards.into_values().collect::<Vec<_>>(),surviving_cards);
+        assert_eq!(peer_notes.values().cloned().collect::<Vec<_>>(),rows(&db,NOTES));
+        assert_eq!(peer_cards.values().cloned().collect::<Vec<_>>(),surviving_cards);
         assert_eq!(rows(&db,"SELECT oid,type,usn FROM graves ORDER BY type,oid"),expected_graves);
+
+        // Editing through the real management path leaves the obsolete reverse
+        // card in place (G7). Empty-card management alone may remove it (E1).
+        let survivor=call(&h,&c,access,revision,"search_notes",json!({"note_id":survivor_id.to_string()})).await;
+        let edit=call(&h,&c,access,revision,"edit_notes",json!({"notes":[{
+            "note_id":survivor_id.to_string(),"revision":survivor["notes"][0]["revision"],"fields":{"Back":""}
+        }]})).await;
+        assert_eq!(edit["status"],"preview");assert_eq!(edit["apply_allowed"],true);
+        let edited=call(&h,&c,access,revision,"apply_changes",json!({"plan_id":edit["plan_id"],"request_id":"generated-clear-back"})).await;
+        assert_eq!(edited["status"],"committed");assert_eq!(edited["committed"],true);
+        assert_eq!(edited["effects"],edit["effects"]);
+        assert_eq!(edited["effects"]["readback"][0]["note"]["fields"]["Back"],"");
+        assert_eq!(edited["effects"]["generated_card_ids"],json!([]));
+        assert_eq!(rows(&db,CARDS),surviving_cards,"clearing Back keeps both stored siblings until maintenance");
+        let edited_notes=rows(&db,NOTES);
+        let forward=surviving_cards.iter().find(|row|row[3]==0).unwrap().clone();
+        let reverse=surviving_cards.iter().find(|row|row[3]==1).unwrap().clone();
+        let reverse_id=reverse[0].as_i64().unwrap();
+        let before_empty=snapshot(&db);
+        let preview=call(&h,&c,access,revision,"manage_empty_cards",json!({"note_ids":[survivor_id.to_string()],"keep_notes":true})).await;
+        assert_eq!(preview["status"],"preview");assert_eq!(preview["apply_allowed"],true);
+        assert_eq!(preview["backup_required"],true);assert_eq!(preview["backup_retained"],true);
+        assert_eq!(preview["full_sync_required"],false);
+        assert_eq!(preview["effects"]["deleted_card_ids"],json!([reverse_id.to_string()]));
+        assert_eq!(preview["effects"]["deleted_note_ids"],json!([]));
+        assert_eq!(preview["effects"]["losses"]["scheduling_card_ids"],json!([reverse_id.to_string()]));
+        assert_eq!(preview["effects"]["losses"]["review_history_deleted"],0);
+        assert_eq!(preview["effects"]["counts"]["cards_deleted"],1);
+        assert_eq!(preview["effects"]["counts"]["notes_deleted"],0);
+        assert_eq!(preview["effects"]["readback"][0]["card_ids"],json!([forward[0].as_i64().unwrap().to_string()]));
+        assert_eq!(snapshot(&db),before_empty,"empty-card preview never edits the collection");
+        let apply=json!({"plan_id":preview["plan_id"],"request_id":"generated-empty-card-delete"});
+        let removed=call(&h,&c,access,revision,"apply_changes",apply.clone()).await;
+        assert_eq!(removed["status"],"committed");assert_eq!(removed["committed"],true);
+        assert_eq!(removed["effects"],preview["effects"]);
+        assert_eq!(rows(&db,NOTES),edited_notes,"the note survives with the edited fields");
+        assert_eq!(rows(&db,CARDS),vec![forward.clone()],"the required sibling retains every scheduling column");
+        let after_empty=snapshot(&db);
+        for table in ["notes","revlog","config","tags","decks","deck_config","notetypes","fields","templates"] {
+            assert_eq!(after_empty[table],before_empty[table],"empty-card maintenance preserves {table}");
+        }
+        assert_eq!(after_empty["col"][0][3],before_empty["col"][0][3],"incremental maintenance leaves scm alone");
+        assert_eq!(after_empty["col"][0][6].as_i64().unwrap(),before_empty["col"][0][6].as_i64().unwrap()+1);
+        let empty_usn=before_empty["col"][0][6].as_i64().unwrap();
+        let mut all_graves=expected_graves.clone();
+        all_graves.push(json!([reverse_id,0,empty_usn]));
+        all_graves.sort_by_key(|row|(row[1].as_i64().unwrap(),row[0].as_i64().unwrap()));
+        assert_eq!(rows(&db,"SELECT oid,type,usn FROM graves ORDER BY type,oid"),all_graves);
+        assert_eq!(call(&h,&c,access,revision,"apply_changes",apply).await,removed);
+        assert_eq!(call(&h,&c,access,revision,"get_operation",json!({"operation_id":removed["operation_id"]})).await,removed);
+        assert_eq!(snapshot(&db),after_empty,"empty-card replay adds no grave or collection stamp");
+
+        let empty_grave=json!({"cards":[reverse_id],"notes":[],"decks":[]});
+        let (_,chunk)=receive(&h,&c,&key,peer_usn,1,1,&empty_grave).await;
+        assert_eq!(chunk["cards"],json!([]),"the required sibling was never rewritten");
+        assert_eq!(chunk["notes"],json!(edited_notes));
+        assert!(peer_cards.remove(&reverse_id).is_some());
+        for row in chunk["notes"].as_array().unwrap() {peer_notes.insert(row[0].as_i64().unwrap(),row.clone());}
+        assert_eq!(peer_notes.values().cloned().collect::<Vec<_>>(),rows(&db,NOTES));
+        assert_eq!(peer_cards.values().cloned().collect::<Vec<_>>(),vec![forward]);
+        assert_eq!(rows(&db,"SELECT oid,type,usn FROM graves ORDER BY type,oid"),all_graves);
+
+        // Both explicit keep modes and the default preserve required cards.
+        // Applying these empty plans records receipts without collection writes.
+        for (index,args) in [json!({"note_ids":[survivor_id.to_string()]}),
+            json!({"note_ids":[survivor_id.to_string()],"keep_notes":true}),
+            json!({"note_ids":[survivor_id.to_string()],"keep_notes":false})].into_iter().enumerate() {
+            let before_noop=snapshot(&db);
+            let preview=call(&h,&c,access,revision,"manage_empty_cards",args).await;
+            assert_eq!(preview["status"],"preview");assert_eq!(preview["apply_allowed"],true);
+            assert_eq!(preview["effects"]["changed"],0);assert_eq!(preview["effects"]["unchanged"],1);
+            assert_eq!(preview["effects"]["deleted_card_ids"],json!([]));
+            assert_eq!(preview["effects"]["deleted_note_ids"],json!([]));
+            assert_eq!(snapshot(&db),before_noop);
+            let apply=json!({"plan_id":preview["plan_id"],"request_id":format!("generated-empty-noop-{index}")});
+            let noop=call(&h,&c,access,revision,"apply_changes",apply.clone()).await;
+            assert_eq!(noop["status"],"committed");assert_eq!(noop["committed"],true);
+            assert_eq!(noop["effects"],preview["effects"]);
+            assert_eq!(call(&h,&c,access,revision,"apply_changes",apply).await,noop);
+            assert_eq!(snapshot(&db),before_noop,"empty-card no-op and replay preserve all stamps and rows");
+        }
         drop(db);h.stop().await;
     }
 }
