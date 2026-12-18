@@ -313,7 +313,10 @@ fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8],
 fn reusable_preview(db: &Connection, snapshot: &Connection, root: &DataRoot, account: &str,
     publication: &str, generation: &str, baseline: &State, bytes: &[u8], start: Instant) -> Result<Option<String>> {
     let stamp = now();
-    let earliest = stamp.checked_add(PREVIEW_REUSE_SECONDS).ok_or_else(unavailable)?;
+    // Only the stopped-service operator uses this exact publication namespace
+    // and refreshes verified rollbacks. Preview reuse keeps its six-day floor.
+    let remaining = if publication == format!("operator:{generation}") { 1 } else { PREVIEW_REUSE_SECONDS };
+    let earliest = stamp.checked_add(remaining).ok_or_else(unavailable)?;
     let mut q = db.prepare("SELECT id FROM points WHERE publication=?1 AND epoch=?2 AND credential=?3 AND media_usn=?4 AND generation=?5 AND created<=?6 AND expires>=?7 AND collection=?8 ORDER BY created DESC,id LIMIT ?9")?;
     let mut rows = q.query(params![publication,baseline.epoch,baseline.credential,baseline.media_usn,generation,stamp,earliest,bytes,sql_integer(MAX_POINTS)?])?;
     while let Some(row) = rows.next()? {

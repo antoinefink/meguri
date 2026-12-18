@@ -605,7 +605,7 @@ fn interrupted_close_transaction_leaves_admission_open_without_an_intent() {
 
 #[cfg(feature="test-hooks")]
 #[test]
-fn repeated_preclose_failures_reuse_one_intact_rollback_at_reserved_capacity() {
+fn repeated_preclose_failures_reuse_one_aged_intact_rollback_at_reserved_capacity() {
     let f = Fixture::new(); let root = f.root();
     mark(&root,&f.account,123);
     let point = capture_current(&root,&f.account);
@@ -616,7 +616,16 @@ fn repeated_preclose_failures_reuse_one_intact_rollback_at_reserved_capacity() {
     let original = recovery::snapshot_current(&root,&f.account).unwrap();
     drop(root);
     let mut retained = None;
-    for _ in 0..MAX_POINTS+2 {
+    for attempt in 0..MAX_POINTS+2 {
+        let retry_stamp = now();
+        if let Some(previous) = &retained {
+            let root = f.root();
+            let db = database(&root,&f.account,false).unwrap();
+            // Model retries after more than a day, through nearly expired.
+            let remaining = match attempt % 3 { 0 => 5*86400, 1 => 86400, _ => 60 };
+            let expiry = retry_stamp+remaining;
+            db.execute("UPDATE points SET created=?2,expires=?3 WHERE id=?1",params![previous,expiry-RETENTION_SECONDS,expiry]).unwrap();
+        }
         assert_eq!(crate::test_hooks::storage_failure("mcp_safety_before_close_commit",||
             operator(f.root(),f.account.clone(),PASSWORD.into(),f.request(&point,&current))).unwrap_err().code,"provision_unavailable");
         let root = f.root();
@@ -627,6 +636,7 @@ fn repeated_preclose_failures_reuse_one_intact_rollback_at_reserved_capacity() {
         assert_eq!(db.query_row("SELECT count(*) FROM points",[],|r|r.get::<_,i64>(0)).unwrap(),sql_integer(MAX_POINTS-1).unwrap());
         let rollback: String = db.query_row("SELECT id FROM points WHERE publication=?1",[format!("operator:{current}")],|r|r.get(0)).unwrap();
         if let Some(previous) = &retained { assert_eq!(&rollback,previous); }
+        assert!(expires(&root,&f.account,&rollback).unwrap() >= retry_stamp+RETENTION_SECONDS);
         let payload = load(&db,&f.account,&rollback,false).unwrap();
         assert_eq!(payload.collection,original);
         assert_eq!(payload.media,vec![b"generated retry rollback media".to_vec()]);
