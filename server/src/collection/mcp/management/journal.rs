@@ -87,6 +87,9 @@ impl Journal {
         let c=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_WRITE|OpenFlags::SQLITE_OPEN_NOFOLLOW|OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(sql_error)?;
         c.busy_timeout(std::time::Duration::ZERO).map_err(sql_error)?;
         c.pragma_update(None,"trusted_schema",false).map_err(sql_error)?;
+        // Expiry and receipt updates can detach plaintext overflow pages long
+        // before account purge. Scrub them on every journal write connection.
+        c.pragma_update(None,"secure_delete",true).map_err(sql_error)?;
         c.pragma_update(None,"journal_mode","WAL").map_err(sql_error)?;
         c.pragma_update(None,"synchronous","FULL").map_err(sql_error)?;
         Ok((c,created))
@@ -233,9 +236,8 @@ pub(crate) fn purge_account(path:&Path,account:&str)->Result<()> {
         Err(e)=>return Err(e.into()),Ok(_)=>{},
     }
     let (mut c,_)=Journal::connect(path)?;
-    // DELETE alone leaves plaintext row images on freelist/overflow pages.
-    // Scrub deleted cells, then discard the WAL containing their older images.
-    c.pragma_update(None,"secure_delete",true).map_err(sql_error)?;
+    // connect enables secure deletion; discard older row images in the WAL
+    // after scrubbing this account's remaining cells.
     let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(sql_error)?;
     tx.execute("DELETE FROM mcp_plan_claims WHERE operation_id IN (SELECT id FROM mcp_operations WHERE account=?1) OR plan_id IN (SELECT id FROM mcp_plans WHERE account=?1)",[account]).map_err(sql_error)?;
     tx.execute("DELETE FROM mcp_plans WHERE account=?1",[account]).map_err(sql_error)?;
@@ -260,6 +262,47 @@ mod lifecycle_tests {
         let path=dir.path().join("journal.sqlite");
         purge_account(&path,"generated-account").unwrap();
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn purge_removes_large_payloads_detached_by_prior_expiry() {
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("journal.sqlite");
+        let journal=Journal::open(&path).unwrap();
+        let markers=["generated-expired-plan-body", "generated-expired-plan-backup",
+            "generated-expired-committed-body", "generated-expired-committed-summary",
+            "generated-expired-not-committed-body", "generated-expired-not-committed-summary"];
+        // Larger than SQLite pages, so expiry must release overflow pages.
+        // Bodies are opaque here: ordinary expiry must never parse them.
+        let payloads=markers.map(|marker|marker.repeat(8192));
+        journal.c.execute("INSERT INTO mcp_plans VALUES('generated-plan','generated-account','generated-grant','generated-publication',0,?1,?2)",params![payloads[0],payloads[1].as_bytes()]).unwrap();
+        for (index,status) in ["committed","not_committed"].into_iter().enumerate() {
+            let id=format!("generated-operation-{index}");
+            journal.c.execute("INSERT INTO mcp_operations(id,account,grant_id,publication,request_id,created,body,summary,status) VALUES(?1,'generated-account','generated-grant','generated-publication',?1,0,?2,?3,?4)",params![id,payloads[2+index*2],payloads[3+index*2],status]).unwrap();
+            journal.c.execute("INSERT INTO mcp_plan_claims VALUES(?1,?1)",[id]).unwrap();
+        }
+        let checkpoint:(i64,i64,i64)=journal.c.query_row("PRAGMA wal_checkpoint(TRUNCATE)",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+        assert_eq!(checkpoint.0,0);
+        let before=std::fs::read(&path).unwrap();
+        for marker in markers {assert!(before.windows(marker.len()).any(|bytes|bytes==marker.as_bytes()));}
+        drop(journal);
+
+        // Reopening expires the rows before lifecycle purge can find them.
+        let journal=Journal::open(&path).unwrap();
+        assert_eq!(journal.c.query_row("PRAGMA secure_delete",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        for table in ["mcp_plans","mcp_operations","mcp_plan_claims"] {
+            assert_eq!(journal.c.query_row(&format!("SELECT count(*) FROM {table}"),[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        }
+        assert!(journal.c.query_row("PRAGMA freelist_count",[],|r|r.get::<_,i64>(0)).unwrap()>0);
+        // Purge itself must not run expiry for another account.
+        journal.c.execute("INSERT INTO mcp_plans VALUES('other-plan','other-account','other-grant','other-publication',0,'generated unrelated body',NULL)",[]).unwrap();
+        purge_account(&path,"generated-account").unwrap();
+        purge_account(&path,"generated-account").unwrap();
+        assert_eq!(journal.c.query_row("SELECT body FROM mcp_plans WHERE account='other-account'",[],|r|r.get::<_,String>(0)).unwrap(),"generated unrelated body");
+        for file in [&path,&path.with_file_name("journal.sqlite-wal")] {
+            let bytes=std::fs::read(file).unwrap();
+            for marker in markers {assert!(!bytes.windows(marker.len()).any(|bytes|bytes==marker.as_bytes()),"retained {marker} in {}",file.display());}
+        }
     }
 
     #[test]
