@@ -114,6 +114,54 @@ async fn restart_proves_both_crash_sides_then_native_sync_works_without_a_manage
 }
 
 #[tokio::test]
+async fn indeterminate_fences_do_not_starve_prepared_startup_reconciliation() {
+    // Match the startup scan cap; retained history may exceed admission caps.
+    const MAX_OPERATIONS: i64 = 1024;
+    let mut f = Fixture::new(true).await;
+    let mut op = pending(&f, true).await;
+    // Use real account/publication and journal evidence, changing only the
+    // historical no-op shape whose final authority cannot be proven.
+    op.plan.changes.clear();
+    store_operation(&f, &op);
+    {
+        let c = rusqlite::Connection::open(journal_path(&f)).unwrap();
+        c.pragma_update(None, "secure_delete", true).unwrap();
+        let tx = c.unchecked_transaction().unwrap();
+        for seq in 1..=MAX_OPERATIONS {
+            let id = crypto::random_token().unwrap();
+            tx.execute("INSERT INTO mcp_operations(seq,id,account,grant_id,publication,request_id,created,body,summary,status) VALUES(?1,?2,?3,?4,?5,?2,0,'opaque generated fence','{}','indeterminate')",
+                rusqlite::params![-seq, id, op.plan.binding.context.account,
+                    op.plan.binding.grant, op.plan.binding.context.publication]).unwrap();
+        }
+        tx.commit().unwrap();
+        assert_eq!(c.query_row("SELECT count(*) FROM mcp_operations WHERE account=?1 AND status='indeterminate' AND seq<(SELECT seq FROM mcp_operations WHERE id=?2)",
+            rusqlite::params![op.plan.binding.context.account, op.operation_id],
+            |r| r.get::<_, i64>(0)).unwrap(), MAX_OPERATIONS);
+    }
+    assert_eq!(status(&f, &op.operation_id), "prepared");
+    assert!(mg::journal::check_account(&journal_path(&f), &op.plan.binding.context.account).is_err());
+    let before = f.state();
+    for _ in 0..2 {
+        f = restart(f).await;
+        // The prepared no-op must be examined despite earlier fences, and its
+        // promotion and all account fences must survive another service open.
+        assert_eq!(status(&f, &op.operation_id), "indeterminate");
+        op.status = "indeterminate".into();
+        {
+            let j = Journal::open(&journal_path(&f)).unwrap();
+            assert_eq!(j.operation(&op.plan.binding, &op.operation_id).unwrap().status, op.status);
+            let c = rusqlite::Connection::open(journal_path(&f)).unwrap();
+            assert_eq!(c.query_row("SELECT count(*) FROM mcp_operations WHERE status='indeterminate'", [],
+                |r| r.get::<_, i64>(0)).unwrap(), MAX_OPERATIONS + 1);
+        }
+        assert_eq!(mg::journal::check_account(&journal_path(&f), &op.plan.binding.context.account).unwrap_err().code,
+            "storage_unavailable");
+        assert_eq!(f.state(), before, "startup must never apply or compensate collection changes");
+        native_meta(&f, PASSWORD, 503).await;
+    }
+}
+
+#[tokio::test]
 async fn restart_keeps_ambiguous_malformed_and_other_publication_intents_fenced() {
     for kind in ["ambiguous", "invalid-json", "duplicate-member", "invalid-image", "wrong-envelope", "other-publication", "indeterminate", "historical-noop"] {
         let f = Fixture::new(true).await;
