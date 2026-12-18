@@ -82,7 +82,7 @@ fn empty_card_apply_promotes_recovery_retains_history_and_replays_after_restart(
 fn empty_card_safety_or_promotion_failure_never_commits_or_claims_request() {
     for promote in [false,true] {
         let f=fixture(); let p=with_safety(plan(&f,true)); let before=f.state(); let j=f.journal(); let id=j.insert_plan(&p).unwrap();
-        let mut a=Safety::new(&f); a.deny_verify=!promote; a.deny_promote=promote;
+        let mut a=Safety::new(&f); a.deny_verify = !promote; a.deny_promote=promote;
         assert!(f.backend.apply_management(&f.path,&a,&j,&f.binding(),&id,"empty-refused").is_err());
         assert_eq!(f.state(),before); assert_eq!(a.verified.get(),1); assert_eq!(a.promoted.get(),usize::from(promote));
         assert!(j.replay(&f.binding(),"empty-refused").unwrap().is_none()); assert!(j.plan(&f.binding(),&id).is_ok());
