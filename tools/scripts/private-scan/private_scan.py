@@ -1641,23 +1641,23 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/authoring/syntax.rs":
         "28d4ecc6db14b2985b5101ea3036695e05e87f4a99837d082d778fe96c7515f4",
     "server/src/collection/mcp/management.rs":
-        "6b55908759b50e31418776453a3632430eaedca0be2d4836c7efccfb631fb095",
+        "ff212bf4e90dadf5d87870057c73d39e891663c87f6560e8be2f5ab28c210a12",
     "server/src/collection/mcp/management/images.rs":
         "dc8515a0b48b50eba41a626a5ee745ccd38c2ed8c40cc681760d012c48f095f3",
     "server/src/collection/mcp/management/journal.rs":
-        "6241acc093cd82a6de2b1681aab483c005ea63c9ba5853873e6901b219007903",
+        "86f1b10737599cdeb403e6a85894ff8e5334ccc89d513353ea4b22ce6cb61d70",
     "server/src/collection/mcp/management/tests.rs":
-        "9ff67981ae8437df828782fb4489a375270da92e7fdaaa063b2368995bf0c5a1",
+        "c072d505a14c33de13e5be3b06b6172f591051e124dc89be3dc7365cfe859bed",
     "server/src/mcp_service/management_tests.rs":
-        "8e2a7f49253c7643977d291f8f4c2cbbfb3e783ba9233a4174826b11cd62c944",
+        "8431aa9197f7b152734e86d7c2efb3e0668180527f8056634f0f28f48551c9d2",
     "server/src/collection/mcp/read_registry.rs":
         "9160111738a3d1bf612f5c3646785c3b5cca7daae60cbaf618311ac8c3baa166",
     "server/src/collection/mcp/management/journal_tests.rs":
-        "51c05ab654a75ac71e81cfdd0bcff7e138c6130ceb99ec78448bc4dd152f9916",
+        "cd22e15f652c1c91407abaa3083eaf1dfb98efd81c1acbbb372e5f1a73ed881b",
     "server/src/collection/mcp/integrity.rs":
         "2ed7ca0495512a3326b3f2558baabc536465018692ec3598e97dcd915ba5e739",
     "server/src/mcp_service/management.rs":
-        "639335f000d4c2256a19281a69952ae6b46c9382c6c117e3b99630ce056cf92b",
+        "70eaf89d1143468f7a3f9ead9c82e7ad5d0bb232be23e20695a2781c7b3a0241",
     "specs/servers/meguri-sync-web.md":
         "a01af9db078838ac36d43cf71ee18341ab343c898a2d2c7680304225a6976201",
     # Complete-content PUBLIC review: diag_review, 2026-11-26.

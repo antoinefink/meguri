@@ -100,7 +100,7 @@ impl Fixture {
         let now=Runtime.now_millis().unwrap();c.execute("UPDATE cards SET flags=4,mod=?1,usn=(SELECT usn FROM col) WHERE id=1",[now/1000]).unwrap();
         c.execute("UPDATE col SET mod=max(mod+1,?1),usn=usn+1",[now]).unwrap();c.execute_batch("COMMIT").unwrap();
         let after=mg::images::capture(&c).unwrap();let changes=mg::images::diff(&before,&after).unwrap();
-        let plan=mg::journal::Plan {binding:binding.clone(),action:"set_card_flags".into(),arguments:json!({"fixture":"generated"}),expected_revision:expected,post_revision:mg::expected_revision(&backend,&c,&ctx).unwrap(),tape:mg::Tape {now,random:vec![],positions:vec![]},changes,result:json!({"changed":1,"unchanged":0,"affected":["1"],"counts":{"cards":1},"losses":[],"readback":{"flags":4}}),expires:crate::accounts::now()+600,dependencies:mg::dependencies(&before).unwrap(),undo:None};
+        let plan=mg::journal::Plan {binding:binding.clone(),action:"set_card_flags".into(),arguments:json!({"fixture":"generated"}),expected_revision:expected,post_revision:mg::expected_revision(&backend,&c,&ctx).unwrap(),tape:mg::Tape {now,random:vec![],positions:vec![]},changes,result:json!({"changed":1,"unchanged":0,"affected":["1"],"counts":{"cards":1},"losses":[],"readback":{"flags":4}}),expires:crate::accounts::now()+600,dependencies:mg::dependencies(&before).unwrap(),undo:None,safety:None};
         let j=Journal::open(&root.state().join("mcp-operations.sqlite")).unwrap();let id=j.insert_plan(&plan).unwrap();let mut op=j.prepare(&binding,&id,"generated-original",plan).unwrap();j.status(&mut op,"committed").unwrap();(id,op.operation_id)
     }
 }
@@ -367,4 +367,100 @@ async fn real_registry_keeps_strict_types_limits_duplicates_and_destructive_gate
     let ordinals=f.call("preview_changes",json!({"action":"update_note_type","arguments":{"note_type_id":"10","fields":[{"ordinal":0,"name":"one"},{"ordinal":0,"name":"two"}]}})).await;
     assert!(matches!(ordinals,Err(DispatchFailure::Tool(ToolFailure::InvalidInput))));
     assert_eq!(f.state(),before);
+}
+
+impl Fixture {
+    async fn deletion_preview(&self)->Value {
+        use meguri_model::proto::{ProtoBlob,notetype::{NotetypeConfig,FieldConfig,TemplateConfig}};
+        let c=crate::collection::schema::open(&self.path,true).unwrap();
+        c.execute("INSERT OR IGNORE INTO notetypes VALUES(10,'Generated safety type',0,0,?1)",[ProtoBlob::new(NotetypeConfig::default()).to_bytes().into_owned()]).unwrap();
+        c.execute("INSERT OR IGNORE INTO fields VALUES(10,0,'Generated',?1)",[ProtoBlob::new(FieldConfig::default()).to_bytes().into_owned()]).unwrap();
+        let mut template=TemplateConfig::default();template.q_format="{{Generated}}".into();template.a_format="{{Generated}}".into();
+        c.execute("INSERT OR IGNORE INTO templates VALUES(10,0,'Generated',0,0,?1)",[ProtoBlob::new(template).to_bytes().into_owned()]).unwrap();drop(c);
+        let a=self.service.mcp_authority(&self.token,false).await.unwrap();
+        let note=McpService::new(self.service.clone()).search_notes(a,serde_json::from_value(json!({"note_id":"1"})).unwrap()).await.unwrap().notes.remove(0);
+        self.call("preview_changes",json!({"action":"delete_notes","arguments":{"notes":[{"note_id":"1","revision":note.revision,"card_ids":["1"]}]}})).await.ok().unwrap()
+    }
+    async fn safety_path(&self)->(PathBuf,String) {
+        let a=self.service.mcp_authority(&self.token,false).await.unwrap();
+        (self.path.parent().unwrap().parent().unwrap().parent().unwrap().join("mcp-safety/safety.sqlite"),a.account_id().into())
+    }
+    async fn safety_media(&self,bytes:&[u8]) {
+        use std::io::Write;
+        use sha2::Digest;
+        let a=self.service.mcp_authority(&self.token,false).await.unwrap();let root=self.service.metadata.owner();
+        let blob=format!("blob-{}",crypto::random_token().unwrap());
+        let directory=root.media_directory(a.account_id()).unwrap();
+        let mut file=crate::storage::owned::open(&directory,&blob,false,true).unwrap();file.write_all(bytes).unwrap();file.sync_all().unwrap();directory.sync_all().unwrap();
+        let mut c=crate::storage::open(root.database(),false).unwrap();let tx=c.transaction().unwrap();
+        let content=crate::media::blobs::Content {blob,size:bytes.len() as u64,sha1:format!("{:x}",sha1::Sha1::digest(bytes)),sha256:sha2::Sha256::digest(bytes).to_vec()};
+        crate::media::index::apply(&tx,a.account_id(),&[("generated.bin".into(),Some(content))],&[true]).unwrap();tx.commit().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn destructive_dispatch_captures_unmodified_snapshot_and_complete_media_then_operator_recovers() {
+    let f=Fixture::new(true).await;
+    f.safety_media(b"generated original media").await;
+    let preview=f.deletion_preview().await;
+    assert_eq!(preview["backup_required"],true);assert_eq!(preview["backup_retained"],true);assert_eq!(preview["apply_allowed"],true);
+    assert_eq!(preview["recovery"]["retention_seconds"],mcp::safety::RETENTION_SECONDS);
+    assert_eq!(preview["recovery"]["restore"],"authenticated_local_operator_service_stopped");
+    assert!(preview["recovery"]["expires_at"].is_string());
+    let point=preview["recovery"]["point_id"].as_str().unwrap().to_owned();
+    let (safety_path,account)=f.safety_path().await;
+    let safety=rusqlite::Connection::open(&safety_path).unwrap();
+    let stored:(i64,i64,i64)=safety.query_row("SELECT expires-created,(SELECT count(*) FROM media WHERE point=?1),expires FROM points WHERE id=?1",[&point],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+    assert_eq!((stored.0,stored.1),(mcp::safety::RETENTION_SECONDS,1));
+    assert_eq!(preview["recovery"]["expires_at"],mg::expires_at(stored.2).unwrap());drop(safety);
+    assert_eq!(f.service.temp.used(),0);
+    let c=crate::collection::schema::open(&f.path,false).unwrap();assert_eq!(c.query_row("SELECT count(*) FROM notes",[],|r|r.get::<_,i64>(0)).unwrap(),1);drop(c);
+    let args=json!({"plan_id":preview["plan_id"],"request_id":"generated-delete-and-recover"});
+    let receipt=f.call("apply_changes",args.clone()).await.ok().unwrap();assert_eq!(receipt["committed"],true);assert_eq!(receipt["recovery"],preview["recovery"]);
+    assert_eq!(f.call("apply_changes",args).await.ok().unwrap(),receipt);
+    let c=crate::collection::schema::open(&f.path,false).unwrap();
+    assert_eq!(c.query_row("SELECT count(*) FROM notes",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(c.query_row("SELECT count(*) FROM cards",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(c.query_row("SELECT count(*) FROM revlog",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    assert_eq!(c.query_row("SELECT count(*) FROM graves WHERE oid=1 AND type IN (0,1)",[],|r|r.get::<_,i64>(0)).unwrap(),2);drop(c);
+    // Later media is deliberately changed; the point must hold original bytes.
+    f.safety_media(b"generated later media").await;
+    let generation=f.path.parent().unwrap().file_name().unwrap().to_str().unwrap().to_owned();
+    let Fixture {_dir:dir,service,browser:_,token:_,path:_}=f;
+    drop(service); // Offline command must acquire exclusive root ownership.
+    let owner=dir.path().join("owner");let root=DataRoot::acquire(&owner,false).unwrap();
+    let target=account.clone();
+    tokio::task::spawn_blocking(move ||mcp::safety::operator(root,account,"generated management password".into(),mcp::safety::OperatorRequest::Restore {account:target,point,current_generation:generation})).await.unwrap().unwrap();
+    let root=DataRoot::acquire(&owner,false).unwrap();
+    let metadata=crate::storage::inspect(root.database()).unwrap();
+    let account:String=metadata.query_row("SELECT id FROM accounts WHERE username='generated.admin'",[],|r|r.get(0)).unwrap();
+    let c=crate::collection::schema::open(&root.collection_path(&account).unwrap(),false).unwrap();
+    assert_eq!(c.query_row("SELECT flds,data FROM notes WHERE id=1",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).unwrap(),("generated content".into(),"opaque-note".into()));
+    assert_eq!(c.query_row("SELECT data,future FROM cards WHERE id=1",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Vec<u8>>(1)?))).unwrap(),("opaque-card".into(),vec![0,255]));
+    let media=crate::storage::backups::media(&metadata,&account,None).unwrap();
+    use std::io::Read;let mut bytes=Vec::new();root.media_blob(&account,&media["generated.bin"].blob).unwrap().read_to_end(&mut bytes).unwrap();assert_eq!(bytes,b"generated original media");
+    assert_eq!(metadata.query_row("SELECT epoch FROM account_data_epochs WHERE account_id=?1",[&account],|r|r.get::<_,i64>(0)).unwrap(),1);
+}
+
+#[tokio::test]
+async fn destructive_apply_rechecks_real_point_but_committed_replay_outlives_retention() {
+    let f=Fixture::new(true).await;let preview=f.deletion_preview().await;
+    let (path,_)=f.safety_path().await;let safety=rusqlite::Connection::open(path).unwrap();
+    safety.execute("UPDATE points SET expires=0",[]).unwrap();
+    let args=json!({"plan_id":preview["plan_id"],"request_id":"generated-expired-point"});
+    assert!(matches!(f.call("apply_changes",args.clone()).await,Err(DispatchFailure::Tool(ToolFailure::Conflict))));
+    let c=crate::collection::schema::open(&f.path,false).unwrap();assert_eq!(c.query_row("SELECT count(*) FROM notes",[],|r|r.get::<_,i64>(0)).unwrap(),1);drop(c);
+    safety.execute("UPDATE points SET expires=created+?1",[mcp::safety::RETENTION_SECONDS]).unwrap();
+    let receipt=f.call("apply_changes",args.clone()).await.ok().unwrap();
+    safety.execute("DELETE FROM media",[]).unwrap();safety.execute("DELETE FROM points",[]).unwrap();drop(safety);
+    assert_eq!(f.call("apply_changes",args).await.ok().unwrap(),receipt);
+}
+
+#[tokio::test]
+async fn destructive_apply_refuses_media_baseline_change_without_deleting_notes() {
+    let f=Fixture::new(true).await;f.safety_media(b"generated baseline").await;
+    let preview=f.deletion_preview().await;f.safety_media(b"generated concurrent change").await;
+    assert!(matches!(f.call("apply_changes",json!({"plan_id":preview["plan_id"],"request_id":"generated-media-conflict"})).await,Err(DispatchFailure::Tool(ToolFailure::Conflict))));
+    let c=crate::collection::schema::open(&f.path,false).unwrap();assert_eq!(c.query_row("SELECT count(*) FROM notes",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+
 }

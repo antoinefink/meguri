@@ -9,6 +9,10 @@ pub(crate) mod images;
 pub(crate) mod journal;
 #[cfg(test)] mod tests;
 
+// Candidate enablement: the coordinator must qualify recovery and deletion
+// on this runtime before release. Structural operations remain withheld.
+pub(crate) const DESTRUCTIVE_RECOVERY_QUALIFIED: bool = true;
+
 pub(crate) const PLAN_SECONDS: i64 = 600;
 pub(crate) const RETRY_SECONDS: i64 = 86_400;
 pub(crate) const MAX_SNAPSHOT_BYTES: u64 = 16 * 1024 * 1024;
@@ -27,42 +31,50 @@ pub(crate) fn domains() -> Vec<(&'static str, &'static str, Value)> {
         if gated_name(name) {None} else {safe_schema(&schema).map(|schema|(name,description,schema))}
     }).collect()
 }
-// No advertised or cached destructive mode is admitted until the independent
-// M12 account safety-point/restore implementation is available.
-fn gated_name(name:&str)->bool {
-    name.split('_').any(|part|matches!(part,"delete"|"merge"|"forget"))
+fn destructive_name(name:&str)->bool {
+    matches!(name,"delete_notes"|"merge_notes"|"delete_decks"|"forget_cards")
 }
-fn gated_mode(value:&Value)->bool {value.as_str().is_some_and(|s|gated_name(s) || s=="remove")}
-fn safe_schema(schema:&Value)->Option<Value> {
-    fn walk(schema:&Value,control:bool)->Option<Value> {
+fn gated_name(name:&str)->bool {gated_name_for(name,DESTRUCTIVE_RECOVERY_QUALIFIED)}
+fn gated_name_for(name:&str,qualified:bool)->bool {
+    // Structural operations remain withheld even after recovery qualification.
+    (name.split('_').any(|part|matches!(part,"delete"|"merge"|"forget"))
+        && !destructive_name(name)) || (!qualified && destructive_name(name))
+}
+fn gated_mode(value:&Value)->bool {gated_mode_for(value,DESTRUCTIVE_RECOVERY_QUALIFIED)}
+fn gated_mode_for(value:&Value,qualified:bool)->bool {value.as_str().is_some_and(|s|
+    gated_name_for(s,qualified) || (s=="remove" && !qualified))}
+fn safe_schema(schema:&Value)->Option<Value> {safe_schema_for(schema,DESTRUCTIVE_RECOVERY_QUALIFIED)}
+fn safe_schema_for(schema:&Value,qualified:bool)->Option<Value> {
+    fn walk(schema:&Value,control:bool,qualified:bool)->Option<Value> {
         let mut s=schema.clone();
         // Only typed discriminators describe operations. Enums and constants
         // in user data (field names, mappings, text) are not destructive modes.
         if control {
-            if s.get("const").is_some_and(gated_mode) {return None;}
+            if s.get("const").is_some_and(|v|gated_mode_for(v,qualified)) {return None;}
             if let Some(values)=s.get_mut("enum").and_then(Value::as_array_mut) {
-                values.retain(|v|!gated_mode(v));if values.is_empty() {return None;}
+                values.retain(|v|!gated_mode_for(v,qualified));if values.is_empty() {return None;}
             }
         }
         for key in ["oneOf","anyOf"] {
             if let Some(values)=s.get_mut(key).and_then(Value::as_array_mut) {
-                *values=values.iter().filter_map(|v|walk(v,control)).collect();
+                *values=values.iter().filter_map(|v|walk(v,control,qualified)).collect();
                 if values.is_empty() {return None;}
             }
         }
         if let Some(values)=s.get_mut("allOf").and_then(Value::as_array_mut) {
-            for value in values {*value=walk(value,control)?;}
+            for value in values {*value=walk(value,control,qualified)?;}
         }
         if let Some(properties)=s.get_mut("properties").and_then(Value::as_object_mut) {
             for (key,value) in properties {
-                *value=walk(value,matches!(key.as_str(),"mode"|"action"|"operation"|"kind"|"op"))?;
+                *value=walk(value,matches!(key.as_str(),"mode"|"action"|"operation"|"kind"|"op"),qualified)?;
             }
         }
-        if let Some(items)=s.get_mut("items") {*items=walk(items,false)?;}
+        if let Some(items)=s.get_mut("items") {*items=walk(items,false,qualified)?;}
         Some(s)
     }
-    walk(schema,false)
+    walk(schema,false,qualified)
 }
+
 fn unsafe_mode(args:&Value)->bool {
     let Some(map)=args.as_object() else {return false;};
     // The root is a typed action; preview_changes adds exactly one typed
@@ -219,7 +231,7 @@ pub(crate) fn dependencies(image:&images::Image)->Result<String> {
 /// Runs exclusively on the private staged snapshot. The exact executor and its
 /// captured runtime are reused under the live SQLite writer by apply().
 pub(crate) fn prepare(backend:&Backend,c:&mut Connection,binding:journal::Binding,action:String,arguments:Value,undo:Option<Vec<images::Change>>,runtime:&impl WriteRuntime)->Result<journal::Plan> {
-    let work=WorkBudget::install(c);
+    let work=WorkBudget::install(c)?;
     prepare_using(backend,work.0,binding,action,arguments,undo,runtime,|b,c,ctx,name,args,r|execute_domain(b,c,ctx,name,args,r))
 }
 fn prepare_using<R:WriteRuntime>(backend:&Backend,c:&Connection,binding:journal::Binding,action:String,arguments:Value,undo:Option<Vec<images::Change>>,runtime:&R,execute:impl FnOnce(&Backend,&Connection,&Context,&str,&Value,&Recording<'_,R>)->Result<Value>)->Result<journal::Plan> {
@@ -243,13 +255,13 @@ fn prepare_using<R:WriteRuntime>(backend:&Backend,c:&Connection,binding:journal:
     c.execute_batch("ROLLBACK").map_err(sql_error)?;
     let (result,changes,post_revision)=result?;
     let expires=crate::accounts::now()+PLAN_SECONDS;
-    let plan=journal::Plan {binding,action,arguments,expected_revision,post_revision,tape:runtime.finish(),changes,result,expires,dependencies,undo};
+    let plan=journal::Plan {binding,action,arguments,expected_revision,post_revision,tape:runtime.finish(),changes,result,expires,dependencies,undo,safety:None};
     plan.preview(&"p".repeat(43))?;
     Ok(plan)
 }
 fn expected_revision_fn(backend:&Backend,c:&Connection,ctx:&Context)->Result<String> {expected_revision(backend,c,ctx)}
 pub(crate) fn safe_changes(changes:&[images::Change])->bool {
-    !images::structural(changes) && changes.iter().all(|c|c.after.is_some())
+    !images::structural(changes) && (DESTRUCTIVE_RECOVERY_QUALIFIED || changes.iter().all(|c|c.after.is_some()))
 }
 fn validate_result(result:&Value)->Result<()> {
     Backend::result_json(result)?;
@@ -264,6 +276,11 @@ impl Backend {
         self.apply_management_using(path,a,journal,b,id,request,|b,c,ctx,name,args,r|execute_domain(b,c,ctx,name,args,r))
     }
     fn apply_management_using<A:Authority>(&self,path:&Path,a:&A,journal:&journal::Journal,b:&journal::Binding,id:&str,request:&str,execute:impl FnOnce(&Backend,&Connection,&Context,&str,&Value,&Replay<'_>)->Result<Value>)->Result<Value> {
+        self.apply_management_with_setup(path,a,journal,b,id,request,|_|Ok(()),execute)
+    }
+    // The production path supplies no setup. Unit fixtures may install a
+    // deterministic COMMIT denial on the mutable owner before borrowing a tx.
+    fn apply_management_with_setup<A:Authority>(&self,path:&Path,a:&A,journal:&journal::Journal,b:&journal::Binding,id:&str,request:&str,setup:impl FnOnce(&mut Connection)->Result<()>,execute:impl FnOnce(&Backend,&Connection,&Context,&str,&Value,&Replay<'_>)->Result<Value>)->Result<Value> {
         // Authorize and recover an exact request before checking consumption,
         // expiry, a native writer, or attempting BEGIN IMMEDIATE. Receipt reads
         // must never falsely certify write_committed=false for a past commit.
@@ -285,7 +302,8 @@ impl Backend {
             if b.context.account.len()>256 || b.context.publication.len()>256 {return Err(unsupported());}
             let guard=a.admit(true)?;
             let mut connection=super::super::schema::open_mcp(path,true)?;
-            let work=WorkBudget::install(&mut connection);
+            setup(&mut connection)?;
+            let work=WorkBudget::install(&mut connection)?;
             let mut tx=work.0.transaction_with_behavior(TransactionBehavior::Immediate).map_err(sql_error)?;
             let c=&*tx;
             let version:i64=c.query_row("SELECT ver FROM col WHERE id=1",[],|r|r.get(0)).map_err(sql_error)?;
@@ -295,6 +313,12 @@ impl Backend {
             if plan.binding!=*b || plan.expires<=crate::accounts::now() || !safe_changes(&plan.changes) {return Err(conflict());}
             if expected_revision(self,c,&b.context)?!=plan.expected_revision {return Err(conflict());}
             images::check(c,&plan.changes,false)?;
+            // Receipt replay above never requires a live or retained point.
+            // Verify recovery before preparing an intent or executing effects.
+            if plan.destructive() {
+                if !DESTRUCTIVE_RECOVERY_QUALIFIED {return Err(conflict());}
+                a.verify_safety(&plan.safety.as_ref().ok_or_else(conflict)?.point_id)?;
+            }
             let noop=plan.changes.is_empty();
             let replay=Replay::new(&plan.tape);
             let effects=if let Some(changes)=&plan.undo {images::compensate(c,changes,replay.now_millis()?)}
@@ -312,6 +336,7 @@ impl Backend {
                     op.status="committed".into();let receipt=op.receipt()?;
                     op.status="prepared".into();Some(receipt)
                 } else {None};
+                a.recheck(&guard)?;
                 tx.execute_batch("COMMIT").map_err(sql_error)?;
                 Ok(receipt)
             })();
@@ -432,11 +457,11 @@ pub(crate) fn uncertain_error(mut e:Error)->Error {
 // their explicit target list. Drop restores the ordinary point-operation path.
 struct WorkBudget<'a>(&'a mut Connection);
 impl<'a> WorkBudget<'a> {
-    fn install(c:&'a mut Connection)->Self {
+    fn install(c:&'a mut Connection)->Result<Self> {
         let start=std::time::Instant::now();let mut ticks=0u32;
         c.progress_handler(1000,Some(move || {
             ticks+=1;ticks>20_000 || start.elapsed()>std::time::Duration::from_secs(5)
-        }));Self(c)
+        })).map_err(sql_error)?;Ok(Self(c))
     }
 }
-impl Drop for WorkBudget<'_> {fn drop(&mut self) {self.0.progress_handler(0,None::<fn()->bool>);}}
+impl Drop for WorkBudget<'_> {fn drop(&mut self) {let _=self.0.progress_handler(0,None::<fn()->bool>);}}

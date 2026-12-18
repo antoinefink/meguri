@@ -23,6 +23,24 @@ async fn run() -> Result<()> {
     }
     let command = &args[0];
     let path = PathBuf::from(&args[1]);
+    #[cfg(meguri_native_server)]
+    if matches!(command.as_str(), "safety-list" | "safety-restore") {
+        use meguri_sync_server::collection::safety::{OperatorRequest, operator};
+        let request = match (command.as_str(), args.len()) {
+            ("safety-list", 5) => OperatorRequest::List { account: args[4].clone() },
+            ("safety-restore", 7) => OperatorRequest::Restore {
+                account: args[4].clone(), point: args[5].clone(), current_generation: args[6].clone(),
+            },
+            _ => return Err(Error::new("invalid_request")),
+        };
+        let admin = args[3].clone();
+        let output = tokio::task::spawn_blocking(move || {
+            let root = DataRoot::acquire(&path, false)?;
+            operator(root, admin, protected_password()?, request)
+        }).await.map_err(|_| Error::new("storage_unavailable"))??;
+        println!("{output}");
+        return Ok(());
+    }
     let listen: SocketAddr = if command == "serve" {
         args.get(3)
             .ok_or(Error::new("invalid_request"))?

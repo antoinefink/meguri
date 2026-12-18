@@ -174,6 +174,11 @@ impl CollectionAuthority {
     }
 }
 impl mcp::Authority for CollectionAuthority {
+    fn verify_safety(&self, point:&str)->Result<()> {
+        self.check()?;
+        mcp::safety::verify(&self.held.root,&self.context.account,&self.context.publication,point)
+            .map_err(|_|Error::new("conflict"))
+    }
     type Guard = Arc<HeldPublication>;
     fn context(&self) -> &Context { &self.context }
     fn admit(&self, write: bool) -> Result<Self::Guard> {

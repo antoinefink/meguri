@@ -26,6 +26,7 @@ fn plan() -> Plan {
         expires: crate::accounts::now() + PLAN_SECONDS,
         dependencies: "generated-dependencies".into(),
         undo: None,
+        safety: None,
     }
 }
 
@@ -209,4 +210,22 @@ fn ordinary_open_does_not_parse_or_rewrite_receipt_bodies() {
     assert_eq!(j.operation(&p.binding, &op.operation_id).err().unwrap().code, "unsupported_collection");
     check_account(&path, "another-generated-account").unwrap();
     assert_eq!(check_account(&path, &p.binding.context.account).err().unwrap().code, "storage_unavailable");
+}
+
+#[test]
+fn pre_safety_plans_and_receipts_default_to_no_recovery() {
+    // Old durable bodies must remain readable after adding the optional field;
+    // deserialization never invents recovery evidence for those old plans.
+    let mut old = serde_json::to_value(plan()).unwrap();
+    old.as_object_mut().unwrap().remove("safety");
+    let restored: Plan = serde_json::from_value(old.clone()).unwrap();
+    assert!(restored.safety.is_none());
+    let receipt: Operation = serde_json::from_value(json!({
+        "plan_id":"p".repeat(43),"request_id":"generated-old-receipt",
+        "plan":old,"operation_id":"o".repeat(43),
+        "created":crate::accounts::now(),"status":"committed"
+    })).unwrap();
+    assert!(receipt.plan.safety.is_none());
+    assert_eq!(receipt.receipt().unwrap()["backup_retained"],false);
+    assert_eq!(receipt.receipt().unwrap()["recovery"],Value::Null);
 }

@@ -5,11 +5,11 @@
 use super::*;
 use std::{cell::Cell,os::unix::fs::OpenOptionsExt,path::PathBuf};
 use rusqlite::params;
-struct AuthorityFixture {context:Context,deny:Cell<bool>,checks:Cell<usize>}
+struct AuthorityFixture {context:Context,deny:Cell<bool>,deny_at:Cell<usize>,checks:Cell<usize>}
 impl Authority for AuthorityFixture {
     type Guard=();fn context(&self)->&Context {&self.context}
     fn admit(&self,_write:bool)->Result<()> {Ok(())}
-    fn recheck(&self,_:&())->Result<()> {self.checks.set(self.checks.get()+1);if self.deny.get() {Err(Error::new("invalid_token"))} else {Ok(())}}
+    fn recheck(&self,_:&())->Result<()> {self.checks.set(self.checks.get()+1);if self.deny.get() || self.deny_at.get()==self.checks.get() {Err(Error::new("invalid_token"))} else {Ok(())}}
 }
 struct Fixed;
 impl WriteRuntime for Fixed {
@@ -26,7 +26,7 @@ impl Fixture {
         let c=super::super::super::schema::open(&path,true).unwrap();
         c.execute_batch("INSERT INTO notes VALUES(1,'generated-note',10,0,0,'','generated',0,0,0,'opaque'); INSERT INTO cards VALUES(1,1,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,'opaque-card'); ALTER TABLE cards ADD COLUMN future BLOB NOT NULL DEFAULT X'00FF01';").unwrap();
         let journal_path=dir.path().join("private-journal.sqlite");
-        Self {_dir:dir,path,journal_path,c,backend:Backend::new([7;32]),a:AuthorityFixture {context:Context {account:"generated-account".into(),publication:"9:3:generated-publication".into()},deny:Cell::new(false),checks:Cell::new(0)}}
+        Self {_dir:dir,path,journal_path,c,backend:Backend::new([7;32]),a:AuthorityFixture {context:Context {account:"generated-account".into(),publication:"9:3:generated-publication".into()},deny:Cell::new(false),deny_at:Cell::new(0),checks:Cell::new(0)}}
     }
     fn binding(&self)->journal::Binding {journal::Binding {context:self.a.context.clone(),grant:"generated-grant".into()}}
     fn plan(&self,flag:i64)->journal::Plan {prepare_using(&self.backend,&self.c,self.binding(),"generated-fixture-action".into(),json!({"flag":flag}),None,&Fixed,|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).unwrap()}
@@ -190,15 +190,23 @@ fn indeterminate_intent_prevents_a_new_operation_in_process_and_after_restart() 
 }
 
 #[test]
-fn discovery_and_execution_both_withhold_destructive_names_and_modes() {
-    for name in ["delete_notes","delete_decks","delete_note_type","merge_notes","forget_cards"] {
-        assert!(!known(name));
+fn discovery_and_execution_withhold_unqualified_or_structural_actions() {
+    for name in ["delete_notes","delete_decks","merge_notes","forget_cards"] {
+        assert!(gated_name_for(name,false));
+        assert!(!gated_name_for(name,true));
+        assert_eq!(known(name),DESTRUCTIVE_RECOVERY_QUALIFIED);
+    }
+    for name in ["delete_note_type","delete_template","merge_note_types"] {
+        assert!(gated_name_for(name,false));assert!(gated_name_for(name,true));
         let f=Fixture::new();let before=f.state();
         assert!(execute_domain(&f.backend,&f.c,&f.a.context,name,&json!({}),&Fixed).is_err());assert_eq!(f.state(),before);
     }
-    let safe=safe_schema(&object(json!({"mode":{"type":"string","enum":["scan","delete","merge","forget","remove"]}}),&["mode"])).unwrap();
+    let schema=object(json!({"mode":{"type":"string","enum":["scan","delete","merge","forget","remove"]}}),&["mode"]);
+    let safe=safe_schema_for(&schema,false).unwrap();
     assert!(matches_schema(&safe,&json!({"mode":"scan"}),0));
     for mode in ["delete","merge","forget","remove"] {assert!(!matches_schema(&safe,&json!({"mode":mode}),0));}
+    let qualified=safe_schema_for(&schema,true).unwrap();
+    assert!(matches_schema(&qualified,&json!({"mode":"remove"}),0));
     let f=Fixture::new();let preview=f.plan(1).preview(&"p".repeat(43)).unwrap();assert_eq!(preview["backup_retained"],false);
     assert_eq!(descriptors().iter().filter(|d|d.0=="get_capabilities").count(),0);
 }
@@ -222,7 +230,7 @@ fn typed_schema_preserves_strict_union_branches_when_revision_is_added() {
         object(json!({"mode":{"const":"scan"},"limit":{"type":"integer","minimum":1,"maximum":50}}),&["mode","limit"]),
         object(json!({"mode":{"const":"delete"},"ids":{"type":"array","uniqueItems":true,"maxItems":2,"items":{"type":"string"}}}),&["mode","ids"])
     ]);
-    let mut schema=safe_schema(&schema).unwrap();add_revision(&mut schema);
+    let mut schema=safe_schema_for(&schema,false).unwrap();add_revision(&mut schema);
     let revision="r".repeat(43);
     assert!(matches_schema(&schema,&json!({"mode":"scan","limit":1,"expected_revision":revision}),0));
     for value in [json!({"mode":"scan","limit":1,"expected_revision":null}),json!({"mode":"scan","limit":1,"expected_revision":1}),json!({"mode":"scan","limit":51,"expected_revision":revision}),json!({"mode":"scan","limit":1,"extra":true,"expected_revision":revision}),json!({"mode":"delete","ids":["1"],"expected_revision":revision})] {
@@ -303,7 +311,7 @@ fn registry_only_tag_write_has_an_effective_count_and_replays() {
 fn sqlite_work_budget_interrupts_unbounded_work_and_is_removed_on_drop() {
     let mut c=Connection::open_in_memory().unwrap();
     {
-        let work=WorkBudget::install(&mut c);
+        let work=WorkBudget::install(&mut c).unwrap();
         let error=work.0.query_row("WITH RECURSIVE generated(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM generated WHERE n<5000000) SELECT sum(n) FROM generated",[],|r|r.get::<_,i64>(0)).unwrap_err();
         assert_eq!(error.sqlite_error_code(),Some(rusqlite::ErrorCode::OperationInterrupted));
     }
@@ -339,16 +347,28 @@ fn invalid_effects_roll_back_without_creating_or_consuming_an_intent() {
 #[test]
 fn commit_refusal_rolls_back_and_publishes_definite_outcome_before_restart() {
     let f=Fixture::new();let plan=f.plan(5);let j=f.journal();let id=j.insert_plan(&plan).unwrap();let before=f.state();
-    let result=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"commit-refused",|b,c,ctx,n,args,r| {
-        let result=change_flag(b,c,ctx,n,args,r)?;
-        c.authorizer(Some(|ctx:rusqlite::hooks::AuthContext<'_>| {
-            if matches!(ctx.action,rusqlite::hooks::AuthAction::Transaction {operation} if !matches!(operation,rusqlite::hooks::TransactionOperation::Rollback)) {
-                rusqlite::hooks::Authorization::Deny
-            } else {rusqlite::hooks::Authorization::Allow}
+    use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
+    let commits=Arc::new(AtomicUsize::new(0));let rollbacks=Arc::new(AtomicUsize::new(0));
+    let (commit_hook,rollback_hook)=(commits.clone(),rollbacks.clone());
+    let result=f.backend.apply_management_with_setup(&f.path,&f.a,&j,&f.binding(),&id,"commit-refused",move |c| {
+        // Install on the mutable owner before BEGIN. Deny only COMMIT, so the
+        // real executor, intent preparation and explicit ROLLBACK all run.
+        c.authorizer(Some(move |ctx:rusqlite::hooks::AuthContext<'_>| {
+            match ctx.action {
+                rusqlite::hooks::AuthAction::Transaction {operation}
+                    if !matches!(operation,rusqlite::hooks::TransactionOperation::Begin|rusqlite::hooks::TransactionOperation::Rollback)=>{
+                    commit_hook.fetch_add(1,Ordering::Relaxed);rusqlite::hooks::Authorization::Deny
+                },
+                rusqlite::hooks::AuthAction::Transaction {operation:rusqlite::hooks::TransactionOperation::Rollback}=>{
+                    rollback_hook.fetch_add(1,Ordering::Relaxed);rusqlite::hooks::Authorization::Allow
+                },
+                _=>rusqlite::hooks::Authorization::Allow,
+            }
         }));
-        Ok(result)
-    });
-    assert!(result.is_err());assert_eq!(f.state(),before);
+        Ok(())
+    },|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r));
+    assert_eq!(result.unwrap_err().code,"unsupported_collection");assert_eq!(f.state(),before);
+    assert_eq!(commits.load(Ordering::Relaxed),1);assert_eq!(rollbacks.load(Ordering::Relaxed),1);
     assert_eq!(j.replay(&f.binding(),"commit-refused").unwrap().unwrap().status,"not_committed");
     journal::check_account(&f.journal_path,&f.a.context.account).unwrap();drop(j);
     let restarted=f.journal();
@@ -398,4 +418,67 @@ fn obsolete_epoch_retires_ambiguous_intent_but_other_publications_and_accounts_s
     assert!(restarted.plan(&f.binding(),&id).is_err());drop(restarted);
     let reboot=f.journal();assert!(reboot.unresolved(&current.account).unwrap().is_empty());
     assert_eq!(reboot.test_connection().query_row("SELECT count(*) FROM mcp_plan_claims",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+}
+
+#[test]
+fn destructive_plans_without_real_recovery_never_apply_or_claim_a_request() {
+    for action in ["delete_notes","merge_notes","delete_decks","forget_cards","manage_tags","generated-row-removal"] {
+        let f=Fixture::new();let mut plan=f.plan(3);
+        // Forget and tag removal need recovery even without deleting a row.
+        // Any actual row removal needs recovery regardless of action name.
+        plan.action=action.into();
+        if action=="manage_tags" {plan.arguments["mode"]=json!("remove");}
+        if action=="generated-row-removal" {
+            plan.changes.iter_mut().find(|c|c.layout.table=="cards").unwrap().after=None;
+        }
+        assert!(plan.destructive());
+        assert_eq!(plan.preview(&"p".repeat(43)).unwrap()["apply_allowed"],false);
+        let j=f.journal();let id=j.insert_plan(&plan).unwrap();let before=f.state();
+        assert!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"missing-point",|_,_,_,_,_,_|panic!("missing recovery must refuse before effects")).is_err());
+        assert!(j.replay(&f.binding(),"missing-point").unwrap().is_none());
+        plan.safety=Some(journal::SafetyPoint {point_id:"p".repeat(43),expires:crate::accounts::now()+600});
+        let id=j.insert_plan(&plan).unwrap();
+        assert!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"invented-point",|_,_,_,_,_,_|panic!("unverified recovery must refuse before effects")).is_err());
+        assert!(j.replay(&f.binding(),"invented-point").unwrap().is_none());assert_eq!(f.state(),before);
+    }
+}
+
+#[test]
+fn schema_mode_filtering_preserves_action_text_in_user_data() {
+    let schema=object(json!({
+        "mode":{"enum":["scan","remove"]},
+        "replacement":{"const":"delete"},
+        "fields":{"type":"object","propertyNames":{"enum":["action","mode","delete"]},
+            "additionalProperties":{"type":"string","enum":["delete","merge","forget","remove"]}},
+        "values":{"type":"array","items":{"type":"string","enum":["delete","merge","forget","remove"]}}
+    }),&["mode","replacement","fields","values"]);
+    for qualified in [false,true] {
+        let safe=safe_schema_for(&schema,qualified).unwrap();
+        let args=json!({"mode":"scan","replacement":"delete",
+            "fields":{"action":"delete","mode":"remove","delete":"merge"},
+            "values":["delete","merge","forget","remove"]});
+        assert!(matches_schema(&safe,&args,0));
+        assert!(!unsafe_mode(&args));
+        let mut removal=args;removal["mode"]=json!("remove");
+        assert_eq!(matches_schema(&safe,&removal,0),qualified);
+    }
+    let nested=json!({"action":"create_notes","arguments":{"notes":[{
+        "fields":{"action":"delete","mode":"remove","operation":"merge","kind":"forget","op":"delete"}
+    }]}});
+    assert!(!unsafe_mode(&nested));
+}
+
+#[test]
+fn authority_expiry_after_intent_rolls_back_and_replays_definite_failure() {
+    let f=Fixture::new();let plan=f.plan(4);let before=f.state();let j=f.journal();let id=j.insert_plan(&plan).unwrap();
+    // First recheck authorizes the intent; the check immediately before COMMIT
+    // models token expiry while journal.prepare makes that intent durable.
+    f.a.deny_at.set(2);
+    let error=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"expires-at-commit",|b,c,ctx,n,args,r|change_flag(b,c,ctx,n,args,r)).unwrap_err();
+    assert_eq!(error.code,"invalid_token");assert_eq!(f.a.checks.get(),2);assert_eq!(f.state(),before);
+    assert_eq!(j.replay(&f.binding(),"expires-at-commit").unwrap().unwrap().status,"not_committed");
+    journal::check_account(&f.journal_path,&f.a.context.account).unwrap();drop(j);
+    f.a.deny_at.set(0);let restarted=f.journal();
+    let receipt=f.backend.apply_management_using(&f.path,&f.a,&restarted,&f.binding(),&id,"expires-at-commit",|_,_,_,_,_,_|panic!("rolled back expiry must replay")).unwrap();
+    assert_eq!(receipt["status"],"not_committed");assert_eq!(f.state(),before);
 }

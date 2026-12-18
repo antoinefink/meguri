@@ -10,10 +10,13 @@ use std::{fs::{File,OpenOptions},os::unix::fs::OpenOptionsExt,path::Path};
 pub(crate) struct Binding {pub context:Context,pub grant:String}
 impl PartialEq for Binding {fn eq(&self,b:&Self)->bool {self.context==b.context && self.grant==b.grant}}
 #[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct SafetyPoint { pub point_id:String, pub expires:i64 }
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Plan {
     pub binding:Binding,pub action:String,pub arguments:Value,pub expected_revision:String,
     pub post_revision:String,pub tape:Tape,pub changes:Vec<images::Change>,pub result:Value,
     pub expires:i64,pub dependencies:String,pub undo:Option<Vec<images::Change>>,
+    #[serde(default)] pub safety:Option<SafetyPoint>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Operation {
@@ -21,12 +24,22 @@ pub(crate) struct Operation {
     pub created:i64,pub status:String,
 }
 impl Plan {
+    pub fn destructive(&self)->bool {
+        !self.changes.is_empty() && (destructive_name(&self.action)
+            || (self.action=="manage_tags" && self.arguments["mode"]=="remove")
+            || self.changes.iter().any(|c|c.after.is_none()))
+    }
+    fn recovery(&self)->Result<Value> {
+        self.safety.as_ref().map(|p|Ok(json!({"point_id":p.point_id,
+            "expires_at":expires_at(p.expires)?,"retention_seconds":super::super::safety::RETENTION_SECONDS,
+            "restore":"authenticated_local_operator_service_stopped"}))).unwrap_or(Ok(Value::Null))
+    }
     pub fn preview(&self,id:&str)->Result<Value> {
         let structural=images::structural(&self.changes);
         let out=json!({"status":"preview","plan_id":id,"expires_at":expires_at(self.expires)?,"action":self.action,
             "expected_revision":self.expected_revision,"effects":self.result,"conflicts":[],
-            "backup_required":self.changes.iter().any(|c|c.after.is_none()),"backup_retained":false,
-            "full_sync_required":structural,"apply_allowed":safe_changes(&self.changes),
+            "backup_required":self.destructive(),"backup_retained":self.safety.is_some(),"recovery":self.recovery()?,
+            "full_sync_required":structural,"apply_allowed":safe_changes(&self.changes) && (!self.destructive() || self.safety.is_some()),
             "undo_supported":images::undoable(&self.changes)});
         Backend::result_json(&out)?;Ok(out)
     }
@@ -38,7 +51,7 @@ impl Operation {
             "effects":self.plan.result,"committed":self.status=="committed",
             "expected_revision":match self.status.as_str() {"committed"=>Some(&self.plan.post_revision),"not_committed"=>Some(&self.plan.expected_revision),_=>None},
             "undo_supported":self.status=="committed" && images::undoable(&self.plan.changes),
-            "undo_expires_at":expires_at(self.created+PLAN_SECONDS)?,"backup_retained":false,
+            "undo_expires_at":expires_at(self.created+PLAN_SECONDS)?,"backup_retained":self.plan.safety.is_some(),"recovery":self.plan.recovery()?,
             "backup_recovery_required":!images::undoable(&self.plan.changes)});
         Backend::result_json(&out)?;Ok(out)
     }

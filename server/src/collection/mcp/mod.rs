@@ -50,6 +50,8 @@ mod organization;
 mod authoring;
 #[cfg(meguri_native_server)]
 pub(crate) mod management;
+#[cfg(meguri_native_server)]
+pub mod safety;
 #[cfg(all(test, not(target_arch = "wasm32")))] mod tests;
 
 pub use input::{CatalogInput, CatalogKind, CreateInput, EditInput, Fields, SearchInput, SearchOrder};
@@ -92,6 +94,9 @@ pub trait Authority {
     /// Revalidate the same authority and publication. Called before releasing
     /// reads and immediately before COMMIT, with the admission guard still held.
     fn recheck(&self, guard: &Self::Guard) -> Result<()>;
+    /// Native M12 only: verify a durable point under the held publication guard.
+    #[cfg(meguri_native_server)]
+    fn verify_safety(&self, _point: &str) -> Result<()> { Err(Error::new("conflict")) }
 }
 
 /// Core-owned seams, so collection work needs no new dependency graph. The

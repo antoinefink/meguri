@@ -86,7 +86,7 @@ impl McpService {
             Ok((Source {c,_pin:pin,path:path.into(),_root:root.clone()},Stage {generation,_budget:vec![reservation,memory],_capacity:capacity,_root:root},binding,undo))
         }).await?;
         let backend=self.backend.clone();
-        let (plan,stage,path)=tokio::task::spawn_blocking(move ||->Result<_> {
+        let (mut plan,stage,path)=tokio::task::spawn_blocking(move ||->Result<_> {
             schema::snapshot(&source.c,&stage.generation.path)?;let path=source.path.clone();drop(source);
             let mut c=schema::open_mcp(&stage.generation.path,true)?;
             if supplied_revision.as_ref().is_some_and(|r|mg::expected_revision(&backend,&c,&binding.context).as_ref().ok()!=Some(r)) {return Err(Error::new("conflict"));}
@@ -97,13 +97,58 @@ impl McpService {
             let plan=mg::prepare(&backend,&mut c,binding,action,arguments,undo.map(|p|p.changes),&Runtime)?;
             drop(c);Ok((plan,stage,path))
         }).await.map_err(|_|Error::new("storage_unavailable"))??;
+        // The private executor has rolled back and its connection is closed.
+        // Media work is acquired with no queue/publication/writer ownership and
+        // retained by the blocking worker through capture and cancellation.
+        if mg::images::structural(&plan.changes) {return Err(Error::new("conflict"));}
+        if plan.destructive() {
+            if !mg::DESTRUCTIVE_RECOVERY_QUALIFIED {return Err(Error::new("conflict"));}
+            let barrier=self.service.mcp_publication_barrier(&original).await?;
+            let media_work=barrier.media_work().await;
+            let budget=self.service.temp.clone();
+            plan=tokio::task::spawn_blocking(move ||->Result<_> {
+                let _media_work=media_work;
+                // Independent safety DB + rollback journal, scratch snapshot,
+                // collection buffer and bounded media/manifest memory.
+                let disk=(mcp::safety::MAX_DATABASE_BYTES as u64).checked_mul(2)
+                    .and_then(|n|n.checked_add(mcp::safety::MAX_COLLECTION_BYTES as u64))
+                    .ok_or_else(||Error::new("storage_unavailable"))?;
+                let _disk=budget.reserve(disk)?;
+                let _memory=budget.reserve((mcp::safety::MAX_POINT_BYTES as u64)*2)?;
+                let file=stage.generation.writer()?;
+                use std::io::Read;
+                if file.metadata()?.len()>mcp::safety::MAX_COLLECTION_BYTES as u64 {
+                    return Err(Error::new("result_too_large"));
+                }
+                let mut bytes=Vec::new();
+                file.take(mcp::safety::MAX_COLLECTION_BYTES as u64+1).read_to_end(&mut bytes)?;
+                if bytes.is_empty() || bytes.len()>mcp::safety::MAX_COLLECTION_BYTES {
+                    return Err(Error::new("result_too_large"));
+                }
+                let root=&stage._root;let ctx=&plan.binding.context;
+                let point=mcp::safety::capture(root,&ctx.account,&ctx.publication,&bytes)
+                    .map_err(|_|Error::new("storage_unavailable"))?;
+                let expires=mcp::safety::expires(root,&ctx.account,&point)
+                    .map_err(|_|Error::new("storage_unavailable"))?;
+                plan.safety=Some(mg::journal::SafetyPoint {point_id:point,expires});
+                // Generation cleanup must finish outside final admission.
+                drop(stage);
+                Ok(plan)
+            }).await.map_err(|_|Error::new("storage_unavailable"))??;
+        } else {
+            tokio::task::spawn_blocking(move ||drop(stage)).await
+                .map_err(|_|Error::new("storage_unavailable"))?;
+        }
         self.execute_scoped(original,false,true,None,move |backend,current,a| {
-            let _stage=stage;
             if path!=current || plan.binding.context!=a.context {return Err(Error::new("conflict"));}
             let journal=Journal::open(&a.held.root.state().join("mcp-operations.sqlite"))?;
             backend.transaction(current,a,false,|c| {
                 if mg::expected_revision(backend,c,&a.context)?!=plan.expected_revision {return Err(Error::new("conflict"));}
                 mg::images::check(c,&plan.changes,false)?;
+                if plan.destructive() {
+                    use mcp::Authority as _;
+                    a.verify_safety(&plan.safety.as_ref().ok_or_else(||Error::new("conflict"))?.point_id)?;
+                }
                 a.check()?;
                 let id=journal.insert_plan(&plan)?;
                 plan.preview(&id)
@@ -149,7 +194,7 @@ mod admission_regressions {
         let plan=mg::journal::Plan {binding:binding.clone(),action:"generated-queue-fixture".into(),arguments:json!({}),
             expected_revision:revision.clone(),post_revision:revision,tape:mg::Tape {now:1,random:vec![],positions:vec![]},changes:vec![],
             result:json!({"changed":0,"unchanged":1,"affected":[],"counts":{},"losses":[],"readback":{}}),
-            expires:crate::accounts::now()+600,dependencies:String::new(),undo:None};
+            expires:crate::accounts::now()+600,dependencies:String::new(),undo:None,safety:None};
         let journal=Journal::open(&root.state().join("mcp-operations.sqlite")).unwrap();let id=journal.insert_plan(&plan).unwrap();
         let receipt=journal.complete_noop(&binding,&id,"lost-response",plan).unwrap().receipt().unwrap();drop(journal);
         let args=json!({"plan_id":id,"request_id":"lost-response"});let bridge=McpService::new(service.clone());
