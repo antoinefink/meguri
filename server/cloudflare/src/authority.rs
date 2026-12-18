@@ -83,7 +83,7 @@ pub(crate) fn open() -> Result<Connection> {
     } else if version == 2 {
         db.execute_batch("BEGIN IMMEDIATE")?;
         crate::oauth::upgrade_management(&db)?;
-        db.pragma_update(None,"user_version",VERSION)?;
+        db.pragma_update(None, "user_version", VERSION)?;
         db.execute_batch("COMMIT")?;
     } else if version != VERSION {
         return Err(Error::new("storage_version"));

@@ -10,7 +10,7 @@ mod tokens;
 mod transfers;
 mod transport;
 use crate::{Error, Result, authority, credential, files, timestamp, web};
-use policy::{Authorization, BOTH, READ, granted_scopes, client, form, required, resource};
+use policy::{Authorization, BOTH, READ, client, form, granted_scopes, required, resource};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -181,7 +181,12 @@ fn resolve(c: &Connection, digest: &[u8], origin: &str, now: i64) -> Result<Auth
         expires,
     })
 }
-fn recheck(c: &Connection, a: &Authority, now: i64, access: impl Into<transport::descriptors::Access>) -> Result<()> {
+fn recheck(
+    c: &Connection,
+    a: &Authority,
+    now: i64,
+    access: impl Into<transport::descriptors::Access>,
+) -> Result<()> {
     let access = access.into();
     if !enabled(c)? {
         return Err(Error::new("invalid_token"));
@@ -202,7 +207,9 @@ fn recheck(c: &Connection, a: &Authority, now: i64, access: impl Into<transport:
     {
         return Err(Error::new("invalid_token"));
     }
-    if !access.permits(next.write,next.manage) { return Err(Error::new("insufficient_scope")); }
+    if !access.permits(next.write, next.manage) {
+        return Err(Error::new("insufficient_scope"));
+    }
     if next.account.epoch != a.account.epoch
         || next.account.current != a.account.current
         || next.account.revision != a.account.revision

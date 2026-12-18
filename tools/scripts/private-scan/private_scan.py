@@ -1032,7 +1032,7 @@ PUBLIC_ARTIFACTS = {
     'server/cloudflare/src/data/HANDOFF.md':
         '83cd2b25fdf193ea2b72e191eb02b0e9ef052aea25f587f093cc832a4d963cbd',
     'server/cloudflare/src/authority.rs':
-        'bb43e49e213be44da9e80157c3d1676d28ee48b6452eb2b8a55f368cc8a9f82e',
+        '9b79754d569925e3de25462a82b1d52c294bad95434c7c4af23afbbf7ce3940c',
     'server/cloudflare/src/abi.rs':
         '7a8bd2039f1d4c4d8b17dc405aabbe2284d01d0f3f1c3b9056e1e91f16e65e5e',
     'server/cloudflare/package-lock.json':

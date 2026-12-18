@@ -11,11 +11,23 @@ struct Read {
 struct Decide {
     request: String,
     decision: String,
-    #[serde(default, rename="allow_review", deserialize_with="policy::disabled_domain")]
+    #[serde(
+        default,
+        rename = "allow_review",
+        deserialize_with = "policy::disabled_domain"
+    )]
     _allow_review: bool,
-    #[serde(default, rename="allow_media", deserialize_with="policy::disabled_domain")]
+    #[serde(
+        default,
+        rename = "allow_media",
+        deserialize_with = "policy::disabled_domain"
+    )]
     _allow_media: bool,
-    #[serde(default, rename="allow_backups", deserialize_with="policy::disabled_domain")]
+    #[serde(
+        default,
+        rename = "allow_backups",
+        deserialize_with = "policy::disabled_domain"
+    )]
     _allow_backups: bool,
 }
 #[derive(Deserialize)]
@@ -297,18 +309,20 @@ mod tests {
     use super::*;
     #[test]
     fn unsupported_domains_and_duplicate_decisions_are_rejected() {
-        for flag in ["allow_review","allow_media","allow_backups"] {
-            for value in [json!(true),json!("true"),Value::Null,json!(1)] {
-                let mut input=json!({"request":"generated","decision":"manage"});
-                input[flag]=value;
+        for flag in ["allow_review", "allow_media", "allow_backups"] {
+            for value in [json!(true), json!("true"), Value::Null, json!(1)] {
+                let mut input = json!({"request":"generated","decision":"manage"});
+                input[flag] = value;
                 assert!(serde_json::from_value::<Decide>(input).is_err());
             }
-            let mut input=json!({"request":"generated","decision":"read"});
-            input[flag]=json!(false);
+            let mut input = json!({"request":"generated","decision":"read"});
+            input[flag] = json!(false);
             assert!(serde_json::from_value::<Decide>(input).is_ok());
         }
-        for input in [r#"{"request":"generated","decision":"read","decision":"manage"}"#,
-            r#"{"request":"generated","decision":"read","allow_media":false,"allow_media":false}"#] {
+        for input in [
+            r#"{"request":"generated","decision":"read","decision":"manage"}"#,
+            r#"{"request":"generated","decision":"read","allow_media":false,"allow_media":false}"#,
+        ] {
             assert!(serde_json::from_str::<Decide>(input).is_err());
         }
     }

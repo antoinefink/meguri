@@ -29,7 +29,14 @@ pub(super) fn content_type(req: &web::Request) -> Result<()> {
     }
     Ok(())
 }
-fn pair(c: &Connection, grant: &str, write: bool, manage: bool, expiry: i64, now: i64) -> Result<web::Response> {
+fn pair(
+    c: &Connection,
+    grant: &str,
+    write: bool,
+    manage: bool,
+    expiry: i64,
+    now: i64,
+) -> Result<web::Response> {
     room(c, "cf_oauth_tokens", 100_000, 2)?;
     let access = files::token();
     let refresh = files::token();
@@ -121,7 +128,10 @@ fn inner(
                 ],
             )?;
             if request.manage {
-                c.execute("INSERT INTO cf_oauth_management(grant_id) VALUES(?1)",[&grant])?;
+                c.execute(
+                    "INSERT INTO cf_oauth_management(grant_id) VALUES(?1)",
+                    [&grant],
+                )?;
             }
             let r = pair(c, &grant, request.write, request.manage, expiry, now)?;
             c.execute(
@@ -152,7 +162,7 @@ fn inner(
             if p.get("scope")
                 .map(|v| policy::permissions(v))
                 .transpose()?
-                .is_some_and(|v| v != (write,manage))
+                .is_some_and(|v| v != (write, manage))
             {
                 return Err(Error::new("invalid_scope"));
             }
