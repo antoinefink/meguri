@@ -1657,7 +1657,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/integrity.rs":
         "340cff6415d66d766af1a6467ede808d12e1a176cf9ed34ba9ada84133365b73",
     "server/src/mcp_service/management.rs":
-        "dd04a419bdf8dd78598db046e4ae9c13a6c720ef75df24f4ef8f72ba6f160e23",
+        "728d8f84bf218b8aab87465aec01c8ef414e323732d38d88dc1c0d86bc1defc8",
     "server/src/collection/mcp/manual.rs":
         "3d615972a8d57ba228c00b2b3a6521fbd7fd3e39e801e066c1a591e188d9fa70",
     "server/src/collection/mcp/safety/tests.rs":

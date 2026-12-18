@@ -8,6 +8,21 @@ use serde_json::{Value,json};
 use tokio::sync::OwnedSemaphorePermit;
 struct Source {c:rusqlite::Connection,_pin:ReadPin,path:PathBuf,_root:Arc<DataRoot>}
 struct Stage {generation:Generation,media_usn:i32,_budget:Vec<TempReservation>,_capacity:OwnedSemaphorePermit,_root:Arc<DataRoot>}
+
+fn operation_metadata(receipt:Value)->Result<Value> {
+    // Receipt metadata has fixed-size server-owned fields. Effects may contain
+    // full readback values; leave those available through get_operation only.
+    let mut metadata=serde_json::Map::new();
+    let receipt=receipt.as_object().ok_or_else(||Error::new("storage_unavailable"))?;
+    for key in ["operation_id","status","committed","action","created_at","retry_until",
+        "expected_revision","undo_supported","undo_expires_at","backup_retained","recovery","backup_recovery_required"] {
+        if let Some(value)=receipt.get(key) {metadata.insert(key.into(),value.clone());}
+    }
+    metadata.insert("effects_omitted".into(),json!(true));
+    metadata.insert("effects_tool".into(),json!("get_operation"));
+    Ok(Value::Object(metadata))
+}
+
 impl McpService {
     pub(crate) async fn management(&self,original:oauth::Authority,name:String,args:Value)->Result<Value> {
         mg::validate(&name,&args)?;
@@ -35,19 +50,25 @@ impl McpService {
                     let limit=args["limit"].as_u64().unwrap_or(20) as usize;
                     let shape=mcp::tokens::shape(&binding.grant)?;
                     let after=backend.page(args["cursor"].as_str(),&binding.context,"list_operations",&shape)?.map_or(0,|p|p.after);
-                    let records=journal.list(&binding,after,limit+1)?;let mut operations=vec![];let mut last=after;
-                    let more=records.len()>limit || records.last().is_some_and(|(_,v)|v.is_null());
-                    for (seq,receipt) in records.into_iter().take(limit) {
+                    let records=journal.list(&binding,after,limit+1)?;let count=records.len();let mut operations=vec![];
+                    let mut page=json!({"operations":[],"next_cursor":null});
+                    for (index,(seq,receipt)) in records.into_iter().take(limit).enumerate() {
                         if receipt.is_null() {break;}
-                        // Leave room for the cursor and enclosing result. Never
-                        // discard an unreturned record when the byte cap fills.
-                        if serde_json::to_vec(&operations).map_err(|_|Error::new("storage_unavailable"))?.len()+serde_json::to_vec(&receipt).map_err(|_|Error::new("storage_unavailable"))?.len()>mcp::MAX_RESULT_BYTES-8192 {
-                            if operations.is_empty() {return Err(Error::new("result_too_large"));}
-                            return Ok(json!({"operations":operations,"next_cursor":backend.page_token(&binding.context,"list_operations",&shape,0,last)?}));
+                        let cursor=if index+1<count {Some(backend.page_token(&binding.context,"list_operations",&shape,0,seq)?)} else {None};
+                        operations.push(receipt);
+                        let mut candidate=json!({"operations":&operations,"next_cursor":&cursor});
+                        // Measure the actual envelope and cursor. A receipt can
+                        // fit get_operation while leaving no room for a list.
+                        if serde_json::to_vec(&candidate).map_err(|_|Error::new("storage_unavailable"))?.len()>mcp::MAX_RESULT_BYTES {
+                            let receipt=operations.pop().ok_or_else(||Error::new("storage_unavailable"))?;
+                            if !operations.is_empty() {break;}
+                            operations.push(operation_metadata(receipt)?);
+                            candidate=json!({"operations":&operations,"next_cursor":&cursor});
+                            Backend::result_json(&candidate)?;
                         }
-                        operations.push(receipt);last=seq;
+                        page=candidate;
                     }
-                    Ok(json!({"operations":operations,"next_cursor":if more {Some(backend.page_token(&binding.context,"list_operations",&shape,0,last)?)} else {None}}))
+                    Ok(page)
                 }).map(Ok)
             }).await;
             // Even a queue timeout can precede lookup of a past commit. Preserve
@@ -196,6 +217,54 @@ mod admission_regressions {
         let token=serde_json::to_value(service.oauth_token(p).await.unwrap()).unwrap()["access_token"].as_str().unwrap().to_owned();
         let a=service.mcp_authority(&token,true).await.unwrap();
         (dir,service,a)
+    }
+
+    #[tokio::test]
+    async fn oversized_list_receipt_projects_metadata_and_cursor_reaches_following_small_receipt() {
+        let (_dir,service,a)=fixture().await;let root=service.metadata.owner();
+        let path=root.collection_path(a.account_id()).unwrap();let c=schema::open_mcp(&path,false).unwrap();
+        let binding=Binding {context:Context {account:a.account_id().into(),publication:a.publication_context(path.parent().unwrap().file_name().unwrap().to_str().unwrap())},grant:a.grant_id().into()};
+        let backend=Backend::new(service.mcp_key);let revision=mg::expected_revision(&backend,&c,&binding.context).unwrap();drop(c);
+        let plan=mg::journal::Plan {binding:binding.clone(),action:"generated-list-fixture".into(),arguments:json!({}),
+            expected_revision:revision.clone(),post_revision:revision,tape:mg::Tape {now:1,random:vec![],positions:vec![]},changes:vec![],
+            result:json!({"generated_readback":""}),expires:crate::accounts::now()+600,dependencies:String::new(),undo:None,safety:None};
+        let journal=Journal::open(&root.state().join("mcp-operations.sqlite")).unwrap();
+        let id=journal.insert_plan(&plan).unwrap();
+        let mut large=journal.complete_noop(&binding,&id,"generated-large-list",plan.clone()).unwrap();
+        // Generate a valid individual receipt at the byte cap: even the list
+        // envelope alone cannot fit, and a following row also needs a cursor.
+        let padding=mcp::MAX_RESULT_BYTES-Backend::result_json(&large.receipt().unwrap()).unwrap().len();
+        large.plan.result["generated_readback"]=json!("x".repeat(padding));
+        journal.status(&mut large,"committed").unwrap();
+        let full=large.receipt().unwrap();
+        assert_eq!(Backend::result_json(&full).unwrap().len(),mcp::MAX_RESULT_BYTES);
+        // Projection must also preserve uncertain outcomes without certifying
+        // that an ambiguous write did not commit.
+        for (status,committed) in [("prepared",Value::Null),("indeterminate",Value::Null),("not_committed",json!(false)),("committed",json!(true))] {
+            let mut receipt=full.clone();receipt["status"]=json!(status);receipt["committed"]=committed.clone();
+            let metadata=operation_metadata(receipt).unwrap();
+            assert_eq!(metadata["status"],status);assert_eq!(metadata["committed"],committed);
+            assert_eq!(metadata["operation_id"],full["operation_id"]);
+        }
+        let id=journal.insert_plan(&plan).unwrap();
+        let small=journal.complete_noop(&binding,&id,"generated-small-list",plan).unwrap().receipt().unwrap();drop(journal);
+        let bridge=McpService::new(service);
+        for args in [json!({"limit":1}),json!({})] {
+            let first=bridge.management(a.clone(),"list_operations".into(),args.clone()).await.unwrap();
+            assert!(Backend::result_json(&first).unwrap().len()<=mcp::MAX_RESULT_BYTES);
+            assert_eq!(first["operations"].as_array().unwrap().len(),1);
+            let metadata=&first["operations"][0];
+            assert_eq!(metadata["operation_id"],full["operation_id"]);
+            assert_eq!(metadata["status"],"committed");assert_eq!(metadata["committed"],true);
+            assert_eq!(metadata["expected_revision"],full["expected_revision"]);
+            assert!(metadata.get("effects").is_none());assert_eq!(metadata["effects_omitted"],true);
+            assert_eq!(metadata["effects_tool"],"get_operation");assert!(first["next_cursor"].is_string());
+            let mut next_args=args;next_args["cursor"]=first["next_cursor"].clone();
+            let next=bridge.management(a.clone(),"list_operations".into(),next_args).await.unwrap();
+            assert_eq!(next["operations"],json!([&small]));assert!(next["next_cursor"].is_null());
+            assert!(Backend::result_json(&next).unwrap().len()<=mcp::MAX_RESULT_BYTES);
+        }
+        assert_eq!(bridge.management(a,"get_operation".into(),json!({"operation_id":full["operation_id"]})).await.unwrap(),full);
     }
 
     #[tokio::test]
