@@ -363,10 +363,12 @@ pub(crate) fn verify(root: &DataRoot, account: &str, publication: &str, point: &
         metadata.busy_timeout(Duration::ZERO)?;
         let current = metadata.transaction()?;
         let s = state(&current,account,true)?;
-        let db = database_mode(root,account,false,true)?;
-        let retained = db.prepare("SELECT 1 FROM points WHERE id=?1 AND publication=?2 AND epoch=?3 AND credential=?4 AND media_usn=?5 AND generation=?6 AND created<=?7 AND expires>?7")?
-            .exists(params![point,publication,s.epoch,s.credential,s.media_usn,generation(root,account)?,now()])?;
-        if !retained || !preview_live(&db,point,now())? { return Err(conflict()); }
+        let mut db = database_mode(root,account,false,true)?;
+        let tx = db.transaction()?;
+        let stamp = now();
+        let retained = tx.prepare("SELECT 1 FROM points WHERE id=?1 AND publication=?2 AND epoch=?3 AND credential=?4 AND media_usn=?5 AND generation=?6 AND created<=?7 AND expires>?7")?
+            .exists(params![point,publication,s.epoch,s.credential,s.media_usn,generation(root,account)?,stamp])?;
+        if !retained || !preview_live(&tx,point,stamp)? { return Err(conflict()); }
         Ok(())
     })().map_err(|_| conflict())
 }
