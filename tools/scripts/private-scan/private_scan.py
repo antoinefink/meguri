@@ -1629,10 +1629,10 @@ PUBLIC_ARTIFACTS = {
     "docs/plans/2026-12-18-1403-feat-mcp-collection-management-plan.md":
         "bba25d52c97e7841a37b0362618265afed61b59cd0b8a635d487a81f1ea1fa2f",
     "specs/servers/meguri-sync-web.md":
-        "089ec5f94a790e4c8c3c891f9557fcb9b3524e3f333d21af1952cd0157efa60c",
+        "a01af9db078838ac36d43cf71ee18341ab343c898a2d2c7680304225a6976201",
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     "specs/servers/meguri-collection-mcp.md":
-        "aca17e4a0931301dfbf731799a8d2ddae1e41ca2fb8ea39be4aac100aa50821b",
+        "ab5ff06468aaa41d427f1f4cb61e2c124946578d8650c0c3537d354ab1a34ed4",
     "docs/plans/2026-11-22-1323-feat-mcp-note-attachments-plan.md":
         "81191321d7af0a18c682b5bff490ea26beea3ccfa4ce1ad28b53f38dcc5f1adb",
     "specs/conformance/meguri-sync-server.md":

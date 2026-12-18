@@ -44,11 +44,11 @@ Browser APIs use UTF-8 JSON with `Content-Type: application/json`; reject unsupp
 | POST `/api/logout` | Current browser session; `{}` | null; clear cookie and revoke this session |
 | GET `/api/me` | Current browser session | `{id,username,role,server_url}` |
 | GET `/api/me/storage` | Current browser session; no target argument | Own `{collection_bytes,media_bytes,total_bytes}` or null (unavailable); account derived exclusively from that session, with no other account data |
-| GET `/api/me/mcp-grants` | Current browser session; no target argument | `{account_id,grants:[{id,client_name,access,created_at}]}` for that account |
+| GET `/api/me/mcp-grants` | Current browser session; no target argument | `{account_id,grants:[{id,client_name,access,created_at,allow_review?,allow_media?,allow_backups?}]}` for that account |
 | POST `/api/me/mcp-grants/{id}/revoke` | Current browser session; `{}` | `{account_id}` of the revalidated requester after commit, including when the grant is absent or belongs to another account |
 | POST `/api/mcp/authorization/preview` | Exact Origin; no browser session required; `{request}` | `{client_name}` from the registered client for a live pending request |
-| POST `/api/mcp/authorization/read` | Current browser session; `{request}` | `{username,client_name,redirect_host,access_options}` bound to the current session |
-| POST `/api/mcp/authorization/decide` | Same bound browser session; `{request,decision}` with `decision` either `deny` or an offered access choice | `{redirect_to}` constructed from the validated OAuth callback |
+| POST `/api/mcp/authorization/read` | Current browser session; `{request}` | `{username,client_name,redirect_host,access_options,allow_review?,allow_media?,allow_backups?}` bound to the current session |
+| POST `/api/mcp/authorization/decide` | Same bound browser session; `{request,decision,allow_review?,allow_media?,allow_backups?}` with `decision` either `deny` or an offered access choice | `{redirect_to}` constructed from the validated OAuth callback |
 | POST `/api/password` | Current browser session; `{current_password,new_password}` | null; revoke all own credentials and clear cookie |
 | GET `/api/admin/accounts` | Current administrator browser session | `{accounts:[{id,username,role,enabled,provisioning_state,storage?}]}` ordered by canonical username/id; `storage` is `{collection_bytes,media_bytes,total_bytes}` or null (unavailable); never hash/token/session fields |
 | POST `/api/admin/invitations` | Current administrator browser session; `{}` | `{url,expires_at}`; one-time secret-bearing result |
@@ -155,7 +155,9 @@ Use one compact shadcn consent card with the signed-in Meguri username, verified
 
 - `read` (“Read collection”) includes reading and downloading the collection database, including notes, cards and review history.
 - `read_write` (“Read and edit collection”) also allows adding and editing notes and attaching files.
-- `manage` (“Manage collection”) requires a new, explicit choice. Explain that this also allows bulk changes and deletion, changing decks, templates and scheduling, recording reviews, accessing and modifying media, and managing backups. Existing connections keep their approved access.
+- `manage` (“Manage collection”) requires a new, explicit choice. Explain that this also allows bulk changes and deletion, changing decks, templates and scheduling. For available M10 domains offer separate unchecked choices for recording reviews, reading and modifying media, and managing backups. Show them only under management, clear them when leaving management and refuse unsupported flags. List approved domains on the connection and revocation confirmation. Existing connections keep their approved access.
+
+The three optional W3 flags are booleans. On consent read, true means offered, never preselected. Only offer enabled domains when management is available to this request. On decide, true means explicitly approved. Reject flags outside a management approval or for domains not offered or no longer enabled. On each listed grant, true means approved on that grant. Omitted flags always mean false. Disabled domains require no flags and cannot be invoked.
 
 Provide visible Allow and Deny actions and explain how to sign in to a different account by restarting from the client. The decision commits once and then navigates the browser to the server-built callback. Page reads, reloads and concurrent decisions cannot approve, deny or issue more than once.
 
