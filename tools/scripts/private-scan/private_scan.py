@@ -1633,7 +1633,7 @@ PUBLIC_ARTIFACTS = {
     "server/web/src/consent.tsx":
         "023515b5fab9cd91db8a9ba8a483630a9910e2e40c8eac00a5ad4832fc78d09b",
     "docs/process/review-log/2026-12/18/mcp-collection-management.md":
-        "332c459d5f7d5edf417265df3204f69e90612a303689bc896c10ed15578169cf",
+        "7226bd40878b9b6789db7989dd6a3d9c314a5e95b41c9d081365e83dd00d0f43",
     "server/src/collection/mcp/batch.rs":
         "5c444be10861f19b75e076234d18472e2a82c49a5876cf1d830c6fb98cc2b3e2",
     "server/src/collection/mcp/organization/tests.rs":
