@@ -860,20 +860,46 @@ fn restore_revokes_provisioning_capabilities_and_old_grants_even_after_metadata_
         let c = crate::storage::open(root.database(),false).unwrap();
         // A second disposable admin can issue resets targeting this account
         // and unrelated invitations; both issuer and target must be checked.
-        c.execute("UPDATE accounts SET role='admin' WHERE id=?1",[&f.sibling]).unwrap();
+        // Model ready/restored admin metadata at insertion, retaining its
+        // original member invitation proof without mutating either identity.
+        let admin = crypto::random_token().unwrap();
+        let phc: String = c.query_row("SELECT password_phc FROM accounts WHERE id=?1",[&f.account],|r|r.get(0)).unwrap();
+        c.execute("INSERT INTO accounts(id,username,role,provisioning_state,enabled,password_phc,password_revision,generation) VALUES(?1,'safety.second.admin','admin','ready',1,?2,1,1)",
+            params![admin,phc]).unwrap();
+        c.execute("INSERT INTO capabilities(hash,kind,issuer,issuer_generation,expires_at,state,reserved_id) VALUES(?1,'invite',?2,1,?3,'consumed',?4)",
+            params![vec![199u8;32],f.account,now()+3600,admin]).unwrap();
+        c.execute("INSERT INTO provisioning_reservations(capability,account_id,username,role,credential_proof) VALUES(?1,?2,'safety.second.admin','member',?3)",
+            params![vec![199u8;32],admin,crypto::digest(phc.as_bytes()).as_slice()]).unwrap();
+        root.provision(&admin,&crate::limits::TempBudget::new(config().temp_bytes)).unwrap();
         for (index,status) in [(0u8,"available"),(1,"provisioning")] {
             c.execute("INSERT INTO capabilities(hash,kind,issuer,issuer_generation,expires_at,state) VALUES(?1,'invite',?2,1,?3,?4)",
                 params![vec![200+index;32],f.account,now()+3600,status]).unwrap();
-            c.execute("INSERT INTO capabilities(hash,kind,issuer,issuer_generation,target,target_generation,expires_at,state) VALUES(?1,'reset',?2,1,?3,1,?4,?5)",
-                params![vec![210+index;32],f.sibling,f.account,now()+3600,status]).unwrap();
+            // Reset redemption is atomic; resets never enter provisioning.
+            c.execute("INSERT INTO capabilities(hash,kind,issuer,issuer_generation,target,target_generation,expires_at,state) VALUES(?1,'reset',?2,1,?3,1,?4,'available')",
+                params![vec![210+index;32],admin,f.account,now()+3600]).unwrap();
             c.execute("INSERT INTO capabilities(hash,kind,issuer,issuer_generation,expires_at,state) VALUES(?1,'invite',?2,1,?3,?4)",
-                params![vec![220+index;32],f.sibling,now()+3600,status]).unwrap();
+                params![vec![220+index;32],admin,now()+3600,status]).unwrap();
+            if status == "provisioning" {
+                // In-progress invitations retain a matching account and
+                // immutable reservation, including after revocation.
+                for hash in [201u8,221] {
+                    let reserved = crypto::random_token().unwrap();
+                    let username = format!("safety.pending.{hash}");
+                    c.execute("INSERT INTO accounts(id,username,role,provisioning_state,enabled,password_phc,password_revision,generation) VALUES(?1,?2,'member','provisioning',1,?3,1,1)",
+                        params![reserved,username,phc]).unwrap();
+                    c.execute("UPDATE capabilities SET reserved_id=?2 WHERE hash=?1",
+                        params![vec![hash;32],reserved]).unwrap();
+                    c.execute("INSERT INTO provisioning_reservations(capability,account_id,username,role,credential_proof) VALUES(?1,?2,?3,'member',?4)",
+                        params![vec![hash;32],reserved,username,crypto::digest(phc.as_bytes()).as_slice()]).unwrap();
+                }
+            }
         }
-        for (i,account) in [&f.account,&f.sibling].into_iter().enumerate() {
+        let grants = [crypto::random_token().unwrap(),crypto::random_token().unwrap()];
+        for (i,(account,grant)) in [&f.account,&f.sibling].into_iter().zip(&grants).enumerate() {
             c.execute("INSERT INTO oauth_grants(id,account_id,generation,client,resource,write_scope,created_at,expires_at) VALUES(?1,?2,1,'https://chatgpt.com/oauth/client.json','https://example.test/mcp',1,?3,?4)",
-                params![format!("generated-recovery-grant-{i}"),account,now(),now()+3600]).unwrap();
+                params![grant,account,now(),now()+3600]).unwrap();
             c.execute("INSERT INTO oauth_tokens(hash,grant_id,kind,expires_at) VALUES(?1,?2,'access',?3)",
-                params![vec![230+i as u8;32],format!("generated-recovery-grant-{i}"),now()+3600]).unwrap();
+                params![vec![230+i as u8;32],grant,now()+3600]).unwrap();
         }
         drop(c); drop(root);
         if completed {
@@ -883,9 +909,7 @@ fn restore_revokes_provisioning_capabilities_and_old_grants_even_after_metadata_
             // Model a metadata commit by the older recovery implementation,
             // whose available-only revocation missed in-progress provisioning.
             let c = crate::storage::open(root.database(),false).unwrap();
-            for hash in [201u8,211] {
-                c.execute("UPDATE capabilities SET state='provisioning' WHERE hash=?1",[vec![hash;32]]).unwrap();
-            }
+            c.execute("UPDATE capabilities SET state='provisioning' WHERE hash=?1",[vec![201u8;32]]).unwrap();
         }
         operator(f.root(),f.account.clone(),PASSWORD.into(),f.request(&point,&current)).unwrap();
         let root = f.root(); assert!(admission(&root));
@@ -896,8 +920,9 @@ fn restore_revokes_provisioning_capabilities_and_old_grants_even_after_metadata_
         for (hash,status) in [(220u8,"available"),(221,"provisioning")] {
             assert_eq!(c.query_row("SELECT state FROM capabilities WHERE hash=?1",[vec![hash;32]],|r|r.get::<_,String>(0)).unwrap(),status);
         }
-        assert!(c.query_row("SELECT revoked FROM oauth_grants WHERE id='generated-recovery-grant-0'",[],|r|r.get::<_,bool>(0)).unwrap());
-        assert!(!c.query_row("SELECT revoked FROM oauth_grants WHERE id='generated-recovery-grant-1'",[],|r|r.get::<_,bool>(0)).unwrap());
+        assert!(c.query_row("SELECT revoked FROM oauth_grants WHERE id=?1",[&grants[0]],|r|r.get::<_,bool>(0)).unwrap());
+        assert!(!c.query_row("SELECT revoked FROM oauth_grants WHERE id=?1",[&grants[1]],|r|r.get::<_,bool>(0)).unwrap());
         assert!(c.query_row("SELECT revoked FROM credentials WHERE hash=?1",[crypto::bearer(&f.session).unwrap().as_slice()],|r|r.get::<_,bool>(0)).unwrap());
+        root.check_initialized().unwrap();
     }
 }
