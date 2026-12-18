@@ -77,8 +77,7 @@ impl Backend {
         let mut out=Vec::new();let mut bytes=0;let mut work=0;let mut examined=0;let mut more=false;let mut fit_stop=false;
         for id in ids {
             if examined==MAX_CANDIDATES || out.len()==limit {more=true;break;}
-            let raw:i64=c.query_row("SELECT coalesce(octet_length(data),0)+144 FROM cards WHERE id=?1",[id],|r|r.get(0)).map_err(sql_error)?;
-            let raw=usize::try_from(raw).map_err(|_|too_large())?;
+            let raw=card_raw_work(c,id)?.ok_or_else(unsupported)?;
             if raw>MAX_PAGE_WORK_BYTES {return Err(too_large());}
             if work+raw>MAX_PAGE_WORK_BYTES {more=true;break;}
             work+=raw;
@@ -128,7 +127,7 @@ impl Backend {
     }
 }
 fn card_header(c:&Connection,id:i64)->Result<Option<(Value,Sha256)>> {
-        if !record(c,"cards",id,"data")? {return Ok(None);}
+        if card_raw_work(c,id)?.is_none() {return Ok(None);}
         let mut q=c.prepare("SELECT id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data,CAST(ivl AS INTEGER) FROM cards WHERE id=?1").map_err(sql_error)?;
         let mut rows=q.query([id]).map_err(sql_error)?;
         let r=rows.next().map_err(sql_error)?.ok_or_else(unsupported)?;
@@ -236,11 +235,27 @@ impl Work {
 }
 
 fn card_work(c:&Connection,id:i64)->Result<usize> {
+    let raw=card_raw_work(c,id)?.ok_or_else(unsupported)?;
     // Account for dependent bytes even though compact card output omits them.
-    let n:i64=c.query_row("SELECT coalesce(octet_length(c.data),0)+coalesce(octet_length(n.guid),0)+coalesce(octet_length(n.tags),0)+coalesce(octet_length(n.flds),0)+coalesce(octet_length(n.sfld),0)+coalesce(octet_length(n.data),0)+octet_length(t.name)+octet_length(t.config) FROM cards c JOIN notes n ON n.id=c.nid JOIN notetypes t ON t.id=n.mid WHERE c.id=?1",[id],|r|r.get(0)).map_err(sql_error)?;
+    let n:i64=c.query_row("SELECT coalesce(octet_length(n.guid),0)+coalesce(octet_length(n.tags),0)+coalesce(octet_length(n.flds),0)+coalesce(octet_length(n.sfld),0)+coalesce(octet_length(n.data),0)+octet_length(t.name)+octet_length(t.config) FROM cards c JOIN notes n ON n.id=c.nid JOIN notetypes t ON t.id=n.mid WHERE c.id=?1",[id],|r|r.get(0)).map_err(sql_error)?;
     let layout:i64=c.query_row("SELECT coalesce((SELECT sum(octet_length(name)+octet_length(config)) FROM fields WHERE ntid=n.mid),0)+coalesce((SELECT sum(octet_length(name)+octet_length(config)) FROM templates WHERE ntid=n.mid),0) FROM cards c JOIN notes n ON n.id=c.nid WHERE c.id=?1",[id],|r|r.get(0)).map_err(sql_error)?;
-    let total=n.checked_add(layout).and_then(|n|n.checked_add(160)).ok_or_else(too_large)?;
-    usize::try_from(total).map_err(|_|too_large())
+    let total=n.checked_add(layout).and_then(|n|n.checked_add(16)).ok_or_else(too_large)?;
+    raw.checked_add(usize::try_from(total).map_err(|_|too_large())?).ok_or_else(too_large)
+}
+
+fn card_raw_work(c:&Connection,id:i64)->Result<Option<usize>> {
+    // Revision hashing consumes every raw column, even tolerant due/odue and
+    // cast interval values. Measure TEXT/BLOB bytes in SQLite before selecting
+    // the row; checking ValueRef after SELECT would already materialize them.
+    const COLUMNS:&str="id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data";
+    let bytes=COLUMNS.split(',').map(|col|format!("CASE WHEN typeof({col}) IN ('text','blob') THEN octet_length({col}) ELSE 0 END"))
+        .collect::<Vec<_>>().join("+");
+    let n:Option<i64>=c.query_row(&format!("SELECT {bytes}+144 FROM cards WHERE id=?1"),[id],|r|r.get(0)).optional().map_err(sql_error)?;
+    n.map(|n| {
+        let n=usize::try_from(n).map_err(|_|too_large())?;
+        if n>MAX_OBJECT_BYTES+144 {return Err(too_large());}
+        Ok(n)
+    }).transpose()
 }
 
 fn notetype_work(nt:&meguri_model::notetype::Notetype)->usize {
@@ -257,4 +272,69 @@ fn note_work(c:&Connection,id:i64,layout:bool)->Result<usize> {
         total=total.checked_add(usize::try_from(n).map_err(|_|too_large())?).ok_or_else(too_large)?;
     }
     Ok(total)
+}
+
+#[cfg(test)]
+mod card_bound_tests {
+    use super::*;
+
+    fn fixture()->Connection {
+        let c=Connection::open_in_memory().unwrap();
+        crate::collection::unicase::register(&c).unwrap();
+        c.execute_batch(include_str!("../schema.sql")).unwrap();
+        card(&c,1);
+        c
+    }
+    fn card(c:&Connection,id:i64) {
+        c.execute("INSERT INTO cards VALUES(?1,10,1,0,1,0,0,0,1,0,0,0,0,0,0,0,0,'{}')",[id]).unwrap();
+    }
+    fn context()->Context {Context {account:"generated-card-bounds".into(),publication:"generated-publication".into()}}
+
+    #[test]
+    fn oversized_raw_columns_fail_before_header_hash_or_dependent_loads() {
+        for column in ["nid","did","ord","mod","usn","type","queue","due","ivl","factor","reps","lapses","left","odue","odid","flags","data"] {
+            for value in [rusqlite::types::Value::Text("x".repeat(MAX_OBJECT_BYTES+1)),
+                rusqlite::types::Value::Blob(vec![0;MAX_OBJECT_BYTES+1])] {
+                let c=fixture();
+                c.execute(&format!("UPDATE cards SET {column}=?1"),[value]).unwrap();
+                assert_eq!(card_header(&c,1).err().unwrap().code,"result_too_large","{column}");
+                let b=Backend::new([8;32]);
+                assert_eq!(b.cards(&c,&context(),&json!({"card_ids":["1"]})).unwrap_err().code,"result_too_large","{column}");
+                assert_eq!(b.search_cards(&c,&context(),&json!({"state":"review"})).unwrap_err().code,"result_too_large","{column}");
+            }
+        }
+    }
+
+    #[test]
+    fn all_raw_bytes_count_toward_card_record_and_page_work() {
+        let c=fixture();
+        let text="x".repeat(300_000);
+        c.execute("UPDATE cards SET due=?1,odue=?1",[&text]).unwrap();
+        assert_eq!(card_header(&c,1).err().unwrap().code,"result_too_large");
+        c.execute("UPDATE cards SET due=?1,odue=0",["x".repeat(220_000)]).unwrap();
+        for id in 2..=10 {
+            card(&c,id);
+            c.execute("UPDATE cards SET due=?1 WHERE id=?2",params!["x".repeat(220_000),id]).unwrap();
+        }
+        // All cards fail the cheap filter. They still consume raw hash work,
+        // so pagination stops before the tenth row without loading any notes.
+        let b=Backend::new([8;32]);let ctx=context();
+        let page=b.search_cards(&c,&ctx,&json!({"state":"review"})).unwrap();
+        assert_eq!(page["cards"],json!([]));assert_eq!(page["scan_incomplete"],true);
+        assert!(page["next_cursor"].is_string());
+        let end=b.search_cards(&c,&ctx,&json!({"state":"review","cursor":page["next_cursor"]})).unwrap();
+        assert_eq!(end["cards"],json!([]));assert!(end["next_cursor"].is_null());
+    }
+
+    #[test]
+    fn bounded_tolerant_columns_keep_read_values_and_raw_revision_evidence() {
+        let c=fixture();
+        c.execute("UPDATE cards SET due='first',odue=?1,ivl=3.75,mod='opaque',usn='opaque'",[b"opaque".as_slice()]).unwrap();
+        let (first,state)=card_header(&c,1).unwrap().unwrap();
+        assert_eq!(first["due"]["value"],0);assert_eq!(first["original_due"]["value"],0);assert_eq!(first["interval"],3);
+        c.execute("UPDATE cards SET due='other'",[]).unwrap();
+        let (second,other)=card_header(&c,1).unwrap().unwrap();
+        assert_eq!(first,second);
+        assert_ne!(state.finalize().to_vec(),other.finalize().to_vec());
+    }
 }

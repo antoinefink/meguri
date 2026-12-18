@@ -54,7 +54,7 @@ pub(super) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
 }
 
 fn typed<T: DeserializeOwned>(args: &Value) -> Result<T> {
-    if super::size(args)? > super::MAX_REQUEST_BYTES { return Err(invalid()); }
+    if !args.is_object() || super::size(args)? > super::MAX_REQUEST_BYTES { return Err(invalid()); }
     serde_json::from_value(args.clone()).map_err(|_| invalid())
 }
 fn ids(values: &[String]) -> Result<Vec<i64>> {
@@ -90,37 +90,32 @@ struct Card {
 fn load(c: &Connection, ids: &[i64]) -> Result<Vec<Card>> {
     let mut total = 0usize;
     let mut cards = Vec::with_capacity(ids.len());
+    let types = CARD_COLUMNS.split(',').take(17).map(|name|format!("typeof({name})='integer'"))
+        .chain(std::iter::once("typeof(data)='text'".to_owned())).collect::<Vec<_>>().join(" AND ");
     for &id in ids {
-        let bytes: Option<i64> = c.query_row("SELECT octet_length(data) FROM cards WHERE id=?1", [id], |r| r.get(0))
+        let meta: Option<(bool,i64)> = c.query_row(&format!("SELECT {types},coalesce(octet_length(data),0) FROM cards WHERE id=?1"), [id], |r| Ok((r.get(0)?,r.get(1)?)))
             .optional().map_err(sql_error)?;
-        let bytes = usize::try_from(bytes.ok_or_else(|| Error::new("not_found"))?).map_err(|_| unsupported())?;
+        let (valid,bytes) = meta.ok_or_else(|| Error::new("not_found"))?;
+        if !valid { return Err(unsupported()); }
+        let bytes = usize::try_from(bytes).map_err(|_| unsupported())?;
         total = total.checked_add(bytes).ok_or_else(too_large)?;
         if bytes > super::MAX_RECORD_BYTES || total > MAX_DATA_BYTES { return Err(too_large()); }
-        let card = c.query_row(&format!("SELECT {CARD_COLUMNS} FROM cards WHERE id=?1"), [id], |r| {
-            // Typed integer reads refuse damaged REAL/TEXT scheduling columns.
-            // Check even the untouched columns before hashing/readback, so an
-            // uploaded enormous TEXT in an integer column stays unallocated.
-            for i in 0..17 {
-                if !matches!(r.get_ref(i)?, rusqlite::types::ValueRef::Integer(_)) {
-                    return Err(rusqlite::Error::InvalidColumnType(i, "card integer".into(), r.get_ref(i)?.data_type()));
-                }
-            }
+        let (card,text) = c.query_row(&format!("SELECT {CARD_COLUMNS} FROM cards WHERE id=?1"), [id], |r| {
             let _: u16 = r.get(3)?;
             let _: i32 = r.get(5)?;
             let _: u32 = r.get(11)?;
             let _: u32 = r.get(12)?;
             let _: u32 = r.get(13)?;
             let _: u8 = r.get(16)?;
-            Ok(Card { id: r.get(0)?, note: r.get(1)?, deck: r.get(2)?,
+            let text: String = r.get(17)?;
+            Ok((Card { id: r.get(0)?, note: r.get(1)?, deck: r.get(2)?,
                 kind: r.get(6)?, queue: r.get(7)?, due: r.get(8)?, interval: r.get(9)?,
                 factor: r.get(10)?, original_due: r.get(14)?, home: r.get(15)?,
-                data: CardData::parse(&r.get::<_, String>(17)?), })
+                data: CardData::parse(&text), },text))
         }).map_err(sql_error)?;
         if card.note <= 0 || card.deck <= 0 || card.home < 0 || !(0..=3).contains(&card.kind)
             || !(-3..=4).contains(&card.queue) { return Err(unsupported()); }
-        // CardData deliberately tolerates malformed known fields. Refuse a
-        // rewrite when that leniency would discard any opaque object member.
-        let text: String = c.query_row("SELECT data FROM cards WHERE id=?1", [id], |r| r.get(0)).map_err(sql_error)?;
+        // CardData is tolerant on read; mutations must refuse lossy inputs.
         protect_unknown(&text, &card.data)?;
         cards.push(card);
     }
@@ -128,7 +123,39 @@ fn load(c: &Connection, ids: &[i64]) -> Result<Vec<Card>> {
 }
 
 fn protect_unknown(text: &str, data: &CardData) -> Result<()> {
-    if let Ok(object) = serde_json::from_str::<BTreeMap<String, Box<serde_json::value::RawValue>>>(text) {
+    if text.trim().is_empty() { return Ok(()); }
+    // RawValue preserves arbitrary unknown values, including 1e400. Inspect
+    // known members before a map conversion could erase duplicate evidence.
+    struct Members;
+    impl<'de> serde::de::Visitor<'de> for Members {
+        type Value = BTreeMap<String,Box<serde_json::value::RawValue>>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("card data object") }
+        fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> std::result::Result<Self::Value,M::Error> {
+            let mut object = BTreeMap::new();
+            while let Some((key,value)) = map.next_entry::<String,Box<serde_json::value::RawValue>>()? {
+                let raw = value.get();
+                let known = match key.as_str() {
+                    // C3 treats null numeric components as absent. Preserve
+                    // that compatible reading; cd must always be a string.
+                    "pos" | "lrt" | "s" | "d" | "dr" | "decay" if raw=="null" => Some(true),
+                    "pos" => Some(serde_json::from_str::<u32>(raw).is_ok()),
+                    "lrt" => Some(serde_json::from_str::<i64>(raw).is_ok()),
+                    "s" | "d" | "dr" | "decay" => Some(serde_json::from_str::<f32>(raw).is_ok_and(f32::is_finite)),
+                    "cd" => Some(serde_json::from_str::<String>(raw).is_ok()),
+                    _ => None,
+                };
+                if known.is_some_and(|valid| !valid || object.contains_key(&key)) {
+                    return Err(serde::de::Error::custom("invalid card data"));
+                }
+                object.insert(key,value);
+            }
+            Ok(object)
+        }
+    }
+    let mut de = serde_json::Deserializer::from_str(text);
+    let object = serde::de::Deserializer::deserialize_map(&mut de,Members).map_err(|_|unsupported())?;
+    de.end().map_err(|_|unsupported())?;
+    {
         let kept: BTreeMap<_, _> = data.unknown_keys().collect();
         for (key, value) in object {
             if !matches!(key.as_str(), "pos" | "s" | "d" | "dr" | "decay" | "lrt" | "cd")
@@ -197,8 +224,8 @@ fn reposition(backend: &Backend, c: &Connection, ctx: &Context, args: Reposition
         let stamps = write::Stamps::read(c, now)?;
         for (card, position) in cards.iter().zip(&positions) {
             if card.due as u32 == *position { continue; }
-            c.execute("UPDATE cards SET due=?1,data=?2,mod=?3,usn=?4 WHERE id=?5",
-                params![*position as i32, card.data.to_text(), now.div_euclid(1000), stamps.usn, card.id]).map_err(sql_error)?;
+            c.execute("UPDATE cards SET due=?1,mod=?2,usn=?3 WHERE id=?4",
+                params![*position as i32, now.div_euclid(1000), stamps.usn, card.id]).map_err(sql_error)?;
             changes.push(json!({"card_id":card.id.to_string(),"old_position":card.due as u32,"position":position}));
         }
         stamps.save(c)?;
@@ -244,9 +271,9 @@ struct Day { today: u32, next: i64 }
 // rollover/unbury, timing-key writes or device-local bookkeeping occur here.
 fn day(c: &Connection, now: i64) -> Result<Day> {
     let crt: i64 = c.query_row("SELECT crt FROM col WHERE id=1", [], |r| r.get(0)).map_err(sql_error)?;
-    let hour = write::config(c, "rollover")?.and_then(|v| v.as_u64())
+    let hour = write::config_bounded(c, "rollover", 1024)?.and_then(|v| v.as_u64())
         .and_then(|n| u8::try_from(n).ok()).unwrap_or(4).min(23);
-    let creation = write::config(c, "creationOffset")?.and_then(|v| v.as_i64()).filter(|n| (-1439..=1439).contains(n));
+    let creation = write::config_bounded(c, "creationOffset", 1024)?.and_then(|v| v.as_i64()).filter(|n| (-1439..=1439).contains(n));
     let boundary = i128::from(now).div_euclid(86400)*86400 + i128::from(hour)*3600;
     let (today, next) = if let Some(west) = creation {
         let created_date = (i128::from(crt) - i128::from(west)*60).div_euclid(86400);
@@ -320,7 +347,7 @@ fn set_due(backend: &Backend, c: &Connection, ctx: &Context, args: SetDue,
     }
     let key = match args.context { Source::None => None, Source::Reviewer => Some("setDueReviewer"), Source::Browser => Some("setDueBrowser") };
     let config_changed = match key {
-        Some(key) => write::config(c, key)? != Some(json!(args.days)), None => false,
+        Some(key) => write::config_bounded(c, key, 1024)? != Some(json!(args.days)), None => false,
     };
     let mut changes = BTreeMap::new();
     let mut logs = Vec::new();
@@ -439,6 +466,8 @@ mod tests {
         let mut c = fixture(); card(&c,1,0,0,5,0,"{}");
         let before = snapshot(&c);
         for (name, args, code) in [
+            ("reposition_cards",json!([["1"],0,1]),"invalid_input"),
+            ("set_due_date",json!([["1"],"1","browser"]),"invalid_input"),
             ("set_due_date",json!({"card_ids":["1"],"days":null}),"invalid_input"),
             ("set_due_date",json!({"card_ids":["1"],"days":"1","context":null}),"invalid_input"),
             ("set_due_date",json!({"card_ids":["1"],"days":"1","extra":false}),"invalid_input"),
@@ -595,10 +624,23 @@ mod tests {
 
     #[test]
     fn opaque_data_loss_and_size_overflow_refuse_without_effects() {
-        let mut c = fixture(); card(&c,1,0,0,1,0,r#"{"cd":null,"future":{"must":"survive"}}"#);
-        let before = snapshot(&c);
-        assert_eq!(run(&mut c,"set_due_date",json!({"card_ids":["1"],"days":"1"}),&Runtime::new()).unwrap_err().code,"unsupported_collection");
-        assert_eq!(snapshot(&c),before);
+        let mut c = fixture(); card(&c,1,0,0,1,0,"{}");
+        for data in ["not JSON", "{", "null", "false", "42", r#""opaque""#, "[]", "[1,2,3]",
+            r#"{"cd":null,"future":{"must":"survive"}}"#,
+            r#"{"s":1,"s":2,"d":5,"lrt":1700000000,"cd":"x"}"#,
+            r#"{"pos":1,"pos":2}"#, r#"{"cd":"x","cd":"y"}"#,
+            r#"{"pos":4294967296}"#, r#"{"pos":1.0}"#, r#"{"lrt":9223372036854775808}"#,
+            r#"{"s":1e400,"d":5}"#, r#"{"s":1e40,"d":5}"#, r#"{"dr":1e40}"#,
+            r#"{"decay":1e400}"#, r#"{"cd":{}}"#, r#"{"cd":5}"#,
+            r#"{"future":true} trailing"#] {
+            c.execute("UPDATE cards SET data=?1 WHERE id=1",[data]).unwrap();
+            let before = snapshot(&c);
+            for (name,args) in [("set_due_date",json!({"card_ids":["1"],"days":"1"})),
+                ("reposition_cards",json!({"card_ids":["1"],"start":2}))] {
+                assert_eq!(run(&mut c,name,args,&Runtime::new()).unwrap_err().code,"unsupported_collection","{data}");
+                assert_eq!(snapshot(&c),before,"{data}");
+            }
+        }
         c.execute("UPDATE cards SET data=?1 WHERE id=1",["x".repeat(super::super::MAX_RECORD_BYTES+1)]).unwrap();
         let before = snapshot(&c);
         assert_eq!(run(&mut c,"set_due_date",json!({"card_ids":["1"],"days":"1"}),&Runtime::new()).unwrap_err().code,"result_too_large");
@@ -608,6 +650,76 @@ mod tests {
         let before = snapshot(&c);
         assert_eq!(run(&mut c,"set_due_date",json!({"card_ids":["2","3","4"],"days":"1"}),&Runtime::new()).unwrap_err().code,"result_too_large");
         assert_eq!(snapshot(&c),before);
+    }
+
+    #[test]
+    fn manual_rejects_wrong_sqlite_types_before_raw_card_reads() {
+        for column in CARD_COLUMNS.split(',').skip(1).take(16) {
+            let mut c = fixture(); card(&c,1,0,0,1,0,"{}");
+            c.execute(&format!("UPDATE cards SET {column}=?1 WHERE id=1"),["x".repeat(super::super::MAX_PAGE_WORK_BYTES+1)]).unwrap();
+            let before = snapshot(&c);
+            assert_eq!(run(&mut c,"reposition_cards",json!({"card_ids":["1"],"start":2}),&Runtime::new()).unwrap_err().code,"unsupported_collection","{column}");
+            assert_eq!(snapshot(&c),before);
+        }
+        let mut c = fixture(); card(&c,1,0,0,1,0,"{}");
+        c.execute("UPDATE cards SET data=?1 WHERE id=1",[b"{}".as_slice()]).unwrap();
+        let before = snapshot(&c);
+        assert_eq!(run(&mut c,"set_due_date",json!({"card_ids":["1"],"days":"1"}),&Runtime::new()).unwrap_err().code,"unsupported_collection");
+        assert_eq!(snapshot(&c),before);
+    }
+
+    #[test]
+    fn reposition_keeps_validated_data_bytes_exactly() {
+        let mut c = fixture();
+        for (id,text) in [(1,""),(2,"  {} \n"),(3,r#"{ "s":1.234567, "d":4.56789, "cd":"{}", "future":1e400 }"#)] {
+            card(&c,id,0,0,1,0,text);
+            run(&mut c,"reposition_cards",json!({"card_ids":[id.to_string()],"start":20}),&Runtime::new()).unwrap();
+            assert_eq!(c.query_row("SELECT data FROM cards WHERE id=?1",[id],|r|r.get::<_,String>(0)).unwrap(),text);
+        }
+    }
+
+    #[test]
+    fn manual_config_bounds_and_usns_fail_without_any_effects() {
+        for key in ["rollover","creationOffset","setDueReviewer","setDueBrowser"] {
+            for (usn,bytes,code) in [(rusqlite::types::Value::Integer(0),vec![b' ';1025],"result_too_large"),
+                (rusqlite::types::Value::Text("broken".into()),b"\"1\"".to_vec(),"unsupported_collection"),
+                (rusqlite::types::Value::Real(0.5),b"\"1\"".to_vec(),"unsupported_collection") ] {
+                let mut c = fixture(); card(&c,1,0,0,1,0,"{}");
+                c.execute("INSERT OR REPLACE INTO config VALUES(?1,?2,0,?3)",params![key,usn,bytes]).unwrap();
+                let before = snapshot(&c);
+                let context = if key=="setDueReviewer" {"reviewer"} else {"browser"};
+                // Empty batches exercise equal-value remembered-text writes.
+                for targets in [json!([]),json!(["1"])] {
+                    assert_eq!(run(&mut c,"set_due_date",json!({"card_ids":targets,"days":"1","context":context}),&Runtime::new()).unwrap_err().code,code,"{key}");
+                    assert_eq!(snapshot(&c),before);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn utc_day_uses_blob_only_config_and_nonzero_creation_offset() {
+        let mut c = fixture();
+        let now = ORIGIN+20*86400+4*3600;
+        c.execute("UPDATE config SET val=?1 WHERE key='creationOffset'",[b"60".as_slice()]).unwrap();
+        assert_eq!(day(&c,now).unwrap().today,21);
+        assert_eq!(day(&c,now).unwrap().next,BOUNDARY);
+        c.execute("UPDATE config SET val='60' WHERE key='creationOffset'",[]).unwrap();
+        // TEXT is missing: legacy timing keeps the exact current boundary.
+        assert_eq!(day(&c,now).unwrap().today,20);
+        assert_eq!(day(&c,now).unwrap().next,now);
+        c.execute("UPDATE config SET val='23' WHERE key='rollover'",[]).unwrap();
+        assert_eq!(day(&c,now+1).unwrap().next,BOUNDARY);
+        for key in ["setDueReviewer","setDueBrowser"] {
+            c.execute("INSERT INTO config VALUES(?1,4294967297,0,'\"1\"')",[key]).unwrap();
+            let context = if key=="setDueReviewer" {"reviewer"} else {"browser"};
+            let args = json!({"card_ids":[],"days":"1","context":context});
+            assert_eq!(run(&mut c,"set_due_date",args.clone(),&Runtime::new()).unwrap()["changed"],1);
+            assert_eq!(c.query_row("SELECT typeof(val) FROM config WHERE key=?1",[key],|r|r.get::<_,String>(0)).unwrap(),"blob");
+            let before = snapshot(&c);
+            assert_eq!(run(&mut c,"set_due_date",args,&Runtime::new()).unwrap()["changed"],0);
+            assert_eq!(snapshot(&c),before);
+        }
     }
 
     #[test]

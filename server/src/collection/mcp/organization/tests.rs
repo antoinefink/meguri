@@ -473,6 +473,51 @@ fn organization_config_treats_text_as_missing_and_replaces_it_with_blob() {
 }
 
 #[test]
+fn oversized_config_blobs_refuse_moves_and_forgets_without_effects() {
+    for key in ["fsrs","nextPos","restorePositionBrowser","resetCountsBrowser"] {
+        let f=Fixture::new();f.deck(2,"Target",None);f.card(10,100,1,2,2,8);
+        let scalar=if key=="nextPos" {"41"} else {"true"};
+        let padded=format!("{}{scalar}"," ".repeat(1025-scalar.len()));
+        f.set_config(key,&padded);
+        let before=f.state();
+        let (tool,args)=if key=="fsrs" {("move_cards",json!({"card_ids":["10"],"deck_id":"2"}))}
+            else {("forget_cards",json!({"card_ids":["10"],"restore_position":false,"reset_counts":false,"context":"browser"}))};
+        assert_eq!(f.call(tool,args).unwrap_err().code,"result_too_large","{key}");
+        assert_eq!(f.state(),before,"{key}");
+    }
+    // At the exact cap the FSRS switch still activates the existing guard.
+    let f=Fixture::new();f.deck(2,"Target",None);f.card(10,100,1,2,2,8);
+    f.set_config("fsrs",&format!("{}true"," ".repeat(1020)));
+    f.c.execute("INSERT INTO revlog VALUES(500,10,4,3,10,7,2500,0,1)",[]).unwrap();
+    let before=f.state();
+    assert_eq!(f.call("move_cards",json!({"card_ids":["10"],"deck_id":"2"})).unwrap_err().code,"unsupported_collection");
+    assert_eq!(f.state(),before);
+    let f=Fixture::new();f.card(10,100,1,2,2,8);
+    f.set_config("nextPos",&format!("{}41"," ".repeat(1022)));
+    let result=f.call("forget_cards",json!({"card_ids":["10"],"restore_position":false,"reset_counts":false})).unwrap();
+    assert_eq!(result["readback"]["cards"][0]["due"],41);
+    assert_eq!(super::super::write::config(&f.c,"nextPos").unwrap(),Some(json!(42)));
+}
+
+#[test]
+fn config_usn_types_are_checked_on_reads_and_equal_value_writes() {
+    for key in ["fsrs","nextPos","restorePositionBrowser","resetCountsBrowser"] {
+        for usn in [SqlValue::Text("broken".into()),SqlValue::Real(0.5),SqlValue::Blob(vec![0])] {
+            let f=Fixture::new();f.deck(2,"Target",None);f.card(10,100,1,0,0,8);
+            f.set_config(key,if key=="nextPos" {"0"} else if key=="restorePositionBrowser" {"true"} else {"false"});
+            f.c.execute("UPDATE config SET usn=?1 WHERE key=?2",params![usn,key]).unwrap();
+            let before=f.state();
+            // Restored positions leave nextPos unchanged, and remembered
+            // choices match, exercising validation before comparisons.
+            let (tool,args)=if key=="fsrs" {("move_cards",json!({"card_ids":["10"],"deck_id":"2"}))}
+                else {("forget_cards",json!({"card_ids":["10"],"restore_position":true,"reset_counts":false,"context":"browser"}))};
+            assert_eq!(f.call(tool,args).unwrap_err().code,"unsupported_collection","{key}");
+            assert_eq!(f.state(),before,"{key}");
+        }
+    }
+}
+
+#[test]
 fn preview_day_zero_restore_requires_an_existing_normal_home() {
     for (home, preview, kind, queue, odue, expected_due) in [
         (1,true,2,4,0,0), (999,true,2,4,0,1_700_000_000),

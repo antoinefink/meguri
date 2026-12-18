@@ -222,12 +222,10 @@ pub(super) fn move_cards(c: &Connection, a: MoveCards, s: &Stamps, out: &mut Eff
 }
 // C3: only bounded BLOB values participate in typed config reads.
 fn read_config(c: &Connection, key: &str) -> Result<Option<Value>> {
-    let bytes: Option<Option<Vec<u8>>> = c.query_row("SELECT CASE WHEN typeof(val)='blob' AND octet_length(val)<=1024 THEN val END FROM config WHERE key=?1",[key],|r|r.get(0)).optional().map_err(sql_error)?;
-    Ok(bytes.flatten().and_then(|b| serde_json::from_slice(&b).ok()))
+    super::super::write::config_bounded(c,key,1024)
 }
 fn config(c: &Connection, key: &str, value: &Value, s: &Stamps, out: &mut Effects) -> Result<()> {
-    // Existing config USNs must be integers even on an equal-value write.
-    let _: Option<i64> = c.query_row("SELECT usn FROM config WHERE key=?1",[key],|r|r.get(0)).optional().map_err(sql_error)?;
+    // read_config validates the stored USN before the equal-value comparison.
     if read_config(c,key)?.as_ref()==Some(value) { return Ok(()); }
     let bytes = serde_json::to_vec(value).map_err(|_| unsupported())?;
     out.config_keys.insert(key.to_owned()); out.bound()?;

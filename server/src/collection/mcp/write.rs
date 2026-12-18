@@ -7,11 +7,18 @@ use unicode_normalization::UnicodeNormalization;
 use unicase::UniCase;
 
 pub(super) fn config(c: &Connection, key: &str) -> Result<Option<serde_json::Value>> {
+    config_bounded(c,key,524288)
+}
+pub(super) fn config_bounded(c: &Connection, key: &str, limit: usize) -> Result<Option<serde_json::Value>> {
     // Config is typed only for the keys this operation needs. Preserve opaque
-    // unrelated entries, and never allocate a large malformed config value.
-    let value: Option<Option<Vec<u8>>> = c.query_row("SELECT CASE WHEN typeof(val)='blob' AND octet_length(val)<=524288 THEN val END FROM config WHERE key=?1",[key],|r|r.get(0))
+    // unrelated entries. A bounded read must not turn an oversized BLOB into
+    // a default that a subsequent mutation could silently write over it.
+    let value: Option<(bool,bool,Option<Vec<u8>>)> = c.query_row("SELECT typeof(usn)='integer',typeof(val)='blob' AND octet_length(val)>?2,CASE WHEN typeof(val)='blob' AND octet_length(val)<=?2 THEN val END FROM config WHERE key=?1",params![key,limit as i64],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))
         .optional().map_err(sql_error)?;
-    Ok(value.flatten().and_then(|b|serde_json::from_slice(&b).ok()))
+    let Some((integer_usn,oversized,bytes))=value else {return Ok(None);};
+    if !integer_usn {return Err(unsupported());}
+    if oversized {return Err(too_large());}
+    Ok(bytes.and_then(|b|serde_json::from_slice(&b).ok()))
 }
 pub(super) fn normalized(c: &Connection, value: &str) -> Result<String> {
     let normalize=config(c,"normalize_note_text")?.and_then(|v|v.as_bool()).unwrap_or(true);
@@ -250,5 +257,46 @@ impl Backend {
         let result=self.note_result(context,&note,nt)?;
         let single=SearchResult { notes:vec![result],next_cursor:None,scan_incomplete:false };Self::result_json(&single)?;
         Ok(WriteResult { note_id:id.to_string(),revision:single.notes.into_iter().next().ok_or_else(unsupported)?.revision })
+    }
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+
+    #[test]
+    fn config_bounds_distinguish_oversized_blobs_from_missing_typed_values() {
+        let c=Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE config(key TEXT PRIMARY KEY,usn INTEGER NOT NULL,val BLOB NOT NULL)").unwrap();
+        for limit in [1024,524288] {
+            let padded=format!("{}true"," ".repeat(limit-4));
+            c.execute("INSERT OR REPLACE INTO config VALUES('generated',4294967297,?1)",[padded.as_bytes()]).unwrap();
+            assert_eq!(config_bounded(&c,"generated",limit).unwrap(),Some(serde_json::json!(true)));
+            let oversized=format!(" {padded}");
+            c.execute("UPDATE config SET val=?1",[oversized.as_bytes()]).unwrap();
+            assert_eq!(config_bounded(&c,"generated",limit).unwrap_err().code,"result_too_large");
+            // C3: non-BLOB values still act as missing, even above the cap.
+            c.execute("UPDATE config SET val=?1",[&oversized]).unwrap();
+            assert_eq!(config_bounded(&c,"generated",limit).unwrap(),None);
+            assert_eq!(c.query_row("SELECT val FROM config",[],|r|r.get::<_,String>(0)).unwrap(),oversized);
+            c.execute("UPDATE config SET val=?1",[b"broken JSON".as_slice()]).unwrap();
+            assert_eq!(config_bounded(&c,"generated",limit).unwrap(),None);
+        }
+        assert_eq!(config(&c,"missing").unwrap(),None);
+    }
+
+    #[test]
+    fn config_usn_checks_storage_type_without_restricting_integer_range() {
+        let c=Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE config(key TEXT PRIMARY KEY,usn INTEGER NOT NULL,val BLOB NOT NULL)").unwrap();
+        c.execute("INSERT INTO config VALUES('generated',0,?1)",[b"true".as_slice()]).unwrap();
+        for usn in [i64::MIN,i64::MAX,4294967297] {
+            c.execute("UPDATE config SET usn=?1",[usn]).unwrap();
+            assert_eq!(config(&c,"generated").unwrap(),Some(serde_json::json!(true)));
+        }
+        for usn in [rusqlite::types::Value::Real(0.5),rusqlite::types::Value::Text("broken".into()),rusqlite::types::Value::Blob(vec![0])] {
+            c.execute("UPDATE config SET usn=?1",[usn]).unwrap();
+            assert_eq!(config(&c,"generated").unwrap_err().code,"unsupported_collection");
+        }
     }
 }
