@@ -887,6 +887,7 @@ mod tests {
         for sql in [
             "DROP INDEX idx_notetypes_name",
             "DROP INDEX idx_notetypes_name; CREATE INDEX idx_notetypes_name ON notetypes(name COLLATE BINARY)",
+            "DROP INDEX idx_notetypes_name; CREATE INDEX idx_notetypes_name ON notetypes(name COLLATE NOCASE)",
             "DROP INDEX idx_notetypes_name; CREATE INDEX idx_notetypes_name ON notetypes(name) WHERE id>0",
             "DROP INDEX idx_notetypes_name; CREATE INDEX idx_notetypes_name ON notetypes(lower(name))",
             "DROP INDEX idx_notetypes_name; CREATE INDEX idx_notetypes_name ON notetypes(name,id)",

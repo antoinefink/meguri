@@ -1040,7 +1040,7 @@ PUBLIC_ARTIFACTS = {
     'server/cloudflare/notices/gather.py':
         'b686cccb5b1f35786c413d1fa3926fd87ef2c6ae47cd431b6bddae10b63d1c06',
     'server/cloudflare/examples/fixtures.rs':
-        '4198002acc07879b0e43286006637169513db4e578ffd68fecd7f274e1f2f6c3',
+        '6a4d37385200e0af2d1bdf3bfeb194c30583b405ddbebf8e28b8fa2b23c84956',
     'server/cloudflare/distribution/template/wrangler-notices.txt':
         'cfc6c6bc95b8e8f23ba0d6d750205bb198319224da89bffa3b84958a9b95e616',
     'server/cloudflare/distribution/template/package-lock.json':
@@ -1629,7 +1629,7 @@ PUBLIC_ARTIFACTS = {
     "docs/plans/2026-12-18-1403-feat-mcp-collection-management-plan.md":
         "bba25d52c97e7841a37b0362618265afed61b59cd0b8a635d487a81f1ea1fa2f",
     "server/cloudflare/tests/oauth.mjs":
-        "7de9a92d6105c4b2e4ccc157e4427856ba5dad17611605c6e54bec1574811b1b",
+        "c1bdd867ef5ad171975cbec24af2bbf71ea4c606c5c5a1fcfd3d7b73130207bb",
     "server/web/src/consent.tsx":
         "023515b5fab9cd91db8a9ba8a483630a9910e2e40c8eac00a5ad4832fc78d09b",
     "docs/process/review-log/2026-12/18/mcp-collection-management.md":
@@ -1655,7 +1655,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/management/journal_tests.rs":
         "cd22e15f652c1c91407abaa3083eaf1dfb98efd81c1acbbb372e5f1a73ed881b",
     "server/src/collection/mcp/integrity.rs":
-        "2ed7ca0495512a3326b3f2558baabc536465018692ec3598e97dcd915ba5e739",
+        "340cff6415d66d766af1a6467ede808d12e1a176cf9ed34ba9ada84133365b73",
     "server/src/mcp_service/management.rs":
         "70eaf89d1143468f7a3f9ead9c82e7ad5d0bb232be23e20695a2781c7b3a0241",
     "server/src/collection/mcp/manual.rs":

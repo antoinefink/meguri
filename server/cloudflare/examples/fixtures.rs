@@ -6,6 +6,9 @@ fn fixture(path: &Path, variant: &str) -> Result<(), Box<dyn std::error::Error>>
     let c = Connection::open(path)?;
     meguri_sync_cloudflare::collection::unicase::register(&c)?;
     c.execute_batch(include_str!("../../src/collection/schema.sql"))?;
+    if variant == "oauth" {
+        return oauth_fixture(&c);
+    }
     c.execute(
         "INSERT INTO col VALUES(1,1800000000,0,1800000000000,18,0,0,0,'','','','','')",
         [],
@@ -98,6 +101,42 @@ fn fixture(path: &Path, variant: &str) -> Result<(), Box<dyn std::error::Error>>
     drop(c);
     Ok(())
 }
+// Node's SQLite binding cannot register Meguri's unicase collation. Generate
+// this collection here instead of changing its DDL to ASCII-only NOCASE: the
+// MCP inspections verify the actual index collation before using live names.
+fn oauth_fixture(c: &Connection) -> Result<(), Box<dyn std::error::Error>> {
+    use meguri_model::proto::{ProtoBlob, notetype::TemplateConfig};
+
+    c.execute_batch(
+        "INSERT INTO col VALUES(1,1700000000,1700000000000,1700000000000,18,0,0,0,'','','','','');
+        INSERT INTO decks VALUES(1,'Fixture deck',0,0,x'',x'0a020801');
+        INSERT INTO deck_config VALUES(1,'Fixture preset',0,0,x'');
+        INSERT INTO notetypes VALUES(10,'Fixture Straße type',0,0,x'');
+        INSERT INTO fields VALUES(10,0,'Front',x'');
+        INSERT INTO fields VALUES(10,1,'Back',x'');
+        INSERT INTO config VALUES('nextPos',0,0,x'31');
+        CREATE TABLE fixture_opaque(id INTEGER PRIMARY KEY,payload BLOB);
+        INSERT INTO fixture_opaque VALUES(9007199254740993,x'00ff0100');",
+    )?;
+    let mut template = TemplateConfig::default();
+    template.q_format = "{{Front}}".into();
+    template.a_format = "{{Back}}".into();
+    c.execute(
+        "INSERT INTO templates VALUES(10,0,'Fixture card',0,0,?1)",
+        [ProtoBlob::new(template).to_bytes().into_owned()],
+    )?;
+    // Fail fixture generation if its live-name lookup no longer exercises
+    // Unicode folding through the same declared index used by MCP validation.
+    let (collation, id): (String, i64) = c.query_row(
+        "SELECT coll,(SELECT id FROM notetypes INDEXED BY idx_notetypes_name
+            WHERE name='Fixture STRASSE type' COLLATE unicase)
+         FROM pragma_index_xinfo('idx_notetypes_name') WHERE key=1",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    assert_eq!((collation.as_str(), id), ("unicase", 10));
+    Ok(())
+}
 fn inspect_uncommitted(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     meguri_sync_cloudflare::collection::unicase::register(&c)?;
@@ -123,6 +162,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let directory = Path::new(&destination);
     for variant in [
         "base",
+        "oauth",
         "programs",
         "expression",
         "generated",
