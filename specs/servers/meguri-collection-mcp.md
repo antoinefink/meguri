@@ -1,7 +1,7 @@
 # Meguri Sync collection MCP
 
 Spec: servers/meguri-collection-mcp
-Requirements: Meguri Sync Collection MCP R1–R17, AE1–AE4
+Requirements: Meguri Sync Collection MCP R1–R17, AE1–AE4 and MCP collection management R1–R7, AE1–AE3
 Anki: none
 Scenarios: server/tests/mcp_protocol.rs, server/tests/mcp_oauth.rs, server/tests/mcp_collection.rs, server/tests/mcp_performance.rs (planned)
 
@@ -17,7 +17,7 @@ Use 12 global nonqueued MCP transport admission slots, acquired before reading t
 
 ## M2. Discovery, client identity, and authorization
 
-Serve public RFC 9728 protected resource metadata at `/.well-known/oauth-protected-resource/mcp`. Advertise the exact canonical resource, the single authorization issuer and both collection scopes. Use the configured HTTPS origin as the issuer and serve RFC 8414 issuer metadata at `/.well-known/oauth-authorization-server`. Publish `/oauth/authorize` and `/oauth/token` as absolute URLs. Advertise `response_types_supported: ["code"]`, `grant_types_supported: ["authorization_code", "refresh_token"]`, `code_challenge_methods_supported: ["S256"]`, `token_endpoint_auth_methods_supported: ["none"]`, `client_id_metadata_document_supported: true`, and `authorization_response_iss_parameter_supported: true`. [MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
+Serve public RFC 9728 protected resource metadata at `/.well-known/oauth-protected-resource/mcp`. Advertise the exact canonical resource, the single authorization issuer and supported collection scopes (M10). Use the configured HTTPS origin as the issuer and serve RFC 8414 issuer metadata at `/.well-known/oauth-authorization-server`. Publish `/oauth/authorize` and `/oauth/token` as absolute URLs. Advertise `response_types_supported: ["code"]`, `grant_types_supported: ["authorization_code", "refresh_token"]`, `code_challenge_methods_supported: ["S256"]`, `token_endpoint_auth_methods_supported: ["none"]`, `client_id_metadata_document_supported: true`, and `authorization_response_iss_parameter_supported: true`. [MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
 
 Missing and invalid credentials receive HTTP 401 with a Bearer challenge naming the protected resource metadata URL. A first connection challenge advertises `scope="collection:read collection:write"` so the consent page can offer both modes and default to read. Send `invalid_token` for invalid credentials. The read and write tools require `collection:read` and `collection:read collection:write`, respectively. Scope denial for a valid bearer defaults to HTTP 403 with `insufficient_scope`, the metadata pointer and the complete scope set required for the attempted operation. Claude requires this transport challenge for scope step-up. [OpenAI authentication](https://developers.openai.com/plugins/build/auth) [Claude authentication](https://claude.com/docs/connectors/building/authentication) [Claude scope step-up](https://claude.com/docs/connectors/building/lazy-authentication)
 
@@ -48,7 +48,7 @@ Browser grant revocation and invalidation on replay of a valid authorization cod
 
 ## M4. Tool shapes and results
 
-Expose the four collection tools below, the upload preparation tool in M8, and the download tool in M9. Inputs are JSON objects with the stated members. IDs are positive decimal strings in signed 64-bit range, preserving IDs past the exact JSON-number limit. Names, note contents and error details are data. Do not render HTML, fetch links or resources, or execute strings found in a collection. Attach read-only annotations to the read tools. Write tools identify their change in their descriptions. Publish per-tool OAuth `securitySchemes` with type `oauth2` and that tool's required scopes. Mirror the descriptor in `_meta.securitySchemes` for older clients. [OpenAI tool metadata](https://developers.openai.com/plugins/reference)
+Expose the four collection tools below, the upload preparation tool in M8, the download tool in M9 and implemented extensions under M10. Inputs are JSON objects with the stated members. Collection row IDs are positive decimal strings in signed 64-bit range, preserving IDs past the exact JSON-number limit. Names, note contents and error details are data. Do not render HTML, fetch links or resources, or execute strings found in a collection. Attach read-only annotations to the read tools. Write tools identify their change in their descriptions. Publish per-tool OAuth `securitySchemes` with type `oauth2` and that tool's required scopes. Mirror the descriptor in `_meta.securitySchemes` for older clients. [OpenAI tool metadata](https://developers.openai.com/plugins/reference)
 
 The `search_notes` input schema is a plain object without top-level `oneOf`, `anyOf`, `allOf` or `not`. Some hosts rewrite such a rule as a sentence ahead of the description, where it reads as if `note_id` were required. The description states that `note_id` is used alone, and argument validation keeps rejecting `note_id` beside any other member.
 
@@ -184,3 +184,82 @@ stage, root and reservations through streaming/cancellation cleanup. Return
 private no-store headers. Preserve the full committed SQLite database, including
 WAL commits and opaque values, excluding uncommitted changes, media files and
 server account metadata. Native sync behavior stays unchanged.
+
+## M10. Collection management and access
+
+Deliver M10–M14 progressively. Keep the six M4, M8 and M9 tools compatible. List only working tools and supported modes. An unavailable tool is unknown to dispatch. The native server and Worker share names, schemas, scope checks, domain outcomes and limits for each supported mode. Explicitly omit modes a runtime cannot provide, including direct attachment imports on the Worker. Never accept arbitrary database queries, scripts, filesystem paths or callback URLs as collection operations.
+
+`get_capabilities` takes an empty object. Report the available tools, modes, required scopes and limits for this runtime. Include granted scopes where known. Discovery describes possibilities and grants no access. Keep M1 caching and M4 mirrored security metadata. Use plain object schemas, reject duplicate and unknown members before performing work, validate each mode and mark possible destructive effects even on a mixed-mode tool.
+
+| W10 choice | Required scopes | Additional access |
+|---|---|---|
+| `read` | `collection:read` | M11 reads of data already covered by M9 |
+| `read_write` | Add `collection:write` | Existing M6 and M8 only |
+| `manage` | Add both `collection:write` and `collection:manage` to read | M12–M14, including media access and operation history |
+
+When management is available, add the third scope to both M2 metadata documents. For a management call challenge for all three scopes, including M2's hosted step-up response. Keep read as the default. Reject incomplete combinations and approvals beyond the request. Preserve the approved set across pending requests, code exchange, grants, access tokens and refresh. Existing write records, including records predating management, never confer management. Require fresh W10 consent to expand access. M3 applies to every call, queued task, result and file release.
+
+An operator may register additional clients under M2's reviewed exact identity and callback policy. Reject collisions with built-in identities, wildcard callbacks and registrations from MCP arguments. Unattended review, media and backup operations require separate explicit domain permissions before enablement. Enforce these also through indirect actions such as apply, export and undo.
+
+## M11. Bounded collection reads
+
+Apply M4–M5 size, identity, queue and publication checks. Page lists with `limit` (default 20, maximum 50), `cursor` and nullable `next_cursor`. Use deterministic ordering with an ID or unique name tie-breaker. Bind continuation to the account, publication, tool, filters and order. Bound examined rows, bytes and time even for sparse matches. Continue after the last examined candidate without skipping an unreturned match. Mark a work-limited page `scan_incomplete` and supply a progressing cursor. Refuse an oversized single record. Never present incomplete totals as exact. For mutable objects return a `revision` covering identity and all persisted state relevant to the action, including dependent layouts. Use M5 equality rules. Every descriptor specifies the supported filters, output and caps.
+
+| Tool | Selection and result |
+|---|---|
+| `search_cards` | Page individual cards including siblings by card ID. Support note, home deck, current deck, template, note type, literal field text, tag, state, flag, due range, interval and lapse filters as advertised. Combine supplied filters by AND. Include descendants only when requested. |
+| `get_cards` | Resolve distinct `card_ids` in request order. Return each card's `card_id`, `note_id`, template ordinal, current and home deck IDs, flag, queue, due value with unit, interval, repetitions, lapses, memory state when present and revision. Identify missing IDs. |
+| `get_card_history`, `get_review_history` | Page review events newest first for one card or a filtered range. Preserve manual versus graded events, time, rating, elapsed time and intervals per `sched/revlog`. |
+| `get_deck_tree`, `get_deck` | Return parent relationships, full names, kind and counts, or one `deck_id` with description, preset and filtered definition where applicable. Distinguish stored card counts from scheduler-limited study counts. |
+| `get_note_type` | Resolve `note_type_id` to kind, ordered fields, sort field, ordered templates with front, back and options, shared styling and usage counts. Return template text as inert data. |
+| `list_tags` | Page canonical tag names, hierarchy and note counts. |
+| `get_collection_stats`, `get_due_forecast`, `get_study_activity` | Summarize collection or deck counts and retention, due buckets or historical activity. Identify range, deck scope, day boundary and units. Follow `stats/counting-rules`, `stats/day-buckets` and `sched/day-clock`. |
+| `get_deck_options`, `list_presets`, `get_scheduling_preferences` | Report effective deck values with sources, preset settings with usage, or collection scheduling settings per `sched/deck-options`. |
+| `validate_notes`, `find_duplicates` | Check bounded proposals against live types, decks, fields, duplicate rules and card generation without allocating IDs. Page duplicate groups for the chosen field and scope. |
+| `validate_note_type`, `render_cards` | Validate a draft against field and template rules or expand templates on selected cards or sample notes. Return issues, generated front and back text, styling and media references. Never execute embedded content. |
+| `analyze_fsrs` | Inspect preset parameters, estimate workload or propose fitted parameters from eligible history per `sched/optimizer`. Report exclusions and insufficient data. A proposal leaves scheduling unchanged. |
+| `export_notes`, `check_collection`, `get_sync_status` | Export paged structured notes, report integrity findings without repair, or report committed server sync state. Do not infer unsent device edits or expose account, credential or storage internals. |
+
+An advanced expression uses a separate advertised input following `search/grammar` for notes and cards. Preserve M5 literal `query` and exact lookup. Compact projections may omit content while retaining identities and revisions. A reusable selection binds the grant, publication, expression, matching identities and revisions. Refuse a stale selection before mutation. Never turn a truncated search page into an implicit whole-collection action.
+
+## M12. Safe changes and receipts
+
+Use typed domain actions with explicit targets or a bounded frozen selection. Updates and deletes require `revision` per target or an equivalent `expected_revision` covering the set. Reject duplicates, missing targets, incompatible modes and stale dependencies before effects. State batch caps in discovery. Validate the entire batch and commit atomically, preserving input order in results. Return IDs, changed and unchanged counts, generated IDs where applicable and committed revisions. No-op changes leave collection stamps alone.
+
+- `preview_changes` takes a supported change and its typed arguments. Resolve targets against a committed snapshot and return the exact changes, affected counts including secondary losses, conflicts, shared preset impact, backup and full-sync requirements, an opaque `plan_id` and `expires_at` at most ten minutes ahead. A preview never changes collection data.
+- `apply_changes` accepts that plan ID and a `request_id`. Bind the plan to the grant, account, data epoch, publication, normalized arguments and exact affected state. Recheck under the writer. Refuse an expired or changed plan even if counts are identical. Require preview for destructive, structural or bulk changes. Calling a named action directly cannot bypass this requirement. In these cases the action without a plan prepares a preview. Distinguish preview from committed results explicitly.
+- Require a caller-generated `request_id` for every new commit. Within the advertised retry window bind it to the grant, publication and canonical action including targets. Concurrent or repeated identical requests yield the same `operation_id` and outcome, including after a lost response. Reject reuse with different input. Authorize before replay. Make the receipt recoverable across restart with the commit, outside the transferable database. Never reapply an ambiguous write. Bound retention and admission.
+- `get_operation` and `list_operations` expose only the calling grant's status, progress and effects. `undo_operation` previews and applies a compensating change only for supported operations whose post-state still matches. Preserve later unrelated writes. Refuse unsafe undo and report whether recovery requires a backup.
+
+Follow `sync/server-collection` C3–C7 and `sync/server-lifecycle` L4. Use server stamps, explicit graves for every removed sync object and one durable publication per effective batch. Preserve unknown data and unaffected scheduling. Stage expensive work away from the publication barrier. Recheck authority, revisions and publication before commit. Respect native writers and M4 busy semantics. Store no MCP bookkeeping in transferred collections. A failed operation cannot publish a partial collection.
+
+Before destructive changes retain the required safety point. Classify structural effects per `notetypes/schema-changes` G2–G3. Require an explicit full-sync decision and retained recoverable prior state for structural changes. Use `sync/meguri-provider` MP4, MP6 and MP7 safeguards for changed baselines and unsent device work. Never silently replace a device collection or present a structural rewrite as incremental. Withhold an action when its required recovery path is unavailable.
+
+## M13. Management actions
+
+All mutations below use M12. Each mode exposes its own required inputs and reports affected identities.
+
+| Tool | Behavior |
+|---|---|
+| `create_notes`, `edit_notes`, `delete_notes` | Apply M6 per item, or remove each note with every sibling, checking the sibling set as in W12. Preserve review history. |
+| `find_and_replace`, `merge_notes`, `change_note_type` | Use bounded field replacement per `browser/find-replace`. For merge require a survivor and field, tag and card choices. For conversion require field and template mappings per `notetypes/change-notetype`. Report discarded values and scheduling losses. |
+| `move_cards`, `set_card_flags`, `set_card_state` | Change home deck, set or clear a flag, suspend, unsuspend, bury or unbury per `browser/bulk-actions` and `sched/manual-ops`. Keep unrelated siblings unchanged. |
+| `set_due_date`, `forget_cards`, `reposition_cards` | Use `sched/set-due-date` and `sched/manual-ops` including required log rows. Reposition only new cards and preview displaced positions. |
+| `generate_cards`, `manage_empty_cards` | Generate missing required ordinals per `notes/card-generation`. Scan or recheck and remove obsolete cards per `notes/empty-cards`. Never insert arbitrary card rows. |
+| `create_deck`, `update_deck`, `move_decks`, `delete_decks` | Create, rename, describe, reparent or delete per `decks/decks` D5–D9. Account for descendants, default deck, cards returning home and notes losing their last card. |
+| `manage_filtered_deck`, `manage_tags` | Create, update, rebuild or empty a filtered deck per `decks/filtered-study`. Apply, remove, rename, move, merge, delete or clear unused tags per `tags/tags`. |
+| `create_note_type`, `update_note_type`, `delete_note_type` | Create or clone a type, save named field, template, order, options and CSS changes or remove the type per `notetypes/draft-save` and `notetypes/structure-changes`. Preserve retained identities and show generation and loss counts. |
+| `update_deck_options`, `manage_presets`, `update_scheduling_preferences` | Apply validated typed settings per `sched/deck-options` and `decks/deck-presets`. Distinguish today, deck and shared limits. Support preset creation, cloning, editing, assignment and removal. List every affected deck before a shared change. |
+
+## M14. Media, study and transfers
+
+Require management access for these tools and M12 for their changes. Use M8–M9 style bounded, expiring, grant-bound transfers for file bytes. Never expose a general download endpoint, reusable account secret or remote fetch primitive.
+
+- `list_media`, `get_media`, `manage_media` page inventory and references, retrieve one asset, store or replace staged bytes, check missing or unused files and remove unreferenced assets under `media/media-files` and `media/media-journal`. Recheck references at deletion. `edit_image_occlusion` creates or edits masks and generated cards per `render/image-occlusion-format`.
+- `review_session` starts a graded or practice session, advances, reveals, answers, undoes the last eligible answer or ends. Bind the session to grant and publication. Check the exact current card and scheduling revision with every grade. Follow `sched/review-session` and `sched/answering` with one durable answer per request. Practice leaves scheduling, history and collection stamps untouched.
+- `import_notes` accepts structured rows or bounded CSV with explicit field mappings and duplicate policy. `import_deck` and `export_deck` follow `package/apkg-import` and `package/apkg-export` with explicit media and scheduling choices. Validate package limits before publishing.
+- `manage_backups` lists or creates account safety points under `sync/server-lifecycle` L9. Keep restore in the separately authenticated W11 recovery flow.
+
+## M15. Extension acceptance
+
+Use synthetic collections and disposable accounts. Exercise each advertised mode through discovery and dispatch on each supporting runtime. Cover both protocol versions, accurate schemas, malformed input, unsupported modes, IDs beyond JSON integer precision, bounded sparse paging, sibling and filtered deck cases, and agreement with native domain results. Test legacy tokens and refresh, denied upgrades, other grants, stale plans, expired handles, equal-count target swaps, contention, revocation, rollback, disconnect and replay after restart. Read committed changes back through independent native sync, including deletes. Verify recovery and concurrent offline edits before enabling structural changes. Repeat M7 hosted discovery checks on release. Keep private arguments, results and handles out of diagnostics.

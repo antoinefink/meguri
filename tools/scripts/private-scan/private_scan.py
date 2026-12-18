@@ -1626,11 +1626,13 @@ PUBLIC_ARTIFACTS = {
         "b57b679c7c2ad0b0a60fbbb7f849125fe8f1f52b24e0ace28c9391bd8234a9f2",
     "docs/process/review-log/2026-11/26/browse-two-layouts-20261126.md":
         "c4938ac87a6802feb0814fffe3ebc92d1d35a970b949de59778bbcab9bdf3ee2",
+    "docs/plans/2026-12-18-1403-feat-mcp-collection-management-plan.md":
+        "bba25d52c97e7841a37b0362618265afed61b59cd0b8a635d487a81f1ea1fa2f",
     "specs/servers/meguri-sync-web.md":
-        "a3f3a7f7e74eff0d37295a6a045eebb72ad2ba514cc94b2b9b0be9aeee1a77bb",
+        "089ec5f94a790e4c8c3c891f9557fcb9b3524e3f333d21af1952cd0157efa60c",
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     "specs/servers/meguri-collection-mcp.md":
-        "eb25747d1e1cb4b4986a595d482bd07a9eddf08077c604d064c415dd2bbe8c0d",
+        "aca17e4a0931301dfbf731799a8d2ddae1e41ca2fb8ea39be4aac100aa50821b",
     "docs/plans/2026-11-22-1323-feat-mcp-note-attachments-plan.md":
         "81191321d7af0a18c682b5bff490ea26beea3ccfa4ce1ad28b53f38dcc5f1adb",
     "specs/conformance/meguri-sync-server.md":
