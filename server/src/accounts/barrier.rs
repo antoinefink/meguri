@@ -307,6 +307,7 @@ impl Service {
     }
 }
 pub(crate) fn check_native_generation(c: &Connection, a: &NativeAuthority) -> Result<()> {
+    crate::collection::mcp::management::journal::check_metadata(c,&a.id)?;
     read_account(c, &a.id)?
         .filter(|r| r.usable() && r.generation == a.generation)
         .ok_or(Error::new("authentication_failed"))?;

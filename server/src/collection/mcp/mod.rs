@@ -28,9 +28,17 @@ pub(crate) use search_cache::SearchCache;
 pub(crate) use search_index::SearchIndex;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use search_cache::BuildBoundary;
-mod tokens;
+pub(crate) mod tokens;
 mod write;
 mod generation;
+#[cfg(meguri_native_server)]
+mod batch;
+#[cfg(meguri_native_server)]
+mod organization;
+#[cfg(meguri_native_server)]
+mod authoring;
+#[cfg(meguri_native_server)]
+pub(crate) mod management;
 #[cfg(all(test, not(target_arch = "wasm32")))] mod tests;
 
 pub use input::{CatalogInput, CatalogKind, CreateInput, EditInput, Fields, SearchInput, SearchOrder};
@@ -130,7 +138,7 @@ impl Backend {
         if bytes.len() > MAX_RESULT_BYTES { return Err(too_large()); }
         Ok(bytes)
     }
-    fn transaction<A: Authority, T>(&self, path: &Path, authority: &A, write: bool,
+    pub(crate) fn transaction<A: Authority, T>(&self, path: &Path, authority: &A, write: bool,
         f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         self.transaction_with_hook(path, authority, write, f, None)
     }

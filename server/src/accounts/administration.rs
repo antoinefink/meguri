@@ -59,7 +59,7 @@ impl Service {
         self.metadata.files(move |root| {
             let _publication = (gate, guard);
             let c = crate::storage::open(root.database(), false)?;
-            crate::storage::reset::admitted_epoch(&c, &id)?;
+            { crate::collection::mcp::management::journal::check_metadata(&c,&id)?; crate::storage::reset::admitted_epoch(&c,&id) }?;
             let media_bytes = crate::media::index::storage_bytes(&c, &id)?;
             drop(c);
             crate::storage::collection::storage(root, &id, media_bytes)

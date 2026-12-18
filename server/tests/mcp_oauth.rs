@@ -539,7 +539,7 @@ async fn mounted_mcp_uses_real_oauth_collection_and_preserves_native_and_browser
     assert_eq!(list.headers()["x-frame-options"],"DENY");
     assert_eq!(list.headers()["x-content-type-options"],"nosniff");
     assert_eq!(list.headers()["cache-control"],"no-store");
-    assert_eq!(list.json::<Value>().await.unwrap()["result"]["tools"].as_array().unwrap().len(),6);
+    assert_eq!(list.json::<Value>().await.unwrap()["result"]["tools"].as_array().unwrap().len(),meguri_sync_server::mcp_transport::descriptors::descriptors().len());
     for (tool,args) in [("list_decks_and_note_types",json!({})),("search_notes",json!({"note_id":"1"}))] {
         let r=mcp_request(&h,&c,access,"tools/call",json!({"name":tool,"arguments":args})).send().await.unwrap();
         assert_eq!(r.status(),200);

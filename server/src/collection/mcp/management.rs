@@ -1,0 +1,331 @@
+// SPDX-License-Identifier: MIT
+//! Native M12 registry and deterministic domain dispatch. No OAuth or filesystem
+//! selectors are accepted here. The adapter owns authority and snapshot staging.
+use super::*;
+use serde_json::{Value, json};
+use std::cell::{Cell, RefCell};
+
+pub(crate) mod images;
+pub(crate) mod journal;
+#[cfg(test)] mod tests;
+
+pub(crate) const PLAN_SECONDS: i64 = 600;
+pub(crate) const RETRY_SECONDS: i64 = 86_400;
+pub(crate) const MAX_SNAPSHOT_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_CHANGES: usize = 2000;
+pub(crate) const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+
+pub(crate) fn domains() -> Vec<(&'static str, &'static str, Value)> {
+    let mut out = super::batch::descriptors();
+    out.extend(super::organization::descriptors());
+    out.extend(super::authoring::descriptors());
+    // Registry collisions are a source integration error; never choose one.
+    let mut names = std::collections::BTreeSet::new();
+    assert!(out.iter().all(|(name,_,schema)| names.insert(*name) && schema["type"] == "object"));
+    out.into_iter().filter_map(|(name,description,schema)| {
+        if gated_name(name) {None} else {safe_schema(&schema).map(|schema|(name,description,schema))}
+    }).collect()
+}
+// No advertised or cached destructive mode is admitted until the independent
+// M12 account safety-point/restore implementation is available.
+fn gated_name(name:&str)->bool {
+    name.split('_').any(|part|matches!(part,"delete"|"merge"|"forget"))
+}
+fn gated_mode(value:&Value)->bool {value.as_str().is_some_and(|s|gated_name(s) || s=="remove")}
+fn safe_schema(schema:&Value)->Option<Value> {
+    let mut s=schema.clone();
+    if s.get("const").is_some_and(gated_mode) {return None;}
+    if let Some(values)=s.get_mut("enum").and_then(Value::as_array_mut) {
+        values.retain(|v|!gated_mode(v));if values.is_empty() {return None;}
+    }
+    for key in ["oneOf","anyOf"] {
+        if let Some(values)=s.get_mut(key).and_then(Value::as_array_mut) {
+            *values=values.iter().filter_map(safe_schema).collect();
+            if values.is_empty() {return None;}
+        }
+    }
+    if let Some(properties)=s.get_mut("properties").and_then(Value::as_object_mut) {
+        for (key,value) in properties.iter_mut() {
+            let _=key;*value=safe_schema(value)?;
+        }
+    }
+    if let Some(items)=s.get_mut("items") {*items=safe_schema(items)?;}
+    Some(s)
+}
+fn unsafe_mode(args:&Value)->bool {
+    match args {
+        Value::Object(map)=>map.iter().any(|(key,value)|
+            (matches!(key.as_str(),"mode"|"action"|"operation"|"kind"|"op") && gated_mode(value)) || unsafe_mode(value)),
+        Value::Array(values)=>values.iter().any(unsafe_mode),_=>false,
+    }
+}
+fn revision_schema()->Value {handle()}
+/// Authorization always uses Manage; busy classification follows parsed mode.
+pub(crate) fn writes(name:&str)->bool {name=="apply_changes"}
+fn object(properties: Value, required: &[&str]) -> Value {
+    json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
+}
+fn handle() -> Value { json!({"type":"string","minLength":43,"maxLength":43,"pattern":"^[A-Za-z0-9_-]{43}$"}) }
+pub(crate) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
+    let mut out = vec![
+        ("preview_changes", "Preview one typed action on a committed snapshot. Never commits collection changes. The frozen plan expires within ten minutes; inspect exact losses and affected identities before apply_changes.", object(json!({"action":{"type":"string","enum":domains().iter().map(|d|d.0).collect::<Vec<_>>()},"arguments":{"type":"object","additionalProperties":true},"expected_revision":revision_schema()}), &["action","arguments"])),
+        ("apply_changes", "Commit an unchanged, unexpired preview atomically. Use a unique caller request_id; identical retries recover the same durable receipt for 24 hours. Stale dependencies refuse the whole plan. Structural full-sync operations are withheld.", object(json!({"plan_id":handle(),"request_id":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9._:-]+$"}}), &["plan_id","request_id"])),
+        ("get_operation", "Read only this grant's durable operation receipt, including indeterminate crash recovery status. Never retries an ambiguous write.", object(json!({"operation_id":handle()}), &["operation_id"])),
+        ("list_operations", "Page only this grant's receipts in creation order, with an opaque publication-bound cursor. Terminal receipts expire after 24 hours; unresolved intents retain their write fence.", object(json!({"limit":{"type":"integer","minimum":1,"maximum":50},"cursor":{"type":"string","maxLength":4096}}), &[])),
+        ("undo_operation", "Prepare a compensating preview for an eligible operation within ten minutes. Supports existing note field/tag and card flag/home-deck changes only, with exact post-state and dependency checks. Preserves unrelated later rows. Apply the returned plan with apply_changes. Other changes require backup recovery.", object(json!({"operation_id":handle()}), &["operation_id"])),
+    ];
+    out[0].2["oneOf"]=json!(domains().into_iter().map(|(name,_,schema)|object(json!({"action":{"const":name},"arguments":schema,"expected_revision":revision_schema()}), &["action","arguments"])).collect::<Vec<_>>());
+    out.extend(domains().into_iter().map(|(name,description,mut schema)| {
+        add_revision(&mut schema);
+        let required=schema.as_object_mut().expect("typed domain object").entry("required").or_insert_with(||json!([]));
+        required.as_array_mut().expect("typed required array").push(json!("expected_revision"));
+        (name,description,schema)
+    }));
+    out
+}
+fn add_revision(schema:&mut Value) {
+    schema["properties"]["expected_revision"]=revision_schema();
+    if let Some(max)=schema["maxProperties"].as_u64() {schema["maxProperties"]=json!(max+1);}
+    for key in ["oneOf","anyOf","allOf"] {
+        if let Some(branches)=schema.get_mut(key).and_then(Value::as_array_mut) {
+            for branch in branches {add_revision(branch);}
+        }
+    }
+}
+pub(crate) fn known(name: &str) -> bool { descriptors().iter().any(|d|d.0 == name) }
+
+/// The wire's duplicate-preserving parser runs before this Value-based check.
+/// Domain executors also deserialize typed arguments inside their transaction.
+pub(crate) fn validate(name: &str, args: &Value) -> Result<()> {
+    input::bounded_input(args)?;
+    if unsafe_mode(args) {return Err(invalid());}
+    let schema = descriptors().into_iter().find(|d| d.0 == name).ok_or_else(invalid)?.2;
+    if !matches_schema(&schema,args,0) { return Err(invalid()); }
+    if name == "preview_changes" {
+        let domain = domains().into_iter().find(|d| Some(d.0)==args["action"].as_str()).ok_or_else(invalid)?;
+        if !matches_schema(&domain.2,&args["arguments"],0) { return Err(invalid()); }
+    }
+    Ok(())
+}
+fn matches_schema(s: &Value, v: &Value, depth: usize) -> bool {
+    if depth > 16 || v.is_null() || s == &Value::Bool(false) { return false; }
+    if s == &Value::Bool(true) { return match v {Value::Object(m)=>m.values().all(|v|matches_schema(s,v,depth+1)),Value::Array(a)=>a.iter().all(|v|matches_schema(s,v,depth+1)),_=>true}; }
+    if let Some(options)=s.get("anyOf").and_then(Value::as_array) {
+        if !options.iter().any(|s|matches_schema(s,v,depth+1)) { return false; }
+    }
+    if let Some(options)=s.get("oneOf").and_then(Value::as_array) {
+        if options.iter().filter(|s|matches_schema(s,v,depth+1)).count()!=1 { return false; }
+    }
+    if let Some(options)=s.get("allOf").and_then(Value::as_array) {
+        if !options.iter().all(|s|matches_schema(s,v,depth+1)) { return false; }
+    }
+    if s.get("const").is_some_and(|x|x!=v) || s.get("enum").and_then(Value::as_array).is_some_and(|xs|!xs.contains(v)) { return false; }
+    if let Some(t)=s["type"].as_str() {
+        if !match t { "object"=>v.is_object(),"array"=>v.is_array(),"string"=>v.is_string(),"integer"=>v.as_i64().is_some() || v.as_u64().is_some(),"number"=>v.is_number(),"boolean"=>v.is_boolean(),_=>false } { return false; }
+    }
+    let bounds=|n:usize,min:&str,max:&str| s[min].as_u64().is_none_or(|m|n as u64>=m) && s[max].as_u64().is_none_or(|m|n as u64<=m);
+    match v {
+        Value::Object(map) => {
+            if !bounds(map.len(),"minProperties","maxProperties") || s["required"].as_array().is_some_and(|r|r.iter().any(|k|k.as_str().is_none_or(|k|!map.contains_key(k)))) {return false;}
+            for (key,value) in map {
+                if let Some(names)=s.get("propertyNames") { if !matches_schema(names,&json!(key),depth+1) {return false;} }
+                let allow=Value::Bool(true);
+                let sub=s["properties"].get(key).or_else(||s.get("additionalProperties")).unwrap_or(&allow);
+                if !matches_schema(sub,value,depth+1) {return false;}
+            }
+            if let Some(deps)=s["dependentRequired"].as_object() { for (key,req) in deps { if map.contains_key(key) && req.as_array().is_none_or(|r|r.iter().any(|k|k.as_str().is_none_or(|k|!map.contains_key(k)))) {return false;} } }
+        }
+        Value::Array(xs) => {
+            if !bounds(xs.len(),"minItems","maxItems") || xs.iter().any(|x|!matches_schema(s.get("items").unwrap_or(&Value::Bool(true)),x,depth+1)) {return false;}
+            if s["uniqueItems"] == true && xs.iter().enumerate().any(|(i,x)|xs[..i].contains(x)) {return false;}
+        }
+        Value::String(x) => {
+            if !bounds(x.chars().count(),"minLength","maxLength") {return false;}
+            if let Some(pattern)=s["pattern"].as_str() { if regex::Regex::new(pattern).map_or(true,|p|!p.is_match(x)) {return false;} }
+        }
+        Value::Number(x) => { let n=x.as_f64().unwrap_or(f64::NAN); if s["minimum"].as_f64().is_some_and(|m|n<m) || s["maximum"].as_f64().is_some_and(|m|n>m) {return false;} }
+        _ => {}
+    }
+    true
+}
+
+pub(crate) fn execute_domain(backend: &Backend, c: &Connection, ctx: &Context, name: &str, args: &Value, runtime: &impl WriteRuntime) -> Result<Value> {
+    let schema=domains().into_iter().find(|d|d.0==name).ok_or_else(invalid)?.2;
+    if unsafe_mode(args) || !matches_schema(&schema,args,0) {return Err(invalid());}
+    if super::batch::descriptors().iter().any(|d|d.0==name) {super::batch::execute(backend,c,ctx,name,args,runtime)}
+    else if super::organization::descriptors().iter().any(|d|d.0==name) {super::organization::execute(backend,c,ctx,name,args,runtime)}
+    else if super::authoring::descriptors().iter().any(|d|d.0==name) {super::authoring::execute(backend,c,ctx,name,args,runtime)}
+    else {Err(invalid())}
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Tape { pub now: i64, pub random: Vec<u64>, pub positions: Vec<(u32,u32)> }
+pub(crate) struct Recording<'a,R> { source: &'a R, tape: RefCell<Tape> }
+impl<'a,R:WriteRuntime> Recording<'a,R> {
+    pub fn new(source:&'a R)->Result<Self> {Ok(Self {source,tape:RefCell::new(Tape {now:source.now_millis()?,random:vec![],positions:vec![]})})}
+    pub fn finish(self)->Tape {self.tape.into_inner()}
+}
+impl<R:WriteRuntime> WriteRuntime for Recording<'_,R> {
+    fn now_millis(&self)->Result<i64> {Ok(self.tape.borrow().now)}
+    fn guid_random_u64(&self)->Result<u64> {let mut t=self.tape.borrow_mut();if t.random.len()>=MAX_CHANGES {return Err(too_large());}let n=self.source.guid_random_u64()?;t.random.push(n);Ok(n)}
+    fn random_position(&self,counter:u32)->Result<u32> {let mut t=self.tape.borrow_mut();if t.positions.len()>=MAX_CHANGES {return Err(too_large());}let n=self.source.random_position(counter)?;t.positions.push((counter,n));Ok(n)}
+}
+pub(crate) struct Replay<'a> { tape:&'a Tape, random:Cell<usize>, positions:Cell<usize> }
+impl<'a> Replay<'a> {
+    pub fn new(tape:&'a Tape)->Self {Self {tape,random:Cell::new(0),positions:Cell::new(0)}}
+    pub fn complete(&self)->Result<()> {if self.random.get()==self.tape.random.len() && self.positions.get()==self.tape.positions.len() {Ok(())} else {Err(conflict())}}
+}
+impl WriteRuntime for Replay<'_> {
+    fn now_millis(&self)->Result<i64> {Ok(self.tape.now)}
+    fn guid_random_u64(&self)->Result<u64> {let i=self.random.get();let n=*self.tape.random.get(i).ok_or_else(conflict)?;self.random.set(i+1);Ok(n)}
+    fn random_position(&self,counter:u32)->Result<u32> {let i=self.positions.get();let (p,n)=*self.tape.positions.get(i).ok_or_else(conflict)?;if p!=counter {return Err(conflict());}self.positions.set(i+1);Ok(n)}
+}
+
+pub(crate) fn expected_revision(_backend:&Backend,c:&Connection,ctx:&Context)->Result<String> {
+    let stamp:(i64,i64,i64)=c.query_row("SELECT mod,usn,scm FROM col WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(sql_error)?;
+    // Durable plans must survive the service's intentional note-token key rotation.
+    tokens::shape(&(ctx,stamp))
+}
+pub(crate) fn expires_at(seconds:i64)->Result<String> {
+    time::OffsetDateTime::from_unix_timestamp(seconds).map_err(|_|unsupported())?.format(&time::format_description::well_known::Rfc3339).map_err(|_|unsupported())
+}
+
+pub(crate) fn dependencies(image:&images::Image)->Result<String> {
+    tokens::shape(&image.tables.iter().filter(|t|!matches!(t.layout.table.as_str(),"notes"|"cards"|"col"|"revlog"|"graves")).collect::<Vec<_>>())
+}
+/// Runs exclusively on the private staged snapshot. The exact executor and its
+/// captured runtime are reused under the live SQLite writer by apply().
+pub(crate) fn prepare(backend:&Backend,c:&Connection,binding:journal::Binding,action:String,arguments:Value,undo:Option<Vec<images::Change>>,runtime:&impl WriteRuntime)->Result<journal::Plan> {
+    prepare_using(backend,c,binding,action,arguments,undo,runtime,execute_domain)
+}
+fn prepare_using<R:WriteRuntime>(backend:&Backend,c:&Connection,binding:journal::Binding,action:String,arguments:Value,undo:Option<Vec<images::Change>>,runtime:&R,execute:impl FnOnce(&Backend,&Connection,&Context,&str,&Value,&Recording<'_,R>)->Result<Value>)->Result<journal::Plan> {
+    let _work=WorkBudget::install(c);
+    let before=images::capture(c)?;
+    let dependencies=dependencies(&before)?;
+    let expected_revision=expected_revision(backend,c,&binding.context)?;
+    let runtime=Recording::new(runtime)?;
+    c.execute_batch("BEGIN IMMEDIATE").map_err(sql_error)?;
+    let result=(|| {
+        let result=if let Some(changes)=&undo {images::compensate(c,changes,runtime.now_millis()?)}
+            else {execute(backend,c,&binding.context,&action,&arguments,&runtime)}?;
+        validate_result(&result)?;
+        let after=images::capture(c)?;
+        let changes=images::diff(&before,&after)?;
+        let post_revision=expected_revision_fn(backend,c,&binding.context)?;
+        if changes.is_empty() != (result["changed"].as_u64()==Some(0)) {return Err(unsupported());}
+        if !changes.is_empty() && post_revision==expected_revision {return Err(unsupported());}
+        Ok((result,changes,post_revision))
+    })();
+    // Roll back even a failed executor; never use its snapshot again on error.
+    c.execute_batch("ROLLBACK").map_err(sql_error)?;
+    let (result,changes,post_revision)=result?;
+    let expires=crate::accounts::now()+PLAN_SECONDS;
+    let plan=journal::Plan {binding,action,arguments,expected_revision,post_revision,tape:runtime.finish(),changes,result,expires,dependencies,undo};
+    plan.preview(&"p".repeat(43))?;
+    Ok(plan)
+}
+fn expected_revision_fn(backend:&Backend,c:&Connection,ctx:&Context)->Result<String> {expected_revision(backend,c,ctx)}
+pub(crate) fn safe_changes(changes:&[images::Change])->bool {
+    !images::structural(changes) && changes.iter().all(|c|c.after.is_some())
+}
+fn validate_result(result:&Value)->Result<()> {
+    Backend::result_json(result)?;
+    if !result.is_object() || result["changed"].as_u64().is_none() || result["unchanged"].as_u64().is_none()
+        || !(result["affected"].is_array() || result["affected"].is_object()) || !result["counts"].is_object()
+        || !result["losses"].is_array() || !(result["readback"].is_object() || result["readback"].is_array()) {return Err(unsupported());}
+    Ok(())
+}
+impl Backend {
+    pub(crate) fn apply_management<A:Authority>(&self,path:&Path,a:&A,journal:&journal::Journal,b:&journal::Binding,id:&str,request:&str)->Result<Value> {
+        self.apply_management_using(path,a,journal,b,id,request,execute_domain)
+    }
+    fn apply_management_using<A:Authority>(&self,path:&Path,a:&A,journal:&journal::Journal,b:&journal::Binding,id:&str,request:&str,execute:impl FnOnce(&Backend,&Connection,&Context,&str,&Value,&Replay<'_>)->Result<Value>)->Result<Value> {
+        // Authorize and recover an exact request before checking consumption,
+        // expiry, a native writer, or attempting BEGIN IMMEDIATE. Receipt reads
+        // must never falsely certify write_committed=false for a past commit.
+        let guard=a.admit(false)?;
+        if let Some(mut op)=journal.replay(b,request)? {
+            if op.plan_id!=id {return Err(conflict());}
+            if op.status=="prepared" {
+                self.transaction(path,a,false,|c|reconcile(self,c,journal,&mut op))
+                    .map_err(uncertain_error)?;
+            }
+            a.recheck(&guard)?;
+            return op.receipt();
+        }
+        drop(guard);
+        let mut operation=None;
+        let result=self.transaction(path,a,true,|c| {
+            let _work=WorkBudget::install(c);
+            reconcile_account(self,c,journal,&b.context)?;
+            let plan=journal.plan(b,id)?;
+            if plan.binding!=*b || plan.expires<=crate::accounts::now() || !safe_changes(&plan.changes) {return Err(conflict());}
+            if expected_revision(self,c,&b.context)?!=plan.expected_revision {return Err(conflict());}
+            images::check(c,&plan.changes,false)?;
+            let mut op=journal.prepare(b,id,request,plan)?;
+            // From this point every error keeps a durable fence. In particular
+            // a COMMIT error must not claim that a write certainly did not commit.
+            operation=Some(op.clone());
+            let replay=Replay::new(&op.plan.tape);
+            let effects=if let Some(changes)=&op.plan.undo {images::compensate(c,changes,replay.now_millis()?)}
+                else {execute(self,c,&b.context,&op.plan.action,&op.plan.arguments,&replay)}?;
+            replay.complete()?;
+            if effects!=op.plan.result || expected_revision(self,c,&b.context)?!=op.plan.post_revision {return Err(conflict());}
+            images::check(c,&op.plan.changes,true)?;
+            // Durable intent contains the complete outcome BEFORE COMMIT. If
+            // process death interrupts status publication, exact reconciliation
+            // recovers it without executing this action a second time.
+            op.status="committed".into();let receipt=op.receipt()?;
+            op.status="prepared".into();operation=Some(op);Ok(receipt)
+        });
+        match result {
+            Ok(value)=>{
+                if let Some(mut op)=operation {
+                    // COMMIT succeeded. Return the prevalidated receipt even if
+                    // publishing journal status fails; the durable prepared
+                    // intent continues to fence all other writers until recovery.
+                    let _=journal.status(&mut op,"committed");
+                }
+                Ok(value)
+            },
+            Err(e)=>Err(if operation.is_some() {uncertain_error(e)} else {e}),
+        }
+    }
+}
+pub(crate) fn reconcile(backend:&Backend,c:&Connection,journal:&journal::Journal,op:&mut journal::Operation)->Result<()> {
+    if op.status!="prepared" {return Ok(());}
+    let revision=expected_revision(backend,c,&op.plan.binding.context)?;
+    let matches=|after| match images::check(c,&op.plan.changes,after) {Ok(())=>Ok(true),Err(e) if e.code=="conflict"=>Ok(false),Err(e)=>Err(e)};
+    let status=if revision==op.plan.post_revision && matches(true)? {"committed"}
+        else if revision==op.plan.expected_revision && matches(false)? {"not_committed"}
+        else {"indeterminate"};
+    journal.status(op,status)
+}
+
+/// Run only while retaining the account publication guard and a committed
+/// collection snapshot. Never inspect another account or publication's bytes.
+pub(crate) fn reconcile_account(backend:&Backend,c:&Connection,journal:&journal::Journal,ctx:&Context)->Result<()> {
+    for mut op in journal.unresolved(&ctx.account)? {
+        if op.plan.binding.context!=*ctx {return Err(Error::new("storage_unavailable"));}
+        reconcile(backend,c,journal,&mut op)?;
+        if op.status=="indeterminate" {return Err(Error::new("storage_unavailable"));}
+    }
+    Ok(())
+}
+
+fn uncertain_error(e:Error)->Error {
+    if e.code=="busy" {Error::new("storage_unavailable")} else {e}
+}
+
+// Hard instruction/time caps also cover executors that discover more rows than
+// their explicit target list. Drop restores the ordinary point-operation path.
+struct WorkBudget<'a>(&'a Connection);
+impl<'a> WorkBudget<'a> {
+    fn install(c:&'a Connection)->Self {
+        let start=std::time::Instant::now();let mut ticks=0u32;
+        c.progress_handler(1000,Some(move || {
+            ticks+=1;ticks>20_000 || start.elapsed()>std::time::Duration::from_secs(5)
+        }));Self(c)
+    }
+}
+impl Drop for WorkBudget<'_> {fn drop(&mut self) {self.0.progress_handler(0,None::<fn()->bool>);}}

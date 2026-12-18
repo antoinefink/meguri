@@ -43,6 +43,8 @@ impl From<bool> for Access {
 }
 
 pub fn access(name: &str) -> Option<Access> {
+    #[cfg(meguri_native_server)]
+    if crate::collection::mcp::management::known(name) { return Some(Access::Manage); }
     match name {
         "download_collection" | "search_notes" | "list_decks_and_note_types" => Some(Access::Read),
         "create_note" | "edit_note" | "prepare_media_upload" => Some(Access::Write),
@@ -136,5 +138,15 @@ pub fn descriptors() -> Vec<Value> {
             tool["_meta"]["openai/fileParams"] = json!(["files"]);
         }
     }
+    #[cfg(meguri_native_server)]
+    tools.extend(crate::collection::mcp::management::descriptors().into_iter().map(|(name,description,schema)| {
+        let mut d=descriptor(name,description,schema,Access::Manage);
+        if crate::collection::mcp::management::domains().iter().any(|d|d.0==name) {
+            d["description"]=json!(format!("{description} Requires expected_revision from preview_changes. Returns a frozen preview; commit with apply_changes and request_id. Plans expire within ten minutes. Structural changes requiring full-sync recovery are withheld."));
+        }
+        d["annotations"]["destructiveHint"]=json!(crate::collection::mcp::management::writes(name));
+        d["annotations"]["readOnlyHint"]=json!(!crate::collection::mcp::management::writes(name));
+        d
+    }));
     tools
 }

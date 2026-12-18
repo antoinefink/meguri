@@ -18,7 +18,7 @@ fn key(token: &str) -> Result<[u8; 32]> {
 struct Ticket { authority: oauth::Authority, expires: i64 }
 pub(crate) struct Exports {
     tickets: Mutex<BTreeMap<[u8; 32], Arc<Ticket>>>,
-    capacity: Arc<Semaphore>,
+    pub(super) capacity: Arc<Semaphore>,
 }
 impl Default for Exports {
     fn default() -> Self {

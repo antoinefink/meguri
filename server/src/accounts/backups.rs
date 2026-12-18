@@ -125,7 +125,7 @@ pub(super) struct Capture {
 pub(super) fn eligible(c: &Connection,id: &str,expected: i64) -> Result<()> {
     admission(c)?;
     read_account(c,id)?.filter(|a|a.state=="ready").ok_or(Error::new("route_not_found"))?;
-    if crate::storage::reset::admitted_epoch(c,id)?!=expected {return Err(Error::new("busy"));}
+    if { crate::collection::mcp::management::journal::check_metadata(c,id)?; crate::storage::reset::admitted_epoch(c,id) }?!=expected {return Err(Error::new("busy"));}
     Ok(())
 }
 impl Service {
@@ -196,7 +196,7 @@ impl Service {
             let id = id.clone();
             move |c| {
                 admission(c)?;
-                crate::storage::reset::admitted_epoch(c, &id)
+                { crate::collection::mcp::management::journal::check_metadata(c,&id)?; crate::storage::reset::admitted_epoch(c,&id) }
             }
         }).await?;
         let gate = self.barriers.get(&id)?;
@@ -398,7 +398,7 @@ impl Service {
             // Authority and account matching precede busy; an active restore
             // precedes its durable intent. Keep the guard through the snapshot.
             if history.is_none() {return Err(Error::new("busy"));}
-            crate::storage::reset::admitted_epoch(&tx, &id)?;
+            { crate::collection::mcp::management::journal::check_metadata(&tx,&id)?; crate::storage::reset::admitted_epoch(&tx,&id) }?;
             #[cfg(feature = "test-hooks")]
             tokio::runtime::Handle::current().block_on(hooks.hit("backup_history_admitted"));
             let backups = store::list(&tx, &id)?;
@@ -438,7 +438,7 @@ impl Service {
             let id = account.identity.id;
             check_expected_account(&id, expected_account.as_deref())?;
             if history.is_none() {return Err(Error::new("busy"));}
-            let epoch = crate::storage::reset::admitted_epoch(&tx, &id)?;
+            let epoch = { crate::collection::mcp::management::journal::check_metadata(&tx,&id)?; crate::storage::reset::admitted_epoch(&tx,&id) }?;
             Ok((id, epoch))
         }).await?;
         // No await between ownership and spawn. The detached worker and every

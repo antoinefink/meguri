@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: MIT
+//! Generated databases and deterministic runtimes. These exercise the real
+//! transaction/journal engine through a private test executor, never a fake
+//! advertised domain action. Dispatcher/domain acceptance is a separate suite.
+use super::*;
+use std::{cell::Cell,os::unix::fs::OpenOptionsExt,path::PathBuf};
+use rusqlite::params;
+struct AuthorityFixture {context:Context,deny:Cell<bool>,checks:Cell<usize>}
+impl Authority for AuthorityFixture {
+    type Guard=();fn context(&self)->&Context {&self.context}
+    fn admit(&self,_write:bool)->Result<()> {Ok(())}
+    fn recheck(&self,_:&())->Result<()> {self.checks.set(self.checks.get()+1);if self.deny.get() {Err(Error::new("invalid_token"))} else {Ok(())}}
+}
+struct Fixed;
+impl WriteRuntime for Fixed {
+    fn now_millis(&self)->Result<i64> {Ok(1700000000000)}
+    fn guid_random_u64(&self)->Result<u64> {Ok(u64::MAX-4)}
+    fn random_position(&self,c:u32)->Result<u32> {assert_eq!(c,1);Ok(825)}
+}
+struct Fixture {_dir:tempfile::TempDir,path:PathBuf,journal_path:PathBuf,c:Connection,backend:Backend,a:AuthorityFixture}
+impl Fixture {
+    fn new()->Self {
+        let dir=tempfile::tempdir().unwrap();let path=dir.path().join("generated.anki2");
+        std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&path).unwrap();
+        super::super::super::schema::create_blank(&path,123,456).unwrap();
+        let c=super::super::super::schema::open(&path,true).unwrap();
+        c.execute_batch("INSERT INTO notes VALUES(1,'generated-note',10,0,0,'','generated',0,0,0,'opaque'); INSERT INTO cards VALUES(1,1,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,'opaque-card'); ALTER TABLE cards ADD COLUMN future BLOB NOT NULL DEFAULT X'00FF01';").unwrap();
+        let journal_path=dir.path().join("private-journal.sqlite");
+        Self {_dir:dir,path,journal_path,c,backend:Backend::new([7;32]),a:AuthorityFixture {context:Context {account:"generated-account".into(),publication:"9:3:generated-publication".into()},deny:Cell::new(false),checks:Cell::new(0)}}
+    }
+    fn binding(&self)->journal::Binding {journal::Binding {context:self.a.context.clone(),grant:"generated-grant".into()}}
+    fn plan(&self,flag:i64)->journal::Plan {prepare_using(&self.backend,&self.c,self.binding(),"generated-fixture-action".into(),json!({"flag":flag}),None,&Fixed,change_flag).unwrap()}
+    fn state(&self)->String {tokens::shape(&images::capture(&self.c).unwrap()).unwrap()}
+    fn journal(&self)->journal::Journal {journal::Journal::open(&self.journal_path).unwrap()}
+}
+fn change_flag(_: &Backend,c:&Connection,_:&Context,_:&str,args:&Value,r:&impl WriteRuntime)->Result<Value> {
+    let flag=args["flag"].as_i64().ok_or_else(invalid)?;
+    let old:i64=c.query_row("SELECT flags FROM cards WHERE id=1",[],|r|r.get(0)).map_err(sql_error)?;
+    if old==flag {return Ok(json!({"changed":0,"unchanged":1,"affected":["1"],"counts":{"cards":1},"losses":[],"readback":{"flags":old}}));}
+    let stamps=super::super::write::Stamps::read(c,r.now_millis()?)?;
+    c.execute("UPDATE cards SET flags=?1,mod=?2,usn=?3 WHERE id=1",params![flag,r.now_millis()?/1000,stamps.usn]).map_err(sql_error)?;
+    stamps.save(c)?;
+    Ok(json!({"changed":1,"unchanged":0,"affected":["1"],"counts":{"cards":1},"losses":[],"readback":{"flags":flag},"generated_random":r.guid_random_u64()?.to_string(),"position":r.random_position(1)?}))
+}
+#[test]
+fn preview_rolls_back_and_apply_replays_exact_runtime_and_receipt_across_key_rotation() {
+    let f=Fixture::new();let before=f.state();let plan=f.plan(4);assert_eq!(f.state(),before);
+    assert_eq!(plan.tape.random,vec![u64::MAX-4]);assert_eq!(plan.tape.positions,vec![(1,825)]);
+    let j=f.journal();let id=j.insert_plan(&plan).unwrap();
+    let result=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"generated-request",change_flag).unwrap();
+    assert_eq!(result["status"],"committed");assert_eq!(result["effects"],plan.result);assert_ne!(f.state(),before);
+    let after=f.state();drop(j);
+    let restarted=f.journal();let backend=Backend::new([19;32]);
+    let retry=backend.apply_management_using(&f.path,&f.a,&restarted,&f.binding(),&id,"generated-request",|_,_,_,_,_,_|panic!("a replay must not execute a second write")).unwrap();
+    assert_eq!(result,retry);assert_eq!(f.state(),after);
+    let opaque:Vec<u8>=f.c.query_row("SELECT future FROM cards WHERE id=1",[],|r|r.get(0)).unwrap();assert_eq!(opaque,[0,255,1]);
+    let mut other=f.binding();other.grant="other-grant".into();
+    assert_eq!(restarted.operation(&other,result["operation_id"].as_str().unwrap()).err().unwrap().code,"not_found");
+    assert!(restarted.plan(&other,&id).is_err());
+}
+#[test]
+fn authority_loss_rolls_back_and_durable_intent_resolves_without_reapplying() {
+    let f=Fixture::new();let plan=f.plan(3);let before=f.state();let j=f.journal();let id=j.insert_plan(&plan).unwrap();
+    f.a.deny.set(true);
+    assert_eq!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"lost-authority",change_flag).err().unwrap().code,"invalid_token");
+    assert_eq!(f.state(),before);f.a.deny.set(false);drop(j);
+    let j=f.journal();let result=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"lost-authority",|_,_,_,_,_,_|panic!("a failed request must retain its outcome")).unwrap();
+    assert_eq!(result["status"],"not_committed");assert_eq!(f.state(),before);
+    assert!(f.a.checks.get()>=2);
+}
+#[test]
+fn crash_after_commit_before_receipt_publication_recovers_exact_post_state() {
+    let f=Fixture::new();let plan=f.plan(5);let j=f.journal();let id=j.insert_plan(&plan).unwrap();
+    let mut op=j.prepare(&f.binding(),&id,"crash-window",plan.clone()).unwrap();
+    f.backend.transaction(&f.path,&f.a,true,|c| {let replay=Replay::new(&plan.tape);assert_eq!(change_flag(&f.backend,c,&f.a.context,"",&plan.arguments,&replay)?,plan.result);replay.complete()}).unwrap();
+    drop(j);let j=f.journal();reconcile(&Backend::new([90;32]),&f.c,&j,&mut op).unwrap();assert_eq!(op.status,"committed");
+    assert_eq!(j.replay(&f.binding(),"crash-window").unwrap().unwrap().operation_id,op.operation_id);
+}
+#[test]
+fn stale_baseline_expiry_and_request_rebinding_fail_without_writes() {
+    let f=Fixture::new();let j=f.journal();let plan=f.plan(2);let id=j.insert_plan(&plan).unwrap();
+    f.c.execute("UPDATE cards SET flags=7 WHERE id=1",[]).unwrap();
+    // Equal row counts and even unchanged collection stamps cannot hide an
+    // exact target swap from the per-row guard.
+    let before=f.state();assert!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"stale-target",change_flag).is_err());assert_eq!(f.state(),before);
+    let mut expired=f.plan(2);expired.expires=0;let id=j.insert_plan(&expired).unwrap();
+    assert!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"expired",change_flag).is_err());assert_eq!(f.state(),before);
+    let current=f.plan(2);let id=j.insert_plan(&current).unwrap();let receipt=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"once",change_flag).unwrap();
+    let next=f.plan(1);let next_id=j.insert_plan(&next).unwrap();let after=f.state();
+    assert!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&next_id,"once",change_flag).is_err());assert_eq!(f.state(),after);
+    assert_eq!(j.operation(&f.binding(),receipt["operation_id"].as_str().unwrap()).unwrap().status,"committed");
+}
+#[test]
+fn ambiguous_crash_intent_is_fenced_after_a_later_unrelated_stamp() {
+    let f=Fixture::new();let j=f.journal();let plan=f.plan(1);let id=j.insert_plan(&plan).unwrap();let mut op=j.prepare(&f.binding(),&id,"ambiguous",plan).unwrap();
+    f.c.execute("UPDATE col SET mod=mod+1,usn=usn+1",[]).unwrap();let state=f.state();
+    reconcile(&f.backend,&f.c,&j,&mut op).unwrap();assert_eq!(op.status,"indeterminate");
+    let receipt=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"ambiguous",|_,_,_,_,_,_|panic!("ambiguous writes must never execute")).unwrap();assert_eq!(receipt["status"],"indeterminate");assert_eq!(f.state(),state);
+}
+#[test]
+fn safe_compensation_preserves_unrelated_rows_and_refuses_target_changes() {
+    let f=Fixture::new();let j=f.journal();let plan=f.plan(6);assert!(images::undoable(&plan.changes));let id=j.insert_plan(&plan).unwrap();
+    f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"flags",change_flag).unwrap();
+    f.c.execute("INSERT INTO notes VALUES(2,'other-generated',10,0,0,'','later unrelated note',0,0,0,'')",[]).unwrap();
+    let undo=prepare(&f.backend,&f.c,f.binding(),"undo_operation".into(),json!({}),Some(plan.changes.clone()),&Fixed).unwrap();
+    let id=j.insert_plan(&undo).unwrap();f.backend.apply_management(&f.path,&f.a,&j,&f.binding(),&id,"undo-flags").unwrap();
+    assert_eq!(f.c.query_row("SELECT flags FROM cards WHERE id=1",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(f.c.query_row("SELECT flds FROM notes WHERE id=2",[],|r|r.get::<_,String>(0)).unwrap(),"later unrelated note");
+    assert!(prepare(&f.backend,&f.c,f.binding(),"undo_operation".into(),json!({}),Some(plan.changes),&Fixed).is_err());
+}
+#[test]
+fn no_op_leaves_stamps_alone_and_oversize_or_structural_effects_cannot_commit() {
+    let f=Fixture::new();let before=f.state();let plan=f.plan(0);assert!(plan.changes.is_empty());let j=f.journal();let id=j.insert_plan(&plan).unwrap();
+    f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"no-op",change_flag).unwrap();assert_eq!(f.state(),before);
+    let structural=prepare_using(&f.backend,&f.c,f.binding(),"generated-structural".into(),json!({}),None,&Fixed,|_,c,_,_,_,r| {
+        c.execute("UPDATE col SET scm=?1,mod=?1,usn=usn+1",[r.now_millis()?]).map_err(sql_error)?;
+        Ok(json!({"changed":1,"unchanged":0,"affected":[],"counts":{},"losses":[],"readback":{}}))
+    }).unwrap();assert!(images::structural(&structural.changes));
+    let id=j.insert_plan(&structural).unwrap();assert_eq!(structural.preview(&id).unwrap()["apply_allowed"],false);
+    assert!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"unsafe",change_flag).is_err());assert_eq!(f.state(),before);
+    let oversized=prepare_using(&f.backend,&f.c,f.binding(),"generated-oversize".into(),json!({}),None,&Fixed,|_,c,_,_,_,_| {
+        c.execute("UPDATE cards SET flags=3 WHERE id=1",[]).map_err(sql_error)?;
+        Ok(json!({"changed":1,"unchanged":0,"readback":"x".repeat(MAX_RESULT_BYTES)}))
+    });
+    assert_eq!(oversized.err().unwrap().code,"result_too_large");assert_eq!(f.state(),before);
+}
+#[test]
+fn runtime_tape_rejects_extra_missing_and_different_seeded_calls() {
+    let tape=Tape {now:1,random:vec![2],positions:vec![(1,825)]};let r=Replay::new(&tape);
+    assert!(r.complete().is_err());assert_eq!(r.guid_random_u64().unwrap(),2);assert!(r.guid_random_u64().is_err());
+    assert!(r.random_position(2).is_err());assert_eq!(r.random_position(1).unwrap(),825);r.complete().unwrap();
+}
+
+#[test]
+fn no_op_plan_is_claimed_once_and_replay_survives_plan_pruning_and_writer_contention() {
+    let f=Fixture::new();let j=f.journal();let plan=f.plan(0);let id=j.insert_plan(&plan).unwrap();
+    let receipt=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"once-only",change_flag).unwrap();
+    assert_eq!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"different-request",change_flag).err().unwrap().code,"conflict");
+    j.test_connection().execute("DELETE FROM mcp_plans",[]).unwrap();
+    f.c.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let replay=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"once-only",|_,_,_,_,_,_|panic!("replay must precede plan lookup and writer admission")).unwrap();
+    assert_eq!(receipt,replay);f.c.execute_batch("ROLLBACK").unwrap();
+    drop(j);let restarted=f.journal();
+    assert_eq!(f.backend.apply_management_using(&f.path,&f.a,&restarted,&f.binding(),&id,"once-only",change_flag).unwrap(),receipt);
+}
+
+#[test]
+fn unresolved_intent_outlives_plan_and_retry_expiry_and_fences_only_its_account() {
+    let f=Fixture::new();let j=f.journal();let plan=f.plan(2);let id=j.insert_plan(&plan).unwrap();
+    let mut op=j.prepare(&f.binding(),&id,"interrupted",plan).unwrap();
+    j.test_connection().execute("UPDATE mcp_operations SET created=0",[]).unwrap();
+    j.test_connection().execute("UPDATE mcp_plans SET expires=0",[]).unwrap();drop(j);
+    let restarted=f.journal();assert!(restarted.plan(&f.binding(),&id).is_err());
+    assert_eq!(restarted.unresolved(&f.a.context.account).unwrap().len(),1);
+    assert!(journal::check_account(&f.journal_path,&f.a.context.account).is_err());
+    journal::check_account(&f.journal_path,"unrelated-account").unwrap();
+    assert_eq!(restarted.replay(&f.binding(),"interrupted").unwrap().unwrap().operation_id,op.operation_id);
+    reconcile(&f.backend,&f.c,&restarted,&mut op).unwrap();assert_eq!(op.status,"not_committed");
+    journal::check_account(&f.journal_path,&f.a.context.account).unwrap();
+}
+
+#[test]
+fn committed_write_returns_receipt_when_journal_status_fails_and_keeps_durable_fence() {
+    let f=Fixture::new();let j=f.journal();let plan=f.plan(6);let id=j.insert_plan(&plan).unwrap();
+    j.test_connection().execute_batch("CREATE TRIGGER generated_status_failure BEFORE UPDATE OF body ON mcp_operations BEGIN SELECT RAISE(FAIL,'generated status failure'); END;").unwrap();
+    let receipt=f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&id,"receipt-failure",change_flag).unwrap();
+    assert_eq!(receipt["committed"],true);assert_eq!(receipt["status"],"committed");
+    assert_eq!(f.c.query_row("SELECT flags FROM cards WHERE id=1",[],|r|r.get::<_,i64>(0)).unwrap(),6);
+    assert_eq!(j.replay(&f.binding(),"receipt-failure").unwrap().unwrap().status,"prepared");
+    assert!(journal::check_account(&f.journal_path,&f.a.context.account).is_err());
+    j.test_connection().execute_batch("DROP TRIGGER generated_status_failure").unwrap();drop(j);
+    let restarted=f.journal();
+    let replay=f.backend.apply_management_using(&f.path,&f.a,&restarted,&f.binding(),&id,"receipt-failure",|_,_,_,_,_,_|panic!("a committed write cannot execute again")).unwrap();
+    assert_eq!(receipt,replay);journal::check_account(&f.journal_path,&f.a.context.account).unwrap();
+}
+
+#[test]
+fn indeterminate_intent_prevents_a_new_operation_in_process_and_after_restart() {
+    let f=Fixture::new();let j=f.journal();let first=f.plan(1);let id=j.insert_plan(&first).unwrap();
+    j.prepare(&f.binding(),&id,"uncertain",first).unwrap();
+    f.c.execute("UPDATE col SET mod=mod+1,usn=usn+1",[]).unwrap();
+    let next=f.plan(2);let next_id=j.insert_plan(&next).unwrap();let before=f.state();
+    assert!(f.backend.apply_management_using(&f.path,&f.a,&j,&f.binding(),&next_id,"next",change_flag).is_err());
+    assert_eq!(f.state(),before);drop(j);let restarted=f.journal();
+    assert!(journal::check_account(&f.journal_path,&f.a.context.account).is_err());
+    assert!(f.backend.apply_management_using(&f.path,&f.a,&restarted,&f.binding(),&next_id,"after-restart",change_flag).is_err());assert_eq!(f.state(),before);
+}
+
+#[test]
+fn discovery_and_execution_both_withhold_destructive_names_and_modes() {
+    for name in ["delete_notes","delete_decks","delete_note_type","merge_notes","forget_cards"] {
+        assert!(!known(name));
+        let f=Fixture::new();let before=f.state();
+        assert!(execute_domain(&f.backend,&f.c,&f.a.context,name,&json!({}),&Fixed).is_err());assert_eq!(f.state(),before);
+    }
+    let safe=safe_schema(&object(json!({"mode":{"type":"string","enum":["scan","delete","merge","forget","remove"]}}),&["mode"])).unwrap();
+    assert!(matches_schema(&safe,&json!({"mode":"scan"}),0));
+    for mode in ["delete","merge","forget","remove"] {assert!(!matches_schema(&safe,&json!({"mode":mode}),0));}
+    let f=Fixture::new();let preview=f.plan(1).preview(&"p".repeat(43)).unwrap();assert_eq!(preview["backup_retained"],false);
+    assert_eq!(descriptors().iter().filter(|d|d.0=="get_capabilities").count(),0);
+}
+
+#[test]
+fn publication_generation_epoch_and_collection_stamps_all_change_expected_revision() {
+    let f=Fixture::new();let before=expected_revision(&f.backend,&f.c,&f.a.context).unwrap();
+    for publication in ["10:3:generated-publication","9:4:generated-publication","9:3:replacement"] {
+        let mut ctx=f.a.context.clone();ctx.publication=publication.into();assert_ne!(expected_revision(&f.backend,&f.c,&ctx).unwrap(),before);
+    }
+    for column in ["mod","usn","scm"] {
+        f.c.execute_batch("SAVEPOINT generated_stale").unwrap();f.c.execute(&format!("UPDATE col SET {column}={column}+1"),[]).unwrap();
+        assert_ne!(expected_revision(&f.backend,&f.c,&f.a.context).unwrap(),before);f.c.execute_batch("ROLLBACK TO generated_stale; RELEASE generated_stale").unwrap();
+    }
+}
+
+#[test]
+fn typed_schema_preserves_strict_union_branches_when_revision_is_added() {
+    let mut schema=object(json!({"mode":{"type":"string"},"limit":{"type":"integer"},"ids":{"type":"array"}}),&["mode"]);
+    schema["oneOf"]=json!([
+        object(json!({"mode":{"const":"scan"},"limit":{"type":"integer","minimum":1,"maximum":50}}),&["mode","limit"]),
+        object(json!({"mode":{"const":"delete"},"ids":{"type":"array","uniqueItems":true,"maxItems":2,"items":{"type":"string"}}}),&["mode","ids"])
+    ]);
+    let mut schema=safe_schema(&schema).unwrap();add_revision(&mut schema);
+    let revision="r".repeat(43);
+    assert!(matches_schema(&schema,&json!({"mode":"scan","limit":1,"expected_revision":revision}),0));
+    for value in [json!({"mode":"scan","limit":1,"expected_revision":null}),json!({"mode":"scan","limit":1,"expected_revision":1}),json!({"mode":"scan","limit":51,"expected_revision":revision}),json!({"mode":"scan","limit":1,"extra":true,"expected_revision":revision}),json!({"mode":"delete","ids":["1"],"expected_revision":revision})] {
+        assert!(!matches_schema(&schema,&value,0));
+    }
+    for (name,_,schema) in descriptors() {
+        if domains().iter().any(|d|d.0==name) {assert!(schema["required"].as_array().unwrap().contains(&json!("expected_revision")));}
+    }
+}

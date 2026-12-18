@@ -7,7 +7,8 @@ use crate::config::LogLevel;
 use std::io::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Operation { Unknown, Discover, Initialize, Initialized, Ping, List, Search, Catalog, Create, Edit, Download, PrepareUpload }
+pub(super) enum Operation { Unknown, Discover, Initialize, Initialized, Ping, List, Search, Catalog, Create, Edit, Download, PrepareUpload,
+    #[cfg(meguri_native_server)] Management }
 impl Operation {
     pub fn classify(value: &serde_json::Value) -> Self {
         match value.get("method").and_then(serde_json::Value::as_str) {
@@ -23,6 +24,8 @@ impl Operation {
                 Some("edit_note") => Self::Edit,
                 Some("download_collection") => Self::Download,
                 Some("prepare_media_upload") => Self::PrepareUpload,
+                #[cfg(meguri_native_server)]
+                Some(name) if crate::collection::mcp::management::known(name) => Self::Management,
                 _ => Self::Unknown,
             },
             _ => Self::Unknown,
@@ -35,6 +38,8 @@ impl Operation {
             Self::Search => "search_notes", Self::Catalog => "list_decks_and_note_types",
             Self::Create => "create_note", Self::Edit => "edit_note", Self::Download => "download_collection",
             Self::PrepareUpload => "prepare_media_upload",
+            #[cfg(meguri_native_server)]
+            Self::Management => "collection_management",
         }
     }
 }

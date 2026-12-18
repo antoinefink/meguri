@@ -32,6 +32,8 @@ mod failure;
 mod diagnostics;
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, meguri_native_server))]
+mod management_tests;
 
 pub use backend::{AuthorizationRequest, Authorizer, Backend, BoxFuture, Deck, DispatchFailure, Note, NoteType, ToolFailure, ToolOutput};
 pub use descriptors::Access;
@@ -310,7 +312,7 @@ async fn execute<A: Clone + Send + Sync + 'static>(
         Operation::Ping => json!({}),
         Operation::List => json!({"tools":descriptors::descriptors()}),
         Operation::Call { call, .. } => {
-            let access = call.access();
+            let access = call.busy_access();
             match state.backend.dispatch(context.authority, call).await {
                 Ok(output) if output.bounded() => match json::encode(&output, MAX_RESULT_BYTES) {
                     Ok(bytes) => tool_result(serde_json::from_slice(&bytes).expect("encoded tool output"), false),

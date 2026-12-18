@@ -94,6 +94,12 @@ impl transport::Backend<oauth::Authority> for McpService {
         Box::pin(async move {
             let access = call.access();
             Ok(match call {
+                ToolCall::Management {name,arguments} => {
+                    // This is a second managed-grant check at dispatch, after
+                    // transport authorization and before resolving collection work.
+                    if !authority.can_manage() { return Err(self.dispatch_failure(Error::new("insufficient_scope"),Access::Manage)); }
+                    ToolOutput::Management(self.management(authority,name,arguments).await.map_err(|e|self.dispatch_failure(e,Access::Manage))?)
+                }
                 ToolCall::DownloadCollection => {
                     let (download_url, download_token, expires) = self.download_collection(authority).await.map_err(|e|self.dispatch_failure(e,access))?;
                     let expires_at = time::OffsetDateTime::from_unix_timestamp(expires).map_err(|_|DispatchFailure::Tool(ToolFailure::Internal))?

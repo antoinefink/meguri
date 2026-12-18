@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: MIT
+//! External write-ahead receipts. Durable intent precedes collection COMMIT.
+//! Recovery reconciles exact before/post row images AND monotone collection
+//! stamps. An indeterminate intent is never executed again. No transferable DB
+//! contains request IDs, grants, plans or recovery bookkeeping.
+use super::*;
+use rusqlite::{OptionalExtension, OpenFlags, params};
+use std::{fs::{File,OpenOptions},os::unix::fs::OpenOptionsExt,path::Path};
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Binding {pub context:Context,pub grant:String}
+impl PartialEq for Binding {fn eq(&self,b:&Self)->bool {self.context==b.context && self.grant==b.grant}}
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Plan {
+    pub binding:Binding,pub action:String,pub arguments:Value,pub expected_revision:String,
+    pub post_revision:String,pub tape:Tape,pub changes:Vec<images::Change>,pub result:Value,
+    pub expires:i64,pub dependencies:String,pub undo:Option<Vec<images::Change>>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Operation {
+    pub plan_id:String,pub request_id:String,pub plan:Plan,pub operation_id:String,
+    pub created:i64,pub status:String,
+}
+impl Plan {
+    pub fn preview(&self,id:&str)->Result<Value> {
+        let structural=images::structural(&self.changes);
+        let out=json!({"status":"preview","plan_id":id,"expires_at":expires_at(self.expires)?,"action":self.action,
+            "expected_revision":self.expected_revision,"effects":self.result,"conflicts":[],
+            "backup_required":self.changes.iter().any(|c|c.after.is_none()),"backup_retained":false,
+            "full_sync_required":structural,"apply_allowed":safe_changes(&self.changes),
+            "undo_supported":images::undoable(&self.changes)});
+        Backend::result_json(&out)?;Ok(out)
+    }
+}
+impl Operation {
+    pub fn receipt(&self)->Result<Value> {
+        let out=json!({"operation_id":self.operation_id,"status":self.status,"action":self.plan.action,
+            "created_at":expires_at(self.created)?,"retry_until":expires_at(self.created+RETRY_SECONDS)?,
+            "effects":self.plan.result,"committed":self.status=="committed",
+            "expected_revision":match self.status.as_str() {"committed"=>Some(&self.plan.post_revision),"not_committed"=>Some(&self.plan.expected_revision),_=>None},
+            "undo_supported":self.status=="committed" && images::undoable(&self.plan.changes),
+            "undo_expires_at":expires_at(self.created+PLAN_SECONDS)?,"backup_retained":false,
+            "backup_recovery_required":!images::undoable(&self.plan.changes)});
+        Backend::result_json(&out)?;Ok(out)
+    }
+}
+pub(crate) struct Journal {c:Connection}
+impl Journal {
+    pub fn open(path:&Path)->Result<Self> {
+        match OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW|libc::O_CLOEXEC).open(path) {
+            Ok(f)=>{f.sync_all()?;File::open(path.parent().ok_or_else(unsupported)?)?.sync_all()?;},
+            Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(e)=>return Err(e.into()),
+        }
+        crate::storage::private_collection_file(path)?;
+        let c=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_WRITE|OpenFlags::SQLITE_OPEN_NOFOLLOW|OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(sql_error)?;
+        c.busy_timeout(std::time::Duration::ZERO).map_err(sql_error)?;
+        c.pragma_update(None,"trusted_schema",false).map_err(sql_error)?;
+        c.pragma_update(None,"journal_mode","WAL").map_err(sql_error)?;
+        c.pragma_update(None,"synchronous","FULL").map_err(sql_error)?;
+        c.execute_batch("CREATE TABLE IF NOT EXISTS mcp_plans(id TEXT PRIMARY KEY,account TEXT NOT NULL,grant_id TEXT NOT NULL,publication TEXT NOT NULL,expires INTEGER NOT NULL,body TEXT NOT NULL,backup BLOB); CREATE TABLE IF NOT EXISTS mcp_operations(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,account TEXT NOT NULL,grant_id TEXT NOT NULL,publication TEXT NOT NULL,request_id TEXT NOT NULL,created INTEGER NOT NULL,body TEXT NOT NULL,summary TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'prepared',UNIQUE(account,grant_id,publication,request_id));").map_err(sql_error)?;
+        // Older seeded journals lacked an indexed status. Defaulting existing
+        // entries to prepared is conservative: reconcile before removing any.
+        let has_status=c.prepare("PRAGMA table_info(mcp_operations)").map_err(sql_error)?
+            .query_map([],|r|r.get::<_,String>(1)).map_err(sql_error)?
+            .collect::<std::result::Result<Vec<_>,_>>().map_err(sql_error)?.iter().any(|n|n=="status");
+        if !has_status {c.execute_batch("ALTER TABLE mcp_operations ADD COLUMN status TEXT NOT NULL DEFAULT 'prepared';
+            UPDATE mcp_operations SET status=CASE json_extract(body,'$.status') WHEN 'committed' THEN 'committed' WHEN 'not_committed' THEN 'not_committed' WHEN 'indeterminate' THEN 'indeterminate' ELSE 'prepared' END;").map_err(sql_error)?;}
+        c.execute_batch("CREATE TABLE IF NOT EXISTS mcp_plan_claims(plan_id TEXT PRIMARY KEY,operation_id TEXT NOT NULL UNIQUE);").map_err(sql_error)?;
+        c.execute("INSERT OR IGNORE INTO mcp_plan_claims SELECT json_extract(body,'$.plan_id'),id FROM mcp_operations",[]).map_err(sql_error)?;
+        c.execute("UPDATE mcp_plans SET backup=NULL",[]).map_err(sql_error)?;
+        c.execute("DELETE FROM mcp_plans WHERE expires<=?1",[crate::accounts::now()]).map_err(sql_error)?;
+        c.execute("DELETE FROM mcp_operations WHERE created<=?1 AND status IN ('committed','not_committed')",[crate::accounts::now()-RETRY_SECONDS]).map_err(sql_error)?;
+        c.execute("DELETE FROM mcp_plan_claims WHERE NOT EXISTS(SELECT 1 FROM mcp_operations o WHERE o.id=mcp_plan_claims.operation_id)",[]).map_err(sql_error)?;
+        Ok(Self {c})
+    }
+    #[cfg(test)]
+    pub(super) fn test_connection(&self)->&Connection {&self.c}
+    pub fn insert_plan(&self,plan:&Plan)->Result<String> {
+        let tx=self.c.unchecked_transaction().map_err(sql_error)?;
+        let (count,grant_count,bytes):(i64,i64,i64)=tx.query_row("SELECT count(*),coalesce(sum(account=?1 AND grant_id=?2),0),coalesce(sum(octet_length(body)+coalesce(length(backup),0)),0) FROM mcp_plans",params![plan.binding.context.account,plan.binding.grant],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(sql_error)?;
+        let body=serde_json::to_string(plan).map_err(|_|unsupported())?;
+        if count>=64 || grant_count>=8 || bytes+body.len() as i64>64*1024*1024 {return Err(busy());}
+        let id=crypto::random_token()?;
+        tx.execute("INSERT INTO mcp_plans VALUES(?1,?2,?3,?4,?5,?6,?7)",params![id,plan.binding.context.account,plan.binding.grant,plan.binding.context.publication,plan.expires,body,rusqlite::types::Null]).map_err(sql_error)?;
+        tx.commit().map_err(sql_error)?;Ok(id)
+    }
+    pub fn plan(&self,b:&Binding,id:&str)->Result<Plan> {
+        let body:Option<String>=self.c.query_row("SELECT body FROM mcp_plans WHERE id=?1 AND account=?2 AND grant_id=?3 AND publication=?4",params![id,b.context.account,b.grant,b.context.publication],|r|r.get(0)).optional().map_err(sql_error)?;
+        let value:Plan=serde_json::from_str(&body.ok_or_else(||Error::new("not_found"))?).map_err(|_|unsupported())?;
+        if value.binding!=*b {return Err(conflict());}Ok(value)
+    }
+    pub fn operation(&self,b:&Binding,id:&str)->Result<Operation> {
+        let body:Option<String>=self.c.query_row("SELECT body FROM mcp_operations WHERE id=?1 AND account=?2 AND grant_id=?3 AND publication=?4",params![id,b.context.account,b.grant,b.context.publication],|r|r.get(0)).optional().map_err(sql_error)?;
+        let value:Operation=serde_json::from_str(&body.ok_or_else(||Error::new("not_found"))?).map_err(|_|unsupported())?;
+        if value.plan.binding!=*b {return Err(conflict());}Ok(value)
+    }
+    pub fn replay(&self,b:&Binding,request:&str)->Result<Option<Operation>> {
+        let body:Option<String>=self.c.query_row("SELECT body FROM mcp_operations WHERE account=?1 AND grant_id=?2 AND publication=?3 AND request_id=?4",params![b.context.account,b.grant,b.context.publication,request],|r|r.get(0)).optional().map_err(sql_error)?;
+        let op:Option<Operation>=body.map(|b|serde_json::from_str(&b).map_err(|_|unsupported())).transpose()?;
+        if op.as_ref().is_some_and(|op|op.plan.binding!=*b) {return Err(conflict());}Ok(op)
+    }
+    pub fn prepare(&self,b:&Binding,plan_id:&str,request_id:&str,plan:Plan)->Result<Operation> {
+        let tx=self.c.unchecked_transaction().map_err(sql_error)?;
+        // Request lookup precedes consumption, and the claim and complete intent
+        // are one FULL-synchronous transaction outside transferable data.
+        if let Some(op)=self.replay(b,request_id)? {
+            if op.plan_id!=plan_id {return Err(conflict());}return Ok(op);
+        }
+        if tx.prepare("SELECT 1 FROM mcp_plan_claims WHERE plan_id=?1").map_err(sql_error)?.exists([plan_id]).map_err(sql_error)? {return Err(conflict());}
+        if plan.binding!=*b {return Err(conflict());}
+        let count:i64=tx.query_row("SELECT count(*) FROM mcp_operations",[],|r|r.get(0)).map_err(sql_error)?;
+        if count>=1024 {return Err(busy());}
+        let op=Operation {plan_id:plan_id.into(),request_id:request_id.into(),plan,operation_id:crypto::random_token()?,created:crate::accounts::now(),status:"prepared".into()};
+        // Bound total durable receipt storage as well as row count.
+        let body=serde_json::to_string(&op).map_err(|_|unsupported())?;
+        let bytes:i64=tx.query_row("SELECT coalesce(sum(octet_length(body)),0) FROM mcp_operations",[],|r|r.get(0)).map_err(sql_error)?;
+        if bytes+body.len() as i64>64*1024*1024 {return Err(busy());}
+        tx.execute("INSERT INTO mcp_operations(id,account,grant_id,publication,request_id,created,body,summary) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![op.operation_id,b.context.account,b.grant,b.context.publication,request_id,op.created,body,Backend::result_json(&op.receipt()?)?]).map_err(sql_error)?;
+        tx.execute("INSERT INTO mcp_plan_claims VALUES(?1,?2)",params![plan_id,op.operation_id]).map_err(sql_error)?;
+        tx.commit().map_err(sql_error)?;Ok(op)
+    }
+    pub fn status(&self,op:&mut Operation,status:&str)->Result<()> {
+        let mut next=op.clone();next.status=status.into();
+        if !matches!(status,"committed"|"not_committed"|"indeterminate") {return Err(unsupported());}
+        self.c.execute("UPDATE mcp_operations SET body=?2,summary=?3,status=?4 WHERE id=?1",params![next.operation_id,serde_json::to_string(&next).map_err(|_|unsupported())?,Backend::result_json(&next.receipt()?)?,status]).map_err(sql_error)?;
+        *op=next;Ok(())
+    }
+    pub fn unresolved(&self,account:&str)->Result<Vec<Operation>> {
+        let mut q=self.c.prepare("SELECT body FROM mcp_operations WHERE account=?1 AND status IN ('prepared','indeterminate') ORDER BY seq LIMIT 1025").map_err(sql_error)?;
+        let bodies=q.query_map([account],|r|r.get::<_,String>(0)).map_err(sql_error)?;
+        let mut out=vec![];
+        for body in bodies {if out.len()>=1024 {return Err(too_large());}out.push(serde_json::from_str(&body.map_err(sql_error)?).map_err(|_|unsupported())?);}
+        Ok(out)
+    }
+    pub fn list(&self,b:&Binding,after:i64,limit:usize)->Result<Vec<(i64,Value)>> {
+        let mut q=self.c.prepare("SELECT rowid,summary FROM mcp_operations WHERE account=?1 AND grant_id=?2 AND publication=?3 AND rowid>?4 ORDER BY rowid LIMIT ?5").map_err(sql_error)?;
+        let mut rows=q.query(params![b.context.account,b.grant,b.context.publication,after,limit as i64]).map_err(sql_error)?;let mut out=vec![];let mut bytes=0;
+        while let Some(r)=rows.next().map_err(sql_error)? {
+            let raw=r.get_ref(1).map_err(sql_error)?.as_str().map_err(|_|unsupported())?;
+            if raw.len()>MAX_RESULT_BYTES {return Err(too_large());}
+            // Return one extra candidate so the caller can emit a progressing
+            // cursor before this record, without loading unbounded history.
+            if bytes+raw.len()>MAX_RESULT_BYTES-8192 && !out.is_empty() {
+                out.push((r.get(0).map_err(sql_error)?,Value::Null));break;
+            }
+            bytes+=raw.len();out.push((r.get(0).map_err(sql_error)?,serde_json::from_str(raw).map_err(|_|unsupported())?));
+        }
+        Ok(out)
+    }
+}
+
+/// Disk-backed fence is checked under the existing publication barrier by
+/// native sync and collection writers. A missing journal means no M12 intent;
+/// every other I/O/SQLite error fails closed, including across restart.
+pub(crate) fn check_account(path:&Path,account:&str)->Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(()),
+        Err(e)=>return Err(e.into()),Ok(_)=>{},
+    }
+    crate::storage::private_collection_file(path)?;
+    let c=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY|OpenFlags::SQLITE_OPEN_NOFOLLOW|OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|_|Error::new("storage_unavailable"))?;
+    c.busy_timeout(std::time::Duration::ZERO).map_err(|_|Error::new("storage_unavailable"))?;
+    let blocked=c.prepare("SELECT 1 FROM mcp_operations WHERE account=?1 AND status IN ('prepared','indeterminate') LIMIT 1")
+        .and_then(|mut q|q.exists([account])).map_err(|_|Error::new("storage_unavailable"))?;
+    if blocked {return Err(Error::new("storage_unavailable"));}Ok(())
+}
+
+// Journal contention may concern a previously committed request. It cannot be
+// classified as collection-write busy, whose wire value certifies no commit.
+fn sql_error(_:rusqlite::Error)->Error {Error::new("storage_unavailable")}
+
+pub(crate) fn check_metadata(c:&Connection,account:&str)->Result<()> {
+    let metadata=c.path().ok_or_else(||Error::new("storage_unavailable"))?;
+    let state=Path::new(metadata).parent().ok_or_else(||Error::new("storage_unavailable"))?;
+    check_account(&state.join("mcp-operations.sqlite"),account)
+}

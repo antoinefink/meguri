@@ -34,6 +34,8 @@ impl Backend<FixtureAuthority> for Fixture {
         -> BoxFuture<'_, Result<ToolOutput, DispatchFailure>> {
         Box::pin(async move {
             let (name, result) = match call {
+                #[cfg(meguri_native_server)]
+                ToolCall::Management {..} => return Err(ToolFailure::InvalidInput.into()),
                 ToolCall::SearchNotes(input) => {
                     if input.query.as_deref()==Some("generated sparse") {
                         ("search_notes", Ok(ToolOutput::Notes { notes:vec![],
@@ -228,7 +230,7 @@ async fn both_lifecycles_list_real_descriptors_and_bind_each_call_to_its_bearer(
             }
         }
         let tools = listed["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 6);
+        assert_eq!(tools.len(), descriptors::descriptors().len());
         for expected in descriptors::descriptors() {
             let actual = tools.iter().find(|v| v["name"] == expected["name"]).unwrap();
             for key in ["inputSchema", "annotations", "securitySchemes", "_meta"] {
@@ -476,7 +478,7 @@ async fn legacy_initialize_negotiates_only_its_proposal_and_rejects_old_calls() 
     // After a lower proposal, both currently supported lanes remain usable.
     for revision in SUPPORTED_REVISIONS {
         let result=rpc(&r,revision,"generated-fixture-a","tools/list",json!({})).await;
-        assert_eq!(result["result"]["tools"].as_array().unwrap().len(),6);
+        assert_eq!(result["result"]["tools"].as_array().unwrap().len(),descriptors::descriptors().len());
     }
     r.stop().await;
 }

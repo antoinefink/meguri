@@ -23,6 +23,9 @@ fn files(root: &Path, relative: &Path, result: &mut Vec<PathBuf>, source: bool) 
 }
 
 fn main() {
+    // Shared MCP sources also compile in the Worker native test harness.
+    println!("cargo::rustc-check-cfg=cfg(meguri_native_server)");
+    println!("cargo::rustc-cfg=meguri_native_server");
     println!("cargo:rerun-if-env-changed=MEGURI_WEB_PREPARED_DIR");
     let web = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("web");
     let prepared = PathBuf::from(env::var_os("MEGURI_WEB_PREPARED_DIR")

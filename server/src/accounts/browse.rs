@@ -98,6 +98,7 @@ impl Authority for BrowserCollection {
     fn admit(&self,write:bool)->Result<()> {
         if write!=self.write {return Err(Error::new("internal_error"));}
         self.validate()?;
+        if write {crate::collection::mcp::management::journal::check_account(&self.root.state().join("mcp-operations.sqlite"),&self.original.identity().id)?;}
         if write && self.sessions.has_retained_writer(&self.original.identity().id)? {return Err(mcp::busy());}
         Ok(())
     }

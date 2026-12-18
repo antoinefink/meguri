@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Page {
+pub(crate) struct Page {
     pub context: Context,
     pub tool: String,
     pub shape: String,
@@ -22,12 +22,12 @@ impl Backend {
         let sum = hash.finalize();
         let mut hash = Sha256::new(); hash.update(outer); hash.update(sum); hash.finalize().into()
     }
-    pub(super) fn page_token(&self, context: &Context, tool: &str, shape: &str, kind: u8, after: i64) -> Result<String> {
+    pub(crate) fn page_token(&self, context: &Context, tool: &str, shape: &str, kind: u8, after: i64) -> Result<String> {
         let payload = serde_json::to_vec(&Page { context: context.clone(), tool:tool.into(), shape:shape.into(), kind, after })
             .map_err(|_| unsupported())?;
         Ok(format!("{}.{}", URL_SAFE_NO_PAD.encode(&payload), URL_SAFE_NO_PAD.encode(self.mac(b"mcp-page-v1", &payload))))
     }
-    pub(super) fn page(&self, token: Option<&str>, context: &Context, tool: &str, shape: &str) -> Result<Option<Page>> {
+    pub(crate) fn page(&self, token: Option<&str>, context: &Context, tool: &str, shape: &str) -> Result<Option<Page>> {
         let Some(token) = token else { return Ok(None); };
         if token.len() > TOKEN_RESERVE { return Err(invalid()); }
         let (body,signature) = token.split_once('.').ok_or_else(invalid)?;
@@ -45,7 +45,7 @@ impl Backend {
         Ok(URL_SAFE_NO_PAD.encode(self.mac(b"mcp-note-v1", &payload)))
     }
 }
-pub(super) fn shape(value: &impl Serialize) -> Result<String> {
+pub(crate) fn shape(value: &impl Serialize) -> Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(crypto::digest(&serde_json::to_vec(value).map_err(|_| invalid())?)))
 }
 /// Length-prefix every component and include its SQLite storage class.
