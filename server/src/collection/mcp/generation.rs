@@ -75,24 +75,27 @@ fn renders(front: &str, names: &BTreeSet<&str>) -> bool {
     } else { (front,"{{","}}") };
     let mut sections:Vec<(&str,bool)>=Vec::new();
     let mut active=true; let mut result=false; let mut at=0;
-    let next_tag=|at:usize| -> Option<(usize,usize)> {
-        let start=at+text[at..].find(open)?;
-        let end=start+open.len()+text[start+open.len()..].find(close)?;
-        Some((start,end))
+    let last_tag_close=text.rfind(close); let last_comment_close=text.rfind("-->");
+    let next_start=|at:usize,opener:&str,last_close:Option<usize>| -> Option<usize> {
+        let last_close=last_close?;
+        if at+opener.len()>last_close { return None; }
+        let start=at+text[at..].find(opener)?;
+        (start+opener.len()<=last_close).then_some(start)
     };
-    let next_comment=|at:usize| -> Option<(usize,usize)> {
-        let start=at+text[at..].find("<!--")?;
-        let end=start+4+text[start+4..].find("-->")?;
-        Some((start,end))
-    };
-    // Keep future candidates cached even when the other token kind is consumed.
-    let mut tag=next_tag(at); let mut comment=next_comment(at);
+    // Cache openers, qualify them with the last close, then search only the
+    // winner's first close. Searching both closes eagerly is quadratic when
+    // many comments contain tag openers (or tags contain comment openers).
+    let mut tag=next_start(at,open,last_tag_close);
+    let mut comment=next_start(at,"<!--",last_comment_close);
     loop {
-        let (start,end,is_comment)=match (tag,comment) {
+        let (start,is_comment)=match (tag,comment) {
             (None,None)=>break,
-            (Some((s,e)),None)=>(s,e,false), (None,Some((s,e)))=>(s,e,true),
-            (Some((ts,te)),Some((cs,ce)))=>if cs<ts {(cs,ce,true)} else {(ts,te,false)},
+            (Some(s),None)=>(s,false), (None,Some(s))=>(s,true),
+            (Some(ts),Some(cs))=>if cs<ts {(cs,true)} else {(ts,false)},
         };
+        let (opener,closer)=if is_comment { ("<!--","-->") } else { (open,close) };
+        let content_start=start+opener.len();
+        let end=content_start+text[content_start..].find(closer).expect("qualified closing delimiter");
         if is_comment { at=end+3; } else {
             let content=text[start+open.len()..end].trim_start_matches('{').trim();
             at=end+close.len();
@@ -107,8 +110,8 @@ fn renders(front: &str, names: &BTreeSet<&str>) -> bool {
                 }
             } else if active && names.contains(content.rsplit(':').next().unwrap_or("")) { result=true; }
         }
-        if tag.is_some_and(|(start,_)|start<at) { tag=next_tag(at); }
-        if comment.is_some_and(|(start,_)|start<at) { comment=next_comment(at); }
+        if tag.is_some_and(|start|start<at) { tag=next_start(at,open,last_tag_close); }
+        if comment.is_some_and(|start|start<at) { comment=next_start(at,"<!--",last_comment_close); }
     }
     result && sections.is_empty()
 }
@@ -142,8 +145,10 @@ fn cloze_ordinals(text: &str) -> BTreeSet<u16> {
 pub(super) fn required(nt: &Notetype, fields: &str, tags: &str) -> BTreeSet<u16> {
     if nt.config.kind==1 { return fields.split('\u{1f}').flat_map(cloze_ordinals).collect(); }
     let mut names:BTreeSet<&str>=nt.fields.iter().zip(fields.split('\u{1f}')).filter(|(_,value)|!empty(value)).map(|(f,_)|f.name.as_str()).collect();
+    // T1/P3: stored tags split only on these separators, without normalization.
+    let has_tags=tags.split([' ','\u{3000}']).any(|tag|!tag.is_empty());
     for special in ["Type","Deck","Subdeck","Card","CardFlag","CardID","Tags"] {
-        if !nt.fields.iter().any(|f|f.name==special) && (special!="Tags" || !tags.trim().is_empty()) { names.insert(special); }
+        if !nt.fields.iter().any(|f|f.name==special) && (special!="Tags" || has_tags) { names.insert(special); }
     }
     nt.templates.iter().filter(|t|renders(&t.config.q_format,&names)).map(|t|t.ord as u16).collect()
 }
@@ -212,6 +217,88 @@ pub(super) fn generate(c: &Connection, id: i64, nt: &Notetype, fields: &str, tag
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meguri_model::{notetype::{NotetypeField,NotetypeTemplate},proto::{ProtoBlob,notetype::{FieldConfig,NotetypeConfig,TemplateConfig}}};
+
+    fn tag_type() -> Notetype {
+        Notetype {
+            id:10.into(),name:"Generated tag conditions".into(),mtime:meguri_model::time::EpochSecs(0),usn:meguri_model::usn::Usn(0),
+            config:ProtoBlob::new(NotetypeConfig::default()),
+            fields:vec![NotetypeField { ord:0,name:"Front".into(),config:ProtoBlob::new(FieldConfig::default()),prior_ord:None }],
+            templates:["{{#Tags}}{{Front}}{{/Tags}}","{{^Tags}}{{Front}}{{/Tags}}","{{Tags}}"].into_iter().enumerate().map(|(ord,front)| {
+                let mut config=TemplateConfig::default(); config.q_format=front.into();
+                NotetypeTemplate { ord:ord as u32,name:format!("Generated {ord}"),mtime:meguri_model::time::EpochSecs(0),usn:meguri_model::usn::Usn(0),config:ProtoBlob::new(config),prior_ord:None }
+            }).collect(),
+        }
+    }
+
+    #[test]
+    fn required_tags_split_only_at_stored_tag_separators() {
+        let nt=tag_type();
+        for token in ["\u{a0}","\t","\n","\r","\u{b}","\u{c}","\u{85}","\u{2003}","\u{202f}","generated"] {
+            for padding in [""," ","\u{3000}"," \u{3000} "] {
+                let tags=format!("{padding}{token}{padding}");
+                assert_eq!(required(&nt,"x",&tags),BTreeSet::from([0,2]),"tags={tags:?}");
+            }
+        }
+        for tags in [""," ","\u{3000}"," \u{3000}  \u{3000}"] {
+            assert_eq!(required(&nt,"x",tags),BTreeSet::from([1]),"tags={tags:?}");
+        }
+    }
+
+    #[test]
+    fn required_tags_still_respect_exact_note_field_shadowing() {
+        let mut nt=tag_type();
+        nt.fields.push(NotetypeField { ord:1,name:"Tags".into(),config:ProtoBlob::new(FieldConfig::default()),prior_ord:None });
+        for tags in [""," \u{a0} "," \t "," generated "] {
+            for fields in ["x\u{1f}","x\u{1f}\t","x\u{1f}<br>"] {
+                assert_eq!(required(&nt,fields,tags),BTreeSet::from([1]),"fields={fields:?}, tags={tags:?}");
+            }
+            assert_eq!(required(&nt,"x\u{1f}own field",tags),BTreeSet::from([0,2]));
+        }
+        nt.fields[1].name="tags".into();
+        assert_eq!(required(&nt,"x\u{1f}"," \u{a0} "),BTreeSet::from([0,2]));
+    }
+
+    #[test]
+    fn delimiter_candidates_preserve_first_valid_token_and_closer() {
+        let names=BTreeSet::from(["A","A<!--"]);
+        for (front,expected) in [
+            ("<!-- {{A}}",true), // Unclosed comment is text; the tag is valid.
+            ("<!-->{{A}}",true), // Overlapping --> cannot close this opener.
+            ("<!-- {{A}} -->",false),
+            ("{{<!--}}{{A}}-->",true), // Comment opener belongs to the first tag.
+            ("{{A<!--}}-->",true), // First tag close wins, before comment close.
+            ("{{<!--{{A}}-->",false), // Nested opener is part of the tag key.
+            ("{{A}}<!-- {{#A}} -->",true),
+            ("<!-- {{#A}} -->{{A}}",true),
+            ("<!-- {{A -->{{A}}",true),
+            ("<!-- {{A}} -->{{#A}}",false), // Validation continues after a match.
+            ("{{A}}<!--",true),
+            ("<!-- {{A}} -->{{",false),
+        ] {
+            assert_eq!(renders(front,&names),expected,"{front}");
+            let alternate=format!("{{{{=<% %>=}}}}{}",front.replace("{{","<%").replace("}}","%>"));
+            assert_eq!(renders(&alternate,&names),expected,"{alternate}");
+        }
+    }
+
+    #[test]
+    fn generated_crossed_delimiter_runs_do_not_rescan_losing_closers() {
+        let names=BTreeSet::from(["A"]);
+        for (directive,open,close) in [("","{{","}}"),("{{=<% %>=}}","<%","%>")] {
+            for count in [1,2,64,32_768] {
+                // Every losing opener used to eagerly search to the final close.
+                let comments=format!("<!-- {open} -->").repeat(count);
+                let tags=format!("{open}<!--{close}").repeat(count);
+                for (body,tail) in [(&comments,close),(&tags,"-->"),(&comments,""),(&tags,"")] {
+                    let front=format!("{directive}{body}{tail}");
+                    assert!(!renders(&front,&names),"count={count}, open={open}, tail={tail}");
+                    assert!(renders(&format!("{front}{open}A{close}"),&names),"count={count}, open={open}, tail={tail}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn neutral_nonrendering_analysis_vectors() {
         let names=BTreeSet::from(["A","Card"]);
