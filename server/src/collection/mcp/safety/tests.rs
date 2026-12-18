@@ -602,3 +602,302 @@ fn interrupted_close_transaction_leaves_admission_open_without_an_intent() {
     let root = f.root(); assert!(admission(&root));
     assert_eq!(marker(&root,&f.account),123);
 }
+
+#[cfg(feature="test-hooks")]
+#[test]
+fn repeated_preclose_failures_reuse_one_intact_rollback_at_reserved_capacity() {
+    let f = Fixture::new(); let root = f.root();
+    mark(&root,&f.account,123);
+    let point = capture_current(&root,&f.account);
+    for _ in 1..MAX_POINTS-2 { capture_current(&root,&f.account); }
+    mark(&root,&f.account,456);
+    add_media(&root,&f.account,"rollback.bin",b"generated retry rollback media");
+    let current = generation(&root,&f.account).unwrap();
+    let original = recovery::snapshot_current(&root,&f.account).unwrap();
+    drop(root);
+    let mut retained = None;
+    for _ in 0..MAX_POINTS+2 {
+        assert_eq!(crate::test_hooks::storage_failure("mcp_safety_before_close_commit",||
+            operator(f.root(),f.account.clone(),PASSWORD.into(),f.request(&point,&current))).unwrap_err().code,"provision_unavailable");
+        let root = f.root();
+        assert!(admission(&root));
+        assert_eq!(generation(&root,&f.account).unwrap(),current);
+        assert_eq!(marker(&root,&f.account),456);
+        let db = database(&root,&f.account,false).unwrap();
+        assert_eq!(db.query_row("SELECT count(*) FROM points",[],|r|r.get::<_,i64>(0)).unwrap(),sql_integer(MAX_POINTS-1).unwrap());
+        let rollback: String = db.query_row("SELECT id FROM points WHERE publication=?1",[format!("operator:{current}")],|r|r.get(0)).unwrap();
+        if let Some(previous) = &retained { assert_eq!(&rollback,previous); }
+        let payload = load(&db,&f.account,&rollback,false).unwrap();
+        assert_eq!(payload.collection,original);
+        assert_eq!(payload.media,vec![b"generated retry rollback media".to_vec()]);
+        retained = Some(rollback);
+    }
+    operator(f.root(),f.account.clone(),PASSWORD.into(),f.request(&point,&current)).unwrap();
+    let root = f.root(); assert!(admission(&root));
+    assert_eq!(marker(&root,&f.account),123);
+    // The second reserved slot is still usable to reverse the restore.
+    let restored = generation(&root,&f.account).unwrap(); drop(root);
+    operator(f.root(),f.account.clone(),PASSWORD.into(),f.request(&retained.unwrap(),&restored)).unwrap();
+    let root = f.root(); assert!(admission(&root));
+    assert_eq!(marker(&root,&f.account),456);
+    assert_eq!(database(&root,&f.account,false).unwrap().query_row("SELECT count(*) FROM points",[],|r|r.get::<_,i64>(0)).unwrap(),sql_integer(MAX_POINTS).unwrap());
+}
+
+#[cfg(feature="test-hooks")]
+#[test]
+fn rollback_retry_requires_identical_collection_and_media_even_with_unchanged_cursors() {
+    for changed in ["collection","media"] {
+        let f = Fixture::new(); let root = f.root();
+        let point = capture_current(&root,&f.account);
+        mark(&root,&f.account,456);
+        add_media(&root,&f.account,"before.bin",b"generated baseline rollback media");
+        let current = generation(&root,&f.account).unwrap();
+        assert!(crate::test_hooks::storage_failure("mcp_safety_before_close_commit",||
+            operator(root,f.account.clone(),PASSWORD.into(),f.request(&point,&current))).is_err());
+        let root = f.root();
+        let c = crate::storage::open(root.database(),false).unwrap();
+        let before = state(&c,&f.account,false).unwrap();
+        if changed=="collection" { mark(&root,&f.account,789); }
+        else { c.execute("UPDATE media_names SET name='after.bin' WHERE account_id=?1",[&f.account]).unwrap(); }
+        assert_eq!(state(&c,&f.account,false).unwrap(),before);
+        let expected = recovery::snapshot_current(&root,&f.account).unwrap();
+        drop(c);
+        assert_eq!(crate::test_hooks::storage_failure("mcp_safety_before_close_commit",||
+            operator(root,f.account.clone(),PASSWORD.into(),f.request(&point,&current))).unwrap_err().code,"provision_unavailable");
+        let root = f.root(); assert!(admission(&root));
+        let db = database(&root,&f.account,false).unwrap();
+        let mut q = db.prepare("SELECT id FROM points WHERE publication=?1").unwrap();
+        let rollbacks = q.query_map([format!("operator:{current}")],|r|r.get::<_,String>(0)).unwrap()
+            .map(|r|load(&db,&f.account,&r.unwrap(),false).unwrap()).collect::<Vec<_>>();
+        assert_eq!(rollbacks.len(),2,"{changed}");
+        assert_eq!(rollbacks.iter().filter(|p|p.collection==expected && p.manifest.media[0].name==if changed=="media" {"after.bin"} else {"before.bin"}).count(),1,"{changed}");
+        drop(q); drop(db); drop(root);
+        operator(f.root(),f.account.clone(),PASSWORD.into(),f.request(&point,&current)).unwrap();
+        assert!(admission(&f.root()));
+    }
+}
+
+#[cfg(feature="test-hooks")]
+#[test]
+fn damaged_orphan_rollback_is_never_reused() {
+    let f = Fixture::new(); let root = f.root();
+    let point = capture_current(&root,&f.account);
+    mark(&root,&f.account,456);
+    add_media(&root,&f.account,"rollback.bin",b"generated verified rollback");
+    let current = generation(&root,&f.account).unwrap();
+    assert!(crate::test_hooks::storage_failure("mcp_safety_before_close_commit",||
+        operator(root,f.account.clone(),PASSWORD.into(),f.request(&point,&current))).is_err());
+    let root = f.root();
+    let db = database(&root,&f.account,false).unwrap();
+    db.execute("UPDATE media SET bytes=zeroblob(length(bytes)) WHERE point IN (SELECT id FROM points WHERE publication=?1)",[format!("operator:{current}")]).unwrap();
+    drop(db); drop(root);
+    assert!(operator(f.root(),f.account.clone(),PASSWORD.into(),f.request(&point,&current)).is_err());
+    let root = f.root(); assert!(admission(&root));
+    assert_eq!(marker(&root,&f.account),456);
+    assert_eq!(generation(&root,&f.account).unwrap(),current);
+    assert_eq!(database(&root,&f.account,false).unwrap().query_row("SELECT count(*) FROM points",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+}
+
+// Bodies are deliberately opaque generated strings: superseded receipts must
+// be retired without trying to reconcile/parse them against restored data.
+fn recovery_journal_fixture(root: &DataRoot, account: &str, sibling: &str) -> PathBuf {
+    let path = root.state().join("mcp-operations.sqlite");
+    crate::collection::mcp::management::journal::Journal::initialize(&path).unwrap();
+    let c = Connection::open(&path).unwrap();
+    for owner in [account,sibling] {
+        for (i,status) in ["prepared","indeterminate","committed","not_committed"].into_iter().enumerate() {
+            let id = format!("generated-{owner}-{i}");
+            c.execute("INSERT INTO mcp_plans VALUES(?1,?2,?3,'generated-old-publication',?4,'generated old plan',x'0102')",
+                params![id,owner,format!("generated-old-grant-{i}"),now()+600]).unwrap();
+            c.execute("INSERT INTO mcp_operations(id,account,grant_id,publication,request_id,created,body,summary,status) VALUES(?1,?2,?3,'generated-old-publication',?1,?4,'generated old receipt','generated summary',?5)",
+                params![id,owner,format!("generated-old-grant-{i}"),now(),status]).unwrap();
+            c.execute("INSERT INTO mcp_plan_claims VALUES(?1,?1)",[id]).unwrap();
+        }
+    }
+    path
+}
+fn recovery_journal_rows(path: &std::path::Path, account: &str) -> (i64,i64,i64) {
+    let c = Connection::open(path).unwrap();
+    (
+        c.query_row("SELECT count(*) FROM mcp_operations WHERE account=?1",[account],|r|r.get(0)).unwrap(),
+        c.query_row("SELECT count(*) FROM mcp_plans WHERE account=?1",[account],|r|r.get(0)).unwrap(),
+        c.query_row("SELECT count(*) FROM mcp_plan_claims WHERE operation_id IN (SELECT id FROM mcp_operations WHERE account=?1)",[account],|r|r.get(0)).unwrap(),
+    )
+}
+
+#[cfg(feature="test-hooks")]
+#[test]
+fn restore_retires_all_old_grants_journal_rows_before_reopen_including_resumption() {
+    for phase in [None,Some("mcp_safety_after_collection"),Some("mcp_safety_after_metadata"),Some("mcp_purge_before_commit"),Some("mcp_purge_after_commit")] {
+        let f = Fixture::new(); let root = f.root();
+        mark(&root,&f.account,123);
+        let point = capture_current(&root,&f.account);
+        mark(&root,&f.account,456);
+        let current = generation(&root,&f.account).unwrap();
+        let path = recovery_journal_fixture(&root,&f.account,&f.sibling);
+        assert!(crate::collection::mcp::management::journal::check_account(&path,&f.account).is_err());
+        drop(root);
+        if let Some(phase) = phase {
+            assert_eq!(crate::test_hooks::storage_failure(phase,||
+                operator(f.root(),f.account.clone(),PASSWORD.into(),f.request(&point,&current))).unwrap_err().code,"provision_unavailable","{phase}");
+            let root = f.root(); assert!(!admission(&root));
+            let c = crate::storage::inspect(root.database()).unwrap();
+            assert_eq!(state(&c,&f.account,false).unwrap().epoch,if phase=="mcp_safety_after_collection" {0} else {1});
+            assert_eq!(c.query_row("SELECT count(*) FROM mcp_safety_recovery",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+            assert_eq!(recovery_journal_rows(&path,&f.account),if phase=="mcp_purge_after_commit" {(0,0,0)} else {(4,4,4)});
+        }
+        operator(f.root(),f.account.clone(),PASSWORD.into(),f.request(&point,&current)).unwrap();
+        let root = f.root(); assert!(admission(&root));
+        assert_eq!(marker(&root,&f.account),123);
+        assert_eq!(state(&crate::storage::inspect(root.database()).unwrap(),&f.account,false).unwrap().epoch,1);
+        assert_eq!(recovery_journal_rows(&path,&f.account),(0,0,0));
+        assert_eq!(recovery_journal_rows(&path,&f.sibling),(4,4,4));
+        assert_eq!(Connection::open(&path).unwrap().query_row("SELECT count(*) FROM mcp_plan_claims",[],|r|r.get::<_,i64>(0)).unwrap(),4);
+        crate::collection::mcp::management::journal::check_account(&path,&f.account).unwrap();
+        assert!(crate::collection::mcp::management::journal::check_account(&path,&f.sibling).is_err());
+    }
+}
+
+#[test]
+fn restore_keeps_admission_closed_until_pinned_journal_wal_can_be_retired() {
+    let f = Fixture::new(); let root = f.root();
+    let point = capture_current(&root,&f.account);
+    mark(&root,&f.account,456);
+    let current = generation(&root,&f.account).unwrap();
+    let path = recovery_journal_fixture(&root,&f.account,&f.sibling);
+    let reader = Connection::open(&path).unwrap();
+    reader.execute_batch("BEGIN").unwrap();
+    assert_eq!(reader.query_row("SELECT count(*) FROM mcp_operations WHERE account=?1",[&f.account],|r|r.get::<_,i64>(0)).unwrap(),4);
+    assert_eq!(operator(root,f.account.clone(),PASSWORD.into(),f.request(&point,&current)).unwrap_err().code,"storage_unavailable");
+    let root = f.root(); assert!(!admission(&root));
+    assert_eq!(state(&crate::storage::inspect(root.database()).unwrap(),&f.account,false).unwrap().epoch,1);
+    assert_eq!(recovery_journal_rows(&path,&f.account),(0,0,0));
+    assert_eq!(reader.query_row("SELECT count(*) FROM mcp_operations WHERE account=?1",[&f.account],|r|r.get::<_,i64>(0)).unwrap(),4);
+    reader.execute_batch("ROLLBACK").unwrap(); drop(reader); drop(root);
+    operator(f.root(),f.account.clone(),PASSWORD.into(),f.request(&point,&current)).unwrap();
+    let root = f.root(); assert!(admission(&root));
+    assert_eq!(recovery_journal_rows(&path,&f.sibling),(4,4,4));
+}
+
+#[cfg(feature="test-hooks")]
+#[test]
+fn resumed_restore_requires_generation_directory_sync_before_publishing_or_reopening() {
+    for phase in ["collection_after_manifest_rename","mcp_safety_after_metadata"] {
+        let f = Fixture::new(); let root = f.root();
+        mark(&root,&f.account,123);
+        let point = capture_current(&root,&f.account);
+        mark(&root,&f.account,456);
+        let current = generation(&root,&f.account).unwrap();
+        assert!(crate::test_hooks::storage_failure(phase,||
+            operator(root,f.account.clone(),PASSWORD.into(),f.request(&point,&current))).is_err());
+        let root = f.root(); assert!(!admission(&root));
+        let published = generation(&root,&f.account).unwrap();
+        assert_ne!(published,current);
+        let before = state(&crate::storage::inspect(root.database()).unwrap(),&f.account,false).unwrap();
+        drop(root);
+        assert_eq!(crate::test_hooks::storage_failure("mcp_safety_before_generation_sync",||
+            operator(f.root(),f.account.clone(),PASSWORD.into(),f.request(&point,&current))).unwrap_err().code,"provision_unavailable");
+        let root = f.root(); assert!(!admission(&root));
+        assert_eq!(generation(&root,&f.account).unwrap(),published);
+        assert_eq!(state(&crate::storage::inspect(root.database()).unwrap(),&f.account,false).unwrap(),before);
+        drop(root);
+        operator(f.root(),f.account.clone(),PASSWORD.into(),f.request(&point,&current)).unwrap();
+        let root = f.root(); assert!(admission(&root));
+        assert_eq!(generation(&root,&f.account).unwrap(),published);
+        assert_eq!(marker(&root,&f.account),123);
+    }
+}
+
+#[test]
+fn expired_restore_deadline_cannot_close_admission_or_replace_publication() {
+    let f = Fixture::new(); let root = f.root();
+    let point = capture_current(&root,&f.account);
+    mark(&root,&f.account,456);
+    let current = generation(&root,&f.account).unwrap();
+    let before = state(&crate::storage::inspect(root.database()).unwrap(),&f.account,false).unwrap();
+    let expired = Instant::now()-Duration::from_secs(MAX_WORK_SECONDS+1);
+    assert_eq!(recovery::restore_started(&root,&f.account,&point,&current,expired).unwrap_err().code,"safety_unavailable");
+    assert!(admission(&root));
+    assert_eq!(generation(&root,&f.account).unwrap(),current);
+    assert_eq!(marker(&root,&f.account),456);
+    assert_eq!(state(&crate::storage::inspect(root.database()).unwrap(),&f.account,false).unwrap(),before);
+    drop(root);
+    operator(f.root(),f.account.clone(),PASSWORD.into(),f.request(&point,&current)).unwrap();
+    assert!(admission(&f.root()));
+}
+
+#[cfg(feature="test-hooks")]
+#[test]
+fn expired_resumption_cannot_commit_a_replacement_recovery_intent() {
+    let f = Fixture::new(); let root = f.root();
+    let point = capture_current(&root,&f.account);
+    mark(&root,&f.account,456);
+    let current = generation(&root,&f.account).unwrap();
+    assert!(crate::test_hooks::storage_failure("mcp_safety_after_intent",||
+        operator(root,f.account.clone(),PASSWORD.into(),f.request(&point,&current))).is_err());
+    let root = f.root();
+    let pending: Vec<u8> = crate::storage::inspect(root.database()).unwrap()
+        .query_row("SELECT intent FROM mcp_safety_recovery",[],|r|r.get(0)).unwrap();
+    let expired = Instant::now()-Duration::from_secs(MAX_WORK_SECONDS+1);
+    assert_eq!(recovery::restore_started(&root,&f.account,&point,&current,expired).unwrap_err().code,"safety_unavailable");
+    assert!(!admission(&root));
+    assert_eq!(generation(&root,&f.account).unwrap(),current);
+    assert_eq!(marker(&root,&f.account),456);
+    assert_eq!(crate::storage::inspect(root.database()).unwrap()
+        .query_row("SELECT intent FROM mcp_safety_recovery",[],|r|r.get::<_,Vec<u8>>(0)).unwrap(),pending);
+    drop(root);
+    operator(f.root(),f.account.clone(),PASSWORD.into(),f.request(&point,&current)).unwrap();
+    assert!(admission(&f.root()));
+}
+
+#[cfg(feature="test-hooks")]
+#[test]
+fn restore_revokes_provisioning_capabilities_and_old_grants_even_after_metadata_was_published() {
+    for completed in [false,true] {
+        let f = Fixture::new(); let root = f.root();
+        let point = capture_current(&root,&f.account);
+        let current = generation(&root,&f.account).unwrap();
+        let c = crate::storage::open(root.database(),false).unwrap();
+        // A second disposable admin can issue resets targeting this account
+        // and unrelated invitations; both issuer and target must be checked.
+        c.execute("UPDATE accounts SET role='admin' WHERE id=?1",[&f.sibling]).unwrap();
+        for (index,status) in [(0u8,"available"),(1,"provisioning")] {
+            c.execute("INSERT INTO capabilities(hash,kind,issuer,issuer_generation,expires_at,state) VALUES(?1,'invite',?2,1,?3,?4)",
+                params![vec![200+index;32],f.account,now()+3600,status]).unwrap();
+            c.execute("INSERT INTO capabilities(hash,kind,issuer,issuer_generation,target,target_generation,expires_at,state) VALUES(?1,'reset',?2,1,?3,1,?4,?5)",
+                params![vec![210+index;32],f.sibling,f.account,now()+3600,status]).unwrap();
+            c.execute("INSERT INTO capabilities(hash,kind,issuer,issuer_generation,expires_at,state) VALUES(?1,'invite',?2,1,?3,?4)",
+                params![vec![220+index;32],f.sibling,now()+3600,status]).unwrap();
+        }
+        for (i,account) in [&f.account,&f.sibling].into_iter().enumerate() {
+            c.execute("INSERT INTO oauth_grants(id,account_id,generation,client,resource,write_scope,created_at,expires_at) VALUES(?1,?2,1,'https://chatgpt.com/oauth/client.json','https://example.test/mcp',1,?3,?4)",
+                params![format!("generated-recovery-grant-{i}"),account,now(),now()+3600]).unwrap();
+            c.execute("INSERT INTO oauth_tokens(hash,grant_id,kind,expires_at) VALUES(?1,?2,'access',?3)",
+                params![vec![230+i as u8;32],format!("generated-recovery-grant-{i}"),now()+3600]).unwrap();
+        }
+        drop(c); drop(root);
+        if completed {
+            assert!(crate::test_hooks::storage_failure("mcp_safety_after_metadata",||
+                operator(f.root(),f.account.clone(),PASSWORD.into(),f.request(&point,&current))).is_err());
+            let root = f.root(); assert!(!admission(&root));
+            // Model a metadata commit by the older recovery implementation,
+            // whose available-only revocation missed in-progress provisioning.
+            let c = crate::storage::open(root.database(),false).unwrap();
+            for hash in [201u8,211] {
+                c.execute("UPDATE capabilities SET state='provisioning' WHERE hash=?1",[vec![hash;32]]).unwrap();
+            }
+        }
+        operator(f.root(),f.account.clone(),PASSWORD.into(),f.request(&point,&current)).unwrap();
+        let root = f.root(); assert!(admission(&root));
+        let c = crate::storage::inspect(root.database()).unwrap();
+        for hash in [200u8,201,210,211] {
+            assert_eq!(c.query_row("SELECT state FROM capabilities WHERE hash=?1",[vec![hash;32]],|r|r.get::<_,String>(0)).unwrap(),"revoked");
+        }
+        for (hash,status) in [(220u8,"available"),(221,"provisioning")] {
+            assert_eq!(c.query_row("SELECT state FROM capabilities WHERE hash=?1",[vec![hash;32]],|r|r.get::<_,String>(0)).unwrap(),status);
+        }
+        assert!(c.query_row("SELECT revoked FROM oauth_grants WHERE id='generated-recovery-grant-0'",[],|r|r.get::<_,bool>(0)).unwrap());
+        assert!(!c.query_row("SELECT revoked FROM oauth_grants WHERE id='generated-recovery-grant-1'",[],|r|r.get::<_,bool>(0)).unwrap());
+        assert!(c.query_row("SELECT revoked FROM credentials WHERE hash=?1",[crypto::bearer(&f.session).unwrap().as_slice()],|r|r.get::<_,bool>(0)).unwrap());
+    }
+}

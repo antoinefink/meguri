@@ -121,8 +121,35 @@ fn completed(s: &State, job: &Intent) -> Result<bool> {
     Ok(s.epoch==next(job.before.epoch)? && s.credential==next(job.before.credential)?)
 }
 
+// Exclusive stopped-service ownership and open admission prove there is no
+// active recovery intent. Reuse only a fully verified, identical operator
+// rollback; a pre-close interruption must not spend another reserved slot.
+fn rollback(root: &DataRoot, account: &str, current: &str, before: &State,
+    bytes: &[u8], started: Instant) -> Result<String> {
+    let publication = format!("operator:{current}");
+    let mut metadata = crate::storage::inspect(root.database())?;
+    let snapshot = metadata.transaction()?;
+    if !is_open(&snapshot)? || intent(&snapshot)?.is_some()
+        || state(&snapshot,account,false)? != *before || generation(root,account)? != current { return Err(conflict()); }
+    let mut db = database(root,account,false)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if let Some(point) = reusable_preview(&tx,&snapshot,root,account,&publication,current,before,bytes,started)? {
+        // This is a new operator attempt, so retain its rollback for the full
+        // recovery window. Ordinary preview retention remains unchanged.
+        tx.execute("UPDATE points SET expires=max(expires,?2) WHERE id=?1",params![point,now().checked_add(RETENTION_SECONDS).ok_or_else(unavailable)?])?;
+        check_deadline(started)?;
+        tx.commit()?;
+        return Ok(point);
+    }
+    drop(tx); drop(db); drop(snapshot); drop(metadata);
+    check_deadline(started)?;
+    capture_inner(root,account,&publication,bytes,true)
+}
+
 fn restore(root: &DataRoot, account: &str, point: &str, confirmation: &str) -> Result<()> {
-    let started = Instant::now();
+    restore_started(root,account,point,confirmation,Instant::now())
+}
+pub(super) fn restore_started(root: &DataRoot, account: &str, point: &str, confirmation: &str, started: Instant) -> Result<()> {
     let actual = generation(root,account)?;
     let c = crate::storage::inspect(root.database())?;
     let existing = intent(&c)?;
@@ -153,7 +180,7 @@ fn restore(root: &DataRoot, account: &str, point: &str, confirmation: &str) -> R
             db.execute("UPDATE points SET expires=max(expires,?2) WHERE id=?1",params![point,now().checked_add(RETENTION_SECONDS).ok_or_else(unavailable)?])?;
             let bytes = snapshot_current(root,account)?;
             drop(db);
-            let rollback = capture_inner(root,account,&format!("operator:{actual}"),&bytes,true)?;
+            let rollback = rollback(root,account,&actual,&before,&bytes,started)?;
             Intent {account:account.into(),point:point.into(),rollback,before:before.clone(),from:actual.clone(),to:actual.clone(),collection_digest:Vec::new()}
         },
     };
@@ -201,9 +228,9 @@ fn restore(root: &DataRoot, account: &str, point: &str, confirmation: &str) -> R
         save_intent(&tx,&job)?;
         tx.execute("UPDATE service_state SET admission_open=0 WHERE singleton=1",[])?;
         crate::accounts::phase("mcp_safety_before_close_commit")?;
+        check_deadline(started)?;
         tx.commit()?;
         crate::accounts::phase("mcp_safety_after_intent")?;
-        check_deadline(started)?;
         stage.activate_notifying(||{})?;
         crate::accounts::phase("mcp_safety_after_collection")?;
         publish_media(root,account,&payload,&job)?;
@@ -211,6 +238,11 @@ fn restore(root: &DataRoot, account: &str, point: &str, confirmation: &str) -> R
         verify_published_collection(root,account,&job)?;
         verify_published_media(root,account,&payload)?;
     }
+    // The verified new epoch supersedes every old grant/publication's plans
+    // and unresolved receipts. Purge outside the metadata writer, including
+    // completed/resumed restores. Any failure retains the closed recovery
+    // intent, so restart cannot admit work against a stale journal fence.
+    crate::collection::mcp::management::journal::purge_account(&root.state().join("mcp-operations.sqlite"),account)?;
     // Verification precedes the atomic removal/reopen transaction. There is
     // no durable done marker that a different recovery can accidentally reuse.
     crate::accounts::phase("mcp_safety_before_reopen")?;
@@ -218,6 +250,8 @@ fn restore(root: &DataRoot, account: &str, point: &str, confirmation: &str) -> R
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if is_open(&tx)? || intent(&tx)?.as_ref()!=Some(&job)
         || !completed(&state(&tx,account,false)?,&job)? || generation(root,account)? != job.to { return Err(conflict()); }
+    // Also covers resuming metadata published by an older recovery version.
+    crate::accounts::revoke(&tx,account)?;
     tx.execute("DELETE FROM mcp_safety_recovery WHERE singleton=1",[])?;
     tx.execute("UPDATE service_state SET admission_open=1 WHERE singleton=1",[])?;
     crate::accounts::phase("mcp_safety_before_reopen_commit")?;
@@ -233,9 +267,19 @@ fn restore(root: &DataRoot, account: &str, point: &str, confirmation: &str) -> R
 fn verify_published_collection(root: &DataRoot, account: &str, job: &Intent) -> Result<()> {
     if generation(root,account)? != job.to { return Err(conflict()); }
     let dir = root.bound_dir(&relative(account).join("generations").join(&job.to),false)?;
-    if hash(&read_bounded(at::open(&dir,"collection.anki2",false,false)?,MAX_COLLECTION_BYTES)?) != job.collection_digest {
+    let file = at::open(&dir,"collection.anki2",false,false)?;
+    if hash(&read_bounded(file.try_clone()?,MAX_COLLECTION_BYTES)?) != job.collection_digest {
         return Err(unavailable());
     }
+    // A resumed pointer may have renamed successfully before its directory
+    // fsync failed. Reestablish the entire verified publication's durability.
+    file.sync_all()?;
+    crate::accounts::phase("mcp_safety_before_generation_sync")?;
+    dir.sync_all()?;
+    root.bound_dir(&relative(account).join("generations"),false)?.sync_all()?;
+    let account_dir = root.bound_dir(&relative(account),false)?;
+    at::open(&account_dir,"current-collection",false,false)?.sync_all()?;
+    account_dir.sync_all()?;
     Ok(())
 }
 
@@ -279,9 +323,7 @@ fn publish_media(root: &DataRoot, account: &str, payload: &Payload, job: &Intent
     index::apply(&tx,account,&changes,&vec![true;changes.len()])?;
     tx.execute("INSERT INTO account_data_epochs VALUES(?1,?2) ON CONFLICT(account_id) DO UPDATE SET epoch=excluded.epoch",params![account,next(job.before.epoch)?])?;
     tx.execute("UPDATE accounts SET generation=?2 WHERE id=?1",params![account,next(job.before.credential)?])?;
-    tx.execute("UPDATE credentials SET revoked=1 WHERE account_id=?1",[account])?;
-    tx.execute("UPDATE capabilities SET state='revoked' WHERE (issuer=?1 OR target=?1) AND state='available'",[account])?;
-    crate::accounts::oauth::revoke_account(&tx,account)?;
+    crate::accounts::revoke(&tx,account)?;
     // COMMIT can report an uncertain outcome. Preserve every installed blob
     // before entering it; authenticated reconciliation checks both outcomes.
     for guard in &mut installs { guard.retain(); }
