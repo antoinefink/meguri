@@ -92,10 +92,13 @@ impl Cursor {
         self.after = id.clone();
         service.pause("mcp_maintenance_selected").await;
         let gate = service.barriers.get(&id)?;
+        // Preview byte work owns a shared media lease outside publication.
+        // Never wait for publication while retaining exclusive cleanup.
+        let Some(media) = gate.try_media_cleanup() else { return Ok(()); };
         let Some(publication) = gate.try_enter() else { return Ok(()); };
         service.metadata.files_try(move |root| {
-            // Both objects survive cancellation until the blocking work ends.
-            let _publication = (gate, publication);
+            // All guards survive cancellation until the blocking work ends.
+            let _ownership = (gate, publication, media);
             let mut c = open_metadata(root)?;
             let tx = c.transaction()?;
             eligible(&tx, &id, epoch)?;
@@ -242,6 +245,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn preview_media_work_and_cleanup_contention_defer_safety_expiry() {
+        let f = Fixture::new().await;
+        f.capture(); f.expire_all();
+        let gate = f.service.barriers.get(&f.account).unwrap();
+        let preview = gate.media_work().await;
+        Cursor::default().sweep(&f.service).await.unwrap();
+        assert_eq!(f.points(), 1);
+        assert!(gate.try_enter().is_some(), "media contention must leave publication available");
+        drop(preview);
+        let cleanup = gate.try_media_cleanup().unwrap();
+        Cursor::default().sweep(&f.service).await.unwrap();
+        assert_eq!(f.points(), 1);
+        assert!(gate.try_enter().is_some());
+        drop(cleanup);
+        Cursor::default().sweep(&f.service).await.unwrap();
+        assert_eq!(f.points(), 0);
+        assert!(gate.try_media_cleanup().is_some());
+        assert!(gate.try_enter().is_some());
+    }
+
+    #[tokio::test]
     async fn contention_pending_restore_and_stale_epoch_leave_safety_evidence_intact() {
         let f = Fixture::new().await;
         f.capture(); f.expire_all();
@@ -249,6 +273,7 @@ mod tests {
         let publication = gate.enter().await;
         Cursor::default().sweep(&f.service).await.unwrap();
         assert_eq!(f.points(), 1);
+        assert!(gate.try_media_cleanup().is_some(), "publication contention must release cleanup");
         drop(publication);
         let root = f.root();
         let c = storage::open(root.database(), false).unwrap();
@@ -286,10 +311,12 @@ mod tests {
         assert_eq!(f.points(), 1);
         let gate = f.service.barriers.get(&f.account).unwrap();
         assert!(gate.try_enter().is_some());
+        assert!(gate.try_media_cleanup().is_some());
         locked.execute_batch("ROLLBACK").unwrap();
         let capacity = f.service.metadata.test_hold_capacity();
         assert!(Cursor::default().sweep(&f.service).await.is_err());
         assert!(gate.try_enter().is_some());
+        assert!(gate.try_media_cleanup().is_some());
         assert_eq!(f.points(), 1);
         drop(capacity);
         Cursor::default().sweep(&f.service).await.unwrap();

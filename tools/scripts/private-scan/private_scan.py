@@ -1641,13 +1641,13 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/authoring/syntax.rs":
         "dde43d0bbbed281cb2025553f1b65971e42bf57d3804046d9f2699fd2b52e95e",
     "server/src/collection/mcp/management.rs":
-        "8535ce97f66b2f220fd5ba27eee2e5d4d8ecd73946d034526cfd5392cdeb280a",
+        "6945137358af8bfa9cea750a80728ad9f3180ba47f048710c8a4f991b3cfe802",
     "server/src/collection/mcp/management/images.rs":
         "367532383fd44de9dd6e9173c529524678734d106ad367a5547f46189f166fab",
     "server/src/collection/mcp/management/journal.rs":
-        "ba553496abe0ba23a5247411d068938ba9740cdc47f4ea42024bce8374a32ae2",
+        "7dba2fb8928ca247c198e2098291301153b52af629d4bd9a0cb1c265cc218c24",
     "server/src/collection/mcp/management/tests.rs":
-        "e00c94e03966f8f21e3c270b415cf841b4ef59e94c37d8bb15d7d02c71f20e89",
+        "b426eae5937cc4b07e2d1656e4f5dad738871de1bf51366c066feb96aa782cf0",
     "server/src/mcp_service/management_tests.rs":
         "0d091f3bca4349a474c1756fc44661280892db6a09b86a33a2b4d9d636216e6d",
     "server/src/collection/mcp/read_registry.rs":

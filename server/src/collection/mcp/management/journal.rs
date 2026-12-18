@@ -36,9 +36,17 @@ impl Plan {
     }
     pub fn preview(&self,id:&str)->Result<Value> {
         let structural=images::structural(&self.changes);
+        let mut recovery=self.recovery()?;
+        if self.safety.is_some() {
+            // Capture is provisional until apply durably promotes the point.
+            // Only the plan lifetime is guaranteed by this preview; receipts
+            // continue to report the actual promoted safety-point deadline.
+            recovery["expires_at"]=json!(expires_at(self.expires)?);
+            recovery["retention_starts_at"]=json!("apply");
+        }
         let out=json!({"status":"preview","plan_id":id,"expires_at":expires_at(self.expires)?,"action":self.action,
             "expected_revision":self.expected_revision,"effects":self.result,"conflicts":[],
-            "backup_required":self.destructive(),"backup_retained":self.safety.is_some(),"recovery":self.recovery()?,
+            "backup_required":self.destructive(),"backup_retained":self.safety.is_some(),"recovery":recovery,
             "full_sync_required":structural,"apply_allowed":safe_changes(&self.changes) && (!self.destructive() || self.safety.is_some()),
             "undo_supported":images::undoable(&self.changes)});
         Backend::result_json(&out)?;Ok(out)
@@ -94,8 +102,17 @@ impl Journal {
         // Expiry and receipt updates can detach plaintext overflow pages long
         // before account purge. Scrub them on every journal write connection.
         c.pragma_update(None,"secure_delete",true).map_err(sql_error)?;
+        // VACUUM and temporary SQLite work must stay in memory, never spill
+        // private before/after images into a host temporary file.
+        c.pragma_update(None,"temp_store",2).map_err(sql_error)?;
         c.pragma_update(None,"journal_mode","WAL").map_err(sql_error)?;
         c.pragma_update(None,"synchronous","FULL").map_err(sql_error)?;
+        if c.pragma_query_value::<i64,_>(None,"secure_delete",|r|r.get(0)).map_err(sql_error)?!=1
+            || c.pragma_query_value::<i64,_>(None,"temp_store",|r|r.get(0)).map_err(sql_error)?!=2
+            || c.pragma_query_value::<String,_>(None,"journal_mode",|r|r.get(0)).map_err(sql_error)?!="wal"
+            || c.pragma_query_value::<i64,_>(None,"synchronous",|r|r.get(0)).map_err(sql_error)?!=2 {
+            return Err(Error::new("storage_unavailable"));
+        }
         Ok((c,created))
     }
     pub fn open(path:&Path)->Result<Self> {
@@ -269,16 +286,66 @@ pub(crate) fn purge_account(path:&Path,account:&str)->Result<()> {
     // prior attempt already deleted every row. VACUUM preserves the explicit
     // operation sequence and unrelated rows; it does not run request expiry.
     c.execute_batch("VACUUM").map_err(sql_error)?;
-    let (blocked,_,_):(i64,i64,i64)=c.query_row("PRAGMA wal_checkpoint(TRUNCATE)",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(sql_error)?;
+    let checkpoint:(i64,i64,i64)=c.query_row("PRAGMA wal_checkpoint(TRUNCATE)",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(sql_error)?;
     // A concurrent journal reader/writer may prevent truncation. Preserve the
     // durable lifecycle intent; retry must finish this even if rows are gone.
-    if blocked!=0 {return Err(Error::new("storage_unavailable"));}
+    if checkpoint!=(0,0,0) {return Err(Error::new("storage_unavailable"));}
     Ok(())
 }
 
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+
+    #[test]
+    fn every_write_connection_uses_verified_private_storage_pragmas() {
+        let dir=tempfile::tempdir().unwrap();let path=dir.path().join("journal.sqlite");
+        for expected_created in [true,false] {
+            let (c,created)=Journal::connect(&path).unwrap();
+            assert_eq!(created,expected_created);
+            assert_eq!(c.pragma_query_value::<i64,_>(None,"secure_delete",|r|r.get(0)).unwrap(),1);
+            assert_eq!(c.pragma_query_value::<i64,_>(None,"temp_store",|r|r.get(0)).unwrap(),2);
+            assert_eq!(c.pragma_query_value::<String,_>(None,"journal_mode",|r|r.get(0)).unwrap(),"wal");
+            assert_eq!(c.pragma_query_value::<i64,_>(None,"synchronous",|r|r.get(0)).unwrap(),2);
+            // These are per-connection settings. Reopening must harden them
+            // again rather than relying on how a previous caller left SQLite.
+            c.pragma_update(None,"secure_delete",false).unwrap();
+            c.pragma_update(None,"temp_store",1).unwrap();
+            c.pragma_update(None,"synchronous","OFF").unwrap();
+        }
+    }
+
+    #[test]
+    fn preview_guarantees_plan_deadline_and_receipt_keeps_promoted_expiry() {
+        let dir=tempfile::tempdir().unwrap();let path=dir.path().join("journal.sqlite");
+        let j=Journal::open(&path).unwrap();let mut p=generated_plan();
+        p.safety=Some(SafetyPoint {point_id:"generated-provisional-point".into(),expires:p.expires+60});
+        let id=j.insert_plan(&p).unwrap();
+        let preview=p.preview(&id).unwrap();
+        assert_eq!(preview["backup_retained"],true);
+        assert_eq!(preview["recovery"],json!({
+            "point_id":"generated-provisional-point","expires_at":expires_at(p.expires).unwrap(),
+            "retention_seconds":super::super::super::safety::RETENTION_SECONDS,
+            "retention_starts_at":"apply","restore":"authenticated_local_operator_service_stopped"
+        }));
+        let durable=crate::accounts::now()+super::super::super::safety::RETENTION_SECONDS;
+        p.safety.as_mut().unwrap().expires=durable;
+        let mut op=j.prepare(&p.binding,&id,"generated-promoted-point",p.clone()).unwrap();
+        j.status(&mut op,"committed").unwrap();
+        let receipt=op.receipt().unwrap();
+        assert_eq!(receipt["backup_retained"],true);
+        assert_eq!(receipt["recovery"],json!({
+            "point_id":"generated-provisional-point","expires_at":expires_at(durable).unwrap(),
+            "retention_seconds":super::super::super::safety::RETENTION_SECONDS,
+            "restore":"authenticated_local_operator_service_stopped"
+        }));
+        drop(j);
+        let reopened=Journal::open(&path).unwrap();
+        assert_eq!(reopened.operation(&p.binding,&op.operation_id).unwrap().receipt().unwrap(),receipt);
+        assert_eq!(reopened.list(&p.binding,0,1).unwrap()[0].1,receipt);
+        p.safety=None;
+        assert_eq!(p.preview("generated-no-point").unwrap()["recovery"],Value::Null);
+    }
 
     fn generated_plan()->Plan {
         Plan {
@@ -446,6 +513,8 @@ mod lifecycle_tests {
         purge_account(&path,"generated-account").unwrap();
         purge_account(&path,"generated-account").unwrap();
         assert_eq!(journal.c.query_row("SELECT count(*) FROM mcp_plans",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        let checkpoint:(i64,i64,i64)=journal.c.query_row("PRAGMA wal_checkpoint(TRUNCATE)",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+        assert_eq!(checkpoint,(0,0,0));
         let wal=path.with_file_name("journal.sqlite-wal");
         assert!(!wal.exists() || std::fs::metadata(wal).unwrap().len()==0);
     }

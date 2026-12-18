@@ -323,9 +323,9 @@ fn prepare_using<R:WriteRuntime>(backend:&Backend,c:&Connection,binding:journal:
         let after=images::capture(c)?;
         let changes=images::diff(&before,&after)?;
         images::outgoing(c,&changes)?;
-        if destructive_name(&action) || (action=="manage_tags" && arguments["mode"]=="remove")
-            || changes.iter().any(|ch|ch.after.is_none()) {
-            if !changes.is_empty() {images::recoverable_size(c)?;}
+        if !changes.is_empty() && (destructive_name(&action) || (action=="manage_tags" && arguments["mode"]=="remove")
+            || changes.iter().any(|ch|ch.after.is_none())) {
+            images::recoverable_size(c)?;
         }
         let post_revision=expected_revision(backend,c,&binding.context)?;
         if changes.is_empty() != (result["changed"].as_u64()==Some(0)) {return Err(unsupported());}

@@ -127,6 +127,10 @@ fn destructive_apply_bounds_resulting_writer_pages_including_exact_recovery_boun
         fn admit(&self,write:bool)->Result<()> {self.0.admit(write)}
         fn recheck(&self,g:&())->Result<()> {self.0.recheck(g)}
         fn verify_safety(&self,point:&str)->Result<()> {assert_eq!(point,"generated-verified-point");Ok(())}
+        fn retain_safety(&self,point:&str)->Result<i64> {
+            assert_eq!(point,"generated-verified-point");
+            Ok(crate::accounts::now()+super::super::safety::RETENTION_SECONDS)
+        }
     }
     for spare in [2,1,0] {
         let f=Fixture::new();let j=f.journal();let mut plan=f.plan(3);
