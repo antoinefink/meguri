@@ -1649,7 +1649,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/management/tests.rs":
         "a1bdc27c7b0afa0e791258c9c8b280f96bd02be7eff1f8326c2fe53dc9759467",
     "server/src/mcp_service/management_tests.rs":
-        "64e6b169bb3201a71b7863c39bcc3b82edd4b7f49dc004e24ed47248e7635a97",
+        "0d091f3bca4349a474c1756fc44661280892db6a09b86a33a2b4d9d636216e6d",
     "server/src/collection/mcp/read_registry.rs":
         "d848b4cb35517e514754a4048bb74c632bfd5ba1f3cba39071e7b4c754e6257d",
     "server/src/collection/mcp/management/journal_tests.rs":
@@ -1659,7 +1659,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/mcp_service/management.rs":
         "dd04a419bdf8dd78598db046e4ae9c13a6c720ef75df24f4ef8f72ba6f160e23",
     "server/src/collection/mcp/manual.rs":
-        "302ffa457dfacaf95331789f15723b2c0462ba51c268244a737e93722ec75dae",
+        "3d615972a8d57ba228c00b2b3a6521fbd7fd3e39e801e066c1a591e188d9fa70",
     "server/src/collection/mcp/safety/tests.rs":
         "cf736aae13f809982b1495c69b4d969e6dbd13dfbd431620648ea73b30cc28d1",
     "server/src/collection/mcp/safety/recovery.rs":

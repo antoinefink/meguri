@@ -6,6 +6,10 @@ use meguri_model::proto::{deck::{DeckCommon,DeckKind,DeckKindMessage,NormalDeck,
     deck_config::DeckConfigMessage};
 use std::cell::Cell;
 
+fn row_values<T: rusqlite::types::FromSql>(row: &rusqlite::Row<'_>) -> rusqlite::Result<Vec<T>> {
+    (0..row.as_ref().column_count()).map(|column| row.get(column)).collect()
+}
+
 struct Runtime { now: i64, counter: Cell<u64>, fail_positions: bool }
 impl Runtime { fn new(now: i64) -> Self { Self {now,counter:Cell::new(1),fail_positions:false} } }
 impl WriteRuntime for Runtime {
@@ -45,8 +49,7 @@ impl Fixture {
         let mut out=Vec::new();
         for table in ["col","notetypes","fields","templates","deck_config","decks","config","notes","cards","revlog","graves"] {
             let mut q=self.c.prepare(&format!("SELECT * FROM {table} ORDER BY 1,2")).unwrap();
-            let n=q.column_count();
-            let rows=q.query_map([],|r|(0..n).map(|i|r.get(i)).collect::<std::result::Result<Vec<_>,_>>()).unwrap();
+            let rows=q.query_map([],row_values).unwrap();
             for row in rows { out.push(row.unwrap()); }
         }
         out
@@ -118,7 +121,7 @@ fn custom_create_and_clone_preserve_large_ids_identity_and_schema_stamp() {
     let cloned=f.call_with("create_note_type",json!({"name":"Clone","source_note_type_id":time.to_string()}),true,&Runtime::new(time+1)).unwrap();
     let clone=read::notetype(&f.c,time+1).unwrap();
     assert_eq!(cloned["counts"]["cards_created"],0);
-    assert_eq!(clone.config.unknown_fields(),before.config.unknown_fields());assert_eq!(clone.config.other(),before.config.other());
+    assert_eq!((clone.config.unknown_fields(),clone.config.other()),(before.config.unknown_fields(),before.config.other()));
     for (a,b) in before.fields.iter().zip(&clone.fields) {assert_eq!(a.config.to_bytes(),b.config.to_bytes());}
     for (a,b) in before.templates.iter().zip(&clone.templates) {assert_eq!(a.config.to_bytes(),b.config.to_bytes());}
     assert_eq!(f.stamp().2,1);
@@ -195,9 +198,13 @@ fn option_edits_preserve_all_unknowns_unedited_bytes_and_template_metadata() {
         "fields":[{"ordinal":0,"font_size":22,"rtl":true}],"templates":[{"ordinal":0,"browser_font_size":13}]})).unwrap();
     assert_eq!(r["changed"],1);assert_eq!(r["counts"]["cards_created"],0);
     let after=read::notetype(&f.c,id).unwrap();
-    assert_eq!(after.config.other(),before.config.other());assert_eq!(after.config.unknown_fields(),before.config.unknown_fields());
-    assert_eq!(after.fields[0].config.other(),before.fields[0].config.other());assert_eq!(after.fields[0].config.unknown_fields(),before.fields[0].config.unknown_fields());
-    assert_eq!(after.templates[0].config.other(),before.templates[0].config.other());assert_eq!(after.templates[0].config.unknown_fields(),before.templates[0].config.unknown_fields());
+    let actual=(after.config.other(),after.config.unknown_fields(),
+        after.fields[0].config.other(),after.fields[0].config.unknown_fields(),
+        after.templates[0].config.other(),after.templates[0].config.unknown_fields());
+    let expected=(before.config.other(),before.config.unknown_fields(),
+        before.fields[0].config.other(),before.fields[0].config.unknown_fields(),
+        before.templates[0].config.other(),before.templates[0].config.unknown_fields());
+    assert_eq!(actual,expected);
     assert_eq!(after.fields[1].config.to_bytes(),before.fields[1].config.to_bytes());
     assert_eq!(after.templates[1].config.to_bytes(),before.templates[1].config.to_bytes());
     assert_eq!((after.templates[0].mtime.0,after.templates[0].usn.0),(77,17));
@@ -218,11 +225,12 @@ fn simultaneous_field_swap_rewrites_once_preserves_notes_and_updates_requirement
     let r=f.call("update_note_type",json!({"note_type_id":mid,"fields":[{"ordinal":0,"name":"Back"},{"ordinal":1,"name":"Front"}]})).unwrap();
     assert_eq!(r["readback"]["fields"][0]["name"],"Back");assert_eq!(r["readback"]["fields"][1]["name"],"Front");
     let nt=read::notetype(&f.c,id).unwrap();
-    assert_eq!(nt.templates[0].config.q_format,"{{Back}}<!--{{Front}}-->");
-    assert_eq!(nt.templates[0].config.a_format,"{{text:Front}} {{#Back}}{{Front}}{{/Back}}");
-    assert_eq!(nt.templates[0].config.q_format_browser,"{{=<% %>=}}<%Back%>");
-    assert_eq!(nt.templates[0].config.a_format_browser,"{{Front}}");
-    assert_eq!(nt.config.reqs[0].field_ords,vec![0]);
+    let template=&nt.templates[0].config;
+    let actual=(template.q_format.as_str(),template.a_format.as_str(),
+        template.q_format_browser.as_str(),template.a_format_browser.as_str(),nt.config.reqs[0].field_ords.as_slice());
+    let expected=("{{Back}}<!--{{Front}}-->","{{text:Front}} {{#Back}}{{Front}}{{/Back}}",
+        "{{=<% %>=}}<%Back%>","{{Front}}",[0].as_slice());
+    assert_eq!(actual,expected);
     let after=read::stored_note(&f.c,1).unwrap().unwrap();assert_eq!(before.fields,after.fields);assert_eq!(before.modified,after.modified);
     assert_eq!(f.stamp().2,1);
 }
@@ -230,13 +238,14 @@ fn simultaneous_field_swap_rewrites_once_preserves_notes_and_updates_requirement
 #[test]
 fn front_edit_generates_only_missing_cards_and_keeps_cardless_notes_and_history() {
     let f=Fixture::new();let mid=f.create_type();let id=mid.parse::<i64>().unwrap();f.note(id,1,true);f.note(id,2,false);
-    let original=f.c.query_row("SELECT due,ivl,reps,lapses,flags,data,mod,usn FROM cards WHERE id=9001",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,String>(5)?,r.get::<_,i64>(6)?,r.get::<_,i64>(7)?))).unwrap();
+    let scheduling="SELECT due,ivl,reps,lapses,flags,data,mod,usn FROM cards WHERE id=9001";
+    let original=f.c.query_row(scheduling,[],row_values::<rusqlite::types::Value>).unwrap();
     f.c.execute("INSERT INTO revlog VALUES(500,9001,0,3,10,7,2500,100,1)",[]).unwrap();
     let r=f.call("update_note_type",json!({"note_type_id":mid,"templates":[{"ordinal":1,"front":"{{Back}}"}]})).unwrap();
     assert_eq!(r["counts"]["cards_created"],1);assert_eq!(r["affected"]["card_ids"].as_array().unwrap().len(),1);
     assert_eq!(f.c.query_row::<i64,_,_>("SELECT count(*) FROM cards WHERE nid=2",[],|r|r.get(0)).unwrap(),0);
     assert_eq!(f.c.query_row::<i64,_,_>("SELECT count(*) FROM revlog",[],|r|r.get(0)).unwrap(),1);
-    let after=f.c.query_row("SELECT due,ivl,reps,lapses,flags,data,mod,usn FROM cards WHERE id=9001",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,String>(5)?,r.get::<_,i64>(6)?,r.get::<_,i64>(7)?))).unwrap();
+    let after=f.c.query_row(scheduling,[],row_values::<rusqlite::types::Value>).unwrap();
     assert_eq!(original,after);
     let stamp=f.stamp();assert_eq!(f.call("update_note_type",json!({"note_type_id":mid,"templates":[{"ordinal":1,"front":"{{Back}}"}]})).unwrap()["changed"],0);assert_eq!(f.stamp(),stamp);
 }
@@ -268,8 +277,9 @@ fn preset_create_clone_edit_and_assignment_keep_unknowns_and_report_shared_impac
     assert_eq!(r["affected"]["deck_ids"],json!(["1","2","3"]));assert_eq!(r["counts"]["decks_using_preset"],3);
     let cfg:Vec<u8>=f.c.query_row("SELECT config FROM deck_config WHERE id=1",[],|r|r.get(0)).unwrap();
     let before=blob::<DeckConfigMessage>(&raw).unwrap();let after=blob::<DeckConfigMessage>(&cfg).unwrap();
-    assert_eq!(after.other(),before.other());assert_eq!(after.unknown_fields(),before.unknown_fields());
-    assert_eq!(after.fsrs_params_4(),before.fsrs_params_4());assert_eq!(after.fsrs_params_5(),before.fsrs_params_5());
+    let actual=(after.other(),after.unknown_fields(),after.fsrs_params_4(),after.fsrs_params_5());
+    let expected=(before.other(),before.unknown_fields(),before.fsrs_params_4(),before.fsrs_params_5());
+    assert_eq!(actual,expected);
     assert_eq!(after.learn_steps,vec![(2.0f64/60.0) as f32,(20.0f64/60.0) as f32,180.0]);
     let clone=f.call("manage_presets",json!({"mode":"clone","source_preset_id":"1","name":"Cloned preset"})).unwrap();
     let pid=clone["readback"]["preset_id"].as_str().unwrap();
@@ -551,10 +561,10 @@ fn preset_settings_compare_effective_defaults_and_write_all_v3_bounds() {
         assert_eq!(result["changed"],1);
         let saved:Vec<u8>=f.c.query_row("SELECT config FROM deck_config WHERE id=1",[],|r|r.get(0)).unwrap();
         let saved=blob::<DeckConfigMessage>(&saved).unwrap();let original=blob::<DeckConfigMessage>(&raw).unwrap();
-        assert_eq!(saved.desired_retention,0.9);assert_eq!(saved.historical_retention,0.9);
-        assert_eq!(saved.initial_ease,2.5);assert_eq!(saved.hard_multiplier,1.2);
-        assert_eq!(saved.reviews_per_day,200);assert_eq!(saved.maximum_review_interval,36500);
-        assert_eq!(saved.other(),original.other());assert_eq!(saved.unknown_fields(),original.unknown_fields());
+        let actual=(saved.desired_retention,saved.historical_retention,saved.initial_ease,saved.hard_multiplier,
+            saved.reviews_per_day,saved.maximum_review_interval,saved.other(),saved.unknown_fields());
+        let expected=(0.9,0.9,2.5,1.2,200,36500,original.other(),original.unknown_fields());
+        assert_eq!(actual,expected);
     }
 }
 

@@ -101,12 +101,14 @@ fn load(c: &Connection, ids: &[i64]) -> Result<Vec<Card>> {
         total = total.checked_add(bytes).ok_or_else(too_large)?;
         if bytes > super::MAX_RECORD_BYTES || total > MAX_DATA_BYTES { return Err(too_large()); }
         let (card,text) = c.query_row(&format!("SELECT {CARD_COLUMNS} FROM cards WHERE id=?1"), [id], |r| {
-            let _: u16 = r.get(3)?;
-            let _: i32 = r.get(5)?;
-            let _: u32 = r.get(11)?;
-            let _: u32 = r.get(12)?;
-            let _: u32 = r.get(13)?;
-            let _: u8 = r.get(16)?;
+            // These fields are retained by manual actions, but must still fit
+            // the native row types before any part of the batch is changed.
+            let _template_ordinal: u16 = r.get("ord")?;
+            let _update_sequence: i32 = r.get("usn")?;
+            let _repetitions: u32 = r.get("reps")?;
+            let _lapses: u32 = r.get("lapses")?;
+            let _remaining_steps: u32 = r.get("left")?;
+            let _flags: u8 = r.get("flags")?;
             let text: String = r.get(17)?;
             Ok((Card { id: r.get(0)?, note: r.get(1)?, deck: r.get(2)?,
                 kind: r.get(6)?, queue: r.get(7)?, due: r.get(8)?, interval: r.get(9)?,
@@ -555,19 +557,23 @@ mod tests {
         assert_eq!(result["readback"]["cards"][0]["card_id"],"50");
         assert_eq!(result["day"]["today"],20); assert_eq!(result["day"]["next_day_at"],BOUNDARY);
         for (id, interval, factor) in [(10,8,2500),(20,0,2500),(30,11,2300),(40,7,2500),(50,10,2500)] {
-            let row: (i64,i64,i64,i64,i64,i64,i64,i64,i64,i64) = c.query_row(
+            let row: Vec<i64> = c.query_row(
                 "SELECT type,queue,due,ivl,factor,did,odid,odue,left,flags FROM cards WHERE id=?1",[id],
-                |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?))).unwrap();
-            assert_eq!(row,(2,2,23,interval,factor,1,0,0,123,17));
+                |r|(0..r.as_ref().column_count()).map(|column|r.get(column)).collect()).unwrap();
+            assert_eq!(row,[2,2,23,interval,factor,1,0,0,123,17]);
         }
         let data: String = c.query_row("SELECT data FROM cards WHERE id=10",[],|r|r.get(0)).unwrap();
         assert!(data.contains(r#""s":4.5,"d":5.048"#)); assert!(data.contains(r#""future":{"a":[1, 2]}"#));
         let position: String = c.query_row("SELECT data FROM cards WHERE id=20",[],|r|r.get(0)).unwrap();
         assert_eq!(position,r#"{"pos":2}"#);
         let mut query = c.prepare("SELECT id,cid,ease,factor,time,type FROM revlog WHERE cid!=999 ORDER BY id").unwrap();
-        let logs = query.query_map([],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?))).unwrap()
+        let logs = query.query_map([],|r| {
+            let columns=[0,1,2,3,4,5].map(|column|r.get::<_,i64>(column));
+            columns.into_iter().collect::<rusqlite::Result<Vec<_>>>()
+        }).unwrap()
             .collect::<std::result::Result<Vec<_>,_>>().unwrap();
-        for (i,(id,cid,ease,factor,time,kind)) in logs.into_iter().enumerate() {
+        for (i,row) in logs.into_iter().enumerate() {
+            let [id,cid,ease,factor,time,kind]: [i64;6]=row.try_into().unwrap();
             assert_eq!(id,NOW+5001+i as i64); assert_eq!(cid,(i as i64+1)*10);
             assert_eq!((ease,time,kind),(0,0,4)); if cid==10 { assert_eq!(factor,549); }
         }
@@ -708,9 +714,9 @@ mod tests {
             assert_eq!(stored,CardData::parse(data).to_text());
             let decoded = CardData::parse(&stored);
             let original = CardData::parse(data);
-            assert_eq!(decoded.memory_state.is_some(),original.memory_state.is_some());
-            assert_eq!(decoded.desired_retention.is_some(),original.desired_retention.is_some());
-            assert_eq!(decoded.decay.is_some(),original.decay.is_some());
+            let actual=(decoded.memory_state.is_some(),decoded.desired_retention.is_some(),decoded.decay.is_some());
+            let expected=(original.memory_state.is_some(),original.desired_retention.is_some(),original.decay.is_some());
+            assert_eq!(actual,expected);
             if let Some(memory) = decoded.memory_state {
                 assert!(memory.stability.is_finite() && memory.difficulty.is_finite());
             }
@@ -750,6 +756,34 @@ mod tests {
             run(&mut c,name,args,&Runtime::new()).unwrap();
             assert_eq!(c.query_row("SELECT usn FROM col",[],|r|r.get::<_,i64>(0)).unwrap(),i64::from(i32::MAX));
             assert_eq!(c.query_row("SELECT usn FROM cards",[],|r|r.get::<_,i64>(0)).unwrap(),i64::from(i32::MAX)-1);
+        }
+    }
+
+    #[test]
+    fn preserved_card_integer_ranges_refuse_generated_batches_without_effects() {
+        for (column,min,max) in [
+            ("ord",0,i64::from(u16::MAX)),
+            ("usn",i64::from(i32::MIN),i64::from(i32::MAX)),
+            ("reps",0,i64::from(u32::MAX)),
+            ("lapses",0,i64::from(u32::MAX)),
+            ("left",0,i64::from(u32::MAX)),
+            ("flags",0,i64::from(u8::MAX)),
+        ] {
+            for value in [min-1,max+1] {
+                let mut c = fixture();
+                card(&c,1,0,0,1,0,"{}"); card(&c,2,0,0,2,0,"{}");
+                c.execute(&format!("UPDATE cards SET {column}=?1 WHERE id=2"),[value]).unwrap();
+                let before = snapshot(&c);
+                for (name,args) in [
+                    ("reposition_cards",json!({"card_ids":["1","2"],"start":10})),
+                    ("set_due_date",json!({"card_ids":["1","2"],"days":"1-3","context":"browser"})),
+                ] {
+                    let runtime = Runtime::new();
+                    assert_eq!(run(&mut c,name,args,&runtime).unwrap_err().code,"unsupported_collection","{name}/{column}/{value}");
+                    assert_eq!(runtime.random.get(),0,"invalid rows must be refused before drawing days");
+                    assert_eq!(snapshot(&c),before,"{name}/{column}/{value}");
+                }
+            }
         }
     }
 

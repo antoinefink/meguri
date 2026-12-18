@@ -387,7 +387,7 @@ async fn real_manual_actions_preserve_noop_stamps_and_commit_scheduling_and_hist
     let data:BTreeMap<String,Box<serde_json::value::RawValue>>=serde_json::from_str(&data).unwrap();
     assert_eq!(data["pos"].get(),"17");assert_eq!(serde_json::from_str::<String>(data["cd"].get()).unwrap(),unknown);
     assert_eq!(c.query_row("SELECT count(*) FROM revlog WHERE cid=1",[],|r|r.get::<_,i64>(0)).unwrap(),2);
-    assert_eq!(c.query_row("SELECT ease,ivl,lastIvl,factor,time,type FROM revlog WHERE id=1",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?))).unwrap(),(3,7,3,2500,100,1));
+    assert_eq!(c.query_row("SELECT count(*) FROM revlog WHERE id=1 AND ease=3 AND ivl=7 AND lastIvl=3 AND factor=2500 AND time=100 AND type=1",[],|r|r.get::<_,i64>(0)).unwrap(),1);
     assert_eq!(c.query_row("SELECT count(*) FROM revlog WHERE cid=1 AND ease=0 AND ivl=0 AND lastIvl=0 AND factor=2500 AND time=0 AND type=4",[],|r|r.get::<_,i64>(0)).unwrap(),1);
     let remembered:Vec<u8>=c.query_row("SELECT val FROM config WHERE key='setDueBrowser'",[],|r|r.get(0)).unwrap();
     assert_eq!(serde_json::from_slice::<Value>(&remembered).unwrap(),"2!");
