@@ -45,28 +45,44 @@ impl Operation {
 }
 pub(crate) struct Journal {c:Connection}
 impl Journal {
-    pub fn open(path:&Path)->Result<Self> {
-        match OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW|libc::O_CLOEXEC).open(path) {
-            Ok(f)=>{f.sync_all()?;File::open(path.parent().ok_or_else(unsupported)?)?.sync_all()?;},
-            Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(e)=>return Err(e.into()),
-        }
+    /// Runs under exclusive startup ownership, before recovery or admission.
+    /// A crash before schema commit may leave an empty file; finish it here,
+    /// rather than letting that file fence every account until an MCP request.
+    pub(crate) fn initialize(path:&Path)->Result<()> {
+        let (c,_)=Self::connect(path)?;
+        Self::create_schema(&c)?;
+        // Prepare only: verify the current layout without scanning receipts or
+        // migrating unreleased development schemas. Incompatible state fails closed.
+        for query in [
+            "SELECT id,account,grant_id,publication,expires,body,backup FROM mcp_plans LIMIT 0",
+            "SELECT seq,id,account,grant_id,publication,request_id,created,body,summary,status FROM mcp_operations LIMIT 0",
+            "SELECT plan_id,operation_id FROM mcp_plan_claims LIMIT 0",
+        ] {c.prepare(query).map_err(sql_error)?;}
+        Ok(())
+    }
+    fn create_schema(c:&Connection)->Result<()> {
+        let tx=c.unchecked_transaction().map_err(sql_error)?;
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS mcp_plans(id TEXT PRIMARY KEY,account TEXT NOT NULL,grant_id TEXT NOT NULL,publication TEXT NOT NULL,expires INTEGER NOT NULL,body TEXT NOT NULL,backup BLOB); CREATE TABLE IF NOT EXISTS mcp_operations(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,account TEXT NOT NULL,grant_id TEXT NOT NULL,publication TEXT NOT NULL,request_id TEXT NOT NULL,created INTEGER NOT NULL,body TEXT NOT NULL,summary TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'prepared',UNIQUE(account,grant_id,publication,request_id)); CREATE TABLE IF NOT EXISTS mcp_plan_claims(plan_id TEXT PRIMARY KEY,operation_id TEXT NOT NULL UNIQUE);").map_err(sql_error)?;
+        tx.commit().map_err(sql_error)
+    }
+    fn connect(path:&Path)->Result<(Connection,bool)> {
+        let created=match OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW|libc::O_CLOEXEC).open(path) {
+            Ok(f)=>{f.sync_all()?;File::open(path.parent().ok_or_else(unsupported)?)?.sync_all()?;true},
+            Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>false,Err(e)=>return Err(e.into()),
+        };
         crate::storage::private_collection_file(path)?;
         let c=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_WRITE|OpenFlags::SQLITE_OPEN_NOFOLLOW|OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(sql_error)?;
         c.busy_timeout(std::time::Duration::ZERO).map_err(sql_error)?;
         c.pragma_update(None,"trusted_schema",false).map_err(sql_error)?;
         c.pragma_update(None,"journal_mode","WAL").map_err(sql_error)?;
         c.pragma_update(None,"synchronous","FULL").map_err(sql_error)?;
-        c.execute_batch("CREATE TABLE IF NOT EXISTS mcp_plans(id TEXT PRIMARY KEY,account TEXT NOT NULL,grant_id TEXT NOT NULL,publication TEXT NOT NULL,expires INTEGER NOT NULL,body TEXT NOT NULL,backup BLOB); CREATE TABLE IF NOT EXISTS mcp_operations(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,account TEXT NOT NULL,grant_id TEXT NOT NULL,publication TEXT NOT NULL,request_id TEXT NOT NULL,created INTEGER NOT NULL,body TEXT NOT NULL,summary TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'prepared',UNIQUE(account,grant_id,publication,request_id));").map_err(sql_error)?;
-        // Older seeded journals lacked an indexed status. Defaulting existing
-        // entries to prepared is conservative: reconcile before removing any.
-        let has_status=c.prepare("PRAGMA table_info(mcp_operations)").map_err(sql_error)?
-            .query_map([],|r|r.get::<_,String>(1)).map_err(sql_error)?
-            .collect::<std::result::Result<Vec<_>,_>>().map_err(sql_error)?.iter().any(|n|n=="status");
-        if !has_status {c.execute_batch("ALTER TABLE mcp_operations ADD COLUMN status TEXT NOT NULL DEFAULT 'prepared';
-            UPDATE mcp_operations SET status=CASE json_extract(body,'$.status') WHEN 'committed' THEN 'committed' WHEN 'not_committed' THEN 'not_committed' WHEN 'indeterminate' THEN 'indeterminate' ELSE 'prepared' END;").map_err(sql_error)?;}
-        c.execute_batch("CREATE TABLE IF NOT EXISTS mcp_plan_claims(plan_id TEXT PRIMARY KEY,operation_id TEXT NOT NULL UNIQUE);").map_err(sql_error)?;
-        c.execute("INSERT OR IGNORE INTO mcp_plan_claims SELECT json_extract(body,'$.plan_id'),id FROM mcp_operations",[]).map_err(sql_error)?;
-        c.execute("UPDATE mcp_plans SET backup=NULL",[]).map_err(sql_error)?;
+        Ok((c,created))
+    }
+    pub fn open(path:&Path)->Result<Self> {
+        let (c,created)=Self::connect(path)?;
+        // Keep first-open support for standalone callers. Existing journals are
+        // initialized and checked at service startup, never migrated per request.
+        if created {Self::create_schema(&c)?;}
         c.execute("DELETE FROM mcp_plans WHERE expires<=?1",[crate::accounts::now()]).map_err(sql_error)?;
         c.execute("DELETE FROM mcp_operations WHERE created<=?1 AND status IN ('committed','not_committed')",[crate::accounts::now()-RETRY_SECONDS]).map_err(sql_error)?;
         c.execute("DELETE FROM mcp_plan_claims WHERE NOT EXISTS(SELECT 1 FROM mcp_operations o WHERE o.id=mcp_plan_claims.operation_id)",[]).map_err(sql_error)?;
@@ -85,7 +101,14 @@ impl Journal {
     }
     pub fn plan(&self,b:&Binding,id:&str)->Result<Plan> {
         let body:Option<String>=self.c.query_row("SELECT body FROM mcp_plans WHERE id=?1 AND account=?2 AND grant_id=?3 AND publication=?4",params![id,b.context.account,b.grant,b.context.publication],|r|r.get(0)).optional().map_err(sql_error)?;
-        let value:Plan=serde_json::from_str(&body.ok_or_else(||Error::new("not_found"))?).map_err(|_|unsupported())?;
+        let Some(body)=body else {
+            // Consumed plans no longer occupy preview capacity. Preserve the
+            // original consumed-plan conflict only for the owning binding.
+            let claimed=self.c.prepare("SELECT 1 FROM mcp_plan_claims c JOIN mcp_operations o ON o.id=c.operation_id WHERE c.plan_id=?1 AND o.account=?2 AND o.grant_id=?3 AND o.publication=?4").map_err(sql_error)?
+                .exists(params![id,b.context.account,b.grant,b.context.publication]).map_err(sql_error)?;
+            return Err(if claimed {conflict()} else {Error::new("not_found")});
+        };
+        let value:Plan=serde_json::from_str(&body).map_err(|_|unsupported())?;
         if value.binding!=*b {return Err(conflict());}Ok(value)
     }
     pub fn operation(&self,b:&Binding,id:&str)->Result<Operation> {
@@ -123,6 +146,9 @@ impl Journal {
         if bytes+body.len() as i64>64*1024*1024 {return Err(busy());}
         tx.execute("INSERT INTO mcp_operations(id,account,grant_id,publication,request_id,created,body,summary,status) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![op.operation_id,b.context.account,b.grant,b.context.publication,request_id,op.created,body,Backend::result_json(&op.receipt()?)?,status]).map_err(sql_error)?;
         tx.execute("INSERT INTO mcp_plan_claims VALUES(?1,?2)",params![plan_id,op.operation_id]).map_err(sql_error)?;
+        // The receipt owns the complete plan now. Release preview row/byte
+        // quota atomically with the durable claim, including for no-op intents.
+        if tx.execute("DELETE FROM mcp_plans WHERE id=?1 AND account=?2 AND grant_id=?3 AND publication=?4",params![plan_id,b.context.account,b.grant,b.context.publication]).map_err(sql_error)?!=1 {return Err(conflict());}
         tx.commit().map_err(sql_error)?;Ok(op)
     }
     pub fn status(&self,op:&mut Operation,status:&str)->Result<()> {
@@ -180,3 +206,7 @@ pub(crate) fn check_metadata(c:&Connection,account:&str)->Result<()> {
     let state=Path::new(metadata).parent().ok_or_else(||Error::new("storage_unavailable"))?;
     check_account(&state.join("mcp-operations.sqlite"),account)
 }
+
+#[cfg(test)]
+#[path = "journal_tests.rs"]
+mod tests;

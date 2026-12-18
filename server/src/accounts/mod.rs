@@ -115,6 +115,11 @@ impl Service {
     pub async fn open(root: DataRoot, config: Config) -> Result<Arc<Self>> {
         let root = Arc::new(root);
         let metadata = Metadata::open(root).await?;
+        metadata.files(|root| {
+            crate::collection::mcp::management::journal::Journal::initialize(
+                &root.state().join("mcp-operations.sqlite"),
+            )
+        }).await?;
         let service = Arc::new(Self {
             temp: TempBudget::new(config.temp_bytes),
             oauth_clients: config.operator_clients().to_vec(),
