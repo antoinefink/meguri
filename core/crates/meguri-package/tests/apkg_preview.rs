@@ -69,6 +69,70 @@ fn preview_reads_the_package_and_marks_the_notes_the_collection_holds() {
 }
 
 #[test]
+fn inspector_fields_separate_blocks_without_changing_search_sort_or_rendering() {
+    let source = Fixture::new(0);
+    let back = "<div style=\"color: blue\">Answer.</div><p>Still styled.</p>";
+    let cases = [
+        ("<p>First.</p><p>Second.</p>", "First. Second."),
+        ("<ul><li>Red.</li><li>Blue.</li></ul>", "Red. Blue."),
+        ("Before.<div style=\"color: red\">Inside.</div>After.", "Before. Inside. After."),
+        ("<div>One.</div><div class=\"next\">Two.</div>", "One. Two."),
+        ("<h2>Heading.</h2><blockquote>Quote.</blockquote>", "Heading. Quote."),
+        ("<table><tr><td>A</td><td>B</td></tr><tr><td>C</td></tr></table>", "A B C"),
+        ("One.<br class=\"break\">Two.<BR data-x=\"yes\" />Three.", "One. Two. Three."),
+        ("<p style=\"color: red\">Left.</p><p style=\"color: blue\">Right.</p>", "Left. Right."),
+        ("<p>First.</p>\n<p>Second.</p>", "First. Second."),
+        ("ka<span>ta</span><b>na</b>", "katana"),
+        ("<b>Left.</b>  <i>Right.</i>", "Left.  Right."),
+        ("one  \t two\n\nthree", "one  \t two  three"),
+        ("<p>Left.  </p><p>Right.</p>", "Left.  Right."),
+        ("<p>Left.</p><p>  Right.</p>", "Left.  Right."),
+        ("Left. <br class=\"break\">Right.", "Left. Right."),
+        ("Left.<br class=\"break\"> Right.", "Left. Right."),
+        ("A<!-- <div -->B", "AB"),
+        ("A<script>if (x <p && y) {}</script>B", "AB"),
+        ("A<style>/* <p */</style>B", "AB"),
+        ("A<!-- <p>hidden</p> -->B", "AB"),
+        ("A<script>let html = '<p>hidden</p>';</script>B", "AB"),
+        ("<div title=\"a > b\">Hello</div>", "Hello"),
+        ("&lt;p&gt;First.&lt;/p&gt;&lt;p&gt;Second.&lt;/p&gt;", "<p>First.</p><p>Second.</p>"),
+        ("&lt;b&gt; &amp;amp;", "<b> &amp;"),
+        ("[sound:a&amp;b.mp3]", "a&b.mp3"),
+        ("<img src=\"pic&amp;one.png\">", "pic&one.png"),
+        ("<img src=\"pic<p class=x>.png\">", "pic.png"),
+        ("<img alt=\"<p>hidden</p>\" src=\"pic.png\">", "pic.png"),
+    ];
+    let mut ids = Vec::new();
+    for (html, _) in &cases {
+        source.clock.step_ms(1000);
+        ids.push(add_note(&source, source.notetype, &[html, back]));
+    }
+    let package = export(&source, "inspector.apkg");
+    let target = Fixture::new(0);
+    let before = dump(&target);
+    let preview = open(&target, &package);
+    let rows = preview.search(&PreviewQuery::default());
+    assert_eq!(rows.len(), cases.len());
+    for ((html, expected), id) in cases.iter().zip(&ids) {
+        let row = rows.iter().find(|row| row.note_id == id.0).unwrap();
+        let sort_text = meguri_text::checksum::sort_text(html);
+        let expected_sort = meguri_text::html::text_line(&sort_text);
+        assert_eq!(row.sort_field, expected_sort, "sort field: {html}");
+        let detail = preview.note_detail(row.card_id).unwrap();
+        assert_eq!(detail.fields[0].1, *expected, "inspector field: {html}");
+        assert_eq!(detail.fields[1].1, "Answer. Still styled.");
+    }
+    let matched = preview.search(&PreviewQuery { text: "First.Second".into(), ..PreviewQuery::default() });
+    assert_eq!(matched.len(), 1, "search retains H6's paragraph joining");
+    assert_eq!(matched[0].note_id, ids[0].0);
+    let styled = rows.iter().find(|row| row.note_id == ids[2].0).unwrap();
+    let card = preview.render(styled.card_id, Platform::Mac, &CancelToken::new()).unwrap();
+    assert!(card.question.unwrap().contains(cases[2].0), "the card keeps the original field HTML");
+    assert!(card.answer.unwrap().contains(back), "the answer keeps the original field HTML");
+    assert_eq!(dump(&target), before, "inspecting fields writes nothing");
+}
+
+#[test]
 fn a_rendered_card_decodes_only_the_media_it_names() {
     let source = Fixture::new(0);
     source.clock.step_ms(1000);
