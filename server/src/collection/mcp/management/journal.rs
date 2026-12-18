@@ -48,7 +48,7 @@ impl Operation {
     pub fn receipt(&self)->Result<Value> {
         let out=json!({"operation_id":self.operation_id,"status":self.status,"action":self.plan.action,
             "created_at":expires_at(self.created)?,"retry_until":expires_at(self.created+RETRY_SECONDS)?,
-            "effects":self.plan.result,"committed":self.status=="committed",
+            "effects":self.plan.result,"committed":match self.status.as_str() {"committed"=>Some(true),"not_committed"=>Some(false),_=>None},
             "expected_revision":match self.status.as_str() {"committed"=>Some(&self.plan.post_revision),"not_committed"=>Some(&self.plan.expected_revision),_=>None},
             "undo_supported":self.status=="committed" && images::undoable(&self.plan.changes),
             "undo_expires_at":expires_at(self.created+PLAN_SECONDS)?,"backup_retained":self.plan.safety.is_some(),"recovery":self.plan.recovery()?,
@@ -57,6 +57,10 @@ impl Operation {
     }
 }
 pub(crate) struct Journal {c:Connection}
+const MAX_OPERATIONS:i64=1024;
+const MAX_ACCOUNT_OPERATIONS:i64=128;
+const MAX_OPERATION_BYTES:i64=64*1024*1024;
+const MAX_ACCOUNT_OPERATION_BYTES:i64=16*1024*1024;
 impl Journal {
     /// Runs under exclusive startup ownership, before recovery or admission.
     /// A crash before schema commit may leave an empty file; finish it here,
@@ -153,14 +157,19 @@ impl Journal {
         }
         if tx.prepare("SELECT 1 FROM mcp_plan_claims WHERE plan_id=?1").map_err(sql_error)?.exists([plan_id]).map_err(sql_error)? {return Err(conflict());}
         if plan.binding!=*b {return Err(conflict());}
-        let count:i64=tx.query_row("SELECT count(*) FROM mcp_operations",[],|r|r.get(0)).map_err(sql_error)?;
-        if count>=1024 {return Err(busy());}
+        // Account limits span grants and publications. One account must not
+        // exhaust the shared journal or evict another account's retry evidence.
+        let (count,account_count,bytes,account_bytes):(i64,i64,i64,i64)=tx.query_row(
+            "SELECT count(*),coalesce(sum(account=?1),0),coalesce(sum(octet_length(body)+octet_length(summary)),0),coalesce(sum(CASE WHEN account=?1 THEN octet_length(body)+octet_length(summary) ELSE 0 END),0) FROM mcp_operations",
+            [&b.context.account],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(sql_error)?;
+        if count>=MAX_OPERATIONS || account_count>=MAX_ACCOUNT_OPERATIONS {return Err(busy());}
         let op=Operation {plan_id:plan_id.into(),request_id:request_id.into(),plan,operation_id:crypto::random_token()?,created:crate::accounts::now(),status:status.into()};
         // Bound total durable receipt storage as well as row count.
         let body=serde_json::to_string(&op).map_err(|_|unsupported())?;
-        let bytes:i64=tx.query_row("SELECT coalesce(sum(octet_length(body)),0) FROM mcp_operations",[],|r|r.get(0)).map_err(sql_error)?;
-        if bytes+body.len() as i64>64*1024*1024 {return Err(busy());}
-        tx.execute("INSERT INTO mcp_operations(id,account,grant_id,publication,request_id,created,body,summary,status) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![op.operation_id,b.context.account,b.grant,b.context.publication,request_id,op.created,body,Backend::result_json(&op.receipt()?)?,status]).map_err(sql_error)?;
+        let summary=Backend::result_json(&op.receipt()?)?;
+        let added=(body.len()+summary.len()) as i64;
+        if bytes+added>MAX_OPERATION_BYTES || account_bytes+added>MAX_ACCOUNT_OPERATION_BYTES {return Err(busy());}
+        tx.execute("INSERT INTO mcp_operations(id,account,grant_id,publication,request_id,created,body,summary,status) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![op.operation_id,b.context.account,b.grant,b.context.publication,request_id,op.created,body,summary,status]).map_err(sql_error)?;
         tx.execute("INSERT INTO mcp_plan_claims VALUES(?1,?2)",params![plan_id,op.operation_id]).map_err(sql_error)?;
         // The receipt owns the complete plan now. Release preview row/byte
         // quota atomically with the durable claim, including for no-op intents.
@@ -181,7 +190,7 @@ impl Journal {
         Ok(out)
     }
     pub fn list(&self,b:&Binding,after:i64,limit:usize)->Result<Vec<(i64,Value)>> {
-        let mut q=self.c.prepare("SELECT rowid,summary FROM mcp_operations WHERE account=?1 AND grant_id=?2 AND publication=?3 AND rowid>?4 ORDER BY rowid LIMIT ?5").map_err(sql_error)?;
+        let mut q=self.c.prepare("SELECT rowid,summary,status FROM mcp_operations WHERE account=?1 AND grant_id=?2 AND publication=?3 AND rowid>?4 ORDER BY rowid LIMIT ?5").map_err(sql_error)?;
         let mut rows=q.query(params![b.context.account,b.grant,b.context.publication,after,limit as i64]).map_err(sql_error)?;let mut out=vec![];let mut bytes=0;
         while let Some(r)=rows.next().map_err(sql_error)? {
             let raw=r.get_ref(1).map_err(sql_error)?.as_str().map_err(|_|unsupported())?;
@@ -191,7 +200,12 @@ impl Journal {
             if bytes+raw.len()>MAX_RESULT_BYTES-8192 && !out.is_empty() {
                 out.push((r.get(0).map_err(sql_error)?,Value::Null));break;
             }
-            bytes+=raw.len();out.push((r.get(0).map_err(sql_error)?,serde_json::from_str(raw).map_err(|_|unsupported())?));
+            let mut summary:Value=serde_json::from_str(raw).map_err(|_|unsupported())?;
+            // Old summaries encoded uncertain outcomes as false. Normalize on
+            // release without rewriting any account's retained journal rows.
+            let status=r.get_ref(2).map_err(sql_error)?.as_str().map_err(|_|unsupported())?;
+            summary.as_object_mut().ok_or_else(unsupported)?.insert("committed".into(),match status {"committed"=>json!(true),"not_committed"=>json!(false),_=>Value::Null});
+            bytes+=raw.len();out.push((r.get(0).map_err(sql_error)?,summary));
         }
         Ok(out)
     }
@@ -236,8 +250,13 @@ pub(crate) fn purge_account(path:&Path,account:&str)->Result<()> {
         Err(e)=>return Err(e.into()),Ok(_)=>{},
     }
     let (mut c,_)=Journal::connect(path)?;
-    // connect enables secure deletion; discard older row images in the WAL
-    // after scrubbing this account's remaining cells.
+    // Bound SQLite work, including legacy free pages and VACUUM's rebuild.
+    // This connection is lifecycle-owned and retains connect's fail-fast busy
+    // policy. Any interruption leaves the durable lifecycle intent for retry.
+    let started=std::time::Instant::now();let mut ticks=0u32;
+    c.progress_handler(1000,Some(move || {
+        ticks+=1;ticks>200_000 || started.elapsed()>std::time::Duration::from_secs(5)
+    })).map_err(sql_error)?;
     let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(sql_error)?;
     tx.execute("DELETE FROM mcp_plan_claims WHERE operation_id IN (SELECT id FROM mcp_operations WHERE account=?1) OR plan_id IN (SELECT id FROM mcp_plans WHERE account=?1)",[account]).map_err(sql_error)?;
     tx.execute("DELETE FROM mcp_plans WHERE account=?1",[account]).map_err(sql_error)?;
@@ -245,6 +264,11 @@ pub(crate) fn purge_account(path:&Path,account:&str)->Result<()> {
     crate::accounts::phase("mcp_purge_before_commit")?;
     tx.commit().map_err(sql_error)?;
     crate::accounts::phase("mcp_purge_after_commit")?;
+    // secure_delete cannot find bytes detached by older insecure expiry or
+    // status updates. Rebuild on this same hardened connection, even when a
+    // prior attempt already deleted every row. VACUUM preserves the explicit
+    // operation sequence and unrelated rows; it does not run request expiry.
+    c.execute_batch("VACUUM").map_err(sql_error)?;
     let (blocked,_,_):(i64,i64,i64)=c.query_row("PRAGMA wal_checkpoint(TRUNCATE)",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(sql_error)?;
     // A concurrent journal reader/writer may prevent truncation. Preserve the
     // durable lifecycle intent; retry must finish this even if rows are gone.
@@ -256,6 +280,93 @@ pub(crate) fn purge_account(path:&Path,account:&str)->Result<()> {
 mod lifecycle_tests {
     use super::*;
 
+    fn generated_plan()->Plan {
+        Plan {
+            binding:Binding {context:Context {account:"generated-account".into(),publication:"generated-publication".into()},grant:"generated-grant".into()},
+            action:"generated-no-op".into(),arguments:json!({}),
+            expected_revision:"generated-revision".into(),post_revision:"generated-revision".into(),
+            tape:Tape {now:1_700_000_000_000,random:vec![],positions:vec![]},changes:vec![],
+            result:json!({"changed":0}),expires:crate::accounts::now()+PLAN_SECONDS,
+            dependencies:"generated-dependencies".into(),undo:None,safety:None,
+        }
+    }
+
+    #[test]
+    fn uncertain_receipts_keep_committed_null_in_persisted_summaries() {
+        let dir=tempfile::tempdir().unwrap();let path=dir.path().join("journal.sqlite");
+        let j=Journal::open(&path).unwrap();let p=generated_plan();
+        let id=j.insert_plan(&p).unwrap();
+        let mut op=j.prepare(&p.binding,&id,"generated-status",p.clone()).unwrap();
+        for (status,committed) in [("prepared",Value::Null),("indeterminate",Value::Null),("not_committed",json!(false)),("committed",json!(true))] {
+            if status!="prepared" {j.status(&mut op,status).unwrap();}
+            let stored:String=j.c.query_row("SELECT summary FROM mcp_operations WHERE id=?1",[&op.operation_id],|r|r.get(0)).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&stored).unwrap()["committed"],committed);
+            if committed.is_null() {
+                let mut legacy:Value=serde_json::from_str(&stored).unwrap();legacy["committed"]=json!(false);
+                j.c.execute("UPDATE mcp_operations SET summary=?1 WHERE id=?2",params![legacy.to_string(),op.operation_id]).unwrap();
+            }
+            let reopened=Journal::open(&path).unwrap();
+            let receipt=reopened.operation(&p.binding,&op.operation_id).unwrap().receipt().unwrap();
+            assert_eq!(receipt["committed"],committed);
+            assert_eq!(reopened.list(&p.binding,0,50).unwrap()[0].1,receipt);
+            if committed.is_null() {assert!(receipt["expected_revision"].is_null());}
+        }
+    }
+
+    #[test]
+    fn account_operation_count_bounds_all_grants_without_blocking_replay_or_other_accounts() {
+        let dir=tempfile::tempdir().unwrap();let path=dir.path().join("journal.sqlite");
+        let j=Journal::open(&path).unwrap();let mut p=generated_plan();let mut first=None;
+        for index in 0..MAX_ACCOUNT_OPERATIONS {
+            p.binding.grant=format!("generated-grant-{index}");
+            p.binding.context.publication=format!("generated-publication-{index}");
+            let id=j.insert_plan(&p).unwrap();
+            let op=j.complete_noop(&p.binding,&id,&format!("generated-request-{index}"),p.clone()).unwrap();
+            if first.is_none() {first=Some(op);}
+        }
+        let id=j.insert_plan(&p).unwrap();
+        assert_eq!(j.complete_noop(&p.binding,&id,"generated-over-quota",p.clone()).err().unwrap().code,"busy");
+        j.plan(&p.binding,&id).unwrap();
+        assert!(j.replay(&p.binding,"generated-over-quota").unwrap().is_none());
+        assert_eq!(j.c.query_row("SELECT count(*) FROM mcp_plan_claims",[],|r|r.get::<_,i64>(0)).unwrap(),MAX_ACCOUNT_OPERATIONS);
+        drop(j);let j=Journal::open(&path).unwrap();
+        let first=first.unwrap();
+        let replay=j.complete_noop(&first.plan.binding,&first.plan_id,&first.request_id,first.plan.clone()).unwrap();
+        assert_eq!(replay.receipt().unwrap(),first.receipt().unwrap());
+        p.binding.context.account="generated-other-account".into();
+        let other=j.insert_plan(&p).unwrap();
+        j.complete_noop(&p.binding,&other,"generated-other-request",p.clone()).unwrap();
+        assert_eq!(j.operation(&first.plan.binding,&first.operation_id).unwrap().receipt().unwrap(),first.receipt().unwrap());
+    }
+
+    #[test]
+    fn account_operation_bytes_include_summaries_and_leave_other_account_capacity() {
+        let dir=tempfile::tempdir().unwrap();let j=Journal::open(&dir.path().join("journal.sqlite")).unwrap();
+        let mut p=generated_plan();
+        p.result=json!({"generated_effects":"generated-byte-quota-payload".repeat(8192)});
+        let mut rejected=false;
+        for index in 0..MAX_ACCOUNT_OPERATIONS {
+            let id=j.insert_plan(&p).unwrap();
+            match j.complete_noop(&p.binding,&id,&format!("generated-request-{index}"),p.clone()) {
+                Ok(_)=>{},
+                Err(e)=>{
+                    assert_eq!(e.code,"busy");assert!(index>0);assert!(index<MAX_ACCOUNT_OPERATIONS);
+                    let (count,bytes,body_bytes):(i64,i64,i64)=j.c.query_row("SELECT count(*),sum(octet_length(body)+octet_length(summary)),sum(octet_length(body)) FROM mcp_operations",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+                    assert_eq!(count,index);assert!(bytes<=MAX_ACCOUNT_OPERATION_BYTES);
+                    assert!(bytes+(2*p.result.to_string().len()) as i64>MAX_ACCOUNT_OPERATION_BYTES);
+                    assert!(body_bytes+((2*p.result.to_string().len()) as i64)<MAX_ACCOUNT_OPERATION_BYTES);
+                    j.plan(&p.binding,&id).unwrap();
+                    assert_eq!(j.c.query_row("SELECT count(*) FROM mcp_plan_claims",[],|r|r.get::<_,i64>(0)).unwrap(),count);
+                    rejected=true;break;
+                },
+            }
+        }
+        assert!(rejected,"byte quota must be reached before the row quota");
+        p.binding.context.account="generated-other-account".into();
+        let id=j.insert_plan(&p).unwrap();
+        j.complete_noop(&p.binding,&id,"generated-other-request",p.clone()).unwrap();
+    }
+
     #[test]
     fn missing_journal_purge_does_not_create_a_database() {
         let dir=tempfile::tempdir().unwrap();
@@ -265,7 +376,8 @@ mod lifecycle_tests {
     }
 
     #[test]
-    fn purge_removes_large_payloads_detached_by_prior_expiry() {
+    fn purge_removes_large_payloads_detached_by_secure_and_legacy_expiry() {
+        for legacy in [false,true] {
         let dir=tempfile::tempdir().unwrap();
         let path=dir.path().join("journal.sqlite");
         let journal=Journal::open(&path).unwrap();
@@ -285,9 +397,18 @@ mod lifecycle_tests {
         assert_eq!(checkpoint.0,0);
         let before=std::fs::read(&path).unwrap();
         for marker in markers {assert!(before.windows(marker.len()).any(|bytes|bytes==marker.as_bytes()));}
+        if legacy {
+            // Model legacy expiry that predates secure_delete on writer opens.
+            journal.c.pragma_update(None,"secure_delete",false).unwrap();
+            journal.c.execute_batch("DELETE FROM mcp_plans; DELETE FROM mcp_operations; DELETE FROM mcp_plan_claims;").unwrap();
+            let checkpoint:(i64,i64,i64)=journal.c.query_row("PRAGMA wal_checkpoint(TRUNCATE)",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+            assert_eq!(checkpoint.0,0);
+            let detached=std::fs::read(&path).unwrap();
+            for marker in markers {assert!(detached.windows(marker.len()).any(|bytes|bytes==marker.as_bytes()));}
+        }
         drop(journal);
 
-        // Reopening expires the rows before lifecycle purge can find them.
+        // Reopening hardens future writes but cannot scrub detached pages.
         let journal=Journal::open(&path).unwrap();
         assert_eq!(journal.c.query_row("PRAGMA secure_delete",[],|r|r.get::<_,i64>(0)).unwrap(),1);
         for table in ["mcp_plans","mcp_operations","mcp_plan_claims"] {
@@ -302,6 +423,7 @@ mod lifecycle_tests {
         for file in [&path,&path.with_file_name("journal.sqlite-wal")] {
             let bytes=std::fs::read(file).unwrap();
             for marker in markers {assert!(!bytes.windows(marker.len()).any(|bytes|bytes==marker.as_bytes()),"retained {marker} in {}",file.display());}
+        }
         }
     }
 

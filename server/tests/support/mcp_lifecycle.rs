@@ -11,6 +11,7 @@ pub(super) struct Fixture {
     other_rows: Vec<Vec<Vec<Value>>>,
 }
 const MARKER: &str = "generated-private-mcp-before-after-arguments-inverse";
+const LEGACY_MARKER: &str = "generated-private-mcp-detached-legacy-overflow";
 
 fn rows(path: &Path, account: &str) -> Vec<Vec<Vec<Value>>> {
     let c=Connection::open_with_flags(path,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
@@ -42,8 +43,16 @@ impl Fixture {
                 c.execute("INSERT INTO mcp_plan_claims VALUES(?1,?1)",[&id]).unwrap();
             }
         }
+        // Legacy expiry detached overflow pages before secure_delete was
+        // enabled. No remaining target row points to this plaintext at purge.
+        let legacy=LEGACY_MARKER.repeat(8192);
+        c.execute("INSERT INTO mcp_plans VALUES(?1,?2,'generated-grant','generated-publication',0,?3,?3)",params![format!("{target}:expired"),target,legacy]).unwrap();
+        c.execute("DELETE FROM mcp_plans WHERE id=?1",[format!("{target}:expired")]).unwrap();
         let checkpoint:(i64,i64,i64)=c.query_row("PRAGMA wal_checkpoint(TRUNCATE)",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
         assert_eq!(checkpoint.0,0);
+        assert!(c.query_row("PRAGMA freelist_count",[],|r|r.get::<_,i64>(0)).unwrap()>0);
+        let bytes=std::fs::read(&path).unwrap();
+        assert!(bytes.windows(LEGACY_MARKER.len()).any(|w|w==LEGACY_MARKER.as_bytes()));
         drop(c);
         let target_rows=rows(&path,target);
         let other_rows=rows(&path,other);
@@ -77,7 +86,9 @@ impl Fixture {
         for suffix in ["","-wal","-journal"] {
             let path=PathBuf::from(format!("{}{suffix}",self.path.display()));
             match std::fs::read(path) {
-                Ok(bytes)=>assert!(!bytes.windows(MARKER.len()).any(|w|w==MARKER.as_bytes())),
+                Ok(bytes)=>for marker in [MARKER,LEGACY_MARKER] {
+                    assert!(!bytes.windows(marker.len()).any(|w|w==marker.as_bytes()),"retained generated journal marker ({suffix})");
+                },
                 Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
                 Err(e)=>panic!("fixture journal read: {e}"),
             }
