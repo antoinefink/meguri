@@ -835,6 +835,8 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
+    "docs/process/review-log/2026-12/19/batch-mcp.md":
+        "2dfe2e7930171df5e58abe9ff036ce6ffa2540a51148b04c0e3ed9c9bab72d6c",
     "server/src/collection/mcp/card_search.rs":
         "2ca429d53c23f7bd376244fc4088adec9d08cdcbb42fbf68ebf82a1716f9a7dd",
     "server/src/collection/mcp/card_search/advanced.rs":
