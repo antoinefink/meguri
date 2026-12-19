@@ -187,6 +187,22 @@ import Testing
         await session.hardwareSettled()
     }
 
+    @Test func differentUIDBeforeNotificationPreventsContinuity() async {
+        let routes = Routes(), monitor = routes.monitor(), output = Output(), keeper = UUID(), word = UUID()
+        let session = session(monitor, output)
+        var events: [AudioSessionCoordinator.Event] = []
+        let observer = session.observe { events.append($0) }
+        defer { session.removeObserver(observer) }
+        routes.current = Routes.device(id: 20, uid: "headset-B")
+        session.maintainContinuity(keeper)
+        #expect(events.isEmpty)
+        await session.hardwareSettled()
+        #expect(output.operations.isEmpty && events.isEmpty)
+        await #expect(throws: CancellationError.self) { try await session.activate(word) }
+        await session.hardwareSettled()
+        #expect(events == [.pause])
+    }
+
     @Test func configurationBeforeStableRebindRepairsButReplacementAndReturnCannotRestart() async throws {
         let routes = Routes(), monitor = routes.monitor(), output = Output(), keeper = UUID()
         let notifications = NotificationCenter()

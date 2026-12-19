@@ -1172,7 +1172,7 @@ PUBLIC_ARTIFACTS = {
     'app/Packages/MeguriKit/Tests/CardRenderingTests/AudioContinuityTests.swift':
         '836c8128dd2bd184b1a41329cf2920e59ef5cf000736d2ed561fbd3fd84bc1b7',
     'app/Packages/MeguriKit/Tests/CardRenderingTests/MacAudioOutputMonitorTests.swift':
-        '1a9432b17bc67aa8265feccfc498df8131f74741d8cebe827903b89119cb251e',
+        '9268c58b6c9dcb8e45c8f6d2c1e20ea4d3219211ccad29d79615ad0805fc8b43',
     'app/Packages/MeguriKit/Tests/CardRenderingTests/CardAudioControllerTests.swift':
         '5c88bf3b94b11c8a7dcea45903bb551d5db4826f9f6f8e59c5fbe6f00a8edcd9',
     'specs/render/audio-playback.md':

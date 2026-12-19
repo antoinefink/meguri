@@ -95,3 +95,15 @@ public. The SHA-256 digests below supersede the earlier file entries.
 ccacc721a79201dd856f5bdf5886793ab7a929796d830ad3c40fde88fc9c4f25  specs/render/audio-playback.md
 05b0354e23ea43039d64f412ff7d68df5dac6f2c80c25f8be51701d808b192d5  docs/process/provenance/sessions/s-20261219T073157Z-454f3d6b.json
 ```
+
+Antigravity confirmed the admission fix. Its suggested second-headset
+case was added in `20261219T073650Z-23646`. The independent reviewer
+in `20261219T073757Z-26214` approved the complete updated public test
+`app/Packages/MeguriKit/Tests/CardRenderingTests/MacAudioOutputMonitorTests.swift`
+at SHA-256 `9268c58b6c9dcb8e45c8f6d2c1e20ea4d3219211ccad29d79615ad0805fc8b43`.
+
+The production revision passed 187 Mac tests in
+`swift-test/20261219T073608Z-19907` before the second-headset test was
+added. The initial Mac Debug build passed in `build-app/20261219T072822Z-93310`.
+The shared iPhone path passed 58 simulator tests with no skips in
+`unit-sim/20261219T073029Z-2842`. PR #354 tracks the final checks.
