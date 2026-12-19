@@ -1,0 +1,55 @@
+# MCP examples and note type CSS
+
+2026-12-19. Base d5ed18967. The contract, scoped change, SQL checks, renderer, protocol, HTML and final tests started at d5ed18967, 850e6542a, 4117b4ef0, 514b34593, 6a59e153a, 30f51c747 and b4d98c6a8 respectively. Session records give source commits.
+
+A small CSS patch hit the full collection caps. Both entry points now stage the target type and check its dependencies again on apply. The test uses 50,002 notes and matching cards. It checks stale input, saved CSS, replay and unchanged unrelated rows. Selected cards and draft notes return up to five examples. Only the static HTML resource handles display.
+
+Antigravity review led to stale revision checks before staging, SQL limit checks, header and authorization fixes, bounded examples after SQL, empty and mixed batch tests, CSS filtering and frame lifecycle tests. Foreign deck layouts can yield a placeholder. Oversized deck data can omit an example. The viewer omits active content and media. No native screen changed.
+
+## Docker checks
+
+- Cleanroom probe 20261219T070540Z-54481 passed.
+- Native MCP 20261219T074346Z-41547 passed 606. The earlier search failure also passed alone in 20261219T073837Z-26965.
+- Worker format 20261219T074321Z-39597 and native and Wasm checks 20261219T074325Z-40348 passed. Worker Rust 20261219T074331Z-39589 passed 310 with one ignored.
+- Web 20261219T074320Z-39358 passed 114 browser tests. Inspected both sides of the generated example. Workerd uses separate installations for OAuth and resources after a shared request limit failure.
+- See pull request checks for Linux and similarity. The inherited full gate remains failed.
+
+## Public file decisions
+
+Antigravity reviewed the complete files and session records including paths and literals. All entries below are PUBLIC. SHA-256 values correspond in order to the added session records and updated public files in the branch diff, sorted by repository path. The earlier descriptor digest in 4117b4ef0 was also PUBLIC.
+
+```text
+7e588ae01de42d0dafa40fe11b7cf02c94423fd429520f9bcb3da97b3d9103ce
+ac3c8d8c63b86a3cc3135700213696dfed00042bd51f4931ce7b8dce47e306ad
+3f1f5c6f21b20d84595cc506ab1cdb9a30293d6448bae1db670dfbc85cd4f211
+e80f2ef900e96c4b74e31a0b20485d16371d184eb4d063116a7cfd4364d83143
+12254f6d61dcdc2f4dcde0d96aa9953674bef00bfef59cb20690c7df94f216b2
+5a31d2b2335459d91291cd333b0898ffea3736857e80b0c2b91b6c3ad864cd5e
+04e68c8f8313389d5e2368cd8926dcb2dc848bcdf584a42405a87d4f9e389537
+86543d7b5acc19709e5693ca86fbae490c36802659ea2297daf4ba63ae7db340
+67405a3842d6d41a83aa3cccd0131c9c2d82331c6d0a244b674950beda942069
+02dec458a5c344e5cbf61ebad2ca44665f38beca07ca32eb665709f2b08d1e40
+66b450065de619c8104228901307cafde13932498ba15f46edd15a7b2051b58d
+5f6734ce49ebdc84ffb1e231311f1b954c84b23e82a3b5d0e6c11cc7c7fc5fa2
+6ab180538c7ad3e5a4eb8c694c783304a24d52094febc1928b47f9078ce3f75f
+4d904f88b3010d1780483769703b791e6042feee6ceecdbb5582950f6b51213c
+250f765d29e75e555e2b86b561c4fe7994fd3e158ed181cf9f00daf1f7f535be
+b2bb990f4df6a34fe1604e2a8f1cf5efd10da135c0cdcef1b9bb2f0f1e14e640
+01e57167f58feb1890d8a08c9e047c542283ef1be7d58f880b78d143b730e4db
+2ad57920964fd068cf23ae853850d290bb3a5da1f4af740a9f52af4e2af716d9
+13af3718662eb0373d8b34764f3daa7c7413dab9cbc063500407dae614415009
+b15a777a9982b72f97b4b08e6a99525bcfb1d5d8ca8fcb9c2677f9b8a3e324d0
+4e907523c312b01589b25fd8f0ba865829d115047290f4088d03f71c8bdeccaf
+2e70969023b47fca1c874688b37afb447df819678bc1d66680943ca8d200a8cf
+a6c6ef0534bcba32c5e31f816204de7db2713a2151b49810961d39aa770f8664
+d7c8f6231e6062a6b92e368459a2e442008e9cfccf444b6cd68a4f1a4512413a
+336ba27ba7ab7e32377b07095764df565795ed36a56703e3ae2e116596c5a82e
+a45d67d40bcfa75bb23f45b419beae1b0cf350d67c46b3edaa9819f9c309d32f
+7aee0d2327773bcf323528e1f77d78b31fb15374d7cb85ef187fc9b21c3db09f
+86a8f1290bf875bc75b35a1101a56883b1f664a3f5b8383e068e60f093d2671e
+e0914ddec363cb0ba4cee8469735b9c0aa15c4a753663a1dee34b237e5fc243b
+601913caacced8d442eb0cdb51d18190adfce6d19436c7ddb36c75be4b4a9325
+5838b866468f9b42698476da16bc2815e5e0064c931ff86c52e2ccbdbf96a44e
+e802582c2d5c8e371a8820aa5cf0f13ed0452a847af02b2573f59b43f10e7a44
+d96554f333cdcdca752aea8f35b020b9cd385c9c9ef81632e158b433ebbeedbf
+```
