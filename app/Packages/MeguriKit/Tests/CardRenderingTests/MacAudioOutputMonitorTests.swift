@@ -19,6 +19,7 @@ import Testing
         var registrations: [UUID: Registration] = [:]
         var removed: [Registration] = []
         var reject: AudioObjectPropertySelector?
+        var onListen: ((AudioObjectID, AudioObjectPropertySelector) -> Void)?
 
         static func device(id: AudioObjectID = 10, uid: String? = "headset-A",
                            transport: UInt32? = kAudioDeviceTransportTypeBluetooth, alive: Bool = true) -> MacAudioOutputDevice {
@@ -29,6 +30,7 @@ import Testing
             guard selector != reject else { return nil }
             let token = UUID()
             registrations[token] = Registration(object: object, selector: selector, changed: changed)
+            onListen?(object, selector)
             return { [weak self] in
                 if let registration = self?.registrations.removeValue(forKey: token) { self?.removed.append(registration) }
             }
@@ -114,6 +116,21 @@ import Testing
         session.maintainContinuity(keeper)
         await session.hardwareSettled()
         #expect(monitor.bluetoothIdentity == nil && output.operations.isEmpty)
+        #expect(routes.registrations.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func defaultChangingWhileBindingIsIneligible(_ replacing: Bool) {
+        let routes = Routes(), monitor = routes.monitor()
+        routes.onListen = { [weak routes] object, selector in
+            if object == 10 && selector == kAudioDevicePropertyDeviceUID {
+                routes?.current = replacing ? Routes.device(id: 20) : Routes.device(alive: false)
+            }
+        }
+        monitor.start { _ in Issue.record("Binding an initially ineligible route must not report a loss") }
+        defer { monitor.stop() }
+        #expect(monitor.bluetoothIdentity == nil)
+        #expect(routes.registrations.count == 4)
     }
 
     @Test func stableUIDSurvivesObjectReplacementAndListenersAreBalanced() throws {
@@ -143,7 +160,7 @@ import Testing
     @Test func coordinatorDestructionRemovesListenersEvenWhenMonitorIsRetained() {
         let routes = Routes(), monitor = routes.monitor(), output = Output()
         var coordinator: AudioSessionCoordinator? = session(monitor, output)
-        weak var weakCoordinator = coordinator
+        weak let weakCoordinator = coordinator
         #expect(routes.registrations.count == 4)
         coordinator = nil
         #expect(weakCoordinator == nil && routes.registrations.isEmpty)
@@ -270,8 +287,8 @@ import Testing
         audio.admitReview()
         backend.hold = true
         var preparation: Task<Void, Never>?
-        await withCheckedContinuation { entered in
-            backend.onHold = { entered.resume() }
+        try await Spike.within("Mac preparation held", timeout: .seconds(3)) { (finish: @escaping (Result<Void, any Error>) -> Void) in
+            backend.onHold = { finish(.success(())) }
             preparation = audio.prepare(payload: payload, update: update)
         }
         let held = try #require(backend.held)
@@ -291,7 +308,8 @@ import Testing
         await audio.transportSettled()
         await session.hardwareSettled()
         #expect(backend.events.isEmpty && output.operations.isEmpty)
-        #expect(backend.clips.allSatisfy(\.stopped))
+        let allStopped = backend.clips.allSatisfy { $0.stopped }
+        #expect(allStopped)
     }
 
     @Test func routeLossPausesSubmittedClipAndOwnerCloseEndsIdleOutput() async throws {
@@ -305,7 +323,8 @@ import Testing
         let update = CardUpdate(card: 1, generation: 1, side: .question)
         audio.admitReview()
         audio.present(payload: payload, update: update)
-        #expect(await backend.nextPlay() == "word.mp3")
+        let first = try await Spike.deadline("Mac first clip submitted", timeout: .seconds(3)) { await backend.nextPlay() }
+        #expect(first == "word.mp3")
         let clip = try #require(backend.clips.first)
         clip.time = 1
         routes.select(nil)
@@ -317,7 +336,8 @@ import Testing
         await session.hardwareSettled()
         #expect(backend.events == ["word.mp3"])
         audio.resume()
-        #expect(await backend.nextPlay() == "word.mp3")
+        let resumed = try await Spike.deadline("Mac resumed clip submitted", timeout: .seconds(3)) { await backend.nextPlay() }
+        #expect(resumed == "word.mp3")
         clip.onEnd?(true)
         await audio.transportSettled()
         await session.hardwareSettled()

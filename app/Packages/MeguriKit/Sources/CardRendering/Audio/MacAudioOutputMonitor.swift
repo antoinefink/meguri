@@ -28,10 +28,10 @@ nonisolated struct MacAudioOutputDevice: Sendable {
         let status = withUnsafeMutablePointer(to: &uid) {
             AudioObjectGetPropertyData(id, &address, 0, nil, &size, $0)
         }
-        let retainedUID = uid?.takeRetainedValue()
+        let retainedUID = status == noErr ? uid?.takeRetainedValue() : nil
         // Consume the retained property even when the default changed mid-read.
         guard readUInt32(system, kAudioHardwarePropertyDefaultOutputDevice) == id else { return nil }
-        return Self(id: id, uid: status == noErr ? retainedUID as String? : nil, transport: transport, alive: alive)
+        return Self(id: id, uid: retainedUID as String?, transport: transport, alive: alive)
     }
 
     private static func readUInt32(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
@@ -52,7 +52,7 @@ nonisolated struct MacAudioOutputDevice: Sendable {
 /// input-device access, focus observation or changes to the system route.
 final class MacAudioOutputMonitor {
     typealias Change = @MainActor @Sendable () -> Void
-    typealias Listen = (AudioObjectID, AudioObjectPropertySelector, @escaping Change) -> (() -> Void)?
+    typealias Listen = @MainActor (AudioObjectID, AudioObjectPropertySelector, @escaping Change) -> (() -> Void)?
     private let read: () -> MacAudioOutputDevice?
     private let listen: Listen
     private var systemCancellation: (() -> Void)?
@@ -82,8 +82,8 @@ final class MacAudioOutputMonitor {
     /// Reconcile before activation and configuration checks. Callers must allow
     /// synchronous revocation of pending work when this returns true.
     @discardableResult func refresh() -> Bool {
-        guard onLoss != nil else { return false }
-        let device = read()
+        guard onLoss != nil, systemCancellation != nil else { return false }
+        var device = read()
         if device?.id != deviceID || deviceCancellations.count != Self.deviceSelectors.count {
             for cancel in deviceCancellations { cancel() }
             deviceCancellations.removeAll()
@@ -95,6 +95,9 @@ final class MacAudioOutputMonitor {
                     }
                 }
             }
+            // Reconcile changes that happened before the listeners were bound.
+            let current = read()
+            device = current?.id == deviceID ? current : nil
         }
         let previous = bluetoothIdentity
         bluetoothIdentity = systemCancellation != nil && deviceCancellations.count == Self.deviceSelectors.count
