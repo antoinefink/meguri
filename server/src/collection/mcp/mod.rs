@@ -169,9 +169,9 @@ impl Backend {
     }
     fn transaction_with_deck_budget<A: Authority, T>(&self, path: &Path, authority: &A, write: bool, deck_read: bool,
         f: impl FnOnce(&Connection, Option<&read::DeckBudget>) -> Result<T>, before_commit: Option<&mut dyn FnMut() -> Result<()>>) -> Result<T> {
-        self.transaction_inner(path, authority, write, deck_read, false, f, before_commit)
+        self.transaction_inner(path, authority, write, deck_read, None, f, before_commit)
     }
-    fn transaction_inner<A: Authority, T>(&self, path: &Path, authority: &A, write: bool, deck_read: bool, bounded_read: bool,
+    fn transaction_inner<A: Authority, T>(&self, path: &Path, authority: &A, write: bool, deck_read: bool, bounded_read: Option<&str>,
         f: impl FnOnce(&Connection, Option<&read::DeckBudget>) -> Result<T>, mut before_commit: Option<&mut dyn FnMut() -> Result<()>>) -> Result<T> {
         let context = authority.context();
         if context.account.len() > 256 || context.publication.len() > 256 { return Err(unsupported()); }
@@ -185,13 +185,25 @@ impl Backend {
         #[cfg(not(target_arch = "wasm32"))]
         let read_interrupted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         #[cfg(not(target_arch = "wasm32"))]
-        if bounded_read {
+        if let Some(name) = bounded_read {
+            let (ticks, millis) = (2000, 500);
+            // Only native collection scans receive the larger allowance. Other
+            // inspection tools and the Worker's own request hook keep theirs.
+            #[cfg(meguri_native_server)]
+            let (ticks, millis) = if matches!(name,
+                "get_review_history" | "get_card_history" | "get_collection_stats"
+                | "get_study_activity" | "get_due_forecast" | "search_cards"
+                | "search_cards_advanced" | "count_cards" | "simulate_workload") {
+                (300_000, history::WORK_MILLIS)
+            } else { (ticks, millis) };
+            #[cfg(not(meguri_native_server))]
+            let _ = name;
             let started = std::time::Instant::now();
-            let ticks = std::sync::atomic::AtomicU32::new(2000);
+            let ticks = std::sync::atomic::AtomicU32::new(ticks);
             let interrupted = read_interrupted.clone();
             c.progress_handler(1000, Some(move || {
                 let stop = ticks.fetch_sub(1, std::sync::atomic::Ordering::Relaxed) <= 1
-                    || started.elapsed() > std::time::Duration::from_millis(500);
+                    || started.elapsed() > std::time::Duration::from_millis(millis);
                 if stop { interrupted.store(true, std::sync::atomic::Ordering::Relaxed); }
                 stop
             })).map_err(sql_error)?;

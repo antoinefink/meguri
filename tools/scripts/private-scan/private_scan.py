@@ -835,6 +835,8 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
+    "server/src/collection/mcp/history/native_tests.rs":
+        "09c666cbb4c7215c4732e578cbecad9f2d8d461b894130d39c6ab5470f4bb43b",
     'server/cloudflare/distribution/INTEGRATION.md':
         '7f107e183508c94a39455a7cc27ce174d8409b97e8fe51217cd4ae28245ee0fd',
     'deploy/cloudflare/wrangler-notices.txt':

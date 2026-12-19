@@ -36,7 +36,7 @@ impl Backend {
         }
         let held=ReadAuthority {inner:authority,guard:std::cell::RefCell::new(None)};
         let mut previews=previews::Batch::default();
-        let value=self.transaction_inner(path,&held,false,false,true,|c,_| {
+        let value=self.transaction_inner(path,&held,false,false,Some(name),|c,_| {
             let ctx=authority.context();
             let value=match name {
                 "get_cards"=>self.cards(c,ctx,&args,&mut previews)?,
