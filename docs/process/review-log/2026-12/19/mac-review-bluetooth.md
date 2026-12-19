@@ -73,3 +73,25 @@ d62f78a382af4d8405fb3b10c52225a8998c4fbf2fef3a1e4280cbd8af2d5312  app/Packages/M
 6dc127ba121c9092ba7794212fc4ca1664f07c6798d7e8004a88cf8b9c83fc0c  docs/process/provenance/sessions/s-20261219T070649Z-1df8437e.json
 5edfc15f3149751d37f843a8166b8512bc9e7837b52094684bc8b56a63ed1215  docs/process/provenance/sessions/s-20261219T070846Z-59fd881c.json
 ```
+
+## PR review
+
+The initial implementation commit also modified A6 and A7. The integrator
+restored the original policy in `4dfa80f94`. Spec writer
+`s-20261219T073157Z-454f3d6b` authored the Mac policy in `114fc3155`.
+
+CodeRabbit identified a stale selection during autoplay preparation.
+Filtered fix `20261219T073209Z-7980` checks the current UID and transport
+before admitting silence. This check calls no observer while a clip is
+being installed. Tests cover a pending speaker switch and the same headset
+with a new object ID. Independent review `20261219T073349Z-11590` found
+no blockers and approved the complete revised files and spec session as
+public. The SHA-256 digests below supersede the earlier file entries.
+
+```text
+9003fe4d8a33822e5f65703ba53827fd5ac749ae2a2d20992e16b16304f708d1  app/Packages/MeguriKit/Sources/CardRendering/Audio/AudioSessionCoordinator.swift
+48329e742f63cee25d6018a727a07f1ff74fa829836c38c8fbb2b706954f4a29  app/Packages/MeguriKit/Sources/CardRendering/Audio/MacAudioOutputMonitor.swift
+1a9432b17bc67aa8265feccfc498df8131f74741d8cebe827903b89119cb251e  app/Packages/MeguriKit/Tests/CardRenderingTests/MacAudioOutputMonitorTests.swift
+ccacc721a79201dd856f5bdf5886793ab7a929796d830ad3c40fde88fc9c4f25  specs/render/audio-playback.md
+05b0354e23ea43039d64f412ff7d68df5dac6f2c80c25f8be51701d808b192d5  docs/process/provenance/sessions/s-20261219T073157Z-454f3d6b.json
+```

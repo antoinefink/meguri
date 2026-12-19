@@ -59,6 +59,11 @@ final class MacAudioOutputMonitor {
     private var deviceCancellations: [() -> Void] = []
     private var deviceID: AudioObjectID?
     private(set) var bluetoothIdentity: String?
+    /// Validate admission without refreshing listeners or reporting a loss.
+    var isCurrentBluetoothOutput: Bool {
+        guard let bluetoothIdentity else { return false }
+        return read()?.bluetoothIdentity == bluetoothIdentity
+    }
     private var onLoss: ((String) -> Void)?
     private static let deviceSelectors: [AudioObjectPropertySelector] = [
         kAudioDevicePropertyDeviceIsAlive, kAudioDevicePropertyTransportType, kAudioDevicePropertyDeviceUID,

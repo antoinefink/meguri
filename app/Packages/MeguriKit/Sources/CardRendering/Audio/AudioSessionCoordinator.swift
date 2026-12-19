@@ -31,7 +31,7 @@ public final class AudioSessionCoordinator: CardAudioSession {
     public convenience init() {
         #if os(macOS)
         let output = MacAudioOutputMonitor()
-        self.init(hardware: SessionHardware(), continuityEligible: { output.bluetoothIdentity != nil },
+        self.init(hardware: SessionHardware(), continuityEligible: { output.isCurrentBluetoothOutput },
                   routeIdentity: { output.bluetoothIdentity })
         observeMacOutput(output)
         #else
@@ -209,9 +209,9 @@ public final class AudioSessionCoordinator: CardAudioSession {
         for continuation in subscribers.values { continuation.yield(event) }
     }
     public func maintainContinuity(_ owner: UUID) {
-        // Use the reconciled snapshot here. A loss callback can reenter the
-        // controller while it is installing a clip. Activation refreshes before
-        // admitting a word, and listeners revoke other pending work directly.
+        // Check the current route without loss callbacks that could reenter a
+        // controller installing a clip. Activation refreshes before admitting
+        // a word, and listeners revoke other pending work directly.
         guard !continuityOwners.contains(owner), continuityEligible() else { return }
         if continuityOwners.isEmpty { continuityLifetime += 1 }
         continuityOwners.insert(owner)

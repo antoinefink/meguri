@@ -69,7 +69,7 @@ import Testing
     private func session(_ monitor: MacAudioOutputMonitor, _ output: Output,
                          notifications: NotificationCenter = NotificationCenter()) -> AudioSessionCoordinator {
         let hardware = SessionHardware(perform: output.perform, isRendering: { output.rendering })
-        let session = AudioSessionCoordinator(hardware: hardware, continuityEligible: { monitor.bluetoothIdentity != nil },
+        let session = AudioSessionCoordinator(hardware: hardware, continuityEligible: { monitor.isCurrentBluetoothOutput },
                                               routeIdentity: { monitor.bluetoothIdentity }, notifications: notifications)
         session.observeMacOutput(monitor)
         return session
@@ -168,6 +168,25 @@ import Testing
         #expect(monitor.bluetoothIdentity == nil)
     }
 
+    @Test func sameUIDRebindBeforeNotificationAllowsContinuity() async {
+        let routes = Routes(), monitor = routes.monitor(), output = Output(), keeper = UUID()
+        let session = session(monitor, output)
+        var events: [AudioSessionCoordinator.Event] = []
+        let observer = session.observe { events.append($0) }
+        defer { session.removeObserver(observer) }
+        routes.current = Routes.device(id: 20)
+        session.maintainContinuity(keeper)
+        await session.hardwareSettled()
+        #expect(output.operations.last == .startSilence && events.isEmpty)
+        let started = output.operations
+        routes.select(routes.current)
+        await session.hardwareSettled()
+        #expect(output.operations == started && events.isEmpty)
+        #expect(!routes.registrations.values.contains { $0.object == 10 })
+        session.releaseContinuity(keeper)
+        await session.hardwareSettled()
+    }
+
     @Test func configurationBeforeStableRebindRepairsButReplacementAndReturnCannotRestart() async throws {
         let routes = Routes(), monitor = routes.monitor(), output = Output(), keeper = UUID()
         let notifications = NotificationCenter()
@@ -222,6 +241,9 @@ import Testing
             session.maintainContinuity(keeper)
             #expect(events.isEmpty)
         }
+        await session.hardwareSettled()
+        #expect(output.operations.isEmpty && events.isEmpty)
+        #expect(monitor.bluetoothIdentity != nil) // Admission did not refresh or revoke pending work.
         await #expect(throws: CancellationError.self) { try await session.activate(word) }
         await session.hardwareSettled()
         #expect(events == [.pause])
@@ -256,7 +278,7 @@ import Testing
             }
             output.perform(operation)
         })
-        let session = AudioSessionCoordinator(hardware: hardware, continuityEligible: { monitor.bluetoothIdentity != nil },
+        let session = AudioSessionCoordinator(hardware: hardware, continuityEligible: { monitor.isCurrentBluetoothOutput },
                                               routeIdentity: { monitor.bluetoothIdentity }, notifications: NotificationCenter())
         session.observeMacOutput(monitor)
         var events: [AudioSessionCoordinator.Event] = []
