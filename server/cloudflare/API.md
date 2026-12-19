@@ -79,8 +79,9 @@ metadata and missing/invalid authentication challenges advertise exactly
 read/write subset, and a forged Manage decision is rejected. Management record,
 refresh, revocation and scope-check machinery remains compatible for existing
 approvals. No review, new media management or backup management domain is enabled.
-The internal management scope-denial seam still challenges for all three scopes;
-no management action is dispatched by this runtime yet.
+The Worker uses unversioned approvals and text-only previews. Management
+challenges also name only read and write. The Worker does not dispatch
+management actions.
 
 The shared pending/code encoding omits false `manage` for pre-management readers.
 Do not downgrade with `manage: true` pending requests/codes or management grant

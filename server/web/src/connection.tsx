@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: MIT
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { accessLabel, api, asError, errorMessage } from "./api";
+import { accessLabel, api, ApiError, asError, errorMessage, legacyMCPDescriptions, mcpDescriptions } from "./api";
 import type { MCPGrant, MCPGrants, MCPRevocation, Me } from "./api";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, CopyValue, Outcome } from "./ui";
 import type { OutcomeValue } from "./ui";
 
 function GrantRow({ grant, pending, revoke }: { grant: MCPGrant; pending: boolean; revoke: () => Promise<void> }) {
   const [confirm, setConfirm] = useState(false);
+  const previewMedia = grant.permission_version === 2 || (grant.permission_version === undefined && grant.access === "manage" && grant.allow_media === true);
+  const description = grant.permission_version === 2 && grant.access !== "manage"
+    ? grant.access === "read_write"
+      ? "Read and download the full collection database. Upload files, edit or delete notes and decks in bulk, and change note types, templates and scheduling."
+      : mcpDescriptions.read
+    : legacyMCPDescriptions[grant.access];
   const trigger = useRef<HTMLButtonElement>(null), cancel = useRef<HTMLButtonElement>(null), restoreFocus = useRef(false);
   useLayoutEffect(() => {
     if (confirm) cancel.current?.focus();
@@ -14,13 +20,14 @@ function GrantRow({ grant, pending, revoke }: { grant: MCPGrant; pending: boolea
   }, [confirm]);
   function close() { if (!pending) { restoreFocus.current = true; setConfirm(false); } }
   return <li className="grant-row" aria-label={`Connection ${grant.client_name}`}>
-    <div className="grant-info"><h3>{grant.client_name}</h3><p>{accessLabel[grant.access]}</p>
-      {grant.allow_media === true && <p>Card preview media: audio and images, including draft cards.</p>}
+    <div className="grant-info"><h3>{grant.client_name}</h3><p><strong>{accessLabel[grant.access]}</strong></p>
+      <p>{description}</p>
+      {(grant.permission_version === undefined || grant.access === "read_write") && <p>{previewMedia ? "Includes synced images and audio for saved and draft previews, including files named directly in drafts." : "Previews are text-only."}</p>}
       <p>Created <time dateTime={grant.created_at}>{new Date(grant.created_at).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}</time></p>
     </div>
     <Button ref={trigger} data-grant-action variant="outline" aria-disabled={pending || confirm} onClick={() => { if (!pending && !confirm) setConfirm(true); }}>Revoke<span className="sr-only"> {grant.client_name}</span></Button>
     {confirm && <section className="confirmation" aria-label={`Confirm revoking ${grant.client_name}`} onKeyDown={event => { if (event.key === "Escape") close(); }}>
-      <h3>Revoke {grant.client_name}?</h3><p>This removes this connection’s {accessLabel[grant.access].toLowerCase()} permission. {grant.allow_media === true && "This also removes access to audio and images referenced by card previews, including draft cards. "}The client will need your permission to connect again.</p>
+      <h3>Revoke {grant.client_name}?</h3><p>This removes this connection’s {accessLabel[grant.access]} permission. {previewMedia && "This also removes access to synced images and audio for saved and draft previews. "}The client will need your permission to connect again.</p>
       <div className="actions"><Button ref={cancel} variant="outline" aria-disabled={pending} onClick={close}>Cancel</Button>
         <Button variant="destructive" aria-disabled={pending} onClick={() => { if (!pending) void revoke(); }}>{pending ? "Revoking…" : `Confirm revoke ${grant.client_name}`}</Button></div>
     </section>}
@@ -51,6 +58,10 @@ export function Connection({ me, sessionLoss, refreshIdentity }: { me: Me; sessi
       const result = await api<MCPGrants>("/api/me/mcp-grants", undefined, signal);
       if (!alive.current || signal?.aborted) return;
       if (result?.account_id !== me.id) { accountMismatch(); return; }
+      if (!Array.isArray(result.grants) || result.grants.some(grant => !grant
+        || !["read", "read_write", "manage"].includes(grant.access)
+        || (grant.permission_version !== undefined && grant.permission_version !== 2)
+        || (grant.permission_version === 2 && grant.access === "manage"))) throw new ApiError("invalid_response");
       setGrants(result.grants);
     } catch (caught) {
       if (!alive.current || signal?.aborted) return;
@@ -84,7 +95,7 @@ export function Connection({ me, sessionLoss, refreshIdentity }: { me: Me; sessi
   }
   return <div className="stack"><header className="page-heading"><p className="eyebrow">Your account</p><h1>Connect your devices</h1><p>Use the same account in your browser and native clients.</p></header>
     <Card><CardHeader><CardTitle level={2}>Connection details</CardTitle><CardDescription>Sign in to a compatible client with your username and account password.</CardDescription></CardHeader><CardContent className="stack"><CopyValue label="Server URL" value={me.server_url} /><CopyValue label="Username" value={me.username} /></CardContent></Card>
-    <Card ref={section} tabIndex={-1} aria-labelledby="mcp-connections"><CardHeader><CardTitle level={2} id="mcp-connections">MCP connections</CardTitle><CardDescription>Manage clients with access to your synced collection. Read and edit access includes attaching images and audio to notes.</CardDescription></CardHeader>
+    <Card ref={section} tabIndex={-1} aria-labelledby="mcp-connections"><CardHeader><CardTitle level={2} id="mcp-connections">MCP connections</CardTitle><CardDescription>See what each client can access in your synced collection, or revoke its access.</CardDescription></CardHeader>
       <CardContent className="stack"><CopyValue label="MCP URL" value={new URL("/mcp", me.server_url).href} />
         <Outcome value={outcome} />
         {loading ? <p role="status">Loading MCP connections…</p>

@@ -94,7 +94,7 @@ main:focus { outline: none; }
 .grant-list { list-style: none; padding: 0; margin: .75rem 0 0; }
 .grant-row { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding-block: 1rem; }
 .grant-row + .grant-row { border-top: 1px solid var(--border); }
-.grant-info { flex: 1 1 6rem; min-width: 0; }
+.grant-info { display: grid; gap: .25rem; flex: 1 1 6rem; min-width: 0; }
 .grant-info p { color: var(--muted); font-size: .9rem; }
 .grant-row > [data-slot="button"] { flex: 0 0 auto; min-height: max(44px, 2.75rem); min-width: 44px; }
 .grant-row > .confirmation { flex: 1 1 100%; min-width: 0; margin: 0; }

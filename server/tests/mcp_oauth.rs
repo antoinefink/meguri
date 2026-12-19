@@ -79,7 +79,7 @@ async fn anonymous_preview_is_name_only_read_only_and_rejects_consumed_or_expire
     assert!(bound.0.2.is_some());
     assert_eq!(h.post("/api/mcp/authorization/preview",json!({"request":handle}),None).await.status(),200);
     assert_eq!(snapshot(),bound);
-    assert_eq!(h.post("/api/mcp/authorization/decide",json!({"request":handle,"decision":"deny"}),Some(&cookie)).await.status(),200);
+    assert_eq!(h.post("/api/mcp/authorization/decide",json!({"request":handle,"decision":"deny","permission_version":2}),Some(&cookie)).await.status(),200);
     let consumed=h.post("/api/mcp/authorization/preview",json!({"request":handle}),None).await;
     assert_eq!(consumed.status(),403);
     let failure=consumed.json::<Value>().await.unwrap();
@@ -160,8 +160,8 @@ async fn discovery_authorize_consent_token_listing_and_revoke_over_http() {
     let read=h.post("/api/mcp/authorization/read",json!({"request":handle}),Some(&cookie)).await;
     assert_eq!(read.status(),200);
     let read:Value=read.json().await.unwrap();
-    assert_eq!(read["data"],json!({"username":"root.admin","client_name":"ChatGPT","redirect_host":"chatgpt.com","access_options":["read","read_write"]}));
-    let decision=h.post("/api/mcp/authorization/decide",json!({"request":handle,"decision":"read_write"}),Some(&cookie)).await;
+    assert_eq!(read["data"],json!({"username":"root.admin","client_name":"ChatGPT","redirect_host":"chatgpt.com","permission_version":2,"access_options":["read","read_write"]}));
+    let decision=h.post("/api/mcp/authorization/decide",json!({"request":handle,"decision":"read_write","permission_version":2}),Some(&cookie)).await;
     assert_eq!(decision.status(),200);
     let decision:Value=decision.json().await.unwrap();
     let redirect=url::Url::parse(decision["data"]["redirect_to"].as_str().unwrap()).unwrap();
@@ -185,6 +185,10 @@ async fn discovery_authorize_consent_token_listing_and_revoke_over_http() {
     let grant=listing["data"]["grants"][0]["id"].as_str().unwrap();
     assert_eq!(listing["data"]["grants"][0]["client_name"],"ChatGPT");
     assert_eq!(listing["data"]["grants"][0]["access"],"read_write");
+    assert_eq!(listing["data"]["grants"][0]["permission_version"],2);
+    for flag in ["allow_review","allow_media","allow_backups"] {
+        assert!(listing["data"]["grants"][0].get(flag).is_none());
+    }
     assert!(!listing.to_string().contains(access));
     let revoked=h.post(&format!("/api/me/mcp-grants/{grant}/revoke"),json!({}),Some(&cookie)).await;
     assert_eq!(revoked.status(),200);
@@ -245,13 +249,13 @@ async fn browser_origin_schema_and_cross_account_grant_ownership() {
     let verifier=crypto::random_token().unwrap();
     let handle=begin(&h,&c,&verifier).await;
     for path in ["/api/mcp/authorization/read","/api/mcp/authorization/decide"] {
-        let response=c.post(format!("{}{path}",h.base)).header("cookie",&cookie).json(&json!({"request":handle,"decision":"read"})).send().await.unwrap();
+        let response=c.post(format!("{}{path}",h.base)).header("cookie",&cookie).json(&json!({"request":handle,"decision":"read","permission_version":2})).send().await.unwrap();
         assert_eq!(response.status(),403);
     }
     let r=h.post("/api/mcp/authorization/read",json!({"request":handle}),Some(&cookie)).await;
     assert_eq!(r.status(),200);
     assert_eq!(h.post("/api/mcp/authorization/read",json!({"request":handle}),Some(&member)).await.status(),403);
-    let r=h.post("/api/mcp/authorization/decide",json!({"request":handle,"decision":"read"}),Some(&cookie)).await;
+    let r=h.post("/api/mcp/authorization/decide",json!({"request":handle,"decision":"read","permission_version":2}),Some(&cookie)).await;
     assert_eq!(r.status(),200);
     let body:Value=r.json().await.unwrap();
     let url=url::Url::parse(body["data"]["redirect_to"].as_str().unwrap()).unwrap();
@@ -297,7 +301,7 @@ async fn consent_read_identifies_bound_account_and_session_switch_never_redirect
         for decision in ["read","deny"] {
             let response=c.post(format!("{}/api/mcp/authorization/decide",h.base))
                 .header("origin",ORIGIN).header("cookie",cookie)
-                .json(&json!({"request":handle,"decision":decision})).send().await.unwrap();
+                .json(&json!({"request":handle,"decision":decision,"permission_version":2})).send().await.unwrap();
             assert_eq!(response.status(),403);
             assert!(response.headers().get("location").is_none());
             assert_eq!(response.json::<Value>().await.unwrap(),json!({"error":{"code":"capability_invalid"}}));
@@ -309,6 +313,7 @@ async fn consent_read_identifies_bound_account_and_session_switch_never_redirect
 }
 
 async fn grant(h: &Harness, c: &Client, cookie: &str, write: bool, claude: bool) -> Value {
+    // No permission_version: exercise retained historical text-only grants.
     let verifier=crypto::random_token().unwrap();
     let mut p=authorization(&verifier,true);
     let client=if claude {"https://claude.ai/oauth/mcp-oauth-client-metadata"} else {CLIENT};
@@ -609,14 +614,14 @@ async fn mounted_mcp_uses_real_oauth_collection_and_preserves_native_and_browser
         let r=c.post(format!("{}/mcp",h.base)).header("authorization",authorization)
             .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).send().await.unwrap();
         assert_eq!(r.status(),401);
-        assert_eq!(r.headers()["www-authenticate"],format!("Bearer resource_metadata=\"{ORIGIN}/.well-known/oauth-protected-resource/mcp\", scope=\"collection:read collection:write collection:manage\", error=\"invalid_token\", error_description=\"Credential unavailable\""));
+        assert_eq!(r.headers()["www-authenticate"],format!("Bearer resource_metadata=\"{ORIGIN}/.well-known/oauth-protected-resource/mcp\", scope=\"collection:read collection:write\", error=\"invalid_token\", error_description=\"Credential unavailable\""));
         assert!(!r.text().await.unwrap().contains("mcp/www_authenticate"));
     }
     // Browser cookie authority never substitutes for a bearer.
     let r=c.post(format!("{}/mcp",h.base)).header("cookie",&cookie)
         .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).send().await.unwrap();
     assert_eq!(r.status(),401);
-    assert_eq!(r.headers()["www-authenticate"],format!("Bearer resource_metadata=\"{ORIGIN}/.well-known/oauth-protected-resource/mcp\", scope=\"collection:read collection:write collection:manage\""));
+    assert_eq!(r.headers()["www-authenticate"],format!("Bearer resource_metadata=\"{ORIGIN}/.well-known/oauth-protected-resource/mcp\", scope=\"collection:read collection:write\""));
     h.stop().await;
 }
 
@@ -1432,20 +1437,19 @@ async fn management_http_batch_create_and_delete_retry_reach_native_peer_with_ex
         }
         let cookie=h.login("root.admin",PASSWORD).await;
         let verifier=crypto::random_token().unwrap();
-        let mut authorization=authorization(&verifier,true);
-        authorization.insert("scope".into(),"collection:read collection:write collection:manage".into());
+        let authorization=authorization(&verifier,true);
         let started=c.get(format!("{}/oauth/authorize?{}",h.base,encoded(&authorization))).send().await.unwrap();
         assert_eq!(started.status(),302);
         let handle=started.headers()["location"].to_str().unwrap().split_once("#request=").unwrap().1.to_owned();
         assert_eq!(h.post("/api/mcp/authorization/read",json!({"request":handle}),Some(&cookie)).await.status(),200);
-        let approved=h.post("/api/mcp/authorization/decide",json!({"request":handle,"decision":"manage"}),Some(&cookie)).await;
+        let approved=h.post("/api/mcp/authorization/decide",json!({"request":handle,"decision":"read_write","permission_version":2}),Some(&cookie)).await;
         assert_eq!(approved.status(),200);
         let approved:Value=approved.json().await.unwrap();
         let callback=url::Url::parse(approved["data"]["redirect_to"].as_str().unwrap()).unwrap();
         let code=callback.query_pairs().find(|(k,_)|k=="code").unwrap().1.into_owned();
         let exchanged=token(&h,&c,&code,&verifier).await;assert_eq!(exchanged.status(),200);
         let tokens:Value=exchanged.json().await.unwrap();
-        assert_eq!(tokens["scope"],"collection:read collection:write collection:manage");
+        assert_eq!(tokens["scope"],"collection:read collection:write");
         let access=tokens["access_token"].as_str().unwrap();
         let key=native_exchange(&h,&c,"hostKey","",json!({"u":"root.admin","p":PASSWORD})).await["key"].as_str().unwrap().to_owned();
         let baseline=native_exchange(&h,&c,"meta",&key,json!({"v":11,"cv":"synthetic"})).await;
@@ -1502,6 +1506,13 @@ async fn management_http_batch_create_and_delete_retry_reach_native_peer_with_ex
             targets.push(json!({"note_id":note["note_id"],"revision":note["revision"],"card_ids":readback[index]["card_ids"]}));
         }
         let before_delete=snapshot(&db);
+        let refresh:BTreeMap<String,String>=[("grant_type","refresh_token".into()),("refresh_token",tokens["refresh_token"].as_str().unwrap().into()),("resource",format!("{ORIGIN}/mcp"))]
+            .into_iter().map(|(k,v)|(k.into(),v)).collect();
+        let rotated=c.post(format!("{}/oauth/token",h.base)).header("content-type","application/x-www-form-urlencoded").body(encoded(&refresh)).send().await.unwrap();
+        assert_eq!(rotated.status(),200);
+        let rotated:Value=rotated.json().await.unwrap();
+        assert_eq!(rotated["scope"],"collection:read collection:write");
+        let access=rotated["access_token"].as_str().unwrap();
         let preview=call(&h,&c,access,revision,"preview_changes",json!({"action":"delete_notes","arguments":{"notes":targets}})).await;
         assert_eq!(preview["status"],"preview");assert_eq!(preview["apply_allowed"],true);
         assert_eq!(preview["backup_required"],true);assert_eq!(preview["backup_retained"],true);
@@ -1625,6 +1636,51 @@ async fn management_http_batch_create_and_delete_retry_reach_native_peer_with_ex
 }
 
 #[tokio::test]
+async fn versioned_consent_rejects_management_media_flags_and_invalid_versions_without_consuming_request() {
+    let c=local_client();
+    let mut invalid=vec![
+        json!({"decision":"manage","permission_version":2}),
+        json!({"decision":"manage"}),
+        json!({"decision":"read","permission_version":2,"allow_media":true}),
+        json!({"decision":"read_write","permission_version":2,"allow_media":true}),
+        json!({"decision":"read","permission_version":2,"allow_media":false}),
+        json!({"decision":"read_write","permission_version":2,"allow_media":false}),
+        json!({"decision":"read","permission_version":2,"permissions_v2":true}),
+        json!({"decision":"read","allow_media":true}),
+        json!({"decision":"read_write","allow_media":true}),
+    ];
+    for version in [json!(null),json!(0),json!(1),json!(3),json!("2"),json!(true),json!(2.5)] {
+        invalid.push(json!({"decision":"read_write","permission_version":version}));
+    }
+    for mut body in invalid {
+        // Schema rejections must not share an authentication-attempt bucket.
+        let h=Harness::new().await; h.setup().await;
+        let cookie=h.login("root.admin",PASSWORD).await;
+        let verifier=crypto::random_token().unwrap();
+        let handle=begin(&h,&c,&verifier).await;
+        assert_eq!(h.post("/api/mcp/authorization/read",json!({"request":handle}),Some(&cookie)).await.status(),200);
+        body["request"]=json!(handle);
+        let rejected=h.post("/api/mcp/authorization/decide",body.clone(),Some(&cookie)).await;
+        assert_eq!(rejected.status(),400,"{body}");
+        assert_eq!(rejected.json::<Value>().await.unwrap()["error"]["code"],"invalid_request");
+        let db=rusqlite::Connection::open(h.database()).unwrap();
+        for table in ["oauth_codes","oauth_grants","oauth_tokens","oauth_permissions_v2"] {
+            assert_eq!(db.query_row::<i64,_,_>(&format!("SELECT count(*) FROM {table}"),[],|r|r.get(0)).unwrap(),0);
+        }
+        drop(db);
+        let approved=h.post("/api/mcp/authorization/decide",json!({"request":handle,"decision":"read","permission_version":2}),Some(&cookie)).await;
+        assert_eq!(approved.status(),200,"rejected input leaves pending consent usable");
+        let approved:Value=approved.json().await.unwrap();
+        let callback=url::Url::parse(approved["data"]["redirect_to"].as_str().unwrap()).unwrap();
+        let code=callback.query_pairs().find(|(k,_)|k=="code").unwrap().1.into_owned();
+        let exchanged=token(&h,&c,&code,&verifier).await;
+        assert_eq!(exchanged.status(),200);
+        assert_eq!(exchanged.json::<Value>().await.unwrap()["scope"],"collection:read");
+        h.stop().await;
+    }
+}
+
+#[tokio::test]
 async fn management_http_consent_exchange_refresh_metadata_and_legacy_access_regression() {
     let c=local_client();
     let manage_scope="collection:read collection:write collection:manage";
@@ -1633,11 +1689,11 @@ async fn management_http_consent_exchange_refresh_metadata_and_legacy_access_reg
     for path in ["/.well-known/oauth-protected-resource/mcp","/.well-known/oauth-authorization-server"] {
         let response=c.get(format!("{}{path}",h.base)).send().await.unwrap();
         assert_eq!(response.status(),200);
-        assert_eq!(response.json::<Value>().await.unwrap()["scopes_supported"],json!(["collection:read","collection:write","collection:manage"]));
+        assert_eq!(response.json::<Value>().await.unwrap()["scopes_supported"],json!(["collection:read","collection:write"]));
     }
     h.stop().await;
     for (requested,decision) in [("collection:read","read"),("collection:read collection:write","read_write"),
-        (manage_scope,"read"),(manage_scope,"read_write"),(manage_scope,"manage")] {
+        ("collection:read collection:write","read"),(manage_scope,"read"),(manage_scope,"read_write")] {
         // Each consent case owns its attempt buckets and generated account.
         let h=Harness::new().await;
         h.setup().await;
@@ -1651,14 +1707,18 @@ async fn management_http_consent_exchange_refresh_metadata_and_legacy_access_reg
         let view=h.post("/api/mcp/authorization/read",json!({"request":handle}),Some(&cookie)).await;
         assert_eq!(view.status(),200);
         let view:Value=view.json().await.unwrap();
-        assert_eq!(view["data"]["access_options"],if requested==manage_scope {json!(["read","read_write","manage"])}
-            else if requested=="collection:read" {json!(["read"])} else {json!(["read","read_write"])});
-        if requested!=manage_scope {
-            let forged=h.post("/api/mcp/authorization/decide",json!({"request":handle,"decision":"manage"}),Some(&cookie)).await;
+        assert_eq!(view["data"]["permission_version"],2);
+        assert_eq!(view["data"]["access_options"],if requested=="collection:read" {json!(["read"])} else {json!(["read","read_write"])});
+        for flag in ["allow_review","allow_media","allow_backups"] { assert!(view["data"].get(flag).is_none()); }
+        let forged=h.post("/api/mcp/authorization/decide",json!({"request":handle,"decision":"manage","permission_version":2}),Some(&cookie)).await;
+        assert_eq!(forged.status(),400);
+        assert_eq!(forged.json::<Value>().await.unwrap()["error"]["code"],"invalid_request");
+        if requested=="collection:read" {
+            let forged=h.post("/api/mcp/authorization/decide",json!({"request":handle,"decision":"read_write","permission_version":2}),Some(&cookie)).await;
             assert_eq!(forged.status(),400);
             assert_eq!(forged.json::<Value>().await.unwrap()["error"]["code"],"invalid_request");
         }
-        let approved=h.post("/api/mcp/authorization/decide",json!({"request":handle,"decision":decision}),Some(&cookie)).await;
+        let approved=h.post("/api/mcp/authorization/decide",json!({"request":handle,"decision":decision,"permission_version":2}),Some(&cookie)).await;
         assert_eq!(approved.status(),200);
         let approved:Value=approved.json().await.unwrap();
         let callback=url::Url::parse(approved["data"]["redirect_to"].as_str().unwrap()).unwrap();
@@ -1666,15 +1726,18 @@ async fn management_http_consent_exchange_refresh_metadata_and_legacy_access_reg
         let response=token(&h,&c,&code,&verifier).await;
         assert_eq!(response.status(),200);
         let tokens:Value=response.json().await.unwrap();
-        let expected=match decision {"manage"=>manage_scope,"read_write"=>"collection:read collection:write",_=>"collection:read"};
+        let expected=if decision=="read_write" {"collection:read collection:write"} else {"collection:read"};
         assert_eq!(tokens["scope"],expected);
         let capabilities=note_write_tool(&h,&c,tokens["access_token"].as_str().unwrap(),"get_capabilities",json!({})).await;
         assert_eq!(capabilities["granted_scopes"],json!(expected.split(' ').collect::<Vec<_>>()));
+        assert_eq!(capabilities["modes"]["management"],decision=="read_write");
+        assert_eq!(capabilities["modes"]["preview_media"],true);
         assert!(capabilities["tools"].as_array().unwrap().iter().all(|t|t["input_schema"].is_object()));
         let mut refresh:BTreeMap<String,String>=[("grant_type","refresh_token".into()),("refresh_token",tokens["refresh_token"].as_str().unwrap().into()),("resource",format!("{ORIGIN}/mcp"))]
             .into_iter().map(|(k,v)|(k.into(),v)).collect();
-        if decision!="manage" {
-            refresh.insert("scope".into(),manage_scope.into());
+        for escalation in if decision=="read" {vec!["collection:read collection:write","collection:read collection:admin"]}
+            else {vec!["collection:read collection:admin"]} {
+            refresh.insert("scope".into(),escalation.into());
             let refused=c.post(format!("{}/oauth/token",h.base)).header("content-type","application/x-www-form-urlencoded").body(encoded(&refresh)).send().await.unwrap();
             assert_eq!(refused.status(),400);
             assert_eq!(refused.json::<Value>().await.unwrap()["error"],"invalid_scope");
@@ -1688,6 +1751,7 @@ async fn management_http_consent_exchange_refresh_metadata_and_legacy_access_reg
         let grants=list["data"]["grants"].as_array().unwrap();
         assert_eq!(grants.len(),1);
         assert_eq!(grants[0]["access"],decision);
+        assert_eq!(grants[0]["permission_version"],2);
         for flag in ["allow_review","allow_media","allow_backups"] {
             assert!(grants[0].get(flag).is_none());
         }
@@ -1702,6 +1766,27 @@ async fn management_http_consent_exchange_refresh_metadata_and_legacy_access_reg
         assert_eq!(ended.json::<Value>().await.unwrap()["error"],"invalid_grant");
         let list:Value=h.get("/api/me/mcp-grants",Some(&cookie)).await.json().await.unwrap();
         assert_eq!(list["data"]["grants"],json!([]));
+        h.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn native_management_denials_reconnect_only_legacy_writers() {
+    let c=local_client();
+    for write in [false,true] {
+        let h=Harness::new().await;
+        h.setup().await;
+        let cookie=h.login("root.admin",PASSWORD).await;
+        let tokens=grant(&h,&c,&cookie,write,true).await;
+        let access=tokens["access_token"].as_str().unwrap();
+        let capabilities=note_write_tool(&h,&c,access,"get_capabilities",json!({})).await;
+        assert_eq!(capabilities["granted_scopes"],if write {json!(["collection:read","collection:write"])} else {json!(["collection:read"])});
+        assert_eq!(capabilities["modes"]["management"],false);
+        assert_eq!(capabilities["modes"]["preview_media"],false);
+        let denied=mcp_request(&h,&c,access,"tools/call",json!({"name":"list_operations","arguments":{}})).send().await.unwrap();
+        assert_eq!(denied.status(),403);
+        let description=if write {"Reconnect Meguri and choose Read + Write"} else {"Additional collection permission required"};
+        assert_eq!(denied.headers()["www-authenticate"],format!("Bearer resource_metadata=\"{ORIGIN}/.well-known/oauth-protected-resource/mcp\", scope=\"collection:read collection:write\", error=\"insufficient_scope\", error_description=\"{description}\""));
         h.stop().await;
     }
 }

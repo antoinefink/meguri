@@ -136,12 +136,12 @@ Shared tools run on native and Worker backends; management tools below are nativ
 | Shared / read: objects and settings | `get_deck_tree`, `get_deck`, `get_note_type`, `list_tags`, `get_deck_options`, `list_presets`, `get_scheduling_preferences` |
 | Shared / read: checks and statistics | `validate_notes`, `find_duplicates`, `validate_note_type`, `check_collection`, `get_collection_stats`, `get_due_forecast`, `get_study_activity`, `get_sync_status` |
 | Shared / write: immediate legacy note writes and staging | `create_note`, `edit_note`, `prepare_media_upload` |
-| Native / manage: plans and receipts | `preview_changes`, `apply_changes`, `get_operation`, `list_operations`, `undo_operation` |
-| Native / manage: note previews | `create_notes`, `edit_notes`, `delete_notes`, `find_and_replace`, `merge_notes`, `generate_cards`, `manage_empty_cards`, `import_notes`, `manage_tags` |
-| Native / manage: deck and card previews | `create_deck`, `update_deck`, `move_decks`, `delete_decks`, `move_cards`, `set_card_flags`, `set_card_state`, `forget_cards`, `manage_filtered_deck`, `set_due_date`, `reposition_cards` |
-| Native / manage: authoring previews | `create_note_type`, `update_note_type`, `update_deck_options`, `manage_presets`, `update_scheduling_preferences` |
+| Native / write: plans and receipts | `preview_changes`, `apply_changes`, `get_operation`, `list_operations`, `undo_operation` |
+| Native / write: note previews | `create_notes`, `edit_notes`, `delete_notes`, `find_and_replace`, `merge_notes`, `generate_cards`, `manage_empty_cards`, `import_notes`, `manage_tags` |
+| Native / write: deck and card previews | `create_deck`, `update_deck`, `move_decks`, `delete_decks`, `move_cards`, `set_card_flags`, `set_card_state`, `forget_cards`, `manage_filtered_deck`, `set_due_date`, `reposition_cards` |
+| Native / write: authoring previews | `create_note_type`, `update_note_type`, `update_deck_options`, `manage_presets`, `update_scheduling_preferences` |
 
-Consent defaults to `collection:read`; legacy writes also require `collection:write`. Every native management call, including previews and receipt reads, requires all three scopes: read, write and `collection:manage`. Reconnect for explicit management consent; refreshing an old write grant cannot upgrade it.
+**Read** is the default. It includes the collection database download, review history, and native card preview images and audio. **Read + Write** adds note edits and file uploads, plus native management actions including bulk edits, deletion, deck changes, templates and scheduling. Management actions retain their preview and confirmation requirements.
 For `2026-07-28`, start with `server/discover`; for `2025-11-25`, use `initialize`, then `notifications/initialized` and `tools/list`. Use the negotiated revision's headers and one OAuth bearer per request. The following are JSON-RPC `method` / `params` pairs for a native connection:
 
 ```text
@@ -164,7 +164,7 @@ To show the newest saved card in the interactive viewer, call `get_cards` direct
 
 For a specific note, call `search_cards` with its `note_id`, then pass the returned card IDs to `get_cards` as `card_ids`. Use one selector per call. A note can produce several cards with different IDs. Pass `preview_css` to try replacement CSS without saving. For a new note, call `validate_notes` before creating it. Both read tools show up to five cards in [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) hosts. Turn a card over or step through the examples without grading anything. Other clients can read `card_previews` from the ordinary result. Use Space to flip a focused card and the left and right arrow keys to navigate. The viewer omits active content and external resources.
 
-For audio and images on the native server, reconnect, choose **Manage collection** and check **Share card preview media (optional)**. Management also grants editing and deletion. Leave it off for text-only previews. Opting in lets the connected app receive synced audio and images referenced by saved cards and drafts. Drafts can name files directly. The server reads up to eight supported files within a 2 MiB raw budget. File data travels in tool result metadata outside the 512 KiB result. The entire encoded response must fit in 1,600 KiB. Large or unsupported files may be omitted. An otherwise empty side shows a short unavailable message. This approval never grants media management or package access. Playback starts only when you press the speaker button. The Worker does not send preview media.
+For audio and images on the native server, reconnect the client and choose **Read** or **Read + Write**. Both let the connected app receive synced audio and images referenced by saved cards and drafts. Drafts can name files directly. The server reads up to eight supported files within a 2 MiB raw budget. File data travels in tool result metadata outside the 512 KiB result. The entire encoded response must fit in 1,600 KiB. Large or unsupported files may be omitted. An otherwise empty side shows a short unavailable message. This approval never grants media management or package access. Playback starts only when you press the speaker button. The Worker does not send preview media.
 
 ```json
 {"name":"get_cards","arguments":{"card_ids":["123"],"preview_css":".card { font-size: 24px }"}}
@@ -193,7 +193,7 @@ meguri-sync-server safety-list "$SERVER_ROOT" "$PUBLIC_ORIGIN" "$ADMIN_ACCOUNT_I
 ```
 
 Restore verifies ownership, manifest, collection and media, retains the current state as a rollback point, publishes a fresh generation and advances account data/credential authority; reconnect clients afterwards. Other accounts are preserved. On interruption keep the service stopped and evidence intact; repeat the same restore tuple, including the original generation confirmation, to reconcile its durable intent. Confirm `admission_open: true` and no pending recovery before restart. Do not remove locks, databases or intents. Remove the private input file when finished.
-Before downgrade, reconcile unresolved operations and establish that the older release understands all retained journal/safety data and schemas. Follow the management-grant and additional-client history restrictions below; revocation alone may leave records until cleanup. If compatibility or cleanup cannot be established, stay on the current release. Never strip approval/history/journal data to force admission.
+Before downgrade, reconcile unresolved operations and establish that the older release understands all retained journal/safety data and schemas. Follow the consent version, media, management and additional-client history restrictions below. Revocation alone may leave records until cleanup. If compatibility or cleanup cannot be established, stay on the current release. Never strip approval/history/journal data to force admission.
 
 Unavailable: advanced expressions/frozen selections; `render_cards`, `analyze_fsrs`, `change_note_type`, `delete_note_type`; media inventory/management and image-occlusion editing; study sessions; package import/export; MCP backup management/restore. `import_notes` accepts structured rows only, not CSV/updates; tags only apply/remove, filtered decks only empty, repositioning neither randomizes nor shifts others. Note-type edits preserve layout/order/kind; preset removal, FSRS transitions/parameter edits and changes needing secondary scheduling recomputation remain withheld. No external executor fallback exists. Live discovery and domain validation remain authoritative for narrower modes.
 
@@ -209,12 +209,19 @@ only by the requesting OAuth grant; staged bytes may be reused until expiry.
 Restart discards uploads. Grant invalidation, data reset and collection replacement
 fence them. The former `/mcp/upload` page is removed.
 
-MCP consent defaults to read, including cards and review history in the collection
-SQLite download. Legacy write also permits attaching images, audio and PDFs.
-Native discovery and initial authentication challenges advertise read, write and
-manage scopes. Management consent covers implemented management actions only;
-preview media requires a separate explicit choice. Review recording, media management and backup management approvals remain unavailable.
-Existing write grants never acquire management permission on upgrade or refresh.
+Discovery and challenges advertise `collection:read` and `collection:write`.
+New native approvals record permission version 2. A stale page that omits
+the version can still approve limited access without media or management. A legacy write connection
+can still edit notes and attach files without gaining management access.
+Existing management approvals keep their original permissions, including
+preview media only where previously selected. Refreshing a token preserves
+that choice. Reconnect for a new approval to expand access. Review recording,
+general media management and backup management remain unavailable.
+
+Check native `get_capabilities` for `modes.management` and `modes.preview_media`.
+A limited legacy writer receiving `insufficient_scope` must reconnect and
+choose **Read + Write** to use management tools. The Worker stays unversioned,
+rejects new `collection:manage` requests and uses staged uploads only.
 
 ### Optional native operator MCP clients
 
@@ -271,9 +278,11 @@ filesystem path or dynamic registration capability is added. A pre-option binary
 cannot validate records for additional clients: do not downgrade a volume with
 this history to such a binary or remove history to force a downgrade.
 
+Before downgrading to a release without version 2 consent, pause new approvals and retire outstanding transfers. Wait at least 60 seconds for the last codes to expire. Revoke version 2 grants. Cleanup runs on successful OAuth writes, including revocation. Waiting alone does not remove expired codes. If needed, begin a read authorization and deny it on the current release to trigger cleanup. Verify that no version 2 codes or `oauth_permissions_v2` entries remain. Revoked grant history can outlive those entries. Keep the current release if you cannot establish compatibility. Never remove permission records manually.
+
 Before downgrading to a build without preview media support, retire outstanding management requests and codes and revoke grants with preview media access using the current release. Earlier builds reject requests or codes with `media_offered` or `allow_media` set to true. False values are omitted. Wait for expiry and credential cleanup. Verify that no such requests, codes or preview approvals remain, including records from revoked grants. Stay on the current release if you cannot verify cleanup. Never strip consent fields or tables.
 
-Pre-management binaries can read newly written read/write pending requests and
+Pre-management binaries can read historical unversioned read/write pending requests and
 codes: the false `manage` member is omitted. Management requests/codes contain
 `manage: true`, and grants retain a separate management approval row. Do not
 start a pre-management binary against those records. Before a downgrade, use the

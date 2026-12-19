@@ -201,6 +201,10 @@ pub(crate) struct Authorization {
     #[cfg(meguri_native_server)]
     #[serde(default, skip_serializing_if = "is_false")]
     pub allow_media: bool,
+    // Explicit native consent proof, set only on approved v2 codes.
+    #[cfg(meguri_native_server)]
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub permissions_v2: bool,
     pub challenge: String,
     pub state: Option<String>,
 }
@@ -223,6 +227,8 @@ impl Authorization {
             media_offered: write && manage,
             #[cfg(meguri_native_server)]
             allow_media: false,
+            #[cfg(meguri_native_server)]
+            permissions_v2: false,
             challenge:challenge_value.into(), state:p.get("state").cloned() })
     }
     pub fn callback(&self, origin: &str, key: &str, value: &str) -> String {

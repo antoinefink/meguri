@@ -9,8 +9,10 @@ import type { MCPAccess, MCPGrant } from "../../src/api";
 
 const request = "r".repeat(43), password = " Synthetic consent password ";
 const client = "Synthetic collection client", callbackHost = "callback.test";
-const firstGrant: MCPGrant = { id: "synthetic-grant-one", client_name: client, access: "read", created_at: "2026-11-19T09:00:00Z" };
-const secondGrant: MCPGrant = { id: "synthetic-grant-two", client_name: "Synthetic editing client", access: "read_write", created_at: "2026-11-19T10:00:00Z" };
+const firstGrant: MCPGrant = { id: "synthetic-grant-one", client_name: client, access: "read", permission_version: 2, created_at: "2026-11-19T09:00:00Z" };
+const secondGrant: MCPGrant = { id: "synthetic-grant-two", client_name: "Synthetic editing client", access: "read_write", permission_version: 2, created_at: "2026-11-19T10:00:00Z" };
+const { permission_version: _readVersion, ...unversionedReadGrant } = firstGrant;
+const { permission_version: _writeVersion, ...unversionedWriteGrant } = secondGrant;
 const otherAccount = { id: "synthetic-other-account", username: "synthetic.other" };
 const otherGrant: MCPGrant = { ...firstGrant, id: "synthetic-other-grant", client_name: "Other account client" };
 
@@ -24,10 +26,10 @@ async function synthetic(page: Page, origin: string, signedIn = true) {
   const state = {
     account: { id: "synthetic-account", username: "synthetic.member" }, identities: 0, lists: 0,
     session: signedIn, options: ["read", "read_write"] as MCPAccess[], grants: [firstGrant, secondGrant],
-    allowMedia: undefined as boolean | undefined,
+    permissionVersion: 2 as unknown, allowMedia: undefined as boolean | undefined,
     readError: 0, decideError: 0, listError: 0, listAccount: null as string | null, revokeError: 0, loseDecisionResponse: false,
     previewError: 0, previewName: client as unknown, previews: [] as object[], previewResponses: 0, pausePreview: null as Promise<void> | null,
-    reads: [] as object[], decisions: [] as { request: string; decision: string; allow_media?: boolean }[], revocations: [] as string[],
+    reads: [] as object[], decisions: [] as { request: string; decision: string; permission_version?: number; allow_media?: boolean }[], revocations: [] as string[],
     pauseDecision: null as Promise<void> | null, pauseRevoke: null as Promise<void> | null,
     pauseRead: null as Promise<void> | null, pauseList: null as Promise<void> | null, pauseIdentity: null as Promise<void> | null,
     bootstrapSawFragment: false,
@@ -96,6 +98,7 @@ async function synthetic(page: Page, origin: string, signedIn = true) {
       if (boundAccount && boundAccount !== state.account.id) return error(403, "capability_invalid");
       boundAccount = state.account.id;
       return data({ username: state.account.username, client_name: client, redirect_host: callbackHost, access_options: state.options,
+        ...(state.permissionVersion === undefined ? {} : { permission_version: state.permissionVersion }),
         ...(state.allowMedia === undefined ? {} : { allow_media: state.allowMedia }) });
     }
     if (path === "/api/mcp/authorization/decide") {
@@ -160,7 +163,7 @@ test("signed-out consent resumes after CredentialsForm login and cookie identity
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("radio", { name: "Read collection", exact: true })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "Read", exact: true })).toBeChecked();
   await expect(page.getByRole("heading", { name: "Connect a client", exact: true })).toBeFocused();
   await expect(page.getByText("synthetic.member", { exact: true })).toBeVisible();
   await expect(page.getByText(callbackHost, { exact: true })).toBeVisible();
@@ -205,7 +208,7 @@ for (const status of [200, 410]) {
     await page.getByLabel("Username", { exact: true }).fill("synthetic.member");
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(page.getByRole("radio", { name: "Read collection", exact: true })).toBeChecked();
+    await expect(page.getByRole("radio", { name: "Read", exact: true })).toBeChecked();
     preview.release();
     await expect.poll(() => state.previewResponses).toBe(1);
     await expect(page.getByText(client, { exact: true })).toBeVisible();
@@ -219,10 +222,10 @@ for (const status of [200, 410]) {
 
 test("permission descriptions select the whole labeled row without replacing native radios", async ({ page, baseURL }) => {
   const state = await synthetic(page, baseURL!); await entry(page);
-  await page.getByText("Read and download your collection database, add and edit notes, and attach images, audio and PDFs.", { exact: true }).click();
-  await expect(page.getByRole("radio", { name: "Read and edit collection", exact: true })).toBeChecked();
-  await page.getByText("Read notes, cards and review history, see decks and note types, and download the full collection database.", { exact: true }).click();
-  await expect(page.getByRole("radio", { name: "Read collection", exact: true })).toBeChecked();
+  await page.getByText(/Everything in Read, plus add, edit and delete notes/).click();
+  await expect(page.getByRole("radio", { name: "Read + Write", exact: true })).toBeChecked();
+  await page.getByText(/View notes, cards, decks, note types, review history and stats/).click();
+  await expect(page.getByRole("radio", { name: "Read", exact: true })).toBeChecked();
   for (const row of await page.locator(".consent-option").all()) {
     const bounds = await row.boundingBox(); expect(bounds!.height).toBeGreaterThanOrEqual(44);
   }
@@ -237,12 +240,12 @@ test("consent identifies only the session bound by the authorized read, never ca
   await expect(page.getByRole("button", { name: "Allow", exact: true })).toHaveCount(0);
   // The cached bootstrap identity is A; the authorization read binds the new session B.
   state.account = otherAccount; read.release();
-  await expect(page.getByRole("radio", { name: "Read collection", exact: true })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "Read", exact: true })).toBeChecked();
   await expect(page.getByText(otherAccount.username, { exact: true })).toBeVisible();
   await expect(page.getByText("synthetic.member", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Allow", exact: true }).click();
   await expect(page).toHaveURL(`https://${callbackHost}/complete?code=synthetic-code&state=synthetic-state`);
-  expect(state.decisions).toEqual([{ request, decision: "read" }]);
+  expect(state.decisions).toEqual([{ request, decision: "read", permission_version: 2 }]);
 });
 
 test("a consent read without its bound username cannot offer approval", async ({ page, baseURL }) => {
@@ -272,38 +275,32 @@ for (const decision of ["read", "deny"] as const) {
     await expect(page).toHaveURL(/\/oauth\/consent$/);
     await privateMemory(page); await page.reload();
     await expect(page.getByRole("alert")).toContainText("Reloading this page cannot restore it");
-    expect(state.reads).toHaveLength(1); expect(state.decisions).toEqual([{ request, decision }]);
+    expect(state.reads).toHaveLength(1); expect(state.decisions).toEqual([{ request, decision, permission_version: 2 }]);
   });
 }
 
-for (const decision of ["read", "read_write", "manage", "deny"] as const) {
+for (const decision of ["read", "read_write", "deny"] as const) {
   test(`signed-in consent ${decision} sends one exact decision and follows server callback`, async ({ page, baseURL }) => {
     const state = await synthetic(page, baseURL!);
-    if (decision === "manage") state.options = ["read", "read_write", "manage"];
     let resume!: () => void;
     state.pauseDecision = new Promise<void>(resolve => { resume = resolve; });
     await entry(page);
-    await expect(page.getByRole("radio", { name: "Read collection", exact: true })).toBeChecked();
+    await expect(page.getByRole("radio", { name: "Read", exact: true })).toBeChecked();
+    await expect(page.getByRole("radio")).toHaveCount(2);
+    await expect(page.getByRole("checkbox")).toHaveCount(0);
     expect(state.decisions).toEqual([]); expect(state.bootstrapSawFragment).toBe(false);
     if (decision === "read_write") {
-      await page.getByRole("radio", { name: "Read collection", exact: true }).focus();
+      await page.getByRole("radio", { name: "Read", exact: true }).focus();
       await page.keyboard.press("ArrowDown");
-      await expect(page.getByRole("radio", { name: "Read and edit collection", exact: true })).toBeChecked();
+      await expect(page.getByRole("radio", { name: "Read + Write", exact: true })).toBeChecked();
       await audit(page, "consent-read-write");
-    }
-    if (decision === "manage") {
-      await page.getByRole("radio", { name: "Read collection", exact: true }).focus();
-      await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown");
-      await expect(page.getByRole("radio", { name: "Manage collection", exact: true })).toBeChecked();
-      await expect(page.getByText(/bulk changes and deletion/)).toBeVisible();
-      await audit(page, "consent-manage");
     }
     const action = page.getByRole("button", { name: decision === "deny" ? "Deny" : "Allow", exact: true });
     await action.focus(); await page.keyboard.press("Enter");
     await expect(page.getByRole("status").filter({ hasText: "Submitting decision…" })).toBeVisible();
     await expect.poll(() => state.decisions.length).toBe(1);
     await page.getByRole("button", { name: "Deny", exact: true }).evaluate(button => { (button as HTMLButtonElement).click(); });
-    expect(state.decisions).toEqual([{ request, decision }]);
+    expect(state.decisions).toEqual([{ request, decision, permission_version: 2 }]);
     resume();
     await expect(page).toHaveURL(`https://${callbackHost}/complete?${decision === "deny" ? "error=access_denied" : "code=synthetic-code"}&state=synthetic-state`);
     expect(state.decisions).toHaveLength(1);
@@ -313,12 +310,17 @@ for (const decision of ["read", "read_write", "manage", "deny"] as const) {
 test("read-only validated requests expose no edit choice; narrow consent reflows", async ({ page, baseURL }) => {
   const state = await synthetic(page, baseURL!); state.options = ["read"];
   await page.setViewportSize({ width: 320, height: 844 }); await entry(page);
-  await expect(page.getByRole("radio", { name: "Read collection", exact: true })).toBeChecked();
-  await expect(page.getByRole("radio", { name: "Read and edit collection", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("radio", { name: "Read", exact: true })).toBeChecked();
+  await expect(page.getByRole("radio")).toHaveCount(1);
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
+  await expect(page.getByRole("radio", { name: "Read + Write", exact: true })).toHaveCount(0);
   await audit(page, "consent-narrow-default");
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await audit(page, "consent-narrow");
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect(page).toHaveURL(`https://${callbackHost}/complete?code=synthetic-code&state=synthetic-state`);
+  expect(state.decisions).toEqual([{ request, decision: "read", permission_version: 2 }]);
 });
 
 for (const fragment of ["", "request=bad", `request=${request}&request=${request}`]) {
@@ -357,6 +359,7 @@ test("failed read has an explicit reload action and no automatic decision", asyn
   expect(state.reads).toHaveLength(1); state.readError = 0;
   await page.getByRole("button", { name: "Try loading request again", exact: true }).click();
   await expect(page.getByRole("button", { name: "Allow", exact: true })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Read", exact: true })).toBeChecked();
   expect(state.reads).toHaveLength(2); expect(state.decisions).toEqual([]);
 });
 
@@ -383,13 +386,14 @@ test("Connection lists and copies MCP details, confirms or cancels revocation, a
   await section.getByRole("button", { name: "Copy MCP URL", exact: true }).click();
   await expect(section.getByRole("status").filter({ hasText: /Copied\.|text is selected/ })).toBeVisible();
   const row = section.getByRole("listitem", { name: `Connection ${client}`, exact: true });
-  await expect(row.getByText("Read collection", { exact: true })).toBeVisible();
+  await expect(row.getByText("Read", { exact: true })).toBeVisible();
   await expect(row.locator("time")).toHaveAttribute("datetime", firstGrant.created_at);
   await audit(page, "connection-desktop");
   const revoke = row.getByRole("button", { name: `Revoke ${client}`, exact: true });
   await revoke.focus(); await page.keyboard.press("Enter");
   const confirmation = row.getByRole("region", { name: `Confirm revoking ${client}`, exact: true });
-  await expect(confirmation).toContainText("read collection permission");
+  await expect(confirmation).toContainText("Read permission");
+  await expect(confirmation).toContainText("This also removes access to synced images and audio for saved and draft previews.");
   await expect(confirmation.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
   await audit(page, "revoke-confirmation");
   await page.keyboard.press("Escape"); await expect(revoke).toBeFocused(); expect(state.revocations).toEqual([]);
@@ -403,7 +407,8 @@ test("Connection lists and copies MCP details, confirms or cancels revocation, a
   expect(state.revocations).toEqual([firstGrant.id]);
   await page.setViewportSize({ width: 320, height: 844 });
   await section.getByRole("button", { name: `Revoke ${secondGrant.client_name}`, exact: true }).click();
-  await expect(section.getByRole("region", { name: `Confirm revoking ${secondGrant.client_name}`, exact: true })).toContainText("read and edit collection permission");
+  await expect(section.getByRole("region", { name: `Confirm revoking ${secondGrant.client_name}`, exact: true })).toContainText("Read + Write permission");
+  await expect(section.getByRole("region", { name: `Confirm revoking ${secondGrant.client_name}`, exact: true })).toContainText("This also removes access to synced images and audio for saved and draft previews.");
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await audit(page, "revoke-narrow");
@@ -574,113 +579,175 @@ test("lost Connection session returns to sign in without keeping grants", async 
   await expect(page.getByRole("region", { name: "MCP connections", exact: true })).toHaveCount(0);
 });
 
-
-test("management consent defaults to read and its complete description wraps at narrow width", async ({ page, baseURL }) => {
-  const state = await synthetic(page, baseURL!); state.options = ["read", "read_write", "manage"];
-  await page.setViewportSize({ width: 320, height: 844 }); await entry(page);
-  await expect(page.getByRole("radio", { name: "Read collection", exact: true })).toBeChecked();
-  await expect(page.getByRole("radio", { name: "Manage collection", exact: true })).not.toBeChecked();
-  await page.getByText(/bulk changes and deletion/).click();
-  await expect(page.getByRole("radio", { name: "Manage collection", exact: true })).toBeChecked();
-  for (const text of ["bulk changes and deletion", "decks, templates and scheduling"]) {
-    await expect(page.getByText(/bulk changes and deletion/)).toContainText(text);
-  }
-  for (const text of ["recording reviews", "accessing and modifying media", "managing backups"]) {
-    await expect(page.getByText(/bulk changes and deletion/)).not.toContainText(text);
-  }
-  await expect(page.getByText(/Read notes, cards and review history/)).toBeVisible();
-  await expect(page.getByText(/attach images, audio and PDFs/)).toBeVisible();
-  await expect(page.getByRole("checkbox")).toHaveCount(0);
-  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  for (const row of await page.locator(".consent-option").all()) expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  expect(state.decisions).toEqual([]); await audit(page, "consent-manage-narrow");
-});
-
-for (const options of [["read"], ["read", "read_write"]] as MCPAccess[][]) {
-  test(`older ${options.join("+")} requests never offer management`, async ({ page, baseURL }) => {
-    const state = await synthetic(page, baseURL!); state.options = options; state.allowMedia = true; await entry(page);
-    await expect(page.getByRole("radio", { name: "Read collection", exact: true })).toBeChecked();
-    await expect(page.getByRole("radio", { name: "Manage collection", exact: true })).toHaveCount(0);
+for (const width of [1280, 320]) {
+  test(`native v2 consent explains both choices and captures the full page at ${width}px`, async ({ page, baseURL }, testInfo) => {
+    const state = await synthetic(page, baseURL!);
+    await page.setViewportSize({ width, height: 900 }); await entry(page);
+    const read = page.getByRole("radio", { name: "Read", exact: true });
+    const write = page.getByRole("radio", { name: "Read + Write", exact: true });
+    await expect(read).toBeChecked(); await expect(write).not.toBeChecked();
+    await expect(page.getByRole("radio")).toHaveCount(2);
     await expect(page.getByRole("checkbox")).toHaveCount(0);
+    await expect(read).toHaveAccessibleDescription("View notes, cards, decks, note types, review history and stats. Download your full collection database. Receive synced images and audio for card previews, including files named directly in drafts.");
+    await expect(write).toHaveAccessibleDescription("Everything in Read, plus add, edit and delete notes, upload images, audio and PDFs, and make bulk changes. Manage decks, note types, templates and scheduling, including deleting decks.");
+    for (const text of [client, "synthetic.member", callbackHost]) await expect(page.getByText(text, { exact: true })).toBeVisible();
+    for (const action of ["Allow", "Deny"]) await expect(page.getByRole("button", { name: action, exact: true })).toBeVisible();
+    await privateMemory(page);
+    for (const secret of [password, "synthetic-session"]) expect(await page.locator("body").innerText()).not.toContain(secret);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`native-consent-${width}.png`), fullPage: true, animations: "disabled" });
+    await write.check(); await read.check(); await expect(read).toBeChecked();
+    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    for (const row of await page.locator(".consent-option").all()) expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(state.decisions).toEqual([]);
   });
 }
 
-test("unoffered preview media stays hidden and management sends no media flag", async ({ page, baseURL }) => {
-  const state = await synthetic(page, baseURL!); state.options = ["read", "read_write", "manage"]; state.allowMedia = false;
-  await entry(page); await page.getByRole("radio", { name: "Manage collection", exact: true }).check();
-  await expect(page.getByRole("checkbox")).toHaveCount(0);
-  await page.getByRole("button", { name: "Allow", exact: true }).click();
-  await expect(page).toHaveURL(`https://${callbackHost}/complete?code=synthetic-code&state=synthetic-state`);
-  expect(state.decisions).toEqual([{ request, decision: "manage" }]);
-});
-
-test("offered preview media is optional, unchecked and cleared on each access switch", async ({ page, baseURL }) => {
-  const state = await synthetic(page, baseURL!); state.options = ["read", "read_write", "manage"]; state.allowMedia = true;
-  await page.setViewportSize({ width: 320, height: 844 }); await entry(page);
-  await expect(page.getByRole("radio", { name: "Read collection", exact: true })).toBeChecked();
-  await expect(page.getByRole("checkbox")).toHaveCount(0);
-  const manage = page.getByRole("radio", { name: "Manage collection", exact: true });
-  await manage.check();
-  const media = page.getByRole("checkbox", { name: "Share card preview media (optional)", exact: true });
-  await expect(media).not.toBeChecked(); await expect(page.getByRole("checkbox")).toHaveCount(1);
-  await expect(media).toHaveAccessibleDescription("Share audio and images referenced by card previews, including draft cards, with the connected app.");
-  await expect(page.locator('[data-slot="field"]').filter({ has: manage }).getByRole("checkbox")).toHaveCount(1);
-  for (const choice of ["Read collection", "Read and edit collection"]) {
-    await media.focus(); await page.keyboard.press("Space"); await expect(media).toBeChecked();
-    await page.getByRole("radio", { name: choice, exact: true }).check();
-    await expect(page.getByRole("checkbox")).toHaveCount(0);
-    await manage.check(); await expect(media).not.toBeChecked();
-  }
-  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await audit(page, "consent-preview-media-narrow");
-  await page.getByRole("button", { name: "Allow", exact: true }).click();
-  await expect(page).toHaveURL(`https://${callbackHost}/complete?code=synthetic-code&state=synthetic-state`);
-  expect(state.decisions).toEqual([{ request, decision: "manage" }]);
-});
-
-for (const decision of ["read", "read_write", "manage", "deny"] as const) {
-  test(`preview media opt-in sends a flag only for explicit management approval (${decision})`, async ({ page, baseURL }) => {
-    const state = await synthetic(page, baseURL!); state.options = ["read", "read_write", "manage"]; state.allowMedia = true;
-    const held = barrier(); state.pauseDecision = held.promise;
-    await entry(page); await page.getByRole("radio", { name: "Manage collection", exact: true }).check();
-    const media = page.getByRole("checkbox", { name: "Share card preview media (optional)", exact: true });
-    await media.check();
-    if (decision === "read" || decision === "read_write") {
-      await page.getByRole("radio", { name: decision === "read" ? "Read collection" : "Read and edit collection", exact: true }).check();
-    }
-    await page.getByRole("button", { name: decision === "deny" ? "Deny" : "Allow", exact: true }).click();
-    await expect.poll(() => state.decisions.length).toBe(1);
-    expect(state.decisions).toEqual([{ request, decision, ...(decision === "manage" ? { allow_media: true } : {}) }]);
-    if (decision === "manage" || decision === "deny") await expect(media).toBeDisabled();
-    held.release();
-    await expect(page).toHaveURL(`https://${callbackHost}/complete?${decision === "deny" ? "error=access_denied" : "code=synthetic-code"}&state=synthetic-state`);
+for (const permissionVersion of [null, 1, 3, "2"]) {
+  test(`unknown permission version ${JSON.stringify(permissionVersion)} cannot offer a decision`, async ({ page, baseURL }) => {
+    const state = await synthetic(page, baseURL!); state.permissionVersion = permissionVersion;
+    await entry(page);
+    await expect(page.getByRole("alert")).toContainText("No decision was sent");
+    await expect(page.getByRole("radio")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^(Allow|Deny)$/ })).toHaveCount(0);
+    expect(state.decisions).toEqual([]);
   });
 }
 
+test("v2 cannot offer the obsolete management level", async ({ page, baseURL }) => {
+  const state = await synthetic(page, baseURL!); state.options = ["read", "read_write", "manage"];
+  await entry(page);
+  await expect(page.getByRole("alert")).toContainText("No decision was sent");
+  await expect(page.getByRole("button", { name: /^(Allow|Deny)$/ })).toHaveCount(0);
+  expect(state.decisions).toEqual([]);
+});
+
+for (const decision of ["read", "read_write", "deny"] as const) {
+  test(`unversioned Worker ${decision} keeps its inputs, limited rights and original payload`, async ({ page, baseURL }) => {
+    const state = await synthetic(page, baseURL!); state.permissionVersion = undefined;
+    await entry(page);
+    const read = page.getByRole("radio", { name: "Read", exact: true });
+    const write = page.getByRole("radio", { name: "Read + Write", exact: true });
+    await expect(read).toBeChecked(); await expect(page.getByRole("radio")).toHaveCount(2);
+    await expect(page.getByRole("checkbox")).toHaveCount(0);
+    await expect(page.locator("input")).toHaveCount(2);
+    await expect(read).toHaveAccessibleDescription("Read notes, cards and review history, see decks and note types, and download the full collection database. Previews are text-only.");
+    await expect(write).toHaveAccessibleDescription("Read and download your collection database, add and edit notes, and attach images, audio and PDFs. Bulk changes, deletion and collection management are not included. Previews are text-only.");
+    await expect(page.locator(".consent-choices")).not.toContainText(/Receive synced|add, edit and delete notes|Manage decks|including deleting decks/);
+    if (decision !== "read") await write.check();
+    await page.getByRole("button", { name: decision === "deny" ? "Deny" : "Allow", exact: true }).click();
+    await expect(page).toHaveURL(`https://${callbackHost}/complete?${decision === "deny" ? "error=access_denied" : "code=synthetic-code"}&state=synthetic-state`);
+    expect(state.decisions).toEqual([{ request, decision }]);
+  });
+}
+
+for (const options of [["read"], ["read", "manage"], ["read", "read_write", "manage"]] as MCPAccess[][]) {
+  test(`unversioned request ${options.join("+")} ignores obsolete options and media flags`, async ({ page, baseURL }) => {
+    const state = await synthetic(page, baseURL!); state.permissionVersion = undefined; state.options = options; state.allowMedia = true;
+    await entry(page);
+    await expect(page.getByRole("radio", { name: "Read", exact: true })).toBeChecked();
+    await expect(page.getByRole("radio")).toHaveCount(options.includes("read_write") ? 2 : 1);
+    await expect(page.getByRole("radio", { name: "Manage collection", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("checkbox")).toHaveCount(0);
+    await expect(page.locator(".consent-choices")).toContainText("Previews are text-only.");
+    await page.getByRole("button", { name: "Allow", exact: true }).click();
+    await expect(page).toHaveURL(`https://${callbackHost}/complete?code=synthetic-code&state=synthetic-state`);
+    expect(state.decisions).toEqual([{ request, decision: "read" }]);
+  });
+}
+
+test("Connection distinguishes native v2 and unversioned rights without changing their grants", async ({ page, baseURL }) => {
+  const state = await synthetic(page, baseURL!);
+  state.grants = [
+    { ...firstGrant, id: "v2-read", client_name: "Native Read", allow_media: false },
+    { ...secondGrant, id: "v2-write", client_name: "Native Write" },
+    { ...unversionedReadGrant, id: "worker-read", client_name: "Worker Read", allow_media: true },
+    { ...unversionedWriteGrant, id: "worker-write", client_name: "Worker Write", allow_media: true },
+    { ...unversionedReadGrant, id: "old-manage", client_name: "Legacy management", access: "manage" },
+    { ...unversionedReadGrant, id: "old-media", client_name: "Legacy preview media", access: "manage", allow_media: true },
+  ];
+  await page.goto("/connection");
+  const section = page.getByRole("region", { name: "MCP connections", exact: true });
+  await expect(section.getByRole("listitem")).toHaveCount(6);
+  for (const grant of state.grants) {
+    const row = section.getByRole("listitem", { name: `Connection ${grant.client_name}`, exact: true });
+    await expect(row.getByText(grant.access === "read" ? "Read" : "Read + Write", { exact: true })).toBeVisible();
+    await expect(row).not.toContainText("Older connection.");
+    if (grant.permission_version === 2) {
+      await expect(row).not.toContainText("text-only");
+      await expect(row).toContainText(grant.access === "read" ? "Receive synced images and audio for card previews, including files named directly in drafts." : "Read and download the full collection database. Upload files, edit or delete notes and decks in bulk, and change note types, templates and scheduling.");
+      if (grant.access === "read_write") {
+        await expect(row).not.toContainText("Everything in Read");
+        await expect(row.getByText("Includes synced images and audio for saved and draft previews, including files named directly in drafts.", { exact: true })).toBeVisible();
+      }
+    } else {
+      if (grant.access === "read") await expect(row).toContainText("Read notes, cards and review history, see decks and note types, and download the full collection database.");
+      if (grant.access === "manage" && grant.allow_media) await expect(row.getByText("Includes synced images and audio for saved and draft previews, including files named directly in drafts.", { exact: true })).toBeVisible();
+      else { await expect(row).toContainText("Previews are text-only."); await expect(row).not.toContainText("Includes synced"); }
+      if (grant.access === "read_write") await expect(row).toContainText("Bulk changes, deletion and collection management are not included.");
+      if (grant.access === "manage") await expect(row).toContainText("make bulk changes, delete notes, and change decks, templates and scheduling");
+    }
+  }
+  await expect(section.getByText("Manage collection", { exact: true })).toHaveCount(0);
+  expect(state.revocations).toEqual([]);
+});
+
+for (const width of [1280, 320]) {
+  test(`standalone native v2 write grant is complete and readable at ${width}px`, async ({ page, baseURL }) => {
+    const state = await synthetic(page, baseURL!); state.grants = [secondGrant];
+    await page.setViewportSize({ width, height: 900 }); await page.goto("/connection");
+    const section = page.getByRole("region", { name: "MCP connections", exact: true });
+    await expect(section.getByRole("listitem")).toHaveCount(1);
+    const info = section.locator(".grant-info");
+    await expect(info.locator("p")).toHaveText([
+      "Read + Write",
+      "Read and download the full collection database. Upload files, edit or delete notes and decks in bulk, and change note types, templates and scheduling.",
+      "Includes synced images and audio for saved and draft previews, including files named directly in drafts.",
+      /^Created /,
+    ]);
+    await expect(info).not.toContainText("Everything in Read");
+    expect(await info.locator("strong").evaluate(label => Number(getComputedStyle(label).fontWeight) > Number(getComputedStyle(label.parentElement!).fontWeight))).toBe(true);
+    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    const blocks = await info.locator(":scope > *").all();
+    for (let index = 1; index < blocks.length; index++) {
+      const previous = (await blocks[index - 1]!.boundingBox())!, current = (await blocks[index]!.boundingBox())!;
+      expect(current.y).toBeGreaterThan(previous.y + previous.height);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(state.revocations).toEqual([]);
+  });
+}
+
+test("Connection refuses an unknown grant permission version", async ({ page, baseURL }) => {
+  const state = await synthetic(page, baseURL!); state.grants = [{ ...firstGrant, permission_version: 3 }];
+  await page.goto("/connection");
+  const section = page.getByRole("region", { name: "MCP connections", exact: true });
+  await expect(section.getByRole("alert")).toContainText("The server response could not be confirmed");
+  await expect(section.getByRole("listitem")).toHaveCount(0);
+  expect(state.revocations).toEqual([]);
+});
+
 for (const allowMedia of [undefined, true]) {
-  test(`management grant labels survive revoke cancellation, failure, success and focus recovery (media ${String(allowMedia)})`, async ({ page, baseURL }) => {
+  test(`legacy management revoke preserves approved preview rights (${String(allowMedia)})`, async ({ page, baseURL }) => {
     const state = await synthetic(page, baseURL!);
-    const grant: MCPGrant = { ...firstGrant, access: "manage", ...(allowMedia ? { allow_media: true } : {}) }; state.grants = [grant];
+    state.grants = [{ ...unversionedReadGrant, access: "manage", ...(allowMedia ? { allow_media: true } : {}) }];
     await page.goto("/connection");
     const section = page.getByRole("region", { name: "MCP connections", exact: true });
     const row = section.getByRole("listitem", { name: `Connection ${client}`, exact: true });
-    await expect(row.getByText("Manage collection", { exact: true })).toBeVisible();
-    await expect(row.getByText("Card preview media: audio and images, including draft cards.", { exact: true })).toHaveCount(allowMedia ? 1 : 0);
+    await expect(row.getByText("Read + Write", { exact: true })).toBeVisible();
     const revoke = row.getByRole("button", { name: `Revoke ${client}`, exact: true });
     await revoke.click();
     const confirmation = row.getByRole("region", { name: `Confirm revoking ${client}`, exact: true });
-    await expect(confirmation).toContainText("manage collection permission");
-    if (allowMedia) await expect(confirmation).toContainText("This also removes access to audio and images referenced by card previews, including draft cards.");
-    else await expect(confirmation).not.toContainText("card previews");
+    await expect(confirmation).toContainText("Read + Write permission");
+    if (allowMedia) await expect(confirmation).toContainText("This also removes access to synced images and audio for saved and draft previews.");
+    else await expect(confirmation).not.toContainText("previews");
     await page.keyboard.press("Escape"); await expect(revoke).toBeFocused();
     expect(state.revocations).toEqual([]);
     state.revokeError = 503;
     await revoke.click(); await confirmation.getByRole("button", { name: `Confirm revoke ${client}`, exact: true }).click();
     await expect(section.getByRole("alert")).toBeVisible();
-    await expect(row.getByText("Manage collection", { exact: true })).toBeVisible();
+    await expect(row.getByText("Read + Write", { exact: true })).toBeVisible();
     state.revokeError = 0;
     await confirmation.getByRole("button", { name: `Confirm revoke ${client}`, exact: true }).click();
     await expect(row).toHaveCount(0);

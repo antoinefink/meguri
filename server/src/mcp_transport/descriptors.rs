@@ -8,7 +8,6 @@ static READ_DESCRIPTORS: LazyLock<Vec<(&'static str, &'static str, Value)>> =
 static DESCRIPTORS: LazyLock<Vec<Value>> = LazyLock::new(build_descriptors);
 
 pub const READ_SCOPE: &str = "collection:read";
-pub const MANAGE_SCOPE: &str = "collection:manage";
 pub const WRITE_SCOPE: &str = "collection:write";
 pub const MAX_PAGE_ITEMS: usize = 50;
 pub const MAX_FIELDS: usize = 128;
@@ -30,15 +29,13 @@ impl Access {
     pub fn scope(self) -> &'static str {
         match self {
             Self::Read => READ_SCOPE,
-            Self::Write => "collection:read collection:write",
-            Self::Manage => "collection:read collection:write collection:manage",
+            Self::Write | Self::Manage => "collection:read collection:write",
         }
     }
     pub fn scopes(self) -> &'static [&'static str] {
         match self {
             Self::Read => &[READ_SCOPE],
-            Self::Write => &[READ_SCOPE, WRITE_SCOPE],
-            Self::Manage => &[READ_SCOPE, WRITE_SCOPE, MANAGE_SCOPE],
+            Self::Write | Self::Manage => &[READ_SCOPE, WRITE_SCOPE],
         }
     }
 }
@@ -176,6 +173,21 @@ fn build_descriptors() -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn published_write_scopes_preserve_the_internal_management_gate() {
+        assert_eq!(Access::Read.scope(), "collection:read");
+        assert_eq!(Access::Read.scopes(), &["collection:read"]);
+        assert_eq!(Access::Write.scope(), "collection:read collection:write");
+        assert_eq!(Access::Write.scopes(), &["collection:read", "collection:write"]);
+        assert_eq!(Access::Manage.scope(), Access::Write.scope());
+        assert_eq!(Access::Manage.scopes(), Access::Write.scopes());
+        for (write, manage) in [(false, false), (false, true), (true, false), (true, true)] {
+            assert!(Access::Read.permits(write, manage));
+            assert_eq!(Access::Write.permits(write, manage), write);
+            assert_eq!(Access::Manage.permits(write, manage), write && manage);
+        }
+    }
 
     #[test]
     fn native_preview_discovery_reports_collection_and_bounded_note_type_caps_only_on_native() {

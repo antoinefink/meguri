@@ -135,8 +135,8 @@
         "sha256": "45c164d50eb4e334827fa389feaaf23c52af4359e30ef37cd0943bff0e3fb5c6"
       },
       "src/api.ts": {
-        "bytes": 12221,
-        "sha256": "5000adb7ff6b6884e0336634d4760ca2a333d59728394d9ace5dc21a240eb766"
+        "bytes": 13229,
+        "sha256": "186cde3c1e977a35c9a4306b476393577e9a5476ab3c5d60ebc83f65d629f9ec"
       },
       "src/app.tsx": {
         "bytes": 15621,
@@ -163,12 +163,12 @@
         "sha256": "6f2783e0b015cd92e63a8b5e30a444aa1d9d54651d54b586179fc5b5314f4dc3"
       },
       "src/connection.tsx": {
-        "bytes": 7032,
-        "sha256": "6642b99192effa07a178041aa2de8750be91aa2267f090afdc9001645a81f161"
+        "bytes": 8037,
+        "sha256": "216fc353e7821bdf3aef7a37607fd58040cfcfc45caaa75ba7feafe663b28636"
       },
       "src/consent.tsx": {
-        "bytes": 10325,
-        "sha256": "368a3de0276f9d3206658f8ae425baeedceb73fb0ef11bf8cbd0d8a6bc55a04c"
+        "bytes": 9414,
+        "sha256": "1494f97c7a01c0af6fb40653282364bd978d886af38f7e36bab76be7990affc2"
       },
       "src/favicon-512.png": {
         "bytes": 430567,
@@ -195,8 +195,8 @@
         "sha256": "e52593b7fc00da8d8354538999bf35e5c6db886bed06c7422823c446457c1d31"
       },
       "src/style.css": {
-        "bytes": 22934,
-        "sha256": "2f2cd42bbd0f8f21305d1c87832bb93341246b4b6a101e4cf38ae83683a7dc1b"
+        "bytes": 22962,
+        "sha256": "7e2f3d46558346ac0d56be2b2151414f9641e7cf8e0133ee2ccecf0d1ff18b09"
       },
       "src/ui.tsx": {
         "bytes": 4952,
@@ -239,8 +239,8 @@
         "sha256": "1f129420b3144cbcad3253b1291e67ac8566f2a3f83d40bd4fe1cb50184df9eb"
       },
       "tests/browser/mcp.spec.ts": {
-        "bytes": 46818,
-        "sha256": "c378dad0065709737dcbf263eacbd8ee18a6a35a20e2854be91b7d1009156bde"
+        "bytes": 52073,
+        "sha256": "c742fefef3790c81229d983931a926b25acbcb795c8810e2f26db87199eb8918"
       },
       "tests/policy.test.ts": {
         "bytes": 1642,
@@ -314,8 +314,8 @@
         "sha256": "303972069cba005453abe7939235e27b5622e986968adb0344836cb0475875d9"
       },
       "server/src/httpapi/mod.rs": {
-        "bytes": 30008,
-        "sha256": "e8278e80d2fd888b445fffb659eb1e34f541a5cb2de93013d0ce479951924568"
+        "bytes": 29967,
+        "sha256": "7053882f2ed62b74eafe56e66f45491d84eb437cea796af9cc7df87ed16e1ede"
       },
       "server/src/webassets/mod.rs": {
         "bytes": 4542,
