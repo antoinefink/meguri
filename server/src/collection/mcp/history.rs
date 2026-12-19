@@ -187,13 +187,22 @@ impl Scope {
 #[derive(Debug)]
 struct Event { id: i64, cid: i64, rating: u8, interval: i32, previous: i32, factor: u32,
     time: u32, kind: u8 }
-// Every selected column is fixed-width. CAST is deliberate only for the two
-// interval columns whose R5 read contract truncates SQLite REAL values.
-const EVENT_COLUMNS: &str = "r.id,r.cid,r.ease,
+// Bound values before native history materializes its candidate window. Required
+// integers become NULL on invalid storage types, so event validation still fails.
+// Deck NULLs are legitimate for deleted cards; invalid types need a distinct,
+// small noninteger sentinel that fails Option<i64> decoding and cannot match ids.
+// CAST is deliberate only for R5's two REAL-tolerant interval columns.
+const EVENT_COLUMNS: &str = "r.id,
+    CASE WHEN typeof(r.cid)='integer' THEN r.cid END,
+    CASE WHEN typeof(r.ease)='integer' THEN r.ease END,
     CASE WHEN typeof(r.ivl) IN ('integer','real') THEN CAST(r.ivl AS INTEGER) END,
-    CASE WHEN typeof(r.lastIvl) IN ('integer','real') THEN CAST(r.lastIvl AS INTEGER) END,r.factor,
+    CASE WHEN typeof(r.lastIvl) IN ('integer','real') THEN CAST(r.lastIvl AS INTEGER) END,
+    CASE WHEN typeof(r.factor)='integer' THEN r.factor END,
     CASE WHEN typeof(r.time)='integer' AND r.time BETWEEN 0 AND 4294967295 THEN r.time ELSE 0 END,
-    CASE WHEN typeof(r.type)='integer' THEN r.type ELSE 0 END,c.did,c.odid,r.usn";
+    CASE WHEN typeof(r.type)='integer' THEN r.type ELSE 0 END,
+    CASE WHEN typeof(c.did) IN ('integer','null') THEN c.did ELSE '' END,
+    CASE WHEN typeof(c.odid) IN ('integer','null') THEN c.odid ELSE '' END,
+    CASE WHEN typeof(r.usn)='integer' THEN r.usn END";
 fn event(r: &Row<'_>) -> Result<Event> {
     let id: i64 = r.get(0).map_err(sql_error)?;
     let cid: i64 = r.get(1).map_err(sql_error)?;
@@ -379,16 +388,14 @@ fn native_history(c: &Connection, card: Option<i64>, scope: &Scope, kind: Option
         last_returned=e.id-1;
         result.push(e.value());
     }
-    // A full result page is ordinary pagination even when the candidate
-    // lookahead has not yet been filtered. Its handle stays before that row.
-    if more && result.len()==limit {
-        incomplete=false;
-        after=last_returned;
-    }
+    // Exactly limit matches can still leave rejected candidates after the
+    // last match. Keep the examined-window boundary in that case; only an
+    // actual unreturned matching lookahead above may rewind it.
+    if more && result.len()==limit {incomplete=false;}
     Ok((result,after,more,incomplete))
 }
 
-struct Timing { today: u32, next: i64, rollover: i64, now: i64 }
+pub(super) struct Timing { pub(super) today: u32, pub(super) next: i64, rollover: i64, pub(super) now: i64 }
 const MAX_TIMING_CONFIG_BYTES:usize=1024;
 fn config(c: &Connection, key: &str) -> Result<Option<Value>> {
     let row: Option<(bool,Option<Vec<u8>>)> = c.query_row(
@@ -402,7 +409,7 @@ fn config(c: &Connection, key: &str) -> Result<Option<Value>> {
     }
 }
 impl Timing {
-    fn read(c: &Connection, now: i64) -> Result<Self> {
+    pub(super) fn read(c: &Connection, now: i64) -> Result<Self> {
         // Server UTC is an explicit observation basis, never a guess about a
         // device's time zone from the last synced localOffset key. Read only:
         // the server must not perform a device's rollover/unbury operation.
@@ -425,7 +432,7 @@ impl Timing {
         };
         Ok(Self {today,next,rollover,now})
     }
-    fn value(&self) -> Value {
+    pub(super) fn value(&self) -> Value {
         json!({"basis":"server_utc","utc_offset_seconds":0,"rollover_hour":self.rollover,
             "today":self.today,"next_day_at_seconds":self.next.to_string(),
             "observed_at_seconds":self.now.to_string(),"day_seconds":DAY,

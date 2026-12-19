@@ -12,6 +12,7 @@ pub struct Error {
     pub field: Option<&'static str>,
     pub retry_after: Option<u64>,
     pub(crate) mcp_detail: Option<McpDiagnosticDetail>,
+    pub(crate) mcp_size: Option<(u64,u64,&'static str)>,
 }
 impl Error {
     pub const fn new(code: &'static str) -> Self {
@@ -20,6 +21,7 @@ impl Error {
             field: None,
             retry_after: None,
             mcp_detail: None,
+            mcp_size: None,
         }
     }
     pub const fn field(field: &'static str) -> Self {
@@ -28,6 +30,7 @@ impl Error {
             field: Some(field),
             retry_after: None,
             mcp_detail: None,
+            mcp_size: None,
         }
     }
     pub fn limited(seconds: u64) -> Self {
@@ -36,6 +39,7 @@ impl Error {
             field: None,
             retry_after: Some(seconds.max(1)),
             mcp_detail: None,
+            mcp_size: None,
         }
     }
     pub(crate) fn with_mcp_detail(mut self, detail: McpDiagnosticDetail) -> Self {
@@ -48,6 +52,9 @@ impl Error {
             self.mcp_detail = Some(detail);
         }
         self
+    }
+    pub(crate) fn too_large(actual:u64,limit:u64,unit:&'static str)->Self {
+        let mut e=Self::new("result_too_large");e.mcp_size=Some((actual,limit,unit));e
     }
     pub fn status(&self) -> StatusCode {
         match self.code {

@@ -144,6 +144,10 @@ pub(super) fn register_tags(c: &Connection, tags: &[String], usn: i32) -> Result
 }
 pub(super) fn allocate(c: &Connection, table: &str, now: i64) -> Result<i64> {
     if now<=0 { return Err(unsupported()); }
+    #[cfg(meguri_native_server)]
+    let table=if table=="revlog" && c.query_row("SELECT EXISTS(SELECT 1 FROM temp.sqlite_schema WHERE name='__mg_reserved_revlog' AND type='table')",[],|r|r.get::<_,bool>(0)).map_err(sql_error)? {
+        "(SELECT id FROM revlog UNION SELECT id FROM temp.__mg_reserved_revlog)"
+    }else{table};
     let cap=now.checked_add(86_400_000).ok_or_else(unsupported)?;
     let exists=c.query_row(&format!("SELECT id FROM {table} WHERE id=?1"),[now],|r|r.get::<_,i64>(0)).optional().map_err(sql_error)?.is_some();
     if !exists { return Ok(now); }

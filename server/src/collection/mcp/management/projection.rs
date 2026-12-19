@@ -7,7 +7,7 @@ use rusqlite::OptionalExtension;
 
 const PREFIX:&str="bounded-note-type-v1:";
 pub(crate) const MAX_ROWS:usize=2+MAX_FIELDS+MAX_TEMPLATES; // col + type + children
-pub(crate) const MAX_BYTES:usize=MAX_IMAGE_BYTES;
+pub(crate) const MAX_BYTES:usize=4*1024*1024;
 
 pub(crate) fn eligible(action:&str,args:&Value)->bool {
     if action!="update_note_type" || super::validate(action,args).is_err() {return false;}
@@ -56,7 +56,8 @@ fn capture(c:&Connection,args:&Value)->Result<images::Image> {
             n+=1;count+=1;
             let size=usize::try_from(r.get::<_,i64>(0).map_err(sql_error)?).map_err(|_|too_large())?;
             bytes=bytes.checked_add(size).ok_or_else(too_large)?;
-            if n>cap || count>MAX_ROWS || bytes>MAX_BYTES {return Err(too_large());}
+            if n>cap || count>MAX_ROWS {return Err(Error::too_large(count as u64,MAX_ROWS as u64,"rows"));}
+            if bytes>MAX_BYTES {return Err(Error::too_large(bytes as u64,MAX_BYTES as u64,"bytes"));}
         }
         if n==0 && name=="notetypes" {return Err(Error::new("not_found"));}
         if n==0 {return Err(unsupported());}

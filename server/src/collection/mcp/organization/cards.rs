@@ -1,6 +1,24 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use meguri_model::{card_data::{CardData, extractors}, proto::{ProtoBlob, deck::DeckKind, deck_config::DeckConfigMessage}};
+use meguri_model::{card_data::CardData, proto::{ProtoBlob, deck::DeckKind, deck_config::DeckConfigMessage}};
+
+#[derive(Clone, Copy)]
+pub(super) enum ReleaseDeckKind { Normal, Preview, Other }
+fn release_deck_kind(c: &Connection, id: i64, out: &mut Effects) -> Result<ReleaseDeckKind> {
+    if let Some(kind) = out.release_decks.get(&id) { return Ok(*kind); }
+    let kind = match super::decks::optional_load(c,id,out)? {
+        Some(d) => match &d.kind.kind {
+            DeckKind::Normal(_) => ReleaseDeckKind::Normal,
+            DeckKind::Filtered(f) if !f.reschedule => ReleaseDeckKind::Preview,
+            _ => ReleaseDeckKind::Other,
+        },
+        None => ReleaseDeckKind::Other,
+    };
+    // Filtered actions release all members before changing any deck kind.
+    // Delete can remove home decks between releases, so it must read afresh.
+    if out.filtered.is_some() { out.release_decks.insert(id,kind); }
+    Ok(kind)
+}
 
 pub(super) struct Card {
     pub(super) id: i64, pub(super) nid: i64,
@@ -14,7 +32,7 @@ pub(super) fn load(c: &Connection, id: i64) -> Result<Card> {
         CASE WHEN typeof(ivl) IN ('integer','real') THEN CAST(ivl AS INTEGER) END,factor,reps,lapses,left,
         CASE WHEN typeof(odue)='integer' AND odue BETWEEN -2147483648 AND 2147483647 THEN odue ELSE 0 END,
         odid,flags,CASE WHEN typeof(mod) IN ('integer','real') THEN CAST(mod AS INTEGER) END,
-        CASE WHEN typeof(data)!='text' THEN '' WHEN octet_length(data)<=65536 THEN data END,usn FROM cards WHERE id=?1").map_err(sql_error)?;
+        CASE WHEN typeof(data)!='text' THEN '{}' WHEN octet_length(data)<=65536 THEN data END,usn FROM cards WHERE id=?1").map_err(sql_error)?;
     let mut rows = q.query([id]).map_err(sql_error)?;
     let r = rows.next().map_err(sql_error)?.ok_or_else(not_found)?;
     let data: Option<String> = r.get(16).map_err(sql_error)?;
@@ -38,6 +56,14 @@ fn targets(c: &Connection, values: &[String], out: &mut Effects) -> Result<Vec<C
     ids(values)?.into_iter().map(|id| load_work(c,id,out)).collect()
 }
 impl Card {
+    pub(super) fn filtered_eligible(&self) -> bool { self.queue >= 0 && self.odid == 0 }
+    pub(super) fn gather_filtered(&mut self, deck: i64, position: i32, reschedule: bool) {
+        self.odid = self.did;
+        self.odue = self.due;
+        self.did = deck;
+        if self.due > 0 { self.due = position; }
+        if !reschedule { self.queue = 2; }
+    }
     fn restored_queue(&self) -> i8 {
         match self.kind { 0=>0, 2=>2, _ if self.due>1_000_000_000=>1, _=>3 }
     }
@@ -46,12 +72,9 @@ impl Card {
         // F4's sole schedule-preservation exception: a preview-repeat review
         // originally due on collection day zero returns to that genuine zero.
         let day_zero = if self.kind==2 && self.queue==4 && self.odue==0 {
-            let home = super::decks::optional_load(c,self.odid,out)?;
-            let d = super::decks::optional_load(c,self.did,out)?;
-            if let Some(d) = d {
-                home.as_ref().is_some_and(|h| !super::decks::filtered(h))
-                    && matches!(&d.kind.kind, DeckKind::Filtered(f) if !f.reschedule)
-            } else { false }
+            let home = release_deck_kind(c,self.odid,out)?;
+            let source = release_deck_kind(c,self.did,out)?;
+            matches!(home,ReleaseDeckKind::Normal) && matches!(source,ReleaseDeckKind::Preview)
         } else { false };
         self.did = self.odid;
         if self.odue != 0 || day_zero { self.due = self.odue; }
@@ -68,7 +91,7 @@ impl Card {
 }
 pub(super) fn save(c: &Connection, card: &Card, s: &Stamps, preserve_mod: bool, out: &mut Effects) -> Result<()> {
     out.card_ids.insert(card.id); out.bound()?;
-    let data = CardData::parse(&card.data).to_text();
+    let data = &card.data;
     if data.len()>65536 { return Err(too_large()); }
     c.execute("UPDATE cards SET did=?1,type=?2,queue=?3,due=?4,ivl=?5,factor=?6,reps=?7,lapses=?8,left=?9,odue=?10,odid=?11,flags=?12,data=?13,mod=?14,usn=?15 WHERE id=?16",
         params![card.did,card.kind,card.queue,card.due,card.ivl,card.factor,card.reps,card.lapses,card.left,card.odue,card.odid,card.flags,data,
@@ -171,29 +194,10 @@ pub(super) fn move_cards(c: &Connection, a: MoveCards, s: &Stamps, out: &mut Eff
     let d = super::decks::load(c,target,out)?;
     if super::decks::filtered(&d) { return Err(invalid()); }
     let cards = targets(c,&a.card_ids,out)?;
-    let any_move = cards.iter().any(|card| card.did!=target);
-    let fsrs = read_config(c,"fsrs")?.and_then(|v| v.as_bool()).unwrap_or(false);
-    if any_move && fsrs {
-        // M4.3 validates the target's effective preset even when M7.2 has
-        // only new cards or cards without history. Missing presets use P3.
-        let DeckKind::Normal(n) = &d.kind.kind else { return Err(unsupported()); };
-        if let Some(config) = preset(c,n.config_id,out)? {
-            if !valid_cutoff(&config.ignore_revlogs_before_date) { return Err(unsupported()); }
-        }
-        // This server has no FSRS history reducer. Refuse before effects if
-        // any card of M7.2's recompute set needs one, including existing target
-        // cards rather than only the explicit targets. Bounded indexed reads.
-        let mut ids: BTreeSet<i64> = super::decks::scoped_card_ids(c,target,true)?.into_iter().collect();
-        for card in &cards { if card.did!=target { ids.insert(card.id); } }
-        if ids.len()>MAX_AFFECTED { return Err(too_large()); }
-        for id in ids {
-            let card = load_work(c,id,out)?;
-            let moved = cards.iter().any(|target_card| target_card.id==id && target_card.did!=target);
-            let needs_state = moved || extractors::Fields::parse(&card.data).stability.is_none();
-            if card.kind!=0 && needs_state {
-                let has_history: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM revlog INDEXED BY ix_revlog_cid WHERE cid=?1)",[id],|r|r.get(0)).map_err(sql_error)?;
-                if has_history { return Err(unsupported()); }
-            }
+    if cards.iter().any(|card|card.did!=target) && read_config(c,"fsrs")?.and_then(|v|v.as_bool()).unwrap_or(false) {
+        let DeckKind::Normal(n)=&d.kind.kind else {return Err(unsupported());};
+        if let Some(config)=preset(c,n.config_id,out)? {
+            if !valid_cutoff(&config.ignore_revlogs_before_date) {return Err(unsupported());}
         }
     }
     // Compute remaps and releases before the first write.
@@ -207,10 +211,9 @@ pub(super) fn move_cards(c: &Connection, a: MoveCards, s: &Stamps, out: &mut Eff
                 card.left = remap(card.left,&old,&new);
             }
             card.leave_filtered(c,out)?;
-            let mut data = CardData::parse(&card.data);
-            if data.memory_state.is_some() || data.desired_retention.is_some() || data.decay.is_some() { out.memory_cleared.insert(card.id); }
-            data.memory_state=None; data.desired_retention=None; data.decay=None;
-            card.data=data.to_text(); card.did=target;
+            // A deck move changes assignment, not the card's learned memory.
+            // Keep the original JSON bytes, including future opaque values.
+            card.did=target;
         }
         planned.push((card,changed));
     }

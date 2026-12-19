@@ -16,6 +16,7 @@ pub(crate) mod browse;
 mod input;
 mod read;
 mod read_registry;
+mod card_search;
 mod inspect;
 mod history;
 mod integrity;
@@ -156,7 +157,12 @@ impl Backend {
     /// Use this one value for structuredContent and for JSON text content.
     pub fn result_json(value: &impl Serialize) -> Result<String> {
         let bytes = serde_json::to_string(value).map_err(|_| unsupported())?;
-        if bytes.len() > MAX_RESULT_BYTES { return Err(too_large()); }
+        if bytes.len() > MAX_RESULT_BYTES {
+            #[cfg(meguri_native_server)]
+            return Err(Error::too_large(bytes.len() as u64,MAX_RESULT_BYTES as u64,"bytes"));
+            #[cfg(not(meguri_native_server))]
+            return Err(too_large());
+        }
         Ok(bytes)
     }
     pub(crate) fn transaction<A: Authority, T>(&self, path: &Path, authority: &A, write: bool,
@@ -242,6 +248,11 @@ fn conflict() -> Error { Error::new("conflict") }
 fn unsupported() -> Error { Error::new("unsupported_collection") }
 fn too_large() -> Error { Error::new("result_too_large") }
 pub(super) fn sql_error(e: rusqlite::Error) -> Error {
+    if matches!(&e,rusqlite::Error::SqliteFailure(detail,_) if detail.extended_code & 0xff==rusqlite::ffi::SQLITE_TOOBIG) {
+        #[cfg(meguri_native_server)]
+        if let Some(e)=card_search::take_limit_error() {return e;}
+        return too_large();
+    }
     sql_error_at(e, Detail::SqliteAccess, Detail::SqliteAccessBusy, unsupported())
 }
 pub(super) fn sql_open_error(e: rusqlite::Error) -> Error {

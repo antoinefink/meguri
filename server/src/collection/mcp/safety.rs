@@ -24,16 +24,16 @@ mod provisional_tests;
 
 pub const RETENTION_SECONDS: i64 = 7 * 86400;
 const PREVIEW_REUSE_SECONDS: i64 = 6 * 86400;
-pub const MAX_COLLECTION_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_COLLECTION_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_MEDIA_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 pub const MAX_MEDIA_NAMES: usize = 1024; // Includes tombstones and aliases.
 pub const MAX_POINTS: usize = 16;
 pub const MAX_POINT_BYTES: usize = MAX_COLLECTION_BYTES + MAX_MEDIA_BYTES + MAX_MANIFEST_BYTES;
-pub const MAX_STORED_BYTES: usize = 256 * 1024 * 1024;
+pub const MAX_STORED_BYTES: usize = 512 * 1024 * 1024;
 // DELETE journaling bounds the main file and rollback journal independently.
 // One writer per account; no WAL, monotone-read PRAGMA or checkpoint in verify.
-pub const MAX_DATABASE_BYTES: usize = 320 * 1024 * 1024;
+pub const MAX_DATABASE_BYTES: usize = 576 * 1024 * 1024;
 pub const MAX_WORK_SECONDS: u64 = 30;
 const SCHEMA: &str = "
 CREATE TABLE owner(account TEXT PRIMARY KEY,device TEXT NOT NULL,inode TEXT NOT NULL);

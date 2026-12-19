@@ -248,6 +248,8 @@ async fn both_lifecycles_list_real_descriptors_and_bind_each_call_to_its_bearer(
             "get_review_history","get_card_history","get_collection_stats","get_study_activity","get_due_forecast","get_sync_status","check_collection","validate_note_type",
         ].into_iter().collect();
         #[cfg(meguri_native_server)]
+        expected.extend(["search_cards_advanced","count_cards","simulate_workload"]);
+        #[cfg(meguri_native_server)]
         expected.extend(crate::collection::mcp::management::descriptors().into_iter().map(|(name,_,_)|name));
         assert_eq!(tools.iter().map(|t|t["name"].as_str().unwrap()).collect::<std::collections::BTreeSet<_>>(),expected);
         for expected in descriptors::descriptors() {

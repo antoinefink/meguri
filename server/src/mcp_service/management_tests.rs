@@ -2,6 +2,7 @@
 //! Generated disposable OAuth accounts, private collections and the production
 //! dispatcher. No private collection, hosted endpoint or oracle is involved.
 mod startup;
+mod collection_scale;
 use super::*;
 use crate::collection::mcp::management::{self as mg,journal::{Binding,Journal}};
 use crate::mcp_transport::{self as transport,Backend as _,ToolCall,ToolOutput,DispatchFailure,ToolFailure};
@@ -476,7 +477,7 @@ async fn css_named_and_wrapper_preview_and_apply_exceed_both_whole_collection_ca
     crate::collection::schema::validate(&c).unwrap();
     let bytes:i64=c.query_row("SELECT page_count*page_size FROM pragma_page_count(),pragma_page_size()",[],|r|r.get(0)).unwrap();
     let rows:i64=c.query_row("SELECT (SELECT count(*) FROM notes)+(SELECT count(*) FROM cards)",[],|r|r.get(0)).unwrap();
-    assert!(bytes>mg::MAX_SNAPSHOT_BYTES as i64);assert!(rows>100_000);
+    assert!(bytes>16*1024*1024);assert!(rows>100_000);
     assert_eq!(mg::images::capture(&c).err().unwrap().code,"result_too_large");
     let original_config:Vec<u8>=c.query_row("SELECT config FROM notetypes WHERE id=10",[],|r|r.get(0)).unwrap();drop(c);
     let unrelated=css_unrelated_state(&f.path);
@@ -523,9 +524,9 @@ async fn css_named_and_wrapper_preview_and_apply_exceed_both_whole_collection_ca
         assert_eq!(c.query_row("SELECT future FROM col WHERE id=1",[],|r|r.get::<_,Vec<u8>>(0)).unwrap(),vec![0,255]);
     }
     assert_eq!(f.service.temp.used(),0);
-    // Unrelated actions retain both existing full-snapshot gates.
-    assert!(matches!(f.call("set_card_flags",json!({"card_ids":["1"],"flag":2})).await,
-        Err(DispatchFailure::Tool(ToolFailure::ResultTooLarge))));
+    // Ordinary actions no longer capture all 100,000 unrelated row images.
+    let preview=f.call("set_card_flags",json!({"card_ids":["1"],"flag":2})).await.ok().unwrap();
+    assert_eq!(preview["status"],"preview");assert_eq!(preview["effects"]["changed"],1);
 }
 
 #[tokio::test]

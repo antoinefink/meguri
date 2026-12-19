@@ -198,7 +198,8 @@ mod tests {
         {
             use crate::collection::mcp::management;
             assert_eq!(limits["preview_snapshot_bytes"],management::MAX_SNAPSHOT_BYTES);
-            assert_eq!(limits["preview_snapshot_rows"],100_000);
+            assert!(limits["preview_snapshot_rows"].is_null());
+            assert_eq!(limits["preview_capture"],"changed_rows_only");
             assert_eq!(limits["preview_changes_max"],management::MAX_CHANGES);
             assert_eq!(limits["preview_change_bytes"],management::MAX_IMAGE_BYTES);
             let bounded=&limits["preview_bounded_note_type"];
@@ -214,10 +215,10 @@ mod tests {
                     assert!(tool["description"].as_str().unwrap().contains(&guidance),"{name}");
                 }
             }
-            assert!(guidance.contains("entire collection, including unrelated rows"));
-            assert!(guidance.contains("result_too_large"));
-            assert!(guidance.contains("Exception (named and preview_changes)"));
-            assert!(guidance.contains("keyed col/type/fields/templates dependencies only"));
+            assert!(guidance.contains("changed keyed rows only"));
+            assert!(guidance.contains("actual/limit/unit"));
+            assert!(guidance.contains("CSS/options-only update_note_type"));
+            assert!(guidance.contains("Mandatory destructive backups are separate"));
         }
         #[cfg(not(meguri_native_server))]
         {

@@ -127,15 +127,13 @@ fn note_card_lookup_skips_older_unrelated_cards_and_pages_filtered_siblings() {
 }
 
 #[test]
-fn note_card_lookup_keeps_candidate_budget_and_progressing_empty_pages() {
+fn note_card_lookup_filters_before_limit_and_finds_sparse_match() {
     let f=Fixture::new();f.create("Generated",vec![],1000).unwrap();
     f.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(1001) UNION ALL SELECT id+1 FROM n WHERE id<1201)
         INSERT INTO cards SELECT n.id,c.nid,c.did,c.ord,c.mod,c.usn,c.type,c.queue,c.due,c.ivl,c.factor,c.reps,c.lapses,c.left,c.odue,c.odid,CASE WHEN n.id=1201 THEN 7 ELSE 0 END,c.data FROM n CROSS JOIN cards c WHERE c.id=1000").unwrap();
     let first=call(&f,"search_cards",json!({"note_id":"1000","flag":7,"limit":1})).unwrap();
-    assert_eq!(first["cards"],json!([]));assert_eq!(first["scan_incomplete"],true);assert!(first["next_cursor"].is_string());
-    let second=call(&f,"search_cards",json!({"note_id":"1000","flag":7,"limit":1,"cursor":first["next_cursor"]})).unwrap();
-    assert_eq!(second["cards"].as_array().unwrap().len(),1);assert_eq!(second["cards"][0]["card_id"],"1201");
-    assert!(second["next_cursor"].is_null());assert!(second.get("scan_incomplete").is_none());
+    assert_eq!(first["cards"].as_array().unwrap().len(),1);assert_eq!(first["cards"][0]["card_id"],"1201");
+    assert!(first["next_cursor"].is_null());assert!(first.get("scan_incomplete").is_none());
 }
 
 #[test]
@@ -457,9 +455,9 @@ fn read_inputs_reject_wrong_types_duplicates_nulls_unknowns_and_overflow_before_
 fn sparse_card_paging_progresses_and_cursors_bind_tool_filters_limit_and_publication() {
     let mut f=Fixture::new();f.create("generated",vec![],1000).unwrap();
     f.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(1001) UNION ALL SELECT id+1 FROM n WHERE id<1201)
-        INSERT INTO cards SELECT n.id,c.nid,c.did,c.ord,c.mod,c.usn,c.type,c.queue,c.due,c.ivl,c.factor,c.reps,c.lapses,c.left,c.odue,c.odid,CASE WHEN n.id=1201 THEN 7 ELSE 0 END,c.data FROM n CROSS JOIN cards c WHERE c.id=1000").unwrap();
+        INSERT INTO cards SELECT n.id,c.nid,c.did,c.ord,c.mod,c.usn,c.type,c.queue,c.due,c.ivl,c.factor,c.reps,c.lapses,c.left,c.odue,c.odid,CASE WHEN n.id IN (1200,1201) THEN 7 ELSE 0 END,c.data FROM n CROSS JOIN cards c WHERE c.id=1000").unwrap();
     let first=call(&f,"search_cards",json!({"flag":7,"limit":1})).unwrap();
-    assert_eq!(first["cards"],json!([]));assert_eq!(first["scan_incomplete"],true);
+    assert_eq!(first["cards"][0]["card_id"],"1200");assert!(first.get("scan_incomplete").is_none());
     let cursor=first["next_cursor"].as_str().unwrap();
     let second=call(&f,"search_cards",json!({"flag":7,"limit":1,"cursor":cursor})).unwrap();
     assert_eq!(second["cards"][0]["card_id"],"1201");assert!(second["next_cursor"].is_null());
@@ -652,7 +650,7 @@ fn work_stop_is_incomplete_but_full_pages_and_result_fit_stops_are_not() {
     h.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(1001) UNION ALL SELECT id+1 FROM n WHERE id<1200)
         INSERT INTO cards SELECT n.id,c.nid,c.did,c.ord,c.mod,c.usn,c.type,c.queue,c.due,c.ivl,c.factor,c.reps,c.lapses,c.left,c.odue,c.odid,CASE WHEN n.id=1199 THEN 7 ELSE 0 END,c.data FROM n CROSS JOIN cards c WHERE c.id=1000").unwrap();
     let full=call(&h,"search_cards",json!({"flag":7,"limit":1})).unwrap();assert_eq!(full["cards"][0]["card_id"],"1199");
-    assert!(full["next_cursor"].is_string());assert!(full.get("scan_incomplete").is_none());
+    assert!(full["next_cursor"].is_null());assert!(full.get("scan_incomplete").is_none());
     let g=Fixture::new();g.create("generated",vec![],1000).unwrap();
     g.db.execute("UPDATE notes SET flds=?1",[format!("{}\u{1f}\u{1f}","x".repeat(110_000))]).unwrap();
     g.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(2000) UNION ALL SELECT id+1 FROM n WHERE id<2005)
@@ -724,7 +722,7 @@ fn integrity_reads_use_the_registry_strict_inputs_and_live_final_authority() {
         "fields":["Front","Back"],"sort_field":0,
         "templates":[{"name":"Generated card","front":"{{Front}}","back":"{{Back}}"}]}});
     let names=Backend::read_descriptors().into_iter().map(|(name,_,_)|name).collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(names.len(),21);
+    assert_eq!(names.len(),if cfg!(meguri_native_server) {24}else{21});
     for name in ["check_collection","validate_note_type"] {assert!(names.contains(name));}
     for (name,args) in [("check_collection",json!({"limit":null})),("check_collection",json!({"limit":1.0})),
         ("check_collection",json!({"account":"other"})),("validate_note_type",json!({"draft":null}))] {

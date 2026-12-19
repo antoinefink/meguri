@@ -14,7 +14,7 @@ impl ToSql for Atom {
 pub(super) fn atom(v:ValueRef<'_>,bytes:&mut usize)->Result<Atom> {
     let n=match v {ValueRef::Text(b)|ValueRef::Blob(b)=>b.len(),_=>8};
     *bytes=bytes.checked_add(n).ok_or_else(too_large)?;
-    if *bytes>MAX_SNAPSHOT_BYTES as usize {return Err(too_large());}
+    if *bytes>MAX_SNAPSHOT_BYTES as usize {return Err(Error::too_large(*bytes as u64,MAX_SNAPSHOT_BYTES,"bytes"));}
     Ok(match v {ValueRef::Null=>Atom::Null,ValueRef::Integer(n)=>Atom::Integer(n),ValueRef::Real(n)=>Atom::Real(n.to_bits()),ValueRef::Text(b)=>Atom::Text(b.to_vec()),ValueRef::Blob(b)=>Atom::Blob(b.to_vec())})
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,14 +40,18 @@ pub(super) fn layout(c:&Connection,table:&str)->Result<Layout> {
     Ok(Layout {table:table.into(),columns,keys:keys.into_iter().map(|(_,i)|i).collect()})
 }
 fn key(l:&Layout,row:&[Atom])->Vec<Atom> {l.keys.iter().map(|i|row[*i].clone()).collect()}
-pub(crate) fn capture(c:&Connection)->Result<Image> {
+pub(crate) fn capture(c:&Connection)->Result<Image> {capture_tables(c,super::super::super::schema::TABLES)}
+pub(crate) fn metadata(c:&Connection)->Result<Image> {
+    capture_tables(c,&["col","deck_config","config","tags","fields","templates","notetypes","decks"])
+}
+fn capture_tables(c:&Connection,names:&[&str])->Result<Image> {
     let mut tables=vec![];let mut bytes=0;let mut count=0;
-    for name in super::super::super::schema::TABLES {
+    for name in names {
         let l=layout(c,name)?;
         let sql=format!("SELECT {} FROM {} ORDER BY {}",l.columns.iter().map(|s|quote(s)).collect::<Vec<_>>().join(","),quote(name),l.keys.iter().map(|i|quote(&l.columns[*i])).collect::<Vec<_>>().join(","));
         let mut q=c.prepare(&sql).map_err(sql_error)?;let mut rs=q.query([]).map_err(sql_error)?;let mut rows=BTreeMap::new();
         while let Some(r)=rs.next().map_err(sql_error)? {
-            count+=1;if count>100_000 {return Err(too_large());}
+            count+=1;if count>100_000 {return Err(Error::too_large(count as u64,100_000,"rows"));}
             let row=(0..l.columns.len()).map(|i|atom(r.get_ref(i).map_err(sql_error)?,&mut bytes)).collect::<Result<Vec<_>>>()?;
             let identity=serde_json::to_string(&key(&l,&row)).map_err(|_|unsupported())?;
             if rows.insert(identity,row).is_some() {return Err(unsupported());}
@@ -111,7 +115,7 @@ pub(crate) fn recoverable_size(c:&Connection)->Result<()> {
     let bytes=u64::try_from(pages).ok().filter(|n|*n>0)
         .and_then(|pages|u64::try_from(page_size).ok().filter(|n|*n>0).and_then(|size|pages.checked_mul(size)))
         .ok_or_else(too_large)?;
-    if bytes>super::super::safety::MAX_COLLECTION_BYTES as u64 {return Err(too_large());}
+    if bytes>super::super::safety::MAX_COLLECTION_BYTES as u64 {return Err(Error::too_large(bytes,super::super::safety::MAX_COLLECTION_BYTES as u64,"bytes"));}
     Ok(())
 }
 fn column_changed(c:&Change,name:&str)->bool {

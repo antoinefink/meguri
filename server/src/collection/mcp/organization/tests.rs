@@ -7,7 +7,7 @@ use rusqlite::types::Value as SqlValue;
 struct Runtime;
 impl WriteRuntime for Runtime {
     fn now_millis(&self) -> Result<i64> { Ok(10_000) }
-    fn guid_random_u64(&self) -> Result<u64> { panic!("organization actions allocate no GUIDs") }
+    fn guid_random_u64(&self) -> Result<u64> { Ok(0x5eed_f17e_1234_5678) }
     fn random_position(&self, _: u32) -> Result<u32> { panic!("organization actions do not use insertion randomness") }
 }
 struct Fixture { c: Connection, backend: Backend, ctx: Context }
@@ -256,20 +256,21 @@ fn moving_cards_remaps_steps_returns_home_and_keeps_other_siblings() {
     let card=&r["readback"]["cards"][0];
     assert_eq!(card["deck_id"],"2");assert_eq!(card["queue"],-3);assert_eq!(card["due"],5);assert_eq!(card["remaining_steps"],1);
     let data:Value=serde_json::from_str(card["data"].as_str().unwrap()).unwrap();
-    assert_eq!(data,json!({"pos":4,"lrt":9,"future":[1,2]}));
+    assert_eq!(data,json!({"pos":4,"s":2,"d":5,"dr":0.9,"decay":0.5,"lrt":9,"future":[1,2]}));
     assert_eq!(f.c.query_row("SELECT did FROM cards WHERE id=11",[],|r|r.get::<_,i64>(0)).unwrap(),1);
 }
 
 #[test]
-fn fsrs_move_rejects_recompute_for_existing_target_cards_before_writes() {
+fn fsrs_move_preserves_existing_target_cards_and_never_reduces_history() {
     let f=Fixture::new();f.deck(2,"Target",None);f.set_config("fsrs","true");
-    f.card(10,100,1,0,0,1);f.card(11,101,2,2,2,5);
+    f.card(10,100,1,2,2,1);f.card(11,101,2,2,2,5);
+    let data=r#"{ "s":2.3,"d":5.5,"lrt":123,"decay":0.1542,"dr":0.9,"future":1e400 }"#;
+    f.c.execute("UPDATE cards SET data=?1 WHERE id=10",[data]).unwrap();
     f.c.execute("INSERT INTO revlog VALUES(500,11,4,3,10,7,2500,0,1)",[]).unwrap();
-    let before=f.state();
-    assert_eq!(f.call("move_cards",json!({"card_ids":["10"],"deck_id":"2"})).unwrap_err().code,"unsupported_collection");
-    assert_eq!(f.state(),before);
-    f.c.execute("DELETE FROM revlog",[]).unwrap();
     f.call("move_cards",json!({"card_ids":["10"],"deck_id":"2"})).unwrap();
+    assert_eq!(f.c.query_row("SELECT data FROM cards WHERE id=10",[],|r|r.get::<_,String>(0)).unwrap(),data);
+    assert_eq!(f.c.query_row("SELECT due FROM cards WHERE id=11",[],|r|r.get::<_,i64>(0)).unwrap(),5);
+    assert_eq!(f.c.query_row("SELECT count(*) FROM revlog",[],|r|r.get::<_,i64>(0)).unwrap(),1);
 }
 
 #[test]
@@ -350,7 +351,7 @@ fn excessive_secondary_work_and_oversized_output_roll_back() {
 }
 
 #[test]
-fn discovery_omits_unavailable_scheduling_and_filtered_modes() {
+fn discovery_exposes_filtered_modes_and_preserves_other_action_limits() {
     let ds=descriptors();assert_eq!(ds.len(),9);
     assert!(!ds.iter().any(|(name,_,_)|matches!(*name,"set_due_date"|"reposition_cards")));
     for (_,_,schema) in &ds {
@@ -358,6 +359,9 @@ fn discovery_omits_unavailable_scheduling_and_filtered_modes() {
         assert!(schema["properties"].get("plan_id").is_none());
         assert!(schema["properties"].get("request_id").is_none());
     }
+    let filtered=ds.iter().find(|(name,_,_)|*name=="manage_filtered_deck").unwrap();
+    assert_eq!(filtered.2["properties"]["limit"]["maximum"],5000);
+    assert_eq!(ds.iter().find(|(name,_,_)|*name=="move_cards").unwrap().2["properties"]["card_ids"]["maxItems"],100);
     let f=Fixture::new();
     for name in ["set_due_date","reposition_cards"] {
         assert_eq!(f.call(name,json!({})).unwrap_err().code,"unknown_tool");
@@ -485,13 +489,18 @@ fn oversized_config_blobs_refuse_moves_and_forgets_without_effects() {
         assert_eq!(f.call(tool,args).unwrap_err().code,"result_too_large","{key}");
         assert_eq!(f.state(),before,"{key}");
     }
-    // At the exact cap the FSRS switch still activates the existing guard.
+    // At the exact cap an FSRS move preserves memory and existing history.
     let f=Fixture::new();f.deck(2,"Target",None);f.card(10,100,1,2,2,8);
     f.set_config("fsrs",&format!("{}true"," ".repeat(1020)));
+    let data=r#"{ "s":4,"d":5,"lrt":9,"dr":0.9,"decay":0.5,"future":1e400 }"#;
+    f.c.execute("UPDATE cards SET data=?1 WHERE id=10",[data]).unwrap();
     f.c.execute("INSERT INTO revlog VALUES(500,10,4,3,10,7,2500,0,1)",[]).unwrap();
-    let before=f.state();
-    assert_eq!(f.call("move_cards",json!({"card_ids":["10"],"deck_id":"2"})).unwrap_err().code,"unsupported_collection");
-    assert_eq!(f.state(),before);
+    let history=f.state()[5].clone();
+    let result=f.call("move_cards",json!({"card_ids":["10"],"deck_id":"2"})).unwrap();
+    assert_eq!(result["changed"],1);assert_eq!(result["readback"]["cards"][0]["deck_id"],"2");
+    assert_eq!(result["readback"]["cards"][0]["data"],data);
+    assert_eq!(f.c.query_row("SELECT data FROM cards WHERE id=10",[],|r|r.get::<_,String>(0)).unwrap(),data);
+    assert_eq!(f.state()[5],history);assert_eq!(result["losses"]["review_history"],0);
     let f=Fixture::new();f.card(10,100,1,2,2,8);
     f.set_config("nextPos",&format!("{}41"," ".repeat(1022)));
     let result=f.call("forget_cards",json!({"card_ids":["10"],"restore_position":false,"reset_counts":false})).unwrap();
@@ -597,7 +606,7 @@ fn missing_query_indexes_fail_closed_and_rollback_all_effects() {
         f.c.execute(&format!("DROP INDEX {index}"),[]).unwrap();
         let before=f.state();
         let (tool,args)=if index=="ix_revlog_cid" {
-            ("move_cards",json!({"card_ids":["10"],"deck_id":"3"}))
+            ("manage_filtered_deck",json!({"mode":"create","name":"Filtered","search":"","order":0}))
         } else {("delete_decks",json!({"deck_ids":["2"]}))};
         assert_eq!(f.call(tool,args).unwrap_err().code,"unsupported_collection","{index}");
         assert_eq!(f.state(),before,"{index}");
@@ -758,4 +767,277 @@ fn fsrs_target_preset_fallback_and_validation_apply_only_to_effective_fsrs_moves
         f.call("move_cards",json!({"card_ids":["10"],"deck_id":"2"})).unwrap();
         assert_eq!(f.c.query_row("SELECT count(*) FROM deck_config",[],|r|r.get::<_,i64>(0)).unwrap(),if have_preset {2} else {0});
     }
+}
+
+#[test]
+fn filtered_create_rebuild_and_empty_preserve_memory_and_home_schedule() {
+    let f=Fixture::new();f.card(10,100,1,2,2,20);f.card(11,101,1,0,-1,3);
+    let data=r#"{ "s":4,"d":5,"lrt":9,"future":1e400 }"#;
+    f.c.execute("UPDATE cards SET data=?1 WHERE id=10",[data]).unwrap();
+    let result=f.call("manage_filtered_deck",json!({"mode":"create","name":"Generated Filtered","search":"is:review","limit":100,"order":6,"reschedule":false})).unwrap();
+    let id=result["readback"]["decks"].as_array().unwrap().iter().find(|d|d["name"]=="Generated Filtered").unwrap()["deck_id"].as_str().unwrap().to_owned();
+    let id_number=id.parse::<i64>().unwrap();
+    let stored=super::super::read::deck(&f.c,id_number).unwrap().unwrap();
+    let meguri_model::proto::deck::DeckKind::Filtered(definition)=&stored.kind.kind else {panic!("filtered protobuf required")};
+    assert!(!definition.reschedule);assert_eq!(definition.search_terms[0].search,"is:review");
+    assert_eq!(f.c.query_row("SELECT did,odid,odue,due,queue,data FROM cards WHERE id=10",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,String>(5)?))).unwrap(),(id_number,1,20,-100000,2,data.into()));
+    assert_eq!(f.c.query_row("SELECT did FROM cards WHERE id=11",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    f.call("manage_filtered_deck",json!({"mode":"rebuild","deck_id":id,"order":2})).unwrap();
+    f.call("manage_filtered_deck",json!({"mode":"empty","deck_id":id})).unwrap();
+    assert_eq!(f.c.query_row("SELECT did,odid,odue,due,queue,data FROM cards WHERE id=10",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,String>(5)?))).unwrap(),(1,0,0,20,2,data.into()));
+    assert_eq!(f.c.query_row("SELECT count(*) FROM revlog",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+}
+#[test]
+fn filtered_no_match_or_normal_name_collision_rolls_back_definition_and_members() {
+    let f=Fixture::new();f.card(10,100,1,2,2,20);
+    let before=f.state();
+    assert_eq!(f.call("manage_filtered_deck",json!({"mode":"create","name":"Generated Empty","search":"cid:999"})).unwrap_err().code,"no_matching_cards");
+    assert_eq!(f.state(),before);
+    assert_eq!(f.call("manage_filtered_deck",json!({"mode":"create","name":"Generated","search":"is:review"})).unwrap_err().code,"invalid_input");
+    assert_eq!(f.state(),before);
+    f.call("manage_filtered_deck",json!({"mode":"create","name":"Generated Empty","search":"cid:999","allow_empty":true})).unwrap();
+}
+
+#[test]
+fn filtered_optional_members_reject_null_and_empty_rejects_explicit_false() {
+    let f=Fixture::new();f.deck(2,"Filtered",Some(false));f.card(10,100,2,2,2,-100000);
+    f.c.execute("UPDATE cards SET odid=1,odue=20",[]).unwrap();
+    let before=f.state();
+    for key in ["deck_id","name","search","limit","order","reschedule","allow_empty"] {
+        let mut args=json!({"mode":"rebuild","deck_id":"2"});args[key]=Value::Null;
+        assert_eq!(f.call("manage_filtered_deck",args).unwrap_err().code,"invalid_input","{key}");
+        assert_eq!(f.state(),before);
+    }
+    for value in [json!(false),json!(true),Value::Null] {
+        assert_eq!(f.call("manage_filtered_deck",json!({"mode":"empty","deck_id":"2","allow_empty":value})).unwrap_err().code,"invalid_input");
+        assert_eq!(f.state(),before);
+    }
+}
+
+#[test]
+fn filtered_disjoint_rebuilds_keep_exact_counts_and_compact_identity_readbacks() {
+    for n in [999i64,5000] {
+        let f=Fixture::new();f.deck(2,"Other",None);
+        for i in 0..n {
+            f.card(10+i,100_000+i,1,2,2,20);
+            f.card(20_000+i,200_000+i,2,2,2,30);
+        }
+        // Exercise work beyond the ordinary two-MiB action budget as well.
+        if n==5000 {
+            f.c.execute("UPDATE cards SET data=?1",[json!({"future":"x".repeat(256)}).to_string()]).unwrap();
+        }
+        // The largest build also exercises the bounded target + ten parents.
+        let name=if n==5000 {"a::b::c::d::e::f::g::h::i::j::Filtered"} else {"Filtered"};
+        let first=f.call("manage_filtered_deck",json!({"mode":"create","name":name,"search":"did:1","limit":n,"order":5})).unwrap();
+        let id=first["results"][0]["deck_id"].as_str().unwrap();
+        assert_eq!(first["filtered"]["gathered"],n);
+        assert_eq!(first["filtered"]["membership_count"],n);
+        let preview=f.preview("manage_filtered_deck",json!({"mode":"rebuild","deck_id":id,"search":"did:2"})).unwrap();
+        let rebuilt=f.call("manage_filtered_deck",json!({"mode":"rebuild","deck_id":id,"search":"did:2"})).unwrap();
+        assert_eq!(preview,rebuilt);
+        assert_eq!(rebuilt["filtered"]["released"],n);assert_eq!(rebuilt["filtered"]["gathered"],n);
+        assert_eq!(rebuilt["counts"]["cards_updated"],2*n);
+        assert_eq!(rebuilt["filtered"]["affected_card_count"],2*n);
+        assert_eq!(rebuilt["filtered"]["membership_count"],n);
+        assert_ne!(rebuilt["filtered"]["membership_sha256"],first["filtered"]["membership_sha256"]);
+        assert_eq!(rebuilt["filtered"]["membership_sha256"].as_str().unwrap().len(),64);
+        assert_eq!(rebuilt["filtered"]["sampled"],true);
+        assert!(rebuilt["readback"]["cards"].as_array().unwrap().len()<=FILTERED_SAMPLE);
+        assert!(rebuilt["affected"]["card_ids"].as_array().unwrap().len()<=FILTERED_SAMPLE);
+        assert!(serde_json::to_vec(&rebuilt).unwrap().len()<=super::super::MAX_RESULT_BYTES);
+        let number=id.parse::<i64>().unwrap();
+        let actual:Vec<i64>=f.c.prepare("SELECT id FROM cards WHERE did=?1 ORDER BY id").unwrap().query_map([number],|r|r.get(0)).unwrap().map(|r|r.unwrap()).collect();
+        assert_eq!(actual,(20_000..20_000+n).collect::<Vec<_>>());
+        assert_eq!(f.c.query_row("SELECT count(*) FROM cards WHERE did=1 AND due=20 AND odid=0 AND odue=0 AND mod=10 AND usn=8",[],|r|r.get::<_,i64>(0)).unwrap(),n);
+        let empty=f.call("manage_filtered_deck",json!({"mode":"empty","deck_id":id})).unwrap();
+        assert_eq!(empty["filtered"]["released"],n);assert_eq!(empty["filtered"]["membership_count"],0);
+        assert_eq!(f.c.query_row("SELECT count(*) FROM revlog",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
+}
+
+#[test]
+fn filtered_empty_has_a_separate_ten_thousand_card_cap_and_keeps_definition() {
+    let f=Fixture::new();f.deck(2,"Filtered",Some(false));
+    for id in 10..10+MAX_FILTERED_CHANGES as i64+1 {f.card(id,id+100_000,2,2,2,-100000);}
+    f.c.execute("UPDATE cards SET odid=1,odue=20",[]).unwrap();
+    let before=f.c.total_changes();
+    assert_eq!(f.call("manage_filtered_deck",json!({"mode":"empty","deck_id":"2"})).unwrap_err().code,"result_too_large");
+    assert_eq!(f.c.total_changes(),before);
+    f.c.execute("DELETE FROM cards WHERE id=?1",[10+MAX_FILTERED_CHANGES as i64]).unwrap();
+    let kind:Vec<u8>=f.c.query_row("SELECT kind FROM decks WHERE id=2",[],|r|r.get(0)).unwrap();
+    let r=f.call("manage_filtered_deck",json!({"mode":"empty","deck_id":"2"})).unwrap();
+    assert_eq!(r["counts"]["cards_updated"],10_000);assert_eq!(r["filtered"]["released"],10_000);
+    assert_eq!(f.c.query_row("SELECT count(*) FROM cards WHERE did=1 AND due=20 AND odid=0 AND odue=0",[],|r|r.get::<_,i64>(0)).unwrap(),10_000);
+    assert_eq!(f.c.query_row("SELECT kind FROM decks WHERE id=2",[],|r|r.get::<_,Vec<u8>>(0)).unwrap(),kind);
+    assert!(serde_json::to_vec(&r).unwrap().len()<=super::super::MAX_RESULT_BYTES);
+}
+
+#[test]
+fn filtered_preview_release_reuses_shared_deck_reads_and_restores_day_zero() {
+    let f=Fixture::new();f.deck(2,"Preview",Some(true));
+    let mut home=NormalDeck::default();home.config_id=1;home.description="x".repeat(60_000);
+    f.c.execute("UPDATE decks SET kind=?1 WHERE id=1",[ProtoBlob::new(DeckKindMessage::new(DeckKind::Normal(home))).to_bytes().as_ref()]).unwrap();
+    // Re-reading this home for each member would exceed the 32 MiB work cap.
+    for id in 10..610 {f.card(id,id+1000,2,2,4,1_700_000_000);}
+    f.c.execute("UPDATE cards SET odid=1,odue=0",[]).unwrap();
+    let args=json!({"mode":"empty","deck_id":"2"});let before=f.state();
+    let preview=f.preview("manage_filtered_deck",args.clone()).unwrap();assert_eq!(f.state(),before);
+    let result=f.call("manage_filtered_deck",args).unwrap();assert_eq!(result,preview);
+    assert_eq!(result["filtered"]["released"],600);
+    assert_eq!(f.c.query_row("SELECT count(*) FROM cards WHERE did=1 AND due=0 AND queue=2 AND odid=0 AND odue=0",[],|r|r.get::<_,i64>(0)).unwrap(),600);
+}
+
+#[test]
+fn filtered_gathering_skips_damaged_filtered_members_before_the_limit() {
+    for reschedule in [true,false] {
+        let f=Fixture::new();f.deck(2,"Filtered",Some(false));f.deck(3,"Elsewhere",Some(true));
+        f.card(10,100,1,0,0,0);f.card(11,101,1,1,1,1_700_000_000);
+        f.card(12,102,1,3,3,-7);f.card(13,103,1,2,2,20);
+        // A missing odid does not make a current filtered deck a normal home.
+        f.card(14,90,3,2,2,1);f.card(15,91,3,2,2,2);
+        f.c.execute("UPDATE cards SET odid=1 WHERE id=15",[]).unwrap();
+        f.c.execute("UPDATE cards SET ivl=-1 WHERE id=14",[]).unwrap();
+        f.card(16,92,1,2,-1,3);f.card(17,93,1,2,-3,4);
+        let mut definition=FilteredDeck::default();definition.reschedule=reschedule;
+        definition.search_terms=vec![
+            meguri_model::proto::deck::SearchTerm::new("cid:10,11,12".into(),3,5),
+            meguri_model::proto::deck::SearchTerm::new(String::new(),1,5),
+        ];
+        f.c.execute("UPDATE decks SET kind=?1 WHERE id=2",[ProtoBlob::new(DeckKindMessage::new(DeckKind::Filtered(definition))).to_bytes().as_ref()]).unwrap();
+        let r=f.call("manage_filtered_deck",json!({"mode":"rebuild","deck_id":"2"})).unwrap();
+        assert_eq!(r["filtered"]["gathered"],4);assert_eq!(r["filtered"]["sampled"],false);
+        assert_eq!(r["readback"]["cards"].as_array().unwrap().len(),4);
+        let actual:Vec<(i64,i64,i64,i64,i64)>=f.c.prepare("SELECT id,due,queue,odue,type FROM cards WHERE did=2 ORDER BY id").unwrap().query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).unwrap().map(|r|r.unwrap()).collect();
+        assert_eq!(actual,vec![
+            (10,0,if reschedule {0}else{2},0,0),
+            (11,-99999,if reschedule {1}else{2},1_700_000_000,1),
+            (12,-7,if reschedule {3}else{2},-7,3),
+            (13,-99997,2,20,2),
+        ]);
+        assert_eq!(f.c.query_row("SELECT odid FROM cards WHERE id=14",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        // No self-loop when damaged cards remain in the rebuilt target itself.
+        f.c.execute("UPDATE cards SET odid=0 WHERE id=13",[]).unwrap();
+        f.call("manage_filtered_deck",json!({"mode":"rebuild","deck_id":"2"})).unwrap();
+        assert_eq!(f.c.query_row("SELECT odid FROM cards WHERE id=13",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
+}
+
+#[test]
+fn filtered_candidates_use_existing_card_and_deck_validation_atomically() {
+    for damage in ["UPDATE cards SET did=999 WHERE id=10", "UPDATE cards SET did=10000 WHERE id=10",
+        "UPDATE decks SET kind=x'ff' WHERE id=1", "UPDATE cards SET ivl=-1 WHERE id=10",
+        "UPDATE cards SET queue=265 WHERE id=10", "UPDATE cards SET usn='damaged' WHERE id=10"] {
+        let f=Fixture::new();f.card(10,100,1,2,2,20);f.card(11,101,1,2,2,21);
+        f.c.execute(damage,[]).unwrap();let before=f.state();
+        assert_eq!(f.call("manage_filtered_deck",json!({"mode":"create","name":"Filtered","search":"","order":5})).unwrap_err().code,"unsupported_collection","{damage}");
+        assert_eq!(f.state(),before,"{damage}");
+    }
+}
+
+#[test]
+fn filtered_all_orders_use_frozen_fixture_randomness_and_keep_small_readbacks() {
+    let f=Fixture::new();
+    for id in 10..14 {f.card(id,id+100,1,2,2,20);}
+    for order in 0..=10 {
+        let args=json!({"mode":"create","name":"Filtered","search":"","order":order,"limit":2});
+        let preview=f.preview("manage_filtered_deck",args.clone()).unwrap();
+        let applied=f.call("manage_filtered_deck",args).unwrap();
+        assert_eq!(preview,applied,"order={order}");
+        assert_eq!(applied["filtered"]["gathered"],2);assert_eq!(applied["filtered"]["sampled"],false);
+        assert_eq!(applied["readback"]["cards"].as_array().unwrap().len(),2);
+        let id=applied["results"][0]["deck_id"].as_str().unwrap();
+        f.call("delete_decks",json!({"deck_ids":[id]})).unwrap();
+    }
+}
+
+#[test]
+fn filtered_edit_preserves_unknowns_at_every_protobuf_level() {
+    let f=Fixture::new();f.deck(2,"Filtered",Some(false));f.card(10,100,1,2,2,20);
+    // Synthetic field 100 at the container, filtered definition and search term.
+    let mut term=vec![0x0a,9];term.extend_from_slice(b"is:review");term.extend_from_slice(&[0x10,5,0x18,2,0xa0,0x06,7]);
+    let mut definition=vec![8,1,0x12,term.len() as u8];definition.extend(term);definition.extend_from_slice(&[0x38,60,0xa0,0x06,8]);
+    let mut kind=vec![0x12,definition.len() as u8];kind.extend(definition);kind.extend_from_slice(&[0xa0,0x06,9]);
+    let common=vec![0x10u8,1,0xa0,0x06,10];
+    f.c.execute("UPDATE decks SET kind=?1,common=?2 WHERE id=2",params![kind,common]).unwrap();
+    let before=super::super::read::deck(&f.c,2).unwrap().unwrap();
+    f.call("manage_filtered_deck",json!({"mode":"rebuild","deck_id":"2","search":"","limit":1,"order":1,"reschedule":false})).unwrap();
+    let after=super::super::read::deck(&f.c,2).unwrap().unwrap();
+    assert_eq!(before.common.to_bytes(),after.common.to_bytes());
+    assert_eq!(before.kind.unknown_fields(),after.kind.unknown_fields());
+    let (DeckKind::Filtered(a),DeckKind::Filtered(b))=(&before.kind.kind,&after.kind.kind) else {panic!("fixture filtered kind")};
+    assert_eq!(a.unknown_fields(),b.unknown_fields());
+    assert_eq!(a.search_terms[0].unknown_fields(),b.search_terms[0].unknown_fields());
+    assert_eq!(b.preview_again_secs,60);assert!(!b.reschedule);
+    assert_eq!(b.search_terms[0].search,"");assert_eq!(b.search_terms[0].limit,1);assert_eq!(b.search_terms[0].order,1);
+    f.call("manage_filtered_deck",json!({"mode":"empty","deck_id":"2"})).unwrap();
+    assert_eq!(f.c.query_row("SELECT kind FROM decks WHERE id=2",[],|r|r.get::<_,Vec<u8>>(0)).unwrap(),after.kind.to_bytes().into_owned());
+}
+
+#[test]
+fn filtered_build_limits_and_parent_validation_rollback() {
+    let f=Fixture::new();f.card(10,100,1,2,2,20);
+    f.deck(2,"Parent\u{1f}Existing",None);f.deck(3,"Filtered",Some(false));
+    let before=f.state();
+    for args in [
+        json!({"mode":"create","name":"Parent","search":""}),
+        json!({"mode":"create","name":"Filtered::Child","search":""}),
+        json!({"mode":"create","name":"Other","search":"","limit":5001}),
+        json!({"mode":"create","name":"Other","search":"","limit":0}),
+        json!({"mode":"rebuild","deck_id":"3","limit":5001}),
+        json!({"mode":"create","name":"a::b::c::d::e::f::g::h::i::j::k::Filtered","search":""}),
+    ] {
+        assert_eq!(f.call("manage_filtered_deck",args).unwrap_err().code,"invalid_input");assert_eq!(f.state(),before);
+    }
+    for limits in [vec![5001],vec![3000,3000]] {
+        let total=limits.iter().map(|limit|u64::from(*limit)).sum::<u64>();
+        let mut definition=FilteredDeck::default();definition.reschedule=true;
+        definition.search_terms=limits.into_iter().map(|limit|meguri_model::proto::deck::SearchTerm::new(String::new(),limit,5)).collect();
+        f.c.execute("UPDATE decks SET kind=?1 WHERE id=3",[ProtoBlob::new(DeckKindMessage::new(DeckKind::Filtered(definition))).to_bytes().as_ref()]).unwrap();
+        let before=f.state();
+        let error=f.call("manage_filtered_deck",json!({"mode":"rebuild","deck_id":"3"})).unwrap_err();
+        assert_eq!(error.code,"result_too_large");assert_eq!(error.mcp_size,Some((total,5000,"cards")));
+        assert_eq!(f.state(),before);
+    }
+}
+
+#[test]
+fn filtered_create_and_rename_normalize_adopted_ancestor_spelling() {
+    for creating in [false,true] {
+        let f=Fixture::new();f.deck(2,"\u{212a}",None);f.card(10,100,1,2,2,20);
+        let mut args=json!({"mode":"create","name":"k::child","search":"","order":5});
+        if !creating {
+            f.deck(3,"Before",Some(false));args["mode"]=json!("rebuild");args["deck_id"]=json!("3");
+        }
+        let result=f.call("manage_filtered_deck",args).unwrap();
+        let id=result["results"][0]["deck_id"].as_str().unwrap().parse::<i64>().unwrap();
+        assert!(f.names().contains(&(id,"K\u{1f}child".into())));
+        assert!(f.names().contains(&(2,"\u{212a}".into())));
+    }
+}
+
+#[test]
+fn filtered_payload_sampling_does_not_change_card_data_or_break_small_builds() {
+    let f=Fixture::new();
+    let data=json!({"future":"x".repeat(60_000)}).to_string();
+    for id in 10..20 {
+        f.card(id,id+100,1,2,2,20);
+        f.c.execute("UPDATE cards SET data=?1 WHERE id=?2",params![data,id]).unwrap();
+    }
+    let r=f.call("manage_filtered_deck",json!({"mode":"create","name":"Filtered","search":"","order":5})).unwrap();
+    assert_eq!(r["filtered"]["sampled"],true);assert_eq!(r["filtered"]["membership_count"],10);
+    assert_eq!(r["counts"]["cards_updated"],10);
+    assert!(r["readback"]["cards"].as_array().unwrap().len()<10);
+    assert!(serde_json::to_vec(&r).unwrap().len()<=super::super::MAX_RESULT_BYTES);
+    assert_eq!(f.c.query_row("SELECT count(*) FROM cards WHERE data=?1",[data],|r|r.get::<_,i64>(0)).unwrap(),10);
+}
+
+#[test]
+fn filtered_rebuild_change_budget_rolls_back_releases_and_partial_gathering() {
+    let f=Fixture::new();f.deck(2,"Filtered",Some(false));
+    for i in 0..5001 {f.card(10+i,100_000+i,2,2,2,-100000);}
+    for i in 0..5000 {f.card(20_000+i,200_000+i,1,2,2,30);}
+    f.c.execute("UPDATE cards SET odid=1,odue=20 WHERE did=2",[]).unwrap();
+    let before_rebuild=f.state();
+    assert_eq!(f.call("manage_filtered_deck",json!({"mode":"rebuild","deck_id":"2","search":"did:1","limit":5000,"order":5})).unwrap_err().code,"result_too_large");
+    assert_eq!(f.state(),before_rebuild);
 }

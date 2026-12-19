@@ -231,3 +231,100 @@ fn native_descriptors_and_default_history_pages_match_the_effective_limits() {
         } else if name!="get_sync_status" {assert!(description.contains("2500000 examined rows"));}
     }
 }
+
+#[test]
+fn full_filtered_window_keeps_rejected_candidates_behind_the_cursor() {
+    let c=fixture();let total=2*PAGE_WORK as i64+3;
+    c.execute("WITH RECURSIVE n(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM n WHERE id<?1)
+        INSERT INTO revlog SELECT id,1,0,3,7,7,500,100,1 FROM n",[total]).unwrap();
+    c.execute("UPDATE revlog SET type=4 WHERE id IN (1,?1,?2)",params![total,total-1]).unwrap();
+    let args=json!({"kind":4,"limit":2});
+    let first=run(&c,"get_review_history",args.clone());
+    assert_eq!(first["events"].as_array().unwrap().iter().map(|e|e["review_id"].clone()).collect::<Vec<_>>(),
+        vec![json!(total.to_string()),json!((total-1).to_string())]);
+    assert!(first.get("scan_incomplete").is_none());
+    let shape=crate::collection::mcp::tokens::shape(args.as_object().unwrap()).unwrap();
+    let page=backend().page(first["next_cursor"].as_str(),&context(),"get_review_history",&shape).unwrap().unwrap();
+    assert_eq!(page.after,total-PAGE_WORK as i64,"already rejected candidates must stay examined");
+    let mut next=args.clone();next["cursor"]=first["next_cursor"].clone();
+    let second=run(&c,"get_review_history",next);
+    assert_eq!(second["events"],json!([]));assert_eq!(second["scan_incomplete"],true);
+    let page=backend().page(second["next_cursor"].as_str(),&context(),"get_review_history",&shape).unwrap().unwrap();
+    assert_eq!(page.after,3);
+    let mut last=args;last["cursor"]=second["next_cursor"].clone();
+    let last=run(&c,"get_review_history",last);
+    assert_eq!(last["events"].as_array().unwrap().len(),1);assert_eq!(last["events"][0]["review_id"],"1");
+    assert!(last["next_cursor"].is_null());
+}
+
+#[test]
+fn matching_lookahead_remains_on_the_continuation() {
+    let c=fixture();
+    for id in 1..=4 {review(&c,id,1,4,0,7,0,500);}
+    let first=run(&c,"get_review_history",json!({"kind":4,"limit":2}));
+    assert_eq!(first["events"][0]["review_id"],"4");assert_eq!(first["events"][1]["review_id"],"3");
+    let last=run(&c,"get_review_history",json!({"kind":4,"limit":2,"cursor":first["next_cursor"]}));
+    assert_eq!(last["events"][0]["review_id"],"2");assert_eq!(last["events"][1]["review_id"],"1");
+    assert!(last["next_cursor"].is_null());
+}
+
+#[test]
+fn materialized_history_bounds_dynamic_values_and_preserves_validation() {
+    use rusqlite::types::{Value as Stored,ValueRef};
+    for (table,column,index,optional) in [("revlog","cid",1,false),("revlog","ease",2,false),
+        ("revlog","factor",5,false),("revlog","usn",10,false),
+        ("cards","did",8,true),("cards","odid",9,true)] {
+        for value in [Stored::Text("x".repeat(65_536)),Stored::Blob(vec![0x78;65_536]),
+            Stored::Text("1".into()),Stored::Real(1.5),Stored::Null] {
+            let c=fixture();
+            // No affinity: imported numeric-looking text must remain text.
+            c.execute_batch("DROP TABLE revlog; DROP TABLE cards;
+                CREATE TABLE cards(id INTEGER PRIMARY KEY,did,odid);
+                INSERT INTO cards VALUES(1,1,4);
+                CREATE TABLE revlog(id INTEGER PRIMARY KEY,cid,usn,ease,ivl,lastIvl,factor,time,type);
+                WITH RECURSIVE n(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM n WHERE id<32)
+                INSERT INTO revlog SELECT id,1,0,3,7,7,500,100,1 FROM n;").unwrap();
+            let null=matches!(&value,Stored::Null);
+            c.execute(&format!("UPDATE {table} SET {column}=?1"),[value]).unwrap();
+            let mut q=c.prepare(&format!("WITH candidates AS MATERIALIZED (
+                    SELECT {EVENT_COLUMNS} FROM revlog r LEFT JOIN cards c ON c.id=r.cid),
+                examined AS MATERIALIZED (SELECT * FROM candidates)
+                SELECT * FROM examined")).unwrap();
+            let mut rows=q.query([]).unwrap();let mut count=0;
+            while let Some(row)=rows.next().unwrap() {
+                assert_eq!(row.get_ref(index).unwrap(),if optional && !null {
+                    ValueRef::Text(b"")
+                } else {ValueRef::Null},"{table}.{column}");
+                count+=1;
+            }
+            assert_eq!(count,32);
+            if optional && null {
+                assert_eq!(run(&c,"get_review_history",json!({}))["events"].as_array().unwrap().len(),32);
+            } else {
+                error(&c,"get_review_history",json!({}),"unsupported_collection");
+                // A valid opposite deck still selects a malformed deck value,
+                // which must fail validation rather than masquerade as NULL.
+                if optional {
+                    let deck=if column=="did" {"4"} else {"1"};
+                    error(&c,"get_review_history",json!({"deck_id":deck}),"unsupported_collection");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn guarded_history_decks_keep_valid_membership_and_deleted_card_nulls() {
+    let c=fixture();card(&c,1,4,1,2,2,31,31,7);
+    review(&c,1,1,1,3,7,100,500);
+    let expected=run(&c,"get_review_history",json!({}))["events"].clone();
+    for deck in ["1","4"] {
+        assert_eq!(run(&c,"get_review_history",json!({"deck_id":deck}))["events"],expected);
+    }
+    // Neither an invalid deck sentinel nor a deleted card may match a deck id.
+    c.execute_batch("UPDATE cards SET did=zeroblob(65536),odid=zeroblob(65536)").unwrap();
+    assert_eq!(run(&c,"get_review_history",json!({"deck_id":"1"}))["events"],json!([]));
+    c.execute_batch("DELETE FROM cards").unwrap();
+    assert_eq!(run(&c,"get_review_history",json!({}))["events"],expected);
+    assert_eq!(run(&c,"get_review_history",json!({"deck_id":"1"}))["events"],json!([]));
+}
