@@ -285,12 +285,136 @@ import Testing
         #expect(core.session?.calls == ["set newPerDay 1 27.0"])
         model.save(); await model.waitForCompletion()
         #expect(model.outcome == .saved && core.opens == 4)
-        // A save the core refuses as stale says nothing was changed and reads anew.
+        // A stale save keeps the draft until the user explicitly reloads.
         model.open(deckID: 1); await model.waitForCompletion()
         model.setValue(.newPerDay, 26)
         core.saveResult = .failure(.stale(table: .deckConfig, key: "1"))
         model.save(); await model.waitForCompletion()
-        #expect(core.opens == 6 && model.saveFailure == .failed && model.outcome == nil && !model.hasChanges)
+        #expect(core.opens == 5 && model.phase == .editing && model.changedElsewhere && !model.draftOutOfStep)
+        #expect(model.saveFailure == nil && model.outcome == nil && model.hasChanges && model.value(.newPerDay) == 26)
+        #expect(!model.canSave && model.saveBlocker == nil && model.canReload)
+        model.reload(); await model.waitForCompletion()
+        #expect(core.opens == 6 && !model.changedElsewhere && !model.hasChanges && model.value(.newPerDay) == 20)
+    }
+
+    @Test func aStaleSaveKeepsBothTypedDeckLimitsUntilAnExplicitSaveOfAFreshDraft() async throws {
+        let (owner, core) = await makeOwner(deckValues: [.desiredRetention: 0.85])
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        let presets = model.presets
+        let globals = model.globals
+        let first = try #require(core.session)
+        model.useScope(.thisDeck, for: .newPerDay)
+        model.useScope(.thisDeck, for: .reviewsPerDay)
+        await model.waitForCompletion()
+        // Both numbers are still pending in the fields when Save commits them.
+        model.fieldText[.newPerDay] = "0"
+        model.fieldText[.reviewsPerDay] = "300"
+        #expect(model.value(.newPerDay) == 20 && model.value(.reviewsPerDay) == 200 && model.canSave)
+        core.saveResult = .failure(.stale(table: .deckConfig, key: "1"))
+        model.save(); await model.waitForCompletion()
+        #expect(core.opens == 1 && core.session === first && model.phase == .editing)
+        #expect(model.changedElsewhere && !model.draftOutOfStep && model.hasChanges && !model.canSave)
+        #expect(model.saveFailure == nil && model.saveBlocker == nil && model.outcome == nil && model.canReload)
+        #expect(model.scope(.newPerDay) == .thisDeck && model.scope(.reviewsPerDay) == .thisDeck)
+        #expect(model.deckValues == [.newPerDay: 0, .reviewsPerDay: 300, .desiredRetention: 0.85])
+        #expect(model.fieldText[.newPerDay] == "0" && model.fieldText[.reviewsPerDay] == "300")
+        #expect(model.presets == presets && model.selectedPreset == 1 && model.globals == globals && model.todayValues.isEmpty)
+        #expect(first.calls == ["set newLimit deck 20.0", "set reviewLimit deck 200.0",
+            "set newLimit deck 0.0", "set reviewLimit deck 300.0", "save"])
+        #expect(first.savedPresets == nil && first.savedDeckValues == nil)
+
+        // Even when a save would now succeed, the changed-elsewhere row guards it.
+        core.saveResult = .success(11)
+        let calls = first.calls, text = model.fieldText
+        model.save(); await model.waitForCompletion()
+        #expect(core.opens == 1 && core.session === first && first.calls == calls)
+        #expect(model.changedElsewhere && !model.canSave && model.hasChanges && model.fieldText == text)
+        #expect(model.deckValues == [.newPerDay: 0, .reviewsPerDay: 300, .desiredRetention: 0.85])
+
+        // Keep Editing reapplies only our two limits; untouched retention uses the fresh read.
+        core.nextDeckValues = [.newPerDay: 7, .reviewsPerDay: 450, .desiredRetention: 0.87]
+        model.keepDraftOverChange(); await model.waitForCompletion()
+        let fresh = try #require(core.session)
+        #expect(fresh !== first && core.opens == 2 && model.phase == .editing)
+        #expect(!model.changedElsewhere && !model.draftOutOfStep && model.canSave && model.hasChanges)
+        #expect(model.scope(.newPerDay) == .thisDeck && model.scope(.reviewsPerDay) == .thisDeck)
+        #expect(model.deckValues == [.newPerDay: 0, .reviewsPerDay: 300, .desiredRetention: 0.87])
+        #expect(model.fieldText[.newPerDay] == "0" && model.fieldText[.reviewsPerDay] == "300")
+        #expect(model.presets == presets && model.selectedPreset == 1 && model.globals == globals && model.todayValues.isEmpty)
+        #expect(fresh.calls == ["set newLimit deck 0.0", "set reviewLimit deck 300.0"])
+        #expect(fresh.savedPresets == nil && fresh.savedDeckValues == nil && first.calls == calls)
+
+        model.save(); await model.waitForCompletion()
+        #expect(model.phase == .closed && model.outcome == .saved && core.opens == 2)
+        #expect(fresh.calls == ["set newLimit deck 0.0", "set reviewLimit deck 300.0", "save"])
+        #expect(fresh.savedPresets == presets.sorted { $0.id < $1.id } && fresh.savedSelection == 1)
+        #expect(fresh.savedDeckValues == [.newLimit: 0, .reviewLimit: 300, .deckDesiredRetention: 0.87])
+        #expect(first.calls == calls && first.savedPresets == nil && first.savedDeckValues == nil)
+    }
+
+    @Test(arguments: ["1", "2"])
+    func aPresetRemovedBeforeSaveKeepsTheDraftWithReloadOnly(key: String) async throws {
+        let (owner, core) = await makeOwner()
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        let first = try #require(core.session)
+        model.setValue(.newPerDay, 31); await model.waitForCompletion()
+        let presets = model.presets, text = model.fieldText
+        core.saveResult = .failure(.notFound(table: .deckConfig, key: key))
+        model.save(); await model.waitForCompletion()
+        #expect(core.opens == 1 && core.session === first && model.phase == .editing)
+        #expect(model.changedElsewhere && model.draftOutOfStep && model.hasChanges && !model.canSave)
+        #expect(model.saveFailure == nil && model.saveBlocker == nil && model.outcome == nil && model.canReload)
+        #expect(model.presets == presets && model.selectedPreset == 1 && model.fieldText == text)
+        #expect(first.calls == ["set newPerDay 1 31.0", "save"] && first.savedPresets == nil)
+        model.keepDraftOverChange(); await model.waitForCompletion()
+        #expect(core.opens == 1 && model.changedElsewhere && model.draftOutOfStep && model.presets == presets)
+        model.reload(); await model.waitForCompletion()
+        #expect(core.opens == 2 && !model.changedElsewhere && !model.draftOutOfStep && !model.hasChanges)
+    }
+
+    @Test func aGuardedSaveLeavesConflictedPendingTextUncommitted() async throws {
+        let (owner, core) = await makeOwner()
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        let first = try #require(core.session)
+        model.fieldText[.newPerDay] = "31"
+        model.fieldText[.learnSteps] = "2m   1h"
+        model.changesCommitted(Self.changes(decks: [1]), generation: 11)
+        let presets = model.presets, text = model.fieldText, calls = first.calls
+        model.save(); await model.waitForCompletion()
+        #expect(core.opens == 1 && core.session === first && first.calls == calls && first.savedPresets == nil)
+        #expect(model.phase == .editing && model.changedElsewhere && !model.draftOutOfStep && model.hasChanges && !model.canSave)
+        #expect(model.presets == presets && model.fieldText == text && model.value(.newPerDay) == 20)
+    }
+
+    @Test(arguments: [BridgeError.notFound(table: .decks, key: "1"),
+                      .staleGeneration(planned: 11, current: 12), .busy(runningOperation: "sync"), .cancelled])
+    func otherSaveRefusalsKeepTheirOwnBehavior(refusal: BridgeError) async throws {
+        let (owner, core) = await makeOwner()
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        let first = try #require(core.session)
+        model.setValue(.newPerDay, 31)
+        core.saveResult = .failure(refusal)
+        model.save(); await model.waitForCompletion()
+        // A not-found refusal schedules a replacement read of the deck.
+        await model.waitForCompletion()
+        #expect(!model.changedElsewhere && !model.draftOutOfStep && first.savedPresets == nil)
+        #expect(first.calls == ["set newPerDay 1 31.0", "save"])
+        switch refusal {
+        case .notFound:
+            #expect(core.opens == 2 && model.phase == .editing && model.outcome == nil && model.saveFailure == .failed)
+            #expect(!model.hasChanges && model.value(.newPerDay) == 20)
+        case .staleGeneration:
+            #expect(core.opens == 1 && model.phase == .closed && model.outcome == .ended)
+        case .busy, .cancelled:
+            #expect(core.opens == 1 && core.session === first && model.phase == .editing && model.outcome == nil)
+            #expect(model.hasChanges && model.canSave && model.value(.newPerDay) == 31)
+            #expect(model.saveFailure == (refusal == .cancelled ? nil : .busy))
+        default: Issue.record("Unexpected save refusal fixture")
+        }
     }
 
     @Test func thePageEndsWhenItLeavesItsStackAndAReopenKeepsAnOpenDraft() async throws {
@@ -1181,6 +1305,7 @@ final class FakePageSession: DeckOptionsPageSession {
     private(set) var calls: [String] = []
     private(set) var savedPresets: [DeckOptionsPagePreset]?
     private(set) var savedSelection: Int64?
+    private(set) var savedDeckValues: [OptionField: Double]?
     private var values: [Int64: DeckOptionsPagePreset]
     private var deck: [OptionField: Double] = [:]
     private var selected: Int64
@@ -1305,6 +1430,7 @@ final class FakePageSession: DeckOptionsPageSession {
         if let gate = core.saveGate { await gate.hold() }
         let generation = try core.saveResult.get()
         savedPresets = values.values.sorted { $0.id < $1.id }; savedSelection = selected
+        savedDeckValues = deck
         return generation
     }
     func cancel() async {}
