@@ -370,7 +370,7 @@ fn ruby(text:&str,filter:&str,work:&mut Budget)->Attempt<String> {
     work.append(&mut out,&text[at..])?;Ok(out)
 }
 
-struct Cloze {active:bool,has_active:bool,content:String,hint:Option<String>,entries:Vec<String>}
+struct Cloze {active:bool,has_active:bool,content:String,hint:Option<String>,in_hint_for_current_run:bool,entries:Vec<String>}
 fn cloze(text:&str,ordinal:u16,answer:bool,work:&mut Budget,warnings:&mut Warnings)->Attempt<String> {
     cloze_expansion(text,ordinal,answer,false,work,warnings)
 }
@@ -397,7 +397,10 @@ fn cloze_expansion(text:&str,ordinal:u16,answer:bool,typing:bool,work:&mut Budge
             let end=text[at+4..].find("-->").map_or(text.len(),|n|at+4+n+3);
             if !image_occlusion {
                 cloze_text(&text[literal..at],&mut frames,&mut out,work)?;
-                if let Some(frame)=frames.last_mut() {work.append(frame.hint.as_mut().unwrap_or(&mut frame.content),&text[at..end])?;}
+                if let Some(frame)=frames.last_mut() {
+                    let target=if frame.in_hint_for_current_run {frame.hint.as_mut().expect("current run hint")} else {&mut frame.content};
+                    work.append(target,&text[at..end])?;
+                }
                 else {work.append(&mut out,&text[at..end])?;}
             }
             at=end;literal=end;continue;
@@ -419,7 +422,9 @@ fn cloze_expansion(text:&str,ordinal:u16,answer:bool,typing:bool,work:&mut Budge
         if !image_occlusion {cloze_text(&text[literal..at],&mut frames,&mut out,work)?;}
         if let Some((end,active))=opening {
             if frames.len()==10 {return Err(());}
-            frames.push(Cloze {active,has_active:active,content:String::new(),hint:None,entries:Vec::new()});at=end;
+            // A child ends the parent's text run; comments do not.
+            if let Some(parent)=frames.last_mut() {parent.in_hint_for_current_run=false;}
+            frames.push(Cloze {active,has_active:active,content:String::new(),hint:None,in_hint_for_current_run:false,entries:Vec::new()});at=end;
         } else {
             if let Some(mut frame)=frames.pop() {
                 let mut value=String::new();
@@ -469,9 +474,10 @@ fn cloze_expansion(text:&str,ordinal:u16,answer:bool,typing:bool,work:&mut Budge
 }
 fn cloze_text(text:&str,frames:&mut [Cloze],out:&mut String,work:&mut Budget)->Attempt<()> {
     if let Some(frame)=frames.last_mut() {
-        if let Some(hint)=frame.hint.as_mut() {work.append(hint,text)?;}
+        if frame.in_hint_for_current_run {work.append(frame.hint.as_mut().expect("current run hint"),text)?;}
         else if let Some((body,hint))=text.split_once("::") {
             work.append(&mut frame.content,body)?;frame.hint=Some(work.copy(hint)?);
+            frame.in_hint_for_current_run=true;
         } else {work.append(&mut frame.content,text)?;}
     } else {work.append(out,text)?;}
     Ok(())
@@ -659,6 +665,27 @@ mod tests {
             assert_eq!(cloze(text,0,true,&mut Budget::default(),&mut warnings).unwrap(),"<span class=\"cloze\">answer</span>");
             assert_eq!(cloze_expansion(text,0,true,true,&mut Budget::default(),&mut warnings).unwrap(),"answer");
             assert!(warnings.codes.is_empty());
+        }
+    }
+
+    #[test]
+    fn nested_clozes_end_hint_runs_and_later_runs_can_replace_hints() {
+        for (text,hint,suffix,typed) in [
+            ("{{c1::x::h{{c2::y}}z}}","h","z","xyz"),
+            ("{{c1::x::h1 {{c2::y}} z::h2}}","h2"," z","xy z"),
+            ("{{c1::x::h{{c2::y}}<!--::{{c3::image-occlusion:x}}-->z}}","h","<!--::{{c3::image-occlusion:x}}-->z","xyz"),
+            ("{{c1::x::h1 {{c2::y}} z::h2<!--::{{c3::image-occlusion:x}}-->tail::end}}","h2<!--::{{c3::image-occlusion:x}}-->tail::end"," z","xy z"),
+        ] {
+            let mut warnings=Warnings::default();
+            assert_eq!(cloze(text,0,false,&mut Budget::default(),&mut warnings).unwrap(),format!("<span class=\"cloze\">[{hint}]</span>"));
+            assert_eq!(cloze(text,0,true,&mut Budget::default(),&mut warnings).unwrap(),format!("<span class=\"cloze\">x<span class=\"cloze-inactive\">y</span>{suffix}</span>"));
+            assert!(warnings.codes.is_empty());
+            let map=BTreeMap::from([("F".into(),text.into())]);
+            for template in ["{{type:cloze:F}}","{{type-cloze:F}}"] {
+                let mut warnings=Warnings::default();
+                assert_eq!(side(template,&map,0,true,"",&mut Budget::default(),&mut warnings).unwrap(),typed);
+                assert_eq!(warnings.codes,vec!["type_answer_static"]);
+            }
         }
     }
 

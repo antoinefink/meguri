@@ -469,7 +469,9 @@ impl Timing {
     pub(super) fn effective_queue_sql(&self) -> String {
         if !self.burials_expired() {return "c.queue".into();}
         let due=super::card_search::CURRENT_DUE;
-        format!("(CASE WHEN c.queue=-2 OR (c.queue=-3 AND typeof(c.mod)='integer' AND c.mod<{}) THEN CASE c.type WHEN 0 THEN 0 WHEN 2 THEN 2 ELSE CASE WHEN {due}>1000000000 THEN 1 ELSE 3 END END ELSE c.queue END)",self.start)
+        // cards() narrows integer queue/type values to their low byte. Keep
+        // ordinary queues stored, and never let SQLite coerce other types.
+        format!("(CASE WHEN typeof(c.queue)='integer' AND typeof(c.type)='integer' AND ((c.queue & 255)=254 OR ((c.queue & 255)=253 AND typeof(c.mod)='integer' AND c.mod<{})) THEN CASE (c.type & 255) WHEN 0 THEN 0 WHEN 2 THEN 2 ELSE CASE WHEN {due}>1000000000 THEN 1 ELSE 3 END END ELSE c.queue END)",self.start)
     }
     pub(super) fn burial_value(&self) -> Value {
         json!({"basis":"read_only_effective_queue","last_unburied":self.last_unburied,
@@ -1119,15 +1121,59 @@ mod tests {
     }
 
     #[test]
+    #[cfg(meguri_native_server)]
+    fn effective_queue_sql_matches_rust_for_synthetic_stored_values() {
+        use rusqlite::types::Value as Stored;
+        let c=fixture();
+        let mut timing=Timing::read(&c,NOW).unwrap();
+        for marker in [0,timing.today,timing.today+8] {
+            timing.last_unburied=marker;
+            let sql=format!("SELECT {} FROM (SELECT ?1 AS type,?2 AS queue,?3 AS due,?4 AS mod) c",timing.effective_queue_sql());
+            let mut query=c.prepare(&sql).unwrap();
+            for kind in [0,1,2,3,256,257,258,259] {
+                for queue in [-3,-2,-1,0,1,2,3,4,253,254,255,256,-259,-258] {
+                    for due in [30,1_000_000_000,1_000_000_001] {
+                        for modified in [Stored::Integer(timing.start-1),Stored::Integer(timing.start),
+                            Stored::Integer(timing.start+1),Stored::Real((timing.start-1) as f64),
+                            Stored::Text((timing.start-1).to_string()),Stored::Blob(b"0".to_vec()),Stored::Null] {
+                            let mtime=match &modified {Stored::Integer(n)=>Some(*n),_=>None};
+                            let expected=timing.effective_queue(i64::from(kind as u8),i64::from(queue as i8),due,mtime);
+                            let actual:i64=query.query_row(params![kind,queue,due,modified],|r|r.get(0)).unwrap();
+                            assert_eq!(i64::from(actual as i8),expected,"marker={marker}, type={kind}, queue={queue}, due={due}, mod={modified:?}");
+                            if expected==i64::from(queue as i8) {assert_eq!(actual,queue);}
+                        }
+                    }
+                }
+            }
+            // Affinity-free synthetic columns retain non-integer storage so
+            // coercion cannot disguise a malformed queue or type as a burial.
+            for invalid in [Stored::Real(-2.0),Stored::Text("-2".into()),Stored::Blob(b"-2".to_vec()),Stored::Null] {
+                let actual:Stored=query.query_row(params![2,invalid,30,timing.start-1],|r|r.get(0)).unwrap();
+                assert_eq!(actual,invalid);
+            }
+            for invalid in [Stored::Real(0.0),Stored::Text("0".into()),Stored::Blob(b"0".to_vec()),Stored::Null] {
+                for queue in [-3,-2,253,254] {
+                    let actual:i64=query.query_row(params![invalid,queue,30,timing.start-1],|r|r.get(0)).unwrap();
+                    assert_eq!(actual,queue);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn oversized_timing_blobs_refuse_exact_summaries_instead_of_defaulting() {
-        for (key,value) in [("rollover","23"),("creationOffset","-60"),("localOffset","-60"),("lastUnburied","-60")] {
+        for (key,value) in [("rollover","23"),("creationOffset","-60"),("localOffset","-60"),("lastUnburied","29")] {
             let c=fixture();
             let mut bytes=value.as_bytes().to_vec();
             bytes.resize(MAX_TIMING_CONFIG_BYTES,b' ');
             c.execute("INSERT OR REPLACE INTO config VALUES(?1,0,0,?2)",params![key,bytes]).unwrap();
             let timing=Timing::read(&c,NOW).unwrap();
-            if key=="rollover" {assert_eq!(timing.rollover,23);}
-            else {assert_eq!(config(&c,key).unwrap(),Some(json!(-60)));}
+            match key {
+                "rollover"=>assert_eq!(timing.rollover,23),
+                "localOffset"=>assert_eq!(timing.local,Some(-60)),
+                "lastUnburied"=>assert_eq!(timing.last_unburied,29),
+                _=>assert_eq!(config(&c,key).unwrap(),Some(json!(-60))),
+            }
             for name in ["get_collection_stats","get_study_activity","get_due_forecast"] {
                 assert!(run(&c,name,json!({})).is_object());
             }
