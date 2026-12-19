@@ -674,6 +674,9 @@ selection_id
 freeze_selection
 allow_review
 allow_media
+permission_version
+management
+preview_media
 allow_backups
 set_card_flags
 set_card_state
