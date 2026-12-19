@@ -1684,7 +1684,7 @@ PUBLIC_ARTIFACTS = {
         "a01af9db078838ac36d43cf71ee18341ab343c898a2d2c7680304225a6976201",
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     "specs/servers/meguri-collection-mcp.md":
-        "aebcf200ef545428df4ac3be1f060eae06d334ab31ea54c280dff534f1b35752",
+        "4d256ca137c87af486295cc40bfcc8e282879f6e7e15c9aee0d994e886cb5120",
     "docs/plans/2026-11-22-1323-feat-mcp-note-attachments-plan.md":
         "81191321d7af0a18c682b5bff490ea26beea3ccfa4ce1ad28b53f38dcc5f1adb",
     "specs/conformance/meguri-sync-server.md":
