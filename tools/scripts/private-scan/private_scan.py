@@ -1168,13 +1168,15 @@ PUBLIC_ARTIFACTS = {
     'app/MeguriUITests/MacBrowseInspectorTests.swift':
         '32531d26962bb2df7aad37300f99f673d25278244ff1b426c5fc92afdbe547ab',
     'app/Packages/MeguriKit/Sources/CardRendering/Audio/AudioSessionCoordinator.swift':
-        '2609f9fde767c011219bba509519fd667f167a6f3937ce865095b64795acd2a3',
+        '9003fe4d8a33822e5f65703ba53827fd5ac749ae2a2d20992e16b16304f708d1',
     'app/Packages/MeguriKit/Tests/CardRenderingTests/AudioContinuityTests.swift':
         '836c8128dd2bd184b1a41329cf2920e59ef5cf000736d2ed561fbd3fd84bc1b7',
+    'app/Packages/MeguriKit/Tests/CardRenderingTests/MacAudioOutputMonitorTests.swift':
+        '9268c58b6c9dcb8e45c8f6d2c1e20ea4d3219211ccad29d79615ad0805fc8b43',
     'app/Packages/MeguriKit/Tests/CardRenderingTests/CardAudioControllerTests.swift':
         '5c88bf3b94b11c8a7dcea45903bb551d5db4826f9f6f8e59c5fbe6f00a8edcd9',
     'specs/render/audio-playback.md':
-        '11eda11c77a802d0951393f3a2c5b3f96a5fd1187284a2157c8b54539f579311',
+        'ccacc721a79201dd856f5bdf5886793ab7a929796d830ad3c40fde88fc9c4f25',
     'docs/process/review-log/2026-11/25/meguri-sync-collection-backups-20261125.md':
         '7c0b0a10b44ae639c53a312462f26a50cd71368853473614c4745431e949ba56',
     'server/src/accounts/backups.rs':
