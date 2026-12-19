@@ -17,6 +17,8 @@ HTTP tests use both protocol versions and access levels. Unit tests cover old co
 - Browser 20261219T121742Z-86053 passed 131 tests including keyboard, zoom, reflow, generated OAuth responses, preview media and live server flows. Inspected synthetic desktop and narrow screenshots. Hosted ChatGPT authorization and rendering were not exercised.
 - See the PR for full Linux and similarity checks. The inherited full verification gate remains failed.
 
+PR 359 review removed an ordinary word from the similarity vocabulary. Worker formatting 20261219T123117Z-90066 and check 20261219T123119Z-90415 passed. Worker test 20261219T123124Z-89732 passed 317 with one ignored. Antigravity reviewed both updated files again.
+
 ## Public file decisions
 
 Antigravity reviewed the complete changed server files, specifications and session records, including paths, comments, fixtures and literals. All are PUBLIC. Only exact reviewed whole-file digests are admitted. SHA-256 values follow repository path order for those files.
@@ -27,7 +29,7 @@ fc205fadc3377245193b704f24b67f9086eaa3c0fb199ee61a015b1408fbb7fe
 1cbc2a576831f98f069fe9069eab3cb7fca711bddcdd0007737cd7ec7d4789a2
 61fd2862190c0bf8db4377bdf90a135e6f5185dadf10522b834654076bccec4e
 4fd46d6e77de15b893a8a87c916ec62b3461fab3d206580f53868a70aed41f06
-6058a37810f06c247395d7d64dec37edfa5086cee7477ec46f8572cc456b2504
+48c48c32f8da3c368060ee9ed3f25f4be902d1ab0ba32a4ff56c642166651fd7
 63ddc77bea17486dd7480e575099b94a80dcaa7500b67d470b341d0402e07341
 552cbc3469fd54b51f80ad14a075ff7747a8bac6347435b1d56c530c1487bae6
 31ae7c223ee2bffe9f9908bd4d1a44319ff7385997f6c42678cfdc865386de66
@@ -51,7 +53,7 @@ b36bbc01738e0f1013e1194253d4505d8716427878801ec524d65a477fd9a009
 1494f97c7a01c0af6fb40653282364bd978d886af38f7e36bab76be7990affc2
 7e2f3d46558346ac0d56be2b2151414f9641e7cf8e0133ee2ccecf0d1ff18b09
 c742fefef3790c81229d983931a926b25acbcb795c8810e2f26db87199eb8918
-c50e6bc5769a2ef7be121b02325fdb3aee0ac786de451a766afaa0999119c272
+67e08db2ce6a76edb8bff3626a5b5d5b0e75b805382efbb2768bc147e27ddeb2
 083cc1ba187c743d095c2cb4ef667431f2e30d42ea1b99a462ec6df3d5608826
 4d0592b2e5cd61e7998eca0157115562ff7130021b478c70b18c92e331a974a7
 ```

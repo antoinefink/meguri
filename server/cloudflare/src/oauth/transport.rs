@@ -661,7 +661,9 @@ mod management_tests {
             .unwrap()
             .unwrap();
         assert_eq!(r.status, 403);
-        assert!(r.headers["www-authenticate"].contains("scope=\"collection:read collection:write\""));
+        assert!(
+            r.headers["www-authenticate"].contains("scope=\"collection:read collection:write\"")
+        );
         assert!(r.headers["www-authenticate"].contains("insufficient_scope"));
         assert!(
             scope_denial(&req, &a, &dispatch, Access::Write)
