@@ -27,6 +27,9 @@ const MAX_FILTERED_DECKS: usize = 11; // target plus at most ten new ancestors
 const MAX_FILTERED_WORK_ROWS: usize = 50_000;
 const MAX_FILTERED_WORK_BYTES: usize = 32 * 1024 * 1024;
 const FILTERED_SAMPLE: usize = 32;
+// Leave room for journal::Plan's preview fields (and the apply receipt) around
+// effects, including revision/plan handles and optional recovery metadata.
+const FILTERED_ENVELOPE_BYTES: usize = 4096;
 
 struct Stamps { usn: i32, seconds: i64, now: i64 }
 impl Stamps {
@@ -124,7 +127,18 @@ pub(super) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
     let many = json!({"type":"array","items":id,"minItems":1,"maxItems":MAX_TARGETS,"uniqueItems":true});
     let name = json!({"type":"string","maxLength":MAX_NAME});
     let mut filtered_schema=schema(json!({"deck_id":id,"mode":{"type":"string","enum":["empty","create","rebuild"]},"name":name,"search":{"type":"string","maxLength":4096},"limit":{"type":"integer","minimum":1,"maximum":MAX_FILTERED_SELECTED},"order":{"type":"integer","minimum":0,"maximum":10},"reschedule":{"type":"boolean"},"allow_empty":{"type":"boolean"}}), &["mode"]);
-    filtered_schema["oneOf"]=json!([{"required":["deck_id"],"properties":{"mode":{"enum":["empty","rebuild"]}}},{"required":["name","search"],"properties":{"mode":{"const":"create"}}}]);
+    let mut branches = Vec::new();
+    for (mode, required) in [("empty",vec!["mode","deck_id"]),("create",vec!["mode","name","search"]),("rebuild",vec!["mode","deck_id"])] {
+        let mut properties = filtered_schema["properties"].clone();
+        properties.as_object_mut().unwrap().retain(|key,_| match mode {
+            "empty" => matches!(key.as_str(),"mode"|"deck_id"),
+            "create" => key != "deck_id",
+            _ => true,
+        });
+        properties["mode"] = json!({"type":"string","const":mode});
+        branches.push(schema(properties,&required));
+    }
+    filtered_schema["oneOf"] = json!(branches);
     vec![
         ("create_deck", "Create a normal deck and missing ancestors, or return the existing deck. At most 1000 affected objects; returns IDs, exact counts, losses and readback. Uses management preview/apply and frozen collection revision.", schema(json!({"name":name}), &["name"])),
         ("update_deck", "Rename a deck and descendants or edit a normal deck description. Preserve unknown data. At most 1000 affected objects; returns IDs, exact counts, losses and readback. Requires management preview/apply.", schema(json!({"deck_id":id,"name":name,"description":{"type":"string","maxLength":65536},"markdown_description":{"type":"boolean"}}), &["deck_id"])),
@@ -243,12 +257,13 @@ impl Effects {
             decks.push(value);
         }
         let mut cards = Vec::new();
+        let result_limit = if self.filtered.is_some() {super::MAX_RESULT_BYTES-FILTERED_ENVELOPE_BYTES} else {super::MAX_RESULT_BYTES};
         let mut sampled = self.filtered.is_some() && (force_sample || card_ids.len() > MAX_AFFECTED);
         if !sampled {
             for id in card_ids.difference(&self.deleted_cards) {
                 let value = cards::load(c,*id)?.readback();
                 bytes += super::size(&value)?;
-                if self.filtered.is_some() && bytes > super::MAX_RESULT_BYTES {
+                if self.filtered.is_some() && bytes > result_limit {
                     sampled = true;
                     break;
                 }
@@ -281,8 +296,9 @@ impl Effects {
                 "affected_card_count":self.card_ids.len(),"affected_cards_sha256":identity_digest(&self.card_ids),
                 "sampled":sampled,"card_sample_limit":FILTERED_SAMPLE});
         }
-        // Preserve complete small readbacks whenever the complete envelope fits.
-        if self.filtered.is_some() && !sampled && super::size(&result)? > super::MAX_RESULT_BYTES {
+        // Preserve complete small readbacks only when the outer journal
+        // preview and receipt will also fit the public result budget.
+        if self.filtered.is_some() && !sampled && super::size(&result)? > result_limit {
             return self.result_mode(c,true);
         }
         Ok(result)

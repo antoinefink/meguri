@@ -484,13 +484,7 @@ impl Backend {
             a.recheck(&guard)?;
             // Promotion and reclamation serialize in the safety DB. No journal
             // intent or collection commit may precede durable full retention.
-            if plan.destructive() {
-                let safety=plan.safety.as_mut().ok_or_else(conflict)?;
-                let required=crate::accounts::now().checked_add(super::safety::RETENTION_SECONDS).ok_or_else(conflict)?;
-                safety.expires=a.retain_safety(&safety.point_id)?;
-                if safety.expires<required {return Err(conflict());}
-            }
-            if plan.expires<=crate::accounts::now() {return Err(conflict());}
+            promote_safety(&mut plan,a,crate::accounts::now)?;
             // Validate execution and live authority before making an intent
             // durable. Only receipt serialization and COMMIT remain afterwards.
             // A no-op has no distinguishable commit image; keep it terminal-only.
@@ -537,6 +531,21 @@ impl Backend {
         }
     }
 }
+// Expiry is decided after replay and live authority, immediately before any
+// durable promotion. Crossing the deadline during retention does not abandon a
+// promoted recovery point or turn an admitted apply into an expired refusal.
+fn promote_safety(plan:&mut journal::Plan,a:&impl Authority,now:impl FnOnce()->i64)->Result<()> {
+    let stamp=now();
+    if plan.expires<=stamp {return Err(conflict());}
+    if plan.destructive() {
+        let safety=plan.safety.as_mut().ok_or_else(conflict)?;
+        let required=stamp.checked_add(super::safety::RETENTION_SECONDS).ok_or_else(conflict)?;
+        safety.expires=a.retain_safety(&safety.point_id)?;
+        if safety.expires<required {return Err(conflict());}
+    }
+    Ok(())
+}
+
 pub(crate) fn reconcile(backend:&Backend,c:&Connection,journal:&journal::Journal,op:&mut journal::Operation)->Result<()> {
     if op.status!="prepared" {return Ok(());}
     // Historical prepared no-ops cannot prove whether final authority passed.

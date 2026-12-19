@@ -13,34 +13,50 @@ const MAX_TOKENS:usize=128;
 #[derive(Clone,Debug,PartialEq)]
 enum Token {Word(String),Literal(String),And,Or,Not,Open,Close}
 fn lex(s:&str)->Result<Vec<Token>> {
+    fn escape(chars:&mut std::iter::Peekable<std::str::Chars<'_>>,word:&mut String)->Result<()> {
+        let escaped=chars.next().ok_or_else(invalid)?;
+        if matches!(escaped,'*'|'_'|'\\'|':') {word.push('\\');}
+        word.push(escaped);Ok(())
+    }
+    fn quoted(chars:&mut std::iter::Peekable<std::str::Chars<'_>>,word:&mut String)->Result<()> {
+        chars.next();let start=word.len();
+        while let Some(c)=chars.next() {
+            match c {
+                '"'=>return if word.len()>start {Ok(())}else{Err(invalid())},
+                '\\'=>escape(chars,word)?,
+                _=>word.push(if c.is_whitespace() {' '}else{c}),
+            }
+        }Err(invalid())
+    }
     if s.len()>MAX_EXPRESSION {return Err(invalid());}
     let mut chars=s.chars().peekable();let mut out=vec![];
-    while let Some(c)=chars.next() {
-        if c.is_whitespace() {continue;}
+    while let Some(&c)=chars.peek() {
+        if c.is_whitespace() {chars.next();continue;}
         match c {
-            '('=>out.push(Token::Open),')'=>out.push(Token::Close),'-'=>out.push(Token::Not),
+            '('|')'|'-'=> {chars.next();out.push(match c {'('=>Token::Open,')'=>Token::Close,_=>Token::Not});}
             _=> {
-                let mut word=String::new();let mut quoted=false;let mut literal=false;let mut quote=None;
-                let mut current=Some(c);
-                loop {
-                    let Some(c)=current.take().or_else(||chars.next()) else {break;};
-                    if c=='\\' {
-                        let escaped=chars.next().ok_or_else(invalid)?;
-                        if matches!(escaped,'*'|'_'|'\\'|':') {word.push('\\');}
-                        word.push(escaped);
-                    } else if let Some(q)=quote {
-                        if c==q {quote=None;if chars.peek()==Some(&':') {literal=false;}} else {word.push(c);}
-                    } else if c=='"' {literal=word.is_empty();quoted=true;quote=Some(c);}
-                    else if c.is_whitespace() || matches!(c,'('|')') {
-                        // Delimiters after a word belong to the next token.
-                        current=Some(c);break;
-                    } else {word.push(c);}
-                    if chars.peek().is_none() {break;}
+                let mut word=String::new();let mut has_quote=false;
+                if c=='"' {
+                    quoted(&mut chars,&mut word)?;has_quote=true;
+                    // Retain quoted keys as well as fully quoted key:value terms.
+                    if chars.peek()!=Some(&':') {out.push(Token::Literal(word));if out.len()>MAX_TOKENS {return Err(invalid());}continue;}
                 }
-                if quote.is_some() || word.is_empty() {return Err(invalid());}
-                out.push(if literal {Token::Literal(word)}else if !quoted && word.eq_ignore_ascii_case("or") {Token::Or}
-                    else if !quoted && word.eq_ignore_ascii_case("and") {Token::And}else{Token::Word(word)});
-                if let Some(c)=current {if c=='(' {out.push(Token::Open);}else if c==')' {out.push(Token::Close);}}
+                while let Some(&c)=chars.peek() {
+                    if c.is_whitespace() || matches!(c,'('|')') {break;}
+                    if c=='"' {
+                        // Only key:"value" extends an unquoted term. Every
+                        // other quote starts the next implicit-AND item (G3).
+                        if split_key(&word).is_some_and(|(key,value)|!key.is_empty() && value.is_empty()) {
+                            quoted(&mut chars,&mut word)?;has_quote=true;
+                        }
+                        break;
+                    }
+                    chars.next();
+                    if c=='\\' {escape(&mut chars,&mut word)?;}else{word.push(c);}
+                }
+                if word.is_empty() {return Err(invalid());}
+                out.push(if !has_quote && word.eq_ignore_ascii_case("or") {Token::Or}
+                    else if !has_quote && word.eq_ignore_ascii_case("and") {Token::And}else{Token::Word(word)});
             }
         }
         if out.len()>MAX_TOKENS {return Err(invalid());}
@@ -80,9 +96,9 @@ impl Compiler<'_> {
         if depth>16 {return Err(invalid());}
         let token=self.t.get(self.at).cloned().ok_or_else(invalid)?;self.at+=1;
         match token {
-            Token::Not=>Ok(format!("NOT coalesce(({}),0)",self.unary(depth+1)?)),
+            Token::Not=>Ok(format!("NOT ({})",self.unary(depth+1)?)),
             Token::Open=> {let s=self.expr(depth+1)?;if self.t.get(self.at)!=Some(&Token::Close) {return Err(invalid());}self.at+=1;Ok(format!("({s})"))},
-            Token::Literal(w)=> {let b=self.p.bind(pattern(&w,false)?);Ok(format!("mg_fields_pattern(n.flds,{b})"))},
+            Token::Literal(w)=>self.term(&w),
             Token::Word(w)=>self.term(&w),_=>Err(invalid()),
         }
     }
@@ -115,8 +131,8 @@ impl Compiler<'_> {
             "tag"=> {
                 let value=value.nfc().collect::<String>();
                 if value.is_empty() {return Err(invalid());}
-                if value.eq_ignore_ascii_case("none") {return Ok("NOT coalesce(mg_has_tags(n.tags),0)".into());}
-                if value=="*" {return Ok("mg_has_tags(n.tags)".into());}
+                if value=="none" {return Ok("mg_empty_tags(n.tags)".into());}
+                if value=="*" {return Ok("1".into());}
                 if value.starts_with("re:") || value.starts_with("nc:") {return Err(invalid());}
                 if value.contains(' ') {return Ok("0".into());}
                 let mut pattern=String::new();let mut chars=value.chars();
@@ -142,8 +158,7 @@ impl Compiler<'_> {
             "is"=>match value {
                 "due"=> {
                     let day=self.p.bind(i64::from(self.timing.today));let now=self.p.bind(self.timing.now.saturating_add(i64::from(self.learn_ahead)));
-                    let due=home_due_sql();let seconds=due_seconds_sql();
-                    Ok(format!("(c.type!=0 AND c.queue IN (1,2,3,4) AND (({seconds} AND {due}<={now}) OR (NOT {seconds} AND {due}<={day})))"))
+                    Ok(format!("((c.queue IN (2,3) AND c.due<={day}) OR (c.queue IN (1,4) AND c.due<={now}))"))
                 },
                 "learn"=>Ok("c.type IN (1,3)".into()),"new"=>Ok("c.type=0".into()),"review"=>Ok("c.type IN (2,3)".into()),
                 "suspended"=>Ok("c.queue=-1".into()),"buried"=>Ok("c.queue IN (-2,-3)".into()),"buried-sibling"=>Ok("c.queue=-2".into()),"buried-manually"=>Ok("c.queue=-3".into()),_=>Err(invalid()),
@@ -156,22 +171,31 @@ impl Compiler<'_> {
                     "ivl"|"reps"|"lapses"=> {let n=number.parse::<u32>().map_err(|_|invalid())?;let b=self.p.bind(i64::from(n));let col=if property=="ivl" {INTERVAL.to_owned()}else{format!("c.{property}")};format!("{col}{op}{b}")},
                     "due"=> {
                         let n=number.parse::<i32>().map_err(|_|invalid())?;
-                        let day=self.p.bind(i64::from(self.timing.today)+i64::from(n));
+                        let day=self.p.bind(i64::from((self.timing.today as i32).wrapping_add(n)));
                         let next=self.p.bind(self.timing.next);let operand=self.p.bind(i64::from(n));
-                        let due=home_due_sql();let seconds=due_seconds_sql();
-                        format!("(c.type!=0 AND c.queue IN (1,2,3,4) AND ((NOT {seconds} AND {due}{op}{day}) OR ({seconds} AND mg_day_offset({due},{next}){op}{operand})))")
+                        let due=home_due_sql();
+                        format!("((c.queue IN (2,3) AND {due}{op}{day}) OR (c.queue IN (1,4) AND (({due}-{next})/86400){op}{operand}))")
                     }
                     "s"|"d"|"r"=> {
                         let mut n=number.parse::<f32>().map_err(|_|invalid())?;if property=="d" {n=n*9.0+1.0;}
                         if !n.is_finite() {return Err(invalid());}
-                        // P6: compare the decimal f32 operand, not its widened
-                        // binary32 representation. Bind the decimal's f64 value.
-                        let b=self.p.bind(n.to_string().parse::<f64>().map_err(|_|invalid())?);
+                        // P6: SQLite reads the finite f32's decimal SQL literal.
+                        let b=n.to_string();
                         if property=="r" {let today=self.p.bind(i64::from(self.timing.today));let now=self.p.bind(self.timing.now);let due=home_due_sql();format!("c.type!=0 AND mg_retrievability(c.data,{due},{INTERVAL},{today},{now}){op}{b}")}
                         else {format!("mg_memory(c.data,'{property}'){op}{b}")}
                     }
                     _=>return Err(invalid()),
                 };Ok(sql)
+            }
+            key if key=="added"=> {
+                let cutoff=self.p.bind(history_cutoff(value,self.timing)?);
+                Ok(format!("c.id>{cutoff}"))
+            }
+            key if key=="rated"=> {
+                let history=RatedHistory::parse(value,self.timing)?;
+                let cutoff=self.p.bind(history.cutoff);
+                let ease=history.button.map_or_else(||"r.ease>0".into(),|button|format!("r.ease={}",self.p.bind(i64::from(button))));
+                Ok(format!("EXISTS(SELECT 1 FROM revlog r INDEXED BY ix_revlog_cid WHERE r.cid=c.id AND r.id>={cutoff} AND {ease})"))
             }
             // Deliberately refuse reserved unsupported operators. They cannot
             // turn into field searches and accidentally select wrong targets.
@@ -183,6 +207,39 @@ impl Compiler<'_> {
             }
         }
     }
+}
+// H2/H3/H5 share the collection rollover cutoff, including zero -> one.
+fn history_cutoff(value:&str,timing:&super::super::history::Timing)->Result<i64> {
+    let days=value.parse::<u32>().map_err(|_|invalid())?.max(1);
+    Ok((timing.next-i64::from(days)*86400).saturating_mul(1000))
+}
+#[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord)]
+pub(crate) struct RatedHistory {cutoff:i64,button:Option<u8>}
+impl RatedHistory {
+    fn parse(value:&str,timing:&super::super::history::Timing)->Result<Self> {
+        let (days,button)=value.split_once(':').map_or((value,None),|(days,button)|(days,Some(button)));
+        let cutoff=history_cutoff(days,timing)?;
+        let button=button.map(|b|b.parse::<u8>().ok().filter(|b|(1..=4).contains(b)).ok_or_else(invalid)).transpose()?;
+        Ok(Self {cutoff,button})
+    }
+    pub(crate) fn witness(&self,c:&Connection,card:i64)->Result<Option<i64>> {
+        // One indexed existence witness suffices even under NOT/OR. Never
+        // materialize the candidate's full history, or another card's rows.
+        let ease=if self.button.is_some() {"ease=?3"}else{"ease>0 AND ?3 IS NULL"};
+        c.query_row(&format!("SELECT id FROM revlog INDEXED BY ix_revlog_cid WHERE cid=?1 AND id>=?2 AND {ease} ORDER BY id DESC LIMIT 1"),
+            params![card,self.cutoff,self.button.map(i64::from)],|r|r.get(0)).optional().map_err(sql_error)
+    }
+}
+pub(crate) fn rated_predicates(search:&str,timing:&super::super::history::Timing)->Result<std::collections::BTreeSet<RatedHistory>> {
+    let mut predicates=std::collections::BTreeSet::new();
+    for token in lex(search)? {
+        if let Token::Word(word)|Token::Literal(word)=token {
+            if let Some((key,value))=split_key(&word) {
+                if key.eq_ignore_ascii_case("rated") {predicates.insert(RatedHistory::parse(value,timing)?);}
+            }
+        }
+    }
+    Ok(predicates)
 }
 fn comparison(s:&str)->Result<(&str,&str)> {
     for op in ["<=",">=","!=","=","<",">"] {if let Some(n)=s.strip_prefix(op) {if !n.is_empty() {return Ok((op,n));}}}Err(invalid())
@@ -244,20 +301,17 @@ fn observe(c:&Connection,ctx:&Context,args:&Value,backend:&Backend,name:&str)->R
 // Evaluate only bounded compact columns, never templates or old review rows.
 // A numeric sort is allowed to visit all matches, within the same hard budget.
 pub(crate) fn query(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args:&Value)->Result<Value> {
+    let _scope=SearchScope::new(true);
     let (timing,shape,offset)=observe(c,ctx,args,backend,name)?;
     let mut p=compile(c,args,&timing)?;
     if name=="count_cards" {
         return counts(backend,c,ctx,args,&p,&timing);
     }
-    // Count before adding sort-only bindings, so overflow diagnostics include
-    // the complete population and the count statement has exactly its inputs.
-    let matching=p.count(c)?;
-    if matching>MAX_MATCHES as u64 {return Err(Error::too_large(matching,MAX_MATCHES as u64,"rows"));}
     let order=if let Some(field)=args["numeric_sort_field"].as_str() {
         let b=p.bind(field.nfc().collect::<String>());let value=format!("(SELECT mg_number(n.flds,f.ord) FROM fields f WHERE f.ntid=n.mid AND f.name={b} COLLATE unicase LIMIT 1)");
         format!("{value} IS NULL,{value} {},c.id",if args["descending"]==true {"DESC"} else {"ASC"})
     } else {if args["descending"]==true {return Err(invalid());}"c.id".into()};
-    let ids=p.ids(c,0,MAX_MATCHES,&order)?;
+    let ids=matching_ids(c,&p,&order)?;
     if name=="search_cards_advanced" {
         let limit=args["limit"].as_u64().unwrap_or(200) as usize;
         if offset>ids.len() {return Err(invalid());}
@@ -277,16 +331,36 @@ pub(crate) fn query(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args:&
         result["collection_revision"]=json!(super::super::management::expected_revision(backend,c,ctx)?);Ok(result)
     }
 }
+// Select once, retaining bounded IDs while measuring the entire population.
+// Predicate callbacks and sort callbacks share the caller's input budget.
+fn matching_ids(c:&Connection,p:&Predicate,order:&str)->Result<Vec<i64>> {
+    let mut q=c.prepare(&format!("SELECT c.id {FROM} WHERE ({}) AND c.id>0 ORDER BY {order}",p.sql)).map_err(sql_error)?;
+    let mut rows=q.query(rusqlite::params_from_iter(&p.values)).map_err(sql_error)?;
+    let mut ids=Vec::new();let mut total=0u64;
+    while let Some(row)=rows.next().map_err(sql_error)? {
+        charge_input(8)?;
+        total=total.checked_add(1).ok_or_else(too_large)?;
+        if ids.len()<MAX_MATCHES {ids.push(row.get(0).map_err(sql_error)?);}
+    }
+    if total>MAX_MATCHES as u64 {return Err(Error::too_large(total,MAX_MATCHES as u64,"rows"));}
+    Ok(ids)
+}
 // One streaming statement supplies every grouping input. Counts never load
 // compact cards, memory state, fields or per-card dependencies.
 fn counts(backend:&Backend,c:&Connection,ctx:&Context,args:&Value,p:&Predicate,timing:&super::super::history::Timing)->Result<Value> {
     let group=args["group_by"].as_str().unwrap_or("deck");
     if !["deck","state","tag"].contains(&group) {return Err(invalid());}
-    let mut groups=BTreeMap::<String,u64>::new();let mut work=0usize;let mut total=0u64;
+    let mut groups=BTreeMap::<String,u64>::new();let mut total=0u64;
     let tags=if group=="tag" {format!("octet_length(n.tags),CASE WHEN octet_length(n.tags)<={MAX_RECORD_BYTES} THEN n.tags ELSE '' END")}else{"0,''".into()};
     let mut q=c.prepare(&format!("SELECT {HOME},c.type,c.queue,{tags} {FROM} WHERE {}",p.sql)).map_err(sql_error)?;
     let mut rows=q.query(rusqlite::params_from_iter(&p.values)).map_err(sql_error)?;
     while let Some(row)=rows.next().map_err(sql_error)? {
+        charge_input(24)?;
+        if group=="tag" {
+            let bytes=usize::try_from(row.get::<_,i64>(3).map_err(sql_error)?).map_err(|_|unsupported())?;
+            if bytes>MAX_RECORD_BYTES {return Err(Error::too_large(bytes as u64,MAX_RECORD_BYTES as u64,"bytes"));}
+            charge_input(bytes)?;
+        }
         total=total.checked_add(1).ok_or_else(too_large)?;
         // Finish counting to report the actual matching population on overflow.
         if total>MAX_MATCHES as u64 {continue;}
@@ -297,11 +371,6 @@ fn counts(backend:&Backend,c:&Connection,ctx:&Context,args:&Value,p:&Predicate,t
                 vec![(if queue==-1 {"suspended"}else if queue<0 {"buried"}else{match kind {0=>"new",1=>"learning",2=>"review",3=>"relearning",_=>return Err(unsupported())}}).to_owned()]
             }
             "tag"=> {
-                let bytes:i64=row.get(3).map_err(sql_error)?;
-                let bytes=usize::try_from(bytes).map_err(|_|unsupported())?;
-                if bytes>MAX_RECORD_BYTES {return Err(Error::too_large(bytes as u64,MAX_RECORD_BYTES as u64,"bytes"));}
-                work=work.checked_add(bytes).ok_or_else(too_large)?;
-                if work>128*1024*1024 {return Err(Error::too_large(work as u64,128*1024*1024,"bytes"));}
                 let tags:String=row.get(4).map_err(sql_error)?;let tags=read::tag_list(&tags);
                 if tags.is_empty() {vec![String::new()]}else{tags}
             }
@@ -336,7 +405,7 @@ impl CardRow {
         }
     }
     fn due_seconds(&self)->bool {
-        if self.queue==4 && self.odid!=0 {matches!(self.kind,1|3) && self.home_due()>1_000_000_000}
+        if self.odid!=0 || self.odue!=0 {matches!(self.kind,1|3) && self.home_due()>1_000_000_000}
         else {matches!(self.queue,1|4)}
     }
     fn state(&self)->&'static str {
@@ -354,6 +423,7 @@ fn read_card(c:&Connection,id:i64,want_fields:bool,work:&mut usize)->Result<Card
     let mut rows=q.query([id]).map_err(sql_error)?;let r=rows.next().map_err(sql_error)?.ok_or_else(unsupported)?;
     let bytes=usize::try_from(r.get::<_,i64>(12).map_err(sql_error)?).map_err(|_|unsupported())?;
     if bytes>MAX_OBJECT_BYTES {return Err(Error::too_large(bytes as u64,MAX_OBJECT_BYTES as u64,"bytes"));}
+    charge_input(bytes)?;
     *work=work.checked_add(bytes).ok_or_else(too_large)?;
     if *work>128*1024*1024 {return Err(Error::too_large(*work as u64,128*1024*1024,"bytes"));}
     let num=|n|r.get::<_,i64>(n).map_err(sql_error);
@@ -408,7 +478,11 @@ fn simulate(c:&Connection,ids:&[i64],args:&Value,t:&super::super::history::Timin
         }else{missing+=1;}
         while first<days {buckets[first].0+=1;events+=1;if events>2_000_000 {return Err(Error::too_large(events,2_000_000,"events"));}first=first.saturating_add(interval);}
     }
-    for bucket in &mut buckets {let introduced=new.min(new_per_day);new-=introduced;bucket.1=introduced;}
+    for bucket in &mut buckets {
+        let introduced=new.min(new_per_day);events+=introduced as u64;
+        if events>2_000_000 {return Err(Error::too_large(events,2_000_000,"events"));}
+        new-=introduced;bucket.1=introduced;
+    }
     let per_day=buckets.into_iter().enumerate().map(|(day,(reviews,new))|json!({"collection_day":i64::from(t.today)+day as i64,"reviews":reviews,"new":new,"total":reviews+new})).collect::<Vec<_>>();
     Ok(json!({"estimate":true,"matching_count":ids.len(),"desired_retention":retention,"excluded_suspended_or_buried":excluded,"missing_memory_fallback":missing,"overdue_cards_spread":overdue,"new_remaining":new,
         "assumptions":["server UTC collection day and rollover","successful recall at unchanged stability/difficulty/decay; no FSRS memory growth or lapses","no normal deck limits or sibling burying","new cards contribute one introduction; learning steps and future new-card reviews are not predicted","missing or unusable memory uses current interval, minimum one day","overdue cards spread in ascending card ID order"],"day_boundary":t.value(),"days":per_day}))

@@ -61,10 +61,29 @@ pub(crate) fn execute(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args
         }
     }
     let mut log_rows=0u64;let mut losses=Losses::default();let mut day=None;
+    // Empty searches still validate non-target input. Due-date actions run
+    // their executor below, including context-only remembered-text changes.
+    if targets.is_empty() {
+        match name {
+            "move_cards" => {
+                let id=input::id(args["deck_id"].as_str().ok_or_else(invalid)?)?;
+                let deck=super::super::read::deck(c,id)?.ok_or_else(||Error::new("not_found"))?;
+                if !matches!(&deck.kind.kind,meguri_model::proto::deck::DeckKind::Normal(_)) {return Err(invalid());}
+            },
+            "manage_tags" => {
+                let tags:Vec<String>=serde_json::from_value(args["tags"].clone()).map_err(|_|invalid())?;
+                input::tag_inputs(&tags)?;
+                if tags.iter().flat_map(|t|t.split([' ','\u{3000}'])).filter(|s|!s.is_empty()).count()>super::super::MAX_TAGS {return Err(invalid());}
+                if args["mode"]=="apply" {super::super::write::canonical_tags(c,&tags)?;}
+            },
+            _ => {},
+        }
+    }
     // Keep each existing executor's item and result budgets. Aggregate only
     // exact counters and bounded samples, never 900 full readback objects.
     let chunk=if name=="manage_tags" {10}else{20};
-    for (index,part) in targets.chunks(chunk).enumerate() {
+    let empty_due=(targets.is_empty() && name=="set_due_date").then_some(&[] as &[i64]);
+    for (index,part) in targets.chunks(chunk).chain(empty_due).enumerate() {
         if name=="manage_tags" {
             let mut notes=vec![];
             for id in part {
@@ -89,9 +108,6 @@ pub(crate) fn execute(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args
     }
     let mut result=json!({"changed":changed,"unchanged":unchanged,"selected_cards":ids.len(),"selected_targets":targets.len(),"sample":sample,"counts":counts,"review_log_rows":log_rows,
         "affected":{"sample":sample,"total":targets.len()},"readback":{},"sample_kind":if name=="manage_tags" {"note_id"}else{"card_id"},"selection_digest":tokens::shape(&ids)?,"target_digest":tokens::shape(&targets)?,"selection_revision":selection_revision,"losses":losses.value(),"readback_sample_only":true});
-    if name=="set_due_date" && day.is_none() {
-        day=Some(super::super::manual::selected_due_day(c,now.div_euclid(1000))?);
-    }
     if let Some(day)=day {result["day"]=day;}
     Ok(Some(result))
 }

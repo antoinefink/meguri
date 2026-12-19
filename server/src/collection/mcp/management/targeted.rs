@@ -50,6 +50,8 @@ fn rows(c:&Connection,name:&str,predicate:&str,values:&[images::Atom],bytes:&mut
 }
 fn capture(c:&Connection,name:&str,args:&Value,now:i64,frozen:Option<&[i64]>)->Result<Projection> {
     let mut cards=frozen.unwrap_or(&[]).iter().copied().collect::<BTreeSet<i64>>();let mut notes=BTreeSet::<i64>::new();let mut tags=BTreeSet::<String>::new();let mut writes_log=false;let mut history_cards=BTreeSet::<i64>::new();
+    let mut rated_cards=BTreeMap::<super::super::card_search::RatedHistory,BTreeSet<i64>>::new();
+    let mut selector_history=BTreeSet::new();
     for (name,args) in actions(name,args)? {
         if name=="set_due_date" {writes_log=true;}
         if name=="manage_filtered_deck" {
@@ -62,19 +64,30 @@ fn capture(c:&Connection,name:&str,args:&Value,now:i64,frozen:Option<&[i64]>)->R
             let ids=q.query_map([deck],|r|r.get::<_,i64>(0)).map_err(sql_error)?.collect::<rusqlite::Result<Vec<_>>>().map_err(sql_error)?;
             if ids.len()>STAGE_CARDS {return Err(Error::too_large(ids.len() as u64,STAGE_CARDS as u64,"rows"));}cards.extend(ids);
             if !empty {
-                let mut terms=if args["mode"]=="create" {vec![(args["search"].as_str().ok_or_else(invalid)?.to_owned(),1i64)]}
+                let mut terms=if args["mode"]=="create" {vec![(args["search"].as_str().ok_or_else(invalid)?.to_owned(),1i64,args["limit"].as_u64().unwrap_or(100))]}
                 else {
                     let d=super::super::read::deck(c,deck.ok_or_else(invalid)?)?.ok_or_else(||Error::new("not_found"))?;
                     let meguri_model::proto::deck::DeckKind::Filtered(ref f)=d.kind.kind else {return Err(invalid());};
-                    f.search_terms.iter().map(|t|(t.search.clone(),i64::from(t.order))).collect::<Vec<_>>()
+                    f.search_terms.iter().map(|t|(t.search.clone(),i64::from(t.order),u64::from(t.limit))).collect::<Vec<_>>()
                 };
                 if args.get("search").is_some() || args.get("limit").is_some() || args.get("order").is_some() {
                     if terms.len()!=1 {return Err(invalid());}
                     if let Some(search)=args["search"].as_str() {terms[0].0=search.into();}
                     if let Some(order)=args["order"].as_i64() {terms[0].1=order;}
+                    if let Some(limit)=args["limit"].as_u64() {terms[0].2=limit;}
                 }
                 let timing=super::super::history::Timing::read(c,now.div_euclid(1000))?;
-                for (search,order) in terms {
+                for (search,order,limit) in terms {
+                    // Disabled stored terms are not searches, even if their
+                    // retained expression or order is no longer valid.
+                    if limit==0 {continue;}
+                    let predicates=super::super::card_search::rated_predicates(&search,&timing)?;
+                    if !predicates.is_empty() {
+                        let mut q=c.prepare("SELECT id FROM cards WHERE (queue>=0 AND odid=0) OR did=?1 ORDER BY id LIMIT 50001").map_err(sql_error)?;
+                        let candidates=q.query_map([deck],|r|r.get::<_,i64>(0)).map_err(sql_error)?.collect::<rusqlite::Result<BTreeSet<_>>>().map_err(sql_error)?;
+                        if candidates.len()>STAGE_CARDS {return Err(Error::too_large(candidates.len() as u64,STAGE_CARDS as u64,"rows"));}
+                        for predicate in predicates {rated_cards.entry(predicate).or_default().extend(&candidates);}
+                    }
                     if order!=0 {continue;}
                     let mut p=super::super::card_search::compile(c,&json!({"search":search}),&timing)?;
                     p.sql=format!("({}) AND c.queue>=0 AND c.odid=0",p.sql);
@@ -89,6 +102,12 @@ fn capture(c:&Connection,name:&str,args:&Value,now:i64,frozen:Option<&[i64]>)->R
                         if prior.len()>STAGE_CARDS {return Err(Error::too_large(prior.len() as u64,STAGE_CARDS as u64,"rows"));}history_cards.extend(prior);
                     }
                 }
+            }
+        }
+        if name!="manage_filtered_deck" {
+            if let Some(search)=args["search"]["search"].as_str() {
+                let timing=super::super::history::Timing::read(c,now.div_euclid(1000))?;
+                selector_history.extend(super::super::card_search::rated_predicates(search,&timing)?);
             }
         }
         if frozen.is_none() && name!="manage_filtered_deck" {if let Some(search)=args.get("search") {cards.extend(super::super::card_search::selection(c,search,now.div_euclid(1000))?);}}
@@ -129,14 +148,21 @@ fn capture(c:&Connection,name:&str,args:&Value,now:i64,frozen:Option<&[i64]>)->R
     // Include only those indexed witnesses, not the entire registry.
     let mut actual=BTreeSet::new();
     for tag in tags {
-        for (sql,value) in [("SELECT tag FROM tags WHERE tag=?1 COLLATE unicase",tag.clone()),("SELECT tag FROM tags WHERE tag>=?1 COLLATE unicase ORDER BY tag COLLATE unicase LIMIT 1",format!("{tag}::"))] {
-            let name:Option<String>=c.query_row(sql,[value],|r|r.get(0)).optional().map_err(sql_error)?;
-            if let Some(name)=name {if name.len()>1024 {return Err(Error::too_large(name.len() as u64,1024,"bytes"));}actual.insert(name);}
+        for (sql,values) in [("SELECT octet_length(tag),CASE WHEN octet_length(tag)<=1024 THEN tag END FROM tags WHERE tag=?1 COLLATE unicase",vec![tag.clone()]),("SELECT octet_length(tag),CASE WHEN octet_length(tag)<=1024 THEN tag END FROM tags WHERE tag>=?1 COLLATE unicase AND tag<?2 COLLATE unicase ORDER BY tag COLLATE unicase LIMIT 1",vec![format!("{tag}::"),format!("{tag}:;")])] {
+            let row:Option<(i64,Option<String>)>=c.query_row(sql,rusqlite::params_from_iter(values),|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(sql_error)?;
+            if let Some((size,name))=row {actual.insert(name.ok_or_else(||Error::too_large(size as u64,1024,"bytes"))?);}
         }
     }
     tables.push(rows(c,"tags","tag IN (SELECT value FROM json_each(?1))",&[images::Atom::Text(serde_json::to_vec(&actual).map_err(|_|unsupported())?)],&mut bytes,&mut count)?);
-    if !history_cards.is_empty() {
+    // Selectors also re-evaluate over copied siblings during preparation.
+    // Preserve each predicate's truth for every projected card, not only the
+    // selected set (a missing witness would broaden a negated selector).
+    for predicate in selector_history {rated_cards.entry(predicate).or_default().extend(&cards);}
+    if !history_cards.is_empty() || !rated_cards.is_empty() {
         let mut ids=BTreeSet::<i64>::new();
+        for (predicate,candidates) in rated_cards {
+            for card in candidates {if let Some(id)=predicate.witness(c,card)? {ids.insert(id);}}
+        }
         let mut q=c.prepare("SELECT id FROM revlog INDEXED BY ix_revlog_cid WHERE cid=?1 ORDER BY id DESC LIMIT 1").map_err(sql_error)?;
         for card in &history_cards {if let Some(id)=q.query_row([card],|r|r.get(0)).optional().map_err(sql_error)? {ids.insert(id);}}
         tables.push(rows(c,"revlog","id IN (SELECT value FROM json_each(?1))",&[images::Atom::Text(serde_json::to_vec(&ids).map_err(|_|unsupported())?)],&mut bytes,&mut count)?);
@@ -191,7 +217,7 @@ pub(crate) fn check_plan(c:&Connection,plan:&journal::Plan)->Result<()> {
     if let Some(data)=plan.dependencies.strip_prefix(UNDO_PREFIX) {
         let undo:UndoWitness=serde_json::from_str(data).map_err(|_|conflict())?;
         if plan.action!="undo_operation" {return Err(conflict());}
-        return check_undo_witness(c,&undo.original,plan.undo.as_deref().ok_or_else(conflict)?);
+        return check_undo_witness(c,&undo.original,plan.undo.as_deref().ok_or_else(conflict)?).map_err(|e|if matches!(e.code,"not_found"|"result_too_large"|"unsupported_collection") {conflict()}else{e});
     }
     if let Some(data)=plan.dependencies.strip_prefix(PREFIX) {
         let witness:Witness=serde_json::from_str(data).map_err(|_|conflict())?;
@@ -276,8 +302,12 @@ pub(crate) fn stage_undo(source:&mut Connection,path:&Path,plan:&journal::Plan)-
     if !undo_eligible(plan) {return Err(unsupported());}
     let budget=SourceBudget::install(source)?;
     let witness:Witness=serde_json::from_str(plan.dependencies.strip_prefix(PREFIX).ok_or_else(conflict)?).map_err(|_|conflict())?;
-    check_undo(budget.c,plan)?;
-    let projection=capture(budget.c,&witness.action,&witness.args,witness.now,Some(&witness.cards))?;
+    let projection=(|| {
+        check_undo(budget.c,plan)?;
+        capture(budget.c,&witness.action,&witness.args,witness.now,Some(&witness.cards))
+    })();
+    if budget.stopped.load(std::sync::atomic::Ordering::Relaxed) {return Err(Error::new("result_too_large"));}
+    let projection=projection?;
     drop(budget);
     materialize(&projection,path)?;
     Ok(format!("{UNDO_PREFIX}{}",serde_json::to_string(&UndoWitness {original:witness}).map_err(|_|unsupported())?))

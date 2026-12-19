@@ -182,3 +182,15 @@ fn trusted_scratch_checks_memory_and_page_limits_and_classifies_full_inserts() {
     let error=scratch_sql_error(error);
     assert_eq!(error.code,"unsupported_collection");assert!(error.mcp_detail.is_some());
 }
+
+#[test]
+fn child_row_overflow_reports_the_table_count_and_cap() {
+    for (table,cap,columns) in [("fields",MAX_FIELDS,"10,n,'Generated '||n,X''"),
+        ("templates",MAX_TEMPLATES,"10,n,'Generated '||n,0,0,X''")] {
+        let c=source();
+        c.execute_batch(&format!("WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<{cap}) INSERT INTO {table} SELECT {columns} FROM ids")).unwrap();
+        let error=capture(&c,&json!({"note_type_id":"10","css":"generated"})).err().unwrap();
+        assert_eq!(error.code,"result_too_large");
+        assert_eq!(error.mcp_size,Some(((cap+1) as u64,cap as u64,"rows")),"{table}");
+    }
+}

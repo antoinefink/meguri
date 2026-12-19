@@ -72,13 +72,13 @@ fn registry_spelling(c: &Connection, name: &str, pending: &[String]) -> Result<O
         .optional().map_err(sql_error)?;
     if let Some(value)=stored { return value.map(Some).ok_or_else(too_large); }
     if let Some(tag)=pending.iter().find(|t|same(t,name)) { return Ok(Some(tag.clone())); }
-    // Probe one indexed lower bound per ancestor. Tree spelling comes from
+    // Probe one indexed descendant range per ancestor. Tree spelling comes from
     // the first descendant in the registry's collation, including staged tags.
     let parts:Vec<_>=name.split("::").collect();
     for n in (1..=parts.len()).rev() {
         let prefix=parts[..n].join("::");
         let mut candidates=Vec::new();
-        let row:Option<Option<String>>=c.query_row("SELECT CASE WHEN octet_length(tag)<=1024 THEN tag END FROM tags WHERE tag>=?1 COLLATE unicase ORDER BY tag COLLATE unicase LIMIT 1",[format!("{prefix}::")],|r|r.get(0)).optional().map_err(sql_error)?;
+        let row:Option<Option<String>>=c.query_row("SELECT CASE WHEN octet_length(tag)<=1024 THEN tag END FROM tags WHERE tag>=?1 COLLATE unicase AND tag<?2 COLLATE unicase ORDER BY tag COLLATE unicase LIMIT 1",[format!("{prefix}::"),format!("{prefix}:;")],|r|r.get(0)).optional().map_err(sql_error)?;
         if let Some(row)=row {
             let row=row.ok_or_else(too_large)?;
             if prefix_spelling(&row,&prefix).is_some() { candidates.push(row); }

@@ -39,7 +39,7 @@ fn expressions_numeric_fields_descendants_boolean_and_unsupported_admission() {
     assert_eq!(nested.ids(&c,0,1000,"c.id").unwrap(),(591..=600).collect::<Vec<_>>());
     let p=compile(&c,&json!({"search":"(cid:1 or cid:2) -is:suspended Front:*literal"}),&timing).unwrap();
     assert_eq!(p.ids(&c,0,1000,"c.id").unwrap(),vec![1,2]);
-    for search in ["rated:3","prop:unsupported=2","is:learning","is:NEW","(is:new","is:new OR","prop:r<inf"] {assert!(compile(&c,&json!({"search":search}),&timing).is_err(),"{search}");}
+    for search in ["resched:3","prop:unsupported=2","is:learning","is:NEW","(is:new","is:new OR","prop:r<inf"] {assert!(compile(&c,&json!({"search":search}),&timing).is_err(),"{search}");}
     c.execute("UPDATE notes SET flds='500oops'||char(31)||'text' WHERE id=600",[]).unwrap();
     let p=compile(&c,&json!({"search":"cid:600","numeric_fields":[{"field":"Frequency","operator":"<=","value":500}]}),&timing).unwrap();
     assert!(p.ids(&c,0,10,"c.id").unwrap().is_empty());
@@ -57,6 +57,18 @@ fn compact_numeric_pages_progress_beyond_255_and_stale_cursors_refuse() {
     assert_eq!(second["cards"][0]["card_id"],(1300-returned).to_string());
     c.execute_batch("UPDATE col SET mod=mod+1").unwrap();
     assert!(query(&b,&c,&ctx(),"search_cards_advanced",&next).is_err());
+}
+#[test]
+fn memory_properties_compare_decimal_f32_boundaries() {
+    let c=fixture(1);let t=super::super::super::history::Timing::read(&c,1897293600).unwrap();
+    c.execute("UPDATE cards SET data=?1",[r#"{"s":2.3,"d":3.7}"#]).unwrap();
+    for (property,operand,expected) in [("s","2.3",[false,true,false,true,false,true]),("d","0.3",[false,false,true,false,true,true])] {
+        for (op,expected) in ["=","<=",">=","<",">","!="].into_iter().zip(expected) {
+            let search=format!("prop:{property}{op}{operand}");
+            assert_eq!(compile(&c,&json!({"search":search}),&t).unwrap().ids(&c,0,10,"c.id").unwrap(),
+                if expected {vec![1]}else{vec![]},"{search}");
+        }
+    }
 }
 #[test]
 fn retrievability_vectors_keep_binary32_rounding_and_unknown_memory() {
@@ -144,29 +156,31 @@ fn overflow_reports_the_entire_population_for_search_count_and_selection() {
 }
 
 #[test]
-fn null_memory_predicates_have_true_complements() {
-    let c=fixture(3);let t=super::super::super::history::Timing::read(&c,1897293600).unwrap();
+fn memory_negation_preserves_unknowns_and_new_retrievability_is_false() {
+    let c=fixture(4);let t=super::super::super::history::Timing::read(&c,1897293600).unwrap();
     c.execute_batch("UPDATE cards SET type=2,queue=2; UPDATE cards SET data='{}' WHERE id=2;
-        UPDATE cards SET data='{\"s\":2.5}' WHERE id=3;").unwrap();
+        UPDATE cards SET data='{\"s\":2.5}' WHERE id=3;
+        UPDATE cards SET type=0,queue=0,data='{}' WHERE id=4;").unwrap();
     for (search,expected) in [
-        ("-prop:s>1",vec![2]),("-prop:d>0",vec![2,3]),("-prop:r>0",vec![2,3]),
-        ("-(prop:s>1 OR prop:r>0)",vec![2]),("--prop:r>0",vec![1]),
+        ("-prop:s>1",vec![]),("-prop:s>3",vec![1,3]),("-prop:d>0",vec![]),("-prop:r>0",vec![4]),
+        ("-(prop:s>1 OR prop:r>0)",vec![]),("--prop:r>0",vec![1]),
     ] {
         assert_eq!(compile(&c,&json!({"search":search}),&t).unwrap().ids(&c,0,10,"c.id").unwrap(),expected,"{search}");
     }
 }
 
 #[test]
-fn tags_handle_empty_unpadded_separators_and_hierarchy() {
-    let c=fixture(7);let t=super::super::super::history::Timing::read(&c,1897293600).unwrap();
-    for (id,tags) in [(1,""),(2," \t\n\u{3000} "),(3,"generated::Child"),(4,"other\u{3000}generated::Leaf"),
-        (5,"generatedish"),(6,"GENERATED"),(7,"literal*")] {
+fn tags_handle_exact_lowercase_special_values_and_hierarchy() {
+    let c=fixture(8);let t=super::super::super::history::Timing::read(&c,1897293600).unwrap();
+    for (id,tags) in [(1,""),(2," None "),(3," generated::Child "),(4," other generated::Leaf "),
+        (5," generatedish "),(6," GENERATED "),(7," literal* "),(8," none::child ")] {
         c.execute("UPDATE notes SET tags=?1 WHERE id=?2",params![tags,id]).unwrap();
     }
     for (search,expected) in [
-        ("tag:*",vec![3,4,5,6,7]),("tag:NoNe",vec![1,2]),("-tag:*",vec![1,2]),
+        ("tag:*",(1..=8).collect()),("tag:none",vec![1]),("tag:None",vec![2,8]),("tag:NONE",vec![2,8]),
+        ("tag:_*",(2..=8).collect()),("-tag:*",vec![]),("-tag:none",(2..=8).collect()),
         ("tag:generated",vec![3,4,6]),("tag:generated::*",vec![3,4]),("tag:Child",vec![]),
-        ("tag:literal\\*",vec![7]),("-tag:generated",vec![1,2,5,7]),
+        ("tag:literal\\*",vec![7]),("-tag:generated",vec![1,2,5,7,8]),
     ] {
         assert_eq!(compile(&c,&json!({"search":search}),&t).unwrap().ids(&c,0,10,"c.id").unwrap(),expected,"{search}");
     }
@@ -174,7 +188,7 @@ fn tags_handle_empty_unpadded_separators_and_hierarchy() {
 }
 
 #[test]
-fn collection_rollover_and_preview_home_schedule_agree() {
+fn collection_rollover_predicates_and_preview_home_schedule() {
     let c=fixture(10);let t=super::super::super::history::Timing::read(&c,1897293600).unwrap();
     c.execute_batch("UPDATE cards SET type=1,queue=1,ivl=100,data='{}'").unwrap();
     for (id,due) in [(1,t.next-86401),(2,t.next-86400),(3,t.next-1),(4,t.next),(5,t.next+86399),(6,t.next+86400)] {
@@ -185,8 +199,8 @@ fn collection_rollover_and_preview_home_schedule_agree() {
     c.execute("UPDATE cards SET type=2,queue=4,odid=1,odue=?1,due=?2 WHERE id=9",params![i64::from(t.today),t.next]).unwrap();
     c.execute("UPDATE cards SET type=0,queue=4,due=0 WHERE id=10",[]).unwrap();
     for (search,expected) in [
-        ("prop:due<0",vec![1]),("prop:due=0",vec![2,3,9]),("prop:due=1",vec![4,5,7,8]),("prop:due=2",vec![6]),
-        ("is:due",vec![1,2,9]),
+        ("prop:due<0",vec![1,2,7,9,10]),("prop:due=0",vec![3,4,5,8]),("prop:due=1",vec![6]),("prop:due=2",vec![]),
+        ("is:due",vec![1,2,7,8,10]),
     ] {
         assert_eq!(compile(&c,&json!({"search":search}),&t).unwrap().ids(&c,0,20,"c.id").unwrap(),expected,"{search}");
     }
@@ -203,6 +217,47 @@ fn collection_rollover_and_preview_home_schedule_agree() {
 }
 
 #[test]
+fn generated_original_due_units_agree_across_queues() {
+    let c=fixture(1);let t=super::super::super::history::Timing::read(&c,1897293600).unwrap();
+    let args=json!({"desired_retention":0.9,"new_per_day":0,"days":3});
+    for kind in [1,2,3] {for queue in [1,2,3,4] {for odid in [0,1] {
+        // Generate original schedules on either side of the day/seconds boundary.
+        for (odue,seconds,offset,overdue) in [
+            (i64::from(t.today)-1,false,-1,true),
+            (i64::from(t.today),false,0,false),
+            (i64::from(t.today)+1,false,1,false),
+            (1_000_000_000,false,1_000_000_000-i64::from(t.today),false),
+            (1_000_000_001,kind!=2,if kind!=2 {collection_day_offset(1_000_000_001,t.next)}else{1_000_000_001-i64::from(t.today)},kind!=2),
+            (t.next-86400,kind!=2,if kind!=2 {0}else{t.next-86400-i64::from(t.today)},kind!=2),
+            (t.next,kind!=2,if kind!=2 {1}else{t.next-i64::from(t.today)},false),
+            (0,false,-i64::from(t.today),true),
+        ] {
+            if odid==0 && odue==0 {continue;}
+            let current=if matches!(queue,1|4) {t.now-1}else{i64::from(t.today)-1};
+            c.execute("UPDATE cards SET type=?1,queue=?2,odid=?3,odue=?4,due=?5,ivl=?6,data='{}'",
+                params![kind,queue,odid,odue,current,i64::from(u32::MAX)]).unwrap();
+            let case=format!("type={kind} queue={queue} odid={odid} odue={odue}");
+            let value=compact(&c,1,&json!({}),&t,&mut 0).unwrap();
+            assert_eq!(value["home_due"],odue,"{case}");
+            assert_eq!(value["home_due_unit"],if seconds {"unix_seconds"}else{"collection_day"},"{case}");
+            assert_eq!(value["interval"],u32::MAX,"{case}");
+            // Predicates use stored queues; simulation retains original units.
+            let predicate_due=if odue!=0 {odue}else{current};
+            let predicate_offset=if matches!(queue,1|4) {(predicate_due-t.next)/86400}else{predicate_due-i64::from(t.today)};
+            for (search,expected) in [("is:due".to_owned(),true),(format!("prop:due={predicate_offset}"),true),(format!("prop:due>{predicate_offset}"),false)] {
+                let ids=compile(&c,&json!({"search":search}),&t).unwrap().ids(&c,0,10,"c.id").unwrap();
+                assert_eq!(ids,if expected {vec![1]}else{vec![]},"{case} {search}");
+            }
+            let result=simulate(&c,&[1],&args,&t).unwrap();
+            assert_eq!(result["overdue_cards_spread"],usize::from(overdue),"{case}");
+            for day in 0..3 {
+                assert_eq!(result["days"][day]["reviews"],usize::from(day as i64==offset.max(0)),"{case} day={day}");
+            }
+        }
+    }}}
+}
+
+#[test]
 fn compact_tolerates_due_and_interval_and_skips_unrequested_text() {
     let c=fixture(2);let t=super::super::super::history::Timing::read(&c,1897293600).unwrap();
     c.execute_batch("UPDATE cards SET due='bad',odue=9223372036854775807,ivl=3.9").unwrap();
@@ -216,4 +271,65 @@ fn compact_tolerates_due_and_interval_and_skips_unrequested_text() {
     assert_eq!(compact(&c,2,&json!({}),&t,&mut 0).unwrap_err().code,"unsupported_collection");
     c.execute_batch("UPDATE cards SET queue=99 WHERE id=1").unwrap();
     assert_eq!(compact(&c,1,&json!({}),&t,&mut 0).unwrap_err().code,"unsupported_collection");
+}
+
+#[test]
+fn adjacent_quotes_split_terms_but_keep_quoted_values_and_keys() {
+    assert_eq!(lex(r#"red"blue"(tail)"#).unwrap(),vec![Token::Word("red".into()),Token::Literal("blue".into()),Token::Open,Token::Word("tail".into()),Token::Close]);
+    assert_eq!(lex(r#"Front:"red blue""#).unwrap(),vec![Token::Word("Front:red blue".into())]);
+    let c=fixture(3);let t=super::super::super::history::Timing::read(&c,1897293600).unwrap();
+    for (id,text) in [(1,"1\u{1f}red blue"),(2,"2\u{1f}redblue"),(3,"3\u{1f}red only")] {
+        c.execute("UPDATE notes SET flds=?1 WHERE id=?2",params![text,id]).unwrap();
+    }
+    for (search,expected) in [(r#"red"blue""#,vec![1,2]),(r#"Front:"red blue""#,vec![1]),(r#""Front:red blue""#,vec![1]),(r#""Front":"red blue""#,vec![1])] {
+        assert_eq!(compile(&c,&json!({"search":search}),&t).unwrap().ids(&c,0,10,"c.id").unwrap(),expected,"{search}");
+    }
+    c.execute("UPDATE fields SET name='Front Name' WHERE ord=1",[]).unwrap();
+    assert_eq!(compile(&c,&json!({"search":r#""Front Name":"red blue""#}),&t).unwrap().ids(&c,0,10,"c.id").unwrap(),vec![1]);
+}
+
+#[test]
+fn advanced_input_budget_covers_predicates_zero_matches_sort_and_grouping_and_resets() {
+    let c=fixture(520);let b=Backend::new([2;32]);
+    // Shared note storage is small, but each callback still processes its input.
+    c.execute("UPDATE cards SET nid=1",[]).unwrap();
+    c.execute("UPDATE notes SET flds=?1 WHERE id=1",["x".repeat(256*1024)]).unwrap();
+    for name in ["search_cards_advanced","count_cards","simulate_workload"] {
+        let error=query(&b,&c,&ctx(),name,&json!({"search":"absent","desired_retention":0.9,"new_per_day":0})).unwrap_err();
+        let (actual,limit,unit)=error.mcp_size.unwrap();
+        assert!(actual>limit);assert_eq!((limit,unit),(128*1024*1024,"bytes"));
+        assert_eq!(query(&b,&c,&ctx(),"count_cards",&json!({"search":"is:new","group_by":"state"})).unwrap()["matching_count"],520);
+    }
+    // One predicate pass is below the cap; counting and selecting separately
+    // would charge it twice and incorrectly reject this valid search.
+    c.execute("UPDATE notes SET flds=?1 WHERE id=1",["x".repeat(140*1024)]).unwrap();
+    assert_eq!(query(&b,&c,&ctx(),"search_cards_advanced",&json!({"search":"-absent","limit":1})).unwrap()["matching_count"],520);
+    for args in [json!({"search":"-absent -other"}),json!({"search":"is:new","numeric_sort_field":"Frequency"})] {
+        let error=query(&b,&c,&ctx(),"search_cards_advanced",&args).unwrap_err();
+        let (actual,limit,_)=error.mcp_size.unwrap();assert!(actual>limit);assert_eq!(limit,128*1024*1024);
+    }
+    c.execute("UPDATE notes SET flds=?1,tags=?2 WHERE id=1",params!["x".repeat(200*1024),format!(" {} ","t".repeat(100*1024))]).unwrap();
+    let error=query(&b,&c,&ctx(),"count_cards",&json!({"search":"-absent","group_by":"tag"})).unwrap_err();
+    let (actual,limit,_)=error.mcp_size.unwrap();assert!(actual>limit);assert_eq!(limit,128*1024*1024);
+    c.execute("UPDATE cards SET data=?1",[format!("{{\"padding\":\"{}\"}}","p".repeat(100*1024))]).unwrap();
+    let error=query(&b,&c,&ctx(),"simulate_workload",&json!({"search":"-absent","desired_retention":0.9,"new_per_day":0})).unwrap_err();
+    let (actual,limit,_)=error.mcp_size.unwrap();assert!(actual>limit);assert_eq!(limit,128*1024*1024);
+    assert!(INPUT_BYTES.with(|v|v.get()).is_none());assert!(take_limit_error().is_none());
+    c.execute("UPDATE notes SET flds=?1 WHERE id=1",["x".repeat(MAX_OBJECT_BYTES+1)]).unwrap();
+    assert!(c.query_row("SELECT mg_literal(flds,'x') FROM notes WHERE id=1",[],|r|r.get::<_,i64>(0)).is_err());
+    assert_eq!(query(&b,&c,&ctx(),"count_cards",&json!({"search":"is:new"})).unwrap()["matching_count"],520);
+    assert!(take_limit_error().is_none());
+}
+
+#[test]
+fn event_limit_counts_new_cards() {
+    let c=fixture(5641);let t=super::super::super::history::Timing::read(&c,1897293600).unwrap();
+    c.execute("UPDATE cards SET queue=0,data='{}'",[]).unwrap();
+    c.execute("UPDATE cards SET type=2,queue=2,ivl=1,due=?1 WHERE id<=5464",[i64::from(t.today)]).unwrap();
+    let args=json!({"desired_retention":0.9,"new_per_day":1,"days":366});
+    let result=simulate(&c,&(1..=5640).collect::<Vec<_>>(),&args,&t).unwrap();
+    let total:u64=result["days"].as_array().unwrap().iter().map(|d|d["total"].as_u64().unwrap()).sum();
+    assert_eq!(total,2_000_000);
+    let error=simulate(&c,&(1..=5641).collect::<Vec<_>>(),&args,&t).unwrap_err();
+    assert_eq!(error.mcp_size,Some((2_000_001,2_000_000,"events")));
 }

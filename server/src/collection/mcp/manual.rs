@@ -28,6 +28,11 @@ fn one() -> u32 { 1 }
 #[derive(Default, Deserialize, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
 enum Source { #[default] None, Reviewer, Browser }
+impl Source {
+    fn key(self) -> Option<&'static str> {
+        match self { Self::None => None, Self::Reviewer => Some("setDueReviewer"), Self::Browser => Some("setDueBrowser") }
+    }
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetDue {
@@ -285,7 +290,6 @@ struct Day { today: u32, next: i64 }
 impl Day {
     fn value(&self)->Value {json!({"today":self.today,"next_day_at":self.next,"utc_offset_seconds":0,"unit":"days"})}
 }
-pub(super) fn selected_due_day(c:&Connection,now:i64)->Result<Value> {Ok(day(c,now)?.value())}
 // The server has no device/time-zone seam in WriteRuntime. Its disclosed clock
 // policy is UTC. Use D3/D4 math, with D8's no-repair config read policy; no
 // rollover/unbury, timing-key writes or device-local bookkeeping occur here.
@@ -365,7 +369,7 @@ fn set_due(backend: &Backend, c: &Connection, ctx: &Context, args: SetDue,
             entry.insert(starting_ease(c, home, &mut budget)?);
         }
     }
-    let key = match args.context { Source::None => None, Source::Reviewer => Some("setDueReviewer"), Source::Browser => Some("setDueBrowser") };
+    let key = args.context.key();
     let config_changed = match key {
         Some(key) => write::config_bounded(c, key, 1024)? != Some(json!(args.days)), None => false,
     };

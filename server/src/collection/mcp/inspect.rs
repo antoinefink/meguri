@@ -101,14 +101,27 @@ impl Backend {
         checked_record(value)?;Ok(nt)
     }
     fn search_cards(&self, c: &Connection, ctx: &Context, args: &Value) -> Result<Value> {
+        #[cfg(meguri_native_server)]
+        let _scope=super::card_search::SearchScope::new(false);
         let (limit,shape,mut after)=self.start_page(ctx,"search_cards",args)?;
         let args=normalized_page(args)?;
         let query=args["query"].as_str().map(|q|regex::RegexBuilder::new(&regex::escape(q))
             .case_insensitive(true).build().map_err(|_|invalid())).transpose()?;
         let predicate=super::card_search::structured(c,&args)?;
-        let ids=predicate.ids(c,after,MAX_CANDIDATES+1,"c.id")?;
+        // Step matching SQL lazily: a later scalar failure must not discard a
+        // valid prefix. The cursor stays before the failing candidate.
+        let mut values=predicate.values.clone();values.push(rusqlite::types::Value::Integer(after));
+        let mut q=c.prepare(&format!("SELECT c.id {} WHERE ({}) AND c.id>?{} ORDER BY c.id LIMIT {}",
+            super::card_search::FROM,predicate.sql,values.len(),MAX_CANDIDATES+1)).map_err(sql_error)?;
+        let mut rows=q.query(rusqlite::params_from_iter(values)).map_err(sql_error)?;
         let mut out=Vec::new();let mut bytes=0;let mut work=0;let mut examined=0;let mut more=false;let mut fit_stop=false;
-        for id in ids {
+        loop {
+            let id=match rows.next().map_err(sql_error) {
+                Ok(Some(row))=>row.get::<_,i64>(0).map_err(sql_error)?,
+                Ok(None)=>break,
+                Err(error) if error.code=="result_too_large" && !out.is_empty()=> {more=true;break;}
+                Err(error)=>return Err(error),
+            };
             if examined==MAX_CANDIDATES || out.len()==limit {more=true;break;}
             let raw=card_raw_work(c,id)?.ok_or_else(unsupported)?;
             if raw>MAX_PAGE_WORK_BYTES {return Err(too_large());}
@@ -398,6 +411,39 @@ mod card_bound_tests {
         let page=b.search_cards(&c,&ctx,&json!({"query":"café","tag":"absent"})).unwrap();
         assert_eq!(page["cards"],json!([]));
         assert_eq!(c.total_changes(),changes);
+    }
+
+    #[test]
+    fn structured_pages_keep_valid_prefix_and_resume_before_oversized_sql_input() {
+        for (filter,column,valid) in [("query","flds","tail"),("tag","tags"," Generated ")] {
+            for limit in [1,3] {
+                let c=fixture_with_note();let b=Backend::new([8;32]);let ctx=context();
+                for id in 2..=4 {card(&c,id);}
+                c.execute("INSERT INTO notes VALUES(11,'generated-later',10,0,0,' Generated ','tail','',0,0,'')",[]).unwrap();
+                c.execute_batch("UPDATE cards SET nid=11 WHERE id IN (2,3); UPDATE cards SET type=2,queue=2 WHERE id=2").unwrap();
+                c.execute(&format!("UPDATE notes SET {column}=?1 WHERE id=11"),["x".repeat(MAX_OBJECT_BYTES+1)]).unwrap();
+                let mut args=json!({"state":"new","limit":limit});
+                args[filter]=json!(if filter=="query" {"tail"}else{"generated"});
+                let first=b.search_cards(&c,&ctx,&args).unwrap();
+                assert_eq!(first["cards"].as_array().unwrap().len(),1,"{filter} limit={limit}");
+                assert_eq!(first["cards"][0]["card_id"],"1");
+                assert!(first["next_cursor"].is_string());
+                let mut next=args.clone();next["cursor"]=first["next_cursor"].clone();
+                assert_eq!(b.search_cards(&c,&ctx,&next).unwrap_err().code,"result_too_large");
+                // Repair only the failing input. The cursor must still visit
+                // card 3; card 2 remains excluded by the SQL state filter.
+                c.execute(&format!("UPDATE notes SET {column}=?1 WHERE id=11"),[valid]).unwrap();
+                let resumed=b.search_cards(&c,&ctx,&next).unwrap();
+                assert_eq!(resumed["cards"][0]["card_id"],"3");
+                if limit==1 {
+                    next["cursor"]=resumed["next_cursor"].clone();
+                    let last=b.search_cards(&c,&ctx,&next).unwrap();
+                    assert_eq!(last["cards"][0]["card_id"],"4");assert!(last["next_cursor"].is_null());
+                }else {
+                    assert_eq!(resumed["cards"][1]["card_id"],"4");assert!(resumed["next_cursor"].is_null());
+                }
+            }
+        }
     }
 
     #[test]

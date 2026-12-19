@@ -272,11 +272,12 @@ pub(super) fn filtered_member_ids(c: &Connection, id: i64) -> Result<Vec<i64>> {
 }
 fn release_filtered(c: &Connection, d: &Deck, s: &Stamps, out: &mut Effects) -> Result<()> {
     let ids = filtered_member_ids(c,d.id.0)?;
-    out.filtered.as_mut().ok_or_else(unsupported)?.released = ids.len();
-    out.bound()?;
     for id in ids {
         let mut card = cards::load_work(c,id,out)?;
-        card.leave_filtered(c,out)?;
+        if card.leave_filtered(c,out)? {
+            out.filtered.as_mut().ok_or_else(unsupported)?.released += 1;
+            out.bound()?;
+        }
         card.odue = 0;
         cards::save(c,&card,s,false,out)?;
     }
@@ -381,12 +382,12 @@ pub(super) fn manage_filtered(c:&Connection,a:Filtered,now:i64,s:&Stamps,out:&mu
         if let Some(order)=a.order {term.order=order;}
         definition.search_terms=vec![term];
     }
-    if definition.search_terms.is_empty() || definition.search_terms.len()>2 || definition.search_terms.iter().any(|t|t.limit==0 || !(0..=10).contains(&t.order)) {return Err(invalid());}
+    if definition.search_terms.is_empty() || definition.search_terms.len()>2 || definition.search_terms.iter().any(|t|!(0..=10).contains(&t.order)) {return Err(invalid());}
     let selected_limit=definition.search_terms.iter().map(|t|u64::from(t.limit)).sum::<u64>();
     if selected_limit>MAX_FILTERED_SELECTED as u64 {return Err(Error::too_large(selected_limit,MAX_FILTERED_SELECTED as u64,"cards"));}
     // Validate every term before releasing the first membership.
     let timing=super::super::history::Timing::read(c,now.div_euclid(1000))?;
-    for term in &definition.search_terms {super::super::card_search::compile(c,&json!({"search":term.search}),&timing)?;}
+    for term in definition.search_terms.iter().filter(|term|term.limit!=0) {super::super::card_search::compile(c,&json!({"search":term.search}),&timing)?;}
     let mut d=if let Some(d)=existing {
         release_filtered(c,&d,s,out)?;d
     }else{
@@ -398,7 +399,7 @@ pub(super) fn manage_filtered(c:&Connection,a:Filtered,now:i64,s:&Stamps,out:&mu
     let mut current_decks=std::collections::BTreeMap::new();
     // Existing target members with damaged odid=0 are still ineligible.
     current_decks.insert(d.id.0,true);
-    for term in &definition.search_terms {
+    for term in definition.search_terms.iter().filter(|term|term.limit!=0) {
         let mut p=super::super::card_search::compile(c,&json!({"search":term.search}),&timing)?;
         p.sql=format!("({}) AND c.queue>=0 AND c.odid=0",p.sql);
         let today=p.bind(i64::from(timing.today));let stamp=p.bind(timing.now);
@@ -420,7 +421,7 @@ pub(super) fn manage_filtered(c:&Connection,a:Filtered,now:i64,s:&Stamps,out:&mu
         let mut gathered=0;
         for id in found {
             out.work(16)?;
-            let current:i64=c.query_row("SELECT did FROM cards WHERE id=?1",[id],|r|r.get(0)).map_err(sql_error)?;
+            let (current,kind,queue):(i64,i64,i64)=c.query_row("SELECT did,type,queue FROM cards WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(sql_error)?;
             if current<=0 {return Err(unsupported());}
             // A newly allocated target cannot be the home of an orphan card.
             if creating && current==d.id.0 {return Err(unsupported());}
@@ -429,6 +430,9 @@ pub(super) fn manage_filtered(c:&Connection,a:Filtered,now:i64,s:&Stamps,out:&mu
                 let value=filtered(&home);current_decks.insert(current,value);value
             };
             if is_filtered {continue;}
+            // Gathering requires supported raw values before the legacy
+            // organization loader's narrowing casts can wrap damaged values.
+            if !(0..=3).contains(&kind) || !(-3..=4).contains(&queue) {return Err(unsupported());}
             let mut card=cards::load_work(c,id,out)?;
             if !card.filtered_eligible() {continue;}
             out.filtered.as_mut().ok_or_else(unsupported)?.gathered+=1;

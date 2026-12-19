@@ -56,7 +56,8 @@ fn capture(c:&Connection,args:&Value)->Result<images::Image> {
             n+=1;count+=1;
             let size=usize::try_from(r.get::<_,i64>(0).map_err(sql_error)?).map_err(|_|too_large())?;
             bytes=bytes.checked_add(size).ok_or_else(too_large)?;
-            if n>cap || count>MAX_ROWS {return Err(Error::too_large(count as u64,MAX_ROWS as u64,"rows"));}
+            if n>cap {return Err(Error::too_large(n as u64,cap as u64,"rows"));}
+            if count>MAX_ROWS {return Err(Error::too_large(count as u64,MAX_ROWS as u64,"rows"));}
             if bytes>MAX_BYTES {return Err(Error::too_large(bytes as u64,MAX_BYTES as u64,"bytes"));}
         }
         if n==0 && name=="notetypes" {return Err(Error::new("not_found"));}

@@ -7,7 +7,47 @@ use serde_json::Value;
 use meguri_model::card_data::extractors::Fields;
 
 #[cfg(meguri_native_server)]
-std::thread_local! {static SCALAR_LIMIT:std::cell::Cell<Option<(u64,u64)>>=const {std::cell::Cell::new(None)};}
+std::thread_local! {
+    static SCALAR_LIMIT:std::cell::Cell<Option<(u64,u64)>>=const {std::cell::Cell::new(None)};
+    static INPUT_BYTES:std::cell::Cell<Option<u64>>=const {std::cell::Cell::new(None)};
+}
+#[cfg(meguri_native_server)]
+const MAX_INPUT_BYTES:u64=128*1024*1024;
+// Detached calls own their budget and diagnostics, including every early return.
+// Other selectors/actions keep their existing limits.
+#[cfg(meguri_native_server)]
+pub(super) struct SearchScope;
+#[cfg(meguri_native_server)]
+impl SearchScope {
+    pub(super) fn new(bounded:bool)->Self {
+        SCALAR_LIMIT.with(|v|v.set(None));
+        INPUT_BYTES.with(|v|v.set(if bounded {Some(0)}else{None}));Self
+    }
+}
+#[cfg(meguri_native_server)]
+impl Drop for SearchScope {
+    fn drop(&mut self) {
+        INPUT_BYTES.with(|v|v.set(None));SCALAR_LIMIT.with(|v|v.set(None));
+    }
+}
+#[cfg(meguri_native_server)]
+fn input_overflow(bytes:usize)->Option<(u64,u64)> {
+    INPUT_BYTES.with(|v| {
+        let actual=v.get()?.saturating_add(bytes as u64);v.set(Some(actual));
+        (actual>MAX_INPUT_BYTES).then_some((actual,MAX_INPUT_BYTES))
+    })
+}
+#[cfg(meguri_native_server)]
+fn charge_input(bytes:usize)->Result<()> {
+    if let Some((actual,limit))=input_overflow(bytes) {return Err(Error::too_large(actual,limit,"bytes"));}Ok(())
+}
+fn scalar_too_large(actual:u64,limit:u64)->rusqlite::Error {
+    #[cfg(meguri_native_server)]
+    SCALAR_LIMIT.with(|size|size.set(Some((actual,limit))));
+    #[cfg(not(meguri_native_server))]
+    let _=(actual,limit);
+    rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_TOOBIG),None)
+}
 #[cfg(meguri_native_server)]
 pub(super) fn take_limit_error()->Option<Error> {
     SCALAR_LIMIT.with(|v|v.take()).map(|(actual,limit)|Error::too_large(actual,limit,"bytes"))
@@ -17,12 +57,8 @@ pub(super) const HOME:&str="CASE WHEN c.odid!=0 THEN c.odid ELSE c.did END";
 // Match inspect's tolerant signed-32-bit due values and SQLite interval cast.
 pub(super) const CURRENT_DUE:&str="(CASE WHEN typeof(c.due)='integer' AND c.due BETWEEN -2147483648 AND 2147483647 THEN c.due ELSE 0 END)";
 pub(super) const ORIGINAL_DUE:&str="(CASE WHEN typeof(c.odue)='integer' AND c.odue BETWEEN -2147483648 AND 2147483647 THEN c.odue ELSE 0 END)";
-fn home_due_sql()->String {format!("(CASE WHEN c.odid!=0 OR {ORIGINAL_DUE}!=0 THEN {ORIGINAL_DUE} ELSE {CURRENT_DUE} END)")}
-fn due_seconds_sql()->String {
-    // Preview's home schedule follows the underlying card, not queue 4's
-    // preview timestamp. Interday learning (queue 3) remains day based.
-    format!("(CASE WHEN c.queue=4 AND c.odid!=0 THEN c.type IN (1,3) AND {}>1000000000 ELSE c.queue IN (1,4) END)",home_due_sql())
-}
+// Search P4 uses the stored due without compact projection's i32 coercion.
+fn home_due_sql()->String {"(CASE WHEN c.odue!=0 THEN c.odue ELSE c.due END)".into()}
 pub(super) const INTERVAL:&str="CAST(c.ivl AS INTEGER)";
 pub(super) const FROM:&str="FROM cards c LEFT JOIN notes n ON n.id=c.nid";
 pub(super) const MAX_MATCHES:usize=50_000;
@@ -49,10 +85,10 @@ fn scalar(ctx:&FunctionContext<'_>,op:u8)->rusqlite::Result<Sql> {
     for index in 0..ctx.len() {
         if let ValueRef::Text(bytes)|ValueRef::Blob(bytes)=ctx.get_raw(index) {
             if bytes.len()>MAX_OBJECT_BYTES {
-                #[cfg(meguri_native_server)]
-                SCALAR_LIMIT.with(|size|size.set(Some((bytes.len() as u64,MAX_OBJECT_BYTES as u64))));
-                return Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_TOOBIG),None));
+                return Err(scalar_too_large(bytes.len() as u64,MAX_OBJECT_BYTES as u64));
             }
+            #[cfg(meguri_native_server)]
+            if let Some((actual,limit))=input_overflow(bytes.len()) {return Err(scalar_too_large(actual,limit));}
         }
         if let ValueRef::Text(bytes)=ctx.get_raw(index) {
             std::str::from_utf8(bytes).map_err(|_|scalar_error("invalid collection text"))?;
@@ -101,19 +137,15 @@ fn scalar(ctx:&FunctionContext<'_>,op:u8)->rusqlite::Result<Sql> {
             let hash=id.to_le_bytes().into_iter().chain(salt.to_le_bytes()).fold(0xcbf29ce484222325u64,|h,b|(h^u64::from(b)).wrapping_mul(0x100000001b3));
             Sql::Integer(hash as i64)
         }
-        11=> {
-            let (Some(due),Some(next))=(i(0)?,i(1)?) else {return Ok(Sql::Null);};
-            Sql::Integer(collection_day_offset(due,next))
-        }
-        13=> {
+        13|14=> {
             let Some(stored)=t(0)? else {return Ok(Sql::Null);};
-            Sql::Integer(i64::from(!stored.trim().is_empty()))
+            Sql::Integer(i64::from(if op==14 {stored.is_empty()}else{!stored.trim().is_empty()}))
         }
         _=>Sql::Null,
     })
 }
 pub(super) fn register(c:&Connection)->Result<()> {
-    for (name,n,op) in [("mg_literal",2,1u8),("mg_pattern",2,2),("mg_tag",2,3),("mg_field",2,4),("mg_number",2,5),("mg_memory",2,6),("mg_retrievability",5,7),("mg_relative",5,8),("mg_order_hash",2,9),("mg_fields_pattern",2,10),("mg_day_offset",2,11),("mg_tags_pattern",2,12),("mg_has_tags",1,13)] {
+    for (name,n,op) in [("mg_literal",2,1u8),("mg_pattern",2,2),("mg_tag",2,3),("mg_field",2,4),("mg_number",2,5),("mg_memory",2,6),("mg_retrievability",5,7),("mg_relative",5,8),("mg_order_hash",2,9),("mg_fields_pattern",2,10),("mg_tags_pattern",2,12),("mg_has_tags",1,13),("mg_empty_tags",1,14)] {
         c.create_scalar_function(name,n,FunctionFlags::SQLITE_UTF8|FunctionFlags::SQLITE_DETERMINISTIC|FunctionFlags::SQLITE_DIRECTONLY,
             move |ctx|scalar(ctx,op)).map_err(sql_error)?;
     }Ok(())

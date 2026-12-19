@@ -88,6 +88,33 @@ fn due_search_and_preparation_share_the_original_selection_clock() {
 }
 
 #[test]
+fn single_tag_preview_and_live_replay_ignore_unrelated_large_registry_tags() {
+    for (tag,expected) in [("selected","selected"),("tree::leaf","Tree::leaf")] {
+        let mut f=Fixture::new(1);
+        let unrelated=format!("z{}","x".repeat(2048));
+        f.c.execute("INSERT INTO tags VALUES(?1,0,0,NULL)",[&unrelated]).unwrap();
+        if tag=="tree::leaf" {f.c.execute_batch("INSERT INTO tags VALUES('Tree',0,0,NULL),('TREE::Registered',0,0,NULL);").unwrap();}
+        let plan=f.preview("manage_tags",json!({"search":{"search":"nid:1"},"mode":"apply","tags":[tag]}));
+        check_plan(&f.c,&plan).unwrap();
+        assert!(!undo_eligible(&plan)); // New registry rows remain ineligible.
+        f.commit(&plan,"generated-single-tag-replay");
+        assert_eq!(f.c.query_row("SELECT tags FROM notes WHERE id=1",[],|r|r.get::<_,String>(0)).unwrap(),format!(" generated {expected} "));
+        assert_eq!(f.c.query_row("SELECT octet_length(tag) FROM tags WHERE tag=?1",[&unrelated],|r|r.get::<_,i64>(0)).unwrap(),unrelated.len() as i64);
+    }
+}
+
+#[test]
+fn matching_large_tag_witness_reports_measured_bytes_before_materializing() {
+    let mut f=Fixture::new(1);
+    let descendant=format!("Selected::{}","é".repeat(600));
+    f.c.execute("INSERT INTO tags VALUES(?1,0,0,NULL)",[&descendant]).unwrap();
+    let path=f.file("large-tag.anki2");
+    let e=stage(&mut f.c,&path,"manage_tags",&json!({"search":{"search":"nid:1"},"mode":"apply","tags":["selected"]}),NOW).unwrap_err();
+    assert_eq!(e.mcp_size,Some((descendant.len() as u64,1024,"bytes")));
+    assert_eq!(std::fs::metadata(path).unwrap().len(),0);
+}
+
+#[test]
 fn scoped_undo_ignores_large_unrelated_rows_but_rechecks_targets_and_dependencies() {
     let mut f=Fixture::new(2);
     let original=f.preview("set_card_flags",json!({"card_ids":["1"],"flag":3}));
@@ -107,6 +134,9 @@ fn scoped_undo_ignores_large_unrelated_rows_but_rechecks_targets_and_dependencie
     f.c.execute_batch("UPDATE cards SET flags=3 WHERE id=1; UPDATE decks SET mtime_secs=mtime_secs+1 WHERE id=1;").unwrap();
     assert_eq!(check_plan(&f.c,&undo).unwrap_err().code,"conflict");
     f.c.execute_batch("UPDATE decks SET mtime_secs=mtime_secs-1 WHERE id=1;").unwrap();
+    f.c.execute_batch("ALTER TABLE config ADD COLUMN __mg_stale BLOB;").unwrap();
+    assert_eq!(check_plan(&f.c,&undo).unwrap_err().code,"conflict");
+    f.c.execute_batch("ALTER TABLE config DROP COLUMN __mg_stale;").unwrap();
     f.commit(&undo,"generated-undo-replay");
     assert_eq!(f.c.query_row("SELECT flags FROM cards WHERE id=1",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     assert_eq!(f.c.query_row("SELECT flags FROM cards WHERE id=2",[],|r|r.get::<_,i64>(0)).unwrap(),5);
@@ -164,4 +194,107 @@ fn bounded_filtered_projection_refuses_instead_of_truncating_sources() {
     assert_eq!(e.mcp_size,Some((50_001,50_000,"rows")));
     assert_eq!(std::fs::metadata(path).unwrap().len(),0);
     assert_eq!(f.c.query_row("SELECT count(*) FROM cards",[],|r|r.get::<_,i64>(0)).unwrap(),50_001);
+}
+
+fn save_generated_filtered(c:&Connection,terms:Vec<meguri_model::proto::deck::SearchTerm>) {
+    let mut definition=meguri_model::proto::deck::FilteredDeck::default();
+    definition.reschedule=true;definition.search_terms=terms;
+    c.execute("UPDATE decks SET kind=?1 WHERE id=2",[ProtoBlob::new(DeckKindMessage::new(DeckKind::Filtered(definition))).to_bytes().as_ref()]).unwrap();
+}
+fn generated_members(c:&Connection)->Vec<i64> {
+    c.prepare("SELECT id FROM cards WHERE did=2 ORDER BY id").unwrap().query_map([],|r|r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+}
+
+#[test]
+fn saved_browse_history_searches_rebuild_with_combination_negation_and_odd_ease() {
+    for (search,expected) in [
+        ("rated:7:1",vec![1,2]),
+        ("\"rated:7:1\"",vec![1,2]),
+        ("-rated:7:1",vec![3,4,5,6]),
+        ("-\"rated:7:1\"",vec![3,4,5,6]),
+        ("(rated:7:1 or rated:1:3) -rated:1:1",vec![1,2,3]),
+        ("rated:0",vec![3,5]),
+        ("rated:4294967295:1",vec![1,2]),
+    ] {
+        let mut f=Fixture::new(7);
+        let timing=super::super::super::history::Timing::read(&f.c,NOW/1000).unwrap();
+        let cutoff=(timing.next-7*86400)*1000;let today=(timing.next-86400)*1000;
+        f.c.execute_batch("UPDATE cards SET type=2,queue=2; UPDATE cards SET queue=-1 WHERE id=7;").unwrap();
+        for (id,card,ease) in [(cutoff,1,1),(today-1,2,1),(today,3,3),(today+1,4,0),(today+2,5,5),(today+3,6,-1),(timing.next*1000+1,7,1)] {
+            f.c.execute("INSERT INTO revlog VALUES(?1,?2,0,?3,10,9,2500,0,1)",rusqlite::params![id,card,ease]).unwrap();
+        }
+        save_generated_filtered(&f.c,vec![meguri_model::proto::deck::SearchTerm::new(search.into(),10,2)]);
+        let plan=f.preview("manage_filtered_deck",json!({"mode":"rebuild","deck_id":"2"}));
+        assert_eq!(plan.result["filtered"]["gathered"],expected.len(),"{search}");
+        check_plan(&f.c,&plan).unwrap();f.commit(&plan,"generated-saved-history");
+        assert_eq!(generated_members(&f.c),expected,"{search}");
+    }
+}
+
+#[test]
+fn filtered_history_witnesses_are_deduplicated_and_order_zero_keeps_candidate_maxima() {
+    for order in [0,2] {
+        let mut f=Fixture::new(3);
+        let timing=super::super::super::history::Timing::read(&f.c,NOW/1000).unwrap();let cutoff=(timing.next-7*86400)*1000;
+        f.c.execute_batch("UPDATE cards SET type=2,queue=2,ivl=id; UPDATE cards SET did=2,odid=1,odue=1 WHERE id=1; UPDATE cards SET queue=-1 WHERE id=3;
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<120001) INSERT INTO revlog SELECT i,3,0,1,10,9,2500,0,1 FROM n;").unwrap();
+        for i in 0..10 {f.c.execute("INSERT INTO revlog VALUES(?1,1,0,1,10,9,2500,0,1)",[cutoff+i]).unwrap();}
+        f.c.execute("INSERT INTO revlog VALUES(?1,2,0,1,10,9,2500,0,1)",[cutoff+100]).unwrap();
+        // A later manual entry affects order 0, but cannot witness rated:.
+        f.c.execute("INSERT INTO revlog VALUES(?1,1,0,0,10,9,2500,0,4)",[cutoff+1000]).unwrap();
+        save_generated_filtered(&f.c,vec![meguri_model::proto::deck::SearchTerm::new("rated:7:1 rated:+7:01".into(),1,order)]);
+        let args=json!({"mode":"rebuild","deck_id":"2"});let path=f.file("history-projection.anki2");
+        let dependencies=stage(&mut f.c,&path,"manage_filtered_deck",&args,NOW).unwrap();
+        let mut c=crate::collection::schema::open_mcp(&path,true).unwrap();
+        let logs=c.prepare("SELECT id FROM revlog ORDER BY id").unwrap().query_map([],|r|r.get::<_,i64>(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert_eq!(logs,if order==0 {vec![cutoff+9,cutoff+100,cutoff+1000]}else{vec![cutoff+9,cutoff+100]});
+        let plan=prepare(&f.b,&mut c,f.binding(),"manage_filtered_deck".into(),args,dependencies,&Clock(NOW)).unwrap();
+        check_plan(&f.c,&plan).unwrap();f.commit(&plan,"generated-minimal-history");
+        assert_eq!(generated_members(&f.c),vec![if order==0 {2}else{1}]);
+    }
+}
+
+#[test]
+fn added_boundaries_and_rated_exclusions_replay_the_same_filtered_set() {
+    for (search,indices) in [("added:7",vec![2,3]),("added:0",vec![3]),("added:7 -rated:7:1",vec![2])] {
+        let mut f=Fixture::new(4);
+        let timing=super::super::super::history::Timing::read(&f.c,NOW/1000).unwrap();let cutoff=(timing.next-7*86400)*1000;
+        let ids=[cutoff-1,cutoff,cutoff+1,(timing.next-86400)*1000+1];
+        for (i,id) in ids.iter().enumerate() {f.c.execute("UPDATE cards SET id=?1 WHERE id=?2",rusqlite::params![id,i as i64+1]).unwrap();}
+        f.c.execute("INSERT INTO revlog VALUES(?1,?2,0,1,10,9,2500,0,1)",rusqlite::params![cutoff,ids[3]]).unwrap();
+        let expected=indices.into_iter().map(|i|ids[i]).collect::<Vec<_>>();
+        let p=super::super::super::card_search::compile(&f.c,&json!({"search":search}),&timing).unwrap();
+        assert_eq!(p.ids(&f.c,0,10,"c.id").unwrap(),expected);
+        save_generated_filtered(&f.c,vec![meguri_model::proto::deck::SearchTerm::new(search.into(),10,2)]);
+        let plan=f.preview("manage_filtered_deck",json!({"mode":"rebuild","deck_id":"2"}));
+        check_plan(&f.c,&plan).unwrap();f.commit(&plan,"generated-added-boundary");
+        assert_eq!(generated_members(&f.c),expected);
+    }
+}
+
+#[test]
+fn disabled_filtered_terms_are_skipped_before_parsing_even_in_order_zero() {
+    for order in [0,2] {
+        let mut f=Fixture::new(1);
+        save_generated_filtered(&f.c,vec![
+            meguri_model::proto::deck::SearchTerm::new("(rated:invalid".into(),0,order),
+            meguri_model::proto::deck::SearchTerm::new("is:new".into(),1,2),
+        ]);
+        let plan=f.preview("manage_filtered_deck",json!({"mode":"rebuild","deck_id":"2"}));
+        check_plan(&f.c,&plan).unwrap();f.commit(&plan,"generated-disabled-term");
+        assert_eq!(generated_members(&f.c),vec![1]);
+    }
+}
+
+#[test]
+fn negated_history_write_selector_keeps_sibling_truth_in_the_projection() {
+    let mut f=Fixture::new(2);
+    let timing=super::super::super::history::Timing::read(&f.c,NOW/1000).unwrap();
+    f.c.execute_batch("UPDATE cards SET nid=1 WHERE id=2;").unwrap();
+    f.c.execute("INSERT INTO revlog VALUES(?1,2,0,1,10,9,2500,0,1)",[(timing.next-86400)*1000]).unwrap();
+    let plan=f.preview("set_card_state",json!({"search":{"search":"-rated:7:1"},"state":"suspend"}));
+    assert_eq!(plan.result["selected_cards"],1);
+    check_plan(&f.c,&plan).unwrap();f.commit(&plan,"generated-history-selector");
+    assert_eq!(f.c.query_row("SELECT queue FROM cards WHERE id=1",[],|r|r.get::<_,i64>(0)).unwrap(),-1);
+    assert_eq!(f.c.query_row("SELECT queue FROM cards WHERE id=2",[],|r|r.get::<_,i64>(0)).unwrap(),0);
 }

@@ -67,8 +67,8 @@ impl Card {
     fn restored_queue(&self) -> i8 {
         match self.kind { 0=>0, 2=>2, _ if self.due>1_000_000_000=>1, _=>3 }
     }
-    pub(super) fn leave_filtered(&mut self, c: &Connection, out: &mut Effects) -> Result<()> {
-        if self.odid == 0 { return Ok(()); }
+    pub(super) fn leave_filtered(&mut self, c: &Connection, out: &mut Effects) -> Result<bool> {
+        if self.odid == 0 { return Ok(false); }
         // F4's sole schedule-preservation exception: a preview-repeat review
         // originally due on collection day zero returns to that genuine zero.
         let day_zero = if self.kind==2 && self.queue==4 && self.odue==0 {
@@ -80,7 +80,7 @@ impl Card {
         if self.odue != 0 || day_zero { self.due = self.odue; }
         if self.queue>=0 { self.queue = self.restored_queue(); }
         self.odid=0; self.odue=0;
-        Ok(())
+        Ok(true)
     }
     pub(super) fn readback(&self) -> Value {
         json!({"card_id":self.id.to_string(),"note_id":self.nid.to_string(),"deck_id":self.did.to_string(),"home_deck_id":(if self.odid!=0 {self.odid} else {self.did}).to_string(),
@@ -91,10 +91,10 @@ impl Card {
 }
 pub(super) fn save(c: &Connection, card: &Card, s: &Stamps, preserve_mod: bool, out: &mut Effects) -> Result<()> {
     out.card_ids.insert(card.id); out.bound()?;
-    let data = &card.data;
-    if data.len()>65536 { return Err(too_large()); }
-    c.execute("UPDATE cards SET did=?1,type=?2,queue=?3,due=?4,ivl=?5,factor=?6,reps=?7,lapses=?8,left=?9,odue=?10,odid=?11,flags=?12,data=?13,mod=?14,usn=?15 WHERE id=?16",
-        params![card.did,card.kind,card.queue,card.due,card.ivl,card.factor,card.reps,card.lapses,card.left,card.odue,card.odid,card.flags,data,
+    // The tolerant readback representation is not the stored opaque value.
+    // Scheduling/assignment writes must never replace it, including BLOBs.
+    c.execute("UPDATE cards SET did=?1,type=?2,queue=?3,due=?4,ivl=?5,factor=?6,reps=?7,lapses=?8,left=?9,odue=?10,odid=?11,flags=?12,mod=?13,usn=?14 WHERE id=?15",
+        params![card.did,card.kind,card.queue,card.due,card.ivl,card.factor,card.reps,card.lapses,card.left,card.odue,card.odid,card.flags,
             if preserve_mod {card.modified} else {s.seconds},s.usn,card.id]).map_err(sql_error)?;
     Ok(())
 }
@@ -255,7 +255,9 @@ pub(super) fn forget(c: &Connection, a: Forget, now: i64, s: &Stamps, out: &mut 
             card.reps=0; card.lapses=0;
         }
         data.memory_state=None; data.new_position=None; card.data=data.to_text();
+        if card.data.len()>65536 { return Err(too_large()); }
         save(c,&card,s,false,out)?;
+        c.execute("UPDATE cards SET data=?1 WHERE id=?2",params![card.data,card.id]).map_err(sql_error)?;
         let id = super::super::write::allocate(c,"revlog",now)?;
         out.revlog_ids.push(id); out.bound()?;
         c.execute("INSERT INTO revlog(id,cid,usn,ease,ivl,lastIvl,factor,time,type) VALUES(?1,?2,?3,0,0,?4,0,0,4)",params![id,card.id,s.usn,last]).map_err(sql_error)?;

@@ -157,18 +157,13 @@ impl McpService {
             let budget=self.service.temp.clone();
             plan=tokio::task::spawn_blocking(move ||->Result<_> {
                 let _media_work=media_work;
-                // Independent safety DB + rollback journal, scratch snapshot,
-                // collection buffer and bounded media/manifest memory.
-                let disk=(mcp::safety::MAX_DATABASE_BYTES as u64).checked_mul(2)
-                    .and_then(|n|n.checked_add(mcp::safety::MAX_COLLECTION_BYTES as u64))
-                    .ok_or_else(||Error::new("storage_unavailable"))?;
-                let _disk=budget.reserve(disk)?;
-                let _memory=budget.reserve((mcp::safety::MAX_POINT_BYTES as u64)*2)?;
                 let file=stage.generation.writer()?;
                 use std::io::Read;
-                if file.metadata()?.len()>mcp::safety::MAX_COLLECTION_BYTES as u64 {
-                    return Err(Error::too_large(file.metadata()?.len(),mcp::safety::MAX_COLLECTION_BYTES as u64,"bytes"));
+                let size=file.metadata()?.len();
+                if size>mcp::safety::MAX_COLLECTION_BYTES as u64 {
+                    return Err(Error::too_large(size,mcp::safety::MAX_COLLECTION_BYTES as u64,"bytes"));
                 }
+                let reservation=mcp::safety::reserve_preview(&budget,size)?;
                 let mut bytes=Vec::new();
                 file.take(mcp::safety::MAX_COLLECTION_BYTES as u64+1).read_to_end(&mut bytes)?;
                 if bytes.is_empty() {return Err(Error::new("storage_unavailable"));}
@@ -176,7 +171,7 @@ impl McpService {
                     return Err(Error::too_large(bytes.len() as u64,mcp::safety::MAX_COLLECTION_BYTES as u64,"bytes"));
                 }
                 let root=&stage._root;let ctx=&plan.binding.context;
-                let point=mcp::safety::capture_for_preview(root,&ctx.account,&ctx.publication,&bytes,stage.media_usn)
+                let point=mcp::safety::capture_reserved_preview(root,&ctx.account,&ctx.publication,&bytes,stage.media_usn,&reservation)
                     .map_err(|_|Error::new("storage_unavailable"))?;
                 let expires=mcp::safety::expires(root,&ctx.account,&point)
                     .map_err(|_|Error::new("storage_unavailable"))?;
@@ -195,7 +190,10 @@ impl McpService {
             backend.transaction(current,a,false,|c| {
                 if mg::expected_revision(backend,c,&a.context)?!=plan.expected_revision {return Err(Error::new("conflict"));}
                 mg::projection::check_plan(c,&plan)?;
-                mg::targeted::check_plan(c,&plan)?;
+                // Targeted membership and raw dependency hashing were bound
+                // on the pinned source off-barrier. Revision fences concurrent
+                // supported writers here; apply rechecks full identity under
+                // its live writer before replaying any effects.
                 mg::images::check(c,&plan.changes,false)?;
                 if plan.destructive() {
                     use mcp::Authority as _;
@@ -216,10 +214,15 @@ mod admission_regressions {
     use std::collections::BTreeMap;
 
     async fn fixture()->(tempfile::TempDir,Arc<Service>,oauth::Authority) {
+        fixture_with_temp(2*1024*1024*1024).await
+    }
+    async fn fixture_with_temp(temp_bytes:u64)->(tempfile::TempDir,Arc<Service>,oauth::Authority) {
         let dir=tempfile::tempdir().unwrap();let origin="https://generated-retry.example.test";
         let mut root=DataRoot::acquire(&dir.path().join("owner"),true).unwrap();root.init().unwrap();
         let setup=std::fs::read_to_string(root.setup_file()).unwrap().trim().to_owned();
-        let service=Service::open(root,crate::Config::new(origin,"127.0.0.1:0".parse().unwrap()).unwrap()).await.unwrap();
+        let mut config=crate::Config::new(origin,"127.0.0.1:0".parse().unwrap()).unwrap();
+        config.temp_bytes=std::num::NonZeroU64::new(temp_bytes).unwrap();
+        let service=Service::open(root,config).await.unwrap();
         let ip="127.0.0.1".parse().unwrap();
         service.claim(ip,"setup",setup,"generated.admin","generated retry password".into()).await.unwrap();
         let (_,session)=service.browser_login(ip,"generated.admin","generated retry password".into()).await.unwrap();
@@ -362,4 +365,25 @@ mod admission_regressions {
         assert_eq!(bridge.management(a,"apply_changes".into(),args).await.unwrap(),receipt);
         lock.execute_batch("ROLLBACK").unwrap();
     }
+    #[tokio::test]
+    async fn small_destructive_preview_and_apply_fit_one_gib_without_leaking_budget() {
+        use meguri_model::proto::{ProtoBlob,notetype::{NotetypeConfig,FieldConfig,TemplateConfig}};
+        let (_dir,service,a)=fixture_with_temp(1024*1024*1024).await;
+        let root=service.metadata.owner();let path=root.collection_path(a.account_id()).unwrap();
+        let c=schema::open_mcp(&path,true).unwrap();
+        c.execute("INSERT INTO notetypes VALUES(10,'Generated',0,0,?1)",[ProtoBlob::new(NotetypeConfig::default()).to_bytes().into_owned()]).unwrap();
+        c.execute("INSERT INTO fields VALUES(10,0,'Generated',?1)",[ProtoBlob::new(FieldConfig::default()).to_bytes().into_owned()]).unwrap();
+        c.execute("INSERT INTO templates VALUES(10,0,'Generated',0,0,?1)",[ProtoBlob::new(TemplateConfig::default()).to_bytes().into_owned()]).unwrap();
+        c.execute_batch("INSERT INTO notes VALUES(1,'generated-note',10,0,0,' Generated ','generated',0,0,0,''); INSERT INTO cards VALUES(1,1,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,'');").unwrap();
+        drop(c);
+        let bridge=McpService::new(service.clone());
+        let preview=bridge.management(a.clone(),"manage_tags".into(),json!({"search":{"search":"cid:1"},"mode":"remove","tags":["Generated"]})).await.unwrap();
+        assert_eq!(preview["status"],"preview");assert_eq!(preview["backup_required"],true);
+        assert_eq!(service.temp.used(),0);
+        let receipt=bridge.management(a,"apply_changes".into(),json!({"plan_id":preview["plan_id"],"request_id":"generated-small-safety"})).await.unwrap();
+        assert_eq!(receipt["status"],"committed");assert_eq!(service.temp.used(),0);
+        let c=schema::open_mcp(&path,false).unwrap();
+        assert_eq!(c.query_row("SELECT tags FROM notes WHERE id=1",[],|r|r.get::<_,String>(0)).unwrap(),"");
+    }
+
 }

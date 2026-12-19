@@ -35,6 +35,30 @@ pub const MAX_STORED_BYTES: usize = 512 * 1024 * 1024;
 // One writer per account; no WAL, monotone-read PRAGMA or checkpoint in verify.
 pub const MAX_DATABASE_BYTES: usize = 576 * 1024 * 1024;
 pub const MAX_WORK_SECONDS: u64 = 30;
+// A smaller reservation must constrain SQLite itself, including initialization,
+// migration and expired-preview reclamation; it is never just an accounting hint.
+const SMALL_PREVIEW_DATABASE_BYTES: usize = 128 * 1024 * 1024;
+pub(crate) struct PreviewReservation {
+    database_bytes: usize,
+    _disk: crate::limits::TempReservation,
+    _memory: crate::limits::TempReservation,
+}
+pub(crate) fn reserve_preview(budget: &crate::limits::TempBudget, collection_bytes: u64) -> Result<PreviewReservation> {
+    if collection_bytes == 0 || collection_bytes > MAX_COLLECTION_BYTES as u64 { return Err(unavailable()); }
+    let memory = budget.reserve((MAX_POINT_BYTES as u64)*2)?;
+    for database_bytes in [MAX_DATABASE_BYTES, SMALL_PREVIEW_DATABASE_BYTES] {
+        // Bound both main DB and rollback journal, with per-page framing and
+        // header/mapping margin using the smallest supported SQLite page size.
+        // The extra snapshot is the exact, immutable collection input size.
+        let disk = crate::collection::schema::snapshot_reservation_bytes((database_bytes/512) as i64,512)
+            .and_then(|n|n.checked_add(collection_bytes)).ok_or_else(unavailable)?;
+        if let Ok(disk) = budget.reserve(disk) {
+            return Ok(PreviewReservation {database_bytes,_disk:disk,_memory:memory});
+        }
+    }
+    Err(unavailable())
+}
+
 const SCHEMA: &str = "
 CREATE TABLE owner(account TEXT PRIMARY KEY,device TEXT NOT NULL,inode TEXT NOT NULL);
 CREATE TABLE points(id TEXT PRIMARY KEY,created INTEGER NOT NULL,expires INTEGER NOT NULL,
@@ -91,6 +115,10 @@ fn database(root: &DataRoot, account: &str, create: bool) -> Result<Connection> 
     database_mode(root,account,create,false)
 }
 fn database_mode(root: &DataRoot, account: &str, create: bool, readonly: bool) -> Result<Connection> {
+    database_limited(root,account,create,readonly,MAX_DATABASE_BYTES)
+}
+fn database_limited(root: &DataRoot, account: &str, create: bool, readonly: bool, database_bytes: usize) -> Result<Connection> {
+    if database_bytes == 0 || database_bytes > MAX_DATABASE_BYTES { return Err(unavailable()); }
     root.validate()?;
     root.stores(account)?;
     let account_dir = root.bound_dir(&relative(account), false)?;
@@ -100,6 +128,7 @@ fn database_mode(root: &DataRoot, account: &str, create: bool, readonly: bool) -
     let fresh = existing.is_none();
     if fresh && (!create || readonly) { return Err(unavailable()); }
     let file = match existing { Some(f) => f, None => at::open(&directory,"safety.sqlite",false,true)? };
+    if file.metadata()?.len() > database_bytes as u64 { return Err(unavailable()); }
     if fresh { file.sync_all()?; directory.sync_all()?; }
     let path = root.stores(account)?.directory.join("mcp-safety/safety.sqlite");
     crate::storage::private_collection_file(&path)?;
@@ -118,7 +147,13 @@ fn database_mode(root: &DataRoot, account: &str, create: bool, readonly: bool) -
     let _: i64 = c.query_row("SELECT count(*) FROM sqlite_schema",[],|r|r.get(0))?;
     let page_size = sql_size(c.pragma_query_value(None,"page_size",|r|r.get::<_,i64>(0))?)?;
     if !(512..=65536).contains(&page_size) { return Err(unavailable()); }
-    if !readonly { c.pragma_update(None,"max_page_count",sql_integer(MAX_DATABASE_BYTES / page_size)?)?; }
+    if !readonly {
+        let limit = sql_integer(database_bytes / page_size)?;
+        let pages: i64 = c.pragma_query_value(None,"page_count",|r|r.get(0))?;
+        if pages > limit { return Err(unavailable()); }
+        c.pragma_update(None,"max_page_count",limit)?;
+        if c.pragma_query_value::<i64,_>(None,"max_page_count",|r|r.get(0))? != limit { return Err(unavailable()); }
+    }
     if create && !readonly {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i64 = tx.pragma_query_value(None,"user_version",|r|r.get(0))?;
@@ -209,13 +244,17 @@ pub(crate) fn capture(root: &DataRoot, account: &str, publication: &str, bytes: 
 /// deadline. Apply must claim full retention. Ordinary captures never deduplicate.
 /// The media cursor must be read with the collection snapshot under
 /// initial publication admission. The caller still performs final checks.
+#[cfg(test)]
 pub(crate) fn capture_for_preview(root: &DataRoot, account: &str, publication: &str, bytes: &[u8], media_usn: i32) -> Result<String> {
-    capture_mode(root,account,publication,bytes,false,Some(media_usn)).map_err(|_| unavailable())
+    capture_mode(root,account,publication,bytes,false,Some(media_usn),MAX_DATABASE_BYTES).map_err(|_| unavailable())
 }
 fn capture_inner(root: &DataRoot, account: &str, publication: &str, bytes: &[u8], rollback: bool) -> Result<String> {
-    capture_mode(root,account,publication,bytes,rollback,None)
+    capture_mode(root,account,publication,bytes,rollback,None,MAX_DATABASE_BYTES)
 }
-fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8], rollback: bool, preview_media_usn: Option<i32>) -> Result<String> {
+pub(crate) fn capture_reserved_preview(root: &DataRoot, account: &str, publication: &str, bytes: &[u8], media_usn: i32, reservation: &PreviewReservation) -> Result<String> {
+    capture_mode(root,account,publication,bytes,false,Some(media_usn),reservation.database_bytes).map_err(|_| unavailable())
+}
+fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8], rollback: bool, preview_media_usn: Option<i32>, database_bytes: usize) -> Result<String> {
     let start = Instant::now();
     if bytes.is_empty() || bytes.len() > MAX_COLLECTION_BYTES || publication.is_empty() || publication.len() > 256 { return Err(unavailable()); }
     let mut metadata = crate::storage::open(root.database(),false)?;
@@ -229,7 +268,7 @@ fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8],
     baseline.epoch.checked_add(1).ok_or_else(unavailable)?;
     baseline.credential.checked_add(1).ok_or_else(unavailable)?;
     baseline.media_usn.checked_add(i32::try_from(2 * MAX_MEDIA_NAMES).map_err(|_| unavailable())?).ok_or_else(unavailable)?;
-    let mut db = database(root,account,true)?;
+    let mut db = database_limited(root,account,true,false,database_bytes)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let stamp = now();
     // The same write lock serializes reclamation, refresh and apply promotion.

@@ -93,3 +93,46 @@ a4d92e7bf70cd4481fded1456aa9baa911b7f62fc641af7150f0070308f9abf5  server/src/mcp
 d9e470f5f74070af38cfcb1d112d7849ad42b0ddef032d63b8f8ed0a938d2557  server/src/mcp_transport/tests.rs
 609a434fc60a7dbf990253f978cd5585f8f3779ac00b013b84c0ec0bc691a85a  server/tests/support/mcp_read_group.rs
 ```
+
+## Follow-up review
+
+Review after `26f5db2dd` found edge cases in search validation and timing. Empty searches now validate the destination, tags and due arguments without writing. Original due units follow the home schedule. Descendant probes no longer select unrelated tags. An unchanged, empty rebuild leaves collection stamps unchanged. Generated tests verify that membership changes still sync.
+
+The native MCP run `20261219T162531Z-29152` passed 696 tests and lint passed in `20261219T162530Z-28832`. The Worker runtime run `20261219T161704Z-24067` passed all 107 cases. Static verification `20261219T162207Z-26101` passed six checks. The pin inventory `20261219T162212Z-26914` listed 126 warnings outside this diff.
+
+The first hosted similarity scan flagged a structural run in the generated organization tests. The cleanroom fixture revision shares a schedule assertion and groups setup by eligibility, preserving all expected rows and values. The similarity gate and allowlist are unchanged. The hosted check passed on `c7700a10c`.
+
+PR review tightened page cursors, budget and expiry checks, opaque card data preservation, enum validation, stored filtered terms, preview envelopes and the small recovery capture. Compact native results retain M16's shared revision. P6 and P7 tests distinguish stored binary32 values from decimal thresholds. The current schedule determines S1 eligibility and P4 uses original due when present. Workload simulation uses calendar offsets separately.
+
+The combined server run `20261219T164241Z-35877` passed 1,066 cases, lint passed in `20261219T164241Z-35824` and Worker Rust run `20261219T164238Z-35514` passed 318 cases with one ignored. Antigravity then identified a missing history dependency for quoted rated expressions. Export `20261219T164715Z-37508` includes the same witnesses for both spellings and tests positive and negated quoted forms.
+
+The quoted search run `20261219T164823Z-38012` passed all 1,066 cases. Export `20261219T165218Z-39553` dropped two synthetic test comments and renamed one test after a privacy check flagged those lines. The entire revised test file passed `private scan-outputs` in `20261219T165303Z-39962` without a new admission.
+
+The following complete revisions received independent Antigravity PUBLIC review. Each SHA-256 identifies the bytes admitted in this revision.
+
+```
+edc9c1a71e15d038661ebf48af069c27be54a9209fdc0643d94f36eeed3e1391  server/src/collection/mcp/organization/decks.rs
+860e69e5c445ee2c8e488f7db69eeab3bb60e44fac3f8c76d75560f3eb059790  server/src/collection/mcp/organization/tests.rs
+6efe4962c07193934050be47254dd71654af00300594220aad8da562d42ccab4  server/README.md
+f7b5f701c32fa791b3791d1624a61a18b0f658e19a4e91d5522fc601699af9f2  server/src/collection/mcp/card_search.rs
+8477c12d9b6647a2638a8c703aa71d53bfe8bcc7520e52031f65338b19546ba1  server/src/collection/mcp/card_search/advanced.rs
+6fe39a393a1ecf1fdc3039dbfcb617b5fb1ae00b2ff60977d6c463dd2549ab92  server/src/collection/mcp/card_search/advanced/tests.rs
+906de4718fa4f8f8db8c69cd97d3049d6d8b09233f276a34e34605d228bc9f32  server/src/collection/mcp/inspect.rs
+b9ef0cd624597c5e12658e497f68462962f5e4277e02e7c89886d72920debfa6  server/src/collection/mcp/management.rs
+0454f99e996d1969f9ed6cd845f4c93ee945809edb50d80d04877d27e8c5bdfe  server/src/collection/mcp/management/projection.rs
+20acc07686d7a34bf4106db39224831ca690ed318e37410fff3caee767134670  server/src/collection/mcp/management/projection/tests.rs
+667b0c763c30652abb086a2074f6364bfef021f0960f8799f071a3923f9f4b5b  server/src/collection/mcp/management/selection.rs
+fd7658c4fc02fd45b02ed249a7a6d455a42813d8b6e3dd7b05c95ddf95aa60ab  server/src/collection/mcp/management/selection_regressions.rs
+e5290c8e77a65ff12facdeaec1b829bf8eb9042617302bb428b1f97645fb67b6  server/src/collection/mcp/management/targeted.rs
+35ffdf9d42ea97c55272d7c3f6f5c5f641e49a79522ecd2d4eae4c56bb9a935b  server/src/collection/mcp/management/targeted_regressions.rs
+f6bfc6e00f5a473f2b51eeef7d1415a7d9c8904c81555a7af757e55ea4722572  server/src/collection/mcp/management/tests.rs
+f7a2c3941fe7e4b2a65d1458c20f0fb0d6fc1a88ff3f26b4dd02f3fc8a5c82c4  server/src/collection/mcp/manual.rs
+a23a1f290ec3bc5ab1b132ab629e679e63798af8dd7748c5a499a26b44d9030c  server/src/collection/mcp/organization.rs
+37dd942099ff2fbf5b54ca0c2cfc5f8dad1029f578c37f29d28b3f8a210c1784  server/src/collection/mcp/organization/cards.rs
+3ecec4fb6549f30d43f58a4bf976cb71154f1665360eb0f27a9b42ed8d50f44a  server/src/collection/mcp/organization/decks.rs
+e998578f04cda9dfdc811f52a92772c2ad87c1714fce4071f430e45abc37e946  server/src/collection/mcp/organization/tests.rs
+43f32ee86a85953edb384a168f4ae62ac5ff96a262e638127e24a6d8386bc98e  server/src/collection/mcp/safety.rs
+8ca0af4c9ba030e15ffda9cf33525fd1b0dbcfc3ad354b21f1827582cfa12022  server/src/collection/mcp/safety/tests.rs
+4a2ec35ea79733c4715d157a719777fa6277a32d1dfa88c0c7b3b8da885e6769  server/src/collection/mcp/write.rs
+1845ac3dd56d85815a17b79a7029b9cad7f93d8fd3b8fccb8af47cad8b338730  server/src/mcp_service/management.rs
+```

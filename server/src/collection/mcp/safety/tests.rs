@@ -936,3 +936,40 @@ fn restore_revokes_provisioning_capabilities_and_old_grants_even_after_metadata_
         root.check_initialized().unwrap();
     }
 }
+
+#[test]
+fn preview_reservation_falls_back_to_an_enforced_database_cap_on_one_gib() {
+    let budget=crate::limits::TempBudget::new(std::num::NonZeroU64::new(1024*1024*1024).unwrap());
+    let f=Fixture::new();let root=f.root();
+    let bytes=recovery::snapshot_current(&root,&f.account).unwrap();
+    let reservation=reserve_preview(&budget,bytes.len() as u64).unwrap();
+    assert_eq!(reservation.database_bytes,SMALL_PREVIEW_DATABASE_BYTES);
+    let metadata=crate::storage::inspect(root.database()).unwrap();
+    let cursor=index::cursor(&metadata,&f.account).unwrap();drop(metadata);
+    let point=capture_reserved_preview(&root,&f.account,&publication(&root,&f.account),&bytes,cursor,&reservation).unwrap();
+    verify(&root,&f.account,&publication(&root,&f.account),&point).unwrap();
+    let db=database_limited(&root,&f.account,false,false,reservation.database_bytes).unwrap();
+    let page_size:i64=db.pragma_query_value(None,"page_size",|r|r.get(0)).unwrap();
+    assert_eq!(db.pragma_query_value(None,"max_page_count",|r|r.get::<_,i64>(0)).unwrap(),(SMALL_PREVIEW_DATABASE_BYTES as i64)/page_size);
+    let pages:i64=db.pragma_query_value(None,"page_count",|r|r.get(0)).unwrap();drop(db);
+    // Use the same limiting open with a tiny cap to exercise SQLITE_FULL
+    // without creating a 128 MiB fixture. An existing larger store is refused.
+    let db=database_limited(&root,&f.account,false,false,(pages*page_size) as usize).unwrap();
+    let error=db.execute("INSERT INTO media VALUES(?1,'generated-too-large',zeroblob(?2))",params![point,2*page_size]).unwrap_err();
+    assert!(matches!(error,rusqlite::Error::SqliteFailure(detail,_) if detail.extended_code & 0xff == rusqlite::ffi::SQLITE_FULL));
+    drop(db);
+    assert!(database_limited(&root,&f.account,false,false,((pages-1)*page_size) as usize).is_err());
+    drop(reservation);assert_eq!(budget.used(),0);
+}
+
+#[test]
+fn full_preview_reservation_preserves_the_large_database_bound() {
+    let budget=crate::limits::TempBudget::new(std::num::NonZeroU64::new(2*1024*1024*1024).unwrap());
+    let reservation=reserve_preview(&budget,MAX_COLLECTION_BYTES as u64).unwrap();
+    assert_eq!(reservation.database_bytes,MAX_DATABASE_BYTES);
+    assert!(budget.used()>=2*MAX_DATABASE_BYTES as u64+MAX_COLLECTION_BYTES as u64+2*MAX_POINT_BYTES as u64);
+    drop(reservation);assert_eq!(budget.used(),0);
+    let occupied=budget.reserve(2*1024*1024*1024-1024).unwrap();
+    assert!(reserve_preview(&budget,4096).is_err());
+    assert_eq!(budget.used(),2*1024*1024*1024-1024);drop(occupied);
+}
