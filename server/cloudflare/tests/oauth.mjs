@@ -71,7 +71,11 @@ async function inspectCollection(bytes, check) {
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-export async function testSurface(fetchOrigin, secret) {
+export async function testResources(fetchOrigin, secret) {
+  await testSurface(fetchOrigin, secret, true);
+}
+
+export async function testSurface(fetchOrigin, secret, resourcesOnly = false) {
   const username = 'oauth-owner';
   const password = 'Disposable OAuth fixture passphrase 42!';
   let cookie;
@@ -180,6 +184,79 @@ export async function testSurface(fetchOrigin, secret) {
   cookie = await login();
   const key = JSON.parse((await native('hostKey', { u: username, p: password })).toString()).key;
   assert.equal((await native('upload', await collectionFixture(), key)).toString(), 'OK');
+  const modernMeta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+    'io.modelcontextprotocol/clientInfo': { name: 'fixture', version: '1' },
+    'io.modelcontextprotocol/clientCapabilities': {} };
+  const previewUri = 'ui://meguri/card-preview-v1.html';
+  if (resourcesOnly) {
+    const read = await authorize();
+    for (const revision of ['2025-11-25', '2026-07-28']) {
+      const request = (access, method, params = {}) => rpc(access, method,
+        { ...params, ...(revision === '2026-07-28' ? { _meta: modernMeta } : {}) },
+        { 'mcp-protocol-version': revision, ...(revision === '2026-07-28' ? { 'mcp-method': method,
+          ...(method === 'resources/read' ? { 'mcp-name': typeof params.uri === 'string' ? params.uri : previewUri } : {}) } : {}) });
+      const identity = await request(read.access_token, revision === '2026-07-28' ? 'server/discover' : 'initialize',
+        revision === '2026-07-28' ? {} : { protocolVersion: revision, capabilities: {}, clientInfo: { name: 'Fixture', version: '1' } });
+      assert.deepEqual((await identity.json()).result.capabilities, { tools: {}, resources: {} });
+      for (const [method, params] of [['resources/list', {}], ['resources/templates/list', {}], ['resources/read', { uri: previewUri }]]) {
+        assert.equal((await request(null, method, params)).status, 401);
+        assert.equal((await rpc(null, method, params, { cookie })).status, 401);
+        const response = await request(read.access_token, method, params);
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get('cache-control'), 'no-store');
+        const { result } = await response.json();
+        if (revision === '2026-07-28') {
+          assert.equal(result.resultType, 'complete');
+          assert.equal(result._meta['io.modelcontextprotocol/protocolVersion'], revision);
+          assert.equal(result.ttlMs, 0); assert.equal(result.cacheScope, 'private');
+        } else {
+          assert.equal(Object.hasOwn(result, 'ttlMs'), false);
+          assert.equal(Object.hasOwn(result, 'cacheScope'), false);
+        }
+        if (method === 'resources/read') {
+          assert.equal(result.contents.length, 1);
+          assert.equal(result.contents[0].uri, previewUri);
+          assert.equal(result.contents[0].mimeType, 'text/html;profile=mcp-app');
+          const html = result.contents[0].text;
+          const script = html.split('<script>')[1].split('</script>')[0];
+          const hash = createHash('sha256').update(script).digest('base64');
+          assert.ok(html.includes(`script-src 'sha256-${hash}'`));
+          assert.deepEqual(result.contents[0]._meta.ui.csp.connectDomains, []);
+          assert.deepEqual(result.contents[0]._meta.ui.csp.resourceDomains, []);
+        } else {
+          if (method === 'resources/list') {
+            assert.equal(result.resources.length, 1);
+            assert.equal(result.resources[0].uri, previewUri);
+            assert.equal(Object.hasOwn(result.resources[0], 'text'), false);
+          } else assert.deepEqual(result.resourceTemplates, []);
+        }
+      }
+      for (const uri of [previewUri + '?x', previewUri + '/', 'ui://meguri/other.html', 'https://evil.test']) {
+        const { error } = await (await request(read.access_token, 'resources/read', { uri })).json();
+        assert.equal(error.code, -32002); assert.equal(JSON.stringify(error).includes(uri), false);
+      }
+      for (const [method, params] of [['resources/read', {}], ['resources/read', { uri: null }],
+        ['resources/read', { uri: previewUri, extra: true }], ['resources/list', { cursor: 'invented' }],
+        ['resources/templates/list', { cursor: 'invented' }]]) {
+        assert.equal((await (await request(read.access_token, method, params)).json()).error.code, -32602);
+      }
+    }
+    for (const name of [undefined, 'ui://meguri/other.html', '=?base64?invalid?=',
+      `=?base64?${Buffer.from('ui://meguri/other.html').toString('base64')}?=`,
+      previewUri, `=?base64?${Buffer.from(previewUri).toString('base64')}?=`]) {
+      const accepted = name === previewUri || name === `=?base64?${Buffer.from(previewUri).toString('base64')}?=`;
+      const response = await rpc(read.access_token, 'resources/read', { uri: previewUri, _meta: modernMeta }, {
+        'mcp-protocol-version': '2026-07-28', 'mcp-method': 'resources/read', ...(name === undefined ? {} : { 'mcp-name': name }),
+      });
+      assert.equal(response.status, accepted ? 200 : 400);
+      const value = await response.json();
+      if (accepted) {
+        assert.equal(value.result.contents[0].uri, previewUri);
+        assert.equal(value.result.ttlMs, 0); assert.equal(value.result.cacheScope, 'private');
+      } else assert.equal(value.error.code, -32020);
+    }
+    return;
+  }
 
   {
     const managementScope = 'collection:read collection:write collection:manage';
@@ -361,6 +438,9 @@ export async function testSurface(fetchOrigin, secret) {
       ? ['collection:read', 'collection:write'] : ['collection:read'] }];
     assert.deepEqual(descriptor.securitySchemes, security);
     assert.deepEqual(descriptor._meta.securitySchemes, security);
+    if (['get_cards', 'validate_notes'].includes(descriptor.name)) {
+      assert.deepEqual(descriptor._meta.ui, { resourceUri: 'ui://meguri/card-preview-v1.html' });
+    } else assert.equal(Object.hasOwn(descriptor._meta, 'ui'), false);
     assert.equal(Object.hasOwn(descriptor._meta, 'openai/fileParams'), false);
     assert.doesNotMatch(descriptor.description, /file_fields|direct transfer/);
     if (['create_note', 'edit_note'].includes(descriptor.name)) {
@@ -388,9 +468,6 @@ export async function testSurface(fetchOrigin, secret) {
   assert.equal(scopeError.status, 403);
   assert.match(scopeError.headers.get('www-authenticate'), /insufficient_scope/);
 
-  const modernMeta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28',
-    'io.modelcontextprotocol/clientInfo': { name: 'fixture', version: '1' },
-    'io.modelcontextprotocol/clientCapabilities': {} };
   const modern = await rpc(read.access_token, 'tools/list', { _meta: modernMeta }, {
     'mcp-protocol-version': '2026-07-28', 'mcp-method': 'tools/list',
   });
@@ -451,6 +528,16 @@ export async function testSurface(fetchOrigin, secret) {
       assert.equal(result.isError, false, `${name}: ${JSON.stringify(result)}`);
       const value = result.structuredContent;
       assert.deepEqual(value, JSON.parse(result.content[0].text));
+      if (['get_cards', 'validate_notes'].includes(name)) {
+        assert.equal(result._meta.ui.resourceUri, previewUri);
+        assert.ok(value.card_previews.length > 0 && value.card_previews.length <= 5);
+        for (const preview of value.card_previews) {
+          for (const key of ['front', 'back', 'css', 'template_name']) assert.equal(typeof preview[key], 'string');
+          assert.ok(Number.isInteger(preview.template_ordinal));
+          if (name === 'get_cards') assert.equal(preview.card_id, cardId);
+          else assert.equal(preview.note_index, 0);
+        }
+      } else assert.equal(Object.hasOwn(result._meta ?? {}, 'ui'), false);
       if (name === 'get_cards') { assert.equal(value.cards[0].note_id, made.note_id); assert.deepEqual(value.missing_card_ids, ['77']); }
       if (name === 'get_deck') assert.equal(value.stored_home_card_count, 1);
       if (name === 'get_note_type') assert.equal(value.templates[0].front, '{{Front}}');

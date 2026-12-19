@@ -252,6 +252,25 @@ fn oversized_css_and_malicious_preview_work_never_reject_existing_reads() {
 }
 
 #[test]
+fn oversized_later_preview_keeps_valid_examples_despite_unrelated_blobs() {
+    let f=Fixture::new();f.create("Earlier",vec![],1000).unwrap();
+    let later=f.create("Later",vec![],2000).unwrap();f.create("After",vec![],3000).unwrap();
+    preview_template(&f,0,"{{Front}}","");
+    // Both blobs count toward ordinary card work, but neither is preview input.
+    preview_template(&f,1,&"x".repeat(192*1024),"");
+    preview_type(&f,0,&"x".repeat(192*1024));
+    f.db.execute("UPDATE notes SET flds=?1 WHERE id=?2",
+        params![format!("{}\u{1f}answer\u{1f}","x".repeat(64*1024+1)),later.note_id]).unwrap();
+    let result=call(&f,"get_cards",json!({"card_ids":["1000","2000","3000"],"preview_css":""})).unwrap();
+    assert_eq!(result["cards"].as_array().unwrap().len(),3);
+    assert_eq!(result["card_previews_incomplete"],true);
+    let previews=result["card_previews"].as_array().unwrap();assert_eq!(previews.len(),2);
+    assert_eq!(previews[0]["card_id"],"1000");assert_eq!(previews[0]["front"],"Earlier");
+    assert_eq!(previews[1]["card_id"],"3000");assert_eq!(previews[1]["front"],"After");
+    for preview in previews {assert_eq!(preview["css"],"");}
+}
+
+#[test]
 fn preview_css_admission_is_strict_bounded_and_available_only_on_get_cards() {
     Backend::validate_read("get_cards",&json!({"card_ids":["1"],"preview_css":"é".repeat(8192)})).unwrap();
     for css in [Value::Null,json!(4),json!(false),json!([]),json!("x".repeat(16385)),json!("é".repeat(8193))] {

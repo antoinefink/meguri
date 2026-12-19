@@ -1016,7 +1016,7 @@ PUBLIC_ARTIFACTS = {
     'server/cloudflare/tests/storage.test.mjs':
         'ea96853be46d30019dbcd7819aeff3d0aeb4105b25a563ec6f1c171481825a68',
     'server/cloudflare/tests/service.test.mjs':
-        '47aaf84a16cdf9e05f8854cd21290a5b687840830ab2b06b69f1379b27e4f93b',
+        '01e57167f58feb1890d8a08c9e047c542283ef1be7d58f880b78d143b730e4db',
     'server/cloudflare/tests/routes.test.mjs':
         '9b07f7d36de6d86b7918681ceebc5c5ff14f50c6e8831e3f247ec9915cec0548',
     'server/cloudflare/tests/operator.mjs':
@@ -1629,7 +1629,7 @@ PUBLIC_ARTIFACTS = {
     "docs/plans/2026-12-18-1403-feat-mcp-collection-management-plan.md":
         "bba25d52c97e7841a37b0362618265afed61b59cd0b8a635d487a81f1ea1fa2f",
     "server/cloudflare/tests/oauth.mjs":
-        "c1bdd867ef5ad171975cbec24af2bbf71ea4c606c5c5a1fcfd3d7b73130207bb",
+        "b2bb990f4df6a34fe1604e2a8f1cf5efd10da135c0cdcef1b9bb2f0f1e14e640",
     "server/web/src/consent.tsx":
         "023515b5fab9cd91db8a9ba8a483630a9910e2e40c8eac00a5ad4832fc78d09b",
     "docs/process/review-log/2026-12/18/mcp-collection-management.md":

@@ -72,7 +72,7 @@ impl Backend {
                 let (mut card,mut state,flag)=card_header(c,id)?.ok_or_else(unsupported)?;
                 let note=read::stored_note(c,arg_id(&card,"note_id")?)?.ok_or_else(unsupported)?;
                 let nt=self.complete_card(c,ctx,&mut card,&mut state,&note)?;
-                previews.stored(c,&card,&note,&nt,flag,n,args["preview_css"].as_str());
+                previews.stored(c,&card,&note,&nt,flag,args["preview_css"].as_str());
                 push(&mut cards,card,&mut bytes)?;
             }
             else {missing.push(id.to_string());}

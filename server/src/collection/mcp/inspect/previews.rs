@@ -20,8 +20,9 @@ type Attempt<T>=std::result::Result<T,()>;
 struct Budget {used:usize}
 impl Budget {
     fn charge(&mut self,n:usize)->Attempt<()> {
-        self.used=self.used.checked_add(n).ok_or(())?;
-        if self.used>MAX_WORK {Err(())} else {Ok(())}
+        let used=self.used.checked_add(n).ok_or(())?;
+        if used>MAX_WORK {return Err(());}
+        self.used=used;Ok(())
     }
     fn append(&mut self,out:&mut String,text:&str)->Attempt<()> {
         // Check before allocating, including repeated fields and FrontSide.
@@ -74,22 +75,20 @@ impl Batch {
         }
         self.incomplete=true;
     }
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn stored(&mut self,c:&Connection,card:&Value,note:&read::StoredNote,nt:&Notetype,flag:i64,raw_bytes:usize,css:Option<&str>) {
+    pub(super) fn stored(&mut self,c:&Connection,card:&Value,note:&read::StoredNote,nt:&Notetype,flag:i64,css:Option<&str>) {
         if !self.slot() {return;}
         // Reuse dependencies qualified by the ordinary read. Only bounded
         // copies are retained; expansion waits until every SQL read is done.
         let preview=(|| {
             let id=arg_id(card,"card_id").map_err(|_|())?;
-            self.work.charge(raw_bytes)?;
             let ordinal=u16::try_from(card["template_ordinal"].as_u64().ok_or(())?).map_err(|_|())?;
             let input=Input {nt,fields:&note.fields,tags:&note.tags,ordinal,deck:"(Deck)",flag,card_id:id,css};
             let mut prepared=Prepared::new(input,&mut self.work)?;
-            if prepared.needs_deck(&mut self.work)? {
+            if prepared.needs_deck() {
                 let deck_id=arg_id(card,"home_deck_id").map_err(|_|())?;
                 // One optional name lookup; never materialize an oversized
                 // name or decode an unrelated deck configuration.
-                let name:Option<Option<String>>=c.query_row("SELECT CASE WHEN octet_length(name)<=?2 THEN name END FROM decks WHERE id=?1",
+                let name:Option<Option<String>>=c.query_row("SELECT CASE WHEN octet_length(name)<=?2 THEN name END FROM decks WHERE rowid=?1 AND id=?1",
                     params![deck_id,MAX_SIDE as i64],|r|r.get(0)).optional().map_err(|_|())?;
                 if let Some(name)=name {
                     let name=name.ok_or(())?;self.work.charge(name.len()*2)?;
@@ -166,16 +165,11 @@ fn new(input:Input<'_>,work:&mut Budget)->Attempt<Self> {
         answer:template.config.a_format.clone(),css:css.into(),ordinal,deck:deck.into(),flag,card_id,
         note_index:None,input_bytes})
 }
-fn needs_deck(&self,work:&mut Budget)->Attempt<bool> {
-    for text in [&self.question,&self.answer] {
-        for token in tokens(text,work)? {
-            if let Token::Tag(tag)=token {
-                let key=section(tag).map_or_else(||tag.rsplit(':').next().unwrap_or(""),|(_,key)|key);
-                if matches!(key,"Deck"|"Subdeck") && !self.names.iter().any(|name|name==key) {return Ok(true);}
-            }
-        }
-    }
-    Ok(false)
+fn needs_deck(&self)->bool {
+    // Prepared text is already bounded. Conservatively check names here;
+    // template tokenization waits until all required SQL reads finish.
+    ["Deck","Subdeck"].into_iter().any(|key|!self.names.iter().any(|name|name==key)
+        && (self.question.contains(key) || self.answer.contains(key)))
 }
 }
 fn render(input:&Prepared,work:&mut Budget)->Attempt<Value> {
@@ -456,6 +450,9 @@ mod tests {
 
     #[test]
     fn work_budget_is_cumulative_and_charged_before_repeated_expansion() {
+        let mut budget=Budget::default();budget.charge(1).unwrap();
+        assert!(budget.charge(MAX_WORK).is_err());assert!(budget.charge(usize::MAX).is_err());
+        budget.charge(MAX_WORK-1).unwrap();assert_eq!(budget.used,MAX_WORK);
         let mut budget=Budget::default();let mut out=String::new();
         budget.append(&mut out,&"x".repeat(MAX_SIDE)).unwrap();
         let before=out.clone();assert!(budget.append(&mut out,"x").is_err());assert_eq!(out,before);
