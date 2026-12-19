@@ -24,7 +24,7 @@ impl Backend {
         let incomplete=more && out.len()<limit && !fit_stop;
         self.finish_page(ctx,"export_notes",&shape,after,"notes",out,more,incomplete)
     }
-    pub(super) fn validate_notes(&self,c:&Connection,_ctx:&Context,args:&Value)->Result<Value> {
+    pub(super) fn validate_notes(&self,c:&Connection,_ctx:&Context,args:&Value,previews:&mut previews::Batch)->Result<Value> {
         let mut out=Vec::new();let mut bytes=0;let mut work=0;let mut candidates=0;
         let config_bytes:i64=c.query_row("SELECT coalesce((SELECT octet_length(val) FROM config WHERE key='normalize_note_text' AND typeof(val)='blob' AND octet_length(val)<=524288),0)",[],|r|r.get(0)).map_err(sql_error)?;
         work+=usize::try_from(config_bytes).map_err(|_|too_large())?;
@@ -69,6 +69,9 @@ impl Backend {
             let mut issues=Vec::new();if comparison.trim().is_empty() {issues.push("empty_first_field");}
             if !duplicates.is_empty() {issues.push("duplicate_first_field");}
             if fallback {issues.push("fallback_card");}
+            for &ordinal in &ordinals {
+                previews.draft(nt,&saved,&tags,index,ordinal);
+            }
             push(&mut out,json!({"index":index,"note_type_id":id.to_string(),"deck_id":proposal["deck_id"],
                 "issues":issues,"duplicate_note_ids":duplicates,"generated_template_ordinals":ordinals,
                 "canonical_tags":read::tag_list(&tags)}),&mut bytes)?;

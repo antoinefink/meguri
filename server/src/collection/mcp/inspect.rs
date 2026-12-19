@@ -7,6 +7,23 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 mod objects;
 mod notes;
+mod previews;
+
+// Keep the transaction's original admission alive while rendering after COMMIT.
+// The SQLite instruction/deadline budget ends before optional preview CPU work.
+struct ReadAuthority<'a,A:Authority> {
+    inner:&'a A,guard:std::cell::RefCell<Option<A::Guard>>,
+}
+impl<A:Authority> Authority for ReadAuthority<'_,A> {
+    type Guard=();
+    fn context(&self)->&Context {self.inner.context()}
+    fn admit(&self,write:bool)->Result<()> {
+        *self.guard.borrow_mut()=Some(self.inner.admit(write)?);Ok(())
+    }
+    fn recheck(&self,_:&())->Result<()> {
+        self.inner.recheck(self.guard.borrow().as_ref().ok_or_else(unsupported)?)
+    }
+}
 
 impl Backend {
     pub fn read_tool<A: Authority>(&self, path: &Path, authority: &A, name: &str, args: Value) -> Result<Value> {
@@ -17,10 +34,12 @@ impl Backend {
             authority.recheck(&guard)?;
             return Ok(value);
         }
-        self.transaction_inner(path,authority,false,false,true,|c,_| {
+        let held=ReadAuthority {inner:authority,guard:std::cell::RefCell::new(None)};
+        let mut previews=previews::Batch::default();
+        let value=self.transaction_inner(path,&held,false,false,true,|c,_| {
             let ctx=authority.context();
             let value=match name {
-                "get_cards"=>self.cards(c,ctx,&args)?,
+                "get_cards"=>self.cards(c,ctx,&args,&mut previews)?,
                 "search_cards"=>self.search_cards(c,ctx,&args)?,
                 "get_deck"=>self.deck_info(c,ctx,arg_id(&args,"deck_id")?)?,
                 "get_deck_tree"=>self.object_page(c,ctx,name,&args,"decks","decks")?,
@@ -29,7 +48,7 @@ impl Backend {
                 "get_deck_options"=>self.deck_options(c,ctx,arg_id(&args,"deck_id")?)?,
                 "get_scheduling_preferences"=>self.preferences(c,ctx)?,
                 "list_tags"=>self.tags(c,ctx,&args)?,
-                "validate_notes"=>self.validate_notes(c,ctx,&args)?,
+                "validate_notes"=>self.validate_notes(c,ctx,&args,&mut previews)?,
                 "find_duplicates"=>self.duplicates(c,ctx,&args)?,
                 "export_notes"=>self.export_notes(c,ctx,&args)?,
                 "check_collection" | "validate_note_type"=>super::integrity::query(self,c,ctx,name,&args)?,
@@ -37,36 +56,39 @@ impl Backend {
             };
             Backend::result_json(&value)?;
             Ok(value)
-        },None)
+        },None)?;
+        if !matches!(name,"get_cards"|"validate_notes") {return Ok(value);}
+        let value=previews.finish(value);
+        Backend::result_json(&value)?;
+        held.recheck(&())?;
+        Ok(value)
     }
-    fn cards(&self, c: &Connection, ctx: &Context, args: &Value) -> Result<Value> {
+    fn cards(&self, c: &Connection, ctx: &Context, args: &Value, previews:&mut previews::Batch) -> Result<Value> {
         let mut cards=Vec::new(); let mut missing=Vec::new(); let mut bytes=0;let mut work=0;
         for id in args["card_ids"].as_array().ok_or_else(invalid)? {
             let id=input::id(id.as_str().ok_or_else(invalid)?)?;
             if c.query_row("SELECT EXISTS(SELECT 1 FROM cards WHERE id=?1)",[id],|r|r.get::<_,bool>(0)).map_err(sql_error)? {
-                work+=card_work(c,id)?;if work>MAX_PAGE_WORK_BYTES {return Err(too_large());}
-                let card=self.card(c,ctx,id)?.ok_or_else(unsupported)?;
+                let n=card_work(c,id)?;work+=n;if work>MAX_PAGE_WORK_BYTES {return Err(too_large());}
+                let (mut card,mut state,flag)=card_header(c,id)?.ok_or_else(unsupported)?;
+                let note=read::stored_note(c,arg_id(&card,"note_id")?)?.ok_or_else(unsupported)?;
+                let nt=self.complete_card(c,ctx,&mut card,&mut state,&note)?;
+                previews.stored(c,&card,&note,&nt,flag,n,args["preview_css"].as_str());
                 push(&mut cards,card,&mut bytes)?;
             }
             else {missing.push(id.to_string());}
         }
+        // Optional rendering has its own budget and cannot change admission or
+        // truncate the ordinary card records. Search deliberately skips it.
         Ok(json!({"cards":cards,"missing_card_ids":missing}))
     }
-    fn card(&self, c: &Connection, ctx: &Context, id: i64) -> Result<Option<Value>> {
-        let Some((mut value,mut state))=card_header(c,id)? else {return Ok(None);};
-        let note=arg_id(&value,"note_id")?;
-        let stored=read::stored_note(c,note)?.ok_or_else(unsupported)?;
-        self.complete_card(c,ctx,&mut value,&mut state,stored)?;
-        Ok(Some(value))
-    }
-    fn complete_card(&self,c:&Connection,ctx:&Context,value:&mut Value,state:&mut Sha256,stored:read::StoredNote)->Result<()> {
+    fn complete_card(&self,c:&Connection,ctx:&Context,value:&mut Value,state:&mut Sha256,stored:&read::StoredNote)->Result<meguri_model::notetype::Notetype> {
         let nt=read::notetype(c,stored.mid)?;
-        state.update(read::revision_state(stored.state,&nt));
+        state.update(read::revision_state(stored.state.clone(),&nt));
         hash_query(c,state,"SELECT id,name,mtime_secs,usn,config FROM notetypes WHERE id=?1",stored.mid)?;
         hash_query(c,state,"SELECT ntid,ord,name,mtime_secs,usn,config FROM templates WHERE ntid=?1 ORDER BY ord",stored.mid)?;
         value["note_type_id"]=json!(stored.mid.to_string());
         value["revision"]=json!(self.revision(ctx,&state.clone().finalize().into())?);
-        checked_record(value)
+        checked_record(value)?;Ok(nt)
     }
     fn search_cards(&self, c: &Connection, ctx: &Context, args: &Value) -> Result<Value> {
         let (limit,shape,mut after)=self.start_page(ctx,"search_cards",args)?;
@@ -82,7 +104,7 @@ impl Backend {
             if raw>MAX_PAGE_WORK_BYTES {return Err(too_large());}
             if work+raw>MAX_PAGE_WORK_BYTES {more=true;break;}
             work+=raw;
-            let (mut value,mut state)=card_header(c,id)?.ok_or_else(unsupported)?;
+            let (mut value,mut state,_)=card_header(c,id)?.ok_or_else(unsupported)?;
             if !card_matches(&args,&value)? {examined+=1;after=id;continue;}
             // Reject numeric card filters before loading note text or layouts.
             let n=card_work(c,id)?;
@@ -101,7 +123,7 @@ impl Backend {
                 && query.as_ref().is_none_or(|q|note.fields.split('\u{1f}').any(|f|q.is_match(f)))
                 && args["tag"].as_str().is_none_or(|tag|read::tag_list(&note.tags).iter().any(|t|unicase::UniCase::new(t.as_str())==unicase::UniCase::new(tag)));
             if matches {
-                self.complete_card(c,ctx,&mut value,&mut state,note)?;
+                self.complete_card(c,ctx,&mut value,&mut state,&note)?;
                 if !fits(&out,&value,bytes)? {more=true;fit_stop=true;break;}
                 push(&mut out,value,&mut bytes)?;
             }
@@ -127,7 +149,7 @@ impl Backend {
         Ok(value)
     }
 }
-fn card_header(c:&Connection,id:i64)->Result<Option<(Value,Sha256)>> {
+fn card_header(c:&Connection,id:i64)->Result<Option<(Value,Sha256,i64)>> {
         if card_raw_work(c,id)?.is_none() {return Ok(None);}
         let mut q=c.prepare("SELECT id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data,CAST(ivl AS INTEGER) FROM cards WHERE id=?1").map_err(sql_error)?;
         let mut rows=q.query([id]).map_err(sql_error)?;
@@ -151,14 +173,15 @@ fn card_header(c:&Connection,id:i64)->Result<Option<(Value,Sha256)>> {
         let data=meguri_model::card_data::CardData::parse(r.get_ref(17).map_err(sql_error)?.as_str().unwrap_or(""));
         if data.memory_state.as_ref().is_some_and(|m|!m.stability.is_finite() || !m.difficulty.is_finite()) {return Err(unsupported());}
         let original_unit=match kind {meguri_model::card::CardType::New=>"position",meguri_model::card::CardType::Learning|meguri_model::card::CardType::Relearning if original>1_000_000_000=>"unix_seconds",_=>"collection_day"};
+        let flag=num(16)?;
         let value=json!({"card_id":id.to_string(),"note_id":note.to_string(),
             "template_ordinal":ordinal,"current_deck_id":current.to_string(),"home_deck_id":if home==0 {current}else{home}.to_string(),
-            "flag":u8::try_from(num(16)?).map_err(|_|unsupported())? & 7,"type":kind.stored(),"queue":queue.stored(),
+            "flag":u8::try_from(flag).map_err(|_|unsupported())? & 7,"type":kind.stored(),"queue":queue.stored(),
             "due":{"value":due,"unit":unit},"original_due":{"value":original,"unit":original_unit},
             "interval":unsigned(18)?,"interval_unit":"days","repetitions":unsigned(11)?,"lapses":unsigned(12)?,
             "memory_state":data.memory_state.map(|m|json!({"stability":m.stability,"difficulty":m.difficulty})),
         });
-        checked_record(&value)?; Ok(Some((value,state)))
+        checked_record(&value)?; Ok(Some((value,state,flag)))
 }
 fn arg_id(args:&Value,key:&str)->Result<i64> {input::id(args[key].as_str().ok_or_else(invalid)?)}
 fn checked_record(v:&Value)->Result<()> {if size(v)?>MAX_RECORD_BYTES {Err(too_large())}else{Ok(())}}
@@ -370,7 +393,7 @@ mod card_bound_tests {
                 c.execute(&format!("UPDATE cards SET {column}=?1"),[value]).unwrap();
                 assert_eq!(card_header(&c,1).err().unwrap().code,"result_too_large","{column}");
                 let b=Backend::new([8;32]);
-                assert_eq!(b.cards(&c,&context(),&json!({"card_ids":["1"]})).unwrap_err().code,"result_too_large","{column}");
+                assert_eq!(b.cards(&c,&context(),&json!({"card_ids":["1"]}),&mut previews::Batch::default()).unwrap_err().code,"result_too_large","{column}");
                 assert_eq!(b.search_cards(&c,&context(),&json!({"state":"review"})).unwrap_err().code,"result_too_large","{column}");
             }
         }
@@ -401,10 +424,10 @@ mod card_bound_tests {
     fn bounded_tolerant_columns_keep_read_values_and_raw_revision_evidence() {
         let c=fixture();
         c.execute("UPDATE cards SET due='first',odue=?1,ivl=3.75,mod='opaque',usn='opaque'",[b"opaque".as_slice()]).unwrap();
-        let (first,state)=card_header(&c,1).unwrap().unwrap();
+        let (first,state,_)=card_header(&c,1).unwrap().unwrap();
         assert_eq!(first["due"]["value"],0);assert_eq!(first["original_due"]["value"],0);assert_eq!(first["interval"],3);
         c.execute("UPDATE cards SET due='other'",[]).unwrap();
-        let (second,other)=card_header(&c,1).unwrap().unwrap();
+        let (second,other,_)=card_header(&c,1).unwrap().unwrap();
         assert_eq!(first,second);
         assert_ne!(state.finalize().to_vec(),other.finalize().to_vec());
     }
