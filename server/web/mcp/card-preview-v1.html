@@ -4,41 +4,41 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ZuR0hN2dqfSxh79DaUQtR45wCz+Tqd9zbzFSl/tUlQc='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ClDHWYZJNgYn1llJw+yCBMFkqTYEzBkV2BhV29ijlpk='; img-src blob:; media-src blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'">
 <title>Meguri card preview</title>
 <style>
-:root { color-scheme: light dark; font: 16px/1.5 system-ui, -apple-system, BlinkMacSystemFont, sans-serif; background: Canvas; color: CanvasText; }
+:root { color-scheme: light dark; font: 16px/1.5 system-ui, -apple-system, BlinkMacSystemFont, sans-serif; background: light-dark(#fff, #212121); color: light-dark(#202020, #eee); }
 * { box-sizing: border-box; }
-body { margin: 0; padding: 1rem; }
+body { margin: 0; padding: 16px; }
 main { max-width: 48rem; margin-inline: auto; }
-header { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem 1rem; margin-bottom: .75rem; }
-h1 { font-size: 1.1rem; margin: 0; font-weight: 600; }
-#position { margin: 0; color: GrayText; }
-#template { margin: 0 0 .5rem; overflow-wrap: anywhere; }
-#viewport { display: block; height: clamp(12rem, 60vw, 28rem); overflow: auto; contain: strict; isolation: isolate; border: 1px solid GrayText; border-radius: .65rem; background: Canvas; }
-nav { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; margin-top: .75rem; }
-button { font: inherit; min-height: 44px; padding: .5rem .85rem; border: 1px solid GrayText; border-radius: .5rem; color: ButtonText; background: ButtonFace; }
-button:focus-visible { outline: 3px solid Highlight; outline-offset: 3px; }
-button:disabled { opacity: .5; }
-#status, #warnings { overflow-wrap: anywhere; }
-#status { margin: .75rem 0 0; }
-#warnings { font-size: .9rem; color: GrayText; margin: .5rem 0 0; padding-inline-start: 1.25rem; }
+#viewport { display: block; max-height: 960px; overflow: auto; contain: layout paint; isolation: isolate; border: 0; }
+nav { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 20px; }
+button { font: inherit; cursor: pointer; border: 0; }
+#flip { min-height: 44px; padding: 10px 24px; border-radius: 999px; font-size: 14px; font-weight: 600; color: light-dark(#fff, #171717); background: light-dark(#202020, #f3f3f3); }
+.arrow { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 50%; color: inherit; background: transparent; }
+.arrow:hover:not(:disabled), .arrow:focus-visible { background: light-dark(#f0f0f0, #343434); }
+button:focus-visible, #viewport:focus-visible { outline: 2px solid light-dark(#555, #b5b5b5); outline-offset: 3px; }
+button:disabled { opacity: .25; cursor: default; }
+svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#position { margin: 8px 0 0; text-align: center; font-size: 12px; color: light-dark(#707070, #aaa); font-variant-numeric: tabular-nums; }
+#status { margin: 16px 0 0; text-align: center; font-size: 14px; overflow-wrap: anywhere; color: light-dark(#666, #b5b5b5); }
+#status:empty { display: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 [hidden] { display: none !important; }
-@media (prefers-contrast: more) { button, #viewport { border-width: 2px; } #position, #warnings { color: CanvasText; } }
+@media (prefers-contrast: more) { #position, #status { color: inherit; } }
 </style>
 </head>
 <body>
-<main aria-labelledby="title">
-<header><h1 id="title">Card preview</h1><p id="position"></p></header>
-<p id="template"></p>
-<div id="viewport" role="region" aria-label="Card front" tabindex="0" hidden></div>
+<main aria-label="Card preview">
+<div id="viewport" role="region" aria-label="Study card" tabindex="0" hidden></div>
 <nav aria-label="Card preview controls" hidden>
-<button id="previous" type="button">Previous</button>
-<button id="flip" type="button">Show back</button>
-<button id="next" type="button">Next</button>
+<button id="previous" class="arrow" type="button" aria-label="Previous card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
+<button id="flip" type="button">Show answer</button>
+<button id="next" class="arrow" type="button" aria-label="Next card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></button>
 </nav>
-<p id="status" role="status" aria-live="polite">Connecting to card preview…</p>
-<ul id="warnings" aria-label="Preview warnings" hidden></ul>
+<p id="position" aria-hidden="true" hidden></p>
+<p id="announcement" class="sr-only" role="status" aria-live="polite"></p>
+<p id="status" role="status" aria-live="polite"></p>
 </main>
 <script>
 (() => {
@@ -49,7 +49,7 @@ button:disabled { opacity: .5; }
   // No card node is ever adopted into the live document. Rebuild only this
   // finite HTML vocabulary, with text and bounded classes/IDs inside the root.
   const tags = new Set('div span p br hr b strong i em u s sub sup ruby rb rt rp ul ol li dl dt dd table thead tbody tfoot tr td th blockquote pre code h1 h2 h3 h4 h5 h6'.split(' '));
-  const properties = new Set(('color background-color font-family font-size font-weight font-style line-height text-align text-decoration text-decoration-line text-decoration-color text-decoration-style text-decoration-thickness white-space white-space-collapse text-wrap-mode word-break overflow-wrap letter-spacing word-spacing margin margin-top margin-right margin-bottom margin-left padding padding-top padding-right padding-bottom padding-left border border-width border-style border-color border-top border-right border-bottom border-left border-radius border-collapse border-spacing -webkit-border-horizontal-spacing -webkit-border-vertical-spacing vertical-align display max-width width').split(' '));
+  const properties = new Set(('color background-color font-family font-size font-weight font-style line-height text-align text-decoration text-decoration-line text-decoration-color text-decoration-style text-decoration-thickness white-space white-space-collapse text-wrap-mode word-break overflow-wrap letter-spacing word-spacing margin margin-top margin-right margin-bottom margin-left padding padding-top padding-right padding-bottom padding-left border border-width border-style border-color border-top border-right border-bottom border-left border-radius border-collapse border-spacing -webkit-border-horizontal-spacing -webkit-border-vertical-spacing vertical-align display max-width width flex-direction flex-wrap align-items align-content align-self justify-content gap row-gap column-gap').split(' '));
   for (const edge of ['top', 'right', 'bottom', 'left']) {
     for (const part of ['width', 'style', 'color']) properties.add('border-' + edge + '-' + part);
   }
@@ -60,10 +60,11 @@ button:disabled { opacity: .5; }
     ['border-image-source', 'none'], ['border-image-slice', '100%'],
     ['border-image-width', '1'], ['border-image-outset', '0'], ['border-image-repeat', 'stretch']
   ]);
-  // Closed shadow + layout/paint/size containment keep even allowed card rules
+  // Closed shadow + layout/paint containment keep even allowed card rules
   // away from chrome. No selectors with pseudos, attributes or escapes; no
   // at-rules, custom properties, URLs, generated content, motion or positioning.
   const shadow = viewport.attachShadow({ mode: 'closed' });
+  let media = new Map(), urls = new Map(), players = [];
   let cards = [], index = 0, back = false, incomplete = false, ready = false, disposed = false, lastHeight = 0;
   function send(method, params) {
     if (window.parent !== window) window.parent.postMessage({ jsonrpc: '2.0', method, params }, '*');
@@ -76,13 +77,85 @@ button:disabled { opacity: .5; }
   }
   function size() {
     if (!ready) return;
-    const height = Math.min(1200, Math.max(180, Math.ceil(document.body.scrollHeight)));
+    const height = Math.min(1200, Math.max(1, Math.ceil(document.body.getBoundingClientRect().height)));
     if (height !== lastHeight) { lastHeight = height; send('ui/notifications/size-changed', { height }); }
   }
   function empty(message, error = false) {
-    cards = []; shadow.replaceChildren(); viewport.hidden = true; controls.hidden = true;
-    $('position').textContent = ''; $('template').textContent = ''; $('warnings').replaceChildren(); $('warnings').hidden = true;
+    cleanup(); media.clear(); cards = []; shadow.replaceChildren(); viewport.hidden = true; controls.hidden = true;
+    $('position').textContent = ''; $('position').hidden = true; $('announcement').textContent = '';
     $('status').setAttribute('role', error ? 'alert' : 'status'); $('status').textContent = message; size();
+  }
+  // The host supplies authenticated bytes, never URLs. Bound the complete batch
+  // before making any blobs, and match references by the exact collection name.
+  const imageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+  const audioTypes = new Set(['audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/mp4', 'audio/flac']);
+  function safeName(name) {
+    return typeof name === 'string' && name.length > 0 && name.length <= 255 && name !== '.' && name !== '..'
+      && !/[\/\\:\x00-\x1f\x7f?#]/.test(name);
+  }
+  function readMedia(input) {
+    const output = new Map();
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return output;
+    const entries = Object.entries(input);
+    if (entries.length > 8) return output;
+    let total = 0;
+    for (const [name, entry] of entries) {
+      if (!safeName(name) || !entry || typeof entry !== 'object' || (!imageTypes.has(entry.mime) && !audioTypes.has(entry.mime))
+          || typeof entry.data !== 'string' || entry.data.length === 0 || entry.data.length > 2796204
+          || entry.data.length % 4 !== 0 || /[^A-Za-z0-9+/]/.test(entry.data.replace(/={1,2}$/, ''))) continue;
+      const raw = atob(entry.data);
+      if (btoa(raw) !== entry.data) continue;
+      total += raw.length;
+      if (total > 2097152) return new Map();
+      output.set(name, { mime: entry.mime, bytes: Uint8Array.from(raw, c => c.charCodeAt(0)) });
+    }
+    return output;
+  }
+  function cleanup() {
+    for (const audio of players) { audio.pause(); audio.removeAttribute('src'); audio.load(); }
+    players = [];
+    for (const url of urls.values()) URL.revokeObjectURL(url);
+    urls.clear();
+  }
+  function mediaURL(name, types) {
+    const entry = media.get(name);
+    if (!entry || !types.has(entry.mime)) return '';
+    if (!urls.has(name)) urls.set(name, URL.createObjectURL(new Blob([entry.bytes], { type: entry.mime })));
+    return urls.get(name);
+  }
+  function sound(name, notice) {
+    if (++notice.mediaCount > 64) { notice.mediaMissing = true; return document.createTextNode(''); }
+    const url = mediaURL(name, audioTypes);
+    if (!url) { notice.mediaMissing = true; return document.createTextNode(''); }
+    const host = document.createElement('meguri-audio');
+    // Author CSS cannot style the button or its icon. Reset the generated host
+    // with inline priority so broad authored span/* rules cannot impersonate it.
+    host.style.cssText = 'all:initial!important;color-scheme:inherit!important;display:inline-block!important;vertical-align:middle!important;max-width:100%!important';
+    host.addEventListener('keydown', event => { if (event.key === ' ' || event.key === 'Enter') event.stopPropagation(); });
+    const root = host.attachShadow({ mode: 'closed' });
+    const style = document.createElement('style');
+    style.textContent = ':host{color-scheme:inherit}button{display:inline-grid;place-items:center;box-sizing:border-box;width:44px;height:44px;border:0;border-radius:999px;background:light-dark(#f0f0f0,#343434);color:light-dark(#333,#eee);cursor:pointer}button:hover:not(:disabled){background:light-dark(#e5e5e5,#444)}button:disabled{opacity:.25;cursor:default}button:focus-visible{outline:2px solid light-dark(#555,#bbb);outline-offset:2px}svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}';
+    const button = document.createElement('button'); button.type = 'button'; button.setAttribute('aria-label', 'Play audio');
+    button.setAttribute('aria-pressed', 'false');
+    const speaker = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4zM15 8c2 2 2 6 0 8M18 5c4 4 4 10 0 14"/></svg>';
+    const pause = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg>';
+    button.innerHTML = speaker;
+    const audio = document.createElement('audio'); audio.preload = 'none'; audio.src = url; players.push(audio);
+    const reset = () => { if (button.disabled) return; button.setAttribute('aria-label', 'Play audio'); button.setAttribute('aria-pressed', 'false'); button.innerHTML = speaker; };
+    const playing = () => { if (button.disabled) return; button.setAttribute('aria-label', 'Pause audio'); button.setAttribute('aria-pressed', 'true'); button.innerHTML = pause; };
+    const sync = () => { if (audio.paused || audio.ended) reset(); else playing(); };
+    audio.addEventListener('play', sync);
+    audio.addEventListener('pause', sync);
+    audio.addEventListener('ended', sync);
+    const unavailable = () => { button.setAttribute('aria-label', 'Audio unavailable'); button.setAttribute('aria-pressed', 'false'); button.disabled = true; button.textContent = 'Audio unavailable'; button.style.cssText = 'width:auto;padding:0 12px;font:14px system-ui,sans-serif'; };
+    audio.addEventListener('error', unavailable);
+    button.addEventListener('click', async () => {
+      if (!audio.paused && !audio.ended) { audio.pause(); return; }
+      for (const other of players) if (other !== audio) other.pause();
+      playing();
+      try { await audio.play(); } catch { if (audio.error) unavailable(); else sync(); }
+    });
+    root.append(style, button, audio); return host;
   }
   function markup(html, notice) {
     const template = document.createElement('template');
@@ -90,14 +163,35 @@ button:disabled { opacity: .5; }
     let remaining = 6000;
     function copy(source, target, depth) {
       for (const node of source.childNodes) {
-        if (--remaining < 0 || depth > 40) { notice.omitted = true; return; }
-        if (node.nodeType === Node.TEXT_NODE) target.append(document.createTextNode(node.textContent));
+        if (--remaining < 0 || depth > 40) { notice.truncated = true; return; }
+        if (node.nodeType === Node.TEXT_NODE) {
+          const parts = node.textContent.split(/(\[sound:[^\]\r\n]{0,512}\])/g);
+          let emitted = false;
+          for (const [index, part] of parts.entries()) {
+            if (!part) continue;
+            if (emitted && --remaining < 0) { notice.truncated = true; return; }
+            emitted = true;
+            target.append(index % 2 ? sound(part.slice(7, -1), notice) : document.createTextNode(part));
+          }
+        } else if (node.nodeType === Node.ELEMENT_NODE && node.namespaceURI === 'http://www.w3.org/1999/xhtml' && (node.localName === 'img' || node.localName === 'audio')) {
+          const name = node.getAttribute('src');
+          if (node.localName === 'audio') target.append(sound(name, notice));
+          else {
+            const url = ++notice.mediaCount <= 64 ? mediaURL(name, imageTypes) : '', alt = (node.getAttribute('alt') || '').slice(0, 1024);
+            if (url) {
+              const image = document.createElement('img'); image.alt = alt; image.src = url;
+              image.addEventListener('error', () => { image.replaceWith(document.createTextNode(alt || 'Image unavailable.')); size(); }, { once: true });
+              target.append(image);
+            } else { notice.mediaMissing = true; target.append(document.createTextNode(alt)); }
+          }
+        }
         else if (node.nodeType === Node.ELEMENT_NODE && node.namespaceURI === 'http://www.w3.org/1999/xhtml' && tags.has(node.localName)) {
           const clean = document.createElement(node.localName);
           const classes = node.getAttribute('class');
           if (classes && classes.length <= 512 && /^[a-zA-Z0-9_\-\s]+$/.test(classes)) clean.className = classes;
           const id = node.getAttribute('id');
           if (id && /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(id)) clean.id = id;
+          if (node.hasAttribute('style')) clean.style.cssText = declarations(node.style, notice).join(';');
           if (node.attributes.length > clean.attributes.length) notice.omitted = true;
           copy(node, clean, depth + 1); target.append(clean);
         } else { notice.omitted = true; }
@@ -118,45 +212,50 @@ button:disabled { opacity: .5; }
       if (rule.cssRules && rule.cssRules.length) notice.omitted = true;
       const selector = rule.selectorText;
       if (!selector || selector.length > 256 || !/^[a-zA-Z0-9_\-.*#,\s>+~]+$/.test(selector)) { notice.omitted = true; continue; }
-      const declarations = [];
-      if (rule.style.length > 64) notice.omitted = true;
-      for (let i = 0; i < Math.min(rule.style.length, 64); i++) {
-        const property = rule.style[i], value = rule.style.getPropertyValue(property).trim();
-        if (inertBorderImageDefaults.has(property) && (inertBorderImageDefaults.get(property) === value || value === 'initial')) continue;
-        if (!properties.has(property) || !/^[a-zA-Z0-9#.,%+\- ()"']{1,160}$/.test(value)) { notice.omitted = true; continue; }
-        const functions = value.match(/[a-zA-Z-]+\s*\(/g) || [];
-        if (functions.some(fn => !/^(rgb|rgba|hsl|hsla)\($/.test(fn)) || !CSS.supports(property, value)) { notice.omitted = true; continue; }
-        declarations.push(property + ':' + value);
-      }
-      if (declarations.length) output += selector + '{' + declarations.join(';') + '}';
+      const filtered = declarations(rule.style, notice);
+      if (filtered.length) output += selector + '{' + filtered.join(';') + '}';
     }
     return output;
   }
-  function warningText(warning) {
-    if (warning === 'untrusted_html_css_requires_sandbox') return '';
-    const text = warning.replaceAll('_', ' ');
-    return text ? text[0].toUpperCase() + text.slice(1) : '';
+  function declarations(style, notice) {
+    const output = [];
+    if (style.length > 256) notice.omitted = true;
+    for (let i = 0; i < Math.min(style.length, 256); i++) {
+      const property = style[i], value = style.getPropertyValue(property).trim();
+      if (inertBorderImageDefaults.has(property) && (inertBorderImageDefaults.get(property) === value || value === 'initial')) continue;
+      if (!properties.has(property) || !/^[a-zA-Z0-9#.,%+\- ()"']{1,160}$/.test(value)) { notice.omitted = true; continue; }
+      const functions = value.match(/[a-zA-Z-]+\s*\(/g) || [];
+      if (functions.some(fn => !/^(rgb|rgba|hsl|hsla)\($/.test(fn)) || !CSS.supports(property, value)) { notice.omitted = true; continue; }
+      if (output.length === 64) { notice.omitted = true; break; }
+      output.push(property + ':' + value);
+    }
+    return output;
   }
   function render() {
-    const card = cards[index], notice = { omitted: false };
+    cleanup();
+    const card = cards[index], notice = { omitted: false, mediaMissing: false, mediaCount: 0 };
     const style = document.createElement('style');
-    style.textContent = '.card{min-height:100%;box-sizing:border-box;font:1.125rem/1.5 system-ui,sans-serif;padding:1rem;text-align:center;overflow-wrap:anywhere;color:CanvasText;background-color:Canvas}.cloze{font-weight:bold;color:Highlight}pre{white-space:pre-wrap}table{max-width:100%}' + stylesheet(card.css, notice);
+    style.textContent = '.card{box-sizing:border-box;font:1.125rem/1.6 system-ui,sans-serif;padding:16px 8px;text-align:center;overflow-wrap:anywhere;color:inherit}.cloze{font-weight:bold;color:Highlight}pre{white-space:pre-wrap}hr{width:100%;border:0;border-top:1px solid light-dark(#ddd,#484848);margin:1.25rem 0}img{height:auto}table{max-width:100%}' + stylesheet(card.css, notice)
+      + '*{box-sizing:border-box;min-width:0!important;max-width:100%!important;overflow-wrap:anywhere!important} .card{width:100%!important;margin:0!important}';
     const content = document.createElement('div'); content.className = 'card';
     content.append(markup(back ? card.back : card.front, notice));
     shadow.replaceChildren(style, content); viewport.hidden = false; controls.hidden = false;
     viewport.scrollTop = 0; viewport.scrollLeft = 0;
-    viewport.setAttribute('aria-label', back ? 'Card back' : 'Card front');
-    $('position').textContent = (index + 1) + ' of ' + cards.length + ' · ' + (back ? 'Back' : 'Front');
-    $('template').textContent = card.template_name + ' · ' + (card.card_id ? 'Card ' + card.card_id : 'Draft note ' + (card.note_index + 1));
-    $('flip').textContent = back ? 'Show front' : 'Show back';
+    // A row/grid on the root squeezes long text and separators into columns.
+    // Keep authored column layouts; use normal flow for unsafe root layouts.
+    const layout = getComputedStyle(content);
+    if (!['block', 'flex', 'inline-flex'].includes(layout.display) || (layout.display.includes('flex') && layout.flexDirection !== 'column')) content.style.setProperty('display', 'block', 'important');
+    if (!content.textContent.trim() && !content.querySelector('img,meguri-audio')) content.textContent = notice.mediaMissing ? 'Media unavailable.' : 'This side is empty.';
+    $('position').textContent = (index + 1) + ' / ' + cards.length;
+    $('position').hidden = $('previous').hidden = $('next').hidden = cards.length === 1;
+    $('flip').textContent = back ? 'Show question' : 'Show answer';
     $('previous').disabled = index === 0; $('next').disabled = index === cards.length - 1;
+    $('announcement').textContent = (back ? 'Answer' : 'Question') + ', card ' + (index + 1) + ' of ' + cards.length + '.';
     $('status').setAttribute('role', 'status');
-    $('status').textContent = incomplete ? 'Preview incomplete. Only some cards are shown; more cards may be available.' : 'Preview only. Your collection is unchanged.';
-    const warnings = [...new Set((card.warnings || []).map(warningText).filter(Boolean))];
-    if (notice.omitted) warnings.push('Some card formatting or active content was omitted for a safe preview.');
-    $('warnings').replaceChildren(...warnings.map(text => { const li = document.createElement('li'); li.textContent = text; return li; }));
-    $('warnings').hidden = warnings.length === 0; size();
+    $('status').textContent = incomplete ? 'Some cards could not be shown.' : notice.truncated ? 'Some card content could not be shown.' : '';
+    size();
   }
+
   function valid(card) {
     return card && typeof card === 'object' && ['front', 'back', 'css', 'template_name'].every(key => typeof card[key] === 'string' && card[key].length <= 262144)
       && Number.isSafeInteger(card.template_ordinal) && card.template_ordinal >= 0
@@ -174,13 +273,26 @@ button:disabled { opacity: .5; }
       empty('The card preview result could not be read.', true); return;
     }
     incomplete = data.card_previews_incomplete === true || previews.length > 5;
+    cleanup(); media = readMedia(result._meta?.previewMedia);
     cards = previews.slice(0, 5); index = 0; back = false;
     if (!cards.length) { empty(incomplete ? 'Preview incomplete. No cards could be previewed.' : 'No card previews available.'); return; }
     render();
   }
-  $('flip').addEventListener('click', () => { if (cards.length) { back = !back; render(); } });
-  $('previous').addEventListener('click', () => { if (index > 0) { index--; back = false; render(); } });
-  $('next').addEventListener('click', () => { if (index + 1 < cards.length) { index++; back = false; render(); } });
+  function flip() { if (cards.length) { back = !back; render(); } }
+  function move(delta) { if (cards.length && index + delta >= 0 && index + delta < cards.length) { index += delta; back = false; render(); } }
+  $('flip').addEventListener('click', flip);
+  $('previous').addEventListener('click', () => move(-1));
+  $('next').addEventListener('click', () => move(1));
+  document.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !cards.length) return;
+    // Media controls handle their keys inside the closed card root.
+    const interactive = event.composedPath().some(node => node instanceof Element && node.matches('button,input,textarea,select,a,[contenteditable]'));
+    if (interactive && (event.key === ' ' || event.key === 'Enter')) return;
+    if (event.key === 'ArrowLeft' && cards.length > 1) { event.preventDefault(); move(-1); }
+    else if (event.key === 'ArrowRight' && cards.length > 1) { event.preventDefault(); move(1); }
+    else if (event.key === ' ') { event.preventDefault(); if (!event.repeat) flip(); }
+  });
+  window.addEventListener('pagehide', cleanup);
   window.addEventListener('message', event => {
     // Host frames can have opaque origins. Window identity is mandatory; no
     // sibling, nested frame or self-sent notification can drive this app.
@@ -199,7 +311,7 @@ button:disabled { opacity: .5; }
           || !result.hostCapabilities || typeof result.hostCapabilities !== 'object' || Array.isArray(result.hostCapabilities)) {
         empty('The host could not initialize card preview.', true); return;
       }
-      theme(result.hostContext); ready = true; send('ui/notifications/initialized', {}); empty('Waiting for card previews…');
+      theme(result.hostContext); ready = true; send('ui/notifications/initialized', {}); empty('');
     } else if (ready && !Object.hasOwn(message, 'id')) {
       if (message.method === 'ui/notifications/tool-result') receive(message.params);
       else if (message.method === 'ui/notifications/tool-cancelled') empty('Card preview cancelled.');

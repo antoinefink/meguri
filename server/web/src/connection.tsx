@@ -15,11 +15,12 @@ function GrantRow({ grant, pending, revoke }: { grant: MCPGrant; pending: boolea
   function close() { if (!pending) { restoreFocus.current = true; setConfirm(false); } }
   return <li className="grant-row" aria-label={`Connection ${grant.client_name}`}>
     <div className="grant-info"><h3>{grant.client_name}</h3><p>{accessLabel[grant.access]}</p>
+      {grant.allow_media === true && <p>Card preview media: audio and images, including draft cards.</p>}
       <p>Created <time dateTime={grant.created_at}>{new Date(grant.created_at).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}</time></p>
     </div>
     <Button ref={trigger} data-grant-action variant="outline" aria-disabled={pending || confirm} onClick={() => { if (!pending && !confirm) setConfirm(true); }}>Revoke<span className="sr-only"> {grant.client_name}</span></Button>
     {confirm && <section className="confirmation" aria-label={`Confirm revoking ${grant.client_name}`} onKeyDown={event => { if (event.key === "Escape") close(); }}>
-      <h3>Revoke {grant.client_name}?</h3><p>This removes this connection’s {accessLabel[grant.access].toLowerCase()} permission. The client will need your permission to connect again.</p>
+      <h3>Revoke {grant.client_name}?</h3><p>This removes this connection’s {accessLabel[grant.access].toLowerCase()} permission. {grant.allow_media === true && "This also removes access to audio and images referenced by card previews, including draft cards. "}The client will need your permission to connect again.</p>
       <div className="actions"><Button ref={cancel} variant="outline" aria-disabled={pending} onClick={close}>Cancel</Button>
         <Button variant="destructive" aria-disabled={pending} onClick={() => { if (!pending) void revoke(); }}>{pending ? "Revoking…" : `Confirm revoke ${grant.client_name}`}</Button></div>
     </section>}

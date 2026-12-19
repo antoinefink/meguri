@@ -28,6 +28,7 @@ fn fixture() -> Connection {
         .unwrap();
         c.execute("INSERT INTO oauth_management VALUES(?1)", [id])
             .unwrap();
+        c.execute("INSERT INTO oauth_preview_media VALUES(?1)", [id]).unwrap();
         c.execute(
             "INSERT INTO oauth_codes(hash,account_id,generation,request,expires_at,grant_id) VALUES(?1,?2,1,'{}',?3,?4)",
             params![[index; 32].as_slice(), account, t + 600, id],
@@ -65,6 +66,7 @@ fn prune_retires_revoked_approvals_and_preserves_history_and_foreign_keys() {
         rows(&c, "SELECT grant_id FROM oauth_management ORDER BY grant_id"),
         ["live", "other-live"]
     );
+    assert_eq!(rows(&c, "SELECT grant_id FROM oauth_preview_media ORDER BY grant_id"), ["live", "other-live"]);
     assert_eq!(
         rows(&c, "SELECT id FROM oauth_grants ORDER BY id"),
         ["live", "other-live", "revoked"]
@@ -115,6 +117,7 @@ fn pruning_approval_retirement_rolls_back_with_the_writer() {
         rows(&c, "SELECT grant_id FROM oauth_management ORDER BY grant_id"),
         ["expired", "live", "other-live", "revoked"]
     );
+    assert_eq!(rows(&c, "SELECT grant_id FROM oauth_preview_media ORDER BY grant_id"), ["expired", "live", "other-live", "revoked"]);
     assert_eq!(
         c.query_row("SELECT count(*) FROM oauth_codes", [], |r| r.get::<_, i64>(0))
             .unwrap(),

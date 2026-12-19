@@ -16,6 +16,7 @@ export function Consent({ request, clearRequest, me, onLogin, onSessionLoss, lin
   const prefix = useId();
   const [previewName, setPreviewName] = useState<string | null>(null);
   const [authorization, setAuthorization] = useState<MCPAuthorization | null>(null), [access, setAccess] = useState<MCPAccess>("read");
+  const [allowMedia, setAllowMedia] = useState(false);
   const [phase, setPhase] = useState<"opening" | "ready" | "unavailable" | "redirecting">(request ? "opening" : "unavailable");
   const [outcome, setOutcome] = useState<OutcomeValue | null>(request ? null : { error: true, text: restartMessage });
   const [pending, setPending] = useState(false), [readVisit, setReadVisit] = useState(0);
@@ -48,7 +49,7 @@ export function Consent({ request, clearRequest, me, onLogin, onSessionLoss, lin
       if (controller.signal.aborted) return;
       if (!result || typeof result.username !== "string" || !result.username || typeof result.client_name !== "string" || !result.client_name || typeof result.redirect_host !== "string" || !result.redirect_host
         || !Array.isArray(result.access_options) || !result.access_options.includes("read") || (result.access_options.includes("manage") && !result.access_options.includes("read_write")) || new Set(result.access_options).size !== result.access_options.length || result.access_options.some(option => option !== "read" && option !== "read_write" && option !== "manage")) throw new ApiError("invalid_response");
-      setAuthorization(result); setAccess("read"); setPhase("ready");
+      setAuthorization(result); setAccess("read"); setAllowMedia(false); setPhase("ready");
       setOutcome(null);
     }).catch(caught => {
       if (controller.signal.aborted) return;
@@ -64,7 +65,8 @@ export function Consent({ request, clearRequest, me, onLogin, onSessionLoss, lin
     if (decision !== "deny" && !authorization.access_options.includes(decision)) return;
     submitting.current = true; setPending(true); setOutcome({ text: "Submitting decision…" });
     try {
-      const result = await api<{ redirect_to: string }>("/api/mcp/authorization/decide", { request, decision });
+      const result = await api<{ redirect_to: string }>("/api/mcp/authorization/decide", { request, decision,
+        ...(decision === "manage" && authorization.allow_media === true && allowMedia ? { allow_media: true } : {}) });
       if (!alive.current) return;
       const callback = new URL(result.redirect_to);
       if (callback.protocol !== "https:" || callback.hostname !== authorization.redirect_host || callback.username || callback.password) throw new ApiError("invalid_response");
@@ -91,9 +93,13 @@ export function Consent({ request, clearRequest, me, onLogin, onSessionLoss, lin
           <FieldGroup><dl className="consent-details"><div><dt>Account</dt><dd><strong>{authorization.username}</strong></dd></div><div><dt>Callback hostname</dt><dd>{authorization.redirect_host}</dd></div></dl>
             <fieldset className="consent-choices" disabled={pending}><legend>Collection access</legend>
               {(["read", "read_write", "manage"] as const).filter(option => authorization.access_options.includes(option)).map(option => <Field key={option}>
-                <FieldLabel className="consent-option" htmlFor={`${prefix}-${option}`}><input id={`${prefix}-${option}`} type="radio" name="access" value={option} checked={access === option} onChange={() => setAccess(option)} aria-labelledby={`${prefix}-${option}-label`} aria-describedby={`${prefix}-${option}-description`} />
+                <FieldLabel className="consent-option" htmlFor={`${prefix}-${option}`}><input id={`${prefix}-${option}`} type="radio" name="access" value={option} checked={access === option} onChange={() => { setAccess(option); setAllowMedia(false); }} aria-labelledby={`${prefix}-${option}-label`} aria-describedby={`${prefix}-${option}-description`} />
                   <span><span id={`${prefix}-${option}-label`}>{accessLabel[option]}</span><span className="muted" id={`${prefix}-${option}-description`}>{option === "read" ? "Read notes, cards and review history, see decks and note types, and download the full collection database." : option === "read_write" ? "Read and download your collection database, add and edit notes, and attach images, audio and PDFs." : "Also allows bulk changes and deletion, and changing decks, templates and scheduling."}</span></span>
                 </FieldLabel>
+                {option === "manage" && access === "manage" && authorization.allow_media === true && <FieldLabel className="consent-option" htmlFor={`${prefix}-media`}>
+                  <input id={`${prefix}-media`} type="checkbox" checked={allowMedia} onChange={event => setAllowMedia(event.target.checked)} aria-labelledby={`${prefix}-media-label`} aria-describedby={`${prefix}-media-description`} />
+                  <span><span id={`${prefix}-media-label`}>Share card preview media (optional)</span><span className="muted" id={`${prefix}-media-description`}>Share audio and images referenced by card previews, including draft cards, with the connected app.</span></span>
+                </FieldLabel>}
               </Field>)}
             </fieldset>
             <div className="actions"><Button type="submit" aria-disabled={pending}>{pending ? "Submitting decision…" : "Allow"}</Button><Button variant="outline" aria-disabled={pending} onClick={() => void decide("deny")}>Deny</Button></div>

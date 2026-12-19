@@ -3,6 +3,8 @@ use super::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 mod operator_clients;
+#[path = "media_tests.rs"]
+mod media_tests;
 
 const ORIGIN: &str = "https://oauth.example.test";
 const CLIENT: &str = "https://chatgpt.com/oauth/client.json";
@@ -569,7 +571,7 @@ async fn management_upgrade_keeps_legacy_grant_rows_and_pre_management_pending_r
     let pending=f.pending(true,&verifier).await;
     let hash=crypto::bearer(&pending).unwrap();
     let before=f.s.metadata.run(move |c| {
-        c.execute_batch("DROP TABLE oauth_management")?;
+        c.execute_batch("DROP TABLE oauth_preview_media; DROP TABLE oauth_management")?;
         let serialized:String=c.query_row("SELECT request FROM oauth_pending WHERE hash=?1",[hash.as_slice()],|r|r.get(0))?;
         let mut old:Value=serde_json::from_str(&serialized).unwrap();
         old.as_object_mut().unwrap().remove("manage");
@@ -597,9 +599,8 @@ fn consent_rejects_unavailable_domains_and_strictly_validates_approval_fields() 
     for flag in ["allow_review","allow_media","allow_backups"] {
         for value in [json!(true),json!("true"),Value::Null,json!(1)] {
             let mut input=json!({"request":"generated","decision":"manage"});
-            input[flag]=value;
-            // No optional domain can receive approval yet.
-            assert!(serde_json::from_value::<DecisionRequest>(input).is_err());
+            input[flag]=value.clone();
+            assert_eq!(serde_json::from_value::<DecisionRequest>(input).is_ok(),flag == "allow_media" && value == json!(true));
         }
         let mut input=json!({"request":"generated","decision":"read"});
         input[flag]=json!(false);

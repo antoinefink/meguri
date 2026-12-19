@@ -6,6 +6,8 @@ mod attachment_formats;
 mod support;
 #[path = "support/mcp_read_group.rs"]
 mod read_group;
+#[path = "support/mcp_preview_media.rs"]
+mod preview_media;
 use support::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use meguri_sync_server::crypto;

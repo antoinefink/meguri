@@ -320,7 +320,15 @@ async fn execute<A: Clone + Send + Sync + 'static>(
             let access = call.busy_access();
             match state.backend.dispatch(context.authority, call).await {
                 Ok(output) if output.bounded() => match json::encode(&output, MAX_RESULT_BYTES) {
-                    Ok(bytes) => render(serde_json::from_slice(&bytes).expect("encoded tool output"), false),
+                    Ok(bytes) => {
+                        let mut result = render(serde_json::from_slice(&bytes).expect("encoded tool output"), false);
+                        if apps::preview_tool(&name) {
+                            if let Some(media) = output.into_preview_media().filter(|v|v.as_object().is_some_and(|m|!m.is_empty())) {
+                                result["_meta"]["previewMedia"] = media;
+                            }
+                        }
+                        result
+                    },
                     Err(_) => {
                         outcome = Outcome::ToolError(ToolFailure::ResultTooLarge);
                         render(ToolFailure::ResultTooLarge.value(), true)
@@ -354,9 +362,9 @@ async fn execute<A: Clone + Send + Sync + 'static>(
         }
     }
     let envelope = json!({"jsonrpc":"2.0", "id":context.dispatch.id, "result":result});
-    match json::encode(&envelope, MAX_RESPONSE_BYTES) {
+    match apps::encode_envelope(envelope, MAX_RESPONSE_BYTES) {
         Ok(bytes) => Diagnostic::new(Stage::Dispatch, outcome).with_detail(detail).attach(([("content-type", "application/json")], bytes).into_response()),
-        Err(_) => internal_error(envelope["id"].clone()),
+        Err(id) => internal_error(id),
     }
 }
 

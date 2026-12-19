@@ -122,6 +122,7 @@ impl Service {
                 // Commit revocation before reporting invalid_grant. Returning an
                 // error from this scope would roll back replay invalidation.
                 tx.execute("UPDATE oauth_grants SET revoked=1 WHERE id=?1 AND account_id=?2",params![grant,target])?;
+                prune(&tx)?;
                 tx.commit()?;
                 return Ok(None);
             }
@@ -133,6 +134,9 @@ impl Service {
                 params![grant_id,row.account,row.generation,row.request.client,row.request.resource,row.request.write,t,expires])?;
             if row.request.manage {
                 tx.execute("INSERT INTO oauth_management(grant_id) VALUES(?1)",[&grant_id])?;
+                if row.request.allow_media && row.request.media_offered && row.request.write {
+                    tx.execute("INSERT INTO oauth_preview_media(grant_id) VALUES(?1)",[&grant_id])?;
+                }
             }
             let access_expiry=pair.insert(&tx,&grant_id,expires)?;
             tx.execute("UPDATE oauth_codes SET grant_id=?2 WHERE hash=?1",params![hash.as_slice(),grant_id])?;
@@ -170,6 +174,7 @@ impl Service {
             if row.account != target { return Err(Error::new("invalid_grant")); }
             if row.consumed {
                 tx.execute("UPDATE oauth_grants SET revoked=1 WHERE id=?1 AND account_id=?2",params![row.grant,target])?;
+                prune(&tx)?;
                 tx.commit()?;
                 return Ok(None);
             }

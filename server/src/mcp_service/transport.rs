@@ -101,6 +101,10 @@ impl transport::Backend<oauth::Authority> for McpService {
                     ToolOutput::Management(self.management(authority,name,arguments).await.map_err(|e|self.dispatch_failure(e,Access::Manage))?)
                 }
                 ToolCall::Read {name,arguments} => {
+                    if matches!(name.as_str(), "get_cards" | "validate_notes") && authority.can_preview_media() {
+                        return self.read_with_preview_media(authority,name,arguments).await
+                            .map_err(|e|self.dispatch_failure(e,access));
+                    }
                     let value = if name == "get_capabilities" {
                         let granted=if authority.can_write() && authority.can_manage() {Access::Manage.scopes()}
                             else if authority.can_write() {Access::Write.scopes()} else {Access::Read.scopes()};

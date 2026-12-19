@@ -24,9 +24,10 @@ async function synthetic(page: Page, origin: string, signedIn = true) {
   const state = {
     account: { id: "synthetic-account", username: "synthetic.member" }, identities: 0, lists: 0,
     session: signedIn, options: ["read", "read_write"] as MCPAccess[], grants: [firstGrant, secondGrant],
+    allowMedia: undefined as boolean | undefined,
     readError: 0, decideError: 0, listError: 0, listAccount: null as string | null, revokeError: 0, loseDecisionResponse: false,
     previewError: 0, previewName: client as unknown, previews: [] as object[], previewResponses: 0, pausePreview: null as Promise<void> | null,
-    reads: [] as object[], decisions: [] as { request: string; decision: string }[], revocations: [] as string[],
+    reads: [] as object[], decisions: [] as { request: string; decision: string; allow_media?: boolean }[], revocations: [] as string[],
     pauseDecision: null as Promise<void> | null, pauseRevoke: null as Promise<void> | null,
     pauseRead: null as Promise<void> | null, pauseList: null as Promise<void> | null, pauseIdentity: null as Promise<void> | null,
     bootstrapSawFragment: false,
@@ -94,7 +95,8 @@ async function synthetic(page: Page, origin: string, signedIn = true) {
       if (state.readError) return error(state.readError);
       if (boundAccount && boundAccount !== state.account.id) return error(403, "capability_invalid");
       boundAccount = state.account.id;
-      return data({ username: state.account.username, client_name: client, redirect_host: callbackHost, access_options: state.options });
+      return data({ username: state.account.username, client_name: client, redirect_host: callbackHost, access_options: state.options,
+        ...(state.allowMedia === undefined ? {} : { allow_media: state.allowMedia }) });
     }
     if (path === "/api/mcp/authorization/decide") {
       state.decisions.push(body); await state.pauseDecision;
@@ -597,33 +599,92 @@ test("management consent defaults to read and its complete description wraps at 
 
 for (const options of [["read"], ["read", "read_write"]] as MCPAccess[][]) {
   test(`older ${options.join("+")} requests never offer management`, async ({ page, baseURL }) => {
-    const state = await synthetic(page, baseURL!); state.options = options; await entry(page);
+    const state = await synthetic(page, baseURL!); state.options = options; state.allowMedia = true; await entry(page);
     await expect(page.getByRole("radio", { name: "Read collection", exact: true })).toBeChecked();
     await expect(page.getByRole("radio", { name: "Manage collection", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("checkbox")).toHaveCount(0);
     expect(state.decisions).toEqual([]);
   });
 }
 
-test("management grant labels survive revoke cancellation, failure, success and focus recovery", async ({ page, baseURL }) => {
-  const state = await synthetic(page, baseURL!);
-  const grant: MCPGrant = { ...firstGrant, access: "manage" }; state.grants = [grant];
-  await page.goto("/connection");
-  const section = page.getByRole("region", { name: "MCP connections", exact: true });
-  const row = section.getByRole("listitem", { name: `Connection ${client}`, exact: true });
-  await expect(row.getByText("Manage collection", { exact: true })).toBeVisible();
-  const revoke = row.getByRole("button", { name: `Revoke ${client}`, exact: true });
-  await revoke.click();
-  const confirmation = row.getByRole("region", { name: `Confirm revoking ${client}`, exact: true });
-  await expect(confirmation).toContainText("manage collection permission");
-  await page.keyboard.press("Escape"); await expect(revoke).toBeFocused();
-  expect(state.revocations).toEqual([]);
-  state.revokeError = 503;
-  await revoke.click(); await confirmation.getByRole("button", { name: `Confirm revoke ${client}`, exact: true }).click();
-  await expect(section.getByRole("alert")).toBeVisible();
-  await expect(row.getByText("Manage collection", { exact: true })).toBeVisible();
-  state.revokeError = 0;
-  await confirmation.getByRole("button", { name: `Confirm revoke ${client}`, exact: true }).click();
-  await expect(row).toHaveCount(0);
-  await expect(section.getByRole("status").filter({ hasText: `Revoked ${client}.` })).toBeVisible();
-  await expect(section).toBeFocused();
+test("unoffered preview media stays hidden and management sends no media flag", async ({ page, baseURL }) => {
+  const state = await synthetic(page, baseURL!); state.options = ["read", "read_write", "manage"]; state.allowMedia = false;
+  await entry(page); await page.getByRole("radio", { name: "Manage collection", exact: true }).check();
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect(page).toHaveURL(`https://${callbackHost}/complete?code=synthetic-code&state=synthetic-state`);
+  expect(state.decisions).toEqual([{ request, decision: "manage" }]);
 });
+
+test("offered preview media is optional, unchecked and cleared on each access switch", async ({ page, baseURL }) => {
+  const state = await synthetic(page, baseURL!); state.options = ["read", "read_write", "manage"]; state.allowMedia = true;
+  await page.setViewportSize({ width: 320, height: 844 }); await entry(page);
+  await expect(page.getByRole("radio", { name: "Read collection", exact: true })).toBeChecked();
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
+  const manage = page.getByRole("radio", { name: "Manage collection", exact: true });
+  await manage.check();
+  const media = page.getByRole("checkbox", { name: "Share card preview media (optional)", exact: true });
+  await expect(media).not.toBeChecked(); await expect(page.getByRole("checkbox")).toHaveCount(1);
+  await expect(media).toHaveAccessibleDescription("Share audio and images referenced by card previews, including draft cards, with the connected app.");
+  await expect(page.locator('[data-slot="field"]').filter({ has: manage }).getByRole("checkbox")).toHaveCount(1);
+  for (const choice of ["Read collection", "Read and edit collection"]) {
+    await media.focus(); await page.keyboard.press("Space"); await expect(media).toBeChecked();
+    await page.getByRole("radio", { name: choice, exact: true }).check();
+    await expect(page.getByRole("checkbox")).toHaveCount(0);
+    await manage.check(); await expect(media).not.toBeChecked();
+  }
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await audit(page, "consent-preview-media-narrow");
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect(page).toHaveURL(`https://${callbackHost}/complete?code=synthetic-code&state=synthetic-state`);
+  expect(state.decisions).toEqual([{ request, decision: "manage" }]);
+});
+
+for (const decision of ["read", "read_write", "manage", "deny"] as const) {
+  test(`preview media opt-in sends a flag only for explicit management approval (${decision})`, async ({ page, baseURL }) => {
+    const state = await synthetic(page, baseURL!); state.options = ["read", "read_write", "manage"]; state.allowMedia = true;
+    const held = barrier(); state.pauseDecision = held.promise;
+    await entry(page); await page.getByRole("radio", { name: "Manage collection", exact: true }).check();
+    const media = page.getByRole("checkbox", { name: "Share card preview media (optional)", exact: true });
+    await media.check();
+    if (decision === "read" || decision === "read_write") {
+      await page.getByRole("radio", { name: decision === "read" ? "Read collection" : "Read and edit collection", exact: true }).check();
+    }
+    await page.getByRole("button", { name: decision === "deny" ? "Deny" : "Allow", exact: true }).click();
+    await expect.poll(() => state.decisions.length).toBe(1);
+    expect(state.decisions).toEqual([{ request, decision, ...(decision === "manage" ? { allow_media: true } : {}) }]);
+    if (decision === "manage" || decision === "deny") await expect(media).toBeDisabled();
+    held.release();
+    await expect(page).toHaveURL(`https://${callbackHost}/complete?${decision === "deny" ? "error=access_denied" : "code=synthetic-code"}&state=synthetic-state`);
+  });
+}
+
+for (const allowMedia of [undefined, true]) {
+  test(`management grant labels survive revoke cancellation, failure, success and focus recovery (media ${String(allowMedia)})`, async ({ page, baseURL }) => {
+    const state = await synthetic(page, baseURL!);
+    const grant: MCPGrant = { ...firstGrant, access: "manage", ...(allowMedia ? { allow_media: true } : {}) }; state.grants = [grant];
+    await page.goto("/connection");
+    const section = page.getByRole("region", { name: "MCP connections", exact: true });
+    const row = section.getByRole("listitem", { name: `Connection ${client}`, exact: true });
+    await expect(row.getByText("Manage collection", { exact: true })).toBeVisible();
+    await expect(row.getByText("Card preview media: audio and images, including draft cards.", { exact: true })).toHaveCount(allowMedia ? 1 : 0);
+    const revoke = row.getByRole("button", { name: `Revoke ${client}`, exact: true });
+    await revoke.click();
+    const confirmation = row.getByRole("region", { name: `Confirm revoking ${client}`, exact: true });
+    await expect(confirmation).toContainText("manage collection permission");
+    if (allowMedia) await expect(confirmation).toContainText("This also removes access to audio and images referenced by card previews, including draft cards.");
+    else await expect(confirmation).not.toContainText("card previews");
+    await page.keyboard.press("Escape"); await expect(revoke).toBeFocused();
+    expect(state.revocations).toEqual([]);
+    state.revokeError = 503;
+    await revoke.click(); await confirmation.getByRole("button", { name: `Confirm revoke ${client}`, exact: true }).click();
+    await expect(section.getByRole("alert")).toBeVisible();
+    await expect(row.getByText("Manage collection", { exact: true })).toBeVisible();
+    state.revokeError = 0;
+    await confirmation.getByRole("button", { name: `Confirm revoke ${client}`, exact: true }).click();
+    await expect(row).toHaveCount(0);
+    await expect(section.getByRole("status").filter({ hasText: `Revoked ${client}.` })).toBeVisible();
+    await expect(section).toBeFocused();
+  });
+}

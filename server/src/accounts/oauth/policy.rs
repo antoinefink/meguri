@@ -75,6 +75,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn disabled_domain_policy_remains_strict_for_worker_media_and_other_domains() {
+        #[derive(serde::Deserialize)]
+        struct Disabled {
+            #[serde(default, deserialize_with="disabled_domain")]
+            allow_media: bool,
+        }
+        for input in ["{}",r#"{"allow_media":false}"#] {
+            assert!(!serde_json::from_str::<Disabled>(input).unwrap().allow_media);
+        }
+        for input in [r#"{"allow_media":true}"#,r#"{"allow_media":"true"}"#,r#"{"allow_media":null}"#] {
+            assert!(serde_json::from_str::<Disabled>(input).is_err());
+        }
+    }
+
+    #[test]
     fn management_scopes_and_display_require_write() {
         for (write, manage, expected_scopes, options, label) in [
             (false, false, READ, vec!["read"], "read"),
@@ -161,8 +176,8 @@ pub(crate) fn verifier(value: &str) -> Result<String> {
     }
     Ok(URL_SAFE_NO_PAD.encode(crypto::digest(value.as_bytes())))
 }
-/// No optional management domain is enabled yet. Accept the W3 omitted/false
-/// shape, but reject true approvals and non-booleans before issuing any code.
+/// Disabled domains accept only the W3 omitted/false shape. The Worker also
+/// uses this policy for media, which is available only on the native server.
 pub(crate) fn disabled_domain<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<bool, D::Error> {
     if <bool as serde::Deserialize>::deserialize(deserializer)? {
         Err(serde::de::Error::custom("Management domain unavailable"))
@@ -180,6 +195,12 @@ pub(crate) struct Authorization {
     pub write: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub manage: bool,
+    #[cfg(meguri_native_server)]
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub media_offered: bool,
+    #[cfg(meguri_native_server)]
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_media: bool,
     pub challenge: String,
     pub state: Option<String>,
 }
@@ -197,7 +218,12 @@ impl Authorization {
         challenge(challenge_value)?;
         let (write, manage) = permissions(p.get("scope").map_or(READ, String::as_str))?;
         Ok(Self { client:id.into(), redirect:redirect.into(), resource:resource(origin,required(p,"resource")?)?,
-            write, manage, challenge:challenge_value.into(), state:p.get("state").cloned() })
+            write, manage,
+            #[cfg(meguri_native_server)]
+            media_offered: write && manage,
+            #[cfg(meguri_native_server)]
+            allow_media: false,
+            challenge:challenge_value.into(), state:p.get("state").cloned() })
     }
     pub fn callback(&self, origin: &str, key: &str, value: &str) -> String {
         callback(origin, &self.redirect, self.state.as_deref(), key, value)
