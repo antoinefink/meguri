@@ -113,8 +113,19 @@ impl Service {
     /// Ownership remains held by metadata and every outstanding blocking job.
     /// Startup recovery never allocates identities or retries expired authority.
     pub async fn open(root: DataRoot, config: Config) -> Result<Arc<Self>> {
+        let started = std::time::Instant::now();
+        let log_level = config.log_level;
+        let progress = |phase: &'static str| {
+            if log_level != crate::config::LogLevel::Off {
+                use std::io::Write;
+                let _ = writeln!(std::io::stderr().lock(),
+                    "meguri-sync startup phase={phase} elapsed_ms={}", started.elapsed().as_millis());
+            }
+        };
+        progress("metadata");
         let root = Arc::new(root);
         let metadata = Metadata::open(root).await?;
+        progress("journal");
         metadata.files(|root| {
             crate::collection::mcp::management::journal::Journal::initialize(
                 &root.state().join("mcp-operations.sqlite"),
@@ -141,33 +152,34 @@ impl Service {
             #[cfg(feature = "test-hooks")]
             hooks: Arc::new(crate::test_hooks::Hooks::default()),
         });
+        progress("backup_recovery");
         service.recover_backup_restores().await?;
+        progress("reset_recovery");
         service.recover_resets().await?;
         if service.admission_open().await? {
+            progress("provisioning");
             service.resume_startup().await?;
         }
         // Provisioning must obtain its staging budget before any schema write.
         // The exclusive root owner still prevents serving until both complete;
-        // upgrade_media validates semantics before and after migration.
-        service.metadata.files(|r| {
-            r.upgrade_media()?;
-            r.upgrade_deletions()?;
-            r.upgrade_oauth()?;
-            r.upgrade_resets()?;
-            r.upgrade_backups()?;
-            r.upgrade_media_retention()?;
-            r.upgrade_backup_storage()?;
-            Ok(())
-        }).await?;
+        // Current v8 stores retain full checks around the OAuth extension;
+        // older stores retain the complete ordered migration path.
+        progress("upgrades");
+        service.metadata.files(DataRoot::upgrade_startup).await?;
+        progress("deletions");
         service.recover_deletions().await?;
         if service.admission_open().await? {
+            progress("media");
             service.metadata.files(crate::media::recovery::startup).await?;
+            progress("mcp");
             let key = service.mcp_key;
             service.metadata.files(move |root| {
                 crate::collection::mcp::management::startup::reconcile(root, key)
             }).await?;
         }
+        progress("oauth");
         service.oauth_start_clients().await?;
+        progress("complete");
         Ok(service)
     }
     pub async fn status(&self) -> Result<bool> {

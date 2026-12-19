@@ -374,6 +374,19 @@ async fn native_log_levels_capture_runtime_milestones_without_private_input() {
             assert!(!logs.contains(private));
         }
         if level.is_none() || level == Some("off") { assert!(logs.is_empty()); continue; }
+        let mut lines = logs.split_inclusive('\n');
+        let mut previous_elapsed = 0;
+        for phase in ["metadata", "journal", "backup_recovery", "reset_recovery", "provisioning", "upgrades", "deletions", "media", "mcp", "oauth", "complete"] {
+            let line = lines.next().unwrap();
+            assert!(line.len() < 128);
+            let prefix = format!("meguri-sync startup phase={phase} elapsed_ms=");
+            let elapsed = line.strip_prefix(prefix.as_str()).unwrap().strip_suffix('\n').unwrap();
+            assert!(!elapsed.is_empty() && elapsed.bytes().all(|byte| byte.is_ascii_digit()));
+            let elapsed = elapsed.parse::<u128>().unwrap();
+            assert!(elapsed >= previous_elapsed);
+            previous_elapsed = elapsed;
+        }
+        let logs = lines.collect::<String>();
         assert!(logs.ends_with('\n'));
         assert_eq!(logs.lines().count(), if level == Some("debug") { 18 } else { 10 });
         for line in logs.lines() {

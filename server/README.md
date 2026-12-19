@@ -353,6 +353,13 @@ before opening storage with `validation_failed field=log_level`. Administrative
 commands ignore this setting. Compose passes the same environment variable into
 the container; it is read at process startup and is not stored in the instance.
 
+At `info` or `debug`, startup also writes `meguri-sync startup` progress to
+stderr. Each record contains only a fixed coarse `phase` and cumulative
+`elapsed_ms` since service opening began. A phase marks the work about to start;
+`complete` means service opening finished, before listener binding. No account,
+path, credential or count is logged. `off` retains silent startup and the
+existing stdout `listening` line is unchanged.
+
 For MCP, `off` emits nothing and `info` records failures and rejections.
 `debug` emits one `mcp_response_ready` record per prepared MCP response.
 Records contain a fixed stage, operation or tool name, HTTP status, outcome
