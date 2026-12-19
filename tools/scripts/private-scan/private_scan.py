@@ -1326,7 +1326,7 @@ PUBLIC_ARTIFACTS = {
     'server/web/scripts/audit-applicability.py':
         '974bea89755ce61df03b7a8139ec7938cdbabd141339f30ae4904c64b1cfd5ad',
     'server/web/scripts/audit-assessment.json':
-        "15fa7f19dda034fc1f4c157aec802ac9aeada105962a110037e5154b16a2414b",
+        "601913caacced8d442eb0cdb51d18190adfce6d19436c7ddb36c75be4b4a9325",
     'tools/tests/meguri_sync.bats':
         '28f47c0344b00e5586431b8e2efca2e3f870b650d23ba5f6f268d191c4a9d4b5',
     'tools/tests/sync_web_applicability_test.py':
@@ -1636,6 +1636,10 @@ PUBLIC_ARTIFACTS = {
         "fc93222feb690b3f1c118e1fc3f9ff71caed37b585df122d56c08715e6b17c64",
     "server/cloudflare/src/oauth/transport_read_tests.rs":
         "250f765d29e75e555e2b86b561c4fe7994fd3e158ed181cf9f00daf1f7f535be",
+    "server/web/mcp/card-preview-v1.html":
+        "e0914ddec363cb0ba4cee8469735b9c0aa15c4a753663a1dee34b237e5fc243b",
+    "server/web/tests/browser/mcp-apps.spec.ts":
+        "5838b866468f9b42698476da16bc2815e5e0064c931ff86c52e2ccbdbf96a44e",
     "server/src/collection/mcp/batch.rs":
         "4c6d1c2eba9a80196c6f5a83c6f18f24b531af93706e97ded1ce60b3b2233d8e",
     "server/src/collection/mcp/organization/tests.rs":

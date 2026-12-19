@@ -1,0 +1,217 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ZuR0hN2dqfSxh79DaUQtR45wCz+Tqd9zbzFSl/tUlQc='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'">
+<title>Meguri card preview</title>
+<style>
+:root { color-scheme: light dark; font: 16px/1.5 system-ui, -apple-system, BlinkMacSystemFont, sans-serif; background: Canvas; color: CanvasText; }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 1rem; }
+main { max-width: 48rem; margin-inline: auto; }
+header { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem 1rem; margin-bottom: .75rem; }
+h1 { font-size: 1.1rem; margin: 0; font-weight: 600; }
+#position { margin: 0; color: GrayText; }
+#template { margin: 0 0 .5rem; overflow-wrap: anywhere; }
+#viewport { display: block; height: clamp(12rem, 60vw, 28rem); overflow: auto; contain: strict; isolation: isolate; border: 1px solid GrayText; border-radius: .65rem; background: Canvas; }
+nav { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; margin-top: .75rem; }
+button { font: inherit; min-height: 44px; padding: .5rem .85rem; border: 1px solid GrayText; border-radius: .5rem; color: ButtonText; background: ButtonFace; }
+button:focus-visible { outline: 3px solid Highlight; outline-offset: 3px; }
+button:disabled { opacity: .5; }
+#status, #warnings { overflow-wrap: anywhere; }
+#status { margin: .75rem 0 0; }
+#warnings { font-size: .9rem; color: GrayText; margin: .5rem 0 0; padding-inline-start: 1.25rem; }
+[hidden] { display: none !important; }
+@media (prefers-contrast: more) { button, #viewport { border-width: 2px; } #position, #warnings { color: CanvasText; } }
+</style>
+</head>
+<body>
+<main aria-labelledby="title">
+<header><h1 id="title">Card preview</h1><p id="position"></p></header>
+<p id="template"></p>
+<div id="viewport" role="region" aria-label="Card front" tabindex="0" hidden></div>
+<nav aria-label="Card preview controls" hidden>
+<button id="previous" type="button">Previous</button>
+<button id="flip" type="button">Show back</button>
+<button id="next" type="button">Next</button>
+</nav>
+<p id="status" role="status" aria-live="polite">Connecting to card preview…</p>
+<ul id="warnings" aria-label="Preview warnings" hidden></ul>
+</main>
+<script>
+(() => {
+  'use strict';
+  const version = '2026-01-26', initializeId = 'meguri-card-preview-initialize-1';
+  const $ = id => document.getElementById(id);
+  const viewport = $('viewport'), controls = document.querySelector('nav');
+  // No card node is ever adopted into the live document. Rebuild only this
+  // finite HTML vocabulary, with text and bounded classes/IDs inside the root.
+  const tags = new Set('div span p br hr b strong i em u s sub sup ruby rb rt rp ul ol li dl dt dd table thead tbody tfoot tr td th blockquote pre code h1 h2 h3 h4 h5 h6'.split(' '));
+  const properties = new Set(('color background-color font-family font-size font-weight font-style line-height text-align text-decoration text-decoration-line text-decoration-color text-decoration-style text-decoration-thickness white-space white-space-collapse text-wrap-mode word-break overflow-wrap letter-spacing word-spacing margin margin-top margin-right margin-bottom margin-left padding padding-top padding-right padding-bottom padding-left border border-width border-style border-color border-top border-right border-bottom border-left border-radius border-collapse border-spacing -webkit-border-horizontal-spacing -webkit-border-vertical-spacing vertical-align display max-width width').split(' '));
+  for (const edge of ['top', 'right', 'bottom', 'left']) {
+    for (const part of ['width', 'style', 'color']) properties.add('border-' + edge + '-' + part);
+  }
+  for (const corner of ['top-left', 'top-right', 'bottom-right', 'bottom-left']) properties.add('border-' + corner + '-radius');
+  // Chromium expands border into these inert border-image resets. Discard
+  // exact defaults or initial silently; other values still take the omission path.
+  const inertBorderImageDefaults = new Map([
+    ['border-image-source', 'none'], ['border-image-slice', '100%'],
+    ['border-image-width', '1'], ['border-image-outset', '0'], ['border-image-repeat', 'stretch']
+  ]);
+  // Closed shadow + layout/paint/size containment keep even allowed card rules
+  // away from chrome. No selectors with pseudos, attributes or escapes; no
+  // at-rules, custom properties, URLs, generated content, motion or positioning.
+  const shadow = viewport.attachShadow({ mode: 'closed' });
+  let cards = [], index = 0, back = false, incomplete = false, ready = false, disposed = false, lastHeight = 0;
+  function send(method, params) {
+    if (window.parent !== window) window.parent.postMessage({ jsonrpc: '2.0', method, params }, '*');
+  }
+  function reply(id) {
+    window.parent.postMessage({ jsonrpc: '2.0', id, result: {} }, '*');
+  }
+  function theme(context) {
+    if (context?.theme === 'light' || context?.theme === 'dark') document.documentElement.style.colorScheme = context.theme;
+  }
+  function size() {
+    if (!ready) return;
+    const height = Math.min(1200, Math.max(180, Math.ceil(document.body.scrollHeight)));
+    if (height !== lastHeight) { lastHeight = height; send('ui/notifications/size-changed', { height }); }
+  }
+  function empty(message, error = false) {
+    cards = []; shadow.replaceChildren(); viewport.hidden = true; controls.hidden = true;
+    $('position').textContent = ''; $('template').textContent = ''; $('warnings').replaceChildren(); $('warnings').hidden = true;
+    $('status').setAttribute('role', error ? 'alert' : 'status'); $('status').textContent = message; size();
+  }
+  function markup(html, notice) {
+    const template = document.createElement('template');
+    template.innerHTML = html; // Parsing only in inert template content.
+    let remaining = 6000;
+    function copy(source, target, depth) {
+      for (const node of source.childNodes) {
+        if (--remaining < 0 || depth > 40) { notice.omitted = true; return; }
+        if (node.nodeType === Node.TEXT_NODE) target.append(document.createTextNode(node.textContent));
+        else if (node.nodeType === Node.ELEMENT_NODE && node.namespaceURI === 'http://www.w3.org/1999/xhtml' && tags.has(node.localName)) {
+          const clean = document.createElement(node.localName);
+          const classes = node.getAttribute('class');
+          if (classes && classes.length <= 512 && /^[a-zA-Z0-9_\-\s]+$/.test(classes)) clean.className = classes;
+          const id = node.getAttribute('id');
+          if (id && /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(id)) clean.id = id;
+          if (node.attributes.length > clean.attributes.length) notice.omitted = true;
+          copy(node, clean, depth + 1); target.append(clean);
+        } else { notice.omitted = true; }
+      }
+    }
+    const fragment = document.createDocumentFragment(); copy(template.content, fragment, 0); return fragment;
+  }
+  function stylesheet(css, notice) {
+    if (css.length > 65536) { notice.omitted = true; return ''; }
+    // Constructed sheets ignore @import and cannot fetch until adopted. Keep
+    // this parser detached; copy only allowed style rules into the shadow root.
+    const parsed = new CSSStyleSheet();
+    try { parsed.replaceSync(css); } catch { notice.omitted = true; return ''; }
+    let output = '', count = 0;
+    for (const rule of parsed.cssRules) {
+      if (++count > 128) { notice.omitted = true; break; }
+      if (rule.type !== CSSRule.STYLE_RULE) { notice.omitted = true; continue; }
+      if (rule.cssRules && rule.cssRules.length) notice.omitted = true;
+      const selector = rule.selectorText;
+      if (!selector || selector.length > 256 || !/^[a-zA-Z0-9_\-.*#,\s>+~]+$/.test(selector)) { notice.omitted = true; continue; }
+      const declarations = [];
+      if (rule.style.length > 64) notice.omitted = true;
+      for (let i = 0; i < Math.min(rule.style.length, 64); i++) {
+        const property = rule.style[i], value = rule.style.getPropertyValue(property).trim();
+        if (inertBorderImageDefaults.has(property) && (inertBorderImageDefaults.get(property) === value || value === 'initial')) continue;
+        if (!properties.has(property) || !/^[a-zA-Z0-9#.,%+\- ()"']{1,160}$/.test(value)) { notice.omitted = true; continue; }
+        const functions = value.match(/[a-zA-Z-]+\s*\(/g) || [];
+        if (functions.some(fn => !/^(rgb|rgba|hsl|hsla)\($/.test(fn)) || !CSS.supports(property, value)) { notice.omitted = true; continue; }
+        declarations.push(property + ':' + value);
+      }
+      if (declarations.length) output += selector + '{' + declarations.join(';') + '}';
+    }
+    return output;
+  }
+  function warningText(warning) {
+    if (warning === 'untrusted_html_css_requires_sandbox') return '';
+    const text = warning.replaceAll('_', ' ');
+    return text ? text[0].toUpperCase() + text.slice(1) : '';
+  }
+  function render() {
+    const card = cards[index], notice = { omitted: false };
+    const style = document.createElement('style');
+    style.textContent = '.card{min-height:100%;box-sizing:border-box;font:1.125rem/1.5 system-ui,sans-serif;padding:1rem;text-align:center;overflow-wrap:anywhere;color:CanvasText;background-color:Canvas}.cloze{font-weight:bold;color:Highlight}pre{white-space:pre-wrap}table{max-width:100%}' + stylesheet(card.css, notice);
+    const content = document.createElement('div'); content.className = 'card';
+    content.append(markup(back ? card.back : card.front, notice));
+    shadow.replaceChildren(style, content); viewport.hidden = false; controls.hidden = false;
+    viewport.scrollTop = 0; viewport.scrollLeft = 0;
+    viewport.setAttribute('aria-label', back ? 'Card back' : 'Card front');
+    $('position').textContent = (index + 1) + ' of ' + cards.length + ' · ' + (back ? 'Back' : 'Front');
+    $('template').textContent = card.template_name + ' · ' + (card.card_id ? 'Card ' + card.card_id : 'Draft note ' + (card.note_index + 1));
+    $('flip').textContent = back ? 'Show front' : 'Show back';
+    $('previous').disabled = index === 0; $('next').disabled = index === cards.length - 1;
+    $('status').setAttribute('role', 'status');
+    $('status').textContent = incomplete ? 'Preview incomplete. Only some cards are shown; more cards may be available.' : 'Preview only. Your collection is unchanged.';
+    const warnings = [...new Set((card.warnings || []).map(warningText).filter(Boolean))];
+    if (notice.omitted) warnings.push('Some card formatting or active content was omitted for a safe preview.');
+    $('warnings').replaceChildren(...warnings.map(text => { const li = document.createElement('li'); li.textContent = text; return li; }));
+    $('warnings').hidden = warnings.length === 0; size();
+  }
+  function valid(card) {
+    return card && typeof card === 'object' && ['front', 'back', 'css', 'template_name'].every(key => typeof card[key] === 'string' && card[key].length <= 262144)
+      && Number.isSafeInteger(card.template_ordinal) && card.template_ordinal >= 0
+      && ((typeof card.card_id === 'string' && /^[1-9][0-9]{0,18}$/.test(card.card_id) && card.note_index === undefined)
+        || (card.card_id === undefined && Number.isSafeInteger(card.note_index) && card.note_index >= 0))
+      && (card.warnings === undefined || (Array.isArray(card.warnings) && card.warnings.length <= 64 && card.warnings.every(w => typeof w === 'string' && w.length <= 4096)));
+  }
+  function receive(result) {
+    if (!result || typeof result !== 'object') { empty('The card preview result could not be read.', true); return; }
+    if (result.isError === true) { empty('Card preview failed. Check the tool response for details.', true); return; }
+    const data = result.structuredContent;
+    const previews = data?.card_previews === undefined ? [] : data.card_previews;
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(previews) || !previews.slice(0, 5).every(valid)
+        || (data.card_previews_incomplete !== undefined && typeof data.card_previews_incomplete !== 'boolean')) {
+      empty('The card preview result could not be read.', true); return;
+    }
+    incomplete = data.card_previews_incomplete === true || previews.length > 5;
+    cards = previews.slice(0, 5); index = 0; back = false;
+    if (!cards.length) { empty(incomplete ? 'Preview incomplete. No cards could be previewed.' : 'No card previews available.'); return; }
+    render();
+  }
+  $('flip').addEventListener('click', () => { if (cards.length) { back = !back; render(); } });
+  $('previous').addEventListener('click', () => { if (index > 0) { index--; back = false; render(); } });
+  $('next').addEventListener('click', () => { if (index + 1 < cards.length) { index++; back = false; render(); } });
+  window.addEventListener('message', event => {
+    // Host frames can have opaque origins. Window identity is mandatory; no
+    // sibling, nested frame or self-sent notification can drive this app.
+    if (event.source !== window.parent || window.parent === window) return;
+    const message = event.data;
+    if (!message || typeof message !== 'object' || message.jsonrpc !== '2.0') return;
+    if (Object.hasOwn(message, 'id') && message.method === 'ping') { reply(message.id); return; }
+    if (Object.hasOwn(message, 'id') && message.method === 'ui/resource-teardown') {
+      empty('Card preview closed.'); ready = false; disposed = true; observer.disconnect(); reply(message.id); return;
+    }
+    if (disposed) return;
+    if (!ready && message.id === initializeId && !Object.hasOwn(message, 'method')) {
+      const result = message.result;
+      if (Object.hasOwn(message, 'error') || !result || result.protocolVersion !== version
+          || !result.hostInfo || typeof result.hostInfo.name !== 'string' || typeof result.hostInfo.version !== 'string'
+          || !result.hostCapabilities || typeof result.hostCapabilities !== 'object' || Array.isArray(result.hostCapabilities)) {
+        empty('The host could not initialize card preview.', true); return;
+      }
+      theme(result.hostContext); ready = true; send('ui/notifications/initialized', {}); empty('Waiting for card previews…');
+    } else if (ready && !Object.hasOwn(message, 'id')) {
+      if (message.method === 'ui/notifications/tool-result') receive(message.params);
+      else if (message.method === 'ui/notifications/tool-cancelled') empty('Card preview cancelled.');
+      else if (message.method === 'ui/notifications/host-context-changed') theme(message.params);
+    }
+  });
+  const observer = new ResizeObserver(size); observer.observe(document.body);
+  if (window.parent === window) empty('Open this card preview from an MCP Apps host.');
+  else window.parent.postMessage({ jsonrpc: '2.0', id: initializeId, method: 'ui/initialize', params: {
+    protocolVersion: version, appInfo: { name: 'Meguri Card Preview', version: '1.0.0' }, appCapabilities: {}
+  } }, '*');
+})();
+</script>
+</body>
+</html>

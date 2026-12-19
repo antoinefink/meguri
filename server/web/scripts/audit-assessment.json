@@ -12,6 +12,7 @@
   "web_inputs": {
     "directories": [
       "",
+      "mcp",
       "notices",
       "scripts",
       "src",
@@ -42,6 +43,10 @@
       "index.html": {
         "bytes": 582,
         "sha256": "96e3d24211fecbb29d2fb43e49dc5b566b10792998598d73ff1a3a16f6f7d6f1"
+      },
+      "mcp/card-preview-v1.html": {
+        "bytes": 15120,
+        "sha256": "e0914ddec363cb0ba4cee8469735b9c0aa15c4a753663a1dee34b237e5fc243b"
       },
       "notices/acquisition-records.json": {
         "bytes": 13879,
@@ -228,6 +233,10 @@
       "tests/browser/browse.spec.ts": {
         "bytes": 50584,
         "sha256": "5b91ea83795f61e2ec88871e699c908d623d91cb808e325d29cdb566e7ec1da2"
+      },
+      "tests/browser/mcp-apps.spec.ts": {
+        "bytes": 21567,
+        "sha256": "5838b866468f9b42698476da16bc2815e5e0064c931ff86c52e2ccbdbf96a44e"
       },
       "tests/browser/mcp.spec.ts": {
         "bytes": 42033,

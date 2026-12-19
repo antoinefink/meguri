@@ -124,6 +124,7 @@ PYWEB
     -v "$project-cloudflare-node:/work/server/cloudflare/node_modules" \
     -v "$MG_ROOT/server/cloudflare:/source:$source_mode" \
     -v "$MG_ROOT/server/src:/work/server/src:ro" \
+    -v "$MG_ROOT/server/web/mcp/card-preview-v1.html:/work/server/web/mcp/card-preview-v1.html:ro" \
     -v "$MG_ROOT/server/tests/support/attachment_formats.rs:/work/server/tests/support/attachment_formats.rs:ro" \
     ${test_mounts[0]+"${test_mounts[@]}"} \
     -v "$MG_ROOT/core/Cargo.toml:/work/core/Cargo.toml:ro" \
