@@ -1175,8 +1175,12 @@ PUBLIC_ARTIFACTS = {
         '9268c58b6c9dcb8e45c8f6d2c1e20ea4d3219211ccad29d79615ad0805fc8b43',
     'app/Packages/MeguriKit/Tests/CardRenderingTests/CardAudioControllerTests.swift':
         '5c88bf3b94b11c8a7dcea45903bb551d5db4826f9f6f8e59c5fbe6f00a8edcd9',
+    'app/Packages/MeguriKit/Sources/CardRendering/Audio/PlaybackLoudness.swift':
+        '2be943cb9c0fca14aa985e661d013eedf1823b9d5604fa934400e888bbe150d4',
+    'app/Packages/MeguriKit/Tests/CardRenderingTests/PlaybackLoudnessTests.swift':
+        '3cd765ddc2bd3644f20aad69badd13e27c9d0376312241198956c7028c8a7ed4',
     'specs/render/audio-playback.md':
-        'ccacc721a79201dd856f5bdf5886793ab7a929796d830ad3c40fde88fc9c4f25',
+        '6b2ff1252bfa84422c909e1475d2b77c309b493b30c1211981576cdb241213dd',
     'docs/process/review-log/2026-11/25/meguri-sync-collection-backups-20261125.md':
         '7c0b0a10b44ae639c53a312462f26a50cd71368853473614c4745431e949ba56',
     'server/src/accounts/backups.rs':

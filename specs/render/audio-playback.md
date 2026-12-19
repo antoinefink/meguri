@@ -69,6 +69,14 @@ U69 owns Ogg Vorbis/Opus/Speex decoding and video-tag presentation/unsupported-v
 
 ## A6. Preloading and timing
 
+For native card sounds, including editor and Browse previews, level the volume
+at playback on Mac, iPhone and iPad. This applies to existing clips and to
+the first play of newly added media. Leave collection files, hashes, sync
+and exports unchanged. Keep one gain across the clip and its channels so
+pauses and dynamics survive. Ignore quiet padding when measuring the level,
+limit amplification and leave room for peaks. If the clip is silent, exceeds
+the preparation budget or cannot be measured, use normal native playback.
+
 During preparation, resolve and prepare the first playable native clip for the next side without playing the clip, activating ducking or fetching an entire large file into memory. Skip TTS/missing entries to find that first playable entry. Answer preparation may prepare its first clip while the question is visible. Bound prepared resources to the current/next side and release them on invalidation, replacement, owner closure or cancellation; a stale preparation cannot start audio.
 
 R554 requires ≤50 ms from presentation until playback, and ≤100 ms between clips. Observe the player, with a monotonic clock. Include a missing middle file. A fake player proves policy only; use generated files to exercise playback, then hardware to verify device timing. API calls alone prove neither.
