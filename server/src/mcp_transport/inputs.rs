@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 /// Public validation reasons and messages contain no request-derived text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ValidationError {
-    Json, Envelope, Parameters, Version, HeaderMismatch, Method,
+    Json, Envelope, Parameters, Version, HeaderMismatch, Method, Resource,
     Arguments, ExactIdCombination, Page, Search, CatalogKind, Create, Edit, NoChange,
 }
 impl ValidationError {
@@ -18,6 +18,7 @@ impl ValidationError {
             Self::Json => "invalid_json", Self::Envelope => "invalid_envelope",
             Self::Parameters => "invalid_parameters", Self::Version => "unsupported_version",
             Self::HeaderMismatch => "protocol_header_mismatch", Self::Method => "unsupported_method",
+            Self::Resource => "resource_not_found",
             Self::Arguments => "invalid_arguments",
             Self::ExactIdCombination => "exact_id_combination", Self::Page => "invalid_pagination",
             Self::Search => "invalid_search", Self::CatalogKind => "invalid_catalog_kind",
@@ -30,8 +31,9 @@ impl ValidationError {
             Self::Envelope => "Send a JSON-RPC 2.0 request object with a supported method and a string or integer id.",
             Self::Parameters => "Use the published parameters for this MCP method.",
             Self::Version => "Use one of the supported MCP protocol versions.",
-            Self::HeaderMismatch => "Make the MCP protocol, method and tool headers agree with the request metadata.",
+            Self::HeaderMismatch => "Make the MCP protocol, method and tool or resource name headers agree with the request metadata.",
             Self::Method => "Use a supported MCP method. To list tools, call tools/list.",
+            Self::Resource => "Use the exact URI returned by resources/list.",
             Self::Arguments => "Use the tool's published argument names and types. Omit optional values instead of sending null.",
             Self::ExactIdCombination => "Use note_id alone, without other filters, order, limit or cursor.",
             Self::Page => "Use a limit from 1 to 50 and a cursor within the published size limit.",

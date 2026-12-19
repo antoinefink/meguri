@@ -165,6 +165,11 @@ fn build_descriptors() -> Vec<Value> {
     }));
     tools.extend(READ_DESCRIPTORS.iter()
         .map(|(name,description,schema)|descriptor(name,description,schema.clone(),Access::Read)));
+    for tool in &mut tools {
+        if super::apps::preview_tool(tool["name"].as_str().expect("tool name")) {
+            tool["_meta"]["ui"] = super::apps::tool_meta();
+        }
+    }
     tools
 }
 

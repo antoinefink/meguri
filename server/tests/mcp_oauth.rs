@@ -1703,3 +1703,32 @@ async fn management_http_consent_exchange_refresh_metadata_and_legacy_access_reg
         h.stop().await;
     }
 }
+
+#[tokio::test]
+async fn expired_bearers_get_resource_challenges_for_known_and_unknown_uris() {
+    let h=Harness::new().await;let c=local_client();h.setup().await;
+    let cookie=h.login("root.admin",PASSWORD).await;
+    let tokens=grant(&h,&c,&cookie,false,false).await;
+    let access=tokens["access_token"].as_str().unwrap();
+    let db=rusqlite::Connection::open(h.database()).unwrap();
+    db.execute("UPDATE oauth_tokens SET expires_at=0 WHERE kind='access'",[]).unwrap();
+    for revision in ["2026-07-28","2025-11-25"] {
+        for uri in ["ui://meguri/card-preview-v1.html","ui://meguri/unknown-private-resource"] {
+            let mut params=json!({"uri":uri});
+            let mut request=c.post(format!("{}/mcp",h.base)).bearer_auth(access)
+                .header("mcp-protocol-version",revision);
+            if revision=="2026-07-28" {
+                params["_meta"]=json!({"io.modelcontextprotocol/protocolVersion":revision,
+                    "io.modelcontextprotocol/clientInfo":{"name":"Generated fixture","version":"1"},
+                    "io.modelcontextprotocol/clientCapabilities":{}});
+                request=request.header("mcp-method","resources/read").header("mcp-name",uri);
+            }
+            let response=request.json(&json!({"jsonrpc":"2.0","id":1,"method":"resources/read","params":params}))
+                .send().await.unwrap();
+            assert_eq!(response.status(),401);
+            assert!(response.headers()["www-authenticate"].to_str().unwrap().contains("invalid_token"));
+            assert!(!response.text().await.unwrap().contains(uri));
+        }
+    }
+    drop(db);h.stop().await;
+}

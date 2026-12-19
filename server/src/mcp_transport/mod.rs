@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-//! Tools-only MCP adapter mounted by the existing application router.
+//! MCP tools and static Apps resource mounted by the existing application router.
 //!
 //! Contract: specs/servers/meguri-collection-mcp.md M1, M2, M4–M6.
-//! Original, tools-only Streamable HTTP using the existing locked facilities.
+//! Original Streamable HTTP using the existing locked facilities.
 //! Merge `router` once with the application router; retain its socket/response
 //! policies. The application bridge supplies real OAuth/collection authority.
 //! `Authorizer` parses the supplied headers and validates the complete required
@@ -291,8 +291,8 @@ async fn dispatch<A: Clone + Send + Sync + 'static>(
     }
 }
 
-use result::tool_result;
 mod result;
+mod apps;
 
 async fn execute<A: Clone + Send + Sync + 'static>(
     state: Arc<State<A>>, context: RequestAuthority<A>,
@@ -300,30 +300,35 @@ async fn execute<A: Clone + Send + Sync + 'static>(
     use wire::Operation;
     let server_info = json!({"name":"Meguri", "version":env!("CARGO_PKG_VERSION")});
     let modern = context.dispatch.modern;
-    let cache_hints = matches!(&context.dispatch.operation, Operation::Discover | Operation::List);
+    let cache_hints = matches!(&context.dispatch.operation, Operation::Discover | Operation::List | Operation::Resources | Operation::ResourceTemplates | Operation::ReadResource);
     let mut outcome = Outcome::Success;
     let mut detail = None;
     let mut result = match context.dispatch.operation {
         Operation::Discover => json!({"resultType":"complete", "supportedVersions":SUPPORTED_REVISIONS,
-            "capabilities":{"tools":{}}, "_meta":{"io.modelcontextprotocol/serverInfo":server_info}}),
+            "capabilities":{"tools":{},"resources":{}}, "_meta":{"io.modelcontextprotocol/serverInfo":server_info}}),
         Operation::Initialize => json!({"protocolVersion":SUPPORTED_REVISIONS[1],
-            "capabilities":{"tools":{}}, "serverInfo":server_info}),
+            "capabilities":{"tools":{},"resources":{}}, "serverInfo":server_info}),
         Operation::Initialized => return Diagnostic::new(Stage::Dispatch, Outcome::Success).attach(StatusCode::ACCEPTED.into_response()),
         Operation::Ping => json!({}),
         Operation::List => json!({"tools":descriptors::descriptors()}),
-        Operation::Call { call, .. } => {
+        Operation::Resources => apps::list(),
+        Operation::ResourceTemplates => json!({"resourceTemplates":[]}),
+        Operation::ReadResource => apps::read(),
+        Operation::MissingResource => return rpc_error(StatusCode::OK, context.dispatch.id, -32002, ValidationError::Resource),
+        Operation::Call { name, call } => {
+            let render = |value, error| apps::tool_result(&name, value, error);
             let access = call.busy_access();
             match state.backend.dispatch(context.authority, call).await {
                 Ok(output) if output.bounded() => match json::encode(&output, MAX_RESULT_BYTES) {
-                    Ok(bytes) => tool_result(serde_json::from_slice(&bytes).expect("encoded tool output"), false),
+                    Ok(bytes) => render(serde_json::from_slice(&bytes).expect("encoded tool output"), false),
                     Err(_) => {
                         outcome = Outcome::ToolError(ToolFailure::ResultTooLarge);
-                        tool_result(ToolFailure::ResultTooLarge.value(), true)
+                        render(ToolFailure::ResultTooLarge.value(), true)
                     },
                 },
                 Ok(_) => {
                     outcome = Outcome::ToolError(ToolFailure::ResultTooLarge);
-                    tool_result(ToolFailure::ResultTooLarge.value(), true)
+                    render(ToolFailure::ResultTooLarge.value(), true)
                 },
                 Err(failure) => {
                     let error = match failure {
@@ -335,7 +340,7 @@ async fn execute<A: Clone + Send + Sync + 'static>(
                         DispatchFailure::Challenge(response) => return authorization_outcome(response, Stage::Dispatch, DiagnosticOperation::Unknown),
                     };
                     outcome = Outcome::ToolError(error);
-                    tool_result(error.value_for_access(access), true)
+                    render(error.value_for_access(access), true)
                 },
             }
         }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Tools-only wire validation. No identity is inferred from protocol metadata.
+//! Tool and static resource wire validation. No identity is inferred from protocol metadata.
 use super::{SUPPORTED_REVISIONS, ToolCall, descriptors, inputs};
 /// Portable response description. The native router adds diagnostics at its boundary.
 pub(super) struct Failure { pub status: u16, pub id: Value, pub code: i32,
@@ -24,6 +24,10 @@ pub(super) enum Operation {
     Initialized,
     Ping,
     List,
+    Resources,
+    ResourceTemplates,
+    ReadResource,
+    MissingResource,
     Call { name: String, call: ToolCall },
 }
 #[derive(Clone)]
@@ -104,9 +108,12 @@ pub(super) fn validate(headers: &impl Headers, value: Value, bytes: &[u8]) -> Re
             return Err(params_error());
         }
         let name = headers.singleton("mcp-name").map_err(|_| mismatch())?;
-        if method == "tools/call" {
+        if method == "tools/call" || method == "resources/read" {
             let name = name.ok_or_else(mismatch).and_then(|s| decoded_name(s).map_err(|_| mismatch()))?;
-            if params.get("name").and_then(Value::as_str) != Some(name.as_str()) {
+            let expected = if method == "resources/read" {
+                Some(params.get("uri").and_then(Value::as_str).ok_or_else(params_error)?)
+            } else { params.get("name").and_then(Value::as_str) };
+            if expected != Some(name.as_str()) {
                 return Err(mismatch());
             }
         } else if name.is_some() { return Err(mismatch()); }
@@ -143,6 +150,18 @@ pub(super) fn validate(headers: &impl Headers, value: Value, bytes: &[u8]) -> Re
             // The descriptors form one complete page; no invented cursor.
             if !members(params, &["_meta"]) { return Err(params_error()); }
             Operation::List
+        }
+        "resources/list" | "resources/templates/list" => {
+            if !members(params, &["_meta"]) { return Err(params_error()); }
+            if method == "resources/list" { Operation::Resources } else { Operation::ResourceTemplates }
+        }
+        "resources/read" => {
+            if !members(params, &["uri", "_meta"]) { return Err(params_error()); }
+            let uri = params.get("uri").and_then(Value::as_str).ok_or_else(params_error)?;
+            // Retain only the fixed lookup outcome; authorization precedes a
+            // missing-resource response and no raw URI reaches dispatch/logging.
+            if uri == super::apps::RESOURCE_URI { Operation::ReadResource }
+            else { Operation::MissingResource }
         }
         "tools/call" => {
             if !members(params, &["name", "arguments", "_meta"]) { return Err(params_error()); }
