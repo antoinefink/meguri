@@ -606,7 +606,7 @@ async fn dispatch(
             let body: crate::accounts::oauth::DecisionRequest = parse(bytes)?;
             service.attempts.capability(ip, &body.request)?;
             let a = authority(service, &parts.headers).await?;
-            Ok(data(serde_json::json!({"redirect_to":service.oauth_consent_decide_media(a, &body.request, &body.decision, body.allow_media).await?}), false))
+            Ok(data(serde_json::json!({"redirect_to":service.oauth_consent_decide_request(a, body).await?}), false))
         }
         "/api/setup" | "/api/invitations/claim" => {
             let body: Claim = parse(bytes)?;

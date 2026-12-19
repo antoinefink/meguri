@@ -51,12 +51,9 @@ async fn new_read_registry_is_exact_and_dispatches_real_data_on_both_revisions()
         expected.extend(management.iter().copied());
         assert_eq!(tools.len(),expected.len());
         assert_eq!(actual,expected);
-        let advertised_management:std::collections::BTreeSet<_>=tools.iter().filter(|t|
-            t["securitySchemes"][0]["scopes"].as_array().unwrap().iter().any(|scope|scope=="collection:manage"))
-            .map(|t|t["name"].as_str().unwrap()).collect();
-        assert_eq!(advertised_management,management);
-        for tool in tools.iter().filter(|t|management.contains(t["name"].as_str().unwrap())) {
-            assert_eq!(tool["securitySchemes"],json!([{"type":"oauth2","scopes":["collection:read","collection:write","collection:manage"]}]));
+        for name in &management {
+            let tool=tools.iter().find(|t|t["name"].as_str()==Some(*name)).unwrap();
+            assert_eq!(tool["securitySchemes"],json!([{"type":"oauth2","scopes":["collection:read","collection:write"]}]));
             assert_eq!(tool["_meta"]["securitySchemes"],tool["securitySchemes"]);
             assert_eq!(tool["inputSchema"]["type"],"object");
         }
@@ -77,7 +74,7 @@ async fn new_read_registry_is_exact_and_dispatches_real_data_on_both_revisions()
         assert_eq!(denied.status(),200);
         let mut expected_denial=json!({"jsonrpc":"2.0","id":"generated-read","result":{
             "isError":true,"content":[{"type":"text","text":"Additional collection permission required"}],
-            "_meta":{"mcp/www_authenticate":[format!("Bearer resource_metadata=\"{ORIGIN}/.well-known/oauth-protected-resource/mcp\", scope=\"collection:read collection:write collection:manage\", error=\"insufficient_scope\", error_description=\"Additional collection permission required\"")]}}});
+            "_meta":{"mcp/www_authenticate":[format!("Bearer resource_metadata=\"{ORIGIN}/.well-known/oauth-protected-resource/mcp\", scope=\"collection:read collection:write\", error=\"insufficient_scope\", error_description=\"Additional collection permission required\"")]}}});
         if revision=="2026-07-28" {
             expected_denial["result"]["resultType"]=json!("complete");
             expected_denial["result"]["_meta"]["io.modelcontextprotocol/protocolVersion"]=json!(revision);

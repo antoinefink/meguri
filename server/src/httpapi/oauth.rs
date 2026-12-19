@@ -53,13 +53,13 @@ pub(super) async fn dispatch(service: &Service, parts: &axum::http::request::Par
     if parts.method==Method::GET {
         match path {
             "/.well-known/oauth-protected-resource/mcp" if parts.uri.query().is_none() => return Ok(crate::response::json(StatusCode::OK,serde_json::json!({
-                "resource":format!("{origin}/mcp"),"authorization_servers":[origin],"scopes_supported":[oauth::READ,"collection:write","collection:manage"],"bearer_methods_supported":["header"]
+                "resource":format!("{origin}/mcp"),"authorization_servers":[origin],"scopes_supported":[oauth::READ,"collection:write"],"bearer_methods_supported":["header"]
             }))),
             "/.well-known/oauth-authorization-server" if parts.uri.query().is_none() => return Ok(crate::response::json(StatusCode::OK,serde_json::json!({
                 "issuer":origin,"authorization_endpoint":format!("{origin}/oauth/authorize"),"token_endpoint":format!("{origin}/oauth/token"),
                 "response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],
                 "code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"],
-                "scopes_supported":[oauth::READ,"collection:write","collection:manage"],"client_id_metadata_document_supported":true,
+                "scopes_supported":[oauth::READ,"collection:write"],"client_id_metadata_document_supported":true,
                 "authorization_response_iss_parameter_supported":true
             }))),
             "/oauth/authorize" => {

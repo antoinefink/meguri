@@ -3,13 +3,18 @@
 use super::*;
 use axum::http::HeaderMap;
 #[test]
-fn every_native_management_descriptor_uses_all_three_scopes_and_dispatches_as_manage() {
+fn every_native_management_descriptor_uses_read_write_scopes_and_dispatches_as_manage() {
     for (name,_,schema) in crate::collection::mcp::management::descriptors() {
-        assert_eq!(descriptors::access(name),Some(Access::Manage));
+        let access=descriptors::access(name).unwrap();
+        assert_eq!(access,Access::Manage);
+        assert!(!access.permits(true,false),"legacy writer must be denied: {name}");
+        assert!(access.permits(true,true));
         assert_eq!(schema["type"],"object");
         let d=descriptors::descriptors().into_iter().find(|d|d["name"]==name).unwrap();
         assert_eq!(d["securitySchemes"],d["_meta"]["securitySchemes"]);
-        assert_eq!(d["securitySchemes"][0]["scopes"],json!(["collection:read","collection:write","collection:manage"]));
+        assert_eq!(d["securitySchemes"][0]["scopes"],json!(["collection:read","collection:write"]));
+        assert_eq!(d["annotations"]["destructiveHint"],json!(crate::collection::mcp::management::writes(name)));
+        assert_eq!(d["annotations"]["readOnlyHint"],json!(!crate::collection::mcp::management::writes(name)));
         assert_eq!(d["annotations"]["idempotentHint"],json!(matches!(name,"get_operation"|"list_operations")));
         if name=="preview_changes" {
             assert!(d["inputSchema"].get("oneOf").is_none());

@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 mod operator_clients;
 #[path = "media_tests.rs"]
 mod media_tests;
+#[path = "permissions_v2_tests.rs"]
+mod permissions_v2_tests;
 
 const ORIGIN: &str = "https://oauth.example.test";
 const CLIENT: &str = "https://chatgpt.com/oauth/client.json";
@@ -406,7 +408,7 @@ async fn bounded_pending_state_prunes_expiry_and_refuses_live_overflow() {
     }).await.unwrap();
     let missing=f.s.mcp_challenge(BearerFailure::Missing,false);
     assert_eq!(missing.status,axum::http::StatusCode::UNAUTHORIZED);
-    assert_eq!(missing.value,format!("Bearer resource_metadata=\"{ORIGIN}/.well-known/oauth-protected-resource/mcp\", scope=\"{}\"",policy::MANAGE));
+    assert_eq!(missing.value,format!("Bearer resource_metadata=\"{ORIGIN}/.well-known/oauth-protected-resource/mcp\", scope=\"{}\"",policy::BOTH));
     let invalid=f.s.mcp_challenge(BearerFailure::Invalid,false);
     assert_eq!(invalid.status,axum::http::StatusCode::UNAUTHORIZED);
     assert_eq!(invalid.value,format!("{}, error=\"invalid_token\", error_description=\"Credential unavailable\"",missing.value));
@@ -477,7 +479,7 @@ fn management_scopes_require_complete_unique_sets_and_old_requests_default_to_no
     assert!(serde_json::from_value::<LegacyAuthorization>(stored).is_err());
     assert!(decoded.write);
     assert!(!decoded.manage);
-    assert_eq!(Access::Manage.scopes(),&["collection:read","collection:write","collection:manage"]);
+    assert_eq!(Access::Manage.scopes(),&["collection:read","collection:write"]);
     assert!(!Access::Manage.permits(true,false));
     assert!(!Access::Manage.permits(false,true));
     assert!(Access::Manage.permits(true,true));
@@ -511,7 +513,7 @@ async fn management_requires_fresh_consent_survives_rotation_and_rechecks_exact_
         let pending=f.s.oauth_begin(req).await.unwrap();
         let handle=pending.split_once("#request=").unwrap().1;
         let consent=f.s.oauth_consent_read(f.a.clone(),handle).await.unwrap();
-        assert_eq!(consent.access_options,vec!["read","read_write","manage"]);
+        assert_eq!(consent.access_options,vec!["read","read_write"]);
         let redirect=f.s.oauth_consent_decide(f.a.clone(),handle,decision).await.unwrap();
         assert!(f.s.oauth_consent_decide(f.a.clone(),handle,"manage").await.is_err());
         let callback=url::Url::parse(&redirect).unwrap();
@@ -552,15 +554,18 @@ async fn management_authorizer_uses_complete_transport_and_hosted_scope_challeng
     let denied=bridge.authorize(AuthorizationRequest {headers:&headers,required:Access::Manage,rpc_id:None,tool_name:None}).await.err().unwrap();
     assert_eq!(denied.status(),403);
     let challenge=denied.headers()["www-authenticate"].to_str().unwrap();
-    assert!(challenge.contains(&format!("scope=\"{}\"",policy::MANAGE)));
+    assert!(challenge.contains(&format!("scope=\"{}\"",policy::BOTH)));
     assert!(challenge.contains("insufficient_scope"));
+    assert!(challenge.contains("error_description=\"Reconnect Meguri and choose Read + Write\""));
     let id=serde_json::json!(17);
     let denied=bridge.authorize(AuthorizationRequest {headers:&headers,required:Access::Manage,rpc_id:Some(&id),tool_name:Some("generated_management_requirement")}).await.err().unwrap();
     assert_eq!(denied.status(),200);
     let body=axum::body::to_bytes(denied.into_body(),4096).await.unwrap();
     let value:Value=serde_json::from_slice(&body).unwrap();
     assert_eq!(value["result"]["isError"],true);
-    assert!(value["result"]["_meta"]["mcp/www_authenticate"][0].as_str().unwrap().contains(&format!("scope=\"{}\"",policy::MANAGE)));
+    assert!(value["result"]["_meta"]["mcp/www_authenticate"][0].as_str().unwrap().contains(&format!("scope=\"{}\"",policy::BOTH)));
+    assert!(value["result"]["_meta"]["mcp/www_authenticate"][0].as_str().unwrap().contains("error_description=\"Reconnect Meguri and choose Read + Write\""));
+    assert_eq!(value["result"]["content"][0]["text"],"Reconnect Meguri and choose Read + Write");
 }
 
 #[tokio::test]
@@ -571,7 +576,7 @@ async fn management_upgrade_keeps_legacy_grant_rows_and_pre_management_pending_r
     let pending=f.pending(true,&verifier).await;
     let hash=crypto::bearer(&pending).unwrap();
     let before=f.s.metadata.run(move |c| {
-        c.execute_batch("DROP TABLE oauth_preview_media; DROP TABLE oauth_management")?;
+        c.execute_batch("DROP TABLE oauth_preview_media; DROP TABLE oauth_management; DROP TABLE oauth_permissions_v2")?;
         let serialized:String=c.query_row("SELECT request FROM oauth_pending WHERE hash=?1",[hash.as_slice()],|r|r.get(0))?;
         let mut old:Value=serde_json::from_str(&serialized).unwrap();
         old.as_object_mut().unwrap().remove("manage");
@@ -583,6 +588,7 @@ async fn management_upgrade_keeps_legacy_grant_rows_and_pre_management_pending_r
     root.upgrade_oauth().unwrap(); root.upgrade_oauth().unwrap();
     let after=f.s.metadata.run(|c| {
         assert_eq!(c.query_row::<i64,_,_>("SELECT count(*) FROM oauth_management",[],|r|r.get(0))?,0);
+        assert_eq!(c.query_row::<i64,_,_>("SELECT count(*) FROM oauth_permissions_v2",[],|r|r.get(0))?,0);
         let row:(String,String,i64,i64,i64)=c.query_row("SELECT id,client,write_scope,created_at,expires_at FROM oauth_grants",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
         Ok(row)
     }).await.unwrap();
@@ -600,7 +606,7 @@ fn consent_rejects_unavailable_domains_and_strictly_validates_approval_fields() 
         for value in [json!(true),json!("true"),Value::Null,json!(1)] {
             let mut input=json!({"request":"generated","decision":"manage"});
             input[flag]=value.clone();
-            assert_eq!(serde_json::from_value::<DecisionRequest>(input).is_ok(),flag == "allow_media" && value == json!(true));
+            assert!(serde_json::from_value::<DecisionRequest>(input).is_err());
         }
         let mut input=json!({"request":"generated","decision":"read"});
         input[flag]=json!(false);

@@ -129,3 +129,22 @@ fn pruning_approval_retirement_rolls_back_with_the_writer() {
         8
     );
 }
+
+#[test]
+fn v2_pruning_retires_revoked_and_expired_proof_atomically() {
+    let mut c = fixture();
+    c.execute("DELETE FROM oauth_management", []).unwrap();
+    c.execute("INSERT INTO oauth_permissions_v2 SELECT id FROM oauth_grants", []).unwrap();
+    let tx = c.transaction().unwrap();
+    prune(&tx).unwrap();
+    tx.rollback().unwrap();
+    assert_eq!(rows(&c, "SELECT grant_id FROM oauth_permissions_v2 ORDER BY grant_id"), ["expired", "live", "other-live", "revoked"]);
+    let tx = c.transaction().unwrap();
+    prune(&tx).unwrap();
+    prune(&tx).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(rows(&c, "SELECT grant_id FROM oauth_permissions_v2 ORDER BY grant_id"), ["live", "other-live"]);
+    assert_eq!(rows(&c, "SELECT id FROM oauth_grants ORDER BY id"), ["live", "other-live", "revoked"]);
+    assert_eq!(c.query_row::<i64,_,_>("SELECT count(*) FROM oauth_tokens WHERE grant_id='revoked'", [], |r|r.get(0)).unwrap(),2);
+    assert!(!c.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+}

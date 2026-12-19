@@ -41,6 +41,10 @@ fn prune(c: &Connection) -> Result<()> {
         "DELETE FROM oauth_management WHERE grant_id IN (SELECT id FROM oauth_grants WHERE revoked=1)",
         [],
     )?;
+    c.execute(
+        "DELETE FROM oauth_permissions_v2 WHERE grant_id IN (SELECT id FROM oauth_grants WHERE revoked=1)",
+        [],
+    )?;
     c.execute("DELETE FROM oauth_grants WHERE expires_at<=?1", [t])?;
     c.execute("DELETE FROM oauth_tokens WHERE kind='access' AND expires_at<=?1", [t])?;
     Ok(())
@@ -59,8 +63,7 @@ pub(crate) struct Consent {
     client_name: String,
     redirect_host: String,
     access_options: Vec<&'static str>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    allow_media: bool,
+    permission_version: u8,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -72,10 +75,23 @@ pub(crate) struct DecisionRequest {
     pub decision: String,
     #[serde(default, rename="allow_review", deserialize_with="policy::disabled_domain")]
     _allow_review: bool,
-    #[serde(default)]
-    pub allow_media: bool,
+    #[serde(default, deserialize_with="decision_allow_media")]
+    pub allow_media: Option<bool>,
+    #[serde(default, deserialize_with="permission_version")]
+    pub permission_version: Option<u8>,
     #[serde(default, rename="allow_backups", deserialize_with="policy::disabled_domain")]
     _allow_backups: bool,
+}
+fn decision_allow_media<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Option<bool>, D::Error> {
+    policy::disabled_domain(deserializer).map(Some)
+}
+// Missing means a stale page using the original, narrower permission model.
+// A present value must explicitly confirm v2; null is never omission.
+fn permission_version<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Option<u8>, D::Error> {
+    match u8::deserialize(deserializer)? {
+        2 => Ok(Some(2)),
+        _ => Err(serde::de::Error::custom("Unsupported permission version")),
+    }
 }
 #[derive(Serialize)]
 pub(crate) struct GrantSummary {
@@ -83,6 +99,8 @@ pub(crate) struct GrantSummary {
     client_name: String,
     access: &'static str,
     created_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    permission_version: Option<u8>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     allow_media: bool,
 }
@@ -155,17 +173,29 @@ impl Service {
             let client = clients::stored_client(&tx, &request.client)?;
             let result = Consent { username:account.identity.username,client_name:client.name,
                 redirect_host:url::Url::parse(&client.redirect).expect("reviewed URI").host_str().expect("reviewed host").into(),
-                access_options:policy::access_options(request.write, request.manage),
-                allow_media:request.write && request.manage && request.media_offered };
+                access_options:policy::access_options(request.write,false),
+                permission_version:2 };
             tx.commit()?;
             Ok(result)
         }).await
+    }
+    pub(crate) async fn oauth_consent_decide_request(&self, authority: BrowserAuthority, body: DecisionRequest) -> Result<String> {
+        if !matches!(body.decision.as_str(), "read" | "read_write" | "deny")
+            || body.allow_media == Some(true) || body.permission_version.is_some_and(|v| v != 2)
+            || (body.permission_version == Some(2) && body.allow_media.is_some())
+        { return Err(Error::new("invalid_request")); }
+        self.oauth_decide(authority, &body.request, &body.decision, false, body.permission_version == Some(2)).await
     }
     #[cfg(test)]
     pub(crate) async fn oauth_consent_decide(&self, authority: BrowserAuthority, handle: &str, decision: &str) -> Result<String> {
         self.oauth_consent_decide_media(authority, handle, decision, false).await
     }
+    /// Historical consent fixtures only; public HTTP cannot approve these bits.
+    #[cfg(test)]
     pub(crate) async fn oauth_consent_decide_media(&self, authority: BrowserAuthority, handle: &str, decision: &str, allow_media: bool) -> Result<String> {
+        self.oauth_decide(authority, handle, decision, allow_media, false).await
+    }
+    async fn oauth_decide(&self, authority: BrowserAuthority, handle: &str, decision: &str, allow_media: bool, permissions_v2: bool) -> Result<String> {
         let hash = secret_hash(handle,"capability_invalid")?;
         let decision = decision.to_owned();
         let code = crypto::random_token()?;
@@ -191,6 +221,7 @@ impl Service {
                 request.manage = decision == "manage";
                 request.media_offered &= request.manage;
                 request.allow_media = allow_media;
+                request.permissions_v2 = permissions_v2;
                 let json = serde_json::to_string(&request).map_err(|_| Error::new("internal_error"))?;
                 tx.execute("INSERT INTO oauth_codes(hash,account_id,generation,request,expires_at) VALUES(?1,?2,?3,?4,?5)",
                     params![code_hash.as_slice(),account.identity.id,account.generation,json,now()+CODE_SECONDS])?;
@@ -206,14 +237,16 @@ impl Service {
             let tx = c.transaction()?;
             admission(&tx)?;
             let account = check_browser(&tx,&authority,"authentication_failed")?;
-            let mut q = tx.prepare("SELECT id,client,write_scope,created_at,EXISTS(SELECT 1 FROM oauth_management m WHERE m.grant_id=oauth_grants.id),EXISTS(SELECT 1 FROM oauth_preview_media p JOIN oauth_management m ON m.grant_id=p.grant_id WHERE p.grant_id=oauth_grants.id) FROM oauth_grants WHERE account_id=?1 AND generation=?2 AND revoked=0 AND expires_at>?3 ORDER BY created_at,id")?;
+            let mut q = tx.prepare("SELECT id,client,write_scope,created_at,EXISTS(SELECT 1 FROM oauth_management m WHERE m.grant_id=oauth_grants.id),EXISTS(SELECT 1 FROM oauth_preview_media p JOIN oauth_management m ON m.grant_id=p.grant_id WHERE p.grant_id=oauth_grants.id),EXISTS(SELECT 1 FROM oauth_permissions_v2 v WHERE v.grant_id=oauth_grants.id) FROM oauth_grants WHERE account_id=?1 AND generation=?2 AND revoked=0 AND expires_at>?3 ORDER BY created_at,id")?;
             let mut rows = q.query(params![account.identity.id,account.generation,now()])?;
             let mut grants = Vec::new();
             while let Some(row) = rows.next()? {
                 let client_id: String = row.get(1)?;
+                let permissions_v2: bool = row.get(6)?;
                 grants.push(GrantSummary { id:row.get(0)?,client_name:clients::stored_client(&tx, &client_id)?.name,
-                    access:policy::access_label(row.get(2)?,row.get(4)?),created_at:timestamp(row.get(3)?)?,
-                    allow_media:row.get::<_,bool>(2)? && row.get(5)? });
+                    access:policy::access_label(row.get(2)?,!permissions_v2 && row.get(4)?),created_at:timestamp(row.get(3)?)?,
+                    permission_version:permissions_v2.then_some(2),
+                    allow_media:!permissions_v2 && row.get::<_,bool>(2)? && row.get(5)? });
             }
             Ok(GrantList { account_id:account.identity.id,grants })
         }).await
@@ -258,6 +291,7 @@ pub(crate) struct Authority {
     write: bool,
     manage: bool,
     allow_media: bool,
+    permissions_v2: bool,
     required: Access,
     hash: [u8;32],
     expires: i64,
@@ -274,7 +308,7 @@ impl Authority {
     pub(crate) fn client_id(&self) -> &str { &self.client }
     pub(crate) fn can_write(&self) -> bool { self.write }
     pub(crate) fn can_manage(&self) -> bool { self.write && self.manage }
-    pub(crate) fn can_preview_media(&self) -> bool { self.can_manage() && self.allow_media }
+    pub(crate) fn can_preview_media(&self) -> bool { self.permissions_v2 || (self.can_manage() && self.allow_media) }
     pub(crate) fn require(mut self, access: Access) -> Result<Self> {
         if !access.permits(self.write, self.manage) { return Err(Error::new("insufficient_scope")); }
         self.required = access;
@@ -286,8 +320,8 @@ impl Authority {
     }
 }
 fn resolve_authority(c: &Connection, hash: [u8;32]) -> Result<Authority> {
-    let mut authority = c.query_row("SELECT g.account_id,g.generation,g.id,g.client,g.resource,g.write_scope,t.expires_at,EXISTS(SELECT 1 FROM oauth_management m WHERE m.grant_id=g.id),EXISTS(SELECT 1 FROM oauth_preview_media p WHERE p.grant_id=g.id) FROM oauth_tokens t JOIN oauth_grants g ON g.id=t.grant_id JOIN accounts a ON a.id=g.account_id WHERE t.hash=?1 AND t.kind='access' AND t.consumed=0 AND t.expires_at>?2 AND g.expires_at>?2 AND g.revoked=0 AND a.enabled=1 AND a.provisioning_state='ready' AND a.generation=g.generation",
-        params![hash.as_slice(),now()],|r| Ok(Authority {data_epoch:0,id:r.get(0)?,generation:r.get(1)?,grant:r.get(2)?,client:r.get(3)?,resource:r.get(4)?,write:r.get(5)?,expires:r.get(6)?,manage:r.get(7)?,allow_media:r.get(8)?,required:Access::Read,hash}))
+    let mut authority = c.query_row("SELECT g.account_id,g.generation,g.id,g.client,g.resource,g.write_scope,t.expires_at,EXISTS(SELECT 1 FROM oauth_management m WHERE m.grant_id=g.id),EXISTS(SELECT 1 FROM oauth_preview_media p WHERE p.grant_id=g.id),EXISTS(SELECT 1 FROM oauth_permissions_v2 v WHERE v.grant_id=g.id) FROM oauth_tokens t JOIN oauth_grants g ON g.id=t.grant_id JOIN accounts a ON a.id=g.account_id WHERE t.hash=?1 AND t.kind='access' AND t.consumed=0 AND t.expires_at>?2 AND g.expires_at>?2 AND g.revoked=0 AND a.enabled=1 AND a.provisioning_state='ready' AND a.generation=g.generation",
+        params![hash.as_slice(),now()],|r| Ok(Authority {data_epoch:0,id:r.get(0)?,generation:r.get(1)?,grant:r.get(2)?,client:r.get(3)?,resource:r.get(4)?,write:r.get(5)?,expires:r.get(6)?,manage:r.get::<_,bool>(5)? && (r.get::<_,bool>(7)? || r.get::<_,bool>(9)?),allow_media:r.get(8)?,permissions_v2:r.get(9)?,required:Access::Read,hash}))
         .optional()?.ok_or(Error::new("invalid_token"))?;
     authority.data_epoch = crate::storage::reset::admitted_epoch(c, &authority.id)?;
     Ok(authority)
@@ -299,7 +333,7 @@ pub(crate) fn check_authority(c: &Connection, original: &Authority, write: bool)
     admission(c)?;
     let a = resolve_authority(c,original.hash)?;
     if a.data_epoch != original.data_epoch || a.id != original.id || a.generation != original.generation || a.grant != original.grant
-        || a.client != original.client || a.resource != original.resource || a.write != original.write || a.manage != original.manage || a.allow_media != original.allow_media || a.expires != original.expires
+        || a.client != original.client || a.resource != original.resource || a.write != original.write || a.manage != original.manage || a.allow_media != original.allow_media || a.permissions_v2 != original.permissions_v2 || a.expires != original.expires
     { return Err(Error::new("invalid_token")); }
     if (write && !a.write) || !original.required.permits(a.write,a.manage) { return Err(Error::new("insufficient_scope")); }
     Ok(())
@@ -355,6 +389,8 @@ pub(crate) fn revoke_account(c: &Connection, id: &str) -> Result<()> {
     // Offline lifecycle operations can still see pre-management metadata.
     let management: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='oauth_management')",[],|r|r.get(0))?;
     if management { c.execute("DELETE FROM oauth_management WHERE grant_id IN (SELECT id FROM oauth_grants WHERE account_id=?1)",[id])?; }
+    let permissions_v2: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='oauth_permissions_v2')",[],|r|r.get(0))?;
+    if permissions_v2 { c.execute("DELETE FROM oauth_permissions_v2 WHERE grant_id IN (SELECT id FROM oauth_grants WHERE account_id=?1)",[id])?; }
     Ok(())
 }
 
@@ -371,6 +407,7 @@ pub(crate) fn validate(c: &Connection) -> Result<()> {
             let identity = clients::stored_client(c, &request.client).map_err(|_| bad())?;
             let url = url::Url::parse(&request.resource).map_err(|_| bad())?;
             if identity.redirect != request.redirect || resource(&url.origin().ascii_serialization(),&request.resource).is_err()
+                || (request.permissions_v2 && (table == "oauth_pending" || request.manage || request.media_offered || request.allow_media))
                 || (request.manage && !request.write)
                 || (request.media_offered && !request.manage)
                 || (request.allow_media && (!request.media_offered || table == "oauth_pending"))
@@ -385,6 +422,17 @@ pub(crate) fn validate(c: &Connection) -> Result<()> {
     let media: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='oauth_preview_media')",[],|r|r.get(0))?;
     if media && (!management || c.prepare("SELECT 1 FROM oauth_preview_media p LEFT JOIN oauth_management m ON m.grant_id=p.grant_id WHERE m.grant_id IS NULL")?.exists([])?) {
         return Err(bad());
+    }
+    let permissions_v2: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='oauth_permissions_v2')",[],|r|r.get(0))?;
+    if permissions_v2 {
+        if c.prepare("SELECT 1 FROM oauth_permissions_v2 v LEFT JOIN oauth_grants g ON g.id=v.grant_id WHERE g.id IS NULL")?.exists([])? {
+            return Err(bad());
+        }
+        for (exists, table) in [(management,"oauth_management"),(media,"oauth_preview_media")] {
+            if exists && c.prepare(&format!("SELECT 1 FROM oauth_permissions_v2 v JOIN {table} l ON l.grant_id=v.grant_id"))?.exists([])? {
+                return Err(bad());
+            }
+        }
     }
     let mut q = c.prepare("SELECT id,client,resource FROM oauth_grants")?;
     let mut rows = q.query([])?;
@@ -403,7 +451,7 @@ pub(crate) fn validate(c: &Connection) -> Result<()> {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum BearerFailure { Missing, Invalid, InsufficientScope }
+pub(crate) enum BearerFailure { Missing, Invalid, InsufficientScope, ManagementConsentRequired }
 /// Both HTTP challenges and any hosted-client tool-level challenge must reuse
 /// this server-built value. No request strings are interpolated in the header.
 pub(crate) struct BearerChallenge {
@@ -415,9 +463,10 @@ impl Service {
         use axum::http::StatusCode;
         let access = access.into();
         let (status,error,scope) = match failure {
-            BearerFailure::Missing => (StatusCode::UNAUTHORIZED,"",policy::MANAGE),
-            BearerFailure::Invalid => (StatusCode::UNAUTHORIZED,", error=\"invalid_token\", error_description=\"Credential unavailable\"",policy::MANAGE),
+            BearerFailure::Missing => (StatusCode::UNAUTHORIZED,"",policy::BOTH),
+            BearerFailure::Invalid => (StatusCode::UNAUTHORIZED,", error=\"invalid_token\", error_description=\"Credential unavailable\"",policy::BOTH),
             BearerFailure::InsufficientScope => (StatusCode::FORBIDDEN,", error=\"insufficient_scope\", error_description=\"Additional collection permission required\"",access.scope()),
+            BearerFailure::ManagementConsentRequired => (StatusCode::FORBIDDEN,", error=\"insufficient_scope\", error_description=\"Reconnect Meguri and choose Read + Write\"",access.scope()),
         };
         BearerChallenge { status,value:format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\", scope=\"{scope}\"{error}",self.config.origin()) }
     }

@@ -41,11 +41,16 @@ impl transport::Authorizer<oauth::Authority> for McpService {
                         AuthorizationDecision::Unavailable),
                 })?;
             if !access.permits(authority.can_write(),authority.can_manage()) {
+                let (failure, description) = if matches!(access,Access::Manage) && authority.can_write() && !authority.can_manage() {
+                    (oauth::BearerFailure::ManagementConsentRequired,"Reconnect Meguri and choose Read + Write")
+                } else {
+                    (oauth::BearerFailure::InsufficientScope,"Additional collection permission required")
+                };
                 if authority.client_id() == "https://chatgpt.com/oauth/client.json"
                     && request.tool_name.is_some() && request.rpc_id.is_some() {
-                    let challenge = self.service.mcp_challenge(oauth::BearerFailure::InsufficientScope, access);
+                    let challenge = self.service.mcp_challenge(failure, access);
                     let mut result = json!({"isError":true,
-                        "content":[{"type":"text","text":"Additional collection permission required"}],
+                        "content":[{"type":"text","text":description}],
                         "_meta":{"mcp/www_authenticate":[challenge.value]}});
                     if request.headers.get("mcp-protocol-version").and_then(|v| v.to_str().ok())
                         == Some(transport::SUPPORTED_REVISIONS[0]) {
@@ -55,7 +60,7 @@ impl transport::Authorizer<oauth::Authority> for McpService {
                     return Err(transport::authorization_response(crate::response::json(axum::http::StatusCode::OK,json!({"jsonrpc":"2.0","id":request.rpc_id,
                         "result":result})), AuthorizationDecision::StepUp));
                 }
-                return Err(self.denial(oauth::BearerFailure::InsufficientScope, access));
+                return Err(self.denial(failure, access));
             }
             authority.require(access).map_err(|_|self.denial(oauth::BearerFailure::InsufficientScope,access))
         })
@@ -97,7 +102,11 @@ impl transport::Backend<oauth::Authority> for McpService {
                 ToolCall::Management {name,arguments} => {
                     // This is a second managed-grant check at dispatch, after
                     // transport authorization and before resolving collection work.
-                    if !authority.can_manage() { return Err(self.dispatch_failure(Error::new("insufficient_scope"),Access::Manage)); }
+                    if !authority.can_manage() {
+                        let failure = if authority.can_write() {oauth::BearerFailure::ManagementConsentRequired}
+                            else {oauth::BearerFailure::InsufficientScope};
+                        return Err(DispatchFailure::Challenge(self.denial(failure,Access::Manage)));
+                    }
                     ToolOutput::Management(self.management(authority,name,arguments).await.map_err(|e|self.dispatch_failure(e,Access::Manage))?)
                 }
                 ToolCall::Read {name,arguments} => {
@@ -106,9 +115,10 @@ impl transport::Backend<oauth::Authority> for McpService {
                             .map_err(|e|self.dispatch_failure(e,access));
                     }
                     let value = if name == "get_capabilities" {
-                        let granted=if authority.can_write() && authority.can_manage() {Access::Manage.scopes()}
-                            else if authority.can_write() {Access::Write.scopes()} else {Access::Read.scopes()};
-                        let value=mcp::Backend::runtime_capabilities(transport::descriptors::descriptors(),granted,true);
+                        let granted=if authority.can_write() {Access::Write.scopes()} else {Access::Read.scopes()};
+                        let mut value=mcp::Backend::runtime_capabilities(transport::descriptors::descriptors(),granted,true);
+                        value["modes"]["management"] = json!(authority.can_manage());
+                        value["modes"]["preview_media"] = json!(authority.can_preview_media());
                         self.execute(authority,false,move |_,_,a| {
                             let guard=mcp::Authority::admit(a,false)?;
                             mcp::Authority::recheck(a,&guard)?;

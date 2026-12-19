@@ -618,7 +618,7 @@ mod management_tests {
     use super::super::tests::{ORIGIN, grant, secret, setup};
     use super::*;
     #[test]
-    fn complete_management_challenges_do_not_grant_old_writers_management() {
+    fn read_write_management_challenges_do_not_grant_old_writers_management() {
         let c = setup();
         grant(&c, true);
         let digest = hash(&secret(24), "invalid_token").unwrap();
@@ -654,14 +654,16 @@ mod management_tests {
             value["result"]["_meta"]["mcp/www_authenticate"][0]
                 .as_str()
                 .unwrap()
-                .contains(&format!("scope=\"{}\"", policy::MANAGE))
+                .contains("scope=\"collection:read collection:write\"")
         );
         a.client = "https://claude.ai/oauth/mcp-oauth-client-metadata".into();
         let r = scope_denial(&req, &a, &dispatch, Access::Manage)
             .unwrap()
             .unwrap();
         assert_eq!(r.status, 403);
-        assert!(r.headers["www-authenticate"].contains(&format!("scope=\"{}\"", policy::MANAGE)));
+        assert!(
+            r.headers["www-authenticate"].contains("scope=\"collection:read collection:write\"")
+        );
         assert!(r.headers["www-authenticate"].contains("insufficient_scope"));
         assert!(
             scope_denial(&req, &a, &dispatch, Access::Write)

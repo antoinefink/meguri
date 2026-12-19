@@ -8,11 +8,20 @@ export type BackupRestore = { account_id: string };
 export type Account = Identity & { enabled: boolean; provisioning_state: "provisioning" | "ready"; storage?: AccountStorage | null };
 export type GeneratedLink = { url: string; expires_at: string };
 export type MCPAccess = "read" | "read_write" | "manage";
-export type MCPGrant = { id: string; client_name: string; access: MCPAccess; created_at: string; allow_media?: boolean };
+export type MCPGrant = { id: string; client_name: string; access: MCPAccess; created_at: string; permission_version?: number; allow_media?: boolean };
 export type MCPGrants = { account_id: string; grants: MCPGrant[] };
 export type MCPRevocation = { account_id: string };
-export type MCPAuthorization = { username: string; client_name: string; redirect_host: string; access_options: MCPAccess[]; allow_media?: boolean };
-export const accessLabel: Record<MCPAccess, string> = { read: "Read collection", read_write: "Read and edit collection", manage: "Manage collection" };
+export type MCPAuthorization = { username: string; client_name: string; redirect_host: string; access_options: MCPAccess[]; permission_version?: number };
+export const accessLabel: Record<MCPAccess, string> = { read: "Read", read_write: "Read + Write", manage: "Read + Write" };
+export const mcpDescriptions = {
+  read: "View notes, cards, decks, note types, review history and stats. Download your full collection database. Receive synced images and audio for card previews, including files named directly in drafts.",
+  read_write: "Everything in Read, plus add, edit and delete notes, upload images, audio and PDFs, and make bulk changes. Manage decks, note types, templates and scheduling, including deleting decks.",
+};
+export const legacyMCPDescriptions: Record<MCPAccess, string> = {
+  read: "Read notes, cards and review history, see decks and note types, and download the full collection database.",
+  read_write: "Read and download your collection database, add and edit notes, and attach images, audio and PDFs. Bulk changes, deletion and collection management are not included.",
+  manage: "Read and download your collection database, add and edit notes, attach images, audio and PDFs, make bulk changes, delete notes, and change decks, templates and scheduling.",
+};
 export type ErrorField = "username" | "password" | "token" | "current_password" | "new_password" | "confirmation";
 export class ApiError extends Error {
   constructor(public code: string, public status = 0, public field: ErrorField | undefined = undefined) { super("Account request failed"); }

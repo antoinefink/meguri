@@ -332,7 +332,7 @@ fn worker_registry_and_real_read_dispatch_cover_both_revisions() {
         );
         assert_eq!(
             caps["result"]["structuredContent"]["granted_scopes"],
-            json!(["collection:read", "collection:write", "collection:manage"])
+            json!(["collection:read", "collection:write"])
         );
         c.execute("DELETE FROM cf_oauth_management", []).unwrap();
         c.execute("UPDATE cf_oauth_grants SET write_scope=0", [])
