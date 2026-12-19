@@ -83,6 +83,7 @@ impl McpService {
                 arguments.as_object_mut().ok_or_else(||Error::new("invalid_input"))?.remove("expected_revision");
                 (name,arguments)
             };
+        let projected=undo_id.is_none() && mg::projection::eligible(&action,&arguments);
         let budget=self.service.temp.clone();let capacity=self.service.mcp_exports.capacity.clone();
         let (source,stage,binding,undo)=self.execute_scoped(original.clone(),false,true,None,move |backend,path,a| {
             a.check()?;
@@ -105,7 +106,11 @@ impl McpService {
             metadata.busy_timeout(Duration::ZERO)?;
             let media_usn=crate::media::index::cursor(&metadata,a.original.account_id())?;
             drop(metadata);
-            let pages:i64=c.pragma_query_value(None,"page_count",|r|r.get(0))?;let page_size:i64=c.pragma_query_value(None,"page_size",|r|r.get(0))?;
+            // Projected note-type patches reserve the existing maximum scratch
+            // budget without inspecting or capping the source collection size.
+            let (pages,page_size)=if projected {(mg::MAX_SNAPSHOT_BYTES as i64/4096,4096)} else {
+                (c.pragma_query_value(None,"page_count",|r|r.get::<_,i64>(0))?,c.pragma_query_value(None,"page_size",|r|r.get::<_,i64>(0))?)
+            };
             let bytes=pages.checked_mul(page_size).filter(|n|*n>0 && *n as u64<=mg::MAX_SNAPSHOT_BYTES).ok_or_else(||Error::new("result_too_large"))? as u64;
             let reservation=budget.reserve(schema::snapshot_reservation_bytes(pages,page_size).ok_or_else(||Error::new("storage_unavailable"))?)?;
             let memory=budget.reserve(bytes*4+mg::MAX_IMAGE_BYTES as u64*4)?;
@@ -115,16 +120,20 @@ impl McpService {
         }).await?;
         let backend=self.backend.clone();
         let (mut plan,stage,path)=tokio::task::spawn_blocking(move ||->Result<_> {
-            schema::snapshot(&source.c,&stage.generation.path)?;let path=source.path.clone();drop(source);
-            let mut c=schema::open_mcp(&stage.generation.path,true)?;
+            let mut source=source;
             if let Some(revision)=supplied_revision {
-                if mg::expected_revision(&backend,&c,&binding.context)?!=revision {return Err(Error::new("conflict"));}
+                if mg::expected_revision(&backend,&source.c,&binding.context)?!=revision {return Err(Error::new("conflict"));}
             }
+            if projected {mg::projection::stage(&mut source.c,&stage.generation.path,&arguments)?;}
+            else {schema::snapshot(&source.c,&stage.generation.path)?;}
+            let path=source.path.clone();drop(source);
+            let mut c=schema::open_mcp(&stage.generation.path,true)?;
             if let Some(old)=&undo {
                 let image=mg::images::capture(&c)?;
                 if mg::dependencies(&image)?!=old.dependencies {return Err(Error::new("conflict"));}
             }
-            let plan=mg::prepare(&backend,&mut c,binding,action,arguments,undo.map(|p|p.changes),&Runtime)?;
+            let plan=if projected {mg::projection::prepare(&backend,&mut c,binding,action,arguments,&Runtime)?}
+                else {mg::prepare(&backend,&mut c,binding,action,arguments,undo.map(|p|p.changes),&Runtime)?};
             drop(c);Ok((plan,stage,path))
         }).await.map_err(|_|Error::new("storage_unavailable"))??;
         // The private executor has rolled back and its connection is closed.
@@ -174,6 +183,7 @@ impl McpService {
             let journal=Journal::open(&a.held.root.state().join("mcp-operations.sqlite"))?;
             backend.transaction(current,a,false,|c| {
                 if mg::expected_revision(backend,c,&a.context)?!=plan.expected_revision {return Err(Error::new("conflict"));}
+                mg::projection::check_plan(c,&plan)?;
                 mg::images::check(c,&plan.changes,false)?;
                 if plan.destructive() {
                     use mcp::Authority as _;

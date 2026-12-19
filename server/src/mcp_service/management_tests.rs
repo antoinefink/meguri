@@ -424,6 +424,136 @@ async fn named_service_preview_without_expected_revision_pins_apply_to_snapshot(
     assert_eq!(f.state(),before,"omitting the preview revision must not bypass apply's revision check");
 }
 
+// Test-only complete-content digest of every row outside the two rows a CSS
+// patch may stamp. Unlike production projection, this deliberately scans the
+// generated fixture, including all opaque storage classes and unrelated types.
+fn css_unrelated_state(path:&std::path::Path)->Vec<u8> {
+    use sha2::{Digest,Sha256};
+    use rusqlite::types::ValueRef;
+    let c=crate::collection::schema::open(path,false).unwrap();let mut hash=Sha256::new();
+    for table in crate::collection::schema::TABLES.iter().filter(|t|**t!="col") {
+        hash.update(table.as_bytes());
+        let predicate=if *table=="notetypes" {" WHERE id!=10"} else {""};
+        let mut q=c.prepare(&format!("SELECT * FROM {table}{predicate} ORDER BY 1,2")).unwrap();
+        let columns=q.column_count();let mut rows=q.query([]).unwrap();
+        while let Some(r)=rows.next().unwrap() {
+            hash.update([0xff]);
+            for i in 0..columns {
+                match r.get_ref(i).unwrap() {
+                    ValueRef::Null=>hash.update([0]),
+                    ValueRef::Integer(n)=>{hash.update([1]);hash.update(n.to_le_bytes());},
+                    ValueRef::Real(n)=>{hash.update([2]);hash.update(n.to_bits().to_le_bytes());},
+                    ValueRef::Text(b)|ValueRef::Blob(b)=>{
+                        hash.update([if matches!(r.get_ref(i).unwrap(),ValueRef::Text(_)) {3} else {4}]);
+                        hash.update((b.len() as u64).to_le_bytes());hash.update(b);
+                    },
+                }
+            }
+        }
+    }
+    hash.finalize().to_vec()
+}
+
+#[tokio::test]
+async fn css_named_and_wrapper_preview_and_apply_exceed_both_whole_collection_caps() {
+    let f=Fixture::new(true).await;
+    let c=crate::collection::schema::open(&f.path,true).unwrap();
+    c.execute_batch("ALTER TABLE col ADD COLUMN future BLOB DEFAULT X'00FF';
+        ALTER TABLE notetypes ADD COLUMN future BLOB DEFAULT X'FF00';
+        ALTER TABLE fields ADD COLUMN future BLOB DEFAULT X'0100';
+        ALTER TABLE templates ADD COLUMN future BLOB DEFAULT X'0200';
+        INSERT INTO notetypes(id,name,mtime_secs,usn,config) SELECT 20,'Generated unrelated',mtime_secs,usn,config FROM notetypes WHERE id=10;
+        INSERT INTO fields(ntid,ord,name,config) SELECT 20,ord,name,config FROM fields WHERE ntid=10;
+        INSERT INTO templates(ntid,ord,name,mtime_secs,usn,config) SELECT 20,ord,name,mtime_secs,usn,config FROM templates WHERE ntid=10;").unwrap();
+    // All generated notes have a corresponding standard card and complete
+    // fields. More than 100,000 managed rows and 16 MiB live in native tables,
+    // rather than a padding table that would evade the image row gate.
+    c.execute("WITH RECURSIVE ids(n) AS (VALUES(2) UNION ALL SELECT n+1 FROM ids WHERE n<50002)
+        INSERT INTO notes(id,guid,mid,mod,usn,tags,flds,sfld,csum,flags,data)
+        SELECT n,'generated-large-'||n,10,0,0,'',?1,?1,0,0,'' FROM ids",["x".repeat(512)]).unwrap();
+    c.execute_batch("INSERT INTO cards(id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data)
+        SELECT id,id,1,0,0,0,0,0,id,0,0,0,0,0,0,0,0,'' FROM notes WHERE id>1;").unwrap();
+    crate::collection::schema::validate(&c).unwrap();
+    let bytes:i64=c.query_row("SELECT page_count*page_size FROM pragma_page_count(),pragma_page_size()",[],|r|r.get(0)).unwrap();
+    let rows:i64=c.query_row("SELECT (SELECT count(*) FROM notes)+(SELECT count(*) FROM cards)",[],|r|r.get(0)).unwrap();
+    assert!(bytes>mg::MAX_SNAPSHOT_BYTES as i64);assert!(rows>100_000);
+    assert_eq!(mg::images::capture(&c).err().unwrap().code,"result_too_large");
+    let original_config:Vec<u8>=c.query_row("SELECT config FROM notetypes WHERE id=10",[],|r|r.get(0)).unwrap();drop(c);
+    let unrelated=css_unrelated_state(&f.path);
+    for wrapper in [false,true] {
+        let css=format!("/* generated {} {} */\r\n.card {{ color: #123456; }}\n",if wrapper {"wrapper"} else {"named"},"λ".repeat(800));
+        assert!(css.len()>1600);
+        let arguments=json!({"note_type_id":"10","css":css});
+        let revision=f.revision().await;
+        let (name,args)=if wrapper {("preview_changes",json!({"action":"update_note_type","arguments":arguments,"expected_revision":revision}))}
+            else {("update_note_type",arguments)};
+        let preview=f.call(name,args.clone()).await.ok().expect("CSS preview must ignore unrelated file/row volume");
+        assert_eq!(preview["expected_revision"],revision);assert_eq!(preview["apply_allowed"],true);
+        assert_eq!(preview["effects"]["readback"]["css"],css);
+        assert_eq!(preview["effects"]["counts"]["notes_examined"],0);
+        assert_eq!(preview["effects"]["counts"]["cards_created"],0);
+        assert_eq!(f.revision().await,revision);assert_eq!(css_unrelated_state(&f.path),unrelated);
+        let c=crate::collection::schema::open(&f.path,true).unwrap();
+        let before_css:Vec<u8>=c.query_row("SELECT config FROM notetypes WHERE id=10",[],|r|r.get(0)).unwrap();
+        // This unchanged dependency is absent from the changed-row images. It
+        // must still invalidate the CSS plan, even without a collection stamp.
+        c.execute_batch("UPDATE fields SET future=X'9999' WHERE ntid=10 AND ord=0").unwrap();drop(c);
+        assert_eq!(f.revision().await,revision);
+        let stale=css_unrelated_state(&f.path);
+        let result=f.call("apply_changes",json!({"plan_id":preview["plan_id"],"request_id":format!("generated-large-stale-{wrapper}")})).await;
+        assert!(matches!(result,Err(DispatchFailure::Tool(ToolFailure::Conflict))));
+        assert_eq!(css_unrelated_state(&f.path),stale);assert_eq!(f.revision().await,revision);
+        let c=crate::collection::schema::open(&f.path,true).unwrap();
+        assert_eq!(c.query_row("SELECT config FROM notetypes WHERE id=10",[],|r|r.get::<_,Vec<u8>>(0)).unwrap(),before_css);
+        c.execute_batch("UPDATE fields SET future=X'0100' WHERE ntid=10 AND ord=0").unwrap();drop(c);
+        let preview=f.call(name,args).await.ok().unwrap();
+        let apply=json!({"plan_id":preview["plan_id"],"request_id":format!("generated-large-apply-{wrapper}")});
+        let receipt=f.call("apply_changes",apply.clone()).await.ok().unwrap();
+        assert_eq!(receipt["committed"],true);assert_eq!(receipt["effects"],preview["effects"]);
+        assert_eq!(receipt["expected_revision"],f.revision().await);
+        assert_eq!(f.call("apply_changes",apply).await.ok().unwrap(),receipt);
+        assert_eq!(receipt["expected_revision"],f.revision().await);
+        assert_eq!(f.call("get_operation",json!({"operation_id":receipt["operation_id"]})).await.ok().unwrap(),receipt);
+        assert_eq!(css_unrelated_state(&f.path),unrelated);
+        let c=crate::collection::schema::open(&f.path,false).unwrap();
+        let stored:Vec<u8>=c.query_row("SELECT config FROM notetypes WHERE id=10",[],|r|r.get(0)).unwrap();
+        let mut expected=ProtoBlob::<NotetypeConfig>::decode(&original_config).unwrap();expected.css=css;
+        assert_eq!(stored,expected.to_bytes().as_ref(),"persist the exact CSS and preserve all other config bytes");
+        assert_eq!(c.query_row("SELECT future FROM notetypes WHERE id=10",[],|r|r.get::<_,Vec<u8>>(0)).unwrap(),vec![255,0]);
+        assert_eq!(c.query_row("SELECT future FROM col WHERE id=1",[],|r|r.get::<_,Vec<u8>>(0)).unwrap(),vec![0,255]);
+    }
+    assert_eq!(f.service.temp.used(),0);
+    // Unrelated actions retain both existing full-snapshot gates.
+    assert!(matches!(f.call("set_card_flags",json!({"card_ids":["1"],"flag":2})).await,
+        Err(DispatchFailure::Tool(ToolFailure::ResultTooLarge))));
+}
+
+#[tokio::test]
+async fn projected_previews_check_supplied_revision_before_resolving_a_deleted_target() {
+    for deleted in [false,true] {
+        let f=Fixture::new(true).await;let stale=f.revision().await;
+        let c=crate::collection::schema::open(&f.path,true).unwrap();
+        c.execute_batch("UPDATE col SET mod=mod+1,usn=usn+1").unwrap();
+        if deleted {c.execute_batch("DELETE FROM notetypes WHERE id=10").unwrap();}
+        drop(c);
+        let current=f.revision().await;assert_ne!(current,stale);
+        let before=f.state();
+        for wrapper in [false,true] {
+            let arguments=json!({"note_type_id":"10","css":"generated revision fence"});
+            let (name,mut args)=if wrapper {("preview_changes",json!({"action":"update_note_type","arguments":arguments}))}
+                else {("update_note_type",arguments)};
+            args["expected_revision"]=json!(stale);
+            assert!(matches!(f.call(name,args.clone()).await,Err(DispatchFailure::Tool(ToolFailure::Conflict))));
+            args["expected_revision"]=json!(current);
+            let result=f.call(name,args).await;
+            if deleted {assert!(matches!(result,Err(DispatchFailure::Tool(ToolFailure::NotFound))));}
+            else {assert_eq!(result.ok().unwrap()["expected_revision"],current);}
+            assert_eq!(f.state(),before);assert_eq!(f.service.temp.used(),0);
+        }
+        if deleted {assert_eq!(f.call("list_operations",json!({})).await.ok().unwrap()["operations"],json!([]));}
+    }
+}
+
 #[tokio::test]
 async fn real_actions_refuse_stale_targets_and_mid_batch_failure_without_partial_publication() {
     let f=Fixture::new(true).await;let before=f.state();

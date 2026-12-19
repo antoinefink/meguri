@@ -228,6 +228,16 @@ impl Backend {
             let mut value=value;
             value["limits"]["preview_snapshot_bytes"]=json!(super::management::MAX_SNAPSHOT_BYTES);
             value["limits"]["preview_snapshot_rows"]=json!(MAX_PREVIEW_SNAPSHOT_ROWS);
+            value["limits"]["preview_bounded_note_type"]=json!({"action":"update_note_type",
+                "patches":["css","field_options","template_options_except_front_name_deck_id"],
+                "excluded":["name","field_name","template_name","front","deck_id"],
+                "requires":"no implicit normalization or opaque-column replacement",
+                "scope":"col row, target notetype, all its fields and templates; keyed dependencies only",
+                "dependency_rows":super::management::projection::MAX_ROWS,
+                "dependency_bytes":super::management::projection::MAX_BYTES,
+                "source_collection_size_limit":false,"source_collection_rows_limit":false,
+                "entry_points":["update_note_type","preview_changes"],
+                "required_index":"idx_notetypes_name (unique, nonpartial, name COLLATE unicase)"});
             value["limits"]["preview_changes_max"]=json!(super::management::MAX_CHANGES);
             value["limits"]["preview_change_bytes"]=json!(super::management::MAX_IMAGE_BYTES);
             value
@@ -236,9 +246,10 @@ impl Backend {
     }
     #[cfg(meguri_native_server)]
     pub(crate) fn preview_limits_description()->String {
-        format!("Preview captures the entire collection, including unrelated rows: at most {} snapshot bytes and {} total rows across all collection tables. The plan permits at most {} changed rows and {} serialized change bytes. Exceeding any cap returns result_too_large, even for one target.",
+        format!("Except for bounded update_note_type patches, preview captures the entire collection, including unrelated rows: at most {} snapshot bytes and {} total rows across all collection tables. The plan permits at most {} changed rows and {} serialized change bytes. Exceeding any cap returns result_too_large, even for one target. Exception (named and preview_changes): update_note_type CSS, field options without name, and template options without name/front/deck_id use keyed col/type/fields/templates dependencies only, at most {} rows and {} dependency bytes, independent of collection size. This requires a unique nonpartial idx_notetypes_name on name COLLATE unicase. Bounded patches refuse implicit normalization and opaque-column replacement. Other edits retain the whole-collection path; all plan/change budgets and stale checks still apply.",
             super::management::MAX_SNAPSHOT_BYTES,MAX_PREVIEW_SNAPSHOT_ROWS,
-            super::management::MAX_CHANGES,super::management::MAX_IMAGE_BYTES)
+            super::management::MAX_CHANGES,super::management::MAX_IMAGE_BYTES,
+            super::management::projection::MAX_ROWS,super::management::projection::MAX_BYTES)
     }
 }
 // Collection-wide capture cap in management::images::capture.

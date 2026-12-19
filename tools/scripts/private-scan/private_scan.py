@@ -1261,7 +1261,7 @@ PUBLIC_ARTIFACTS = {
         'ec6b73e380d5d8534b76613f23168cb36d3ef6b5a1b3287d773d5171ff000233',
     # Complete-content PUBLIC review: mcp-automatic-media, 2026-11-23.
     'server/src/mcp_transport/descriptors.rs':
-        'c23fa9bc748dca54d7fc9464f896894b55ad21a238acd0128da736dd9e0accf8',
+        'd96554f333cdcdca752aea8f35b020b9cd385c9c9ef81632e158b433ebbeedbf',
     'server/tests/mcp_oauth.rs':
         '1396eda3b34b6058f1b2d7fe14e9cbe60389ac8603ae99dc72da8b38fa48c8f1',
     'server/src/mcp_service/transport.rs':
@@ -1641,15 +1641,15 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/authoring/syntax.rs":
         "dde43d0bbbed281cb2025553f1b65971e42bf57d3804046d9f2699fd2b52e95e",
     "server/src/collection/mcp/management.rs":
-        "f71b3cf8dc460826f87dd1fc89ac4c5f954c42043a1a726cb71597dfefb65065",
+        "2ad57920964fd068cf23ae853850d290bb3a5da1f4af740a9f52af4e2af716d9",
     "server/src/collection/mcp/management/images.rs":
-        "367532383fd44de9dd6e9173c529524678734d106ad367a5547f46189f166fab",
+        "13af3718662eb0373d8b34764f3daa7c7413dab9cbc063500407dae614415009",
     "server/src/collection/mcp/management/journal.rs":
         "7dba2fb8928ca247c198e2098291301153b52af629d4bd9a0cb1c265cc218c24",
     "server/src/collection/mcp/management/tests.rs":
         "973aceeaa5f91b6fb8ee0ba59518d7b9fffcd0b8c8226c7e07021245f62e905d",
     "server/src/mcp_service/management_tests.rs":
-        "28e6c711a0be856e57922d65a5ba166fb196c939e80b0da89e38671d5e995f99",
+        "2e70969023b47fca1c874688b37afb447df819678bc1d66680943ca8d200a8cf",
     "server/src/collection/mcp/read_registry.rs":
         "d848b4cb35517e514754a4048bb74c632bfd5ba1f3cba39071e7b4c754e6257d",
     "server/src/collection/mcp/management/journal_tests.rs":
@@ -1657,7 +1657,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/integrity.rs":
         "340cff6415d66d766af1a6467ede808d12e1a176cf9ed34ba9ada84133365b73",
     "server/src/mcp_service/management.rs":
-        "728d8f84bf218b8aab87465aec01c8ef414e323732d38d88dc1c0d86bc1defc8",
+        "4e907523c312b01589b25fd8f0ba865829d115047290f4088d03f71c8bdeccaf",
     "server/src/collection/mcp/manual.rs":
         "3d615972a8d57ba228c00b2b3a6521fbd7fd3e39e801e066c1a591e188d9fa70",
     "server/src/collection/mcp/safety/tests.rs":

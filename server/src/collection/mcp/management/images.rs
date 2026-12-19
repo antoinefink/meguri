@@ -11,7 +11,7 @@ impl ToSql for Atom {
         Self::Null=>ValueRef::Null,Self::Integer(n)=>ValueRef::Integer(*n),Self::Real(n)=>ValueRef::Real(f64::from_bits(*n)),Self::Text(b)=>ValueRef::Text(b),Self::Blob(b)=>ValueRef::Blob(b),
     }))}
 }
-fn atom(v:ValueRef<'_>,bytes:&mut usize)->Result<Atom> {
+pub(super) fn atom(v:ValueRef<'_>,bytes:&mut usize)->Result<Atom> {
     let n=match v {ValueRef::Text(b)|ValueRef::Blob(b)=>b.len(),_=>8};
     *bytes=bytes.checked_add(n).ok_or_else(too_large)?;
     if *bytes>MAX_SNAPSHOT_BYTES as usize {return Err(too_large());}
@@ -26,7 +26,7 @@ pub(crate) struct Image {pub tables:Vec<Table>}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Change {pub layout:Layout,pub key:Vec<Atom>,pub before:Option<Vec<Atom>>,pub after:Option<Vec<Atom>>}
 pub(crate) fn quote(s:&str)->String {format!("\"{}\"",s.replace('"',"\"\""))}
-fn layout(c:&Connection,table:&str)->Result<Layout> {
+pub(super) fn layout(c:&Connection,table:&str)->Result<Layout> {
     if !super::super::super::schema::TABLES.contains(&table) {return Err(unsupported());}
     let mut q=c.prepare(&format!("PRAGMA table_info({})",quote(table))).map_err(sql_error)?;
     let mut rows=q.query([]).map_err(sql_error)?;let mut columns=vec![];let mut keys=vec![];

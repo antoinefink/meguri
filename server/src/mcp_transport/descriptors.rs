@@ -173,7 +173,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_preview_discovery_reports_collection_wide_caps_only_on_native() {
+    fn native_preview_discovery_reports_collection_and_bounded_note_type_caps_only_on_native() {
         let tools=descriptors();
         let capabilities=crate::collection::mcp::Backend::runtime_capabilities(tools.clone(),&[READ_SCOPE],false);
         let limits=&capabilities["limits"];
@@ -184,6 +184,12 @@ mod tests {
             assert_eq!(limits["preview_snapshot_rows"],100_000);
             assert_eq!(limits["preview_changes_max"],management::MAX_CHANGES);
             assert_eq!(limits["preview_change_bytes"],management::MAX_IMAGE_BYTES);
+            let bounded=&limits["preview_bounded_note_type"];
+            assert_eq!(bounded["action"],"update_note_type");
+            assert_eq!(bounded["dependency_rows"],management::projection::MAX_ROWS);
+            assert_eq!(bounded["dependency_bytes"],management::projection::MAX_BYTES);
+            assert_eq!(bounded["source_collection_size_limit"],false);
+            assert_eq!(bounded["entry_points"],json!(["update_note_type","preview_changes"]));
             let guidance=crate::collection::mcp::Backend::preview_limits_description();
             for tool in &tools {
                 let name=tool["name"].as_str().unwrap();
@@ -193,16 +199,21 @@ mod tests {
             }
             assert!(guidance.contains("entire collection, including unrelated rows"));
             assert!(guidance.contains("result_too_large"));
+            assert!(guidance.contains("Exception (named and preview_changes)"));
+            assert!(guidance.contains("keyed col/type/fields/templates dependencies only"));
         }
         #[cfg(not(meguri_native_server))]
         {
-            for key in ["preview_snapshot_bytes","preview_snapshot_rows","preview_changes_max","preview_change_bytes"] {
+            for key in ["preview_snapshot_bytes","preview_snapshot_rows","preview_changes_max","preview_change_bytes","preview_bounded_note_type"] {
                 assert!(limits.get(key).is_none());
             }
             for name in ["preview_changes","apply_changes","undo_operation"] {
                 assert!(tools.iter().all(|d|d["name"]!=name));
             }
-            assert!(tools.iter().all(|d|!d["description"].as_str().unwrap().contains("Preview captures the entire collection")));
+            for guidance in ["preview captures the entire collection, including unrelated rows",
+                "Exception (named and preview_changes)","keyed col/type/fields/templates dependencies only"] {
+                assert!(tools.iter().all(|d|!d["description"].as_str().unwrap().contains(guidance)));
+            }
         }
     }
 

@@ -23,6 +23,12 @@ fn template_properties() -> Value {
 pub(super) fn descriptors() -> Vec<(&'static str,&'static str,Value)> {
     let mut field_patch=field_properties();field_patch["ordinal"]=integer_schema(0,255);
     let mut template_patch=template_properties();template_patch["ordinal"]=integer_schema(0,499);
+    let mut field_update=schema(field_patch,&["ordinal"]);field_update["minProperties"]=json!(2);
+    let mut template_update=schema(template_patch,&["ordinal"]);template_update["minProperties"]=json!(2);
+    let mut update=schema(json!({"note_type_id":id_schema(),"name":string_schema(1024),"css":string_schema(MAX_TEXT),
+        "fields":list_schema(field_update,super::super::MAX_FIELDS),
+        "templates":list_schema(template_update,MAX_AUTHORED_TEMPLATES)}),&["note_type_id"]);
+    update["anyOf"]=json!([{"required":["name"]},{"required":["css"]},{"required":["fields"]},{"required":["templates"]}]);
     vec![
         ("create_note_type","Preview/apply creation from custom fields/templates or clone source_note_type_id. Custom mode requires kind, fields, templates and CSS (inert strings). Clone accepts name and source_note_type_id only. Up to 256 fields, 50 templates, 64 KiB per text and 512 KiB per aggregate. No schema stamp/full sync; unknown clone data survives.",
             schema(json!({"name":string_schema(1024),"source_note_type_id":id_schema(),
@@ -30,9 +36,7 @@ pub(super) fn descriptors() -> Vec<(&'static str,&'static str,Value)> {
                 "fields":list_schema(schema(field_properties(),&["name"]),super::super::MAX_FIELDS),
                 "templates":list_schema(schema(template_properties(),&["name","front","back"]),MAX_AUTHORED_TEMPLATES)}),&["name"])),
         ("update_note_type","Preview/apply incremental name, CSS, field-name/options and template text/options patches by distinct stored ordinal. Preserves IDs, order, opaque data, template row stamps and existing scheduling. Front changes regenerate missing cards for at most 200 notes/1000 potential cards; never remove existing cards. Layout/kind/sort changes and deletion are unavailable. The framework requires the exact collection expected_revision.",
-            schema(json!({"note_type_id":id_schema(),"name":string_schema(1024),"css":string_schema(MAX_TEXT),
-                "fields":list_schema(schema(field_patch,&["ordinal"]),super::super::MAX_FIELDS),
-                "templates":list_schema(schema(template_patch,&["ordinal"]),MAX_AUTHORED_TEMPLATES)}),&["note_type_id"])),
+            update),
     ]
 }
 fn patch_field(v: &Value, f: &mut NotetypeField, creating: bool) -> Result<()> {
