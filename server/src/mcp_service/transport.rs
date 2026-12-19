@@ -67,8 +67,10 @@ impl transport::Authorizer<oauth::Authority> for McpService {
     }
 }
 fn failure(error: Error) -> ToolFailure {
+    if error.code=="result_too_large" {if let Some((actual,limit,unit))=error.mcp_size {return ToolFailure::MeasuredTooLarge {actual,limit,unit};}}
     match error.code {
         "not_found" => ToolFailure::NotFound,
+        "no_matching_cards" => ToolFailure::NoMatchingCards,
         "conflict" => ToolFailure::Conflict,
         "invalid_input" => ToolFailure::InvalidInput,
         "result_too_large" => ToolFailure::ResultTooLarge,

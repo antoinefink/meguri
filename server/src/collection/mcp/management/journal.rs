@@ -25,7 +25,7 @@ pub(crate) struct Operation {
 }
 impl Plan {
     pub fn destructive(&self)->bool {
-        !self.changes.is_empty() && (destructive_name(&self.action)
+        !self.changes.is_empty() && (targeted::mandatory_backup(&self.action,&self.arguments) || destructive_name(&self.action)
             || (self.action=="manage_tags" && self.arguments["mode"]=="remove")
             || self.changes.iter().any(|c|c.after.is_none()))
     }

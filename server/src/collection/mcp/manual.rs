@@ -28,10 +28,17 @@ fn one() -> u32 { 1 }
 #[derive(Default, Deserialize, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
 enum Source { #[default] None, Reviewer, Browser }
+impl Source {
+    fn key(self) -> Option<&'static str> {
+        match self { Self::None => None, Self::Reviewer => Some("setDueReviewer"), Self::Browser => Some("setDueBrowser") }
+    }
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetDue {
     card_ids: Vec<String>,
+    #[serde(default)] spread: bool,
+    #[serde(skip)] spread_offset: usize,
     days: String,
     #[serde(default)]
     context: Source,
@@ -99,7 +106,8 @@ fn load(c: &Connection, ids: &[i64]) -> Result<Vec<Card>> {
         if !valid { return Err(unsupported()); }
         let bytes = usize::try_from(bytes).map_err(|_| unsupported())?;
         total = total.checked_add(bytes).ok_or_else(too_large)?;
-        if bytes > super::MAX_RECORD_BYTES || total > MAX_DATA_BYTES { return Err(too_large()); }
+        if bytes>super::MAX_RECORD_BYTES {return Err(Error::too_large(bytes as u64,super::MAX_RECORD_BYTES as u64,"bytes"));}
+        if total>MAX_DATA_BYTES {return Err(Error::too_large(total as u64,MAX_DATA_BYTES as u64,"bytes"));}
         let (card,text) = c.query_row(&format!("SELECT {CARD_COLUMNS} FROM cards WHERE id=?1"), [id], |r| {
             // These fields are retained by manual actions, but must still fit
             // the native row types before any part of the batch is changed.
@@ -279,6 +287,9 @@ fn draw(days: &Days, runtime: &impl WriteRuntime) -> Result<u32> {
 
 #[derive(Debug)]
 struct Day { today: u32, next: i64 }
+impl Day {
+    fn value(&self)->Value {json!({"today":self.today,"next_day_at":self.next,"utc_offset_seconds":0,"unit":"days"})}
+}
 // The server has no device/time-zone seam in WriteRuntime. Its disclosed clock
 // policy is UTC. Use D3/D4 math, with D8's no-repair config read policy; no
 // rollover/unbury, timing-key writes or device-local bookkeeping occur here.
@@ -358,7 +369,7 @@ fn set_due(backend: &Backend, c: &Connection, ctx: &Context, args: SetDue,
             entry.insert(starting_ease(c, home, &mut budget)?);
         }
     }
-    let key = match args.context { Source::None => None, Source::Reviewer => Some("setDueReviewer"), Source::Browser => Some("setDueBrowser") };
+    let key = args.context.key();
     let config_changed = match key {
         Some(key) => write::config_bounded(c, key, 1024)? != Some(json!(args.days)), None => false,
     };
@@ -368,9 +379,9 @@ fn set_due(backend: &Backend, c: &Connection, ctx: &Context, args: SetDue,
         let stamps = write::Stamps::read(c, now)?;
         let mut order: Vec<_> = (0..cards.len()).collect();
         order.sort_by_key(|&i| cards[i].id);
-        for i in order {
+        for (index,i) in order.into_iter().enumerate() {
             let card = &mut cards[i];
-            let distance = draw(&days, runtime)?;
+            let distance = if args.spread {days.low + ((index+args.spread_offset) as u64 % (u64::from(days.high)-u64::from(days.low)+1)) as u32} else {draw(&days, runtime)?};
             let new_interval = interval(card, &timing, distance);
             let due = timing.today.wrapping_add(distance) as i32;
             let home = if card.home != 0 {card.home} else {card.deck};
@@ -406,9 +417,17 @@ fn set_due(backend: &Backend, c: &Connection, ctx: &Context, args: SetDue,
         "replaced_scheduling":true,"previous_type":card.kind,"previous_queue":card.queue,
         "previous_due":card.due,"previous_interval":card.interval,"review_history_deleted":false,
         "memory_state_removed":false})).collect::<Vec<_>>());
-    value["day"] = json!({"today":timing.today,"next_day_at":timing.next,"utc_offset_seconds":0,"unit":"days"});
+    value["day"] = timing.value();
     if let Some(key) = key { value["readback"]["remembered_text"] = json!({"key":key,"value":args.days}); }
     Ok(value)
+}
+
+// Trusted search expansion keeps public item caps while carrying the global
+// deterministic spread position across chunks. The offset is never wire input.
+pub(super) fn selected_due(backend:&Backend,c:&Connection,ctx:&Context,args:&Value,runtime:&impl WriteRuntime,offset:usize)->Result<Value> {
+    if c.is_autocommit() {return Err(unsupported());}
+    let mut args:SetDue=typed(args)?;args.spread_offset=offset;
+    let result=set_due(backend,c,ctx,args,runtime)?;Backend::result_json(&result)?;Ok(result)
 }
 
 #[cfg(test)]

@@ -8,8 +8,27 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(meguri_native_server)]
+const PAGE_WORK: usize = 10_000;
+#[cfg(not(meguri_native_server))]
 const PAGE_WORK: usize = 200;
-const AGGREGATE_WORK: usize = 150_000;
+#[cfg(meguri_native_server)]
+const PAGE_DEFAULT: i64 = 100;
+#[cfg(not(meguri_native_server))]
+const PAGE_DEFAULT: i64 = 20;
+#[cfg(meguri_native_server)]
+const PAGE_MAX: i64 = 500;
+#[cfg(not(meguri_native_server))]
+const PAGE_MAX: i64 = 50;
+#[cfg(meguri_native_server)]
+pub(super) const AGGREGATE_WORK: usize = 2_500_000;
+#[cfg(not(meguri_native_server))]
+pub(super) const AGGREGATE_WORK: usize = 150_000;
+// The transaction adapter may reuse this deadline without replacing its hooks.
+#[cfg(meguri_native_server)]
+pub(super) const WORK_MILLIS: u64 = 12_000;
+#[cfg(not(meguri_native_server))]
+pub(super) const WORK_MILLIS: u64 = 500;
 const DECK_WORK: usize = 1024;
 const MAX_DAYS: i64 = 366;
 const DAY: i64 = 86_400;
@@ -73,9 +92,9 @@ impl Work {
     }
     fn take(&mut self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        let expired = self.started.elapsed() >= std::time::Duration::from_millis(500);
+        let expired = self.started.elapsed() >= std::time::Duration::from_millis(WORK_MILLIS);
         #[cfg(target_arch = "wasm32")]
-        let expired = crate::files::now().saturating_sub(self.started) >= 500;
+        let expired = crate::files::now().saturating_sub(self.started) >= WORK_MILLIS as i64;
         if self.left == 0 || expired { return false; }
         self.left -= 1;
         true
@@ -168,13 +187,22 @@ impl Scope {
 #[derive(Debug)]
 struct Event { id: i64, cid: i64, rating: u8, interval: i32, previous: i32, factor: u32,
     time: u32, kind: u8 }
-// Every selected column is fixed-width. CAST is deliberate only for the two
-// interval columns whose R5 read contract truncates SQLite REAL values.
-const EVENT_COLUMNS: &str = "r.id,r.cid,r.ease,
+// Bound values before native history materializes its candidate window. Required
+// integers become NULL on invalid storage types, so event validation still fails.
+// Deck NULLs are legitimate for deleted cards; invalid types need a distinct,
+// small noninteger sentinel that fails Option<i64> decoding and cannot match ids.
+// CAST is deliberate only for R5's two REAL-tolerant interval columns.
+const EVENT_COLUMNS: &str = "r.id,
+    CASE WHEN typeof(r.cid)='integer' THEN r.cid END,
+    CASE WHEN typeof(r.ease)='integer' THEN r.ease END,
     CASE WHEN typeof(r.ivl) IN ('integer','real') THEN CAST(r.ivl AS INTEGER) END,
-    CASE WHEN typeof(r.lastIvl) IN ('integer','real') THEN CAST(r.lastIvl AS INTEGER) END,r.factor,
+    CASE WHEN typeof(r.lastIvl) IN ('integer','real') THEN CAST(r.lastIvl AS INTEGER) END,
+    CASE WHEN typeof(r.factor)='integer' THEN r.factor END,
     CASE WHEN typeof(r.time)='integer' AND r.time BETWEEN 0 AND 4294967295 THEN r.time ELSE 0 END,
-    CASE WHEN typeof(r.type)='integer' THEN r.type ELSE 0 END,c.did,c.odid,r.usn";
+    CASE WHEN typeof(r.type)='integer' THEN r.type ELSE 0 END,
+    CASE WHEN typeof(c.did) IN ('integer','null') THEN c.did ELSE '' END,
+    CASE WHEN typeof(c.odid) IN ('integer','null') THEN c.odid ELSE '' END,
+    CASE WHEN typeof(r.usn)='integer' THEN r.usn END";
 fn event(r: &Row<'_>) -> Result<Event> {
     let id: i64 = r.get(0).map_err(sql_error)?;
     let cid: i64 = r.get(1).map_err(sql_error)?;
@@ -211,7 +239,7 @@ fn history(backend: &Backend, c: &Connection, ctx: &Context, name: &str, args: &
     let a = object(args, &["card_id","deck_id","include_descendants","start_time_ms","end_time_ms","kind","limit","cursor"])?;
     let card = id(a,"card_id")?;
     if name == "get_card_history" && card.is_none() { return Err(invalid()); }
-    let limit = integer(a,"limit",20,1,50)? as usize;
+    let limit = integer(a,"limit",PAGE_DEFAULT,1,PAGE_MAX)? as usize;
     let start = text(a,"start_time_ms")?.map(|s|decimal(s,false)).transpose()?.unwrap_or(0);
     let end = text(a,"end_time_ms")?.map(|s|decimal(s,false)).transpose()?;
     if end.is_some_and(|e|e<=start) { return Err(invalid()); }
@@ -227,31 +255,37 @@ fn history(backend: &Backend, c: &Connection, ctx: &Context, name: &str, args: &
     // History of deleted cards remains queryable; card existence is not a
     // precondition. A deck filter requires an existing current card.
     let upper = page.map(|p|p.after).unwrap_or(i64::MAX).min(end.map(|n|n-1).unwrap_or(i64::MAX));
-    let mut q = c.prepare(&format!("SELECT {EVENT_COLUMNS} FROM main.revlog r NOT INDEXED LEFT JOIN main.cards c NOT INDEXED ON c.id=r.cid
-        WHERE r.id>=?1 AND r.id<=?2 ORDER BY r.id DESC LIMIT ?3")).map_err(sql_error)?;
-    let mut rows = q.query(params![start,upper,PAGE_WORK as i64 + 1]).map_err(sql_error)?;
-    let mut result = Vec::new();
-    let mut examined = 0;
-    let mut after = upper;
-    let mut more = false;
-    let mut incomplete = false;
-    while let Some(r) = rows.next().map_err(sql_error)? {
-        // Leave this candidate for the next page if the result or work limit
-        // was reached; the continuation points at the last examined row - 1.
-        if result.len() == limit { more=true; break; }
-        if examined == PAGE_WORK || !work.take() { more=true; incomplete=true; break; }
-        examined += 1;
-        after = r.get::<_,i64>(0).map_err(sql_error)? - 1;
-        let cid = r.get::<_,i64>(1).map_err(sql_error)?;
-        if card.is_some_and(|id|id!=cid) {continue;}
-        if !scope.contains(r.get(8).map_err(sql_error)?,r.get(9).map_err(sql_error)?) {continue;}
-        let candidate_kind=meguri_model::revlog::RevlogKind::from_stored(r.get(7).map_err(sql_error)?).stored() as u8;
-        if kind.is_some_and(|k|k!=candidate_kind) {continue;}
-        result.push(event(r)?.value());
-    }
-    // Do not issue a nonprogressing handle if even the first candidate could
-    // not be examined. No incomplete page may masquerade as an exhausted one.
-    if more && examined == 0 { return Err(too_large()); }
+    #[cfg(meguri_native_server)]
+    let (result,after,more,incomplete) = native_history(c,card,&scope,kind,start,upper,limit,work)?;
+    #[cfg(not(meguri_native_server))]
+    let (result,after,more,incomplete) = {
+        let mut q = c.prepare(&format!("SELECT {EVENT_COLUMNS} FROM main.revlog r NOT INDEXED LEFT JOIN main.cards c NOT INDEXED ON c.id=r.cid
+            WHERE r.id>=?1 AND r.id<=?2 ORDER BY r.id DESC LIMIT ?3")).map_err(sql_error)?;
+        let mut rows = q.query(params![start,upper,PAGE_WORK as i64 + 1]).map_err(sql_error)?;
+        let mut result = Vec::new();
+        let mut examined = 0;
+        let mut after = upper;
+        let mut more = false;
+        let mut incomplete = false;
+        while let Some(r) = rows.next().map_err(sql_error)? {
+            // Leave this candidate for the next page if the result or work limit
+            // was reached; the continuation points at the last examined row - 1.
+            if result.len() == limit { more=true; break; }
+            if examined == PAGE_WORK || !work.take() { more=true; incomplete=true; break; }
+            examined += 1;
+            after = r.get::<_,i64>(0).map_err(sql_error)? - 1;
+            let cid = r.get::<_,i64>(1).map_err(sql_error)?;
+            if card.is_some_and(|id|id!=cid) {continue;}
+            if !scope.contains(r.get(8).map_err(sql_error)?,r.get(9).map_err(sql_error)?) {continue;}
+            let candidate_kind=meguri_model::revlog::RevlogKind::from_stored(r.get(7).map_err(sql_error)?).stored() as u8;
+            if kind.is_some_and(|k|k!=candidate_kind) {continue;}
+            result.push(event(r)?.value());
+        }
+        // Do not issue a nonprogressing handle if even the first candidate could
+        // not be examined. No incomplete page may masquerade as an exhausted one.
+        if more && examined == 0 { return Err(too_large()); }
+        (result,after,more,incomplete)
+    };
     let next = if more { Some(backend.page_token(ctx,name,&shape,0,after)?) } else { None };
     let mut value = json!({"events":result,"next_cursor":next,"order":"newest_first",
         "scope":scope.value(),"start_time_ms":start.to_string(),"end_time_ms":end.map(|e|e.to_string())});
@@ -259,7 +293,109 @@ fn history(backend: &Backend, c: &Connection, ctx: &Context, name: &str, args: &
     Ok(value)
 }
 
-struct Timing { today: u32, next: i64, rollover: i64, now: i64 }
+/// Only trust the known single-cid index after inspecting parsed metadata.
+/// Extra key columns would require sorting a card's entire retained history;
+/// partial/expression/collated indexes cannot stand in for all of its rows.
+#[cfg(meguri_native_server)]
+fn card_history_index(c: &Connection) -> Result<bool> {
+    let listed: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_index_list('revlog','main')
+            WHERE name='ix_revlog_cid' AND partial=0)", [], |r|r.get(0)).map_err(sql_error)?;
+    if !listed { return Ok(false); }
+    let mut q=c.prepare("SELECT cid,name,coll,key FROM pragma_index_xinfo('ix_revlog_cid','main') LIMIT 3")
+        .map_err(sql_error)?;
+    let mut rows=q.query([]).map_err(sql_error)?;
+    let Some(key)=rows.next().map_err(sql_error)? else {return Ok(false);};
+    let valid=key.get::<_,i64>(0).map_err(sql_error)? >= 0
+        && key.get::<_,Option<String>>(1).map_err(sql_error)?.as_deref()==Some("cid")
+        && key.get::<_,Option<String>>(2).map_err(sql_error)?.as_deref()==Some("BINARY")
+        && key.get::<_,bool>(3).map_err(sql_error)?;
+    let Some(tie)=rows.next().map_err(sql_error)? else {return Ok(false);};
+    let rowid=tie.get::<_,i64>(0).map_err(sql_error)? == -1
+        && !tie.get::<_,bool>(3).map_err(sql_error)?;
+    Ok(valid && rowid && rows.next().map_err(sql_error)?.is_none())
+}
+
+/// The inner keyset window bounds *examined* rows even for sparse deck/kind
+/// filters or an absent/unusable cid index. SQL applies every filter before
+/// the outer match limit. Materialization prevents the optimizer from moving
+/// those predicates through the physical work bound. No per-event SQL calls.
+#[cfg(meguri_native_server)]
+fn native_history(c: &Connection, card: Option<i64>, scope: &Scope, kind: Option<u8>,
+    start: i64, upper: i64, limit: usize, work: &mut Work) -> Result<(Vec<Value>,i64,bool,bool)> {
+    let indexed=card.is_some() && card_history_index(c)?;
+    let source=if indexed {"INDEXED BY ix_revlog_cid"} else {"NOT INDEXED"};
+    // These fragments contain only validated integer identities, never text
+    // from uploaded SQL or caller strings. Keep the cid equality at the seek.
+    let seek=if indexed {format!(" AND r.cid={}",card.expect("indexed card"))} else {String::new()};
+    let mut filters=Vec::new();
+    if let Some(card)=card { filters.push(format!("cid={card}")); }
+    if scope.deck.is_some() {
+        let ids=scope.ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        filters.push(format!("(did IN ({ids}) OR odid IN ({ids}))"));
+    }
+    if let Some(kind)=kind {
+        // R5 normalizes integer kinds by their low byte; EVENT_COLUMNS has
+        // already defaulted noninteger kinds to learning. Keep both tolerances.
+        filters.push(format!("(CASE WHEN (type & 255) BETWEEN 1 AND 5 THEN type & 255 ELSE 0 END)={kind}"));
+    }
+    let predicate=if filters.is_empty() {"1".into()} else {filters.join(" AND ")};
+    // Without post-seek filters, only a page plus lookahead is useful work.
+    let cap=work.left.min(PAGE_WORK).min(if scope.deck.is_none() && kind.is_none() && (card.is_none() || indexed) {
+        limit
+    } else {PAGE_WORK});
+    let mut q=c.prepare(&format!("WITH candidates(id,cid,ease,ivl,lastIvl,factor,time,type,did,odid,usn) AS MATERIALIZED (
+            SELECT {EVENT_COLUMNS} FROM main.revlog r {source}
+            LEFT JOIN main.cards c NOT INDEXED ON c.id=r.cid
+            WHERE r.id>=?1 AND r.id<=?2{seek} ORDER BY r.id DESC LIMIT ?3+1),
+        examined AS MATERIALIZED (SELECT * FROM candidates ORDER BY id DESC LIMIT ?3),
+        matches AS MATERIALIZED (SELECT * FROM examined WHERE {predicate} ORDER BY id DESC LIMIT ?4)
+        SELECT m.*,(SELECT count(*) FROM candidates),(SELECT min(id) FROM examined)
+        FROM (SELECT 1) LEFT JOIN matches m ON 1 ORDER BY m.id DESC")).map_err(sql_error)?;
+    let mut rows=q.query(params![start,upper,cap as i64,limit as i64+1]).map_err(sql_error)?;
+    let mut result=Vec::new();
+    let mut after=upper;
+    let mut more=false;
+    let mut incomplete=false;
+    let mut first=true;
+    let mut last_returned=upper;
+    while let Some(r)=rows.next().map_err(sql_error)? {
+        if first {
+            first=false;
+            let candidates=usize::try_from(r.get::<_,i64>(11).map_err(sql_error)?)
+                .map_err(|_|unsupported())?;
+            let examined=candidates.min(cap);
+            for _ in 0..examined {if !work.take() {return Err(too_large());}}
+            if candidates>cap {
+                if examined==0 {return Err(too_large());}
+                more=true;incomplete=true;
+                after=r.get::<_,i64>(12).map_err(sql_error)?-1;
+            }
+        }
+        if r.get::<_,Option<i64>>(0).map_err(sql_error)?.is_none() {break;}
+        if result.len()==limit {
+            // Do not skip the unreturned matching lookahead. Rows after the
+            // last returned match will be reexamined on the continuation.
+            more=true;incomplete=false;
+            after=last_returned;
+            break;
+        }
+        // Preserve the stored deck-column validation for returned events even
+        // without a deck filter; deleted cards legitimately yield NULLs.
+        let _:Option<i64>=r.get(8).map_err(sql_error)?;
+        let _:Option<i64>=r.get(9).map_err(sql_error)?;
+        let e=event(r)?;
+        last_returned=e.id-1;
+        result.push(e.value());
+    }
+    // Exactly limit matches can still leave rejected candidates after the
+    // last match. Keep the examined-window boundary in that case; only an
+    // actual unreturned matching lookahead above may rewind it.
+    if more && result.len()==limit {incomplete=false;}
+    Ok((result,after,more,incomplete))
+}
+
+pub(super) struct Timing { pub(super) today: u32, pub(super) next: i64, rollover: i64, pub(super) now: i64 }
 const MAX_TIMING_CONFIG_BYTES:usize=1024;
 fn config(c: &Connection, key: &str) -> Result<Option<Value>> {
     let row: Option<(bool,Option<Vec<u8>>)> = c.query_row(
@@ -273,7 +409,7 @@ fn config(c: &Connection, key: &str) -> Result<Option<Value>> {
     }
 }
 impl Timing {
-    fn read(c: &Connection, now: i64) -> Result<Self> {
+    pub(super) fn read(c: &Connection, now: i64) -> Result<Self> {
         // Server UTC is an explicit observation basis, never a guess about a
         // device's time zone from the last synced localOffset key. Read only:
         // the server must not perform a device's rollover/unbury operation.
@@ -296,7 +432,7 @@ impl Timing {
         };
         Ok(Self {today,next,rollover,now})
     }
-    fn value(&self) -> Value {
+    pub(super) fn value(&self) -> Value {
         json!({"basis":"server_utc","utc_offset_seconds":0,"rollover_hour":self.rollover,
             "today":self.today,"next_day_at_seconds":self.next.to_string(),
             "observed_at_seconds":self.now.to_string(),"day_seconds":DAY,
@@ -462,6 +598,23 @@ fn query_at(backend: &Backend, c: &Connection, ctx: &Context, name: &str, args: 
     Ok(value)
 }
 
+#[cfg(meguri_native_server)]
+macro_rules! history_description {
+    ($intro:literal) => { concat!($intro, " limit defaults to 100, maximum 500; at most 10000 keyset candidates plus one lookahead and 12000 ms per call. Follow scan_incomplete pages even when empty. Card filters seek a verified cid index when available, with bounded scanning otherwise. Cursors bind account, publication, tool and arguments, expire on server/isolate restart, and survive ordinary edits. 128 KiB record and 512 KiB result caps.") };
+}
+#[cfg(not(meguri_native_server))]
+macro_rules! history_description {
+    ($intro:literal) => { concat!($intro, " limit defaults to 20, maximum 50; examines at most 200 candidates and 500 ms per call. Follow scan_incomplete pages even when empty. Cursors bind account, publication, tool and arguments, expire on server/isolate restart, and survive ordinary edits. 128 KiB record and 512 KiB result caps.") };
+}
+#[cfg(meguri_native_server)]
+macro_rules! summary_description {
+    ($intro:literal) => { concat!($intro, " Bound: 2500000 examined rows across cards, history and decks, 1024 decks for descendants, 12000 ms and 512 KiB; refuse excess with result_too_large, never partial totals.") };
+}
+#[cfg(not(meguri_native_server))]
+macro_rules! summary_description {
+    ($intro:literal) => { concat!($intro, " Bound: 150000 examined rows across cards, history and decks, 1024 decks for descendants, 500 ms and 512 KiB; refuse excess with result_too_large, never partial totals.") };
+}
+
 pub(super) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
     let id=json!({"type":"string","pattern":"^[1-9][0-9]{0,18}$","maxLength":19});
     let millis=json!({"type":"string","pattern":"^(0|[1-9][0-9]{0,18})$","maxLength":19});
@@ -470,7 +623,7 @@ pub(super) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
     history.insert("card_id".into(),id);
     history.insert("start_time_ms".into(),millis.clone());history.insert("end_time_ms".into(),millis);
     history.insert("kind".into(),json!({"type":"integer","minimum":0,"maximum":5}));
-    history.insert("limit".into(),json!({"type":"integer","minimum":1,"maximum":50,"default":20}));
+    history.insert("limit".into(),json!({"type":"integer","minimum":1,"maximum":PAGE_MAX,"default":PAGE_DEFAULT}));
     history.insert("cursor".into(),json!({"type":"string","maxLength":2048}));
     let history_schema=json!({"type":"object","properties":history,"additionalProperties":false});
     let mut card_schema=history_schema.clone();card_schema["required"]=json!(["card_id"]);
@@ -479,11 +632,11 @@ pub(super) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
     let summary_schema=json!({"type":"object","properties":summary,"additionalProperties":false});
     let mut forecast_schema=summary_schema.clone();forecast_schema["properties"]["days"]["default"]=json!(30);
     vec![
-        ("get_review_history","Read review and scheduling events newest first. Optional card_id, deck_id (current or original deck), include_descendants, normalized kind code 0-5, inclusive start_time_ms and exclusive end_time_ms; timestamps and IDs are decimal strings in signed 64-bit range. Returns events with manual/graded distinctions, rating, answer time in milliseconds, raw intervals and explicit days/seconds units, plus nullable next_cursor. limit defaults to 20, maximum 50; examines at most 200 candidates and 500 ms per call. Follow scan_incomplete pages even when empty. Cursors bind account, publication, tool and arguments, expire on server/isolate restart, and survive ordinary edits. 512 KiB result cap.",history_schema),
-        ("get_card_history","Read one card's retained review and manual history newest first, including deleted cards. Requires card_id. Same filters, interval units and output as get_review_history; limit 20 by default, maximum 50, at most 200 candidates and 500 ms. Follow nullable next_cursor and scan_incomplete; empty work-limited pages can continue. Cursors bind account, publication, tool and arguments and expire on server/isolate restart. 512 KiB result cap.",card_schema),
-        ("get_collection_stats","Exact stored card state counts and review/retention totals over 1-366 B3 days (default 31), with optional deck_id and include_descendants. Returns excluding/including inactive counts, notes_with_cards, activity, scope, UTC day boundary and milliseconds units. Deck scope matches current or original deck; collection history includes deleted cards. Future review days fold to today. Retention uses V4.1, with null ratio for no eligible rows. Stored counts are not scheduler-limited. Bound: 150000 examined rows across cards, history and decks, 1024 decks for descendants, 500 ms and 512 KiB; refuse excess with result_too_large, never partial totals.",summary_schema.clone()),
-        ("get_study_activity","Exact review activity and retention per B3 day, offsets -(days-1) through zero. days 1-366, default 31; optional deck_id and include_descendants use current or original deck membership. Returns zero-filled buckets, totals, scope and explicit UTC day boundary; answer time in milliseconds. Review counts include unrated kinds 0-3, manual/rescheduled counts separate; retention V4.1. Collection includes deleted cards, deck excludes them; future days fold to zero. Bound: 150000 examined rows, 1024 decks for descendants, 500 ms and 512 KiB; excessive work fails without partial totals.",summary_schema),
-        ("get_due_forecast","Exact stored due-card buckets for day offsets 0 through days-1 plus separate overdue_cards. days 1-366, default 30; optional deck_id and include_descendants use current or original decks. Returns scope, UTC scheduler day and explicit day units. Uses graphs-cards C3: filtered cards use original due, new/suspended omitted, buried due today or earlier omitted. Not scheduler-limited study counts. Bound: 150000 examined rows, 1024 decks for descendants, 500 ms and 512 KiB; excessive work fails without partial totals.",forecast_schema),
+        ("get_review_history",history_description!("Read review and scheduling events newest first. Optional card_id, deck_id (current or original deck), include_descendants, normalized kind code 0-5, inclusive start_time_ms and exclusive end_time_ms; timestamps and IDs are decimal strings in signed 64-bit range. Returns events with manual/graded distinctions, rating, answer time in milliseconds, raw intervals and explicit days/seconds units, plus nullable next_cursor."),history_schema),
+        ("get_card_history",history_description!("Read one card's retained review and manual history newest first, including deleted cards. Requires card_id. Same filters, interval units and output as get_review_history."),card_schema),
+        ("get_collection_stats",summary_description!("Exact stored card state counts and review/retention totals over 1-366 B3 days (default 31), with optional deck_id and include_descendants. Returns excluding/including inactive counts, notes_with_cards, activity, scope, UTC day boundary and milliseconds units. Deck scope matches current or original deck; collection history includes deleted cards. Future review days fold to today. Retention uses V4.1, with null ratio for no eligible rows. Stored counts are not scheduler-limited."),summary_schema.clone()),
+        ("get_study_activity",summary_description!("Exact review activity and retention per B3 day, offsets -(days-1) through zero. days 1-366, default 31; optional deck_id and include_descendants use current or original deck membership. Returns zero-filled buckets, totals, scope and explicit UTC day boundary; answer time in milliseconds. Review counts include unrated kinds 0-3, manual/rescheduled counts separate; retention V4.1. Collection includes deleted cards, deck excludes them; future days fold to zero."),summary_schema),
+        ("get_due_forecast",summary_description!("Exact stored due-card buckets for day offsets 0 through days-1 plus separate overdue_cards. days 1-366, default 30; optional deck_id and include_descendants use current or original decks. Returns scope, UTC scheduler day and explicit day units. Uses graphs-cards C3: filtered cards use original due, new/suspended omitted, buried due today or earlier omitted. Not scheduler-limited study counts."),forecast_schema),
         ("get_sync_status","Read committed server collection modification/schema timestamps in epoch milliseconds and committed USN. Empty arguments only. Device unsent changes and device sync state are explicitly unknown; returns no account, credentials, paths or media internals. Read-only fixed bounded output.",json!({"type":"object","properties":{},"additionalProperties":false})),
     ]
 }
@@ -491,6 +644,9 @@ pub(super) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(meguri_native_server)]
+    mod native { include!("history/native_tests.rs"); }
 
     const NOW: i64 = 22_000*DAY+12*3600;
     const NEXT: i64 = 22_001*DAY+4*3600;
@@ -560,7 +716,7 @@ mod tests {
     fn input_types_ranges_nulls_and_canonical_decimal_ids_are_strict() {
         let c=fixture();
         for args in [json!({"limit":null}),json!({"limit":1.0}),json!({"limit":true}),json!({"limit":0}),
-            json!({"limit":51}),json!({"cursor":null}),json!({"card_id":BIG}),json!({"card_id":"01"}),
+            json!({"limit":PAGE_MAX+1}),json!({"cursor":null}),json!({"card_id":BIG}),json!({"card_id":"01"}),
             json!({"card_id":"0"}),json!({"card_id":"-1"}),json!({"card_id":"9223372036854775808"}),
             json!({"card_id":"1e3"}),json!({"kind":6}),json!({"kind":1.0}),json!({"kind":null}),
             json!({"start_time_ms":0}),json!({"start_time_ms":"-1"}),json!({"end_time_ms":"0"}),
@@ -644,7 +800,11 @@ mod tests {
             let cursor=page["next_cursor"].as_str().unwrap().to_string();
             assert!(cursors.insert(cursor.clone()));args["cursor"]=json!(cursor);
         }
-        assert!(empty>=1);assert_eq!(found,vec![i64::MAX.to_string(),"1".into()]);
+        #[cfg(not(meguri_native_server))]
+        assert!(empty>=1);
+        #[cfg(meguri_native_server)]
+        assert_eq!(empty,0);
+        assert_eq!(found,vec![i64::MAX.to_string(),"1".into()]);
     }
 
     #[test]
@@ -942,9 +1102,10 @@ mod tests {
             assert_eq!(out["buckets"].as_array().unwrap().len(),MAX_DAYS as usize);
             assert!(serde_json::to_vec(&out).unwrap().len()<super::super::MAX_RESULT_BYTES);
         }
-        for id in 1..=51 {review(&c,id,BIG,1,3,7,100,500);}
-        let out=run(&c,"get_card_history",json!({"card_id":BIG.to_string(),"limit":50}));
-        assert_eq!(out["events"].as_array().unwrap().len(),50);assert!(out["next_cursor"].is_string());
+        for id in 1..=PAGE_MAX+1 {review(&c,id,BIG,1,255,i32::MIN as i64,u32::MAX as i64,u32::MAX as i64);}
+        c.execute("UPDATE revlog SET ivl=?1",[i32::MIN]).unwrap();
+        let out=run(&c,"get_card_history",json!({"card_id":BIG.to_string(),"limit":PAGE_MAX}));
+        assert_eq!(out["events"].as_array().unwrap().len(),PAGE_MAX as usize);assert!(out["next_cursor"].is_string());
         assert!(serde_json::to_vec(&out).unwrap().len()<super::super::MAX_RESULT_BYTES);
         for e in out["events"].as_array().unwrap() {
             assert!(serde_json::to_vec(e).unwrap().len()<super::super::MAX_RECORD_BYTES);

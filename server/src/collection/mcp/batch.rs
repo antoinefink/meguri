@@ -152,11 +152,11 @@ struct Budget { bytes: usize, cards: usize }
 impl Budget {
     fn note(&mut self, n: &read::StoredNote) -> Result<()> {
         self.bytes=self.bytes.checked_add(n.fields.len()+n.tags.len()).ok_or_else(too_large)?;
-        if self.bytes>MAX_PAGE_WORK_BYTES { return Err(too_large()); } Ok(())
+        if self.bytes>MAX_PAGE_WORK_BYTES { return Err(Error::too_large(self.bytes as u64,MAX_PAGE_WORK_BYTES as u64,"bytes")); } Ok(())
     }
     fn cards(&mut self, n: usize) -> Result<()> {
         self.cards=self.cards.checked_add(n).ok_or_else(too_large)?;
-        if self.cards>MAX_CARDS { return Err(too_large()); } Ok(())
+        if self.cards>MAX_CARDS { return Err(Error::too_large(self.cards as u64,MAX_CARDS as u64,"rows")); } Ok(())
     }
 }
 fn checked(backend: &Backend, c: &Connection, ctx: &Context, id: &str, revision: &str, budget: &mut Budget) -> Result<read::StoredNote> {

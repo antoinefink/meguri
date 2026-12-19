@@ -36,9 +36,11 @@ impl Backend {
         }
         let held=ReadAuthority {inner:authority,guard:std::cell::RefCell::new(None)};
         let mut previews=previews::Batch::default();
-        let value=self.transaction_inner(path,&held,false,false,true,|c,_| {
+        let value=self.transaction_inner(path,&held,false,false,Some(name),|c,_| {
             let ctx=authority.context();
             let value=match name {
+                #[cfg(meguri_native_server)]
+                "search_cards_advanced"|"count_cards"|"simulate_workload"=>super::card_search::query(self,c,ctx,name,&args)?,
                 "get_cards"=>self.cards(c,ctx,&args,&mut previews)?,
                 "search_cards"=>self.search_cards(c,ctx,&args)?,
                 "get_deck"=>self.deck_info(c,ctx,arg_id(&args,"deck_id")?)?,
@@ -99,21 +101,27 @@ impl Backend {
         checked_record(value)?;Ok(nt)
     }
     fn search_cards(&self, c: &Connection, ctx: &Context, args: &Value) -> Result<Value> {
+        #[cfg(meguri_native_server)]
+        let _scope=super::card_search::SearchScope::new(false);
         let (limit,shape,mut after)=self.start_page(ctx,"search_cards",args)?;
         let args=normalized_page(args)?;
         let query=args["query"].as_str().map(|q|regex::RegexBuilder::new(&regex::escape(q))
             .case_insensitive(true).build().map_err(|_|invalid())).transpose()?;
-        let sql=if args.get("note_id").is_some() {
-            "SELECT id FROM cards WHERE nid=?1 AND id>?2 ORDER BY id LIMIT 201"
-        } else {"SELECT id FROM cards WHERE id>?1 ORDER BY id LIMIT 201"};
-        let mut q=c.prepare(sql).map_err(sql_error)?;
-        let mut rows=if args.get("note_id").is_some() {
-            q.query(params![arg_id(&args,"note_id")?,after])
-        } else {q.query([after])}.map_err(sql_error)?;
-        let mut ids=Vec::new();
-        while let Some(row)=rows.next().map_err(sql_error)? {ids.push(row.get::<_,i64>(0).map_err(sql_error)?);}
+        let predicate=super::card_search::structured(c,&args)?;
+        // Step matching SQL lazily: a later scalar failure must not discard a
+        // valid prefix. The cursor stays before the failing candidate.
+        let mut values=predicate.values.clone();values.push(rusqlite::types::Value::Integer(after));
+        let mut q=c.prepare(&format!("SELECT c.id {} WHERE ({}) AND c.id>?{} ORDER BY c.id LIMIT {}",
+            super::card_search::FROM,predicate.sql,values.len(),MAX_CANDIDATES+1)).map_err(sql_error)?;
+        let mut rows=q.query(rusqlite::params_from_iter(values)).map_err(sql_error)?;
         let mut out=Vec::new();let mut bytes=0;let mut work=0;let mut examined=0;let mut more=false;let mut fit_stop=false;
-        for id in ids {
+        loop {
+            let id=match rows.next().map_err(sql_error) {
+                Ok(Some(row))=>row.get::<_,i64>(0).map_err(sql_error)?,
+                Ok(None)=>break,
+                Err(error) if error.code=="result_too_large" && !out.is_empty()=> {more=true;break;}
+                Err(error)=>return Err(error),
+            };
             if examined==MAX_CANDIDATES || out.len()==limit {more=true;break;}
             let raw=card_raw_work(c,id)?.ok_or_else(unsupported)?;
             if raw>MAX_PAGE_WORK_BYTES {return Err(too_large());}
@@ -265,7 +273,11 @@ impl Backend {
         let value={
             let mut value=value;
             value["limits"]["preview_snapshot_bytes"]=json!(super::management::MAX_SNAPSHOT_BYTES);
-            value["limits"]["preview_snapshot_rows"]=json!(MAX_PREVIEW_SNAPSHOT_ROWS);
+            value["limits"]["preview_snapshot_rows"]=Value::Null;
+            value["limits"]["preview_capture"]=json!("changed_rows_only");
+            value["limits"]["search_selection_max"]=json!(super::card_search::MAX_SELECTION);
+            value["limits"]["advanced_search_page_max"]=json!(1000);
+            value["limits"]["safety_collection_bytes"]=json!(super::safety::MAX_COLLECTION_BYTES);
             value["limits"]["preview_bounded_note_type"]=json!({"action":"update_note_type",
                 "patches":["css","field_options","template_options_except_front_name_deck_id"],
                 "excluded":["name","field_name","template_name","front","deck_id"],
@@ -284,15 +296,12 @@ impl Backend {
     }
     #[cfg(meguri_native_server)]
     pub(crate) fn preview_limits_description()->String {
-        format!("Except for bounded update_note_type patches, preview captures the entire collection, including unrelated rows: at most {} snapshot bytes and {} total rows across all collection tables. The plan permits at most {} changed rows and {} serialized change bytes. Exceeding any cap returns result_too_large, even for one target. Exception (named and preview_changes): update_note_type CSS, field options without name, and template options without name/front/deck_id use keyed col/type/fields/templates dependencies only, at most {} rows and {} dependency bytes, independent of collection size. This requires a unique nonpartial idx_notetypes_name on name COLLATE unicase. Bounded patches refuse implicit normalization and opaque-column replacement. Other edits retain the whole-collection path; all plan/change budgets and stale checks still apply.",
-            super::management::MAX_SNAPSHOT_BYTES,MAX_PREVIEW_SNAPSHOT_ROWS,
+        format!("Native previews track changed keyed rows only, including newly inserted logs; historic review rows do not consume the change budget. Everyday manage_tags, set_card_state, move_cards and set_due_date actions (including atomic_plan) use trusted target/dependency staging, independent of source collection size or row count, with at most 50000 dependency rows and 32 MiB dependency bytes. Mandatory destructive backups are separate: at most {} collection bytes, plus independent media/manifest bounds. Other domain actions use private SQLite staging (at most {} bytes, no collection row cap), still tracking only changes. Plans allow {} changed rows / {} serialized change bytes. Search selectors allow 10000 cards, deduplicate notes for tagging, return exact count and sample, and reject identity/revision drift before apply. A CSS/options-only update_note_type retains its narrower {}-row / {}-byte keyed dependency bound. No uploaded triggers or views execute. Limits report actual/limit/unit without content.",
+            super::safety::MAX_COLLECTION_BYTES,super::management::MAX_SNAPSHOT_BYTES,
             super::management::MAX_CHANGES,super::management::MAX_IMAGE_BYTES,
             super::management::projection::MAX_ROWS,super::management::projection::MAX_BYTES)
     }
 }
-// Collection-wide capture cap in management::images::capture.
-#[cfg(meguri_native_server)]
-pub(crate) const MAX_PREVIEW_SNAPSHOT_ROWS:usize=100_000;
 const MAX_COUNT_ROWS:usize=65_536;
 #[derive(Default)]
 struct Work {rows:usize,bytes:usize}
@@ -359,8 +368,7 @@ mod card_bound_tests {
     }
     fn context()->Context {Context {account:"generated-card-bounds".into(),publication:"generated-publication".into()}}
 
-    #[test]
-    fn card_queries_fold_unicode_escape_literals_and_keep_field_boundaries_across_pages() {
+    fn fixture_with_note()->Connection {
         use meguri_model::proto::{ProtoBlob,notetype::{NotetypeConfig,FieldConfig,TemplateConfig}};
         let c=fixture();
         let config=ProtoBlob::new(NotetypeConfig::default()).to_bytes().into_owned();
@@ -373,6 +381,12 @@ mod card_bound_tests {
         c.execute("INSERT INTO templates VALUES(10,0,'Generated',0,0,?1)",[template]).unwrap();
         c.execute("INSERT INTO notes VALUES(10,'generated-guid',10,0,0,' Generated ',?1,'',0,0,'')",
             ["CAFÉ K ς A.+[x]\\b\u{1f}tail"]).unwrap();
+        c
+    }
+
+    #[test]
+    fn card_queries_fold_unicode_escape_literals_and_keep_field_boundaries_across_pages() {
+        let c=fixture_with_note();
         card(&c,2);
         let b=Backend::new([8;32]);let ctx=context();let changes=c.total_changes();
         for query in ["café","K","Σ",r"a.+[X]\b","TAIL"] {
@@ -400,6 +414,39 @@ mod card_bound_tests {
     }
 
     #[test]
+    fn structured_pages_keep_valid_prefix_and_resume_before_oversized_sql_input() {
+        for (filter,column,valid) in [("query","flds","tail"),("tag","tags"," Generated ")] {
+            for limit in [1,3] {
+                let c=fixture_with_note();let b=Backend::new([8;32]);let ctx=context();
+                for id in 2..=4 {card(&c,id);}
+                c.execute("INSERT INTO notes VALUES(11,'generated-later',10,0,0,' Generated ','tail','',0,0,'')",[]).unwrap();
+                c.execute_batch("UPDATE cards SET nid=11 WHERE id IN (2,3); UPDATE cards SET type=2,queue=2 WHERE id=2").unwrap();
+                c.execute(&format!("UPDATE notes SET {column}=?1 WHERE id=11"),["x".repeat(MAX_OBJECT_BYTES+1)]).unwrap();
+                let mut args=json!({"state":"new","limit":limit});
+                args[filter]=json!(if filter=="query" {"tail"}else{"generated"});
+                let first=b.search_cards(&c,&ctx,&args).unwrap();
+                assert_eq!(first["cards"].as_array().unwrap().len(),1,"{filter} limit={limit}");
+                assert_eq!(first["cards"][0]["card_id"],"1");
+                assert!(first["next_cursor"].is_string());
+                let mut next=args.clone();next["cursor"]=first["next_cursor"].clone();
+                assert_eq!(b.search_cards(&c,&ctx,&next).unwrap_err().code,"result_too_large");
+                // Repair only the failing input. The cursor must still visit
+                // card 3; card 2 remains excluded by the SQL state filter.
+                c.execute(&format!("UPDATE notes SET {column}=?1 WHERE id=11"),[valid]).unwrap();
+                let resumed=b.search_cards(&c,&ctx,&next).unwrap();
+                assert_eq!(resumed["cards"][0]["card_id"],"3");
+                if limit==1 {
+                    next["cursor"]=resumed["next_cursor"].clone();
+                    let last=b.search_cards(&c,&ctx,&next).unwrap();
+                    assert_eq!(last["cards"][0]["card_id"],"4");assert!(last["next_cursor"].is_null());
+                }else {
+                    assert_eq!(resumed["cards"][1]["card_id"],"4");assert!(resumed["next_cursor"].is_null());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn oversized_raw_columns_fail_before_header_hash_or_dependent_loads() {
         for column in ["nid","did","ord","mod","usn","type","queue","due","ivl","factor","reps","lapses","left","odue","odid","flags","data"] {
             for value in [rusqlite::types::Value::Text("x".repeat(MAX_OBJECT_BYTES+1)),
@@ -409,30 +456,45 @@ mod card_bound_tests {
                 assert_eq!(card_header(&c,1).err().unwrap().code,"result_too_large","{column}");
                 let b=Backend::new([8;32]);
                 assert_eq!(b.cards(&c,&context(),&json!({"card_ids":["1"]}),&mut previews::Batch::default()).unwrap_err().code,"result_too_large","{column}");
-                assert_eq!(b.search_cards(&c,&context(),&json!({"state":"review"})).unwrap_err().code,"result_too_large","{column}");
+                assert_eq!(b.search_cards(&c,&context(),&json!({})).unwrap_err().code,"result_too_large","{column}");
+                let page=b.search_cards(&c,&context(),&json!({"state":"review"})).unwrap();
+                assert_eq!(page["cards"],json!([]),"{column}");
+                assert!(page["next_cursor"].is_null(),"{column}");
+                assert!(page.get("scan_incomplete").is_none(),"{column}");
             }
         }
     }
 
     #[test]
     fn all_raw_bytes_count_toward_card_record_and_page_work() {
-        let c=fixture();
+        let c=fixture_with_note();
+        let b=Backend::new([8;32]);let ctx=context();
         let text="x".repeat(300_000);
         c.execute("UPDATE cards SET due=?1,odue=?1",[&text]).unwrap();
         assert_eq!(card_header(&c,1).err().unwrap().code,"result_too_large");
+        assert_eq!(b.search_cards(&c,&ctx,&json!({})).unwrap_err().code,"result_too_large");
         c.execute("UPDATE cards SET due=?1,odue=0",["x".repeat(220_000)]).unwrap();
         for id in 2..=10 {
             card(&c,id);
             c.execute("UPDATE cards SET due=?1 WHERE id=?2",params!["x".repeat(220_000),id]).unwrap();
         }
-        // All cards fail the cheap filter. They still consume raw hash work,
-        // so pagination stops before the tenth row without loading any notes.
-        let b=Backend::new([8;32]);let ctx=context();
+        // SQL exhausts nonmatches without loading or hashing their raw columns.
         let page=b.search_cards(&c,&ctx,&json!({"state":"review"})).unwrap();
-        assert_eq!(page["cards"],json!([]));assert_eq!(page["scan_incomplete"],true);
+        assert_eq!(page["cards"],json!([]));assert!(page["next_cursor"].is_null());
+        assert!(page.get("scan_incomplete").is_none());
+        // Matching cards still consume their full raw work and stop at the bound.
+        let page=b.search_cards(&c,&ctx,&json!({"state":"new"})).unwrap();
+        let count=page["cards"].as_array().unwrap().len();
+        assert!(count>0 && count<10);
+        let work=card_work(&c,1).unwrap();
+        assert!(count*work<=MAX_PAGE_WORK_BYTES);
+        assert!((count+1)*work>MAX_PAGE_WORK_BYTES);
+        assert_eq!(page["scan_incomplete"],true);
         assert!(page["next_cursor"].is_string());
-        let end=b.search_cards(&c,&ctx,&json!({"state":"review","cursor":page["next_cursor"]})).unwrap();
-        assert_eq!(end["cards"],json!([]));assert!(end["next_cursor"].is_null());
+        let end=b.search_cards(&c,&ctx,&json!({"state":"new","cursor":page["next_cursor"]})).unwrap();
+        assert_eq!(end["cards"].as_array().unwrap().len(),10-count);
+        assert!(end["next_cursor"].is_null());
+        assert!(end.get("scan_incomplete").is_none());
     }
 
     #[test]

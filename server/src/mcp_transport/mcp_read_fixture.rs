@@ -4,6 +4,9 @@ use rusqlite::{Connection,params};
 use serde_json::{Value,json};
 pub const BIG_ID:&str="9007199254740993";
 pub const EXPECTED_TOOLS:&[&str]=&[
+    #[cfg(meguri_native_server)] "search_cards_advanced",
+    #[cfg(meguri_native_server)] "count_cards",
+    #[cfg(meguri_native_server)] "simulate_workload",
     "search_notes","list_decks_and_note_types","create_note","edit_note","prepare_media_upload","download_collection",
     "get_capabilities","search_cards","get_cards","get_deck_tree","get_deck","get_note_type","list_tags","list_presets",
     "get_deck_options","get_scheduling_preferences","validate_notes","find_duplicates","export_notes",
@@ -42,14 +45,21 @@ pub fn populate(db:&Connection) {
     db.execute("INSERT INTO revlog VALUES(1700000000000,9007199254740993,0,3,7,5,2500,1200,1)",[]).unwrap();
 }
 pub fn calls()->Vec<(&'static str,Value)> {
-    vec![("get_capabilities",json!({})),("search_cards",json!({})),("get_cards",json!({"card_ids":[BIG_ID,"77"]})),
+    let mut calls=vec![("get_capabilities",json!({})),("search_cards",json!({})),("get_cards",json!({"card_ids":[BIG_ID,"77"]})),
         ("get_deck_tree",json!({})),("get_deck",json!({"deck_id":"2"})),("get_note_type",json!({"note_type_id":"10"})),
         ("list_tags",json!({})),("list_presets",json!({})),("get_deck_options",json!({"deck_id":"2"})),
         ("get_scheduling_preferences",json!({})),("validate_notes",json!({"notes":[{"deck_id":"1","note_type_id":"10","fields":{"Front":"sample"}}]})),
         ("find_duplicates",json!({"field":"Front"})),("export_notes",json!({})),
         ("check_collection",json!({})),("validate_note_type",json!({"draft":{
             "name":"Generated validation draft","kind":"normal","fields":["Front","Back"],"sort_field":0,
-            "templates":[{"name":"Generated card","front":"{{Front}}","back":"{{Back}}"}]}}))]
+            "templates":[{"name":"Generated card","front":"{{Front}}","back":"{{Back}}"}]}}))];
+    #[cfg(meguri_native_server)]
+    calls.extend([
+        ("search_cards_advanced",json!({"search":"deck:Generated","fields":["Front"],"limit":1000})),
+        ("count_cards",json!({"search":"is:review","group_by":"state"})),
+        ("simulate_workload",json!({"search":"is:review","desired_retention":0.9,"new_per_day":20,"days":30,"backlog_spread_days":10})),
+    ]);
+    calls
 }
 /// History owns those schemas. Supply each required typed input from discovery;
 /// its own fixture suite checks detailed history semantics.

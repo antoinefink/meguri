@@ -7,7 +7,7 @@ use crate::{collection::{mcp::management::{self as mg, journal::{Binding,Journal
 use serde_json::{Value,json};
 use tokio::sync::OwnedSemaphorePermit;
 struct Source {c:rusqlite::Connection,_pin:ReadPin,path:PathBuf,_root:Arc<DataRoot>}
-struct Stage {generation:Generation,media_usn:i32,_budget:Vec<TempReservation>,_capacity:OwnedSemaphorePermit,_root:Arc<DataRoot>}
+struct Stage {partial:bool,generation:Generation,media_usn:i32,_budget:Vec<TempReservation>,_capacity:OwnedSemaphorePermit,_root:Arc<DataRoot>}
 
 fn operation_metadata(receipt:Value)->Result<Value> {
     // Receipt metadata has fixed-size server-owned fields. Effects may contain
@@ -83,6 +83,7 @@ impl McpService {
                 arguments.as_object_mut().ok_or_else(||Error::new("invalid_input"))?.remove("expected_revision");
                 (name,arguments)
             };
+        let targeted=undo_id.is_none() && mg::targeted::eligible(&action,&arguments) && !mg::targeted::mandatory_backup(&action,&arguments);
         let projected=undo_id.is_none() && mg::projection::eligible(&action,&arguments);
         let budget=self.service.temp.clone();let capacity=self.service.mcp_exports.capacity.clone();
         let (source,stage,binding,undo)=self.execute_scoped(original.clone(),false,true,None,move |backend,path,a| {
@@ -106,17 +107,20 @@ impl McpService {
             metadata.busy_timeout(Duration::ZERO)?;
             let media_usn=crate::media::index::cursor(&metadata,a.original.account_id())?;
             drop(metadata);
-            // Projected note-type patches reserve the existing maximum scratch
-            // budget without inspecting or capping the source collection size.
-            let (pages,page_size)=if projected {(mg::MAX_SNAPSHOT_BYTES as i64/4096,4096)} else {
+            // Scoped stages reserve their scratch budget without inspecting
+            // or capping the size of unrelated source collection content.
+            let targeted_stage=targeted || undo.as_ref().is_some_and(mg::targeted::undo_eligible);
+            let partial=projected || targeted_stage;
+            let (pages,page_size)=if targeted_stage {(256*1024*1024/4096,4096)} else if projected {(64*1024*1024/4096,4096)} else {
                 (c.pragma_query_value(None,"page_count",|r|r.get::<_,i64>(0))?,c.pragma_query_value(None,"page_size",|r|r.get::<_,i64>(0))?)
             };
-            let bytes=pages.checked_mul(page_size).filter(|n|*n>0 && *n as u64<=mg::MAX_SNAPSHOT_BYTES).ok_or_else(||Error::new("result_too_large"))? as u64;
+            let bytes=pages.checked_mul(page_size).filter(|n|*n>0).ok_or_else(||Error::new("storage_unavailable"))? as u64;
+            if bytes>mg::MAX_SNAPSHOT_BYTES {return Err(Error::too_large(bytes,mg::MAX_SNAPSHOT_BYTES,"bytes"));}
             let reservation=budget.reserve(schema::snapshot_reservation_bytes(pages,page_size).ok_or_else(||Error::new("storage_unavailable"))?)?;
             let memory=budget.reserve(bytes*4+mg::MAX_IMAGE_BYTES as u64*4)?;
             let root=a.held.root.clone();let generation=root.stage_collection(a.original.account_id())?;
             generation.writer()?;
-            Ok((Source {c,_pin:pin,path:path.into(),_root:root.clone()},Stage {generation,media_usn,_budget:vec![reservation,memory],_capacity:capacity,_root:root},binding,undo))
+            Ok((Source {c,_pin:pin,path:path.into(),_root:root.clone()},Stage {partial,generation,media_usn,_budget:vec![reservation,memory],_capacity:capacity,_root:root},binding,undo))
         }).await?;
         let backend=self.backend.clone();
         let (mut plan,stage,path)=tokio::task::spawn_blocking(move ||->Result<_> {
@@ -124,15 +128,18 @@ impl McpService {
             if let Some(revision)=supplied_revision {
                 if mg::expected_revision(&backend,&source.c,&binding.context)?!=revision {return Err(Error::new("conflict"));}
             }
-            if projected {mg::projection::stage(&mut source.c,&stage.generation.path,&arguments)?;}
+            let undo_dependencies=if let Some(old)=undo.as_ref().filter(|old|mg::targeted::undo_eligible(old)) {Some(mg::targeted::stage_undo(&mut source.c,&stage.generation.path,old)?)}else{None};
+            let targeted_dependencies=if targeted {Some(mg::targeted::stage(&mut source.c,&stage.generation.path,&action,&arguments,Runtime.now_millis()?)?)}else{None};
+            if targeted || undo_dependencies.is_some() {} else if projected {mg::projection::stage(&mut source.c,&stage.generation.path,&arguments)?;}
             else {schema::snapshot(&source.c,&stage.generation.path)?;}
             let path=source.path.clone();drop(source);
             let mut c=schema::open_mcp(&stage.generation.path,true)?;
-            if let Some(old)=&undo {
-                let image=mg::images::capture(&c)?;
-                if mg::dependencies(&image)?!=old.dependencies {return Err(Error::new("conflict"));}
-            }
-            let plan=if projected {mg::projection::prepare(&backend,&mut c,binding,action,arguments,&Runtime)?}
+            if undo_dependencies.is_none() {if let Some(old)=&undo {
+                if !mg::targeted::check_undo(&c,old)? && mg::dependencies(&mg::images::metadata(&c)?)?!=old.dependencies {return Err(Error::new("conflict"));}
+            }}
+            let plan=if let Some(dependencies)=undo_dependencies {mg::targeted::prepare_undo(&backend,&mut c,binding,arguments,undo.ok_or_else(||Error::new("conflict"))?,dependencies,&Runtime)?}
+                else if let Some(dependencies)=targeted_dependencies {mg::targeted::prepare(&backend,&mut c,binding,action,arguments,dependencies,&Runtime)?}
+                else if projected {mg::projection::prepare(&backend,&mut c,binding,action,arguments,&Runtime)?}
                 else {mg::prepare(&backend,&mut c,binding,action,arguments,undo.map(|p|p.changes),&Runtime)?};
             drop(c);Ok((plan,stage,path))
         }).await.map_err(|_|Error::new("storage_unavailable"))??;
@@ -141,31 +148,30 @@ impl McpService {
         // retained by the blocking worker through capture and cancellation.
         if mg::images::structural(&plan.changes) {return Err(Error::new("conflict"));}
         if plan.destructive() {
+            // A trusted projection is never a collection recovery image.
+            // Refuse before capture, retention or any backup claim.
+            if stage.partial {return Err(Error::new("conflict"));}
             if !mg::DESTRUCTIVE_RECOVERY_QUALIFIED {return Err(Error::new("conflict"));}
             let barrier=self.service.mcp_publication_barrier(&original).await?;
             let media_work=barrier.media_work().await;
             let budget=self.service.temp.clone();
             plan=tokio::task::spawn_blocking(move ||->Result<_> {
                 let _media_work=media_work;
-                // Independent safety DB + rollback journal, scratch snapshot,
-                // collection buffer and bounded media/manifest memory.
-                let disk=(mcp::safety::MAX_DATABASE_BYTES as u64).checked_mul(2)
-                    .and_then(|n|n.checked_add(mcp::safety::MAX_COLLECTION_BYTES as u64))
-                    .ok_or_else(||Error::new("storage_unavailable"))?;
-                let _disk=budget.reserve(disk)?;
-                let _memory=budget.reserve((mcp::safety::MAX_POINT_BYTES as u64)*2)?;
                 let file=stage.generation.writer()?;
                 use std::io::Read;
-                if file.metadata()?.len()>mcp::safety::MAX_COLLECTION_BYTES as u64 {
-                    return Err(Error::new("result_too_large"));
+                let size=file.metadata()?.len();
+                if size>mcp::safety::MAX_COLLECTION_BYTES as u64 {
+                    return Err(Error::too_large(size,mcp::safety::MAX_COLLECTION_BYTES as u64,"bytes"));
                 }
+                let reservation=mcp::safety::reserve_preview(&budget,size)?;
                 let mut bytes=Vec::new();
                 file.take(mcp::safety::MAX_COLLECTION_BYTES as u64+1).read_to_end(&mut bytes)?;
-                if bytes.is_empty() || bytes.len()>mcp::safety::MAX_COLLECTION_BYTES {
-                    return Err(Error::new("result_too_large"));
+                if bytes.is_empty() {return Err(Error::new("storage_unavailable"));}
+                if bytes.len()>mcp::safety::MAX_COLLECTION_BYTES {
+                    return Err(Error::too_large(bytes.len() as u64,mcp::safety::MAX_COLLECTION_BYTES as u64,"bytes"));
                 }
                 let root=&stage._root;let ctx=&plan.binding.context;
-                let point=mcp::safety::capture_for_preview(root,&ctx.account,&ctx.publication,&bytes,stage.media_usn)
+                let point=mcp::safety::capture_reserved_preview(root,&ctx.account,&ctx.publication,&bytes,stage.media_usn,&reservation)
                     .map_err(|_|Error::new("storage_unavailable"))?;
                 let expires=mcp::safety::expires(root,&ctx.account,&point)
                     .map_err(|_|Error::new("storage_unavailable"))?;
@@ -184,12 +190,17 @@ impl McpService {
             backend.transaction(current,a,false,|c| {
                 if mg::expected_revision(backend,c,&a.context)?!=plan.expected_revision {return Err(Error::new("conflict"));}
                 mg::projection::check_plan(c,&plan)?;
+                // Targeted membership and raw dependency hashing were bound
+                // on the pinned source off-barrier. Revision fences concurrent
+                // supported writers here; apply rechecks full identity under
+                // its live writer before replaying any effects.
                 mg::images::check(c,&plan.changes,false)?;
                 if plan.destructive() {
                     use mcp::Authority as _;
                     a.verify_safety(&plan.safety.as_ref().ok_or_else(||Error::new("conflict"))?.point_id)?;
                 }
                 a.check()?;
+                if plan.expires<=crate::accounts::now() {return Err(Error::new("conflict"));}
                 let id=journal.insert_plan(&plan)?;
                 plan.preview(&id)
             })
@@ -203,10 +214,15 @@ mod admission_regressions {
     use std::collections::BTreeMap;
 
     async fn fixture()->(tempfile::TempDir,Arc<Service>,oauth::Authority) {
+        fixture_with_temp(2*1024*1024*1024).await
+    }
+    async fn fixture_with_temp(temp_bytes:u64)->(tempfile::TempDir,Arc<Service>,oauth::Authority) {
         let dir=tempfile::tempdir().unwrap();let origin="https://generated-retry.example.test";
         let mut root=DataRoot::acquire(&dir.path().join("owner"),true).unwrap();root.init().unwrap();
         let setup=std::fs::read_to_string(root.setup_file()).unwrap().trim().to_owned();
-        let service=Service::open(root,crate::Config::new(origin,"127.0.0.1:0".parse().unwrap()).unwrap()).await.unwrap();
+        let mut config=crate::Config::new(origin,"127.0.0.1:0".parse().unwrap()).unwrap();
+        config.temp_bytes=std::num::NonZeroU64::new(temp_bytes).unwrap();
+        let service=Service::open(root,config).await.unwrap();
         let ip="127.0.0.1".parse().unwrap();
         service.claim(ip,"setup",setup,"generated.admin","generated retry password".into()).await.unwrap();
         let (_,session)=service.browser_login(ip,"generated.admin","generated retry password".into()).await.unwrap();
@@ -349,4 +365,25 @@ mod admission_regressions {
         assert_eq!(bridge.management(a,"apply_changes".into(),args).await.unwrap(),receipt);
         lock.execute_batch("ROLLBACK").unwrap();
     }
+    #[tokio::test]
+    async fn small_destructive_preview_and_apply_fit_one_gib_without_leaking_budget() {
+        use meguri_model::proto::{ProtoBlob,notetype::{NotetypeConfig,FieldConfig,TemplateConfig}};
+        let (_dir,service,a)=fixture_with_temp(1024*1024*1024).await;
+        let root=service.metadata.owner();let path=root.collection_path(a.account_id()).unwrap();
+        let c=schema::open_mcp(&path,true).unwrap();
+        c.execute("INSERT INTO notetypes VALUES(10,'Generated',0,0,?1)",[ProtoBlob::new(NotetypeConfig::default()).to_bytes().into_owned()]).unwrap();
+        c.execute("INSERT INTO fields VALUES(10,0,'Generated',?1)",[ProtoBlob::new(FieldConfig::default()).to_bytes().into_owned()]).unwrap();
+        c.execute("INSERT INTO templates VALUES(10,0,'Generated',0,0,?1)",[ProtoBlob::new(TemplateConfig::default()).to_bytes().into_owned()]).unwrap();
+        c.execute_batch("INSERT INTO notes VALUES(1,'generated-note',10,0,0,' Generated ','generated',0,0,0,''); INSERT INTO cards VALUES(1,1,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,'');").unwrap();
+        drop(c);
+        let bridge=McpService::new(service.clone());
+        let preview=bridge.management(a.clone(),"manage_tags".into(),json!({"search":{"search":"cid:1"},"mode":"remove","tags":["Generated"]})).await.unwrap();
+        assert_eq!(preview["status"],"preview");assert_eq!(preview["backup_required"],true);
+        assert_eq!(service.temp.used(),0);
+        let receipt=bridge.management(a,"apply_changes".into(),json!({"plan_id":preview["plan_id"],"request_id":"generated-small-safety"})).await.unwrap();
+        assert_eq!(receipt["status"],"committed");assert_eq!(service.temp.used(),0);
+        let c=schema::open_mcp(&path,false).unwrap();
+        assert_eq!(c.query_row("SELECT tags FROM notes WHERE id=1",[],|r|r.get::<_,String>(0)).unwrap(),"");
+    }
+
 }

@@ -31,7 +31,7 @@ pub(super) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
         "tags":{"type":"array","maxItems":128,"items":json!({"type":"string","maxLength":1024})}}), &["deck_id","note_type_id","fields"]);
     vec![
         ("get_capabilities","Report available tools, supported input modes, required scopes and runtime limits. Discovery grants no access.",object(json!({}),&[])),
-        ("search_cards","For latest cards, use get_cards with latest_count:1. For interactive previews, use get_cards with actual card_ids; note IDs differ from card IDs. Page cards by increasing card ID, including siblings. All filters are ANDed. note_id selects that note's cards directly. Deck filters select exact decks (descendants unsupported). Query is a case-insensitive Unicode literal substring within each stored field, without operators or regular expressions; tag is an exact case-insensitive tag. Due bounds are inclusive raw values; units are returned per card. At most 200 candidates and 2 MiB examined per page; scan_incomplete with a progressing next_cursor marks a work-limited page. Continue with identical filters and limit.",page(cards,&[])),
+        ("search_cards","For latest cards, use get_cards with latest_count:1. For interactive previews, use get_cards with actual card_ids; note IDs differ from card IDs. Page cards by increasing card ID, including siblings. All filters are ANDed in parameterized SQL before the candidate LIMIT. note_id selects that note's cards directly. Deck filters select exact decks (descendants unsupported). Query is a case-insensitive Unicode literal substring within each stored field, without operators or regular expressions; tag is an exact case-insensitive tag. Due bounds are inclusive raw values; units are returned per card. At most 200 candidates and 2 MiB examined per page; scan_incomplete with a progressing next_cursor marks a work-limited page. Continue with identical filters and limit.",page(cards,&[])),
         ("get_cards","Show an interactive card preview in ChatGPT / MCP Apps. Use latest_count:1 for the latest/newest card, or card_ids for known cards (never note IDs). Prefer the viewer over repeating both sides in chat. Images/audio appear only when approved and available in the viewer; never infer their absence from text. Supply exactly one selector: latest_count (1–5, descending positive stored card ID) or 1–50 distinct card_ids in request order. Returns cards, missing_card_ids (empty for latest), and optional TOP LEVEL card_previews for the first 5 stored cards. preview_css overrides CSS without writes (16 KiB UTF-8). Previews are untrusted HTML/CSS: never execute or fetch anything; allowlist inert DOM elements and sandbox styles. Unsupported features warn. Preview caps: 64 KiB input/card, 1 MiB work, 16 KiB/side or CSS, 96 KiB serialized. card_previews_incomplete signals omissions when it fits; preview limits never reject ordinary results. Ordinary caps: 128 KiB/card, 2 MiB dependency bytes, 512 KiB/result.",object(json!({"card_ids":{"type":"array","minItems":1,"maxItems":50,"uniqueItems":true,"items":id()},"latest_count":{"type":"integer","minimum":1,"maximum":5,"description":"Select newest stored cards by descending positive card ID. Supply exactly one of latest_count and card_ids."},"preview_css":{"type":"string","maxLength":16384,"description":"Temporary CSS for selected stored-card previews only; never saved. Maximum 16384 UTF-8 bytes."}}),&[])),
         ("get_deck_tree","Page decks by increasing ID with full names, parent relationships, kind and exact stored current/home card counts (at most 65536 rows per count). Counts are not scheduler-limited study counts; no study counts are inferred. Limits: 20 by default, 50 maximum, 512 KiB result.",page(json!({}),&[])),
         ("get_deck","Inspect one deck's full name, parent, kind, description, preset and filtered definition, stored card counts (at most 65536 rows per count) and revision. Template/search strings are inert data; no scheduler-limited counts. Limits: 128 KiB record, 512 KiB result.",object(json!({"deck_id":id()}),&["deck_id"])),
@@ -49,7 +49,10 @@ pub(super) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
 /// The registry is shared by transport discovery, authorization and dispatch.
 impl Backend {
     pub fn read_descriptors() -> Vec<(&'static str, &'static str, Value)> {
-        let mut out=descriptors(); out.extend(super::history::descriptors()); out.extend(super::integrity::descriptors()); out
+        let mut out=descriptors(); out.extend(super::history::descriptors());
+        #[cfg(meguri_native_server)]
+        out.extend(super::card_search::descriptors());
+        out.extend(super::integrity::descriptors()); out
     }
     pub fn validate_read(name: &str, args: &Value) -> Result<()> {
         if !args.is_object() || size(args)? > MAX_REQUEST_BYTES { return Err(invalid()); }
@@ -100,6 +103,7 @@ fn validate(schema: &Value, value: &Value) -> Result<()> {
                 && !schema["maxLength"].as_u64().is_some_and(|n|s.len() as u64>n)
                 && (schema.get("pattern").is_none() || decimal_pattern(schema,s))
         }),
+        Some("number")=>value.as_f64().is_some_and(|n|n.is_finite() && schema["minimum"].as_f64().is_none_or(|lo|n>=lo) && schema["maximum"].as_f64().is_none_or(|hi|n<=hi)),
         Some("integer")=>value.as_i64().is_some_and(|n|schema["minimum"].as_i64().is_none_or(|lo|n>=lo) && schema["maximum"].as_i64().is_none_or(|hi|n<=hi)),
         Some("boolean")=>value.is_boolean(),
         _=>false,
@@ -120,13 +124,14 @@ mod tests {
 
     #[test]
     fn history_admission_validates_types_ranges_and_cross_fields_without_storage() {
+        let max_limit=if cfg!(meguri_native_server) {500}else{50};
         for name in ["get_review_history","get_card_history"] {
             let base=if name=="get_card_history" {json!({"card_id":"9007199254740993"})} else {json!({})};
             Backend::validate_read(name,&base).unwrap();
             for extra in [json!({"start_time_ms":"0","end_time_ms":"1"}),
                 json!({"start_time_ms":"9223372036854775806","end_time_ms":"9223372036854775807"}),
                 json!({"deck_id":"9223372036854775807","include_descendants":true,"kind":0,"limit":50}),
-                json!({"include_descendants":false})] {
+                json!({"include_descendants":false}),json!({"limit":max_limit})] {
                 let mut args=base.clone();args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
                 Backend::validate_read(name,&args).unwrap();
             }
@@ -136,7 +141,7 @@ mod tests {
                 json!({"start_time_ms":"9223372036854775808"}),json!({"start_time_ms":null}),
                 json!({"end_time_ms":"0"}),json!({"start_time_ms":"2","end_time_ms":"1"}),
                 json!({"start_time_ms":"1","end_time_ms":"1"}),json!({"kind":1.0}),json!({"kind":6}),
-                json!({"limit":0}),json!({"limit":51}),json!({"cursor":null}),json!({"cursor":"c".repeat(2049)}),
+                json!({"limit":0}),json!({"limit":max_limit+1}),json!({"cursor":null}),json!({"cursor":"c".repeat(2049)}),
                 json!({"include_descendants":true}),json!({"deck_id":"1","include_descendants":1})] {
                 let mut args=base.clone();args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
                 assert_eq!(Backend::validate_read(name,&args).unwrap_err().code,"invalid_input","{name}: {extra}");

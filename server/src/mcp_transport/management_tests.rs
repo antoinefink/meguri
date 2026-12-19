@@ -116,3 +116,36 @@ fn both_revisions_reject_invalid_history_before_dispatch_and_accept_epoch_start(
         assert!(!accepts_call(revision,"get_sync_status",json!({"days":1})));
     }
 }
+
+#[test]
+fn native_search_selectors_atomic_plans_and_filtered_modes_are_discoverable_and_parse_both_revisions() {
+    for revision in SUPPORTED_REVISIONS {
+        for (name,args) in [
+            ("search_cards_advanced",json!({"search":"deck:\"Generated Deck\" prop:r<0.8","numeric_fields":[{"field":"Frequency","operator":"<=","value":500}],"fields":["Frequency"],"numeric_sort_field":"Frequency","limit":1000})),
+            ("count_cards",json!({"search":"is:new","group_by":"state"})),
+            ("simulate_workload",json!({"search":"is:due","desired_retention":0.9,"new_per_day":20,"days":30,"backlog_spread_days":30})),
+            ("manage_tags",json!({"search":{"search":"tag:generated"},"mode":"apply","tags":["generated::selected"]})),
+            ("set_card_state",json!({"search":{"search":"is:new"},"state":"suspend"})),
+            ("move_cards",json!({"search":{"search":"is:due"},"deck_id":"2"})),
+            ("set_due_date",json!({"search":{"search":"prop:due<0"},"days":"1-30","spread":true})),
+            ("atomic_plan",json!({"actions":[{"action":"set_card_state","arguments":{"search":{"search":"is:new"},"state":"suspend"}}]})),
+            ("manage_filtered_deck",json!({"mode":"create","name":"Generated filtered","search":"is:due","limit":100,"order":6,"reschedule":true})),
+            ("manage_filtered_deck",json!({"mode":"rebuild","deck_id":"2"})),
+        ] {
+            assert!(descriptors::descriptors().iter().any(|d|d["name"]==name));
+            assert!(accepts_call(revision,name,args.clone()),"{name} {args}");
+            if crate::collection::mcp::management::known(name) {assert!(accepts_call(revision,"preview_changes",json!({"action":name,"arguments":args})));}
+        }
+        assert!(!accepts_call(revision,"set_card_state",json!({"search":{"search":"is:new"},"card_ids":["1"],"state":"suspend"})));
+        assert!(!accepts_call(revision,"atomic_plan",json!({"actions":[{"action":"apply_changes","arguments":{}}]})));
+        assert!(!accepts_call(revision,"atomic_plan",json!({"actions":[{"action":"atomic_plan","arguments":{"actions":[]}}]})));
+    }
+}
+#[test]
+fn measured_size_errors_send_numbers_and_units_without_collection_content() {
+    let failure=ToolFailure::MeasuredTooLarge {actual:17_000_001,limit:16_777_216,unit:"bytes"};
+    let value=failure.value();assert_eq!(value["error"]["code"],"result_too_large");
+    assert_eq!(value["error"]["actual"],17_000_001);assert_eq!(value["error"]["limit"],16_777_216);assert_eq!(value["error"]["unit"],"bytes");
+    let diagnostic=diagnostics::Diagnostic::new(diagnostics::Stage::Dispatch,diagnostics::Outcome::ToolError(failure)).record(crate::config::LogLevel::Debug,axum::http::StatusCode::OK,1).unwrap();
+    assert!(!diagnostic.contains("17000001"));assert!(!diagnostic.contains("16777216"));
+}

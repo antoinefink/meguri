@@ -260,12 +260,35 @@ fn release(c: &Connection, d: &Deck, include_home: bool, s: &Stamps, out: &mut E
     }
     Ok(())
 }
+/// Snapshot only bounded identities through the scheduling index before any
+/// release changes its keys. No OFFSET pagination over a mutating membership,
+/// and no ORDER BY id that could sort an arbitrarily large source deck.
+pub(super) fn filtered_member_ids(c: &Connection, id: i64) -> Result<Vec<i64>> {
+    let mut q = c.prepare("SELECT id FROM cards INDEXED BY ix_cards_sched WHERE did=?1 LIMIT ?2").map_err(sql_error)?;
+    let found = q.query_map(params![id,(MAX_FILTERED_CHANGES+1) as i64],|r|r.get(0)).map_err(sql_error)?
+        .collect::<rusqlite::Result<Vec<i64>>>().map_err(sql_error)?;
+    if found.len() > MAX_FILTERED_CHANGES { return Err(too_large()); }
+    Ok(found)
+}
+fn release_filtered(c: &Connection, d: &Deck, s: &Stamps, out: &mut Effects) -> Result<()> {
+    let ids = filtered_member_ids(c,d.id.0)?;
+    for id in ids {
+        let mut card = cards::load_work(c,id,out)?;
+        if card.leave_filtered(c,out)? {
+            out.filtered.as_mut().ok_or_else(unsupported)?.released += 1;
+            out.bound()?;
+        }
+        card.odue = 0;
+        cards::save(c,&card,s,false,out)?;
+    }
+    Ok(())
+}
 pub(super) fn empty(c: &Connection, a: Filtered, s: &Stamps, out: &mut Effects) -> Result<()> {
-    let _mode = a.mode;
-    let id = input::id(&a.deck_id)?;
+    let id = input::id(a.deck_id.as_deref().ok_or_else(invalid)?)?;
     let d = load(c,id,out)?;
     if !filtered(&d) { return Err(invalid()); }
-    release(c,&d,false,s,out)?;
+    out.filtered.as_mut().ok_or_else(unsupported)?.deck_id = Some(id);
+    release_filtered(c,&d,s,out)?;
     out.target("deck_id",id,!out.card_ids.is_empty());
     Ok(())
 }
@@ -313,5 +336,117 @@ pub(super) fn delete(c: &Connection, a: DeleteDecks, s: &Stamps, out: &mut Effec
         }
         out.target("deck_id",root,true);
     }
+    Ok(())
+}
+
+
+fn require_filtered_leaf(c: &Connection, name: &str) -> Result<()> {
+    let child: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM decks INDEXED BY idx_decks_name WHERE name>=?1 COLLATE unicase AND name<?2 COLLATE unicase)",
+        params![format!("{name}\u{1f}"),format!("{name} ")],|r|r.get(0)).map_err(sql_error)?;
+    if child { return Err(invalid()); }
+    Ok(())
+}
+
+pub(super) fn manage_filtered(c:&Connection,a:Filtered,now:i64,s:&Stamps,out:&mut Effects,runtime:&impl WriteRuntime)->Result<()> {
+    use meguri_model::proto::deck::{FilteredDeck,SearchTerm};
+    out.filtered = Some(FilteredEffects::default());
+    if matches!(a.mode,FilteredMode::Empty) {
+        if a.name.is_some() || a.search.is_some() || a.limit.is_some() || a.order.is_some() || a.reschedule.is_some() || a.allow_empty.is_some() {return Err(invalid());}
+        return empty(c,a,s,out);
+    }
+    let creating=matches!(a.mode,FilteredMode::Create);
+    if creating && (a.deck_id.is_some() || a.name.is_none() || a.search.is_none()) {return Err(invalid());}
+    if a.limit.is_some_and(|limit|limit==0 || limit>MAX_FILTERED_SELECTED as u32) {return Err(invalid());}
+    let editing=a.name.is_some() || a.search.is_some() || a.limit.is_some() || a.order.is_some() || a.reschedule.is_some();
+    let mut definition=FilteredDeck::default();definition.reschedule=true;definition.preview_again_secs=60;definition.preview_hard_secs=600;
+    let mut existing=if !creating {
+        let d=load(c,input::id(a.deck_id.as_deref().ok_or_else(invalid)?)?,out)?;
+        let DeckKind::Filtered(f)=&d.kind.kind else {return Err(invalid());};definition=f.clone();Some(d)
+    }else{None};
+    let original=existing.as_ref().map(|d|(d.name.clone(),d.kind.to_bytes().into_owned()));
+    if let Some(d)=&existing { require_filtered_leaf(c,&d.name)?; }
+    if let Some(name)=&a.name {
+        let normalized=normalize(name)?;
+        require_filtered_leaf(c,&normalized)?;
+        if find(c,&normalized)?.is_some_and(|id|existing.as_ref().is_none_or(|d|d.id.0!=id)) {return Err(invalid());}
+        // Renaming a filtered deck cannot have descendants by F1.
+        if let Some(d)=&mut existing {d.name=normalize_native_name(&ancestors(c,&normalized,now,s,out)?);}
+    }
+    if let Some(reschedule)=a.reschedule {definition.reschedule=reschedule;}
+    if creating || a.search.is_some() || a.limit.is_some() || a.order.is_some() {
+        if !creating && definition.search_terms.len()>1 {return Err(invalid());}
+        // Clone the stored term so editing known fields retains its unknowns.
+        let mut term=definition.search_terms.first().cloned().unwrap_or_else(||SearchTerm::new(String::new(),100,1));
+        if let Some(search)=&a.search {term.search=search.clone();}
+        if let Some(limit)=a.limit {term.limit=limit;}
+        if let Some(order)=a.order {term.order=order;}
+        definition.search_terms=vec![term];
+    }
+    if definition.search_terms.is_empty() || definition.search_terms.len()>2 || definition.search_terms.iter().any(|t|!(0..=10).contains(&t.order)) {return Err(invalid());}
+    let selected_limit=definition.search_terms.iter().map(|t|u64::from(t.limit)).sum::<u64>();
+    if selected_limit>MAX_FILTERED_SELECTED as u64 {return Err(Error::too_large(selected_limit,MAX_FILTERED_SELECTED as u64,"cards"));}
+    // Validate every term before releasing the first membership.
+    let timing=super::super::history::Timing::read(c,now.div_euclid(1000))?;
+    for term in definition.search_terms.iter().filter(|term|term.limit!=0) {super::super::card_search::compile(c,&json!({"search":term.search}),&timing)?;}
+    let mut d=if let Some(d)=existing {
+        release_filtered(c,&d,s,out)?;d
+    }else{
+        let name=normalize_native_name(&ancestors(c,&normalize(a.name.as_deref().ok_or_else(invalid)?)?,now,s,out)?);
+        let id=insert(c,&name,now,s,out)?;load(c,id,out)?
+    };
+    out.filtered.as_mut().ok_or_else(unsupported)?.deck_id = Some(d.id.0);
+    let mut position= -100_000i32;let mut selected=0usize;
+    let mut current_decks=std::collections::BTreeMap::new();
+    // Existing target members with damaged odid=0 are still ineligible.
+    current_decks.insert(d.id.0,true);
+    for term in definition.search_terms.iter().filter(|term|term.limit!=0) {
+        let mut p=super::super::card_search::compile(c,&json!({"search":term.search}),&timing)?;
+        p.sql=format!("({}) AND c.queue>=0 AND c.odid=0",p.sql);
+        let today=p.bind(i64::from(timing.today));let stamp=p.bind(timing.now);
+        let key=match term.order {
+            0=>"(SELECT max(r.id) FROM revlog r INDEXED BY ix_revlog_cid WHERE r.cid=c.id)".into(),
+            1=> {let salt=p.bind(runtime.guid_random_u64()? as i64);format!("mg_order_hash(c.id,{salt})")},
+            2=>"c.ivl".into(),3=>"c.ivl DESC".into(),4=>"c.lapses DESC".into(),
+            5=>"c.nid,c.ord".into(),7=>"c.nid DESC,c.ord".into(),
+            6=>format!("CASE WHEN c.due>1000000000 THEN c.due ELSE {stamp}+(c.due-{today})*86400 END,c.ord"),
+            8=>format!("mg_retrievability(c.data,c.due,c.ivl,{today},{stamp})"),
+            9=>format!("mg_retrievability(c.data,c.due,c.ivl,{today},{stamp}) DESC"),
+            10=>format!("mg_relative(c.data,c.due,c.ivl,{today},{stamp})"),
+            _=>return Err(invalid()),
+        };
+        // A filtered current deck must be excluded before taking the term's
+        // limit even when odid is damaged. Read bounded ordered candidates and
+        // validate each card and each distinct current deck with existing loaders.
+        let found=p.ids(c,0,MAX_FILTERED_WORK_ROWS+1,&format!("{key},mg_order_hash(c.id,c.mod),c.id"))?;
+        let mut gathered=0;
+        for id in found {
+            out.work(16)?;
+            let (current,kind,queue):(i64,i64,i64)=c.query_row("SELECT did,type,queue FROM cards WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(sql_error)?;
+            if current<=0 {return Err(unsupported());}
+            // A newly allocated target cannot be the home of an orphan card.
+            if creating && current==d.id.0 {return Err(unsupported());}
+            let is_filtered=if let Some(value)=current_decks.get(&current) {*value} else {
+                let home=optional_load(c,current,out)?.ok_or_else(unsupported)?;
+                let value=filtered(&home);current_decks.insert(current,value);value
+            };
+            if is_filtered {continue;}
+            // Gathering requires supported raw values before the legacy
+            // organization loader's narrowing casts can wrap damaged values.
+            if !(0..=3).contains(&kind) || !(-3..=4).contains(&queue) {return Err(unsupported());}
+            let mut card=cards::load_work(c,id,out)?;
+            if !card.filtered_eligible() {continue;}
+            out.filtered.as_mut().ok_or_else(unsupported)?.gathered+=1;
+            out.bound()?;
+            card.gather_filtered(d.id.0,position,definition.reschedule);
+            cards::save(c,&card,s,false,out)?;
+            position+=1;selected+=1;gathered+=1;
+            if gathered==term.limit {break;}
+        }
+    }
+    if selected==0 && (creating || editing) && !a.allow_empty.unwrap_or(false) {return Err(Error::new("no_matching_cards"));}
+    d.kind.kind=DeckKind::Filtered(definition);
+    let deck_changed=original.as_ref().is_none_or(|(name,kind)|d.name!=*name || d.kind.to_bytes().as_ref()!=kind.as_slice());
+    if deck_changed {save(c,&d,s,out)?;}
+    out.target("deck_id",d.id.0,deck_changed || !out.card_ids.is_empty());
     Ok(())
 }

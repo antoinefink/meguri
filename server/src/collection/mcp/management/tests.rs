@@ -867,3 +867,34 @@ fn registry_rejects_collisions_with_every_non_domain_management_tool() {
     let entries=vec![("generated_duplicate","Generated",object(json!({}),&[]));2];
     assert!(std::panic::catch_unwind(||reserve_names(&mut BTreeSet::new(),&entries)).is_err());
 }
+
+#[test]
+fn final_expiry_decision_precedes_promotion_and_is_not_repeated_after_it() {
+    struct Promotion<'a> {a:&'a AuthorityFixture,clock:Cell<i64>,calls:Cell<usize>}
+    impl Authority for Promotion<'_> {
+        type Guard=();fn context(&self)->&Context {self.a.context()}
+        fn admit(&self,write:bool)->Result<()> {self.a.admit(write)}
+        fn recheck(&self,g:&())->Result<()> {self.a.recheck(g)}
+        fn retain_safety(&self,_:&str)->Result<i64> {
+            self.calls.set(self.calls.get()+1);
+            let expiry=self.clock.get()+super::super::safety::RETENTION_SECONDS;
+            self.clock.set(1000); // Retention crosses the preview deadline.
+            Ok(expiry)
+        }
+    }
+    let f=Fixture::new();
+    for destructive in [false,true] {
+        let mut plan=f.plan(3);plan.expires=100;
+        if destructive {
+            plan.action="forget_cards".into();
+            plan.safety=Some(journal::SafetyPoint {point_id:"generated-point".into(),expires:200});
+        }
+        let a=Promotion {a:&f.a,clock:Cell::new(100),calls:Cell::new(0)};
+        assert_eq!(promote_safety(&mut plan,&a,||a.clock.get()).unwrap_err().code,"conflict");
+        assert_eq!(a.calls.get(),0);
+        plan.expires=101;
+        promote_safety(&mut plan,&a,||a.clock.get()).unwrap();
+        assert_eq!(a.calls.get(),usize::from(destructive));
+        if destructive {assert!(a.clock.get()>plan.expires);assert_eq!(plan.safety.unwrap().expires,100+super::super::safety::RETENTION_SECONDS);}
+    }
+}

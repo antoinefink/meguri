@@ -11,20 +11,24 @@ pub(crate) mod images;
 pub(crate) mod journal;
 pub(crate) mod startup;
 pub(crate) mod projection;
+mod tracking;
+pub(crate) mod targeted;
+mod selection;
 #[cfg(test)] mod tests;
+#[cfg(test)] mod targeted_tests;
 
 pub(crate) const DESTRUCTIVE_RECOVERY_QUALIFIED: bool = true;
 
 pub(crate) const PLAN_SECONDS: i64 = 600;
 pub(crate) const RETRY_SECONDS: i64 = 86_400;
-pub(crate) const MAX_SNAPSHOT_BYTES: u64 = 16 * 1024 * 1024;
-pub(crate) const MAX_CHANGES: usize = 2000;
-pub(crate) const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_SNAPSHOT_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_CHANGES: usize = 30_000;
+pub(crate) const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 
 type Descriptor = (&'static str, &'static str, Value);
 type Patterns = BTreeMap<String, Option<regex::Regex>>;
 #[derive(Clone, Copy)]
-enum Domain { Batch, Organization, Authoring, Manual }
+enum Domain { Batch, Organization, Authoring, Manual, Plan }
 struct Registry {
     domains: Vec<Descriptor>,
     routes: std::collections::BTreeMap<&'static str, Domain>,
@@ -50,12 +54,14 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
         reserve_names(&mut names, &entries);
         for (name, description, schema) in entries {
             if gated_name(name) {continue;}
-            if let Some(schema) = safe_schema(&schema) {
+            if let Some(schema) = safe_schema(&selection::schema(name,schema)) {
                 domains.push((name, description, schema));
                 routes.insert(name, domain);
             }
         }
     }
+    domains.push(("atomic_plan","Preview up to 16 ordered manage_tags, set_card_state, move_cards and set_due_date actions as one atomic journaled plan. Each action supports explicit targets or an exclusive search selector. All succeed together or roll back together. No nested plans or arbitrary tools.",selection::plan_schema()));
+    routes.insert("atomic_plan",Domain::Plan);
     let descriptors = build_descriptors(&domains);
     // Compile only server-owned schemas, once. This initializer never calls
     // admission or any helper that reads REGISTRY.
@@ -191,6 +197,9 @@ pub(crate) fn validate(name: &str, args: &Value) -> Result<()> {
         let domain = domain(args["action"].as_str().ok_or_else(invalid)?).ok_or_else(invalid)?;
         if !matches_schema_with_patterns(&domain.2,&args["arguments"],0,&REGISTRY.patterns) { return Err(invalid()); }
     }
+    if name=="atomic_plan" || (name=="preview_changes" && args["action"]=="atomic_plan") {
+        selection::validate_plan(if name=="preview_changes" {&args["arguments"]}else{args})?;
+    }
     Ok(())
 }
 // Generated tests may supply schemas absent from the fixed catalog. Compile
@@ -253,7 +262,9 @@ fn matches_schema_with_patterns(s: &Value, v: &Value, depth: usize, patterns: &P
 pub(crate) fn execute_domain(backend: &Backend, c: &Connection, ctx: &Context, name: &str, args: &Value, runtime: &impl WriteRuntime) -> Result<Value> {
     let schema=&domain(name).ok_or_else(invalid)?.2;
     if unsafe_mode(args) || !matches_schema_with_patterns(schema,args,0,&REGISTRY.patterns) {return Err(invalid());}
+    if let Some(result)=selection::execute(backend,c,ctx,name,args,runtime)? {return Ok(result);}
     match REGISTRY.routes.get(name).copied().ok_or_else(invalid)? {
+    Domain::Plan => Err(invalid()),
     Domain::Batch => {
         let mut result=super::batch::execute(backend,c,ctx,name,args,runtime)?;
         // Batch's changed count describes notes; registry writes are separate
@@ -308,23 +319,24 @@ pub(crate) fn dependencies(image:&images::Image)->Result<String> {
 /// Runs exclusively on the private staged snapshot. The exact executor and its
 /// captured runtime are reused under the live SQLite writer by apply().
 pub(crate) fn prepare(backend:&Backend,c:&mut Connection,binding:journal::Binding,action:String,arguments:Value,undo:Option<Vec<images::Change>>,runtime:&impl WriteRuntime)->Result<journal::Plan> {
-    let work=WorkBudget::install(c)?;
+    let work=WorkBudget::for_action(c,&action,&arguments)?;
     prepare_using(backend,work.0,binding,action,arguments,undo,runtime,|b,c,ctx,name,args,r|execute_domain(b,c,ctx,name,args,r))
 }
 fn prepare_using<R:WriteRuntime>(backend:&Backend,c:&Connection,binding:journal::Binding,action:String,arguments:Value,undo:Option<Vec<images::Change>>,runtime:&R,execute:impl FnOnce(&Backend,&Connection,&Context,&str,&Value,&Recording<'_,R>)->Result<Value>)->Result<journal::Plan> {
-    let before=images::capture(c)?;
+    let before=images::metadata(c)?;
     let dependencies=dependencies(&before)?;
+    let tracking=tracking::Tracking::install(c)?;
     let before_revision=expected_revision(backend,c,&binding.context)?;
     let runtime=Recording::new(runtime)?;
     c.execute_batch("BEGIN IMMEDIATE").map_err(sql_error)?;
     let result=(|| {
+        tracking.isolate(c)?;
         let result=if let Some(changes)=&undo {images::compensate(c,changes,runtime.now_millis()?)}
             else {execute(backend,c,&binding.context,&action,&arguments,&runtime)}?;
         validate_result(&result)?;
-        let after=images::capture(c)?;
-        let changes=images::diff(&before,&after)?;
+        let changes=tracking.changes(c)?;
         images::outgoing(c,&changes)?;
-        if !changes.is_empty() && (destructive_name(&action) || (action=="manage_tags" && arguments["mode"]=="remove")
+        if !changes.is_empty() && (targeted::mandatory_backup(&action,&arguments) || destructive_name(&action) || (action=="manage_tags" && arguments["mode"]=="remove")
             || changes.iter().any(|ch|ch.after.is_none())) {
             images::recoverable_size(c)?;
         }
@@ -333,8 +345,12 @@ fn prepare_using<R:WriteRuntime>(backend:&Backend,c:&Connection,binding:journal:
         if !changes.is_empty() && post_revision==before_revision {return Err(unsupported());}
         Ok((result,changes,post_revision))
     })();
+    let result=result.map_err(|e|tracking.error(c,e));
+    // Disable our triggers before rollback restores uploaded schema programs.
+    tracking.deactivate(c)?;
     // Roll back even a failed executor; never use its snapshot again on error.
     c.execute_batch("ROLLBACK").map_err(sql_error)?;
+    tracking.remove(c)?;
     let (result,changes,post_revision)=result?;
     let expires=crate::accounts::now()+PLAN_SECONDS;
     let plan=journal::Plan {binding,action,arguments,expected_revision:before_revision,post_revision,tape:runtime.finish(),changes,result,expires,dependencies,undo,safety:None};
@@ -432,7 +448,12 @@ impl Backend {
             let guard=a.admit(true)?;
             let mut connection=super::super::schema::open_mcp(path,true)?;
             setup(&mut connection)?;
-            let work=WorkBudget::install(&mut connection)?;
+            let work={
+                // This copy selects the allowance only. Read the authoritative
+                // plan again under the writer after reconciling prior intents.
+                let hint=journal.plan(b,id)?;
+                WorkBudget::for_action(&mut connection,&hint.action,&hint.arguments)?
+            };
             let mut tx=work.0.transaction_with_behavior(TransactionBehavior::Immediate).map_err(sql_error)?;
             let c=&*tx;
             let version:i64=c.query_row("SELECT ver FROM col WHERE id=1",[],|r|r.get(0)).map_err(sql_error)?;
@@ -442,6 +463,8 @@ impl Backend {
             if plan.binding!=*b || plan.expires<=crate::accounts::now() || !safe_changes(&plan.changes) {return Err(conflict());}
             if expected_revision(self,c,&b.context)?!=plan.expected_revision {return Err(conflict());}
             projection::check_plan(c,&plan)?;
+            targeted::check_plan(c,&plan)?;
+            if plan.dependencies.len()==43 && dependencies(&images::metadata(c)?)?!=plan.dependencies {return Err(conflict());}
             images::check(c,&plan.changes,false)?;
             // Receipt replay above never requires a live or retained point.
             // Verify recovery before preparing an intent or executing effects.
@@ -461,12 +484,7 @@ impl Backend {
             a.recheck(&guard)?;
             // Promotion and reclamation serialize in the safety DB. No journal
             // intent or collection commit may precede durable full retention.
-            if plan.destructive() {
-                let safety=plan.safety.as_mut().ok_or_else(conflict)?;
-                let required=crate::accounts::now().checked_add(super::safety::RETENTION_SECONDS).ok_or_else(conflict)?;
-                safety.expires=a.retain_safety(&safety.point_id)?;
-                if safety.expires<required {return Err(conflict());}
-            }
+            promote_safety(&mut plan,a,crate::accounts::now)?;
             // Validate execution and live authority before making an intent
             // durable. Only receipt serialization and COMMIT remain afterwards.
             // A no-op has no distinguishable commit image; keep it terminal-only.
@@ -513,6 +531,21 @@ impl Backend {
         }
     }
 }
+// Expiry is decided after replay and live authority, immediately before any
+// durable promotion. Crossing the deadline during retention does not abandon a
+// promoted recovery point or turn an admitted apply into an expired refusal.
+fn promote_safety(plan:&mut journal::Plan,a:&impl Authority,now:impl FnOnce()->i64)->Result<()> {
+    let stamp=now();
+    if plan.expires<=stamp {return Err(conflict());}
+    if plan.destructive() {
+        let safety=plan.safety.as_mut().ok_or_else(conflict)?;
+        let required=stamp.checked_add(super::safety::RETENTION_SECONDS).ok_or_else(conflict)?;
+        safety.expires=a.retain_safety(&safety.point_id)?;
+        if safety.expires<required {return Err(conflict());}
+    }
+    Ok(())
+}
+
 pub(crate) fn reconcile(backend:&Backend,c:&Connection,journal:&journal::Journal,op:&mut journal::Operation)->Result<()> {
     if op.status!="prepared" {return Ok(());}
     // Historical prepared no-ops cannot prove whether final authority passed.
@@ -598,10 +631,14 @@ pub(crate) fn uncertain_error(mut e:Error)->Error {
 // their explicit target list. Drop restores the ordinary point-operation path.
 struct WorkBudget<'a>(&'a mut Connection);
 impl<'a> WorkBudget<'a> {
-    fn install(c:&'a mut Connection)->Result<Self> {
+    fn install(c:&'a mut Connection)->Result<Self> {Self::bounded(c,20_000,5)}
+    fn for_action(c:&'a mut Connection,action:&str,args:&Value)->Result<Self> {
+        if targeted::eligible(action,args) {Self::bounded(c,300_000,12)}else{Self::install(c)}
+    }
+    fn bounded(c:&'a mut Connection,max_ticks:u32,seconds:u64)->Result<Self> {
         let start=std::time::Instant::now();let mut ticks=0u32;
         c.progress_handler(1000,Some(move || {
-            ticks+=1;ticks>20_000 || start.elapsed()>std::time::Duration::from_secs(5)
+            ticks+=1;ticks>max_ticks || start.elapsed()>std::time::Duration::from_secs(seconds)
         })).map_err(sql_error)?;Ok(Self(c))
     }
 }

@@ -19,6 +19,17 @@ const MAX_TARGETS: usize = 100;
 const MAX_AFFECTED: usize = 1000;
 const MAX_WORK_BYTES: usize = 2 * 1024 * 1024;
 const MAX_NAME: usize = 1024;
+// Filtered membership has its own budget; ordinary organization actions retain
+// their existing caps. A disjoint 5000 -> 5000 rebuild uses 10,000 changes.
+const MAX_FILTERED_SELECTED: usize = 5000;
+const MAX_FILTERED_CHANGES: usize = 10_000;
+const MAX_FILTERED_DECKS: usize = 11; // target plus at most ten new ancestors
+const MAX_FILTERED_WORK_ROWS: usize = 50_000;
+const MAX_FILTERED_WORK_BYTES: usize = 32 * 1024 * 1024;
+const FILTERED_SAMPLE: usize = 32;
+// Leave room for journal::Plan's preview fields (and the apply receipt) around
+// effects, including revision/plan handles and optional recovery metadata.
+const FILTERED_ENVELOPE_BYTES: usize = 4096;
 
 struct Stamps { usn: i32, seconds: i64, now: i64 }
 impl Stamps {
@@ -94,10 +105,19 @@ struct Forget {
 enum ChoiceContext { None, Browser, Reviewer }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Filtered { deck_id: String, mode: EmptyMode }
+struct Filtered {
+    mode: FilteredMode,
+    #[serde(default, deserialize_with="non_null")] deck_id: Option<String>,
+    #[serde(default, deserialize_with="non_null")] name: Option<String>,
+    #[serde(default, deserialize_with="non_null")] search: Option<String>,
+    #[serde(default, deserialize_with="non_null")] limit: Option<u32>,
+    #[serde(default, deserialize_with="non_null")] order: Option<i32>,
+    #[serde(default, deserialize_with="non_null")] reschedule: Option<bool>,
+    #[serde(default, deserialize_with="non_null")] allow_empty: Option<bool>,
+}
 #[derive(Deserialize)]
 #[serde(rename_all="snake_case")]
-enum EmptyMode { Empty }
+enum FilteredMode { Empty, Create, Rebuild }
 
 fn schema(properties: Value, required: &[&str]) -> Value {
     json!({"type":"object", "properties":properties,"required":required,"additionalProperties":false})
@@ -106,16 +126,29 @@ pub(super) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
     let id = json!({"type":"string","pattern":"^[0-9]{1,19}$","description":"Positive decimal signed-64-bit collection ID."});
     let many = json!({"type":"array","items":id,"minItems":1,"maxItems":MAX_TARGETS,"uniqueItems":true});
     let name = json!({"type":"string","maxLength":MAX_NAME});
+    let mut filtered_schema=schema(json!({"deck_id":id,"mode":{"type":"string","enum":["empty","create","rebuild"]},"name":name,"search":{"type":"string","maxLength":4096},"limit":{"type":"integer","minimum":1,"maximum":MAX_FILTERED_SELECTED},"order":{"type":"integer","minimum":0,"maximum":10},"reschedule":{"type":"boolean"},"allow_empty":{"type":"boolean"}}), &["mode"]);
+    let mut branches = Vec::new();
+    for (mode, required) in [("empty",vec!["mode","deck_id"]),("create",vec!["mode","name","search"]),("rebuild",vec!["mode","deck_id"])] {
+        let mut properties = filtered_schema["properties"].clone();
+        properties.as_object_mut().unwrap().retain(|key,_| match mode {
+            "empty" => matches!(key.as_str(),"mode"|"deck_id"),
+            "create" => key != "deck_id",
+            _ => true,
+        });
+        properties["mode"] = json!({"type":"string","const":mode});
+        branches.push(schema(properties,&required));
+    }
+    filtered_schema["oneOf"] = json!(branches);
     vec![
         ("create_deck", "Create a normal deck and missing ancestors, or return the existing deck. At most 1000 affected objects; returns IDs, exact counts, losses and readback. Uses management preview/apply and frozen collection revision.", schema(json!({"name":name}), &["name"])),
         ("update_deck", "Rename a deck and descendants or edit a normal deck description. Preserve unknown data. At most 1000 affected objects; returns IDs, exact counts, losses and readback. Requires management preview/apply.", schema(json!({"deck_id":id,"name":name,"description":{"type":"string","maxLength":65536},"markdown_description":{"type":"boolean"}}), &["deck_id"])),
         ("move_decks", "Reparent distinct decks in input order; omit target_deck_id for top level. Filtered parents are forbidden. At most 100 targets and 1000 affected objects; returns IDs, exact counts, losses and readback. Requires management preview/apply.", schema(json!({"deck_ids":many,"target_deck_id":id}), &["deck_ids"])),
         ("delete_decks", "Delete deck subtrees, their cards and notes left without cards; filtered cards return home and deck 1 is reset. Review history is retained. Destructive: requires management preview/apply and its safety point. At most 100 targets and 1000 affected objects; returns exact losses and readback.", schema(json!({"deck_ids":many}), &["deck_ids"])),
-        ("move_cards", "Move distinct cards to a normal deck, return filtered cards home, remap learning steps and clear prior memory parameters. Moves requiring FSRS history recomputation are unavailable. At most 100 targets; returns IDs, exact counts, losses and readback. Requires management preview/apply.", schema(json!({"card_ids":many,"deck_id":id}), &["card_ids","deck_id"])),
+        ("move_cards", "Move distinct cards to a normal deck, return filtered cards home, remap learning steps and preserve stability, difficulty, last review, retention, decay and opaque card data. At most 100 targets; returns IDs, exact counts, losses and readback. Requires management preview/apply.", schema(json!({"card_ids":many,"deck_id":id}), &["card_ids","deck_id"])),
         ("set_card_flags", "Set the low three flag bits (0 clears), preserving other bits and modification time. At most 100 distinct cards; returns IDs, exact counts, losses and readback. Requires management preview/apply.", schema(json!({"card_ids":many,"flag":{"type":"integer","minimum":0,"maximum":7}}), &["card_ids","flag"])),
         ("set_card_state", "Suspend, bury, unsuspend or unbury distinct cards, preserving unrelated scheduling and siblings. Restoring a negative queue uses card type and due. At most 100 cards; returns IDs, exact counts, losses and readback. Requires management preview/apply.", schema(json!({"card_ids":many,"state":{"type":"string","enum":["suspend","unsuspend","bury","unbury"]}}), &["card_ids","state"])),
         ("forget_cards", "Reset distinct cards to new, with original-position and repetition-count choices. Leaves filtered decks and adds a reset history marker per card. Destructive scheduling change: requires management preview/apply. At most 100 cards; returns IDs, exact counts, losses and readback.", schema(json!({"card_ids":many,"restore_position":{"type":"boolean"},"reset_counts":{"type":"boolean"},"context":{"type":"string","enum":["none","browser","reviewer"]}}), &["card_ids","restore_position","reset_counts"])),
-        ("manage_filtered_deck", "Empty an existing filtered deck, returning its cards home and preserving its definition. Only mode empty is supported. At most 1000 affected objects; returns IDs, exact counts, losses and readback. Requires management preview/apply.", schema(json!({"deck_id":id,"mode":{"type":"string","enum":["empty"]}}), &["deck_id","mode"])),
+        ("manage_filtered_deck", "Create-and-build, rebuild or empty a native filtered deck. Create requires name and search; limit defaults to 100 (maximum 5000 across terms), order to random (1), reschedule to true. Rebuild requires deck_id and may override definition. Empty accepts only deck_id and mode and keeps the saved definition. Supported orders 0–10 follow filtered-study F2; no suspended/buried cards or cards in another filtered deck. Rebuild releases existing members before gathering. No-match create/definition update refuses and rolls back unless allow_empty:true; a standalone rebuild can empty. Preserves schedules, opaque memory and review history; stamps all membership changes. At most 10000 released plus gathered cards and 11 changed decks. Large results contain bounded samples, exact counts and SHA-256 identity digests. Native management preview/apply only.", filtered_schema),
     ]
 }
 
@@ -152,13 +185,16 @@ pub(super) fn execute(_backend: &Backend, c: &Connection, _ctx: &Context, name: 
         Action::Flags(a) => cards::flags(c,a,&stamps,&mut out)?,
         Action::State(a) => cards::state(c,a,&stamps,&mut out)?,
         Action::Forget(a) => cards::forget(c,a,now,&stamps,&mut out)?,
-        Action::Filtered(a) => decks::empty(c,a,&stamps,&mut out)?,
+        Action::Filtered(a) => decks::manage_filtered(c,a,now,&stamps,&mut out,runtime)?,
     }
     let value = out.result(c)?;
     Backend::result_json(&value)?;
     if out.effective() { stamps.save(c)?; }
     Ok(value)
 }
+
+#[derive(Default)]
+struct FilteredEffects { released: usize, gathered: usize, deck_id: Option<i64> }
 
 #[derive(Default)]
 struct Effects {
@@ -170,15 +206,24 @@ struct Effects {
     reset_cards: BTreeSet<i64>, memory_cleared: BTreeSet<i64>,
     repetitions_lost: u64, lapses_lost: u64,
     examined: usize, bytes: usize,
+    filtered: Option<FilteredEffects>,
+    release_decks: std::collections::BTreeMap<i64, cards::ReleaseDeckKind>,
 }
 impl Effects {
     fn work(&mut self, bytes: usize) -> Result<()> {
         self.examined += 1;
         self.bytes = self.bytes.checked_add(bytes).ok_or_else(too_large)?;
-        if self.examined > 10 * MAX_AFFECTED || self.bytes > MAX_WORK_BYTES { return Err(too_large()); }
+        let (rows, bytes) = if self.filtered.is_some() {(MAX_FILTERED_WORK_ROWS, MAX_FILTERED_WORK_BYTES)} else {(10*MAX_AFFECTED, MAX_WORK_BYTES)};
+        if self.examined>rows {return Err(Error::too_large(self.examined as u64,rows as u64,"rows"));}
+        if self.bytes>bytes {return Err(Error::too_large(self.bytes as u64,bytes as u64,"bytes"));}
         Ok(())
     }
     fn bound(&self) -> Result<()> {
+        if let Some(f) = &self.filtered {
+            if f.released + f.gathered > MAX_FILTERED_CHANGES || self.card_ids.len() > MAX_FILTERED_CHANGES
+                || self.deck_ids.len() > MAX_FILTERED_DECKS { return Err(too_large()); }
+            return Ok(());
+        }
         if self.deck_ids.len() + self.card_ids.len() + self.note_ids.len() + self.config_keys.len() + self.revlog_ids.len() > MAX_AFFECTED { return Err(too_large()); }
         Ok(())
     }
@@ -189,7 +234,8 @@ impl Effects {
         if changed { self.changed += 1; } else { self.unchanged += 1; }
         self.targets.push(json!({(kind):id.to_string(),"changed":changed}));
     }
-    fn result(&self, c: &Connection) -> Result<Value> {
+    fn result(&self, c: &Connection) -> Result<Value> { self.result_mode(c,false) }
+    fn result_mode(&self, c: &Connection, force_sample: bool) -> Result<Value> {
         self.bound()?;
         let mut deck_ids = self.deck_ids.clone();
         let mut card_ids = self.card_ids.clone();
@@ -211,17 +257,61 @@ impl Effects {
             decks.push(value);
         }
         let mut cards = Vec::new();
-        for id in card_ids.difference(&self.deleted_cards) {
-            let value = cards::load(c,*id)?.readback();
-            bytes += super::size(&value)?;
-            if bytes > super::MAX_RESULT_BYTES { return Err(too_large()); }
-            cards.push(value);
+        let result_limit = if self.filtered.is_some() {super::MAX_RESULT_BYTES-FILTERED_ENVELOPE_BYTES} else {super::MAX_RESULT_BYTES};
+        let mut sampled = self.filtered.is_some() && (force_sample || card_ids.len() > MAX_AFFECTED);
+        if !sampled {
+            for id in card_ids.difference(&self.deleted_cards) {
+                let value = cards::load(c,*id)?.readback();
+                bytes += super::size(&value)?;
+                if self.filtered.is_some() && bytes > result_limit {
+                    sampled = true;
+                    break;
+                }
+                if bytes > super::MAX_RESULT_BYTES { return Err(too_large()); }
+                cards.push(value);
+            }
+        }
+        if sampled {
+            cards.clear();
+            let mut sample_bytes = 0;
+            for id in card_ids.iter().take(FILTERED_SAMPLE) {
+                let value = cards::load(c,*id)?.readback();
+                sample_bytes += super::size(&value)?;
+                if sample_bytes > super::MAX_RESULT_BYTES/4 { break; }
+                cards.push(value);
+            }
         }
         let strings = |ids: &BTreeSet<i64>| ids.iter().map(i64::to_string).collect::<Vec<_>>();
-        Ok(json!({"changed":self.changed,"unchanged":self.unchanged,"results":self.targets,
-            "affected":{"deck_ids":strings(&self.deck_ids),"card_ids":strings(&self.card_ids),"note_ids":strings(&self.note_ids),"config_keys":self.config_keys,"revlog_ids":self.revlog_ids.iter().map(i64::to_string).collect::<Vec<_>>()},
+        let affected_cards = if sampled {self.card_ids.iter().take(FILTERED_SAMPLE).copied().collect()} else {self.card_ids.clone()};
+        let mut result = json!({"changed":self.changed,"unchanged":self.unchanged,"results":self.targets,
+            "affected":{"deck_ids":strings(&self.deck_ids),"card_ids":strings(&affected_cards),"note_ids":strings(&self.note_ids),"config_keys":self.config_keys,"revlog_ids":self.revlog_ids.iter().map(i64::to_string).collect::<Vec<_>>()},
             "counts":{"decks_created":self.created_decks.len(),"decks_updated":self.deck_ids.len()-self.created_decks.len()-self.deleted_decks.len(),"decks_deleted":self.deleted_decks.len(),"cards_updated":self.card_ids.len()-self.deleted_cards.len(),"cards_deleted":self.deleted_cards.len(),"notes_deleted":self.deleted_notes.len(),"config_deleted":self.deleted_config,"config_updated":self.config_keys.len()-self.deleted_config,"review_logs_added":self.revlog_ids.len()},
             "losses":{"decks":self.deleted_decks.len(),"cards":self.deleted_cards.len(),"notes":self.deleted_notes.len(),"review_history":0,"scheduling_reset_card_ids":strings(&self.reset_cards),"memory_cleared_card_ids":strings(&self.memory_cleared),"repetitions":self.repetitions_lost,"lapses":self.lapses_lost},
-            "readback":{"decks":decks,"cards":cards,"deleted_deck_ids":strings(&self.deleted_decks),"deleted_card_ids":strings(&self.deleted_cards),"deleted_note_ids":strings(&self.deleted_notes)}}))
+            "readback":{"decks":decks,"cards":cards,"deleted_deck_ids":strings(&self.deleted_decks),"deleted_card_ids":strings(&self.deleted_cards),"deleted_note_ids":strings(&self.deleted_notes)}});
+        if let Some(f) = &self.filtered {
+            let members = decks::filtered_member_ids(c,f.deck_id.ok_or_else(unsupported)?)?;
+            let members = members.into_iter().collect::<BTreeSet<_>>();
+            result["filtered"] = json!({"released":f.released,"gathered":f.gathered,
+                "membership_count":members.len(),"membership_sha256":identity_digest(&members),
+                "affected_card_count":self.card_ids.len(),"affected_cards_sha256":identity_digest(&self.card_ids),
+                "sampled":sampled,"card_sample_limit":FILTERED_SAMPLE});
+        }
+        // Preserve complete small readbacks only when the outer journal
+        // preview and receipt will also fit the public result budget.
+        if self.filtered.is_some() && !sampled && super::size(&result)? > result_limit {
+            return self.result_mode(c,true);
+        }
+        Ok(result)
     }
+}
+
+// Identity only, independent of sample size and card payload: domain separator,
+// u64 little-endian count, then ascending signed-i64 little-endian card IDs.
+fn identity_digest(ids: &BTreeSet<i64>) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(b"meguri.filtered.card-identities.v1\0");
+    hash.update((ids.len() as u64).to_le_bytes());
+    for id in ids { hash.update(id.to_le_bytes()); }
+    hash.finalize().iter().map(|b|format!("{b:02x}")).collect()
 }
