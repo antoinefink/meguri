@@ -837,10 +837,11 @@ public final class DeckOptionsPageModel {
     /// O17.3's save, after committing the field being edited (O15.3). On
     /// success the page closes with `.saved`.
     public func save() {
+        guard !changedElsewhere else { return }
         // Errors are checked after the commits below are validated (in the
         // task): a correction just committed must not meet its old error.
         commitAll()
-        guard phase == .editing, !addingPreset, !selectingPreset, !namingPreset, !changedElsewhere, hasChanges,
+        guard phase == .editing, !addingPreset, !selectingPreset, !namingPreset, hasChanges,
               let session, let owner, owner.generation == generation, owner.deckOptionsAllowed else { return }
         phase = .saving; saveFailure = nil; saveCancelled = false; leftWhileSaving = false
         let current = revision, expected = generation
@@ -876,6 +877,7 @@ public final class DeckOptionsPageModel {
                 switch error as? BridgeError {
                 case .deckOptionsInvalid(let raw)?: showRefusal(raw)
                 case .stale?: changedElsewhere = true
+                case .notFound(table: .deckConfig, key: _)?: changedElsewhere = true; draftOutOfStep = true
                 case .notFound?: reload(); saveFailure = .failed
                 case .staleGeneration?: end(.ended)
                 case .cancelled?: break

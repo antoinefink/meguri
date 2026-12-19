@@ -353,6 +353,42 @@ import Testing
         #expect(first.calls == calls && first.savedPresets == nil && first.savedDeckValues == nil)
     }
 
+    @Test(arguments: ["1", "2"])
+    func aPresetRemovedBeforeSaveKeepsTheDraftWithReloadOnly(key: String) async throws {
+        let (owner, core) = await makeOwner()
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        let first = try #require(core.session)
+        model.setValue(.newPerDay, 31); await model.waitForCompletion()
+        let presets = model.presets, text = model.fieldText
+        core.saveResult = .failure(.notFound(table: .deckConfig, key: key))
+        model.save(); await model.waitForCompletion()
+        #expect(core.opens == 1 && core.session === first && model.phase == .editing)
+        #expect(model.changedElsewhere && model.draftOutOfStep && model.hasChanges && !model.canSave)
+        #expect(model.saveFailure == nil && model.saveBlocker == nil && model.outcome == nil && model.canReload)
+        #expect(model.presets == presets && model.selectedPreset == 1 && model.fieldText == text)
+        #expect(first.calls == ["set newPerDay 1 31.0", "save"] && first.savedPresets == nil)
+        model.keepDraftOverChange(); await model.waitForCompletion()
+        #expect(core.opens == 1 && model.changedElsewhere && model.draftOutOfStep && model.presets == presets)
+        model.reload(); await model.waitForCompletion()
+        #expect(core.opens == 2 && !model.changedElsewhere && !model.draftOutOfStep && !model.hasChanges)
+    }
+
+    @Test func aGuardedSaveLeavesConflictedPendingTextUncommitted() async throws {
+        let (owner, core) = await makeOwner()
+        let model = owner.deckOptions
+        model.open(deckID: 1); await model.waitForCompletion()
+        let first = try #require(core.session)
+        model.fieldText[.newPerDay] = "31"
+        model.fieldText[.learnSteps] = "2m   1h"
+        model.changesCommitted(Self.changes(decks: [1]), generation: 11)
+        let presets = model.presets, text = model.fieldText, calls = first.calls
+        model.save(); await model.waitForCompletion()
+        #expect(core.opens == 1 && core.session === first && first.calls == calls && first.savedPresets == nil)
+        #expect(model.phase == .editing && model.changedElsewhere && !model.draftOutOfStep && model.hasChanges && !model.canSave)
+        #expect(model.presets == presets && model.fieldText == text && model.value(.newPerDay) == 20)
+    }
+
     @Test(arguments: [BridgeError.notFound(table: .decks, key: "1"),
                       .staleGeneration(planned: 11, current: 12), .busy(runningOperation: "sync"), .cancelled])
     func otherSaveRefusalsKeepTheirOwnBehavior(refusal: BridgeError) async throws {
