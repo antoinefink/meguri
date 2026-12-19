@@ -1263,7 +1263,7 @@ PUBLIC_ARTIFACTS = {
         'ec6b73e380d5d8534b76613f23168cb36d3ef6b5a1b3287d773d5171ff000233',
     # Complete-content PUBLIC review: mcp-automatic-media, 2026-11-23.
     'server/src/mcp_transport/descriptors.rs':
-        'a6c6ef0534bcba32c5e31f816204de7db2713a2151b49810961d39aa770f8664',
+        'f5435ee89361aed5b8b4515b5bfacde7a99c4d8c02c7304e771595a7d66227dc',
     'server/tests/mcp_oauth.rs':
         '2e5edff86ec07f53ee559af1a4228369bfbec17d2cefb63ab9ccca9a37c9f13c',
     'server/src/mcp_service/transport.rs':
@@ -1439,7 +1439,7 @@ PUBLIC_ARTIFACTS = {
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     # Complete-content PUBLIC review: docs/process/review-log/2026-12/10/backup-storage-20261210.md.
     'server/README.md':
-        'ff435e497731bbc453e7e9948e6134653ceac9be19539fe2c44c7018c5b3b3b3',
+        'de4b9c5d81d30b9513b86c2f25588c5e8b5120402b3fdac84854f03e573723cd',
     'server/compose.yaml':
         '03737d36cd35810513c04e39a193b707e14228ca997e116ca93557c09e7a0d9b',
     'server/tools/package-context.py':
@@ -1658,8 +1658,10 @@ PUBLIC_ARTIFACTS = {
         "973aceeaa5f91b6fb8ee0ba59518d7b9fffcd0b8c8226c7e07021245f62e905d",
     "server/src/mcp_service/management_tests.rs":
         "2e70969023b47fca1c874688b37afb447df819678bc1d66680943ca8d200a8cf",
+    "server/src/collection/mcp/tests/read_group.rs":
+        "570d96c9d4bcd0a9a771a79bcf1ec51b59372dc79b758358bc3290e8517c1532",
     "server/src/collection/mcp/read_registry.rs":
-        "b15a777a9982b72f97b4b08e6a99525bcfb1d5d8ca8fcb9c2677f9b8a3e324d0",
+        "d92c75f059d32dac71d0dcd14750ce82e114c2f90bc1930a2884b48956fd752b",
     "server/src/collection/mcp/management/journal_tests.rs":
         "cd22e15f652c1c91407abaa3083eaf1dfb98efd81c1acbbb372e5f1a73ed881b",
     "server/src/collection/mcp/integrity.rs":

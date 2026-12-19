@@ -14,6 +14,131 @@ fn preview_type(f:&Fixture,kind:i32,css:&str) {
 }
 
 #[test]
+fn latest_cards_use_descending_stored_ids_and_the_same_previews_and_css() {
+    let f=Fixture::new();
+    for i in 1..=7 {f.create(&format!("Generated {i}"),vec![],i*1000).unwrap();}
+    // Older notes can have newer cards; IDs also exceed JSON's exact range.
+    f.db.execute("UPDATE cards SET id=9007199254740993 WHERE nid=1000",[]).unwrap();
+    f.db.execute("UPDATE cards SET id=9007199254740994 WHERE nid=2000",[]).unwrap();
+    f.db.execute("UPDATE cards SET id=9999 WHERE nid=3000",[]).unwrap();
+    f.db.execute("UPDATE notes SET flds=?1 WHERE id=2000",
+        ["<img src=\"generated.png\">\u{1f}[sound:generated.mp3]\u{1f}"]).unwrap();
+    preview_template(&f,0,"{{Front}}","{{FrontSide}}|{{Back}}");
+    preview_type(&f,0,".card { color: teal; }");
+    let ids=["9007199254740994","9007199254740993","9999","7000","6000"];
+    let stamp=f.stamp();let note=f.exact("2000");
+    for count in 1..=5 {
+        let selected=&ids[..count];
+        let latest=call(&f,"get_cards",json!({"latest_count":count})).unwrap();
+        let explicit=call(&f,"get_cards",json!({"card_ids":selected})).unwrap();
+        assert_eq!(latest,explicit);
+        let returned:Vec<_>=latest["cards"].as_array().unwrap().iter().map(|card|card["card_id"].as_str().unwrap()).collect();
+        assert_eq!(returned,selected);assert_eq!(latest["missing_card_ids"],json!([]));
+        assert_eq!(latest["card_previews"].as_array().unwrap().len(),count);
+        assert_eq!(latest["card_previews"][0]["front"],"<img src=\"generated.png\">");
+        assert_eq!(latest["card_previews"][0]["back"],"<img src=\"generated.png\">|[sound:generated.mp3]");
+        assert_eq!(latest["card_previews"][0]["css"],".card { color: teal; }");
+        for css in ["",".card { font-size: 19px; }"] {
+            let styled=call(&f,"get_cards",json!({"latest_count":count,"preview_css":css})).unwrap();
+            assert_eq!(styled,call(&f,"get_cards",json!({"card_ids":selected,"preview_css":css})).unwrap());
+            assert_eq!(styled["cards"],latest["cards"]);
+            for preview in styled["card_previews"].as_array().unwrap() {assert_eq!(preview["css"],css);}
+        }
+    }
+    assert_eq!(f.stamp(),stamp);assert_eq!(f.exact("2000"),note);
+}
+
+#[test]
+fn latest_cards_allow_empty_and_short_collections_and_ignore_nonpositive_ids() {
+    let f=Fixture::new();
+    for args in [json!({"latest_count":1}),json!({"latest_count":5,"preview_css":""})] {
+        let empty=call(&f,"get_cards",args).unwrap();
+        assert_eq!(empty,json!({"cards":[],"missing_card_ids":[],"card_previews":[]}));
+    }
+    f.create("Generated",vec![],1000).unwrap();
+    f.db.execute("INSERT INTO cards SELECT 0,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data FROM cards WHERE id=1000",[]).unwrap();
+    f.db.execute("INSERT INTO cards SELECT -1,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data FROM cards WHERE id=1000",[]).unwrap();
+    assert_eq!(call(&f,"get_cards",json!({"latest_count":5})).unwrap(),
+        call(&f,"get_cards",json!({"card_ids":["1000"]})).unwrap());
+    f.db.execute("DELETE FROM cards WHERE id>0",[]).unwrap();
+    assert_eq!(call(&f,"get_cards",json!({"latest_count":5})).unwrap(),
+        json!({"cards":[],"missing_card_ids":[],"card_previews":[]}));
+}
+
+#[test]
+fn get_cards_selectors_are_exclusive_and_strict_before_authority_admission() {
+    let f=Fixture::new();
+    for count in 1..=5 {
+        Backend::validate_read("get_cards",&json!({"latest_count":count,"preview_css":"é".repeat(8192)})).unwrap();
+    }
+    for args in [json!({}),json!({"preview_css":""}),json!({"latest_count":1,"card_ids":["1"]}),
+        json!({"latest_count":1,"card_ids":null}),json!({"latest_count":0}),json!({"latest_count":-1}),
+        json!({"latest_count":6}),json!({"latest_count":1.0}),json!({"latest_count":"1"}),
+        json!({"latest_count":null}),json!({"latest_count":true}),json!({"latest_count":[]}),
+        json!({"latest_count":{}}),json!({"latest_count":18446744073709551615u64}),
+        json!({"latest_count":1,"preview_css":null}),json!({"latest_count":1,"preview_css":"é".repeat(8193)}),
+        json!({"latest_count":1,"note_id":"1"}),json!({"card_ids":["1"],"latest_count":null})] {
+        assert_eq!(Backend::validate_read("get_cards",&args).unwrap_err().code,"invalid_input");
+        assert_eq!(call(&f,"get_cards",args).unwrap_err().code,"invalid_input");
+    }
+    assert_eq!(f.access.admissions.get(),0);
+    assert!(Backend::parse_read(br#"{"latest_count":1,"latest_count":2}"#).is_err());
+    let (_,_,schema)=Backend::read_descriptors().into_iter().find(|(name,_,_)|*name=="get_cards").unwrap();
+    assert_eq!(schema["type"],"object");assert_eq!(schema["required"],json!([]));
+    for key in ["oneOf","anyOf","allOf","not"] {assert!(schema.get(key).is_none());}
+}
+
+#[test]
+fn note_card_lookup_skips_older_unrelated_cards_and_pages_filtered_siblings() {
+    let f=Fixture::deck_search();
+    // More than two global candidate pages precede this note's distinct card ID.
+    f.db.execute("UPDATE cards SET id=8000 WHERE nid=2000",[]).unwrap();
+    assert!(f.db.query_row("SELECT count(*) FROM cards WHERE id<8000 AND nid<>2000",[],|r|r.get::<_,i64>(0)).unwrap()>400);
+    let found=call(&f,"search_cards",json!({"note_id":"2000"})).unwrap();
+    assert_eq!(found["cards"].as_array().unwrap().len(),1);assert_eq!(found["cards"][0]["card_id"],"8000");
+    assert_eq!(found["cards"][0]["note_id"],"2000");assert!(found["next_cursor"].is_null());
+    assert!(found.get("scan_incomplete").is_none());
+    let preview=call(&f,"get_cards",json!({"card_ids":[found["cards"][0]["card_id"]]})).unwrap();
+    assert_eq!(preview["cards"],found["cards"]);assert_eq!(preview["card_previews"][0]["card_id"],"8000");
+    f.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(8001) UNION ALL SELECT id+1 FROM n WHERE id<8004)
+        INSERT INTO cards SELECT n.id,c.nid,c.did,c.ord,c.mod,c.usn,c.type,c.queue,c.due,c.ivl,c.factor,c.reps,c.lapses,c.left,c.odue,c.odid,c.flags,c.data FROM n CROSS JOIN cards c WHERE c.id=8000").unwrap();
+    f.db.execute("UPDATE cards SET flags=5,type=2,queue=2,due=125,ivl=7,lapses=2 WHERE nid=2000",[]).unwrap();
+    f.db.execute("UPDATE cards SET flags=0 WHERE id=8001",[]).unwrap();
+    f.db.execute("UPDATE cards SET due=126 WHERE id=8003",[]).unwrap();
+    let args=json!({"note_id":"2000","home_deck_id":"2","current_deck_id":"3","note_type_id":"10",
+        "template_ordinal":0,"query":"[a.b]","tag":"chosen","state":"review","flag":5,
+        "due_min":125,"due_max":125,"interval_min":7,"interval_max":7,"lapses_min":2,"lapses_max":2,"limit":2});
+    let first=call(&f,"search_cards",args.clone()).unwrap();
+    let ids:Vec<_>=first["cards"].as_array().unwrap().iter().map(|card|card["card_id"].clone()).collect();
+    assert_eq!(ids,vec![json!("8000"),json!("8002")]);assert!(first.get("scan_incomplete").is_none());
+    let mut next=args.clone();next["cursor"]=first["next_cursor"].clone();assert!(next["cursor"].is_string());
+    let second=call(&f,"search_cards",next.clone()).unwrap();
+    assert_eq!(second["cards"].as_array().unwrap().len(),1);assert_eq!(second["cards"][0]["card_id"],"8004");
+    assert!(second["next_cursor"].is_null());assert!(second.get("scan_incomplete").is_none());
+    for (key,value) in [("note_id",json!("2001")),("flag",json!(4)),("limit",json!(1))] {
+        let mut changed=next.clone();changed[key]=value;
+        assert_eq!(call(&f,"search_cards",changed).unwrap_err().code,"invalid_input");
+    }
+    for (key,value) in [("query",json!("absent")),("tag",json!("ChosenExtra")),("note_type_id",json!("99")),("note_id",json!("99999"))] {
+        let mut absent=args.clone();absent[key]=value;
+        let empty=call(&f,"search_cards",absent).unwrap();
+        assert_eq!(empty["cards"],json!([]));assert!(empty["next_cursor"].is_null());assert!(empty.get("scan_incomplete").is_none());
+    }
+}
+
+#[test]
+fn note_card_lookup_keeps_candidate_budget_and_progressing_empty_pages() {
+    let f=Fixture::new();f.create("Generated",vec![],1000).unwrap();
+    f.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(1001) UNION ALL SELECT id+1 FROM n WHERE id<1201)
+        INSERT INTO cards SELECT n.id,c.nid,c.did,c.ord,c.mod,c.usn,c.type,c.queue,c.due,c.ivl,c.factor,c.reps,c.lapses,c.left,c.odue,c.odid,CASE WHEN n.id=1201 THEN 7 ELSE 0 END,c.data FROM n CROSS JOIN cards c WHERE c.id=1000").unwrap();
+    let first=call(&f,"search_cards",json!({"note_id":"1000","flag":7,"limit":1})).unwrap();
+    assert_eq!(first["cards"],json!([]));assert_eq!(first["scan_incomplete"],true);assert!(first["next_cursor"].is_string());
+    let second=call(&f,"search_cards",json!({"note_id":"1000","flag":7,"limit":1,"cursor":first["next_cursor"]})).unwrap();
+    assert_eq!(second["cards"].as_array().unwrap().len(),1);assert_eq!(second["cards"][0]["card_id"],"1201");
+    assert!(second["next_cursor"].is_null());assert!(second.get("scan_incomplete").is_none());
+}
+
+#[test]
 fn stored_previews_are_top_level_ordered_and_css_override_never_writes() {
     let f=Fixture::new();let created=f.create("<b>Question</b>",vec!["Topic".into()],1000).unwrap();
     f.edit(&created.note_id,&created.revision,&[("Reverse","yes")]).unwrap();
@@ -183,6 +308,7 @@ fn preview_reads_keep_the_original_guard_through_the_final_authority_check() {
     }
     let f=Fixture::new();f.create("Question",vec![],1000).unwrap();
     for (name,args) in [("get_cards",json!({"card_ids":["1000"]})),
+        ("get_cards",json!({"latest_count":1})),
         ("validate_notes",json!({"notes":[{"note_type_id":"10","deck_id":"1","fields":{"Front":"Draft"}}]}))] {
         let access=ReadAccess {inner:Access::new(),held:Rc::new(std::cell::Cell::new(false))};
         assert_eq!(f.backend.read_tool(&f.path,&access,name,args).unwrap_err().code,"permission_denied");
