@@ -146,9 +146,11 @@ impl Backend {
             values.insert(key.clone(),json!({"value":value,"source":source,"preset_id":effective.map(|n|n.to_string())}));
         }
         for (key,override_value) in [("new_per_day",n.new_limit.map(|n|json!(n))),("reviews_per_day",n.review_limit.map(|n|json!(n))),
-            ("desired_retention",n.desired_retention.map(|n|json!(n)))] {
+            ("desired_retention",n.desired_retention.map(retention_value).transpose()?)] {
             if let Some(value)=override_value {values.insert(key.into(),json!({"value":value,"source":"deck","deck_id":id.to_string()}));}
         }
+        // Preserve the option lookup API (including fallback preset 1).
+        // Scheduling has a separate missing-preset fallback under V1.
         let mut scheduling_values=values.clone();
         if missing {
             let (defaults,_)=preset_values(&meguri_model::proto::deck_config::DeckConfigMessage::builtin_defaults())?;
@@ -190,6 +192,13 @@ impl Backend {
             "revision":self.revision(ctx,&state.finalize().into())?});checked_record(&value)?;Ok(value)
     }
 }
+// Formatting at f32 precision avoids widening the binary approximation to
+// f64 while retaining every significant digit needed to recover the stored f32.
+fn retention_value(value:f32)->Result<Value> {
+    if !value.is_finite() {return Err(unsupported());}
+    value.to_string().parse::<f64>().map(|n|json!(n)).map_err(|_|unsupported())
+}
+
 fn preset_values(raw:&meguri_model::proto::deck_config::DeckConfigMessage)->Result<(Value,Value)> {
         let p=raw.for_use();
         if p.learn_steps.iter().chain(&p.relearn_steps).chain(&p.easy_days_percentages)
@@ -206,11 +215,15 @@ fn preset_values(raw:&meguri_model::proto::deck_config::DeckConfigMessage)->Resu
             bury_new,bury_reviews,bury_interday_learning,new_mix,interday_learning_mix,new_card_sort_order,review_order,
             new_card_gather_priority,new_per_day_minimum,question_action,desired_retention,stop_timer_on_answer,historical_retention,
             seconds_to_show_question,seconds_to_show_answer,answer_action,wait_for_audio,param_search,ignore_revlogs_before_date);
+        settings["desired_retention"]=retention_value(p.desired_retention)?;
+        settings["historical_retention"]=retention_value(p.historical_retention)?;
         // Enum read behavior is 0 for an unknown stored code (V4).
         for (field,max) in [("new_card_insert_order",1),("leech_action",1),("new_mix",2),("interday_learning_mix",2),
             ("new_card_sort_order",4),("review_order",12),("new_card_gather_priority",5),("question_action",1),("answer_action",4)] {
             if !settings[field].as_i64().is_some_and(|n|(0..=max).contains(&n)) {settings[field]=json!(0);sources.insert(field.into(),json!("default"));}
         }
+        // V6 storage slots are opaque lists: a slot may contain any compatible
+        // length (17/19/21), and inspection must also preserve invalid lengths.
         settings["fsrs_params_4"]=json!(p.fsrs_params_4());settings["fsrs_params_5"]=json!(p.fsrs_params_5());settings["fsrs_params_6"]=json!(p.fsrs_params_6());
         settings["later_fsrs_parameters_present"]=json!(p.has_later_fsrs_parameters());
         Ok((settings,Value::Object(sources)))
@@ -239,4 +252,22 @@ fn preset_usage(c:&Connection,work:&mut Work)->Result<BTreeMap<i64,i64>> {
         work.charge(usize::try_from(r.get::<_,i64>(1).map_err(sql_error)?).map_err(|_|too_large())?)?;
         if let Some(deck)=read::deck(c,r.get(0).map_err(sql_error)?)? {if let DeckKind::Normal(n)=&deck.kind.kind {*usage.entry(n.config_id).or_insert(0)+=1;}}
     }Ok(usage)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retention_values_preserve_decimal_precision_and_float_representation() {
+        assert_eq!(retention_value(0.9).unwrap(),json!(0.9));
+        for value in [0.0,1.0,-0.0,10.0,f32::MAX,f32::MIN_POSITIVE] {
+            let result=retention_value(value).unwrap();
+            assert!(result.is_f64());
+            assert_eq!(result.to_string().parse::<f32>().unwrap().to_bits(),value.to_bits());
+        }
+        for value in [f32::NAN,f32::INFINITY,f32::NEG_INFINITY] {
+            assert!(retention_value(value).is_err());
+        }
+    }
 }

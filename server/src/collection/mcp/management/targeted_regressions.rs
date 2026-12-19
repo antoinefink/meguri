@@ -298,3 +298,41 @@ fn negated_history_write_selector_keeps_sibling_truth_in_the_projection() {
     assert_eq!(f.c.query_row("SELECT queue FROM cards WHERE id=1",[],|r|r.get::<_,i64>(0)).unwrap(),-1);
     assert_eq!(f.c.query_row("SELECT queue FROM cards WHERE id=2",[],|r|r.get::<_,i64>(0)).unwrap(),0);
 }
+
+#[test]
+fn synced_offset_due_preview_shares_clock_and_rejects_changed_inputs() {
+    for key in ["localOffset","lastUnburied"] {
+        let mut f=Fixture::new(1);
+        f.c.execute("INSERT OR REPLACE INTO config VALUES('localOffset',0,0,?1)",[b"-120".as_slice()]).unwrap();
+        let timing=super::super::super::history::Timing::read(&f.c,NOW/1000).unwrap();
+        let plan=f.preview("set_due_date",json!({"search":{"search":"is:new"},"days":"1"}));
+        assert_eq!(plan.result["day"]["today"],timing.today);
+        assert_eq!(plan.result["day"]["next_day_at"],timing.next);
+        assert_eq!(plan.result["day"]["basis"],"synced_local_offset");
+        assert_eq!(plan.result["day"]["utc_offset_seconds"],7200);
+        super::check_plan(&f.c,&plan).unwrap();
+        f.c.execute("INSERT OR REPLACE INTO config VALUES(?1,0,0,?2)",rusqlite::params![key,b"1".as_slice()]).unwrap();
+        let changes=f.c.total_changes();
+        assert_eq!(super::check_plan(&f.c,&plan).unwrap_err().code,"conflict");
+        assert_eq!(f.c.total_changes(),changes);
+    }
+}
+
+#[test]
+fn existing_manual_bury_without_marker_stays_inactive_until_next_local_day() {
+    let mut f=Fixture::new(1);
+    f.c.execute("INSERT OR REPLACE INTO config VALUES('localOffset',0,0,?1)",[b"-60".as_slice()]).unwrap();
+    f.c.execute("UPDATE cards SET type=2,queue=2,due=0",[]).unwrap();
+    f.c.execute("DELETE FROM config WHERE key='lastUnburied'",[]).unwrap();
+    let plan=f.preview("set_card_state",json!({"card_ids":["1"],"state":"bury"}));
+    f.commit(&plan,"generated-bury-clock");
+    let changes=f.c.total_changes();
+    let today=super::super::super::history::Timing::read(&f.c,NOW/1000).unwrap();
+    let later=super::super::super::history::Timing::read(&f.c,NOW/1000+86400).unwrap();
+    for (t,ids) in [(&today,vec![]),(&later,vec![1])] {
+        let p=super::super::super::card_search::compile(&f.c,&json!({"search":"is:due"}),t).unwrap();
+        assert_eq!(p.ids(&f.c,0,10,"c.id").unwrap(),ids);
+    }
+    assert_eq!(f.c.total_changes(),changes);
+    assert_eq!(f.c.query_row("SELECT queue FROM cards WHERE id=1",[],|r|r.get::<_,i64>(0)).unwrap(),-3);
+}

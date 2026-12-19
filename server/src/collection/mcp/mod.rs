@@ -199,7 +199,8 @@ impl Backend {
             let (ticks, millis) = if matches!(name,
                 "get_review_history" | "get_card_history" | "get_collection_stats"
                 | "get_study_activity" | "get_due_forecast" | "search_cards"
-                | "search_cards_advanced" | "count_cards" | "simulate_workload") {
+                | "search_cards_advanced" | "count_cards" | "simulate_workload"
+                | "check_collection" | "find_duplicates") {
                 (300_000, history::WORK_MILLIS)
             } else { (ticks, millis) };
             #[cfg(not(meguri_native_server))]

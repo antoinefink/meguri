@@ -86,14 +86,14 @@ fn native_transaction_budget_expands_only_the_named_collection_reads() {
     let backend=backend();let access=ReadAccess::new();
     for name in ["get_review_history","get_card_history","get_collection_stats","get_study_activity",
         "get_due_forecast","search_cards","search_cards_advanced","count_cards","simulate_workload",
-        "get_sync_status","get_cards","check_collection"] {
+        "check_collection","find_duplicates","get_sync_status","get_cards","list_decks_and_note_types"] {
         // Recursive generation exceeds the ordinary 2M-instruction allowance
         // without relying on machine speed or a wall-clock timeout.
         let result=backend.transaction_inner(file.path(),&access,false,false,Some(name),|c,_| {
             c.query_row("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<180000)
                 SELECT sum(i) FROM n",[],|r|r.get::<_,i64>(0)).map_err(sql_error)
         },None);
-        if matches!(name,"get_sync_status"|"get_cards"|"check_collection") {
+        if matches!(name,"get_sync_status"|"get_cards"|"list_decks_and_note_types") {
             assert_eq!(result.unwrap_err().code,"result_too_large","{name}");
         } else {
             assert_eq!(result.unwrap(),16_200_090_000,"{name}");

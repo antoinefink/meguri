@@ -15,7 +15,8 @@ fn operation_metadata(receipt:Value)->Result<Value> {
     let mut metadata=serde_json::Map::new();
     let receipt=receipt.as_object().ok_or_else(||Error::new("storage_unavailable"))?;
     for key in ["operation_id","status","committed","action","created_at","retry_until",
-        "expected_revision","undo_supported","undo_expires_at","backup_retained","recovery","backup_recovery_required"] {
+        "expected_revision","undo_supported","undo_expires_at","backup_retained","recovery","backup_recovery_required",
+        "safety_capture_required","backup_required","recovery_source"] {
         if let Some(value)=receipt.get(key) {metadata.insert(key.into(),value.clone());}
     }
     metadata.insert("effects_omitted".into(),json!(true));
@@ -271,6 +272,10 @@ mod admission_regressions {
             let metadata=operation_metadata(receipt).unwrap();
             assert_eq!(metadata["status"],status);assert_eq!(metadata["committed"],committed);
             assert_eq!(metadata["operation_id"],full["operation_id"]);
+            for key in ["undo_supported","undo_expires_at","backup_retained","recovery",
+                "backup_recovery_required","safety_capture_required","backup_required","recovery_source"] {
+                assert_eq!(metadata[key],full[key]);
+            }
         }
         let id=journal.insert_plan(&plan).unwrap();
         let small=journal.complete_noop(&binding,&id,"generated-small-list",plan).unwrap().receipt().unwrap();drop(journal);

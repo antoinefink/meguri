@@ -158,7 +158,8 @@ impl Compiler<'_> {
             "is"=>match value {
                 "due"=> {
                     let day=self.p.bind(i64::from(self.timing.today));let now=self.p.bind(self.timing.now.saturating_add(i64::from(self.learn_ahead)));
-                    Ok(format!("((c.queue IN (2,3) AND c.due<={day}) OR (c.queue IN (1,4) AND c.due<={now}))"))
+                    let queue=self.timing.effective_queue_sql();
+                    Ok(format!("(({queue} IN (2,3) AND c.due<={day}) OR ({queue} IN (1,4) AND c.due<={now}))"))
                 },
                 "learn"=>Ok("c.type IN (1,3)".into()),"new"=>Ok("c.type=0".into()),"review"=>Ok("c.type IN (2,3)".into()),
                 "suspended"=>Ok("c.queue=-1".into()),"buried"=>Ok("c.queue IN (-2,-3)".into()),"buried-sibling"=>Ok("c.queue=-2".into()),"buried-manually"=>Ok("c.queue=-3".into()),_=>Err(invalid()),
@@ -174,7 +175,8 @@ impl Compiler<'_> {
                         let day=self.p.bind(i64::from((self.timing.today as i32).wrapping_add(n)));
                         let next=self.p.bind(self.timing.next);let operand=self.p.bind(i64::from(n));
                         let due=home_due_sql();
-                        format!("((c.queue IN (2,3) AND {due}{op}{day}) OR (c.queue IN (1,4) AND (({due}-{next})/86400){op}{operand}))")
+                        let queue=self.timing.effective_queue_sql();
+                        format!("(({queue} IN (2,3) AND {due}{op}{day}) OR ({queue} IN (1,4) AND (({due}-{next})/86400){op}{operand}))")
                     }
                     "s"|"d"|"r"=> {
                         let mut n=number.parse::<f32>().map_err(|_|invalid())?;if property=="d" {n=n*9.0+1.0;}
@@ -283,16 +285,19 @@ pub(crate) fn descriptors()->Vec<(&'static str,&'static str,Value)> {
     for (key,schema) in [("days",json!({"type":"integer","minimum":1,"maximum":366,"default":30})),("desired_retention",json!({"type":"number","minimum":0.7,"maximum":0.99})),("new_per_day",json!({"type":"integer","minimum":0,"maximum":10000})),("backlog_spread_days",json!({"type":"integer","minimum":1,"maximum":366,"default":1}))] {workload["properties"][key]=schema;}
     workload["required"]=json!(["search","desired_retention","new_per_day"]);
     vec![
-        ("search_cards_advanced","Native server-side Anki expression search: AND/OR, parentheses, negation, deck: (descendants, quoted names), tag:, note:, nid:, cid:, is:new/learn/review/due/suspended/buried, flag:, prop:due/ivl/reps/lapses/s/d/r comparisons and field wildcard matches. Unsupported reserved predicates reject invalid_input. Numeric fields require a complete finite numeric field value; missing/non-numeric values never match. Compact cards include IDs, deck, state, due units, interval, lapses, FSRS memory/retrievability and requested named fields. ID order, or numeric field sort with ID tie-break, missing last. Pages 200 default, 1000 maximum; exact evaluation bounded to 50000 matches, 128 MiB input, 512 KiB result and native instruction/time budget. Cursors bind filters, collection revision and a frozen observation instant.",page),
-        ("count_cards","Native exact matching-card counts grouped by home deck, state or tag using search_cards_advanced syntax and numeric_fields. A multi-tag card contributes to each stored direct tag. No incomplete totals: oversized work refuses. At most 50000 matches and 4096 groups.",count),
-        ("simulate_workload","Native deterministic per-day workload estimate for the same search. Inputs desired_retention (0.70–0.99), new_per_day, days (1–366), backlog_spread_days. Labels assumptions: current stability/decay, successful recall without memory growth, no lapses, no study limits/burying, new cards introduced as one event without predicted learning repetitions. FSRS intervals use retention and current stability; missing memory uses stored interval. UTC collection rollover and queue-specific due units; suspended/buried excluded. This is a scenario estimate, not fitted FSRS training or a promise of future workload. Bounded to 50000 cards and 2 million simulated events.",workload),
+        ("search_cards_advanced","Native server-side Anki expression search: AND/OR, parentheses, negation, deck: (descendants, quoted names), tag:, note:, nid:, cid:, is:new/learn/review/due/suspended/buried, flag:, prop:due/ivl/reps/lapses/s/d/r comparisons and field wildcard matches. Unsupported reserved predicates reject invalid_input. Numeric fields require a complete finite numeric field value; missing/non-numeric values never match. Compact cards include IDs, deck, state, due units, interval, lapses, FSRS memory/retrievability and requested named fields. ID order, or numeric field sort with ID tie-break, missing last. Pages 200 default, 1000 maximum; exact evaluation bounded to 50000 matches, 128 MiB input, 512 KiB result and native instruction/time budget. Cursors bind filters, collection revision, effective timing keys and a frozen observation instant. Clock uses fixed synced localOffset (minutes west), UTC fallback, no DST/travel prediction. is:due and prop:due use read-only D7 effective queues with current-day manual mtime protection; buried predicates, state, queue and state groups inspect stored queues, so a card can match is:buried and is:due. Compact effective_queue and burial_policy disclose the difference.",page),
+        ("count_cards","Native exact matching-card counts grouped by home deck, state or tag using search_cards_advanced syntax and numeric_fields. Due predicates use effective queues; state groups use stored queues (a due match can be grouped as buried). A multi-tag card contributes to each stored direct tag. No incomplete totals: oversized work refuses. At most 50000 matches and 4096 groups.",count),
+        ("simulate_workload","Native deterministic per-day workload estimate for the same search. Inputs desired_retention (0.70–0.99), new_per_day, days (1–366), backlog_spread_days. Labels assumptions: current stability/decay, successful recall without memory growth, no lapses, no study limits/burying, new cards introduced as one event without predicted learning repetitions. FSRS intervals use retention and current stability; missing memory uses stored interval. Fixed synced localOffset rollover (UTC fallback; no DST/travel prediction) and queue-specific due units; suspended and remaining effective burials excluded, D7-expired burials restored in memory with current-day manual mtime protection. This is a scenario estimate, not fitted FSRS training or a promise of future workload. Bounded to 50000 cards and 2 million simulated events.",workload),
     ]
 }
 fn now()->i64 {time::OffsetDateTime::now_utc().unix_timestamp()}
 fn observe(c:&Connection,ctx:&Context,args:&Value,backend:&Backend,name:&str)->Result<(super::super::history::Timing,String,usize)> {
     let revision=super::super::management::expected_revision(backend,c,ctx)?;
     let mut shape=args.clone();shape.as_object_mut().ok_or_else(invalid)?.remove("cursor");
-    let shape=tokens::shape(&(shape,revision))?;
+    // Timing keys can change without col.mod/usn/scm. Bind their effective
+    // inputs too, then recompute at the cursor's original observation instant.
+    let current=super::super::history::Timing::read(c,now())?;
+    let shape=tokens::shape(&(shape,revision,current.inputs()))?;
     let cursor=backend.page(args["cursor"].as_str(),ctx,name,&shape)?;
     let (observed,offset)=cursor.map_or((now(),0),|p|(p.after/65536,(p.after%65536) as usize));
     if observed>now()+1 || observed<now()-600 {return Err(Error::new("conflict"));}
@@ -324,7 +329,7 @@ pub(crate) fn query(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args:&
             bytes+=n+1;cards.push(value);
         }
         let next=offset+cards.len();
-        Ok(json!({"cards":cards,"matching_count":ids.len(),"collection_revision":super::super::management::expected_revision(backend,c,ctx)?,"day_boundary":timing.value(),
+        Ok(json!({"cards":cards,"matching_count":ids.len(),"collection_revision":super::super::management::expected_revision(backend,c,ctx)?,"day_boundary":timing.value(),"burial_policy":timing.burial_value(),"state_basis":"stored",
             "next_cursor":if next<ids.len() {Some(backend.page_token(ctx,name,&shape,0,timing.now*65536+next as i64)?)} else {None}}))
     } else {
         let mut result=simulate(c,&ids,args,&timing)?;
@@ -381,13 +386,13 @@ fn counts(backend:&Backend,c:&Connection,ctx:&Context,args:&Value,p:&Predicate,t
     }
     if total>MAX_MATCHES as u64 {return Err(Error::too_large(total,MAX_MATCHES as u64,"rows"));}
     Ok(json!({"matching_count":total,"group_by":group,"groups":groups,
-        "collection_revision":super::super::management::expected_revision(backend,c,ctx)?,"day_boundary":timing.value()}))
+        "collection_revision":super::super::management::expected_revision(backend,c,ctx)?,"day_boundary":timing.value(),"burial_policy":timing.burial_value(),"state_basis":"stored"}))
 }
 // A single bounded projection serves compact output and simulation. Neither
 // path reads tags, and field text is selected only when explicitly requested.
 struct CardRow {
     nid:i64,did:i64,odid:i64,kind:i64,queue:i64,due:i64,odue:i64,
-    ivl:u32,lapses:u32,mid:i64,memory:Fields,fields:Option<String>,
+    ivl:u32,lapses:u32,mid:i64,memory:Fields,fields:Option<String>,modified:Option<i64>,
 }
 impl CardRow {
     fn home_due(&self)->i64 {if self.odid!=0 || self.odue!=0 {self.odue}else{self.due}}
@@ -417,7 +422,7 @@ fn read_card(c:&Connection,id:i64,want_fields:bool,work:&mut usize)->Result<Card
     let bytes=format!("coalesce(octet_length(c.data),0)+{fields}");
     let field_text=if want_fields {format!("CASE WHEN ({bytes})<={MAX_OBJECT_BYTES} THEN n.flds END")}else{"NULL".into()};
     let sql=format!("SELECT c.nid,c.did,c.odid,c.type,c.queue,{CURRENT_DUE},{ORIGINAL_DUE},{INTERVAL},c.lapses,
-        CASE WHEN ({bytes})<={MAX_OBJECT_BYTES} THEN c.data END,nt.id,{field_text},({bytes})
+        CASE WHEN ({bytes})<={MAX_OBJECT_BYTES} THEN c.data END,nt.id,{field_text},({bytes}),CASE WHEN typeof(c.mod)='integer' THEN c.mod END
         {FROM} LEFT JOIN notetypes nt ON nt.id=n.mid WHERE c.id=?1");
     let mut q=c.prepare(&sql).map_err(sql_error)?;
     let mut rows=q.query([id]).map_err(sql_error)?;let r=rows.next().map_err(sql_error)?.ok_or_else(unsupported)?;
@@ -434,7 +439,7 @@ fn read_card(c:&Connection,id:i64,want_fields:bool,work:&mut usize)->Result<Card
     let ivl=u32::try_from(num(7)?).map_err(|_|unsupported())?;let lapses=u32::try_from(num(8)?).map_err(|_|unsupported())?;
     let data:String=r.get(9).map_err(sql_error)?;let memory=Fields::parse(&data);
     if memory.stability.is_some_and(|s|!s.is_finite()) || memory.difficulty.is_some_and(|d|!d.is_finite()) {return Err(unsupported());}
-    Ok(CardRow {nid,did,odid,kind,queue,due:num(5)?,odue:num(6)?,ivl,lapses,mid,memory,
+    Ok(CardRow {nid,did,odid,kind,queue,due:num(5)?,odue:num(6)?,ivl,lapses,mid,memory,modified:r.get(13).map_err(sql_error)?,
         fields:if want_fields {Some(r.get(11).map_err(sql_error)?)}else{None}})
 }
 fn compact(c:&Connection,id:i64,args:&Value,t:&super::super::history::Timing,work:&mut usize)->Result<Value> {
@@ -450,7 +455,7 @@ fn compact(c:&Connection,id:i64,args:&Value,t:&super::super::history::Timing,wor
                 let value=text.split('\u{1f}').nth(ord).ok_or_else(unsupported)?;fields.insert(name.into(),value.into());}
         }
     }
-    Ok(json!({"card_id":id.to_string(),"note_id":row.nid.to_string(),"deck_id":(if row.odid!=0 {row.odid}else{row.did}).to_string(),"current_deck_id":row.did.to_string(),"note_type_id":row.mid.to_string(),"state":row.state(),"type":row.kind,"queue":row.queue,
+    Ok(json!({"card_id":id.to_string(),"note_id":row.nid.to_string(),"deck_id":(if row.odid!=0 {row.odid}else{row.did}).to_string(),"current_deck_id":row.did.to_string(),"note_type_id":row.mid.to_string(),"state":row.state(),"type":row.kind,"queue":row.queue,"state_basis":"stored","effective_queue":t.effective_queue(row.kind,row.queue,row.due,row.modified),
         "due":row.due,"due_unit":row.due_unit(),"home_due":row.home_due(),"home_due_unit":row.home_unit(),"interval":row.ivl,"interval_unit":"days","lapses":row.lapses,"stability":f.stability,"difficulty":f.difficulty,
         "retrievability":if row.kind!=0 {retrievability(f,row.home_due(),i64::from(row.ivl),i64::from(t.today),t.now).filter(|n|n.is_finite())}else{None},"fields":fields}))
 }
@@ -462,10 +467,10 @@ fn simulate(c:&Connection,ids:&[i64],args:&Value,t:&super::super::history::Timin
     let mut buckets=vec![(0usize,0usize);days];let mut new=0;let mut excluded=0;let mut missing=0;let mut overdue=0;let mut events=0;let mut work=0;
     for id in ids {
         let card=read_card(c,*id,false,&mut work)?;
-        let queue=card.queue;
+        let queue=t.effective_queue(card.kind,card.queue,card.due,card.modified);
         if queue<0 {excluded+=1;continue;}
         if card.kind==0 {new+=1;continue;}
-        let due=card.home_due();let seconds=card.due_seconds();
+        let due=card.home_due();let seconds=if card.queue==queue {card.due_seconds()}else{matches!(card.kind,1|3) && due>1_000_000_000};
         let first=if seconds {collection_day_offset(due,t.next).max(0)}else{(due-i64::from(t.today)).max(0)} as usize;
         let mut first=first;
         let is_overdue=if seconds {due<t.now}else{due<i64::from(t.today)};
@@ -485,7 +490,7 @@ fn simulate(c:&Connection,ids:&[i64],args:&Value,t:&super::super::history::Timin
     }
     let per_day=buckets.into_iter().enumerate().map(|(day,(reviews,new))|json!({"collection_day":i64::from(t.today)+day as i64,"reviews":reviews,"new":new,"total":reviews+new})).collect::<Vec<_>>();
     Ok(json!({"estimate":true,"matching_count":ids.len(),"desired_retention":retention,"excluded_suspended_or_buried":excluded,"missing_memory_fallback":missing,"overdue_cards_spread":overdue,"new_remaining":new,
-        "assumptions":["server UTC collection day and rollover","successful recall at unchanged stability/difficulty/decay; no FSRS memory growth or lapses","no normal deck limits or sibling burying","new cards contribute one introduction; learning steps and future new-card reviews are not predicted","missing or unusable memory uses current interval, minimum one day","overdue cards spread in ascending card ID order"],"day_boundary":t.value(),"days":per_day}))
+        "assumptions":["fixed synced localOffset collection day and rollover, UTC fallback; no DST/travel prediction","successful recall at unchanged stability/difficulty/decay; no FSRS memory growth or lapses","no normal deck limits or sibling burying","new cards contribute one introduction; learning steps and future new-card reviews are not predicted","missing or unusable memory uses current interval, minimum one day","overdue cards spread in ascending card ID order"],"day_boundary":t.value(),"burial_policy":t.burial_value(),"days":per_day}))
 }
 
 #[cfg(test)] mod tests;

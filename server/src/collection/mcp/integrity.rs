@@ -3,15 +3,17 @@
 //! authority/publication admission through its final authority recheck. This
 //! module never installs a SQLite hook (the Worker owns its instruction budget).
 use super::{Backend, Context, input, invalid, sql_error, too_large, unsupported,
-    MAX_CANDIDATES, MAX_FIELDS, MAX_TEMPLATES, MAX_OBJECT_BYTES, MAX_PAGE_WORK_BYTES,
+    MAX_CANDIDATES, MAX_FIELDS, MAX_TEMPLATES, MAX_OBJECT_BYTES,
     MAX_RECORD_BYTES, MAX_RESULT_BYTES, TOKEN_RESERVE};
+#[cfg(not(meguri_native_server))]
+use super::MAX_PAGE_WORK_BYTES;
 use crate::{Error, Result};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use meguri_model::proto::{BlobMessage, notetype::{NotetypeConfig, FieldConfig, TemplateConfig}};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use unicode_normalization::UnicodeNormalization;
 use unicase::UniCase;
 #[cfg(not(target_arch = "wasm32"))]
@@ -19,11 +21,24 @@ use std::time::{Duration, Instant};
 
 const CHECK_SCOPE: &str = "stored_references_and_layouts_v1";
 const MAX_NAME: usize = 1024;
+#[cfg(meguri_native_server)]
+pub(super) const CHECK_CANDIDATES: usize = 20_000;
+#[cfg(not(meguri_native_server))]
+pub(super) const CHECK_CANDIDATES: usize = MAX_CANDIDATES;
+#[cfg(meguri_native_server)]
+pub(super) const CHECK_WORK_BYTES: usize = 32 * 1024 * 1024;
+#[cfg(not(meguri_native_server))]
+pub(super) const CHECK_WORK_BYTES: usize = MAX_PAGE_WORK_BYTES;
+#[cfg(meguri_native_server)]
+const KEY_BATCH: usize = 256;
+#[cfg(not(meguri_native_server))]
+const KEY_BATCH: usize = 1;
+const CACHE_ENTRIES: usize = 4096;
 
 pub(super) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
     let name = json!({"type":"string","maxLength":1024});
     vec![
-        ("check_collection", "Read-only stored-reference and layout inspection, ordered by notes, cards, fields, templates, note types, then decks and by stored key. Returns findings (object, stored_key decimal strings, issue codes), examined_rows, scope and next_cursor; scan_incomplete appears only on a work-limited page. limit defaults to 20, maximum 50 finding records; at most 200 candidates and 2 MiB decoded work per page, with at most 256 fields and 500 templates examined per candidate. Native stops after 500 ms between point operations; Worker retains its host instruction ceiling. Note fields plus tags above 128 KiB or raw notes above 512 KiB fail result_too_large; other single objects are capped at 128 KiB and aggregate note types at 512 KiB. Checks note field counts, missing note types/notes/current and home decks/templates/presets, orphan layout children and invalid layout/configuration. No repair, whole-file SQLite integrity scan, scheduling audit, media check, card generation or exact totals. Findings describe committed server data, not unsent device edits.",
+        ("check_collection", "Read-only stored-reference and layout inspection, ordered by notes, cards, fields, templates, note types, then decks and by stored key. Returns findings (object, stored_key decimal strings, issue codes), examined_rows, scope and next_cursor; scan_incomplete appears only on a work-limited page. limit defaults to 20, maximum 50 finding records; native examines at most 20,000 candidates and 32 MiB decoded work per page, reusing bounded layout/reference caches; Worker retains 200 candidates, 2 MiB and its host instruction ceiling. At most 256 fields and 500 templates per layout. Native returns a resumable page after 500 ms between bounded operations, with an outer 300-million SQLite instruction / 12-second ceiling. Note fields plus tags above 128 KiB or raw notes above 512 KiB fail result_too_large; other single objects are capped at 128 KiB and aggregate note types at 512 KiB. Checks note field counts, missing note types/notes/current and home decks/templates/presets, orphan layout children and invalid layout/configuration. No repair, whole-file SQLite integrity scan, scheduling audit, media check, card generation or exact totals. Findings describe committed server data, not unsent device edits.",
             json!({"type":"object","additionalProperties":false,"properties":{
                 "limit":{"type":"integer","minimum":1,"maximum":50,"default":20},
                 "cursor":{"type":"string","minLength":1,"maxLength":2048}}})),
@@ -293,7 +308,7 @@ const TABLES: [&str; 6] = ["notes", "cards", "fields", "templates", "notetypes",
 // Every point lookup and keyset step below depends on these parsed key shapes.
 // Bound metadata reads as well: uploaded DDL must never introduce a view,
 // generated key, sort or duplicate-key join into a candidate operation.
-fn table_keys(c: &Connection, table: &str, compound: bool) -> Result<()> {
+pub(super) fn table_keys(c: &Connection, table: &str, compound: bool) -> Result<()> {
     let shape: Option<(String, i64)> = c.query_row(
         "SELECT type,wr FROM pragma_table_list(?1) WHERE schema='main' LIMIT 1", [table],
         |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql_error)?;
@@ -352,6 +367,12 @@ fn index_keys(c: &Connection, index: &str, expected: &[&str], collation: &str) -
     if keys != expected.len() { return Err(unsupported()); }
     Ok(())
 }
+pub(super) fn note_scope_index(c: &Connection) -> Result<()> {
+    let partial: Option<bool> = c.query_row("SELECT partial FROM pragma_index_list('notes','main') WHERE name='idx_notes_mid' LIMIT 1", [], |r| r.get(0)).optional().map_err(sql_error)?;
+    if partial != Some(false) { return Err(unsupported()); }
+    index_keys(c, "idx_notes_mid", &["mid"], "BINARY")
+}
+
 fn name_index(c: &Connection) -> Result<()> {
     let mut q = c.prepare("SELECT name,partial FROM pragma_index_list('notetypes','main') LIMIT 65").map_err(sql_error)?;
     let mut rows = q.query([]).map_err(sql_error)?;
@@ -370,20 +391,24 @@ fn name_index(c: &Connection) -> Result<()> {
     // two entries. This also detects a second live colliding name in damaged data.
     index_keys(c, "idx_notetypes_name", &["name"], "unicase")
 }
-fn next_key(c: &Connection, cursor: &Cursor) -> Result<Option<(i64, i64)>> {
+fn next_keys(c: &Connection, cursor: &Cursor) -> Result<Vec<rusqlite::Result<(i64, i64)>>> {
     let table = TABLES[cursor.phase as usize];
     let compound = matches!(cursor.phase, 2 | 3);
     let columns = if compound { "ntid,ord" } else { "id,0" };
     let order = if compound { "ntid,ord" } else { "id" };
     let predicate = if compound { "(ntid,ord)>(?1,?2)" } else { "id>?1" };
-    let sql = format!("SELECT {columns} FROM {table} {} ORDER BY {order} LIMIT 1", if cursor.after.is_some() { format!("WHERE {predicate}") } else { String::new() });
+    let sql = format!("SELECT {columns} FROM {table} {} ORDER BY {order} LIMIT {KEY_BATCH}", if cursor.after.is_some() { format!("WHERE {predicate}") } else { String::new() });
     let mut q = c.prepare(&sql).map_err(sql_error)?;
-    let row = |r: &rusqlite::Row<'_>| Ok((r.get(0)?, r.get(1)?));
-    match cursor.after {
-        None => q.query_row([], row),
-        Some((id, ord)) if compound => q.query_row(params![id, ord], row),
-        Some((id, _)) => q.query_row([id], row),
-    }.optional().map_err(sql_error)
+    let mut rows = match cursor.after {
+        None => q.query([]),
+        Some((id, ord)) if compound => q.query(params![id, ord]),
+        Some((id, _)) => q.query([id]),
+    }.map_err(sql_error)?;
+    let mut keys = Vec::new();
+    while let Some(r) = rows.next().map_err(sql_error)? {
+        keys.push(r.get(0).and_then(|id| r.get(1).map(|ord| (id, ord))));
+    }
+    Ok(keys)
 }
 fn exists(c: &Connection, table: &str, id: i64) -> Result<bool> {
     // All callers supply compile-time table names, never request/collection text.
@@ -398,27 +423,54 @@ fn bounded_len(c: &Connection, table: &str, columns: &str, id: i64, cap: usize) 
 fn blob<M: BlobMessage>(bytes: &[u8]) -> Option<meguri_model::proto::ProtoBlob<M>> {
     super::super::model_adapter::blob(bytes).ok()
 }
-struct Work { bytes: usize }
+#[derive(Default)]
+struct Work {
+    bytes: usize,
+    references: BTreeMap<(&'static str, i64), bool>,
+    layouts: BTreeMap<(&'static str, i64), (usize, bool, usize)>,
+    kinds: BTreeMap<i64, Option<i32>>,
+}
 impl Work {
+    fn exists(&mut self, c: &Connection, table: &'static str, id: i64) -> Result<bool> {
+        if let Some(found) = self.references.get(&(table, id)) { return Ok(*found); }
+        let found = exists(c, table, id)?;
+        if self.references.len() == CACHE_ENTRIES { self.references.clear(); }
+        self.references.insert((table, id), found);
+        Ok(found)
+    }
+    fn kind(&mut self, c: &Connection, id: i64) -> Result<Option<i32>> {
+        if let Some(kind) = self.kinds.get(&id) { return Ok(*kind); }
+        self.charge(bounded_len(c, "notetypes", "config", id, MAX_RECORD_BYTES)?)?;
+        let config: Option<Vec<u8>> = c.query_row("SELECT CASE WHEN typeof(config)='blob' THEN config END FROM notetypes WHERE id=?1", [id], |r| r.get(0)).map_err(sql_error)?;
+        let kind = config.as_deref().and_then(blob::<NotetypeConfig>).map(|config| config.kind);
+        if self.kinds.len() == CACHE_ENTRIES { self.kinds.clear(); }
+        self.kinds.insert(id, kind);
+        Ok(kind)
+    }
+
     fn charge(&mut self, n: usize) -> Result<()> {
         self.bytes = self.bytes.checked_add(n).ok_or_else(too_large)?;
         if n > MAX_OBJECT_BYTES { return Err(too_large()); } Ok(())
     }
 }
-fn children(c: &Connection, table: &str, id: i64, cap: usize, work: &mut Work) -> Result<(Vec<i64>, bool)> {
+fn children(c: &Connection, table: &'static str, id: i64, cap: usize, work: &mut Work) -> Result<(usize, bool, usize)> {
+    if let Some(layout) = work.layouts.get(&(table, id)) { return Ok(*layout); }
     let mut q = c.prepare(&format!("SELECT CASE WHEN typeof(ord)='integer' THEN ord END,coalesce(octet_length(name),0)+coalesce(octet_length(config),0) FROM {table} WHERE ntid=?1 ORDER BY ord LIMIT ?2")).map_err(sql_error)?;
     let mut rows = q.query(params![id, (cap + 1) as i64]).map_err(sql_error)?;
-    let mut ords = Vec::new(); let mut bytes = 0usize;
+    let mut count = 0; let mut valid = true; let mut bytes = 0usize;
     while let Some(r) = rows.next().map_err(sql_error)? {
-        if ords.len() == cap { return Err(too_large()); }
+        if count == cap { return Err(too_large()); }
         let n = usize::try_from(r.get::<_, i64>(1).map_err(sql_error)?).map_err(|_| too_large())?;
         bytes = bytes.checked_add(n).ok_or_else(too_large)?;
         if bytes > MAX_OBJECT_BYTES { return Err(too_large()); }
-        ords.push(r.get::<_, Option<i64>>(0).map_err(sql_error)?.unwrap_or(-1));
+        valid &= r.get::<_, Option<i64>>(0).map_err(sql_error)? == Some(count as i64);
+        count += 1;
     }
     work.charge(bytes)?;
-    let valid = !ords.is_empty() && ords.iter().enumerate().all(|(i, ord)| *ord == i as i64);
-    Ok((ords, valid))
+    let layout = (count, count > 0 && valid, bytes);
+    if work.layouts.len() == CACHE_ENTRIES { work.layouts.clear(); }
+    work.layouts.insert((table, id), layout);
+    Ok(layout)
 }
 fn inspect(c: &Connection, phase: u8, key: (i64, i64), work: &mut Work) -> Result<Vec<&'static str>> {
     let (id, ord) = key; let mut issues = Vec::new();
@@ -433,10 +485,10 @@ fn inspect(c: &Connection, phase: u8, key: (i64, i64), work: &mut Work) -> Resul
                 |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql_error)?;
             if mid.is_none_or(|mid| mid <= 0) { issues.push("invalid_note_type_reference"); }
             if let Some(mid) = mid {
-                if !exists(c, "notetypes", mid)? { issues.push("missing_note_type"); }
+                if !work.exists(c, "notetypes", mid)? { issues.push("missing_note_type"); }
                 else {
-                    let (ords, _) = children(c, "fields", mid, MAX_FIELDS, work)?;
-                    if fields.as_ref().is_some_and(|f| f.iter().filter(|b| **b == 0x1f).count() + 1 != ords.len()) {
+                    let (ords, _, _) = children(c, "fields", mid, MAX_FIELDS, work)?;
+                    if fields.as_ref().is_some_and(|f| f.iter().filter(|b| **b == 0x1f).count() + 1 != ords) {
                         issues.push("field_count_mismatch");
                     }
                 }
@@ -450,34 +502,30 @@ fn inspect(c: &Connection, phase: u8, key: (i64, i64), work: &mut Work) -> Resul
                  FROM cards WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(sql_error)?;
             if nid.is_none_or(|v| v <= 0) || did.is_none_or(|v| v <= 0) || odid.is_none_or(|v| v < 0) { issues.push("invalid_card_reference"); }
             if let Some(nid) = nid {
-                if !exists(c, "notes", nid)? { issues.push("missing_note"); }
+                if !work.exists(c, "notes", nid)? { issues.push("missing_note"); }
                 else {
                     let mid: Option<i64> = c.query_row("SELECT CASE WHEN typeof(mid)='integer' THEN mid END FROM notes WHERE id=?1", [nid], |r| r.get(0)).map_err(sql_error)?;
                     if let Some(mid) = mid {
-                        if exists(c, "notetypes", mid)? {
-                            work.charge(bounded_len(c, "notetypes", "config", mid, MAX_RECORD_BYTES)?)?;
-                            let config: Option<Vec<u8>> = c.query_row("SELECT CASE WHEN typeof(config)='blob' THEN config END FROM notetypes WHERE id=?1", [mid], |r| r.get(0)).map_err(sql_error)?;
-                            if let Some(config) = config.as_deref().and_then(blob::<NotetypeConfig>) {
-                                if config.kind == 0 {
-                                    let (templates, _) = children(c, "templates", mid, MAX_TEMPLATES, work)?;
-                                    if ordinal.is_some_and(|v| v < 0 || v as u64 >= templates.len() as u64) { issues.push("missing_template"); }
-                                }
+                        if work.exists(c, "notetypes", mid)? {
+                            if work.kind(c, mid)? == Some(0) {
+                                let (templates, _, _) = children(c, "templates", mid, MAX_TEMPLATES, work)?;
+                                if ordinal.is_some_and(|v| v < 0 || v as u64 >= templates as u64) { issues.push("missing_template"); }
                             }
                         }
                     }
                 }
             }
             if let Some(did) = did {
-                if !exists(c, "decks", did)? { issues.push("missing_current_deck"); }
+                if !work.exists(c, "decks", did)? { issues.push("missing_current_deck"); }
             }
             if let Some(odid) = odid {
-                if odid != 0 && !exists(c, "decks", odid)? { issues.push("missing_home_deck"); }
+                if odid != 0 && !work.exists(c, "decks", odid)? { issues.push("missing_home_deck"); }
             }
             if ordinal.is_none_or(|v| !(0..=30000).contains(&v)) { issues.push("invalid_template_ordinal"); }
         }
         2 | 3 => {
             if !(0..=u32::MAX as i64).contains(&ord) { issues.push("invalid_layout_ordinal"); }
-            if !exists(c, "notetypes", id)? { issues.push("orphan_layout_child"); }
+            if !work.exists(c, "notetypes", id)? { issues.push("orphan_layout_child"); }
             let table = TABLES[phase as usize];
             let n: i64 = c.query_row(&format!("SELECT coalesce(octet_length(name),0)+coalesce(octet_length(config),0) FROM {table} WHERE ntid=?1 AND ord=?2"), params![id, ord], |r| r.get(0)).map_err(sql_error)?;
             let n = usize::try_from(n).map_err(|_| too_large())?;
@@ -493,10 +541,9 @@ fn inspect(c: &Connection, phase: u8, key: (i64, i64), work: &mut Work) -> Resul
         }
         4 => {
             let head = bounded_len(c, "notetypes", "name,config", id, MAX_RECORD_BYTES)?; work.charge(head)?;
-            let start_bytes = work.bytes;
-            let (fields, valid_fields) = children(c, "fields", id, MAX_FIELDS, work)?;
-            let (_, valid_templates) = children(c, "templates", id, MAX_TEMPLATES, work)?;
-            if head + work.bytes - start_bytes > MAX_OBJECT_BYTES { return Err(too_large()); }
+            let (fields, valid_fields, field_bytes) = children(c, "fields", id, MAX_FIELDS, work)?;
+            let (_, valid_templates, template_bytes) = children(c, "templates", id, MAX_TEMPLATES, work)?;
+            if head + field_bytes + template_bytes > MAX_OBJECT_BYTES { return Err(too_large()); }
             if !valid_fields || !valid_templates { issues.push("invalid_note_type_layout"); }
             let (name, config): (Option<Vec<u8>>, Option<Vec<u8>>) = c.query_row(
                 "SELECT CASE WHEN typeof(name)='text' THEN CAST(name AS BLOB) END,
@@ -507,7 +554,7 @@ fn inspect(c: &Connection, phase: u8, key: (i64, i64), work: &mut Work) -> Resul
                 None => issues.push("invalid_note_type_config"),
                 Some(config) => {
                     if !matches!(config.kind, 0 | 1) { issues.push("unsupported_note_type_kind"); }
-                    if config.sort_field_idx as usize >= fields.len() { issues.push("invalid_sort_field"); }
+                    if config.sort_field_idx as usize >= fields { issues.push("invalid_sort_field"); }
                 }
             }
         }
@@ -522,7 +569,7 @@ fn inspect(c: &Connection, phase: u8, key: (i64, i64), work: &mut Work) -> Resul
             match (common.as_deref().and_then(blob::<DeckCommon>), kind.as_deref().and_then(blob::<DeckKindMessage>)) {
                 (Some(_), Some(kind)) => {
                     if let DeckKind::Normal(normal) = &kind.kind {
-                        if !exists(c, "deck_config", normal.config_id)? { issues.push("missing_preset"); }
+                        if !work.exists(c, "deck_config", normal.config_id)? { issues.push("missing_preset"); }
                     }
                 }
                 _ => issues.push("invalid_deck_config"),
@@ -540,26 +587,30 @@ fn check(backend: &Backend, c: &Connection, ctx: &Context, input: CheckInput) ->
     }
     name_index(c)?;
     let mut findings = Vec::new(); let mut examined = 0;
-    let mut work = Work { bytes: 0 };
+    let mut work = Work::default();
     #[cfg(not(target_arch = "wasm32"))]
     let started = Instant::now();
     let mut incomplete = false;
-    while cursor.phase < 6 {
-        let Some(key) = next_key(c, &cursor)? else { cursor.phase += 1; cursor.after = None; continue; };
-        if findings.len() == limit { break; }
-        // Always admit one bounded candidate, guaranteeing cursor progress.
-        // Reserve an entire candidate before starting. The largest candidate
-        // is a note (512 KiB) plus its bounded field layout (512 KiB). This
-        // conservative 1 MiB reservation prevents any page-byte overshoot.
-        let stop = examined >= MAX_CANDIDATES || work.bytes > MAX_PAGE_WORK_BYTES - 2 * MAX_OBJECT_BYTES;
-        #[cfg(not(target_arch = "wasm32"))]
-        let stop = stop || (examined > 0 && started.elapsed() >= Duration::from_millis(500));
-        if stop { incomplete = true; break; }
-        let issues = inspect(c, cursor.phase, key, &mut work)?;
-        examined += 1; cursor.after = Some(key);
-        if !issues.is_empty() {
-            let keys = if matches!(cursor.phase, 2 | 3) { vec![key.0.to_string(), key.1.to_string()] } else { vec![key.0.to_string()] };
-            findings.push(json!({"object":TABLES[cursor.phase as usize],"stored_key":keys,"issues":issues}));
+    'scan: while cursor.phase < 6 {
+        let keys = next_keys(c, &cursor)?;
+        if keys.is_empty() { cursor.phase += 1; cursor.after = None; continue; }
+        for key in keys {
+            if findings.len() == limit { break 'scan; }
+            // Always admit one bounded candidate, guaranteeing cursor progress.
+            // Reserve an entire candidate before starting. The largest candidate
+            // is a note (512 KiB) plus its bounded field layout (512 KiB). This
+            // conservative 1 MiB reservation prevents any page-byte overshoot.
+            let stop = examined >= CHECK_CANDIDATES || work.bytes > CHECK_WORK_BYTES - 2 * MAX_OBJECT_BYTES;
+            #[cfg(not(target_arch = "wasm32"))]
+            let stop = stop || (examined > 0 && started.elapsed() >= Duration::from_millis(500));
+            if stop { incomplete = true; break 'scan; }
+            let key = key.map_err(sql_error)?;
+            let issues = inspect(c, cursor.phase, key, &mut work)?;
+            examined += 1; cursor.after = Some(key);
+            if !issues.is_empty() {
+                let keys = if matches!(cursor.phase, 2 | 3) { vec![key.0.to_string(), key.1.to_string()] } else { vec![key.0.to_string()] };
+                findings.push(json!({"object":TABLES[cursor.phase as usize],"stored_key":keys,"issues":issues}));
+            }
         }
     }
     let next = if cursor.phase == 6 { None } else { Some(encode(backend, &cursor)?) };
@@ -769,19 +820,20 @@ mod tests {
     #[test]
     fn bounded_sparse_pages_progress_and_do_not_skip_unreturned_findings() {
         let (b,c,ctx) = fixture();
-        for id in 1..=450 { note(&c,id,10,"a\u{1f}b"); }
-        for id in 451..=454 { note(&c,id,999,"orphan"); }
+        let ordinary = CHECK_CANDIDATES as i64 + 250;
+        for id in 1..=ordinary { note(&c,id,10,"a\u{1f}b"); }
+        for id in ordinary+1..=ordinary+4 { note(&c,id,999,"orphan"); }
         let mut args = json!({"limit":1}); let mut found = Vec::new(); let mut cursors = BTreeSet::new(); let mut limited = false;
         for _ in 0..20 {
             let page = call(&b,&c,&ctx,"check_collection",args.clone());
-            assert!(page["examined_rows"].as_u64().unwrap() <= MAX_CANDIDATES as u64);
+            assert!(page["examined_rows"].as_u64().unwrap() <= CHECK_CANDIDATES as u64);
             limited |= page["scan_incomplete"] == true;
             for row in page["findings"].as_array().unwrap() { found.push(row["stored_key"][0].as_str().unwrap().to_owned()); }
             if page["next_cursor"].is_null() { break; }
             assert!(cursors.insert(page["next_cursor"].as_str().unwrap().to_owned()));
             args["cursor"] = page["next_cursor"].clone();
         }
-        assert!(limited); assert_eq!(found,["451","452","453","454"]);
+        assert!(limited); assert_eq!(found,(ordinary+1..=ordinary+4).map(|id| id.to_string()).collect::<Vec<_>>());
     }
 
     #[test]
@@ -826,12 +878,69 @@ mod tests {
         assert_eq!(query(&b,&c,&ctx,"check_collection",&json!({})).unwrap_err().code,"result_too_large");
         c.execute("DELETE FROM notes",[]).unwrap();
         let text = format!("{}\u{1f}b", "x".repeat(100_000));
-        for id in 1..=30 { note(&c,id,10,&text); }
+        let count = CHECK_WORK_BYTES / 100_000 + 5;
+        for id in 1..=count { note(&c,id as i64,10,&text); }
         let page = call(&b,&c,&ctx,"check_collection",json!({}));
         assert_eq!(page["scan_incomplete"],true); assert!(page["next_cursor"].is_string());
-        assert!(page["examined_rows"].as_u64().unwrap() < 30);
+        assert!(page["examined_rows"].as_u64().unwrap() < count as u64);
         assert_eq!(page["findings"],json!([]));
         assert!(Backend::result_json(&page).unwrap().len() <= MAX_RESULT_BYTES);
+    }
+
+    #[test]
+    #[cfg(meguri_native_server)]
+    fn generated_ordinary_notes_and_cards_scan_thousands_per_page() {
+        let (b,c,ctx) = fixture();
+        note(&c,1,10,"a\u{1f}b"); card(&c,1,1,1,0,0);
+        c.execute_batch("WITH RECURSIVE n(id) AS (VALUES(2) UNION ALL SELECT id+1 FROM n WHERE id<6000)
+            INSERT INTO notes SELECT n.id,guid,mid,mod,usn,tags,flds,sfld,csum,flags,data FROM n CROSS JOIN notes WHERE notes.id=1;
+            WITH RECURSIVE n(id) AS (VALUES(2) UNION ALL SELECT id+1 FROM n WHERE id<6000)
+            INSERT INTO cards SELECT n.id,n.id,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data FROM n CROSS JOIN cards WHERE cards.id=1").unwrap();
+        // A substantial shared config must be decoded once, not once per card.
+        let mut config=NotetypeConfig::default(); config.css="x".repeat(60_000);
+        c.execute("UPDATE notetypes SET config=?1",[ProtoBlob::new(config).to_bytes().into_owned()]).unwrap();
+        c.pragma_update(None,"query_only",true).unwrap();
+        let before=c.total_changes();
+        let mut args=json!({}); let mut total=0; let mut finished=false;
+        let mut largest=0;
+        for _ in 0..30 {
+            let page=call(&b,&c,&ctx,"check_collection",args.clone());
+            let examined=page["examined_rows"].as_u64().unwrap();
+            total+=examined; largest=largest.max(examined);
+            assert!(examined<=CHECK_CANDIDATES as u64);
+            assert_eq!(page["findings"],json!([]));
+            assert!(Backend::result_json(&page).unwrap().len()<=MAX_RESULT_BYTES);
+            if page["next_cursor"].is_null() {finished=true;break;}
+            assert_eq!(page["scan_incomplete"],true);
+            args["cursor"]=page["next_cursor"].clone();
+        }
+        assert!(finished); assert_eq!(total,12_005);
+        assert!(largest>=2000,"ordinary pages must examine thousands of rows: {largest}");
+        assert_eq!(c.total_changes(),before);
+    }
+
+    #[test]
+    fn cached_layouts_still_enforce_combined_object_size_and_item_caps() {
+        let (b,c,ctx)=fixture(); note(&c,1,10,"a\u{1f}b");
+        // Each child array fits alone, but their aggregate plus the header does
+        // not. Cached children must not make the aggregate appear free.
+        c.execute("UPDATE fields SET name=?1||ord",["f".repeat(120_000)]).unwrap();
+        c.execute("UPDATE templates SET name=?1",["t".repeat(120_000)]).unwrap();
+        c.execute("INSERT INTO templates SELECT ntid,1,name||'2',mtime_secs,usn,config FROM templates",[]).unwrap();
+        let mut config=NotetypeConfig::default(); config.css="x".repeat(60_000);
+        c.execute("UPDATE notetypes SET config=?1",[ProtoBlob::new(config).to_bytes().into_owned()]).unwrap();
+        // Inspect only the note/card first to warm both child summaries. The
+        // aggregate check must remain independent of bytes charged on misses.
+        card(&c,1,1,1,0,0);
+        let mut work=Work::default();
+        inspect(&c,0,(1,0),&mut work).unwrap();
+        inspect(&c,1,(1,0),&mut work).unwrap();
+        assert_eq!(inspect(&c,4,(10,0),&mut work).unwrap_err().code,"result_too_large");
+        c.execute("DELETE FROM fields",[]).unwrap();
+        for ord in 0..=MAX_FIELDS {
+            c.execute("INSERT INTO fields VALUES(10,?1,?2,x'')",params![ord as i64,format!("Generated {ord}")]).unwrap();
+        }
+        assert_eq!(query(&b,&c,&ctx,"check_collection",&json!({})).unwrap_err().code,"result_too_large");
     }
 
     #[test]

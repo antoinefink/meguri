@@ -395,7 +395,13 @@ fn native_history(c: &Connection, card: Option<i64>, scope: &Scope, kind: Option
     Ok((result,after,more,incomplete))
 }
 
-pub(super) struct Timing { pub(super) today: u32, pub(super) next: i64, rollover: i64, pub(super) now: i64 }
+#[derive(Debug)]
+pub(super) struct Timing {
+    pub(super) today: u32, pub(super) next: i64, rollover: i64, pub(super) now: i64,
+    start: i64, local: Option<i64>, last_unburied: u32,
+    #[cfg(meguri_native_server)]
+    inputs: Value,
+}
 const MAX_TIMING_CONFIG_BYTES:usize=1024;
 fn config(c: &Connection, key: &str) -> Result<Option<Value>> {
     let row: Option<(bool,Option<Vec<u8>>)> = c.query_row(
@@ -410,30 +416,73 @@ fn config(c: &Connection, key: &str) -> Result<Option<Value>> {
 }
 impl Timing {
     pub(super) fn read(c: &Connection, now: i64) -> Result<Self> {
-        // Server UTC is an explicit observation basis, never a guess about a
-        // device's time zone from the last synced localOffset key. Read only:
-        // the server must not perform a device's rollover/unbury operation.
+        Self::read_with(c,now,config)
+    }
+    pub(super) fn read_with(c: &Connection, now: i64,
+        read: impl Fn(&Connection,&str)->Result<Option<Value>>) -> Result<Self> {
+        // No device zone is available. The synced offset is a fixed observation
+        // basis, not an IANA zone or a prediction of DST/travel. Never repair
+        // timing keys or perform persistent rollover maintenance here.
         if !(0..=253_402_300_799).contains(&now) { return Err(unsupported()); }
         rowid_table(c, "col")?;
         let crt: i64 = c.query_row("SELECT crt FROM main.col NOT INDEXED WHERE id=1",[],|r|r.get(0)).map_err(sql_error)?;
         if !(0..=253_402_300_799).contains(&crt) { return Err(unsupported()); }
-        let rollover = config(c,"rollover")?.and_then(|v|v.as_u64())
+        let rollover = read(c,"rollover")?.and_then(|v|v.as_u64())
             .filter(|n|*n<=255).unwrap_or(4).min(23) as i64;
-        let offset = config(c,"creationOffset")?.and_then(|v|v.as_i64())
+        let creation = read(c,"creationOffset")?.and_then(|v|v.as_i64())
             .filter(|n|(-1439..=1439).contains(n));
-        let boundary = now.div_euclid(DAY)*DAY + rollover*3600;
-        let (today,next) = if let Some(west) = offset {
+        let local = read(c,"localOffset")?.and_then(|v|v.as_i64())
+            .filter(|n|(-1439..=1439).contains(n));
+        let seconds = -local.unwrap_or(0)*60;
+        let last_unburied = read(c,"lastUnburied")?.and_then(|v|v.as_u64())
+            .and_then(|n|u32::try_from(n).ok()).unwrap_or(0);
+        let current_date = (now+seconds).div_euclid(DAY);
+        let boundary = current_date*DAY + rollover*3600 - seconds;
+        let (today,next) = if let Some(west) = creation {
             let creation_date = (crt-west*60).div_euclid(DAY);
-            let today = (now.div_euclid(DAY)-creation_date-i64::from(now<boundary)).max(0);
+            let today = (current_date-creation_date-i64::from(now<boundary)).max(0);
             (u32::try_from(today).map_err(|_|unsupported())?,if now>=boundary {boundary+DAY} else {boundary})
         } else {
-            let first = crt.div_euclid(DAY)*DAY + rollover*3600;
+            let first = (crt+seconds).div_euclid(DAY)*DAY + rollover*3600 - seconds;
             (((now-first)/DAY) as u32,if boundary<now {boundary+DAY} else {boundary})
         };
-        Ok(Self {today,next,rollover,now})
+        Ok(Self {today,next,rollover,now,start:if now<boundary {boundary-DAY}else{boundary},local,last_unburied,
+            #[cfg(meguri_native_server)]
+            inputs:json!([crt,creation,rollover,local,last_unburied]),
+        })
+    }
+    #[cfg(meguri_native_server)]
+    pub(super) fn inputs(&self) -> Value {
+        self.inputs.clone()
+    }
+    fn burials_expired(&self) -> bool {
+        self.last_unburied<self.today || u64::from(self.last_unburied)>u64::from(self.today)+7
+    }
+    pub(super) fn effective_queue(&self, kind: i64, queue: i64, due: i64, modified: Option<i64>) -> i64 {
+        if !self.burials_expired() || !matches!(queue,-2|-3) {return queue;}
+        // Existing MCP manual bury does not establish D8's marker. Its mtime
+        // protects current-day/future burials; unknown mtimes stay conservative.
+        if queue==-3 && !modified.is_some_and(|m|m<self.start) {return queue;}
+        match kind {0=>0,2=>2,_ if due>1_000_000_000=>1,_=>3}
+    }
+    #[cfg(meguri_native_server)]
+    pub(super) fn effective_queue_sql(&self) -> String {
+        if !self.burials_expired() {return "c.queue".into();}
+        let due=super::card_search::CURRENT_DUE;
+        format!("(CASE WHEN c.queue=-2 OR (c.queue=-3 AND typeof(c.mod)='integer' AND c.mod<{}) THEN CASE c.type WHEN 0 THEN 0 WHEN 2 THEN 2 ELSE CASE WHEN {due}>1000000000 THEN 1 ELSE 3 END END ELSE c.queue END)",self.start)
+    }
+    pub(super) fn burial_value(&self) -> Value {
+        json!({"basis":"read_only_effective_queue","last_unburied":self.last_unburied,
+            "d7_expired":self.burials_expired(),"scheduler_day_start_seconds":self.start.to_string(),
+            "manual_burial_guard":"stored queue -3 with current-day, future or unreadable modification time stays buried because MCP bury does not set lastUnburied",
+            "stored_state":"queue/state inspection and buried searches remain stored; an expired burial can match both is:due and is:buried",
+            "mutates_collection":false})
     }
     pub(super) fn value(&self) -> Value {
-        json!({"basis":"server_utc","utc_offset_seconds":0,"rollover_hour":self.rollover,
+        json!({"basis":if self.local.is_some() {"synced_local_offset"}else{"server_utc"},
+            "utc_offset_seconds":-self.local.unwrap_or(0)*60,"local_offset_minutes_west":self.local,
+            "offset_limitation":"fixed last synced localOffset; no device time zone, DST or travel prediction; UTC fallback when absent or invalid",
+            "rollover_hour":self.rollover,
             "today":self.today,"next_day_at_seconds":self.next.to_string(),
             "observed_at_seconds":self.now.to_string(),"day_seconds":DAY,
             "review_day_rule":"stats/day-buckets B3: whole seconds, quotient toward zero"})
@@ -496,13 +545,14 @@ impl Counts {
         "young":self.young,"mature":self.mature,"suspended":self.suspended,"buried":self.buried}) }
 }
 #[derive(Default)]
-struct Cards { active: Counts, all: Counts, total: u64, notes: BTreeSet<i64>, due: Vec<u64>, overdue: u64 }
+struct Cards { active: Counts, stored: Counts, all: Counts, total: u64, notes: BTreeSet<i64>, due: Vec<u64>, overdue: u64 }
 fn cards(c: &Connection, scope: &Scope, timing: &Timing, forecast_days: Option<i64>, work: &mut Work) -> Result<Cards> {
     rowid_table(c, "cards")?;
     let mut q=c.prepare("SELECT id,nid,did,odid,type,queue,
         CASE WHEN typeof(ivl) IN ('integer','real') THEN CAST(ivl AS INTEGER) END,
         CASE WHEN typeof(due)='integer' AND due BETWEEN -2147483648 AND 2147483647 THEN due ELSE 0 END,
-        CASE WHEN typeof(odue)='integer' AND odue BETWEEN -2147483648 AND 2147483647 THEN odue ELSE 0 END
+        CASE WHEN typeof(odue)='integer' AND odue BETWEEN -2147483648 AND 2147483647 THEN odue ELSE 0 END,
+        CASE WHEN typeof(mod)='integer' THEN mod END
         FROM main.cards NOT INDEXED ORDER BY id LIMIT ?1").map_err(sql_error)?;
     let mut rows=q.query([AGGREGATE_WORK as i64+1]).map_err(sql_error)?;
     let mut out=Cards { due:vec![0;forecast_days.unwrap_or(0) as usize], ..Cards::default() }; let mut n=0;
@@ -515,7 +565,10 @@ fn cards(c: &Connection, scope: &Scope, timing: &Timing, forecast_days: Option<i
         let queue=r.get::<_,i64>(5).map_err(sql_error)? as i8;
         let ivl=u32::try_from(r.get::<_,i64>(6).map_err(sql_error)?).map_err(|_|unsupported())?;
         if id<=0 || nid<=0 || did<=0 || kind>3 || !(-3..=4).contains(&queue) {return Err(unsupported());}
+        let stored_queue=queue;
+        let queue=timing.effective_queue(i64::from(kind),i64::from(queue),r.get::<_,i64>(7).map_err(sql_error)?,r.get(9).map_err(sql_error)?) as i8;
         if forecast_days.is_none() {
+            match stored_queue {-1=>out.stored.suspended+=1,-2|-3=>out.stored.buried+=1,_=>out.stored.add(kind,ivl)}
             out.total+=1; out.notes.insert(nid); out.all.add(kind,ivl);
             match queue {-1=>out.active.suspended+=1,-2|-3=>out.active.buried+=1,_=>out.active.add(kind,ivl)}
             continue;
@@ -539,17 +592,23 @@ fn summary(c: &Connection, name: &str, args: &Value, now: i64, work: &mut Work) 
     let scope=Scope::read(c,a,work)?;
     let timing=Timing::read(c,now)?;
     let mut out=json!({"scope":scope.value(),"day_boundary":timing.value(),"days":days,
-        "exact":true,"study_counts":"stored_cards_not_scheduler_limited"});
+        "exact":true,"study_counts":"stored_cards_not_scheduler_limited","burial_policy":timing.burial_value()});
     if name=="get_due_forecast" {
         let cards=cards(c,&scope,&timing,Some(days),work)?;
         let buckets:Vec<Value>=cards.due.iter().enumerate().map(|(d,n)|json!({"day_offset":d,"cards":n})).collect();
         out["overdue_cards"]=json!(cards.overdue); out["buckets"]=json!(buckets);
-        out["due_rule"]=json!("stats/graphs-cards C3; original due for filtered cards; excludes new and suspended; buried only after today");
+        out["due_rule"]=json!("stats/graphs-cards C3; original due for filtered cards; excludes new and suspended; remaining effective burials only after today; expired D7 burials restored in memory with manual mtime guard");
     } else {
         if name=="get_collection_stats" {
             let cards=cards(c,&scope,&timing,None,work)?;
             out["cards"]=json!(cards.total); out["notes_with_cards"]=json!(cards.notes.len());
             out["excluding_inactive"]=cards.active.value();out["including_inactive"]=cards.all.value();
+            out["stored_excluding_inactive"]=cards.stored.value();
+            out["effective_excluding_inactive"]=cards.active.value();
+            out["card_count_rules"]=json!({"excluding_inactive":"effective type/age buckets exclude suspended and remaining buried cards; suspended/buried are separate disjoint buckets, not omitted from the object",
+                "including_inactive":"all stored cards classified by type/age regardless of queue; suspended/buried fields are zero, not counts of inactive cards",
+                "stored_excluding_inactive":"same disjoint buckets using the stored queue before effective unburying",
+                "effective_excluding_inactive":"alias of excluding_inactive; read-only D7 restoration with manual mtime guard"});
         }
         let (total,buckets)=activities(c,&scope,&timing,days,name=="get_study_activity",work)?;
         out["range"]=json!({"first_day_offset":1-days,"last_day_offset":0,"future_rows_folded_to_today":true});
@@ -634,9 +693,9 @@ pub(super) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
     vec![
         ("get_review_history",history_description!("Read review and scheduling events newest first. Optional card_id, deck_id (current or original deck), include_descendants, normalized kind code 0-5, inclusive start_time_ms and exclusive end_time_ms; timestamps and IDs are decimal strings in signed 64-bit range. Returns events with manual/graded distinctions, rating, answer time in milliseconds, raw intervals and explicit days/seconds units, plus nullable next_cursor."),history_schema),
         ("get_card_history",history_description!("Read one card's retained review and manual history newest first, including deleted cards. Requires card_id. Same filters, interval units and output as get_review_history."),card_schema),
-        ("get_collection_stats",summary_description!("Exact stored card state counts and review/retention totals over 1-366 B3 days (default 31), with optional deck_id and include_descendants. Returns excluding/including inactive counts, notes_with_cards, activity, scope, UTC day boundary and milliseconds units. Deck scope matches current or original deck; collection history includes deleted cards. Future review days fold to today. Retention uses V4.1, with null ratio for no eligible rows. Stored counts are not scheduler-limited."),summary_schema.clone()),
-        ("get_study_activity",summary_description!("Exact review activity and retention per B3 day, offsets -(days-1) through zero. days 1-366, default 31; optional deck_id and include_descendants use current or original deck membership. Returns zero-filled buckets, totals, scope and explicit UTC day boundary; answer time in milliseconds. Review counts include unrated kinds 0-3, manual/rescheduled counts separate; retention V4.1. Collection includes deleted cards, deck excludes them; future days fold to zero."),summary_schema),
-        ("get_due_forecast",summary_description!("Exact stored due-card buckets for day offsets 0 through days-1 plus separate overdue_cards. days 1-366, default 30; optional deck_id and include_descendants use current or original decks. Returns scope, UTC scheduler day and explicit day units. Uses graphs-cards C3: filtered cards use original due, new/suspended omitted, buried due today or earlier omitted. Not scheduler-limited study counts."),forecast_schema),
+        ("get_collection_stats",summary_description!("Exact effective and stored card state counts and review/retention totals over 1-366 B3 days (default 31), with optional deck_id and include_descendants. Returns excluding/including inactive counts, notes_with_cards, activity, scope, fixed synced-localOffset day boundary (UTC fallback) and milliseconds units. Deck scope matches current or original deck; collection history includes deleted cards. Future review days fold to today. Retention uses V4.1, with null ratio for no eligible rows. Excluding inactive separates suspended/buried into disjoint buckets; including inactive classifies all cards by type/age with zero inactive buckets. stored_excluding_inactive preserves stored queues; excluding_inactive uses read-only effective queues. No DST/travel prediction or collection writes. Counts are not scheduler-limited."),summary_schema.clone()),
+        ("get_study_activity",summary_description!("Exact review activity and retention per B3 day, offsets -(days-1) through zero. days 1-366, default 31; optional deck_id and include_descendants use current or original deck membership. Returns zero-filled buckets, totals, scope and explicit fixed synced-localOffset day boundary (UTC fallback; no DST/travel prediction); answer time in milliseconds. Review counts include unrated kinds 0-3, manual/rescheduled counts separate; retention V4.1. Collection includes deleted cards, deck excludes them; future days fold to zero."),summary_schema),
+        ("get_due_forecast",summary_description!("Exact effective due-card buckets for day offsets 0 through days-1 plus separate overdue_cards. days 1-366, default 30; optional deck_id and include_descendants use current or original decks. Returns scope, fixed synced-localOffset scheduler day (UTC fallback; no DST/travel prediction) and explicit day units. Uses graphs-cards C3: filtered cards use original due, new/suspended omitted, remaining burials due today or earlier omitted; D7-expired burials restored in memory with current-day manual mtime protection. Not scheduler-limited study counts."),forecast_schema),
         ("get_sync_status","Read committed server collection modification/schema timestamps in epoch milliseconds and committed USN. Empty arguments only. Device unsent changes and device sync state are explicitly unknown; returns no account, credentials, paths or media internals. Read-only fixed bounded output.",json!({"type":"object","properties":{},"additionalProperties":false})),
     ]
 }
@@ -647,6 +706,7 @@ mod tests {
 
     #[cfg(meguri_native_server)]
     mod native { include!("history/native_tests.rs"); }
+    mod clock { include!("history/clock_tests.rs"); }
 
     const NOW: i64 = 22_000*DAY+12*3600;
     const NEXT: i64 = 22_001*DAY+4*3600;
@@ -948,6 +1008,8 @@ mod tests {
     #[test]
     fn card_state_counts_and_forecast_follow_filtered_buried_suspended_and_wrap_rules() {
         let c=fixture();
+        // Current marker deliberately keeps these stored burials in effect.
+        setting(&c,"lastUnburied",json!(30));
         // today=30; each entry exercises one C3/C4 choice.
         for (id,kind,queue,due,odid,odue,ivl) in [
             (1,0,0,31,0,0,0),(2,1,1,NEXT+1800,0,0,0),(3,3,3,31,0,0,7),
@@ -1058,7 +1120,7 @@ mod tests {
 
     #[test]
     fn oversized_timing_blobs_refuse_exact_summaries_instead_of_defaulting() {
-        for (key,value) in [("rollover","23"),("creationOffset","-60")] {
+        for (key,value) in [("rollover","23"),("creationOffset","-60"),("localOffset","-60"),("lastUnburied","-60")] {
             let c=fixture();
             let mut bytes=value.as_bytes().to_vec();
             bytes.resize(MAX_TIMING_CONFIG_BYTES,b' ');
@@ -1151,8 +1213,10 @@ mod tests {
         for value in [Stored::Text("7".into()),Stored::Text("generated-invalid".into()),
             Stored::Blob(b"7".to_vec()),Stored::Null] {
             let c=fixture();
-            c.execute_batch("DROP TABLE cards; CREATE TABLE cards(id INTEGER PRIMARY KEY,nid,did,odid,type,queue,ivl,due,odue);
-                INSERT INTO cards VALUES(1,1,1,0,2,2,7,31,0);").unwrap();
+            c.execute_batch("DROP TABLE cards; CREATE TABLE cards(id INTEGER PRIMARY KEY,nid,did,odid,type,queue,ivl,due,odue,mod);
+                INSERT INTO cards VALUES(1,1,1,0,2,2,7,31,0,0);").unwrap();
+            assert_eq!(run(&c,"get_collection_stats",json!({}))["cards"],1);
+            assert_eq!(run(&c,"get_due_forecast",json!({}))["buckets"][1]["cards"],1);
             c.execute("UPDATE cards SET ivl=?1",[value]).unwrap();
             for name in ["get_collection_stats","get_due_forecast"] {error(&c,name,json!({}),"unsupported_collection");}
         }
