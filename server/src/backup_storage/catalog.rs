@@ -95,6 +95,27 @@ pub(crate) fn media_reclaimable(c: &Connection,id: &str,blob: &str) -> Result<bo
         JOIN media_blobs m ON m.account_id=o.account_id AND m.blob=o.identity
         WHERE o.account_id=?1 AND o.kind='media' AND o.identity=?2 AND o.state=1 AND o.size=m.size AND o.sha256=m.sha256")?.exists(params![id,blob])?)
 }
+/// Exclusive startup has no publishers. Compute the same eligibility as
+/// media_reclaimable once per account, without planning/scanning live names for
+/// each file. No destination credentials or network availability are involved.
+pub(crate) fn startup_reclaimable(c: &Connection,id: &str) -> Result<std::collections::BTreeSet<String>> {
+    use std::collections::BTreeSet;
+    if !supported(c)? || !c.prepare("SELECT 1 FROM remote_points WHERE account_id=?1")?.exists([id])? {
+        return Ok(BTreeSet::new());
+    }
+    let mut q=c.prepare("SELECT blob FROM media_names WHERE account_id=?1 AND blob IS NOT NULL
+        UNION SELECT b.blob FROM backup_restores r JOIN backup_media b ON b.account_id=r.account_id AND b.backup_id=r.backup_id WHERE r.account_id=?1
+        UNION SELECT b.blob FROM backup_media b WHERE b.account_id=?1 AND NOT EXISTS(SELECT 1 FROM remote_points p WHERE p.account_id=b.account_id AND p.backup_id=b.backup_id)")?;
+    let required=q.query_map([id],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<BTreeSet<_>>>()?;
+    let mut q=c.prepare("SELECT DISTINCT b.blob FROM backup_media b
+        JOIN remote_points p ON p.account_id=b.account_id AND p.backup_id=b.backup_id
+        JOIN media_blobs m ON m.account_id=b.account_id AND m.blob=b.blob
+        JOIN remote_objects o ON o.account_id=m.account_id AND o.identity=m.blob AND o.kind='media' AND o.state=1 AND o.size=m.size AND o.sha256=m.sha256
+        JOIN remote_refs r ON r.account_id=p.account_id AND r.backup_id=p.backup_id AND r.generation=o.generation
+        WHERE b.account_id=?1")?;
+    let candidates=q.query_map([id],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<BTreeSet<_>>>()?;
+    Ok(candidates.difference(&required).cloned().collect())
+}
 /// Missing historical files are permitted only after cleanup recorded their
 /// verified offload. This marker outlives remote retention and GC.
 pub(crate) fn media_offloaded(c: &Connection,id: &str,blob: &str) -> Result<bool> {
@@ -156,6 +177,65 @@ impl DataRoot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn startup_eligibility_preserves_all_local_requirements_and_account_scope() {
+        use std::collections::BTreeSet;
+        let temp=tempfile::tempdir().unwrap();
+        let mut root=DataRoot::acquire(&temp.path().join("owner"),true).unwrap();root.init().unwrap();
+        root.upgrade_media().unwrap();root.upgrade_deletions().unwrap();root.upgrade_oauth().unwrap();
+        root.upgrade_resets().unwrap();root.upgrade_backups().unwrap();root.upgrade_media_retention().unwrap();
+        root.upgrade_backup_storage().unwrap();
+        let c=crate::storage::open(root.database(),false).unwrap();
+        let a=crate::crypto::random_token().unwrap();let b=crate::crypto::random_token().unwrap();
+        // This is an eligibility-only stopped SQL fixture. Deliberately include
+        // incomplete/mismatched remote objects to prove they cannot reclaim.
+        for id in [&a,&b] {
+            c.execute("INSERT INTO accounts(id,username,role,provisioning_state,enabled,password_phc,password_revision,generation) VALUES(?1,?1,'member','ready',1,'unused',1,1)",[id]).unwrap();
+        }
+        let remote=crate::crypto::random_token().unwrap();
+        let local=crate::crypto::random_token().unwrap();
+        let restore=crate::crypto::random_token().unwrap();
+        let unrelated=crate::crypto::random_token().unwrap();
+        for point in [&remote,&local,&restore,&unrelated] {
+            c.execute("INSERT INTO backup_points VALUES(?1,?2,1,'daily','synthetic',1,?3,0)",params![a,point,vec![0u8;32]]).unwrap();
+        }
+        for point in [&remote,&restore,&unrelated] {
+            c.execute("INSERT INTO remote_points VALUES(?1,?2)",params![a,point]).unwrap();
+        }
+        c.execute("INSERT INTO backup_restores VALUES(?1,?2,?3,1)",params![a,restore,crate::crypto::random_token().unwrap()]).unwrap();
+        let cases=["remote","live","restore","local","offload","unverified","size","digest","unreferenced","wrong_point"];
+        let mut blobs=Vec::new();
+        for (index,case) in cases.iter().enumerate() {
+            let blob=format!("blob-{}",crate::crypto::random_token().unwrap());
+            for id in [&a,&b] {
+                c.execute("INSERT INTO media_blobs(account_id,blob,size,sha1,sha256) VALUES(?1,?2,1,?3,?4)",params![id,blob,"0".repeat(40),vec![0u8;32]]).unwrap();
+            }
+            c.execute("INSERT INTO backup_media VALUES(?1,?2,?3,?4)",params![a,remote,case,blob]).unwrap();
+            match *case {
+                "live"=>{c.execute("INSERT INTO media_names VALUES(?1,'live',1,?2)",params![a,blob]).unwrap();}
+                "restore"|"local"=>{c.execute("INSERT INTO backup_media VALUES(?1,?2,?3,?4)",params![a,if *case=="restore" {&restore} else {&local},case,blob]).unwrap();}
+                "offload"=>{c.execute("INSERT INTO remote_media_offloads VALUES(?1,?2)",params![a,blob]).unwrap();}
+                _=>{}
+            }
+            if *case!="offload" {
+                let generation=crate::crypto::random_token().unwrap();
+                c.execute("INSERT INTO remote_objects(account_id,kind,identity,generation,size,sha256,state,attempted_chunks) VALUES(?1,'media',?2,?3,?4,?5,?6,1)",params![a,blob,generation,if *case=="size" {2} else {1},vec![if *case=="digest" {1u8} else {0u8};32],if *case=="unverified" {0} else {1}]).unwrap();
+                if *case!="unreferenced" {
+                    c.execute("INSERT INTO remote_refs VALUES(?1,?2,?3)",params![a,if *case=="wrong_point" {&unrelated} else {&remote},generation]).unwrap();
+                }
+            }
+            assert_eq!(media_reclaimable(&c,&a,&blob).unwrap(),index==0,"{case}");
+            assert!(!media_reclaimable(&c,&b,&blob).unwrap(),"other account: {case}");
+            blobs.push(blob);
+        }
+        assert_eq!(startup_reclaimable(&c,&a).unwrap(),BTreeSet::from([blobs[0].clone()]));
+        assert!(startup_reclaimable(&c,&b).unwrap().is_empty(),"no remote points in other account");
+        c.execute("INSERT INTO backup_points VALUES(?1,?2,1,'daily','synthetic',1,?3,0)",params![b,remote,vec![0u8;32]]).unwrap();
+        c.execute("INSERT INTO remote_points VALUES(?1,?2)",params![b,remote]).unwrap();
+        c.execute("INSERT INTO backup_media VALUES(?1,?2,'remote',?3)",params![b,remote,blobs[0]]).unwrap();
+        assert!(startup_reclaimable(&c,&b).unwrap().is_empty(),"remote point without other account's verified reference");
+        assert_eq!(startup_reclaimable(&c,&a).unwrap(),BTreeSet::from([blobs[0].clone()]));
+    }
     #[test]
     fn v8_gc_attempts_default_and_validation_reject_noninteger_or_negative_counts() {
         let temp=tempfile::tempdir().unwrap();

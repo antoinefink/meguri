@@ -173,11 +173,25 @@ async fn process_kill_before_blob_after_blob_and_after_metadata_preserves_exact_
         let account=h.path().join("state/accounts").join(id);
         let manifest=std::fs::read(account.join("current-collection")).unwrap();
         let temp=h.stop().await;let signal=temp.path().join("media-phase");
-        let (mut child,base)=child_service(&temp.path().join("owner"),phase,true,&signal).await;
+        // Hold the unrelated startup backup sweep outside the upload crash phase.
+        let backup_gate=temp.path().join("media-backup-gate");
+        let (mut child,base)=child_service_with_backup_gate(&temp.path().join("owner"),phase,true,&signal,Some(&backup_gate)).await;
+        wait_file(&backup_gate,&mut child).await;
+        assert_eq!(std::fs::read(&backup_gate).unwrap(),b"backup_before_initial_sweep");
         let client=reqwest::Client::builder().no_proxy().build().unwrap();
         let upload=request(&client,&base,"msync","uploadChanges",&key,&zip("new",b"durable new bytes"));
-        let upload=tokio::spawn(async move {upload.send().await});
-        wait_file(&signal,&mut child).await;child.0.kill().unwrap();child.0.wait().unwrap();
+        let mut upload=tokio::spawn(async move {upload.send().await});
+        tokio::select! {
+            _=wait_file(&signal,&mut child)=>{},
+            result=&mut upload=>match result {
+                Ok(Ok(response))=>panic!("upload completed before {phase}: HTTP {}",response.status()),
+                Ok(Err(error))=>panic!("upload failed before {phase}: connect={}, timeout={}, request={}, body={}, decode={}",
+                    error.is_connect(),error.is_timeout(),error.is_request(),error.is_body(),error.is_decode()),
+                Err(error)=>panic!("upload task ended before {phase}: cancelled={}, panicked={}",error.is_cancelled(),error.is_panic()),
+            },
+        }
+        assert_eq!(std::fs::read(&signal).unwrap(),phase.as_bytes(),"unexpected media phase for {phase}");
+        child.0.kill().unwrap();child.0.wait().unwrap();
         assert!(within(upload).await.unwrap().is_err());drop(child);
         let h=Harness::reopen(temp).await;
         assert_eq!(cursor(&h,&key).await,if committed {2} else {1});

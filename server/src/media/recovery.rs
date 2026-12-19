@@ -3,7 +3,7 @@
 use super::{blobs::{generated, integrity}, index};
 use crate::{DataRoot, Result, storage::owned as at};
 use rusqlite::Connection;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, fs::File, path::PathBuf};
 
 pub(crate) fn validate(root:&DataRoot,c:&Connection)->Result<()> {
     if c.prepare("SELECT 1 FROM accounts WHERE typeof(media_usn)<>'integer' OR media_usn<0 OR media_usn>2147483647")?.exists([])? {return Err(integrity());}
@@ -12,8 +12,13 @@ pub(crate) fn validate(root:&DataRoot,c:&Connection)->Result<()> {
     for name in names.query_map([],|r|r.get::<_,String>(0))? {super::name(&name?).map_err(|_|integrity())?;}
     if c.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0))? >= 7
         && c.prepare("SELECT 1 FROM media_blobs WHERE retired_at IS NOT NULL AND (typeof(retired_at)<>'integer' OR retired_at<0)")?.exists([])? {return Err(integrity());}
-    let mut blobs=c.prepare("SELECT account_id,blob,size,sha1,sha256 FROM media_blobs")?;
+    root.validate()?;
+    let mut blobs=c.prepare("SELECT account_id,blob,size,sha1,sha256 FROM media_blobs ORDER BY account_id,blob")?;
     let mut rows=blobs.query([])?;
+    // Keep one account's descriptor, rather than validating every pinned path
+    // again for each blob. The final binding check rejects directory replacement
+    // during the scan; file ownership/type/mode/link checks remain per object.
+    let mut directory:Option<(String,File)>=None;
     while let Some(r)=rows.next()? {
         let id:String=r.get(0)?; let blob:String=r.get(1)?; let size:i64=r.get(2)?;
         let hash:String=r.get(3)?; let strong:Vec<u8>=r.get(4)?;
@@ -22,16 +27,22 @@ pub(crate) fn validate(root:&DataRoot,c:&Connection)->Result<()> {
         }
         if !generated(&blob,"blob-") {return Err(integrity());}
         let size=u64::try_from(size).map_err(|_|integrity())?;
-        match at::optional_file(&root.media_directory(&id)?,&blob)? {
+        if directory.as_ref().map(|(account,_)|account)!=Some(&id) {
+            root.stores(&id)?;
+            let relative=PathBuf::from("state/accounts").join(&id).join("media");
+            directory=Some((id.clone(),root.bound_dir(&relative,false)?));
+        }
+        let (_,directory)=directory.as_ref().ok_or_else(integrity)?;
+        match at::optional_file(directory,&blob)? {
             Some(file)=>{
-                if !crate::backup_storage::catalog::media_optional(c,&id,&blob)? && file.metadata()?.len()!=size {return Err(integrity());}
+                if file.metadata()?.len()!=size && !crate::backup_storage::catalog::media_optional(c,&id,&blob)? {return Err(integrity());}
             }
             None=>{
                 if crate::backup_storage::catalog::media_local_required(c,&id,&blob)? || !crate::backup_storage::catalog::media_offloaded(c,&id,&blob)? {return Err(integrity());}
             }
         }
     }
-    Ok(())
+    root.validate()
 }
 pub(crate) fn startup(root:&DataRoot)->Result<()> {
     let c=crate::storage::open(root.database(),false)?;
@@ -41,11 +52,11 @@ pub(crate) fn startup(root:&DataRoot)->Result<()> {
         let directory=root.media_directory(&id)?;
         let mut q=c.prepare("SELECT blob FROM media_blobs WHERE account_id=?1")?;
         let keep=q.query_map([&id],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<BTreeSet<_>>>()?;
+        let reclaimable=crate::backup_storage::catalog::startup_reclaimable(&c,&id)?;
         for entry in std::fs::read_dir(root.stores(&id)?.media)? {
             let entry=entry?;
             let Some(name)=entry.file_name().to_str().map(str::to_owned) else {continue;};
-            let reclaim=generated(&name,"blob-")
-                && crate::backup_storage::catalog::media_reclaimable(&c,&id,&name)?;
+            let reclaim=generated(&name,"blob-") && reclaimable.contains(&name);
             if reclaim || generated(&name,"stage-") || (generated(&name,"blob-") && !keep.contains(&name)) {
                 // Descriptor-relative type/mode/link checks precede removal;
                 // unknown files and every locally required blob survive.
@@ -59,7 +70,7 @@ pub(crate) fn startup(root:&DataRoot)->Result<()> {
             }
         }
     }
-    Ok(())
+    root.validate()
 }
 impl DataRoot {
     pub(crate) fn upgrade_media(&self)->Result<()> {

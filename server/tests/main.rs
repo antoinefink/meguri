@@ -8,6 +8,8 @@
 // common;`), as it did in a binary of its own.
 #![allow(clippy::duplicate_mod)]
 
+pub mod cold_start;
+
 #[path = "accounts.rs"]
 pub mod accounts;
 #[path = "auth.rs"]

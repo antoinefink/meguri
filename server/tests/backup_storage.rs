@@ -532,11 +532,13 @@ async fn corrupt_redundant_startup_uses_ledger_without_contacting_provider() {
     let fixture=Fixture::new().await;let h=Harness::new().await;let account=h.setup().await;
     let id=account["id"].as_str().unwrap().to_owned();let admin=h.login("root.admin",PASSWORD).await;
     let (_,key)=h.service.native_login(IP,"root.admin",PASSWORD.into()).await.unwrap();
-    media(&h.client,&h.base,&key,"uploadChanges",&media_batch(&[("short.bin",Some(b"original short bytes")),("hash.bin",Some(b"original hashed bytes"))])).await;
+    media(&h.client,&h.base,&key,"uploadChanges",&media_batch(&[("short.bin",Some(b"original short bytes")),("hash.bin",Some(b"original hashed bytes")),("live.bin",Some(b"required live bytes"))])).await;
     assert_eq!(h.post("/api/admin/backup-storage",fixture.settings(),Some(&admin)).await.status(),200);
     h.service.capture_account_backup_at(id.clone(),time::OffsetDateTime::now_utc().unix_timestamp()).await.unwrap();
     let c=rusqlite::Connection::open(h.database()).unwrap();
-    let rows=c.prepare("SELECT name,blob FROM media_names ORDER BY name").unwrap().query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();drop(c);
+    let rows=c.prepare("SELECT name,blob FROM media_names WHERE name<>'live.bin' ORDER BY name").unwrap().query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+    let live:String=c.query_row("SELECT blob FROM media_names WHERE account_id=?1 AND name='live.bin'",[&id],|r|r.get(0)).unwrap();drop(c);
+    let live_path=h.path().join("state/accounts").join(&id).join("media").join(live);
     let paths=rows.iter().map(|(_,blob)|h.path().join("state/accounts").join(&id).join("media").join(blob)).collect::<Vec<_>>();
     let temp=h.stop().await;
     // Wrong hash at the same length and an independently wrong length.
@@ -544,7 +546,7 @@ async fn corrupt_redundant_startup_uses_ledger_without_contacting_provider() {
     let root=meguri_sync_server::DataRoot::acquire(&temp.path().join("owner"),false).unwrap();
     assert!(root.check_initialized().is_err(),"required native lengths remain mandatory");
     let c=rusqlite::Connection::open(root.database()).unwrap();
-    c.execute("UPDATE media_names SET blob=NULL WHERE account_id=?1",[&id]).unwrap();
+    c.execute("UPDATE media_names SET blob=NULL WHERE account_id=?1 AND name<>'live.bin'",[&id]).unwrap();
     assert_eq!(c.query_row("SELECT count(*) FROM remote_media_offloads",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     root.check_initialized().unwrap();
     // Remote authority alone never licenses unexplained absence or unowned bytes.
@@ -557,6 +559,7 @@ async fn corrupt_redundant_startup_uses_ledger_without_contacting_provider() {
     let service=meguri_sync_server::Service::open(root,meguri_sync_server::Config::new(ORIGIN,"127.0.0.1:0".parse().unwrap()).unwrap()).await.unwrap();
     assert_eq!(fixture.state.calls.load(Ordering::SeqCst),calls);
     assert!(paths.iter().all(|p|!p.exists()));
+    assert_eq!(std::fs::read(&live_path).unwrap(),b"required live bytes","remote references never reclaim live native bytes");
     let c=rusqlite::Connection::open(temp.path().join("owner/state/accounts.sqlite")).unwrap();
     assert_eq!(c.query_row("SELECT count(*) FROM remote_media_offloads",[],|r|r.get::<_,i64>(0)).unwrap(),2);
     drop(c);drop(service);

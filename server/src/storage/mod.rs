@@ -162,5 +162,30 @@ pub(crate) fn open(path: PathBuf, create: bool) -> Result<Connection> {
     Ok(connection)
 }
 
+impl DataRoot {
+    /// Only Service::open, still under exclusive lifecycle ownership and after
+    /// restore/reset/provisioning recovery. Standalone upgrade contracts remain
+    /// unchanged. Current stores need no historical no-op migration checks.
+    pub(crate) fn upgrade_startup(&self) -> Result<()> {
+        let version: i64 = {
+            let c = inspect(self.database())?;
+            c.pragma_query_value(None, "user_version", |r| r.get(0))?
+        };
+        if version == 8 {
+            // Recovery may have changed state since Metadata::open. Validate it
+            // completely before even the idempotent OAuth extension DDL.
+            self.upgrade_oauth()?;
+            return self.check_initialized();
+        }
+        self.upgrade_media()?;
+        self.upgrade_deletions()?;
+        self.upgrade_oauth()?;
+        self.upgrade_resets()?;
+        self.upgrade_backups()?;
+        self.upgrade_media_retention()?;
+        self.upgrade_backup_storage()
+    }
+}
+
 #[cfg(test)]
 mod tests;

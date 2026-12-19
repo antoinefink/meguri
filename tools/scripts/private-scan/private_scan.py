@@ -1095,11 +1095,11 @@ PUBLIC_ARTIFACTS = {
     "core/crates/meguri-sched/src/session/prediction_tests.rs":
         "ddda912eb19101e60c24ee46ee37297b640cfc55da674ec5290b5f135c393411",
     "server/tests/backup_storage.rs":
-        "95b1002142682ea0f24a669ec0a2c6f1803c48e34626417040a4cc66784aa7a0",
+        "6f03a2469261eeb98bef2fb64d533b624cbc87c2912d1856d2aa194266ee4ca4",
     "server/src/media/maintenance.rs":
         "9063db401c58e5282ff4e6d744e18876d3c5e781665525e546b949753632f9fb",
     "server/src/backup_storage/catalog.rs":
-        "c2334b3fbfbc2b626a04ede308de17817333e22aea4b89aef390b0214e9c4859",
+        "4c8dbee4003c8fe7fddc6a0da7f1637cc6c8042f5c7b122f19bb8f9db6561db6",
     "server/src/backup_storage/AGENTS.md":
         "279645f261b85a1f3431b6315888ea889a489129cfc6d2263bb5a9522734b6e9",
     # Complete public-file review: docs/process/review-log/2026-12/18/readme-license.md.
@@ -1206,7 +1206,7 @@ PUBLIC_ARTIFACTS = {
     'server/tests/support/mod.rs':
         'fbaccbd87526b237ac1db6d1a2f17ff810838bb15366409b5f0ef254d4cecce8',
     'server/tests/media_recovery.rs':
-        'd786705aa844ae1cc1e41c9164a6f65975bd6d94355c2bc926cf48559d7e0d8f',
+        '0b7584c457239a1c2daf1910bb2f5364b749ae4eaf438ed8a75643d5d6bab096',
     'server/tests/deletion.rs':
         'ab0089c0ae552f21ca4cced65c799cdaf3f49e2605c5a66aa8c712dc31827cbe',
     'server/tests/backups.rs':
@@ -1214,7 +1214,7 @@ PUBLIC_ARTIFACTS = {
     'server/src/storage/reset.rs':
         'eb4b91a93c9976b7b07d3212f58e1e8e62b4deea0a9346e5e7c824c7dd052ee9',
     'server/src/storage/mod.rs':
-        '7285b36d0b29aa93c82cb32b632239ea4b58cfd658eab661769dc0a756e05d46',
+        'ce20a72fde53c687b62dc95802c910c722c4638959b169a72aee89d1e4239126',
     'server/src/storage/collection.rs':
         'e27e2657c752118e14a57eee533d7070b2e40f29348c732b88058382a57c7537',
     'server/src/storage/backups.rs':
@@ -1461,7 +1461,7 @@ PUBLIC_ARTIFACTS = {
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     # Complete-content PUBLIC review: docs/process/review-log/2026-12/10/backup-storage-20261210.md.
     'server/README.md':
-        '6efe4962c07193934050be47254dd71654af00300594220aad8da562d42ccab4',
+        '4cfef1f86e323356f8d9f42932c4f9e7bd27e01dc7e5b41209114ab891c5671c',
     'server/compose.yaml':
         '03737d36cd35810513c04e39a193b707e14228ca997e116ca93557c09e7a0d9b',
     'server/tools/package-context.py':
@@ -1620,7 +1620,7 @@ PUBLIC_ARTIFACTS = {
     'server/src/media/archive.rs':
         '33e053ff1dc4f8965f61212ae5d56d3e8c3337db173473be46ff8bad0da3bded',
     'server/src/media/recovery.rs':
-        'c5388c9f59ef653beb7d7472f3195dc106bb732ecb797475cfc4671c0735eba5',
+        '364a0a8dd87b9498a1187e4cf7fcd450c74a56cd0dd7d6e015adca247386bc98',
     'server/tests/media.rs':
         '9aa88101ecdefc8c46120f1adac02655aa3bfe628f458dca7b6f80a6b3297a93',
     'server/tests/media_disk_full.rs':
@@ -1768,7 +1768,7 @@ PUBLIC_ARTIFACTS = {
     'server/src/main.rs':
         '46699d99127a80945a264e9a461c17cdfcaf1f28cacf56ebf80ed9cd8d9882bf',
     'server/src/accounts/mod.rs':
-        'f83fbc6374f84b3189947e87de740cf4de749279c3d4783cca4bf97c1f1ec330',
+        '445ef26ff00e2fe5de41c318d7c547851eabdc75ea0f412baee437fd73765dba',
     'server/src/accounts/provision.rs':
         'f75596225c443a3f33a58c5e1322ceba52326c4a7b507723c30b4f2aa6fc0416',
     'server/src/httpapi/AGENTS.md':
