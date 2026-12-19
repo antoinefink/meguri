@@ -610,6 +610,7 @@ analyze_fsrs
 apply_changes
 card_id
 card_ids
+latest_count
 change_note_type
 check_collection
 create_deck

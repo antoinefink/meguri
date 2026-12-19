@@ -65,8 +65,16 @@ impl Backend {
     }
     fn cards(&self, c: &Connection, ctx: &Context, args: &Value, previews:&mut previews::Batch) -> Result<Value> {
         let mut cards=Vec::new(); let mut missing=Vec::new(); let mut bytes=0;let mut work=0;
-        for id in args["card_ids"].as_array().ok_or_else(invalid)? {
-            let id=input::id(id.as_str().ok_or_else(invalid)?)?;
+        let ids=if let Some(count)=args["latest_count"].as_i64() {
+            let mut q=c.prepare("SELECT id FROM cards WHERE id>0 ORDER BY id DESC LIMIT ?1").map_err(sql_error)?;
+            let ids=q.query_map([count],|r|r.get::<_,i64>(0)).map_err(sql_error)?
+                .collect::<rusqlite::Result<Vec<_>>>().map_err(sql_error)?;
+            ids
+        } else {
+            args["card_ids"].as_array().ok_or_else(invalid)?.iter()
+                .map(|id|input::id(id.as_str().ok_or_else(invalid)?)).collect::<Result<Vec<_>>>()?
+        };
+        for id in ids {
             if c.query_row("SELECT EXISTS(SELECT 1 FROM cards WHERE id=?1)",[id],|r|r.get::<_,bool>(0)).map_err(sql_error)? {
                 let n=card_work(c,id)?;work+=n;if work>MAX_PAGE_WORK_BYTES {return Err(too_large());}
                 let (mut card,mut state,flag)=card_header(c,id)?.ok_or_else(unsupported)?;
@@ -95,8 +103,15 @@ impl Backend {
         let args=normalized_page(args)?;
         let query=args["query"].as_str().map(|q|regex::RegexBuilder::new(&regex::escape(q))
             .case_insensitive(true).build().map_err(|_|invalid())).transpose()?;
-        let mut q=c.prepare("SELECT id FROM cards WHERE id>?1 ORDER BY id LIMIT 201").map_err(sql_error)?;
-        let ids=q.query_map([after],|r|r.get::<_,i64>(0)).map_err(sql_error)?.collect::<rusqlite::Result<Vec<_>>>().map_err(sql_error)?;
+        let sql=if args.get("note_id").is_some() {
+            "SELECT id FROM cards WHERE nid=?1 AND id>?2 ORDER BY id LIMIT 201"
+        } else {"SELECT id FROM cards WHERE id>?1 ORDER BY id LIMIT 201"};
+        let mut q=c.prepare(sql).map_err(sql_error)?;
+        let mut rows=if args.get("note_id").is_some() {
+            q.query(params![arg_id(&args,"note_id")?,after])
+        } else {q.query([after])}.map_err(sql_error)?;
+        let mut ids=Vec::new();
+        while let Some(row)=rows.next().map_err(sql_error)? {ids.push(row.get::<_,i64>(0).map_err(sql_error)?);}
         let mut out=Vec::new();let mut bytes=0;let mut work=0;let mut examined=0;let mut more=false;let mut fit_stop=false;
         for id in ids {
             if examined==MAX_CANDIDATES || out.len()==limit {more=true;break;}

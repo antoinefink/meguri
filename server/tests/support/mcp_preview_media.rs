@@ -119,7 +119,7 @@ async fn native_previews_keep_approved_media_out_of_model_content_through_refres
     upload(&h,&c,"root.admin",&[("pixel.bin",gif.clone()),("voice.wav",wav.clone()),("unreferenced.gif",gif.clone())]).await;
     let tokens = media_grant(&h,&c,&cookie,true).await;
     for revision in ["2026-07-28","2025-11-25"] {
-        for (name,args) in preview_tools() {
+        for (name,args) in preview_tools().into_iter().chain([("get_cards",json!({"latest_count":2}))]) {
             let got = result(request(&h,&c,tokens["access_token"].as_str().unwrap(),revision,name,args).send().await.unwrap()).await;
             assert_full_media(&got,&gif,&wav);
         }
@@ -130,7 +130,7 @@ async fn native_previews_keep_approved_media_out_of_model_content_through_refres
     assert_eq!(rotated.status(),200,"media token refresh");
     let rotated: Value = rotated.json().await.unwrap();
     for revision in ["2026-07-28","2025-11-25"] {
-        for (name,args) in preview_tools() {
+        for (name,args) in preview_tools().into_iter().chain([("get_cards",json!({"latest_count":2}))]) {
             let got = result(request(&h,&c,rotated["access_token"].as_str().unwrap(),revision,name,args).send().await.unwrap()).await;
             assert_full_media(&got,&gif,&wav);
         }
@@ -160,12 +160,23 @@ async fn native_previews_deny_media_for_read_and_manage_without_approval() {
     let no_flag = media_grant(&h,&c,&cookie,false).await;
     let read = grant(&h,&c,&cookie,false,false).await;
     for revision in ["2026-07-28","2025-11-25"] {
-        for (name,args) in preview_tools() {
+        for (name,args) in preview_tools().into_iter().chain([("get_cards",json!({"latest_count":2}))]) {
             for token in [&no_flag,&read] {
                 let denied = result(request(&h,&c,token["access_token"].as_str().unwrap(),revision,name,args.clone()).send().await.unwrap()).await;
                 assert!(denied["_meta"].get("previewMedia").is_none());
             }
         }
+        let latest = result(request(&h,&c,read["access_token"].as_str().unwrap(),revision,"get_cards",json!({"latest_count":1})).send().await.unwrap()).await;
+        let data = &latest["structuredContent"];
+        assert_eq!(data["cards"].as_array().unwrap().len(),1);
+        assert_eq!(data["cards"][0]["card_id"],"9007199254740994");
+        assert_eq!(data["cards"][0]["note_id"],generated::BIG_ID);
+        assert_eq!(data["cards"][0]["current_deck_id"],"3");
+        assert_eq!(data["cards"][0]["home_deck_id"],"2");
+        assert_eq!(data["card_previews"].as_array().unwrap().len(),1);
+        assert_eq!(data["card_previews"][0]["card_id"],"9007199254740994");
+        assert_eq!(data["missing_card_ids"],json!([]));
+        assert!(latest["_meta"].get("previewMedia").is_none());
     }
     h.stop().await;
 }
