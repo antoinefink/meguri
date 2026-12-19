@@ -8,6 +8,7 @@ pub(crate) use transport::bearer;
 pub(crate) mod export;
 pub(crate) mod attachments;
 mod management;
+mod preview_media;
 #[cfg(test)]
 #[path = "../tests/support/attachment_formats.rs"]
 pub(crate) mod attachment_formats;

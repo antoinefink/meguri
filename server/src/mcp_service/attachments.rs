@@ -21,6 +21,13 @@ pub(crate) struct Validated {
     extension: &'static str,
 }
 impl Validated {
+    pub(super) fn preview_mime(&self) -> Option<&'static str> {
+        Some(match self.extension {
+            "png" => "image/png", "jpg" => "image/jpeg", "gif" => "image/gif", "webp" => "image/webp",
+            "mp3" => "audio/mpeg", "wav" => "audio/wav", "ogg" => "audio/ogg", "m4a" => "audio/mp4", "flac" => "audio/flac",
+            _ => return None,
+        })
+    }
     pub(super) fn new(bytes: Vec<u8>) -> Result<Self> {
         use sha2::Digest;
         if bytes.is_empty() || bytes.len() > FILE_BYTES { return Err(invalid()); }
@@ -270,6 +277,17 @@ mod reference_tests {
             assert!(value.name.ends_with(&format!(".{extension}")));
             assert_eq!(value.reference(), template.replace("NAME", &value.name));
             assert_eq!(value.name, Validated::new(bytes).unwrap().name);
+        }
+    }
+    #[test]
+    fn preview_mime_is_a_narrow_subset_of_attachment_types() {
+        use super::Validated;
+        for (bytes,mime) in [(fixtures::gif(),Some("image/gif")),(fixtures::webp(),Some("image/webp")),
+            (fixtures::wav(),Some("audio/wav")),(fixtures::ogg(true),Some("audio/ogg")),
+            (fixtures::flac(),Some("audio/flac")),(fixtures::m4a(false),Some("audio/mp4")),
+            (fixtures::pdf(),None),(fixtures::adts(),None),(fixtures::aiff(false),None),
+            (fixtures::caf(),None),(fixtures::heif(b"avif"),None)] {
+            assert_eq!(Validated::new(bytes).unwrap().preview_mime(),mime);
         }
     }
 }

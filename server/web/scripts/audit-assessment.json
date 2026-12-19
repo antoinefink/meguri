@@ -45,8 +45,8 @@
         "sha256": "96e3d24211fecbb29d2fb43e49dc5b566b10792998598d73ff1a3a16f6f7d6f1"
       },
       "mcp/card-preview-v1.html": {
-        "bytes": 15120,
-        "sha256": "e0914ddec363cb0ba4cee8469735b9c0aa15c4a753663a1dee34b237e5fc243b"
+        "bytes": 23386,
+        "sha256": "90fdb81413b7ed55708d64ca53c5e87d33befb1fbd4296916e10d7442934c8a7"
       },
       "notices/acquisition-records.json": {
         "bytes": 13879,
@@ -135,8 +135,8 @@
         "sha256": "45c164d50eb4e334827fa389feaaf23c52af4359e30ef37cd0943bff0e3fb5c6"
       },
       "src/api.ts": {
-        "bytes": 12175,
-        "sha256": "a60648b715700259ceab4e631a005159e74257435001f263a8a754a10439b34b"
+        "bytes": 12221,
+        "sha256": "5000adb7ff6b6884e0336634d4760ca2a333d59728394d9ace5dc21a240eb766"
       },
       "src/app.tsx": {
         "bytes": 15621,
@@ -163,12 +163,12 @@
         "sha256": "6f2783e0b015cd92e63a8b5e30a444aa1d9d54651d54b586179fc5b5314f4dc3"
       },
       "src/connection.tsx": {
-        "bytes": 6795,
-        "sha256": "e9537f0f1998c487e7636b5951eaa355cf6655d568457f044c7af339d7604e76"
+        "bytes": 7032,
+        "sha256": "6642b99192effa07a178041aa2de8750be91aa2267f090afdc9001645a81f161"
       },
       "src/consent.tsx": {
-        "bytes": 9396,
-        "sha256": "023515b5fab9cd91db8a9ba8a483630a9910e2e40c8eac00a5ad4832fc78d09b"
+        "bytes": 10325,
+        "sha256": "368a3de0276f9d3206658f8ae425baeedceb73fb0ef11bf8cbd0d8a6bc55a04c"
       },
       "src/favicon-512.png": {
         "bytes": 430567,
@@ -235,12 +235,12 @@
         "sha256": "5b91ea83795f61e2ec88871e699c908d623d91cb808e325d29cdb566e7ec1da2"
       },
       "tests/browser/mcp-apps.spec.ts": {
-        "bytes": 21567,
-        "sha256": "5838b866468f9b42698476da16bc2815e5e0064c931ff86c52e2ccbdbf96a44e"
+        "bytes": 39018,
+        "sha256": "a65d4ca090be4219ed16a6ae8187308cc735128f8b929ed59c7a72d4c6f2e74b"
       },
       "tests/browser/mcp.spec.ts": {
-        "bytes": 42033,
-        "sha256": "f5e21f4f46f169abb8814aee8b24625378b8400c1fdfb21785468f6d7c392543"
+        "bytes": 46818,
+        "sha256": "c378dad0065709737dcbf263eacbd8ee18a6a35a20e2854be91b7d1009156bde"
       },
       "tests/policy.test.ts": {
         "bytes": 1642,
@@ -314,8 +314,8 @@
         "sha256": "303972069cba005453abe7939235e27b5622e986968adb0344836cb0475875d9"
       },
       "server/src/httpapi/mod.rs": {
-        "bytes": 29984,
-        "sha256": "15bcb1a71a7ac22208b79ddf1c06b17e9d0157a4fa92e47afdf4e52bbe323ce7"
+        "bytes": 30008,
+        "sha256": "e8278e80d2fd888b445fffb659eb1e34f541a5cb2de93013d0ce479951924568"
       },
       "server/src/webassets/mod.rs": {
         "bytes": 4542,

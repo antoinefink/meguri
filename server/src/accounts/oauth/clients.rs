@@ -79,6 +79,7 @@ impl Service {
                 drop(rows); drop(q);
                 for hash in retire { tx.execute(&format!("DELETE FROM {table} WHERE hash=?1"), [hash])?; }
             }
+            prune(&tx)?;
             tx.commit()?;
             Ok(())
         }).await

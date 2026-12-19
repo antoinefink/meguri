@@ -156,7 +156,9 @@ tools/call   {"name":"get_deck","arguments":{"deck_id":"<ID from committed effec
 Plans last at most ten minutes and bind the grant, account, publication and exact state. Changes or lost authority refuse apply. Use a fresh caller-generated `request_id` (1–128 ASCII letters/digits or `._:-`) per commit; reuse the identical plan/request pair after a lost response. Durable receipts survive restart for 24 hours; reuse with another plan conflicts. `get_operation` / `list_operations` expose only that grant's receipts. For an oversized receipt, `list_operations` returns metadata with `effects_omitted` and `effects_tool: get_operation`; use `get_operation` for its effects. Never create a new request to repeat an ambiguous commit; unresolved journal intents fence writes until reconciled.
 Unknown/duplicate members, wrong types, explicit nulls and duplicate targets are rejected. Collection IDs are positive canonical decimal strings through signed 64-bit maximum. HTTP bodies cap at 1 MiB, collection arguments at 256 KiB and result JSON at 512 KiB; pages normally default to 20, maximum 50. Respect per-tool caps and continue `scan_incomplete` pages with the same filters and returned cursor, even when empty.
 
-To check a design, use `search_cards` to find card IDs, then call `get_cards`. Pass `preview_css` to try replacement CSS without saving. For a new note, call `validate_notes` before creating it. Both read tools show up to five cards in [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) hosts. Turn a card over or step through the examples without grading anything. Other clients can read `card_previews` from the ordinary result. The viewer omits active content and media, including synced files, so complex cards may look different in Meguri.
+To check a design, use `search_cards` to find card IDs, then call `get_cards`. Pass `preview_css` to try replacement CSS without saving. For a new note, call `validate_notes` before creating it. Both read tools show up to five cards in [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) hosts. Turn a card over or step through the examples without grading anything. Other clients can read `card_previews` from the ordinary result. Use Space to flip a focused card and the left and right arrow keys to navigate. The viewer omits active content and external resources.
+
+For audio and images on the native server, reconnect, choose **Manage collection** and check **Share card preview media (optional)**. Management also grants editing and deletion. Leave it off for text-only previews. Opting in lets the connected app receive synced audio and images referenced by saved cards and drafts. Drafts can name files directly. The server reads up to eight supported files within a 2 MiB raw budget. File data travels in tool result metadata outside the 512 KiB result. The entire encoded response must fit in 1,600 KiB. Large or unsupported files may be omitted. An otherwise empty side shows a short unavailable message. This approval never grants media management or package access. Playback starts only when you press the speaker button. The Worker does not send preview media.
 
 ```json
 {"name":"get_cards","arguments":{"card_ids":["123"],"preview_css":".card { font-size: 24px }"}}
@@ -205,7 +207,7 @@ MCP consent defaults to read, including cards and review history in the collecti
 SQLite download. Legacy write also permits attaching images, audio and PDFs.
 Native discovery and initial authentication challenges advertise read, write and
 manage scopes. Management consent covers implemented management actions only;
-review, new media management and backup management approvals are not enabled.
+preview media requires a separate explicit choice. Review recording, media management and backup management approvals remain unavailable.
 Existing write grants never acquire management permission on upgrade or refresh.
 
 ### Optional native operator MCP clients
@@ -262,6 +264,8 @@ scoped staged uploads remain available. No client secret, direct file URL,
 filesystem path or dynamic registration capability is added. A pre-option binary
 cannot validate records for additional clients: do not downgrade a volume with
 this history to such a binary or remove history to force a downgrade.
+
+Before downgrading to a build without preview media support, retire outstanding management requests and codes and revoke grants with preview media access using the current release. Earlier builds reject requests or codes with `media_offered` or `allow_media` set to true. False values are omitted. Wait for expiry and credential cleanup. Verify that no such requests, codes or preview approvals remain, including records from revoked grants. Stay on the current release if you cannot verify cleanup. Never strip consent fields or tables.
 
 Pre-management binaries can read newly written read/write pending requests and
 codes: the false `manage` member is omitted. Management requests/codes contain
