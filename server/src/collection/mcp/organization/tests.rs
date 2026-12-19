@@ -771,6 +771,14 @@ fn fsrs_target_preset_fallback_and_validation_apply_only_to_effective_fsrs_moves
 
 #[test]
 fn filtered_create_rebuild_and_empty_preserve_memory_and_home_schedule() {
+    fn assert_schedule_and_memory(c: &Connection, expected: [i64; 5], data: &str) {
+        let [deck,home,home_due,due,queue]=expected;
+        let matches:bool=c.query_row(
+            "SELECT (did,odid,odue,due,queue,data)=(?1,?2,?3,?4,?5,?6) FROM cards WHERE id=10",
+            params![deck,home,home_due,due,queue,data],|row|row.get(0),
+        ).unwrap();
+        assert!(matches,"unexpected schedule or memory for card 10: {expected:?}");
+    }
     let f=Fixture::new();f.card(10,100,1,2,2,20);f.card(11,101,1,0,-1,3);
     let data=r#"{ "s":4,"d":5,"lrt":9,"future":1e400 }"#;
     f.c.execute("UPDATE cards SET data=?1 WHERE id=10",[data]).unwrap();
@@ -780,11 +788,11 @@ fn filtered_create_rebuild_and_empty_preserve_memory_and_home_schedule() {
     let stored=super::super::read::deck(&f.c,id_number).unwrap().unwrap();
     let meguri_model::proto::deck::DeckKind::Filtered(definition)=&stored.kind.kind else {panic!("filtered protobuf required")};
     assert!(!definition.reschedule);assert_eq!(definition.search_terms[0].search,"is:review");
-    assert_eq!(f.c.query_row("SELECT did,odid,odue,due,queue,data FROM cards WHERE id=10",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,String>(5)?))).unwrap(),(id_number,1,20,-100000,2,data.into()));
+    assert_schedule_and_memory(&f.c,[id_number,1,20,-100000,2],data);
     assert_eq!(f.c.query_row("SELECT did FROM cards WHERE id=11",[],|r|r.get::<_,i64>(0)).unwrap(),1);
     f.call("manage_filtered_deck",json!({"mode":"rebuild","deck_id":id,"order":2})).unwrap();
     f.call("manage_filtered_deck",json!({"mode":"empty","deck_id":id})).unwrap();
-    assert_eq!(f.c.query_row("SELECT did,odid,odue,due,queue,data FROM cards WHERE id=10",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,String>(5)?))).unwrap(),(1,0,0,20,2,data.into()));
+    assert_schedule_and_memory(&f.c,[1,0,0,20,2],data);
     assert_eq!(f.c.query_row("SELECT count(*) FROM revlog",[],|r|r.get::<_,i64>(0)).unwrap(),0);
 }
 #[test]
@@ -796,6 +804,52 @@ fn filtered_no_match_or_normal_name_collision_rolls_back_definition_and_members(
     assert_eq!(f.call("manage_filtered_deck",json!({"mode":"create","name":"Generated","search":"is:review"})).unwrap_err().code,"invalid_input");
     assert_eq!(f.state(),before);
     f.call("manage_filtered_deck",json!({"mode":"create","name":"Generated Empty","search":"cid:999","allow_empty":true})).unwrap();
+}
+
+#[test]
+fn empty_filtered_rebuild_is_exact_noop_even_with_exhausted_stamps() {
+    let f=Fixture::new();
+    let created=f.call("manage_filtered_deck",json!({"mode":"create","name":"Generated Empty","search":"cid:999","order":5,"allow_empty":true})).unwrap();
+    let id=created["results"][0]["deck_id"].as_str().unwrap();
+    f.c.execute("UPDATE decks SET mtime_secs=1,usn=2 WHERE id=?1",[id]).unwrap();
+    f.c.execute("UPDATE col SET usn=?1",[i32::MAX]).unwrap();
+    let before=f.state();
+    for args in [
+        json!({"mode":"rebuild","deck_id":id}),
+        json!({"mode":"rebuild","deck_id":id,"name":"Generated Empty","search":"cid:999","order":5,"reschedule":true,"allow_empty":true}),
+    ] {
+        let preview=f.preview("manage_filtered_deck",args.clone()).unwrap();
+        let applied=f.call("manage_filtered_deck",args).unwrap();
+        assert_eq!(preview,applied);assert_eq!(applied["changed"],0);assert_eq!(applied["unchanged"],1);
+        assert_eq!(applied["results"][0]["changed"],false);
+        assert_eq!(applied["counts"]["decks_updated"],0);assert_eq!(applied["counts"]["cards_updated"],0);
+        assert_eq!(applied["filtered"]["released"],0);assert_eq!(applied["filtered"]["gathered"],0);
+        assert_eq!(applied["readback"]["decks"][0]["deck_id"],id);
+        assert_eq!(f.state(),before);
+    }
+}
+
+#[test]
+fn filtered_membership_only_rebuild_stamps_collection_and_keeps_deck_readback() {
+    let f=Fixture::new();f.card(10,100,1,2,2,20);
+    let created=f.call("manage_filtered_deck",json!({"mode":"create","name":"Generated Filtered","search":"cid:10","order":5})).unwrap();
+    let id=created["results"][0]["deck_id"].as_str().unwrap();
+    let deck_before:Vec<SqlValue>=f.c.query_row("SELECT * FROM decks WHERE id=?1",[id],|r|(0..6).map(|i|r.get(i)).collect()).unwrap();
+    let stamp_before=f.stamp();
+    // Suspending the member makes the rebuild release it without gathering.
+    f.c.execute("UPDATE cards SET queue=-1 WHERE id=10",[]).unwrap();
+    let args=json!({"mode":"rebuild","deck_id":id});let before=f.state();
+    let preview=f.preview("manage_filtered_deck",args.clone()).unwrap();assert_eq!(f.state(),before);
+    let rebuilt=f.call("manage_filtered_deck",args).unwrap();assert_eq!(rebuilt,preview);
+    assert_eq!(rebuilt["changed"],1);assert_eq!(rebuilt["results"][0]["changed"],true);
+    assert_eq!(rebuilt["counts"]["decks_updated"],0);assert_eq!(rebuilt["counts"]["cards_updated"],1);
+    assert_eq!(rebuilt["affected"]["deck_ids"],json!([]));
+    assert_eq!(rebuilt["filtered"]["released"],1);assert_eq!(rebuilt["filtered"]["gathered"],0);
+    assert_eq!(rebuilt["readback"]["decks"][0]["deck_id"],id);
+    assert_eq!(rebuilt["readback"]["cards"][0]["deck_id"],"1");
+    let deck_after:Vec<SqlValue>=f.c.query_row("SELECT * FROM decks WHERE id=?1",[id],|r|(0..6).map(|i|r.get(i)).collect()).unwrap();
+    assert_eq!(deck_after,deck_before);
+    assert_eq!(f.stamp().1,stamp_before.1+1);
 }
 
 #[test]
@@ -891,13 +945,18 @@ fn filtered_preview_release_reuses_shared_deck_reads_and_restores_day_zero() {
 fn filtered_gathering_skips_damaged_filtered_members_before_the_limit() {
     for reschedule in [true,false] {
         let f=Fixture::new();f.deck(2,"Filtered",Some(false));f.deck(3,"Elsewhere",Some(true));
-        f.card(10,100,1,0,0,0);f.card(11,101,1,1,1,1_700_000_000);
-        f.card(12,102,1,3,3,-7);f.card(13,103,1,2,2,20);
-        // A missing odid does not make a current filtered deck a normal home.
-        f.card(14,90,3,2,2,1);f.card(15,91,3,2,2,2);
+        for (deck,cases) in [
+            // Eligible cards: (id, note, type, queue, due).
+            (1,&[(10,100,0,0,0),(11,101,1,1,1_700_000_000),(12,102,3,3,-7),(13,103,2,2,20)][..]),
+            // A missing odid does not make a current filtered deck a normal home.
+            (3,&[(14,90,2,2,1),(15,91,2,2,2)][..]),
+            // Suspended and buried cards stay excluded.
+            (1,&[(16,92,2,-1,3),(17,93,2,-3,4)][..]),
+        ] {
+            for &(id,note,kind,queue,due) in cases {f.card(id,note,deck,kind,queue,due);}
+        }
         f.c.execute("UPDATE cards SET odid=1 WHERE id=15",[]).unwrap();
         f.c.execute("UPDATE cards SET ivl=-1 WHERE id=14",[]).unwrap();
-        f.card(16,92,1,2,-1,3);f.card(17,93,1,2,-3,4);
         let mut definition=FilteredDeck::default();definition.reschedule=reschedule;
         definition.search_terms=vec![
             meguri_model::proto::deck::SearchTerm::new("cid:10,11,12".into(),3,5),
@@ -907,12 +966,12 @@ fn filtered_gathering_skips_damaged_filtered_members_before_the_limit() {
         let r=f.call("manage_filtered_deck",json!({"mode":"rebuild","deck_id":"2"})).unwrap();
         assert_eq!(r["filtered"]["gathered"],4);assert_eq!(r["filtered"]["sampled"],false);
         assert_eq!(r["readback"]["cards"].as_array().unwrap().len(),4);
-        let actual:Vec<(i64,i64,i64,i64,i64)>=f.c.prepare("SELECT id,due,queue,odue,type FROM cards WHERE did=2 ORDER BY id").unwrap().query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).unwrap().map(|r|r.unwrap()).collect();
+        let actual:Vec<Vec<i64>>=f.c.prepare("SELECT id,due,queue,odue,type FROM cards WHERE did=2 ORDER BY id").unwrap().query_map([],|r|(0..5).map(|i|r.get(i)).collect()).unwrap().map(|r|r.unwrap()).collect();
         assert_eq!(actual,vec![
-            (10,0,if reschedule {0}else{2},0,0),
-            (11,-99999,if reschedule {1}else{2},1_700_000_000,1),
-            (12,-7,if reschedule {3}else{2},-7,3),
-            (13,-99997,2,20,2),
+            vec![10,0,if reschedule {0}else{2},0,0],
+            vec![11,-99999,if reschedule {1}else{2},1_700_000_000,1],
+            vec![12,-7,if reschedule {3}else{2},-7,3],
+            vec![13,-99997,2,20,2],
         ]);
         assert_eq!(f.c.query_row("SELECT odid FROM cards WHERE id=14",[],|r|r.get::<_,i64>(0)).unwrap(),0);
         // No self-loop when damaged cards remain in the rebuilt target itself.
@@ -966,9 +1025,10 @@ fn filtered_edit_preserves_unknowns_at_every_protobuf_level() {
     assert_eq!(before.kind.unknown_fields(),after.kind.unknown_fields());
     let (DeckKind::Filtered(a),DeckKind::Filtered(b))=(&before.kind.kind,&after.kind.kind) else {panic!("fixture filtered kind")};
     assert_eq!(a.unknown_fields(),b.unknown_fields());
-    assert_eq!(a.search_terms[0].unknown_fields(),b.search_terms[0].unknown_fields());
+    let (before_term,term)=(&a.search_terms[0],&b.search_terms[0]);
+    assert_eq!(before_term.unknown_fields(),term.unknown_fields());
     assert_eq!(b.preview_again_secs,60);assert!(!b.reschedule);
-    assert_eq!(b.search_terms[0].search,"");assert_eq!(b.search_terms[0].limit,1);assert_eq!(b.search_terms[0].order,1);
+    assert_eq!((term.search.as_str(),term.limit,term.order),("",1,1));
     f.call("manage_filtered_deck",json!({"mode":"empty","deck_id":"2"})).unwrap();
     assert_eq!(f.c.query_row("SELECT kind FROM decks WHERE id=2",[],|r|r.get::<_,Vec<u8>>(0)).unwrap(),after.kind.to_bytes().into_owned());
 }

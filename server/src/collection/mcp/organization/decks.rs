@@ -362,6 +362,7 @@ pub(super) fn manage_filtered(c:&Connection,a:Filtered,now:i64,s:&Stamps,out:&mu
         let d=load(c,input::id(a.deck_id.as_deref().ok_or_else(invalid)?)?,out)?;
         let DeckKind::Filtered(f)=&d.kind.kind else {return Err(invalid());};definition=f.clone();Some(d)
     }else{None};
+    let original=existing.as_ref().map(|d|(d.name.clone(),d.kind.to_bytes().into_owned()));
     if let Some(d)=&existing { require_filtered_leaf(c,&d.name)?; }
     if let Some(name)=&a.name {
         let normalized=normalize(name)?;
@@ -439,6 +440,9 @@ pub(super) fn manage_filtered(c:&Connection,a:Filtered,now:i64,s:&Stamps,out:&mu
         }
     }
     if selected==0 && (creating || editing) && !a.allow_empty.unwrap_or(false) {return Err(Error::new("no_matching_cards"));}
-    d.kind.kind=DeckKind::Filtered(definition);save(c,&d,s,out)?;out.target("deck_id",d.id.0,true);
+    d.kind.kind=DeckKind::Filtered(definition);
+    let deck_changed=original.as_ref().is_none_or(|(name,kind)|d.name!=*name || d.kind.to_bytes().as_ref()!=kind.as_slice());
+    if deck_changed {save(c,&d,s,out)?;}
+    out.target("deck_id",d.id.0,deck_changed || !out.card_ids.is_empty());
     Ok(())
 }
