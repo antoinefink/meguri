@@ -338,6 +338,26 @@ async function audioAction(app: FrameLocator, action: "click" | "focus", index =
   }, { action, index });
 }
 
+test("text nodes retain their budget and only matched sound markers become audio", async ({ page }) => {
+  const { app, attempts } = await host(page); await initialize(page);
+  const front = "<p>x</p>".repeat(2001);
+  expect(Buffer.byteLength(front)).toBeLessThan(16 * 1024);
+  await result(page, { card_previews: [{ ...card, front }] });
+  await expect.poll(() => cardText(app)).toBe("x".repeat(2001));
+  expect(await app.locator("html").evaluate(() => {
+    const paragraphs = (window as Probe).__cardShadow!.querySelectorAll(".card > p");
+    return [paragraphs.length, paragraphs[2000]?.textContent];
+  })).toEqual([2001, "x"]);
+  await expect(app.locator("#status")).toHaveText("");
+  await result(page, { card_previews: [{ ...card, front: "[sound:example\n]&#91;sound:tone.wav&#93;" }] }, false, mediaFixture);
+  await expect.poll(() => cardText(app)).toBe("[sound:example\n]");
+  expect(await app.locator("html").evaluate(() => {
+    const probe = window as Probe;
+    return [probe.__audioRoots.length, [...probe.__cardShadow!.querySelector(".card")!.childNodes].map(node => node.nodeName)];
+  })).toEqual([1, ["#text", "MEGURI-AUDIO"]]);
+  expect(attempts).toEqual([]);
+});
+
 test("validated blob media plays only on activation and is cleaned on every transition", async ({ page }) => {
   const { app, attempts } = await host(page); await initialize(page, "dark");
   await result(page, { card_previews: [mediaCard, card] }, false, mediaFixture);
@@ -378,8 +398,19 @@ test("validated blob media plays only on activation and is cleaned on every tran
     (window as Probe).__audioRoots[0]!.querySelector("audio")!.pause();
   });
   await expect.poll(() => buttonState(0)).toEqual(speakerState);
-  await audioAction(app, "click");
+  expect(await app.locator("html").evaluate(() => {
+    const root = (window as Probe).__audioRoots[0]!;
+    root.querySelector("audio")!.dispatchEvent(new Event("play"));
+    return root.querySelector("button")!.getAttribute("aria-label");
+  })).toBe("Play audio"); // A stale play must not undo the current pause.
+  // External resume updates the control; a stale pause event cannot undo it.
+  await app.locator("html").evaluate(() => (window as Probe).__audioRoots[0]!.querySelector("audio")!.play());
   await expect.poll(() => buttonState(0)).toEqual(pauseState);
+  expect(await app.locator("html").evaluate(() => {
+    const root = (window as Probe).__audioRoots[0]!, audio = root.querySelector("audio")!;
+    audio.dispatchEvent(new Event("pause"));
+    return [audio.paused, root.querySelector("button")!.getAttribute("aria-label")];
+  })).toEqual([false, "Pause audio"]);
   await expect(app.locator("#announcement")).toHaveText("Question, card 1 of 2.");
   await audioAction(app, "click", 1);
   await expect.poll(() => app.locator("html").evaluate(() => {
@@ -396,6 +427,11 @@ test("validated blob media plays only on activation and is cleaned on every tran
   });
   await expect.poll(() => app.locator("html").evaluate(() => (window as Probe).__audioRoots[1]!.querySelector("audio")!.dataset.ended)).toBe("1");
   await expect.poll(() => buttonState(1)).toEqual(speakerState);
+  await audioAction(app, "click", 1);
+  await expect.poll(() => app.locator("html").evaluate(() => {
+    const audio = (window as Probe).__audioRoots[1]!.querySelector("audio")!;
+    return !audio.paused && !audio.ended && audio.currentTime > 0 && audio.currentTime < audio.duration;
+  })).toBe(true);
   const firstURLs = (await mediaState(app)).created;
   await app.locator("#flip").click();
   let state = await mediaState(app);

@@ -49,3 +49,18 @@ a65d4ca090be4219ed16a6ae8187308cc735128f8b929ed59c7a72d4c6f2e74b
 c378dad0065709737dcbf263eacbd8ee18a6a35a20e2854be91b7d1009156bde
 aebcf200ef545428df4ac3be1f060eae06d334ab31ea54c280dff534f1b35752
 ```
+
+## PR review follow-up
+
+At 8ad6cff05 CodeRabbit found four small issues. Filtered Docker sessions 20261219T094930Z-83239, 20261219T095434Z-88454 and 20261219T095548Z-89358 updated entity handling, playback state, node accounting and sound marker recognition. Antigravity follow-up led to individual entity decoding, a bound on malformed markers and replay coverage. External resume now updates the icon. Named entities supported by the existing browse decoder are handled. Some unusual names containing digits in an entity can still miss a file.
+
+The initial hosted Linux server job passed 955 tests and timed out waiting for a media recovery child process. The same test passed alone in Docker in 3.1 seconds in 20261219T095306Z-86443. No timeout or recovery code changed. See the latest PR checks for the full rerun.
+
+Native 20261219T095728Z-91302 passed 651 selected tests and lint 20261219T095843Z-90242 passed. Web 20261219T095718Z-90567 passed 124 browser tests. All three PR screenshots matched byte for byte. Antigravity reviewed all four updated server and browser files in full and classified them PUBLIC. SHA-256 values follow repository path order.
+
+```text
+4c82c2dd6dd00d6965917c9b8219ffa161e33776362efdb17c8819acb6a127b0
+84c83766664f53ecdb56cfcb7f27e15243de6071b47d2a927d3e1bc004e01a89
+bcf1292742bba5acb1b53dde7f20a46e8661bb91128a355ac7696c09c956fc7d
+1f129420b3144cbcad3253b1291e67ac8566f2a3f83d40bd4fe1cb50184df9eb
+```

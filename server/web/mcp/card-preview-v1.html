@@ -4,7 +4,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lILh0woQyAIfJa0jgL+vndxCeiMbnpbO19qxaBtQOP4='; img-src blob:; media-src blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ClDHWYZJNgYn1llJw+yCBMFkqTYEzBkV2BhV29ijlpk='; img-src blob:; media-src blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'">
 <title>Meguri card preview</title>
 <style>
 :root { color-scheme: light dark; font: 16px/1.5 system-ui, -apple-system, BlinkMacSystemFont, sans-serif; background: light-dark(#fff, #212121); color: light-dark(#202020, #eee); }
@@ -142,15 +142,18 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
     button.innerHTML = speaker;
     const audio = document.createElement('audio'); audio.preload = 'none'; audio.src = url; players.push(audio);
     const reset = () => { if (button.disabled) return; button.setAttribute('aria-label', 'Play audio'); button.setAttribute('aria-pressed', 'false'); button.innerHTML = speaker; };
-    audio.addEventListener('pause', reset);
-    audio.addEventListener('ended', reset);
+    const playing = () => { if (button.disabled) return; button.setAttribute('aria-label', 'Pause audio'); button.setAttribute('aria-pressed', 'true'); button.innerHTML = pause; };
+    const sync = () => { if (audio.paused || audio.ended) reset(); else playing(); };
+    audio.addEventListener('play', sync);
+    audio.addEventListener('pause', sync);
+    audio.addEventListener('ended', sync);
     const unavailable = () => { button.setAttribute('aria-label', 'Audio unavailable'); button.setAttribute('aria-pressed', 'false'); button.disabled = true; button.textContent = 'Audio unavailable'; button.style.cssText = 'width:auto;padding:0 12px;font:14px system-ui,sans-serif'; };
     audio.addEventListener('error', unavailable);
     button.addEventListener('click', async () => {
-      if (!audio.paused) { audio.pause(); return; }
+      if (!audio.paused && !audio.ended) { audio.pause(); return; }
       for (const other of players) if (other !== audio) other.pause();
-      button.setAttribute('aria-label', 'Pause audio'); button.setAttribute('aria-pressed', 'true'); button.innerHTML = pause;
-      try { await audio.play(); } catch { if (audio.error) unavailable(); else reset(); }
+      playing();
+      try { await audio.play(); } catch { if (audio.error) unavailable(); else sync(); }
     });
     root.append(style, button, audio); return host;
   }
@@ -162,10 +165,13 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
       for (const node of source.childNodes) {
         if (--remaining < 0 || depth > 40) { notice.truncated = true; return; }
         if (node.nodeType === Node.TEXT_NODE) {
-          const parts = node.textContent.split(/(\[sound:[^\]\r\n]*\])/g);
-          for (const part of parts) {
-            if (--remaining < 0) { notice.truncated = true; return; }
-            target.append(part.startsWith('[sound:') && part.endsWith(']') ? sound(part.slice(7, -1), notice) : document.createTextNode(part));
+          const parts = node.textContent.split(/(\[sound:[^\]\r\n]{0,512}\])/g);
+          let emitted = false;
+          for (const [index, part] of parts.entries()) {
+            if (!part) continue;
+            if (emitted && --remaining < 0) { notice.truncated = true; return; }
+            emitted = true;
+            target.append(index % 2 ? sound(part.slice(7, -1), notice) : document.createTextNode(part));
           }
         } else if (node.nodeType === Node.ELEMENT_NODE && node.namespaceURI === 'http://www.w3.org/1999/xhtml' && (node.localName === 'img' || node.localName === 'audio')) {
           const name = node.getAttribute('src');

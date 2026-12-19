@@ -108,6 +108,14 @@ impl McpService {
     }
 }
 
+fn decode_entities(text: &str) -> String {
+    static ENTITY: LazyLock<regex::Regex> = LazyLock::new(||regex::Regex::new(r"&(?:#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);").expect("preview entities"));
+    ENTITY.replace_all(text, |c: &regex::Captures<'_>| match &c[0] {
+        "&apos;" => "'".into(),
+        entity => htmlescape::decode_html(entity).unwrap_or_else(|_|entity.to_owned()),
+    }).into_owned()
+}
+
 /// Only current returned examples participate. No CSS, note fields, arbitrary
 /// result members, URL resolution, filesystem names or recursive discovery.
 fn references(value: &Value) -> Vec<String> {
@@ -117,8 +125,6 @@ fn references(value: &Value) -> Vec<String> {
     static ATTR: LazyLock<regex::Regex> = LazyLock::new(||regex::Regex::new(r#"(?is)([^\s=/'"<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?"#).expect("preview attributes"));
     let mut names = Vec::new();
     let mut add = |name: &str| {
-        let decoded = htmlescape::decode_html(name).unwrap_or_else(|_|name.into());
-        let name = decoded.as_str();
         if names.len() < ENTRIES && media::name(name).is_ok()
             && !name.contains([':', '?', '#']) && !names.iter().any(|n|n == name) {
             names.push(name.to_owned());
@@ -131,7 +137,9 @@ fn references(value: &Value) -> Vec<String> {
             let mut offset = 0;
             while let Some(tag) = TAG.captures(&text[offset..]) {
                 let matched = tag.get(0).expect("preview tag match");
-                for sound in SOUND.captures_iter(&text[offset..offset + matched.start()]) { add(&sound[1]); }
+                let span = &text[offset..offset + matched.start()];
+                let decoded = decode_entities(span);
+                for sound in SOUND.captures_iter(&decoded) { add(&sound[1]); }
                 offset += matched.end();
                 let Some(kind) = tag.get(2) else { continue; };
                 if !tag[1].is_empty() { continue; }
@@ -148,13 +156,16 @@ fn references(value: &Value) -> Vec<String> {
                 for attr in ATTR.captures_iter(&tag[3]) {
                     if attr[1].eq_ignore_ascii_case("src") {
                         if let Some(src) = attr.get(2).or_else(||attr.get(3)).or_else(||attr.get(4)) {
-                            add(src.as_str());
+                            let decoded = decode_entities(src.as_str());
+                            add(&decoded);
                         }
                         break;
                     }
                 }
             }
-            for sound in SOUND.captures_iter(&text[offset..]) { add(&sound[1]); }
+            let span = &text[offset..];
+            let decoded = decode_entities(span);
+            for sound in SOUND.captures_iter(&decoded) { add(&sound[1]); }
         }
     }
     names
@@ -182,6 +193,17 @@ mod tests {
                 <!-->[sound:abrupt.wav]<!---><img src=abrupt.gif>"#,
             "back":"[sound:A&amp;B.wav]<!-- [sound:unfinished.wav]"}]});
         assert_eq!(references(&value),["A&B.wav","visible.gif","after.wav","clip&one.ogg","abrupt.wav","abrupt.gif"]);
+    }
+    #[test]
+    fn text_and_source_entities_are_decoded_exactly_once() {
+        let value = json!({"card_previews":[{
+            "front":r#"<!-- &#91;sound:comment.wav&#93; -->
+                <div title="&#91;sound:attribute.wav&#93;">Tom & Jerry &unknown; &#91;sound:A&amp;B.wav&#93;</div>
+                <script>&#91;sound:hidden.wav&#93;</script>
+                <img src="image & &unknown; &amp;amp;&apos;.gif"><audio src="clip & &unknown; &amp;amp;&apos;.ogg"></audio>
+                &amp;#91;sound:still-encoded.wav&amp;#93;"#,
+            "back":"Tom & Jerry &unknown; &#91;sound:once&amp;amp;.wav&#93;"}]});
+        assert_eq!(references(&value),["A&B.wav","image & &unknown; &amp;'.gif","clip & &unknown; &amp;'.ogg","once&amp;.wav"]);
     }
     #[test]
     fn active_content_bodies_are_ignored() {
