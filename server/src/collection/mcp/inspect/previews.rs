@@ -47,10 +47,13 @@ impl Budget {
     }
 }
 #[derive(Default)]
-struct Warnings(Vec<&'static str>);
+struct Warnings {
+    codes:Vec<&'static str>,
+    cloze_found:bool,
+}
 impl Warnings {
     fn add(&mut self,code:&'static str) {
-        if !self.0.contains(&code) {self.0.push(code);}
+        if !self.codes.contains(&code) {self.codes.push(code);}
     }
 }
 
@@ -190,6 +193,8 @@ fn render(input:&Prepared,work:&mut Budget)->Attempt<Value> {
     let mut warnings=Warnings::default();
     let front=side(question,&map,ordinal,false,"",work,&mut warnings)?;
     let back=side(answer,&map,ordinal,true,&front,work,&mut warnings)?;
+    // Presence belongs to the whole rendered preview, not each cloze filter.
+    if warnings.cloze_found {warnings.codes.retain(|code|*code!="missing_cloze_for_ordinal");}
     // Resources, script and CSS are data only. This is intentionally not an
     // HTML sanitizer: the MCP App owns its inert DOM allowlist and style sandbox.
     warnings.add("untrusted_html_css_requires_sandbox");
@@ -200,7 +205,7 @@ fn render(input:&Prepared,work:&mut Budget)->Attempt<Value> {
     let mut value=json!({"front":front,"back":back,"css":css,"template_name":template_name,"template_ordinal":ordinal});
     if let Some(index)=note_index {value["note_index"]=json!(index);}
     else {value["card_id"]=json!(card_id.to_string());}
-    if !warnings.0.is_empty() {value["warnings"]=json!(warnings.0);}
+    if !warnings.codes.is_empty() {value["warnings"]=json!(warnings.codes);}
     Ok(value)
 }
 
@@ -365,20 +370,41 @@ fn ruby(text:&str,filter:&str,work:&mut Budget)->Attempt<String> {
     work.append(&mut out,&text[at..])?;Ok(out)
 }
 
-struct Cloze {active:bool,has_active:bool,content:String,hint:Option<String>,entries:Vec<String>}
+struct Cloze {active:bool,has_active:bool,content:String,hint:Option<String>,in_hint_for_current_run:bool,entries:Vec<String>}
 fn cloze(text:&str,ordinal:u16,answer:bool,work:&mut Budget,warnings:&mut Warnings)->Attempt<String> {
     cloze_expansion(text,ordinal,answer,false,work,warnings)
 }
+fn has_image_occlusion(text:&str,work:&mut Budget)->Attempt<bool> {
+    work.charge(text.len())?;
+    let bytes=text.as_bytes();let mut at=0;
+    while at<bytes.len() {
+        if bytes[at..].starts_with(b"<!--") {
+            at=text[at+4..].find("-->").map_or(text.len(),|n|at+4+n+3);
+        } else if bytes[at..].starts_with(b"image-occlusion:") {return Ok(true);}
+        else {at+=1;}
+    }
+    Ok(false)
+}
 fn cloze_expansion(text:&str,ordinal:u16,answer:bool,typing:bool,work:&mut Budget,warnings:&mut Warnings)->Attempt<String> {
     work.charge(text.len())?;
-    if text.contains("image-occlusion:") {
-        warnings.add("image_occlusion_not_rendered");
-        return if typing {Ok(String::new())} else {plain(text,work)};
-    }
+    let image_occlusion=has_image_occlusion(text,work)?;
     let mut frames:Vec<Cloze>=Vec::new();let mut out=String::new();let mut found=false;
     let mut entries=Vec::new();
     let bytes=text.as_bytes();let mut at=0;let mut literal=0;
     while at<bytes.len() {
+        // Authored comments are inert, including cloze syntax and IO markers.
+        if bytes[at..].starts_with(b"<!--") {
+            let end=text[at+4..].find("-->").map_or(text.len(),|n|at+4+n+3);
+            if !image_occlusion {
+                cloze_text(&text[literal..at],&mut frames,&mut out,work)?;
+                if let Some(frame)=frames.last_mut() {
+                    let target=if frame.in_hint_for_current_run {frame.hint.as_mut().expect("current run hint")} else {&mut frame.content};
+                    work.append(target,&text[at..end])?;
+                }
+                else {work.append(&mut out,&text[at..end])?;}
+            }
+            at=end;literal=end;continue;
+        }
         let mut opening=None;
         if bytes[at..].starts_with(b"{{c") {
             let mut end=at+3;
@@ -393,17 +419,21 @@ fn cloze_expansion(text:&str,ordinal:u16,answer:bool,typing:bool,work:&mut Budge
         }
         let closing=bytes[at..].starts_with(b"}}");
         if opening.is_none() && !closing {at+=1;continue;}
-        cloze_text(&text[literal..at],&mut frames,&mut out,work)?;
+        if !image_occlusion {cloze_text(&text[literal..at],&mut frames,&mut out,work)?;}
         if let Some((end,active))=opening {
             if frames.len()==10 {return Err(());}
-            frames.push(Cloze {active,has_active:active,content:String::new(),hint:None,entries:Vec::new()});at=end;
+            // A child ends the parent's text run; comments do not.
+            if let Some(parent)=frames.last_mut() {parent.in_hint_for_current_run=false;}
+            frames.push(Cloze {active,has_active:active,content:String::new(),hint:None,in_hint_for_current_run:false,entries:Vec::new()});at=end;
         } else {
             if let Some(mut frame)=frames.pop() {
                 let mut value=String::new();
-                if typing {
+                // IO needs only matched, closed ordinal presence. Its fallback
+                // never uses expanded spans or extracted type-answer entries.
+                if typing && !image_occlusion {
                     if frame.active {frame.entries.insert(0,work.copy(&frame.content)?);}
                     value=frame.content;
-                } else {
+                } else if !image_occlusion {
                 work.append(&mut value,if frame.active {"<span class=\"cloze\">"} else {"<span class=\"cloze-inactive\">"})?;
                 if frame.active && !answer {
                     work.append(&mut value,"[")?;work.append(&mut value,frame.hint.as_deref().unwrap_or("..."))?;work.append(&mut value,"]")?;
@@ -411,20 +441,27 @@ fn cloze_expansion(text:&str,ordinal:u16,answer:bool,typing:bool,work:&mut Budge
                 work.append(&mut value,"</span>")?;
                 }
                 if let Some(parent)=frames.last_mut() {
-                    parent.has_active|=frame.has_active;work.append(&mut parent.content,&value)?;
-                    parent.entries.extend(frame.entries);
+                    parent.has_active|=frame.has_active;
+                    if !image_occlusion {work.append(&mut parent.content,&value)?;parent.entries.extend(frame.entries);}
                 } else {
                     found|=frame.has_active;
-                    if typing {entries.extend(frame.entries);} else {work.append(&mut out,&value)?;}
+                    if !image_occlusion {
+                        if typing {entries.extend(frame.entries);} else {work.append(&mut out,&value)?;}
+                    }
                 }
-            } else {work.append(&mut out,"}}")?;}
+            } else if !image_occlusion {work.append(&mut out,"}}")?;}
             at+=2;
         }
         literal=at;
     }
-    cloze_text(&text[literal..],&mut frames,&mut out,work)?;
+    if !image_occlusion {cloze_text(&text[literal..],&mut frames,&mut out,work)?;}
     if !frames.is_empty() {warnings.add("unclosed_cloze");}
+    warnings.cloze_found|=found;
     if !found {warnings.add("missing_cloze_for_ordinal");out.clear();}
+    if image_occlusion {
+        warnings.add("image_occlusion_not_rendered");
+        return if typing {Ok(String::new())} else {plain(text,work)};
+    }
     if typing {
         out.clear();
         if entries.iter().all(|entry|Some(entry)==entries.first()) {entries.truncate(1);}
@@ -437,8 +474,10 @@ fn cloze_expansion(text:&str,ordinal:u16,answer:bool,typing:bool,work:&mut Budge
 }
 fn cloze_text(text:&str,frames:&mut [Cloze],out:&mut String,work:&mut Budget)->Attempt<()> {
     if let Some(frame)=frames.last_mut() {
-        if let Some((body,hint))=text.split_once("::") {
+        if frame.in_hint_for_current_run {work.append(frame.hint.as_mut().expect("current run hint"),text)?;}
+        else if let Some((body,hint))=text.split_once("::") {
             work.append(&mut frame.content,body)?;frame.hint=Some(work.copy(hint)?);
+            frame.in_hint_for_current_run=true;
         } else {work.append(&mut frame.content,text)?;}
     } else {work.append(out,text)?;}
     Ok(())
@@ -511,7 +550,7 @@ mod tests {
         let mut warnings=Warnings::default();
         let malformed="{{#F}}".repeat(MAX_DEPTH)+&"{{/wrong}}".repeat(MAX_DEPTH);
         assert_eq!(side(&malformed,&map,0,false,"",&mut Budget::default(),&mut warnings).unwrap(),"");
-        assert!(warnings.0.contains(&"malformed_template"));
+        assert!(warnings.codes.contains(&"malformed_template"));
         let nested="{{#F}}".repeat(MAX_DEPTH+1)+&"{{/F}}".repeat(MAX_DEPTH+1);
         assert!(side(&nested,&map,0,false,"",&mut Budget::default(),&mut Warnings::default()).is_err());
     }
@@ -525,14 +564,129 @@ mod tests {
         ] {
             let mut warnings=Warnings::default();
             cloze(text,ordinal,false,&mut Budget::default(),&mut warnings).unwrap();
-            assert!(warnings.0.contains(&warning));
+            assert!(warnings.codes.contains(&warning));
         }
         let map=BTreeMap::from([("F".into(),"<b>visible</b>".into())]);
         let mut warnings=Warnings::default();
         let rendered=side("{{text:unsupported:F}}|{{unsupported:text:F}}",&map,0,false,"",&mut Budget::default(),&mut warnings).unwrap();
         assert_eq!(rendered,"<b>visible</b>|visible");
-        assert_eq!(warnings.0,vec!["unsupported_filter"]);
+        assert_eq!(warnings.codes,vec!["unsupported_filter"]);
         assert_eq!(plain("&lt;script&gt;visible&lt;/script&gt;",&mut Budget::default()).unwrap(),"&lt;script&gt;visible&lt;/script&gt;");
+    }
+
+    #[test]
+    fn image_occlusion_presence_is_checked_across_rendered_filters_and_sides() {
+        let mut input=Prepared {
+            names:vec!["Occlusion".into(),"Image".into(),"Header".into(),"Extra".into()],
+            fields:String::new(),tags:String::new(),type_name:"Generated IO".into(),template_name:"Mask".into(),
+            question:"{{cloze:Header}}<div>{{Image}}</div>{{cloze:Occlusion}}{{cloze:Extra}}<!--{{cloze:Missing}}-->".into(),
+            answer:"{{FrontSide}}<hr>{{cloze:Header}}{{cloze:Occlusion}}{{cloze:Extra}}".into(),
+            css:String::new(),ordinal:0,deck:"Generated".into(),flag:0,card_id:1,note_index:None,input_bytes:1024,
+        };
+        for (occlusion,header,missing,image_warning) in [
+            ("{{c1::image-occlusion:rect:left=.1:top=.2:width=.3:height=.4}}","",false,true),
+            ("{{c2::image-occlusion:rect:left=.1:top=.2:width=.3:height=.4}}","",true,true),
+            ("<!--{{c1::image-occlusion:rect:left=.1}}-->","",true,false),
+            ("","{{c1::ordinary header}}",false,false),
+        ] {
+            input.fields=format!("{occlusion}\u{1f}<img src=\"generated.png\">\u{1f}{header}\u{1f}{{{{c2::other}}}}");
+            let preview=render(&input,&mut Budget::default()).unwrap();
+            let warnings=preview["warnings"].as_array().unwrap();
+            assert_eq!(warnings.contains(&json!("missing_cloze_for_ordinal")),missing);
+            assert_eq!(warnings.contains(&json!("image_occlusion_not_rendered")),image_warning);
+            assert!(!warnings.contains(&json!("unknown_field")));
+            assert!(preview["front"].as_str().unwrap().contains("<!--{{cloze:Missing}}-->"));
+        }
+        // A match on the back qualifies the whole preview too.
+        input.fields="\u{1f}<img src=\"generated.png\">\u{1f}{{c1::back only}}\u{1f}".into();
+        input.question="{{cloze:Occlusion}}".into();input.answer="{{cloze:Header}}".into();
+        let preview=render(&input,&mut Budget::default()).unwrap();
+        assert!(!preview["warnings"].as_array().unwrap().contains(&json!("missing_cloze_for_ordinal")));
+        // Commented template filters must never qualify a missing ordinal.
+        input.answer="<!--{{cloze:Header}}-->".into();
+        let preview=render(&input,&mut Budget::default()).unwrap();
+        assert!(preview["warnings"].as_array().unwrap().contains(&json!("missing_cloze_for_ordinal")));
+        // IO discovery cannot escape the cumulative work cap.
+        let mut work=Budget {used:MAX_WORK-1024};
+        assert!(render(&input,&mut work).is_err());
+    }
+
+    #[test]
+    fn image_occlusion_presence_does_not_expand_discarded_spans() {
+        let text="{{c1::image-occlusion:x}}".repeat(600);
+        assert!(text.len()<MAX_SIDE);
+        for answer in [false,true] {
+            for typing in [false,true] {
+                let mut warnings=Warnings::default();
+                let result=cloze_expansion(&text,0,answer,typing,&mut Budget::default(),&mut warnings).unwrap();
+                assert_eq!(result,if typing {""}else{&text});
+                assert!(warnings.cloze_found);
+                assert_eq!(warnings.codes,vec!["image_occlusion_not_rendered"]);
+            }
+        }
+        // The presence-only path still obeys cumulative work and nesting caps,
+        // and the plain fallback retains the side-size limit.
+        let mut work=Budget {used:MAX_WORK-text.len()};
+        assert!(cloze(&text,0,false,&mut work,&mut Warnings::default()).is_err());
+        let nested="{{c1::".repeat(11)+"image-occlusion:x"+&"}}".repeat(11);
+        assert!(cloze(&nested,0,false,&mut Budget::default(),&mut Warnings::default()).is_err());
+        let oversized="{{c1::image-occlusion:x}}".repeat(800);
+        assert!(cloze(&oversized,0,false,&mut Budget::default(),&mut Warnings::default()).is_err());
+    }
+
+    #[test]
+    fn image_occlusion_presence_requires_closed_active_frames_outside_comments() {
+        for (text,ordinal,found,unclosed) in [
+            ("{{c1::image-occlusion:x<!--}} {{c2::fake}}-->}}",0,true,false),
+            ("{{c1::image-occlusion:x<!--}}-->",0,false,true),
+            ("{{c2::image-occlusion:x}}<!--{{c1::hidden}}-->",0,false,false),
+            ("{{c2::image-occlusion:x}}",1,true,false),
+            ("{{c2::image-occlusion:x {{c1::inner}}",0,false,true),
+            ("{{c2::image-occlusion:x {{c1::inner}}}}",0,true,false),
+        ] {
+            let mut warnings=Warnings::default();
+            cloze(text,ordinal,false,&mut Budget::default(),&mut warnings).unwrap();
+            assert_eq!(warnings.cloze_found,found,"{text}");
+            assert_eq!(warnings.codes.contains(&"missing_cloze_for_ordinal"),!found,"{text}");
+            assert_eq!(warnings.codes.contains(&"unclosed_cloze"),unclosed,"{text}");
+            assert!(warnings.codes.contains(&"image_occlusion_not_rendered"),"{text}");
+        }
+    }
+
+    #[test]
+    fn comments_inside_cloze_hints_preserve_hint_and_answer_separation() {
+        for (text,hint) in [
+            ("{{c1::answer::hint<!--note-->more}}","hint<!--note-->more"),
+            ("{{c1::answer::<!--note-->more}}","<!--note-->more"),
+            ("{{c1::answer::hint<!--{{c2::image-occlusion:x}}-->more::tail}}","hint<!--{{c2::image-occlusion:x}}-->more::tail"),
+        ] {
+            let mut warnings=Warnings::default();
+            assert_eq!(cloze(text,0,false,&mut Budget::default(),&mut warnings).unwrap(),format!("<span class=\"cloze\">[{hint}]</span>"));
+            assert_eq!(cloze(text,0,true,&mut Budget::default(),&mut warnings).unwrap(),"<span class=\"cloze\">answer</span>");
+            assert_eq!(cloze_expansion(text,0,true,true,&mut Budget::default(),&mut warnings).unwrap(),"answer");
+            assert!(warnings.codes.is_empty());
+        }
+    }
+
+    #[test]
+    fn nested_clozes_end_hint_runs_and_later_runs_can_replace_hints() {
+        for (text,hint,suffix,typed) in [
+            ("{{c1::x::h{{c2::y}}z}}","h","z","xyz"),
+            ("{{c1::x::h1 {{c2::y}} z::h2}}","h2"," z","xy z"),
+            ("{{c1::x::h{{c2::y}}<!--::{{c3::image-occlusion:x}}-->z}}","h","<!--::{{c3::image-occlusion:x}}-->z","xyz"),
+            ("{{c1::x::h1 {{c2::y}} z::h2<!--::{{c3::image-occlusion:x}}-->tail::end}}","h2<!--::{{c3::image-occlusion:x}}-->tail::end"," z","xy z"),
+        ] {
+            let mut warnings=Warnings::default();
+            assert_eq!(cloze(text,0,false,&mut Budget::default(),&mut warnings).unwrap(),format!("<span class=\"cloze\">[{hint}]</span>"));
+            assert_eq!(cloze(text,0,true,&mut Budget::default(),&mut warnings).unwrap(),format!("<span class=\"cloze\">x<span class=\"cloze-inactive\">y</span>{suffix}</span>"));
+            assert!(warnings.codes.is_empty());
+            let map=BTreeMap::from([("F".into(),text.into())]);
+            for template in ["{{type:cloze:F}}","{{type-cloze:F}}"] {
+                let mut warnings=Warnings::default();
+                assert_eq!(side(template,&map,0,true,"",&mut Budget::default(),&mut warnings).unwrap(),typed);
+                assert_eq!(warnings.codes,vec!["type_answer_static"]);
+            }
+        }
     }
 
     #[test]
@@ -548,7 +702,7 @@ mod tests {
         ] {
             let map=BTreeMap::from([("F".into(),text.into())]);let mut warnings=Warnings::default();
             assert_eq!(side("{{type:cloze:F}}",&map,ordinal,true,"",&mut Budget::default(),&mut warnings).unwrap(),expected);
-            assert_eq!(warnings.0,vec!["type_answer_static"]);
+            assert_eq!(warnings.codes,vec!["type_answer_static"]);
         }
         for (text,expected_warnings) in [
             ("{{c2::other}}",vec!["type_answer_static","missing_cloze_for_ordinal"]),
@@ -557,7 +711,7 @@ mod tests {
         ] {
             let map=BTreeMap::from([("F".into(),text.into())]);let mut warnings=Warnings::default();
             assert_eq!(side("{{type-cloze:F}}",&map,0,true,"",&mut Budget::default(),&mut warnings).unwrap(),"");
-            assert_eq!(warnings.0,expected_warnings);
+            assert_eq!(warnings.codes,expected_warnings);
         }
     }
 
@@ -567,12 +721,12 @@ mod tests {
         let mut warnings=Warnings::default();
         assert_eq!(side("{{{F}}}|{{type:FrontSide}}|{{#c2}}yes{{/c2}}{{#c02}}no{{/c02}}{{#c+2}}no{{/c+2}}",
             &map,1,true,"front",&mut Budget::default(),&mut warnings).unwrap(),"value}|front|yes");
-        assert!(warnings.0.is_empty());
+        assert!(warnings.codes.is_empty());
         assert_eq!(cloze("{{c1::body::}}",0,false,&mut Budget::default(),&mut Warnings::default()).unwrap(),"<span class=\"cloze\">[]</span>");
         assert_eq!(cloze("{{c700::body}}",699,true,&mut Budget::default(),&mut Warnings::default()).unwrap(),"<span class=\"cloze\">body</span>");
         let mut warnings=Warnings::default();
         assert_eq!(cloze("{{c700::body}}",499,true,&mut Budget::default(),&mut warnings).unwrap(),"");
-        assert_eq!(warnings.0,vec!["missing_cloze_for_ordinal"]);
+        assert_eq!(warnings.codes,vec!["missing_cloze_for_ordinal"]);
         assert_eq!(ruby("a  b[c]", "kana",&mut Budget::default()).unwrap(),"a c");
         assert_eq!(ruby("a\nb[c]", "kanji",&mut Budget::default()).unwrap(),"a\nb");
     }

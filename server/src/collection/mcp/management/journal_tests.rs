@@ -229,3 +229,154 @@ fn pre_safety_plans_and_receipts_default_to_no_recovery() {
     assert_eq!(receipt.receipt().unwrap()["backup_retained"],false);
     assert_eq!(receipt.receipt().unwrap()["recovery"],Value::Null);
 }
+
+#[test]
+fn response_recovery_guidance_separates_safety_capture_undo_and_independent_backups() {
+    use images::{Atom,Change,Layout};
+    let undoable=Change {layout:Layout {table:"cards".into(),columns:vec!["id".into(),"flags".into()],keys:vec![0]},
+        key:vec![Atom::Integer(1)],before:Some(vec![Atom::Integer(1),Atom::Integer(0)]),after:Some(vec![Atom::Integer(1),Atom::Integer(1)])};
+    let mut unsupported=undoable.clone();unsupported.layout.columns[1]="due".into();
+    let mut created=undoable.clone();created.before=None;
+    for (changes,can_undo) in [(vec![],false),(vec![undoable],true),(vec![unsupported],false),(vec![created],false)] {
+        for safety in [false,true] {
+            let mut p=plan();p.changes=changes.clone();
+            if safety {p.safety=Some(SafetyPoint {point_id:"generated-safety".into(),expires:p.expires});}
+            let preview=p.preview("generated-plan").unwrap();
+            let changed=!changes.is_empty();
+            assert_eq!(preview["safety_capture_required"],false);
+            assert_eq!(preview["backup_required"],false);
+            assert_eq!(preview["undo_supported"],can_undo);
+            assert_eq!(preview["backup_retained"],safety);
+            assert_eq!(preview["backup_recovery_required"],changed && !can_undo);
+            assert_eq!(preview["recovery_source"],if !changed {"none"}else if can_undo {"undo"}else if safety {"safety_point"}else{"independent_backup"});
+            for status in ["prepared","indeterminate","not_committed","committed"] {
+                let op=Operation {plan_id:"generated-plan".into(),request_id:"generated-request".into(),plan:p.clone(),
+                    operation_id:"generated-operation".into(),created:1_700_000_000,status:status.into()};
+                let receipt=op.receipt().unwrap();let undo=status=="committed" && can_undo;
+                let needs_recovery=changed && status!="not_committed";
+                assert_eq!(receipt["undo_supported"],undo);
+                assert_eq!(receipt["undo_expires_at"].is_null(),!undo);
+                if undo {assert_eq!(receipt["undo_expires_at"],expires_at(op.created+PLAN_SECONDS).unwrap());}
+                assert_eq!(receipt["backup_retained"],safety);
+                assert_eq!(receipt["recovery"].is_null(),!safety);
+                assert_eq!(receipt["backup_recovery_required"],needs_recovery && !undo);
+                assert_eq!(receipt["backup_required"],false);
+                assert_eq!(receipt["recovery_source"],if !needs_recovery {"none"}else if undo {"undo"}else if safety {"safety_point"}else{"independent_backup"});
+            }
+        }
+    }
+    // Mandatory capture remains required even for an otherwise undoable change,
+    // and keeping an independent backup never qualifies destructive apply.
+    let mut p=plan();p.action="manage_tags".into();p.arguments=json!({"mode":"remove"});
+    p.changes=vec![Change {layout:Layout {table:"notes".into(),columns:vec!["id".into(),"mid".into(),"tags".into()],keys:vec![0]},
+        key:vec![Atom::Integer(1)],before:Some(vec![Atom::Integer(1),Atom::Integer(10),Atom::Text(b" generated ".to_vec())]),
+        after:Some(vec![Atom::Integer(1),Atom::Integer(10),Atom::Text(vec![])])}];
+    let preview=p.preview("generated-plan").unwrap();
+    assert_eq!(preview["undo_supported"],true);assert_eq!(preview["safety_capture_required"],true);
+    assert_eq!(preview["backup_required"],true);assert_eq!(preview["apply_allowed"],false);
+    p.safety=Some(SafetyPoint {point_id:"generated-safety".into(),expires:p.expires});
+    let preview=p.preview("generated-plan").unwrap();
+    assert_eq!(preview["backup_required"],true);assert_eq!(preview["backup_retained"],true);
+    assert_eq!(preview["safety_capture_required"],true);assert_eq!(preview["recovery_source"],"undo");
+    p.changes[0].after=None;
+    let preview=p.preview("generated-plan").unwrap();
+    assert_eq!(preview["undo_supported"],false);assert_eq!(preview["safety_capture_required"],true);
+    assert_eq!(preview["backup_required"],true);assert_eq!(preview["recovery_source"],"safety_point");
+    p.safety=None;
+    let preview=p.preview("generated-plan").unwrap();
+    assert_eq!(preview["backup_retained"],false);assert_eq!(preview["apply_allowed"],false);
+    assert_eq!(preview["recovery_source"],"independent_backup");
+    for safety in [false,true] {
+        p.safety=if safety {Some(SafetyPoint {point_id:"generated-safety".into(),expires:p.expires})}else{None};
+        for status in ["prepared","indeterminate","not_committed","committed"] {
+            let op=Operation {plan_id:"generated-plan".into(),request_id:"generated-request".into(),plan:p.clone(),
+                operation_id:"generated-operation".into(),created:1_700_000_000,status:status.into()};
+            assert_eq!(op.receipt().unwrap()["backup_required"],true);
+        }
+    }
+}
+
+#[test]
+fn legacy_operation_summaries_never_advertise_unavailable_undo_deadlines() {
+    let dir=tempfile::tempdir().unwrap();let j=Journal::open(&dir.path().join("journal.sqlite")).unwrap();
+    let p=plan();let id=j.insert_plan(&p).unwrap();
+    let mut op=j.prepare(&p.binding,&id,"generated-legacy-undo",p.clone()).unwrap();
+    for status in ["prepared","indeterminate","not_committed","committed"] {
+        // prepare() already persisted the initial prepared state.
+        if status!="prepared" {j.status(&mut op,status).unwrap();}
+        assert_eq!(op.status,status);
+        let mut legacy=op.receipt().unwrap();legacy["undo_expires_at"]=json!("generated-false-deadline");
+        legacy["undo_supported"]=json!(status!="committed");
+        j.c.execute("UPDATE mcp_operations SET summary=?1 WHERE id=?2",params![legacy.to_string(),op.operation_id]).unwrap();
+        let summary=j.list(&p.binding,0,1).unwrap().remove(0).1;
+        assert!(summary["undo_expires_at"].is_null());assert_eq!(summary["undo_supported"],false);
+        let stored:String=j.c.query_row("SELECT summary FROM mcp_operations WHERE id=?1",[&op.operation_id],|r|r.get(0)).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&stored).unwrap()["undo_expires_at"],"generated-false-deadline");
+    }
+}
+
+#[test]
+fn legacy_list_recovery_guidance_is_bounded_and_never_rewrites_durable_evidence() {
+    let dir=tempfile::tempdir().unwrap();let j=Journal::open(&dir.path().join("journal.sqlite")).unwrap();
+    let p=plan();let id=j.insert_plan(&p).unwrap();
+    let op=j.prepare(&p.binding,&id,"generated-legacy-recovery",p.clone()).unwrap();
+    // New summaries retain exactly the guidance produced by receipt().
+    assert_eq!(j.list(&p.binding,0,1).unwrap()[0].1,op.receipt().unwrap());
+    // The old receipt envelope, before recovery_source/capture guidance. Effects
+    // have numeric aggregate changed counts, unlike organization target booleans
+    // and atomic_plan's nested action effects. Unknown shapes stay conservative.
+    let effects=[
+        (json!({"changed":0,"unchanged":1,"results":[{"card_id":"1","changed":false}]}),true),
+        (json!({"changed":0,"unchanged":1,"counts":{"tags_registered":0}}),true),
+        (json!({"changed":0,"unchanged":1,"actions":[{"action":"set_card_flags","effects":{"changed":0}}]}),true),
+        (json!({"changed":1,"unchanged":0,"counts":{"notes_changed":0,"tags_registered":1}}),false),
+        (json!({"counts":{"changed_cards":0},"results":[{"changed":false}]}),false),
+        (json!({"changed":false}),false),(json!({"changed":"0"}),false),
+        (json!({"changed":{}}),false),(json!({"changed":[]}),false),(Value::Null,false),
+    ];
+    for status in ["prepared","indeterminate","not_committed","committed"] {
+        for (effects,noop) in &effects {
+            for undo in [false,true] {for retained in [false,true] {
+                let legacy=json!({"operation_id":op.operation_id,"status":status,"action":"generated-old-action",
+                    "created_at":expires_at(op.created).unwrap(),"retry_until":expires_at(op.created+RETRY_SECONDS).unwrap(),
+                    "effects":effects,"committed":status=="committed","expected_revision":Value::Null,
+                    "undo_supported":undo && !*noop,"undo_expires_at":"generated-old-deadline",
+                    "backup_retained":retained,"recovery":if retained {json!({"point_id":"generated-safety"})}else{Value::Null},
+                    "backup_recovery_required":!undo});
+                let raw=legacy.to_string();
+                // Listing must use bounded summaries even if the private body
+                // cannot be parsed; body and summary must remain byte-identical.
+                let body="generated invalid body".to_owned();
+                j.c.execute("UPDATE mcp_operations SET summary=?1,status=?2,body=?3 WHERE id=?4",
+                    params![raw,status,body,op.operation_id]).unwrap();
+                let listed=j.list(&p.binding,0,1).unwrap().remove(0).1;
+                let can_undo=status=="committed" && undo && !*noop;
+                let source=if status=="not_committed" || *noop {"none"}else if can_undo {"undo"}
+                    else if retained {"safety_point"}else{"independent_backup"};
+                assert_eq!(listed["recovery_source"],source);
+                assert_eq!(listed["backup_recovery_required"],matches!(source,"safety_point"|"independent_backup"));
+                assert_eq!(listed["undo_supported"],can_undo);
+                assert_eq!(listed["undo_expires_at"].is_null(),!can_undo);
+                assert_eq!(listed["backup_retained"],retained);assert_eq!(listed["recovery"],legacy["recovery"]);
+                assert_eq!(listed["committed"],match status {"committed"=>json!(true),"not_committed"=>json!(false),_=>Value::Null});
+                let stored:(String,String,String)=j.c.query_row("SELECT summary,body,status FROM mcp_operations WHERE id=?1",
+                    [&op.operation_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+                assert_eq!(stored,(raw,body,status.to_owned()));
+            }}
+        }
+    }
+    // Missing retention evidence cannot be invented from the absence of a point.
+    let unknown=json!({"effects":{},"undo_supported":false});
+    j.c.execute("UPDATE mcp_operations SET summary=?1,status='committed'",[unknown.to_string()]).unwrap();
+    let listed=j.list(&p.binding,0,1).unwrap().remove(0).1;
+    assert!(listed.get("recovery_source").is_none());assert!(listed.get("backup_retained").is_none());
+    // Expansion beyond the existing result cap fails even when stored bytes fit.
+    let mut large=json!({"effects":{"changed":1},"undo_supported":false,"undo_expires_at":null,
+        "committed":true,"backup_retained":false,"padding":""});
+    large["padding"]=json!("x".repeat(MAX_RESULT_BYTES-large.to_string().len()));
+    let raw=large.to_string();assert_eq!(raw.len(),MAX_RESULT_BYTES);
+    j.c.execute("UPDATE mcp_operations SET summary=?1",[&raw]).unwrap();
+    assert_eq!(j.list(&p.binding,0,1).err().unwrap().code,"result_too_large");
+    let stored:String=j.c.query_row("SELECT summary FROM mcp_operations WHERE id=?1",[&op.operation_id],|r|r.get(0)).unwrap();
+    assert_eq!(stored,raw);
+}

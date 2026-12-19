@@ -34,8 +34,14 @@ impl Plan {
             "expires_at":expires_at(p.expires)?,"retention_seconds":super::super::safety::RETENTION_SECONDS,
             "restore":"authenticated_local_operator_service_stopped"}))).unwrap_or(Ok(Value::Null))
     }
+    fn recovery_source(&self,undo_supported:bool,recovery_needed:bool)->&'static str {
+        if !recovery_needed {"none"} else if undo_supported {"undo"}
+        else if self.safety.is_some() {"safety_point"} else {"independent_backup"}
+    }
     pub fn preview(&self,id:&str)->Result<Value> {
         let structural=images::structural(&self.changes);
+        let undo_supported=images::undoable(&self.changes);
+        let recovery_source=self.recovery_source(undo_supported,!self.changes.is_empty());
         let mut recovery=self.recovery()?;
         if self.safety.is_some() {
             // Capture is provisional until apply durably promotes the point.
@@ -46,21 +52,32 @@ impl Plan {
         }
         let out=json!({"status":"preview","plan_id":id,"expires_at":expires_at(self.expires)?,"action":self.action,
             "expected_revision":self.expected_revision,"effects":self.result,"conflicts":[],
-            "backup_required":self.destructive(),"backup_retained":self.safety.is_some(),"recovery":recovery,
+            // Mandatory server capture still gates apply independently of
+            // guidance to retain a separate backup for non-undoable effects.
+            "safety_capture_required":self.destructive(),
+            "backup_required":self.destructive(),
+            "backup_retained":self.safety.is_some(),"recovery":recovery,"recovery_source":recovery_source,
+            "backup_recovery_required":!self.changes.is_empty() && !undo_supported,
             "full_sync_required":structural,"apply_allowed":safe_changes(&self.changes) && (!self.destructive() || self.safety.is_some()),
-            "undo_supported":images::undoable(&self.changes)});
+            "undo_supported":undo_supported});
         Backend::result_json(&out)?;Ok(out)
     }
 }
 impl Operation {
     pub fn receipt(&self)->Result<Value> {
+        let undo_supported=self.status=="committed" && images::undoable(&self.plan.changes);
+        // Uncertain writes may need recovery; a proven rollback or no-op does not.
+        let recovery_needed=self.status!="not_committed" && !self.plan.changes.is_empty();
+        let recovery_source=self.plan.recovery_source(undo_supported,recovery_needed);
         let out=json!({"operation_id":self.operation_id,"status":self.status,"action":self.plan.action,
             "created_at":expires_at(self.created)?,"retry_until":expires_at(self.created+RETRY_SECONDS)?,
             "effects":self.plan.result,"committed":match self.status.as_str() {"committed"=>Some(true),"not_committed"=>Some(false),_=>None},
             "expected_revision":match self.status.as_str() {"committed"=>Some(&self.plan.post_revision),"not_committed"=>Some(&self.plan.expected_revision),_=>None},
-            "undo_supported":self.status=="committed" && images::undoable(&self.plan.changes),
-            "undo_expires_at":expires_at(self.created+PLAN_SECONDS)?,"backup_retained":self.plan.safety.is_some(),"recovery":self.plan.recovery()?,
-            "backup_recovery_required":!images::undoable(&self.plan.changes)});
+            "undo_supported":undo_supported,
+            "undo_expires_at":if undo_supported {Some(expires_at(self.created+PLAN_SECONDS)?)}else{None},
+            "safety_capture_required":self.plan.destructive(),"backup_required":self.plan.destructive(),
+            "backup_retained":self.plan.safety.is_some(),"recovery":self.plan.recovery()?,"recovery_source":recovery_source,
+            "backup_recovery_required":recovery_needed && !undo_supported});
         Backend::result_json(&out)?;Ok(out)
     }
 }
@@ -222,7 +239,32 @@ impl Journal {
             // release without rewriting any account's retained journal rows.
             let status=r.get_ref(2).map_err(sql_error)?.as_str().map_err(|_|unsupported())?;
             summary.as_object_mut().ok_or_else(unsupported)?.insert("committed".into(),match status {"committed"=>json!(true),"not_committed"=>json!(false),_=>Value::Null});
-            bytes+=raw.len();out.push((r.get(0).map_err(sql_error)?,summary));
+            // Older retained summaries may claim an undo deadline even when
+            // no compensating undo exists. Normalize output only.
+            if status!="committed" || summary["undo_supported"]!=true {
+                summary["undo_supported"]=json!(false);summary["undo_expires_at"]=Value::Null;
+            }
+            if summary.get("recovery_source").is_none() {
+                // prepare_using validated this top-level integer against the
+                // captured changes. Nested per-target booleans/counts vary by
+                // action; absent or unfamiliar effects do not prove a no-op.
+                let source=if status=="not_committed" || summary["effects"]["changed"].as_u64()==Some(0) {Some("none")}
+                    else if summary["undo_supported"]==true {Some("undo")}
+                    else {match summary["backup_retained"].as_bool() {
+                        Some(true)=>Some("safety_point"),Some(false)=>Some("independent_backup"),None=>None,
+                    }};
+                if let Some(source)=source {
+                    summary["recovery_source"]=json!(source);
+                    summary["backup_recovery_required"]=json!(matches!(source,"safety_point"|"independent_backup"));
+                }
+            }
+            // Normalization can grow old summaries. Account for the returned
+            // bytes as well as bounding the stored input, without reading bodies.
+            let size=Backend::result_json(&summary)?.len();
+            if bytes+size>MAX_RESULT_BYTES-8192 && !out.is_empty() {
+                out.push((r.get(0).map_err(sql_error)?,Value::Null));break;
+            }
+            bytes+=size;out.push((r.get(0).map_err(sql_error)?,summary));
         }
         Ok(out)
     }

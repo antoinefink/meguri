@@ -333,3 +333,76 @@ fn event_limit_counts_new_cards() {
     let error=simulate(&c,&(1..=5641).collect::<Vec<_>>(),&args,&t).unwrap_err();
     assert_eq!(error.mcp_size,Some((2_000_001,2_000_000,"events")));
 }
+
+#[test]
+fn expired_burial_due_search_keeps_stored_inspection_and_effective_workload() {
+    let c=fixture(10);
+    let observed=1894762800; // 2030-01-16 04:00 +01:00, exact rollover.
+    c.execute("UPDATE col SET crt=1894676400",[]).unwrap();
+    for (key,value) in [("creationOffset",b"-60".as_slice()),("localOffset",b"-60".as_slice())] {
+        c.execute("INSERT INTO config VALUES(?1,0,0,?2)",params![key,value]).unwrap();
+    }
+    c.execute("UPDATE cards SET type=2,queue=-2,due=0,ivl=21,mod=0,data='{}'",[]).unwrap();
+    for (id,kind,queue,due,modified) in [(2,2,-3,1,0),(3,1,-2,observed+1,0),
+        (4,3,-3,0,0),(5,0,-2,1,0),(6,2,-1,0,0),(7,2,-3,1,observed),
+        (8,2,-3,1,observed+86400),(9,2,-3,1,0)] {
+        c.execute("UPDATE cards SET type=?2,queue=?3,due=?4,mod=?5 WHERE id=?1",params![id,kind,queue,due,modified]).unwrap();
+    }
+    c.execute("UPDATE cards SET mod='unknown' WHERE id=9",[]).unwrap();
+    c.execute("UPDATE cards SET did=2,odid=1,odue=1,due=-100000 WHERE id=10",[]).unwrap();
+    for (marker,expired) in [(None,true),(Some(0),true),(Some(1),false),(Some(8),false),(Some(9),true)] {
+        c.execute("DELETE FROM config WHERE key='lastUnburied'",[]).unwrap();
+        if let Some(marker)=marker {c.execute("INSERT INTO config VALUES('lastUnburied',0,0,?1)",[serde_json::to_vec(&marker).unwrap()]).unwrap();}
+        let changes=c.total_changes();
+        let t=super::super::super::history::Timing::read(&c,observed).unwrap();
+        assert_eq!(t.today,1);
+        for (search,ids) in [("is:due",vec![1,2,3,4,10]),("prop:due<0",vec![1,4]),
+            ("prop:due=0",vec![2,3,10])] {
+            assert_eq!(compile(&c,&json!({"search":search}),&t).unwrap().ids(&c,0,20,"c.id").unwrap(),
+                if expired {ids}else{vec![]},"{search}");
+        }
+        assert_eq!(compile(&c,&json!({"search":"is:buried"}),&t).unwrap().ids(&c,0,20,"c.id").unwrap(),vec![1,2,3,4,5,7,8,9,10]);
+        assert_eq!(super::super::structured(&c,&json!({"state":"buried"})).unwrap().ids(&c,0,20,"c.id").unwrap(),vec![1,2,3,4,5,7,8,9,10]);
+        let value=compact(&c,2,&json!({}),&t,&mut 0).unwrap();
+        assert_eq!(value["state"],"buried");assert_eq!(value["queue"],-3);
+        assert_eq!(value["effective_queue"],if expired {2}else{-3});
+        if expired {
+            let p=compile(&c,&json!({"search":"is:due"}),&t).unwrap();
+            let value=counts(&Backend::new([2;32]),&c,&ctx(),&json!({"group_by":"state"}),&p,&t).unwrap();
+            assert_eq!(value["groups"]["buried"],5);
+            let estimate=simulate(&c,&[1,2,3,4,10],&json!({"desired_retention":0.9,"new_per_day":0,"days":1}),&t).unwrap();
+            assert_eq!(estimate["excluded_suspended_or_buried"],0);
+            assert_eq!(estimate["days"][0]["reviews"],5);
+        }
+        assert_eq!(c.total_changes(),changes);
+    }
+}
+
+#[test]
+fn cursor_freezes_local_clock_and_rejects_timing_changes_without_collection_stamp() {
+    let c=fixture(3);let b=Backend::new([2;32]);
+    let observed=now()-60;
+    c.execute("INSERT INTO config VALUES('localOffset',0,0,?1)",[b"-120".as_slice()]).unwrap();
+    let revision=super::super::super::management::expected_revision(&b,&c,&ctx()).unwrap();
+    let t=super::super::super::history::Timing::read(&c,observed).unwrap();
+    let args=json!({"search":"is:new","limit":1});
+    let shape=tokens::shape(&(args.clone(),revision.clone(),t.inputs())).unwrap();
+    let cursor=b.page_token(&ctx(),"search_cards_advanced",&shape,0,observed*65536).unwrap();
+    let mut page_args=args.clone();page_args["cursor"]=json!(cursor);
+    let changes=c.total_changes();
+    let page=query(&b,&c,&ctx(),"search_cards_advanced",&page_args).unwrap();
+    assert_eq!(page["day_boundary"]["observed_at_seconds"],observed.to_string());
+    assert_eq!(page["day_boundary"]["utc_offset_seconds"],7200);
+    assert_eq!(c.total_changes(),changes);
+    for (key,bytes) in [("localOffset",b"-60".as_slice()),("creationOffset",b"0".as_slice()),
+        ("rollover",b"8".as_slice()),("lastUnburied",b"4294967295".as_slice())] {
+        c.execute("INSERT OR REPLACE INTO config VALUES(?1,0,0,?2)",params![key,bytes]).unwrap();
+        assert_eq!(super::super::super::management::expected_revision(&b,&c,&ctx()).unwrap(),revision);
+        assert!(query(&b,&c,&ctx(),"search_cards_advanced",&page_args).is_err(),"{key}");
+        // Restore this input so each key independently invalidates the cursor.
+        c.execute("DELETE FROM config WHERE key=?1",[key]).unwrap();
+        if key=="localOffset" {c.execute("INSERT INTO config VALUES('localOffset',0,0,?1)",[b"-120".as_slice()]).unwrap();}
+    }
+    c.execute("UPDATE col SET crt=crt+86400",[]).unwrap();
+    assert!(query(&b,&c,&ctx(),"search_cards_advanced",&page_args).is_err());
+}

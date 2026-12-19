@@ -193,6 +193,27 @@ Native `search_cards_advanced`, `count_cards` and `simulate_workload` share the 
 
 Advanced pages default to 200, maximum 1,000, within the 512 KiB result limit. Continue with the same arguments and `next_cursor`. Cursors bind publication, collection revision, filters, sort and one frozen observation instant; they expire after ten minutes. Compact cards include card/note IDs, home/current decks, state, queue, due and unit, interval, lapses, stability, difficulty, retrievability and requested fields. Numeric comparisons/sorting require a complete finite numeric field value; missing/non-numeric values never match and sort last. Reads refuse incomplete totals or more than 50,000 matches, with native 300-million-instruction / 12-second and 128 MiB input bounds. Counts group by home deck, state or direct stored tag; multi-tag cards contribute to every tag. Workload results explicitly label assumptions: fixed current stability/decay, successful recall without memory growth/lapses, no deck limits/burying, and one introduction event per new card without predicted learning repetitions. This is a scenario estimate, not FSRS fitting.
 
+`check_collection` inspects stored references and layouts in key order. Native
+pages examine at most 20,000 rows and 32 MiB of work, using bounded reference and
+layout caches, and return a resumable page after 500 ms between bounded operations.
+Continue every `next_cursor`, including empty `scan_incomplete` pages, with the
+same limit (default 20, maximum 50 findings). Single note content is capped at
+128 KiB and raw notes at 512 KiB; other records are capped at 128 KiB and aggregate
+note types at 512 KiB, with 256 fields and 500 templates. Native SQL retains an
+outer 300-million-instruction / 12-second ceiling.
+
+`find_duplicates` streams the complete chosen field/note-type scope before
+paging normalized-key groups. Native bounds are 100,000 notes, 128 MiB input
+work, 32 MiB accounted grouping/cache allocations, 300 million SQLite instructions
+and 12 seconds including grouping. It validates note sizes and layouts and
+retains compact field positions per type. Groups contain every matching note ID
+in ascending order, including distant duplicates. A group must fit 128 KiB and
+a response 512 KiB (default 20, maximum 50 groups). Oversized scopes, groups and
+exhausted budgets fail closed with `result_too_large`, without partial groups.
+Both tools retain the Worker's 200-row / 2 MiB bounds and host instruction ceiling;
+shared candidate limits for other tools are unchanged.
+
+
 For `manage_tags`, `set_card_state`, `move_cards` and `set_due_date`, `search` is an exclusive alternative to explicit targets and uses the same expression/numeric filters. Up to 10,000 matching cards can be resolved; tagging deduplicates notes. Results return exact selected-card/target counts, a bounded sample, a selection digest and the frozen collection revision. Apply rechecks raw dependencies and the entire membership set, including same-count identity swaps. There is no 50/100-item cap on search selection. `spread:true` assigns ascending card IDs cyclically across a `days` range, deterministically, adding one manual history row per card. Suspension preserves memory. All commits remain atomic and idempotent through the existing plan/request journal.
 
 ```json

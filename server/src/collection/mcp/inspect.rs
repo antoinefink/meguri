@@ -200,7 +200,7 @@ fn card_header(c:&Connection,id:i64)->Result<Option<(Value,Sha256,i64)>> {
         let value=json!({"card_id":id.to_string(),"note_id":note.to_string(),
             "template_ordinal":ordinal,"current_deck_id":current.to_string(),"home_deck_id":if home==0 {current}else{home}.to_string(),
             "flag":u8::try_from(flag).map_err(|_|unsupported())? & 7,"type":kind.stored(),"queue":queue.stored(),
-            "due":{"value":due,"unit":unit},"original_due":{"value":original,"unit":original_unit},
+            "due":{"value":due,"unit":unit},"original_due":if original==0 && home==0 {Value::Null}else{json!({"value":original,"unit":original_unit})},
             "interval":unsigned(18)?,"interval_unit":"days","repetitions":unsigned(11)?,"lapses":unsigned(12)?,
             "memory_state":data.memory_state.map(|m|json!({"stability":m.stability,"difficulty":m.difficulty})),
         });
@@ -268,7 +268,11 @@ impl Backend {
         let value=json!({"tools":tools,"granted_scopes":granted,"modes":{"direct_attachments":direct_attachments,"staged_uploads":true},
             "limits":{"page_default":20,"page_max":50,"request_bytes":MAX_REQUEST_BYTES,"result_bytes":MAX_RESULT_BYTES,
                 "record_bytes":MAX_RECORD_BYTES,"candidate_rows":MAX_CANDIDATES,"page_work_bytes":MAX_PAGE_WORK_BYTES,
-                "validate_notes_batch_max":20,"duplicate_scope_max":200,"count_rows_max":MAX_COUNT_ROWS}});
+                "validate_notes_batch_max":20,"duplicate_scope_max":notes::DUPLICATE_SCOPE,"duplicate_work_bytes":notes::DUPLICATE_WORK_BYTES,
+                "duplicate_memory_bytes":notes::DUPLICATE_MEMORY_BYTES,
+                "check_collection_candidates":super::integrity::CHECK_CANDIDATES,
+                "check_collection_work_bytes":super::integrity::CHECK_WORK_BYTES,
+                "check_collection_page_millis":500,"count_rows_max":MAX_COUNT_ROWS}});
         #[cfg(meguri_native_server)]
         let value={
             let mut value=value;
@@ -502,7 +506,7 @@ mod card_bound_tests {
         let c=fixture();
         c.execute("UPDATE cards SET due='first',odue=?1,ivl=3.75,mod='opaque',usn='opaque'",[b"opaque".as_slice()]).unwrap();
         let (first,state,_)=card_header(&c,1).unwrap().unwrap();
-        assert_eq!(first["due"]["value"],0);assert_eq!(first["original_due"]["value"],0);assert_eq!(first["interval"],3);
+        assert_eq!(first["due"]["value"],0);assert!(first["original_due"].is_null());assert_eq!(first["interval"],3);
         c.execute("UPDATE cards SET due='other'",[]).unwrap();
         let (second,other,_)=card_header(&c,1).unwrap().unwrap();
         assert_eq!(first,second);

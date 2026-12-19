@@ -52,7 +52,7 @@ pub(super) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
             json!({"type":"object","additionalProperties":false,"required":["card_ids","start"],
                 "properties":{"card_ids":ids.clone(),"start":{"type":"integer","minimum":0,"maximum":u32::MAX},
                     "step":{"type":"integer","minimum":1,"maximum":u32::MAX,"default":1}}})),
-        ("set_due_date", "Preview Set Due Date with FSRS rules, manual history rows and removal from filtered decks (maximum 100). days accepts N, N-M and an optional !, with unsigned 32-bit bounds; ranges are drawn independently in ascending card ID order. Scheduler day uses UTC with the collection's rollover and creationOffset; results identify the day boundary. Optional context remembers the exact text. Missing targets reject the batch. Limits: 128 KiB card data per row, 256 KiB aggregate card data, 2 MiB dependencies, 512 KiB result. Apply through apply_changes.",
+        ("set_due_date", "Preview Set Due Date with FSRS rules, manual history rows and removal from filtered decks (maximum 100). days accepts N, N-M and an optional !, with unsigned 32-bit bounds; ranges are drawn independently in ascending card ID order. Scheduler day uses valid synced localOffset (minutes west), fixed for local rollover, or UTC when absent/invalid; creationOffset only supplies the creation date. Results disclose basis, offset and UTC boundary; no DST/travel prediction or timing-key writes. Optional context remembers the exact text. Missing targets reject the batch. Limits: 128 KiB card data per row, 256 KiB aggregate card data, 2 MiB dependencies, 512 KiB result. Apply through apply_changes.",
             json!({"type":"object","additionalProperties":false,"required":["card_ids","days"],
                 "properties":{"card_ids":ids,"days":{"type":"string","minLength":1,"maxLength":128,
                     "pattern":"^[0-9]+(-[0-9]+)?!?$"},
@@ -286,30 +286,15 @@ fn draw(days: &Days, runtime: &impl WriteRuntime) -> Result<u32> {
 }
 
 #[derive(Debug)]
-struct Day { today: u32, next: i64 }
+struct Day { today: u32, next: i64, clock: Value }
 impl Day {
-    fn value(&self)->Value {json!({"today":self.today,"next_day_at":self.next,"utc_offset_seconds":0,"unit":"days"})}
+    fn value(&self)->Value {let mut v=self.clock.clone();v["next_day_at"]=json!(self.next);v["unit"]=json!("days");v}
 }
-// The server has no device/time-zone seam in WriteRuntime. Its disclosed clock
-// policy is UTC. Use D3/D4 math, with D8's no-repair config read policy; no
-// rollover/unbury, timing-key writes or device-local bookkeeping occur here.
+// Share the stats/search clock while retaining manual operations' config USN
+// validation and byte bounds. Timing reads never write maintenance state.
 fn day(c: &Connection, now: i64) -> Result<Day> {
-    let crt: i64 = c.query_row("SELECT crt FROM col WHERE id=1", [], |r| r.get(0)).map_err(sql_error)?;
-    let hour = write::config_bounded(c, "rollover", 1024)?.and_then(|v| v.as_u64())
-        .and_then(|n| u8::try_from(n).ok()).unwrap_or(4).min(23);
-    let creation = write::config_bounded(c, "creationOffset", 1024)?.and_then(|v| v.as_i64()).filter(|n| (-1439..=1439).contains(n));
-    let boundary = i128::from(now).div_euclid(86400)*86400 + i128::from(hour)*3600;
-    let (today, next) = if let Some(west) = creation {
-        let created_date = (i128::from(crt) - i128::from(west)*60).div_euclid(86400);
-        let current_date = i128::from(now).div_euclid(86400);
-        let rolled = boundary <= i128::from(now);
-        let days = (current_date-created_date-i128::from(!rolled)).max(0);
-        (u32::try_from(days).map_err(|_| unsupported())?, boundary + if rolled {86400} else {0})
-    } else {
-        let first = i128::from(crt).div_euclid(86400)*86400 + i128::from(hour)*3600;
-        (((i128::from(now)-first)/86400) as u32, boundary + if boundary < i128::from(now) {86400} else {0})
-    };
-    Ok(Day { today, next: i64::try_from(next).map_err(|_| unsupported())? })
+    let timing=super::history::Timing::read_with(c,now,|c,key|write::config_bounded(c,key,1024))?;
+    Ok(Day {today:timing.today,next:timing.next,clock:timing.value()})
 }
 
 fn normal_preset(c: &Connection, home: i64, budget: &mut usize) -> Result<i64> {
@@ -612,7 +597,7 @@ mod tests {
         }
         let c = fixture(); card(&c,1,2,2,50,2,"{}");
         let mut cards = load(&c,&[1]).unwrap(); let card = &mut cards[0];
-        let day = Day { today:20,next:BOUNDARY };
+        let day = day(&c,ORIGIN+20*86400+12*3600).unwrap();
         assert_eq!(interval(card,&day,0),0);
         card.interval = u32::MAX; assert_eq!(interval(card,&day,u32::MAX),u32::MAX);
         card.data.last_review_secs = Some(i64::MAX); assert_eq!(interval(card,&day,3),3);
@@ -834,7 +819,7 @@ mod tests {
 
     #[test]
     fn manual_config_bounds_and_usns_fail_without_any_effects() {
-        for key in ["rollover","creationOffset","setDueReviewer","setDueBrowser"] {
+        for key in ["rollover","creationOffset","localOffset","lastUnburied","setDueReviewer","setDueBrowser"] {
             for (usn,bytes,code) in [(rusqlite::types::Value::Integer(0),vec![b' ';1025],"result_too_large"),
                 (rusqlite::types::Value::Text("broken".into()),b"\"1\"".to_vec(),"unsupported_collection"),
                 (rusqlite::types::Value::Real(0.5),b"\"1\"".to_vec(),"unsupported_collection") ] {
@@ -899,6 +884,46 @@ mod tests {
         c.execute("DELETE FROM deck_config",[]).unwrap();
         let result = run(&mut c,"set_due_date",json!({"card_ids":["2"],"days":"1"}),&Runtime::new()).unwrap();
         assert_eq!(result["readback"]["cards"][0]["factor"],2500);
+    }
+
+    #[test]
+    fn set_due_date_uses_synced_winter_and_summer_offset_without_clock_writes() {
+        struct At(i64);
+        impl WriteRuntime for At {
+            fn now_millis(&self)->Result<i64> {Ok(self.0*1000)}
+            fn guid_random_u64(&self)->Result<u64> {Ok(0)}
+            fn random_position(&self,_:u32)->Result<u32> {unreachable!()}
+        }
+        for (west,boundary,today) in [(-60,1894762800,1),(-120,1910397600,182)] {
+            for modern in [true,false] {
+                let mut c=fixture();
+                c.execute("UPDATE col SET crt=1894676400",[]).unwrap();
+                if modern {c.execute("UPDATE config SET val=?1 WHERE key='creationOffset'",[b"-60".as_slice()]).unwrap();}
+                else {c.execute("DELETE FROM config WHERE key='creationOffset'",[]).unwrap();}
+                c.execute("INSERT INTO config VALUES('localOffset',0,0,?1)",[serde_json::to_vec(&west).unwrap()]).unwrap();
+                card(&c,1,2,2,0,21,"{}");
+                let before=snapshot(&c);let changes=c.total_changes();
+                for (instant,expected_day,expected_next) in [(boundary-1,today-1,boundary),
+                    (boundary,today,if modern {boundary+86400}else{boundary}),
+                    (boundary+1,today,boundary+86400)] {
+                    let tx=c.transaction().unwrap();
+                    let result=execute(&Backend::new([9;32]),&tx,&context(),"set_due_date",
+                        &json!({"card_ids":["1"],"days":"1"}),&At(instant)).unwrap();
+                    assert_eq!(result["day"]["today"],expected_day);
+                    assert_eq!(result["day"]["next_day_at"],expected_next);
+                    assert_eq!(result["day"]["utc_offset_seconds"],-west*60);
+                    assert_eq!(result["day"]["basis"],"synced_local_offset");
+                    assert_eq!(result["readback"]["cards"][0]["due"],expected_day+1);
+                    assert_eq!(tx.query_row("SELECT count(*) FROM config WHERE key IN ('lastUnburied','rollover')",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+                    tx.rollback().unwrap();
+                    assert_eq!(snapshot(&c),before);
+                }
+                // The mutation previews used transactions above. The clock
+                // itself has no effects, even with missing maintenance keys.
+                let after_previews=c.total_changes();assert!(after_previews>changes);
+                day(&c,boundary).unwrap();assert_eq!(c.total_changes(),after_previews);
+            }
+        }
     }
 
     #[test]

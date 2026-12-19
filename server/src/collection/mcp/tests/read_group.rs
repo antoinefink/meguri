@@ -483,8 +483,9 @@ fn proposals_and_duplicate_groups_are_real_read_only_and_refuse_incomplete_scope
     f.db.execute("UPDATE notes SET csum=0 WHERE id=1000",[]).unwrap();
     let checked=call(&f,"validate_notes",json!({"notes":[{"deck_id":"1","note_type_id":"10","fields":{"Front":"&lt;b&gt;Cat"}}]})).unwrap();
     assert_eq!(checked["notes"][0]["duplicate_note_ids"],json!([]));
-    f.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(5000) UNION ALL SELECT id+1 FROM n WHERE id<5200) INSERT INTO notes SELECT n.id,guid,mid,mod,usn,tags,flds,sfld,csum,flags,data FROM n CROSS JOIN notes WHERE notes.id=1000").unwrap();
-    assert_eq!(call(&f,"find_duplicates",json!({"field":"Front"})).unwrap_err().code,"result_too_large");
+    let end=5000+if cfg!(meguri_native_server) {100_000}else{200};
+    f.db.execute_batch(&format!("WITH RECURSIVE n(id) AS (VALUES(5000) UNION ALL SELECT id+1 FROM n WHERE id<{end}) INSERT INTO notes SELECT n.id,guid,mid,mod,usn,tags,flds,sfld,csum,flags,data FROM n CROSS JOIN notes WHERE notes.id=1000")).unwrap();
+    assert_eq!(call(&f,"find_duplicates",json!({"field":"Missing"})).unwrap_err().code,"result_too_large");
 }
 
 #[test]
@@ -585,11 +586,17 @@ fn scheduling_preferences_use_blob_shapes_clock_ranges_and_full_config_cap() {
 fn deck_option_fallback_reports_distinct_editor_and_scheduling_defaults() {
     let f=Fixture::new();let mut p=DeckConfigMessage::builtin_defaults();p.initial_ease=3.0;
     f.db.execute("UPDATE deck_config SET config=?1",[ProtoBlob::new(p).to_bytes().into_owned()]).unwrap();
-    let mut normal=NormalDeck::default();normal.config_id=999;
+    let mut normal=NormalDeck::default();normal.config_id=999;normal.desired_retention=Some(0.87);normal.new_limit=Some(7);
     f.db.execute("UPDATE decks SET kind=?1",[ProtoBlob::new(DeckKindMessage::new(DeckKind::Normal(normal))).to_bytes().into_owned()]).unwrap();
     let fallback=call(&f,"get_deck_options",json!({"deck_id":"1"})).unwrap();
     assert_eq!(fallback["effective_preset_id"],"1");assert_eq!(fallback["values"]["initial_ease"]["source"],"fallback_preset");
     assert_eq!(fallback["values"]["initial_ease"]["value"],3.0);assert_eq!(fallback["scheduling_values"]["initial_ease"]["value"],2.5);
+    for view in ["values","scheduling_values"] {
+        assert_eq!(fallback[view]["desired_retention"]["value"],json!(0.87));
+        assert_eq!(fallback[view]["desired_retention"]["source"],"deck");
+        assert_eq!(fallback[view]["new_per_day"]["value"],7);
+    }
+    assert_eq!(fallback["scheduling_preset_source"],"builtin_default");
     f.db.execute("DELETE FROM deck_config",[]).unwrap();
     let defaults=call(&f,"get_deck_options",json!({"deck_id":"1"})).unwrap();
     assert!(defaults["effective_preset_id"].is_null());assert_eq!(defaults["values"]["initial_ease"]["source"],"builtin_default");
@@ -604,7 +611,7 @@ fn card_storage_tolerances_preserve_raw_revision_and_filtered_units() {
     f.db.execute("UPDATE cards SET type=258,queue=258,due=4.5,odue='unreadable',ivl=7.5,mod=1.5,data=x'00'",[]).unwrap();
     let first=call(&f,"get_cards",json!({"card_ids":["1000"]})).unwrap()["cards"][0].clone();
     assert_eq!(first["due"],json!({"value":0,"unit":"collection_day"}));assert_eq!(first["interval"],7);
-    assert!(first["memory_state"].is_null());assert_eq!(first["original_due"]["value"],0);
+    assert!(first["memory_state"].is_null());assert!(first["original_due"].is_null());
     f.db.execute("UPDATE cards SET ivl=7.9,did=2,odid=1,due=-5,odue=120",[]).unwrap();
     let second=call(&f,"get_cards",json!({"card_ids":["1000"]})).unwrap()["cards"][0].clone();
     assert_ne!(first["revision"],second["revision"]);assert_eq!(second["due"]["unit"],"filtered_position");
@@ -741,4 +748,169 @@ fn integrity_reads_use_the_registry_strict_inputs_and_live_final_authority() {
         assert_eq!(call(&f,name,args).unwrap_err().code,"permission_denied");
     }
     assert_eq!(f.stamp(),stamp);
+}
+
+#[test]
+fn original_due_zero_is_absent_only_outside_filtered_membership() {
+    let f=Fixture::new();f.create("generated",vec![],1000).unwrap();
+    for (home,original,expected) in [
+        (0,0,Value::Null),(0,17,json!({"value":17,"unit":"position"})),
+        (1,0,json!({"value":0,"unit":"position"})),(1,17,json!({"value":17,"unit":"position"})),
+    ] {
+        f.db.execute("UPDATE cards SET odid=?1,odue=?2",params![home,original]).unwrap();
+        let card=call(&f,"get_cards",json!({"card_ids":["1000"]})).unwrap()["cards"][0].clone();
+        assert_eq!(card["original_due"],expected);
+        assert_eq!(call(&f,"search_cards",json!({})).unwrap()["cards"][0]["original_due"],expected);
+    }
+}
+
+#[test]
+fn retention_decimals_roundtrip_stored_f32_and_raw_fsrs_slots_keep_compatible_lengths() {
+    let f=Fixture::new();
+    for retention in [0.9_f32,0.8765432_f32,f32::from_bits(0.9_f32.to_bits()+1)] {
+        let mut p=DeckConfigMessage::builtin_defaults();p.desired_retention=retention;p.historical_retention=retention;
+        // Slot names do not constrain list length (sched/presets V6).
+        p.set_fsrs_params_6(vec![0.5;19]);
+        let mut blob=ProtoBlob::new(p).to_bytes().into_owned();
+        // Packed f32 fields 3 and 5 are read-only through the typed API.
+        for (tag,len) in [(0x1a_u8,21),(0x2a_u8,17)] {
+            blob.extend_from_slice(&[tag,(len*4) as u8]);
+            for _ in 0..len {blob.extend_from_slice(&0.5_f32.to_le_bytes());}
+        }
+        f.db.execute("UPDATE deck_config SET config=?1",[&blob]).unwrap();
+        let mut normal=NormalDeck::default();normal.config_id=1;normal.desired_retention=Some(retention);
+        f.db.execute("UPDATE decks SET kind=?1",[ProtoBlob::new(DeckKindMessage::new(DeckKind::Normal(normal))).to_bytes().into_owned()]).unwrap();
+        let settings=call(&f,"list_presets",json!({})).unwrap()["presets"][0]["settings"].clone();
+        for key in ["desired_retention","historical_retention"] {
+            assert_eq!(settings[key].to_string(),retention.to_string());
+            assert_eq!((settings[key].as_f64().unwrap() as f32).to_bits(),retention.to_bits());
+        }
+        for (key,len) in [("fsrs_params_4",21),("fsrs_params_5",17),("fsrs_params_6",19)] {
+            assert_eq!(settings[key],json!(vec![0.5;len]));
+        }
+        let options=call(&f,"get_deck_options",json!({"deck_id":"1"})).unwrap();
+        for view in ["values","scheduling_values"] {
+            assert_eq!(options[view]["desired_retention"]["value"].to_string(),retention.to_string());
+            assert_eq!(options[view]["desired_retention"]["source"],"deck");
+        }
+        let after:Vec<u8>=f.db.query_row("SELECT config FROM deck_config WHERE id=1",[],|r|r.get(0)).unwrap();
+        assert_eq!(after,blob);
+    }
+}
+
+
+// Generated native scale fixtures exercise the real request transaction and
+// its instruction/deadline hook, not just the grouping helper in isolation.
+#[test]
+#[cfg(meguri_native_server)]
+fn duplicate_stream_finds_distant_pairs_in_fifty_thousand_notes_and_pages_exactly() {
+    let mut f=Fixture::new(); f.create("<b>A</b>   shared",vec![],1000).unwrap();
+    f.db.execute_batch("WITH RECURSIVE n(id) AS (VALUES(1001) UNION ALL SELECT id+1 FROM n WHERE id<50999)
+        INSERT INTO notes SELECT n.id,guid,mid,mod,usn,tags,
+            (CASE n.id WHEN 1001 THEN '<b>Σ</b> second' WHEN 50998 THEN 'ς   second'
+             WHEN 50999 THEN 'a shared' ELSE printf('unique-%d',n.id) END)||char(31)||'answer'||char(31),
+            sfld,csum,flags,data FROM n CROSS JOIN notes WHERE notes.id=1000").unwrap();
+    let stamp=f.stamp(); let publication=f.access.context.publication.clone();
+    for scope in [json!({}),json!({"note_type_id":"10"})] {
+        let mut args=json!({"field":"Front","limit":1});
+        for (k,v) in scope.as_object().unwrap() {args[k]=v.clone();}
+        let first=call(&f,"find_duplicates",args.clone()).unwrap();
+        assert_eq!(first["groups"],json!([{"key":"A SHARED","note_ids":["1000","50999"]}]));
+        assert!(first["next_cursor"].is_string());
+        let cursor=first["next_cursor"].clone(); args["cursor"]=cursor.clone();
+        let second=call(&f,"find_duplicates",args.clone()).unwrap();
+        assert_eq!(second["groups"],json!([{"key":"Σ SECOND","note_ids":["1001","50998"]}]));
+        assert!(second["next_cursor"].is_null());
+        assert!(Backend::result_json(&second).unwrap().len()<=MAX_RESULT_BYTES);
+        args["limit"]=json!(2);
+        assert_eq!(call(&f,"find_duplicates",args.clone()).unwrap_err().code,"invalid_input");
+        args["limit"]=json!(1); args["field"]=json!("Back");
+        assert_eq!(call(&f,"find_duplicates",args.clone()).unwrap_err().code,"invalid_input");
+        args["field"]=json!("Front");
+        f.access.context.publication="replacement".into();
+        assert_eq!(call(&f,"find_duplicates",args).unwrap_err().code,"conflict");
+        f.access.context.publication=publication.clone();
+    }
+    assert_eq!(f.stamp(),stamp);
+}
+
+#[test]
+#[cfg(meguri_native_server)]
+fn duplicate_stream_refuses_oversized_groups_and_retained_grouping_memory() {
+    for large_keys in [false,true] {
+        let f=Fixture::new(); f.create("seed",vec![],1000).unwrap();
+        let stem=if large_keys {"x".repeat(600)}else{"same".into()};
+        f.db.execute("UPDATE notes SET flds=?1 WHERE id=1000",[format!("{stem}\u{1f}answer\u{1f}")]).unwrap();
+        f.db.execute_batch(&format!("WITH RECURSIVE n(id) AS (VALUES(1001) UNION ALL SELECT id+1 FROM n WHERE id<30999)
+            INSERT INTO notes SELECT n.id,guid,mid,mod,usn,tags,
+                {}||char(31)||'answer'||char(31),sfld,csum,flags,data FROM n CROSS JOIN notes WHERE notes.id=1000",
+            if large_keys {"substr(flds,1,600)||n.id"}else{"'same'"})).unwrap();
+        // Both cases fit row/input limits. Refuse the entire result rather
+        // than returning the prefix of a huge group or dropping later keys.
+        let stamp=f.stamp();
+        assert_eq!(call(&f,"find_duplicates",json!({"field":"Front","limit":1})).unwrap_err().code,"result_too_large");
+        assert_eq!(f.stamp(),stamp);
+    }
+}
+
+#[test]
+fn duplicate_stream_checks_single_note_bytes_and_layout_before_grouping() {
+    for (column,bytes) in [("flds",MAX_RECORD_BYTES+1),("tags",MAX_RECORD_BYTES+1),
+        ("sfld",MAX_OBJECT_BYTES),("data",MAX_OBJECT_BYTES)] {
+        let f=Fixture::new(); f.create("seed",vec![],1000).unwrap();
+        // Include embedded NULs so character/strlen checks cannot hide bytes.
+        let value=format!("\0{}","x".repeat(bytes));
+        f.db.execute(&format!("UPDATE notes SET {column}=?1"),[value]).unwrap();
+        assert_eq!(call(&f,"find_duplicates",json!({"field":"Front"})).unwrap_err().code,"result_too_large","{column}");
+    }
+    let f=Fixture::new(); f.create("seed",vec![],1000).unwrap();
+    f.db.execute("UPDATE notes SET flds='only one field'",[]).unwrap();
+    for field in ["Front","Missing"] {
+        assert_eq!(call(&f,"find_duplicates",json!({"field":field})).unwrap_err().code,"unsupported_collection");
+    }
+}
+
+#[test]
+#[cfg(meguri_native_server)]
+fn duplicate_group_response_byte_fit_keeps_whole_groups_and_cursor_position() {
+    let f=Fixture::new(); f.create("seed",vec![],1000).unwrap();
+    let suffix="\u{1}".repeat(18_000);
+    for group in 0..6 {
+        for member in 0..2 {
+            let id=2000+group*2+member;
+            f.db.execute("INSERT INTO notes SELECT ?1,guid,mid,mod,usn,tags,?2,sfld,csum,flags,data FROM notes WHERE id=1000",
+                params![id,format!("{group}{suffix}\u{1f}answer\u{1f}")]).unwrap();
+        }
+    }
+    // Escaping controls expands each group to about 108 KiB, so result fit
+    // stops the first page before the group-count limit.
+    let mut args=json!({"field":"Front","limit":50}); let mut seen=Vec::new();
+    let first=call(&f,"find_duplicates",args.clone()).unwrap();
+    assert!(first["next_cursor"].is_string());
+    assert!(first["groups"].as_array().unwrap().len()<6);
+    for page in [first.clone(),{
+        args["cursor"]=first["next_cursor"].clone(); call(&f,"find_duplicates",args).unwrap()
+    }] {
+        assert!(Backend::result_json(&page).unwrap().len()<=MAX_RESULT_BYTES);
+        for group in page["groups"].as_array().unwrap() {
+            assert_eq!(group["note_ids"].as_array().unwrap().len(),2);
+            seen.extend(group["note_ids"].as_array().unwrap().iter().cloned());
+        }
+    }
+    assert_eq!(seen,(2000..2012).map(|id|json!(id.to_string())).collect::<Vec<_>>());
+}
+
+
+#[test]
+fn duplicate_cursors_survive_ordinary_edits_and_refuse_missing_group_anchors() {
+    let f=Fixture::new();
+    for (id,front) in [(1000,"alpha"),(2000,"alpha"),(3000,"beta"),(4000,"beta")] {
+        f.create(front,vec![],id).unwrap();
+    }
+    let first=call(&f,"find_duplicates",json!({"field":"Front","limit":1})).unwrap();
+    let args=json!({"field":"Front","limit":1,"cursor":first["next_cursor"]});
+    f.db.execute("UPDATE notes SET mod=mod+1 WHERE id=4000",[]).unwrap();
+    assert_eq!(call(&f,"find_duplicates",args.clone()).unwrap()["groups"][0]["note_ids"],json!(["3000","4000"]));
+    f.db.execute("DELETE FROM notes WHERE id=1000",[]).unwrap();
+    assert_eq!(call(&f,"find_duplicates",args).unwrap_err().code,"conflict");
 }
