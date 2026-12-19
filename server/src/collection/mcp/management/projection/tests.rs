@@ -146,3 +146,39 @@ fn dependencies_keep_their_own_byte_and_row_caps() {
         INSERT INTO fields SELECT 10,n,'Generated '||n,X'' FROM ids")).unwrap();
     assert_eq!(plan(&mut c,json!({"note_type_id":"10","css":"generated"})).err().unwrap().code,"result_too_large");
 }
+
+#[test]
+fn dependency_sqlite_failures_keep_their_diagnostic_instead_of_becoming_conflicts() {
+    let mut c=source();let args=json!({"note_type_id":"10","css":"generated"});
+    let p=plan(&mut c,args.clone()).unwrap();
+    c.execute_batch("DROP TABLE fields; CREATE VIEW fields AS SELECT * FROM generated_missing_table").unwrap();
+    let observed=capture(&c,&args).err().unwrap();
+    assert_eq!(observed.code,"unsupported_collection");assert!(observed.mcp_detail.is_some());
+    assert_eq!(check_plan(&c,&p).unwrap_err(),observed);
+}
+
+#[test]
+fn indexed_unicase_metadata_accepts_case_insensitive_collation_spelling() {
+    let mut c=source();
+    c.execute_batch("DROP INDEX idx_notetypes_name; CREATE UNIQUE INDEX idx_notetypes_name ON notetypes(name COLLATE UniCaSe)").unwrap();
+    let p=plan(&mut c,json!({"note_type_id":"10","css":"generated"})).unwrap();
+    check_plan(&c,&p).unwrap();
+}
+
+#[test]
+fn trusted_scratch_checks_memory_and_page_limits_and_classifies_full_inserts() {
+    let c=scratch().unwrap();
+    assert_eq!(c.pragma_query_value(None,"temp_store",|r|r.get::<_,i64>(0)).unwrap(),2);
+    assert_eq!(c.pragma_query_value(None,"page_size",|r|r.get::<_,i64>(0)).unwrap(),4096);
+    assert_eq!(c.pragma_query_value(None,"max_page_count",|r|r.get::<_,i64>(0)).unwrap(),(MAX_SNAPSHOT_BYTES/4096) as i64);
+    c.execute_batch("CREATE TABLE generated_payload(value BLOB)").unwrap();
+    let pages:i64=c.pragma_query_value(None,"page_count",|r|r.get(0)).unwrap();
+    c.pragma_update(None,"max_page_count",pages).unwrap();
+    let error=c.execute("INSERT INTO generated_payload VALUES(zeroblob(8192))",[]).unwrap_err();
+    assert!(matches!(&error,rusqlite::Error::SqliteFailure(detail,_) if detail.extended_code & 0xff == rusqlite::ffi::SQLITE_FULL));
+    assert_eq!(scratch_sql_error(error).code,"result_too_large");
+    assert_eq!(c.query_row("SELECT count(*) FROM generated_payload",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    let error=c.execute("INSERT INTO generated_absent VALUES(1)",[]).unwrap_err();
+    let error=scratch_sql_error(error);
+    assert_eq!(error.code,"unsupported_collection");assert!(error.mcp_detail.is_some());
+}

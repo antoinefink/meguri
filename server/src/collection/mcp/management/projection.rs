@@ -77,7 +77,7 @@ fn capture(c:&Connection,args:&Value)->Result<images::Image> {
 fn collision(c:&Connection,image:&images::Image)->Result<()> {
     // The executor normalizes every name even for CSS-only input. The scratch
     // has only this type; require the live indexed equality probe to agree.
-    let valid:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_index_list('notetypes') WHERE name='idx_notetypes_name' AND \"unique\"=1 AND partial=0) AND (SELECT count(*) FROM pragma_index_xinfo('idx_notetypes_name') WHERE key=1)=1 AND EXISTS(SELECT 1 FROM pragma_index_xinfo('idx_notetypes_name') WHERE key=1 AND seqno=0 AND name='name' AND coll='unicase')",[],|r|r.get(0)).map_err(sql_error)?;
+    let valid:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_index_list('notetypes') WHERE name='idx_notetypes_name' AND \"unique\"=1 AND partial=0) AND (SELECT count(*) FROM pragma_index_xinfo('idx_notetypes_name') WHERE key=1)=1 AND EXISTS(SELECT 1 FROM pragma_index_xinfo('idx_notetypes_name') WHERE key=1 AND seqno=0 AND name='name' AND coll='unicase' COLLATE NOCASE)",[],|r|r.get(0)).map_err(sql_error)?;
     if !valid {return Err(unsupported());}
     let t=&image.tables[1];let row=t.rows.values().next().ok_or_else(unsupported)?;
     let name=t.layout.columns.iter().position(|s|s=="name").ok_or_else(unsupported)?;
@@ -86,16 +86,30 @@ fn collision(c:&Connection,image:&images::Image)->Result<()> {
     if other.is_some() {return Err(unsupported());} Ok(())
 }
 
+fn scratch()->Result<Connection> {
+    let c=Connection::open_in_memory().map_err(sql_error)?;
+    super::super::super::unicase::register(&c)?;
+    c.pragma_update(None,"temp_store","MEMORY").map_err(sql_error)?;
+    c.pragma_update(None,"page_size",4096).map_err(sql_error)?;
+    let max_page_count=i64::try_from(MAX_SNAPSHOT_BYTES/4096).map_err(|_|too_large())?;
+    c.pragma_update(None,"max_page_count",max_page_count).map_err(sql_error)?;
+    let temp:i64=c.pragma_query_value(None,"temp_store",|r|r.get(0)).map_err(sql_error)?;
+    let page:i64=c.pragma_query_value(None,"page_size",|r|r.get(0)).map_err(sql_error)?;
+    let max:i64=c.pragma_query_value(None,"max_page_count",|r|r.get(0)).map_err(sql_error)?;
+    if temp!=2 || page!=4096 || max!=max_page_count {return Err(unsupported());}
+    Ok(c)
+}
+fn scratch_sql_error(e:rusqlite::Error)->Error {
+    if matches!(&e,rusqlite::Error::SqliteFailure(detail,_) if detail.extended_code & 0xff == rusqlite::ffi::SQLITE_FULL) {too_large()}
+    else {sql_error(e)}
+}
+
 pub(crate) fn stage(source:&mut Connection,path:&Path,args:&Value)->Result<()> {
     let work=WorkBudget::install(source)?;
     // Compare key layout against our schema before issuing any dependency SQL.
     // A foreign table with the right column names must not turn a keyed lookup
     // into a collection scan. Only the trusted schema supplies types/DDL.
-    let mut c=Connection::open_in_memory().map_err(sql_error)?;
-    super::super::super::unicase::register(&c)?;
-    c.pragma_update(None,"page_size",4096).map_err(sql_error)?;
-    let max_page_count=i64::try_from(MAX_SNAPSHOT_BYTES/4096).map_err(|_|too_large())?;
-    c.pragma_update(None,"max_page_count",max_page_count).map_err(sql_error)?;
+    let mut c=scratch()?;
     c.execute_batch(include_str!("../../schema.sql")).map_err(sql_error)?;
     for name in ["col","notetypes","fields","templates"] {
         let expected=images::layout(&c,name)?;let actual=checked_layout(work.0,name)?;
@@ -107,9 +121,9 @@ pub(crate) fn stage(source:&mut Connection,path:&Path,args:&Value)->Result<()> {
     let tx=c.transaction().map_err(sql_error)?;
     for t in &image.tables {
         let sql=format!("INSERT INTO {} ({}) VALUES({})",images::quote(&t.layout.table),t.layout.columns.iter().map(|s|images::quote(s)).collect::<Vec<_>>().join(","),vec!["?";t.layout.columns.len()].join(","));
-        for row in t.rows.values() {tx.execute(&sql,rusqlite::params_from_iter(row.iter())).map_err(sql_error)?;}
+        for row in t.rows.values() {tx.execute(&sql,rusqlite::params_from_iter(row.iter())).map_err(scratch_sql_error)?;}
     }
-    tx.commit().map_err(sql_error)?;
+    tx.commit().map_err(scratch_sql_error)?;
     if tokens::shape(&capture(&c,args)?)?!=tokens::shape(&image)? {return Err(unsupported());}
     // Backup only our bounded trusted schema, never an uploaded schema program.
     super::super::super::schema::snapshot(&c,path)
@@ -144,7 +158,7 @@ pub(crate) fn check_plan(c:&Connection,plan:&journal::Plan)->Result<()> {
         if !eligible(&plan.action,&plan.arguments) {return Err(conflict());}
         // This dependency set fit when the plan was prepared. Outgrowing its
         // bounds is a changed dependency, just like deletion or a layout change.
-        let current=capture(c,&plan.arguments).map_err(|e|if matches!(e.code,"not_found"|"unsupported_collection"|"result_too_large") {conflict()} else {e})?;
+        let current=capture(c,&plan.arguments).map_err(|e|if matches!(e.code,"not_found"|"result_too_large") || (e.code=="unsupported_collection" && e.mcp_detail.is_none()) {conflict()} else {e})?;
         if tokens::shape(&current)?!=expected {return Err(conflict());}
     }
     Ok(())

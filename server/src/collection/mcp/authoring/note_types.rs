@@ -35,7 +35,7 @@ pub(super) fn descriptors() -> Vec<(&'static str,&'static str,Value)> {
                 "kind":{"type":"string","enum":["standard","cloze"]},"css":string_schema(MAX_TEXT),
                 "fields":list_schema(schema(field_properties(),&["name"]),super::super::MAX_FIELDS),
                 "templates":list_schema(schema(template_properties(),&["name","front","back"]),MAX_AUTHORED_TEMPLATES)}),&["name"])),
-        ("update_note_type","Preview/apply incremental name, CSS, field-name/options and template text/options patches by distinct stored ordinal. Preserves IDs, order, opaque data, template row stamps and existing scheduling. Front changes regenerate missing cards for at most 200 notes/1000 potential cards; never remove existing cards. Layout/kind/sort changes and deletion are unavailable. The framework requires the exact collection expected_revision.",
+        ("update_note_type","Preview/apply incremental name, CSS, field-name/options and template text/options patches by distinct stored ordinal. Preserves IDs, order, opaque data, template row stamps and existing scheduling. Front changes regenerate missing cards for at most 200 notes/1000 potential cards; never remove existing cards. Layout/kind/sort changes and deletion are unavailable.",
             update),
     ]
 }
