@@ -1437,7 +1437,7 @@ PUBLIC_ARTIFACTS = {
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     # Complete-content PUBLIC review: docs/process/review-log/2026-12/10/backup-storage-20261210.md.
     'server/README.md':
-        'c9aa6ea0825a50721c5f65f9dca9c986b1a0985633a235e46cbcac216908f390',
+        '4d904f88b3010d1780483769703b791e6042feee6ceecdbb5582950f6b51213c',
     'server/compose.yaml':
         '03737d36cd35810513c04e39a193b707e14228ca997e116ca93557c09e7a0d9b',
     'server/tools/package-context.py':
@@ -1676,7 +1676,7 @@ PUBLIC_ARTIFACTS = {
         "a01af9db078838ac36d43cf71ee18341ab343c898a2d2c7680304225a6976201",
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     "specs/servers/meguri-collection-mcp.md":
-        "ab5ff06468aaa41d427f1f4cb61e2c124946578d8650c0c3537d354ab1a34ed4",
+        "e802582c2d5c8e371a8820aa5cf0f13ed0452a847af02b2573f59b43f10e7a44",
     "docs/plans/2026-11-22-1323-feat-mcp-note-attachments-plan.md":
         "81191321d7af0a18c682b5bff490ea26beea3ccfa4ce1ad28b53f38dcc5f1adb",
     "specs/conformance/meguri-sync-server.md":
