@@ -7,7 +7,7 @@ use crate::config::LogLevel;
 use std::io::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Operation { Unknown, Discover, Initialize, Initialized, Ping, List, Search, Catalog, Create, Edit, Download, PrepareUpload, CollectionRead,
+pub(super) enum Operation { Unknown, Discover, Initialize, Initialized, Ping, List, Resources, ResourceTemplates, ReadResource, Search, Catalog, Create, Edit, Download, PrepareUpload, CollectionRead,
     #[cfg(meguri_native_server)] Management }
 impl Operation {
     pub fn classify(value: &serde_json::Value) -> Self {
@@ -17,6 +17,9 @@ impl Operation {
             Some("notifications/initialized") => Self::Initialized,
             Some("ping") => Self::Ping,
             Some("tools/list") => Self::List,
+            Some("resources/list") => Self::Resources,
+            Some("resources/templates/list") => Self::ResourceTemplates,
+            Some("resources/read") => Self::ReadResource,
             Some("tools/call") => match value["params"]["name"].as_str() {
                 Some("search_notes") => Self::Search,
                 Some("list_decks_and_note_types") => Self::Catalog,
@@ -36,6 +39,8 @@ impl Operation {
         match self {
             Self::Unknown => "unknown", Self::Discover => "discover", Self::Initialize => "initialize",
             Self::Initialized => "initialized", Self::Ping => "ping", Self::List => "tools_list",
+            Self::Resources => "resources_list", Self::ResourceTemplates => "resource_templates_list",
+            Self::ReadResource => "resource_read",
             Self::Search => "search_notes", Self::Catalog => "list_decks_and_note_types",
             Self::Create => "create_note", Self::Edit => "edit_note", Self::Download => "download_collection",
             Self::PrepareUpload => "prepare_media_upload",

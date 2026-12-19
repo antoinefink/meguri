@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 pub(crate) mod images;
 pub(crate) mod journal;
 pub(crate) mod startup;
+pub(crate) mod projection;
 #[cfg(test)] mod tests;
 
 pub(crate) const DESTRUCTIVE_RECOVERY_QUALIFIED: bool = true;
@@ -440,6 +441,7 @@ impl Backend {
             let mut plan=journal.plan(b,id)?;
             if plan.binding!=*b || plan.expires<=crate::accounts::now() || !safe_changes(&plan.changes) {return Err(conflict());}
             if expected_revision(self,c,&b.context)?!=plan.expected_revision {return Err(conflict());}
+            projection::check_plan(c,&plan)?;
             images::check(c,&plan.changes,false)?;
             // Receipt replay above never requires a live or retained point.
             // Verify recovery before preparing an intent or executing effects.

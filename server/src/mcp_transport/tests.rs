@@ -2,6 +2,7 @@
 //! Disposable loopback protocol fixtures only; no accounts, credentials or data
 //! from a real installation. These do not establish hosted-client compatibility.
 use super::*;
+use super::result::tool_result;
 #[path = "mcp_read_fixture.rs"]
 mod generated_reads;
 use std::{collections::BTreeMap, sync::Mutex};
@@ -113,6 +114,8 @@ impl Running {
             request = request.header("Mcp-Method", method);
             if method == "tools/call" {
                 request = request.header("Mcp-Name", params["name"].as_str().unwrap());
+            } else if method == "resources/read" {
+                request = request.header("Mcp-Name", params["uri"].as_str().unwrap_or(apps::RESOURCE_URI));
             }
         }
         request.json(&body(method, params))
@@ -222,7 +225,7 @@ async fn both_lifecycles_list_real_descriptors_and_bind_each_call_to_its_bearer(
             assert_eq!(identity["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "Meguri");
             assert!(identity["result"].get("serverInfo").is_none());
         } else { assert_eq!(identity["result"]["serverInfo"]["name"], "Meguri"); }
-        assert_eq!(identity["result"]["capabilities"], json!({"tools":{}}));
+        assert_eq!(identity["result"]["capabilities"], json!({"tools":{},"resources":{}}));
         let listed = rpc(&r, revision, "generated-fixture-a", "tools/list", json!({})).await;
         if revision == SUPPORTED_REVISIONS[0] {
             assert_eq!(listed["result"]["resultType"], "complete");
@@ -338,7 +341,7 @@ async fn scope_denial_precedes_dispatch_and_tool_failures_are_results() {
 }
 
 #[tokio::test]
-async fn exact_origin_post_only_no_resources_and_duplicate_member_rejection() {
+async fn exact_origin_post_only_and_duplicate_member_rejection() {
     let r = Running::start().await;
     let client = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().unwrap();
     let response = client.get(&r.url).send().await.unwrap();
@@ -352,10 +355,6 @@ async fn exact_origin_post_only_no_resources_and_duplicate_member_rejection() {
     let response = r.message("2026-07-28", "generated-fixture-a", "tools/list", json!({}))
         .header("origin", "https://mcp-fixture.invalid").send().await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    let resources = r.message("2026-07-28", "generated-fixture-a", "resources/list", json!({}))
-        .send().await.unwrap();
-    assert_eq!(resources.status(), StatusCode::NOT_FOUND);
-    assert_eq!(resources.json::<Value>().await.unwrap()["error"]["code"], -32601);
     let duplicate = r.request("2026-07-28", "generated-fixture-a")
         .header("content-type", "application/json")
         .body(r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"create_note","arguments":{"deck_id":"1","note_type_id":"1","fields":{"Front":"one","Front":"two"}}}}"#)
@@ -958,4 +957,168 @@ fn generated_read(account:&str,name:&str,args:Value)->Result<ToolOutput,Dispatch
             "result_too_large"=>ToolFailure::ResultTooLarge,"busy"=>ToolFailure::Busy,
             "unsupported_collection"=>ToolFailure::UnsupportedCollection,_=>ToolFailure::Internal,
         }))
+}
+
+#[tokio::test]
+async fn modern_resource_reads_require_matching_decoded_name() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let r = Running::start().await;
+    let read = body("resources/read", json!({"uri":apps::RESOURCE_URI,"_meta":modern_meta()}));
+    let encoded = format!("=?base64?{}?=", STANDARD.encode(apps::RESOURCE_URI));
+    let other = format!("=?base64?{}?=", STANDARD.encode("ui://meguri/other.html"));
+    for (name, accepted) in [(None, false), (Some("ui://meguri/other.html"), false),
+        (Some("=?base64?invalid?="), false), (Some(other.as_str()), false),
+        (Some(apps::RESOURCE_URI), true), (Some(encoded.as_str()), true)] {
+        let mut request = r.request(SUPPORTED_REVISIONS[0], "generated-fixture-read")
+            .header("Mcp-Method", "resources/read");
+        if let Some(name) = name { request = request.header("Mcp-Name", name); }
+        let response = request.json(&read).send().await.unwrap();
+        assert_eq!(response.status(), if accepted { StatusCode::OK } else { StatusCode::BAD_REQUEST });
+        let value: Value = response.json().await.unwrap();
+        if accepted {
+            assert_eq!(value["result"]["contents"][0]["text"], apps::HTML);
+            assert_eq!(value["result"]["ttlMs"], 0);
+            assert_eq!(value["result"]["cacheScope"], "private");
+        } else { assert_eq!(value["error"]["code"], -32020); }
+    }
+    for params in [json!({}), json!({"uri":null}), json!({"uri":42})] {
+        let mut params=params;params["_meta"]=modern_meta();
+        for name in [None, Some("=?base64?invalid?="), Some(apps::RESOURCE_URI), Some(encoded.as_str())] {
+            let mut request=r.request(SUPPORTED_REVISIONS[0], "generated-fixture-read")
+                .header("Mcp-Method", "resources/read");
+            if let Some(name)=name {request=request.header("Mcp-Name",name);}
+            let response=request.json(&body("resources/read",params.clone())).send().await.unwrap();
+            let malformed=name.is_none() || name==Some("=?base64?invalid?=");
+            assert_eq!(response.status(),if malformed {StatusCode::BAD_REQUEST} else {StatusCode::OK});
+            assert_eq!(response.json::<Value>().await.unwrap()["error"]["code"],if malformed {-32020} else {-32602});
+        }
+    }
+    let response = r.request(SUPPORTED_REVISIONS[0], "generated-fixture-read")
+        .header("Mcp-Method", "resources/read")
+        .header("Mcp-Name", apps::RESOURCE_URI).header("Mcp-Name", apps::RESOURCE_URI)
+        .json(&read).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.json::<Value>().await.unwrap()["error"]["code"], -32020);
+    assert!(r.fixture.calls.lock().unwrap().is_empty());
+    r.stop().await;
+}
+
+#[tokio::test]
+async fn apps_resource_is_exact_authenticated_static_and_strict_in_both_revisions() {
+    let r = Running::start().await;
+    for revision in SUPPORTED_REVISIONS {
+        for (method, params) in [
+            ("resources/list", json!({})),
+            ("resources/templates/list", json!({})),
+            ("resources/read", json!({"uri":apps::RESOURCE_URI})),
+        ] {
+            let denied = r.message(revision, "generated-invalid", method, params.clone()).send().await.unwrap();
+            assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+            let value = rpc(&r, revision, "generated-fixture-read", method, params).await;
+            if revision == SUPPORTED_REVISIONS[0] {
+                assert_eq!(value["result"]["ttlMs"], 0);
+                assert_eq!(value["result"]["cacheScope"], "private");
+            } else {
+                for key in ["ttlMs", "cacheScope"] { assert!(value["result"].get(key).is_none()); }
+            }
+            if method == "resources/read" {
+                let content = &value["result"]["contents"][0];
+                assert_eq!(content["uri"], apps::RESOURCE_URI);
+                assert_eq!(content["mimeType"], apps::MIME_TYPE);
+                assert_eq!(content["text"], apps::HTML);
+                assert_eq!(content["_meta"]["ui"]["csp"]["connectDomains"], json!([]));
+            } else {
+                if method == "resources/list" {
+                    let resources = value["result"]["resources"].as_array().unwrap();
+                    assert_eq!(resources.len(), 1);
+                    assert_eq!(resources[0]["uri"], apps::RESOURCE_URI);
+                    assert_eq!(resources[0]["mimeType"], apps::MIME_TYPE);
+                    assert!(resources[0].get("text").is_none());
+                } else { assert_eq!(value["result"]["resourceTemplates"], json!([])); }
+            }
+        }
+        for uri in ["ui://meguri/card-preview-v1.html?x=1", "ui://meguri/card-preview-v1.html/", "https://example.invalid/", "ui://meguri/other.html"] {
+            let denied = r.message(revision, "generated-invalid", "resources/read", json!({"uri":uri})).send().await.unwrap();
+            assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+            let response = r.message(revision, "generated-fixture-read", "resources/read", json!({"uri":uri})).send().await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let error: Value = response.json().await.unwrap();
+            assert_eq!(error["error"]["code"], -32002);
+            assert_eq!(error["error"]["data"]["reason"], "resource_not_found");
+            assert!(!error.to_string().contains(uri));
+        }
+        for (method, params) in [
+            ("resources/read", json!({})), ("resources/read", json!({"uri":null})),
+            ("resources/read", json!({"uri":42})), ("resources/read", json!({"uri":apps::RESOURCE_URI,"extra":true})),
+            ("resources/list", json!({"cursor":"invented"})), ("resources/templates/list", json!({"uri":apps::RESOURCE_URI})),
+        ] {
+            let response = r.message(revision, "generated-fixture-read", method, params).send().await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.json::<Value>().await.unwrap()["error"]["code"], -32602);
+        }
+        let list = rpc(&r, revision, "generated-fixture-read", "tools/list", json!({})).await;
+        for tool in list["result"]["tools"].as_array().unwrap() {
+            let name = tool["name"].as_str().unwrap();
+            if matches!(name, "get_cards" | "validate_notes") {
+                assert_eq!(tool["_meta"]["ui"]["resourceUri"], apps::RESOURCE_URI);
+            } else { assert!(tool["_meta"].get("ui").is_none(), "{name}"); }
+        }
+    }
+    assert!(r.fixture.calls.lock().unwrap().is_empty());
+    r.stop().await;
+}
+
+#[test]
+fn apps_results_keep_text_fallback_and_metadata_only_on_the_two_preview_tools() {
+    let stored = json!({"front":"<b>Question</b>","back":"Answer","css":".card { color: teal; }",
+        "template_name":"Generated","template_ordinal":0,"card_id":"9007199254740993"});
+    let mut draft = stored.clone();
+    draft.as_object_mut().unwrap().remove("card_id"); draft["note_index"] = json!(0);
+    for (name, preview) in [("get_cards", stored), ("validate_notes", draft)] {
+        let value = json!({"card_previews":[preview],"card_previews_incomplete":true});
+        let result = apps::tool_result(name, value.clone(), false);
+        assert_eq!(result["structuredContent"], value);
+        assert_eq!(serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap(), value);
+        assert_eq!(result["_meta"]["ui"]["resourceUri"], apps::RESOURCE_URI);
+        assert_eq!(apps::tool_result(name, ToolFailure::InvalidInput.value(), true)["isError"], true);
+    }
+    assert!(apps::tool_result("search_cards", json!({"cards":[]}), false).get("_meta").is_none());
+    let script = apps::HTML.split_once("<script>").unwrap().1.split_once("</script>").unwrap().0;
+    let digest = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, crate::crypto::digest(script.as_bytes()));
+    assert!(apps::HTML.contains(&format!("script-src 'sha256-{digest}'")));
+    assert!(apps::HTML.contains("default-src 'none'"));
+}
+
+#[tokio::test]
+async fn preview_tools_automatically_carry_stored_and_draft_cards_without_new_arguments() {
+    let r = Running::start().await;
+    for revision in SUPPORTED_REVISIONS {
+        for (name, args) in [
+            ("get_cards", json!({"card_ids":[generated_reads::BIG_ID,"77"]})),
+            ("validate_notes", json!({"notes":[{"deck_id":"1","note_type_id":"10","fields":{"Front":"Generated draft"}}]})),
+        ] {
+            let response = rpc(&r, revision, "generated-fixture-read", "tools/call", json!({"name":name,"arguments":args})).await;
+            assert_eq!(response["result"]["isError"], false);
+            same_content(&response);
+            assert_eq!(response["result"]["_meta"]["ui"]["resourceUri"], apps::RESOURCE_URI);
+            let previews = response["result"]["structuredContent"]["card_previews"].as_array().unwrap();
+            assert!(!previews.is_empty() && previews.len() <= 5);
+            for preview in previews {
+                for key in ["front","back","css","template_name"] { assert!(preview[key].is_string()); }
+                assert!(preview["template_ordinal"].is_u64());
+                if name == "get_cards" {
+                    assert_eq!(preview["card_id"], generated_reads::BIG_ID);
+                    assert!(preview.get("note_index").is_none());
+                } else {
+                    assert_eq!(preview["note_index"], 0);
+                    assert!(preview.get("card_id").is_none());
+                }
+            }
+        }
+        let empty = rpc(&r, revision, "generated-fixture-read", "tools/call",
+            json!({"name":"get_cards","arguments":{"card_ids":["77"]}})).await;
+        assert_eq!(empty["result"]["structuredContent"]["card_previews"], json!([]));
+        assert_eq!(empty["result"]["structuredContent"]["missing_card_ids"], json!(["77"]));
+    }
+    r.stop().await;
 }

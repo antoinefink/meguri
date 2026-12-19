@@ -11,7 +11,7 @@ import { server,claim,Client,fixture,inspect,uploadZip,password } from './client
 import { testOperator } from './operator.mjs';
 import { testWeb } from './web.mjs';
 import { testSurface as testData } from './data.mjs';
-import { testSurface as testOAuth } from './oauth.mjs';
+import { testSurface as testOAuth, testResources } from './oauth.mjs';
 
 async function isolated(t,options={}) {
   const dir=await mkdtemp(join(tmpdir(),'meguri-worker-service-'));
@@ -25,6 +25,9 @@ for (const [name,run,mcp] of [['web',testWeb,false],['data',testData,false],['oa
     if(name==='data')assert.equal((await (await s.control()).counters()).browseCleanupCalls,0);
   });
 }
+test('MCP resources run against an isolated real workerd installation',async t=>{
+  const {s}=await isolated(t,{mcp:true});await testResources(s.fetch,s.secret);
+});
 test('MCP opt-in, internal controls, duplicate security fields and URL origin',async t=>{
   const {s}=await isolated(t);
   assert.equal((await claim(s)).status,201);

@@ -3,6 +3,8 @@
 use super::*;
 use crate::collection::mcp;
 use crate::collection::mcp::read_json as bounded;
+#[path = "../../../src/mcp_transport/apps.rs"]
+mod apps;
 #[path = "../../../src/mcp_transport/descriptors.rs"]
 pub(super) mod descriptors;
 #[path = "../../../src/mcp_transport/failure.rs"]
@@ -273,15 +275,19 @@ pub(super) fn handle(
     recheck_body(c, stage, &a.account)?;
     let cache = matches!(
         &dispatch.operation,
-        wire::Operation::Discover | wire::Operation::List
+        wire::Operation::Discover
+            | wire::Operation::List
+            | wire::Operation::Resources
+            | wire::Operation::ResourceTemplates
+            | wire::Operation::ReadResource
     );
     let info = json!({"name":"Meguri","version":env!("CARGO_PKG_VERSION")});
     let mut result = match &dispatch.operation {
         wire::Operation::Discover => {
-            json!({"resultType":"complete","supportedVersions":SUPPORTED_REVISIONS,"capabilities":{"tools":{}},"_meta":{"io.modelcontextprotocol/serverInfo":info}})
+            json!({"resultType":"complete","supportedVersions":SUPPORTED_REVISIONS,"capabilities":{"tools":{},"resources":{}},"_meta":{"io.modelcontextprotocol/serverInfo":info}})
         }
         wire::Operation::Initialize => {
-            json!({"protocolVersion":SUPPORTED_REVISIONS[1],"capabilities":{"tools":{}},"serverInfo":info})
+            json!({"protocolVersion":SUPPORTED_REVISIONS[1],"capabilities":{"tools":{},"resources":{}},"serverInfo":info})
         }
         wire::Operation::Initialized => {
             let mut r = response(202, Value::Null)?;
@@ -290,7 +296,19 @@ pub(super) fn handle(
         }
         wire::Operation::Ping => json!({}),
         wire::Operation::List => json!({"tools":worker_descriptors()}),
-        wire::Operation::Call { call, .. } => {
+        wire::Operation::Resources => apps::list(),
+        wire::Operation::ResourceTemplates => json!({"resourceTemplates":[]}),
+        wire::Operation::ReadResource => apps::read(),
+        wire::Operation::MissingResource => {
+            return protocol_error(wire::Failure {
+                status: 200,
+                id: dispatch.id.clone(),
+                code: -32002,
+                reason: inputs::ValidationError::Resource,
+                requested: None,
+            });
+        }
+        wire::Operation::Call { name, call } => {
             let outcome = dispatch_tool(c, req, &a, call.clone(), body, now);
             let (value, error) = match outcome {
                 Ok(v) => (v, false),
@@ -316,7 +334,7 @@ pub(super) fn handle(
                 .and_then(|v| v.get("code"))
                 .and_then(Value::as_str)
                 == Some("result_too_large");
-            result::tool_result(value, error || too_large)
+            apps::tool_result(name, value, error || too_large)
         }
     };
     if dispatch.modern && cache {

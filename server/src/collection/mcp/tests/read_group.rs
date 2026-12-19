@@ -3,6 +3,285 @@ use super::*;
 use serde_json::{Value,json};
 fn call(f:&Fixture,name:&str,args:Value)->Result<Value> {f.backend.read_tool(&f.path,&f.access,name,args)}
 
+fn preview_template(f:&Fixture,ordinal:i64,front:&str,back:&str) {
+    let mut config=TemplateConfig::default();config.q_format=front.into();config.a_format=back.into();
+    f.db.execute("UPDATE templates SET config=?1 WHERE ntid=10 AND ord=?2",
+        params![ProtoBlob::new(config).to_bytes().into_owned(),ordinal]).unwrap();
+}
+fn preview_type(f:&Fixture,kind:i32,css:&str) {
+    let mut config=NotetypeConfig::default();config.kind=kind;config.css=css.into();
+    f.db.execute("UPDATE notetypes SET config=?1 WHERE id=10",[ProtoBlob::new(config).to_bytes().into_owned()]).unwrap();
+}
+
+#[test]
+fn stored_previews_are_top_level_ordered_and_css_override_never_writes() {
+    let f=Fixture::new();let created=f.create("<b>Question</b>",vec!["Topic".into()],1000).unwrap();
+    f.edit(&created.note_id,&created.revision,&[("Reverse","yes")]).unwrap();
+    preview_template(&f,0,"<main>{{#Front}}{{Front}}{{/Front}}{{^Reverse}}hidden{{/Reverse}}</main>",
+        "{{FrontSide}}<hr>{{Back}}");
+    preview_template(&f,1,"{{text:Back}}","{{FrontSide}}|{{Card}}|{{Type}}|{{Tags}}|{{CardID}}|{{CardFlag}}|{{Deck}}|{{Subdeck}}|{{#c2}}second{{/c2}}{{#c1}}first{{/c1}}");
+    preview_type(&f,0,".card { color: teal; }");
+    f.db.execute("UPDATE decks SET name=?1 WHERE id=1",["Root\u{1f}Child"]).unwrap();
+    f.db.execute("INSERT INTO decks SELECT 2,'Temporary',mtime_secs,usn,common,kind FROM decks WHERE id=1",[]).unwrap();
+    f.db.execute("UPDATE cards SET did=2,odid=1,flags=13 WHERE ord=1",[]).unwrap();
+    let reverse:String=f.db.query_row("SELECT CAST(id AS TEXT) FROM cards WHERE ord=1",[],|r|r.get(0)).unwrap();
+    let args=json!({"card_ids":[reverse,"77","1000"]});
+    let before=call(&f,"get_cards",args.clone()).unwrap();let note=f.exact(&created.note_id);let stamp=f.stamp();
+    let mut styled=args;styled["preview_css"]=json!(".card { font-size: 19px; }");
+    let result=call(&f,"get_cards",styled).unwrap();
+    assert_eq!(result["cards"],before["cards"]);assert_eq!(result["missing_card_ids"],json!(["77"]));
+    assert!(result["cards"][0].get("card_previews").is_none());
+    let previews=result["card_previews"].as_array().unwrap();assert_eq!(previews.len(),2);
+    assert_eq!(previews[0]["card_id"],reverse);assert_eq!(previews[0]["template_ordinal"],1);
+    assert_eq!(previews[0]["template_name"],"Generated 1");
+    assert_eq!(previews[0]["back"],format!("generated answer|Generated 1|Generated type|Topic|{reverse}|flag13|Root::Child|Child|second"));
+    assert_eq!(previews[1]["front"],"<main><b>Question</b></main>");
+    assert_eq!(previews[1]["back"],"<main><b>Question</b></main><hr>generated answer");
+    for preview in previews {assert_eq!(preview["css"],".card { font-size: 19px; }");assert!(preview.get("note_index").is_none());}
+    assert_eq!(before["card_previews"][0]["css"],".card { color: teal; }");
+    assert_eq!(f.exact(&created.note_id),note);assert_eq!(f.stamp(),stamp);
+    assert_eq!(call(&f,"get_cards",json!({"card_ids":["1000"]})).unwrap()["card_previews"][0]["css"],".card { color: teal; }");
+    let search=call(&f,"search_cards",json!({})).unwrap();assert!(search.get("card_previews").is_none());
+}
+
+#[test]
+fn draft_previews_use_normalized_proposals_and_generated_ordinals_without_allocating() {
+    let f=Fixture::new();preview_template(&f,0,"<div>{{Front}}</div>","{{FrontSide}}|{{Back}}|{{CardID}}|{{Deck}}|{{CardFlag}}");
+    preview_type(&f,0,".card { text-align: left; }");
+    let stamp=f.stamp();let counter=write::config(&f.db,"nextPos").unwrap();
+    let result=call(&f,"validate_notes",json!({"notes":[
+        {"note_type_id":"10","deck_id":"1","fields":{"Front":"cafe\u{301}\r\n","Back":"<i>Answer</i>","Reverse":"yes"},"tags":["A::B"]},
+        {"note_type_id":"10","deck_id":"1","fields":{"Front":"Next"}}
+    ]})).unwrap();
+    assert_eq!(result["writes"],false);assert_eq!(result["notes"][0]["generated_template_ordinals"],json!([0,1]));
+    assert!(result["notes"][0].get("card_previews").is_none());
+    let p=result["card_previews"].as_array().unwrap();assert_eq!(p.len(),3);
+    assert_eq!(p[0]["front"],"<div>café\n</div>");
+    assert_eq!(p[0]["back"],"<div>café\n</div>|<i>Answer</i>|0|(Deck)|flag0");
+    assert_eq!(p[0]["css"],".card { text-align: left; }");
+    assert_eq!((p[0]["note_index"].clone(),p[1]["note_index"].clone(),p[2]["note_index"].clone()),(json!(0),json!(0),json!(1)));
+    for preview in p {assert!(preview.get("card_id").is_none());}
+    assert_eq!(f.db.query_row("SELECT count(*) FROM notes",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(f.db.query_row("SELECT count(*) FROM cards",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(f.stamp(),stamp);assert_eq!(write::config(&f.db,"nextPos").unwrap(),counter);
+}
+
+#[test]
+fn cloze_previews_select_each_ordinal_and_render_nested_hints_and_frontside() {
+    let f=Fixture::new();preview_type(&f,1,".cloze { font-weight: bold; }");
+    preview_template(&f,0,"{{cloze:Front}}","{{FrontSide}}<hr>{{cloze:Front}}");
+    let result=call(&f,"validate_notes",json!({"notes":[{"note_type_id":"10","deck_id":"1", "fields":{
+        "Front":"{{c1::Alpha::first}} / {{c2::Beta {{c3::Gamma}}}}"}}]})).unwrap();
+    assert_eq!(result["notes"][0]["generated_template_ordinals"],json!([0,1,2]));
+    let p=result["card_previews"].as_array().unwrap();assert_eq!(p.len(),3);
+    assert_eq!(p[0]["front"],"<span class=\"cloze\">[first]</span> / <span class=\"cloze-inactive\">Beta <span class=\"cloze-inactive\">Gamma</span></span>");
+    assert!(p[1]["front"].as_str().unwrap().ends_with(" / <span class=\"cloze\">[...]</span>"));
+    assert!(p[2]["front"].as_str().unwrap().contains("Beta <span class=\"cloze\">[...]</span>"));
+    for preview in p {
+        let front=preview["front"].as_str().unwrap();let back=preview["back"].as_str().unwrap();
+        assert!(back.starts_with(&format!("{front}<hr>")));assert!(back.contains("Alpha"));assert!(back.contains("Gamma"));
+        assert_eq!(preview["template_name"],"Generated 0");
+    }
+    let saved=f.create("{{c1,2::Together}}",vec![],2000).unwrap();
+    let ids=f.db.prepare("SELECT CAST(id AS TEXT) FROM cards WHERE nid=?1 ORDER BY ord").unwrap()
+        .query_map([saved.note_id],|r|r.get::<_,String>(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+    let stored=call(&f,"get_cards",json!({"card_ids":ids})).unwrap();
+    assert_eq!(stored["card_previews"].as_array().unwrap().len(),2);
+    assert_eq!(stored["card_previews"][1]["front"],"<span class=\"cloze\">[...]</span>");
+}
+
+#[test]
+fn preview_filters_are_static_and_untrusted_markup_is_only_returned_as_data() {
+    let f=Fixture::new();f.create("<b>A&amp;B</b>",vec![],1000).unwrap();
+    f.db.execute("UPDATE notes SET flds=?1",["<b>A&amp;B</b>\u{1f} 日本[にほん]\u{1f}{{Back}}"]).unwrap();
+    preview_template(&f,0,"{{text:Front}}|{{furigana:Back}}|{{kana:Back}}|{{kanji:Back}}|{{hint:Front}}|{{type:Front}}",
+        "{{unknown:Front}}|{{tts en_US:Front}}|{{Reverse}}|{{NoSuchField}}<script>throw 'never run'</script><img src=\"https://example.invalid/no-fetch\" onerror=\"never()\">");
+    let result=call(&f,"get_cards",json!({"card_ids":["1000"]})).unwrap();let p=&result["card_previews"][0];
+    assert_eq!(p["front"],"A&amp;B|<ruby><rb>日本</rb><rt>にほん</rt></ruby>|にほん|日本|<span class=\"hint\"><b>A&amp;B</b></span>|<span class=\"type-answer\">[...]</span>");
+    let back=p["back"].as_str().unwrap();assert!(back.starts_with("<b>A&amp;B</b>|<b>A&amp;B</b>|{{Back}}|"));
+    assert!(back.contains("<script>throw 'never run'</script>"));assert!(back.contains("https://example.invalid/no-fetch"));
+    let warnings=p["warnings"].as_array().unwrap();
+    for warning in ["unsupported_filter","tts_not_played","hint_shown","type_answer_static","unknown_field","untrusted_html_css_requires_sandbox"] {
+        assert!(warnings.contains(&json!(warning)),"{warning}");
+    }
+}
+
+#[test]
+fn preview_empty_hints_stay_unchanged_and_mixed_entities_escape_once() {
+    let f=Fixture::new();f.create("generated",vec![],1000).unwrap();
+    let whitespace=" \t\u{a0}\u{3000}\n";
+    f.db.execute("UPDATE notes SET flds=?1",[format!("\u{1f}{whitespace}\u{1f}<b>A&amp;B</b> & C &lt;script&gt;visible&lt;/script&gt; &bogus;")]).unwrap();
+    preview_template(&f,0,"{{hint:Front}}|{{hint:Back}}|{{text:Reverse}}","{{text:FrontSide}}");
+    let result=call(&f,"get_cards",json!({"card_ids":["1000"]})).unwrap();let p=&result["card_previews"][0];
+    assert_eq!(p["front"],format!("|{whitespace}|A&amp;B &amp; C &lt;script&gt;visible&lt;/script&gt; &amp;bogus;"));
+    assert_eq!(p["back"],p["front"]);
+    assert_eq!(p["warnings"],json!(["untrusted_html_css_requires_sandbox"]));
+    preview_template(&f,0,"{{hint:Reverse}}","");
+    let shown=call(&f,"get_cards",json!({"card_ids":["1000"]})).unwrap();
+    assert!(shown["card_previews"][0]["front"].as_str().unwrap().starts_with("<span class=\"hint\">"));
+    assert_eq!(shown["card_previews"][0]["warnings"],json!(["hint_shown","untrusted_html_css_requires_sandbox"]));
+}
+
+#[test]
+fn preview_type_cloze_answers_extract_only_active_content_for_stored_and_draft_cards() {
+    let f=Fixture::new();f.create("generated",vec![],1000).unwrap();
+    let text="before {{c1::<b>A&amp;B</b>::first hint}} / {{c2::Other::second hint}} {{c1::Tail}} after";
+    f.db.execute("UPDATE notes SET flds=?1",[format!("{text}\u{1f}\u{1f}")]).unwrap();
+    preview_type(&f,1,"");
+    preview_template(&f,0,"{{type:cloze:Front}}","{{type:cloze:Front}}|{{type-cloze:Front}}");
+    let stored=call(&f,"get_cards",json!({"card_ids":["1000"]})).unwrap();
+    assert_eq!(stored["card_previews"][0]["back"],"A&amp;B, Tail|A&amp;B, Tail");
+    let draft=call(&f,"validate_notes",json!({"notes":[{"note_type_id":"10","deck_id":"1","fields":{"Front":text}}]})).unwrap();
+    let p=draft["card_previews"].as_array().unwrap();assert_eq!(p.len(),2);
+    assert_eq!(p[0]["back"],"A&amp;B, Tail|A&amp;B, Tail");assert_eq!(p[1]["back"],"Other|Other");
+    for preview in p.iter().chain(stored["card_previews"].as_array().unwrap()) {
+        assert_eq!(preview["front"],"<span class=\"type-answer\">[...]</span>");
+        assert!(!preview["back"].as_str().unwrap().contains("{{c"));
+        assert_eq!(preview["warnings"],json!(["type_answer_static","untrusted_html_css_requires_sandbox"]));
+    }
+}
+
+#[test]
+fn preview_deck_lookup_is_optional_and_bounded_without_decoding_deck_config() {
+    let f=Fixture::new();f.create("Question",vec![],1000).unwrap();
+    f.db.execute("UPDATE decks SET name=?1,common=x'ff',kind=x'ff'",["x".repeat(16*1024+1)]).unwrap();
+    preview_template(&f,0,"{{Front}}","");
+    let args=json!({"card_ids":["1000"]});let ordinary=call(&f,"get_cards",args.clone()).unwrap();
+    assert_eq!(ordinary["card_previews"][0]["front"],"Question");
+    // Both names are authored fields: neither special needs a deck lookup.
+    f.db.execute("UPDATE fields SET name='Deck' WHERE ord=0",[]).unwrap();
+    f.db.execute("UPDATE fields SET name='Subdeck' WHERE ord=1",[]).unwrap();
+    preview_template(&f,0,"{{Deck}}|{{Subdeck}}","");
+    let shadowed=call(&f,"get_cards",args.clone()).unwrap();
+    assert_eq!(shadowed["card_previews"][0]["front"],"Question|generated answer");
+    f.db.execute("UPDATE fields SET name='Front' WHERE ord=0",[]).unwrap();
+    preview_template(&f,0,"{{Deck}}","");
+    let omitted=call(&f,"get_cards",args).unwrap();
+    assert_eq!(omitted["card_previews"],json!([]));assert_eq!(omitted["card_previews_incomplete"],true);
+    // Field/template edits change revisions, but ordinary records still fit.
+    assert_eq!(omitted["cards"][0]["card_id"],ordinary["cards"][0]["card_id"]);
+    assert_eq!(omitted["cards"].as_array().unwrap().len(),1);
+}
+
+#[test]
+fn preview_reads_keep_the_original_guard_through_the_final_authority_check() {
+    use std::rc::Rc;
+    struct Held(Rc<std::cell::Cell<bool>>);
+    impl Drop for Held {fn drop(&mut self) {self.0.set(false);}}
+    struct ReadAccess {inner:Access,held:Rc<std::cell::Cell<bool>>}
+    impl Authority for ReadAccess {
+        type Guard=Held;
+        fn context(&self)->&Context {self.inner.context()}
+        fn admit(&self,write:bool)->Result<Held> {
+            assert!(!write);self.inner.admit(write)?;assert!(!self.held.replace(true));Ok(Held(self.held.clone()))
+        }
+        fn recheck(&self,guard:&Held)->Result<()> {
+            assert!(Rc::ptr_eq(&self.held,&guard.0));assert!(self.held.get());
+            self.inner.recheck(&())?;
+            if self.inner.checks.get()==2 {Err(Error::new("permission_denied"))} else {Ok(())}
+        }
+    }
+    let f=Fixture::new();f.create("Question",vec![],1000).unwrap();
+    for (name,args) in [("get_cards",json!({"card_ids":["1000"]})),
+        ("validate_notes",json!({"notes":[{"note_type_id":"10","deck_id":"1","fields":{"Front":"Draft"}}]}))] {
+        let access=ReadAccess {inner:Access::new(),held:Rc::new(std::cell::Cell::new(false))};
+        assert_eq!(f.backend.read_tool(&f.path,&access,name,args).unwrap_err().code,"permission_denied");
+        assert_eq!(access.inner.admissions.get(),1);assert_eq!(access.inner.checks.get(),2);assert!(!access.held.get());
+    }
+}
+
+#[test]
+fn preview_sections_comments_alternate_delimiters_and_shadowing_are_bounded_data() {
+    let f=Fixture::new();f.create("<br>",vec![],1000).unwrap();
+    preview_template(&f,0,"{{=<% %>=}}<%#Front%>hidden<%/Front%><%^Front%>empty<%/Front%><!--<%Missing%>--><%Back%>",
+        "{{text:FrontSide}}|{{^c2}}not second{{/c2}}");
+    let p=call(&f,"get_cards",json!({"card_ids":["1000"]})).unwrap()["card_previews"][0].clone();
+    assert_eq!(p["front"],"empty<!--<%Missing%>-->generated answer");
+    assert_eq!(p["back"],"empty<!--<%Missing%>-->generated answer|not second");
+    // A user field shadows metadata; FrontSide replacement remains reserved.
+    f.db.execute("UPDATE fields SET name='Tags' WHERE ord=0",[]).unwrap();
+    preview_template(&f,0,"{{#Tags}}tag{{/Tags}}{{^Tags}}empty{{/Tags}}","{{Tags}}|{{FrontSide}}");
+    assert_eq!(call(&f,"get_cards",json!({"card_ids":["1000"]})).unwrap()["card_previews"][0]["front"],"empty");
+    preview_template(&f,0,"{{#Tags}}{{/Back}}","back");
+    let malformed=call(&f,"get_cards",json!({"card_ids":["1000"]})).unwrap();
+    assert_eq!(malformed["cards"].as_array().unwrap().len(),1);assert_eq!(malformed["card_previews"][0]["front"],"");
+    assert!(malformed["card_previews"][0]["warnings"].as_array().unwrap().contains(&json!("malformed_template")));
+}
+
+#[test]
+fn previews_cap_attempts_and_expansion_without_changing_normal_results() {
+    let f=Fixture::new();let mut ids=Vec::new();
+    for i in 0..7 {f.create(&format!("Generated {i}"),vec![],1000+i*1000).unwrap();ids.push((1000+i*1000).to_string());}
+    let result=call(&f,"get_cards",json!({"card_ids":ids})).unwrap();
+    assert_eq!(result["cards"].as_array().unwrap().len(),7);assert_eq!(result["card_previews"].as_array().unwrap().len(),5);
+    assert_eq!(result["card_previews_incomplete"],true);
+    preview_template(&f,0,&"{{Front}}".repeat(2048),"{{FrontSide}}{{FrontSide}}{{FrontSide}}");
+    let limited=call(&f,"get_cards",json!({"card_ids":ids})).unwrap();
+    // Revisions change with the template, so compare every ordinary field
+    // except the revision to its original projection.
+    for (before,after) in result["cards"].as_array().unwrap().iter().zip(limited["cards"].as_array().unwrap()) {
+        let mut before=before.clone();let mut after=after.clone();
+        before.as_object_mut().unwrap().remove("revision");after.as_object_mut().unwrap().remove("revision");assert_eq!(before,after);
+    }
+    assert_eq!(limited["card_previews_incomplete"],true);assert_eq!(limited["card_previews"],json!([]));
+    let proposals=(0..7).map(|i|json!({"note_type_id":"10","deck_id":"1","fields":{"Front":format!("Draft {i}")}})).collect::<Vec<_>>();
+    preview_template(&f,0,"{{Front}}","");
+    let drafts=call(&f,"validate_notes",json!({"notes":proposals})).unwrap();
+    assert_eq!(drafts["notes"].as_array().unwrap().len(),7);assert_eq!(drafts["card_previews"].as_array().unwrap().len(),5);
+    assert_eq!(drafts["card_previews_incomplete"],true);
+}
+
+#[test]
+fn oversized_css_and_malicious_preview_work_never_reject_existing_reads() {
+    let f=Fixture::new();f.create("x",vec![],1000).unwrap();
+    let before=call(&f,"get_cards",json!({"card_ids":["1000"]})).unwrap();
+    preview_type(&f,0,&"x".repeat(16*1024+1));
+    let large_css=call(&f,"get_cards",json!({"card_ids":["1000"]})).unwrap();
+    assert_eq!(large_css["cards"].as_array().unwrap().len(),1);assert_eq!(large_css["card_previews_incomplete"],true);
+    let override_result=call(&f,"get_cards",json!({"card_ids":["1000"],"preview_css":""})).unwrap();
+    assert_eq!(override_result["cards"],large_css["cards"]);assert_eq!(override_result["card_previews"][0]["css"],"");
+    preview_type(&f,0,"");
+    for front in ["{{#Front}}".repeat(65)+&"{{/Front}}".repeat(65),"{{Front}}".repeat(8192),"{{#Front}}".repeat(8192),"{{Front}}".repeat(16)] {
+        preview_template(&f,0,&front,"");
+        f.db.execute("UPDATE notes SET flds=?1",[format!("{}\u{1f}answer\u{1f}","x".repeat(2048))]).unwrap();
+        let result=call(&f,"get_cards",json!({"card_ids":["1000"]})).unwrap();
+        assert_eq!(result["cards"].as_array().unwrap().len(),before["cards"].as_array().unwrap().len());
+        assert_eq!(result["card_previews_incomplete"],true);assert_eq!(result["card_previews"],json!([]));
+        assert!(Backend::result_json(&result).unwrap().len()<=MAX_RESULT_BYTES);
+    }
+}
+
+#[test]
+fn oversized_later_preview_keeps_valid_examples_despite_unrelated_blobs() {
+    let f=Fixture::new();f.create("Earlier",vec![],1000).unwrap();
+    let later=f.create("Later",vec![],2000).unwrap();f.create("After",vec![],3000).unwrap();
+    preview_template(&f,0,"{{Front}}","");
+    // Both blobs count toward ordinary card work, but neither is preview input.
+    preview_template(&f,1,&"x".repeat(192*1024),"");
+    preview_type(&f,0,&"x".repeat(192*1024));
+    f.db.execute("UPDATE notes SET flds=?1 WHERE id=?2",
+        params![format!("{}\u{1f}answer\u{1f}","x".repeat(64*1024+1)),later.note_id]).unwrap();
+    let result=call(&f,"get_cards",json!({"card_ids":["1000","2000","3000"],"preview_css":""})).unwrap();
+    assert_eq!(result["cards"].as_array().unwrap().len(),3);
+    assert_eq!(result["card_previews_incomplete"],true);
+    let previews=result["card_previews"].as_array().unwrap();assert_eq!(previews.len(),2);
+    assert_eq!(previews[0]["card_id"],"1000");assert_eq!(previews[0]["front"],"Earlier");
+    assert_eq!(previews[1]["card_id"],"3000");assert_eq!(previews[1]["front"],"After");
+    for preview in previews {assert_eq!(preview["css"],"");}
+}
+
+#[test]
+fn preview_css_admission_is_strict_bounded_and_available_only_on_get_cards() {
+    Backend::validate_read("get_cards",&json!({"card_ids":["1"],"preview_css":"é".repeat(8192)})).unwrap();
+    for css in [Value::Null,json!(4),json!(false),json!([]),json!("x".repeat(16385)),json!("é".repeat(8193))] {
+        assert_eq!(Backend::validate_read("get_cards",&json!({"card_ids":["1"],"preview_css":css})).unwrap_err().code,"invalid_input");
+    }
+    for (name,args) in [("search_cards",json!({"preview_css":""})),("validate_notes",json!({"notes":[{"note_type_id":"10","deck_id":"1","fields":{}}],"preview_css":""}))] {
+        assert_eq!(Backend::validate_read(name,&args).unwrap_err().code,"invalid_input");
+    }
+    assert!(Backend::parse_read(br#"{"card_ids":["1"],"preview_css":"a","preview_css":"b"}"#).is_err());
+}
+
 #[test]
 fn real_inspection_orders_siblings_keeps_template_text_inert_and_binds_revisions() {
     let f=Fixture::new();let first=f.create("front",vec!["Canonical::Child".into()],9007199254740993).unwrap();
