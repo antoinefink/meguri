@@ -13,6 +13,7 @@ public final class AudioSessionCoordinator: CardAudioSession {
     private var pendingActivations: Set<UUID> = []
     private var subscribers: [UUID: AsyncStream<Event>.Continuation] = [:]
     private var observers: [NSObjectProtocol] = []
+    private let notifications: NotificationCenter
     private let hardware: SessionHardware
     private let continuityEligible: () -> Bool
     private let routeIdentity: () -> String?
@@ -24,7 +25,16 @@ public final class AudioSessionCoordinator: CardAudioSession {
     private var configurationWork: Task<Void, Never>?
     private var continuityLifetime: UInt64 = 0
     private var configurationPending = false
+    #if os(macOS)
+    private var macOutput: MacAudioOutputMonitor?
+    #endif
     public convenience init() {
+        #if os(macOS)
+        let output = MacAudioOutputMonitor()
+        self.init(hardware: SessionHardware(), continuityEligible: { output.bluetoothIdentity != nil },
+                  routeIdentity: { output.bluetoothIdentity })
+        observeMacOutput(output)
+        #else
         self.init(hardware: SessionHardware(), continuityEligible: {
             #if os(iOS)
             UIApplication.shared.applicationState == .active && AVAudioSession.sharedInstance().currentRoute.outputs.contains {
@@ -34,14 +44,17 @@ public final class AudioSessionCoordinator: CardAudioSession {
             false
             #endif
         })
+        #endif
     }
     init(hardware: SessionHardware, continuityEligible: @escaping () -> Bool,
-         routeIdentity: @escaping () -> String? = { AudioSessionCoordinator.selectedBluetoothRoute() }) {
+         routeIdentity: @escaping () -> String? = { AudioSessionCoordinator.selectedBluetoothRoute() },
+         notifications: NotificationCenter = .default) {
         self.hardware = hardware
         self.continuityEligible = continuityEligible
         self.routeIdentity = routeIdentity
+        self.notifications = notifications
         #if !os(macOS)
-        let center = NotificationCenter.default
+        let center = notifications
         observers.append(center.addObserver(forName: AVAudioSession.didBecomeInactiveNotification, object: nil, queue: .main) { [weak self] notification in
             guard let event = Self.deactivationEvent(notification) else { return }
             MainActor.assumeIsolated { self?.emit(event) }
@@ -62,13 +75,6 @@ public final class AudioSessionCoordinator: CardAudioSession {
                 self?.routeChanged(previous: previous, disconnected: lost)
             }
         })
-        observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] notification in
-            guard let engine = notification.object as? AVAudioEngine else { return }
-            let engineID = ObjectIdentifier(engine)
-            MainActor.assumeIsolated {
-                self?.configurationChanged(engine: engineID)
-            }
-        })
         observers.append(center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.emit(.stop) }
         })
@@ -76,10 +82,28 @@ public final class AudioSessionCoordinator: CardAudioSession {
             Task { @MainActor [weak self] in self?.emit(.available) }
         })
         #endif
+        observers.append(notifications.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] notification in
+            guard let engine = notification.object as? AVAudioEngine else { return }
+            let engineID = ObjectIdentifier(engine)
+            MainActor.assumeIsolated {
+                self?.configurationChanged(engine: engineID)
+            }
+        })
     }
+    #if os(macOS)
+    func observeMacOutput(_ output: MacAudioOutputMonitor) {
+        macOutput?.stop()
+        macOutput = output
+        output.start { [weak self] previous in
+            self?.routeChanged(previous: previous, disconnected: true)
+        }
+    }
+    #endif
     nonisolated static func selectedBluetoothRoute() -> String? {
         #if os(iOS)
         bluetoothRoute(AVAudioSession.sharedInstance().currentRoute)
+        #elseif os(macOS)
+        MacAudioOutputDevice.readDefault()?.bluetoothIdentity
         #else
         nil
         #endif
@@ -101,6 +125,9 @@ public final class AudioSessionCoordinator: CardAudioSession {
         }
     }
     func configurationChanged(engine _: ObjectIdentifier) {
+        #if os(macOS)
+        macOutput?.refresh()
+        #endif
         guard !continuityOwners.isEmpty, continuityEligible(), routeIdentity() == continuityRoute else { return }
         // Notifications request a reevaluation of our graph. A foreign engine
         // cannot occupy the single slot and discard an owned graph's event.
@@ -119,7 +146,12 @@ public final class AudioSessionCoordinator: CardAudioSession {
             if self?.configurationPending == true { self?.runConfigurationWork() }
         }
     }
-    isolated deinit { for observer in observers { NotificationCenter.default.removeObserver(observer) } }
+    isolated deinit {
+        #if os(macOS)
+        macOutput?.stop()
+        #endif
+        for observer in observers { notifications.removeObserver(observer) }
+    }
 
     #if !os(macOS)
     nonisolated static func deactivationEvent(_ notification: Notification) -> Event? {
@@ -177,6 +209,9 @@ public final class AudioSessionCoordinator: CardAudioSession {
         for continuation in subscribers.values { continuation.yield(event) }
     }
     public func maintainContinuity(_ owner: UUID) {
+        // Use the reconciled snapshot here. A loss callback can reenter the
+        // controller while it is installing a clip. Activation refreshes before
+        // admitting a word, and listeners revoke other pending work directly.
         guard !continuityOwners.contains(owner), continuityEligible() else { return }
         if continuityOwners.isEmpty { continuityLifetime += 1 }
         continuityOwners.insert(owner)
@@ -202,6 +237,9 @@ public final class AudioSessionCoordinator: CardAudioSession {
         await hardware.settled()
     }
     public func activate(_ owner: UUID) async throws {
+        #if os(macOS)
+        if macOutput?.refresh() == true { throw CancellationError() }
+        #endif
         guard !owners.contains(owner) else { return }
         let route = routeIdentity()
         owners.insert(owner)
@@ -213,9 +251,12 @@ public final class AudioSessionCoordinator: CardAudioSession {
             release(owner)
             throw error
         }
-        guard owners.contains(owner) else { throw CancellationError() }
         // Hardware activation may outlast disconnection and its notification.
         // Never let that late return submit the first word on a replacement route.
+        #if os(macOS)
+        macOutput?.refresh()
+        #endif
+        guard owners.contains(owner) else { throw CancellationError() }
         if let route, routeIdentity() != route {
             emit(.pause)
             throw CancellationError()
@@ -371,7 +412,7 @@ private actor SilentOutput {
     private var revision: UInt64 = 0
     private var enabled = false
     private let isRenderingOverride: (@Sendable () -> Bool)?
-    #if os(iOS)
+    #if os(iOS) || os(macOS)
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
     #endif
@@ -384,7 +425,7 @@ private actor SilentOutput {
         if performOverride != nil {
             guard isRenderingOverride?() == false else { return }
         } else {
-            #if os(iOS)
+            #if os(iOS) || os(macOS)
             guard route != nil, AudioSessionCoordinator.selectedBluetoothRoute() == route,
                   let engine, let player,
                   !engine.isRunning || !player.isPlaying else { return }
@@ -407,7 +448,7 @@ private actor SilentOutput {
                 try Task.checkCancellation()
                 return
             }
-            #if os(iOS)
+            #if os(iOS) || os(macOS)
             let engine = AVAudioEngine(), player = AVAudioPlayerNode()
             // Schedule real zero PCM indefinitely; inputNode is never accessed.
             guard let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2),
@@ -430,7 +471,7 @@ private actor SilentOutput {
     }
     private func stop() {
         if let performOverride { try? performOverride(.stopSilence); return }
-        #if os(iOS)
+        #if os(iOS) || os(macOS)
         player?.stop(); engine?.stop()
         player = nil; engine = nil
         #endif
