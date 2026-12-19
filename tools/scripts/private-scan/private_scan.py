@@ -1176,7 +1176,7 @@ PUBLIC_ARTIFACTS = {
     'app/Packages/MeguriKit/Tests/CardRenderingTests/CardAudioControllerTests.swift':
         '5c88bf3b94b11c8a7dcea45903bb551d5db4826f9f6f8e59c5fbe6f00a8edcd9',
     'specs/render/audio-playback.md':
-        '8ae4335f797e3936ed7fb92ad088e2628f6c31d9a71092320b62a8d54495ed9d',
+        '11eda11c77a802d0951393f3a2c5b3f96a5fd1187284a2157c8b54539f579311',
     'docs/process/review-log/2026-11/25/meguri-sync-collection-backups-20261125.md':
         '7c0b0a10b44ae639c53a312462f26a50cd71368853473614c4745431e949ba56',
     'server/src/accounts/backups.rs':

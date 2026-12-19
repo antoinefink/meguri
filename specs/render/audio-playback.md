@@ -75,15 +75,13 @@ R554 requires ≤50 ms from presentation until playback, and ≤100 ms between c
 
 Do not delay page presentation until audio starts or require a JavaScript round trip to begin native playback. Under interrupt-off, the new side's first clip is intentionally held until the surviving old clip ends; that policy wait is reported separately from startup latency rather than treated as a slow first-start implementation.
 
-For native review on iPhone, iPad and Mac with Bluetooth audio output (foreground review on iPhone/iPad), start sending silence to the selected output when preparing the first playable native clip eligible for autoplay. With autoplay disabled, an explicit play or replay of a playable clip can start the stream. Start the clip at its usual presentation or manual command even if silent output has only just begun or could not start. Never add a warm-up delay or silence to the beginning of each clip.
+For foreground native review on iPhone and iPad with Bluetooth audio output, start sending silence to the selected output when preparing the first playable native clip eligible for autoplay. With autoplay disabled, an explicit play or replay of a playable clip can start the stream. Start the clip at its usual presentation or manual command even if silent output has only just begun or could not start. Never add a warm-up delay or silence to the beginning of each clip.
 
-On Mac, use CoreAudio's default media output, Bluetooth or Bluetooth LE transport and stable UID for eligibility. Observe default and selected-device changes with balanced listeners, without polling or microphone access.
+## A7. iOS/iPadOS audio-session and lifecycle policy
 
-## A7. Audio-session and lifecycle policy
+R555 uses the playback category so clips play with the silent switch on. Duck other apps only while audible card media plays, including HTML media using the session. Restore their volume when the last such resource pauses, stops, fails or finishes.
 
-On iOS/iPadOS, R555 uses the playback category so clips play with the silent switch on. Duck other apps only while audible card media plays, including HTML media using the session. Restore their volume when the last such resource pauses, stops, fails or finishes.
-
-The Bluetooth stream in A6 keeps the route carrying audio between words. Once started, it continues across reveals, card changes, empty queues and thinking pauses of any length during the same admitted review (foreground on iPhone/iPad). Silence alone mixes at other apps' normal volume. Releasing ducking between clips must preserve output continuity. On other routes and in previews, preparation leaves the audio session inactive until playback needs it. HTML media alone does not start the Bluetooth stream.
+The Bluetooth stream in A6 keeps the route carrying audio between words. Once started, it continues across reveals, card changes, empty queues and thinking pauses of any length during the same foreground review. Silence alone mixes at other apps' normal volume. Releasing ducking between clips must preserve output continuity. On other routes and in previews, preparation leaves the audio session inactive until playback needs it. HTML media alone does not start the Bluetooth stream.
 
 Apple's [playback category](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback) and [duckOthers option](https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/duckothers) define the platform mechanisms. The following lifecycle policy is Meguri's requirement even where the platform permits more:
 
@@ -100,9 +98,7 @@ End the silent stream on foreground loss, review suspension or exit, interruptio
 
 Backgrounding/interruptions override interrupt-off. A pending load completion cannot restart sound in background. No background-audio capability is needed to continue card playback, because continuing it is forbidden here. Do not publish `MPNowPlayingInfoCenter` metadata or install lock-screen/remote transport controls (R557). This controller does not enable recording or request microphone access.
 
-Mac uses its native playback path without an iOS AVAudioSession or added ducking. Owner suspend/close and app-level review background policy still stop that session's card audio. An ordinary Mac window focus change is not itself an iOS background event. Tests must not conflate losing keyboard focus with closing the review session.
-
-Mac Bluetooth route loss or replacement ends continuity, pauses submitted playback and revokes pending work before fallback playback. Reconcile before activation even when notifications lag. Same-UID object replacement permits silent-engine recovery within the existing lifetime. Route return alone never restarts playback. Teardown makes queued callbacks harmless.
+Mac uses its native playback path without an iOS AVAudioSession. Owner suspend/close and app-level review background policy still stop that session's card audio; an ordinary Mac window focus change is not itself an iOS background event. Tests must not conflate losing keyboard focus with closing the review session.
 
 ## A8. HTML media and native queue separation
 
