@@ -875,7 +875,8 @@ public final class DeckOptionsPageModel {
                 if leftWhileSaving { end(.left); return }
                 switch error as? BridgeError {
                 case .deckOptionsInvalid(let raw)?: showRefusal(raw)
-                case .stale?, .notFound?: reload(); saveFailure = .failed
+                case .stale?: changedElsewhere = true
+                case .notFound?: reload(); saveFailure = .failed
                 case .staleGeneration?: end(.ended)
                 case .cancelled?: break
                 case .busy?, .sessionActive?: saveFailure = .busy
