@@ -77,9 +77,11 @@ Do not delay page presentation until audio starts or require a JavaScript round 
 
 For foreground native review on iPhone and iPad with Bluetooth audio output, start sending silence to the selected output when preparing the first playable native clip eligible for autoplay. With autoplay disabled, an explicit play or replay of a playable clip can start the stream. Start the clip at its usual presentation or manual command even if silent output has only just begun or could not start. Never add a warm-up delay or silence to the beginning of each clip.
 
-## A7. iOS/iPadOS audio-session and lifecycle policy
+Apply the same timing and replay rules during an active native review on Mac. Before starting silence, confirm that the selected media output is still the same Bluetooth or Bluetooth LE device. A connected headset or a cached selection alone is insufficient. Neither previews nor HTML media alone start this stream.
 
-R555 uses the playback category so clips play with the silent switch on. Duck other apps only while audible card media plays, including HTML media using the session. Restore their volume when the last such resource pauses, stops, fails or finishes.
+## A7. Audio sessions and review lifecycle
+
+On iPhone and iPad, R555 uses the playback category so clips play with the silent switch on. Duck other apps only while audible card media plays, including HTML media using the session. Restore their volume when the last such resource pauses, stops, fails or finishes.
 
 The Bluetooth stream in A6 keeps the route carrying audio between words. Once started, it continues across reveals, card changes, empty queues and thinking pauses of any length during the same foreground review. Silence alone mixes at other apps' normal volume. Releasing ducking between clips must preserve output continuity. On other routes and in previews, preparation leaves the audio session inactive until playback needs it. HTML media alone does not start the Bluetooth stream.
 
@@ -98,7 +100,9 @@ End the silent stream on foreground loss, review suspension or exit, interruptio
 
 Backgrounding/interruptions override interrupt-off. A pending load completion cannot restart sound in background. No background-audio capability is needed to continue card playback, because continuing it is forbidden here. Do not publish `MPNowPlayingInfoCenter` metadata or install lock-screen/remote transport controls (R557). This controller does not enable recording or request microphone access.
 
-Mac uses its native playback path without an iOS AVAudioSession. Owner suspend/close and app-level review background policy still stop that session's card audio; an ordinary Mac window focus change is not itself an iOS background event. Tests must not conflate losing keyboard focus with closing the review session.
+Mac uses native playback without an iOS AVAudioSession. Keep silence running across reveals, card changes and thinking pauses. Review suspension, exit and app-level backgrounding stop both silence and card playback. Tests must distinguish ordinary window focus changes from review suspension or closure.
+
+On Mac, check the device before and after playback activation even if the output change notification has yet to arrive. Losing or replacing the Bluetooth device stops silence, pauses the current clip and cancels pending playback. Reconnecting alone never restarts output. If macOS assigns a new audio object to the same device UID, the active review may restore silence without replaying a clip.
 
 ## A8. HTML media and native queue separation
 
