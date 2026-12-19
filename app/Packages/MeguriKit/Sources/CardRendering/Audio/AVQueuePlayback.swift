@@ -83,8 +83,11 @@ public final class AVQueuePlayback: CardAudioBackend {
         do {
             let startedAt = onPreparation.map { _ in ContinuousClock.now }
             defer { recordPreparation(.playerConstructor, since: startedAt, observer: onPreparation) }
-            player = try AVAudioPlayer(contentsOf: url)
+            player = try PlaybackLoudness.makePlayer(at: url)
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
+            try Task.checkCancellation()
             // AVFoundation may attach the private URL to userInfo. Preserve only
             // its numeric decoder result across the public backend boundary.
             let native = error as NSError

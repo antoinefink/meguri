@@ -1,4 +1,4 @@
-import AVFoundation
+import CardRendering
 import Darwin
 import Foundation
 import UniformTypeIdentifiers
@@ -9,16 +9,70 @@ import UniformTypeIdentifiers
 @MainActor
 public final class MediaFolder {
     public let directory: URL?
-    private var player: AVAudioPlayer?
+    private var playbackTask: Task<Void, Never>?
+    private var permit: CardAudioPlayPermit?
+    private var clip: (any CardAudioClip)?
 
     public init(directory: URL?) { self.directory = directory }
 
+    isolated deinit {
+        permit?.revoke()
+        playbackTask?.cancel()
+        clip?.onEnd = nil
+        let task = playbackTask, clip = clip
+        Task { await task?.value; await clip?.stop() }
+    }
+
     /// A sound chip was clicked: its file plays (once; a new click starts it again).
     public func play(_ name: String) {
-        guard let url = file(name) else { return }
-        player?.stop()
-        player = try? AVAudioPlayer(contentsOf: url)
-        player?.play()
+        permit?.revoke()
+        playbackTask?.cancel()
+        let previous = playbackTask, oldClip = clip, directory = directory
+        oldClip?.onEnd = nil
+        clip = nil
+        let permit = CardAudioPlayPermit()
+        self.permit = permit
+        playbackTask = Task { [weak self] in
+            // Stop completes before another clip can submit output. The task
+            // holds resources, never the folder, across preparation or playback.
+            await previous?.value
+            await oldClip?.stop()
+            guard !Task.isCancelled, self != nil, let directory else { return }
+            do {
+                let clip = try await Self.prepare(name, in: directory)
+                guard !Task.isCancelled, self?.attach(clip) != nil else { await clip.stop(); return }
+                do { try await clip.play(permit: permit) }
+                catch {
+                    clip.onEnd = nil
+                    await clip.stop()
+                    if self?.clip === clip { self?.clip = nil }
+                }
+            } catch { /* Missing or unsupported sounds remain silent. */ }
+        }
+    }
+
+    private func attach(_ clip: any CardAudioClip) {
+        self.clip = clip
+        clip.onEnd = { [weak self, weak clip] _ in
+            guard let self, let clip, self.clip === clip else { return }
+            self.clip = nil
+            clip.onEnd = nil
+            let previous = self.playbackTask
+            self.playbackTask = Task { await previous?.value; await clip.stop() }
+        }
+    }
+
+    /// Shared with the nonaudible preparation check. Resolution and native
+    /// decoding use CardRendering's existing off-main work and file ownership.
+    static func prepare(_ name: String, in directory: URL) async throws -> any CardAudioClip {
+        guard MediaOrigin.filename(name) else { throw CocoaError(.fileReadNoPermission) }
+        try Task.checkCancellation()
+        let resolver = try await MediaPathResolver.open(root: directory, trackedNames: [])
+        let file: MediaFile
+        do { file = try await resolver.openAudioName(name) }
+        catch { await resolver.close(); throw error }
+        await resolver.close()
+        return try await AVQueuePlayback().prepare(file)
     }
 
     /// The file a field names (the page host passes plain names only), when it
@@ -27,11 +81,11 @@ public final class MediaFolder {
         directory.flatMap { Self.file(name, in: $0) }
     }
 
-    /// `name` in `directory` when, once links are resolved, it is an existing
-    /// file directly inside it. Every media read (thumbnail, sound, open) goes
-    /// through this check.
+    /// `name` in `directory` when, once links are resolved, it exists directly
+    /// inside it. Sound playback uses the descriptor-based
+    /// resolver instead, so checking and opening cannot race a replaced link.
     public nonisolated static func file(_ name: String, in directory: URL) -> URL? {
-        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\\"), !name.contains("\0") else { return nil }
+        guard MediaOrigin.filename(name) else { return nil }
         let root = directory.resolvingSymlinksInPath().standardizedFileURL
         let url = directory.appending(path: name, directoryHint: .notDirectory)
             .resolvingSymlinksInPath().standardizedFileURL
@@ -43,7 +97,7 @@ public final class MediaFolder {
     /// IO reads hold the directory descriptor and refuse links and non-files,
     /// so a name cannot escape the collection between checking and reading.
     public nonisolated static func read(_ name: String, in directory: URL) throws -> Data {
-        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\\"), !name.contains("\0") else {
+        guard MediaOrigin.filename(name) else {
             throw CocoaError(.fileReadNoPermission)
         }
         let root = directory.resolvingSymlinksInPath().standardizedFileURL
