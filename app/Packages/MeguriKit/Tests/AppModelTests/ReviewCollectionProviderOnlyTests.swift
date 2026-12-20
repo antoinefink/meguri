@@ -128,7 +128,8 @@ extension ReviewCollectionStartupTests {
                 await app.sync.waitForInputs(); await app.sync.waitForMeguriAction()
                 let connection = try await app.sync.meguriConnection()
                 try await connection.configure(endpoint: "https://structure-replacement.synthetic.example/")
-                let configured = try #require(try await CoreProviderService.attached().configuredMeguri())
+                let configuredMeguri = try await CoreProviderService.attached().configuredMeguri()
+                let configured = try #require(configuredMeguri)
                 await store.save(.init(connection: configured.connection, username: "synthetic", hostKey: "synthetic"))
                 app.sync.loadMeguriConnection(); await app.sync.waitForMeguriAction()
                 let round = try await connection.roundService()
@@ -140,7 +141,7 @@ extension ReviewCollectionStartupTests {
 
     @Test(.timeLimit(.minutes(1)), arguments: [UInt64(0), 2], [false, true])
     func replacementJoinsRemovalMediaThenReloadsOnlyTheLatestSuccessor(notes: UInt64, superseded: Bool) async throws {
-        try await withStructureReplacementOwner { app, store, connection, round in
+        try await withStructureReplacementOwner { (app, store, connection, round) async throws -> Void in
             let sync = app.sync, next = sync.generation + 1, joined = StructureSignal()
             let jobs = ReplacementStructureJobs(round: round) { sync.collectionReplaced(next) }
             sync.stageMeguriStructureForTests(jobs)
@@ -155,7 +156,8 @@ extension ReviewCollectionStartupTests {
             let removal = Task { try await sync.removeNotetypeStructure(request, reachable: true) { _, _, _ in } }
             await joined.wait(); await jobs.preparation.entered.wait()
             #expect(sync.meguriBusy && !jobs.preparation.cancelled)
-            #expect(try await connection.roundService() === round)
+            let retainedRound = try await connection.roundService()
+            #expect(retainedRound === round)
             #expect(await store.loadedCount == loads)
             if superseded { sync.collectionReplaced(next + 1) }
             jobs.preparation.release()
@@ -163,7 +165,8 @@ extension ReviewCollectionStartupTests {
             #expect(sync.meguriBusy && !jobs.media.cancelled)
             #expect(await jobs.pendingReads == 0)
             jobs.media.release()
-            #expect(try await removal.value == .saved(uploaded: true))
+            let removalOutcome = try await removal.value
+            #expect(removalOutcome == .saved(uploaded: true))
             await sync.waitForReplacement(); await sync.waitForMeguriAction()
             #expect(await jobs.mediaComplete)
             #expect(await jobs.removals == [request])
@@ -171,7 +174,8 @@ extension ReviewCollectionStartupTests {
             // reload reads pending state. No native binding was fabricated here.
             #expect(await jobs.pendingReads == 1)
             #expect(await store.loadedCount == loads + 1)
-            #expect(try await sync.meguriConnection() !== connection)
+            let successorConnection = try await sync.meguriConnection()
+            #expect(successorConnection !== connection)
             #expect(sync.generation == next + (superseded ? 1 : 0))
             #expect(sync.meguriEndpoint == "https://structure-replacement.synthetic.example/")
             #expect(!sync.meguriBusy && sync.meguriStructureStage == nil && sync.noteTypeSyncState != .busy)
@@ -183,14 +187,14 @@ extension ReviewCollectionStartupTests {
 
     @Test(.timeLimit(.minutes(1)), arguments: StructureReplacementStop.allCases, [false, true])
     func leavingCancelsMP7BeforeJoiningReplacement(stop: StructureReplacementStop, transferringMedia: Bool) async throws {
-        try await withStructureReplacementOwner { app, store, connection, round in
+        try await withStructureReplacementOwner { (app, store, connection, round) async throws -> Void in
             let sync = app.sync, next = sync.generation + 1, joined = StructureSignal()
             let standalone = stop == .close || stop == .quit
             let jobs = ReplacementStructureJobs(round: round, pending: standalone) {
                 if standalone {
                     // This creates the production activation-completion join
                     // that close must pass even without a Note Types owner.
-                    app.owner.receive(CoreEvent(seq: 1, generation: next, kind: .collectionReplaced(next)))
+                    app.owner.receive(CoreEvent(seq: 1, generation: next, kind: .collectionReplaced(generation: next)))
                 } else { sync.collectionReplaced(next) }
             }
             sync.stageMeguriStructureForTests(jobs)
@@ -236,7 +240,8 @@ extension ReviewCollectionStartupTests {
                 #expect(await jobs.pendingReads == pendingReads + 1)
                 await sync.foregroundAfterLocalResume()
                 await sync.waitForMeguriAction()
-                #expect(try await sync.meguriConnection() !== connection)
+                let successorConnection = try await sync.meguriConnection()
+                #expect(successorConnection !== connection)
                 #expect(await store.loadedCount == loads + 1)
                 #expect(await jobs.pendingReads == pendingReads + 1)
                 #expect(sync.meguriEndpoint == "https://structure-replacement.synthetic.example/")
