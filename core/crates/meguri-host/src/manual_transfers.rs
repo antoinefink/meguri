@@ -85,6 +85,35 @@ impl CoreHost {
         task.operation_id = identity;
         Ok(task)
     }
+    pub(crate) fn prepare_manual_setup_import(
+        &self,
+        access: TransferAccess,
+        export: Preview,
+        discarded: impl FnOnce(&Operation) + Send + 'static,
+    ) -> Result<ManualTransferTask<Preview>, EngineError> {
+        let identity = Arc::new(Mutex::new(None));
+        let output = identity.clone();
+        let provider = self.provider.clone();
+        let connection = provider.snapshot().map_err(|_| worker_error(TransferError::Storage))?.meguri;
+        let mut task = self.transfer_worker(move |service, context| {
+            let current = provider.snapshot().map_err(|_| TransferError::Storage)?;
+            if current.selection != meguri_sync::provider::Selection::Meguri
+                || current.handoff.is_some() || current.meguri != connection
+            {
+                return Err(TransferError::Stale(meguri_sync::policy::Boundary::IdentityChanged));
+            }
+            service.prepare_setup_import_identified(
+                context.slot().ok_or(TransferError::Unavailable)?,
+                access.with_cancel(context.cancel.clone()),
+                export,
+                &context.progress,
+                |id| *output.lock().unwrap_or_else(PoisonError::into_inner) = Some(id.clone()),
+                discarded,
+            )
+        })?;
+        task.operation_id = identity;
+        Ok(task)
+    }
     pub fn confirm_manual_transfer(
         &self,
         access: TransferAccess,

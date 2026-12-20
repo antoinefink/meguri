@@ -553,7 +553,8 @@ impl CoreHost {
     }
 
     /// Row 2, or the sheet's "keep the server's collection": discards the
-    /// upload's preview, which sent nothing, and prepares the download.
+    /// upload's preview, which sent nothing, and prepares a verified import.
+    /// Its verified server package is copied on the worker before discard.
     pub fn prepare_meguri_setup_download(
         &self,
         access: MeguriAccess,
@@ -566,8 +567,11 @@ impl CoreHost {
         if preview.operation.direction != Direction::Export {
             return Err(MeguriBootstrapError::SetupChanged(MeguriSetupChange::Choice));
         }
-        self.discard_meguri_bootstrap_preparation(access.connection(), &preview.operation)?;
-        self.prepare_meguri_bootstrap(access, MeguriBootstrapDirection::UseServerCollection)
+        if self.meguri_structure_job_active() { return Err(MeguriBootstrapError::Busy); }
+        self.check_pending_meguri_preparation(access.connection(), &preview.operation)?;
+        self.setup_retest.disarm();
+        let cleanup = self.preparation_cleanup();
+        Ok(self.prepare_manual_setup_import(access.into_transfer_access()?, preview, move |op| cleanup.sweep(op))?)
     }
     fn download_choice(shown: &MeguriSetupDecision, choice: MeguriSetupChoice) -> Result<()> {
         match (shown.row, choice) {
@@ -676,47 +680,13 @@ impl CoreHost {
     /// its retention own, and which the last-backup record may name) and
     /// every artifact of a record that does not pass all of the tests below.
     pub(crate) fn sweep_discarded_preparation(&self, op: &Operation) {
-        let unused = op.phase == Phase::Cancelled
-            && op.acceptance == Acceptance::NotSent
-            && op.activation_identity.is_none()
-            && !op.collection_complete
-            && op.resulting_publication.is_none()
-            && op.receipt.is_none()
-            && op.recovery_guard.is_none()
-            && op.media == meguri_sync::policy::MediaOutcome::default();
-        // Only the durable record decides, and never for the active operation.
-        let history = self.manual_transfer_history();
-        if !unused
-            || !plain_name(op.id.as_str())
-            || history.get(&op.id).ok().as_ref() != Some(op)
-            || !history.active().is_ok_and(|active| active.as_ref().map(|active| &active.id) != Some(&op.id))
-        {
-            return;
-        }
-        let remove = |path: &Path| {
-            if path.symlink_metadata().is_ok_and(|found| found.file_type().is_file()) {
-                let _ = std::fs::remove_file(path);
-            }
-        };
-        // The operation's own directory holds nothing another operation made.
-        let owned = self.manual_transfer_directory.join(op.id.as_str());
-        for artifact in [&op.candidate, &op.original].into_iter().flatten() {
-            if plain_name(&artifact.name) {
-                remove(&owned.join(&artifact.name));
-            }
-        }
-        // Succeeds only when nothing else is left in it.
-        let _ = std::fs::remove_dir(&owned);
-        let _ = meguri_storage::atomic_file::sync_directory(&self.manual_transfer_directory);
-        // The server copy was created under a new name by this preparation;
-        // it is removed only while it is still the file that was recorded.
-        if let Some(copy) = &op.server_copy {
-            let name = &copy.artifact.name;
-            let path = self.backup_inputs.backups_directory.join(name);
-            if plain_name(name) && name.starts_with("server-copy-") && copy.artifact.matches_file(&path) {
-                remove(&path);
-                let _ = meguri_storage::atomic_file::sync_directory(&self.backup_inputs.backups_directory);
-            }
+        self.preparation_cleanup().sweep(op);
+    }
+    fn preparation_cleanup(&self) -> PreparationCleanup {
+        PreparationCleanup {
+            history: self.manual_transfer_history().clone(),
+            directory: self.manual_transfer_directory.clone(),
+            backups: self.backup_inputs.backups_directory.clone(),
         }
     }
 
@@ -792,6 +762,59 @@ impl CoreHost {
             },
             |_| Ok(()),
         )?)
+    }
+}
+
+/// Captures only cleanup authority, so a transfer worker need not retain Host.
+struct PreparationCleanup {
+    history: meguri_sync::policy::TransferPolicy,
+    directory: PathBuf,
+    backups: PathBuf,
+}
+impl PreparationCleanup {
+    fn sweep(&self, op: &Operation) {
+        let unused = op.phase == Phase::Cancelled
+            && op.acceptance == Acceptance::NotSent
+            && op.activation_identity.is_none()
+            && !op.collection_complete
+            && op.resulting_publication.is_none()
+            && op.receipt.is_none()
+            && op.recovery_guard.is_none()
+            && op.media == meguri_sync::policy::MediaOutcome::default();
+        // Only the durable record decides, and never for the active operation.
+        let history = &self.history;
+        if !unused
+            || !plain_name(op.id.as_str())
+            || history.get(&op.id).ok().as_ref() != Some(op)
+            || !history.active().is_ok_and(|active| active.as_ref().map(|active| &active.id) != Some(&op.id))
+        {
+            return;
+        }
+        let remove = |path: &Path| {
+            if path.symlink_metadata().is_ok_and(|found| found.file_type().is_file()) {
+                let _ = std::fs::remove_file(path);
+            }
+        };
+        // The operation's own directory holds nothing another operation made.
+        let owned = self.directory.join(op.id.as_str());
+        for artifact in [&op.candidate, &op.original].into_iter().flatten() {
+            if plain_name(&artifact.name) {
+                remove(&owned.join(&artifact.name));
+            }
+        }
+        // Succeeds only when nothing else is left in it.
+        let _ = std::fs::remove_dir(&owned);
+        let _ = meguri_storage::atomic_file::sync_directory(&self.directory);
+        // The server copy was created under a new name by this preparation;
+        // it is removed only while it is still the file that was recorded.
+        if let Some(copy) = &op.server_copy {
+            let name = &copy.artifact.name;
+            let path = self.backups.join(name);
+            if plain_name(name) && name.starts_with("server-copy-") && copy.artifact.matches_file(&path) {
+                remove(&path);
+                let _ = meguri_storage::atomic_file::sync_directory(&self.backups);
+            }
+        }
     }
 }
 

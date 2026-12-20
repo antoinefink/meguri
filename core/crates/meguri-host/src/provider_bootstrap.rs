@@ -126,7 +126,7 @@ impl CoreHost {
             Ok(active)
         })()))?
     }
-    fn check_pending_meguri_preparation(&self, connection: &MeguriConnection, operation: &Operation) -> Result<()> {
+    pub(crate) fn check_pending_meguri_preparation(&self, connection: &MeguriConnection, operation: &Operation) -> Result<()> {
         if self.active_meguri_preparation(connection)?.as_ref() != Some(operation) {
             return Err(MeguriReadyRefusal::OperationMismatch.into());
         }
