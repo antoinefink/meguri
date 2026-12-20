@@ -702,7 +702,14 @@ struct TemplateCodeEditor: UIViewRepresentable {
             let body = UIFont.preferredFont(forTextStyle: .body)
             return body.fontDescriptor.withDesign(.monospaced).map { UIFont(descriptor: $0, size: 0) } ?? body
         }
-        static var plain: [NSAttributedString.Key: Any] { [.font: font, .foregroundColor: UIColor.label] }
+        static var plain: [NSAttributedString.Key: Any] { [.font: font, .foregroundColor: UIColor.label, .paragraphStyle: code] }
+        /// Code wraps between characters as written: never a hyphen added at a line's end.
+        static let code: NSParagraphStyle = {
+            let style = NSMutableParagraphStyle()
+            style.hyphenationFactor = 0
+            style.usesDefaultHyphenation = false
+            return style
+        }()
         /// A colour swatch's side and where it sits on its line, at the text's size.
         static var swatch: (side: CGFloat, centre: CGFloat) {
             SwatchMetrics.place(capHeight: font.capHeight, ascender: font.ascender, descender: font.descender)
@@ -747,34 +754,56 @@ struct TemplateCodeEditor: UIViewRepresentable {
         /// angle brackets, slash, quote and equals type themselves; Field
         /// inserts a field reference (not offered in the styling); Done puts
         /// the keyboard away. Each key is one change of the text's own undo.
+        /// The keys scroll sideways where they do not fit; Done stays at the end.
         static let keys = ["{{", "}}", "<", ">", "/", "\"", "="]
 
-        func keyRow() -> UIToolbar {
-            let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
-            var items: [UIBarButtonItem] = Self.keys.map { key in
-                let item = UIBarButtonItem(title: key, primaryAction: UIAction(title: key) { [weak self] _ in self?.type(key) })
-                item.accessibilityLabel = NoteTypesStrings.keyRowType(key)
-                item.accessibilityIdentifier = "noteTypes.cards.keyRow.\(Self.keys.firstIndex(of: key) ?? 0)"
-                return item
+        func keyRow() -> UIView {
+            let row = KeyRowView(frame: CGRect(x: 0, y: 0, width: 320, height: ControlMetrics.minimumTarget + Spacing.xSmall),
+                                 inputViewStyle: .keyboard)
+            row.allowsSelfSizing = true
+            let keys = Self.keys.enumerated().map { index, key in
+                let button = UIButton(configuration: Self.keyStyle(key, monospaced: true), primaryAction: UIAction { [weak self] _ in
+                    self?.type(key)
+                })
+                button.accessibilityLabel = NoteTypesStrings.keyRowType(key)
+                button.accessibilityIdentifier = "noteTypes.cards.keyRow.\(index)"
+                return button
             }
-            items.append(.flexibleSpace())
-            let field = UIBarButtonItem(title: NoteTypesStrings.text("noteTypes.keyRow.field"), menu: UIMenu(children: [
-                UIDeferredMenuElement.uncached { [weak self] done in done(self?.fieldActions() ?? []) },
-            ]))
-            field.accessibilityIdentifier = "noteTypes.cards.keyRow.field"
+            let field = UIButton(configuration: Self.keyStyle(NoteTypesStrings.text("noteTypes.keyRow.field"), monospaced: false))
+            field.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in done(self?.fieldActions() ?? []) }])
+            field.showsMenuAsPrimaryAction = true
             field.isEnabled = parent?.editable == true && key?.part != .styling
+            field.accessibilityIdentifier = "noteTypes.cards.keyRow.field"
             fieldItem = field
-            items.append(field)
-            items.append(UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
+            var done = UIButton.Configuration.plain()
+            done.title = NoteTypesStrings.text("noteTypes.keyRow.done")
+            let doneButton = UIButton(configuration: done, primaryAction: UIAction { [weak self] _ in
                 self?.textView?.resignFirstResponder()
-            }))
-            bar.items = items
-            bar.sizeToFit()
-            return bar
+            })
+            doneButton.accessibilityIdentifier = "noteTypes.cards.keyRow.done"
+            row.place(keys: keys + [field], done: doneButton)
+            return row
+        }
+
+        /// A key of the row: the system's grey button, small, as a keyboard key reads.
+        static func keyStyle(_ title: String, monospaced: Bool) -> UIButton.Configuration {
+            var style = UIButton.Configuration.gray()
+            style.title = title
+            // Narrow rounded keys, as the keyboard's own, so more show before the row scrolls.
+            style.buttonSize = .small
+            style.cornerStyle = .medium
+            style.contentInsets = NSDirectionalEdgeInsets(top: Spacing.xSmall, leading: Spacing.small,
+                                                          bottom: Spacing.xSmall, trailing: Spacing.small)
+            style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                var attributes = attributes
+                attributes.font = monospaced ? Coordinator.font : UIFont.preferredFont(forTextStyle: .body)
+                return attributes
+            }
+            return style
         }
 
         /// The key row's Field menu, enabled where a field reference can go.
-        var fieldItem: UIBarButtonItem?
+        var fieldItem: UIButton?
 
         /// Types `text` over the selection.
         func type(_ text: String) {
@@ -1001,6 +1030,43 @@ struct TemplateCodeEditor: UIViewRepresentable {
 }
 
 /// The editor's text view on iPad: ⌘/ comments the line.
+/// The key row over the software keyboard (N22.7, N34): the keys in a row
+/// that scrolls sideways, then Done at the trailing end.
+final class KeyRowView: UIInputView {
+    private let scroll = UIScrollView()
+    private let keys = UIStackView()
+
+    func place(keys buttons: [UIButton], done: UIButton) {
+        keys.axis = .horizontal
+        keys.spacing = Spacing.xSmall
+        keys.alignment = .center
+        buttons.forEach(keys.addArrangedSubview)
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.addSubview(keys)
+        let row = UIStackView(arrangedSubviews: [scroll, done])
+        row.axis = .horizontal
+        row.spacing = Spacing.xSmall
+        row.alignment = .center
+        done.setContentHuggingPriority(.required, for: .horizontal)
+        done.setContentCompressionResistancePriority(.required, for: .horizontal)
+        addSubview(row)
+        for view in [scroll, keys, row] as [UIView] { view.translatesAutoresizingMaskIntoConstraints = false }
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: Spacing.xSmall),
+            row.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -Spacing.xSmall),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: Spacing.xxSmall),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Spacing.xxSmall),
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: ControlMetrics.minimumTarget),
+            scroll.heightAnchor.constraint(equalTo: row.heightAnchor),
+            keys.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            keys.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            keys.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            keys.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            keys.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
+        ])
+    }
+}
+
 final class CodeTextView: UITextView {
     weak var coordinator: TemplateCodeEditor.Coordinator?
     /// The shown text's own history (one per front, back and styling).

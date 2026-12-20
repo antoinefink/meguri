@@ -91,7 +91,9 @@ public struct TemplateEditorView: View {
             .interactiveDismissDisabled(true)
             .onDisappear { flow.closed() }
             #endif
-            .accessibilityIdentifier("noteTypes.templateEditor")
+            // A container: on iOS an identifier on the page alone would replace its controls' own.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("noteTypes.templateEditor.screen")
     }
 
     // MARK: The content

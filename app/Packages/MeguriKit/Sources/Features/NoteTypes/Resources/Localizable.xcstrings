@@ -2392,6 +2392,17 @@
           }
         }
       }
+    },
+    "noteTypes.keyRow.done": {
+      "comment": "Puts the keyboard away from the key row (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
