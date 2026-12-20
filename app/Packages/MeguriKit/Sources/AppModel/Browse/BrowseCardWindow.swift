@@ -14,7 +14,8 @@ import Observation
 /// - **Following.** The inspector tells it each card it shows (a new row, a
 ///   sibling chosen, a save). Several rows or none leave the last card; a row
 ///   whose note cannot be read shows "Card Unavailable".
-/// - **Its own side.** A new card starts on Front; a save keeps the side.
+/// - **Its own side.** Front when opened; the chosen side stays across cards
+///   and saves until the window closes (Antoine, 2026-12-20).
 @Observable @MainActor
 public final class BrowseCardWindow {
     /// What the window names: its title and subtitle.
@@ -34,7 +35,7 @@ public final class BrowseCardWindow {
         public let cardCount: Int
     }
 
-    public let preview = BrowseCardPreview()
+    public let preview = BrowseCardPreview(keepsSideOnCardChange: true)
     /// The window is open.
     public private(set) var isOpen = false
     /// Raised by each request to bring the window forward.

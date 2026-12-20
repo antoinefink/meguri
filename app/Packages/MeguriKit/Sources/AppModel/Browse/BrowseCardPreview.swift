@@ -67,8 +67,13 @@ public final class BrowseCardPreview {
     /// Raised by `close`: a load of a closed collection's pair lands nothing.
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var payload: CardPayload?
+    /// N21.12's standalone window keeps its side for its lifetime. The
+    /// inspector and other previews retain their new-card Front reset.
+    @ObservationIgnored private let keepsSideOnCardChange: Bool
 
-    init() {}
+    init(keepsSideOnCardChange: Bool = false) {
+        self.keepsSideOnCardChange = keepsSideOnCardChange
+    }
 
     /// A pending request for another card must be superseded even while the
     /// previously committed card still matches the inspector's new row.
@@ -77,7 +82,7 @@ public final class BrowseCardPreview {
         return card == id && requestedCard == id
     }
 
-    /// A new card starts on Front; a save of the visible card keeps its side.
+    /// A save keeps its side; a new card resets only outside the standalone window.
     func show(card id: Int64) {
         cancelCommit()
         // A save invalidates the old fields even when this render fails.
@@ -86,7 +91,10 @@ public final class BrowseCardPreview {
         failed = false
         token &+= 1
         let token = token
-        if requestedCard != id { side = .question; pair?.pauseAudio() }
+        if requestedCard != id {
+            if !keepsSideOnCardChange { side = .question }
+            pair?.pauseAudio()
+        }
         requestedCard = id
         showing += 1
         let previous = presentation
@@ -103,13 +111,19 @@ public final class BrowseCardPreview {
                 guard token == self.token else { return }
                 let payload = try await render(id)
                 guard token == self.token else { return }
-                let update = try await pair.prepare(payload)
-                guard token == self.token else { return }
+                // Prepare the window's chosen side off screen, so Back
+                // navigation never swaps in Front first. Recheck after each
+                // await: a picker change while preparing wins too.
+                var update: CardUpdate
+                repeat {
+                    update = try await pair.prepare(payload, side: keepsSideOnCardChange ? side : .question)
+                    guard token == self.token else { return }
+                } while keepsSideOnCardChange && update.side != side
                 try await present(pair, update: update)
                 guard token == self.token else { return }
                 self.payload = payload
                 hasAudio = !payload.questionAudio.isEmpty || !payload.answerAudio.isEmpty
-                displayedSide = .question
+                displayedSide = update.side
                 card = id
                 failed = false
                 try await presentSelectedSide(token: token)
@@ -189,7 +203,7 @@ public final class BrowseCardPreview {
 
     private func fail(token: UInt64) {
         guard token == self.token else { return }
-        side = displayedSide
+        if !keepsSideOnCardChange { side = displayedSide }
         failed = true
         // The card asked for never showed: the sounds of the card before are not its own.
         if card != requestedCard { hasAudio = false }
@@ -223,7 +237,7 @@ public final class BrowseCardPreview {
         token &+= 1
         card = nil
         requestedCard = nil
-        side = .question
+        if !keepsSideOnCardChange { side = .question }
         hasAudio = false
         payload = nil
         pair?.pauseAllMedia()
@@ -261,9 +275,8 @@ public final class BrowseCardPreview {
         // Native pages have already swapped in this main-actor turn. Until
         // this identity's acknowledgement, no old witness may lift the cover.
         if previousCard != update.card { card = nil }
-        // Front's prepared page is now the native current page, even if its
-        // completion is later lost. A failure must not leave Back selected.
-        displayedSide = .question
+        // The prepared side is now native current, even if its completion is lost.
+        displayedSide = update.side
         // Native completion can disappear during process recovery or occlusion.
         let timeout = Task {
             do { try await Task.sleep(for: .seconds(2)) } catch { return }

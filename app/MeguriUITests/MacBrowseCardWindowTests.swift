@@ -7,8 +7,8 @@ import AppKit
 /// Browse's Card Preview window on the Mac (N21.12; Antoine's 1A 2A 3A of
 /// 2026-12-06), over generated recipes on the real core: a double
 /// click on a row opens one window on that card; Space flips it; Next, Previous
-/// and the arrow keys move Browse's selection and the window follows; a new
-/// card starts on Front, and the toolbar's controls stay where they were (Play
+/// and the arrow keys move Browse's selection and keep its chosen side;
+/// a fresh window starts on Front, and the toolbar's controls stay where they were (Play
 /// always present, before Front | Back); Space in the table closes and reopens
 /// it; ⌘W closes it. Each step attaches the window as a capture.
 @MainActor
@@ -71,7 +71,7 @@ final class MacBrowseCardWindowTests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 10), "the card shows")
         let side = element(window, "browse.cardWindow.preview.side")
         XCTAssertTrue(side.waitForExistence(timeout: 10))
-        XCTAssertTrue(waitUntil { self.selected(side, "Front") }, "a new card starts on Front")
+        XCTAssertTrue(waitUntil { self.selected(side, "Front") }, "a fresh window starts on Front")
         XCTAssertFalse(element(window, "browse.cardWindow.previous").isEnabled, "nothing before the first result")
         XCTAssertTrue(element(window, "browse.cardWindow.next").isEnabled)
         XCTAssertFalse(window.title.isEmpty, "the window names the note")
@@ -104,7 +104,8 @@ final class MacBrowseCardWindowTests: XCTestCase {
         sleep(1)
         capture(window, "card-window-back-\(appearance)")
 
-        // Next moves Browse's selection; the window follows with the next card's text, on Front again.
+        // Next moves Browse's selection and keeps Back. Check the actual
+        // answer too: a selected Back segment alone does not prove it rendered.
         let firstText = cardText(card)
         XCTAssertFalse(firstText.isEmpty, "the card's text is readable")
         let sideFrame = side.frame
@@ -113,7 +114,26 @@ final class MacBrowseCardWindowTests: XCTestCase {
         XCTAssertTrue(waitUntil { rows.element(boundBy: 1).isSelected }, "Next selects the next row")
         XCTAssertTrue(waitUntil { let text = self.cardText(card); return !text.isEmpty && text != firstText },
                       "the window shows the next card")
-        XCTAssertTrue(waitUntil { self.selected(side, "Front") }, "the next card starts on Front")
+        XCTAssertTrue(waitUntil { self.selected(side, "Back") }, "Next keeps Back")
+        let nextBackText = cardText(card)
+        try app.bringToFront(bundleIdentifier: bundle)
+        app.typeKey(" ", modifierFlags: [])
+        XCTAssertTrue(waitUntil {
+            let text = self.cardText(card)
+            return self.selected(side, "Front") && !text.isEmpty && text != nextBackText
+        }, "the next card's Front differs from the Back shown after navigation")
+        let nextFrontText = cardText(card)
+        try app.bringToFront(bundleIdentifier: bundle)
+        app.typeKey(" ", modifierFlags: [])
+        XCTAssertTrue(waitUntil { self.selected(side, "Back") && self.cardText(card) == nextBackText },
+                      "Back restores the next card's actual answer")
+        try app.bringToFront(bundleIdentifier: bundle)
+        element(window, "browse.cardWindow.previous").click()
+        XCTAssertTrue(waitUntil { rows.element(boundBy: 0).isSelected && self.selected(side, "Back") && self.cardText(card) == backText },
+                      "Previous keeps Back and restores the first card's answer")
+        try app.bringToFront(bundleIdentifier: bundle)
+        element(window, "browse.cardWindow.next").click()
+        XCTAssertTrue(waitUntil { rows.element(boundBy: 1).isSelected && self.selected(side, "Back") && self.cardText(card) == nextBackText })
         XCTAssertTrue(element(window, "browse.cardWindow.previous").isEnabled)
         XCTAssertTrue(play.exists && side.frame == sideFrame, "the toolbar's controls stay where they were")
         sleep(1)
@@ -122,9 +142,14 @@ final class MacBrowseCardWindowTests: XCTestCase {
         try app.bringToFront(bundleIdentifier: bundle)
         app.typeKey(.rightArrow, modifierFlags: [])
         XCTAssertTrue(waitUntil { rows.element(boundBy: 2).isSelected }, "→ selects the next row")
+        XCTAssertTrue(waitUntil {
+            let text = self.cardText(card)
+            return self.selected(side, "Back") && !text.isEmpty && text != nextBackText
+        }, "→ renders the next card on Back")
         try app.bringToFront(bundleIdentifier: bundle)
         app.typeKey(.leftArrow, modifierFlags: [])
-        XCTAssertTrue(waitUntil { rows.element(boundBy: 1).isSelected }, "← selects the previous row")
+        XCTAssertTrue(waitUntil { rows.element(boundBy: 1).isSelected && self.selected(side, "Back") && self.cardText(card) == nextBackText },
+                      "← selects the previous row and restores its answer")
 
         // The More menu.
         try app.bringToFront(bundleIdentifier: bundle)
@@ -154,6 +179,8 @@ final class MacBrowseCardWindowTests: XCTestCase {
         app.typeKey(" ", modifierFlags: [])
         XCTAssertTrue(window.waitForExistence(timeout: 10), "Space in the table opens it again")
         XCTAssertTrue(window.webViews.firstMatch.waitForExistence(timeout: 10), "the card shows again")
+        XCTAssertTrue(waitUntil { self.selected(side, "Front") && self.cardText(card) == nextFrontText },
+                      "reopening starts on Front and renders its actual content")
 
         // ⌘W closes the window; the main window stays.
         try app.bringToFront(bundleIdentifier: bundle)
