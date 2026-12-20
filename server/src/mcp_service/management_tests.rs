@@ -340,10 +340,16 @@ async fn studied_deck_retention_override_set_and_clear_recompute_only_memory() {
         (json!({"deck_id":"1","scope":"deck","settings":{"desired_retention":0.92}}),0.92,"deck","generated-retention-set"),
         (json!({"deck_id":"1","scope":"deck","clear":["desired_retention"]}),0.9,"preset","generated-retention-clear"),
     ] {
+        if source=="preset" {
+            // The set already recalculated memory; clearing must do so again.
+            let c=crate::collection::schema::open(&f.path,true).unwrap();
+            assert_eq!(c.execute("UPDATE cards SET data=json_set(data,'$.s',99.0,'$.d',9.0,'$.decay',0.5) WHERE id=1",[]).unwrap(),1);
+        }
         let cards=retention_rows(&f,"cards");
         let preview=f.preview("update_deck_options",args).await;
+        assert_eq!(preview["effects"]["readback"]["desired_retention"],if source=="deck" {json!(0.92)} else {Value::Null});
         f.commit(&preview,request).await;
-        assert_retention_memory(&f,&cards,&history,&[(1,retention)]);
+        assert_retention_memory(&f,&cards,&history,&[(1,retention)],"decks");
         let options=f.read("get_deck_options",json!({"deck_id":"1"})).await;
         assert_eq!(options["values"]["desired_retention"]["value"],json!(retention));
         assert_eq!(options["values"]["desired_retention"]["source"],source);
@@ -363,7 +369,7 @@ async fn studied_shared_preset_retention_recomputes_home_cards_and_fences_a_late
     f.commit(&preview,"generated-shared-retention").await;
     // Both normal home decks participate, including a suspended Relearning
     // card temporarily in a filtered deck. The third deck's override wins.
-    assert_retention_memory(&f,&cards,&history,&[(1,0.94),(2,0.94),(7,0.94)]);
+    assert_retention_memory(&f,&cards,&history,&[(1,0.94),(2,0.94),(7,0.94)],"deck_config");
     let c=crate::collection::schema::open(&f.path,false).unwrap();
     let raw:Vec<u8>=c.query_row("SELECT config FROM deck_config WHERE id=1",[],|r|r.get(0)).unwrap();
     let mut expected=DeckConfigMessage::builtin_defaults();expected.desired_retention=0.94;
@@ -431,8 +437,13 @@ fn retention_rows(f:&Fixture,table:&str)->Vec<Vec<rusqlite::types::Value>> {
     rows.map(|r|r.unwrap()).collect()
 }
 
-fn assert_retention_memory(f:&Fixture,before:&[Vec<rusqlite::types::Value>],history:&[Vec<rusqlite::types::Value>],changed:&[(i64,f64)]) {
+fn assert_retention_memory(f:&Fixture,before:&[Vec<rusqlite::types::Value>],history:&[Vec<rusqlite::types::Value>],changed:&[(i64,f64)],stamp_table:&str) {
     use rusqlite::types::Value as SqlValue;
+    assert!(matches!(stamp_table,"decks"|"deck_config"));
+    let c=crate::collection::schema::open(&f.path,false).unwrap();
+    let (modified,usn):(i64,i64)=c.query_row(&format!("SELECT mtime_secs,usn FROM {stamp_table} WHERE id=1"),[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+    let active_usn:i64=c.query_row("SELECT usn-1 FROM col WHERE id=1",[],|r|r.get(0)).unwrap();
+    assert!(modified>0);assert!(usn>=0);assert_eq!(usn,active_usn);
     let after=retention_rows(f,"cards");assert_eq!(after.len(),before.len());
     for (old,new) in before.iter().zip(&after) {
         let SqlValue::Integer(id)=old[0] else {panic!("integer card id")};
@@ -445,6 +456,9 @@ fn assert_retention_memory(f:&Fixture,before:&[Vec<rusqlite::types::Value>],hist
             expected["s"]=json!(2.3065);expected["d"]=json!(2.118);
             expected["dr"]=json!(retention);expected["decay"]=json!(0.154);
             assert_eq!(serde_json::from_str::<Value>(new_data).unwrap(),expected,"card {id} memory and unrelated data");
+            assert_eq!(new[4],SqlValue::Integer(modified),"card {id} modification time must match {stamp_table}");
+            assert_ne!(new[4],SqlValue::Integer(123),"card {id} must replace the fixture modification sentinel");
+            assert_eq!(new[5],SqlValue::Integer(usn),"card {id} must use the active server usn");
             let mut scheduling=new.clone();
             for i in [4,5,17] {scheduling[i]=old[i].clone();}
             assert_eq!(&scheduling,old,"card {id}: only memory data and write stamps may change");
