@@ -529,6 +529,8 @@ public final class SyncCoordinator {
     @ObservationIgnored var meguriStructureJobsOverride: (any MeguriStructureJobService)?
     /// D7: a completed upload clears the undo history; the Edit menu reads it again.
     @ObservationIgnored var meguriStructureJobEnded: (@MainActor () -> Void)?
+    /// Tests only: acknowledges replacement's join before the held MP7 job is released.
+    @ObservationIgnored var meguriStructureReplacementWillJoin: (@MainActor () -> Void)?
     var meguriCollectionWorkHeld: Bool {
         meguriPreview != nil || meguriSetupPreview != nil || meguriStage == .preparing || meguriStage == .collection
     }
@@ -2200,7 +2202,12 @@ public final class SyncCoordinator {
         replacing = true
         if replacementTask == nil {
             let originalAttachment = attachmentTask
-            replacementTask = Task { await replaceBackend(after: originalAttachment) }
+            // MP7's upload publishes the new generation before its media work
+            // ends. Join this action, including its busy-slot release, before
+            // retiring its connection. Other actions may themselves await
+            // replacement, so they must never be joined here.
+            let structureAction = meguriStructureRun == nil ? nil : meguriAction?.task
+            replacementTask = Task { await replaceBackend(after: originalAttachment, joining: structureAction) }
         }
     }
     func coreEvent(_ event: CoreEvent) {
@@ -2523,6 +2530,9 @@ public final class SyncCoordinator {
     }
     @discardableResult func backgroundAfterLocalFlush(deadlineMilliseconds: Int64?) async -> Bool {
         cancelMeguriEditorDecision(meguriAction?.id)
+        // Replacement may be joining this job. Suspension must request its
+        // cancellation before waiting for that replacement to finish.
+        cancelNotetypeStructureSave()
         await replacementTask?.value
         guard !replacing else { return false }
         if providerState?.selection == .meguri {
@@ -2632,7 +2642,7 @@ public final class SyncCoordinator {
         }
         completion()
     }
-    private func replaceBackend(after originalAttachment: Task<Void, Never>?) async {
+    private func replaceBackend(after originalAttachment: Task<Void, Never>?, joining structureAction: Task<Void, Never>?) async {
         defer { replacementTask = nil }
         await originalAttachment?.value
         guard platformPrepared else { return }
@@ -2641,6 +2651,10 @@ public final class SyncCoordinator {
             meguriWakePending = false
             let originalWake = meguriWake
             originalWake?.task.cancel()
+            if let structureAction {
+                meguriStructureReplacementWillJoin?()
+                await structureAction.value
+            }
             await meguriConnectionOwner?.cancelAndDrain()
             await originalWake?.task.value
             meguriReady = false; meguriBootstrap = nil; meguriRound = nil; meguriOperation = nil
@@ -3030,7 +3044,7 @@ extension SyncCoordinator: NoteTypesMeguriSync {
     /// Reads MP7 step 5's state. When it is withdrawn (the save was undone),
     /// ordinary rounds run again.
     @discardableResult func refreshMeguriStructurePending() async -> Bool? {
-        guard providerState?.selection == .meguri, let jobs = meguriStructureJobs else { return nil }
+        guard !replacing, providerState?.selection == .meguri, let jobs = meguriStructureJobs else { return nil }
         let expected = generation, revision = hostRevision
         guard let value = try? await jobs.structureUploadPending(), generation == expected, hostRevision == revision else { return nil }
         let withdrawn = meguriStructureUploadPending && !value
@@ -3073,6 +3087,7 @@ extension SyncCoordinator: NoteTypesMeguriSync {
         guard meguriWake == nil, meguriAction == nil, meguriStructureStage == nil, let jobs = meguriStructureJobs else { return .notSaved }
         let answer = MeguriStructureAnswer()
         let run = UUID()
+        let expected = generation, revision = hostRevision
         let issued = issueMeguri { [weak self] _ in
             guard let self else { return }
             self.meguriStructureRun = run
@@ -3084,7 +3099,7 @@ extension SyncCoordinator: NoteTypesMeguriSync {
             if self.meguriStructureCancelRequested { job.cancel() }
             let result = await job.result
             self.meguriStructureJob = nil
-            answer.value = await self.finishMeguriStructure(result)
+            answer.value = await self.finishMeguriStructure(result, generation: expected, revision: revision)
             self.meguriStructureRun = nil
             self.meguriStructureStage = nil
             self.meguriStructureJobEnded?()
@@ -3114,8 +3129,13 @@ extension SyncCoordinator: NoteTypesMeguriSync {
 
     /// The pending state is read again after every job, failed ones included:
     /// an error after the commit still leaves a save this device holds.
-    private func finishMeguriStructure(_ result: Result<MeguriStructureOutcome, any Error>) async -> Result<NoteTypeSyncSaveResult, any Error> {
-        let pending = await refreshMeguriStructurePending()
+    private func finishMeguriStructure(_ result: Result<MeguriStructureOutcome, any Error>, generation expected: UInt64,
+                                       revision: UInt64) async -> Result<NoteTypeSyncSaveResult, any Error> {
+        // The job's result remains authoritative across its upload's replacement.
+        // Reads through the old provider/facade do not: the successor reloads
+        // pending work and readiness after this action has released busy.
+        let pending = expected == generation && revision == hostRevision && !replacing
+            ? await refreshMeguriStructurePending() : nil
         let outcome: MeguriStructureOutcome
         switch result {
         case .success(let value): outcome = value
@@ -3141,8 +3161,8 @@ extension SyncCoordinator: NoteTypesMeguriSync {
         if let routine = effect.routine { meguriRoutine = routine }
         if effect.exchanged { meguriLastExchange = Int64(clock.now().timeIntervalSince1970 * 1_000) }
         let choose = effect.choose || meguriRoutine == .fullSyncRequired
-        if effect.readiness || choose, let facade = meguriBootstrap, let owner = meguriConnectionOwner {
-            let expected = generation, revision = hostRevision
+        if effect.readiness || choose, expected == generation, revision == hostRevision, !replacing,
+           let facade = meguriBootstrap, let owner = meguriConnectionOwner {
             try? await readMeguriReadiness(facade, owner: owner, expected: expected, revision: revision)
             // T19.5 "full sync required": the needs-you row with its Choose action.
             if choose, meguriCurrent(owner, expected, revision), meguriChoiceAllowed, meguriStage == .required {
