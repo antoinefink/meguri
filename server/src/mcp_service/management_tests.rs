@@ -301,8 +301,13 @@ async fn real_authoring_type_and_preset_edits_use_collection_revision_and_persis
     let before=f.state();
     // The entity revision looks like a handle but is not expected_revision.
     assert_ne!(created["effects"]["readback"]["revision"],f.revision().await);
-    let wrong=f.call("update_note_type",json!({"note_type_id":mid,"css":".card { color: green; }","expected_revision":created["effects"]["readback"]["revision"]})).await;
-    assert!(matches!(wrong,Err(DispatchFailure::Tool(ToolFailure::Conflict))));assert_eq!(f.state(),before);
+    for wrapper in [false,true] {
+        let arguments=json!({"note_type_id":mid,"css":".card { color: green; }"});
+        let (name,mut args)=if wrapper {("preview_changes",json!({"action":"update_note_type","arguments":arguments}))} else {("update_note_type",arguments)};
+        args["expected_revision"]=created["effects"]["readback"]["revision"].clone();
+        assert!(matches!(f.call(name,args).await,Err(DispatchFailure::Tool(ToolFailure::CollectionRevisionConflict))));
+        assert_eq!(f.state(),before);
+    }
     let edited=f.preview("update_note_type",json!({"note_type_id":mid,"name":"Generated edited type","css":".card { color: green; }"})).await;
     assert_eq!(edited["effects"]["counts"]["note_types_changed"],1);
     f.commit(&edited,"generated-edit-type").await;
@@ -401,6 +406,64 @@ async fn real_manual_actions_preserve_noop_stamps_and_commit_scheduling_and_hist
     let native_data:Value=serde_json::from_str(&card.17).unwrap();
     assert_eq!(native_data["pos"],17);assert_eq!(native_data["cd"],unknown);
     assert_eq!(chunk["revlog"].as_array().unwrap().len(),2);
+}
+
+#[tokio::test]
+async fn front_edits_on_225_complete_notes_preview_and_persist_without_projection_bypass() {
+    let f=Fixture::new(true).await;
+    let c=crate::collection::schema::open(&f.path,true).unwrap();
+    c.execute_batch("WITH RECURSIVE ids(n) AS (VALUES(2) UNION ALL SELECT n+1 FROM ids WHERE n<225)
+        INSERT INTO notes SELECT n,'generated-front-'||n,mid,mod,usn,tags,flds,sfld,csum,flags,data FROM ids,notes WHERE notes.id=1;
+        INSERT INTO cards(id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data)
+        SELECT id,id,1,0,0,0,0,0,id,0,0,0,0,0,0,0,0,'opaque-card' FROM notes WHERE id>1;").unwrap();drop(c);
+    for wrapper in [false,true] {
+        let front=format!("{{{{action}}}}{}",(if wrapper {"b"} else {"a"}).repeat(490));assert_eq!(front.len(),500);
+        let arguments=json!({"note_type_id":"10","templates":[{"ordinal":0,"front":front}]});
+        assert!(!mg::projection::eligible("update_note_type",&arguments),"front edits must retain full generation dependencies");
+        let (name,args)=if wrapper {("preview_changes",json!({"action":"update_note_type","arguments":arguments}))} else {("update_note_type",arguments)};
+        let before=f.state();let revision=f.revision().await;
+        let preview=f.call(name,args.clone()).await.ok().unwrap();
+        assert_eq!(preview["effects"]["counts"]["notes_examined"],225);
+        assert_eq!(preview["effects"]["counts"]["cards_created"],0);assert_eq!(f.state(),before);
+        // A raw dependency change without a collection stamp still refuses.
+        let c=crate::collection::schema::open(&f.path,true).unwrap();
+        c.execute("UPDATE fields SET name='Generated changed dependency' WHERE ntid=10 AND ord=0",[]).unwrap();drop(c);
+        assert_eq!(f.revision().await,revision);let changed=f.state();
+        assert!(matches!(f.call("apply_changes",json!({"plan_id":preview["plan_id"],"request_id":format!("generated-front-dependency-{wrapper}")})).await,
+            Err(DispatchFailure::Tool(ToolFailure::Conflict))));
+        assert_eq!(f.state(),changed);
+        let c=crate::collection::schema::open(&f.path,true).unwrap();
+        c.execute("UPDATE fields SET name='action' WHERE ntid=10 AND ord=0",[]).unwrap();drop(c);
+        assert_eq!(f.state(),before);
+        let preview=f.call(name,args).await.ok().unwrap();
+        let receipt=f.commit(&preview,&format!("generated-front-225-{wrapper}")).await;
+        assert_eq!(receipt["effects"]["readback"]["templates"][0]["front"],front);
+        let c=crate::collection::schema::open(&f.path,false).unwrap();
+        let raw:Vec<u8>=c.query_row("SELECT config FROM templates WHERE ntid=10 AND ord=0",[],|r|r.get(0)).unwrap();
+        assert_eq!(ProtoBlob::<TemplateConfig>::decode(&raw).unwrap().q_format,front);
+        assert_eq!(c.query_row("SELECT count(*) FROM cards WHERE data='opaque-card' AND future=X'00FF'",[],|r|r.get::<_,i64>(0)).unwrap(),225);
+    }
+    assert_eq!(f.service.temp.used(),0);
+}
+
+#[tokio::test]
+async fn front_edits_refuse_225_generation_candidates_with_exact_measurement_and_no_publication() {
+    let f=Fixture::new(true).await;
+    let c=crate::collection::schema::open(&f.path,true).unwrap();
+    c.execute_batch("INSERT INTO templates SELECT ntid,1,'Generated reverse',mtime_secs,usn,config FROM templates WHERE ntid=10 AND ord=0;
+        WITH RECURSIVE ids(n) AS (VALUES(2) UNION ALL SELECT n+1 FROM ids WHERE n<225)
+        INSERT INTO notes SELECT n,'generated-incomplete-'||n,mid,mod,usn,tags,flds,sfld,csum,flags,data FROM ids,notes WHERE notes.id=1;
+        INSERT INTO cards(id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data)
+        SELECT id,id,1,0,0,0,0,0,id,0,0,0,0,0,0,0,0,'opaque-card' FROM notes WHERE id>1;").unwrap();drop(c);
+    let before=f.state();let revision=f.revision().await;
+    for wrapper in [false,true] {
+        let front=format!("{{{{action}}}}{}","x".repeat(490));
+        let arguments=json!({"note_type_id":"10","templates":[{"ordinal":0,"front":front}]});
+        let (name,args)=if wrapper {("preview_changes",json!({"action":"update_note_type","arguments":arguments}))} else {("update_note_type",arguments)};
+        assert!(matches!(f.call(name,args).await,Err(DispatchFailure::Tool(ToolFailure::MeasuredTooLarge {actual:225,limit:200,unit:"notes"}))));
+        assert_eq!(f.state(),before);assert_eq!(f.revision().await,revision);assert_eq!(f.service.temp.used(),0);
+    }
+    assert_eq!(f.call("list_operations",json!({})).await.ok().unwrap()["operations"],json!([]));
 }
 
 #[tokio::test]
@@ -544,7 +607,7 @@ async fn projected_previews_check_supplied_revision_before_resolving_a_deleted_t
             let (name,mut args)=if wrapper {("preview_changes",json!({"action":"update_note_type","arguments":arguments}))}
                 else {("update_note_type",arguments)};
             args["expected_revision"]=json!(stale);
-            assert!(matches!(f.call(name,args.clone()).await,Err(DispatchFailure::Tool(ToolFailure::Conflict))));
+            assert!(matches!(f.call(name,args.clone()).await,Err(DispatchFailure::Tool(ToolFailure::CollectionRevisionConflict))));
             args["expected_revision"]=json!(current);
             let result=f.call(name,args).await;
             if deleted {assert!(matches!(result,Err(DispatchFailure::Tool(ToolFailure::NotFound))));}

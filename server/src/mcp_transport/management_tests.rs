@@ -149,3 +149,30 @@ fn measured_size_errors_send_numbers_and_units_without_collection_content() {
     let diagnostic=diagnostics::Diagnostic::new(diagnostics::Stage::Dispatch,diagnostics::Outcome::ToolError(failure)).record(crate::config::LogLevel::Debug,axum::http::StatusCode::OK,1).unwrap();
     assert!(!diagnostic.contains("17000001"));assert!(!diagnostic.contains("16777216"));
 }
+
+#[test]
+fn collection_revision_conflict_keeps_code_and_gives_matching_text_and_structured_guidance() {
+    let failure=ToolFailure::CollectionRevisionConflict;
+    let value=failure.value();assert_eq!(value["error"]["code"],"conflict");
+    let message=value["error"]["message"].as_str().unwrap();
+    for text in ["expected_revision","current collection revision","object revision","readback.revision","omit","preview again","stale plans"] {
+        assert!(message.contains(text),"{text}");
+    }
+    let result=result::tool_result(value.clone(),true);
+    assert_eq!(result["isError"],true);assert_eq!(result["structuredContent"],value);
+    assert_eq!(serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap(),value);
+    for name in ["update_note_type","preview_changes"] {
+        let descriptor=descriptors::descriptors().into_iter().find(|d|d["name"]==name).unwrap();
+        let description=descriptor["description"].as_str().unwrap();
+        assert!(description.contains("collection revision"));assert!(description.contains("readback.revision"));
+        let revision=&descriptor["inputSchema"]["properties"]["expected_revision"];
+        assert_eq!(revision["minLength"],43);assert_eq!(revision["maxLength"],43);
+        let description=revision["description"].as_str().unwrap();
+        assert!(description.contains("Object revisions"));assert!(description.contains("Omit"));
+    }
+    for revision in SUPPORTED_REVISIONS {
+        let arguments=json!({"note_type_id":"10","templates":[{"ordinal":0,"front":"{{action}}"}]});
+        assert!(accepts_call(revision,"update_note_type",arguments.clone()));
+        assert!(accepts_call(revision,"preview_changes",json!({"action":"update_note_type","arguments":arguments,"expected_revision":"r".repeat(43)})));
+    }
+}

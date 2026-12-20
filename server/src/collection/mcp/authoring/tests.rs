@@ -403,7 +403,7 @@ fn preferences_materialize_defaults_keep_omitted_seconds_and_preserve_unrelated_
 #[test]
 fn work_caps_and_oversized_request_refuse_without_writes() {
     let f=Fixture::new();let mid=f.create_type();let id=mid.parse().unwrap();
-    for nid in 1..=201 {f.note(id,nid,false);}
+    for nid in 1..=201 {f.note(id,nid,true);}
     let baseline=f.snapshot();
     assert_eq!(f.call("update_note_type",json!({"note_type_id":mid,"templates":[{"ordinal":0,"front":"{{Front}}!"}]})).unwrap_err().code,"result_too_large");assert_eq!(f.snapshot(),baseline);
     for id in 2..=201 {f.deck(id,1);}
@@ -472,6 +472,99 @@ fn g9_complete_note_shortcut_and_empty_front_rename_fallback() {
     let map=std::collections::BTreeMap::from([("Front".into(),"Question".into())]);
     assert_eq!(syntax::rewrite("",&map,true,false,"Question").unwrap(),"{{Question}}");
     assert_eq!(syntax::rewrite("",&map,false,true,"Question").unwrap(),"{{cloze:Question}}");
+}
+
+#[test]
+fn front_edit_skips_complete_and_cardless_notes_before_candidate_cap_and_reaches_late_incomplete_note() {
+    let f=Fixture::new();let mid=f.create_type();let id=mid.parse().unwrap();
+    for nid in 1..=225 {f.note(id,nid,true);}
+    f.c.execute_batch("INSERT INTO cards SELECT id+10000,nid,did,7,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data FROM cards;
+        UPDATE notes SET flds='foreign field-count mismatch';").unwrap();
+    f.note(id,226,false);
+    f.c.execute("UPDATE notes SET flds='also skipped' WHERE id=226",[]).unwrap();
+    let front=format!("{{{{Back}}}}{}","x".repeat(492));assert_eq!(front.len(),500);
+    let patch=json!({"note_type_id":mid,"templates":[{"ordinal":1,"front":front}]});
+    let before=f.snapshot();
+    let preview=f.call_with("update_note_type",patch.clone(),false,&Runtime::new(200_000)).unwrap();
+    assert_eq!(preview["counts"]["notes_examined"],226);assert_eq!(preview["counts"]["cards_created"],0);
+    assert_eq!(f.snapshot(),before);
+    // The scan must reach an incomplete note after more than 200 skips.
+    f.note(id,227,true);
+    let result=f.call("update_note_type",patch).unwrap();
+    assert_eq!(result["counts"]["notes_examined"],227);assert_eq!(result["counts"]["cards_created"],1);
+    assert_eq!(read::notetype(&f.c,id).unwrap().templates[1].config.q_format,front);
+    assert_eq!(f.c.query_row("SELECT count(*) FROM cards WHERE nid=226",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(f.c.query_row("SELECT count(*) FROM cards WHERE nid=227 AND ord=1",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    assert_eq!(f.c.query_row("SELECT count(*) FROM cards WHERE data='opaque card'",[],|r|r.get::<_,i64>(0)).unwrap(),451);
+}
+
+#[test]
+fn regeneration_counts_all_225_candidates_and_refuses_atomically_for_standard_and_cloze() {
+    for cloze in [false,true] {
+        let f=Fixture::new();let created=f.call("create_note_type",if cloze {cloze_draft()} else {draft()}).unwrap();
+        let mid=created["readback"]["note_type_id"].as_str().unwrap();let id=mid.parse().unwrap();
+        for nid in 1..=225 {f.note(id,nid,true);}
+        // Even cloze notes with as many cards as templates need examination.
+        let front=if cloze {"{{cloze:Front}}!"} else {"{{Back}}!"};
+        let before=f.snapshot();
+        let error=f.call("update_note_type",json!({"note_type_id":mid,"templates":[{"ordinal":0,"front":front}]})).unwrap_err();
+        assert_eq!(error.code,"result_too_large");assert_eq!(error.mcp_size,Some((225,200,"notes")));
+        assert_eq!(f.snapshot(),before);
+    }
+}
+
+#[test]
+fn regeneration_scan_is_bounded_even_when_all_notes_are_cardless() {
+    let f=Fixture::new();let mid=f.create_type();let id=mid.parse().unwrap();
+    for nid in 1..=10_000 {f.note(id,nid,false);}
+    let result=f.call("update_note_type",json!({"note_type_id":mid,"templates":[{"ordinal":0,"front":"{{Front}}!"}]})).unwrap();
+    assert_eq!(result["counts"]["notes_examined"],10_000);assert_eq!(result["counts"]["cards_created"],0);
+    f.note(id,10_001,false);let before=f.snapshot();
+    let error=f.call("update_note_type",json!({"note_type_id":mid,"templates":[{"ordinal":0,"front":"{{Front}}!!"}]})).unwrap_err();
+    assert_eq!(error.mcp_size,Some((10_001,10_000,"notes")));assert_eq!(f.snapshot(),before);
+}
+
+#[test]
+fn regeneration_byte_caps_report_measurements_and_leave_edits_unapplied() {
+    for case in ["content","record","work"] {
+        let f=Fixture::new();let mid=f.create_type();let id=mid.parse().unwrap();
+        let count=if case=="work" {17} else {1};
+        for nid in 1..=count {f.note(id,nid,true);}
+        let (actual,limit)=match case {
+            "record"=>{
+                f.c.execute("UPDATE notes SET data=?1",["x".repeat(super::super::MAX_OBJECT_BYTES)]).unwrap();
+                let actual:u64=f.c.query_row("SELECT octet_length(guid)+octet_length(tags)+octet_length(flds)+octet_length(sfld)+octet_length(data) FROM notes WHERE id=1",[],|r|r.get(0)).unwrap();
+                (actual,super::super::MAX_OBJECT_BYTES as u64)
+            },
+            _=>{
+                let size=super::super::MAX_RECORD_BYTES+usize::from(case=="content");
+                f.c.execute("UPDATE notes SET flds=?1",[format!("{}\u{1f}\u{1f}","x".repeat(size-2))]).unwrap();
+                (size as u64*count as u64,if case=="work" {super::super::MAX_PAGE_WORK_BYTES} else {super::super::MAX_RECORD_BYTES} as u64)
+            },
+        };
+        let before=f.snapshot();
+        let error=f.call("update_note_type",json!({"note_type_id":mid,"templates":[{"ordinal":0,"front":"{{Front}}!"}]})).unwrap_err();
+        assert_eq!(error.code,"result_too_large");assert_eq!(error.mcp_size,Some((actual,limit,"bytes")),"{case}");
+        assert_eq!(f.snapshot(),before);
+    }
+}
+
+#[test]
+fn regeneration_sibling_caps_are_measured_before_any_edit() {
+    for per_note in [true,false] {
+        let f=Fixture::new();let mid=f.create_type();let id=mid.parse().unwrap();
+        let notes=if per_note {1} else {3};let siblings=if per_note {2049} else {2048};
+        for nid in 1..=notes {
+            f.note(id,nid,true);
+            f.c.execute("WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<?1)
+                INSERT INTO cards SELECT ?2*100000+n,nid,did,n,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data FROM ids,cards WHERE cards.id=?2+9000",
+                params![siblings-1,nid]).unwrap();
+        }
+        let before=f.snapshot();
+        let error=f.call("update_note_type",json!({"note_type_id":mid,"templates":[{"ordinal":0,"front":"{{Front}}!"}]})).unwrap_err();
+        assert_eq!(error.mcp_size,Some(if per_note {(2049,2048,"cards")} else {(6144,4096,"cards")}));
+        assert_eq!(f.snapshot(),before);
+    }
 }
 
 #[test]
@@ -661,7 +754,10 @@ fn actual_creation_cap_allows_1000_and_refuses_1001_before_parent_save() {
         }
         let before=f.snapshot();
         let result=f.call("update_note_type",json!({"note_type_id":mid,"templates":[{"ordinal":0,"front":"{{cloze:Front}}!"}]}));
-        if overflow {assert_eq!(result.unwrap_err().code,"result_too_large");assert_eq!(f.snapshot(),before);}
+        if overflow {
+            let error=result.unwrap_err();assert_eq!(error.code,"result_too_large");assert_eq!(error.mcp_size,Some((1001,1000,"cards")));
+            assert_eq!(f.snapshot(),before);
+        }
         else {assert_eq!(result.unwrap()["counts"]["cards_created"],1000);}
     }
 }

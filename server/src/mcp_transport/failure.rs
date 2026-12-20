@@ -7,6 +7,7 @@ pub enum ToolFailure {
     NotFound,
     NoMatchingCards,
     Conflict,
+    CollectionRevisionConflict,
     InvalidInput,
     ResultTooLarge,
     MeasuredTooLarge { actual:u64,limit:u64,unit:&'static str },
@@ -20,7 +21,7 @@ pub enum ToolFailure {
 impl ToolFailure {
     pub(super) fn code(self) -> &'static str {
         match self {
-            Self::NotFound => "not_found", Self::NoMatchingCards => "no_matching_cards", Self::Conflict => "conflict",
+            Self::NotFound => "not_found", Self::NoMatchingCards => "no_matching_cards", Self::Conflict | Self::CollectionRevisionConflict => "conflict",
             Self::InvalidInput => "invalid_input", Self::ResultTooLarge | Self::MeasuredTooLarge {..} => "result_too_large",
             Self::UnsupportedCollection => "unsupported_collection", Self::Busy => "busy",
             Self::AttachmentInvalid => "attachment_invalid", Self::AttachmentUnavailable => "attachment_unavailable",
@@ -40,6 +41,7 @@ impl ToolFailure {
             Self::NoMatchingCards => "No eligible cards matched. The previous filtered deck definition and members are preserved. Change the search or explicitly allow an empty result.",
             Self::NotFound => "The note was not found. Search for the note again before editing.",
             Self::Conflict => "The note, layout or collection changed. Restart the search or list, or fetch the current note before editing.",
+            Self::CollectionRevisionConflict => "expected_revision does not match the current collection revision. Use the collection token from a fresh management preview's expected_revision, not an object revision such as note type readback.revision. Or omit expected_revision and preview again to capture the current collection revision. Inspect the new preview before apply_changes; stale plans are still rejected.",
             Self::InvalidInput => "Check the tool arguments against the published schema and fetch current IDs or revisions when needed.",
             Self::ResultTooLarge | Self::MeasuredTooLarge {..} => "The data exceeds the tool's size limit. Send less content, narrow the search or request a smaller page.",
             Self::UnsupportedCollection => "This collection is not supported for this operation. Use a supported collection.",
