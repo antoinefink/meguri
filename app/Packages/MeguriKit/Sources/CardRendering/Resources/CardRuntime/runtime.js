@@ -1960,13 +1960,13 @@
   }
 
   function _showAnswer(a, bodyclass, replayIDs, newVisit) {
+    if (newVisit === true) typedElement = null;
     enqueue({
       side: "answer",
       html: a,
       replayIDs: replayIDs,
       onUpdate: function () {
         if (newVisit === true) {
-          typedElement = null;
           call(scrollToFn, win, 0, 0);
         }
         if (typeof bodyclass === "string" && bodyclass !== "") setBodyClass(bodyclass);

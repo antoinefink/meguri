@@ -234,8 +234,8 @@ public final class CardPage: NSObject, WKNavigationDelegate {
         cancelLivenessProbes()
         behavior.cancel()
         accessibilityTarget = nil
-        if !preservingVisit { retainedTypedText = nil }
-        if update.side == .question && !preservingVisit {
+        if !preservingVisit {
+            retainedTypedText = nil
             #if !os(macOS)
             // Saved pageZoom can change the scroll view's minimum; gesture
             // zoom returns to its neutral scale independently of that setting.

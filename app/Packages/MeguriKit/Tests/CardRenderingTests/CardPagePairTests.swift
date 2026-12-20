@@ -293,20 +293,20 @@ extension WebKitSuites {
             defer { fixture.close() }
             let pair = fixture.pair
             let payload = CardPayload(cardID: 1, question: "<input id=typeans>",
-                                      answer: "<div style='height:3000px'><span data-meguri-type-answer></span></div>",
+                                      answer: "<div style='height:3000px'><span data-meguri-type-answer></span></div><script>window.typedAtAnswerScript=getTypedAnswer();</script>",
                                       typeIn: .init(expected: "typed"))
             try await fixture.present(payload)
             let reused = pair.current
             try await fixture.script("document.getElementById('typeans').value='typed';")
             _ = try await pair.showAnswer()
             #expect(reused.retainedTypedText == "typed" && pair.typedValue?.text == "typed")
-            #expect(try await fixture.bool("return getTypedAnswer()==='typed' && document.getElementById('comparison').textContent==='typed';") == true)
+            #expect(try await fixture.bool("return window.typedAtAnswerScript==='typed' && getTypedAnswer()==='typed' && document.getElementById('comparison').textContent==='typed';") == true)
 
             try await fixture.present(CardPayload(cardID: 2, question: "other", answer: "other"))
             #expect(pair.idle === reused)
             let answer = try await pair.prepare(payload, side: .answer)
             #expect(reused.retainedTypedText == nil && reused.typedValue == nil)
-            #expect(try await reused.webView.callAsyncJavaScript("return getTypedAnswer()===null;", contentWorld: .page) as? Bool == true)
+            #expect(try await reused.webView.callAsyncJavaScript("return window.typedAtAnswerScript===null && getTypedAnswer()===null;", contentWorld: .page) as? Bool == true)
             _ = try pair.present(answer)
             try await reused.waitForShown(answer)
             #expect(pair.current === reused && pair.typedValue == nil)
