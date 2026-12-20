@@ -142,6 +142,43 @@ import Testing
         #expect(events.last?.outcome == .unknown)
     }
 
+    @Test func reloadObservationsPreserveTerminalFailureRefusalAndCancellation() {
+        let failures: [FieldDiagnosticObservation.Outcome] = [.failed, .refused, .cancelled]
+        for expected in failures {
+            var events: [FieldDiagnosticObservation] = []
+            let progress = MeguriFullSyncProgress(record: { events.append($0) })
+            _ = progress.beginCommand()
+            switch expected {
+            case .failed: progress.note(error: NSError(domain: "synthetic", code: 1))
+            case .refused: progress.note(.refused(.storage, accounting: nil))
+            default: progress.note(.refused(.cancelled, accounting: nil))
+            }
+            progress.note(.preview(.init(detached: .init(direction: .import, phase: .preview, acceptance: .notSent))))
+            progress.note(.operation(.init(detached: .init(direction: .import, phase: .mediaIncomplete, acceptance: .exactOk))))
+            progress.finish(cancelled: false, stage: .preview)
+            #expect(events.last?.outcome == expected)
+        }
+    }
+
+    @Test func finishUsesAdoptedCoordinatorStatusIncludingItsClearedStage() {
+        let cases: [(MeguriBootstrapOutcome?, FieldDiagnosticObservation.Outcome)] = [
+            (nil, .incomplete),
+            (.preview(.init(detached: .init(direction: .import, phase: .preview, acceptance: .notSent))), .waiting),
+            (.refused(.storage, accounting: nil), .failed),
+            (.operation(.init(detached: .init(direction: .export, phase: .needsDecision, acceptance: .possiblyAccepted))), .unknown)
+        ]
+        for (result, expected) in cases {
+            var events: [FieldDiagnosticObservation] = []
+            let progress = MeguriFullSyncProgress(record: { events.append($0) })
+            _ = progress.beginCommand()
+            let adopted = SyncCoordinator(bootstrap: {}, makeBackend: { SyncOwnerFake() }, defaults: nil)
+            if let result { adopted.retainMeguriCollectionResult(result) }
+            progress.coordinator = adopted
+            progress.finish(cancelled: false, stage: .preview)
+            #expect(events.last?.outcome == expected)
+        }
+    }
+
     @Test func adoptedAttemptAcceptsNewCommandAndRejectsLateCallbacksAfterDrainOrFinish() {
         var events: [FieldDiagnosticObservation] = []
         let original = MeguriFullSyncProgress(record: { events.append($0) })

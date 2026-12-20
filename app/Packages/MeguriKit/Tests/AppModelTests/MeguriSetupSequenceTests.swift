@@ -12,6 +12,7 @@ import Testing
         var calls: [String] = []
         var answers: [String: MeguriBootstrapOutcome] = [:]
         var throwingCalls: Set<String> = []
+        var discardedPreviews: [MeguriBootstrapPreview] = []
         var inspectProgress: (@MainActor @Sendable (String, @escaping @Sendable (CoreProgress) -> Void) async -> Void)?
         private func progressAnswer(_ call: String, progress: @escaping @Sendable (CoreProgress) -> Void)
             async throws -> MeguriBootstrapCommandResult {
@@ -50,7 +51,10 @@ import Testing
                      progress: @escaping @Sendable (CoreProgress) -> Void) async throws -> MeguriBootstrapCommandResult {
             try await progressAnswer("confirm", progress: progress)
         }
-        func discard(_ preview: MeguriBootstrapPreview) async throws -> MeguriBootstrapCommandResult { answer("discard") }
+        func discard(_ preview: MeguriBootstrapPreview) async throws -> MeguriBootstrapCommandResult {
+            discardedPreviews.append(preview)
+            return answer("discard")
+        }
     }
 
     /// Deliver retained callbacks explicitly on the main actor, as if their
@@ -240,6 +244,55 @@ import Testing
         let result = try await MeguriSetupSequence.transfer(refusing, decision: Self.decision(.ask), preview: Self.preview(),
                                                             choice: .keepServer, progress: { _ in }, proceed: { false })
         #expect(Self.isRefused(result) && refusing.calls == ["prepareSetupDownload", "discard"])
+    }
+
+    @Test func setupDownloadContinuationUsesTheCoordinatorsActualLifecycleGuard() async throws {
+        for lifecycle in ["normal", "suspended", "closing"] {
+            let sync = SyncCoordinator(bootstrap: {}, makeBackend: { SyncOwnerFake() }, defaults: nil)
+            let owner = ReviewCollection(configuration: LaunchConfiguration(), navigation: AppNavigation(), sync: sync)
+            await sync.preparePlatform()
+            await sync.completeOpenedHost(generation: 4)
+            owner.receiveLifecycle(.ready(generation: 4))
+            let decision = ReviewCollection.EditorReplacementDecision()
+            let prepare = try #require(sync.prepareEditorReplacement)
+            let release = try #require(sync.finishEditorReplacement)
+            let admission = try #require(await prepare("Meguri Sync", decision, { true }))
+            defer { release(admission.id) }
+            try #require(admission.accepted)
+            let begin = try #require(sync.beginMeguriActivation)
+            try begin(admission.id)
+            try decision.admitEffect()
+            // The real activation reservation must still allow the second command.
+            #expect(sync.meguriSetupCommandAllowed)
+
+            let bridge = FakeBridge(), download = Self.preview(.import)
+            bridge.answers = ["prepareSetupDownload": .preview(download), "discard": .preview(download)]
+            bridge.inspectProgress = { call, _ in
+                guard call == "prepareSetupDownload" else { return }
+                if lifecycle == "suspended" {
+                    #expect(await sync.backgroundAfterLocalFlush(deadlineMilliseconds: nil))
+                } else if lifecycle == "closing" {
+                    #expect(await sync.cancelAndDrain())
+                }
+                // Lifecycle alone must block the next command after effect admission.
+                #expect(!sync.meguriCancelling && !sync.settings.paused)
+            }
+            do {
+                _ = try await MeguriSetupSequence.transfer(bridge, decision: Self.decision(.ask), preview: Self.preview(),
+                    choice: .keepServer, proceed: { sync.meguriSetupCommandAllowed })
+                #expect(lifecycle == "normal")
+            } catch is CancellationError {
+                #expect(lifecycle != "normal")
+            }
+            if lifecycle == "normal" {
+                #expect(bridge.calls == ["prepareSetupDownload", "confirmSetupDownload"])
+                #expect(bridge.discardedPreviews.isEmpty)
+            } else {
+                #expect(bridge.calls == ["prepareSetupDownload", "discard"])
+                #expect(bridge.discardedPreviews.count == 1 && bridge.discardedPreviews.first === download)
+            }
+            #expect(await sync.cancelAndDrain())
+        }
     }
 
     // S1: after "accepted", this device's collection is replaced with no

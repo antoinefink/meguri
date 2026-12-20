@@ -23,6 +23,7 @@ import Observation
     private var outcome: FieldDiagnosticObservation.Outcome = .incomplete
     private var acceptanceUnknown = false
     private var ended = false
+    @ObservationIgnored weak var coordinator: SyncCoordinator?
     static let transitionLimit = 48
 
     init(record: @escaping FieldDiagnosticRecorder, now: (() -> Duration)? = nil) {
@@ -137,9 +138,9 @@ import Observation
             switch receipt.media.stage {
             case .cancelled, .interrupted: outcome = .cancelled
             case .failed: outcome = .failed
-            default: outcome = .incomplete
+            default: break
             }
-        default: outcome = .incomplete
+        default: break
         }
     }
     func note(stage: MeguriSetupStage?) {
@@ -156,6 +157,10 @@ import Observation
     }
     func finish(cancelled: Bool, stage: MeguriSetupStage? = nil) {
         guard active, !ended else { return }
+        // After activation, the adopted owner has the current setup status;
+        // even its nil stage supersedes the predecessor's stale stage.
+        let stage = coordinator != nil ? coordinator?.meguriStage : stage
+        let cancelled = cancelled || coordinator?.meguriCancelling == true
         if cancelled, outcome == .incomplete { outcome = .cancelled }
         if outcome == .incomplete {
             if stage == .failed { outcome = .failed }

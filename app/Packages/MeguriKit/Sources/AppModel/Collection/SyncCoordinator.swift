@@ -638,6 +638,12 @@ public final class SyncCoordinator {
         meguriConnectionOwner === owner && generation == expected && hostRevision == revision
             && !closing && !replacing && !suspended && !providerHandoffInProgress
     }
+    /// A manual activation reservation leaves this coordinator live. Only an
+    /// actual lifecycle drain/replacement forbids the next setup command.
+    var meguriSetupCommandAllowed: Bool {
+        !closing && !suspended && !replacing && !drained && !providerHandoffInProgress &&
+            !meguriCancelling && !settings.paused && !providerNeedsAttention && !Task.isCancelled
+    }
     @discardableResult private func issueMeguri(_ body: @escaping @MainActor (UUID) async -> Void) -> Bool {
         guard !meguriBusy, !meguriCancelling, !closing, !replacing, !suspended, !providerActionInProgress,
               providerState?.selection == .meguri, !providerNeedsAttention else { return false }
@@ -1144,6 +1150,7 @@ public final class SyncCoordinator {
         self.meguriFullSync?.show(.finalizingCollection)
         guard let current = await finishMeguriActivation(candidateActive) else { return nil }
         current.meguriFullSync = self.meguriFullSync
+        current.meguriFullSync?.coordinator = current
         current.meguriFullSync?.note(stage: current.meguriStage)
         if current !== self {
             current.meguriLastCommand = self.meguriLastCommand; current.meguriLastError = self.meguriLastError
@@ -1326,6 +1333,7 @@ public final class SyncCoordinator {
                                 decision: MeguriSetupDecision, preview: MeguriBootstrapPreview,
                                 choice: MeguriSetupChoice, reloads: Int) async {
         guard Self.meguriSetupConfirmsPreview(decision.facts.row, choice) != nil else { return }
+        let expected = generation, revision = hostRevision
         meguriSetupDonePending = choice == .noQuestion ? Self.meguriSetupDone(decision.facts.row) : nil
         // This attempt's own answer: an earlier attempt's refusal reloads nothing.
         var attempt: MeguriBootstrapOutcome?
@@ -1336,7 +1344,10 @@ public final class SyncCoordinator {
             perform: {
                 guard let result = try await MeguriSetupSequence.transfer(facade, decision: decision, preview: preview,
                     choice: choice, commands: self.setupCommandProgress(id),
-                    proceed: { !self.meguriCancelling && !self.settings.paused && !self.providerNeedsAttention }) else { throw CancellationError() }
+                    proceed: {
+                        self.meguriSetupCommandAllowed && self.meguriAction?.id == id &&
+                            self.meguriBootstrap === facade && self.meguriCurrent(owner, expected, revision)
+                    }) else { throw CancellationError() }
                 attempt = result.outcome
                 return result
             })
@@ -1504,6 +1515,7 @@ public final class SyncCoordinator {
             self.meguriFullSync?.show(.finalizingCollection)
             guard let current = await finishMeguriActivation(candidateActive) else { return }
             current.meguriFullSync = self.meguriFullSync
+            current.meguriFullSync?.coordinator = current
             current.meguriFullSync?.note(stage: current.meguriStage)
             if current !== self {
                 current.meguriLastCommand = self.meguriLastCommand; current.meguriLastError = self.meguriLastError

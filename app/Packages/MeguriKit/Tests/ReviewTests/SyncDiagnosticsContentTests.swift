@@ -48,7 +48,7 @@ import Testing
         ]
         let observations = phases.map { phase, _ in
             FieldDiagnosticObservation(component: .sync, operation: .transfer, stage: .statusObserved,
-                outcome: phase == .terminal ? .failed : .observed, durationMilliseconds: 1234,
+                outcome: phase == .terminal ? .failed : .observed, durationMilliseconds: 42,
                 fullSyncID: id, fullSyncPhase: phase)
         }
         let legacy = observation(stage: .statusObserved)
@@ -58,7 +58,7 @@ import Testing
             #expect(row.summary == "Meguri Sync: Full sync")
             #expect(row.result == "\(entry.1) · \(entry.0 == .terminal ? "Failed" : "Observed")")
             #expect(row.observedTime.contains("Full sync \(id.uuidString)"))
-            #expect(row.duration == "Recorded duration: 1234 ms")
+            #expect(row.duration == "Recorded duration: 42 ms")
         }
         let legacyRow = try #require(rows.last)
         let original = SyncDiagnosticsPresentation(await snapshot([legacy]), locale: locale).rows[0]
