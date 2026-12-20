@@ -124,13 +124,16 @@ impl Service {
         };
         progress("metadata");
         let root = Arc::new(root);
-        let metadata = Metadata::open(root).await?;
+        let mut metadata = Metadata::open(root).await?;
         progress("journal");
-        metadata.files(|root| {
+        let journal = metadata.files(|root| {
             crate::collection::mcp::management::journal::Journal::initialize(
                 &root.state().join("mcp-operations.sqlite"),
             )
         }).await?;
+        // Parked: background maintenance closing its journal connection never
+        // checkpoints the WAL under requests that check the journal fence.
+        metadata.park_journal(journal);
         let service = Arc::new(Self {
             temp: TempBudget::new(config.temp_bytes),
             oauth_clients: config.operator_clients().to_vec(),

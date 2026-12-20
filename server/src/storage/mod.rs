@@ -33,6 +33,9 @@ pub struct Metadata {
     // never becomes the last WAL close. Mutex makes Metadata Sync. No code
     // uses the connection after startup. Drop it before releasing root ownership.
     _idle: Option<Mutex<Connection>>,
+    // The MCP journal's parked connection, for the same reason (see
+    // `Journal::initialize`). Also dropped before root ownership is released.
+    _journal: Option<Mutex<Connection>>,
     root: Arc<DataRoot>,
     capacity: Arc<Semaphore>,
 }
@@ -41,6 +44,7 @@ impl Metadata {
     pub fn new(root: Arc<DataRoot>) -> Self {
         Self {
             _idle: None,
+            _journal: None,
             root,
             capacity: Arc::new(Semaphore::new(8)),
         }
@@ -62,6 +66,10 @@ impl Metadata {
         })
         .await
         .map_err(|_| Error::new("storage_unavailable"))?
+    }
+    /// Parks the MCP journal's connection for the service's life.
+    pub(crate) fn park_journal(&mut self, connection: Connection) {
+        self._journal = Some(Mutex::new(connection));
     }
     #[cfg(test)]
     pub(crate) fn test_hold_capacity(&self) -> Vec<tokio::sync::OwnedSemaphorePermit> {
