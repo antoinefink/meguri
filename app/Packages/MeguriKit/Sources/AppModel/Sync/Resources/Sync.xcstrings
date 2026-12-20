@@ -1,6 +1,252 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "sync.meguri.full.preparing": {
+      "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing collection…"
+          }
+        }
+      }
+    },
+    "sync.meguri.full.backup": {
+      "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backing up collection…"
+          }
+        }
+      }
+    },
+    "sync.meguri.full.serverCopy": {
+      "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving server copy…"
+          }
+        }
+      }
+    },
+    "sync.meguri.full.downloading": {
+      "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading collection…"
+          }
+        }
+      }
+    },
+    "sync.meguri.full.uploading": {
+      "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uploading collection…"
+          }
+        }
+      }
+    },
+    "sync.meguri.full.checking": {
+      "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking collection…"
+          }
+        }
+      }
+    },
+    "sync.meguri.full.replacing": {
+      "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replacing collection…"
+          }
+        }
+      }
+    },
+    "sync.meguri.full.committing": {
+      "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Committing collection…"
+          }
+        }
+      }
+    },
+    "sync.meguri.full.preparingMedia": {
+      "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing media…"
+          }
+        }
+      }
+    },
+    "sync.meguri.full.checkingMedia": {
+      "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking media…"
+          }
+        }
+      }
+    },
+    "sync.meguri.full.comparingMedia": {
+      "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comparing with server…"
+          }
+        }
+      }
+    },
+    "sync.meguri.full.downloadingMedia": {
+      "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading media…"
+          }
+        }
+      }
+    },
+    "sync.meguri.full.uploadingMedia": {
+      "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uploading media…"
+          }
+        }
+      }
+    },
+    "sync.meguri.full.finalizing": {
+      "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finishing sync…"
+          }
+        }
+      }
+    },
+    "sync.meguri.full.bytes": {
+      "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld byte transferred"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld bytes transferred"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "sync.meguri.full.checks": {
+      "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld media check completed"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld media checks completed"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "sync.meguri.full.downloaded": {
+      "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld media file downloaded"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld media files downloaded"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "sync.meguri.full.uploaded": {
+      "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld media file uploaded"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld media files uploaded"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "sync.cancelOp.adopt.title": {
       "comment": "Approved sync/status-strings T13.5 cancellation confirmation.",
       "localizations": {

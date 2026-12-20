@@ -52,6 +52,43 @@ import Testing
         #expect(last?.roundID != events.first?.roundID)
     }
 
+    @MainActor @Test func fullSyncTimingSurvivesReopenAndSafeExportAlongsideOldEvents() async throws {
+        let directory = location()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FieldDiagnosticsStore(directory: directory, clock: .fixed(Self.instant))
+        // Pre-full-sync events decode missing fields as nil without discarding history.
+        let old = try JSONDecoder().decode(FieldDiagnosticObservation.self, from: Data("""
+        {"component":"cloud","operation":"exchange","stage":"statusObserved","outcome":"observed"}
+        """.utf8))
+        #expect(old.fullSyncID == nil && old.fullSyncPhase == nil && old.fullSyncPreviousPhaseMilliseconds == nil)
+        store.enqueue(old)
+        let attempt = MeguriFullSyncProgress(record: { store.enqueue($0) })
+        _ = attempt.beginCommand()
+        attempt.show(.replacing)
+        let adopted = attempt
+        _ = adopted.beginCommand(media: true)
+        adopted.show(.checkingMedia)
+        adopted.show(.finalizing)
+        adopted.note(error: CancellationError())
+        attempt.finish(cancelled: true)
+        let written = await store.timeline()
+        let reopened = FieldDiagnosticsStore(directory: directory, clock: .fixed(Self.instant))
+        let restored = await reopened.timeline()
+        #expect(restored.events == written.events && restored.storage == .available)
+        let observations = restored.events.map(\.observation)
+        #expect(observations.first == old)
+        #expect(Set(observations.compactMap(\.fullSyncID)).count == 1)
+        #expect(observations.last?.fullSyncPhase == .terminal && observations.last?.outcome == .cancelled)
+        let exported = try await reopened.debugInfo()
+        let document = try json(exported)
+        let timeline = try #require(document["timeline"] as? [String: Any])
+        let events = try #require(timeline["events"] as? [[String: Any]])
+        #expect(events.count == written.events.count)
+        let last = try #require(events.last?["observation"] as? [String: Any])
+        #expect(last["fullSyncPhase"] as? String == "terminal")
+        #expect(last["fullSyncPreviousPhaseMilliseconds"] != nil)
+    }
+
     @Test func observationsPersistReopenAndKeepExchangeCompletionDistinctFromConvergence() async throws {
         let directory = location()
         defer { try? FileManager.default.removeItem(at: directory) }

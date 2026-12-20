@@ -62,6 +62,9 @@ public struct MeguriKindFacts: Sendable, Equatable {
     public var routine: MeguriRoutineState?
     public var routinePhase: MeguriRoutinePhase?
     public var routineFilesLeft: UInt64?
+    public var fullSyncPhase: FieldDiagnosticObservation.FullSyncPhase?
+    public var fullSyncDetailKey: String?
+    public var fullSyncCount: UInt64?
     /// T18.5's failure key of a failed setup stage.
     public var failureKey: String?
     /// The core permits Finish Setup.
@@ -89,7 +92,10 @@ public struct MeguriKindFacts: Sendable, Equatable {
                 automatic: Bool = true, mediaFilesLeft: UInt64? = nil, mediaListKnown: Bool = true,
                 structureStage: MeguriStructureStage? = nil, structureUploadPending: Bool = false,
                 signedInBefore: Bool = true, signInRefused: Bool = false,
-                routinePhase: MeguriRoutinePhase? = nil, routineFilesLeft: UInt64? = nil) {
+                routinePhase: MeguriRoutinePhase? = nil, routineFilesLeft: UInt64? = nil,
+                fullSyncPhase: FieldDiagnosticObservation.FullSyncPhase? = nil,
+                fullSyncDetailKey: String? = nil, fullSyncCount: UInt64? = nil) {
+        self.fullSyncPhase = fullSyncPhase; self.fullSyncDetailKey = fullSyncDetailKey; self.fullSyncCount = fullSyncCount
         self.routinePhase = routinePhase; self.routineFilesLeft = routineFilesLeft
         self.signInRefused = signInRefused
         self.structureStage = structureStage; self.structureUploadPending = structureUploadPending
@@ -189,6 +195,10 @@ public enum SyncKinds {
             return .init(.needsYou, "sync.needsYou.meguri.structureUpload", .meguriUploadStructure)
         }
         if let stage = facts.stage {
+            if facts.fullSyncPhase != nil, stage == .preparing || stage == .collection || stage == .media {
+                return .init(nil, facts.fullSyncDetailKey, stage == .preparing ? .meguriCancel : nil,
+                             count: facts.fullSyncCount)
+            }
             switch stage {
             case .required: return .init(nil, "sync.service.settingUp")
             case .preparing: return .init(nil, "sync.meguri.setup.preparing", .meguriCancel)
@@ -274,6 +284,9 @@ public enum SyncKinds {
             }
         }
         if let stage = facts.stage {
+            if let phase = facts.fullSyncPhase, stage == .preparing || stage == .collection || stage == .media {
+                return (busy, phase.titleKey)
+            }
             return switch stage {
             // Nothing moves before preparation or while the sheet asks (N23.2).
             case .required: (stopped, "sync.service.settingUp")
