@@ -30,7 +30,7 @@ nonisolated public struct FieldDiagnosticObservation: Codable, Sendable, Equatab
     public enum FullSyncPhase: String, Codable, Sendable {
         case started, preparing, backup, serverCopy, downloading, uploading, checking, replacing, committing
         case preparingMedia, checkingMedia, comparingMedia, downloadingMedia, uploadingMedia, confirmingMedia
-        case finalizing, terminal
+        case finalizingCollection, finalizing, terminal
     }
     /// Optional for archives written before full-sync timing was available.
     /// Duration is elapsed attempt time; previous-phase duration ends at this event.

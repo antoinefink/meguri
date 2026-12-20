@@ -933,10 +933,15 @@ public final class SyncCoordinator {
             Task { @MainActor in
                 // The shared attempt owns progress across Host adoption; a
                 // per-command token rejects callbacks from an earlier job.
-                if let token { fullSync?.observe(value, token: token) }
+                guard let token, fullSync?.accepts(token) == true else { return }
+                fullSync?.observe(value, token: token)
                 if self?.meguriAction?.id == id { self?.meguriProgress = value }
             }
         }
+    }
+    private func setupCommandProgress(_ id: UUID) -> MeguriSetupSequence.CommandProgress {
+        let fullSync = meguriFullSync
+        return .init(begin: { self.progressForMeguri(id) }, end: { fullSync?.endCommand() })
     }
     private func retainMeguri(_ result: MeguriBootstrapCommandResult) {
         meguriFullSync?.endCommand()
@@ -958,6 +963,7 @@ public final class SyncCoordinator {
         else if let result = meguriCollectionCommand, case .refused = result.outcome { meguriStage = .failed }
     }
     private func showMeguriOperation(_ operation: MeguriBootstrapOperation) {
+        defer { meguriFullSync?.note(stage: meguriStage) }
         meguriOperation = operation; meguriReceipt = operation.receipt
         let receipt = operation.receipt
         meguriChoiceAllowed = false
@@ -977,6 +983,7 @@ public final class SyncCoordinator {
         } else { meguriStage = .failed }
     }
     private func applyMeguriOutcome(_ outcome: MeguriBootstrapOutcome) {
+        defer { meguriFullSync?.note(stage: meguriStage) }
         meguriFullSync?.note(outcome)
         switch outcome {
         case .preview(let preview): meguriPreview = preview; meguriReceipt = preview.receipt; meguriStage = .preview
@@ -1134,9 +1141,10 @@ public final class SyncCoordinator {
         candidateActive = candidateActive || before != self.generation
         // Never drain this connection before its own confirmation. The
         // existing replacement path joins only the native facade, not us.
-        self.meguriFullSync?.show(.finalizing)
+        self.meguriFullSync?.show(.finalizingCollection)
         guard let current = await finishMeguriActivation(candidateActive) else { return nil }
         current.meguriFullSync = self.meguriFullSync
+        current.meguriFullSync?.note(stage: current.meguriStage)
         if current !== self {
             current.meguriLastCommand = self.meguriLastCommand; current.meguriLastError = self.meguriLastError
             current.meguriReceipt = self.meguriReceipt; current.meguriProgressFailure = self.meguriProgressFailure
@@ -1327,7 +1335,7 @@ public final class SyncCoordinator {
             release: { self.meguriSetupPreview = nil; self.meguriSetupDecision = nil },
             perform: {
                 guard let result = try await MeguriSetupSequence.transfer(facade, decision: decision, preview: preview,
-                    choice: choice, progress: self.progressForMeguri(id),
+                    choice: choice, commands: self.setupCommandProgress(id),
                     proceed: { !self.meguriCancelling && !self.settings.paused && !self.providerNeedsAttention }) else { throw CancellationError() }
                 attempt = result.outcome
                 return result
@@ -1481,7 +1489,7 @@ public final class SyncCoordinator {
                 // ExactOk operation. Core's recovery preview is not a new
                 // upload choice and is confirmed only on this same facade.
                 let finished = try await MeguriSetupSequence.finish(facade, operation: operation, asked: asked,
-                    progress: self.progressForMeguri(id), current: current)
+                    commands: self.setupCommandProgress(id), current: current)
                 self.meguriRecoveryPreparation = finished.preparation
                 self.retainMeguri(finished.preparation)
                 let result = finished.confirmation ?? finished.preparation
@@ -1493,9 +1501,10 @@ public final class SyncCoordinator {
                 self.meguriStage = .failed
             }
             candidateActive = candidateActive || before != self.generation
-            self.meguriFullSync?.show(.finalizing)
+            self.meguriFullSync?.show(.finalizingCollection)
             guard let current = await finishMeguriActivation(candidateActive) else { return }
             current.meguriFullSync = self.meguriFullSync
+            current.meguriFullSync?.note(stage: current.meguriStage)
             if current !== self {
                 current.meguriLastCommand = self.meguriLastCommand; current.meguriLastError = self.meguriLastError
                 current.meguriReceipt = self.meguriReceipt; current.meguriProgressFailure = self.meguriProgressFailure

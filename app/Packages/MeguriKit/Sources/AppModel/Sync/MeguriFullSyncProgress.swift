@@ -21,6 +21,7 @@ import Observation
     private var media = false
     private var hasMediaSnapshot = false
     private var outcome: FieldDiagnosticObservation.Outcome = .incomplete
+    private var acceptanceUnknown = false
     private var ended = false
     static let transitionLimit = 48
 
@@ -33,7 +34,7 @@ import Observation
     func beginCommand(media: Bool = false) -> UUID {
         let token = UUID()
         command = token; self.media = media; hasMediaSnapshot = false
-        show(media ? .preparingMedia : .preparing)
+        update(media ? .preparingMedia : .preparing)
         return token
     }
     func endCommand() {
@@ -41,7 +42,12 @@ import Observation
         // The drained job's last phase/count no longer describes current work.
         phase = nil; detailKey = nil; count = nil; value = .indeterminate
     }
+    /// A coordinator phase ends ownership of the previous job's callbacks.
     func show(_ next: Phase) {
+        endCommand()
+        update(next)
+    }
+    private func update(_ next: Phase) {
         guard !ended else { return }
         if started == nil {
             started = now(); changed = started; active = true
@@ -74,7 +80,7 @@ import Observation
             default: next = media ? .preparingMedia : .preparing
             }
         }
-        show(next)
+        update(next)
         // O11 defines bytes only in these phases. Other completed values are
         // implementation work units, never an overall completion percentage.
         if [.serverCopy, .downloading, .uploading].contains(next) {
@@ -89,11 +95,11 @@ import Observation
         guard command == token, !ended else { return }
         hasMediaSnapshot = true
         switch progress.phase {
-        case .checking: show(.checkingMedia)
-        case .listing, .resyncing: show(.comparingMedia)
-        case .downloading: show(.downloadingMedia)
-        case .uploading: show(.uploadingMedia)
-        case .confirming: show(.confirmingMedia)
+        case .checking: update(.checkingMedia)
+        case .listing, .resyncing: update(.comparingMedia)
+        case .downloading: update(.downloadingMedia)
+        case .uploading: update(.uploadingMedia)
+        case .confirming: update(.confirmingMedia)
         }
         switch progress.phase {
         case .checking, .listing, .resyncing:
@@ -105,13 +111,17 @@ import Observation
             detailKey = "sync.meguri.full.uploaded"; count = progress.uploadedFiles
         case .confirming: break
         }
-        // Awaiting excludes work not yet discovered and is not a stable total.
-        // Keep media indeterminate; its actual counts remain useful.
+        if progress.phase == .downloading || progress.phase == .uploading || progress.phase == .confirming {
+            let done = progress.downloadedFiles.addingReportingOverflow(progress.uploadedFiles)
+            value = MeguriSyncStatusPresentation.progress(busy: true, stopped: false, stage: .media,
+                completed: nil, total: nil, mediaDone: done.overflow ? nil : done.partialValue,
+                mediaAwaiting: progress.awaiting) ?? .indeterminate
+        }
     }
     func note(_ result: MeguriBootstrapOutcome) {
         guard !ended else { return }
         switch result {
-        case .ready: outcome = .succeeded
+        case .ready: outcome = .succeeded; acceptanceUnknown = false
         case .refused(let failure, _):
             switch failure {
             case .cancelled: outcome = .cancelled
@@ -120,7 +130,11 @@ import Observation
             default: outcome = .refused
             }
         case .operation(let operation):
-            switch operation.receipt.media.stage {
+            let receipt = operation.receipt
+            if receipt.acceptance == .possiblyAccepted || receipt.boundary == .remoteCompletionUnknown {
+                acceptanceUnknown = true
+            }
+            switch receipt.media.stage {
             case .cancelled, .interrupted: outcome = .cancelled
             case .failed: outcome = .failed
             default: outcome = .incomplete
@@ -128,7 +142,12 @@ import Observation
         default: outcome = .incomplete
         }
     }
+    func note(stage: MeguriSetupStage?) {
+        guard !ended else { return }
+        if stage == .acceptanceUnknown { acceptanceUnknown = true }
+    }
     func note(error: any Error) {
+        endCommand()
         guard !ended else { return }
         switch error {
         case is CancellationError, BridgeError.cancelled: outcome = .cancelled
@@ -143,6 +162,9 @@ import Observation
             else if stage == .preview { outcome = .waiting }
             else if stage == .acceptanceUnknown { outcome = .unknown }
         }
+        // Retained remote acceptance is authoritative even when the local job
+        // refused or was cancelled, including after a new coordinator adopts it.
+        if acceptanceUnknown || stage == .acceptanceUnknown { outcome = .unknown }
         emit(.terminal, outcome: outcome)
         ended = true; active = false; endCommand()
     }
@@ -177,7 +199,9 @@ extension FieldDiagnosticObservation.FullSyncPhase {
         case .comparingMedia: "sync.meguri.full.comparingMedia"
         case .downloadingMedia: "sync.meguri.full.downloadingMedia"
         case .uploadingMedia: "sync.meguri.full.uploadingMedia"
-        case .confirmingMedia, .finalizing: "sync.meguri.full.finalizing"
+        case .confirmingMedia: "sync.meguri.full.confirmingMedia"
+        case .finalizingCollection: "sync.meguri.full.finalizingCollection"
+        case .finalizing: "sync.meguri.full.finalizing"
         }
     }
 }

@@ -12,9 +12,12 @@ import Testing
         switch phase {
         case .planning: update.phase = .planning
         case .committing: update.phase = .committing
-        case .named(let name): update.phase = .named(name)
+        case .named(let name): update.phase = .named(name: name)
         }
         return CoreProgress(update)
+    }
+    static func coreProgressForSequence() -> CoreProgress {
+        Self().core(.named("downloading"), done: 50, total: 100)
     }
     private func media(_ phase: MeguriCoreBindings.TransferMediaPhase, checked: UInt64 = 0,
                        downloaded: UInt64 = 0, uploaded: UInt64 = 0, awaiting: UInt64 = 0) -> MeguriBootstrapMediaProgress {
@@ -53,25 +56,90 @@ import Testing
     @Test func mediaUsesCumulativeChecksAndActualDirectionWithoutInventingTotal() {
         let progress = MeguriFullSyncProgress(record: { _ in })
         let token = progress.beginCommand(media: true)
-        progress.observe(media(.checking, checked: 1_234), token: token)
+        progress.observe(media(.checking, checked: 1_234, downloaded: 5, uploaded: 2, awaiting: 10), token: token)
         #expect(progress.phase == .checkingMedia && progress.count == 1_234)
-        #expect(progress.detailKey == "sync.meguri.full.checks")
+        #expect(progress.detailKey == "sync.meguri.full.checks" && progress.value == .indeterminate)
         progress.observe(media(.listing, checked: 2_468), token: token)
-        #expect(progress.phase == .comparingMedia && progress.count == 2_468)
+        #expect(progress.phase == .comparingMedia && progress.count == 2_468 && progress.value == .indeterminate)
         progress.observe(media(.resyncing, checked: 2_469), token: token)
         #expect(progress.phase == .comparingMedia && progress.count == 2_469)
         progress.observe(media(.downloading, downloaded: 7, awaiting: 0), token: token)
         #expect(progress.phase == .downloadingMedia && progress.count == 7)
-        #expect(progress.value == .indeterminate)
-        progress.observe(media(.uploading, uploaded: 3, awaiting: 90), token: token)
+        #expect(progress.value == .fraction(1))
+        progress.observe(media(.uploading, downloaded: 7, uploaded: 3, awaiting: 90), token: token)
         #expect(progress.phase == .uploadingMedia && progress.count == 3)
-        #expect(progress.detailKey == "sync.meguri.full.uploaded" && progress.value == .indeterminate)
+        #expect(progress.detailKey == "sync.meguri.full.uploaded" && progress.value == .fraction(0.1))
         // A generic byte callback must not overwrite the typed media phase.
         progress.observe(core(.named("checking"), done: 99, total: 100), token: token)
         #expect(progress.phase == .uploadingMedia && progress.count == 3)
         progress.observe(media(.confirming), token: token)
         #expect(progress.phase == .confirmingMedia && progress.count == nil)
         #expect(progress.detailKey == nil && progress.value == .indeterminate)
+    }
+
+    @Test func mediaFractionUsesBothDirectionsAndClearsWhenCheckingAgain() {
+        let progress = MeguriFullSyncProgress(record: { _ in })
+        let token = progress.beginCommand(media: true)
+        progress.observe(media(.downloading), token: token)
+        #expect(progress.value == .indeterminate)
+        progress.observe(media(.downloading, downloaded: 2, uploaded: 3, awaiting: 5), token: token)
+        #expect(progress.value == .fraction(0.5))
+        progress.observe(media(.uploading, downloaded: 3, uploaded: 3, awaiting: 4), token: token)
+        #expect(progress.value == .fraction(0.6))
+        progress.observe(media(.confirming, downloaded: 3, uploaded: 7), token: token)
+        #expect(progress.value == .fraction(1))
+        progress.observe(media(.checking, checked: 99, downloaded: 3, uploaded: 7), token: token)
+        #expect(progress.value == .indeterminate && progress.count == 99)
+        progress.observe(media(.uploading, downloaded: .max, uploaded: 1, awaiting: 1), token: token)
+        #expect(progress.value == .indeterminate)
+    }
+
+    @Test func throwingCommandAndHandoffRejectQueuedProgressBeforeAttemptEnds() {
+        let progress = MeguriFullSyncProgress(record: { _ in })
+        let token = progress.beginCommand()
+        progress.observe(core(.named("uploading"), done: 50, total: 100), token: token)
+        progress.note(error: CancellationError())
+        #expect(!progress.accepts(token) && progress.active)
+        progress.show(.finalizingCollection)
+        progress.observe(core(.named("downloading"), done: 90, total: 100), token: token)
+        #expect(progress.phase == .finalizingCollection && progress.count == nil)
+        let next = progress.beginCommand()
+        progress.show(.finalizing)
+        #expect(!progress.accepts(next))
+        progress.observe(core(.named("checking")), token: next)
+        #expect(progress.phase == .finalizing)
+    }
+
+    @Test func authoritativeUnknownAcceptanceOutranksRefusalAndCancellationAcrossAdoption() {
+        let failures: [MeguriBootstrapFailure] = [.cancelled, .storage]
+        for failure in failures {
+            var events: [FieldDiagnosticObservation] = []
+            let original = MeguriFullSyncProgress(record: { events.append($0) })
+            _ = original.beginCommand()
+            original.note(.refused(failure, accounting: nil))
+            let adopted = original
+            adopted.note(stage: .acceptanceUnknown)
+            adopted.note(error: CancellationError())
+            original.finish(cancelled: true, stage: .failed)
+            #expect(events.last?.outcome == .unknown)
+        }
+        for boundary: ManualTransferBoundary? in [nil, .remoteCompletionUnknown] {
+            var events: [FieldDiagnosticObservation] = []
+            let progress = MeguriFullSyncProgress(record: { events.append($0) })
+            _ = progress.beginCommand()
+            let receipt = MeguriBootstrapReceipt(direction: .export, phase: .needsDecision,
+                acceptance: boundary == nil ? .possiblyAccepted : .notSent, boundary: boundary)
+            progress.note(.operation(.init(detached: receipt)))
+            progress.note(.refused(.cancelled, accounting: nil))
+            progress.finish(cancelled: true, stage: .failed)
+            #expect(events.last?.outcome == .unknown)
+        }
+        var events: [FieldDiagnosticObservation] = []
+        let progress = MeguriFullSyncProgress(record: { events.append($0) })
+        _ = progress.beginCommand()
+        progress.note(.refused(.storage, accounting: nil))
+        progress.finish(cancelled: false, stage: .acceptanceUnknown)
+        #expect(events.last?.outcome == .unknown)
     }
 
     @Test func adoptedAttemptAcceptsNewCommandAndRejectsLateCallbacksAfterDrainOrFinish() {
@@ -145,6 +213,26 @@ import Testing
             attempt.finish(cancelled: true)
             #expect(events.last?.outcome == expected)
         }
+    }
+
+    @Test func downloadStatusKeepsKnownFilesLeftBesideItsPhase() {
+        var facts = MeguriKindFacts(connection: .setupRequired, stage: .media,
+            mediaFilesLeft: 42, fullSyncPhase: .downloadingMedia,
+            fullSyncDetailKey: "sync.meguri.full.downloaded", fullSyncCount: 123)
+        let status = SyncKinds.meguri(facts)
+        #expect(status.titleKey == "sync.meguri.full.downloadingMedia")
+        #expect(status.detailKey == "sync.meguri.round.filesLeft" && status.detailCount == 42)
+        #expect(status.action == nil)
+        facts.mediaFilesLeft = nil
+        #expect(SyncKinds.meguri(facts).detailCount == 123)
+        facts.mediaFilesLeft = 42; facts.fullSyncPhase = .uploadingMedia
+        #expect(SyncKinds.meguri(facts).detailCount == 123)
+        facts.fullSyncPhase = .finalizingCollection
+        #expect(SyncKinds.meguri(facts).titleKey == "sync.meguri.full.finalizingCollection")
+        facts.fullSyncPhase = .confirmingMedia
+        #expect(SyncKinds.meguri(facts).titleKey == "sync.meguri.full.confirmingMedia")
+        facts.fullSyncPhase = .finalizing
+        #expect(SyncKinds.meguri(facts).titleKey == "sync.meguri.full.finalizing")
     }
 
     @Test func statusUsesSharedPhaseCountsAndPreservesAttentionAndCancellationPrecedence() {

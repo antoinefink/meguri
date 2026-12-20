@@ -17,6 +17,9 @@ import Testing
         #expect(SyncText.format("sync.meguri.full.checks", locale: locale, [Int64(24)]) == "24 media checks completed")
         #expect(SyncText.format("sync.meguri.full.downloaded", locale: locale, [Int64(1)]) == "1 media file downloaded")
         #expect(SyncText.value("sync.meguri.full.comparingMedia") == "Comparing with server…")
+        #expect(SyncText.value("sync.meguri.full.confirmingMedia") == "Confirming media…")
+        #expect(SyncText.value("sync.meguri.full.finalizingCollection") == "Finishing collection transfer…")
+        #expect(SyncText.value("sync.meguri.full.finalizing") == "Finishing sync…")
     }
     @Test func syncCatalogContainsNoRetiredServiceCopy() throws {
         let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

@@ -144,6 +144,28 @@
         }
       }
     },
+    "sync.meguri.full.confirmingMedia": {
+      "comment": "Full sync phase; the whole sync remains incomplete.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirming media…"
+          }
+        }
+      }
+    },
+    "sync.meguri.full.finalizingCollection": {
+      "comment": "Full sync phase; the whole sync remains incomplete.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finishing collection transfer…"
+          }
+        }
+      }
+    },
     "sync.meguri.full.finalizing": {
       "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
       "localizations": {

@@ -35,17 +35,37 @@ enum MeguriSetupSequence {
     /// sentence names no cause (T19.5); its action is Copy Debug Info.
     static let localUnusableKey = "sync.needsYou.meguri.localUnusable"
 
+    /// Each bridge call owns its own progress callback, including on throws.
+    /// Legacy callers can still supply a single callback through `progress`.
+    struct CommandProgress {
+        var begin: @MainActor () -> @Sendable (CoreProgress) -> Void
+        var end: @MainActor () -> Void
+    }
+    @MainActor private static func run(progress: @escaping @Sendable (CoreProgress) -> Void,
+                                       commands: CommandProgress?,
+                                       body: @MainActor (@escaping @Sendable (CoreProgress) -> Void) async throws
+                                           -> MeguriBootstrapCommandResult) async throws -> MeguriBootstrapCommandResult {
+        let callback = commands?.begin() ?? progress
+        defer { commands?.end() }
+        return try await body(callback)
+    }
+
     /// One row's or one answer's transfer. Nil, with no call made, when the
     /// choice is not one the row offers.
     @MainActor static func transfer(_ bridge: any MeguriSetupBridge, decision: MeguriSetupDecision, preview: MeguriBootstrapPreview,
                          choice: MeguriSetupChoice,
-                         progress: @escaping @Sendable (CoreProgress) -> Void,
+                         progress: @escaping @Sendable (CoreProgress) -> Void = { _ in },
+                         commands: CommandProgress? = nil,
                          proceed: @MainActor () -> Bool = { true }) async throws -> MeguriBootstrapCommandResult? {
         guard let confirmsPreview = SyncCoordinator.meguriSetupConfirmsPreview(decision.facts.row, choice) else { return nil }
         if confirmsPreview {
-            return try await bridge.confirmSetup(decision, preview: preview, choice: choice, progress: progress)
+            return try await run(progress: progress, commands: commands) { callback in
+                try await bridge.confirmSetup(decision, preview: preview, choice: choice, progress: callback)
+            }
         }
-        let prepared = try await bridge.prepareSetupDownload(decision, preview: preview, choice: choice, progress: progress)
+        let prepared = try await run(progress: progress, commands: commands) { callback in
+            try await bridge.prepareSetupDownload(decision, preview: preview, choice: choice, progress: callback)
+        }
         guard case .preview(let download) = prepared.outcome else { return prepared }
         // A Cancel that landed after the preparation ended reached no job: the
         // prepared download replaced nothing and is discarded.
@@ -55,7 +75,9 @@ enum MeguriSetupSequence {
             if case .refused = discarded.outcome { return discarded }
             throw CancellationError()
         }
-        return try await bridge.confirmSetupDownload(decision, download: download, choice: choice, progress: progress)
+        return try await run(progress: progress, commands: commands) { callback in
+            try await bridge.confirmSetupDownload(decision, download: download, choice: choice, progress: callback)
+        }
     }
 
     enum Settled {
@@ -83,15 +105,19 @@ enum MeguriSetupSequence {
     /// upload sent, and a device that changed is refused with nothing replaced.
     /// Returns the preparation, and the confirmation when one was made.
     @MainActor static func finish(_ bridge: any MeguriSetupBridge, operation: MeguriBootstrapOperation, asked: Bool,
-                       progress: @escaping @Sendable (CoreProgress) -> Void,
+                       progress: @escaping @Sendable (CoreProgress) -> Void = { _ in },
+                       commands: CommandProgress? = nil,
                        current: @MainActor () -> Bool) async throws
         -> (preparation: MeguriBootstrapCommandResult, confirmation: MeguriBootstrapCommandResult?) {
-        let preparation = try await bridge.prepareRecovery(operation, progress: progress)
+        let preparation = try await run(progress: progress, commands: commands) { callback in
+            try await bridge.prepareRecovery(operation, progress: callback)
+        }
         guard current() else { throw CancellationError() }
         guard case .preview(let recovery) = preparation.outcome else { return (preparation, nil) }
-        let confirmation = asked
-            ? try await bridge.confirm(recovery, progress: progress)
-            : try await bridge.confirmSetupActivation(recovery, progress: progress)
+        let confirmation = try await run(progress: progress, commands: commands) { callback in
+            if asked { return try await bridge.confirm(recovery, progress: callback) }
+            return try await bridge.confirmSetupActivation(recovery, progress: callback)
+        }
         return (preparation, confirmation)
     }
 

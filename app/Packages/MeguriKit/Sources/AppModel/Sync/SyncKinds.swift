@@ -196,8 +196,10 @@ public enum SyncKinds {
         }
         if let stage = facts.stage {
             if facts.fullSyncPhase != nil, stage == .preparing || stage == .collection || stage == .media {
-                return .init(nil, facts.fullSyncDetailKey, stage == .preparing ? .meguriCancel : nil,
-                             count: facts.fullSyncCount)
+                let downloads = facts.fullSyncPhase == .downloadingMedia && facts.mediaFilesLeft != nil
+                return .init(nil, downloads ? "sync.meguri.round.filesLeft" : facts.fullSyncDetailKey,
+                             stage == .preparing ? .meguriCancel : nil,
+                             count: downloads ? facts.mediaFilesLeft : facts.fullSyncCount)
             }
             switch stage {
             case .required: return .init(nil, "sync.service.settingUp")
