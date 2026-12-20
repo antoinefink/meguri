@@ -583,6 +583,9 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             self.noteTypes.selection = id
             self.navigation.select(.section(.noteTypes))
         }
+        // W17: Edit Template, from a Browse row and from the Card Preview window.
+        value.commands.openTemplate = { [weak self] target in self?.openTemplateEditor(target) }
+        value.cardWindow.openTemplate = { [weak self] target in self?.openTemplateEditor(target) }
         value.presentFilterPicker = { [weak self] in self?.navigation.present(.browseFilterPicker) }
         value.canDeleteNoteType = { [weak self] in self?.noteTypes.canRequestDeletion ?? false }
         value.deleteNoteType = { [weak self] id in
@@ -632,11 +635,19 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         // D6: Save and Upload runs Meguri Sync's structure save job (MP7) on the current coordinator.
         value.meguriSync = NoteTypesCurrentSync(owner: self)
         value.presentQuestion = { [weak self] in
-            guard let self, self.navigation.sheet == nil || self.navigation.sheet == .noteTypeSave else { return false }
+            guard let self else { return false }
+            // W17: the Save question about the note type Edit Template shows asks over the editor.
+            if let editor = self.templateEditorOwner, editor.isPresented, let question = self.noteTypes.question,
+               question.notetypeId == editor.notetype {
+                editor.questionShown = true
+                return true
+            }
+            guard self.navigation.sheet == nil || self.navigation.sheet == .noteTypeSave else { return false }
             self.navigation.present(.noteTypeSave)
             return true
         }
         value.dismissQuestion = { [weak self] in
+            if self?.templateEditorOwner?.questionShown == true { self?.templateEditorOwner?.questionShown = false }
             if self?.navigation.sheet == .noteTypeSave { self?.navigation.dismissSheet() }
         }
         value.didDelete = { [weak self] id in
@@ -650,6 +661,62 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         noteTypesOwner = value
         return value
     }
+    private var templateEditorOwner: TemplateEditorFlow?
+    /// Edit Template (W17): the template editor opened from a card, over the
+    /// Note Types workspace's draft and preview.
+    public var templateEditor: TemplateEditorFlow {
+        if let templateEditorOwner { return templateEditorOwner }
+        let value = TemplateEditorFlow(noteTypes: noteTypes)
+        value.available = { [weak self] in
+            guard let self else { return false }
+            #if os(iOS)
+            // The cover replaces no other sheet (Add, a deck form, an import).
+            if let sheet = self.navigation.sheet, sheet != .templateEditor { return false }
+            #endif
+            return self.browseReadable && self.hasCollection
+        }
+        #if os(iOS)
+        // iPhone and iPad: the editor covers the app (the Mac shell opens its window).
+        value.present = { [weak self] in
+            guard let self else { return }
+            if self.navigation.sheet != .templateEditor { self.navigation.present(.templateEditor) }
+        }
+        #endif
+        templateEditorOwner = value
+        return value
+    }
+
+    /// Edit Template on a card (W17). From review the session ends first, as
+    /// Back to Decks ends it (a note type is not saved while a review is
+    /// open); the editor then opens on the card that was on screen.
+    public func openTemplateEditor(_ target: TemplateEditorFlow.Target) {
+        let expected = generation
+        Task { [weak self] in
+            guard let self else { return }
+            if self.review != nil || self.navigation.review != nil {
+                await self.finishReview()
+                // Edit Note's Keep Editing, or a failed end, leaves the review open.
+                guard self.review == nil, self.navigation.review == nil, self.generation == expected else { return }
+                #if os(iOS)
+                // The review's cover leaves first: UIKit presents no cover while another is going.
+                for _ in 0..<60 where self.visibleReviewHosts > 0 {
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                #endif
+            }
+            guard self.generation == expected else { return }
+            await self.templateEditor.open(target)
+        }
+    }
+
+    /// Review's Edit Template: the card on screen, on the side it shows.
+    public var reviewEditTemplate: ((ReviewHeadItem, CardRenderSide) -> Void)? {
+        guard browseReadable else { return nil }
+        return { [weak self] item, side in
+            self?.openTemplateEditor(TemplateEditorFlow.Target(note: item.noteId, card: item.cardId, side: side))
+        }
+    }
+
     /// A collection exists on this device: false on first run, while Today
     /// shows the welcome (N18.3). The sections that read a collection (Browse,
     /// Note Types) are not offered until one is created, imported or synced.
@@ -1692,7 +1759,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             if candidateActive {
                 navigation.collectionReplaced()
                 browseCollectionReplaced()
-                noteTypesOwner?.invalidate()
+                noteTypesOwner?.invalidate(); templateEditorOwner?.invalidate()
                 previousRecord = nil; recoveryDrops.removeAll(); dropWalk()
                 try await records.remove()
                 try await completeOpenedHost(loadRecord: false)
@@ -1867,7 +1934,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             invalidateDeckActions()
             addFlowOwner?.generationEnded()
             editFlowOwner?.generationEnded()
-            noteTypesOwner?.invalidate()
+            noteTypesOwner?.invalidate(); templateEditorOwner?.invalidate()
             generation = next; day?.pause()
             invalidateMedia()
             review?.generationEnded(); review = nil; navigation.endReview()
@@ -1950,7 +2017,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             if generation != next {
                 addFlowOwner?.generationEnded()
                 editFlowOwner?.generationEnded()
-                noteTypesOwner?.invalidate()
+                noteTypesOwner?.invalidate(); templateEditorOwner?.invalidate()
                 invalidateDeckActions(keepingFirstReadSelection: firstReadSelectionIntent != nil); invalidateMedia(); exportOwner?.generationChanged()
             }
             generation = next
@@ -1973,7 +2040,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         case .exclusiveBusy: invalidateDeckActions(); state = .unavailable; review?.requestRefresh()
         case .failed(let reason): invalidateDeckActions(); state = .failed(Self.explanation(reason))
         case .noCollection:
-            invalidateDeckActions(); noteTypesOwner?.invalidate()
+            invalidateDeckActions(); noteTypesOwner?.invalidate(); templateEditorOwner?.invalidate()
             activity.generationChanged(to: nil); widgetActivity?.generationChanged(to: nil); state = releasedManualHostState ?? .unopened
         }
     }

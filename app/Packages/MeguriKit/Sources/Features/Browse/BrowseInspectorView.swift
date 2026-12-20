@@ -48,6 +48,7 @@ enum BrowseInspectorText {
         case .changeNoteType: "⇧⌘M"
         case .findReplace: "⌥⌘F"
         case .delete: "⌘⌫"
+        case .editTemplate: "⌥⌘E"
         case .flag, .unsuspend, .unbury, .editNoteType, .findDuplicates, .editNote: nil
         }
     }
@@ -281,6 +282,7 @@ enum BrowseCommandIdentifier {
         case .findDuplicates: "findDuplicates"
         case .delete: "delete"
         case .editNote: "editNote"
+        case .editTemplate: "editTemplate"
         }
     }
 }

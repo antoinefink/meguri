@@ -170,6 +170,16 @@ struct NativeCommandContext {
     var browseInspector: BrowseInspector? { browseCommands == nil ? nil : collection.browse.inspector }
     /// N21.8: Note › Edit Note in Browse: the inspector's first field.
     var canEditBrowseNote: Bool { browseEnabled(.editNote) && browseInspector?.canEditNote == true }
+    /// W17: Note › Edit Template on Browse's one row, or on the review's card.
+    var canEditTemplate: Bool { browseEnabled(.editTemplate) || reviewEditTemplateAvailable }
+    private var reviewEditTemplateAvailable: Bool {
+        reviewInputAvailable && review?.shownItem != nil && review?.canEditNote == true && collection.reviewEditTemplate != nil
+    }
+    func editTemplate() {
+        if browseEnabled(.editTemplate) { return performBrowse(.editTemplate) }
+        guard reviewEditTemplateAvailable, let review, let item = review.shownItem, let open = collection.reviewEditTemplate else { return }
+        open(item, review.phase == .answer ? .answer : .question)
+    }
     /// The focused field page of the inspector's note, for the Format menu.
     var formattingHost: FieldEditorHost? { browseInspector?.note?.runtime as? FieldEditorHost }
     /// The flags' shown names (`tags/flags-and-marked` F4).
@@ -673,6 +683,10 @@ struct AppCommands: Commands {
             }
             .keyboardShortcut("e", modifiers: .command)
             .disabled(!cardEnabled(context?.reviewAvailability?.editNote) && context?.canEditBrowseNote != true)
+            // W17: the card's template, in the template editor.
+            Button("Edit Template") { context?.editTemplate() }
+                .keyboardShortcut("e", modifiers: [.command, .option])
+                .disabled(context?.canEditTemplate != true)
             Divider()
             browseItem(.addTags, key: "a", [.command, .shift])
             browseItem(.removeTags, key: "a", [.command, .option, .shift])

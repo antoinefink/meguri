@@ -267,6 +267,10 @@ public final class BrowseModel {
             inspector?.selectionChanged()
         }
         commands.editNote = { [weak inspector] in inspector?.editNote() }
+        commands.inspectorCard = { [weak inspector] note in
+            guard let shown = inspector?.note, shown.noteID == note else { return nil }
+            return shown.card?.id
+        }
         commands.saveFirst = { [weak inspector] in await inspector?.flushForBackground() ?? true }
         commands.unsavedEdit = { [weak inspector] in inspector?.unsavedEdit ?? false }
         self.device = device

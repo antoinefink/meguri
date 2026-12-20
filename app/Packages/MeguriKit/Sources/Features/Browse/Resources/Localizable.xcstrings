@@ -4982,6 +4982,28 @@
           }
         }
       }
+    },
+    "browse.command.editTemplate": {
+      "comment": "Opens the template editor on the row's card (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Template"
+          }
+        }
+      }
+    },
+    "browse.cardWindow.editTemplate": {
+      "comment": "Card Preview's More menu: opens the template editor on the card (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Template"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

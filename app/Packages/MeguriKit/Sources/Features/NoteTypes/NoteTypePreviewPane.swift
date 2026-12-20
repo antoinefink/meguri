@@ -26,8 +26,8 @@ struct NoteTypePreviewPane: View {
             Divider()
             page
         }
-        .onAppear { preview.visible = true }
-        .onDisappear { preview.visible = false }
+        .onAppear { preview.hostAppeared() }
+        .onDisappear { preview.hostDisappeared() }
         .onChange(of: colorScheme, initial: true) { _, scheme in
             preview.systemAppearance = scheme == .dark ? .dark : .light
         }
@@ -269,17 +269,20 @@ struct NoteTypePreviewPane: View {
 /// for the editor and the preview side by side.
 struct PreviewToggle: View {
     let preview: NoteTypePreview
+    /// Edit Template's window or cover holds the preview now (W17).
+    var elsewhere = false
     private var fits: Bool { preview.fits }
 
     var body: some View {
-        let key: LocalizedStringKey = preview.requested && fits ? "noteTypes.preview.hide" : "noteTypes.preview.show"
+        let key: LocalizedStringKey = preview.requested && fits && !elsewhere ? "noteTypes.preview.hide" : "noteTypes.preview.show"
         Button {
             preview.requested.toggle()
         } label: {
             Label { Text(key, bundle: .module) } icon: { Image(systemName: "sidebar.trailing") }
         }
-        .disabled(!fits)
-        .help(fits ? Text(key, bundle: .module) : Text("noteTypes.preview.narrow", bundle: .module))
+        .disabled(!fits || elsewhere)
+        .help(elsewhere ? Text("noteTypes.preview.inTemplateEditor", bundle: .module)
+              : fits ? Text(key, bundle: .module) : Text("noteTypes.preview.narrow", bundle: .module))
         .accessibilityIdentifier("noteTypes.cards.previewToggle")
     }
 }

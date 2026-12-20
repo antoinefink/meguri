@@ -37,6 +37,7 @@ public enum BrowseCommandText {
         case .findReplace: return text("browse.command.findReplace")
         case .findDuplicates: return text("browse.command.findDuplicates")
         case .editNote: return text("browse.command.editNote")
+        case .editTemplate: return text("browse.command.editTemplate")
         case .delete:
             // "Delete Note", or with the "…" of its question (V8.2).
             return state.asks ? counted("browse.command.deleteAsks", state.count) : text("browse.command.delete")
@@ -195,6 +196,8 @@ private struct BrowseRowMenuItems: View {
                 item(.forget, key: "n", [.command, .option])
             }
             Section {
+                // W17: the row's card's template, then its note type.
+                item(.editTemplate, key: "e", [.command, .option])
                 item(.changeNoteType, key: "m", [.command, .shift])
                 item(.editNoteType)
             }
@@ -260,6 +263,7 @@ private struct BrowseRowMenuItems: View {
         case .findDuplicates: "findDuplicates"
         case .delete: "delete"
         case .editNote: "editNote"
+        case .editTemplate: "editTemplate"
         }
     }
 }

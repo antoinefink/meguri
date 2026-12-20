@@ -672,6 +672,8 @@ struct TemplateCodeEditor: UIViewRepresentable {
         textView.accessibilityIdentifier = "noteTypes.cards.editor"
         context.coordinator.textView = textView
         context.coordinator.parent = self
+        // N22.7, W17: the characters templates need, over the software keyboard.
+        textView.inputAccessoryView = context.coordinator.keyRow()
         context.coordinator.show(key: key, text: text)
         return textView
     }
@@ -681,6 +683,8 @@ struct TemplateCodeEditor: UIViewRepresentable {
         coordinator.parent = self
         textView.isEditable = editable
         textView.accessibilityLabel = accessibilityLabel
+        // The key row's Field: no field reference belongs in the styling.
+        coordinator.fieldItem?.isEnabled = editable && key.part != .styling
         if coordinator.key != key || textView.text != text {
             coordinator.show(key: key, text: text)
         }
@@ -738,6 +742,56 @@ struct TemplateCodeEditor: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) { publish(textView) }
+
+        /// The keys a template needs that the software keyboard hides: braces,
+        /// angle brackets, slash, quote and equals type themselves; Field
+        /// inserts a field reference (not offered in the styling); Done puts
+        /// the keyboard away. Each key is one change of the text's own undo.
+        static let keys = ["{{", "}}", "<", ">", "/", "\"", "="]
+
+        func keyRow() -> UIToolbar {
+            let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+            var items: [UIBarButtonItem] = Self.keys.map { key in
+                let item = UIBarButtonItem(title: key, primaryAction: UIAction(title: key) { [weak self] _ in self?.type(key) })
+                item.accessibilityLabel = NoteTypesStrings.keyRowType(key)
+                item.accessibilityIdentifier = "noteTypes.cards.keyRow.\(Self.keys.firstIndex(of: key) ?? 0)"
+                return item
+            }
+            items.append(.flexibleSpace())
+            let field = UIBarButtonItem(title: NoteTypesStrings.text("noteTypes.keyRow.field"), menu: UIMenu(children: [
+                UIDeferredMenuElement.uncached { [weak self] done in done(self?.fieldActions() ?? []) },
+            ]))
+            field.accessibilityIdentifier = "noteTypes.cards.keyRow.field"
+            field.isEnabled = parent?.editable == true && key?.part != .styling
+            fieldItem = field
+            items.append(field)
+            items.append(UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
+                self?.textView?.resignFirstResponder()
+            }))
+            bar.items = items
+            bar.sizeToFit()
+            return bar
+        }
+
+        /// The key row's Field menu, enabled where a field reference can go.
+        var fieldItem: UIBarButtonItem?
+
+        /// Types `text` over the selection.
+        func type(_ text: String) {
+            guard let textView, textView.isEditable else { return }
+            let selection = textView.selectedRange
+            perform(NoteTypeTextEdit(range: selection.location..<(selection.location + selection.length), text: text,
+                                     caret: selection.location + (text as NSString).length))
+        }
+
+        /// One action per field, inserting its reference; none in the styling.
+        private func fieldActions() -> [UIMenuElement] {
+            guard let parent, key?.part != .styling, let textView, textView.isEditable else { return [] }
+            let text = textView.text ?? ""
+            return parent.fields.filter { NoteTypeTemplateEditing.canReference($0, in: text) }.map { name in
+                UIAction(title: name) { [weak self] _ in self?.apply(.insert(.field(name))) }
+            }
+        }
 
         /// The text as it now stands goes to the draft. Typing reaches it through
         /// the delegate; an edit made in code (a fix, Insert, Flip) through `perform`.

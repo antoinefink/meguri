@@ -2139,6 +2139,259 @@
           }
         }
       }
+    },
+    "noteTypes.editor.format": {
+      "comment": "The template editor's Format button: lays the code out again (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Format"
+          }
+        }
+      }
+    },
+    "noteTypes.editor.format.help": {
+      "comment": "Help of the template editor's Format button (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indent the code, one tag or rule per line"
+          }
+        }
+      }
+    },
+    "noteTypes.preview.inTemplateEditor": {
+      "comment": "Help of the disabled preview toggle while Edit Template shows (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The preview is in the Edit Template window."
+          }
+        }
+      }
+    },
+    "noteTypes.keyRow.field": {
+      "comment": "The key row's menu of field references over the software keyboard (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Field"
+          }
+        }
+      }
+    },
+    "noteTypes.keyRow.type": {
+      "comment": "Accessibility label of a key row key; the argument is what it types (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Type %@"
+          }
+        }
+      }
+    },
+    "noteTypes.templateEditor.title": {
+      "comment": "Edit Template's title: the card type, then its note type (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "noteTypes.templateEditor.windowTitle": {
+      "comment": "Edit Template's title before its note type is read (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Template"
+          }
+        }
+      }
+    },
+    "noteTypes.templateEditor.usedBy": {
+      "comment": "Edit Template's subtitle: the cards the card type's template draws (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@cards@"
+          },
+          "substitutions": {
+            "cards": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Used by %2$@ card"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Used by %2$@ cards"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "noteTypes.templateEditor.closeTitle": {
+      "comment": "Asked when Edit Template closes with changes; the argument is the note type (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Do you want to save the changes you made to “%@”?"
+          }
+        }
+      }
+    },
+    "noteTypes.templateEditor.closeMessage": {
+      "comment": "Under the question asked when Edit Template closes with changes (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your changes will be lost if you don’t save them."
+          }
+        }
+      }
+    },
+    "noteTypes.templateEditor.dontSave": {
+      "comment": "Discards the changes and closes Edit Template (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Don’t Save"
+          }
+        }
+      }
+    },
+    "noteTypes.templateEditor.cancel": {
+      "comment": "Keeps Edit Template open (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        }
+      }
+    },
+    "noteTypes.templateEditor.close": {
+      "comment": "Closes Edit Template on iPhone and iPad (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
+          }
+        }
+      }
+    },
+    "noteTypes.templateEditor.more": {
+      "comment": "Edit Template's More menu on iPhone and iPad (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More"
+          }
+        }
+      }
+    },
+    "noteTypes.templateEditor.openInNoteTypes": {
+      "comment": "Shows the note type in the Note Types section (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in Note Types"
+          }
+        }
+      }
+    },
+    "noteTypes.templateEditor.template": {
+      "comment": "Edit Template's switch, where only one of the code and the card fits (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Template"
+          }
+        }
+      }
+    },
+    "noteTypes.templateEditor.preview": {
+      "comment": "Edit Template's switch, where only one of the code and the card fits (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview"
+          }
+        }
+      }
+    },
+    "noteTypes.templateEditor.shows": {
+      "comment": "Label of Edit Template's Template | Preview switch (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows"
+          }
+        }
+      }
+    },
+    "noteTypes.templateEditor.divider": {
+      "comment": "The handle between the card and the code on iPhone (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview Height"
+          }
+        }
+      }
+    },
+    "noteTypes.cards.inTemplateEditor.title": {
+      "comment": "The Cards tab while Edit Template shows the note type (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in Edit Template"
+          }
+        }
+      }
+    },
+    "noteTypes.cards.inTemplateEditor.message": {
+      "comment": "The Cards tab while Edit Template shows the note type (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Edit Template to edit the card types here."
+          }
+        }
+      }
     }
   },
   "version": "1.0"
