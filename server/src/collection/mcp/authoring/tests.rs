@@ -439,6 +439,8 @@ fn inert_template_rewrite_and_legacy_requirements_vectors() {
 #[test]
 fn scheduling_dependent_edits_are_withheld_for_populated_and_filtered_home_decks() {
     let f=Fixture::new();let mid=f.create_type();f.note(mid.parse().unwrap(),1,true);
+    // Retention needs recomputation only for non-New cards with history.
+    f.c.execute("INSERT INTO revlog VALUES(500,9001,0,3,10,7,2500,100,1)",[]).unwrap();
     f.deck(2,1);
     let filtered=ProtoBlob::new(DeckKindMessage::new(DeckKind::Filtered(FilteredDeck::default())));
     f.c.execute("UPDATE decks SET kind=?1 WHERE id=2",[filtered.to_bytes().as_ref()]).unwrap();
