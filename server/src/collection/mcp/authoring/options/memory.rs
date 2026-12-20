@@ -98,10 +98,11 @@ pub(super) fn plan(b: &Backend,c: &Connection,ctx: &Context,targets: &[(Deck,&De
             let id=normal.config_id.to_string();if !out.skipped.contains(&id) {out.skipped.push(id);}
             continue;
         };
+        // Validate even when this deck has no cards eligible for replay.
+        let cutoff=date_cutoff(&fields.ignore_revlogs_before_date)?;
         let decay=if params.is_empty() {0.1542} else {params.get(20).copied().unwrap_or(0.5)};
         let retention=normal.desired_retention.unwrap_or(fields.desired_retention);
         if !retention.is_finite() { return Err(unsupported()); }
-        let mut cutoff=None;
         for (source,current) in [("ix_cards_sched WHERE did=?1",true),("idx_cards_odid WHERE odid!=0 AND odid=?1",false)] {
             // No ORDER BY over the scheduler index: that would materialize all
             // candidates. The unchanged keys give deterministic index order.
@@ -145,7 +146,6 @@ pub(super) fn plan(b: &Backend,c: &Connection,ctx: &Context,targets: &[(Deck,&De
                     events.push(Event {at:r.get(0).map_err(sql_error)?,rating:r.get(3).map_err(sql_error)?,interval:interval(r,4)?,factor:r.get(6).map_err(sql_error)?,kind:RevlogKind::from_stored(r.get(8).map_err(sql_error)?)});
                 }
                 if events.is_empty() { continue; }
-                let cutoff=match cutoff {Some(v)=>v,None=>{let v=date_cutoff(&fields.ignore_revlogs_before_date)?;cutoff=Some(v);v}};
                 let memory=replay(&model,&events,cutoff,timing.next,fields.historical_retention)?;
                 let mut desired=CardData::default();desired.memory_state=memory;desired.desired_retention=Some(retention);desired.decay=Some(decay);
                 if !CardData::parse(text.as_deref().unwrap_or("")).same_memory_values(&desired) {

@@ -288,10 +288,25 @@ fn current_deck_visitors_keep_their_original_home_retention() {
 }
 
 #[test]
-fn invalid_cutoff_is_lazy_and_errors_roll_back_all_settings_and_cards() {
-    let f=Fixture::new();f.card(101,1,0,0,0,true);f.config(|p|p.ignore_revlogs_before_date="1970-02-30".into());
-    f.accepted("update_deck_options",local(0.94));
-    f.c.execute("UPDATE cards SET type=2,queue=2",[]).unwrap();
+fn invalid_cutoff_refuses_empty_new_and_historyless_decks_without_writes() {
+    for cutoff in ["1970-02-30","garbage"] {
+        for card in [None,Some((0,false)),Some((0,true)),Some((2,false))] {
+            for (tool,args) in [
+                ("update_deck_options",local(0.94)),
+                shared(false,json!({"desired_retention":0.95,"new_per_day":35})),
+                shared(true,json!({"desired_retention":0.95,"new_per_day":35})),
+            ] {
+                let f=Fixture::new();f.config(|p|p.ignore_revlogs_before_date=cutoff.into());
+                if let Some((kind,history))=card {f.card(101,1,0,kind,kind,history);}
+                f.refused(tool,args,"unsupported_collection");
+            }
+        }
+    }
+}
+
+#[test]
+fn invalid_cutoff_and_ratings_roll_back_all_settings_and_studied_cards() {
+    let f=Fixture::new();f.card(101,1,0,2,2,true);f.config(|p|p.ignore_revlogs_before_date="1970-02-30".into());
     f.refused("update_deck_options",local(0.93),"unsupported_collection");
     f.deck(2,1,None);f.card(102,2,0,2,2,true);
     let (tool,args)=shared(true,json!({"desired_retention":0.95,"new_per_day":35}));f.refused(tool,args,"unsupported_collection");
@@ -303,7 +318,9 @@ fn invalid_cutoff_is_lazy_and_errors_roll_back_all_settings_and_cards() {
 #[test]
 fn unsupported_parameters_skip_native_replay_without_blocking_the_option_edit() {
     for params in [vec![1.0;22],vec![f32::NAN;21]] {
-        let f=Fixture::new();f.card(101,1,0,2,2,true);f.config(|p|p.set_fsrs_params_6(params));
+        let f=Fixture::new();f.card(101,1,0,2,2,true);f.config(|p| {
+            p.set_fsrs_params_6(params);p.ignore_revlogs_before_date="garbage".into();
+        });
         let r=f.accepted("update_deck_options",local(0.94));assert_eq!(r["counts"]["cards_processed"],0);assert_eq!(r["counts"]["skipped_preset_ids"],json!(["1"]));
     }
 }
