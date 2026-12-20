@@ -244,9 +244,10 @@ struct SyncDiagnosticsPresentation {
         formatter.timeStyle = .medium
         rows = events.suffix(20).map { index, event in
             let observation = event.observation
-            let component = text(observation.roundID != nil ? "Meguri Sync" : observation.component == .sync ? "Sync" : "Media")
-            let operation = text(SyncDiagnosticsCopy.operation(observation.operation))
-            let stage = text(observation.roundMilestone.map(SyncDiagnosticsCopy.milestone) ?? SyncDiagnosticsCopy.stage(observation.stage))
+            let component = text(observation.fullSyncID != nil || observation.roundID != nil ? "Meguri Sync" : observation.component == .sync ? "Sync" : "Media")
+            let operation = text(observation.fullSyncID != nil ? "Full sync" : SyncDiagnosticsCopy.operation(observation.operation))
+            let stage = observation.fullSyncPhase.map { SyncDiagnosticsCopy.fullSyncPhase($0, locale: locale) }
+                ?? text(observation.roundMilestone.map(SyncDiagnosticsCopy.milestone) ?? SyncDiagnosticsCopy.stage(observation.stage))
             let outcome = text(SyncDiagnosticsCopy.outcome(observation.outcome))
             var time: String
             if (-62_135_596_800_000...253_402_300_799_999).contains(event.observedAtUnixMilliseconds) {
@@ -256,6 +257,7 @@ struct SyncDiagnosticsPresentation {
                 time = text("Observation time: Not recorded")
             }
             if let round = observation.roundID { time += " · " + text("Round \(round.uuidString)") }
+            if let fullSync = observation.fullSyncID { time += " · " + text("Full sync \(fullSync.uuidString)") }
             return Row(id: index, summary: SyncDiagnosticsCopy.format("syncDiagnosticsObservationSummary", component, operation, locale: locale),
                        result: SyncDiagnosticsCopy.format("syncDiagnosticsObservationResult", stage, outcome, locale: locale), observedTime: time,
                        count: observation.count.map { text("Recorded count: \($0)") },
@@ -288,6 +290,16 @@ private enum SyncDiagnosticsCopy {
 
     static func format(_ key: String.LocalizationValue, _ first: String, _ second: String, locale: Locale) -> String {
         String(format: text(key, locale: locale), locale: locale, arguments: [first, second])
+    }
+
+    static func fullSyncPhase(_ phase: FieldDiagnosticObservation.FullSyncPhase, locale: Locale) -> String {
+        // The live progress title groups these boundaries under preparation;
+        // the log must name the boundary that was actually observed.
+        switch phase {
+        case .started: text("Full sync started", locale: locale)
+        case .terminal: text("Full sync ended", locale: locale)
+        default: String(localized: String.LocalizationValue(phase.titleKey), table: "Sync", bundle: SyncText.bundle, locale: locale)
+        }
     }
 
     static func milestone(_ value: FieldDiagnosticObservation.RoundMilestone) -> String.LocalizationValue {

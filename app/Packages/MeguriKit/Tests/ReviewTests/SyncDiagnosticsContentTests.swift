@@ -32,6 +32,41 @@ import Testing
         #expect(row.duration?.contains("12") == true)
     }
 
+    @Test func fullSyncLogNamesObservedPhasesAndCorrelationWithoutChangingLegacyRows() async throws {
+        let id = try #require(UUID(uuidString: "00000000-0000-4000-8000-000000000001"))
+        let phases: [(FieldDiagnosticObservation.FullSyncPhase, String)] = [
+            (.started, "Full sync started"), (.preparing, "Preparing collection…"),
+            (.backup, "Backing up collection…"), (.serverCopy, "Saving server copy…"),
+            (.downloading, "Downloading collection…"), (.uploading, "Uploading collection…"),
+            (.checking, "Checking collection…"), (.replacing, "Replacing collection…"),
+            (.committing, "Committing collection…"), (.finalizingCollection, "Finishing collection transfer…"),
+            (.preparingMedia, "Preparing media…"),
+            (.checkingMedia, "Checking media…"), (.comparingMedia, "Comparing with server…"),
+            (.downloadingMedia, "Downloading media…"), (.uploadingMedia, "Uploading media…"),
+            (.confirmingMedia, "Confirming media…"), (.finalizing, "Finishing sync…"),
+            (.terminal, "Full sync ended")
+        ]
+        let observations = phases.map { phase, _ in
+            FieldDiagnosticObservation(component: .sync, operation: .transfer, stage: .statusObserved,
+                outcome: phase == .terminal ? .failed : .observed, durationMilliseconds: 1234,
+                fullSyncID: id, fullSyncPhase: phase)
+        }
+        let legacy = observation(stage: .statusObserved)
+        let rows = SyncDiagnosticsPresentation(await snapshot(observations + [legacy]), locale: locale).rows
+        #expect(rows.count == phases.count + 1)
+        for (row, entry) in zip(rows, phases) {
+            #expect(row.summary == "Meguri Sync: Full sync")
+            #expect(row.result == "\(entry.1) · \(entry.0 == .terminal ? "Failed" : "Observed")")
+            #expect(row.observedTime.contains("Full sync \(id.uuidString)"))
+            #expect(row.duration == "Recorded duration: 1234 ms")
+        }
+        let legacyRow = try #require(rows.last)
+        let original = SyncDiagnosticsPresentation(await snapshot([legacy]), locale: locale).rows[0]
+        #expect(legacyRow.summary == original.summary && legacyRow.result == original.result)
+        #expect(legacyRow.observedTime == original.observedTime && legacyRow.duration == nil)
+        #expect(!legacyRow.observedTime.contains(id.uuidString))
+    }
+
     @Test func sharedAdmissionSurvivesCancelledConsumersAndRemountUntilProducersReturn() async throws {
         // Owned scalar fixture, no diagnostics store or system clipboard.
         let value = try JSONDecoder().decode(FieldDiagnosticTimeline.self, from: Data("""

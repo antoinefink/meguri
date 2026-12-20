@@ -1146,6 +1146,54 @@
         }
       }
     },
+    "Full sync": {
+      "comment": "Operation label for full-sync observations, including collection backups and media transfer.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full sync"
+          }
+        }
+      }
+    },
+    "Full sync %@": {
+      "comment": "Random local full-sync correlation ID; unrelated to accounts or collection content.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full sync %@"
+          }
+        }
+      }
+    },
+    "Full sync started": {
+      "comment": "Observed full-sync start boundary, not a completion claim.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full sync started"
+          }
+        }
+      }
+    },
+    "Full sync ended": {
+      "comment": "Observed full-sync terminal boundary; the separate outcome says whether it succeeded, failed or was cancelled.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full sync ended"
+          }
+        }
+      }
+    },
     "Round %@": {
       "comment": "Owner-approved routine sync phase diagnostics, 2026-11-27.",
       "localizations": {

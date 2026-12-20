@@ -184,7 +184,7 @@ import Observation
 }
 
 extension FieldDiagnosticObservation.FullSyncPhase {
-    var titleKey: String {
+    public var titleKey: String {
         switch self {
         case .started, .terminal, .preparing: "sync.meguri.full.preparing"
         case .backup: "sync.meguri.full.backup"
