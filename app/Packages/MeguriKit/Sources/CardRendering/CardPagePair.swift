@@ -243,14 +243,14 @@ public final class CardPagePair {
     /// Settles runtime/appearance, then awaits host-context publication.
     /// An absent/failing host leaves probes unavailable without failing render.
     @discardableResult
-    public func prepare(_ payload: CardPayload, audioIntent: UInt64? = nil) async throws -> CardUpdate {
+    public func prepare(_ payload: CardPayload, side: CardRenderSide = .question, audioIntent: UInt64? = nil) async throws -> CardUpdate {
         #if DEBUG
         let startupLogger = Logger(subsystem: "Meguri", category: "ReviewStartup")
         startupLogger.notice("prepare.begin")
         #endif
         guard !closed, !suspended, !lifecycleSuspended else { throw CardPage.Failure.closed }
         generation += 1
-        let update = CardUpdate(card: payload.cardID, generation: generation, side: .question)
+        let update = CardUpdate(card: payload.cardID, generation: generation, side: side)
         let target = idle
         let reconstruct = target.needsReconstruction
         if reconstruct { try target.prepareReplacementDocument() }
@@ -269,7 +269,13 @@ public final class CardPagePair {
                 #if DEBUG
                 startupLogger.notice("pageStart.begin")
                 #endif
-                try await target.start(html: payload.question, answer: payload.answer, update: update)
+                var html = side == .question ? payload.question : payload.answer
+                if side == .answer, let descriptor = payload.typeIn {
+                    let comparison = try await compare(descriptor, "")
+                    guard target.update == update, !closed else { throw CardPage.Failure.superseded }
+                    html = html.replacingOccurrences(of: TypeAnswerDescriptor.placeholderHTML, with: comparison)
+                }
+                try await target.start(html: html, answer: payload.answer, update: update, newAnswerVisit: side == .answer)
                 #if DEBUG
                 startupLogger.notice("pageStart.end")
                 startupLogger.notice("settle.begin")
@@ -345,10 +351,13 @@ public final class CardPagePair {
         next.visibleToken = token.sequence
         if audio.allowsAudio(audioIntent), let payload = next.payload { audio.beginTransition(to: update, policy: payload.audioPolicy) }
         if let previous = preparedAnswer { audio.cancelPreparation(previous.answer) }
-        generation += 1
-        let answer = CardUpdate(card: update.card, generation: generation, side: .answer)
-        preparedAnswer = (update, answer)
-        if audio.allowsAudio(audioIntent), let payload = next.payload { audio.prepare(payload: payload, update: answer, intent: audioIntent) }
+        preparedAnswer = nil
+        if update.side == .question {
+            generation += 1
+            let answer = CardUpdate(card: update.card, generation: generation, side: .answer)
+            preparedAnswer = (update, answer)
+            if audio.allowsAudio(audioIntent), let payload = next.payload { audio.prepare(payload: payload, update: answer, intent: audioIntent) }
+        }
         commitSerial += 1
         let serial = commitSerial
         pendingCommit = update
@@ -416,7 +425,7 @@ public final class CardPagePair {
         preparedAnswer = nil
         let token = reveals.beginSwap(to: update.card, inputTime: inputTime)
         cancelPresentationWork()
-        page.begin(payload, update: update)
+        page.begin(payload, update: update, preservingVisit: true)
         page.visibleToken = token.sequence
         audio.present(payload: payload, update: update, intent: audioIntent)
         #if DEBUG

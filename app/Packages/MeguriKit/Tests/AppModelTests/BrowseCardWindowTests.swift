@@ -1,13 +1,164 @@
 @testable import AppModel
 @testable import CoreBridge
+import CardRendering
 import Foundation
 import Testing
+#if os(macOS)
+import AppKit
+import WebKit
+#endif
 
 /// The Mac Card Preview window's model (N21.12): it opens on the inspector's
 /// card, follows the one selected row, keeps its card while several rows are
 /// selected, says when the row cannot be shown, and steps Browse's selection.
 @MainActor @Suite struct BrowseCardWindowTests {
     typealias Fixture = BrowseInspectorTests.Fixture
+
+    @Test(arguments: [BrowseMode.cards, .notes])
+    func chosenSideFollowsRowsSiblingsAndSavesUntilClose(mode: BrowseMode) async throws {
+        let fixture = try await Fixture(mode: mode)
+        fixture.backend.cards[10] = [NoteCard(id: 1, ord: 0, deckId: 1, originalDeckId: 0),
+                                     NoteCard(id: 99, ord: 1, deckId: 1, originalDeckId: 0)]
+        let window = fixture.model.cardWindow, inspector = fixture.inspector
+        let hold = ResolverHold()
+        defer { window.close(); inspector.preview.close(); hold.release() }
+        window.preview.resolver = { await hold.wait(); return nil }
+        inspector.preview.resolver = { await hold.wait(); return nil }
+        window.displayedCard = { window.shown?.card }
+        fixture.select([0])
+        try await pollUntil { inspector.noteActionTarget() != nil && inspector.preview.requested == 1 }
+        window.open()
+        #expect(window.preview.side == .question, "a fresh window opens on Front")
+        window.preview.selectSide(.answer)
+        inspector.preview.selectSide(.answer)
+        inspector.showCard(1)
+        try await pollUntil { window.preview.requested == 99 }
+        #expect(window.preview.side == .answer && inspector.preview.side == .question,
+                "the window keeps Back; the separate inspector still resets for a sibling")
+
+        window.step(by: 1)
+        try await pollUntil { window.shown?.card == 2 && inspector.noteActionTarget() != nil }
+        #expect(window.preview.side == .answer)
+        let beforeSave = window.preview.token
+        let runtime = try #require(fixture.runtime)
+        try await runtime.type(0, "saved on Back")
+        runtime.blur()
+        try await pollUntil { fixture.backend.saves.count == 1 && window.preview.token > beforeSave }
+        #expect(window.preview.side == .answer, "saving keeps Back too")
+        window.step(by: -1)
+        try await pollUntil { window.shown?.note == 10 && inspector.noteActionTarget() != nil }
+        #expect(window.preview.side == .answer)
+        window.preview.selectSide(.question)
+        window.step(by: 1)
+        try await pollUntil { window.shown?.card == 2 && inspector.noteActionTarget() != nil }
+        #expect(window.preview.side == .question, "an explicit Front choice is kept as well")
+        window.preview.selectSide(.answer)
+        window.rowUnavailable()
+        #expect(window.preview.side == .answer, "an unavailable row does not forget the choice")
+        window.close()
+        window.open()
+        #expect(window.preview.side == .question, "closing ends the window's side choice")
+    }
+
+    #if os(macOS)
+    @Test func navigationPreparesBackAndUsesTheLatestChoiceDuringRendering() async throws {
+        let fixture = try await Fixture()
+        let window = fixture.model.cardWindow, preview = window.preview
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let resolver = try await MediaPathResolver.open(root: root, trackedNames: [])
+        let second = ResolverHold(), third = ResolverHold()
+        var rendering: Int64?
+        preview.resolver = { resolver }
+        preview.render = { id in
+            rendering = id
+            if id == 2 { await second.wait() }
+            if id == 3 { await third.wait() }
+            return CardPayload(cardID: id, question: "Front \(id)", answer: "Back \(id)",
+                               audioPolicy: .init(autoplay: false, interrupt: true, replayQuestion: false))
+        }
+        defer {
+            second.release(); third.release(); window.close()
+            Task { await resolver.close(); try? FileManager.default.removeItem(at: root) }
+        }
+        fixture.select([0])
+        try await pollUntil { fixture.inspector.noteActionTarget() != nil }
+        window.open()
+        try await pollUntil { preview.pair != nil }
+        let pair = try #require(preview.pair)
+        let native = CardWindowTestWindow(contentRect: CGRect(x: -30_000, y: -30_000, width: 480, height: 320),
+                                          styleMask: [.borderless], backing: .buffered, defer: false)
+        native.isReleasedWhenClosed = false
+        pair.container.frame = CGRect(x: 0, y: 0, width: 480, height: 320)
+        native.contentView = pair.container
+        defer { native.contentView = nil; native.close() }
+        try await rendered(preview, card: 1, side: .question)
+        preview.selectSide(.answer)
+        try await rendered(preview, card: 1, side: .answer)
+        var commits: [CardUpdate] = []
+        let committed = pair.onCommitted
+        pair.onCommitted = { update, receipt in commits.append(update); committed?(update, receipt) }
+
+        window.step(by: 1)
+        try await pollUntil { rendering == 2 }
+        #expect(preview.side == .answer)
+        second.release()
+        try await rendered(preview, card: 2, side: .answer)
+        #expect(commits.filter { $0.card == 2 }.map(\.side) == [.answer], "Back navigation never presents Front first")
+
+        window.step(by: 1)
+        try await pollUntil { rendering == 3 }
+        preview.selectSide(.question)  // Latest choice, after the render began on Back.
+        third.release()
+        try await rendered(preview, card: 3, side: .question)
+        #expect(commits.filter { $0.card == 3 }.map(\.side) == [.question])
+        window.step(by: -1)
+        try await rendered(preview, card: 2, side: .question)
+        try await pollUntil { window.followsSelection && window.canPerform(.flag(3)) }
+
+        // A failed same-card reveal keeps Back chosen over the stale Front.
+        let page = try #require(preview.pair?.current)
+        _ = try await page.webView.callAsyncJavaScript("window._showAnswer = () => { throw new Error('synthetic reveal failure'); };",
+                                                       arguments: [:], in: nil, contentWorld: .page)
+        preview.selectSide(.answer)
+        try await pollUntil { preview.failed && preview.showing == 0 }
+        #expect(preview.card == 2 && preview.side == .answer)
+        #expect(!window.followsSelection && !window.canPerform(.flag(3)))
+        window.perform(.flag(3))
+        #expect(fixture.session.actions.isEmpty, "a failed presentation cannot lend its retained card identity to a command")
+        let failed = preview.token
+        window.open()
+        #expect(preview.token == failed, "bringing the window forward does not retry")
+        window.retryIfFailed()
+        try await rendered(preview, card: 2, side: .answer)
+        #expect(window.followsSelection && window.canPerform(.flag(3)))
+
+        // A same-card Front commit can time out while the picker keeps Front.
+        let notify = pair.onCommitted
+        pair.onCommitted = nil
+        preview.selectSide(.question)
+        try await pollUntil { preview.failed && preview.showing == 0 }
+        #expect(preview.card == 2 && preview.side == .question && !window.followsSelection)
+        #expect(!window.canPerform(.suspend))
+        pair.onCommitted = notify
+        window.retryIfFailed()
+        try await rendered(preview, card: 2, side: .question)
+        #expect(window.followsSelection && window.canPerform(.suspend))
+    }
+
+    private func rendered(_ preview: BrowseCardPreview, card: Int64, side: CardRenderSide) async throws {
+        for _ in 0..<1000 {
+            if preview.showing == 0, preview.card == card, preview.side == side,
+               let page = preview.pair?.current, page.update?.side == side, page.presented, !preview.failed {
+                let text = try await page.webView.callAsyncJavaScript("return document.getElementById('qa')?.textContent.trim();",
+                                                                    arguments: [:], in: nil, contentWorld: .page) as? String
+                if text == "\(side == .question ? "Front" : "Back") \(card)" { return }
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(Bool(false), "the chosen side's actual content rendered within the bounded wait")
+    }
+    #endif
 
     @Test func opensOnTheInspectorsCardAndFollowsTheSelectedRow() async throws {
         let fixture = try await Fixture()
@@ -103,19 +254,22 @@ import Testing
         try await pollUntil { fixture.inspector.noteActionTarget() != nil }
         window.open()
         let gate = HeldFieldStart()
+        window.preview.selectSide(.answer)
         fixture.page.beforeOpen = { runtime in try await gate.wait(runtime) }
         try await fixture.withHeldStarts([gate]) {
             window.step(by: 1)
             try await pollUntil { gate.runtime != nil }
-            #expect(window.preview.requested == 2 && window.shown?.card == 2)
+            #expect(window.preview.requested == 2 && window.shown?.card == 2 && window.preview.side == .answer)
             fixture.page.beforeOpen = nil
             window.step(by: 1)
             try await pollUntil { window.preview.requested == 3 }
+            window.preview.selectSide(.question)
             let before = window.preview.token
             gate.release()
             try await pollUntil { window.shown?.card == 3 && fixture.inspector.noteActionTarget() != nil }
             #expect(window.preview.requested == 3 && window.preview.token == before,
                     "row 2's late page and its save ask for nothing")
+            #expect(window.preview.side == .question, "a late page/save never overrides the latest side")
         }
     }
 
@@ -138,9 +292,10 @@ import Testing
         #expect(window.shown?.card == 1 && window.preview.requested == 1)
     }
 
-    @Test func aRenderWithNoMediaFolderFailsAndIsTriedAgain() async throws {
+    @Test func aFailedRenderRetriesTheRequestedCardOnlyOnRequest() async throws {
         let fixture = try await Fixture()
         let window = fixture.model.cardWindow
+        defer { window.close(); fixture.backend.holdReads = false; fixture.backend.releaseReads() }
         window.displayedCard = { window.shown?.card }  // No WebKit here: the shown card counts as on screen.
         fixture.select([0])
         try await pollUntil { fixture.inspector.noteActionTarget() != nil }
@@ -148,7 +303,29 @@ import Testing
         try await pollUntil { window.preview.failed && window.preview.showing == 0 }
         let failed = window.preview.token
         window.retryIfFailed()
-        #expect(window.preview.token == failed + 1, "the window coming forward tries again")
+        #expect(window.preview.token == failed + 1, "Try Again explicitly retries")
+        try await pollUntil { window.preview.failed && window.preview.showing == 0 }
+
+        fixture.backend.holdReads = true
+        window.step(by: 1)
+        try await pollUntil { window.preview.requested == 2 && window.preview.failed && window.preview.showing == 0 }
+        #expect(window.shown?.card == 1, "the failed request is ahead of the inspector's title")
+        let ahead = window.preview.token
+        window.retryIfFailed()
+        #expect(window.preview.requested == 2 && window.preview.token == ahead + 1,
+                "Try Again retries the requested card, not the older title's card")
+        try await pollUntil { window.preview.failed && window.preview.showing == 0 }
+        let retried = window.preview.token
+        fixture.backend.holdReads = false
+        fixture.backend.releaseReads()
+        try await pollUntil { window.shown?.card == 2 && fixture.inspector.noteActionTarget() != nil }
+        #expect(window.preview.token == retried, "the inspector naming a failed request does not retry it automatically")
+
+        window.rowUnavailable()
+        let unreadable = window.preview.token
+        window.retryIfFailed()
+        #expect(window.showsUnavailable && !window.preview.hasRequestedCard && window.preview.token == unreadable,
+                "an unreadable or deleted row has no presentation to retry")
     }
 
     @Test func aRenderAheadGoesBackToTheNamedCardWhenTheSelectionStopsBeingOneRow() async throws {
@@ -337,3 +514,11 @@ import Testing
 @MainActor private final class OnScreen {
     var card: Int64?
 }
+
+#if os(macOS)
+/// Never ordered on screen; lets offscreen WebKit finish its frame callbacks.
+@MainActor private final class CardWindowTestWindow: NSWindow {
+    override var isVisible: Bool { true }
+    override var occlusionState: NSWindow.OcclusionState { .visible }
+}
+#endif

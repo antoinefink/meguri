@@ -83,10 +83,6 @@ final class BrowseCardPreviewWindow: NSObject, NSWindowDelegate {
         window.setFrameOrigin(NSPoint(x: x, y: max(screen.minY, top)))
     }
 
-    func windowDidBecomeKey(_ notification: Notification) {
-        model.cardWindow.retryIfFailed()
-    }
-
     func close() {
         guard !closing else { return }
         closing = true
@@ -277,11 +273,12 @@ struct BrowseCardWindowContent: View {
     /// The page stays in the window under "Card Unavailable", so the next
     /// row's card keeps rendering there and shows the moment it is ready.
     private var card: some View {
-        let unavailable = window.showsUnavailable || (window.preview.failed && window.preview.card != window.shown?.card)
+        let unavailable = window.showsUnavailable || window.preview.failed
         return ZStack {
             // A page with no card asked for (the selection cleared before any card was named) shows nothing.
             if let pair = window.preview.pair, window.preview.hasRequestedCard {
                 BrowsePreviewCard(pair: pair)
+                    .allowsHitTesting(!unavailable)
                     .accessibilityHidden(unavailable)
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("browse.cardWindow.card")
@@ -291,6 +288,11 @@ struct BrowseCardWindowContent: View {
                     Label { Text("browse.cardWindow.unavailable", bundle: .module) } icon: { Image(systemName: "rectangle.slash") }
                 } description: {
                     Text("browse.cardWindow.unavailable.detail", bundle: .module)
+                } actions: {
+                    if window.preview.failed && window.preview.hasRequestedCard {
+                        Button { window.retryIfFailed() } label: { Text("browse.failed.tryAgain", bundle: .module) }
+                            .accessibilityIdentifier("browse.cardWindow.tryAgain")
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.background)
@@ -334,7 +336,7 @@ struct BrowseCardWindowContent: View {
         Button { window.preview.replay() } label: {
             Label { Text("browse.inspector.preview.play", bundle: .module) } icon: { Image(systemName: "speaker.wave.2") }
         }
-        .disabled(!window.preview.hasAudio || window.showsUnavailable)
+        .disabled(!window.preview.hasAudio || window.showsUnavailable || window.preview.failed)
         .help(Text("browse.cardWindow.play.help", bundle: .module))
         .accessibilityIdentifier("browse.cardWindow.play")
     }

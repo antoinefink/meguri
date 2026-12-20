@@ -288,6 +288,55 @@ extension WebKitSuites {
             #expect(pair.current.webView === page && pair.pages.count == 2)
         }
 
+        @Test func directAnswerVisitClearsReusedTypedStateEvenForTheSameCard() async throws {
+            let fixture = try await CardBehaviorFixture()
+            defer { fixture.close() }
+            let pair = fixture.pair
+            let payload = CardPayload(cardID: 1, question: "<input id=typeans>",
+                                      answer: "<div style='height:3000px'><span data-meguri-type-answer></span></div><script>window.typedAtAnswerScript=getTypedAnswer();</script>",
+                                      typeIn: .init(expected: "typed"))
+            try await fixture.present(payload)
+            let reused = pair.current
+            try await fixture.script("document.getElementById('typeans').value='typed';")
+            _ = try await pair.showAnswer()
+            #expect(reused.retainedTypedText == "typed" && pair.typedValue?.text == "typed")
+            #expect(try await fixture.bool("return window.typedAtAnswerScript==='typed' && getTypedAnswer()==='typed' && document.getElementById('comparison').textContent==='typed';") == true)
+
+            try await fixture.present(CardPayload(cardID: 2, question: "other", answer: "other"))
+            #expect(pair.idle === reused)
+            let answer = try await pair.prepare(payload, side: .answer)
+            #expect(reused.retainedTypedText == nil && reused.typedValue == nil)
+            #expect(try await reused.webView.callAsyncJavaScript("return window.typedAtAnswerScript===null && getTypedAnswer()===null;", contentWorld: .page) as? Bool == true)
+            _ = try pair.present(answer)
+            try await reused.waitForShown(answer)
+            #expect(pair.current === reused && pair.typedValue == nil)
+            #expect(try await fixture.bool("return getTypedAnswer()===null && document.getElementById('comparison').textContent==='';") == true)
+        }
+
+        @Test(arguments: [false, true])
+        func directAnswerVisitResetsReusedScrollBeforeTheAnswerAnchor(hasAnchor: Bool) async throws {
+            let fixture = try await CardBehaviorFixture()
+            defer { fixture.close() }
+            let pair = fixture.pair
+            let longSide = "<div style='height:3000px'>long card</div>"
+            try await fixture.present(CardPayload(cardID: 1, question: longSide, answer: longSide))
+            let reused = pair.current
+            try await fixture.script("window.scrollTo(0,600);")
+            #expect(try await fixture.bool("return scrollY===600;") == true)
+            _ = try await pair.showAnswer()
+            #expect(try await fixture.bool("return scrollY===600;") == true, "an ordinary reveal keeps its scroll without an anchor")
+            try await fixture.present(CardPayload(cardID: 2, question: "other", answer: "other"))
+            #expect(pair.idle === reused)
+            let html = hasAnchor ? "<div style='height:1000px'>above</div><div id=answer>answer</div>\(longSide)" : longSide
+            let answer = try await pair.prepare(CardPayload(cardID: 3, question: "front", answer: html), side: .answer)
+            _ = try pair.present(answer)
+            try await reused.waitForShown(answer)
+            #expect(pair.current === reused)
+            #expect(try await fixture.bool(hasAnchor
+                ? "return scrollY>600 && Math.abs(document.getElementById('answer').getBoundingClientRect().top)<1;"
+                : "return document.getElementById('answer')===null && document.scrollingElement.scrollHeight>innerHeight && scrollY===0;") == true)
+        }
+
         @Test func overlappingPrepareRejectsStaleSignalsAndDefersOnlyMatchingActions() async throws {
             let fixture = MediaFixture()
             let pair = try await make(fixture)
