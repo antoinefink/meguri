@@ -26,7 +26,17 @@ extension CardBehaviorPresenting {
 
 public final class CardBehaviorPresentation {
     private var dismiss: (@MainActor () -> Void)?
-    public init(dismiss: @escaping @MainActor () -> Void) { self.dismiss = dismiss }
+    let survivesHostLoss: Bool
+    public init(dismiss: @escaping @MainActor () -> Void) {
+        self.dismiss = dismiss
+        survivesHostLoss = false
+    }
+    /// Full-screen Safari may remove its presenting card from the window.
+    /// Only that browser opts out of temporary host-loss cancellation.
+    init(survivesHostLoss: Bool, dismiss: @escaping @MainActor () -> Void) {
+        self.dismiss = dismiss
+        self.survivesHostLoss = survivesHostLoss
+    }
     public func cancel() { let action = dismiss; dismiss = nil; action?() }
 }
 
@@ -35,7 +45,7 @@ public final class CardBehaviorPresentation {
 public final class CardPageBehavior: NSObject, WKUIDelegate {
     private weak var page: CardPage?
     public weak var presenter: (any CardBehaviorPresenting)? {
-        didSet { cancel() }
+        didSet { if oldValue !== presenter { cancel() } }
     }
     public var preferExternalBrowser = false
     public var approvals = CardSchemeApprovals()
@@ -55,11 +65,14 @@ public final class CardPageBehavior: NSObject, WKUIDelegate {
         guard let page else { return false }
         return page.behaviorAvailable && page.webView.window != nil && presenter?.isActive == true
     }
-    public func cancel() {
+    public func cancel() { cancel(preservingBrowser: false) }
+    func cancelForHostLoss() { cancel(preservingBrowser: true) }
+    private func cancel(preservingBrowser: Bool) {
         epoch = UUID()
         attachmentRead?.cancel(); attachmentRead = nil
         let old = pending; pending.removeAll()
-        let presentations = opened; opened.removeAll()
+        let presentations = opened.filter { !preservingBrowser || !$0.survivesHostLoss }
+        opened = opened.filter { preservingBrowser && $0.survivesHostLoss }
         for item in old.values { item.presentation?.cancel(); item.finish(nil) }
         for item in presentations { item.cancel() }
     }

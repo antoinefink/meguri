@@ -138,7 +138,7 @@ public final class CardPage: NSObject, WKNavigationDelegate {
         configuration.hostBridge.register(self)
         webView.onHostGeometryChange = { [weak self] in
             guard let self else { return }
-            if self.webView.window == nil { self.behavior.cancel() }
+            if self.webView.window == nil { self.behavior.cancelForHostLoss() }
             self.hostReports.geometryChanged()
         }
     }
@@ -488,22 +488,23 @@ public final class CardPage: NSObject, WKNavigationDelegate {
         }
     }
 
-    func suspendHost() {
+    func suspendHost(preservingBrowser: Bool = false) {
         presentationRevision = UUID()
         cancelLivenessProbes()
-        behavior.cancel()
+        if preservingBrowser { behavior.cancelForHostLoss() }
+        else { behavior.cancel() }
         hostSuspended = true
         hostReports.invalidate()
     }
 
-    func suspendPresentation() {
-        suspendHost()
+    func suspendPresentation(preservingBrowser: Bool = false) {
+        suspendHost(preservingBrowser: preservingBrowser)
         presented = false
         pending.removeAll()
     }
 
-    func unpresent() async throws {
-        suspendPresentation()
+    func unpresent(preservingBrowser: Bool = false) async throws {
+        suspendPresentation(preservingBrowser: preservingBrowser)
         guard !closed, !processTerminated else { return }
         try await run("meguriCard.unpresent();", world: Self.world)
     }
