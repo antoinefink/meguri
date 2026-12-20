@@ -61,7 +61,7 @@ extension WebKitSuites {
             defer { fixture.close() }
             try await fixture.present(.init(cardID: 1, question: "q", answer: "a"))
             var presenter: BehaviorPresenter? = BehaviorPresenter()
-            weak var releasedPresenter = presenter
+            weak let releasedPresenter = presenter
             var browserDismissals = 0
             presenter?.makeOpenPresentation = {
                 CardBehaviorPresentation(survivesHostLoss: true) { browserDismissals += 1 }
