@@ -18,9 +18,13 @@ The first two MG builds found a mutable SQLite hook requirement and two fixture 
 - `sync-server-test/20261220T193227Z-4556` passed 826 MCP tests. This includes a single page for 2,240 generated notes with siblings and an audit of 2,240 cards on one template. After one correction the audit count dropped to 2,239. Download tests cover projected bytes, formula escaping, ticket replay, revocation, capacity, revision changes and failure before release.
 - `sync-server-lint/20261220T193349Z-5112` passed the production and test feature sets. `private/20261220T193359Z-5461` passed for all 30 reviewed code and document files. The hosted PR runs the similarity check.
 
+## PR follow-up
+
+CodeRabbit flagged inactive template dependencies in PR 370. MG exports `20261220T194553Z-8962` and `20261220T195205Z-10667` use the renderer's active substitutions. Regression coverage includes conditional expansion, inverted sections, explicit overrides and the unreliable classification of static type inputs. Antigravity cleared the revision. MCP `20261220T195301Z-11100` passed 827 tests. Lint `20261220T195315Z-11772` and privacy `20261220T195309Z-11453` passed.
+
 ## Public file review
 
-Antigravity independently reviewed all of the following files in full, including paths and test literals, and classified each PUBLIC. Only previously pinned source files and the new reviewed plan required file admissions. The two session records contain operational metadata. The digests below identify the reviewed contents.
+Antigravity independently reviewed all the following files in full, including paths and test literals, and classified each PUBLIC. Only previously pinned source files and the new reviewed plan required file admissions. The two session records contain operational metadata. The digests below identify the reviewed contents.
 
 ```
 ca76eb85233e647a60cadc75a0a2bfee010a14718822f5a456bf76d36f0a7903  docs/plans/2026-12-20-1950-feat-mcp-deck-audits-plan.md
@@ -33,9 +37,9 @@ a4d656a37c81a15789f3489763acdd9fe0e371b09deb9b3c59344c32837b0dce  server/src/col
 5edb3aed57858398eb76d8d87a0a8b8a59ef7042396cdfa0afb42819e842a67c  server/src/collection/mcp/history/native_tests.rs
 12c05ee486b05e2e4a78b1e60089a0582b69d3d12bc2bf95b73c92edcd5aecbf  server/src/collection/mcp/inspect.rs
 838923b9e14f97b4b36f5ab5dd47ab3e1efaafcf9ad828252daad1cf164d5942  server/src/collection/mcp/inspect/bulk.rs
-c48e446a19514d4207a644e9f249a9d0cd9f04b528e182366ef490b84d971bab  server/src/collection/mcp/inspect/bulk/tests.rs
+4f71450ec9e4daef871d6c47bca3ba95e7931c15355f2105596de0fd71cebfee  server/src/collection/mcp/inspect/bulk/tests.rs
 5b32e672ff7d726bce5bebe298b992fdc50085e9d74267f404c407f7dd5366de  server/src/collection/mcp/inspect/notes.rs
-6584728051e8b2210ca49f91a10cd1a64110f69f14eb5bd73786a0d304cb0592  server/src/collection/mcp/inspect/previews.rs
+726c618fe0ff6808311ef2ff0f8b5f5a0c2e854b68450075efc86ee9161badf7  server/src/collection/mcp/inspect/previews.rs
 4e957107a69b1425566966e61ebbcc31e9a888578486473ed41770b44f30b0b0  server/src/collection/mcp/management.rs
 279f24f98ea6a8ec39c00ef01edba4527981bdf857e8bc1da1a8d7030e0666c9  server/src/collection/mcp/management/tests.rs
 38164b31c926b26e1d33867c3c3195c4b295b07cabaf87476e04b2c2616a2d97  server/src/collection/mcp/mod.rs

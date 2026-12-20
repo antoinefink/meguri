@@ -4,6 +4,7 @@
 //! involved. The displaying client must allowlist DOM and sandbox styling.
 use super::*;
 use meguri_model::notetype::Notetype;
+use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 const MAX_PREVIEWS:usize=5;
@@ -50,6 +51,7 @@ impl Budget {
 struct Warnings {
     codes:Vec<&'static str>,
     cloze_found:bool,
+    fields:Option<BTreeSet<String>>,
 }
 impl Warnings {
     fn add(&mut self,code:&'static str) {
@@ -176,9 +178,9 @@ fn needs_deck(&self)->bool {
 }
 }
 fn render(input:&Prepared,work:&mut Budget)->Attempt<Value> {
-    render_outputs(input,work,false).map(|(value,_)|value)
+    render_outputs(input,work,false,None).map(|(value,_)|value)
 }
-fn render_outputs(input:&Prepared,work:&mut Budget,answer_only:bool)->Attempt<(Value,Option<String>)> {
+fn render_outputs(input:&Prepared,work:&mut Budget,answer_only:bool,inferred:Option<&mut Vec<String>>)->Attempt<(Value,Option<String>)> {
     work.charge(input.input_bytes)?;
     let Prepared {names,fields,tags,type_name,template_name,question,answer,css,ordinal,deck,flag,card_id,note_index,..}=input;
     let ordinal=*ordinal;
@@ -193,9 +195,16 @@ fn render_outputs(input:&Prepared,work:&mut Budget,answer_only:bool)->Attempt<(V
         if !map.contains_key(key) {map.insert(key.into(),work.escape(&value)?);}
     }
     map.entry(format!("c{}",u32::from(ordinal)+1)).or_insert_with(||"1".into());
-    let mut warnings=Warnings::default();
+    let mut warnings=Warnings {fields:inferred.as_ref().map(|_|BTreeSet::new()),..Warnings::default()};
     let front=side(question,&map,ordinal,false,"",work,&mut warnings)?;
+    let question_fields=warnings.fields.as_mut().map(std::mem::take).unwrap_or_default();
     let back=side(answer,&map,ordinal,true,&front,work,&mut warnings)?;
+    if let Some(inferred)=inferred {
+        // Keep only authored fields actually substituted on the answer side.
+        // Disable collection before the existing FrontSide-free projection.
+        let answer_fields=warnings.fields.take().unwrap_or_default();
+        *inferred=names.iter().filter(|name|answer_fields.contains(*name) && !question_fields.contains(*name)).cloned().collect();
+    }
     let without_echo=if answer_only {Some(side(answer,&map,ordinal,true,"",work,&mut warnings)?)} else {None};
     // Presence belongs to the whole rendered preview, not each cloze filter.
     if warnings.cloze_found {warnings.codes.retain(|code|*code!="missing_cloze_for_ordinal");}
@@ -230,19 +239,8 @@ pub(super) fn audit(
     let prepared = Prepared::new(Input {
         nt, fields, tags, ordinal, deck, flag, card_id, css: Some(""),
     }, &mut budget)?;
-    let (value, without_echo) = render_outputs(&prepared, &mut budget, true)?;
-    let mut referenced = |text: &str| -> Attempt<Vec<String>> {
-        Ok(tokens(text, &mut budget)?.into_iter().filter_map(|token| match token {
-            Token::Tag(tag) if section(tag).is_none() => tag.rsplit(':').next()
-                .filter(|name| prepared.names.iter().any(|field| field.as_str() == *name))
-                .map(str::to_owned),
-            _ => None,
-        }).collect())
-    };
-    let question_fields = referenced(&prepared.question)?;
-    let answer_fields = referenced(&prepared.answer)?.into_iter()
-        .filter(|name| !question_fields.contains(name))
-        .collect();
+    let mut answer_fields = Vec::new();
+    let (value, without_echo) = render_outputs(&prepared, &mut budget, true, Some(&mut answer_fields))?;
     Ok((value, without_echo.ok_or(())?, budget.used, answer_fields))
 }
 
@@ -332,6 +330,11 @@ fn replacement(tag:&str,map:&BTreeMap<String,String>,ordinal:u16,answer:bool,fro
     if key=="FrontSide" {return work.copy(front);}
     if key.is_empty() && tag.contains(':') {return Ok(String::new());}
     let Some(value)=map.get(key) else {warnings.add("unknown_field");return Ok(String::new());};
+    if let Some(fields)=warnings.fields.as_mut() {
+        // Token/input caps bound retained names; charge before any allocation.
+        work.charge(key.len()+1)?;
+        if !fields.contains(key) {fields.insert(key.to_owned());}
+    }
     let mut value=work.copy(value)?;
     // Type-in is a static preview: no answer input or comparison runtime.
     if tag.split(':').next()==Some("type") && tag.contains(':') {

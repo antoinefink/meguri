@@ -428,6 +428,55 @@ fn inferred_answers_do_not_treat_an_explicitly_repeated_question_as_the_answer()
 }
 
 #[test]
+fn inferred_answers_follow_active_substitutions_and_allow_explicit_override() {
+    let f = Fixture::new(1);
+    f.fields(1, "Pick Mars or Venus", "Venus", "");
+    let args = json!({
+        "template_name": "Forward", "checks": ["answer_visible_on_front"]
+    });
+    // The full answer includes an explanation, so this needs the Back fragment.
+    f.template("{{#Other}}{{Back}}{{/Other}}{{Front}}", "{{FrontSide}}<hr>{{Back}}<p>Explanation</p>");
+    let result = f.run("audit_cards", args.clone()).unwrap();
+    assert_eq!(result["matched_count"], 1);
+    assert_eq!(result["reliable_count"], 1);
+    assert_eq!(result["unreliable_count"], 0);
+
+    // An active, filtered Back on the question must still exclude that field.
+    f.template("{{^Other}}{{text:Back}}{{/Other}}{{Front}}", "{{FrontSide}}<hr>{{Back}}<p>Explanation</p>");
+    let result = f.run("audit_cards", args.clone()).unwrap();
+    assert_eq!(result["matched_count"], 0);
+    assert_eq!(result["reliable_count"], 1);
+    let mut explicit = args.clone();
+    explicit["answer_field"] = json!("Back");
+    assert_eq!(f.run("audit_cards", explicit).unwrap()["matched_count"], 1);
+
+    // Matching literal text cannot make an inactive Back a field fragment.
+    f.template("{{Front}}", "{{FrontSide}}<hr>{{#Other}}{{Back}}{{/Other}}<p>Venus Explanation</p>");
+    let result = f.run("audit_cards", args.clone()).unwrap();
+    assert_eq!(result["matched_count"], 0);
+    assert_eq!(result["reliable_count"], 1);
+
+    f.fields(1, "Pick Mars or Venus", "Venus", "Present");
+    for (question, answer, matched) in [
+        ("{{^Other}}{{Back}}{{/Other}}{{Front}}", "{{FrontSide}}<hr>{{Back}}<p>Explanation</p>", 1),
+        ("{{#Other}}{{Back}}{{/Other}}{{Front}}", "{{FrontSide}}<hr>{{Back}}<p>Explanation</p>", 0),
+        ("{{Front}}", "{{FrontSide}}<hr>{{^Other}}{{Back}}{{/Other}}<p>Venus Explanation</p>", 0),
+        ("{{Front}}", "{{FrontSide}}<hr>{{#Other}}{{Back}}{{/Other}}<p>Explanation</p>", 1),
+    ] {
+        f.template(question, answer);
+        let result = f.run("audit_cards", args.clone()).unwrap();
+        assert_eq!(result["matched_count"], matched, "{question} / {answer}");
+        assert_eq!(result["reliable_count"], 1);
+    }
+
+    f.template("{{Front}}{{type:Back}}", "{{FrontSide}}<hr>{{Back}}");
+    let result = f.run("audit_cards", args).unwrap();
+    assert_eq!(result["unreliable_count"], 1);
+    assert_eq!(result["matched_count"], 0);
+    assert_eq!(result["reason_counts"]["type_answer_static"], 1);
+}
+
+#[test]
 fn compact_notes_combine_literal_dates_order_projection_and_native_predicates() {
     let f = Fixture::new(4);
     f.fields(1, "Case<b>Preserved</b>", "Answer", "<script>unused()</script>");
