@@ -14,13 +14,15 @@ public nonisolated enum BrowseCommand: Hashable, Sendable {
     case delete
     /// N21.8's Note › Edit Note in Browse: the inspector's first field.
     case editNote
+    /// W17's Edit Template: the template editor on the row's card.
+    case editTemplate
 
     /// The commands that run now (U275) or open their sheet (U276, U277).
     /// Change Note Type opens a sheet U284 builds: until then it is in its
     /// places, disabled.
     public var built: Bool {
         switch self {
-        case .flag, .suspend, .unsuspend, .bury, .unbury, .delete, .editNoteType, .editNote: true
+        case .flag, .suspend, .unsuspend, .bury, .unbury, .delete, .editNoteType, .editNote, .editTemplate: true
         case .changeDeck, .addTags, .removeTags, .setDueDate, .forget, .findReplace, .findDuplicates: true
         case .changeNoteType: false
         }
@@ -104,8 +106,8 @@ public nonisolated struct BrowseCommandState: Equatable, Sendable {
         default: true
         }
         var enabled = command.built && available && shown && (rows > 0 || !command.needsSelection)
-        // Edit Note shows one row's note in the inspector (U273).
-        if command == .editNote, rows != 1 { enabled = false }
+        // Edit Note shows one row's note in the inspector (U273); Edit Template one row's card (W17).
+        if command == .editNote || command == .editTemplate, rows != 1 { enabled = false }
         // Edit Note Type… opens one note type: it waits until that one is known.
         if command == .editNoteType, notetypes?.count != 1 { enabled = false }
         let count: UInt64? = switch command {
@@ -180,7 +182,7 @@ public nonisolated enum BrowseStepNames {
         case .changeNoteType: "Change Note Type"
         case .findReplace: "Find and Replace"
         case .editNote: "Edit Note"
-        case .editNoteType, .findDuplicates: nil
+        case .editNoteType, .findDuplicates, .editTemplate: nil
         }
     }
 }
@@ -230,6 +232,12 @@ public final class BrowseCommands {
     @ObservationIgnored public var openNoteType: @MainActor (Int64) -> Void = { _ in }
     /// Edit Note: the inspector shows and its first field takes the focus (U273).
     @ObservationIgnored var editNote: @MainActor () -> Void = {}
+    /// Edit Template opens the template editor on a card (W17; set by the shell).
+    @ObservationIgnored public var openTemplate: @MainActor (TemplateEditorFlow.Target) -> Void = { _ in }
+    /// The card the inspector shows for a note and the side it shows, when
+    /// it shows that note (Notes mode names no card: Edit Template takes the
+    /// inspector's, and its side).
+    @ObservationIgnored var inspectorCard: @MainActor (Int64) -> (card: Int64?, side: CardRenderSide)? = { _ in nil }
     /// The collection is ready for writes.
     @ObservationIgnored public var ready: @MainActor () -> Bool = { true }
     /// U277: what Find and Replace remembers on the device (F2), and its write.
@@ -408,7 +416,7 @@ public final class BrowseCommands {
     private func run(_ command: BrowseCommand, menu: BrowseTarget?) {
         let state = menu.map { state(command, on: $0) } ?? state(command)
         guard state.enabled else { return }
-        if command != .editNote, command != .editNoteType, unsavedEdit(), let saveFirst {
+        if command != .editNote, command != .editNoteType, command != .editTemplate, unsavedEdit(), let saveFirst {
             // The rows as they are now: a list that moves on during the save
             // makes the core refuse them (K1); a failed save runs nothing.
             let target = menu ?? results.target()
@@ -419,6 +427,23 @@ public final class BrowseCommands {
             return
         }
         runNow(command, menu: menu)
+    }
+
+    /// W17: the template editor on the one row's card (in Notes mode, the
+    /// card the inspector shows for it, else the note's first).
+    private func editTemplate(menu: BrowseTarget?) {
+        guard let target = menu ?? results.target(), target.rows == 1, let first = target.ranges.first?.lowerBound,
+              let list = results.list, list.handle == target.handle, list.revision == target.revision else { return }
+        let index = Int(first), generation = generation
+        Task { [weak self] in
+            guard let self, let ids = await results.rowIDs(at: index), self.generation == generation,
+                  let list = results.list, list.handle == target.handle, list.revision == target.revision else { return }
+            let shown = inspectorCard(ids.note)
+            let card = ids.card ?? shown?.card
+            // The inspector's side when it shows this card; otherwise the question.
+            let side: CardRenderSide = shown.map { $0.card == card ? $0.side : .question } ?? .question
+            openTemplate(TemplateEditorFlow.Target(note: ids.note, card: card, side: side))
+        }
     }
 
     private func runNow(_ command: BrowseCommand, menu: BrowseTarget?) {
@@ -436,6 +461,8 @@ public final class BrowseCommands {
             if let id = facts?.notetypes?.first { openNoteType(id) }
         case .editNote:
             editNote()
+        case .editTemplate:
+            editTemplate(menu: menu)
         case .changeDeck, .addTags, .removeTags, .setDueDate, .forget:
             guard let kind = BrowseSheetKind(command), let target = menu ?? results.target() else { return }
             openSheet(kind, on: target)

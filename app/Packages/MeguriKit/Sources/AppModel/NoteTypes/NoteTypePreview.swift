@@ -194,6 +194,10 @@ public final class NoteTypePreview {
     @ObservationIgnored var present: (@MainActor (CardPayload) async throws -> Bool)?
     /// The note a way in asked for (W14: the note Note Types was opened from).
     @ObservationIgnored public var preferredNote: [Int64: Int64] = [:]
+    /// The cloze number a way in asked for (W17: the cloze card Edit Template was opened from).
+    @ObservationIgnored private var preferredCloze: [Int64: UInt32] = [:]
+    /// The panes showing the page: the Cards tab's and Edit Template's (W17).
+    @ObservationIgnored private var hosts = 0
     /// How long a render waits after the last edit (W9's pause).
     @ObservationIgnored var typingDelay: Duration = .milliseconds(300)
 
@@ -252,6 +256,31 @@ public final class NoteTypePreview {
         notesTask = nil
         shownKey = nil
         refresh()
+    }
+
+    /// A way in names the note to show (W14, W17), and for a cloze card its
+    /// number; the preview moves to it if the type's notes are already listed.
+    public func prefer(note: Int64, of notetype: Int64, clozeNumber: UInt32? = nil) {
+        preferredNote[notetype] = note
+        if let clozeNumber { preferredCloze[notetype] = clozeNumber } else { preferredCloze[notetype] = nil }
+        guard notesOf == notetype else { return }
+        if let clozeNumber { self.clozeNumber = clozeNumber }
+        keptNote = nil
+        noteIndex = notes.flatMap { $0.firstIndex(of: note) }
+        shownKey = nil
+        refresh()
+    }
+
+    /// A pane showing the page appeared or went: the preview reads and
+    /// renders while at least one shows.
+    public func hostAppeared() {
+        hosts += 1
+        visible = true
+    }
+
+    public func hostDisappeared() {
+        hosts = max(0, hosts - 1)
+        visible = hosts > 0
     }
 
     // MARK: The note menu (W9)
@@ -361,7 +390,7 @@ public final class NoteTypePreview {
             notes = nil
             noteIndex = nil
             keptNote = nil
-            clozeNumber = 1
+            clozeNumber = preferredCloze.removeValue(forKey: notetype) ?? 1
             shownKey = nil
             notesGeneration &+= 1
         }
@@ -429,6 +458,7 @@ public final class NoteTypePreview {
         clozeNumber = 1
         fillEmptyChoice = [:]
         preferredNote = [:]
+        preferredCloze = [:]
     }
 
     /// The pair, made and loaded once; callers meanwhile wait for the same load.

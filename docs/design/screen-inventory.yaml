@@ -498,8 +498,10 @@ screens:
       card types list with counts and issue dots over the Fields list; the code editor with
       Front, Back and Styling, colouring, completion and the Insert menu; live issues with
       one-click fixes and the count of notes with no card; the Card Text row above the CSS when
-      the CSS has one plain .card rule. Read-only code with the preview on iPhone and the folded
-      Duo (W13). Identifiers noteTypes.templates.*.
+      the CSS has one plain .card rule; Format before Insert. Edit Template (W17, N34): the same
+      editor and preview opened from a card, in a window of its own on the Mac and a cover on
+      iPhone and iPad, the card above the code on iPhone with a key row over the keyboard.
+      Identifiers noteTypes.templates.*, noteTypes.templateEditor.*.
   - id: noteTypes.fields
     title: Fields
     units: [U267, U281, U286]

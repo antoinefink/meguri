@@ -12,6 +12,23 @@ struct NoteTypeCardsTab: View {
     let id: Int64
 
     var body: some View {
+        // W17: while Edit Template shows, it alone edits the templates: a
+        // second editor here would also take its Insert, Format and fixes.
+        if model.templateEditorShown {
+            ContentUnavailableView {
+                Label { Text("noteTypes.cards.inTemplateEditor.title", bundle: .module) } icon: {
+                    Image(systemName: "chevron.left.forwardslash.chevron.right")
+                }
+            } description: {
+                Text("noteTypes.cards.inTemplateEditor.message", bundle: .module)
+            }
+            .accessibilityIdentifier("noteTypes.cards.inTemplateEditor")
+        } else {
+            columns
+        }
+    }
+
+    @ViewBuilder private var columns: some View {
         #if os(macOS)
         // N22.3: the lists belong to the editor's side of the window, on the
         // same background as its bar and issues, not a second sidebar; only
@@ -20,7 +37,9 @@ struct NoteTypeCardsTab: View {
         // narrow for a usable editor beside it, and its toolbar toggle is kept
         // on the device.
         GeometryReader { geometry in
+            // W17: while Edit Template's window shows, it holds the preview.
             let shows = NoteTypePreviewLayout.macShows(requested: model.preview.requested, width: geometry.size.width)
+                && !model.templateEditorShown
             HSplitView {
                 NoteTypeCardsListColumn(model: model, id: id)
                     .frame(minWidth: Self.columnMinimum, idealWidth: Self.columnIdeal, maxWidth: Self.columnMaximum)
@@ -46,7 +65,7 @@ struct NoteTypeCardsTab: View {
             // The navigation bar's edge, across both columns.
             Divider()
             HStack(spacing: .zero) {
-                if model.preview.requested {
+                if model.preview.requested && !model.templateEditorShown {
                     NoteTypeTemplateEditorColumn(model: model, id: id, cardTypeMenu: true)
                         .frame(maxWidth: .infinity)
                     Divider()
@@ -534,6 +553,7 @@ struct NoteTypeTemplateEditorColumn: View {
             }
             #endif
             Spacer(minLength: Spacing.xSmall)
+            formatButton
             insertMenu
         }
         .padding(.vertical, Spacing.xxSmall)
@@ -601,6 +621,37 @@ struct NoteTypeTemplateEditorColumn: View {
         .fixedSize()
         .disabled(!model.editable(id) || card.flatMap { draft?.cardRow($0)?.deleted } == true)
         .accessibilityIdentifier("noteTypes.cards.insert")
+    }
+
+    /// W17's Format: the shown part's code laid out again, one tag or rule
+    /// per line, as one change of the editor's own undo. It formats only when
+    /// pressed (never while typing); code already laid out so is left as it is.
+    private var formatButton: some View {
+        Button { format() } label: {
+            Label { Text("noteTypes.editor.format", bundle: .module) } icon: { Image(systemName: "text.alignleft") }
+                .labelStyle(.iconOnly)
+                #if os(iOS)
+                .frame(minWidth: ControlMetrics.minimumTarget, minHeight: ControlMetrics.minimumTarget)
+                .contentShape(Rectangle())
+                #endif
+        }
+        .buttonStyle(.borderless)
+        .disabled(!canFormat)
+        .help(Text("noteTypes.editor.format.help", bundle: .module))
+        .accessibilityIdentifier("noteTypes.cards.format")
+    }
+
+    /// The shown part has code that can be edited.
+    private var canFormat: Bool {
+        guard let card, model.editable(id), draft?.cardRow(card)?.deleted != true, let text = draft?.text(card, part) else { return false }
+        return !text.isEmpty
+    }
+
+    private func format() {
+        guard canFormat, let card, let text = draft?.text(card, part) else { return }
+        let result = part == .styling ? NoteTypeTemplateFormatter.css(text) : NoteTypeTemplateFormatter.html(text)
+        guard result != text else { return }
+        model.request(id, card: card, part: part, .replaceAll(result))
     }
 
     @ViewBuilder private var editor: some View {

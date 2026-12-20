@@ -64,6 +64,8 @@ public final class BrowseCardWindow {
     @ObservationIgnored public var showBrowse: @MainActor () -> Void = {}
     /// Opens the workspace window when it was closed (set by the Mac shell).
     @ObservationIgnored public var openWorkspace: @MainActor () -> Void = {}
+    /// Edit Template opens the template editor on a card (W17; set by the shell).
+    @ObservationIgnored public var openTemplate: @MainActor (TemplateEditorFlow.Target) -> Void = { _ in }
     /// The main window takes Browse commands now: no review, no sheet (set
     /// by the shell, as the menu bar's Browse items check).
     @ObservationIgnored public var actionsAvailable: @MainActor () -> Bool = { true }
@@ -104,6 +106,15 @@ public final class BrowseCardWindow {
     /// Space in the table: opens the window, or closes it when it is open.
     public func toggle() {
         if isOpen { close() } else { open() }
+    }
+
+    /// Edit Template (W17): the window's card has a template to open.
+    public var canEditTemplate: Bool { isOpen && shown != nil && !showsUnavailable }
+
+    /// Edit Template: the template editor on the card shown, on the side it shows.
+    public func editTemplate() {
+        guard canEditTemplate, let shown else { return }
+        openTemplate(TemplateEditorFlow.Target(note: shown.note, card: shown.card, side: preview.side))
     }
 
     /// Try Again retries the requested card, even before the inspector names it.

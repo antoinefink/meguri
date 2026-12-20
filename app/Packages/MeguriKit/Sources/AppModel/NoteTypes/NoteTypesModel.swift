@@ -111,6 +111,18 @@ public final class NoteTypesModel {
     /// Mac: the Fields tab's inspector shows (N22.2). While it does, Revert,
     /// Save and its toggle sit in the toolbar above it, at the window's end.
     public var inspectorShown = true
+    /// Edit Template's window or cover shows (W17): it holds the preview, so
+    /// the Cards tab's own preview column steps aside meanwhile.
+    public var templateEditorShown = false {
+        didSet {
+            guard templateEditorShown != oldValue else { return }
+            preview.subjectChanged()
+            if templateEditorShown, let id = selection, records[id] != nil { refreshIssues(id, immediately: true) }
+        }
+    }
+    /// Raised each time a save ends, whatever its outcome (saved, asked,
+    /// refused, cancelled): a change that a frame cannot coalesce away.
+    public private(set) var saveEnded: UInt64 = 0
     public private(set) var records: [Int64: NotetypeRecord] = [:]
     public private(set) var recordFailed: Set<Int64> = []
     public private(set) var typeCounts: [Int64: NotetypeRemovalCounts] = [:]
@@ -826,9 +838,13 @@ public final class NoteTypesModel {
         }
         guard !draft.isCloze else { blankReads[id] = nil; return }
         // W8 reads every note of the type: only for the Cards tab, which shows it.
-        guard tab == .cards, selection == id else { return }
         let key = structure.templates.map(\.front) + ["\u{0}"] + structure.fields.map { "\($0.origin.map(String.init) ?? "+")\u{1}\($0.name)" }
             + ["\u{0}"] + cards.map(String.init)
+        guard tab == .cards || templateEditorShown, selection == id else {
+            // Not read now: a later look (another tab, Edit Template) reads it again.
+            if key != blankKeys[id] { blankKeys[id] = nil }
+            return
+        }
         guard key != blankKeys[id] else { return }
         blankKeys[id] = key
         blankTasks[id]?.cancel()
@@ -839,7 +855,7 @@ public final class NoteTypesModel {
             if delay > .zero { try? await Task.sleep(for: delay) }
             guard !Task.isCancelled else { return }
             // Left the Cards tab or this note type while it waited: the next look reads it.
-            guard tab == .cards, selection == id else {
+            guard tab == .cards || templateEditorShown, selection == id else {
                 if blankOwners[id] == generation { blankKeys[id] = nil }
                 return
             }
@@ -853,9 +869,26 @@ public final class NoteTypesModel {
     /// What the preview shows (W9): the selected note type's draft and its
     /// shown card type, on the Cards tab; nil for a crossed-out card type.
     func previewSubject() -> NoteTypePreview.Subject? {
-        guard tab == .cards, let id = selection, let draft = draft(id), let row = shownCard(id),
+        // W17: Edit Template shows the card on whichever tab the section has.
+        guard tab == .cards || templateEditorShown, let id = selection, let draft = draft(id), let row = shownCard(id),
               let position = draft.keptCardRows.firstIndex(where: { $0.id == row }) else { return nil }
         return NoteTypePreview.Subject(notetype: id, draft: draft.structureDraft(), position: position, cloze: draft.isCloze)
+    }
+
+    // MARK: Edit Template (W17)
+
+    /// Edit Template opens on a card: its note type on the Cards tab, the
+    /// card type's row, the part for the side the card showed, and that note
+    /// (and, for a cloze card, its number) in the preview.
+    public func focusTemplate(_ id: Int64, row: Int, side: CardRenderSide, note: Int64?, clozeNumber: UInt32? = nil) {
+        appear()
+        if let note { preview.prefer(note: note, of: id, clozeNumber: clozeNumber) }
+        selectedCard[id] = row
+        cardPart = side == .answer ? .back : .front
+        preview.side = side
+        tab = .cards
+        selection = id
+        preview.subjectChanged()
     }
 
     // MARK: The editor's own undo (W13)
@@ -963,7 +996,7 @@ public final class NoteTypesModel {
         let epoch = epoch
         saveRunning = true
         saveTask = Task {
-            defer { saveRunning = false }
+            defer { saveRunning = false; saveEnded &+= 1 }
             // Typed text that is not committed yet goes into the draft first; a refused name stops Save.
             committingForSave = true
             var accepted = true
@@ -1028,7 +1061,7 @@ public final class NoteTypesModel {
         confirming = true
         let epoch = epoch
         saveTask = Task {
-            defer { if self.epoch == epoch { confirming = false } }
+            defer { if self.epoch == epoch { confirming = false }; saveEnded &+= 1 }
             let read: Result<NotetypeDraftSummary, any Error>
             do { read = .success(try await backend.summary(draft.structureDraft())) } catch { read = .failure(error) }
             // The collection went while this read ran: nothing of it is submitted.
@@ -1054,11 +1087,13 @@ public final class NoteTypesModel {
     public func cancelQuestion() {
         guard question != nil || deletionQuestion != nil, !confirming else { return }
         closeQuestion()
+        saveEnded &+= 1
     }
 
     /// The sheet left the screen without Cancel (another sheet replaced it).
     public func questionClosed() {
         guard !confirming else { return }
+        if question != nil { saveEnded &+= 1 }
         question = nil
         deletionQuestion = nil
         reachabilityToken &+= 1
@@ -1528,6 +1563,7 @@ public final class NoteTypesModel {
         issueTasks = [:]; blankTasks = [:]; blankKeys = [:]; cardCountsBase = [:]
         selectedCard = [:]; renamingCard = nil; templateCardCounts = [:]; issueReads = [:]; blankReads = [:]; editorRequest = nil
         flipRefused = false
+        templateEditorShown = false
         if question != nil || deletionQuestion != nil { closeQuestion() }
         phase = .idle; items = []; selection = nil; records = [:]; recordFailed = []; typeCounts = [:]; fieldCounts = [:]
         drafts = [:]; rereading = [:]; revisions = [:]; summaries = [:]; references = [:]; changedElsewhere = []; stale = []; selectedField = [:]

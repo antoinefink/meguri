@@ -167,6 +167,8 @@ struct RootView: View {
             #if os(macOS)
             AppDelegate.openMainWindow = { [openWindow] in openWindow(id: WindowMetrics.mainWindowID) }
             collection?.browse.cardWindow.openWorkspace = { [openWindow] in openWindow(id: WindowMetrics.mainWindowID) }
+            // W17: Edit Template's own window, opened or brought forward on each request.
+            collection?.templateEditor.present = { [openWindow] in openWindow(id: TemplateEditorWindow.id) }
             // A Deck Preview's import sheet or file picker moving to the main window (D6, D7).
             collection?.deckPreviews.openMainWindow = { [openWindow] in openWindow(id: WindowMetrics.mainWindowID) }
             collection?.deckPreviews.openPreviewWindow = { [openWindow] id in
