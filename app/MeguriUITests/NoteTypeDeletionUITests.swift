@@ -131,8 +131,10 @@ final class NoteTypeDeletionUITests: XCTestCase {
         guard build.hasHooks, bundle.hasSuffix(".dev") else { throw XCTSkip("Synthetic recipe needs a development hook build") }
         let app = XCUIApplication()
         // The literal recipe path lets MG discover, generate and stage it in the VM.
+        // Fresh Off state isolates provider settings and backups at the same frozen clock.
         app.launchArguments = MeguriLaunch(
             fixture: build.repositoryRoot.appending(path: "build/fixtures/recipes/typical-1"),
+            fixtureRunID: UUID(),
             now: "2030-01-15T10:00:00+01:00", timeZone: "Europe/Paris", locale: "en_US",
             animations: false, appearance: "light").arguments
         app.launch()
