@@ -442,7 +442,7 @@ fn read_inputs_reject_wrong_types_duplicates_nulls_unknowns_and_overflow_before_
         json!({"card_ids":["9223372036854775808"]}),json!({"card_ids":["1"],"account":"other"}),json!({"card_ids":null})] {
         assert_eq!(call(&f,"get_cards",args).unwrap_err().code,"invalid_input");
     }
-    for args in [json!({"include_descendants":true}),json!({"limit":1.0}),json!({"flag":"1"}),json!({"due_min":9,"due_max":1}),json!({"limit":51}),json!({"query":null})] {
+    for args in [json!({"include_descendants":true}),json!({"limit":1.0}),json!({"flag":"1"}),json!({"due_min":9,"due_max":1}),json!({"limit":if cfg!(meguri_native_server) {1001} else {51}}),json!({"query":null})] {
         assert_eq!(call(&f,"search_cards",args).unwrap_err().code,"invalid_input");
     }
     for raw in [br#"{"card_ids":["1"],"card_ids":["2"]}"#.as_slice(),br#"{"notes":[{"fields":{"Front":"a","Front":"b"}}]}"#] {
@@ -729,7 +729,7 @@ fn integrity_reads_use_the_registry_strict_inputs_and_live_final_authority() {
         "fields":["Front","Back"],"sort_field":0,
         "templates":[{"name":"Generated card","front":"{{Front}}","back":"{{Back}}"}]}});
     let names=Backend::read_descriptors().into_iter().map(|(name,_,_)|name).collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(names.len(),if cfg!(meguri_native_server) {24}else{21});
+    assert_eq!(names.len(),if cfg!(meguri_native_server) {25}else{21});
     for name in ["check_collection","validate_note_type"] {assert!(names.contains(name));}
     for (name,args) in [("check_collection",json!({"limit":null})),("check_collection",json!({"limit":1.0})),
         ("check_collection",json!({"account":"other"})),("validate_note_type",json!({"draft":null}))] {

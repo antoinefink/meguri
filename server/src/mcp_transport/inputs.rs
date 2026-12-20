@@ -139,6 +139,8 @@ pub enum ToolCall {
     EditNote(EditNote),
     PrepareMediaUpload,
     DownloadCollection,
+    #[cfg(meguri_native_server)]
+    DownloadNotes(Value),
 }
 impl ToolCall {
     pub(super) fn busy_access(&self)->Access {
@@ -152,6 +154,8 @@ impl ToolCall {
         match self {
             #[cfg(meguri_native_server)]
             Self::Management { .. } => Access::Manage,
+            #[cfg(meguri_native_server)]
+            Self::DownloadNotes(_) => Access::Read,
             Self::Read { .. } | Self::DownloadCollection | Self::SearchNotes(_) | Self::ListDecksAndNoteTypes(_) => Access::Read,
             Self::CreateNote(_) | Self::EditNote(_) | Self::PrepareMediaUpload => Access::Write,
         }
@@ -186,6 +190,11 @@ pub fn parse(name: &str, arguments: Map<String, Value>) -> Result<ToolCall, Vali
     if crate::collection::mcp::management::known(name) {
         crate::collection::mcp::management::validate(name,&value).map_err(|_|V::Arguments)?;
         return Ok(ToolCall::Management {name:name.into(),arguments:value});
+    }
+    #[cfg(meguri_native_server)]
+    if name == "search_notes" && crate::collection::mcp::bulk::compact_notes(&value) {
+        crate::collection::mcp::Backend::validate_read(name, &value).map_err(|_| V::Arguments)?;
+        return Ok(ToolCall::Read { name: name.into(), arguments: value });
     }
     let call = match name {
         "search_notes" => {
@@ -233,6 +242,11 @@ pub fn parse(name: &str, arguments: Map<String, Value>) -> Result<ToolCall, Vali
             validate_attachments(&v.files,&v.file_fields,&v.uploads)?;
             ToolCall::EditNote(v)
         }
+        #[cfg(meguri_native_server)]
+        "download_notes" => {
+            crate::collection::mcp::bulk::validate_download(&value).map_err(|_|V::Arguments)?;
+            ToolCall::DownloadNotes(value)
+        },
         "download_collection" if value.as_object().is_some_and(|v|v.is_empty()) => ToolCall::DownloadCollection,
         "prepare_media_upload" if value.as_object().is_some_and(|v|v.is_empty()) => ToolCall::PrepareMediaUpload,
         _ if crate::collection::mcp::Backend::read_descriptors().iter().any(|(n,_,_)|*n==name) => {

@@ -220,7 +220,7 @@ impl Backend {
         Ok(json!({"groups":out,"next_cursor":if more {Some(self.name_page_token(ctx,"find_duplicates",&shape,last.as_deref().ok_or_else(unsupported)?)?)}else{None}}))
     }
 }
-fn simple_fold(text:&str)->Result<String> {
+pub(super) fn simple_fold(text:&str)->Result<String> {
     use regex_syntax::hir::{ClassUnicode,ClassUnicodeRange};
     text.chars().map(|c|{
         // ASCII's simple-fold representative is its uppercase code point,

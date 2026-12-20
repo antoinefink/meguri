@@ -300,6 +300,8 @@ async fn execute<A: Clone + Send + Sync + 'static>(
     use wire::Operation;
     let server_info = json!({"name":"Meguri", "version":env!("CARGO_PKG_VERSION")});
     let modern = context.dispatch.modern;
+    #[cfg(meguri_native_server)]
+    let initialize=matches!(&context.dispatch.operation,Operation::Discover|Operation::Initialize);
     let cache_hints = matches!(&context.dispatch.operation, Operation::Discover | Operation::List | Operation::Resources | Operation::ResourceTemplates | Operation::ReadResource);
     let mut outcome = Outcome::Success;
     let mut detail = None;
@@ -318,10 +320,24 @@ async fn execute<A: Clone + Send + Sync + 'static>(
         Operation::Call { name, call } => {
             let render = |value, error| apps::tool_result(&name, value, error);
             let access = call.busy_access();
+            #[cfg(meguri_native_server)]
+            let legacy_page=matches!(&call,ToolCall::SearchNotes(input) if input.note_id.is_none());
             match state.backend.dispatch(context.authority, call).await {
-                Ok(output) if output.bounded() => match json::encode(&output, MAX_RESULT_BYTES) {
+                Ok(output) if output.bounded() => {
+                    match json::encode(&output, MAX_RESULT_BYTES) {
                     Ok(bytes) => {
-                        let mut result = render(serde_json::from_slice(&bytes).expect("encoded tool output"), false);
+                        #[allow(unused_mut)]
+                        let mut value: Value = serde_json::from_slice(&bytes).expect("encoded tool output");
+                        #[cfg(meguri_native_server)]
+                        if (legacy_page || name == "export_notes"
+                            || (name == "search_cards" && value.get("matching_count").is_none()))
+                            && value["next_cursor"].is_string()
+                            && value.get("bulk_guidance").is_none()
+                            && bytes.len() + crate::collection::mcp::bulk::GUIDANCE.len() + 64 <= MAX_RESULT_BYTES
+                        {
+                            value["bulk_guidance"] = json!(crate::collection::mcp::bulk::GUIDANCE);
+                        }
+                        let mut result = render(value, false);
                         if apps::preview_tool(&name) {
                             if let Some(media) = output.into_preview_media().filter(|v|v.as_object().is_some_and(|m|!m.is_empty())) {
                                 result["_meta"]["previewMedia"] = media;
@@ -333,6 +349,7 @@ async fn execute<A: Clone + Send + Sync + 'static>(
                         outcome = Outcome::ToolError(ToolFailure::ResultTooLarge);
                         render(ToolFailure::ResultTooLarge.value(), true)
                     },
+                    }
                 },
                 Ok(_) => {
                     outcome = Outcome::ToolError(ToolFailure::ResultTooLarge);
@@ -353,6 +370,8 @@ async fn execute<A: Clone + Send + Sync + 'static>(
             }
         }
     };
+    #[cfg(meguri_native_server)]
+    if initialize {result["instructions"]=json!(crate::collection::mcp::bulk::GUIDANCE);}
     if modern {
         result["resultType"] = json!("complete");
         result["_meta"][wire::VERSION] = json!(SUPPORTED_REVISIONS[0]);

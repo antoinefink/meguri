@@ -85,7 +85,7 @@ fn native_transaction_budget_expands_only_the_named_collection_reads() {
     c.execute("VACUUM main INTO ?1",[file.path().to_str().unwrap()]).unwrap();drop(c);
     let backend=backend();let access=ReadAccess::new();
     for name in ["get_review_history","get_card_history","get_collection_stats","get_study_activity",
-        "get_due_forecast","search_cards","search_cards_advanced","count_cards","simulate_workload",
+        "get_due_forecast","search_cards","search_cards","count_cards","simulate_workload",
         "check_collection","find_duplicates","get_sync_status","get_cards","list_decks_and_note_types"] {
         // Recursive generation exceeds the ordinary 2M-instruction allowance
         // without relying on machine speed or a wall-clock timeout.

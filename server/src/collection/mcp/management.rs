@@ -40,7 +40,7 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     let mut routes = std::collections::BTreeMap::new();
     // Registry collisions are a source integration error; never choose one.
     let mut names = BTreeSet::from([
-        "search_notes", "list_decks_and_note_types", "create_note", "edit_note",
+        "download_notes", "list_decks_and_note_types", "create_note", "edit_note",
         "download_collection", "prepare_media_upload",
     ]);
     reserve_names(&mut names, &Backend::read_descriptors());

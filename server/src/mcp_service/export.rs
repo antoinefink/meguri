@@ -5,7 +5,7 @@ use crate::{accounts, collection::schema,
     limits::TempReservation, storage::collection::Generation};
 use axum::{body::{Body, Bytes}, response::Response};
 use http_body::{Body as HttpBody, Frame};
-use std::{collections::BTreeMap, future::Future, io::{self, Read}, pin::Pin, sync::Mutex,
+use std::{collections::BTreeMap, future::Future, io::{self, Read, Seek, SeekFrom}, pin::Pin, sync::Mutex,
     task::{Context as TaskContext, Poll}};
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
 
@@ -15,7 +15,18 @@ fn key(token: &str) -> Result<[u8; 32]> {
     Ok(crypto::digest(token.as_bytes()))
 }
 #[derive(Clone)]
-struct Ticket { authority: oauth::Authority, expires: i64 }
+struct Ticket { authority: oauth::Authority, expires: i64, kind: ExportKind }
+#[derive(Clone)]
+enum ExportKind { Collection, Notes { arguments:serde_json::Value, revision:String } }
+impl ExportKind {
+    fn headers(&self)->(&'static str,&'static str) {
+        match self {
+            Self::Collection=>("application/vnd.sqlite3","attachment; filename=\"collection.anki2\""),
+            Self::Notes {arguments,..} if arguments["format"]=="csv"=>("text/csv; charset=utf-8","attachment; filename=\"notes.csv\""),
+            Self::Notes {..}=>("application/x-ndjson","attachment; filename=\"notes.jsonl\""),
+        }
+    }
+}
 pub(crate) struct Exports {
     tickets: Mutex<BTreeMap<[u8; 32], Arc<Ticket>>>,
     pub(super) capacity: Arc<Semaphore>,
@@ -42,11 +53,27 @@ impl Exports {
 }
 impl McpService {
     pub(crate) async fn download_collection(&self, original: oauth::Authority) -> Result<(String, String, i64)> {
+        let (url,token,expires,_)=self.prepare_export(original,None).await?;
+        Ok((url,token,expires))
+    }
+    pub(crate) async fn download_notes(&self,original:oauth::Authority,arguments:serde_json::Value)->Result<(String,String,i64,String)> {
+        mcp::bulk::validate_download(&arguments)?;
+        let (url,token,expires,revision)=self.prepare_export(original,Some(arguments)).await?;
+        Ok((url,token,expires,revision.ok_or(Error::new("storage_unavailable"))?))
+    }
+    async fn prepare_export(&self,original:oauth::Authority,arguments:Option<serde_json::Value>)->Result<(String,String,i64,Option<String>)> {
         let token = crypto::random_token()?;
         let key = key(&token)?;
         let expires = (accounts::now() + 600).min(original.access_expires_at());
         let store = self.service.mcp_exports.clone();
-        self.execute(original, false, move |_, _, a| {
+        let revision=self.execute(original, false, move |backend, path, a| {
+            let revision=if arguments.is_some() {
+                Some(backend.transaction(path,a,false,|c| {
+                    backend.validate_projected_download(c,arguments.as_ref().ok_or(Error::new("invalid_input"))?)?;
+                    mcp::management::expected_revision(backend,c,mcp::Authority::context(a))
+                })?)
+            }else{None};
+            let kind=match arguments {Some(arguments)=>ExportKind::Notes {arguments,revision:revision.clone().ok_or(Error::new("storage_unavailable"))?},None=>ExportKind::Collection};
             a.check()?;
             let mut tickets = store.tickets.lock().map_err(|_| Error::new("storage_unavailable"))?;
             tickets.retain(|_, t| t.expires > accounts::now());
@@ -54,10 +81,10 @@ impl McpService {
                 return Err(mcp::busy());
             }
             if tickets.contains_key(&key) { return Err(Error::new("storage_unavailable")); }
-            tickets.insert(key, Arc::new(Ticket { authority: a.original.clone(), expires }));
-            Ok(())
+            tickets.insert(key, Arc::new(Ticket { authority: a.original.clone(), expires, kind }));
+            Ok(revision)
         }).await?;
-        Ok((format!("{}/api/mcp/collection-download", self.service.config.origin()), token, expires))
+        Ok((format!("{}/api/mcp/collection-download", self.service.config.origin()), token, expires, revision))
     }
 }
 // These fields drop in order: close SQLite before releasing its independent pin.
@@ -67,6 +94,7 @@ struct Source { connection: rusqlite::Connection, _pin: ReadPin, path: PathBuf, 
 struct Snapshot {
     file: std::fs::File,
     bytes: u64,
+    kind: ExportKind,
     _stage: Generation,
     _reservations: Vec<TempReservation>,
     _capacity: OwnedSemaphorePermit,
@@ -82,7 +110,8 @@ impl Service {
         // execute holds the one publication guard. Establish a real SQLite read
         // transaction here, then return a separate pin without retaining it.
         let budget = self.temp.clone();
-        let (source, snapshot) = bridge.execute(ticket.authority.clone(), false, move |_, path, a| {
+
+        let (source, snapshot, context) = bridge.execute(ticket.authority.clone(), false, move |backend, path, a| {
             if first_ticket.expires <= accounts::now() { return Err(invalid()); }
             let capacity = capacity.try_acquire_owned().map_err(|_| mcp::busy())?;
             let pin = a.held.root.pin_collection(path)?;
@@ -91,27 +120,41 @@ impl Service {
             c.query_row("SELECT count(*) FROM sqlite_schema", [], |r| r.get::<_, i64>(0))?;
             let pages: i64 = c.pragma_query_value(None, "page_count", |r| r.get(0))?;
             let page_size: i64 = c.pragma_query_value(None, "page_size", |r| r.get(0))?;
-            let bytes = schema::snapshot_reservation_bytes(pages, page_size).ok_or(Error::new("storage_unavailable"))?;
+            let bytes = match &first_ticket.kind {
+                ExportKind::Collection=>schema::snapshot_reservation_bytes(pages, page_size).ok_or(Error::new("storage_unavailable"))?,
+                ExportKind::Notes {revision,..}=> {
+                    if mcp::management::expected_revision(backend,&c,mcp::Authority::context(a))?!=*revision {return Err(Error::new("conflict"));}
+                    mcp::bulk::FILE_BYTES as u64
+                }
+            };
             let metadata = budget.reserve(4096)?;
             let reservation = budget.reserve(bytes)?;
             // Create only under the original account guard. Reset cannot make
             // this preparation create directories in a replacement account tree.
             let root = a.held.root.clone();
             let stage = root.stage_collection(a.original.account_id())?;
-            let snapshot = Snapshot { file: stage.writer()?, bytes: 0, _stage: stage,
+            let snapshot = Snapshot { file: stage.writer()?, bytes: 0, kind:first_ticket.kind.clone(), _stage: stage,
                 _reservations: vec![metadata, reservation], _capacity: capacity, _root: root.clone() };
-            Ok((Source { connection: c, _pin: pin, path: path.to_owned(), _root: root }, snapshot))
+            Ok((Source { connection: c, _pin: pin, path: path.to_owned(), _root: root }, snapshot, mcp::Authority::context(a).clone()))
         }).await?;
         self.pause("collection_export_pinned").await;
         let path = source.path.clone();
+        let backend=bridge.backend.clone();
         // Only the expensive backup runs off the guard and metadata slot. All
         // resources enter this owned worker before cancellation can detach it.
         let snapshot = tokio::task::spawn_blocking(move || -> Result<Snapshot> {
             let mut snapshot = snapshot;
-            let result = schema::snapshot(&source.connection, &snapshot._stage.path);
+            let mut source = source;
+            let result = match &snapshot.kind {
+                ExportKind::Collection=>schema::snapshot(&source.connection, &snapshot._stage.path),
+                ExportKind::Notes {arguments,..}=> {
+                    generate_notes(&backend,&mut source.connection,&context,arguments,&mut snapshot.file)
+                }
+            };
             drop(source);
             result?;
             snapshot.bytes = snapshot.file.metadata()?.len();
+            snapshot.file.seek(SeekFrom::Start(0))?;
             Ok(snapshot)
         }).await.map_err(|_| Error::new("storage_unavailable"))??;
         self.pause("collection_export_ready").await;
@@ -129,6 +172,50 @@ impl Service {
         Ok(stream(snapshot))
     }
 }
+fn generate_notes(
+    backend: &Backend,
+    c: &mut rusqlite::Connection,
+    context: &Context,
+    arguments: &serde_json::Value,
+    file: &mut std::fs::File,
+) -> Result<()> {
+    use std::{io::Write, sync::atomic::{AtomicBool, AtomicU32, Ordering}};
+
+    let interrupted = Arc::new(AtomicBool::new(false));
+    let stopped = interrupted.clone();
+    let ticks = AtomicU32::new(300_000);
+    let start = std::time::Instant::now();
+    c.progress_handler(1000, Some(move || {
+        let stop = stopped.load(Ordering::Relaxed)
+            || ticks.fetch_sub(1, Ordering::Relaxed) <= 1
+            || start.elapsed() >= Duration::from_secs(12);
+        if stop {
+            stopped.store(true, Ordering::Relaxed);
+        }
+        stop
+    }))?;
+
+    // A stage contains only the requested format. Nothing can stream until
+    // projection and explicit flush succeed and authority is rechecked.
+    let result = (|| {
+        let version: i64 = c.query_row("SELECT ver FROM col WHERE id=1", [], |r| r.get(0))?;
+        if version != 18 {
+            return Err(Error::new("unsupported_collection"));
+        }
+        file.set_len(0)?;
+        file.seek(SeekFrom::Start(0))?;
+        let mut writer = std::io::BufWriter::new(file);
+        let result = backend.projected_download(c, context, arguments, &mut writer)?;
+        writer.flush()?;
+        Ok(result)
+    })();
+    c.progress_handler(0, None::<fn() -> bool>)?;
+    if interrupted.load(Ordering::Relaxed) {
+        return Err(Error::new("result_too_large"));
+    }
+    result.map(|_| ())
+}
+
 enum Chunk { Data(Bytes), End }
 struct Stream {
     rx: mpsc::Receiver<io::Result<Chunk>>,
@@ -183,6 +270,7 @@ impl HttpBody for Stream {
 }
 fn stream(mut snapshot: Snapshot) -> Response {
     let size = snapshot.bytes;
+    let (content_type,disposition)=snapshot.kind.headers();
     let (tx, rx) = mpsc::channel(2);
     let (completed, completion) = oneshot::channel();
     let (cleanup, cleaned) = oneshot::channel();
@@ -216,8 +304,8 @@ fn stream(mut snapshot: Snapshot) -> Response {
     });
     let mut response = Response::new(Body::new(Stream { rx, deadline: Box::pin(tokio::time::sleep_until(deadline)),
         completed: Some(completed), cleaned: Some(cleaned), ended: false }));
-    response.headers_mut().insert("content-type", "application/vnd.sqlite3".parse().unwrap());
-    response.headers_mut().insert("content-disposition", "attachment; filename=\"collection.anki2\"".parse().unwrap());
+    response.headers_mut().insert("content-type", content_type.parse().unwrap());
+    response.headers_mut().insert("content-disposition", disposition.parse().unwrap());
     response.headers_mut().insert("content-length", size.into());
     response
 }

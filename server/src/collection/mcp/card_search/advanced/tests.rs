@@ -48,15 +48,15 @@ fn expressions_numeric_fields_descendants_boolean_and_unsupported_admission() {
 fn compact_numeric_pages_progress_beyond_255_and_stale_cursors_refuse() {
     let c=fixture(1300);let b=Backend::new([2;32]);
     let args=json!({"search":"is:new","numeric_sort_field":"Frequency","fields":["Frequency"],"limit":1000});
-    let first=query(&b,&c,&ctx(),"search_cards_advanced",&args).unwrap();
+    let first=query(&b,&c,&ctx(),"search_cards",&args).unwrap();
     assert_eq!(first["matching_count"],1300);
     assert_eq!(first["cards"][0]["card_id"],"1300");
     let returned=first["cards"].as_array().unwrap().len();assert!(returned>255);
     let mut next=args.clone();next["cursor"]=first["next_cursor"].clone();
-    let second=query(&b,&c,&ctx(),"search_cards_advanced",&next).unwrap();
+    let second=query(&b,&c,&ctx(),"search_cards",&next).unwrap();
     assert_eq!(second["cards"][0]["card_id"],(1300-returned).to_string());
     c.execute_batch("UPDATE col SET mod=mod+1").unwrap();
-    assert!(query(&b,&c,&ctx(),"search_cards_advanced",&next).is_err());
+    assert!(query(&b,&c,&ctx(),"search_cards",&next).is_err());
 }
 #[test]
 fn memory_properties_compare_decimal_f32_boundaries() {
@@ -146,8 +146,8 @@ fn overflow_reports_the_entire_population_for_search_count_and_selection() {
         INSERT INTO notes SELECT i,'generated-'||i,1,0,0,'','1'||char(31)||'generated','',0,0,'' FROM n",[total]).unwrap();
     c.execute("INSERT INTO cards SELECT id,id,1,0,0,0,0,0,1,10,2500,0,4,0,0,0,0,'{}' FROM notes WHERE id>1",[]).unwrap();
     let b=Backend::new([2;32]);
-    for name in ["search_cards_advanced","count_cards"] {
-        let args=if name=="search_cards_advanced" {json!({"search":"is:new","numeric_sort_field":"Frequency"})}else{json!({"search":"is:new"})};
+    for name in ["search_cards","count_cards"] {
+        let args=if name=="search_cards" {json!({"search":"is:new","numeric_sort_field":"Frequency"})}else{json!({"search":"is:new"})};
         let error=query(&b,&c,&ctx(),name,&args).unwrap_err();
         assert_eq!(error.mcp_size,Some((total as u64,MAX_MATCHES as u64,"rows")),"{name}");
     }
@@ -294,7 +294,7 @@ fn advanced_input_budget_covers_predicates_zero_matches_sort_and_grouping_and_re
     // Shared note storage is small, but each callback still processes its input.
     c.execute("UPDATE cards SET nid=1",[]).unwrap();
     c.execute("UPDATE notes SET flds=?1 WHERE id=1",["x".repeat(256*1024)]).unwrap();
-    for name in ["search_cards_advanced","count_cards","simulate_workload"] {
+    for name in ["search_cards","count_cards","simulate_workload"] {
         let error=query(&b,&c,&ctx(),name,&json!({"search":"absent","desired_retention":0.9,"new_per_day":0})).unwrap_err();
         let (actual,limit,unit)=error.mcp_size.unwrap();
         assert!(actual>limit);assert_eq!((limit,unit),(128*1024*1024,"bytes"));
@@ -303,9 +303,9 @@ fn advanced_input_budget_covers_predicates_zero_matches_sort_and_grouping_and_re
     // One predicate pass is below the cap; counting and selecting separately
     // would charge it twice and incorrectly reject this valid search.
     c.execute("UPDATE notes SET flds=?1 WHERE id=1",["x".repeat(140*1024)]).unwrap();
-    assert_eq!(query(&b,&c,&ctx(),"search_cards_advanced",&json!({"search":"-absent","limit":1})).unwrap()["matching_count"],520);
+    assert_eq!(query(&b,&c,&ctx(),"search_cards",&json!({"search":"-absent","limit":1})).unwrap()["matching_count"],520);
     for args in [json!({"search":"-absent -other"}),json!({"search":"is:new","numeric_sort_field":"Frequency"})] {
-        let error=query(&b,&c,&ctx(),"search_cards_advanced",&args).unwrap_err();
+        let error=query(&b,&c,&ctx(),"search_cards",&args).unwrap_err();
         let (actual,limit,_)=error.mcp_size.unwrap();assert!(actual>limit);assert_eq!(limit,128*1024*1024);
     }
     c.execute("UPDATE notes SET flds=?1,tags=?2 WHERE id=1",params!["x".repeat(200*1024),format!(" {} ","t".repeat(100*1024))]).unwrap();
@@ -387,10 +387,10 @@ fn cursor_freezes_local_clock_and_rejects_timing_changes_without_collection_stam
     let t=super::super::super::history::Timing::read(&c,observed).unwrap();
     let args=json!({"search":"is:new","limit":1});
     let shape=tokens::shape(&(args.clone(),revision.clone(),t.inputs())).unwrap();
-    let cursor=b.page_token(&ctx(),"search_cards_advanced",&shape,0,observed*65536).unwrap();
+    let cursor=b.page_token(&ctx(),"search_cards",&shape,0,observed*65536).unwrap();
     let mut page_args=args.clone();page_args["cursor"]=json!(cursor);
     let changes=c.total_changes();
-    let page=query(&b,&c,&ctx(),"search_cards_advanced",&page_args).unwrap();
+    let page=query(&b,&c,&ctx(),"search_cards",&page_args).unwrap();
     assert_eq!(page["day_boundary"]["observed_at_seconds"],observed.to_string());
     assert_eq!(page["day_boundary"]["utc_offset_seconds"],7200);
     assert_eq!(c.total_changes(),changes);
@@ -398,11 +398,27 @@ fn cursor_freezes_local_clock_and_rejects_timing_changes_without_collection_stam
         ("rollover",b"8".as_slice()),("lastUnburied",b"4294967295".as_slice())] {
         c.execute("INSERT OR REPLACE INTO config VALUES(?1,0,0,?2)",params![key,bytes]).unwrap();
         assert_eq!(super::super::super::management::expected_revision(&b,&c,&ctx()).unwrap(),revision);
-        assert!(query(&b,&c,&ctx(),"search_cards_advanced",&page_args).is_err(),"{key}");
+        assert!(query(&b,&c,&ctx(),"search_cards",&page_args).is_err(),"{key}");
         // Restore this input so each key independently invalidates the cursor.
         c.execute("DELETE FROM config WHERE key=?1",[key]).unwrap();
         if key=="localOffset" {c.execute("INSERT INTO config VALUES('localOffset',0,0,?1)",[b"-120".as_slice()]).unwrap();}
     }
     c.execute("UPDATE col SET crt=crt+86400",[]).unwrap();
-    assert!(query(&b,&c,&ctx(),"search_cards_advanced",&page_args).is_err());
+    assert!(query(&b,&c,&ctx(),"search_cards",&page_args).is_err());
+}
+
+#[test]
+fn compact_search_combines_all_structured_filters_with_expression_and_numeric_sort() {
+    let c=fixture(600);let b=Backend::new([2;32]);
+    let args=json!({"search":"is:new", "deck_id":"1", "home_deck_id":"2", "current_deck_id":"2", "note_type_id":"1", "template_ordinal":0, "state":"suspended", "flag":0, "query":"σ .* literal", "tag":"generated::tag", "due_min":1, "due_max":1, "interval_min":10, "interval_max":10, "lapses_min":4, "lapses_max":4, "numeric_fields":[{"field":"Frequency","operator":"<=","value":5}], "numeric_sort_field":"Frequency", "descending":true, "fields":["Front"], "limit":1000});
+    Backend::validate_read("search_cards",&args).unwrap();
+    let result=query(&b,&c,&ctx(),"search_cards",&args).unwrap();
+    assert_eq!(result["matching_count"],6);assert_eq!(result["cards"][0]["card_id"],"595");
+    assert_eq!(result["cards"][0]["fields"]["Front"],"Σ .* literal");
+    for (key,value) in [("query",json!("absent")),("tag",json!("absent")),("note_id",json!("1")),("state",json!("review")),("flag",json!(1)),("interval_max",json!(9))] {
+        let mut selected=args.clone();selected[key]=value;
+        // interval_max intentionally conflicts with the inclusive lower bound.
+        if key=="interval_max" {assert!(Backend::validate_read("search_cards",&selected).is_err());continue;}
+        let result=query(&b,&c,&ctx(),"search_cards",&selected).unwrap();assert_eq!(result["matching_count"],0,"{key}");
+    }
 }

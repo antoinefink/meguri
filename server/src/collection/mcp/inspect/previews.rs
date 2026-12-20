@@ -11,7 +11,7 @@ const MAX_INPUT:usize=64*1024;
 const MAX_SIDE:usize=16*1024;
 const MAX_CSS:usize=16*1024;
 const MAX_OUTPUT:usize=96*1024;
-const MAX_WORK:usize=1024*1024;
+pub(super) const MAX_WORK:usize=1024*1024;
 const MAX_TOKENS:usize=2048;
 const MAX_DEPTH:usize=64;
 type Attempt<T>=std::result::Result<T,()>;
@@ -176,6 +176,9 @@ fn needs_deck(&self)->bool {
 }
 }
 fn render(input:&Prepared,work:&mut Budget)->Attempt<Value> {
+    render_outputs(input,work,false).map(|(value,_)|value)
+}
+fn render_outputs(input:&Prepared,work:&mut Budget,answer_only:bool)->Attempt<(Value,Option<String>)> {
     work.charge(input.input_bytes)?;
     let Prepared {names,fields,tags,type_name,template_name,question,answer,css,ordinal,deck,flag,card_id,note_index,..}=input;
     let ordinal=*ordinal;
@@ -193,6 +196,7 @@ fn render(input:&Prepared,work:&mut Budget)->Attempt<Value> {
     let mut warnings=Warnings::default();
     let front=side(question,&map,ordinal,false,"",work,&mut warnings)?;
     let back=side(answer,&map,ordinal,true,&front,work,&mut warnings)?;
+    let without_echo=if answer_only {Some(side(answer,&map,ordinal,true,"",work,&mut warnings)?)} else {None};
     // Presence belongs to the whole rendered preview, not each cloze filter.
     if warnings.cloze_found {warnings.codes.retain(|code|*code!="missing_cloze_for_ordinal");}
     // Resources, script and CSS are data only. This is intentionally not an
@@ -206,7 +210,40 @@ fn render(input:&Prepared,work:&mut Budget)->Attempt<Value> {
     if let Some(index)=note_index {value["note_index"]=json!(index);}
     else {value["card_id"]=json!(card_id.to_string());}
     if !warnings.codes.is_empty() {value["warnings"]=json!(warnings.codes);}
-    Ok(value)
+    Ok((value,without_echo))
+}
+
+/// Bulk auditing shares the exact inert expansion, with an independent per-card
+/// budget and aggregate work charged by its caller. FrontSide is suppressed only
+/// for the answer-only projection, never by deleting substrings after rendering.
+#[cfg(meguri_native_server)]
+pub(super) fn audit(
+    nt: &Notetype,
+    fields: &str,
+    tags: &str,
+    ordinal: u16,
+    deck: &str,
+    flag: i64,
+    card_id: i64,
+) -> Attempt<(Value, String, usize, Vec<String>)> {
+    let mut budget = Budget::default();
+    let prepared = Prepared::new(Input {
+        nt, fields, tags, ordinal, deck, flag, card_id, css: Some(""),
+    }, &mut budget)?;
+    let (value, without_echo) = render_outputs(&prepared, &mut budget, true)?;
+    let mut referenced = |text: &str| -> Attempt<Vec<String>> {
+        Ok(tokens(text, &mut budget)?.into_iter().filter_map(|token| match token {
+            Token::Tag(tag) if section(tag).is_none() => tag.rsplit(':').next()
+                .filter(|name| prepared.names.iter().any(|field| field.as_str() == *name))
+                .map(str::to_owned),
+            _ => None,
+        }).collect())
+    };
+    let question_fields = referenced(&prepared.question)?;
+    let answer_fields = referenced(&prepared.answer)?.into_iter()
+        .filter(|name| !question_fields.contains(name))
+        .collect();
+    Ok((value, without_echo.ok_or(())?, budget.used, answer_fields))
 }
 
 #[derive(Clone,Copy)]

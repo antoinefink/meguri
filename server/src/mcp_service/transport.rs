@@ -133,6 +133,14 @@ impl transport::Backend<oauth::Authority> for McpService {
                     };
                     ToolOutput::Read(value)
                 }
+                ToolCall::DownloadNotes(arguments) => {
+                    let csv=arguments["format"]=="csv";
+                    let (download_url,download_token,expires,revision)=self.download_notes(authority,arguments).await.map_err(|e|self.dispatch_failure(e,access))?;
+                    let expires_at=time::OffsetDateTime::from_unix_timestamp(expires).map_err(|_|DispatchFailure::Tool(ToolFailure::Internal))?
+                        .format(&time::format_description::well_known::Rfc3339).map_err(|_|DispatchFailure::Tool(ToolFailure::Internal))?;
+                    ToolOutput::Read(json!({"download_url":download_url,"download_token":download_token,"expires_at":expires_at,
+                        "filename":if csv {"notes.csv"}else{"notes.jsonl"},"content_type":if csv {"text/csv; charset=utf-8"}else{"application/x-ndjson"},"collection_revision":revision}))
+                }
                 ToolCall::DownloadCollection => {
                     let (download_url, download_token, expires) = self.download_collection(authority).await.map_err(|e|self.dispatch_failure(e,access))?;
                     let expires_at = time::OffsetDateTime::from_unix_timestamp(expires).map_err(|_|DispatchFailure::Tool(ToolFailure::Internal))?

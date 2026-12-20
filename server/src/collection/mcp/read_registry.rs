@@ -51,13 +51,52 @@ impl Backend {
     pub fn read_descriptors() -> Vec<(&'static str, &'static str, Value)> {
         let mut out=descriptors(); out.extend(super::history::descriptors());
         #[cfg(meguri_native_server)]
-        out.extend(super::card_search::descriptors());
-        out.extend(super::integrity::descriptors()); out
+        {
+            let simple = out.iter().find(|(name,_,_)| *name == "search_cards").expect("card schema").2.clone();
+            out.retain(|(name,_,_)| *name != "search_cards");
+            let mut native = super::card_search::descriptors();
+            let cards = &mut native.iter_mut().find(|(name,_,_)| *name == "search_cards").expect("native card schema").2;
+            for (key,value) in simple["properties"].as_object().expect("card properties") {
+                if cards["properties"].get(key).is_none() { cards["properties"][key] = value.clone(); }
+            }
+            cards["properties"]["deck_id"] = id();
+            cards["properties"]["include_descendants"] = json!({"type":"boolean","default":true});
+            out.extend(native);
+            out.extend(super::bulk::descriptors());
+            for (name,description,_) in &mut out {
+                if *name == "export_notes" { *description = "Export full structured notes with tags and edit revisions, optionally scoped to note_type_id; 20 default/50 maximum, next_cursor with identical filters on work-limited pages. For compact projections use search_notes (up to 5000 rows); for JSONL/CSV use download_notes. Call get_capabilities and refresh the client tool list or reconnect if options are absent."; }
+            }
+        }
+        out.extend(super::integrity::descriptors());
+        out
     }
     pub fn validate_read(name: &str, args: &Value) -> Result<()> {
         if !args.is_object() || size(args)? > MAX_REQUEST_BYTES { return Err(invalid()); }
         if let Some((_,_,schema))=Self::read_descriptors().into_iter().find(|(n,_,_)|*n==name) {
             validate(&schema,args)?;
+            #[cfg(meguri_native_server)]
+            if name == "search_notes" {
+                super::bulk::validate_note_arguments(args)?;
+            }
+            #[cfg(meguri_native_server)]
+            if matches!(name,"search_notes"|"search_cards"|"audit_cards")
+                && args.get("include_descendants").is_some() && args.get("deck_id").is_none()
+                && !(name=="search_cards" && args["include_descendants"]==false && !super::card_search::compact_cards(args)) {return Err(invalid());}
+            #[cfg(meguri_native_server)]
+            if name == "audit_cards" {
+                let checks=args["checks"].as_array();
+                let answer_enabled=checks.map_or_else(
+                    || args["rendered_queries"].as_array().is_none_or(Vec::is_empty),
+                    |checks| checks.iter().any(|check|check=="answer_visible_on_front"));
+                if args.get("answer_field").is_some() && !answer_enabled {return Err(invalid());}
+                if args.get("missing_fields").is_some() && !checks.is_some_and(|checks|checks.iter().any(|check|check=="missing_fields")) {return Err(invalid());}
+            }
+            #[cfg(meguri_native_server)]
+            if name == "search_cards" && args["descending"] == true && args.get("numeric_sort_field").is_none() { return Err(invalid()); }
+            #[cfg(meguri_native_server)]
+            if matches!(name,"search_notes"|"audit_cards") {
+                if args.get("note_id_after").zip(args.get("note_id_before")).is_some_and(|(a,b)|a.as_str().and_then(|s|s.parse::<i64>().ok())>=b.as_str().and_then(|s|s.parse::<i64>().ok())) {return Err(invalid());}
+            }
             if name=="get_cards" && args.get("card_ids").is_some()==args.get("latest_count").is_some() {return Err(invalid());}
             for (lo,hi) in [("due_min","due_max"),("interval_min","interval_max"),("lapses_min","lapses_max")] {
                 if args.get(lo).zip(args.get(hi)).is_some_and(|(a,b)|a.as_i64()>b.as_i64()) { return Err(invalid()); }
@@ -78,7 +117,7 @@ impl Backend {
         super::read_json::parse(bytes).map_err(|_|invalid())
     }
 }
-fn validate(schema: &Value, value: &Value) -> Result<()> {
+pub(super) fn validate(schema: &Value, value: &Value) -> Result<()> {
     let good=match schema["type"].as_str() {
         Some("object") => value.as_object().is_some_and(|v| {
             if schema["maxProperties"].as_u64().is_some_and(|n|v.len() as u64>n) {return false;}

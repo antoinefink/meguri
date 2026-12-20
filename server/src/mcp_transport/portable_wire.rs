@@ -202,6 +202,18 @@ fn backend_arguments(bytes: &[u8], name: &str) -> Result<(), ()> {
         let value=super::json::parse(raw).map_err(|_|())?;
         return mcp::management::validate(name,&value).map_err(|_|());
     }
+    #[cfg(meguri_native_server)]
+    if name=="download_notes" {
+        let args=mcp::Backend::parse_read(raw).map_err(|_|())?;
+        return mcp::bulk::validate_download(&args).map_err(|_|());
+    }
+    #[cfg(meguri_native_server)]
+    if name == "search_notes" {
+        let args = mcp::Backend::parse_read(raw).map_err(|_| ())?;
+        if mcp::bulk::compact_notes(&args) {
+            return mcp::Backend::validate_read(name, &args).map_err(|_| ());
+        }
+    }
     match name {
         "search_notes" => mcp::Backend::parse::<mcp::SearchInput>(raw).map(|_| ()),
         "list_decks_and_note_types" => mcp::Backend::parse::<mcp::CatalogInput>(raw).map(|_| ()),

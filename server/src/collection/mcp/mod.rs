@@ -18,6 +18,8 @@ mod read;
 mod read_registry;
 mod card_search;
 mod inspect;
+#[cfg(meguri_native_server)]
+pub(crate) use inspect::bulk;
 mod history;
 mod integrity;
 #[cfg(meguri_native_server)]
@@ -199,7 +201,7 @@ impl Backend {
             let (ticks, millis) = if matches!(name,
                 "get_review_history" | "get_card_history" | "get_collection_stats"
                 | "get_study_activity" | "get_due_forecast" | "search_cards"
-                | "search_cards_advanced" | "count_cards" | "simulate_workload"
+                | "search_notes" | "audit_cards" | "count_cards" | "simulate_workload"
                 | "check_collection" | "find_duplicates") {
                 (300_000, history::WORK_MILLIS)
             } else { (ticks, millis) };

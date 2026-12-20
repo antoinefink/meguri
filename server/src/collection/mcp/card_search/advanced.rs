@@ -247,11 +247,10 @@ fn comparison(s:&str)->Result<(&str,&str)> {
     for op in ["<=",">=","!=","=","<",">"] {if let Some(n)=s.strip_prefix(op) {if !n.is_empty() {return Ok((op,n));}}}Err(invalid())
 }
 pub(crate) fn compile(c:&Connection,args:&Value,timing:&super::super::history::Timing)->Result<Predicate> {
-    register(c)?;
-    let search=args["search"].as_str().ok_or_else(invalid)?;let t=lex(search)?;
+    let search=args["search"].as_str().unwrap_or("");let t=lex(search)?;
     let learn_ahead=super::super::write::config_bounded(c,"collapseTime",1024)?.and_then(|v|v.as_u64()).and_then(|n|u32::try_from(n).ok()).unwrap_or(1200);
-    let mut parser=Compiler {p:Predicate::new(),t,at:0,timing,learn_ahead,connection:c};
-    if !parser.t.is_empty() {parser.p.sql=parser.expr(0)?;if parser.at!=parser.t.len() {return Err(invalid());}}
+    let mut parser=Compiler {p:structured(c,args)?,t,at:0,timing,learn_ahead,connection:c};
+    if !parser.t.is_empty() {let expression=parser.expr(0)?;parser.p.and(expression);if parser.at!=parser.t.len() {return Err(invalid());}}
     if let Some(filters)=args["numeric_fields"].as_array() {
         for f in filters {
             let field=parser.p.bind(f["field"].as_str().ok_or_else(invalid)?.nfc().collect::<String>());
@@ -273,9 +272,14 @@ pub(crate) fn selector_schema()->Value {
         "numeric_fields":{"type":"array","maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["field","operator","value"],"properties":{
             "field":{"type":"string","minLength":1,"maxLength":1024},"operator":{"type":"string","enum":["<","<=","=","!=",">=",">"]},"value":{"type":"number"}}}}}})
 }
+pub(crate) fn compact_cards(args: &Value) -> bool {
+    ["search", "numeric_fields", "fields", "numeric_sort_field", "descending", "deck_id"].iter().any(|key| args.get(key).is_some())
+        || args["limit"].as_u64().is_some_and(|limit| limit > 50)
+}
 pub(crate) fn descriptors()->Vec<(&'static str,&'static str,Value)> {
     let mut page=selector_schema();
-    page["properties"]["limit"]=json!({"type":"integer","minimum":1,"maximum":1000,"default":200});
+    page["required"]=json!([]);
+    page["properties"]["limit"]=json!({"type":"integer","minimum":1,"maximum":1000,"default":20,"description":"Simple pages default to 20; compact expression/projection pages default to 200."});
     page["properties"]["cursor"]=json!({"type":"string","maxLength":2048});
     page["properties"]["fields"]=json!({"type":"array","maxItems":16,"uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":1024}});
     page["properties"]["numeric_sort_field"]=json!({"type":"string","minLength":1,"maxLength":1024});
@@ -285,8 +289,8 @@ pub(crate) fn descriptors()->Vec<(&'static str,&'static str,Value)> {
     for (key,schema) in [("days",json!({"type":"integer","minimum":1,"maximum":366,"default":30})),("desired_retention",json!({"type":"number","minimum":0.7,"maximum":0.99})),("new_per_day",json!({"type":"integer","minimum":0,"maximum":10000})),("backlog_spread_days",json!({"type":"integer","minimum":1,"maximum":366,"default":1}))] {workload["properties"][key]=schema;}
     workload["required"]=json!(["search","desired_retention","new_per_day"]);
     vec![
-        ("search_cards_advanced","Native server-side Anki expression search: AND/OR, parentheses, negation, deck: (descendants, quoted names), tag:, note:, nid:, cid:, is:new/learn/review/due/suspended/buried, flag:, prop:due/ivl/reps/lapses/s/d/r comparisons and field wildcard matches. Unsupported reserved predicates reject invalid_input. Numeric fields require a complete finite numeric field value; missing/non-numeric values never match. Compact cards include IDs, deck, state, due units, interval, lapses, FSRS memory/retrievability and requested named fields. ID order, or numeric field sort with ID tie-break, missing last. Pages 200 default, 1000 maximum; exact evaluation bounded to 50000 matches, 128 MiB input, 512 KiB result and native instruction/time budget. Cursors bind filters, collection revision, effective timing keys and a frozen observation instant. Clock uses fixed synced localOffset (minutes west), UTC fallback, no DST/travel prediction. is:due and prop:due use read-only D7 effective queues with current-day manual mtime protection; buried predicates, state, queue and state groups inspect stored queues, so a card can match is:buried and is:due. Compact effective_queue and burial_policy disclose the difference.",page),
-        ("count_cards","Native exact matching-card counts grouped by home deck, state or tag using search_cards_advanced syntax and numeric_fields. Due predicates use effective queues; state groups use stored queues (a due match can be grouped as buried). A multi-tag card contributes to each stored direct tag. No incomplete totals: oversized work refuses. At most 50000 matches and 4096 groups.",count),
+        ("search_cards","Search cards with ANDed structured filters (note_id, home_deck_id, current_deck_id, note_type_id, template_ordinal, query literal substring, tag exact, state, flag, due/interval/lapses bounds) and native search expressions: AND/OR, parentheses, negation, deck: (descendants, quoted names), tag:, note:, nid:, cid:, is:new/learn/review/due/suspended/buried, flag:, prop:due/ivl/reps/lapses/s/d/r comparisons and field wildcard matches. Unsupported reserved predicates reject invalid_input. deck_id selects a deck and descendants by default; include_descendants:false selects only that deck. Any search/numeric_fields/fields/numeric_sort_field/descending/deck_id option or limit above 50 returns compact results; simple pages preserve full card records, 20 default/50 maximum and scan_incomplete with next_cursor for work-limited pages. Numeric fields require a complete finite numeric field value; missing/non-numeric values never match. Compact cards include IDs, deck, state, due units, interval, lapses, FSRS memory/retrievability and requested named fields (stored HTML with case preserved); fields only controls projection. ID order, or numeric field sort with ID tie-break, missing last. Compact pages 200 default, 1000 maximum; exact matching_count and next_cursor; continue with identical filters and limit; exact evaluation bounded to 50000 matches, 128 MiB input, 512 KiB result and native instruction/time budget. Cursors bind filters, collection revision, effective timing keys and a frozen observation instant. Clock uses fixed synced localOffset (minutes west), UTC fallback, no DST/travel prediction. is:due and prop:due use read-only D7 effective queues with current-day manual mtime protection; buried predicates, state, queue and state groups inspect stored queues, so a card can match is:buried and is:due. Compact effective_queue and burial_policy disclose the difference.",page),
+        ("count_cards","Native exact matching-card counts grouped by home deck, state or tag using search_cards syntax and numeric_fields. Due predicates use effective queues; state groups use stored queues (a due match can be grouped as buried). A multi-tag card contributes to each stored direct tag. No incomplete totals: oversized work refuses. At most 50000 matches and 4096 groups.",count),
         ("simulate_workload","Native deterministic per-day workload estimate for the same search. Inputs desired_retention (0.70–0.99), new_per_day, days (1–366), backlog_spread_days. Labels assumptions: current stability/decay, successful recall without memory growth, no lapses, no study limits/burying, new cards introduced as one event without predicted learning repetitions. FSRS intervals use retention and current stability; missing memory uses stored interval. Fixed synced localOffset rollover (UTC fallback; no DST/travel prediction) and queue-specific due units; suspended and remaining effective burials excluded, D7-expired burials restored in memory with current-day manual mtime protection. This is a scenario estimate, not fitted FSRS training or a promise of future workload. Bounded to 50000 cards and 2 million simulated events.",workload),
     ]
 }
@@ -308,7 +312,7 @@ fn observe(c:&Connection,ctx:&Context,args:&Value,backend:&Backend,name:&str)->R
 pub(crate) fn query(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args:&Value)->Result<Value> {
     let _scope=SearchScope::new(true);
     let (timing,shape,offset)=observe(c,ctx,args,backend,name)?;
-    let mut p=compile(c,args,&timing)?;
+    let mut p=if name=="search_cards" {super::super::bulk::predicate(c,args,&timing)?}else{compile(c,args,&timing)?};
     if name=="count_cards" {
         return counts(backend,c,ctx,args,&p,&timing);
     }
@@ -317,7 +321,7 @@ pub(crate) fn query(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args:&
         format!("{value} IS NULL,{value} {},c.id",if args["descending"]==true {"DESC"} else {"ASC"})
     } else {if args["descending"]==true {return Err(invalid());}"c.id".into()};
     let ids=matching_ids(c,&p,&order)?;
-    if name=="search_cards_advanced" {
+    if name=="search_cards" {
         let limit=args["limit"].as_u64().unwrap_or(200) as usize;
         if offset>ids.len() {return Err(invalid());}
         let mut cards=vec![];let mut bytes=0usize;let mut work=0usize;

@@ -4,7 +4,8 @@ use rusqlite::{Connection,params};
 use serde_json::{Value,json};
 pub const BIG_ID:&str="9007199254740993";
 pub const EXPECTED_TOOLS:&[&str]=&[
-    #[cfg(meguri_native_server)] "search_cards_advanced",
+    #[cfg(meguri_native_server)] "audit_cards",
+    #[cfg(meguri_native_server)] "download_notes",
     #[cfg(meguri_native_server)] "count_cards",
     #[cfg(meguri_native_server)] "simulate_workload",
     "search_notes","list_decks_and_note_types","create_note","edit_note","prepare_media_upload","download_collection",
@@ -55,7 +56,9 @@ pub fn calls()->Vec<(&'static str,Value)> {
             "templates":[{"name":"Generated card","front":"{{Front}}","back":"{{Back}}"}]}}))];
     #[cfg(meguri_native_server)]
     calls.extend([
-        ("search_cards_advanced",json!({"search":"deck:Generated","fields":["Front"],"limit":1000})),
+        ("search_notes",json!({"deck_id":"1","fields":["Front"],"limit":5000})),
+        ("audit_cards",json!({"deck_id":"1","checks":["empty_front"]})),
+        ("search_cards",json!({"search":"deck:Generated","fields":["Front"],"limit":1000})),
         ("count_cards",json!({"search":"is:review","group_by":"state"})),
         ("simulate_workload",json!({"search":"is:review","desired_retention":0.9,"new_per_day":20,"days":30,"backlog_spread_days":10})),
     ]);
