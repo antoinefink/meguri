@@ -130,11 +130,16 @@ mod tests {
             let request=json!({"method":"tools/call","id":"generated-private-id",
                 "params":{"name":name,"arguments":{"generated-private-argument":"generated-private-content"}}});
             let operation=Operation::classify(&request);
-            assert_eq!(operation,Operation::CollectionRead,"{name}");
+            assert_eq!(operation,if name=="search_notes" {Operation::Search}else{Operation::CollectionRead},"{name}");
             let record=Diagnostic {stage:Stage::Protocol,operation,
                 outcome:Outcome::InvalidParameters(ValidationError::Arguments),detail:None}
                 .record(LogLevel::Debug,StatusCode::OK,7).unwrap();
-            assert_eq!(record,"mcp_response_ready stage=protocol operation=collection_read status=200 outcome=invalid_parameters reason=invalid_arguments elapsed_ms=7");
+            let expected=if name=="search_notes" {
+                "mcp_response_ready stage=protocol operation=search_notes status=200 outcome=invalid_parameters reason=invalid_arguments elapsed_ms=7"
+            }else{
+                "mcp_response_ready stage=protocol operation=collection_read status=200 outcome=invalid_parameters reason=invalid_arguments elapsed_ms=7"
+            };
+            assert_eq!(record,expected);
         }
         for name in ["generated-private-tool","search_cards_generated_private"] {
             let request=json!({"method":"tools/call","params":{"name":name,

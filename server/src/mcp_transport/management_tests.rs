@@ -121,7 +121,7 @@ fn both_revisions_reject_invalid_history_before_dispatch_and_accept_epoch_start(
 fn native_search_selectors_atomic_plans_and_filtered_modes_are_discoverable_and_parse_both_revisions() {
     for revision in SUPPORTED_REVISIONS {
         for (name,args) in [
-            ("search_cards_advanced",json!({"search":"deck:\"Generated Deck\" prop:r<0.8","numeric_fields":[{"field":"Frequency","operator":"<=","value":500}],"fields":["Frequency"],"numeric_sort_field":"Frequency","limit":1000})),
+            ("search_cards",json!({"search":"deck:\"Generated Deck\" prop:r<0.8","numeric_fields":[{"field":"Frequency","operator":"<=","value":500}],"fields":["Frequency"],"numeric_sort_field":"Frequency","limit":1000})),
             ("count_cards",json!({"search":"is:new","group_by":"state"})),
             ("simulate_workload",json!({"search":"is:due","desired_retention":0.9,"new_per_day":20,"days":30,"backlog_spread_days":30})),
             ("manage_tags",json!({"search":{"search":"tag:generated"},"mode":"apply","tags":["generated::selected"]})),

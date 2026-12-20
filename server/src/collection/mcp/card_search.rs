@@ -38,7 +38,7 @@ fn input_overflow(bytes:usize)->Option<(u64,u64)> {
     })
 }
 #[cfg(meguri_native_server)]
-fn charge_input(bytes:usize)->Result<()> {
+pub(super) fn charge_input(bytes:usize)->Result<()> {
     if let Some((actual,limit))=input_overflow(bytes) {return Err(Error::too_large(actual,limit,"bytes"));}Ok(())
 }
 fn scalar_too_large(actual:u64,limit:u64)->rusqlite::Error {
@@ -174,7 +174,7 @@ pub(super) struct Predicate {pub sql:String,pub values:Vec<Sql>}
 impl Predicate {
     fn new()->Self {Self {sql:"1".into(),values:vec![]}}
     pub fn bind(&mut self,v:impl Into<Sql>)->String {self.values.push(v.into());format!("?{}",self.values.len())}
-    fn and(&mut self,s:String) {self.sql=format!("({}) AND ({s})",self.sql);}
+    pub(super) fn and(&mut self,s:String) {self.sql=format!("({}) AND ({s})",self.sql);}
     pub fn count(&self,c:&Connection)->Result<u64> {
         let count:i64=c.query_row(&format!("SELECT count(*) {FROM} WHERE {}",self.sql),
             rusqlite::params_from_iter(&self.values),|r|r.get(0)).map_err(sql_error)?;

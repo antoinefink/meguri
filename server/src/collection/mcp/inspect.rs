@@ -8,6 +8,8 @@ use sha2::{Digest, Sha256};
 mod objects;
 mod notes;
 mod previews;
+#[cfg(meguri_native_server)]
+pub(crate) mod bulk;
 
 // Keep the transaction's original admission alive while rendering after COMMIT.
 // The SQLite instruction/deadline budget ends before optional preview CPU work.
@@ -28,6 +30,11 @@ impl<A:Authority> Authority for ReadAuthority<'_,A> {
 impl Backend {
     pub fn read_tool<A: Authority>(&self, path: &Path, authority: &A, name: &str, args: Value) -> Result<Value> {
         Self::validate_read(name,&args)?;
+        #[cfg(meguri_native_server)]
+        if name == "search_notes" && !bulk::compact_notes(&args) {
+            let input = serde_json::from_value(args).map_err(|_| invalid())?;
+            return serde_json::to_value(self.search_notes(path, authority, input)?).map_err(|_| unsupported());
+        }
         if name=="get_capabilities" {
             let guard=authority.admit(false)?;
             let value=capabilities();
@@ -40,7 +47,13 @@ impl Backend {
             let ctx=authority.context();
             let value=match name {
                 #[cfg(meguri_native_server)]
-                "search_cards_advanced"|"count_cards"|"simulate_workload"=>super::card_search::query(self,c,ctx,name,&args)?,
+                "count_cards"|"simulate_workload"=>super::card_search::query(self,c,ctx,name,&args)?,
+                #[cfg(meguri_native_server)]
+                "search_notes"=>bulk::search(self,c,ctx,&args)?,
+                #[cfg(meguri_native_server)]
+                "audit_cards"=>bulk::audit(self,c,ctx,&args)?,
+                #[cfg(meguri_native_server)]
+                "search_cards" if super::card_search::compact_cards(&args)=>super::card_search::query(self,c,ctx,name,&args)?,
                 "get_cards"=>self.cards(c,ctx,&args,&mut previews)?,
                 "search_cards"=>self.search_cards(c,ctx,&args)?,
                 "get_deck"=>self.deck_info(c,ctx,arg_id(&args,"deck_id")?)?,
@@ -264,8 +277,10 @@ fn capabilities()->Value {
 }
 impl Backend {
     pub fn runtime_capabilities(descriptors:Vec<Value>,granted:&[&str],direct_attachments:bool)->Value {
+        let catalog_fingerprint=tokens::shape(&descriptors).expect("serializable catalog");
+        let catalog_count=descriptors.len();
         let tools=descriptors.into_iter().map(|d|json!({"name":d["name"],"required_scopes":d["securitySchemes"][0]["scopes"],"input_schema":d["inputSchema"]})).collect::<Vec<_>>();
-        let value=json!({"tools":tools,"granted_scopes":granted,"modes":{"direct_attachments":direct_attachments,"staged_uploads":true},
+        let value=json!({"catalog":{"version":if cfg!(meguri_native_server) {"native-bulk-audit-1"}else{"portable-1"},"fingerprint":catalog_fingerprint,"tool_count":catalog_count},"tools":tools,"granted_scopes":granted,"modes":{"direct_attachments":direct_attachments,"staged_uploads":true},
             "limits":{"page_default":20,"page_max":50,"request_bytes":MAX_REQUEST_BYTES,"result_bytes":MAX_RESULT_BYTES,
                 "record_bytes":MAX_RECORD_BYTES,"candidate_rows":MAX_CANDIDATES,"page_work_bytes":MAX_PAGE_WORK_BYTES,
                 "validate_notes_batch_max":20,"duplicate_scope_max":notes::DUPLICATE_SCOPE,"duplicate_work_bytes":notes::DUPLICATE_WORK_BYTES,
@@ -280,7 +295,19 @@ impl Backend {
             value["limits"]["preview_snapshot_rows"]=Value::Null;
             value["limits"]["preview_capture"]=json!("changed_rows_only");
             value["limits"]["search_selection_max"]=json!(super::card_search::MAX_SELECTION);
-            value["limits"]["advanced_search_page_max"]=json!(1000);
+            value["limits"]["compact_card_page_max"]=json!(1000);
+            value["limits"]["compact_card_page_default"]=json!(200);
+            value["limits"]["bulk_note_page_default"]=json!(bulk::PAGE);
+            value["limits"]["bulk_note_page_max"]=json!(bulk::PAGE);
+            value["limits"]["bulk_candidate_max"]=json!(bulk::ROWS);
+            value["limits"]["bulk_work_bytes"]=json!(bulk::WORK_BYTES);
+            value["limits"]["bulk_type_cache_bytes"]=json!(16*1024*1024);
+            value["limits"]["bulk_work_millis"]=json!(12000);
+            value["limits"]["bulk_sqlite_instructions"]=json!(300_000_000);
+            value["limits"]["bulk_regex_program_bytes"]=json!(256*1024);
+            value["limits"]["audit_page_max"]=json!(bulk::PAGE);
+            value["limits"]["notes_download_bytes"]=json!(bulk::FILE_BYTES);
+            value["bulk_guidance"]=json!(bulk::GUIDANCE);
             value["limits"]["safety_collection_bytes"]=json!(super::safety::MAX_COLLECTION_BYTES);
             value["limits"]["preview_bounded_note_type"]=json!({"action":"update_note_type",
                 "patches":["css","field_options","template_options_except_front_name_deck_id"],

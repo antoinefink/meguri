@@ -116,7 +116,7 @@ async fn large_collection_sparse_reads_and_search_writes_persist_and_replay() {
     args["fields"] = json!(["Frequency"]);
     args["numeric_sort_field"] = json!("Frequency");
     args["limit"] = json!(500);
-    let page = f.read("search_cards_advanced", args).await;
+    let page = f.read("search_cards", args).await;
     let rows = page["cards"].as_array().unwrap();
     let mut expected = Vec::new();
     for frequency in 1..=500 {

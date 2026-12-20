@@ -861,7 +861,7 @@ fn registry_rejects_collisions_with_every_non_domain_management_tool() {
             reserve_names(&mut names,&[(*name,"Generated collision",object(json!({}),&[]))]);
         }).is_err(),"{name}");
     }
-    let mut names=BTreeSet::from(["search_notes","list_decks_and_note_types","create_note","edit_note","download_collection","prepare_media_upload"]);
+    let mut names=BTreeSet::from(["download_notes","list_decks_and_note_types","create_note","edit_note","download_collection","prepare_media_upload"]);
     reserve_names(&mut names,&Backend::read_descriptors());
     reserve_names(&mut names,&descriptors());
     let entries=vec![("generated_duplicate","Generated",object(json!({}),&[]));2];

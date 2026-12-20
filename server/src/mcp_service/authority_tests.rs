@@ -669,3 +669,119 @@ async fn online_maintenance_keeps_mcp_stages_and_equality_work_without_blocking_
         assert_eq!(media_counts(&f).2,usize::from(!reuse));
     }
 }
+
+#[tokio::test]
+async fn projected_exports_use_read_authority_fixed_formats_and_shared_single_use_capacity() {
+    use axum::body::to_bytes;
+    let f=Fixture::new(false).await;let before=f.snapshot();
+    let bridge=McpService::new(f.service.clone());
+    for (format,content_type,filename) in [("jsonl","application/x-ndjson","notes.jsonl"),("csv","text/csv; charset=utf-8","notes.csv")] {
+        let authority=f.service.mcp_authority(&f.token,false).await.unwrap();
+        let (url,token,_,revision)=bridge.download_notes(authority,json!({"format":format,"fields":["Front"]})).await.unwrap();
+        assert!(!url.contains(&token));assert!(!revision.is_empty());
+        let response=f.service.redeem_collection(&token).await.unwrap();
+        assert_eq!(response.headers()["content-type"],content_type);
+        assert_eq!(response.headers()["content-disposition"],format!("attachment; filename=\"{filename}\""));
+        let bytes=to_bytes(response.into_body(),1024*1024).await.unwrap();
+        assert!(!bytes.starts_with(b"SQLite format 3\0"));assert_eq!(f.service.temp.used(),0);
+        if format=="jsonl" {
+            let row:serde_json::Value=serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(row,json!({"note_id":"1","note_type_id":"10","fields":{"Front":"original"}}));
+        }else {assert!(std::str::from_utf8(&bytes).unwrap().contains("\"original\""));}
+        assert_eq!(f.service.redeem_collection(&token).await.err().unwrap().code,"capability_invalid");
+    }
+    // Collection and projection capabilities consume the same per-account pool.
+    let mut tickets=vec![];
+    for _ in 0..8 {
+        let a=f.service.mcp_authority(&f.token,false).await.unwrap();
+        tickets.push(bridge.download_notes(a,json!({"format":"csv","fields":[]})).await.unwrap().1);
+    }
+    let a=f.service.mcp_authority(&f.token,false).await.unwrap();
+    assert_eq!(bridge.download_collection(a).await.unwrap_err().code,"busy");
+    f.service.mcp_exports.expire_fixture(&tickets[0]);
+    assert_eq!(f.service.redeem_collection(&tickets[0]).await.err().unwrap().code,"capability_invalid");
+    assert_eq!(f.snapshot(),before);
+}
+
+#[tokio::test]
+async fn projected_export_revision_budget_capacity_and_grant_are_rechecked() {
+    let f=Fixture::new(false).await;let bridge=McpService::new(f.service.clone());
+    let a=f.service.mcp_authority(&f.token,false).await.unwrap();
+    let args=json!({"format":"jsonl","fields":["Front"]});
+    let (_,ticket,_,_)=bridge.download_notes(a.clone(),args.clone()).await.unwrap();
+    let reservation=f.service.temp.reserve(f.service.config.temp_bytes.get()).unwrap();
+    assert_eq!(f.service.redeem_collection(&ticket).await.err().unwrap().code,"storage_unavailable");
+    drop(reservation);
+    // A failed attempt leaves the single-use token unconsumed.
+    let response=f.service.redeem_collection(&ticket).await.unwrap();
+    axum::body::to_bytes(response.into_body(),1024*1024).await.unwrap();
+    let (_,stale,_,_)=bridge.download_notes(a.clone(),args.clone()).await.unwrap();
+    let db=crate::collection::schema::open(&f.path,true).unwrap();db.execute_batch("UPDATE col SET mod=mod+1").unwrap();drop(db);
+    assert_eq!(f.service.redeem_collection(&stale).await.err().unwrap().code,"conflict");
+    assert_eq!(f.service.temp.used(),0);
+    let (_,first,_,_)=bridge.download_notes(a.clone(),args.clone()).await.unwrap();
+    let (_,second,_,_)=bridge.download_notes(a.clone(),args.clone()).await.unwrap();
+    let (_,third,_,_)=bridge.download_notes(a.clone(),args).await.unwrap();
+    let first=f.service.redeem_collection(&first).await.unwrap();let second=f.service.redeem_collection(&second).await.unwrap();
+    assert_eq!(f.service.redeem_collection(&third).await.err().unwrap().code,"busy");
+    drop(first);drop(second);f.service.mcp_exports.idle_fixture().await;
+    assert_eq!(f.service.temp.used(),0);
+    f.service.metadata.files(|root| {
+        let db=storage::open(root.database(),false)?;db.execute("UPDATE oauth_grants SET revoked=1",[])?;Ok(())
+    }).await.unwrap();
+    assert_eq!(f.service.redeem_collection(&third).await.err().unwrap().code,"invalid_token");
+    assert_eq!(f.service.temp.used(),0);
+}
+
+#[cfg(feature="test-hooks")]
+#[tokio::test]
+async fn projected_export_generation_releases_publication_and_rechecks_after_generation() {
+    let f=Fixture::new(false).await;let bridge=McpService::new(f.service.clone());
+    let a=f.service.mcp_authority(&f.token,false).await.unwrap();
+    let (_,ticket,_,_)=bridge.download_notes(a.clone(),json!({"format":"csv","fields":["Front"]})).await.unwrap();
+    let ready=f.service.hooks.arm("collection_export_ready");
+    let service=f.service.clone();let work=tokio::spawn(async move {service.redeem_collection(&ticket).await});
+    tokio::time::timeout(Duration::from_secs(10),ready.arrived()).await.unwrap();
+    let gate=f.service.mcp_publication_barrier(&a).await.unwrap();
+    let guard=tokio::time::timeout(Duration::from_secs(5),gate.enter()).await.unwrap();
+    f.service.metadata.files(move |root| {
+        let _held=(gate,guard);let db=storage::open(root.database(),false)?;
+        db.execute("UPDATE oauth_grants SET revoked=1",[])?;Ok(())
+    }).await.unwrap();
+    ready.resume();assert!(work.await.unwrap().is_err());assert_eq!(f.service.temp.used(),0);
+}
+
+#[tokio::test]
+async fn projected_exports_reject_invalid_selectors_before_consuming_ticket_capacity() {
+    let f=Fixture::new(false).await;
+    let bridge=McpService::new(f.service.clone());
+    let a=f.service.mcp_authority(&f.token,false).await.unwrap();
+    for args in [json!({"format":"csv","fields":[],"search":"is:unsupported"}),
+        json!({"format":"jsonl","fields":["Front"],"deck_id":"999"}),
+        json!({"format":"jsonl","fields":["Front"],"field_regex":[{"field":"Front","pattern":"["}]})] {
+        assert!(bridge.download_notes(a.clone(),args).await.is_err());
+    }
+    for _ in 0..8 {
+        bridge.download_notes(a.clone(),json!({"format":"csv","fields":[]})).await.unwrap();
+    }
+    assert_eq!(bridge.download_collection(a).await.unwrap_err().code,"busy");
+}
+
+#[tokio::test]
+async fn failed_projected_export_never_streams_sqlite_and_success_starts_with_csv_header() {
+    let f=Fixture::new(false).await;
+    let bridge=McpService::new(f.service.clone());
+    let a=f.service.mcp_authority(&f.token,false).await.unwrap();
+    let (_,ticket,_,_)=bridge.download_notes(a,json!({"format":"csv","fields":["Front"]})).await.unwrap();
+    let db=crate::collection::schema::open(&f.path,true).unwrap();
+    db.execute("UPDATE notes SET flds=?1",["x".repeat(512*1024+1)]).unwrap();
+    assert_eq!(f.service.redeem_collection(&ticket).await.err().unwrap().code,"result_too_large");
+    assert_eq!(f.service.temp.used(),0);
+    db.execute("UPDATE notes SET flds='<b>MiXeD</b>'",[]).unwrap();
+    drop(db);
+    let response=f.service.redeem_collection(&ticket).await.unwrap();
+    assert_eq!(response.headers()["content-type"],"text/csv; charset=utf-8");
+    let bytes=axum::body::to_bytes(response.into_body(),1024*1024).await.unwrap();
+    assert_eq!(bytes.as_ref(),b"\"note_id\",\"note_type_id\",\"Front\"\r\n\"1\",\"10\",\"MiXeD\"\r\n");
+    assert_eq!(f.service.redeem_collection(&ticket).await.err().unwrap().code,"capability_invalid");
+}

@@ -45,7 +45,7 @@ async fn new_read_registry_is_exact_and_dispatches_real_data_on_both_revisions()
         let actual:std::collections::BTreeSet<_>=tools.iter().map(|t|t["name"].as_str().unwrap()).collect();
         let management:std::collections::BTreeSet<_>=EXPECTED_MANAGEMENT_TOOLS.into_iter().collect();
         assert_eq!(management.len(),31);
-        assert_eq!(generated::EXPECTED_TOOLS.len(),if cfg!(meguri_native_server) {30}else{27});
+        assert_eq!(generated::EXPECTED_TOOLS.len(),if cfg!(meguri_native_server) {31}else{27});
         let mut expected:std::collections::BTreeSet<_>=generated::EXPECTED_TOOLS.iter().copied().collect();
         assert!(expected.is_disjoint(&management));
         expected.extend(management.iter().copied());
@@ -115,6 +115,8 @@ async fn new_read_registry_is_exact_and_dispatches_real_data_on_both_revisions()
         if revision=="2026-07-28" {assert_eq!(list["result"]["ttlMs"],0);assert_eq!(list["result"]["cacheScope"],"private");}
         else {assert!(list["result"].get("ttlMs").is_none());assert!(list["result"].get("cacheScope").is_none());}
         let mut calls=generated::calls();
+        #[cfg(meguri_native_server)]
+        calls.push(("download_notes",json!({"format":"jsonl","fields":["Front"],"deck_id":"1"})));
         for tool in tools {let name=tool["name"].as_str().unwrap();if name.starts_with("get_") && generated::EXPECTED_TOOLS.contains(&name) && !calls.iter().any(|(n,_)|*n==name) {
             calls.push((generated::EXPECTED_TOOLS.iter().copied().find(|n|*n==name).unwrap(),generated::required_args(&tool["inputSchema"])));
         }}
@@ -124,6 +126,18 @@ async fn new_read_registry_is_exact_and_dispatches_real_data_on_both_revisions()
             let data=&reply["result"]["structuredContent"];
             assert_eq!(*data,serde_json::from_str::<Value>(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap());
             match name {
+                #[cfg(meguri_native_server)]
+                "download_notes"=> {
+                    assert_eq!(data["filename"],"notes.jsonl");assert_eq!(data["content_type"],"application/x-ndjson");
+                    let endpoint=format!("{}/api/mcp/collection-download",h.base);
+                    let token=data["download_token"].as_str().unwrap();
+                    assert!(!data["download_url"].as_str().unwrap().contains(token));
+                    let file=c.get(&endpoint).bearer_auth(token).send().await.unwrap();assert_eq!(file.status(),200);
+                    assert_eq!(file.headers()["content-type"],"application/x-ndjson");
+                    let text=file.text().await.unwrap();let rows=text.lines().map(|line|serde_json::from_str::<Value>(line).unwrap()).collect::<Vec<_>>();
+                    assert_eq!(rows.len(),1);assert_eq!(rows[0]["note_id"],generated::BIG_ID);
+                    assert_eq!(c.get(&endpoint).bearer_auth(token).send().await.unwrap().status(),401);
+                },
                 "get_cards"=>{assert_eq!(data["cards"][0]["card_id"],generated::BIG_ID);assert_eq!(data["missing_card_ids"],json!(["77"]));},
                 "get_deck"=>{assert_eq!(data["parent_deck_id"],"1");assert_eq!(data["stored_home_card_count"],1);},
                 "get_note_type"=>assert_eq!(data["templates"][0]["back"],"<script>inert()</script>{{Back}}"),
