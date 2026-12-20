@@ -48,7 +48,9 @@ impl Replay {
         for (id,memory,retention,decay) in &self.updates {
             let text:Option<String>=get.query_row(params![id,MAX_DATA as i64],|r|r.get(0)).map_err(sql_error)?;
             let mut data=CardData::parse(text.as_deref().unwrap_or(""));
-            data.memory_state=*memory;data.desired_retention=Some(*retention);data.decay=Some(*decay);
+            data.memory_state = *memory;
+            data.desired_retention = Some(*retention);
+            data.decay = Some(*decay);
             if put.execute(params![data.to_text(),s.seconds(),s.usn,id]).map_err(sql_error)?!=1 { return Err(unsupported()); }
         }
         Ok(())
