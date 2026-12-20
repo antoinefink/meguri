@@ -333,6 +333,129 @@ async fn real_authoring_type_and_preset_edits_use_collection_revision_and_persis
 }
 
 #[tokio::test]
+async fn studied_deck_retention_override_set_and_clear_recompute_only_memory() {
+    let f=studied_retention_fixture().await;
+    let history=retention_rows(&f,"revlog");
+    for (args,retention,source,request) in [
+        (json!({"deck_id":"1","scope":"deck","settings":{"desired_retention":0.92}}),0.92,"deck","generated-retention-set"),
+        (json!({"deck_id":"1","scope":"deck","clear":["desired_retention"]}),0.9,"preset","generated-retention-clear"),
+    ] {
+        let cards=retention_rows(&f,"cards");
+        let preview=f.preview("update_deck_options",args).await;
+        f.commit(&preview,request).await;
+        assert_retention_memory(&f,&cards,&history,&[(1,retention)]);
+        let options=f.read("get_deck_options",json!({"deck_id":"1"})).await;
+        assert_eq!(options["values"]["desired_retention"]["value"],json!(retention));
+        assert_eq!(options["values"]["desired_retention"]["source"],source);
+        let c=crate::collection::schema::open(&f.path,false).unwrap();
+        let raw:Vec<u8>=c.query_row("SELECT kind FROM decks WHERE id=1",[],|r|r.get(0)).unwrap();
+        let kind=ProtoBlob::<DeckKindMessage>::decode(&raw).unwrap();
+        let DeckKind::Normal(normal)=&kind.kind else {panic!("normal deck must remain normal")};
+        assert_eq!(normal.desired_retention,if source=="deck" {Some(0.92)} else {None});
+    }
+}
+
+#[tokio::test]
+async fn studied_shared_preset_retention_recomputes_home_cards_and_fences_a_later_review() {
+    let f=studied_retention_fixture().await;
+    let cards=retention_rows(&f,"cards");let history=retention_rows(&f,"revlog");
+    let preview=f.preview("manage_presets",json!({"mode":"update","preset_id":"1","settings":{"desired_retention":0.94}})).await;
+    f.commit(&preview,"generated-shared-retention").await;
+    // Both normal home decks participate, including a suspended Relearning
+    // card temporarily in a filtered deck. The third deck's override wins.
+    assert_retention_memory(&f,&cards,&history,&[(1,0.94),(2,0.94),(7,0.94)]);
+    let c=crate::collection::schema::open(&f.path,false).unwrap();
+    let raw:Vec<u8>=c.query_row("SELECT config FROM deck_config WHERE id=1",[],|r|r.get(0)).unwrap();
+    let mut expected=DeckConfigMessage::builtin_defaults();expected.desired_retention=0.94;
+    assert_eq!(raw.as_slice(),ProtoBlob::new(expected).to_bytes().as_ref());drop(c);
+    for (id,retention,source) in [(1,0.94,"preset"),(2,0.94,"preset"),(3,0.87,"deck"),(4,0.9,"preset")] {
+        let options=f.read("get_deck_options",json!({"deck_id":id.to_string()})).await;
+        assert_eq!(options["values"]["desired_retention"]["value"],json!(retention));
+        assert_eq!(options["values"]["desired_retention"]["source"],source);
+    }
+
+    let stale=f.preview("manage_presets",json!({"mode":"update","preset_id":"1","settings":{"desired_retention":0.93}})).await;
+    let c=crate::collection::schema::open(&f.path,true).unwrap();
+    // A generated subsequent review changes the actual history and card,
+    // deliberately without advancing col stamps. Apply must recheck inputs.
+    c.execute_batch("BEGIN IMMEDIATE;
+        INSERT INTO revlog VALUES(1770086401000,1,0,3,7,-600,224,1200,1);
+        UPDATE cards SET type=2,queue=2,reps=reps+1,due=42,ivl=7,left=0,
+            data=json_set(data,'$.lrt',1770086401) WHERE id=1;
+        COMMIT;").unwrap();drop(c);
+    let after_review=f.state();
+    assert!(matches!(f.call("apply_changes",json!({"plan_id":stale["plan_id"],"request_id":"generated-retention-stale-review"})).await,
+        Err(DispatchFailure::Tool(ToolFailure::Conflict))));
+    assert_eq!(f.state(),after_review,"stale retention apply must preserve the later review and preset");
+}
+
+async fn studied_retention_fixture()->Fixture {
+    let f=Fixture::new(true).await;
+    let c=crate::collection::schema::open(&f.path,true).unwrap();
+    c.execute_batch("DELETE FROM cards; DELETE FROM revlog;
+        INSERT INTO deck_config SELECT 2,'Generated separate preset',0,0,config FROM deck_config WHERE id=1;").unwrap();
+    let common=ProtoBlob::new(DeckCommon::default()).to_bytes().into_owned();
+    for (id,preset,retention) in [(2,1,None),(3,1,Some(0.87)),(4,2,None)] {
+        let mut normal=NormalDeck::default();normal.config_id=preset;normal.desired_retention=retention;
+        let kind=ProtoBlob::new(DeckKindMessage::new(DeckKind::Normal(normal))).to_bytes().into_owned();
+        c.execute("INSERT INTO decks VALUES(?1,?2,0,0,?3,?4)",rusqlite::params![id,format!("Generated retention {id}"),common,kind]).unwrap();
+    }
+    let filtered=ProtoBlob::new(DeckKindMessage::new(DeckKind::Filtered(Default::default()))).to_bytes().into_owned();
+    c.execute("INSERT INTO decks VALUES(5,'Generated retention filtered',0,0,?1,?2)",rusqlite::params![common,filtered]).unwrap();
+    // Every history is generated here: one actual Good Learning row. Stored
+    // memory is deliberately wrong so a retention-only data patch cannot pass.
+    for (id,did,odid,kind,queue,has_history) in [
+        (1,1,0,1,1,true),(2,2,0,2,2,true),(3,3,0,2,2,true),(4,4,0,2,2,true),
+        (5,1,0,0,0,true),(6,1,0,2,2,false),(7,5,2,3,-1,true),(8,1,4,2,2,true),
+    ] {
+        let reviewed=1_770_000_000_i64+id;
+        let data=json!({"s":99.0,"d":9.0,"dr":0.8,"decay":0.5,"pos":id,"lrt":reviewed,"cd":"{ \"generated\": true }"}).to_string();
+        c.execute("INSERT INTO cards(id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data)
+            VALUES(?1,1,?2,0,123,0,?3,?4,1900000000,3,2500,1,0,1001,17,?5,5,?6)",
+            rusqlite::params![id,did,kind,queue,odid,data]).unwrap();
+        if has_history {
+            c.execute("INSERT INTO revlog VALUES(?1,?2,0,3,-600,0,224,1200,0)",rusqlite::params![reviewed*1000,id]).unwrap();
+        }
+    }
+    for (key,value) in [("creationOffset","0"),("localOffset","0"),("rollover","4"),("fsrs","true")] {
+        c.execute("INSERT INTO config VALUES(?1,0,0,?2)",rusqlite::params![key,value.as_bytes()]).unwrap();
+    }
+    drop(c);f
+}
+
+fn retention_rows(f:&Fixture,table:&str)->Vec<Vec<rusqlite::types::Value>> {
+    assert!(matches!(table,"cards"|"revlog"));
+    let c=crate::collection::schema::open(&f.path,false).unwrap();
+    let mut q=c.prepare(&format!("SELECT * FROM {table} ORDER BY id")).unwrap();
+    let rows=q.query_map([],|r|(0..r.as_ref().column_count()).map(|i|r.get(i)).collect()).unwrap();
+    rows.map(|r|r.unwrap()).collect()
+}
+
+fn assert_retention_memory(f:&Fixture,before:&[Vec<rusqlite::types::Value>],history:&[Vec<rusqlite::types::Value>],changed:&[(i64,f64)]) {
+    use rusqlite::types::Value as SqlValue;
+    let after=retention_rows(f,"cards");assert_eq!(after.len(),before.len());
+    for (old,new) in before.iter().zip(&after) {
+        let SqlValue::Integer(id)=old[0] else {panic!("integer card id")};
+        if let Some((_,retention))=changed.iter().find(|(cid,_)|*cid==id) {
+            let SqlValue::Text(old_data)=&old[17] else {panic!("text card data")};
+            let SqlValue::Text(new_data)=&new[17] else {panic!("text card data")};
+            let mut expected:Value=serde_json::from_str(old_data).unwrap();
+            // Built-in FSRS 6.6.2: a single Good Learning history gives
+            // (2.3065, 2.118104), persisted at four/three decimal places.
+            expected["s"]=json!(2.3065);expected["d"]=json!(2.118);
+            expected["dr"]=json!(retention);expected["decay"]=json!(0.154);
+            assert_eq!(serde_json::from_str::<Value>(new_data).unwrap(),expected,"card {id} memory and unrelated data");
+            let mut scheduling=new.clone();
+            for i in [4,5,17] {scheduling[i]=old[i].clone();}
+            assert_eq!(&scheduling,old,"card {id}: only memory data and write stamps may change");
+        } else {
+            assert_eq!(new,old,"card {id} outside the recompute set must keep its entire row");
+        }
+    }
+    assert_eq!(retention_rows(f,"revlog"),history,"memory recomputation never changes history");
+}
+
+#[tokio::test]
 async fn real_manual_actions_preserve_noop_stamps_and_commit_scheduling_and_history_once() {
     let f=Fixture::new(true).await;
     let before=f.state();let revision=f.revision().await;
