@@ -98,6 +98,7 @@ public final class TemplateEditorFlow {
         openFailed = false
         closeAsked = false
         closesAfterSave = false
+        handingOff = false
         noteTypes.focusTemplate(place.notetype, row: place.row, side: target.side, note: target.note, clozeNumber: place.clozeNumber)
         noteTypes.templateEditorShown = true
         isPresented = true

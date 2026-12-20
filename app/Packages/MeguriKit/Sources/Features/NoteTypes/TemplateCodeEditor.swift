@@ -772,7 +772,8 @@ struct TemplateCodeEditor: UIViewRepresentable {
             let field = UIButton(configuration: Self.keyStyle(NoteTypesStrings.text("noteTypes.keyRow.field"), monospaced: false))
             field.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in done(self?.fieldActions() ?? []) }])
             field.showsMenuAsPrimaryAction = true
-            field.isEnabled = parent?.editable == true && key?.part != .styling
+            // Made before the text shows: the part is the parent's, not yet the shown one's.
+            field.isEnabled = parent.map { $0.editable && $0.key.part != .styling } ?? false
             field.accessibilityIdentifier = "noteTypes.cards.keyRow.field"
             fieldItem = field
             var done = UIButton.Configuration.plain()
@@ -1051,11 +1052,14 @@ final class KeyRowView: UIInputView {
         done.setContentCompressionResistancePriority(.required, for: .horizontal)
         addSubview(row)
         for view in [scroll, keys, row] as [UIView] { view.translatesAutoresizingMaskIntoConstraints = false }
+        // The row takes its height from its keys (larger text sizes included).
+        autoresizingMask = [.flexibleWidth, .flexibleHeight]
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: Spacing.xSmall),
             row.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -Spacing.xSmall),
             row.topAnchor.constraint(equalTo: topAnchor, constant: Spacing.xxSmall),
-            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Spacing.xxSmall),
+            // Above the home indicator when no software keyboard is under the row.
+            row.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -Spacing.xxSmall),
             row.heightAnchor.constraint(greaterThanOrEqualToConstant: ControlMetrics.minimumTarget),
             scroll.heightAnchor.constraint(equalTo: row.heightAnchor),
             keys.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),

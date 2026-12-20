@@ -99,7 +99,7 @@ extension TestHooks {
             @SwiftUI.State private var flow: TemplateEditorFlow = Self.makeFlow()
 
             var body: some View {
-                TemplateEditorView(flow: flow, openNoteTypes: {}, close: {})
+                TemplateEditorView(flow: flow, openNoteTypes: { false }, close: {})
                     .task { await prepare() }
             }
 

@@ -624,8 +624,8 @@ struct NoteTypeTemplateEditorColumn: View {
     }
 
     /// W17's Format: the shown part's code laid out again, one tag or rule
-    /// per line, as one change of the editor's own undo. Disabled when the
-    /// code is already laid out that way.
+    /// per line, as one change of the editor's own undo. It formats only when
+    /// pressed (never while typing); code already laid out so is left as it is.
     private var formatButton: some View {
         Button { format() } label: {
             Label { Text("noteTypes.editor.format", bundle: .module) } icon: { Image(systemName: "text.alignleft") }
@@ -636,20 +636,21 @@ struct NoteTypeTemplateEditorColumn: View {
                 #endif
         }
         .buttonStyle(.borderless)
-        .disabled(formatted == nil)
+        .disabled(!canFormat)
         .help(Text("noteTypes.editor.format.help", bundle: .module))
         .accessibilityIdentifier("noteTypes.cards.format")
     }
 
-    /// The shown part's code formatted, when that changes it and it can be edited.
-    private var formatted: String? {
-        guard let card, model.editable(id), draft?.cardRow(card)?.deleted != true, let text = draft?.text(card, part) else { return nil }
-        let result = part == .styling ? NoteTypeTemplateFormatter.css(text) : NoteTypeTemplateFormatter.html(text)
-        return result == text ? nil : result
+    /// The shown part has code that can be edited.
+    private var canFormat: Bool {
+        guard let card, model.editable(id), draft?.cardRow(card)?.deleted != true, let text = draft?.text(card, part) else { return false }
+        return !text.isEmpty
     }
 
     private func format() {
-        guard let card, let result = formatted else { return }
+        guard canFormat, let card, let text = draft?.text(card, part) else { return }
+        let result = part == .styling ? NoteTypeTemplateFormatter.css(text) : NoteTypeTemplateFormatter.html(text)
+        guard result != text else { return }
         model.request(id, card: card, part: part, .replaceAll(result))
     }
 

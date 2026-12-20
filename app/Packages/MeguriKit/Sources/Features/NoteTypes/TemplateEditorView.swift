@@ -16,7 +16,7 @@ import SwiftUI
 ///   a time, chosen with Template | Preview.
 public struct TemplateEditorView: View {
     @Bindable private var flow: TemplateEditorFlow
-    private let openNoteTypes: (() -> Void)?
+    private let openNoteTypes: (() -> Bool)?
     private let close: () -> Void
     @Environment(\.locale) private var locale
     @State private var jobShown = SaveJobShown()
@@ -30,10 +30,10 @@ public struct TemplateEditorView: View {
     @State private var showsPreview = false
     #endif
 
-    /// `openNoteTypes` shows the Note Types section on this note type (nil
-    /// where the layout has no section to show); `close` closes the window or
-    /// the cover (the flow asks first, when it must).
-    public init(flow: TemplateEditorFlow, openNoteTypes: (() -> Void)?, close: @escaping () -> Void) {
+    /// `openNoteTypes` shows the Note Types section on this note type, true
+    /// once it did (nil where the layout has no section to show); `close`
+    /// closes the window or the cover (the flow asks first, when it must).
+    public init(flow: TemplateEditorFlow, openNoteTypes: (() -> Bool)?, close: @escaping () -> Void) {
         self.flow = flow
         self.openNoteTypes = openNoteTypes
         self.close = close
@@ -273,8 +273,7 @@ public struct TemplateEditorView: View {
     private var openNoteTypesButton: some View {
         Button {
             // The draft goes on in the section; the editor closes without asking.
-            openNoteTypes?()
-            flow.handOff()
+            if openNoteTypes?() == true { flow.handOff() }
         } label: {
             Label { Text("noteTypes.templateEditor.openInNoteTypes", bundle: .module) } icon: { Image(systemName: "rectangle.stack") }
         }

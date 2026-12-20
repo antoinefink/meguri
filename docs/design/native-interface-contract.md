@@ -1736,5 +1736,5 @@ Decided by Antoine in chat on 2026-12-20 from an HTML options page ("You can imp
 - iPhone in landscape and at accessibility text sizes: Template | Preview, a segmented control under the bar, shows one of the two.
 - iPad and the opened Duo: the same cover with the code and the card taking half each (N22.7's open card type), and Open in Note Types in More.
 - While the editor shows, the Note Types section's own preview column steps aside and its toggle is disabled with the help "The preview is in the Edit Template window." (the page pair has one place at a time).
-- Format (`text.alignleft`, icon only, borderless, help "Indent the code, one tag or rule per line") sits before Insert in the editor column's bar, in this window and in the Cards tab. It lays out the shown part again (W17) as one step of the text's own undo, and is disabled when the part is already laid out that way.
+- Format (`text.alignleft`, icon only, borderless, help "Indent the code, one tag or rule per line") sits before Insert in the editor column's bar, in this window and in the Cards tab. It lays out the shown part again (W17) as one step of the text's own undo when pressed; it is disabled for an empty part or a crossed-out card type.
 

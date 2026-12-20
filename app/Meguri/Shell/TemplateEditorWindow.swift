@@ -34,12 +34,14 @@ struct TemplateEditorWindowScene: View {
         }
     }
 
-    /// Open in Note Types: the main window comes forward on this note type's Cards tab.
-    private func openNoteTypes(_ collection: ReviewCollection) {
-        guard collection.review == nil, collection.navigation.review == nil else { return }
+    /// Open in Note Types: the main window comes forward on this note type's
+    /// Cards tab; false while a review holds the main window.
+    private func openNoteTypes(_ collection: ReviewCollection) -> Bool {
+        guard collection.review == nil, collection.navigation.review == nil else { return false }
         openWindow(id: WindowMetrics.mainWindowID)
         collection.noteTypes.tab = .cards
         collection.navigation.select(.section(.noteTypes))
+        return true
     }
 }
 

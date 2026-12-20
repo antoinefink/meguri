@@ -838,9 +838,13 @@ public final class NoteTypesModel {
         }
         guard !draft.isCloze else { blankReads[id] = nil; return }
         // W8 reads every note of the type: only for the Cards tab, which shows it.
-        guard tab == .cards || templateEditorShown, selection == id else { return }
         let key = structure.templates.map(\.front) + ["\u{0}"] + structure.fields.map { "\($0.origin.map(String.init) ?? "+")\u{1}\($0.name)" }
             + ["\u{0}"] + cards.map(String.init)
+        guard tab == .cards || templateEditorShown, selection == id else {
+            // Not read now: a later look (another tab, Edit Template) reads it again.
+            if key != blankKeys[id] { blankKeys[id] = nil }
+            return
+        }
         guard key != blankKeys[id] else { return }
         blankKeys[id] = key
         blankTasks[id]?.cancel()

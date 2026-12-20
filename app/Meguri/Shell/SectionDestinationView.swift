@@ -386,15 +386,16 @@ private struct TemplateEditorCover: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
-        let open: (() -> Void)? = sizeClass == .regular ? { openNoteTypes() } : nil
+        let open: (() -> Bool)? = sizeClass == .regular ? { openNoteTypes() } : nil
         TemplateEditorView(flow: collection.templateEditor, openNoteTypes: open, close: { navigation.dismissSheet() })
     }
 
-    private func openNoteTypes() {
-        guard let id = collection.noteTypes.selection else { return }
+    private func openNoteTypes() -> Bool {
+        guard let id = collection.noteTypes.selection else { return false }
         navigation.dismissSheet()
         navigation.select(.section(.noteTypes))
         navigation.setPath([.noteType(id)], for: .noteTypes)
+        return true
     }
 }
 

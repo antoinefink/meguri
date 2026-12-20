@@ -696,15 +696,16 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             if self.review != nil || self.navigation.review != nil {
                 await self.finishReview()
                 // Edit Note's Keep Editing, or a failed end, leaves the review open.
-                guard self.review == nil, self.navigation.review == nil, self.generation == expected else { return }
-                #if os(iOS)
-                // The review's cover leaves first: UIKit presents no cover while another is going.
-                for _ in 0..<60 where self.visibleReviewHosts > 0 {
-                    try? await Task.sleep(for: .milliseconds(50))
-                }
-                #endif
             }
-            guard self.generation == expected else { return }
+            guard self.review == nil, self.navigation.review == nil, self.generation == expected else { return }
+            #if os(iOS)
+            // A review's cover leaves first: UIKit presents no cover while another is going.
+            for _ in 0..<60 where self.visibleReviewHosts > 0 {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard self.visibleReviewHosts == 0 else { return }
+            #endif
+            guard self.review == nil, self.navigation.review == nil, self.generation == expected else { return }
             await self.templateEditor.open(target)
         }
     }
