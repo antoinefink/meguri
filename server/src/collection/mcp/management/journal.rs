@@ -90,7 +90,11 @@ impl Journal {
     /// Runs under exclusive startup ownership, before recovery or admission.
     /// A crash before schema commit may leave an empty file; finish it here,
     /// rather than letting that file fence every account until an MCP request.
-    pub(crate) fn initialize(path:&Path)->Result<()> {
+    /// Returns its connection, attached to the WAL, for the service to park:
+    /// while it stays open no other close is the last one, so no close takes
+    /// the exclusive lock that checkpoints and removes the WAL, which the
+    /// zero-wait fence (`check_account`) would report as `storage_unavailable`.
+    pub(crate) fn initialize(path:&Path)->Result<Connection> {
         let (c,_)=Self::connect(path)?;
         Self::create_schema(&c)?;
         // Prepare only: verify the current layout without scanning receipts or
@@ -100,7 +104,9 @@ impl Journal {
             "SELECT seq,id,account,grant_id,publication,request_id,created,body,summary,status FROM mcp_operations LIMIT 0",
             "SELECT plan_id,operation_id FROM mcp_plan_claims LIMIT 0",
         ] {c.prepare(query).map_err(sql_error)?;}
-        Ok(())
+        // Reading the database attaches this connection to the WAL.
+        let _:i64=c.query_row("SELECT count(*) FROM mcp_plan_claims",[],|r|r.get(0)).map_err(sql_error)?;
+        Ok(c)
     }
     fn create_schema(c:&Connection)->Result<()> {
         let tx=c.unchecked_transaction().map_err(sql_error)?;
@@ -273,6 +279,9 @@ impl Journal {
 /// Disk-backed fence is checked under the existing publication barrier by
 /// native sync and collection writers. A missing journal means no M12 intent;
 /// every other I/O/SQLite error fails closed, including across restart.
+/// A WAL reader is busy only while another connection closes (it briefly
+/// marks the file locked even when it is not the last); wait that out.
+const FENCE_BUSY_WAIT:std::time::Duration=std::time::Duration::from_millis(100);
 pub(crate) fn check_account(path:&Path,account:&str)->Result<()> {
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(()),
@@ -280,7 +289,7 @@ pub(crate) fn check_account(path:&Path,account:&str)->Result<()> {
     }
     crate::storage::private_collection_file(path)?;
     let c=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY|OpenFlags::SQLITE_OPEN_NOFOLLOW|OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|_|Error::new("storage_unavailable"))?;
-    c.busy_timeout(std::time::Duration::ZERO).map_err(|_|Error::new("storage_unavailable"))?;
+    c.busy_timeout(FENCE_BUSY_WAIT).map_err(|_|Error::new("storage_unavailable"))?;
     let blocked=c.prepare("SELECT 1 FROM mcp_operations WHERE account=?1 AND status IN ('prepared','indeterminate') LIMIT 1")
         .and_then(|mut q|q.exists([account])).map_err(|_|Error::new("storage_unavailable"))?;
     if blocked {return Err(Error::new("storage_unavailable"));}Ok(())

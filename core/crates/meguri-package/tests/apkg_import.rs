@@ -180,6 +180,10 @@ pub fn dump(f: &Fixture) -> BTreeMap<Table, Vec<RowImage>> {
 
 /// The collection directory's entries, without SQLite's own sidecars.
 pub fn listing(f: &Fixture) -> Vec<String> {
+    // The host creates the derived store in the background, and a new store
+    // keeps a rollback journal beside it until it turns to WAL. Let that work
+    // finish so a listing shows only what the test's own steps left.
+    assert!(f.host.derived().wait_idle(std::time::Duration::from_secs(30)), "the derived store settles");
     let mut names: Vec<String> = std::fs::read_dir(f.collection.path().parent().unwrap())
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())

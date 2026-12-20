@@ -60,20 +60,24 @@ fn check_database_holding_the_slot_keeps_ready_lets_answers_commit_and_blocks_a_
 
     // AnkiConnect's wait (R1797): 30 s at most.
     let engine = h.engine.clone();
+    let (ready, waiting) = mpsc::channel();
     let waiter = thread::spawn(move || {
-        let started = monotonic::now();
+        ready.send(()).unwrap();
         let got = engine.wait_available(Duration::from_secs(30));
-        (got.map(|c| c.generation()), monotonic::now() - started)
+        (got.map(|c| c.generation()), monotonic::now())
     });
+    // Hold well past the waiter's start, so it is blocked, not yet to begin.
+    waiting.recv().unwrap();
     thread::sleep(Duration::from_millis(300));
     assert!(!waiter.is_finished(), "the waiter blocks while the slot is held");
+    // Measured from the release, not from when the waiter's thread started:
+    // a loaded machine may start it late, which says nothing about blocking.
+    let released = monotonic::now();
     drop(slot);
-    let (got, waited) = waiter.join().unwrap();
+    let (got, finished) = waiter.join().unwrap();
     assert_eq!(got, Ok(Generation(1)));
-    assert!(
-        waited >= Duration::from_millis(250) && waited < Duration::from_secs(5),
-        "{waited:?}"
-    );
+    assert!(finished >= released, "the waiter returns only after the release");
+    assert!(finished - released < Duration::from_secs(5), "{:?}", finished - released);
     let available = drain(&subscription, Duration::from_millis(100))
         .iter()
         .filter(|e| matches!(e.kind, EventKind::Available))

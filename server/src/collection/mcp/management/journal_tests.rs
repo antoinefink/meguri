@@ -179,6 +179,41 @@ async fn startup_finishes_interrupted_empty_journal_before_native_authority_chec
     check_account(&path, "another-generated-account").unwrap();
 }
 
+#[tokio::test]
+async fn a_live_service_keeps_the_journal_wal_until_shutdown() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = dir.path().join("owner");
+    let config = || crate::Config::new("https://example.test", "127.0.0.1:0".parse().unwrap()).unwrap();
+    let mut root = crate::DataRoot::acquire(&owner, true).unwrap();
+    root.init().unwrap();
+    let path = root.state().join("mcp-operations.sqlite");
+    let wal = path.with_extension("sqlite-wal");
+    let service = crate::accounts::Service::open(root, config()).await.unwrap();
+    // Maintenance's own connection deletes an expired plan, then closes. The
+    // service's parked connection keeps that close from being the last one.
+    let mut expired = plan();
+    expired.expires = 0;
+    let j = Journal::open(&path).unwrap();
+    j.insert_plan(&expired).unwrap();
+    drop(j);
+    drop(Journal::open(&path).unwrap());
+    assert!(wal.exists(), "the parked connection keeps the WAL");
+    check_account(&path, "generated-account").unwrap();
+    drop(service);
+    assert!(!wal.exists(), "the service's last close checkpoints and removes it");
+
+    // After a clean shutdown there is no WAL: startup's read attaches the
+    // parked connection before any write.
+    let service = crate::accounts::Service::open(crate::DataRoot::acquire(&owner, false).unwrap(), config()).await.unwrap();
+    let j = Journal::open(&path).unwrap();
+    j.insert_plan(&expired).unwrap();
+    drop(j);
+    drop(Journal::open(&path).unwrap());
+    assert!(wal.exists(), "the parked connection keeps the WAL after a restart");
+    drop(service);
+    assert!(!wal.exists());
+}
+
 #[test]
 fn initialization_rejects_unreleased_layout_without_receipt_migration() {
     let dir = tempfile::tempdir().unwrap();
