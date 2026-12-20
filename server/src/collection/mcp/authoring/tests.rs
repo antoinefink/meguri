@@ -405,7 +405,8 @@ fn work_caps_and_oversized_request_refuse_without_writes() {
     let f=Fixture::new();let mid=f.create_type();let id=mid.parse().unwrap();
     for nid in 1..=201 {f.note(id,nid,true);}
     let baseline=f.snapshot();
-    assert_eq!(f.call("update_note_type",json!({"note_type_id":mid,"templates":[{"ordinal":0,"front":"{{Front}}!"}]})).unwrap_err().code,"result_too_large");assert_eq!(f.snapshot(),baseline);
+    let error=f.call("update_note_type",json!({"note_type_id":mid,"templates":[{"ordinal":1,"front":"{{Back}}"}]})).unwrap_err();
+    assert_eq!(error.code,"result_too_large");assert_eq!(error.mcp_size,Some((201,200,"notes")));assert_eq!(f.snapshot(),baseline);
     for id in 2..=201 {f.deck(id,1);}
     let baseline=f.snapshot();
     assert_eq!(f.call("manage_presets",json!({"mode":"update","preset_id":"1","settings":{"new_per_day":30}})).unwrap_err().code,"result_too_large");assert_eq!(f.snapshot(),baseline);
