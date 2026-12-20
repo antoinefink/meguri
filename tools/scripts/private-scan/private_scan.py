@@ -1144,7 +1144,7 @@ PUBLIC_ARTIFACTS = {
         "0aa34a950507d4d64ff1d0589b24d15552aefea764eaa0487e3c1f820f8b6bc1",
     # Complete public source review of the bundled card runtime.
     "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/runtime.js":
-        "46db3c1a161f4a069cb371b5a9af122473c4f7e6133d48afeed4edd54a444ced",
+        "b764c510b69816389875c849549d41817777fe88c812bf964f131392d02903ee",
     "docs/process/review-log/2026-11/26/mathjax-20261126.md":
         "4142c20ff8a990901f43c9c4af098ddf5e818d592fd91acf1a0c3bc458fdf89d",
     "specs/render/card-runtime.md":
