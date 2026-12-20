@@ -49,15 +49,33 @@ extension WebKitSuites {
 
             // Exercise a real UIKit dismissal, retaining safari to ensure
             // presenter availability follows its presentation, not deallocation.
-            await withCheckedContinuation { continuation in
-                safari.dismiss(animated: false) { continuation.resume() }
-            }
+            let presenting = try #require(safari.presentingViewController)
+            try #require(presenting.presentedViewController === safari && !safari.isBeingDismissed)
+            presenting.dismiss(animated: false)
             try await CardBehaviorFixture.until("Safari dismissal did not return to the same review") {
-                lifecycle.appearances == 2 && page.webView.window != nil
+                safari.presentingViewController == nil && lifecycle.appearances == 2 && page.webView.window != nil
             }
             await pair.resume()
-            #expect(native.isAvailable && page.update == update && pair.current === page)
+            withExtendedLifetime(safari) {
+                #expect(native.isAvailable && page.update == update && pair.current === page)
+            }
             #expect(try await page.string("return document.getElementById('qa').textContent;") == "review card")
+
+            // Cancelling the retained token after Safari is gone must not
+            // dismiss another controller now presented by the same host.
+            let unrelated = UIViewController()
+            host.present(unrelated, animated: false)
+            try await CardBehaviorFixture.until("unrelated modal did not present") {
+                unrelated.presentingViewController != nil && !unrelated.isBeingPresented
+            }
+            try #require(host.presentedViewController === unrelated)
+            withExtendedLifetime(safari) { page.behavior.cancel() }
+            #expect(host.presentedViewController === unrelated && !unrelated.isBeingDismissed)
+            let unrelatedPresenter = try #require(unrelated.presentingViewController)
+            unrelatedPresenter.dismiss(animated: false)
+            try await CardBehaviorFixture.until("unrelated modal did not dismiss") {
+                unrelated.presentingViewController == nil && host.presentedViewController == nil
+            }
 
             var externalAttempts = 0
             native.externalURLs = CardIOSURLOpener(performOpen: { _, completion in
@@ -77,10 +95,17 @@ extension WebKitSuites {
             try await CardBehaviorFixture.until("second Safari did not finish covering review") {
                 lifecycle.suspended && second.viewIfLoaded?.window != nil && !second.isBeingPresented
             }
+            let child = UIViewController()
+            second.present(child, animated: false)
+            try await CardBehaviorFixture.until("Safari child modal did not present") {
+                child.presentingViewController === second && !child.isBeingPresented
+            }
+            try #require(second.presentingViewController != nil && second.presentedViewController === child)
             // Close uses the production cancellation token and really dismisses Safari.
             pair.close()
             try await CardBehaviorFixture.until("explicit close did not dismiss Safari") {
                 second.presentingViewController == nil && host.presentedViewController == nil
+                    && child.presentingViewController == nil
             }
         }
     }

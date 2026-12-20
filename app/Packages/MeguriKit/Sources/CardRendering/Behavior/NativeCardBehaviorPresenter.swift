@@ -135,7 +135,10 @@ public final class NativeCardBehaviorPresenter: CardBehaviorPresenting {
             host.present(safari, animated: true)
             guard safari.presentingViewController != nil else { safariController = nil; return nil }
             return CardBehaviorPresentation(survivesHostLoss: true) { [weak self, weak safari] in
-                if safari?.presentingViewController != nil { safari?.dismiss(animated: false) }
+                if let safari, let presenting = safari.presentingViewController,
+                   presenting.presentedViewController === safari {
+                    presenting.dismiss(animated: false)
+                }
                 if self?.safariController === safari { self?.safariController = nil }
             }
         }

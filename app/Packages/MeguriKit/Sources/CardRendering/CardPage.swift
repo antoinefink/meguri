@@ -815,7 +815,8 @@ public final class CardPage: NSObject, WKNavigationDelegate {
     }
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard !closed, !processTerminated, webView === self.webView else { return }
-        behavior.cancel()
+        if hostSuspended || webView.window == nil { behavior.cancelForHostLoss() }
+        else { behavior.cancel() }
         cancelLivenessProbes()
         terminations += 1
         processTerminated = true

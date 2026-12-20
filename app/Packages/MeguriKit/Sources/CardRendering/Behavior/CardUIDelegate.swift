@@ -45,7 +45,7 @@ public final class CardBehaviorPresentation {
 public final class CardPageBehavior: NSObject, WKUIDelegate {
     private weak var page: CardPage?
     public weak var presenter: (any CardBehaviorPresenting)? {
-        didSet { if oldValue !== presenter { cancel() } }
+        didSet { if presenter == nil || oldValue !== presenter { cancel() } }
     }
     public var preferExternalBrowser = false
     public var approvals = CardSchemeApprovals()
