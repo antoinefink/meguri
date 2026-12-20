@@ -370,3 +370,24 @@ Independent review (`backup_api_review`) verified status, header and envelope
 preservation across browser, OAuth and MCP routes and checked all fourteen
 frontend build-control digests. The filtered source export is
 `cleanroom/20261210T113129Z-14468` for `s-20261210T112904Z-f4f2f7b3`.
+
+## 2026-12-20 MCP desired retention
+
+The server adds the external normal dependency `fsrs = "=6.6.2"`, matching
+core's exact version, for MCP desired retention changes with native FSRS
+history replay. Lock resolution, dependency assessment and verification remain
+integrator work through MG; none ran in this filtered session.
+
+The seeded `server/Cargo.lock` records `fsrs` 6.6.2's transitive
+`priority-queue` 2.7.0 dependency for its priority-queue operations. Select
+MPL-2.0 from `LGPL-3.0-or-later OR MPL-2.0`, matching core's selection in
+`core/deny.toml` and the existing `LICENSING.md` policy. `server/deny.toml`
+allows MPL-2.0 only for `priority-queue =2.7.0` through a package and exact
+version scoped exception; the global allowlist is unchanged. `server/about.toml`
+already accepts MPL-2.0. `server/NOTICE` records the selection and how to obtain
+the complete, unmodified source by downloading and extracting
+https://static.crates.io/crates/priority-queue/priority-queue-2.7.0.crate.
+The archive SHA-256 from `server/Cargo.lock` is
+`93980406f12d9f8140ed5abe7155acb10bb1e69ea55c88960b9c2f117445ef96`.
+This is lockfile and policy evidence; no new dependency audit, archive download
+or notice generation ran here. The integrator retains those verification steps.

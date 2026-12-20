@@ -14,6 +14,13 @@ Recipients may obtain this source from this image without network access, use
 it, and modify it under MIT. Third-party license terms and generated notices
 remain unchanged.
 
+priority-queue 2.7.0, a transitive dependency of fsrs 6.6.2, is selected under
+MPL-2.0 from its LGPL-3.0-or-later OR MPL-2.0 license choice. Obtain its complete,
+unmodified source by downloading and extracting this crate archive:
+https://static.crates.io/crates/priority-queue/priority-queue-2.7.0.crate
+Archive SHA-256 (recorded in Cargo.lock):
+93980406f12d9f8140ed5abe7155acb10bb1e69ea55c88960b9c2f117445ef96
+
 The static executable includes musl and compiler/standard-library runtime code;
 their full notices are under licenses/. Node, npm and test tooling are build/test
 inputs only and are absent from the runtime image.
