@@ -2202,12 +2202,7 @@ public final class SyncCoordinator {
         replacing = true
         if replacementTask == nil {
             let originalAttachment = attachmentTask
-            // MP7's upload publishes the new generation before its media work
-            // ends. Join this action, including its busy-slot release, before
-            // retiring its connection. Other actions may themselves await
-            // replacement, so they must never be joined here.
-            let structureAction = meguriStructureRun == nil ? nil : meguriAction?.task
-            replacementTask = Task { await replaceBackend(after: originalAttachment, joining: structureAction) }
+            replacementTask = Task { await replaceBackend(after: originalAttachment) }
         }
     }
     func coreEvent(_ event: CoreEvent) {
@@ -2642,12 +2637,11 @@ public final class SyncCoordinator {
         }
         completion()
     }
-    private func replaceBackend(after originalAttachment: Task<Void, Never>?, joining structureAction: Task<Void, Never>?) async {
+    private func replaceBackend(after originalAttachment: Task<Void, Never>?) async {
         defer { replacementTask = nil }
         await originalAttachment?.value
         guard platformPrepared else { return }
         do {
-            var structureAction = structureAction
             while true {
                 // Every superseded successor retires through the same complete
                 // teardown before the newest intent constructs another owner.
@@ -2656,14 +2650,17 @@ public final class SyncCoordinator {
                 meguriWakePending = false
                 let originalWake = meguriWake
                 originalWake?.task.cancel()
-                if let action = structureAction {
-                    structureAction = nil
+                // MP7's upload publishes the new generation before its media
+                // work ends. Sample each successor's action, including its
+                // busy-slot release, before retiring its connection. Other
+                // actions may await replacement and must never be joined here.
+                if meguriStructureRun != nil, let action = meguriAction?.task {
                     meguriStructureReplacementWillJoin?()
                     await action.value
                 }
                 await meguriConnectionOwner?.cancelAndDrain()
                 await originalWake?.task.value
-                meguriReady = false; meguriBootstrap = nil; meguriRound = nil; meguriOperation = nil
+                meguriReady = false; meguriBootstrap = nil; meguriRound = nil; meguriStructureRound = nil; meguriOperation = nil
                 try await backend?.quiesce()
                 try await backend?.close()
                 backendRetired = true

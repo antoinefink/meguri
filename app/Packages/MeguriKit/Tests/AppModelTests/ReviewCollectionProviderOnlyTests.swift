@@ -173,7 +173,9 @@ extension ReviewCollectionStartupTests {
             // Completion must not read the retired provider; only the successor
             // reload reads pending state. No native binding was fabricated here.
             #expect(await jobs.pendingReads == 1)
-            #expect(await store.loadedCount == loads + 1)
+            // ProviderService.load reads credentials once; this signed-in,
+            // unbound owner's pendingPreparation checks them a second time.
+            #expect(await store.loadedCount == loads + 2)
             let successorConnection = try await sync.meguriConnection()
             #expect(successorConnection !== connection)
             #expect(sync.generation == next + (superseded ? 1 : 0))
@@ -236,13 +238,15 @@ extension ReviewCollectionStartupTests {
                 // Background joins replacement before suspending. The offline
                 // load must publish readiness before that suspension, and a
                 // foreground return must retain the rehydrated successor.
-                #expect(await store.loadedCount == loads + 1)
+                // ProviderService.load and unbound pendingPreparation each
+                // read credentials once; foreground must add no further reads.
+                #expect(await store.loadedCount == loads + 2)
                 #expect(await jobs.pendingReads == pendingReads + 1)
                 await sync.foregroundAfterLocalResume()
                 await sync.waitForMeguriAction()
                 let successorConnection = try await sync.meguriConnection()
                 #expect(successorConnection !== connection)
-                #expect(await store.loadedCount == loads + 1)
+                #expect(await store.loadedCount == loads + 2)
                 #expect(await jobs.pendingReads == pendingReads + 1)
                 #expect(sync.meguriEndpoint == "https://structure-replacement.synthetic.example/")
                 #expect(sync.generation == next && sync.meguriLastError == nil && !sync.operationFailed)
