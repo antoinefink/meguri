@@ -106,11 +106,10 @@ public final class BrowseCardWindow {
         if isOpen { close() } else { open() }
     }
 
-    /// The window came forward: a render a hidden window could not finish
-    /// (its page never committed) is tried again.
+    /// Try Again retries the requested card, even before the inspector names it.
     public func retryIfFailed() {
-        guard isOpen, !unavailable, preview.failed, let shown else { return }
-        preview.show(card: shown.card)
+        guard isOpen, preview.failed, let card = preview.requested else { return }
+        preview.show(card: card)
     }
 
     /// The window closed (its close button, ⌘W, Space in the table): its
@@ -221,7 +220,7 @@ public final class BrowseCardWindow {
     /// selection), for the card the window shows.
     private var actionTarget: BrowseInspector.NoteActionTarget? {
         // The card on screen is the one named: a card still rendering lends nothing.
-        guard let shown, !unavailable, displayedCard() == shown.card, actionsAvailable(),
+        guard let shown, !unavailable, !preview.failed, displayedCard() == shown.card, actionsAvailable(),
               let target = inspector.noteActionTarget(), inspector.note?.card?.id == shown.card else { return nil }
         return target
     }

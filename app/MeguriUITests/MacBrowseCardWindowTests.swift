@@ -138,14 +138,25 @@ final class MacBrowseCardWindowTests: XCTestCase {
         XCTAssertTrue(play.exists && side.frame == sideFrame, "the toolbar's controls stay where they were")
         sleep(1)
         capture(window, "card-window-next-\(appearance)")
+        // Capture row 3's answer through toolbar navigation before testing Right.
+        try app.bringToFront(bundleIdentifier: bundle)
+        element(window, "browse.cardWindow.next").click()
+        XCTAssertTrue(waitUntil {
+            let text = self.cardText(card)
+            return rows.element(boundBy: 2).isSelected && self.selected(side, "Back") && !text.isEmpty && text != nextBackText
+        }, "Next renders row 3 on Back")
+        let thirdBackText = cardText(card)
+        try app.bringToFront(bundleIdentifier: bundle)
+        element(window, "browse.cardWindow.previous").click()
+        XCTAssertTrue(waitUntil { rows.element(boundBy: 1).isSelected && self.selected(side, "Back") && self.cardText(card) == nextBackText },
+                      "return to row 2 before testing Right")
         // → and ← step too.
         try app.bringToFront(bundleIdentifier: bundle)
         app.typeKey(.rightArrow, modifierFlags: [])
         XCTAssertTrue(waitUntil { rows.element(boundBy: 2).isSelected }, "→ selects the next row")
         XCTAssertTrue(waitUntil {
-            let text = self.cardText(card)
-            return self.selected(side, "Back") && !text.isEmpty && text != nextBackText
-        }, "→ renders the next card on Back")
+            rows.element(boundBy: 2).isSelected && self.selected(side, "Back") && self.cardText(card) == thirdBackText
+        }, "→ restores row 3's exact answer")
         try app.bringToFront(bundleIdentifier: bundle)
         app.typeKey(.leftArrow, modifierFlags: [])
         XCTAssertTrue(waitUntil { rows.element(boundBy: 1).isSelected && self.selected(side, "Back") && self.cardText(card) == nextBackText },

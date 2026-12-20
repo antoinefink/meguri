@@ -20,10 +20,10 @@ public final class BrowseCardPreview {
     /// The card last asked for, shown or still rendering.
     var requested: Int64? { requestedCard }
 
-    /// `id` is neither on screen nor on its way there: never asked for, or
-    /// its last render ended without showing it (no media yet, a failure).
+    /// `id` is neither on screen nor on its way there. A failed request
+    /// waits for an explicit retry rather than the inspector naming it again.
     func needsShow(card id: Int64) -> Bool {
-        requestedCard != id || (card != id && showing == 0)
+        requestedCard != id || (!failed && card != id && showing == 0)
     }
     /// The last render failed (a template error, a missing card).
     public private(set) var failed = false

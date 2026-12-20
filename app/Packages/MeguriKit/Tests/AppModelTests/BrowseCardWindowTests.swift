@@ -114,6 +114,36 @@ import WebKit
         #expect(commits.filter { $0.card == 3 }.map(\.side) == [.question])
         window.step(by: -1)
         try await rendered(preview, card: 2, side: .question)
+        try await pollUntil { window.followsSelection && window.canPerform(.flag(3)) }
+
+        // A failed same-card reveal keeps Back chosen over the stale Front.
+        let page = try #require(preview.pair?.current)
+        _ = try await page.webView.callAsyncJavaScript("window._showAnswer = () => { throw new Error('synthetic reveal failure'); };",
+                                                       arguments: [:], in: nil, contentWorld: .page)
+        preview.selectSide(.answer)
+        try await pollUntil { preview.failed && preview.showing == 0 }
+        #expect(preview.card == 2 && preview.side == .answer)
+        #expect(!window.followsSelection && !window.canPerform(.flag(3)))
+        window.perform(.flag(3))
+        #expect(fixture.session.actions.isEmpty, "a failed presentation cannot lend its retained card identity to a command")
+        let failed = preview.token
+        window.open()
+        #expect(preview.token == failed, "bringing the window forward does not retry")
+        window.retryIfFailed()
+        try await rendered(preview, card: 2, side: .answer)
+        #expect(window.followsSelection && window.canPerform(.flag(3)))
+
+        // A same-card Front commit can time out while the picker keeps Front.
+        let notify = pair.onCommitted
+        pair.onCommitted = nil
+        preview.selectSide(.question)
+        try await pollUntil { preview.failed && preview.showing == 0 }
+        #expect(preview.card == 2 && preview.side == .question && !window.followsSelection)
+        #expect(!window.canPerform(.suspend))
+        pair.onCommitted = notify
+        window.retryIfFailed()
+        try await rendered(preview, card: 2, side: .question)
+        #expect(window.followsSelection && window.canPerform(.suspend))
     }
 
     private func rendered(_ preview: BrowseCardPreview, card: Int64, side: CardRenderSide) async throws {
@@ -262,9 +292,10 @@ import WebKit
         #expect(window.shown?.card == 1 && window.preview.requested == 1)
     }
 
-    @Test func aRenderWithNoMediaFolderFailsAndIsTriedAgain() async throws {
+    @Test func aFailedRenderRetriesTheRequestedCardOnlyOnRequest() async throws {
         let fixture = try await Fixture()
         let window = fixture.model.cardWindow
+        defer { window.close(); fixture.backend.holdReads = false; fixture.backend.releaseReads() }
         window.displayedCard = { window.shown?.card }  // No WebKit here: the shown card counts as on screen.
         fixture.select([0])
         try await pollUntil { fixture.inspector.noteActionTarget() != nil }
@@ -272,7 +303,29 @@ import WebKit
         try await pollUntil { window.preview.failed && window.preview.showing == 0 }
         let failed = window.preview.token
         window.retryIfFailed()
-        #expect(window.preview.token == failed + 1, "the window coming forward tries again")
+        #expect(window.preview.token == failed + 1, "Try Again explicitly retries")
+        try await pollUntil { window.preview.failed && window.preview.showing == 0 }
+
+        fixture.backend.holdReads = true
+        window.step(by: 1)
+        try await pollUntil { window.preview.requested == 2 && window.preview.failed && window.preview.showing == 0 }
+        #expect(window.shown?.card == 1, "the failed request is ahead of the inspector's title")
+        let ahead = window.preview.token
+        window.retryIfFailed()
+        #expect(window.preview.requested == 2 && window.preview.token == ahead + 1,
+                "Try Again retries the requested card, not the older title's card")
+        try await pollUntil { window.preview.failed && window.preview.showing == 0 }
+        let retried = window.preview.token
+        fixture.backend.holdReads = false
+        fixture.backend.releaseReads()
+        try await pollUntil { window.shown?.card == 2 && fixture.inspector.noteActionTarget() != nil }
+        #expect(window.preview.token == retried, "the inspector naming a failed request does not retry it automatically")
+
+        window.rowUnavailable()
+        let unreadable = window.preview.token
+        window.retryIfFailed()
+        #expect(window.showsUnavailable && !window.preview.hasRequestedCard && window.preview.token == unreadable,
+                "an unreadable or deleted row has no presentation to retry")
     }
 
     @Test func aRenderAheadGoesBackToTheNamedCardWhenTheSelectionStopsBeingOneRow() async throws {
