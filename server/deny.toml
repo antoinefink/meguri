@@ -16,6 +16,11 @@ name = "meguri-model"
 allow = ["MPL-2.0"]
 
 [[licenses.exceptions]]
+name = "priority-queue"
+version = "=2.7.0"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
 name = "webpki-root-certs"
 version = "=1.0.12"
 allow = ["CDLA-Permissive-2.0"]

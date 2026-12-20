@@ -127,7 +127,7 @@ impl McpService {
         let (mut plan,stage,path)=tokio::task::spawn_blocking(move ||->Result<_> {
             let mut source=source;
             if let Some(revision)=supplied_revision {
-                if mg::expected_revision(&backend,&source.c,&binding.context)?!=revision {return Err(Error::new("conflict"));}
+                if mg::expected_revision(&backend,&source.c,&binding.context)?!=revision {return Err(mg::collection_revision_conflict());}
             }
             let undo_dependencies=if let Some(old)=undo.as_ref().filter(|old|mg::targeted::undo_eligible(old)) {Some(mg::targeted::stage_undo(&mut source.c,&stage.generation.path,old)?)}else{None};
             let targeted_dependencies=if targeted {Some(mg::targeted::stage(&mut source.c,&stage.generation.path,&action,&arguments,Runtime.now_millis()?)?)}else{None};

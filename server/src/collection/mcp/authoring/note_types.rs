@@ -8,6 +8,8 @@ use unicase::UniCase;
 use std::collections::{BTreeMap,BTreeSet};
 
 const MAX_AUTHORED_TEMPLATES: usize=50;
+const MAX_GENERATION_SCAN: usize=10_000;
+const MAX_GENERATION_FRONT_BYTES: usize=100*1024*1024;
 fn field_properties() -> Value {
     json!({"name":string_schema(1024),"sticky":bool_schema(),"rtl":bool_schema(),
         "font_name":string_schema(1024),"font_size":integer_schema(1,1000),
@@ -35,7 +37,7 @@ pub(super) fn descriptors() -> Vec<(&'static str,&'static str,Value)> {
                 "kind":{"type":"string","enum":["standard","cloze"]},"css":string_schema(MAX_TEXT),
                 "fields":list_schema(schema(field_properties(),&["name"]),super::super::MAX_FIELDS),
                 "templates":list_schema(schema(template_properties(),&["name","front","back"]),MAX_AUTHORED_TEMPLATES)}),&["name"])),
-        ("update_note_type","Preview/apply incremental name, CSS, field-name/options and template text/options patches by distinct stored ordinal. Preserves IDs, order, opaque data, template row stamps and existing scheduling. Front changes regenerate missing cards for at most 200 notes/1000 potential cards; never remove existing cards. Layout/kind/sort changes and deletion are unavailable.",
+        ("update_note_type","Preview/apply incremental name, CSS, field-name/options and template text/options patches by distinct stored ordinal. Preserves IDs, order, opaque data, template row stamps and existing scheduling. Front changes scan at most 10000 notes; only notes actually requiring missing cards count toward the 200-note generation cap. Skips cardless and complete standard notes. Up to 1000 missing cards, 2048 siblings per note, 4096 siblings total, 2 MiB candidate text and 100 MiB evaluated standard front text (no front cost for cloze). Never remove existing cards. expected_revision accepts only a collection revision, not the note type's readback.revision; omit it to capture the current collection revision in the preview. Layout/kind/sort changes and deletion are unavailable.",
             update),
     ]
 }
@@ -120,7 +122,7 @@ fn aggregate_size(nt: &Notetype) -> Result<()> {
     let mut bytes=nt.name.len()+nt.config.to_bytes().len();
     for f in &nt.fields { bytes+=f.name.len()+f.config.to_bytes().len(); }
     for t in &nt.templates { bytes+=t.name.len()+t.config.to_bytes().len(); }
-    if bytes>super::super::MAX_OBJECT_BYTES { return Err(too_large()); } Ok(())
+    if bytes>super::super::MAX_OBJECT_BYTES { return Err(Error::too_large(bytes as u64,super::super::MAX_OBJECT_BYTES as u64,"bytes")); } Ok(())
 }
 fn load(c: &Connection,id: i64) -> Result<Notetype> { exists(c,"notetypes",id)?;read::notetype(c,id) }
 fn same(old: &Notetype,nt: &Notetype) -> bool {
@@ -287,20 +289,13 @@ fn update(b: &Backend,c: &Connection,ctx: &Context,args: &Value,runtime: &impl W
         return Ok(outcome(0,1,json!({"note_type_ids":[id.to_string()],"card_ids":[]}),json!({"note_types_changed":0,"cards_created":0,"notes_examined":0}),readback(b,ctx,&old)?));
     }
     let (notes,examined)=if fronts { generation_notes(c,&nt)? } else { (Vec::new(),0) };
-    let mut planned_creations=0usize;
-    for (note,_) in &notes {
-        let siblings=super::super::generation::siblings(c,note.id)?;
-        let existing=siblings.iter().map(|s|s.ord).collect::<BTreeSet<_>>();
-        planned_creations+=syntax::missing_cards(&nt,&note.fields,&note.tags,&existing)?;
-        if planned_creations>1000 { return Err(too_large()); }
-    }
     save(c,Some(&old),&nt,s)?;
     let mut created=Vec::new();
     for (note,before) in &notes {
         super::super::generation::generate(c,note.id,&nt,&note.fields,&note.tags,None,s.now,s.usn,runtime)?;
         let after=card_ids(c,note.id)?;
         created.extend(after.into_iter().filter(|id|!before.contains(id)).map(|id|id.to_string()));
-        if created.len()>1000 { return Err(too_large()); }
+        if created.len()>1000 { return Err(Error::too_large(created.len() as u64,1000,"cards")); }
     }
     Ok(outcome(1,0,json!({"note_type_ids":[id.to_string()],"card_ids":created}),json!({"note_types_changed":1,"cards_created":created.len(),"notes_examined":examined,"notes_changed":0,"cards_removed":0}),readback(b,ctx,&load(c,id)?)?))
 }
@@ -310,27 +305,46 @@ fn card_ids(c: &Connection,nid: i64) -> Result<BTreeSet<i64>> {
     drop(q);
     let mut q=c.prepare("SELECT id FROM cards INDEXED BY ix_cards_nid WHERE nid=?1 ORDER BY id LIMIT 2049").map_err(sql_error)?;
     let out=q.query_map([nid],|r|r.get::<_,i64>(0)).map_err(sql_error)?.collect::<std::result::Result<BTreeSet<_>,_>>().map_err(sql_error)?;
-    if out.len()>2048 { return Err(too_large()); } Ok(out)
+    if out.len()>2048 { return Err(Error::too_large(out.len() as u64,2048,"cards")); } Ok(out)
 }
 fn generation_notes(c: &Connection,nt: &Notetype) -> Result<(Vec<(read::StoredNote,BTreeSet<i64>)>,usize)> {
     require_binary_index(c,"idx_notes_mid","mid")?;
-    let mut q=c.prepare("SELECT id FROM notes INDEXED BY idx_notes_mid WHERE mid=?1 ORDER BY id LIMIT 201").map_err(sql_error)?;
-    let ids=q.query_map([nt.id.0],|r|r.get::<_,i64>(0)).map_err(sql_error)?.collect::<std::result::Result<Vec<_>,_>>().map_err(sql_error)?;
-    if ids.len()>MAX_TARGETS { return Err(too_large()); }
+    let mut q=c.prepare("SELECT id FROM notes INDEXED BY idx_notes_mid WHERE mid=?1 ORDER BY id LIMIT ?2").map_err(sql_error)?;
+    let ids=q.query_map(params![nt.id.0,(MAX_GENERATION_SCAN+1) as i64],|r|r.get::<_,i64>(0)).map_err(sql_error)?.collect::<std::result::Result<Vec<_>,_>>().map_err(sql_error)?;
+    if ids.len()>MAX_GENERATION_SCAN { return Err(Error::too_large(ids.len() as u64,MAX_GENERATION_SCAN as u64,"notes")); }
     let examined=ids.len();
-    let mut out=Vec::new();let mut bytes=0usize;let mut siblings=0usize;
+    let mut candidates=Vec::new();let mut siblings=0usize;
     for id in ids {
         let cards=card_ids(c,id)?;siblings+=cards.len();
-        if siblings>4096 { return Err(too_large()); }
+        if siblings>4096 { return Err(Error::too_large(siblings as u64,4096,"cards")); }
         // G9.2 takes equal-card-count standard notes as complete before fields
         // are read, even when a foreign writer left unexpected ordinals.
         if cards.is_empty() || (nt.config.kind==0 && cards.len()==nt.templates.len()) { continue; }
-        let note=read::stored_note(c,id)?.ok_or_else(unsupported)?;
-        if note.fields.split('\u{1f}').count()!=nt.fields.len() { return Err(unsupported()); }
-        bytes+=note.fields.len()+note.tags.len();
-        if bytes>super::super::MAX_PAGE_WORK_BYTES { return Err(too_large()); }
-        out.push((note,cards));
+        candidates.push((id,cards));
     }
+    let front_bytes=if nt.config.kind==1 {0} else {nt.templates.iter().map(|t|t.config.q_format.len()).sum::<usize>()};
+    let mut out=Vec::new();let mut bytes=0usize;let mut evaluated=0usize;
+    let mut generating=0usize;let mut planned_creations=0usize;
+    for (id,cards) in candidates {
+        // The reader measures individual record/content bounds before loading.
+        // Charge every evaluated candidate, including notes requiring no cards.
+        let note=read::stored_note(c,id)?.ok_or_else(unsupported)?;
+        bytes+=note.fields.len()+note.tags.len();
+        if bytes>super::super::MAX_PAGE_WORK_BYTES { return Err(Error::too_large(bytes as u64,super::super::MAX_PAGE_WORK_BYTES as u64,"bytes")); }
+        if note.fields.split('\u{1f}').count()!=nt.fields.len() { return Err(unsupported()); }
+        evaluated+=front_bytes;
+        if evaluated>MAX_GENERATION_FRONT_BYTES { return Err(Error::too_large(evaluated as u64,MAX_GENERATION_FRONT_BYTES as u64,"bytes")); }
+        let siblings=super::super::generation::siblings(c,id)?;
+        let existing=siblings.iter().map(|s|s.ord).collect::<BTreeSet<_>>();
+        let missing=syntax::missing_cards(nt,&note.fields,&note.tags,&existing)?;
+        if missing==0 { continue; }
+        generating+=1;planned_creations+=missing;
+        if planned_creations>1000 { return Err(Error::too_large(planned_creations as u64,1000,"cards")); }
+        // Continue counting for an exact bounded refusal, but retain at most
+        // the allowed generation set. No writes occur until all checks pass.
+        if generating<=MAX_TARGETS { out.push((note,cards)); }
+    }
+    if generating>MAX_TARGETS { return Err(Error::too_large(generating as u64,MAX_TARGETS as u64,"notes")); }
     Ok((out,examined))
 }
 

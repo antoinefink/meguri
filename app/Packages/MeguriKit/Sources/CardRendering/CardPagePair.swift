@@ -631,7 +631,9 @@ public final class CardPagePair {
         audio.stop()
         releaseHTMLAudio()
         idle.invalidate()
-        for page in pages { page.suspendPresentation() }
+        // SwiftUI can disappear when the card's Safari covers the review.
+        // Pause admission/media and drain dialogs without dismissing that browser.
+        for page in pages { page.suspendPresentation(preservingBrowser: true) }
         // Availability may cancel foreground work, but cannot erase the
         // physical pause. Repeated stops replace at most two pending bindings
         // in one worker, including a replacement visit stopped in the meantime.
@@ -648,7 +650,7 @@ public final class CardPagePair {
                 let (page, update, document) = self.stopBindings.removeFirst()
                 guard !self.closed, !Task.isCancelled else { return }
                 guard page.update == update, page.documentID == document else { continue }
-                try? await page.unpresent()
+                try? await page.unpresent(preservingBrowser: true)
             }
         }
     }

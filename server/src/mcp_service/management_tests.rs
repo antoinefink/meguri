@@ -301,8 +301,13 @@ async fn real_authoring_type_and_preset_edits_use_collection_revision_and_persis
     let before=f.state();
     // The entity revision looks like a handle but is not expected_revision.
     assert_ne!(created["effects"]["readback"]["revision"],f.revision().await);
-    let wrong=f.call("update_note_type",json!({"note_type_id":mid,"css":".card { color: green; }","expected_revision":created["effects"]["readback"]["revision"]})).await;
-    assert!(matches!(wrong,Err(DispatchFailure::Tool(ToolFailure::Conflict))));assert_eq!(f.state(),before);
+    for wrapper in [false,true] {
+        let arguments=json!({"note_type_id":mid,"css":".card { color: green; }"});
+        let (name,mut args)=if wrapper {("preview_changes",json!({"action":"update_note_type","arguments":arguments}))} else {("update_note_type",arguments)};
+        args["expected_revision"]=created["effects"]["readback"]["revision"].clone();
+        assert!(matches!(f.call(name,args).await,Err(DispatchFailure::Tool(ToolFailure::CollectionRevisionConflict))));
+        assert_eq!(f.state(),before);
+    }
     let edited=f.preview("update_note_type",json!({"note_type_id":mid,"name":"Generated edited type","css":".card { color: green; }"})).await;
     assert_eq!(edited["effects"]["counts"]["note_types_changed"],1);
     f.commit(&edited,"generated-edit-type").await;
@@ -325,6 +330,161 @@ async fn real_authoring_type_and_preset_edits_use_collection_revision_and_persis
     drop(c);
     let catalog=f.read("list_decks_and_note_types",json!({"kind":"note_type"})).await;
     assert!(catalog["note_types"].as_array().unwrap().iter().any(|nt|nt["note_type_id"]==mid && nt["name"]=="Generated edited type"));
+}
+
+#[tokio::test]
+async fn studied_deck_retention_override_set_and_clear_recompute_only_memory() {
+    let f=studied_retention_fixture().await;
+    let history=retention_rows(&f,"revlog");
+    for (args,retention,source,request) in [
+        (json!({"deck_id":"1","scope":"deck","settings":{"desired_retention":0.92}}),0.92,"deck","generated-retention-set"),
+        (json!({"deck_id":"1","scope":"deck","clear":["desired_retention"]}),0.9,"preset","generated-retention-clear"),
+    ] {
+        if source=="preset" {
+            // The set already recalculated memory; clearing must do so again.
+            let c=crate::collection::schema::open(&f.path,true).unwrap();
+            assert_eq!(c.execute("UPDATE cards SET data=json_set(data,'$.s',99.0,'$.d',9.0,'$.decay',0.5) WHERE id=1",[]).unwrap(),1);
+        }
+        let cards=retention_rows(&f,"cards");
+        let preview=f.preview("update_deck_options",args).await;
+        assert_eq!(preview["effects"]["readback"]["desired_retention"],if source=="deck" {json!(0.92)} else {Value::Null});
+        f.commit(&preview,request).await;
+        assert_retention_memory(&f,&cards,&history,&[(1,retention)],"decks");
+        let options=f.read("get_deck_options",json!({"deck_id":"1"})).await;
+        assert_eq!(options["values"]["desired_retention"]["value"],json!(retention));
+        assert_eq!(options["values"]["desired_retention"]["source"],source);
+        let c=crate::collection::schema::open(&f.path,false).unwrap();
+        let raw:Vec<u8>=c.query_row("SELECT kind FROM decks WHERE id=1",[],|r|r.get(0)).unwrap();
+        let kind=ProtoBlob::<DeckKindMessage>::decode(&raw).unwrap();
+        let DeckKind::Normal(normal)=&kind.kind else {panic!("normal deck must remain normal")};
+        assert_eq!(normal.desired_retention,if source=="deck" {Some(0.92)} else {None});
+    }
+}
+
+#[tokio::test]
+async fn studied_preset_retention_readbacks_survive_journal_and_receipt_replay() {
+    for manage in [false,true] {
+        let f=studied_retention_fixture().await;
+        let (tool,args)=if manage {
+            ("manage_presets",json!({"mode":"update","preset_id":"1","settings":{"desired_retention":0.92,"historical_retention":0.92}}))
+        } else {
+            ("update_deck_options",json!({"deck_id":"1","scope":"preset","preset_id":"1","settings":{"desired_retention":0.92,"historical_retention":0.92}}))
+        };
+        let preview=f.preview(tool,args).await;
+        for field in ["desired_retention","historical_retention"] {
+            assert_eq!(preview["effects"]["readback"]["settings"][field],json!(0.92));
+            assert_eq!(serde_json::to_string(&preview["effects"]["readback"]["settings"][field]).unwrap(),"0.92");
+        }
+        f.commit(&preview,"generated-decimal-retention-preset").await;
+    }
+}
+
+#[tokio::test]
+async fn studied_shared_preset_retention_recomputes_home_cards_and_fences_a_later_review() {
+    let f=studied_retention_fixture().await;
+    let cards=retention_rows(&f,"cards");let history=retention_rows(&f,"revlog");
+    let preview=f.preview("manage_presets",json!({"mode":"update","preset_id":"1","settings":{"desired_retention":0.94}})).await;
+    f.commit(&preview,"generated-shared-retention").await;
+    // Both normal home decks participate, including a suspended Relearning
+    // card temporarily in a filtered deck. The third deck's override wins.
+    assert_retention_memory(&f,&cards,&history,&[(1,0.94),(2,0.94),(7,0.94)],"deck_config");
+    let c=crate::collection::schema::open(&f.path,false).unwrap();
+    let raw:Vec<u8>=c.query_row("SELECT config FROM deck_config WHERE id=1",[],|r|r.get(0)).unwrap();
+    let mut expected=DeckConfigMessage::builtin_defaults();expected.desired_retention=0.94;
+    assert_eq!(raw.as_slice(),ProtoBlob::new(expected).to_bytes().as_ref());drop(c);
+    for (id,retention,source) in [(1,0.94,"preset"),(2,0.94,"preset"),(3,0.87,"deck"),(4,0.9,"preset")] {
+        let options=f.read("get_deck_options",json!({"deck_id":id.to_string()})).await;
+        assert_eq!(options["values"]["desired_retention"]["value"],json!(retention));
+        assert_eq!(options["values"]["desired_retention"]["source"],source);
+    }
+
+    let stale=f.preview("manage_presets",json!({"mode":"update","preset_id":"1","settings":{"desired_retention":0.93}})).await;
+    let c=crate::collection::schema::open(&f.path,true).unwrap();
+    // A generated subsequent review changes the actual history and card,
+    // deliberately without advancing col stamps. Apply must recheck inputs.
+    c.execute_batch("BEGIN IMMEDIATE;
+        INSERT INTO revlog VALUES(1770086401000,1,0,3,7,-600,224,1200,1);
+        UPDATE cards SET type=2,queue=2,reps=reps+1,due=42,ivl=7,left=0,
+            data=json_set(data,'$.lrt',1770086401) WHERE id=1;
+        COMMIT;").unwrap();drop(c);
+    let after_review=f.state();
+    assert!(matches!(f.call("apply_changes",json!({"plan_id":stale["plan_id"],"request_id":"generated-retention-stale-review"})).await,
+        Err(DispatchFailure::Tool(ToolFailure::Conflict))));
+    assert_eq!(f.state(),after_review,"stale retention apply must preserve the later review and preset");
+}
+
+async fn studied_retention_fixture()->Fixture {
+    let f=Fixture::new(true).await;
+    let c=crate::collection::schema::open(&f.path,true).unwrap();
+    c.execute_batch("DELETE FROM cards; DELETE FROM revlog;
+        INSERT INTO deck_config SELECT 2,'Generated separate preset',0,0,config FROM deck_config WHERE id=1;").unwrap();
+    let common=ProtoBlob::new(DeckCommon::default()).to_bytes().into_owned();
+    for (id,preset,retention) in [(2,1,None),(3,1,Some(0.87)),(4,2,None)] {
+        let mut normal=NormalDeck::default();normal.config_id=preset;normal.desired_retention=retention;
+        let kind=ProtoBlob::new(DeckKindMessage::new(DeckKind::Normal(normal))).to_bytes().into_owned();
+        c.execute("INSERT INTO decks VALUES(?1,?2,0,0,?3,?4)",rusqlite::params![id,format!("Generated retention {id}"),common,kind]).unwrap();
+    }
+    let filtered=ProtoBlob::new(DeckKindMessage::new(DeckKind::Filtered(Default::default()))).to_bytes().into_owned();
+    c.execute("INSERT INTO decks VALUES(5,'Generated retention filtered',0,0,?1,?2)",rusqlite::params![common,filtered]).unwrap();
+    // Every history is generated here: one actual Good Learning row. Stored
+    // memory is deliberately wrong so a retention-only data patch cannot pass.
+    for (id,did,odid,kind,queue,has_history) in [
+        (1,1,0,1,1,true),(2,2,0,2,2,true),(3,3,0,2,2,true),(4,4,0,2,2,true),
+        (5,1,0,0,0,true),(6,1,0,2,2,false),(7,5,2,3,-1,true),(8,1,4,2,2,true),
+    ] {
+        let reviewed=1_770_000_000_i64+id;
+        let data=json!({"s":99.0,"d":9.0,"dr":0.8,"decay":0.5,"pos":id,"lrt":reviewed,"cd":"{ \"generated\": true }"}).to_string();
+        c.execute("INSERT INTO cards(id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data)
+            VALUES(?1,1,?2,0,123,0,?3,?4,1900000000,3,2500,1,0,1001,17,?5,5,?6)",
+            rusqlite::params![id,did,kind,queue,odid,data]).unwrap();
+        if has_history {
+            c.execute("INSERT INTO revlog VALUES(?1,?2,0,3,-600,0,224,1200,0)",rusqlite::params![reviewed*1000,id]).unwrap();
+        }
+    }
+    for (key,value) in [("creationOffset","0"),("localOffset","0"),("rollover","4"),("fsrs","true")] {
+        c.execute("INSERT INTO config VALUES(?1,0,0,?2)",rusqlite::params![key,value.as_bytes()]).unwrap();
+    }
+    drop(c);f
+}
+
+fn retention_rows(f:&Fixture,table:&str)->Vec<Vec<rusqlite::types::Value>> {
+    assert!(matches!(table,"cards"|"revlog"));
+    let c=crate::collection::schema::open(&f.path,false).unwrap();
+    let mut q=c.prepare(&format!("SELECT * FROM {table} ORDER BY id")).unwrap();
+    let rows=q.query_map([],|r|(0..r.as_ref().column_count()).map(|i|r.get(i)).collect()).unwrap();
+    rows.map(|r|r.unwrap()).collect()
+}
+
+fn assert_retention_memory(f:&Fixture,before:&[Vec<rusqlite::types::Value>],history:&[Vec<rusqlite::types::Value>],changed:&[(i64,f64)],stamp_table:&str) {
+    use rusqlite::types::Value as SqlValue;
+    assert!(matches!(stamp_table,"decks"|"deck_config"));
+    let c=crate::collection::schema::open(&f.path,false).unwrap();
+    let (modified,usn):(i64,i64)=c.query_row(&format!("SELECT mtime_secs,usn FROM {stamp_table} WHERE id=1"),[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+    let active_usn:i64=c.query_row("SELECT usn-1 FROM col WHERE id=1",[],|r|r.get(0)).unwrap();
+    assert!(modified>0);assert!(usn>=0);assert_eq!(usn,active_usn);
+    let after=retention_rows(f,"cards");assert_eq!(after.len(),before.len());
+    for (old,new) in before.iter().zip(&after) {
+        let SqlValue::Integer(id)=old[0] else {panic!("integer card id")};
+        if let Some((_,retention))=changed.iter().find(|(cid,_)|*cid==id) {
+            let SqlValue::Text(old_data)=&old[17] else {panic!("text card data")};
+            let SqlValue::Text(new_data)=&new[17] else {panic!("text card data")};
+            let mut expected:Value=serde_json::from_str(old_data).unwrap();
+            // Built-in FSRS 6.6.2: a single Good Learning history gives
+            // (2.3065, 2.118104), persisted at four/three decimal places.
+            expected["s"]=json!(2.3065);expected["d"]=json!(2.118);
+            expected["dr"]=json!(retention);expected["decay"]=json!(0.154);
+            assert_eq!(serde_json::from_str::<Value>(new_data).unwrap(),expected,"card {id} memory and unrelated data");
+            assert_eq!(new[4],SqlValue::Integer(modified),"card {id} modification time must match {stamp_table}");
+            assert_ne!(new[4],SqlValue::Integer(123),"card {id} must replace the fixture modification sentinel");
+            assert_eq!(new[5],SqlValue::Integer(usn),"card {id} must use the active server usn");
+            let mut scheduling=new.clone();
+            for i in [4,5,17] {scheduling[i]=old[i].clone();}
+            assert_eq!(&scheduling,old,"card {id}: only memory data and write stamps may change");
+        } else {
+            assert_eq!(new,old,"card {id} outside the recompute set must keep its entire row");
+        }
+    }
+    assert_eq!(retention_rows(f,"revlog"),history,"memory recomputation never changes history");
 }
 
 #[tokio::test]
@@ -401,6 +561,109 @@ async fn real_manual_actions_preserve_noop_stamps_and_commit_scheduling_and_hist
     let native_data:Value=serde_json::from_str(&card.17).unwrap();
     assert_eq!(native_data["pos"],17);assert_eq!(native_data["cd"],unknown);
     assert_eq!(chunk["revlog"].as_array().unwrap().len(),2);
+}
+
+#[tokio::test]
+async fn front_edits_on_225_complete_notes_preview_and_persist_without_projection_bypass() {
+    let f=Fixture::new(true).await;
+    let c=crate::collection::schema::open(&f.path,true).unwrap();
+    c.execute_batch("WITH RECURSIVE ids(n) AS (VALUES(2) UNION ALL SELECT n+1 FROM ids WHERE n<225)
+        INSERT INTO notes SELECT n,'generated-front-'||n,mid,mod,usn,tags,flds,sfld,csum,flags,data FROM ids,notes WHERE notes.id=1;
+        INSERT INTO cards(id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data)
+        SELECT id,id,1,0,0,0,0,0,id,0,0,0,0,0,0,0,0,'opaque-card' FROM notes WHERE id>1;").unwrap();drop(c);
+    for wrapper in [false,true] {
+        let front=format!("{{{{action}}}}{}",(if wrapper {"b"} else {"a"}).repeat(490));assert_eq!(front.len(),500);
+        let arguments=json!({"note_type_id":"10","templates":[{"ordinal":0,"front":front}]});
+        assert!(!mg::projection::eligible("update_note_type",&arguments),"front edits must retain full generation dependencies");
+        let (name,args)=if wrapper {("preview_changes",json!({"action":"update_note_type","arguments":arguments}))} else {("update_note_type",arguments)};
+        let before=f.state();let revision=f.revision().await;
+        let preview=f.call(name,args.clone()).await.ok().unwrap();
+        assert_eq!(preview["effects"]["counts"]["notes_examined"],225);
+        assert_eq!(preview["effects"]["counts"]["cards_created"],0);assert_eq!(f.state(),before);
+        // A raw dependency change without a collection stamp still refuses.
+        let c=crate::collection::schema::open(&f.path,true).unwrap();
+        c.execute("UPDATE fields SET name='Generated changed dependency' WHERE ntid=10 AND ord=0",[]).unwrap();drop(c);
+        assert_eq!(f.revision().await,revision);let changed=f.state();
+        assert!(matches!(f.call("apply_changes",json!({"plan_id":preview["plan_id"],"request_id":format!("generated-front-dependency-{wrapper}")})).await,
+            Err(DispatchFailure::Tool(ToolFailure::Conflict))));
+        assert_eq!(f.state(),changed);
+        let c=crate::collection::schema::open(&f.path,true).unwrap();
+        c.execute("UPDATE fields SET name='action' WHERE ntid=10 AND ord=0",[]).unwrap();drop(c);
+        assert_eq!(f.state(),before);
+        let preview=f.call(name,args).await.ok().unwrap();
+        let receipt=f.commit(&preview,&format!("generated-front-225-{wrapper}")).await;
+        assert_eq!(receipt["effects"]["readback"]["templates"][0]["front"],front);
+        let c=crate::collection::schema::open(&f.path,false).unwrap();
+        let raw:Vec<u8>=c.query_row("SELECT config FROM templates WHERE ntid=10 AND ord=0",[],|r|r.get(0)).unwrap();
+        assert_eq!(ProtoBlob::<TemplateConfig>::decode(&raw).unwrap().q_format,front);
+        assert_eq!(c.query_row("SELECT count(*) FROM cards WHERE data='opaque-card' AND future=X'00FF'",[],|r|r.get::<_,i64>(0)).unwrap(),225);
+    }
+    assert_eq!(f.service.temp.used(),0);
+}
+
+#[tokio::test]
+async fn front_edits_on_225_optional_reverse_or_cloze_notes_without_missing_cards_succeed() {
+    for cloze in [false,true] {
+        let f=Fixture::new(true).await;seed_225_generation_notes(&f,cloze,false);
+        for wrapper in [false,true] {
+            let front=format!("{}{}",if cloze {"{{cloze:action}}"} else {"{{#reverse}}{{action}}{{/reverse}}"},if wrapper {"!!"} else {"!"});
+            let arguments=json!({"note_type_id":"10","templates":[{"ordinal":if cloze {0} else {1},"front":front}]});
+            assert!(!mg::projection::eligible("update_note_type",&arguments));
+            let (name,args)=if wrapper {("preview_changes",json!({"action":"update_note_type","arguments":arguments}))} else {("update_note_type",arguments)};
+            let before=f.state();let preview=f.call(name,args).await.ok().unwrap();
+            assert_eq!(preview["effects"]["counts"]["notes_examined"],225);
+            assert_eq!(preview["effects"]["counts"]["cards_created"],0);assert_eq!(f.state(),before);
+            let receipt=f.commit(&preview,&format!("generated-no-missing-{cloze}-{wrapper}")).await;
+            assert_eq!(receipt["effects"]["readback"]["templates"][if cloze {0} else {1}]["front"],front);
+            let c=crate::collection::schema::open(&f.path,false).unwrap();
+            assert_eq!(c.query_row("SELECT count(*) FROM cards",[],|r|r.get::<_,i64>(0)).unwrap(),225);
+            assert_eq!(c.query_row("SELECT count(*) FROM cards WHERE data='opaque-card' AND future=X'00FF'",[],|r|r.get::<_,i64>(0)).unwrap(),225);
+            assert_eq!(f.service.temp.used(),0);
+        }
+    }
+}
+
+fn seed_225_generation_notes(f:&Fixture,cloze:bool,missing:bool) {
+    let c=crate::collection::schema::open(&f.path,true).unwrap();
+    let mut template=TemplateConfig::default();
+    if cloze {
+        let mut config=NotetypeConfig::default();config.kind=1;
+        c.execute("UPDATE notetypes SET config=?1 WHERE id=10",[ProtoBlob::new(config).to_bytes().into_owned()]).unwrap();
+        template.q_format="{{cloze:action}}".into();template.a_format="{{cloze:action}}".into();
+        c.execute("UPDATE templates SET config=?1 WHERE ntid=10 AND ord=0",[ProtoBlob::new(template).to_bytes().into_owned()]).unwrap();
+    } else {
+        c.execute("INSERT INTO fields VALUES(10,1,'reverse',?1)",[ProtoBlob::new(FieldConfig::default()).to_bytes().into_owned()]).unwrap();
+        template.q_format="{{#reverse}}{{action}}{{/reverse}}".into();template.a_format="{{action}}".into();
+        c.execute("INSERT INTO templates VALUES(10,1,'Generated reverse',0,0,?1)",[ProtoBlob::new(template).to_bytes().into_owned()]).unwrap();
+    }
+    let fields=match (cloze,missing) {
+        (true,true)=>"{{c1::generated content}} {{c2::generated extra}}",
+        (true,false)=>"{{c1::generated content}}",
+        (false,true)=>"generated content\u{1f}yes",
+        (false,false)=>"generated content\u{1f}",
+    };
+    c.execute("UPDATE notes SET flds=?1 WHERE id=1",[fields]).unwrap();
+    c.execute_batch("WITH RECURSIVE ids(n) AS (VALUES(2) UNION ALL SELECT n+1 FROM ids WHERE n<225)
+        INSERT INTO notes SELECT n,'generated-candidate-'||n,mid,mod,usn,tags,flds,sfld,csum,flags,data FROM ids,notes WHERE notes.id=1;
+        INSERT INTO cards(id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data)
+        SELECT id,id,1,0,0,0,0,0,id,0,0,0,0,0,0,0,0,'opaque-card' FROM notes WHERE id>1;").unwrap();
+}
+
+#[tokio::test]
+async fn front_edits_refuse_225_generation_candidates_with_exact_measurement_and_no_publication() {
+    for cloze in [false,true] {
+        let f=Fixture::new(true).await;seed_225_generation_notes(&f,cloze,true);
+        let before=f.state();let revision=f.revision().await;
+        for wrapper in [false,true] {
+            let base=if cloze {"{{cloze:action}}"} else {"{{#reverse}}{{action}}{{/reverse}}"};
+            let front=format!("{base}{}","x".repeat(500-base.len()));
+            let arguments=json!({"note_type_id":"10","templates":[{"ordinal":if cloze {0} else {1},"front":front}]});
+            let (name,args)=if wrapper {("preview_changes",json!({"action":"update_note_type","arguments":arguments}))} else {("update_note_type",arguments)};
+            assert!(matches!(f.call(name,args).await,Err(DispatchFailure::Tool(ToolFailure::MeasuredTooLarge {actual:225,limit:200,unit:"notes"}))));
+            assert_eq!(f.state(),before);assert_eq!(f.revision().await,revision);assert_eq!(f.service.temp.used(),0);
+        }
+        assert_eq!(f.call("list_operations",json!({})).await.ok().unwrap()["operations"],json!([]));
+    }
 }
 
 #[tokio::test]
@@ -544,7 +807,7 @@ async fn projected_previews_check_supplied_revision_before_resolving_a_deleted_t
             let (name,mut args)=if wrapper {("preview_changes",json!({"action":"update_note_type","arguments":arguments}))}
                 else {("update_note_type",arguments)};
             args["expected_revision"]=json!(stale);
-            assert!(matches!(f.call(name,args.clone()).await,Err(DispatchFailure::Tool(ToolFailure::Conflict))));
+            assert!(matches!(f.call(name,args.clone()).await,Err(DispatchFailure::Tool(ToolFailure::CollectionRevisionConflict))));
             args["expected_revision"]=json!(current);
             let result=f.call(name,args).await;
             if deleted {assert!(matches!(result,Err(DispatchFailure::Tool(ToolFailure::NotFound))));}

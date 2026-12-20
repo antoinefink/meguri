@@ -83,7 +83,8 @@ public final class NativeCardBehaviorPresenter: CardBehaviorPresenting {
         return host.view.window?.windowScene?.activationState == .foregroundActive
     }
     public var isAvailable: Bool {
-        isActive && host?.presentedViewController == nil && dialogController == nil && safariController == nil
+        // A dismissed Safari may still be retained during native cleanup.
+        isActive && host?.presentedViewController == nil && dialogController == nil && safariController?.presentingViewController == nil
     }
     public func availability(of url: URL) -> CardURLAvailability { externalURLs.availability(of: url) }
 
@@ -133,8 +134,11 @@ public final class NativeCardBehaviorPresenter: CardBehaviorPresenting {
             safariController = safari
             host.present(safari, animated: true)
             guard safari.presentingViewController != nil else { safariController = nil; return nil }
-            return CardBehaviorPresentation { [weak self, weak safari] in
-                safari?.dismiss(animated: false)
+            return CardBehaviorPresentation(survivesHostLoss: true) { [weak self, weak safari] in
+                if let safari, let presenting = safari.presentingViewController,
+                   presenting.presentedViewController === safari {
+                    presenting.dismiss(animated: false)
+                }
                 if self?.safariController === safari { self?.safariController = nil }
             }
         }

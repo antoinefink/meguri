@@ -151,7 +151,14 @@ fn unsafe_mode(args:&Value)->bool {
         || (map.get("action").is_some_and(Value::is_string)
             && map.get("arguments").is_some_and(unsafe_mode))
 }
-fn revision_schema()->Value {handle()}
+fn revision_schema()->Value {
+    let mut schema=handle();
+    schema["description"]=json!("Optional collection revision token from a management preview's expected_revision. Object revisions such as note type readback.revision are not collection revisions. Omit to capture the current collection revision; apply still rejects stale plans. If mismatched, omit this value and preview again, or use a fresh collection revision.");
+    schema
+}
+pub(crate) fn collection_revision_conflict()->Error {
+    let mut error=Error::new("conflict");error.field=Some("expected_revision");error
+}
 /// Authorization always uses Manage; busy classification follows parsed mode.
 pub(crate) fn writes(name:&str)->bool {name=="apply_changes"}
 fn object(properties: Value, required: &[&str]) -> Value {
@@ -163,7 +170,7 @@ pub(crate) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
 }
 fn build_descriptors(domains: &[Descriptor]) -> Vec<Descriptor> {
     let mut out = vec![
-        ("preview_changes", "Preview one typed action on a committed snapshot. expected_revision is optional; when supplied, a stale revision is rejected. The server always captures the exact revision and enforces it at apply. Never commits collection changes. The frozen plan expires within ten minutes; inspect exact losses and affected identities before apply_changes.", object(json!({"action":{"type":"string","enum":domains.iter().map(|d|d.0).collect::<Vec<_>>()},"arguments":{"type":"object","additionalProperties":true},"expected_revision":revision_schema()}), &["action","arguments"])),
+        ("preview_changes", "Preview one typed action on a committed snapshot. expected_revision is an optional collection revision token, never an object revision such as note type readback.revision. Omit it to capture the current collection revision; when supplied, a mismatched revision is rejected. The server always enforces the captured revision at apply. Never commits collection changes. The frozen plan expires within ten minutes; inspect exact losses and affected identities before apply_changes.", object(json!({"action":{"type":"string","enum":domains.iter().map(|d|d.0).collect::<Vec<_>>()},"arguments":{"type":"object","additionalProperties":true},"expected_revision":revision_schema()}), &["action","arguments"])),
         ("apply_changes", "Commit an unchanged, unexpired preview atomically. Use a unique caller request_id; identical retries recover the same durable receipt for 24 hours. Stale dependencies refuse the whole plan. Structural full-sync operations are withheld.", object(json!({"plan_id":handle(),"request_id":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9._:-]+$"}}), &["plan_id","request_id"])),
         ("get_operation", "Read only this grant's durable operation receipt, including indeterminate crash recovery status. backup_required is the legacy compatibility name for safety_capture_required: mandatory server capture. backup_recovery_required means recovery needs a safety_point or independent_backup when undo is unsupported. recovery_source identifies undo, safety_point, independent_backup or none; backup_retained records retained server safety evidence. No-op and proven not_committed receipts need no recovery. undo_expires_at is null unless committed with undo support. Never retries an ambiguous write.", object(json!({"operation_id":handle()}), &["operation_id"])),
         ("list_operations", "Page only this grant's receipts in creation order, with an opaque publication-bound cursor. backup_required is the legacy compatibility name for safety_capture_required: mandatory server capture. backup_recovery_required means recovery needs a safety_point or independent_backup when undo is unsupported. recovery_source identifies undo, safety_point, independent_backup or none; backup_retained records retained server safety evidence. No-op and proven not_committed receipts need no recovery. undo_expires_at is null unless committed with undo support. Terminal receipts expire after 24 hours; unresolved intents retain their write fence.", object(json!({"limit":{"type":"integer","minimum":1,"maximum":50},"cursor":{"type":"string","maxLength":4096}}), &[])),

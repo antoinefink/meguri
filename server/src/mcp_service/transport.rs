@@ -71,6 +71,7 @@ fn failure(error: Error) -> ToolFailure {
     match error.code {
         "not_found" => ToolFailure::NotFound,
         "no_matching_cards" => ToolFailure::NoMatchingCards,
+        "conflict" if error.field==Some("expected_revision") => ToolFailure::CollectionRevisionConflict,
         "conflict" => ToolFailure::Conflict,
         "invalid_input" => ToolFailure::InvalidInput,
         "result_too_large" => ToolFailure::ResultTooLarge,
@@ -213,6 +214,14 @@ mod tests {
         let invalid=Error::new("invalid_input").mcp_storage_detail(Detail::CollectionStorage);
         assert_eq!(invalid.mcp_detail,None);
         assert_eq!(failure(invalid),ToolFailure::InvalidInput);
+    }
+    #[test]
+    fn collection_revision_mismatch_preserves_conflict_and_distinguishes_object_revision_guidance() {
+        let error=mcp::management::collection_revision_conflict();
+        assert_eq!(error.code,"conflict");assert_eq!(error.field,Some("expected_revision"));
+        assert_eq!(failure(error),ToolFailure::CollectionRevisionConflict);
+        assert_eq!(failure(Error::new("conflict")),ToolFailure::Conflict);
+        assert_eq!(failure(Error::too_large(225,200,"notes")),ToolFailure::MeasuredTooLarge {actual:225,limit:200,unit:"notes"});
     }
     #[test]
     fn bearer_is_single_exact_and_has_no_cookie_fallback() {
