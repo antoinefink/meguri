@@ -274,7 +274,64 @@ impl Publication {
     }
 }
 
+// Bound both the journal hold and the work lost on interruption. Rehashed
+// files still commit immediately; only verified cached facts wait in this batch.
+const CACHED_REGISTRATION_BATCH: usize = 128;
+struct CachedRegistration {
+    name: String,
+    path: std::path::PathBuf,
+    metadata: Metadata,
+    hash: String,
+    old: Option<MediaEntry>,
+    independent: Option<(u64, Option<super::MediaFileFacts>)>,
+}
+
 impl MediaStore {
+    fn flush_cached_registrations(
+        &self,
+        pending: &mut Vec<CachedRegistration>,
+        stable: &mut bool,
+        report: &mut super::MediaCheckReport,
+        before_effect: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<()> {
+        // Take ownership before any fallible work: a failed batch is never
+        // retried by the scan's cancellation/error cleanup.
+        let batch = std::mem::take(pending);
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let mut db = self.db_with_boundary(before_effect)?;
+        before_effect()?;
+        let tx = db.savepoint()?;
+        let mut added = 0;
+        let result = (|| {
+            for item in batch {
+                // Delaying publication must not weaken T7: a newer journal write,
+                // independent observation or physical edit wins, even in-place.
+                if journal_db::entry(&tx, &item.name)? != item.old
+                    || super::feed::independent(&tx, &item.name)? != item.independent
+                    || regular(&item.path)
+                        .map_err(|error| MediaError::Io(format!("{}: {error}", item.name)))?
+                        .is_none_or(|m| !unchanged_file(&item.metadata, &m))
+                {
+                    *stable = false;
+                    continue;
+                }
+                live(&tx, &item.name, item.hash, &item.metadata, false)?;
+                if (1..=104_857_600).contains(&item.metadata.len()) {
+                    // Cached live rows were skipped by the scan. Every syncable
+                    // registration here therefore transitions to pending live.
+                    added += 1;
+                }
+            }
+            Ok(())
+        })();
+        // As with immediate registrations, an entry I/O failure retains the
+        // successful registrations preceding it, without advancing the marker.
+        tx.commit()?;
+        report.added += added;
+        result
+    }
     /// A matching folder marker performs no enumeration or hashing.
     pub fn check_changes(&self) -> Result<()> {
         self.check_changes_report().map(|_| ())
@@ -359,112 +416,137 @@ impl MediaStore {
         let total = files.len();
         let mut found = BTreeSet::new();
         let mut stable = true;
-        for (index, file) in files.into_iter().enumerate() {
-            if !progress(index, total) {
-                return Err(MediaError::Cancelled);
-            }
-            report.seen += 1;
-            let disk = file.file_name();
-            let Some(disk) = disk.to_str() else {
-                report.skipped += 1;
-                continue;
-            };
-            let name = meguri_text::normalize::nfc(disk).into_owned();
-            if !normalized(&name) || ignored(&name) {
-                report.skipped += 1;
-                continue;
-            }
-            let Some(m) = regular(&file.path())? else {
-                report.skipped += 1;
-                continue;
-            };
-            let (old, independent) = {
-                let db = self.db_with_boundary(before_effect)?;
-                (journal_db::entry(&db, &name)?, super::feed::independent(&db, &name)?)
-            };
-            let mut path = file.path();
-            if name != disk && !old.as_ref().is_some_and(|e| same_stat(e, &m)) {
-                let canonical = self.media_dir().join(&name);
-                before_effect()?;
-                match crate::atomic_file::move_new(&path, &canonical) {
-                    Ok(()) => {
-                        path = canonical;
-                        report.renamed += 1;
-                    }
-                    Err(_) => {
-                        // Apple can resolve both spellings to the same inode.
-                        if regular(&canonical)?.is_some_and(|c| c.ino() == m.ino() && c.dev() == m.dev()) {
+        let mut pending = Vec::new();
+        let result = (|| {
+            for (index, file) in files.into_iter().enumerate() {
+                if !progress(index, total) {
+                    return Err(MediaError::Cancelled);
+                }
+                report.seen += 1;
+                let disk = file.file_name();
+                let Some(disk) = disk.to_str() else {
+                    report.skipped += 1;
+                    continue;
+                };
+                let name = meguri_text::normalize::nfc(disk).into_owned();
+                if !normalized(&name) || ignored(&name) {
+                    report.skipped += 1;
+                    continue;
+                }
+                let Some(m) = regular(&file.path())? else {
+                    report.skipped += 1;
+                    continue;
+                };
+                let (old, independent) = {
+                    let db = self.db_with_boundary(before_effect)?;
+                    (journal_db::entry(&db, &name)?, super::feed::independent(&db, &name)?)
+                };
+                let mut path = file.path();
+                if name != disk && !old.as_ref().is_some_and(|e| same_stat(e, &m)) {
+                    let canonical = self.media_dir().join(&name);
+                    before_effect()?;
+                    match crate::atomic_file::move_new(&path, &canonical) {
+                        Ok(()) => {
                             path = canonical;
-                        } else {
-                            report.skipped += 1;
-                            continue;
+                            report.renamed += 1;
+                        }
+                        Err(_) => {
+                            // Apple can resolve both spellings to the same inode.
+                            if regular(&canonical)?.is_some_and(|c| c.ino() == m.ino() && c.dev() == m.dev()) {
+                                path = canonical;
+                            } else {
+                                report.skipped += 1;
+                                continue;
+                            }
                         }
                     }
                 }
-            }
-            found.insert(name.clone());
-            let independent_facts = independent.as_ref().and_then(|(_, facts)| facts.as_ref());
-            let same = old.as_ref().is_some_and(|o| same_stat(o, &m))
-                || independent_facts.is_some_and(|f| {
-                    f.size == m.len() && f.mtime_secs == m.mtime() && i64::from(f.mtime_nanos) == m.mtime_nsec()
-                });
-            if same
-                && old
-                    .as_ref()
-                    .is_some_and(|o| o.sync_state == MediaSyncState::Live || !(1..=104_857_600).contains(&m.len()))
-            {
-                continue;
-            }
-            // No lock across hashing or the external progress callback.
-            let hash = if same {
-                old.as_ref()
-                    .filter(|e| e.live)
-                    .and_then(|e| e.sha1.clone())
-                    .or_else(|| independent_facts.map(|f| f.sha1.clone()))
-                    .ok_or_else(|| MediaError::Database("missing media hash".into()))?
-            } else {
-                self.inner.hashes.fetch_add(1, Ordering::Relaxed);
-                report.hashed += 1;
-                meguri_model::faultpoint!("media.scan.before_hash")?;
-                match hash_file_cancellable(&path, || progress(index, total)) {
-                    Ok(hash) => hash,
-                    Err(MediaError::Cancelled) => return Err(MediaError::Cancelled),
-                    Err(_) if regular(&path)?.is_none() => {
-                        found.remove(&name);
-                        continue;
-                    }
-                    Err(error) => return Err(MediaError::Io(format!("{name}: {error}"))),
+                found.insert(name.clone());
+                let independent_facts = independent.as_ref().and_then(|(_, facts)| facts.as_ref());
+                let same = old.as_ref().is_some_and(|o| same_stat(o, &m))
+                    || independent_facts.is_some_and(|f| {
+                        f.size == m.len() && f.mtime_secs == m.mtime() && i64::from(f.mtime_nanos) == m.mtime_nsec()
+                    });
+                if same
+                    && old
+                        .as_ref()
+                        .is_some_and(|o| o.sync_state == MediaSyncState::Live || !(1..=104_857_600).contains(&m.len()))
+                {
+                    continue;
                 }
-            };
-            let Some(after) = regular(&path)? else {
-                found.remove(&name);
-                continue;
-            };
-            if stamp(&after) != stamp(&m) || after.len() != m.len() || after.ino() != m.ino() || after.dev() != m.dev()
-            {
-                stable = false;
-                continue;
-            }
-            let db = self.db_with_boundary(before_effect)?;
-            if journal_db::entry(&db, &name)? != old || super::feed::independent(&db, &name)? != independent {
-                stable = false;
-                continue;
-            }
-            before_effect()?;
-            live(&db, &name, hash.clone(), &after, false)?;
-            let new = journal_db::entry(&db, &name)?;
-            if let Some(new) = new.filter(|e| old.as_ref().is_none_or(|o| o.change_counter != e.change_counter)) {
-                if new.sync_state == MediaSyncState::Live {
-                    if old.as_ref().is_none_or(|e| e.sync_state != MediaSyncState::Live) {
-                        report.added += 1;
-                    } else if old.as_ref().and_then(|e| e.sha1.as_ref()) != Some(&hash) {
-                        report.changed += 1;
+                // No lock across hashing or the external progress callback.
+                let hash = if same {
+                    old.as_ref()
+                        .filter(|e| e.live)
+                        .and_then(|e| e.sha1.clone())
+                        .or_else(|| independent_facts.map(|f| f.sha1.clone()))
+                        .ok_or_else(|| MediaError::Database("missing media hash".into()))?
+                } else {
+                    // Preserve registration order and partial durability before
+                    // doing potentially long, fallible work on another file.
+                    self.flush_cached_registrations(&mut pending, &mut stable, report, before_effect)?;
+                    self.inner.hashes.fetch_add(1, Ordering::Relaxed);
+                    report.hashed += 1;
+                    meguri_model::faultpoint!("media.scan.before_hash")?;
+                    match hash_file_cancellable(&path, || progress(index, total)) {
+                        Ok(hash) => hash,
+                        Err(MediaError::Cancelled) => return Err(MediaError::Cancelled),
+                        Err(_) if regular(&path)?.is_none() => {
+                            found.remove(&name);
+                            continue;
+                        }
+                        Err(error) => return Err(MediaError::Io(format!("{name}: {error}"))),
                     }
-                } else if old.as_ref().is_some_and(|e| e.sync_state == MediaSyncState::Live) {
-                    report.removed += 1;
+                };
+                let Some(after) = regular(&path)? else {
+                    found.remove(&name);
+                    continue;
+                };
+                if stamp(&after) != stamp(&m) || after.len() != m.len() || after.ino() != m.ino() || after.dev() != m.dev()
+                {
+                    stable = false;
+                    continue;
+                }
+                if same {
+                    pending.push(CachedRegistration {
+                        name,
+                        path,
+                        metadata: after,
+                        hash,
+                        old,
+                        independent,
+                    });
+                    if pending.len() == CACHED_REGISTRATION_BATCH {
+                        self.flush_cached_registrations(&mut pending, &mut stable, report, before_effect)?;
+                    }
+                    continue;
+                }
+                let db = self.db_with_boundary(before_effect)?;
+                if journal_db::entry(&db, &name)? != old || super::feed::independent(&db, &name)? != independent {
+                    stable = false;
+                    continue;
+                }
+                before_effect()?;
+                live(&db, &name, hash.clone(), &after, false)?;
+                let new = journal_db::entry(&db, &name)?;
+                if let Some(new) = new.filter(|e| old.as_ref().is_none_or(|o| o.change_counter != e.change_counter)) {
+                    if new.sync_state == MediaSyncState::Live {
+                        if old.as_ref().is_none_or(|e| e.sync_state != MediaSyncState::Live) {
+                            report.added += 1;
+                        } else if old.as_ref().and_then(|e| e.sha1.as_ref()) != Some(&hash) {
+                            report.changed += 1;
+                        }
+                    } else if old.as_ref().is_some_and(|e| e.sync_state == MediaSyncState::Live) {
+                        report.removed += 1;
+                    }
                 }
             }
-        }
+            Ok(())
+        })();
+        // Cancellation and entry I/O errors retain already verified work,
+        // including a short final batch. They never reach marker/deletion work.
+        self.flush_cached_registrations(&mut pending, &mut stable, report, before_effect)?;
+        result?;
         if !progress(total, total) {
             return Err(MediaError::Cancelled);
         }
