@@ -106,6 +106,30 @@ fn cancellation_during_the_write_batches_rolls_back_all_rows_and_undo() {
 }
 
 #[test]
+fn invalid_cutoff_in_an_empty_deck_leaves_all_rows_and_undo_unchanged() {
+    let h = setup(0);
+    edit_preset(&h, |fields| fields.ignore_revlogs_before_date = "bad date".into());
+    let before = dump(&h.collection);
+    let undo = h.collection.peek_undo(meguri_engine::UndoScope::Global).unwrap();
+    let error = memory::recompute(
+        &h.collection,
+        Target::All,
+        OpSource::UserUndoable,
+        "Deck Options",
+        &RunOptions::default(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error,
+        EngineError::InvalidIgnoreBeforeDate {
+            preset: DeckConfigId(1)
+        }
+    );
+    assert_eq!(dump(&h.collection), before);
+    assert_eq!(h.collection.peek_undo(meguri_engine::UndoScope::Global).unwrap(), undo);
+}
+
+#[test]
 fn invalid_cutoff_is_typed_atomic_and_unsupported_presets_keep_their_bytes() {
     let h = setup(3);
     edit_preset(&h, |fields| fields.ignore_revlogs_before_date = "bad date".into());

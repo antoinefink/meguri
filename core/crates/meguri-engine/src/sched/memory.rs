@@ -208,6 +208,7 @@ pub fn plan(
             planned.report.skipped_presets.push(preset_id);
             continue;
         };
+        let cutoff = preset_cutoff(&preset).map_err(error)?;
         let retentions: BTreeMap<_, _> = decks
             .iter()
             .map(|deck| {
@@ -221,7 +222,6 @@ pub fn plan(
                 )
             })
             .collect();
-        let mut cutoff = None;
         rows.visit_fsrs_histories(&selection, |card, history| -> Result<(), EngineError> {
             check()?;
             visited += 1;
@@ -231,14 +231,6 @@ pub fn plan(
             if card.card_type == CardType::New || history.is_empty() {
                 return Ok(());
             }
-            let cutoff = match cutoff {
-                Some(cutoff) => cutoff,
-                None => {
-                    let parsed = preset_cutoff(&preset).map_err(error)?;
-                    cutoff = Some(parsed);
-                    parsed
-                }
-            };
             let memory = History::select(history, cutoff, HistoryForm::Memory)
                 .map(|history| history.memory(model, next_day_at, preset.fields().historical_retention))
                 .transpose()
