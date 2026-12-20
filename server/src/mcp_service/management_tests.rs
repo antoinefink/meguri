@@ -362,6 +362,24 @@ async fn studied_deck_retention_override_set_and_clear_recompute_only_memory() {
 }
 
 #[tokio::test]
+async fn studied_preset_retention_readbacks_survive_journal_and_receipt_replay() {
+    for manage in [false,true] {
+        let f=studied_retention_fixture().await;
+        let (tool,args)=if manage {
+            ("manage_presets",json!({"mode":"update","preset_id":"1","settings":{"desired_retention":0.92,"historical_retention":0.92}}))
+        } else {
+            ("update_deck_options",json!({"deck_id":"1","scope":"preset","preset_id":"1","settings":{"desired_retention":0.92,"historical_retention":0.92}}))
+        };
+        let preview=f.preview(tool,args).await;
+        for field in ["desired_retention","historical_retention"] {
+            assert_eq!(preview["effects"]["readback"]["settings"][field],json!(0.92));
+            assert_eq!(serde_json::to_string(&preview["effects"]["readback"]["settings"][field]).unwrap(),"0.92");
+        }
+        f.commit(&preview,"generated-decimal-retention-preset").await;
+    }
+}
+
+#[tokio::test]
 async fn studied_shared_preset_retention_recomputes_home_cards_and_fences_a_later_review() {
     let f=studied_retention_fixture().await;
     let cards=retention_rows(&f,"cards");let history=retention_rows(&f,"revlog");

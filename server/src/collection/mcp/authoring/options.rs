@@ -5,6 +5,9 @@ use meguri_model::{deck::Deck, deck_config::DeckConfig,
     proto::{deck::DeckKind, deck_config::DeckConfigMessage}};
 use unicode_normalization::UnicodeNormalization;
 
+#[path = "options/memory.rs"]
+mod memory;
+
 fn settings_schema() -> Value {
     let mut p=Object::new();
     for (key,lo,hi) in [
@@ -27,11 +30,11 @@ fn settings_schema() -> Value {
 }
 pub(super) fn descriptors() -> Vec<(&'static str,&'static str,Value)> {
     vec![
-        ("manage_presets","Preview/apply incremental preset create, clone, rename, update or assignment to explicit distinct deck_ids (maximum 200). Shared edits list every affected deck; collections with more than 200 decks refuse creation, cloning and shared scans. Creation and cloning refuse an allocated ID referenced by a live deck with a missing preset. Removal and subtree assignment are unavailable. Assignment to a different preset and step/order/historical-retention changes require affected decks without cards (including filtered home cards). Desired retention may change on populated decks only when effective overrides prevent recomputation or every affected home card is New or has no revlog; inspection is limited to 10000 card candidates across shared impact. FSRS recomputation and secondary scheduling rewrites are unavailable: use the app's Deck Options when blocked. Parameter lists and opaque fields are preserved.",
+        ("manage_presets","Preview/apply incremental preset create, clone, rename, update or assignment to explicit distinct deck_ids (maximum 200). Shared edits list every affected deck; collections with more than 200 decks refuse creation, cloning and shared scans. Creation and cloning refuse an allocated ID referenced by a live deck with a missing preset. Removal and subtree assignment are unavailable. Assignment to a different preset and step/order changes require affected decks without cards (including filtered home cards). Desired retention changes replay FSRS memory for affected studied home cards, including filtered cards, even when global FSRS is off. Historical retention is editable; alone it does not trigger native replay. Reports cards_processed/cards_changed and skipped_preset_ids. Streams indexed cards/history under measured work and byte limits; existing atomic plan limits apply. Due dates, intervals, revlog, parameter lists and opaque fields are preserved.",
             schema(json!({"mode":{"type":"string","enum":["create","clone","rename","update","assign"]},
                 "preset_id":id_schema(),"source_preset_id":id_schema(),"name":string_schema(1024),
                 "settings":settings_schema(),"deck_ids":list_schema(id_schema(),MAX_TARGETS)}),&["mode"])),
-        ("update_deck_options","Preview/apply typed deck overrides or shared preset settings. scope=deck accepts settings and/or clear; scope=preset requires preset_id and settings. Maximum 200 decks for shared impact enumeration. Today-only overrides are retained. Step/order/historical-retention changes require affected decks without cards. Desired retention setting/clearing may change on populated decks only when effective retention is unchanged or every affected home card is New or has no revlog, including cards in filtered decks; inspection is limited to 10000 card candidates across shared impact. Deck names must already be normalized. Today edits, removal, FSRS transitions, parameter editing and secondary scheduling rewrites are unavailable. Use the app's Deck Options when FSRS recomputation could be needed or a scheduling edit is blocked.",
+        ("update_deck_options","Preview/apply typed deck overrides or shared preset settings. scope=deck accepts settings and/or clear; scope=preset requires preset_id and settings. Maximum 200 decks for shared impact enumeration. Today-only overrides are retained. Other step/order changes require affected decks without cards. Desired retention setting/clearing replays native FSRS memory for affected studied home cards, including filtered cards and while global FSRS is off. Historical retention is editable in preset scope; alone it does not trigger native replay. Reports cards_processed/cards_changed and skipped_preset_ids. Streams indexed cards/history under measured work and byte limits; existing atomic plan limits apply. Due dates, intervals, revlog and opaque fields are preserved. Deck names must already be normalized. Today edits, removal, FSRS transitions, parameter editing and secondary scheduling rewrites are unavailable.",
             schema(json!({"deck_id":id_schema(),"scope":{"type":"string","enum":["deck","preset"]},
                 "preset_id":id_schema(),"settings":{"type":"object","description":"Deck scope: new_limit, review_limit (integers 0..9999), desired_retention (0.7..0.99). Preset scope: the manage_presets settings schema.",
                     "properties":combined_settings(),"additionalProperties":false,"minProperties":1},
@@ -105,6 +108,10 @@ fn preset(c: &Connection, id: i64) -> Result<DeckConfig> {
     let mut rows=q.query([id]).map_err(sql_error)?;
     super::super::super::objects::preset(rows.next().map_err(sql_error)?.ok_or_else(unsupported)?).map_err(|_|unsupported())
 }
+fn retention_value(value: f32) -> Result<Value> {
+    if !value.is_finite() { return Err(unsupported()); }
+    value.to_string().parse::<f64>().map(|n|json!(n)).map_err(|_|unsupported())
+}
 fn preset_readback(b: &Backend, ctx: &Context, p: &DeckConfig) -> Result<Value> {
     let effective=p.for_use();
     let v=&effective.config;
@@ -115,7 +122,7 @@ fn preset_readback(b: &Backend, ctx: &Context, p: &DeckConfig) -> Result<Value> 
     let data=json!({"preset_id":p.id.0.to_string(),"name":p.name,"settings":{
         "learn_steps_minutes":v.learn_steps,"relearn_steps_minutes":v.relearn_steps,
         "new_per_day":v.new_per_day,"reviews_per_day":v.reviews_per_day,
-        "desired_retention":v.desired_retention,"historical_retention":v.historical_retention,
+        "desired_retention":retention_value(v.desired_retention)?,"historical_retention":retention_value(v.historical_retention)?,
         "minimum_lapse_interval":v.minimum_lapse_interval,"leech_threshold":v.leech_threshold,
         "leech_action":v.leech_action,"maximum_review_interval":v.maximum_review_interval,
         "cap_answer_time_to_secs":v.cap_answer_time_to_secs,"new_card_insert_order":v.new_card_insert_order,
@@ -164,44 +171,9 @@ fn has_cards(c: &Connection,id: i64) -> Result<bool> {
     Ok(c.query_row("SELECT id FROM cards INDEXED BY idx_cards_odid WHERE odid!=0 AND odid=?1 LIMIT 1",[id],|r|r.get::<_,i64>(0)).optional().map_err(sql_error)?.is_some())
 }
 fn needs_scheduling(a: &DeckConfigMessage,b: &DeckConfigMessage) -> bool {
-    a.new_card_insert_order!=b.new_card_insert_order || a.historical_retention.to_bits()!=b.historical_retention.to_bits()
+    a.new_card_insert_order!=b.new_card_insert_order
         || !a.learn_steps.iter().map(|n|n.to_bits()).eq(b.learn_steps.iter().map(|n|n.to_bits()))
         || !a.relearn_steps.iter().map(|n|n.to_bits()).eq(b.relearn_steps.iter().map(|n|n.to_bits()))
-}
-
-const MAX_RETENTION_CARDS: usize = 10_000;
-
-// Match memory::plan's skip rule without interpreting or rewriting history.
-// Bound examined candidates, not matches: a sparse type/history predicate in
-// SQL could otherwise scan an entire populated deck before returning a row.
-// Share the budget across all decks and both indexed home-card probes.
-fn require_no_retention_recompute(c: &Connection,id: i64,remaining: &mut usize) -> Result<()> {
-    require_binary_index(c,"ix_cards_sched","did")?;
-    require_binary_index(c,"idx_cards_odid","odid")?;
-    require_binary_index(c,"ix_revlog_cid","cid")?;
-    let mut history=c.prepare("SELECT id FROM revlog INDEXED BY ix_revlog_cid WHERE cid=?1 LIMIT 1").map_err(sql_error)?;
-    for (sql,current) in [
-        ("SELECT id,type,odid FROM cards INDEXED BY ix_cards_sched WHERE did=?1 LIMIT ?2",true),
-        ("SELECT id,type,odid FROM cards INDEXED BY idx_cards_odid WHERE odid!=0 AND odid=?1 LIMIT ?2",false),
-    ] {
-        // INDEXED BY also refuses an incompatible partial index, rather than
-        // silently excluding rows. The odid probe supports its schema index.
-        let mut q=c.prepare(sql).map_err(sql_error)?;
-        let mut rows=q.query(params![id,(*remaining+1) as i64]).map_err(sql_error)?;
-        while let Some(row)=rows.next().map_err(sql_error)? {
-            if *remaining==0 { return Err(Error::too_large((MAX_RETENTION_CARDS+1) as u64,MAX_RETENTION_CARDS as u64,"cards")); }
-            *remaining-=1;
-            let odid:i64=row.get(2).map_err(sql_error)?;
-            if current && odid!=0 { continue; }
-            let kind=meguri_model::card::CardType::from_stored(row.get(1).map_err(sql_error)?).ok_or_else(unsupported)?;
-            if kind==meguri_model::card::CardType::New { continue; }
-            let cid:i64=row.get(0).map_err(sql_error)?;
-            if history.query_row([cid],|r|r.get::<_,i64>(0)).optional().map_err(sql_error)?.is_some() {
-                return Err(unsupported());
-            }
-        }
-    }
-    Ok(())
 }
 
 fn deck_readback(b: &Backend,ctx: &Context,d: &Deck) -> Result<Value> {
@@ -212,7 +184,7 @@ fn deck_readback(b: &Backend,ctx: &Context,d: &Deck) -> Result<Value> {
     hash.part(&d.mtime.0.to_le_bytes());hash.part(&d.usn.0.to_le_bytes());
     hash.part(&d.common.to_bytes());hash.part(&d.kind.to_bytes());
     Ok(json!({"deck_id":d.id.0.to_string(),"name":d.name.replace('\u{1f}',"::"),"preset_id":n.config_id.to_string(),
-        "new_limit":n.new_limit,"review_limit":n.review_limit,"desired_retention":n.desired_retention,
+        "new_limit":n.new_limit,"review_limit":n.review_limit,"desired_retention":n.desired_retention.map(retention_value).transpose()?,
         "new_limit_today":n.new_limit_today.as_ref().map(|n|json!({"limit":n.limit,"day":n.today})),
         "review_limit_today":n.review_limit_today.as_ref().map(|n|json!({"limit":n.limit,"day":n.today})),
         "revision":hash.finish(b,ctx)?}))
@@ -246,27 +218,32 @@ fn edit_preset(b: &Backend,c: &Connection,ctx: &Context,p: &DeckConfig,name: Opt
             if has_cards(c,input::id(deck)?)? { return Err(unsupported()); }
         }
     }
-    if settings.is_some() && base.config.desired_retention!=next.config.desired_retention {
-        let mut remaining=MAX_RETENTION_CARDS;
+    let mut targets=Vec::new();
+    let factory=DeckConfigMessage::builtin_defaults();
+    if settings.is_some_and(|v|v.get("desired_retention").is_some()) {
         for id in &decks {
             let id=input::id(id)?;
             let d=read::deck(c,id)?.ok_or_else(unsupported)?;
             let DeckKind::Normal(n)=&d.kind.kind else { return Err(unsupported()); };
-            // A missing previous preset itself qualifies for native refresh.
             let missing=n.config_id!=p.id.0;
             if missing || n.desired_retention.unwrap_or(base.config.desired_retention)
                 !=n.desired_retention.unwrap_or(next.config.desired_retention) {
-                require_no_retention_recompute(c,id,&mut remaining)?;
+                let fields=if missing {&factory} else {&*next.config};
+                targets.push((d,fields));
             }
         }
     }
+    let replay=memory::plan(b,c,ctx,&targets,s)?;
     if changed {
         c.execute("UPDATE deck_config SET name=?1,config=?2,mtime_secs=?3,usn=?4 WHERE id=?5",
             params![next.name,next.config.to_bytes().as_ref(),s.seconds(),s.usn,next.id.0]).map_err(sql_error)?;
     }
+    replay.apply(c,s)?;
     let live=preset(c,p.id.0)?;
-    Ok(outcome(changed as usize,(!changed) as usize,json!({"preset_ids":[p.id.0.to_string()],"deck_ids":decks}),
-        json!({"presets_changed":changed as usize,"decks_using_preset":decks.len(),"decks_changed":0}),preset_readback(b,ctx,&live)?))
+    let mut out=outcome(changed as usize+replay.changed(),(!changed) as usize,json!({"preset_ids":[p.id.0.to_string()],"deck_ids":decks}),
+        json!({"presets_changed":changed as usize,"decks_using_preset":decks.len(),"decks_changed":0}),preset_readback(b,ctx,&live)?);
+    replay.counts(&mut out);
+    Ok(out)
 }
 pub(super) fn execute(b: &Backend,c: &Connection,ctx: &Context,name: &str,args: &Value,s: &Stamp) -> Result<Value> {
     match name {
@@ -371,19 +348,25 @@ fn deck_options(b: &Backend,c: &Connection,ctx: &Context,args: &Value,s: &Stamp)
                 }
             }
             if touched.is_empty() { return Err(invalid()); }
+            let mut targets=Vec::new();
+            let fields;
             if let DeckKind::Normal(n)=&next.kind.kind {
-                if normal.desired_retention.map(f32::to_bits)!=n.desired_retention.map(f32::to_bits) {
+                if touched.contains("desired_retention") {
                     let present=c.query_row("SELECT id FROM deck_config WHERE id=?1",[normal.config_id],|r|r.get::<_,i64>(0)).optional().map_err(sql_error)?.is_some();
-                    let retention=if present {preset(c,normal.config_id)?.for_use().config.desired_retention}
-                        else {DeckConfigMessage::builtin_defaults().desired_retention};
-                    if !present || normal.desired_retention.unwrap_or(retention)!=n.desired_retention.unwrap_or(retention) {
-                        let mut remaining=MAX_RETENTION_CARDS;
-                        require_no_retention_recompute(c,id,&mut remaining)?;
+                    fields=if present {(*preset(c,normal.config_id)?.for_use().config).clone()}
+                        else {DeckConfigMessage::builtin_defaults()};
+                    if !present || normal.desired_retention.unwrap_or(fields.desired_retention)!=n.desired_retention.unwrap_or(fields.desired_retention) {
+                        targets.push((next.clone(),&fields));
                     }
                 }
             }
+            check_deck_name(&next)?;
+            let replay=memory::plan(b,c,ctx,&targets,s)?;
             let changed=save_deck(c,&d,&next,s)?;
-            Ok(outcome(changed as usize,(!changed) as usize,json!({"deck_ids":[id.to_string()]}),json!({"decks_changed":changed as usize}),deck_readback(b,ctx,&read::deck(c,id)?.ok_or_else(unsupported)?)?))
+            replay.apply(c,s)?;
+            let mut out=outcome(changed as usize+replay.changed(),(!changed) as usize,json!({"deck_ids":[id.to_string()]}),json!({"decks_changed":changed as usize}),deck_readback(b,ctx,&read::deck(c,id)?.ok_or_else(unsupported)?)?);
+            replay.counts(&mut out);
+            Ok(out)
         },
         _=>Err(invalid()),
     }

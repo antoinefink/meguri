@@ -452,9 +452,7 @@ fn scheduling_dependent_edits_are_withheld_for_populated_and_filtered_home_decks
     for (name,args) in [
         ("manage_presets",json!({"mode":"update","preset_id":"1","settings":{"learn_steps":"2m"}})),
         ("manage_presets",json!({"mode":"update","preset_id":"1","settings":{"new_card_insert_order":1}})),
-        ("manage_presets",json!({"mode":"update","preset_id":"1","settings":{"desired_retention":0.95}})),
         ("manage_presets",json!({"mode":"assign","preset_id":preset,"deck_ids":["1"]})),
-        ("update_deck_options",json!({"deck_id":"1","scope":"deck","settings":{"desired_retention":0.92}})),
     ] {
         assert_eq!(f.call(name,args).unwrap_err().code,"unsupported_collection");assert_eq!(f.snapshot(),before);
     }
