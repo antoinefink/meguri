@@ -163,9 +163,16 @@ import WebKit
     @Test func opensOnTheInspectorsCardAndFollowsTheSelectedRow() async throws {
         let fixture = try await Fixture()
         let window = fixture.model.cardWindow
+        // No resolver means a failed render, and a failed card is not followed:
+        // hold the render so following depends only on the selection.
+        let hold = ResolverHold()
+        defer { window.close(); hold.release() }
+        window.preview.resolver = { await hold.wait(); return nil }
         window.displayedCard = { window.shown?.card }  // No WebKit here: the shown card counts as on screen.
         fixture.select([1])
-        try await pollUntil { fixture.inspector.note?.card?.id == 2 }
+        // The inspector names the card before its fields are open; the window
+        // follows the selection only once the inspector admits note actions.
+        try await pollUntil { fixture.inspector.note?.card?.id == 2 && fixture.inspector.noteActionTarget() != nil }
         #expect(!window.isOpen && window.shown == nil, "nothing is shown before the window opens")
         window.open()
         #expect(window.isOpen && window.raiseRequests == 1)
@@ -174,7 +181,7 @@ import WebKit
         #expect(window.position?.index == 1 && window.position?.count == 5)
 
         fixture.select([3])
-        try await pollUntil { window.shown?.card == 4 }
+        try await pollUntil { window.shown?.card == 4 && fixture.inspector.noteActionTarget() != nil }
         #expect(window.shown?.note == 40 && window.followsSelection)
 
         // Several rows: the last card stays, and the commands no longer act from the window.
@@ -385,7 +392,8 @@ import WebKit
         let window = fixture.model.cardWindow
         window.displayedCard = { window.shown?.card }  // No WebKit here: the shown card counts as on screen.
         fixture.select([0])
-        try await pollUntil { fixture.inspector.note?.card != nil }
+        // The window opens on the inspector's card only once its fields are open.
+        try await pollUntil { fixture.inspector.note?.card != nil && fixture.inspector.noteActionTarget() != nil }
         window.open()
         let first = try #require(window.preview.requested)
         fixture.backend.holdReads = true
@@ -417,14 +425,14 @@ import WebKit
         let window = fixture.model.cardWindow
         window.displayedCard = { window.shown?.card }  // No WebKit here: the shown card counts as on screen.
         fixture.select([0])
-        try await pollUntil { fixture.inspector.note?.card?.id == 1 }
+        try await pollUntil { fixture.inspector.note?.card?.id == 1 && fixture.inspector.noteActionTarget() != nil }
         window.toggle()
         #expect(window.isOpen && window.shown?.card == 1)
         window.toggle()
         #expect(!window.isOpen && window.shown == nil && !window.preview.hasRequestedCard)
         // A closed window follows nothing.
         fixture.select([1])
-        try await pollUntil { fixture.inspector.note?.card?.id == 2 }
+        try await pollUntil { fixture.inspector.note?.card?.id == 2 && fixture.inspector.noteActionTarget() != nil }
         #expect(window.shown == nil)
         window.open()
         #expect(window.shown?.card == 2)
