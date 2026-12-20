@@ -122,7 +122,7 @@ private struct SafariCardContainer: UIViewRepresentable {
 }
 
 private final class FullScreenSafariHost: UIHostingController<SafariReviewContent> {
-    override func present(_ controller: UIViewController, animated: Bool, completion: (@MainActor @Sendable () -> Void)? = nil) {
+    override func present(_ controller: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
         // Force UIKit's covering lifecycle on both iPhone and iPad without
         // altering Safari's presentation defaults in production.
         if controller is SFSafariViewController { controller.modalPresentationStyle = .fullScreen }
