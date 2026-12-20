@@ -137,6 +137,8 @@ The last declaration of a property in the rule is the one read and edited. Chang
 
 ## W13. iPhone, the folded Duo, and the editor's own undo
 
+Changed 2026-12-20 (Antoine's decision in chat, `docs/design/decisions.md` row `noteTypes.templates` of 2026-12-20): templates are editable on iPhone and the folded Duo in Edit Template's cover (W17). The read-only templates and the line naming an iPad or a Mac below are replaced by it where they differ.
+
 - iPhone and the Duo folded or held tall (decision 2026-11-20, 8B): the list, then a note type's page with Card Types and Fields sections. Fields can be added, renamed, reordered (Edit), deleted and given W4's options, and the sort field set; the same draft and Save (D5, D6). A card type opens on its Preview (W9 without the note menu's size; Light and Dark in its More menu), with Front, Back and Styling as read-only coloured code that can be selected and copied, and one line: "To change this card type, unfold your iPhone Duo or use Meguri on an iPad or a Mac." On a plain iPhone the last words are "use Meguri on an iPad or a Mac." No Card Text row.
 - Unfolding the Duo turns the same page into the full editor with the same draft.
 - **The editor's own undo** (⌘Z while Note Types has focus and no text view owns the key) steps back through draft changes (a field marked deleted, a reorder, a rename, a card type added). It is not the collection's undo: the draft is not saved data. While Note Types has focus and its draft has steps, Edit › Undo is titled with the draft step ("Undo Delete Field", "Undo Move Field", "Undo Rename Field", "Undo Add Card Type", "Undo Delete Card Type", "Undo Move Card Type", "Undo Rename Card Type", "Undo Change Sort Field", "Undo Change Option") and undoes it; with no draft step it is the collection's Undo (round 6's one Undo, in Edit). After Save, the collection's step is "Undo Update Note Type" (D7); text edits in the code keep the text view's own undo. Flip (`notetypes/editor-actions` A15) is one step of the Back's own text view undo, "Undo Flip", that puts back both texts; a Front edited after the flip is kept, and only the Back is put back (changed 2026-11-23, recording PR #128 and `docs/design/native-interface-contract.md` N22.3).
@@ -146,6 +148,7 @@ The last declaration of a property in the rule is the one read and edited. Chang
 - Mac and iPad: the Note Types sidebar row (below Browse; with `rectangle.stack` as its system symbol, like Today and Browse; decided 2026-11-20 by Claude (coordinator) under Antoine's delegation of that day ("Carry on here and in general with your best jugment")) and View › Note Types ⇧⌘T. iPhone and the Duo: Settings › Collection › Note Types, and Browse's Filters menu (N22.1).
 - Edit Note Type… (Browse's Note menu, a note type's sidebar row in Browse, the inspector's Type menu, the status line's column set menu; the Add Note and Edit Note forms' Type menu): selects the Note Types section on that note type, its Cards tab, with the note it came from in the preview, and shows a Back button in the toolbar that returns to the screen it came from with its state.
 - From review: More › Edit Note, then its Type menu's Edit Note Type…; it leaves the review (saved; it resumes).
+- Edit Template (W17), from a card: opens the template editor on that card's card type, side and note.
 
 ## W15. Strings
 
@@ -163,9 +166,36 @@ The last declaration of a property in the rule is the one read and edited. Chang
 | New Note Type, Create, %@ Copy, and K1's six kinds' lines: "A front and a back. One card." (Basic), "Two cards: front to back, and back to front." (Basic (and reversed card)), "The reverse card only for notes where you ask for it." (Basic (optional reversed card)), "You type the answer and Meguri compares." (Basic (type in the answer)), "Hide parts of a sentence. One card per hidden part." (Cloze), "Hide parts of an image. One card per hidden part." (Image Occlusion) | W11; kind names stay Anki's (K1) |
 | Delete “%@”?, Its %lld notes and their %lld cards will be deleted., It has no notes. | W12 |
 | To change this card type, unfold your iPhone Duo or use Meguri on an iPad or a Mac., To change this card type, use Meguri on an iPad or a Mac. | W13 |
+| Edit Template, %1$@ · %2$@, Used by %lld cards, Open in Note Types, Close, More, Do you want to save the changes you made to “%@”?, Your changes will be lost if you don’t save them., Don’t Save, Cancel, Template, Preview, Preview Height, Field, Type %@, Format, Indent the code, one tag or rule per line, The preview is in the Edit Template window. | W17 |
 
 ## W16. Tests
 
 - Core: W3.1 counts (empty by E1, media-only values, a note with fewer values); W8 counts against `notes/card-generation` on a fixture (conditionals, negated sections, cloze excluded); W10.1 and W10.2 on CSS with comments, two `.card` rules, `@media` blocks, shorthand backgrounds, `!important`, and a byte-for-byte check that only the edited value changed; W7.1's near names.
-- Swift model tests: W3's crossing out and restore, W5's disabled reasons, W6's completion lists and inserted texts, W13's draft undo.
+- Swift model tests: W3's crossing out and restore, W5's disabled reasons, W6's completion lists and inserted texts, W13's draft undo, W17's opening (card type, side, note, cloze number, an unreadable note), closing with changes and Save from the close question, and Format's layout rules (W17.3).
 - VM UI: the Mac Cards tab with a red and a yellow issue, the Fields tab, the iPhone read-only card type.
+
+## W17. Edit Template
+
+Added 2026-12-20 (Antoine's decision in chat, `docs/design/decisions.md` row `noteTypes.templates` of 2026-12-20). Layout: `docs/design/native-interface-contract.md` N34.
+
+### W17.1 What opens
+
+- Edit Template acts on one card: the card the Card Preview window shows, Browse's one row (in Notes mode the card the inspector shows for that note, else the note's lowest ordinal), or the review's card. Disabled with no card or several rows.
+- It opens the template editor on that card's note type, with the card type of the card's ordinal selected (a cloze note type's only card type, its preview on the card's cloze number), Front for a card showing its question and Back for one showing its answer, and that note in the preview (W9's "note a way in names"). A card whose note cannot be read opens nothing.
+- The editor is a second view of the Note Types section on the same draft: its edits, issues (W7), Save (`notetypes/draft-save` D2 to D6) and Revert are the section's. Opening it selects that note type in the section. A second Edit Template moves the editor to the new card; there is one editor at a time.
+- From review the session ends first, as Back to Decks ends it (a note type is not saved while a review is open); the editor then opens on the card that was on screen. An Edit Note that keeps editing keeps the review, and nothing opens.
+
+### W17.2 Saving and closing
+
+- Save is D3's Save; its question (D4) shows over the editor. The change applies to every card of the card type, and Styling to every card of the note type.
+- Closing with an edited draft asks first: Save (closes once the save ends with nothing left to save; a failed or cancelled save keeps the editor), Don’t Save (the draft goes back to the saved note type, as Revert does, and the editor closes) or Cancel.
+- Closing without changes, or after Save, gives the preview back to the section.
+
+### W17.3 Format
+
+Format lays out the shown part's text again as one edit of its own undo. It changes only whitespace (and, in Styling, adds the semicolon a last declaration lacks); every other character stays, in order. Formatting twice gives the same text. Format is disabled when the result equals the text or the card type is crossed out.
+
+- Front and Back: two spaces per level. A block element (div, p, ul, ol, li, table and its parts, headings, hr, blockquote, section and the like) starts a line; its inline content (text, `{{Field}}`, span, b, i, a, img, br and the like) stays on one line exactly as written. A `{{#Field}}` or `{{^Field}}` section whose content holds a block indents that content between its opening and closing tags, each on a line of its own; a section inside inline text stays as written. The content of pre, textarea, script, style, svg and comments is kept byte for byte. Attributes and tags are kept as written. A single blank line between top-level blocks is kept; other blank lines go.
+- Styling: one declaration per line as `property: value;`, two spaces per level, `selector {` and its closing brace on a line of its own, a blank line between rules, at-rules with blocks (`@media`, `@supports`, `@font-face`, `@keyframes`) nesting their rules. Runs of whitespace in selectors and values become one space, except inside strings and `url(…)`. Comments are kept. Text that does not parse (unbalanced braces, an unterminated string or comment) is left as it is.
+- The text's final newline is kept as it was.
+
