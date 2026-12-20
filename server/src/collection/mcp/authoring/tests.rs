@@ -501,16 +501,76 @@ fn front_edit_skips_complete_and_cardless_notes_before_candidate_cap_and_reaches
 }
 
 #[test]
-fn regeneration_counts_all_225_candidates_and_refuses_atomically_for_standard_and_cloze() {
+fn regeneration_counts_all_225_generating_notes_and_refuses_atomically_for_standard_and_cloze() {
     for cloze in [false,true] {
         let f=Fixture::new();let created=f.call("create_note_type",if cloze {cloze_draft()} else {draft()}).unwrap();
         let mid=created["readback"]["note_type_id"].as_str().unwrap();let id=mid.parse().unwrap();
         for nid in 1..=225 {f.note(id,nid,true);}
-        // Even cloze notes with as many cards as templates need examination.
+        if cloze {f.c.execute("UPDATE notes SET flds=?1",["{{c1::prompt}} {{c2::answer}}\u{1f}\u{1f}"]).unwrap();}
+        // Every note genuinely needs ordinal 1, including cloze notes with as
+        // many existing cards as templates. Count them all before any save.
         let front=if cloze {"{{cloze:Front}}!"} else {"{{Back}}!"};
         let before=f.snapshot();
-        let error=f.call("update_note_type",json!({"note_type_id":mid,"templates":[{"ordinal":0,"front":front}]})).unwrap_err();
+        let error=f.call("update_note_type",json!({"note_type_id":mid,"templates":[{"ordinal":if cloze {0} else {1},"front":front}]})).unwrap_err();
         assert_eq!(error.code,"result_too_large");assert_eq!(error.mcp_size,Some((225,200,"notes")));
+        assert_eq!(f.snapshot(),before);
+    }
+}
+
+#[test]
+fn front_edit_accepts_225_optional_reverse_or_cloze_notes_requiring_no_new_cards() {
+    for cloze in [false,true] {
+        let f=Fixture::new();let created=f.call("create_note_type",if cloze {cloze_draft()} else {draft()}).unwrap();
+        let mid=created["readback"]["note_type_id"].as_str().unwrap();let id=mid.parse().unwrap();
+        for nid in 1..=225 {f.note(id,nid,true);}
+        if cloze {
+            f.c.execute("UPDATE notes SET flds=?1",["{{c1::prompt}}\u{1f}answer\u{1f}"]).unwrap();
+            // Imported fronts would exceed 100 MiB across these 225 notes if
+            // charged. Cloze generation reads fields, never template fronts.
+            for ord in 0..8i64 {
+                let mut config=meguri_model::proto::notetype::TemplateConfig::default();
+                let prefix="{{cloze:Front}}";
+                config.q_format=format!("{prefix}{}",char::from(b'a'+ord as u8).to_string().repeat(60*1024-prefix.len()));
+                config.a_format=prefix.into();
+                f.c.execute("INSERT OR REPLACE INTO templates VALUES(?1,?2,?3,0,0,?4)",params![id,ord,format!("Generated cloze {ord}"),ProtoBlob::new(config).to_bytes().as_ref()]).unwrap();
+            }
+        }
+        let front=if cloze {format!("{{{{cloze:Front}}}}{}!","a".repeat(60*1024-"{{cloze:Front}}".len()-1))} else {"{{#Reverse}}{{Back}}{{/Reverse}}!".into()};
+        let patch=json!({"note_type_id":mid,"templates":[{"ordinal":if cloze {0} else {1},"front":front}]});
+        let before=f.snapshot();
+        let preview=f.call_with("update_note_type",patch.clone(),false,&Runtime::new(100_000)).unwrap();
+        assert_eq!(preview["counts"]["notes_examined"],225);assert_eq!(preview["counts"]["cards_created"],0);
+        assert_eq!(f.snapshot(),before);
+        assert_eq!(f.call("update_note_type",patch).unwrap(),preview);
+        assert_eq!(f.c.query_row("SELECT count(*) FROM cards WHERE data='opaque card'",[],|r|r.get::<_,i64>(0)).unwrap(),225);
+        // A later generating note still gets its missing card after all skips.
+        f.note(id,226,true);
+        let fields=if cloze {"{{c1::prompt}} {{c2::answer}}\u{1f}answer\u{1f}"} else {"prompt\u{1f}answer\u{1f}yes"};
+        f.c.execute("UPDATE notes SET flds=?1 WHERE id=226",[fields]).unwrap();
+        let result=f.call("update_note_type",json!({"note_type_id":mid,"templates":[{"ordinal":if cloze {0} else {1},"front":format!("{front}!")}]})).unwrap();
+        assert_eq!(result["counts"]["notes_examined"],226);assert_eq!(result["counts"]["cards_created"],1);
+        assert_eq!(f.c.query_row("SELECT count(*) FROM cards WHERE nid=226 AND ord=1",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    }
+}
+
+#[test]
+fn regeneration_front_work_is_bounded_even_when_no_notes_need_cards() {
+    for overflow in [false,true] {
+        let f=Fixture::new();let mid=f.create_type();let id=mid.parse().unwrap();
+        // Two 64 KiB fronts reach exactly 100 MiB after 800 evaluations.
+        let first=format!("{{{{Front}}}}{}","x".repeat(MAX_TEXT-9));
+        let reverse="{{#Reverse}}{{Back}}{{/Reverse}}";
+        let second=format!("{reverse}{}","y".repeat(MAX_TEXT-reverse.len()));
+        let count=800+i64::from(overflow);
+        for nid in 1..=count {f.note(id,nid,true);}
+        let before=f.snapshot();
+        let result=f.call_with("update_note_type",json!({"note_type_id":mid,"templates":[{"ordinal":0,"front":first},{"ordinal":1,"front":second}]}),false,&Runtime::new(100_000));
+        if overflow {
+            let error=result.unwrap_err();assert_eq!(error.code,"result_too_large");
+            assert_eq!(error.mcp_size,Some((801*2*MAX_TEXT as u64,100*1024*1024,"bytes")));
+        } else {
+            let result=result.unwrap();assert_eq!(result["counts"]["notes_examined"],800);assert_eq!(result["counts"]["cards_created"],0);
+        }
         assert_eq!(f.snapshot(),before);
     }
 }
@@ -535,8 +595,8 @@ fn regeneration_byte_caps_report_measurements_and_leave_edits_unapplied() {
         let (actual,limit)=match case {
             "record"=>{
                 f.c.execute("UPDATE notes SET data=?1",["x".repeat(super::super::MAX_OBJECT_BYTES)]).unwrap();
-                let actual:u64=f.c.query_row("SELECT octet_length(guid)+octet_length(tags)+octet_length(flds)+octet_length(sfld)+octet_length(data) FROM notes WHERE id=1",[],|r|r.get(0)).unwrap();
-                (actual,super::super::MAX_OBJECT_BYTES as u64)
+                let actual:i64=f.c.query_row("SELECT octet_length(guid)+octet_length(tags)+octet_length(flds)+octet_length(sfld)+octet_length(data) FROM notes WHERE id=1",[],|r|r.get(0)).unwrap();
+                (u64::try_from(actual).unwrap(),super::super::MAX_OBJECT_BYTES as u64)
             },
             _=>{
                 let size=super::super::MAX_RECORD_BYTES+usize::from(case=="content");

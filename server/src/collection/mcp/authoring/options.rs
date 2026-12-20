@@ -189,7 +189,7 @@ fn require_no_retention_recompute(c: &Connection,id: i64,remaining: &mut usize) 
         let mut q=c.prepare(sql).map_err(sql_error)?;
         let mut rows=q.query(params![id,(*remaining+1) as i64]).map_err(sql_error)?;
         while let Some(row)=rows.next().map_err(sql_error)? {
-            if *remaining==0 { return Err(too_large()); }
+            if *remaining==0 { return Err(Error::too_large((MAX_RETENTION_CARDS+1) as u64,MAX_RETENTION_CARDS as u64,"cards")); }
             *remaining-=1;
             let odid:i64=row.get(2).map_err(sql_error)?;
             if current && odid!=0 { continue; }

@@ -216,7 +216,9 @@ fn candidate_budget_is_bounded_and_shared_across_decks() {
         // turn an incomplete inspection into proof that recompute is safe.
         f.call(tool,args.clone(),false).unwrap();
         f.card(MAX_RETENTION_CARDS as i64+1,1,0,0,0,false);
-        f.refused(tool,args,"result_too_large");
+        f.refused(tool,args.clone(),"result_too_large");
+        let error=f.call(tool,args,false).unwrap_err();
+        assert_eq!(error.mcp_size,Some((10_001,10_000,"cards")));
     }
 }
 

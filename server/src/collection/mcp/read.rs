@@ -42,7 +42,8 @@ pub(super) fn stored_note(c: &Connection, id: i64) -> Result<Option<StoredNote>>
     let Some(n) = record_size(c,"notes",id,"guid,tags,flds,sfld,data")? else { return Ok(None); };
     let content: i64 = c.query_row("SELECT octet_length(flds)+octet_length(tags) FROM notes WHERE id=?1", [id], |r|r.get(0)).map_err(sql_error)?;
     let content = usize::try_from(content).map_err(|_| too_large())?;
-    if n > MAX_OBJECT_BYTES || content > MAX_RECORD_BYTES { return Err(too_large()); }
+    if n > MAX_OBJECT_BYTES { return Err(Error::too_large(n as u64,MAX_OBJECT_BYTES as u64,"bytes")); }
+    if content > MAX_RECORD_BYTES { return Err(Error::too_large(content as u64,MAX_RECORD_BYTES as u64,"bytes")); }
     let mut q = c.prepare("SELECT id,guid,mid,mod,usn,tags,flds,sfld,csum,flags,data FROM notes WHERE id=?1").map_err(sql_error)?;
     let mut rows = q.query([id]).map_err(sql_error)?;
     let row = rows.next().map_err(sql_error)?.ok_or_else(unsupported)?;

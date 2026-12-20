@@ -447,23 +447,68 @@ async fn front_edits_on_225_complete_notes_preview_and_persist_without_projectio
 }
 
 #[tokio::test]
-async fn front_edits_refuse_225_generation_candidates_with_exact_measurement_and_no_publication() {
-    let f=Fixture::new(true).await;
-    let c=crate::collection::schema::open(&f.path,true).unwrap();
-    c.execute_batch("INSERT INTO templates SELECT ntid,1,'Generated reverse',mtime_secs,usn,config FROM templates WHERE ntid=10 AND ord=0;
-        WITH RECURSIVE ids(n) AS (VALUES(2) UNION ALL SELECT n+1 FROM ids WHERE n<225)
-        INSERT INTO notes SELECT n,'generated-incomplete-'||n,mid,mod,usn,tags,flds,sfld,csum,flags,data FROM ids,notes WHERE notes.id=1;
-        INSERT INTO cards(id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data)
-        SELECT id,id,1,0,0,0,0,0,id,0,0,0,0,0,0,0,0,'opaque-card' FROM notes WHERE id>1;").unwrap();drop(c);
-    let before=f.state();let revision=f.revision().await;
-    for wrapper in [false,true] {
-        let front=format!("{{{{action}}}}{}","x".repeat(490));
-        let arguments=json!({"note_type_id":"10","templates":[{"ordinal":0,"front":front}]});
-        let (name,args)=if wrapper {("preview_changes",json!({"action":"update_note_type","arguments":arguments}))} else {("update_note_type",arguments)};
-        assert!(matches!(f.call(name,args).await,Err(DispatchFailure::Tool(ToolFailure::MeasuredTooLarge {actual:225,limit:200,unit:"notes"}))));
-        assert_eq!(f.state(),before);assert_eq!(f.revision().await,revision);assert_eq!(f.service.temp.used(),0);
+async fn front_edits_on_225_optional_reverse_or_cloze_notes_without_missing_cards_succeed() {
+    for cloze in [false,true] {
+        let f=Fixture::new(true).await;seed_225_generation_notes(&f,cloze,false);
+        for wrapper in [false,true] {
+            let front=format!("{}{}",if cloze {"{{cloze:action}}"} else {"{{#reverse}}{{action}}{{/reverse}}"},if wrapper {"!!"} else {"!"});
+            let arguments=json!({"note_type_id":"10","templates":[{"ordinal":if cloze {0} else {1},"front":front}]});
+            assert!(!mg::projection::eligible("update_note_type",&arguments));
+            let (name,args)=if wrapper {("preview_changes",json!({"action":"update_note_type","arguments":arguments}))} else {("update_note_type",arguments)};
+            let before=f.state();let preview=f.call(name,args).await.ok().unwrap();
+            assert_eq!(preview["effects"]["counts"]["notes_examined"],225);
+            assert_eq!(preview["effects"]["counts"]["cards_created"],0);assert_eq!(f.state(),before);
+            let receipt=f.commit(&preview,&format!("generated-no-missing-{cloze}-{wrapper}")).await;
+            assert_eq!(receipt["effects"]["readback"]["templates"][if cloze {0} else {1}]["front"],front);
+            let c=crate::collection::schema::open(&f.path,false).unwrap();
+            assert_eq!(c.query_row("SELECT count(*) FROM cards",[],|r|r.get::<_,i64>(0)).unwrap(),225);
+            assert_eq!(c.query_row("SELECT count(*) FROM cards WHERE data='opaque-card' AND future=X'00FF'",[],|r|r.get::<_,i64>(0)).unwrap(),225);
+            assert_eq!(f.service.temp.used(),0);
+        }
     }
-    assert_eq!(f.call("list_operations",json!({})).await.ok().unwrap()["operations"],json!([]));
+}
+
+fn seed_225_generation_notes(f:&Fixture,cloze:bool,missing:bool) {
+    let c=crate::collection::schema::open(&f.path,true).unwrap();
+    let mut template=TemplateConfig::default();
+    if cloze {
+        let mut config=NotetypeConfig::default();config.kind=1;
+        c.execute("UPDATE notetypes SET config=?1 WHERE id=10",[ProtoBlob::new(config).to_bytes().into_owned()]).unwrap();
+        template.q_format="{{cloze:action}}".into();template.a_format="{{cloze:action}}".into();
+        c.execute("UPDATE templates SET config=?1 WHERE ntid=10 AND ord=0",[ProtoBlob::new(template).to_bytes().into_owned()]).unwrap();
+    } else {
+        c.execute("INSERT INTO fields VALUES(10,1,'reverse',?1)",[ProtoBlob::new(FieldConfig::default()).to_bytes().into_owned()]).unwrap();
+        template.q_format="{{#reverse}}{{action}}{{/reverse}}".into();template.a_format="{{action}}".into();
+        c.execute("INSERT INTO templates VALUES(10,1,'Generated reverse',0,0,?1)",[ProtoBlob::new(template).to_bytes().into_owned()]).unwrap();
+    }
+    let fields=match (cloze,missing) {
+        (true,true)=>"{{c1::generated content}} {{c2::generated extra}}",
+        (true,false)=>"{{c1::generated content}}",
+        (false,true)=>"generated content\u{1f}yes",
+        (false,false)=>"generated content\u{1f}",
+    };
+    c.execute("UPDATE notes SET flds=?1 WHERE id=1",[fields]).unwrap();
+    c.execute_batch("WITH RECURSIVE ids(n) AS (VALUES(2) UNION ALL SELECT n+1 FROM ids WHERE n<225)
+        INSERT INTO notes SELECT n,'generated-candidate-'||n,mid,mod,usn,tags,flds,sfld,csum,flags,data FROM ids,notes WHERE notes.id=1;
+        INSERT INTO cards(id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data)
+        SELECT id,id,1,0,0,0,0,0,id,0,0,0,0,0,0,0,0,'opaque-card' FROM notes WHERE id>1;").unwrap();
+}
+
+#[tokio::test]
+async fn front_edits_refuse_225_generation_candidates_with_exact_measurement_and_no_publication() {
+    for cloze in [false,true] {
+        let f=Fixture::new(true).await;seed_225_generation_notes(&f,cloze,true);
+        let before=f.state();let revision=f.revision().await;
+        for wrapper in [false,true] {
+            let base=if cloze {"{{cloze:action}}"} else {"{{#reverse}}{{action}}{{/reverse}}"};
+            let front=format!("{base}{}","x".repeat(500-base.len()));
+            let arguments=json!({"note_type_id":"10","templates":[{"ordinal":if cloze {0} else {1},"front":front}]});
+            let (name,args)=if wrapper {("preview_changes",json!({"action":"update_note_type","arguments":arguments}))} else {("update_note_type",arguments)};
+            assert!(matches!(f.call(name,args).await,Err(DispatchFailure::Tool(ToolFailure::MeasuredTooLarge {actual:225,limit:200,unit:"notes"}))));
+            assert_eq!(f.state(),before);assert_eq!(f.revision().await,revision);assert_eq!(f.service.temp.used(),0);
+        }
+        assert_eq!(f.call("list_operations",json!({})).await.ok().unwrap()["operations"],json!([]));
+    }
 }
 
 #[tokio::test]

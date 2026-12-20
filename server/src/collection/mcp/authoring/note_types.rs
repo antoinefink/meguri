@@ -9,6 +9,7 @@ use std::collections::{BTreeMap,BTreeSet};
 
 const MAX_AUTHORED_TEMPLATES: usize=50;
 const MAX_GENERATION_SCAN: usize=10_000;
+const MAX_GENERATION_FRONT_BYTES: usize=100*1024*1024;
 fn field_properties() -> Value {
     json!({"name":string_schema(1024),"sticky":bool_schema(),"rtl":bool_schema(),
         "font_name":string_schema(1024),"font_size":integer_schema(1,1000),
@@ -36,7 +37,7 @@ pub(super) fn descriptors() -> Vec<(&'static str,&'static str,Value)> {
                 "kind":{"type":"string","enum":["standard","cloze"]},"css":string_schema(MAX_TEXT),
                 "fields":list_schema(schema(field_properties(),&["name"]),super::super::MAX_FIELDS),
                 "templates":list_schema(schema(template_properties(),&["name","front","back"]),MAX_AUTHORED_TEMPLATES)}),&["name"])),
-        ("update_note_type","Preview/apply incremental name, CSS, field-name/options and template text/options patches by distinct stored ordinal. Preserves IDs, order, opaque data, template row stamps and existing scheduling. Front changes scan at most 10000 notes, excluding cardless and complete standard notes from the 200 generation-candidate cap; up to 1000 missing cards, 2048 siblings per note, 4096 siblings total and 2 MiB candidate text. Never remove existing cards. expected_revision accepts only a collection revision, not the note type's readback.revision; omit it to capture the current collection revision in the preview. Layout/kind/sort changes and deletion are unavailable.",
+        ("update_note_type","Preview/apply incremental name, CSS, field-name/options and template text/options patches by distinct stored ordinal. Preserves IDs, order, opaque data, template row stamps and existing scheduling. Front changes scan at most 10000 notes; only notes actually requiring missing cards count toward the 200-note generation cap. Skips cardless and complete standard notes. Up to 1000 missing cards, 2048 siblings per note, 4096 siblings total, 2 MiB candidate text and 100 MiB evaluated standard front text (no front cost for cloze). Never remove existing cards. expected_revision accepts only a collection revision, not the note type's readback.revision; omit it to capture the current collection revision in the preview. Layout/kind/sort changes and deletion are unavailable.",
             update),
     ]
 }
@@ -288,13 +289,6 @@ fn update(b: &Backend,c: &Connection,ctx: &Context,args: &Value,runtime: &impl W
         return Ok(outcome(0,1,json!({"note_type_ids":[id.to_string()],"card_ids":[]}),json!({"note_types_changed":0,"cards_created":0,"notes_examined":0}),readback(b,ctx,&old)?));
     }
     let (notes,examined)=if fronts { generation_notes(c,&nt)? } else { (Vec::new(),0) };
-    let mut planned_creations=0usize;
-    for (note,_) in &notes {
-        let siblings=super::super::generation::siblings(c,note.id)?;
-        let existing=siblings.iter().map(|s|s.ord).collect::<BTreeSet<_>>();
-        planned_creations+=syntax::missing_cards(&nt,&note.fields,&note.tags,&existing)?;
-        if planned_creations>1000 { return Err(Error::too_large(planned_creations as u64,1000,"cards")); }
-    }
     save(c,Some(&old),&nt,s)?;
     let mut created=Vec::new();
     for (note,before) in &notes {
@@ -328,24 +322,29 @@ fn generation_notes(c: &Connection,nt: &Notetype) -> Result<(Vec<(read::StoredNo
         if cards.is_empty() || (nt.config.kind==0 && cards.len()==nt.templates.len()) { continue; }
         candidates.push((id,cards));
     }
-    // Count the entire bounded candidate set before reading fields or saving
-    // anything. A refusal must never turn into a partial regeneration.
-    if candidates.len()>MAX_TARGETS { return Err(Error::too_large(candidates.len() as u64,MAX_TARGETS as u64,"notes")); }
-    let mut out=Vec::new();let mut bytes=0u64;
+    let front_bytes=if nt.config.kind==1 {0} else {nt.templates.iter().map(|t|t.config.q_format.len()).sum::<usize>()};
+    let mut out=Vec::new();let mut bytes=0usize;let mut evaluated=0usize;
+    let mut generating=0usize;let mut planned_creations=0usize;
     for (id,cards) in candidates {
-        // Measure stored bytes without materializing oversized note text. Keep
-        // the ordinary note reader's object and content bounds as well.
-        let (content,record):(u64,u64)=c.query_row("SELECT octet_length(flds)+octet_length(tags),
-            coalesce(octet_length(guid),0)+coalesce(octet_length(tags),0)+coalesce(octet_length(flds),0)+coalesce(octet_length(sfld),0)+coalesce(octet_length(data),0)
-            FROM notes WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?))).map_err(sql_error)?;
-        if record>super::super::MAX_OBJECT_BYTES as u64 { return Err(Error::too_large(record,super::super::MAX_OBJECT_BYTES as u64,"bytes")); }
-        if content>super::super::MAX_RECORD_BYTES as u64 { return Err(Error::too_large(content,super::super::MAX_RECORD_BYTES as u64,"bytes")); }
-        bytes+=content;
-        if bytes>super::super::MAX_PAGE_WORK_BYTES as u64 { return Err(Error::too_large(bytes,super::super::MAX_PAGE_WORK_BYTES as u64,"bytes")); }
+        // The reader measures individual record/content bounds before loading.
+        // Charge every evaluated candidate, including notes requiring no cards.
         let note=read::stored_note(c,id)?.ok_or_else(unsupported)?;
+        bytes+=note.fields.len()+note.tags.len();
+        if bytes>super::super::MAX_PAGE_WORK_BYTES { return Err(Error::too_large(bytes as u64,super::super::MAX_PAGE_WORK_BYTES as u64,"bytes")); }
         if note.fields.split('\u{1f}').count()!=nt.fields.len() { return Err(unsupported()); }
-        out.push((note,cards));
+        evaluated+=front_bytes;
+        if evaluated>MAX_GENERATION_FRONT_BYTES { return Err(Error::too_large(evaluated as u64,MAX_GENERATION_FRONT_BYTES as u64,"bytes")); }
+        let siblings=super::super::generation::siblings(c,id)?;
+        let existing=siblings.iter().map(|s|s.ord).collect::<BTreeSet<_>>();
+        let missing=syntax::missing_cards(nt,&note.fields,&note.tags,&existing)?;
+        if missing==0 { continue; }
+        generating+=1;planned_creations+=missing;
+        if planned_creations>1000 { return Err(Error::too_large(planned_creations as u64,1000,"cards")); }
+        // Continue counting for an exact bounded refusal, but retain at most
+        // the allowed generation set. No writes occur until all checks pass.
+        if generating<=MAX_TARGETS { out.push((note,cards)); }
     }
+    if generating>MAX_TARGETS { return Err(Error::too_large(generating as u64,MAX_TARGETS as u64,"notes")); }
     Ok((out,examined))
 }
 
