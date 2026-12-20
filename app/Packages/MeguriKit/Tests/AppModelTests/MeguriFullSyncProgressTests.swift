@@ -172,7 +172,10 @@ import Testing
             let progress = MeguriFullSyncProgress(record: { events.append($0) })
             _ = progress.beginCommand()
             let adopted = SyncCoordinator(bootstrap: {}, makeBackend: { SyncOwnerFake() }, defaults: nil)
-            if let result { adopted.retainMeguriCollectionResult(result) }
+            if let result {
+                adopted.retainMeguriCollectionResult(.init(outcome: result, jobID: nil, mediaProgress: nil,
+                                                          progressFailure: nil, retryOperation: nil))
+            }
             progress.coordinator = adopted
             progress.finish(cancelled: false, stage: .preview)
             #expect(events.last?.outcome == expected)
