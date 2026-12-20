@@ -38,12 +38,18 @@ fn record_size(c: &Connection, table: &str, key: i64, columns: &str) -> Result<O
         .optional().map_err(sql_error)?;
     n.map(|n|usize::try_from(n).map_err(|_| too_large())).transpose()
 }
+fn measured_bytes_too_large(measured: usize, limit: usize) -> Error {
+    #[cfg(meguri_native_server)]
+    { Error::too_large(measured as u64,limit as u64,"bytes") }
+    #[cfg(not(meguri_native_server))]
+    { let _ = (measured,limit); too_large() }
+}
 pub(super) fn stored_note(c: &Connection, id: i64) -> Result<Option<StoredNote>> {
     let Some(n) = record_size(c,"notes",id,"guid,tags,flds,sfld,data")? else { return Ok(None); };
     let content: i64 = c.query_row("SELECT octet_length(flds)+octet_length(tags) FROM notes WHERE id=?1", [id], |r|r.get(0)).map_err(sql_error)?;
     let content = usize::try_from(content).map_err(|_| too_large())?;
-    if n > MAX_OBJECT_BYTES { return Err(Error::too_large(n as u64,MAX_OBJECT_BYTES as u64,"bytes")); }
-    if content > MAX_RECORD_BYTES { return Err(Error::too_large(content as u64,MAX_RECORD_BYTES as u64,"bytes")); }
+    if n > MAX_OBJECT_BYTES { return Err(measured_bytes_too_large(n,MAX_OBJECT_BYTES)); }
+    if content > MAX_RECORD_BYTES { return Err(measured_bytes_too_large(content,MAX_RECORD_BYTES)); }
     let mut q = c.prepare("SELECT id,guid,mid,mod,usn,tags,flds,sfld,csum,flags,data FROM notes WHERE id=?1").map_err(sql_error)?;
     let mut rows = q.query([id]).map_err(sql_error)?;
     let row = rows.next().map_err(sql_error)?.ok_or_else(unsupported)?;
