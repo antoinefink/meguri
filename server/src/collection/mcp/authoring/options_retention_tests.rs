@@ -339,6 +339,50 @@ fn stored_type_and_revlog_numeric_tolerances_follow_the_model() {
 }
 
 #[test]
+fn invalid_stored_scalars_refuse_atomically_after_a_valid_card() {
+    for (table,column,value) in [
+        ("revlog","ease",-1i64),("revlog","ease",256),
+        ("revlog","factor",-1),("revlog","factor",u32::MAX as i64+1),
+        ("revlog","usn",i32::MIN as i64-1),("revlog","usn",i32::MAX as i64+1),
+    ] {
+        let f=Fixture::new();for id in [101,102] {f.card(id,1,0,2,2,true);}
+        f.c.execute(&format!("UPDATE {table} SET {column}=?1 WHERE id=102"),[value]).unwrap();
+        let (tool,args)=shared(true,json!({"desired_retention":0.94,"new_per_day":35}));
+        f.refused(tool,args,"unsupported_collection");
+    }
+    for column in ["type","odid","mod"] {
+        for value in [SqlValue::Real(1.5),SqlValue::Text("invalid".into()),SqlValue::Blob(vec![1])] {
+            let f=Fixture::new();for id in [101,102] {f.card(id,1,0,2,2,true);}
+            f.c.execute(&format!("UPDATE cards SET {column}=?1 WHERE id=102"),[value]).unwrap();
+            f.refused("update_deck_options",local(0.94),"unsupported_collection");
+            // Measured per-cell size takes precedence over scalar validation.
+            f.c.execute("UPDATE cards SET data=zeroblob(1048577) WHERE id=102",[]).unwrap();
+            f.refused("update_deck_options",local(0.94),"result_too_large");
+        }
+    }
+}
+
+#[test]
+fn nontext_card_data_is_preserved_when_skipped_and_refused_when_updated() {
+    for data in [SqlValue::Blob(b"opaque".to_vec()),SqlValue::Integer(3),SqlValue::Real(1.5),SqlValue::Null] {
+        for (kind,history) in [(0,true),(2,false),(2,true)] {
+            let f=Fixture::new();f.card(101,1,0,2,2,true);f.card(102,1,0,kind,kind,history);
+            f.c.execute_batch("ALTER TABLE cards DROP COLUMN data; ALTER TABLE cards ADD COLUMN data;
+                UPDATE cards SET data='opaque retention card';").unwrap();
+            f.c.execute("UPDATE cards SET data=?1 WHERE id=102",[&data]).unwrap();
+            if kind==2 && history {
+                let (tool,args)=shared(true,json!({"desired_retention":0.94,"new_per_day":35}));
+                f.refused(tool,args,"unsupported_collection");
+            } else {
+                let before=f.rows("cards")[1].clone();
+                f.replayed("update_deck_options",local(0.94));
+                assert_eq!(f.rows("cards")[1],before);
+            }
+        }
+    }
+}
+
+#[test]
 fn step_order_and_assignment_guards_still_refuse_populated_decks() {
     let f=Fixture::new();f.card(101,1,0,0,0,false);
     for settings in [json!({"learn_steps":"2m"}),json!({"relearn_steps":"2m"}),json!({"new_card_insert_order":1}),json!({"desired_retention":0.94,"learn_steps":"2m"})] {
@@ -395,6 +439,37 @@ fn history_witness_detects_drift_that_leaves_recomputed_memory_identical() {
     let changed=f.call("update_deck_options",local(0.94),false).unwrap();
     assert_eq!(preview["readback"],changed["readback"]);assert_eq!(preview["counts"],changed["counts"]);
     assert_ne!(preview["memory_input_revision"],changed["memory_input_revision"],"frozen management result equality must reject stale history");
+}
+
+#[test]
+fn duration_witness_distinguishes_storage_types_without_changing_memory() {
+    let f=Fixture::new();f.card(101,1,0,2,2,true);
+    // Uploaded schemas may permit null durations; replay tolerates them too.
+    f.c.execute_batch("ALTER TABLE revlog DROP COLUMN time; ALTER TABLE revlog ADD COLUMN time;").unwrap();
+    let mut witnesses=Vec::new();let mut previous:Option<Value>=None;
+    for duration in [SqlValue::Text("same bytes".into()),SqlValue::Blob(b"same bytes".to_vec()),
+        SqlValue::Real(2.0),SqlValue::Blob(2.0f64.to_bits().to_le_bytes().to_vec()),
+        SqlValue::Null,SqlValue::Blob(b"null".to_vec()),SqlValue::Integer(2)] {
+        f.c.execute("UPDATE revlog SET time=?1",[duration]).unwrap();
+        let preview=f.call("update_deck_options",local(0.94),false).unwrap();
+        if let Some(old)=previous {
+            assert_eq!(preview["readback"],old["readback"]);assert_eq!(preview["counts"],old["counts"]);
+        }
+        let witness=preview["memory_input_revision"].clone();
+        assert!(!witnesses.contains(&witness));witnesses.push(witness);previous=Some(preview);
+    }
+}
+
+#[test]
+fn history_witness_includes_effective_retention_bits_even_when_rounding_agrees() {
+    let f=Fixture::new();f.deck(2,77,Some(0.85));f.card(101,2,0,2,2,true);
+    let (tool,args)=shared(true,json!({"desired_retention":0.94}));
+    let preview=f.call(tool,args.clone(),false).unwrap();
+    f.c.execute("DELETE FROM decks WHERE id=2",[]).unwrap();
+    f.deck(2,77,Some(f32::from_bits(0.85f32.to_bits()+1)));
+    let changed=f.call(tool,args,false).unwrap();
+    assert_eq!(preview["readback"],changed["readback"]);assert_eq!(preview["counts"],changed["counts"]);
+    assert_ne!(preview["memory_input_revision"],changed["memory_input_revision"]);
 }
 
 #[test]
@@ -464,7 +539,7 @@ fn durable_management_replay_rejects_stale_history_and_commits_the_current_plan(
     }
     let f=Fixture::new();f.card(101,1,0,2,2,true);
     f.c.execute_batch("INSERT INTO notes VALUES(1,'generated-retention-note',10,0,0,'','generated retention',0,0,0,'');
-        UPDATE cards SET data='{}';").unwrap();
+        UPDATE cards SET data='{}'; UPDATE revlog SET time='ignored duration';").unwrap();
     f.c.execute("INSERT INTO notetypes VALUES(10,'Generated retention type',0,0,?1)",[ProtoBlob::new(NotetypeConfig::default()).to_bytes().as_ref()]).unwrap();
     f.c.execute("INSERT INTO fields VALUES(10,0,'Front',?1)",[ProtoBlob::new(FieldConfig::default()).to_bytes().as_ref()]).unwrap();
     let mut template=TemplateConfig::default();template.q_format="{{Front}}".into();template.a_format="{{FrontSide}}".into();
@@ -478,7 +553,7 @@ fn durable_management_replay_rejects_stale_history_and_commits_the_current_plan(
     let plan=management::prepare(&f.b,&mut staged,binding.clone(),"update_deck_options".into(),local(0.94),None,&Runtime).unwrap();
     let plan_id=j.insert_plan(&plan).unwrap();
     // No collection-stamp or card change: only an ignored history value drifts.
-    staged.execute("UPDATE revlog SET lastIvl=8",[]).unwrap();
+    staged.execute("UPDATE revlog SET time=CAST(time AS BLOB)",[]).unwrap();
     let before=staged.query_row("SELECT data FROM cards WHERE id=101",[],|r|r.get::<_,String>(0)).unwrap();
     let e=f.b.apply_management(&path,&auth,&j,&binding,&plan_id,"generated-stale-retention").unwrap_err();
     assert_eq!(e.code,"conflict");

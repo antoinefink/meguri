@@ -18,8 +18,11 @@ struct Work { records: usize, bytes: usize }
 impl Work {
     fn take(&mut self, bytes: usize) -> Result<()> {
         self.records=self.records.checked_add(1).ok_or_else(too_large)?;
-        self.bytes=self.bytes.checked_add(bytes).ok_or_else(too_large)?;
         if self.records>MAX_RECORDS { return Err(Error::too_large(self.records as u64,MAX_RECORDS as u64,"records")); }
+        self.charge(bytes)
+    }
+    fn charge(&mut self, bytes: usize) -> Result<()> {
+        self.bytes=self.bytes.checked_add(bytes).ok_or_else(too_large)?;
         if self.bytes>MAX_BYTES { return Err(Error::too_large(self.bytes as u64,MAX_BYTES as u64,"bytes")); }
         Ok(())
     }
@@ -47,7 +50,7 @@ impl Replay {
         let mut put=c.prepare("UPDATE cards SET data=?1,mod=?2,usn=?3 WHERE id=?4").map_err(sql_error)?;
         for (id,memory,retention,decay) in &self.updates {
             let text:Option<String>=get.query_row(params![id,MAX_DATA as i64],|r|r.get(0)).map_err(sql_error)?;
-            let mut data=CardData::parse(text.as_deref().unwrap_or(""));
+            let mut data=CardData::parse(&text.ok_or_else(unsupported)?);
             data.memory_state = *memory;
             data.desired_retention = Some(*retention);
             data.decay = Some(*decay);
@@ -89,6 +92,8 @@ pub(super) fn plan(b: &Backend,c: &Connection,ctx: &Context,targets: &[(Deck,&De
     for (deck,fields) in targets {
         let DeckKind::Normal(normal)=&deck.kind.kind else { return Err(unsupported()); };
         hash.part(&deck.id.0.to_le_bytes());hash.part(&normal.config_id.to_le_bytes());hash.part(&fields.encode());
+        let retention=normal.desired_retention.unwrap_or(fields.desired_retention);
+        hash.part(&retention.to_bits().to_le_bytes());
         let params=[fields.fsrs_params_6(),fields.fsrs_params_5(),fields.fsrs_params_4()]
             .into_iter().find(|p|!p.is_empty()).unwrap_or(&[]);
         // Native skips unsupported presets, rather than inventing a model.
@@ -101,7 +106,6 @@ pub(super) fn plan(b: &Backend,c: &Connection,ctx: &Context,targets: &[(Deck,&De
         // Validate even when this deck has no cards eligible for replay.
         let cutoff=date_cutoff(&fields.ignore_revlogs_before_date)?;
         let decay=if params.is_empty() {0.1542} else {params.get(20).copied().unwrap_or(0.5)};
-        let retention=normal.desired_retention.unwrap_or(fields.desired_retention);
         if !retention.is_finite() { return Err(unsupported()); }
         for (source,current) in [("ix_cards_sched WHERE did=?1",true),("idx_cards_odid WHERE odid!=0 AND odid=?1",false)] {
             // No ORDER BY over the scheduler index: that would materialize all
@@ -113,11 +117,11 @@ pub(super) fn plan(b: &Backend,c: &Connection,ctx: &Context,targets: &[(Deck,&De
                 let size=usize::try_from(row.get::<_,i64>(4).map_err(sql_error)?).map_err(|_|too_large())?;
                 if size>MAX_DATA { return Err(Error::too_large(size as u64,MAX_DATA as u64,"bytes")); }
                 work.take(48+size)?;
-                let odid:i64=row.get(2).map_err(sql_error)?;
+                let odid=row.get::<_,Option<i64>>(2).map_err(sql_error)?.ok_or_else(unsupported)?;
                 if current && odid!=0 { continue; }
                 let id:i64=row.get(0).map_err(sql_error)?;
-                let kind:i64=row.get(1).map_err(sql_error)?;
-                let modified:i64=row.get(3).map_err(sql_error)?;
+                let kind=row.get::<_,Option<i64>>(1).map_err(sql_error)?.ok_or_else(unsupported)?;
+                let modified=row.get::<_,Option<i64>>(3).map_err(sql_error)?.ok_or_else(unsupported)?;
                 let text:Option<String>=row.get(5).map_err(sql_error)?;
                 hash.part(b"card");hash.part(&id.to_le_bytes());hash.part(&kind.to_le_bytes());hash.part(&odid.to_le_bytes());hash.part(&modified.to_le_bytes());hash.part(text.as_deref().unwrap_or("").as_bytes());
                 let kind=CardType::from_stored(kind).ok_or_else(unsupported)?;
@@ -135,20 +139,23 @@ pub(super) fn plan(b: &Backend,c: &Connection,ctx: &Context,targets: &[(Deck,&De
                     for i in 0..9 {
                         match r.get_ref(i).map_err(sql_error)? {
                             ValueRef::Integer(v)=>{hash.part(b"integer");hash.part(&v.to_le_bytes());},
-                            ValueRef::Real(v) if matches!(i,4|5)=>{hash.part(b"real");hash.part(&v.to_bits().to_le_bytes());},
+                            ValueRef::Real(v) if matches!(i,4|5|7)=>{hash.part(b"real");hash.part(&v.to_bits().to_le_bytes());},
                             // Answer duration alone tolerates arbitrary storage.
-                            value if i==7=>{hash.part(b"duration");match value {ValueRef::Text(v)|ValueRef::Blob(v)=>{work.take(v.len())?;hash.part(v);},ValueRef::Real(v)=>hash.part(&v.to_bits().to_le_bytes()),_=>hash.part(b"null")}},
+                            ValueRef::Text(v) if i==7=>{work.charge(v.len())?;hash.part(b"text");hash.part(v);},
+                            ValueRef::Blob(v) if i==7=>{work.charge(v.len())?;hash.part(b"blob");hash.part(v);},
+                            ValueRef::Null if i==7=>hash.part(b"null"),
                             _=>return Err(unsupported()),
                         }
                     }
-                    let _:i64=r.get(1).map_err(sql_error)?;let _:i32=r.get(2).map_err(sql_error)?;
+                    let _:i64=r.get(1).map_err(sql_error)?;let _:i32=r.get(2).map_err(|_|unsupported())?;
                     let _=interval(r,5)?;
-                    events.push(Event {at:r.get(0).map_err(sql_error)?,rating:r.get(3).map_err(sql_error)?,interval:interval(r,4)?,factor:r.get(6).map_err(sql_error)?,kind:RevlogKind::from_stored(r.get(8).map_err(sql_error)?)});
+                    events.push(Event {at:r.get(0).map_err(sql_error)?,rating:r.get(3).map_err(|_|unsupported())?,interval:interval(r,4)?,factor:r.get(6).map_err(|_|unsupported())?,kind:RevlogKind::from_stored(r.get(8).map_err(sql_error)?)});
                 }
                 if events.is_empty() { continue; }
                 let memory=replay(&model,&events,cutoff,timing.next,fields.historical_retention)?;
                 let mut desired=CardData::default();desired.memory_state=memory;desired.desired_retention=Some(retention);desired.decay=Some(decay);
                 if !CardData::parse(text.as_deref().unwrap_or("")).same_memory_values(&desired) {
+                    if text.is_none() {return Err(unsupported());}
                     out.updates.push((id,memory,retention,decay));
                 }
                 out.processed+=1;
@@ -220,6 +227,7 @@ fn replay(model: &FSRS,events: &[Event],cutoff: i64,next: i64,historical: f32) -
     };
     let state=if reviews.is_empty() {initial.ok_or_else(unsupported)?}
         else {model.memory_state(FSRSItem {reviews},initial).map_err(|_|unsupported())?};
+    if !state.stability.is_finite() || !state.difficulty.is_finite() {return Err(unsupported());}
     Ok(Some(MemoryState {stability:state.stability,difficulty:state.difficulty}))
 }
 
@@ -271,5 +279,8 @@ mod tests {
         work.take(1).unwrap();assert_eq!(work.take(0).unwrap_err().mcp_size,Some((5_000_001,5_000_000,"records")));
         let mut work=Work {records:0,bytes:MAX_BYTES};
         assert_eq!(work.take(1).unwrap_err().mcp_size,Some((MAX_BYTES as u64+1,MAX_BYTES as u64,"bytes")));
+        let mut work=Work {records:MAX_RECORDS,bytes:MAX_BYTES-3};
+        work.charge(3).unwrap();assert_eq!(work.records,MAX_RECORDS);
+        assert_eq!(work.charge(1).unwrap_err().mcp_size,Some((MAX_BYTES as u64+1,MAX_BYTES as u64,"bytes")));
     }
 }
