@@ -275,9 +275,7 @@ public final class CardPagePair {
                     guard target.update == update, !closed else { throw CardPage.Failure.superseded }
                     html = html.replacingOccurrences(of: TypeAnswerDescriptor.placeholderHTML, with: comparison)
                 }
-                // An answer prepared without a visible question needs the
-                // same initial body styling as a reconstructed answer page.
-                try await target.start(html: html, answer: payload.answer, update: update, reconstruction: side == .answer)
+                try await target.start(html: html, answer: payload.answer, update: update, newAnswerVisit: side == .answer)
                 #if DEBUG
                 startupLogger.notice("pageStart.end")
                 startupLogger.notice("settle.begin")
@@ -427,7 +425,7 @@ public final class CardPagePair {
         preparedAnswer = nil
         let token = reveals.beginSwap(to: update.card, inputTime: inputTime)
         cancelPresentationWork()
-        page.begin(payload, update: update)
+        page.begin(payload, update: update, preservingVisit: true)
         page.visibleToken = token.sequence
         audio.present(payload: payload, update: update, intent: audioIntent)
         #if DEBUG

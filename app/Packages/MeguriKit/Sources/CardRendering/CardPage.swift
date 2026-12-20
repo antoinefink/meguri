@@ -234,8 +234,8 @@ public final class CardPage: NSObject, WKNavigationDelegate {
         cancelLivenessProbes()
         behavior.cancel()
         accessibilityTarget = nil
+        if !preservingVisit { retainedTypedText = nil }
         if update.side == .question && !preservingVisit {
-            retainedTypedText = nil
             #if !os(macOS)
             // Saved pageZoom can change the scroll view's minimum; gesture
             // zoom returns to its neutral scale independently of that setting.
@@ -261,7 +261,7 @@ public final class CardPage: NSObject, WKNavigationDelegate {
         configuration.media.setUpdate(update, for: webView)
     }
 
-    func start(html: String, answer: String? = nil, update: CardUpdate, reconstruction: Bool = false) async throws {
+    func start(html: String, answer: String? = nil, update: CardUpdate, reconstruction: Bool = false, newAnswerVisit: Bool = false) async throws {
         let preceding = operations
         let rendering = Task { [weak self] in
             _ = try? await preceding?.value
@@ -271,7 +271,7 @@ public final class CardPage: NSObject, WKNavigationDelegate {
             self.hostSuspended = false
             self.hostPresentationPending = false
             self.renderedHTML = html
-            let identityArguments: [String: Any] = ["keyboardAllowed": self.webView.reviewOwnsFocus && !reconstruction,
+            let identityArguments: [String: Any] = ["keyboardAllowed": self.webView.reviewOwnsFocus && !reconstruction && !newAnswerVisit,
                                                      "card": update.card, "generation": update.generation]
             #if DEBUG
             Self.startupLogger.notice("identity.begin")
@@ -299,11 +299,12 @@ public final class CardPage: NSObject, WKNavigationDelegate {
                 #endif
             } else {
                 entry["a"] = html
-                entry["classes"] = reconstruction ? bodyStyle : ""
+                entry["classes"] = reconstruction || newAnswerVisit ? bodyStyle : ""
+                entry["newVisit"] = newAnswerVisit
                 #if DEBUG
                 Self.startupLogger.notice("answer.begin")
                 #endif
-                try await self.run("_showAnswer(a, classes, replayIDs); _drawFlag(flag); _drawMark(mark);", arguments: entry)
+                try await self.run("_showAnswer(a, classes, replayIDs, newVisit); _drawFlag(flag); _drawMark(mark);", arguments: entry)
                 #if DEBUG
                 Self.startupLogger.notice("answer.end")
                 #endif

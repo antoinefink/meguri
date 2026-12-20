@@ -1959,12 +1959,16 @@
     });
   }
 
-  function _showAnswer(a, bodyclass, replayIDs) {
+  function _showAnswer(a, bodyclass, replayIDs, newVisit) {
     enqueue({
       side: "answer",
       html: a,
       replayIDs: replayIDs,
       onUpdate: function () {
+        if (newVisit === true) {
+          typedElement = null;
+          call(scrollToFn, win, 0, 0);
+        }
         if (typeof bodyclass === "string" && bodyclass !== "") setBodyClass(bodyclass);
         afterImages(function () {
           const answer = call(getElementById, doc, "answer");
