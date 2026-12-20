@@ -339,21 +339,49 @@ fn stored_type_and_revlog_numeric_tolerances_follow_the_model() {
 }
 
 #[test]
+fn revlog_usn_accepts_all_integers_and_keeps_raw_values_in_the_witness() {
+    for usn in [i64::MIN,i32::MIN as i64-1,i32::MAX as i64+1,1i64<<32,i64::MAX] {
+        let f=Fixture::new();f.card(101,1,0,2,2,true);
+        let before=f.call("update_deck_options",local(0.94),false).unwrap();
+        f.c.execute("UPDATE revlog SET usn=?1",[usn]).unwrap();
+        let after=f.replayed("update_deck_options",local(0.94));
+        assert_eq!(before["readback"],after["readback"]);assert_eq!(before["counts"],after["counts"]);
+        assert_eq!(after["counts"]["cards_changed"],1);
+        assert_ne!(before["memory_input_revision"],after["memory_input_revision"]);
+    }
+}
+
+#[test]
+fn real_card_mod_reads_as_a_sqlite_integer() {
+    for modified in [1.5f64,-1.5] {
+        let f=Fixture::new();f.card(101,1,0,2,2,true);
+        f.c.execute("UPDATE cards SET mod=?1",[modified as i64]).unwrap();
+        let integer=f.call("update_deck_options",local(0.94),false).unwrap();
+        f.c.execute("UPDATE cards SET mod=?1",[modified]).unwrap();
+        assert_eq!(f.c.query_row("SELECT typeof(mod) FROM cards",[],|r|r.get::<_,String>(0)).unwrap(),"real");
+        let real=f.replayed("update_deck_options",local(0.94));
+        assert_eq!(real,integer);assert_eq!(real["counts"]["cards_changed"],1);
+        f.c.execute("UPDATE cards SET mod=?1,data=zeroblob(1048577)",[modified]).unwrap();
+        f.refused("update_deck_options",local(0.93),"result_too_large");
+    }
+}
+
+#[test]
 fn invalid_stored_scalars_refuse_atomically_after_a_valid_card() {
     for (table,column,value) in [
         ("revlog","ease",-1i64),("revlog","ease",256),
         ("revlog","factor",-1),("revlog","factor",u32::MAX as i64+1),
-        ("revlog","usn",i32::MIN as i64-1),("revlog","usn",i32::MAX as i64+1),
     ] {
         let f=Fixture::new();for id in [101,102] {f.card(id,1,0,2,2,true);}
         f.c.execute(&format!("UPDATE {table} SET {column}=?1 WHERE id=102"),[value]).unwrap();
         let (tool,args)=shared(true,json!({"desired_retention":0.94,"new_per_day":35}));
         f.refused(tool,args,"unsupported_collection");
     }
-    for column in ["type","odid","mod"] {
+    for (table,column) in [("cards","type"),("cards","odid"),("cards","mod"),("revlog","usn")] {
         for value in [SqlValue::Real(1.5),SqlValue::Text("invalid".into()),SqlValue::Blob(vec![1])] {
+            if table=="cards" && column=="mod" && matches!(&value,SqlValue::Real(_)) {continue;}
             let f=Fixture::new();for id in [101,102] {f.card(id,1,0,2,2,true);}
-            f.c.execute(&format!("UPDATE cards SET {column}=?1 WHERE id=102"),[value]).unwrap();
+            f.c.execute(&format!("UPDATE {table} SET {column}=?1 WHERE id=102"),[value]).unwrap();
             f.refused("update_deck_options",local(0.94),"unsupported_collection");
             // Measured per-cell size takes precedence over scalar validation.
             f.c.execute("UPDATE cards SET data=zeroblob(1048577) WHERE id=102",[]).unwrap();

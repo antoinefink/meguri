@@ -110,7 +110,7 @@ pub(super) fn plan(b: &Backend,c: &Connection,ctx: &Context,targets: &[(Deck,&De
         for (source,current) in [("ix_cards_sched WHERE did=?1",true),("idx_cards_odid WHERE odid!=0 AND odid=?1",false)] {
             // No ORDER BY over the scheduler index: that would materialize all
             // candidates. The unchanged keys give deterministic index order.
-            let sql=format!("SELECT id,CASE WHEN typeof(type)='integer' THEN type END,CASE WHEN typeof(odid)='integer' THEN odid END,CASE WHEN typeof(mod)='integer' THEN mod END,CASE WHEN typeof(data) IN ('text','blob') THEN octet_length(data) ELSE 0 END,CASE WHEN typeof(data)='text' AND octet_length(data)<=?2 THEN data END FROM cards INDEXED BY {source}");
+            let sql=format!("SELECT id,CASE WHEN typeof(type)='integer' THEN type END,CASE WHEN typeof(odid)='integer' THEN odid END,CASE WHEN typeof(mod) IN ('integer','real') THEN CAST(mod AS INTEGER) END,CASE WHEN typeof(data) IN ('text','blob') THEN octet_length(data) ELSE 0 END,CASE WHEN typeof(data)='text' AND octet_length(data)<=?2 THEN data END FROM cards INDEXED BY {source}");
             let mut q=c.prepare(&sql).map_err(sql_error)?;
             let mut rows=q.query(params![deck.id.0,MAX_DATA as i64]).map_err(sql_error)?;
             while let Some(row)=rows.next().map_err(sql_error)? {
@@ -147,7 +147,7 @@ pub(super) fn plan(b: &Backend,c: &Connection,ctx: &Context,targets: &[(Deck,&De
                             _=>return Err(unsupported()),
                         }
                     }
-                    let _:i64=r.get(1).map_err(sql_error)?;let _:i32=r.get(2).map_err(|_|unsupported())?;
+                    let _:i64=r.get(1).map_err(sql_error)?;
                     let _=interval(r,5)?;
                     events.push(Event {at:r.get(0).map_err(sql_error)?,rating:r.get(3).map_err(|_|unsupported())?,interval:interval(r,4)?,factor:r.get(6).map_err(|_|unsupported())?,kind:RevlogKind::from_stored(r.get(8).map_err(sql_error)?)});
                 }
