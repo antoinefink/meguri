@@ -34,7 +34,7 @@ public nonisolated enum NoteTypeTemplateFormatter {
     /// unchanged.
     public static func css(_ text: String) -> String {
         let bytes = Array(text.utf8)
-        guard bytes.contains(where: { !Bytes.isSpace($0) }) else { return text }
+        guard bytes.contains(where: { !Bytes.isSpace($0) }), !CSSScan.needsVerbatim(bytes) else { return text }
         var parser = CSSParser(bytes)
         guard let items = parser.parseBlock(nested: false) else { return text }
         var lines: [[UInt8]] = []
@@ -55,6 +55,17 @@ private nonisolated enum Bytes {
     static func isSpace(_ b: UInt8) -> Bool { b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D || b == 0x0C }
     static func isLetter(_ b: UInt8) -> Bool { (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) }
     static func lower(_ b: UInt8) -> UInt8 { b >= 0x41 && b <= 0x5A ? b + 0x20 : b }
+
+    /// `slice` holds `pattern`, ASCII letters compared without case.
+    static func contains(_ slice: ArraySlice<UInt8>, _ pattern: [UInt8]) -> Bool {
+        guard slice.count >= pattern.count else { return false }
+        var i = slice.startIndex
+        while i + pattern.count <= slice.endIndex {
+            if slice[i..<(i + pattern.count)].map(lower).elementsEqual(pattern) { return true }
+            i += 1
+        }
+        return false
+    }
 
     /// `slice` without whitespace at either end, and the whitespace cut off.
     static func trim(_ slice: ArraySlice<UInt8>) -> (lead: ArraySlice<UInt8>, core: ArraySlice<UInt8>, trail: ArraySlice<UInt8>) {
@@ -100,6 +111,8 @@ private nonisolated enum HTMLNames {
     ]
     /// Elements whose content is kept byte for byte.
     static let raw: Set<String> = ["pre", "textarea", "script", "style", "svg"]
+    /// Raw elements whose content is text only: their first close tag ends them.
+    static let text: Set<String> = ["textarea", "script", "style"]
     /// Elements with no closing tag.
     static let void: Set<String> = ["hr", "img", "input", "br", "meta", "link", "source", "wbr", "area", "col", "embed", "param", "track"]
 }
@@ -183,8 +196,12 @@ private nonisolated struct HTMLScanner {
             let before = b[last - 1]
             selfClosing = last == i + 1 + tagName.utf8.count || Bytes.isSpace(before) || before == 0x22 || before == 0x27
         }
-        if HTMLNames.raw.contains(tagName), !selfClosing {
-            guard let closeEnd = rawEnd(tagName, from: end) else { return (nil, n) }
+        // Content whose whitespace shows is kept byte for byte: script, style and
+        // textarea text, pre and svg, and any element whose style sets white-space.
+        let keepsSpace = Bytes.contains(b[i..<end], Self.whiteSpace) && !HTMLNames.void.contains(tagName)
+        if (HTMLNames.raw.contains(tagName) || keepsSpace), !selfClosing {
+            let textOnly = HTMLNames.text.contains(tagName)
+            guard let closeEnd = textOnly ? rawEnd(tagName, from: end) : elementEnd(tagName, from: end) else { return (nil, n) }
             return (HTMLToken(kind: .raw, range: i..<closeEnd), closeEnd)
         }
         return (HTMLToken(kind: .open(tagName, selfClosing: selfClosing), range: i..<end), end)
@@ -226,6 +243,37 @@ private nonisolated struct HTMLScanner {
         var j = start
         while j < b.count, Bytes.isLetter(b[j]) || (b[j] >= 0x30 && b[j] <= 0x39) || b[j] == 0x2D || b[j] == 0x3A || b[j] == 0x5F { j += 1 }
         return String(decoding: b[start..<j].map(Bytes.lower), as: UTF8.self)
+    }
+
+    private static let whiteSpace = Array("white-space".utf8)
+
+    /// The index after the close tag matching an element opened before `start`:
+    /// tags are read past their quoted values, comments skipped, and elements
+    /// of the same name nest.
+    private func elementEnd(_ tagName: String, from start: Int) -> Int? {
+        var depth = 1, j = start
+        let n = b.count
+        while j < n {
+            guard b[j] == 0x3C else { j += 1; continue }
+            if starts([0x3C, 0x21, 0x2D, 0x2D], at: j) { // <!--
+                guard let close = find([0x2D, 0x2D, 0x3E], from: j + 4) else { return nil }
+                j = close + 3
+            } else if j + 2 < n, b[j + 1] == 0x2F, Bytes.isLetter(b[j + 2]) { // </x
+                guard let end = tagEnd(from: j + 2) else { return nil }
+                if name(at: j + 2) == tagName {
+                    depth -= 1
+                    if depth == 0 { return end }
+                }
+                j = end
+            } else if j + 1 < n, Bytes.isLetter(b[j + 1]) { // <x
+                guard let end = tagEnd(from: j + 1) else { return nil }
+                if name(at: j + 1) == tagName, b[end - 2] != 0x2F { depth += 1 }
+                j = end
+            } else {
+                j += 1
+            }
+        }
+        return nil
     }
 
     /// The index after the `</name…>` that ends a raw element.
@@ -449,6 +497,36 @@ private nonisolated struct CSSParser {
 
 /// Spans of CSS copied as they are: strings, `url(…)`, escapes, comments.
 private nonisolated enum CSSScan {
+    /// Styling Format leaves exactly as it is: a backslash escape outside
+    /// strings and comments (an escaped space or `!` is part of a name, and a
+    /// hex escape ends at the space after it), or a custom property whose
+    /// value is in braces (`--x: {…}`), which reads like a nested rule.
+    static func needsVerbatim(_ b: [UInt8]) -> Bool {
+        var j = 0, segment = 0
+        while j < b.count {
+            switch b[j] {
+            case 0x22, 0x27: // a string
+                guard let end = stringEnd(b, j) else { return false }
+                j = end
+                continue
+            case 0x2F where j + 1 < b.count && b[j + 1] == 0x2A: // a comment
+                guard let end = commentEnd(b, j) else { return false }
+                j = end
+                segment = j
+                continue
+            case 0x5C: return true // \
+            case 0x7B: // {
+                let prelude = Bytes.trim(b[segment..<j]).core
+                if prelude.starts(with: [0x2D, 0x2D]) { return true }
+                segment = j + 1
+            case 0x7D, 0x3B: segment = j + 1 // } ;
+            default: break
+            }
+            j += 1
+        }
+        return false
+    }
+
     /// The index after the comment at `i`, or nil when it never ends.
     static func commentEnd(_ b: [UInt8], _ i: Int) -> Int? {
         var j = i + 2

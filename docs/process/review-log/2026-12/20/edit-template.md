@@ -29,3 +29,18 @@ The pre-commit private-token scan flagged two identifiers in the formatter and i
   - **iPhone:** light and dark, the key row with the keyboard up, Format, landscape (Template | Preview), and the close question.
   - **Hierarchy issues:** Mac's are a 2-point overlap inside the sample card's own HTML. iPhone's are system elements: text selection grabbers, the inner buttons of segmented controls, and the inner label buttons of the existing note, card type and Insert menus, whose outer menus carry the identifiers.
 - Existing failure on master: `BrowseCardWindowTests/opensOnTheInspectorsCardAndFollowsTheSelectedRow` failed alone on this branch and on a clean `origin/master` (`e71467912`), then passed in later runs. It is intermittent and predates this change.
+
+## Pull request review
+
+CodeRabbit left 12 comments on `a1b76422f`; all were addressed in the next commit:
+
+- **Review menu UI test:** `ReviewActionsMacUITests` now expects Edit Template in the Mac review menu. It passed in the VM (2 tests).
+- **Inspector side:** Browse passes the inspector's side when it shows the target card.
+- **Availability:** the editor refuses to open while a review is active.
+- **Pending opens and closes:** a pending open is cancelled when the editor closes, and close-after-save is tied to the note type being saved.
+- **Hidden launch:** the close-question route waits until the Mac app is visible.
+- **iPhone layout:** a custom `Layout` keeps one code editor for portrait, landscape and iPad, so its undo survives rotation. In landscape the hidden preview is removed, which fixed the text-overlap findings.
+- **Formatter:** pre, svg and elements whose style sets `white-space` keep their bytes, ending at their real close tag. Styling with backslash escapes or brace-valued custom properties is left unchanged.
+
+The iPhone drive (`144038Z-16944`) passes every step. Right after a rotation with only the key row up (the simulator's hardware keyboard), the row covers the issues line until the next tap, when the layout moves above it; this is a stale keyboard frame. The code editor's hyphenation of long words when wrapping is existing iPad behaviour; a paragraph-style fix did not take, so it is left for a follow-up. The focused suites passed 162 of 163; the one failure is the intermittent Card Preview test that also fails on master.
+

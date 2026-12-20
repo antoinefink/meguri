@@ -702,14 +702,7 @@ struct TemplateCodeEditor: UIViewRepresentable {
             let body = UIFont.preferredFont(forTextStyle: .body)
             return body.fontDescriptor.withDesign(.monospaced).map { UIFont(descriptor: $0, size: 0) } ?? body
         }
-        static var plain: [NSAttributedString.Key: Any] { [.font: font, .foregroundColor: UIColor.label, .paragraphStyle: code] }
-        /// Code wraps between characters as written: never a hyphen added at a line's end.
-        static let code: NSParagraphStyle = {
-            let style = NSMutableParagraphStyle()
-            style.hyphenationFactor = 0
-            style.usesDefaultHyphenation = false
-            return style
-        }()
+        static var plain: [NSAttributedString.Key: Any] { [.font: font, .foregroundColor: UIColor.label] }
         /// A colour swatch's side and where it sits on its line, at the text's size.
         static var swatch: (side: CGFloat, centre: CGFloat) {
             SwatchMetrics.place(capHeight: font.capHeight, ascender: font.ascender, descender: font.descender)

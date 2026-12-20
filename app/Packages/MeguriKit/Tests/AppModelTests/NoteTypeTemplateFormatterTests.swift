@@ -144,6 +144,27 @@ import Testing
             == "<HR ID=answer>\n<div class=\"{{Tags}}\"><span>{{text:Front}}</span></div>")
     }
 
+    @Test func keepsWhitespaceThatShowsAsWritten() {
+        // A close tag inside a quoted value does not end pre; its content stays byte for byte.
+        let pre = #"<div><pre><span title="</pre>">a  b</span></pre></div>"#
+        #expect(NoteTypeTemplateFormatter.html(pre) == "<div>\n  <pre><span title=\"</pre>\">a  b</span></pre>\n</div>")
+        // An element whose style sets white-space keeps its spaces.
+        let wrap = #"<section><div style="white-space:pre-wrap">  X  </div></section>"#
+        #expect(NoteTypeTemplateFormatter.html(wrap) == "<section>\n  <div style=\"white-space:pre-wrap\">  X  </div>\n</section>")
+        // Nested svg elements end at their own close tag.
+        let svg = "<div><svg><svg><rect/></svg>  <g/></svg></div>"
+        #expect(NoteTypeTemplateFormatter.html(svg) == "<div>\n  <svg><svg><rect/></svg>  <g/></svg>\n</div>")
+    }
+
+    @Test func leavesStylingWithEscapesOrBracedCustomPropertiesAsWritten() {
+        for input in [".card{font-family:Font\\ ;color:red}", ".\\61  b{color:red}", ".card{font-family:Font\\!important}",
+                      ".card{--x:{a:b};color:red}"] {
+            #expect(NoteTypeTemplateFormatter.css(input) == input)
+        }
+        // An escape inside a string is the string's own: the rule still formats.
+        #expect(NoteTypeTemplateFormatter.css(#".a::before{content:"\201C"}"#) == ".a::before {\n  content: \"\\201C\";\n}")
+    }
+
     @Test func aSlashEndingAnUnquotedValueDoesNotCloseTheTag() {
         // The link closes with its own tag; only a slash after a space, a quote or the name self-closes.
         #expect(NoteTypeTemplateFormatter.html(#"<div><a href=https://x.example/>{{Source}}</a></div>"#)

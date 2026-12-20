@@ -673,7 +673,8 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             // The cover replaces no other sheet (Add, a deck form, an import).
             if let sheet = self.navigation.sheet, sheet != .templateEditor { return false }
             #endif
-            return self.browseReadable && self.hasCollection
+            // A review that started while the card was read keeps the screen (W17).
+            return self.browseReadable && self.hasCollection && self.review == nil && self.navigation.review == nil
         }
         #if os(iOS)
         // iPhone and iPad: the editor covers the app (the Mac shell opens its window).

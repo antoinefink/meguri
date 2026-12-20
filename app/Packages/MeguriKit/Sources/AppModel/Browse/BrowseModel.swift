@@ -268,8 +268,8 @@ public final class BrowseModel {
         }
         commands.editNote = { [weak inspector] in inspector?.editNote() }
         commands.inspectorCard = { [weak inspector] note in
-            guard let shown = inspector?.note, shown.noteID == note else { return nil }
-            return shown.card?.id
+            guard let inspector, let shown = inspector.note, shown.noteID == note else { return nil }
+            return (shown.card?.id, inspector.preview.side)
         }
         commands.saveFirst = { [weak inspector] in await inspector?.flushForBackground() ?? true }
         commands.unsavedEdit = { [weak inspector] in inspector?.unsavedEdit ?? false }

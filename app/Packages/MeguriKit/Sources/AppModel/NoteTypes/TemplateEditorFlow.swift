@@ -58,6 +58,8 @@ public final class TemplateEditorFlow {
     public var closeAsked = false
     /// Save was chosen while closing: the editor closes once the save ends with nothing left to save.
     public private(set) var closesAfterSave = false
+    /// The note type whose save the close waits for.
+    @ObservationIgnored private var closeSaving: Int64?
     /// Raised to make the editor close itself (after Save or Don't Save while closing).
     public private(set) var closeRequests: UInt64 = 0
     /// Open in Note Types is closing the editor: no question is asked.
@@ -98,6 +100,7 @@ public final class TemplateEditorFlow {
         openFailed = false
         closeAsked = false
         closesAfterSave = false
+        closeSaving = nil
         handingOff = false
         noteTypes.focusTemplate(place.notetype, row: place.row, side: target.side, note: target.note, clozeNumber: place.clozeNumber)
         noteTypes.templateEditorShown = true
@@ -140,6 +143,7 @@ public final class TemplateEditorFlow {
     public func handOff() {
         closeAsked = false
         closesAfterSave = false
+        closeSaving = nil
         handingOff = true
         closeRequests &+= 1
     }
@@ -147,10 +151,14 @@ public final class TemplateEditorFlow {
     /// The window closed, or the cover went: the workspace gets its preview back.
     public func closed() {
         guard isPresented else { return }
+        // A card still being read when the editor closed opens nothing.
+        openToken &+= 1
+        opening = false
         isPresented = false
         handingOff = false
         closeAsked = false
         closesAfterSave = false
+        closeSaving = nil
         questionShown = false
         noteTypes.templateEditorShown = false
     }
@@ -173,6 +181,7 @@ public final class TemplateEditorFlow {
         closeAsked = false
         guard let id = notetype, noteTypes.canSave(id) else { return }
         closesAfterSave = true
+        closeSaving = id
         noteTypes.save(id)
     }
 
@@ -195,6 +204,9 @@ public final class TemplateEditorFlow {
         guard closesAfterSave else { return }
         if noteTypes.progress != nil || noteTypes.question != nil || noteTypes.preparing != nil { return }
         closesAfterSave = false
-        if !hasChanges { closeRequests &+= 1 }
+        // Only that note type's save closes the editor, and only while it still shows it.
+        guard let saved = closeSaving, saved == notetype, !noteTypes.isEdited(saved) else { closeSaving = nil; return }
+        closeSaving = nil
+        closeRequests &+= 1
     }
 }

@@ -126,7 +126,13 @@ extension TestHooks {
                     }
                 }
                 await model.settleForTestHooks()
-                if state == .closeQuestion { _ = flow.requestClose() }
+                if state == .closeQuestion {
+                    #if os(macOS)
+                    // Never an alert while the app is hidden (a hidden launch): it would quit.
+                    await NSApp.untilUnhidden()
+                    #endif
+                    _ = flow.requestClose()
+                }
             }
         }
 

@@ -116,23 +116,12 @@ public struct TemplateEditorView: View {
                        maxWidth: .infinity, maxHeight: .infinity)
         }
         #else
-        if horizontalSizeClass == .regular && verticalSizeClass != .compact {
-            // iPad and the opened Duo (N22.7): the code and the card take half each.
-            VStack(spacing: .zero) {
-                Divider()
-                HStack(spacing: .zero) {
-                    NoteTypeTemplateEditorColumn(model: model, id: id, cardTypeMenu: true)
-                        .frame(maxWidth: .infinity)
-                    Divider()
-                        .ignoresSafeArea(.container, edges: .bottom)
-                    NoteTypePreviewPane(model: model, id: id)
-                        .frame(maxWidth: .infinity)
-                        .ignoresSafeArea(.container, edges: .bottom)
-                }
-            }
-        } else if verticalSizeClass == .compact || dynamicTypeSize.isAccessibilitySize {
-            // Too short, or text too large, for both: one at a time.
-            VStack(spacing: .zero) {
+        // One arrangement for every size: the code view keeps its identity (its
+        // caret and undo) when the phone turns or the iPad window is resized.
+        let arrangement = arrangement
+        VStack(spacing: .zero) {
+            if arrangement == .overlaid {
+                // Too short, or text too large, for both: one at a time.
                 Picker(selection: $showsPreview) {
                     Text("noteTypes.templateEditor.template", bundle: .module).tag(false)
                     Text("noteTypes.templateEditor.preview", bundle: .module).tag(true)
@@ -144,34 +133,28 @@ public struct TemplateEditorView: View {
                 .padding(.horizontal, Spacing.medium)
                 .padding(.bottom, Spacing.xSmall)
                 .accessibilityIdentifier("noteTypes.templateEditor.shows")
-                Divider()
-                // Both stay built, so the code keeps its caret and undo across the switch.
-                ZStack {
-                    NoteTypeTemplateEditorColumn(model: model, id: id, cardTypeMenu: true)
-                        .opacity(showsPreview ? 0 : 1)
-                        .allowsHitTesting(!showsPreview)
-                        .accessibilityHidden(showsPreview)
-                    NoteTypePreviewPane(model: model, id: id)
-                        .ignoresSafeArea(.container, edges: .bottom)
-                        .opacity(showsPreview ? 1 : 0)
-                        .allowsHitTesting(showsPreview)
-                        .accessibilityHidden(!showsPreview)
-                }
             }
-        } else {
-            // iPhone: the card above the code, sharing the height.
+            Divider()
             GeometryReader { geometry in
                 // The handle's own height is neither the card's nor the code's.
                 let height = max(geometry.size.height - Spacing.medium, 0)
-                let previewHeight = Self.previewHeight(share: previewShare, of: height)
-                VStack(spacing: .zero) {
-                    Divider()
-                    NoteTypePreviewPane(model: model, id: id)
-                        .frame(height: previewHeight)
-                    handle(height: height)
-                        .zIndex(1)
+                let codeHidden = arrangement == .overlaid && showsPreview
+                let cardHidden = arrangement == .overlaid && !showsPreview
+                TemplateEditorArrangement(arrangement: arrangement, previewHeight: Self.previewHeight(share: previewShare, of: height),
+                                          handleHeight: Spacing.medium) {
                     NoteTypeTemplateEditorColumn(model: model, id: id, cardTypeMenu: true)
-                        .frame(maxHeight: .infinity)
+                        .opacity(codeHidden ? 0 : 1)
+                        .allowsHitTesting(!codeHidden)
+                        .accessibilityHidden(codeHidden)
+                    // The card can go while hidden (its page renders again when shown):
+                    // only the code must keep its identity. VoiceOver would otherwise find both.
+                    if cardHidden {
+                        Color.clear
+                    } else {
+                        NoteTypePreviewPane(model: model, id: id)
+                    }
+                    TemplateEditorSeparator(arrangement: arrangement) { handle(height: height) }
+                        .zIndex(1)
                 }
             }
         }
@@ -183,6 +166,14 @@ public struct TemplateEditorView: View {
     #endif
 
     #if os(iOS)
+    /// iPad and the opened Duo: halves; too short or text too large for both:
+    /// one at a time; otherwise (iPhone) the card above the code.
+    private var arrangement: TemplateEditorArrangement.Kind {
+        if horizontalSizeClass == .regular && verticalSizeClass != .compact { return .halves }
+        if verticalSizeClass == .compact || dynamicTypeSize.isAccessibilitySize { return .overlaid }
+        return .stacked
+    }
+
     /// The card keeps at least a strip, the code at least a few lines.
     static func previewHeight(share: CGFloat, of height: CGFloat) -> CGFloat {
         let minimum: CGFloat = 120
@@ -324,3 +315,69 @@ public struct TemplateEditorView: View {
         let preparing: Int64?
     }
 }
+
+#if os(iOS)
+/// Places Edit Template's code, card and separator (in that order) for each
+/// arrangement, so the code view stays the same view as the arrangement changes.
+struct TemplateEditorArrangement: Layout {
+    enum Kind: Equatable {
+        /// iPhone: the card above the code, the handle between them.
+        case stacked
+        /// iPad: the code and the card side by side, half each (N22.7).
+        case halves
+        /// One at a time, in the same place.
+        case overlaid
+    }
+
+    let arrangement: Kind
+    let previewHeight: CGFloat
+    let handleHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        let code = subviews[0], card = subviews[1], separator = subviews[2]
+        switch arrangement {
+        case .stacked:
+            card.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: previewHeight))
+            separator.place(at: CGPoint(x: bounds.minX, y: bounds.minY + previewHeight),
+                            proposal: ProposedViewSize(width: bounds.width, height: handleHeight))
+            let top = bounds.minY + previewHeight + handleHeight
+            code.place(at: CGPoint(x: bounds.minX, y: top), proposal: ProposedViewSize(width: bounds.width, height: max(bounds.maxY - top, 0)))
+        case .halves:
+            let line = separator.sizeThatFits(ProposedViewSize(width: nil, height: bounds.height)).width
+            let half = max((bounds.width - line) / 2, 0)
+            code.place(at: bounds.origin, proposal: ProposedViewSize(width: half, height: bounds.height))
+            separator.place(at: CGPoint(x: bounds.minX + half, y: bounds.minY), proposal: ProposedViewSize(width: line, height: bounds.height))
+            card.place(at: CGPoint(x: bounds.minX + half + line, y: bounds.minY), proposal: ProposedViewSize(width: half, height: bounds.height))
+        case .overlaid:
+            let all = ProposedViewSize(bounds.size)
+            code.place(at: bounds.origin, proposal: all)
+            card.place(at: bounds.origin, proposal: all)
+            separator.place(at: bounds.origin, proposal: .zero)
+        }
+    }
+}
+
+/// The line between the code and the card: the handle when stacked, a
+/// divider beside the halves, nothing when one shows at a time.
+struct TemplateEditorSeparator<Handle: View>: View {
+    let arrangement: TemplateEditorArrangement.Kind
+    @ViewBuilder let handle: () -> Handle
+
+    var body: some View {
+        ZStack {
+            switch arrangement {
+            case .stacked: handle()
+            // A divider in an HStack is vertical.
+            case .halves: HStack(spacing: .zero) { Divider() }
+            case .overlaid: Color.clear.frame(width: 0, height: 0)
+            }
+        }
+    }
+}
+#endif
+

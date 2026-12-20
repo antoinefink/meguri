@@ -234,9 +234,10 @@ public final class BrowseCommands {
     @ObservationIgnored var editNote: @MainActor () -> Void = {}
     /// Edit Template opens the template editor on a card (W17; set by the shell).
     @ObservationIgnored public var openTemplate: @MainActor (TemplateEditorFlow.Target) -> Void = { _ in }
-    /// The card the inspector shows for a note, when it shows that note
-    /// (Notes mode names no card: Edit Template takes the inspector's).
-    @ObservationIgnored var inspectorCard: @MainActor (Int64) -> Int64? = { _ in nil }
+    /// The card the inspector shows for a note and the side it shows, when
+    /// it shows that note (Notes mode names no card: Edit Template takes the
+    /// inspector's, and its side).
+    @ObservationIgnored var inspectorCard: @MainActor (Int64) -> (card: Int64?, side: CardRenderSide)? = { _ in nil }
     /// The collection is ready for writes.
     @ObservationIgnored public var ready: @MainActor () -> Bool = { true }
     /// U277: what Find and Replace remembers on the device (F2), and its write.
@@ -437,7 +438,11 @@ public final class BrowseCommands {
         Task { [weak self] in
             guard let self, let ids = await results.rowIDs(at: index), self.generation == generation,
                   let list = results.list, list.handle == target.handle, list.revision == target.revision else { return }
-            openTemplate(TemplateEditorFlow.Target(note: ids.note, card: ids.card ?? inspectorCard(ids.note), side: .question))
+            let shown = inspectorCard(ids.note)
+            let card = ids.card ?? shown?.card
+            // The inspector's side when it shows this card; otherwise the question.
+            let side: CardRenderSide = shown.map { $0.card == card ? $0.side : .question } ?? .question
+            openTemplate(TemplateEditorFlow.Target(note: ids.note, card: card, side: side))
         }
     }
 
