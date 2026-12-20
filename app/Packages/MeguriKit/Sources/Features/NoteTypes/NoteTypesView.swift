@@ -43,7 +43,7 @@ public struct NoteTypesView: View {
             .navigationTitle(title)
             .navigationSubtitle(subtitle)
             .toolbar { toolbar }
-            .confirmationDialog(Text("noteTypes.discard.title", bundle: .module), isPresented: $model.confirmingRevert,
+            .confirmationDialog(Text("noteTypes.discard.title", bundle: .module), isPresented: revertAsked,
                                 titleVisibility: .visible) {
                 Button(role: .destructive) {
                     if let id = model.selection { model.revert(id) }
@@ -51,7 +51,7 @@ public struct NoteTypesView: View {
                     .accessibilityIdentifier("noteTypes.list.discard.discard")
                 Button(role: .cancel) { model.confirmingRevert = false } label: { Text("noteTypes.discard.keepEditing", bundle: .module) }
             }
-            .modifier(SaveOutcomeAlerts(model: model))
+            .modifier(SaveOutcomeAlerts(model: model, active: !model.templateEditorShown))
             .task(id: model.progress?.notetypeId) { await SaveJobShown.follow(model.progress?.notetypeId, into: $jobShown) }
             .onAppear { model.appear() }
             // N22.1: under about 1,100 points the sidebar steps aside while the Cards tab shows.
@@ -111,6 +111,11 @@ public struct NoteTypesView: View {
 
     /// The title and its counts change together, once the selected note type's
     /// counts are read: never a title over a blank subtitle (`headerSelection`).
+    /// Revert's question, unless Edit Template asks it (W17).
+    private var revertAsked: Binding<Bool> {
+        Binding(get: { model.confirmingRevert && !model.templateEditorShown }, set: { model.confirmingRevert = $0 })
+    }
+
     private var title: Text {
         guard let id = model.headerSelection, let name = model.draft(id)?.name ?? model.item(id)?.name else {
             return Text("noteTypes.title", bundle: .module)
@@ -147,7 +152,7 @@ public struct NoteTypesView: View {
             NoteTypeSaveToolbar(model: model, running: jobShown.running(in: model))
             // The Cards tab's preview toggle, last, as the Fields tab's inspector toggle is.
             if model.tab == .cards, model.selection != nil {
-                ToolbarItem(placement: .primaryAction) { PreviewToggle(preview: model.preview) }
+                ToolbarItem(placement: .primaryAction) { PreviewToggle(preview: model.preview, elsewhere: model.templateEditorShown) }
             }
         }
     }
@@ -415,15 +420,17 @@ struct SaveStatusView: View {
 /// device but not uploaded (D6 step 4).
 struct SaveOutcomeAlerts: ViewModifier {
     @Bindable var model: NoteTypesModel
+    /// False while another view tells them (the section behind Edit Template, W17).
+    var active = true
     @Environment(\.locale) private var locale
     #if os(macOS)
     @State private var appVisible = !NSApplication.shared.isHidden
 
     // Save and deletion share these outcomes. Recheck the actual state in
     // each binding too: a failure can arrive before didHide is delivered.
-    private var canPresent: Bool { appVisible && !NSApplication.shared.isHidden }
+    private var canPresent: Bool { active && appVisible && !NSApplication.shared.isHidden }
     #else
-    private let canPresent = true
+    private var canPresent: Bool { active }
     #endif
 
     func body(content: Content) -> some View {

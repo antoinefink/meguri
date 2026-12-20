@@ -163,6 +163,7 @@ struct BrowseCardWindowActions {
         let key = event.charactersIgnoringModifiers ?? ""
         switch (flags, key) {
         case (.command, "e"): editNote()
+        case ([.command, .option], "e"): editTemplate()
         case ([.command, .option], "i"): cardInfo()
         case (.command, "="), (.command, "+"), ([.command, .shift], "+"), ([.command, .shift], "="): window.zoomIn()
         case (.command, "-"): window.zoomOut()
@@ -179,6 +180,12 @@ struct BrowseCardWindowActions {
         // The fields are on the Note tab; the field takes the focus, not the table.
         model.inspector.tab = .note
         model.inspector.editNote()
+    }
+
+    /// Edit Template (W17): the template editor on this card, on the side shown.
+    func editTemplate() {
+        guard window.followsSelection else { return }
+        window.editTemplate()
     }
 
     /// Card Info: the inspector's Info tab, in the workspace.
@@ -363,6 +370,10 @@ struct BrowseCardWindowContent: View {
                 .keyboardShortcut("e", modifiers: .command)
                 .disabled(!window.followsSelection || !model.inspector.canEditNote)
                 .accessibilityIdentifier("browse.cardWindow.editNote")
+            Button { actions.editTemplate() } label: { Text("browse.cardWindow.editTemplate", bundle: .module) }
+                .keyboardShortcut("e", modifiers: [.command, .option])
+                .disabled(!window.followsSelection || !model.cardWindow.canEditTemplate)
+                .accessibilityIdentifier("browse.cardWindow.editTemplate")
             Button { actions.showBrowse() } label: { Text("browse.cardWindow.showInBrowse", bundle: .module) }
                 .disabled(!window.followsSelection)
             Button { actions.cardInfo() } label: { Text("browse.cardWindow.cardInfo", bundle: .module) }

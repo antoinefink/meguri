@@ -414,6 +414,17 @@
           }
         }
       }
+    },
+    "Edit Template": {
+      "comment": "Review's More menu: ends the review and opens the template editor on the card (W17).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Template"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

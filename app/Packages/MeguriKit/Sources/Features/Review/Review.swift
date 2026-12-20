@@ -21,14 +21,18 @@ public struct ReviewView: View {
     public let editNote: ReviewEditNote?
     /// N16.11: opens Browse on a card, where Browse is shown; nil elsewhere.
     public let showInBrowse: ((Int64) -> Void)?
+    /// W17: Edit Template on the card shown, on its side; nil where it is not offered.
+    public let editTemplate: ((ReviewHeadItem, CardRenderSide) -> Void)?
     public let visibilityChanged: (Bool) -> Void
     /// Today's Study (N24.3): the walk whose open deck `model` is. One review for the
     /// whole walk: its progress, its finished screen, and nothing between its decks.
     public let walk: StudyWalk?
     @Environment(\.colorScheme) private var colorScheme
     public init(model: ReviewCoordinator, walk: StudyWalk? = nil, status: AnyView? = nil, editNote: ReviewEditNote? = nil,
-                showInBrowse: ((Int64) -> Void)? = nil, visibilityChanged: @escaping (Bool) -> Void = { _ in }, close: @escaping () -> Void) {
+                showInBrowse: ((Int64) -> Void)? = nil, editTemplate: ((ReviewHeadItem, CardRenderSide) -> Void)? = nil,
+                visibilityChanged: @escaping (Bool) -> Void = { _ in }, close: @escaping () -> Void) {
         self.status = status; self.walk = walk; self.editNote = editNote; self.showInBrowse = showInBrowse
+        self.editTemplate = editTemplate
         self.model = model; self.visibilityChanged = visibilityChanged; self.close = close
     }
     public var body: some View {
@@ -160,8 +164,13 @@ public struct ReviewView: View {
         }
     }
     private var moreActions: ReviewMoreActions {
-        let editNote = editNote, model = model
+        let editNote = editNote, model = model, editTemplate = editTemplate
         return ReviewMoreActions(editNoteEnabled: { editNote?.flow.canOpen ?? false }, editNote: { editNote?.open() },
+                                 editTemplateEnabled: { editTemplate != nil && model.shownItem != nil && model.canEditNote },
+                                 editTemplate: {
+                                     guard let editTemplate, let item = model.shownItem else { return }
+                                     editTemplate(item, model.phase == .answer ? .answer : .question)
+                                 },
                                  cardActionsEnabled: { model.canActOnCard }, act: model.act)
     }
     static func announcement(_ action: ReviewCardAction) -> String {
@@ -871,9 +880,13 @@ private struct CentredHalfRow: Layout {
 struct ReviewMoreActions {
     var editNoteEnabled: () -> Bool = { false }
     var editNote: () -> Void = {}
+    /// W17: Edit Template ends the review, then opens the editor on its card.
+    var editTemplateEnabled: () -> Bool = { false }
+    var editTemplate: () -> Void = {}
     var cardActionsEnabled: () -> Bool = { false }
     var act: (ReviewCardAction) -> Void = { _ in }
     var canEditNote: Bool { editNoteEnabled() }
+    var canEditTemplate: Bool { editTemplateEnabled() }
     var canActOnCard: Bool { cardActionsEnabled() }
 }
 
@@ -1018,12 +1031,16 @@ struct ReviewCardActionItems: View {
         // Section header items can take those identifiers (app/AGENTS.md).
         Group {
             editNote
+            editTemplate
             Divider()
             cardActions
         }
         .labelStyle(.titleAndIcon)
         #else
-        Section { editNote }
+        Section {
+            editNote
+            editTemplate
+        }
         Section { cardActions }
             .labelStyle(.titleAndIcon)
         #endif
@@ -1035,6 +1052,14 @@ struct ReviewCardActionItems: View {
         }
         .disabled(!actions.canEditNote)
         .accessibilityIdentifier("review.menu.editNote")
+    }
+
+    private var editTemplate: some View {
+        Button(action: actions.editTemplate) {
+            Label { Text("Edit Template", bundle: .module) } icon: { Image(systemName: "chevron.left.forwardslash.chevron.right") }
+        }
+        .disabled(!actions.canEditTemplate)
+        .accessibilityIdentifier("review.menu.editTemplate")
     }
 
     @ViewBuilder private var cardActions: some View {

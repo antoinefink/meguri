@@ -160,16 +160,17 @@ public struct NoteTypePage: View {
                 // The Cards tab's preview toggle, last, as on the Mac (N22.7).
                 if model.tab == .cards {
                     ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                    ToolbarItem(placement: .topBarTrailing) { PreviewToggle(preview: model.preview) }
+                    ToolbarItem(placement: .topBarTrailing) { PreviewToggle(preview: model.preview, elsewhere: model.templateEditorShown) }
                 }
             }
             .task(id: model.progress?.notetypeId) { await SaveJobShown.follow(model.progress?.notetypeId, into: $jobShown) }
-            .confirmationDialog(Text("noteTypes.discard.title", bundle: .module), isPresented: $model.confirmingRevert,
+            .confirmationDialog(Text("noteTypes.discard.title", bundle: .module), isPresented: Binding(
+                get: { model.confirmingRevert && !model.templateEditorShown }, set: { model.confirmingRevert = $0 }),
                                 titleVisibility: .visible) {
                 Button(role: .destructive) { model.revert(id) } label: { Text("noteTypes.discard.discard", bundle: .module) }
                 Button(role: .cancel) { model.confirmingRevert = false } label: { Text("noteTypes.discard.keepEditing", bundle: .module) }
             }
-            .modifier(SaveOutcomeAlerts(model: model))
+            .modifier(SaveOutcomeAlerts(model: model, active: !model.templateEditorShown))
     }
 
     private var subtitle: String {

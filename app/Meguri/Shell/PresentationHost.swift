@@ -46,6 +46,8 @@ struct PresentationHost: ViewModifier {
     /// covers the screen instead of floating as a sheet.
     private var coversScreen: Bool {
         #if os(iOS)
+        // W17: Edit Template covers the app on iPhone and iPad.
+        if hostedSheet == .templateEditor { return true }
         guard case .add = hostedSheet else { return false }
         return AddNotePresentation.coversScreen(phone: UIDevice.current.userInterfaceIdiom == .phone, regularWidth: sizeClass == .regular)
         #else

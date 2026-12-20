@@ -672,6 +672,8 @@ struct TemplateCodeEditor: UIViewRepresentable {
         textView.accessibilityIdentifier = "noteTypes.cards.editor"
         context.coordinator.textView = textView
         context.coordinator.parent = self
+        // N22.7, W17: the characters templates need, over the software keyboard.
+        textView.inputAccessoryView = context.coordinator.keyRow()
         context.coordinator.show(key: key, text: text)
         return textView
     }
@@ -681,6 +683,8 @@ struct TemplateCodeEditor: UIViewRepresentable {
         coordinator.parent = self
         textView.isEditable = editable
         textView.accessibilityLabel = accessibilityLabel
+        // The key row's Field: no field reference belongs in the styling.
+        coordinator.fieldItem?.isEnabled = editable && key.part != .styling
         if coordinator.key != key || textView.text != text {
             coordinator.show(key: key, text: text)
         }
@@ -738,6 +742,79 @@ struct TemplateCodeEditor: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) { publish(textView) }
+
+        /// The keys a template needs that the software keyboard hides: braces,
+        /// angle brackets, slash, quote and equals type themselves; Field
+        /// inserts a field reference (not offered in the styling); Done puts
+        /// the keyboard away. Each key is one change of the text's own undo.
+        /// The keys scroll sideways where they do not fit; Done stays at the end.
+        static let keys = ["{{", "}}", "<", ">", "/", "\"", "="]
+
+        func keyRow() -> UIView {
+            let row = KeyRowView(frame: CGRect(x: 0, y: 0, width: 320, height: ControlMetrics.minimumTarget + Spacing.xSmall),
+                                 inputViewStyle: .keyboard)
+            row.allowsSelfSizing = true
+            let keys = Self.keys.enumerated().map { index, key in
+                let button = UIButton(configuration: Self.keyStyle(key, monospaced: true), primaryAction: UIAction { [weak self] _ in
+                    self?.type(key)
+                })
+                button.accessibilityLabel = NoteTypesStrings.keyRowType(key)
+                button.accessibilityIdentifier = "noteTypes.cards.keyRow.\(index)"
+                return button
+            }
+            let field = UIButton(configuration: Self.keyStyle(NoteTypesStrings.text("noteTypes.keyRow.field"), monospaced: false))
+            field.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in done(self?.fieldActions() ?? []) }])
+            field.showsMenuAsPrimaryAction = true
+            // Made before the text shows: the part is the parent's, not yet the shown one's.
+            field.isEnabled = parent.map { $0.editable && $0.key.part != .styling } ?? false
+            field.accessibilityIdentifier = "noteTypes.cards.keyRow.field"
+            fieldItem = field
+            var done = UIButton.Configuration.plain()
+            done.title = NoteTypesStrings.text("noteTypes.keyRow.done")
+            let doneButton = UIButton(configuration: done, primaryAction: UIAction { [weak self] _ in
+                self?.textView?.resignFirstResponder()
+            })
+            doneButton.accessibilityIdentifier = "noteTypes.cards.keyRow.done"
+            row.place(keys: keys + [field], done: doneButton)
+            return row
+        }
+
+        /// A key of the row: the system's grey button, small, as a keyboard key reads.
+        static func keyStyle(_ title: String, monospaced: Bool) -> UIButton.Configuration {
+            var style = UIButton.Configuration.gray()
+            style.title = title
+            // Narrow rounded keys, as the keyboard's own, so more show before the row scrolls.
+            style.buttonSize = .small
+            style.cornerStyle = .medium
+            style.contentInsets = NSDirectionalEdgeInsets(top: Spacing.xSmall, leading: Spacing.small,
+                                                          bottom: Spacing.xSmall, trailing: Spacing.small)
+            style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                var attributes = attributes
+                attributes.font = monospaced ? Coordinator.font : UIFont.preferredFont(forTextStyle: .body)
+                return attributes
+            }
+            return style
+        }
+
+        /// The key row's Field menu, enabled where a field reference can go.
+        var fieldItem: UIButton?
+
+        /// Types `text` over the selection.
+        func type(_ text: String) {
+            guard let textView, textView.isEditable else { return }
+            let selection = textView.selectedRange
+            perform(NoteTypeTextEdit(range: selection.location..<(selection.location + selection.length), text: text,
+                                     caret: selection.location + (text as NSString).length))
+        }
+
+        /// One action per field, inserting its reference; none in the styling.
+        private func fieldActions() -> [UIMenuElement] {
+            guard let parent, key?.part != .styling, let textView, textView.isEditable else { return [] }
+            let text = textView.text ?? ""
+            return parent.fields.filter { NoteTypeTemplateEditing.canReference($0, in: text) }.map { name in
+                UIAction(title: name) { [weak self] _ in self?.apply(.insert(.field(name))) }
+            }
+        }
 
         /// The text as it now stands goes to the draft. Typing reaches it through
         /// the delegate; an edit made in code (a fix, Insert, Flip) through `perform`.
@@ -947,6 +1024,46 @@ struct TemplateCodeEditor: UIViewRepresentable {
 }
 
 /// The editor's text view on iPad: ⌘/ comments the line.
+/// The key row over the software keyboard (N22.7, N34): the keys in a row
+/// that scrolls sideways, then Done at the trailing end.
+final class KeyRowView: UIInputView {
+    private let scroll = UIScrollView()
+    private let keys = UIStackView()
+
+    func place(keys buttons: [UIButton], done: UIButton) {
+        keys.axis = .horizontal
+        keys.spacing = Spacing.xSmall
+        keys.alignment = .center
+        buttons.forEach(keys.addArrangedSubview)
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.addSubview(keys)
+        let row = UIStackView(arrangedSubviews: [scroll, done])
+        row.axis = .horizontal
+        row.spacing = Spacing.xSmall
+        row.alignment = .center
+        done.setContentHuggingPriority(.required, for: .horizontal)
+        done.setContentCompressionResistancePriority(.required, for: .horizontal)
+        addSubview(row)
+        for view in [scroll, keys, row] as [UIView] { view.translatesAutoresizingMaskIntoConstraints = false }
+        // The row takes its height from its keys (larger text sizes included).
+        autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: Spacing.xSmall),
+            row.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -Spacing.xSmall),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: Spacing.xxSmall),
+            // Above the home indicator when no software keyboard is under the row.
+            row.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -Spacing.xxSmall),
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: ControlMetrics.minimumTarget),
+            scroll.heightAnchor.constraint(equalTo: row.heightAnchor),
+            keys.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            keys.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            keys.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            keys.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            keys.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
+        ])
+    }
+}
+
 final class CodeTextView: UITextView {
     weak var coordinator: TemplateCodeEditor.Coordinator?
     /// The shown text's own history (one per front, back and styling).

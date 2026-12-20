@@ -163,6 +163,8 @@ extension ReviewCardHost: NSViewControllerRepresentable {
         }
         return [
             item(String(localized: "Edit Note", bundle: .module), "pencil", "e", .command, enabled: actions.canEditNote, actions.editNote),
+            item(String(localized: "Edit Template", bundle: .module), "chevron.left.forwardslash.chevron.right", "e", [.command, .option],
+                 enabled: actions.canEditTemplate, actions.editTemplate),
             .separator(),
             item(String(localized: "Bury Card", bundle: .module), "moon", "j", .command, enabled: actions.canActOnCard) { actions.act(.bury) },
             item(String(localized: "Suspend Card", bundle: .module), "pause.circle", "j", [.command, .shift],

@@ -27,6 +27,10 @@ nonisolated public enum SheetRoute: Hashable, Identifiable, Sendable {
     /// The touch filter picker of one long kind (`browser/workspace` V14.3),
     /// for the picker `BrowseModel.filterPicker` holds.
     case browseFilterPicker
+    /// Edit Template on iPhone and iPad (`notetypes/workspace` W17): the
+    /// template editor over the app, for `ReviewCollection.templateEditor`.
+    /// The Mac opens a window of its own instead.
+    case templateEditor
 
     public var id: Self { self }
 }

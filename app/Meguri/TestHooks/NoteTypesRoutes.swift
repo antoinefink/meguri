@@ -56,6 +56,14 @@ extension TestHooks {
     ///   sample note with Fill Empty Fields on.
     /// - `notetypes/cards/preview-cloze`: the Cloze type's card 2.
     /// - `notetypes/cards/preview-hidden`: the preview turned off.
+    ///
+    /// Edit Template (W17, N34) on its own, over the same sample note types:
+    /// - `notetypes/template-editor/typical`: Vocabulary's Recognition card on
+    ///   its Back, the answer shown, no draft.
+    /// - `notetypes/template-editor/unformatted`: Recognition's Front edited
+    ///   onto one line: Format is enabled and Save is offered.
+    /// - `notetypes/template-editor/close-question`: that draft, closing: the
+    ///   Save, Don't Save, Cancel question.
     enum NoteTypesRoutes {
         static func register(in registry: inout RouteRegistry) {
             registry.registerShell("notetypes/fields/typical") { _ in launch(.typical) }
@@ -79,6 +87,53 @@ extension TestHooks {
             registry.registerShell("notetypes/cards/preview-empty") { _ in launch(.cards(.previewEmpty)) }
             registry.registerShell("notetypes/cards/preview-cloze") { _ in launch(.cards(.previewCloze)) }
             registry.registerShell("notetypes/cards/preview-hidden") { _ in launch(.cards(.previewHidden)) }
+            registry.register("notetypes/template-editor/typical") { _ in .screen { TemplateEditorRoute(state: .typical) } }
+            registry.register("notetypes/template-editor/unformatted") { _ in .screen { TemplateEditorRoute(state: .unformatted) } }
+            registry.register("notetypes/template-editor/close-question") { _ in .screen { TemplateEditorRoute(state: .closeQuestion) } }
+        }
+
+        /// Edit Template over the sample note types, as a card opens it (W17).
+        struct TemplateEditorRoute: View {
+            enum State { case typical, unformatted, closeQuestion }
+            let state: State
+            @SwiftUI.State private var flow: TemplateEditorFlow = Self.makeFlow()
+
+            var body: some View {
+                TemplateEditorView(flow: flow, openNoteTypes: { false }, close: {})
+                    .task { await prepare() }
+            }
+
+            @MainActor private static func makeFlow() -> TemplateEditorFlow {
+                let model = NoteTypesModel(backend: SampleNoteTypesBackend(), preview: NoteTypePreview(backend: SamplePreviewBackend()))
+                model.preview.defaults = nil
+                model.preview.resolver = {
+                    let root = FileManager.default.temporaryDirectory.appending(path: "notetypes-template-\(UUID())", directoryHint: .isDirectory)
+                    try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                    return try? await MediaPathResolver.open(root: root, trackedNames: [])
+                }
+                return TemplateEditorFlow(noteTypes: model)
+            }
+
+            @MainActor private func prepare() async {
+                let model = flow.noteTypes
+                let id = SampleNoteTypesBackend.vocabulary
+                await model.prepareForTestHooks(select: id)
+                model.focusTemplate(id, row: 0, side: state == .typical ? .answer : .question, note: nil)
+                model.templateEditorShown = true
+                if state != .typical {
+                    model.stage(id) { draft in
+                        draft.setText(0, .front, "<div class=\"word\">{{Word}}</div>{{#Reading}}<div class=\"reading\">{{Reading}}</div>{{/Reading}}")
+                    }
+                }
+                await model.settleForTestHooks()
+                if state == .closeQuestion {
+                    #if os(macOS)
+                    // Never an alert while the app is hidden (a hidden launch): it would quit.
+                    await NSApp.untilUnhidden()
+                    #endif
+                    _ = flow.requestClose()
+                }
+            }
         }
 
         /// No collection: only Today (and, on iPad, Settings) is offered.

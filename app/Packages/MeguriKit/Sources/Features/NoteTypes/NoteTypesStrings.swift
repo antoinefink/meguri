@@ -19,6 +19,28 @@ public enum NoteTypesStrings {
                       bundle: .module, locale: locale)
     }
 
+    /// Edit Template's title (W17): "Card 1 · Standard".
+    public static func templateEditorTitle(card: String, notetype: String, locale: Locale) -> String {
+        String(localized: "noteTypes.templateEditor.title", defaultValue: "\(card) · \(notetype)", bundle: .module, locale: locale)
+    }
+
+    /// Edit Template's subtitle (W17): "Used by 17,589 cards".
+    public static func usedBy(cards: UInt64, locale: Locale) -> String {
+        let text = cards.formatted(.number.locale(locale)), cards = Int(clamping: cards)
+        return String(localized: "noteTypes.templateEditor.usedBy", defaultValue: "\(cards) \(text)", bundle: .module, locale: locale)
+    }
+
+    /// Closing Edit Template with changes (W17).
+    public static func closeTitle(_ name: String, locale: Locale) -> String {
+        String(localized: "noteTypes.templateEditor.closeTitle", defaultValue: "Do you want to save the changes you made to “\(name)”?",
+               bundle: .module, locale: locale)
+    }
+
+    /// The key row's symbol keys, by what they type (W17).
+    public static func keyRowType(_ text: String, locale: Locale = .current) -> String {
+        String(localized: "noteTypes.keyRow.type", defaultValue: "Type \(text)", bundle: .module, locale: locale)
+    }
+
     /// D5 step 5's progress: "Updating 212 of 412 notes".
     public static func progress(completed: UInt64, total: UInt64, locale: Locale) -> String {
         let completedText = completed.formatted(.number.locale(locale)), totalText = total.formatted(.number.locale(locale))

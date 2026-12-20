@@ -23,6 +23,7 @@ private struct ReviewDestination: View {
             editNote: ReviewEditNote(flow: collection.editNoteFlow, open: { Task { await collection.openEditNote() } },
                 form: AnyView(EditNoteView(collection: collection))),
             showInBrowse: collection.reviewShowInBrowse,
+            editTemplate: collection.reviewEditTemplate,
             visibilityChanged: collection.setReviewVisible) { Task { await collection.finishReview() } }
     }
 }
@@ -271,6 +272,13 @@ struct ShellFeatures {
                 // The Mac's filter bar opens the search field's value lists instead (N21.2).
                 AnyView(EmptyView())
                 #endif
+            case .templateEditor:
+                #if os(iOS)
+                AnyView(TemplateEditorCover(collection: collection, navigation: navigation))
+                #else
+                // The Mac opens Edit Template's own window instead (W17).
+                AnyView(EmptyView())
+                #endif
             }
         }
         features.deckExists = { collection.deck($0.rawValue) != nil }
@@ -370,6 +378,27 @@ private struct BrowseSidebarHost: View {
 }
 
 #if os(iOS)
+/// Edit Template over the app (W17): Close and Save in its bar. On iPad its
+/// More menu also opens the Note Types section on this note type.
+private struct TemplateEditorCover: View {
+    let collection: ReviewCollection
+    let navigation: AppNavigation
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    var body: some View {
+        let open: (() -> Bool)? = sizeClass == .regular ? { openNoteTypes() } : nil
+        TemplateEditorView(flow: collection.templateEditor, openNoteTypes: open, close: { navigation.dismissSheet() })
+    }
+
+    private func openNoteTypes() -> Bool {
+        guard let id = collection.noteTypes.selection else { return false }
+        navigation.dismissSheet()
+        navigation.select(.section(.noteTypes))
+        navigation.setPath([.noteType(id)], for: .noteTypes)
+        return true
+    }
+}
+
 /// Browse's tab (N21.10): the touch list over the app's collection. It reads once the
 /// collection can answer, takes a search handed to Browse (T14), and saves the shown note
 /// when the tab is left, as the Mac's sidebar does when Browse is.

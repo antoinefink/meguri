@@ -193,6 +193,15 @@ struct MeguriApp: App {
         .defaultSize(BackupRestoreWindowLayout.defaultSize)
         .windowResizability(.contentMinSize)
         .commandsRemoved()
+        // W17: Edit Template, opened from a card; suppressed at launch and never restored.
+        Window(TemplateEditorWindow.title, id: TemplateEditorWindow.id) {
+            TemplateEditorWindowScene(collection: collection, configuration: configuration)
+        }
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .defaultSize(TemplateEditorWindow.defaultSize)
+        .windowResizability(.contentMinSize)
+        .commandsRemoved()
         SwiftUI.Settings {
             #if MEGURI_TEST_HOOKS
             if let preview = TestHooks.SyncRoutes.SettingsWindowPreview.shared.collection {
