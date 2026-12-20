@@ -835,6 +835,8 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
+    "docs/plans/2026-12-20-1950-feat-mcp-deck-audits-plan.md":
+        "ca76eb85233e647a60cadc75a0a2bfee010a14718822f5a456bf76d36f0a7903",
     "server/src/collection/mcp/history.rs":
         "316bdda5cadd37ee27d801f27ad7737eb8720757c9b4fd467b3b93afcaa226ca",
     "server/src/collection/mcp/inspect/notes.rs":
