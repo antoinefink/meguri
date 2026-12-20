@@ -3179,6 +3179,9 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         // Keep Editing cancels quit without retiring the collection owner.
         guard await editFlowOwner?.requestCancel() != false else { return false }
         guard await addFlowOwner?.requestClose() != false else { return false }
+        // Upload… has no Note Types owner to cancel it. Its replacement may
+        // hold collectionActivationCompletion below until MP7 media drains.
+        sync.cancelNotetypeStructureSave()
         // Retire automatic archives before joining lifecycle/open work that
         // may itself be waiting on one. Keep the join: no mutation is abandoned.
         await mediaMaintenance.cancelAndDrain()

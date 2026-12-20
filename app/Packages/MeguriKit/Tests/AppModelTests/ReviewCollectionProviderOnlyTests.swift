@@ -46,6 +46,214 @@ extension ReviewCollectionStartupTests {
         try await body(root, suite, ProviderOnlyCredentials())
     }
 
+    private nonisolated struct StructureSignal: Sendable {
+        private let events = AsyncStream<Void>.makeStream()
+        func signal() { events.continuation.yield(()) }
+        func wait() async { for await _ in events.stream { return } }
+    }
+
+    private nonisolated final class StructureMediaGate: Sendable {
+        let entered = StructureSignal()
+        private let released = StructureSignal()
+        private let cancellation = Mutex(false)
+        var cancelled: Bool { cancellation.withLock { $0 } }
+        func release() { released.signal() }
+        func hold() async -> Bool {
+            await withTaskCancellationHandler {
+                entered.signal()
+                await released.wait()
+                return !Task.isCancelled
+            } onCancel: {
+                self.cancellation.withLock { $0 = true }
+                self.release()
+            }
+        }
+    }
+
+    /// Script only MP7's native result. Register the work on the real retained
+    /// round so retiring the connection really cancels these media phases.
+    private actor ReplacementStructureJobs: MeguriStructureJobService {
+        let preparation = StructureMediaGate(), media = StructureMediaGate()
+        let round: CoreMeguriRoundService
+        let publish: @MainActor @Sendable () -> Void
+        private(set) var pending: Bool
+        private(set) var pendingReads = 0
+        private(set) var removals: [NotetypeRemoval] = []
+        private(set) var uploads = 0
+        private(set) var mediaComplete = false
+        init(round: CoreMeguriRoundService, pending: Bool = false, publish: @escaping @MainActor @Sendable () -> Void) {
+            self.round = round; self.pending = pending; self.publish = publish
+        }
+        func saveNotetypeStructure(_ draft: NotetypeStructureDraft, reachable: Bool,
+                                   onStage: @escaping @Sendable (MeguriStructureStage, AsyncStream<CoreProgress>?) -> Void)
+            async throws -> MeguriStructureOutcome { .refused(.notReady) }
+        func removeNotetypeStructure(_ request: NotetypeRemoval, reachable: Bool,
+                                     onStage: @escaping @Sendable (MeguriStructureStage, AsyncStream<CoreProgress>?) -> Void)
+            async throws -> MeguriStructureOutcome {
+            removals.append(request)
+            return try await perform(onStage)
+        }
+        func uploadNotetypeStructure(onStage: @escaping @Sendable (MeguriStructureStage, AsyncStream<CoreProgress>?) -> Void)
+            async throws -> MeguriStructureOutcome {
+            uploads += 1
+            return try await perform(onStage)
+        }
+        private func perform(_ onStage: @escaping @Sendable (MeguriStructureStage, AsyncStream<CoreProgress>?) -> Void)
+            async throws -> MeguriStructureOutcome {
+            let preparation = preparation, media = media, publish = publish
+            let drains = await round.drains
+            let outcome: MeguriStructureOutcome = try await round.owned(since: drains, busy: .refused(.busy)) {
+                // Accepted collection upload: replacement precedes both media phases.
+                await publish()
+                onStage(.mediaPrepare, nil)
+                guard await preparation.hold() else { return .saved(.uploaded(mediaComplete: false)) }
+                onStage(.media, nil)
+                return .saved(.uploaded(mediaComplete: await media.hold()))
+            }
+            pending = false
+            if case .saved(.uploaded(let complete)) = outcome { mediaComplete = complete }
+            return outcome
+        }
+        func structureUploadPending() async throws -> Bool { pendingReads += 1; return pending }
+    }
+
+    private func withStructureReplacementOwner(_ body: @MainActor (ProviderOnlyApp, ProviderOnlyCredentials,
+        MeguriProviderConnectionOwner, CoreMeguriRoundService) async throws -> Void) async throws {
+        try await withProviderOnlyInstallation { root, suite, store in
+            let app = ProviderOnlyApp(root: root, suite: suite, store: store)
+            do {
+                await app.owner.start(); await app.owner.startEmpty()
+                try #require(app.owner.state == .ready)
+                try #require(await app.owner.changeSyncService(to: .meguri, from: app.sync.providerState?.selection) == .changed)
+                await app.sync.waitForInputs(); await app.sync.waitForMeguriAction()
+                let connection = try await app.sync.meguriConnection()
+                try await connection.configure(endpoint: "https://structure-replacement.synthetic.example/")
+                let configuredMeguri = try await CoreProviderService.attached().configuredMeguri()
+                let configured = try #require(configuredMeguri)
+                await store.save(.init(connection: configured.connection, username: "synthetic", hostKey: "synthetic"))
+                app.sync.loadMeguriConnection(); await app.sync.waitForMeguriAction()
+                let round = try await connection.roundService()
+                try await body(app, store, connection, round)
+                try #require(await app.owner.close())
+            } catch { _ = await app.owner.close(); throw error }
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [UInt64(0), 2], [false, true])
+    func replacementJoinsRemovalMediaThenReloadsOnlyTheLatestSuccessor(notes: UInt64, superseded: Bool) async throws {
+        try await withStructureReplacementOwner { (app, store, connection, round) async throws -> Void in
+            let sync = app.sync, next = sync.generation + 1, joined = StructureSignal()
+            let jobs = ReplacementStructureJobs(round: round) { sync.collectionReplaced(next) }
+            sync.stageMeguriStructureForTests(jobs)
+            sync.meguriStructureReplacementWillJoin = { joined.signal() }
+            defer {
+                sync.meguriStructureReplacementWillJoin = nil; sync.meguriStructureJobsOverride = nil
+                jobs.preparation.release(); jobs.media.release()
+            }
+            let loads = await store.loadedCount
+            let request = NotetypeRemoval(notetypeId: 7, confirmedNotes: notes, confirmedCards: notes,
+                                          expectedGeneration: sync.generation)
+            let removal = Task { try await sync.removeNotetypeStructure(request, reachable: true) { _, _, _ in } }
+            await joined.wait(); await jobs.preparation.entered.wait()
+            #expect(sync.meguriBusy && !jobs.preparation.cancelled)
+            let retainedRound = try await connection.roundService()
+            #expect(retainedRound === round)
+            #expect(await store.loadedCount == loads)
+            if superseded { sync.collectionReplaced(next + 1) }
+            jobs.preparation.release()
+            await jobs.media.entered.wait()
+            #expect(sync.meguriBusy && !jobs.media.cancelled)
+            #expect(await jobs.pendingReads == 0)
+            jobs.media.release()
+            let removalOutcome = try await removal.value
+            #expect(removalOutcome == .saved(uploaded: true))
+            await sync.waitForReplacement(); await sync.waitForMeguriAction()
+            #expect(await jobs.mediaComplete)
+            #expect(await jobs.removals == [request])
+            // Completion must not read the retired provider; only the successor
+            // reload reads pending state. No native binding was fabricated here.
+            #expect(await jobs.pendingReads == 1)
+            // ProviderService.load reads credentials once; this signed-in,
+            // unbound owner's pendingPreparation checks them a second time.
+            #expect(await store.loadedCount == loads + 2)
+            let successorConnection = try await sync.meguriConnection()
+            #expect(successorConnection !== connection)
+            #expect(sync.generation == next + (superseded ? 1 : 0))
+            #expect(sync.meguriEndpoint == "https://structure-replacement.synthetic.example/")
+            #expect(!sync.meguriBusy && sync.meguriStructureStage == nil && sync.noteTypeSyncState != .busy)
+            #expect(sync.meguriLastError == nil && !sync.operationFailed)
+        }
+    }
+
+    nonisolated enum StructureReplacementStop: CaseIterable, Sendable { case background, drain, close, quit }
+
+    @Test(.timeLimit(.minutes(1)), arguments: StructureReplacementStop.allCases, [false, true])
+    func leavingCancelsMP7BeforeJoiningReplacement(stop: StructureReplacementStop, transferringMedia: Bool) async throws {
+        try await withStructureReplacementOwner { (app, store, connection, round) async throws -> Void in
+            let sync = app.sync, next = sync.generation + 1, joined = StructureSignal()
+            let standalone = stop == .close || stop == .quit
+            let jobs = ReplacementStructureJobs(round: round, pending: standalone) {
+                if standalone {
+                    // This creates the production activation-completion join
+                    // that close must pass even without a Note Types owner.
+                    app.owner.receive(CoreEvent(seq: 1, generation: next, kind: .collectionReplaced(generation: next)))
+                } else { sync.collectionReplaced(next) }
+            }
+            sync.stageMeguriStructureForTests(jobs)
+            await sync.refreshMeguriStructurePending()
+            sync.meguriStructureReplacementWillJoin = { joined.signal() }
+            defer {
+                sync.meguriStructureReplacementWillJoin = nil; sync.meguriStructureJobsOverride = nil
+                jobs.preparation.release(); jobs.media.release()
+            }
+            let loads = await store.loadedCount, pendingReads = await jobs.pendingReads
+            let operation: Task<Void, Never>
+            if standalone { operation = try #require(sync.uploadNotetypeStructure()) }
+            else {
+                operation = Task {
+                    _ = try? await sync.removeNotetypeStructure(.init(notetypeId: 7, confirmedNotes: 0, confirmedCards: 0,
+                        expectedGeneration: next - 1), reachable: true) { _, _, _ in }
+                }
+            }
+            await joined.wait(); await jobs.preparation.entered.wait()
+            if transferringMedia {
+                jobs.preparation.release()
+                await jobs.media.entered.wait()
+            }
+            let stopped: Bool
+            switch stop {
+            case .background: stopped = await sync.backgroundAfterLocalFlush(deadlineMilliseconds: 0)
+            case .drain: stopped = await sync.cancelAndDrain()
+            case .close: stopped = await app.owner.close()
+            case .quit: stopped = await app.owner.closeForQuit()
+            }
+            #expect(stopped)
+            await operation.value
+            await sync.waitForReplacement(); await sync.waitForMeguriAction()
+            #expect(transferringMedia ? jobs.media.cancelled : jobs.preparation.cancelled)
+            #expect(!(await jobs.mediaComplete))
+            #expect(await jobs.uploads == (standalone ? 1 : 0))
+            #expect(!sync.meguriBusy && sync.meguriStructureStage == nil)
+            if stop == .background {
+                // Background joins replacement before suspending. The offline
+                // load must publish readiness before that suspension, and a
+                // foreground return must retain the rehydrated successor.
+                // ProviderService.load and unbound pendingPreparation each
+                // read credentials once; foreground must add no further reads.
+                #expect(await store.loadedCount == loads + 2)
+                #expect(await jobs.pendingReads == pendingReads + 1)
+                await sync.foregroundAfterLocalResume()
+                await sync.waitForMeguriAction()
+                let successorConnection = try await sync.meguriConnection()
+                #expect(successorConnection !== connection)
+                #expect(await store.loadedCount == loads + 2)
+                #expect(await jobs.pendingReads == pendingReads + 1)
+                #expect(sync.meguriEndpoint == "https://structure-replacement.synthetic.example/")
+                #expect(sync.generation == next && sync.meguriLastError == nil && !sync.operationFailed)
+            }
+        }
+    }
+
     @Test(.timeLimit(.minutes(2))) func firstLaunchSelectsMeguriSyncAndReachesSignIn() async throws {
         try await withProviderOnlyInstallation { root, suite, store in
             let app = ProviderOnlyApp(root: root, suite: suite, store: store)

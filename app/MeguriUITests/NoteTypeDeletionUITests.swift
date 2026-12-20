@@ -131,8 +131,11 @@ final class NoteTypeDeletionUITests: XCTestCase {
         guard build.hasHooks, bundle.hasSuffix(".dev") else { throw XCTSkip("Synthetic recipe needs a development hook build") }
         let app = XCUIApplication()
         // The literal recipe path lets MG discover, generate and stage it in the VM.
+        // FixtureRunID isolates Off state and backups at the frozen clock in Debug only.
+        // Profile has hooks but does not support FixtureRunID; preserve its existing launch.
         app.launchArguments = MeguriLaunch(
             fixture: build.repositoryRoot.appending(path: "build/fixtures/recipes/typical-1"),
+            fixtureRunID: build.configuration == .debug ? UUID() : nil,
             now: "2030-01-15T10:00:00+01:00", timeZone: "Europe/Paris", locale: "en_US",
             animations: false, appearance: "light").arguments
         app.launch()
@@ -209,19 +212,29 @@ final class NoteTypeDeletionUITests: XCTestCase {
         let match = identifier.isEmpty ? caption : NSCompoundPredicate(orPredicateWithSubpredicates: [
             NSPredicate(format: "identifier == %@", identifier), caption
         ])
-        let action = app.menus.menuItems.matching(match).firstMatch
-        XCTAssertTrue(action.waitForExistence(timeout: 10),
-                      "Expected native menu action \(title): \(app.menus.debugDescription)")
+        // Hidden menu-bar commands can share the open context menu's caption.
+        // Resolve visible direct children together with their native menu owner.
+        var matches: [(menu: XCUIElement, action: XCUIElement)] = []
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            matches = app.menus.containing(match).allElementsBoundByIndex.flatMap { menu -> [(menu: XCUIElement, action: XCUIElement)] in
+                guard menu.exists, !menu.frame.isEmpty else { return [] }
+                return menu.children(matching: .menuItem).matching(match).allElementsBoundByIndex
+                    .filter { $0.exists && !$0.frame.isEmpty && $0.isHittable }
+                    .map { (menu: menu, action: $0) }
+            }
+            return !matches.isEmpty
+        }, "Expected visible native menu action \(title): \(app.menus.debugDescription)")
+        XCTAssertEqual(matches.count, 1, "One visible action and owning menu for \(title): \(app.menus.debugDescription)")
+        let resolved = try XCTUnwrap(matches.first)
+        let action = resolved.action
         assertText(action, title)
         XCTAssertTrue(action.isEnabled && action.isHittable, "Menu action: \(action.debugDescription)")
+        XCTAssertTrue(resolved.menu.frame.contains(action.frame),
+                      "The open native menu owns \(title): \(resolved.menu.debugDescription)")
         // Capture the open native menu containing this action, never an arbitrary
         // first menu, window or menu-bar proxy.
         if let captureName {
-            let owners = app.menus.containing(match).allElementsBoundByIndex.filter {
-                $0.menuItems.matching(match).firstMatch.isHittable
-            }
-            XCTAssertEqual(owners.count, 1, "One open menu owns \(title): \(app.menus.debugDescription)")
-            capture(try XCTUnwrap(owners.first), captureName)
+            capture(resolved.menu, captureName)
         }
         return action
     }

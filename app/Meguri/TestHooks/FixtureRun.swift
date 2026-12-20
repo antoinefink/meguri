@@ -23,9 +23,12 @@ extension TestHooks {
                     var checkout = URL(filePath: #filePath)
                     for _ in 0..<4 { checkout.deleteLastPathComponent() }
                     let empty = checkout.appending(path: "app/Fixtures/CollectionEntry/EmptyCollection")
-                    guard fixture.standardizedFileURL == empty.standardizedFileURL,
-                          fixture.resolvingSymlinksInPath().standardizedFileURL == empty.standardizedFileURL else {
-                        throw TestHookError("FixtureRunID permits only the checkout EmptyCollection fixture")
+                    let typical = checkout.appending(path: "build/fixtures/recipes/typical-1")
+                    guard [empty, typical].contains(where: { expected in
+                        fixture.standardizedFileURL == expected.standardizedFileURL &&
+                            fixture.resolvingSymlinksInPath().standardizedFileURL == expected.standardizedFileURL
+                    }) else {
+                        throw TestHookError("FixtureRunID permits only the checkout EmptyCollection or typical-1 fixture")
                     }
                     // Exclusive creation refuses reuse even if the previous run
                     // failed; FixtureInstaller can only copy into this new root.
