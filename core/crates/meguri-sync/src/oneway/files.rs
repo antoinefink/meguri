@@ -186,13 +186,32 @@ pub(super) fn snapshot(
     expected: &FileIdentity,
     cancel: &meguri_engine::CancelToken,
 ) -> Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
     cancel.check()?;
-    let mut input = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(source)?;
+    let mut input = open_source(source, expected)?;
+    snapshot_open(&mut input, destination, expected, cancel)
+}
+
+/// O_NONBLOCK prevents a replaced FIFO from blocking before fstat can refuse it.
+pub(super) fn open_source(source: &Path, expected: &FileIdentity) -> Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let input = fs::OpenOptions::new().read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(source)?;
     let meta = input.metadata()?;
     if !meta.file_type().is_file() || meta.nlink() != 1 || meta.len() != expected.length {
         return Err(TransferError::Artifact);
     }
+    Ok(input)
+}
+
+/// Hash the actual bytes from the held descriptor, including after unlink.
+pub(super) fn snapshot_open(
+    input: &mut File,
+    destination: &Path,
+    expected: &FileIdentity,
+    cancel: &meguri_engine::CancelToken,
+) -> Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    cancel.check()?;
     let mut output = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(destination)?;
     let mut hash = Sha256::new();
     let mut length = 0u64;
@@ -229,13 +248,32 @@ mod snapshot_tests {
         let destination = root.path().join("copy.colpkg");
         fs::write(&source, b"synthetic retained package").unwrap();
         let expected = identity(&source).unwrap();
-        snapshot(&source, &destination, &expected, &CancelToken::default()).unwrap();
+        let mut held = open_source(&source, &expected).unwrap();
+        let source_inode = held.metadata().unwrap().ino();
         fs::remove_file(&source).unwrap();
+        // Replacing the old pathname cannot change which bytes the worker reads.
+        fs::write(&source, b"Synthetic retained package").unwrap();
+        snapshot_open(&mut held, &destination, &expected, &CancelToken::default()).unwrap();
+        assert_ne!(fs::metadata(&destination).unwrap().ino(), source_inode);
         assert_eq!(identity(&destination).unwrap(), expected);
         assert_eq!(fs::metadata(&destination).unwrap().permissions().mode() & 0o777, 0o400);
         // A same-length replacement cannot reuse the recorded proof.
         fs::write(&source, b"Synthetic retained package").unwrap();
         assert!(matches!(snapshot(&source, &root.path().join("refused.colpkg"), &expected,
+            &CancelToken::default()), Err(TransferError::Artifact)));
+    }
+
+    #[test]
+    fn open_snapshot_refuses_changed_bytes_after_unlink() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source.colpkg");
+        fs::write(&source, b"synthetic retained package").unwrap();
+        let expected = identity(&source).unwrap();
+        let mut held = open_source(&source, &expected).unwrap();
+        let mut writer = fs::OpenOptions::new().write(true).open(&source).unwrap();
+        fs::remove_file(&source).unwrap();
+        writer.write_all(b"Synthetic retained package").unwrap();
+        assert!(matches!(snapshot_open(&mut held, &root.path().join("refused.colpkg"), &expected,
             &CancelToken::default()), Err(TransferError::Artifact)));
     }
 

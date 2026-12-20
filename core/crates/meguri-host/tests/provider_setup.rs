@@ -1302,9 +1302,17 @@ fn reused_setup_copy_keeps_local_change_and_candidate_integrity_guards() {
             fs::remove_file(&candidate).unwrap();
             fs::write(candidate, b"synthetic changed candidate").unwrap();
         }
-        assert!(matches!(refused(host.confirm_meguri_setup_download(access(&connection, &script), &shown,
-            download.clone(), Choice::KeepServer)),
-            E::SetupChanged(Change::Local | Change::Remote)));
+        let events = host.engine().stream().subscribe();
+        let confirmation = host.confirm_meguri_setup_download(access(&connection, &script), &shown,
+            download.clone(), Choice::KeepServer);
+        if changed_local {
+            // KeepServer checks the admitted local guard on the transfer worker,
+            // before a Meta request or a safety backup, rather than in the sheet.
+            assert!(matches!(run(&host, confirmation.unwrap(), events),
+                Err(TransferError::Stale(Boundary::LocalChanged))));
+        } else {
+            assert!(matches!(refused(confirmation), E::SetupChanged(Change::Remote)));
+        }
         script.assert_done();
         assert_eq!(script.count(Method::Download), 0);
         let op = host.manual_transfer_history().get(&download.operation.id).unwrap();
@@ -1473,6 +1481,134 @@ fn reused_row_2_still_tests_emptiness_inside_the_replacement_exclusive_phase() {
     assert_eq!(local_decks(&host), 1);
     let op = host.manual_transfer_history().get(&download.operation.id).unwrap();
     assert!(op.safety_backups.is_empty() && !op.collection_complete);
+    no_setup_staging(&config);
+    host.close().unwrap();
+}
+
+#[test]
+fn setup_reuse_with_broken_provider_metadata_refuses_without_requests() {
+    let _lane = LANE.lock().unwrap();
+    for missing in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let (host, config) = seeded(&root.path().join("local"));
+        add_deck(&host, "Mine");
+        let connection = select(&host);
+        let preparation = upload_preparation(server_with(&root.path().join("server"), 2));
+        let preview = prepare_setup(&host, &connection, &preparation);
+        let shown = decide(&host, &connection, &preview);
+        let path = config.manual_transfer_directory.join("provider.json");
+        let original = fs::read(&path).unwrap();
+        if missing { fs::remove_file(&path).unwrap(); }
+        else { fs::write(&path, b"{synthetic broken metadata").unwrap(); }
+        let offline = Script::new(vec![]);
+        assert!(host.prepare_meguri_setup_download(access(&connection, &offline), &shown,
+            preview.clone(), Choice::KeepServer).is_err());
+        offline.assert_done();
+        assert_eq!(offline.count(Method::Meta), 0);
+        assert_eq!(offline.count(Method::Download), 0);
+        assert_eq!(offline.count(Method::Upload), 0);
+        assert!(host.provider_authority().network_blocked());
+        assert_eq!(local_decks(&host), 2);
+        let active = host.manual_transfer_history().active().unwrap();
+        assert!(active.as_ref().is_none_or(|active| active.id == preview.operation.id));
+        no_setup_staging(&config);
+        fs::write(&path, original).unwrap();
+        host.refresh_provider_admission();
+        host.close().unwrap();
+    }
+}
+
+/// Redirect only the export's second Meta, after Download served from the
+/// configured route. The returned facts are identical on both routes.
+struct RedirectAfterDownload {
+    calls: std::sync::atomic::AtomicUsize,
+    script: ScriptTransport,
+}
+impl meguri_sync::SyncTransport for RedirectAfterDownload {
+    fn post(&self, request: meguri_sync::transport::TransportRequest)
+        -> meguri_sync::transport::BoxFuture<'_, Result<meguri_sync::transport::TransportResponse, meguri_sync::SyncError>> {
+        let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if call == 2 {
+            assert!(request.url.ends_with("/meta"));
+            assert!(!request.url.starts_with(&format!("{ENDPOINT}moved/")));
+            Box::pin(async { Ok(meguri_sync::transport::TransportResponse {
+                status: 308,
+                headers: vec![("location".into(), format!("{ENDPOINT}moved/").into_bytes())],
+                body: Box::new(NoRedirectBody),
+            }) })
+        } else {
+            if call > 2 { assert!(request.url.starts_with(&format!("{ENDPOINT}moved/"))); }
+            meguri_sync::SyncTransport::post(&self.script, request)
+        }
+    }
+}
+
+#[test]
+fn export_refuses_a_post_download_meta_redirect_even_with_identical_facts() {
+    let _lane = LANE.lock().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (host, config) = seeded(&root.path().join("local"));
+    add_deck(&host, "Mine");
+    let connection = select(&host);
+    let script = Script::new(vec![(Method::Meta, Reply::Bytes(meta(NOW - 1000, 8))),
+        (Method::Download, Reply::Bytes(server_with(&root.path().join("server"), 2))),
+        (Method::Meta, Reply::Bytes(meta(NOW - 1000, 8)))]);
+    let access = MeguriAccess::new(connection.clone(), USER, HostKey::new("synthetic-key")).unwrap()
+        .with_transport_for_testing(Box::new(RedirectAfterDownload {
+            calls: std::sync::atomic::AtomicUsize::new(0), script: ScriptTransport(script.clone()),
+        }));
+    let events = host.engine().stream().subscribe();
+    let result = run(&host, host.prepare_meguri_setup(access).unwrap(), events);
+    assert!(matches!(result, Err(TransferError::Stale(Boundary::RemoteChanged))));
+    script.assert_done();
+    assert_eq!(script.count(Method::Download), 1);
+    assert_eq!(script.count(Method::Upload), 0);
+    assert_eq!(local_decks(&host), 2);
+    let op = host.manual_transfer_history().active().unwrap().unwrap();
+    assert_eq!(op.phase, Phase::NeedsDecision);
+    assert_eq!(op.boundary, Some(Boundary::RemoteChanged));
+    assert!(!op.collection_complete && op.candidate.is_none());
+    no_setup_staging(&config);
+    host.close().unwrap();
+}
+
+#[derive(Default)]
+struct SetupProgress(std::sync::Mutex<Vec<meguri_engine::ProgressPhase>>);
+impl meguri_engine::ProgressListener for SetupProgress {
+    fn on_progress(&self, progress: &meguri_engine::Progress) {
+        self.0.lock().unwrap().push(progress.phase.clone());
+    }
+}
+
+#[test]
+fn local_setup_reuse_reports_checking_without_downloading() {
+    let _lane = LANE.lock().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (host, config) = seeded(&root.path().join("local"));
+    add_deck(&host, "Mine");
+    let connection = select(&host);
+    let preparation = upload_preparation(server_with(&root.path().join("server"), 2));
+    let preview = prepare_setup(&host, &connection, &preparation);
+    let shown = decide(&host, &connection, &preview);
+    let (arrived, waiting) = std::sync::mpsc::channel();
+    let (release, held) = std::sync::mpsc::channel();
+    let script = Script::new(vec![(Method::Meta, Reply::After(Box::new(move || {
+        arrived.send(()).unwrap();
+        held.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+    }), meta(NOW - 1000, 8))), (Method::Meta, Reply::Bytes(meta(NOW - 1000, 8)))]);
+    let events = host.engine().stream().subscribe();
+    let task = host.prepare_meguri_setup_download(access(&connection, &script), &shown,
+        preview, Choice::KeepServer).unwrap();
+    waiting.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+    let progress = Arc::new(SetupProgress::default());
+    task.job.progress.set_listener(progress.clone());
+    release.send(()).unwrap();
+    run(&host, task, events).unwrap();
+    script.assert_done();
+    let phases = progress.0.lock().unwrap();
+    assert!(phases.contains(&meguri_engine::ProgressPhase::Named("checking")));
+    assert!(!phases.contains(&meguri_engine::ProgressPhase::Named("downloading")));
+    assert_eq!(script.count(Method::Download), 0);
     no_setup_staging(&config);
     host.close().unwrap();
 }
