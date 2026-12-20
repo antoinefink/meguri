@@ -393,6 +393,201 @@ fn media_cancelled_scan_leaves_completed_rows_and_requires_a_fresh_scan() {
     assert_eq!(store.pending().unwrap().len(), 2);
 }
 
+fn cached_reset_store(root: &std::path::Path, count: usize) -> MediaStore {
+    let store = MediaStore::open(
+        &root.join("collection.anki2"),
+        Arc::new(common::clock()),
+        common::media_random(),
+    )
+    .unwrap();
+    store.bind_sync_owner(&MediaBaselineOwner::new("m6:cached-reset")).unwrap();
+    for i in 0..count {
+        fs::write(store.media_dir().join(format!("cached-{i}.png")), b"old").unwrap();
+    }
+    store.register_full(|_, _| true).unwrap();
+    store.reset_sync().unwrap();
+    store
+}
+
+#[test]
+fn media_reset_unchanged_large_media_reuses_hashes_and_batches_durable_registrations() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = cached_reset_store(dir.path(), 384);
+    // Include a large syncable payload, without allocating its contents in RAM.
+    fs::File::create(store.media_dir().join("large.mp4"))
+        .unwrap()
+        .set_len(64 * 1024 * 1024)
+        .unwrap();
+    store.register_full(|_, _| true).unwrap();
+    let facts = store.entries().unwrap();
+    let previous = store.sync_baseline().unwrap();
+    store.reset_sync().unwrap();
+    let reset = store.sync_baseline().unwrap();
+    assert_eq!(reset.owner, previous.owner);
+    assert!(reset.epoch > previous.epoch);
+    assert_eq!(reset.usn, 0);
+    assert_eq!(store.change_marker().unwrap(), None);
+    assert!(!store.pending_any().unwrap());
+    let reset_entries = store.entries().unwrap();
+    assert!(reset_entries.iter().all(|e| e.sync_state == MediaSyncState::None && !e.dirty));
+
+    // Each callback samples an independent connection, with no transaction
+    // held. Previously every file's commit was visible at the next callback.
+    // Count observed commit boundaries, rather than a wall-clock budget.
+    let observer = Connection::open(dir.path().join("meguri-media.db")).unwrap();
+    let version = || observer.pragma_query_value::<i64, _>(None, "data_version", |r| r.get(0)).unwrap();
+    let mut versions = vec![version()];
+    let hashes = store.diagnostics().hashes;
+    let report = store
+        .check_changes_report_with_progress(|_, _| {
+            versions.push(version());
+            // A callback must also be able to acquire the store's own guard.
+            store.change_counter().unwrap();
+            true
+        })
+        .unwrap();
+    versions.push(version());
+    let boundaries = versions.windows(2).filter(|pair| pair[0] != pair[1]).count();
+    assert!(boundaries > 1 && boundaries <= 8, "385 registrations exposed {boundaries} commit boundaries");
+    assert_eq!(versions.len(), 388, "one callback per file plus completion");
+    assert!(report.completed && report.listed);
+    assert_eq!((report.seen, report.hashed, report.added), (385, 0, 385));
+    assert_eq!(store.diagnostics().hashes, hashes);
+    let after = store.entries().unwrap();
+    for ((before, reset), after) in facts.iter().zip(&reset_entries).zip(&after) {
+        assert_eq!((&after.name, &after.sha1, after.size, after.mtime_secs, after.mtime_nanos),
+            (&before.name, &before.sha1, before.size, before.mtime_secs, before.mtime_nanos));
+        assert!(reset.change_counter > before.change_counter);
+        assert!(after.change_counter > reset.change_counter);
+        assert!(after.dirty && after.sync_state == MediaSyncState::Live);
+    }
+    let stamps: std::collections::BTreeSet<_> = after.iter().map(|e| e.change_counter).collect();
+    assert_eq!(stamps.len(), 385);
+    assert_eq!(store.sync_baseline().unwrap(), reset);
+    assert!(!store.check_changes_report().unwrap().listed);
+}
+
+#[test]
+fn media_reset_cached_batch_cancellation_flushes_short_batch_and_survives_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = cached_reset_store(dir.path(), 301);
+    fs::remove_file(store.media_dir().join("cached-300.png")).unwrap();
+    let hashes = store.diagnostics().hashes;
+    assert_eq!(
+        store.check_changes_report_with_progress(|done, _| {
+            store.change_counter().unwrap();
+            done < 193
+        }),
+        Err(MediaError::Cancelled)
+    );
+    let report = store.last_check_report().unwrap().unwrap();
+    assert!(!report.completed && report.listed);
+    assert_eq!((report.seen, report.hashed, report.added), (193, 0, 193));
+    assert_eq!(store.pending().unwrap().len(), 193);
+    assert_eq!(store.diagnostics().hashes, hashes);
+    assert_eq!(store.change_marker().unwrap(), None);
+    // Missing-file cleanup belongs to a completed listing, never cancellation.
+    let missing = store.sync_entry("cached-300.png").unwrap().unwrap();
+    assert!(missing.live && missing.sync_state == MediaSyncState::None);
+    let persisted = store.entries().unwrap();
+    drop(store);
+    let store = MediaStore::open(
+        &dir.path().join("collection.anki2"),
+        Arc::new(common::clock()),
+        common::media_random(),
+    )
+    .unwrap();
+    assert_eq!(store.entries().unwrap(), persisted);
+    let resumed = store.check_changes_report().unwrap();
+    assert!(resumed.completed && resumed.listed);
+    assert_eq!((resumed.hashed, resumed.added), (0, 107));
+    assert_eq!(store.pending().unwrap().len(), 300);
+    assert!(store.sync_entry("cached-300.png").unwrap().is_none());
+}
+
+#[test]
+fn media_reset_cached_batch_never_overwrites_a_concurrent_store_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = cached_reset_store(dir.path(), 2);
+    let mut edited = None;
+    let report = store
+        .check_changes_report_with_progress(|done, _| {
+            if done == 1 && edited.is_none() {
+                // Both names are edited, so this never depends on read_dir order.
+                // One of them is already queued with its old stamp and hash.
+                for i in 0..2 {
+                    store.ensure_static_media(&format!("cached-{i}.png"), b"new").unwrap();
+                }
+                edited = Some(store.entries().unwrap());
+            }
+            true
+        })
+        .unwrap();
+    assert_eq!(report.hashed, 0);
+    assert_eq!(report.added, 0);
+    assert_eq!(store.entries().unwrap(), edited.unwrap());
+    for i in 0..2 {
+        assert_eq!(fs::read(store.media_dir().join(format!("cached-{i}.png"))).unwrap(), b"new");
+    }
+}
+
+#[test]
+fn media_reset_cached_batch_rechecks_in_place_edits_before_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = cached_reset_store(dir.path(), 2);
+    let mut edited = false;
+    let report = store
+        .check_changes_report_with_progress(|done, _| {
+            if done == 1 && !edited {
+                for i in 0..2 {
+                    let path = store.media_dir().join(format!("cached-{i}.png"));
+                    fs::write(&path, b"new").unwrap();
+                    // Force distinct metadata without a sleep or filesystem tick.
+                    let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+                    fs::File::open(path)
+                    .unwrap()
+                    .set_times(fs::FileTimes::new().set_modified(modified))
+                    .unwrap();
+                }
+                edited = true;
+            }
+            true
+        })
+        .unwrap();
+    assert_eq!((report.hashed, report.added), (1, 1));
+    assert_eq!(store.entries().unwrap().iter().filter(|e| e.sync_state == MediaSyncState::None).count(), 1);
+    assert_eq!(store.change_marker().unwrap(), None);
+    let resumed = store.check_changes_report().unwrap();
+    assert_eq!((resumed.hashed, resumed.added), (1, 1));
+    assert!(resumed.listed && resumed.completed);
+    assert!(store.entries().unwrap().iter().all(|e| e.dirty && e.sync_state == MediaSyncState::Live));
+}
+
+#[test]
+fn media_reset_during_cached_batch_invalidates_queued_stamps_and_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = cached_reset_store(dir.path(), 2);
+    let before = store.sync_baseline().unwrap();
+    let mut reset = false;
+    let report = store
+        .check_changes_report_with_progress(|done, _| {
+            if done == 1 && !reset {
+                store.reset_sync().unwrap();
+                reset = true;
+            }
+            true
+        })
+        .unwrap();
+    assert_eq!((report.hashed, report.added), (0, 1));
+    assert!(store.sync_baseline().unwrap().epoch > before.epoch);
+    assert_eq!(store.change_marker().unwrap(), None);
+    assert_eq!(store.pending().unwrap().len(), 1);
+    let resumed = store.check_changes_report().unwrap();
+    assert_eq!((resumed.hashed, resumed.added), (0, 1));
+    assert!(resumed.completed && resumed.listed);
+    assert_eq!(store.pending().unwrap().len(), 2);
+}
+
 #[test]
 fn media_add_during_a_scan_is_not_mistaken_for_a_deleted_file() {
     let dir = tempfile::tempdir().unwrap();

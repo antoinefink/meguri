@@ -385,6 +385,10 @@ public final class SyncCoordinator {
     }
     /// The Account section's one progress value while Meguri work runs (MP6.3).
     public var meguriProgressValue: MeguriProgressValue? {
+        if let fullSync = meguriFullSync, fullSync.active, !providerNeedsAttention,
+           meguriStage == .preparing || meguriStage == .collection || meguriStage == .media {
+            return fullSync.value
+        }
         let media = meguriMediaProgress
         return MeguriSyncStatusPresentation.progress(busy: meguriBusy, stopped: providerNeedsAttention, stage: meguriStage,
             completed: meguriProgress?.completed, total: meguriProgress?.total,
@@ -431,7 +435,9 @@ public final class SyncCoordinator {
             mediaFilesLeft: meguriSetupMediaLeft, mediaListKnown: (meguriAffectedFileCount ?? 0) > 0,
             structureStage: meguriStructureStage, structureUploadPending: meguriStructureUploadPending,
             signedInBefore: meguriSignedInBefore, signInRefused: meguriFirstSignInRefused,
-            routinePhase: meguriRoutinePhase, routineFilesLeft: meguriRoutineFilesLeft)
+            routinePhase: meguriRoutinePhase, routineFilesLeft: meguriRoutineFilesLeft,
+            fullSyncPhase: meguriFullSync?.active == true ? meguriFullSync?.phase : nil,
+            fullSyncDetailKey: meguriFullSync?.detailKey, fullSyncCount: meguriFullSync?.count)
     }
     public var providerHandoffInProgress: Bool { providerHandoff != nil || providerState?.phase == .handoffRecovery }
     private var providerHandoff: ProviderHandoffOwnership?
@@ -492,6 +498,7 @@ public final class SyncCoordinator {
     private var meguriFinishAfterSettle = false
     public private(set) var meguriReceipt: MeguriBootstrapReceipt?
     public private(set) var meguriAccounting: MeguriBootstrapMediaAccounting?
+    private var meguriFullSync: MeguriFullSyncProgress?
     public private(set) var meguriProgress: CoreProgress?
     public private(set) var meguriMediaProgress: MeguriBootstrapMediaProgress?
     public private(set) var meguriFailureKey: String?
@@ -631,12 +638,21 @@ public final class SyncCoordinator {
         meguriConnectionOwner === owner && generation == expected && hostRevision == revision
             && !closing && !replacing && !suspended && !providerHandoffInProgress
     }
+    /// A manual activation reservation leaves this coordinator live. Only an
+    /// actual lifecycle drain/replacement forbids the next setup command.
+    var meguriSetupCommandAllowed: Bool {
+        !closing && !suspended && !replacing && !drained && !providerHandoffInProgress &&
+            !meguriCancelling && !settings.paused && !providerNeedsAttention && !Task.isCancelled
+    }
     @discardableResult private func issueMeguri(_ body: @escaping @MainActor (UUID) async -> Void) -> Bool {
         guard !meguriBusy, !meguriCancelling, !closing, !replacing, !suspended, !providerActionInProgress,
               providerState?.selection == .meguri, !providerNeedsAttention else { return false }
         let id = UUID()
         meguriBusy = true
+        let fullSync = MeguriFullSyncProgress(record: recordDiagnostic)
+        meguriFullSync = fullSync
         let task = Task {
+            defer { fullSync.finish(cancelled: meguriCancelling || Task.isCancelled, stage: meguriStage) }
             if !closing, !replacing, !suspended, !providerHandoffInProgress { await body(id) }
             if meguriAction?.id == id {
                 meguriAction = nil; meguriActiveFacade = nil; meguriBusy = false; meguriProgress = nil
@@ -916,12 +932,26 @@ public final class SyncCoordinator {
         }
         return "sync.meguri.error.other"
     }
-    private func progressForMeguri(_ id: UUID) -> @Sendable (CoreProgress) -> Void {
-        { [weak self] value in
-            Task { @MainActor in if self?.meguriAction?.id == id { self?.meguriProgress = value } }
+    private func progressForMeguri(_ id: UUID, media: Bool = false) -> @Sendable (CoreProgress) -> Void {
+        let fullSync = meguriFullSync
+        let token = fullSync?.beginCommand(media: media)
+        return { [weak self] value in
+            Task { @MainActor in
+                // The shared attempt owns progress across Host adoption; a
+                // per-command token rejects callbacks from an earlier job.
+                guard let token, fullSync?.accepts(token) == true else { return }
+                fullSync?.observe(value, token: token)
+                if self?.meguriAction?.id == id { self?.meguriProgress = value }
+            }
         }
     }
+    private func setupCommandProgress(_ id: UUID) -> MeguriSetupSequence.CommandProgress {
+        let fullSync = meguriFullSync
+        return .init(begin: { self.progressForMeguri(id) }, end: { fullSync?.endCommand() })
+    }
     private func retainMeguri(_ result: MeguriBootstrapCommandResult) {
+        meguriFullSync?.endCommand()
+        meguriFullSync?.note(result.outcome)
         meguriLastCommand = result
         meguriProgressFailure = result.progressFailure
         meguriMediaProgress = result.mediaProgress
@@ -939,6 +969,7 @@ public final class SyncCoordinator {
         else if let result = meguriCollectionCommand, case .refused = result.outcome { meguriStage = .failed }
     }
     private func showMeguriOperation(_ operation: MeguriBootstrapOperation) {
+        defer { meguriFullSync?.note(stage: meguriStage) }
         meguriOperation = operation; meguriReceipt = operation.receipt
         let receipt = operation.receipt
         meguriChoiceAllowed = false
@@ -958,6 +989,8 @@ public final class SyncCoordinator {
         } else { meguriStage = .failed }
     }
     private func applyMeguriOutcome(_ outcome: MeguriBootstrapOutcome) {
+        defer { meguriFullSync?.note(stage: meguriStage) }
+        meguriFullSync?.note(outcome)
         switch outcome {
         case .preview(let preview): meguriPreview = preview; meguriReceipt = preview.receipt; meguriStage = .preview
         case .operation(let operation): showMeguriOperation(operation)
@@ -1002,7 +1035,7 @@ public final class SyncCoordinator {
                     try await self.readMeguriReadiness(facade, owner: owner, expected: expected, revision: revision)
                     if self.meguriChoiceAllowed { self.meguriStage = .failed }
                 }
-            } catch { self.meguriLastError = error; self.meguriStage = .failed }
+            } catch { self.meguriFullSync?.note(error: error); self.meguriLastError = error; self.meguriStage = .failed }
         }
     }
     public func cancelMeguriPreparation() {
@@ -1028,7 +1061,7 @@ public final class SyncCoordinator {
                 if self.meguriPreview === preview {
                     self.meguriPreview = nil; self.meguriOperation = nil; self.meguriStage = .required; self.meguriChoiceAllowed = true
                 }
-            } catch { self.meguriLastError = error; self.meguriStage = .failed }
+            } catch { self.meguriFullSync?.note(error: error); self.meguriLastError = error; self.meguriStage = .failed }
         }
     }
     public func confirmMeguriPreview() {
@@ -1085,7 +1118,7 @@ public final class SyncCoordinator {
                 self.meguriStage = .required; self.meguriChoiceAllowed = true
             } catch {
                 guard current() else { return nil }
-                self.meguriLastError = error
+                self.meguriFullSync?.note(error: error); self.meguriLastError = error
                 await recoverAfterUnfinishedDiscard()
             }
             return nil
@@ -1093,7 +1126,7 @@ public final class SyncCoordinator {
         let reservation = admission.id
         guard current() else { return nil }
         do { try beginMeguriActivation(reservation) }
-        catch { self.meguriLastError = error; return nil }
+        catch { self.meguriFullSync?.note(error: error); self.meguriLastError = error; return nil }
         let before = self.generation
         self.meguriActiveFacade = facade; self.meguriStage = .collection
         // Consume the presentation once. The original facade/preview live
@@ -1107,14 +1140,18 @@ public final class SyncCoordinator {
             self.retainMeguriCollectionResult(result)
             if case .refused(.transfer(let failure), _) = result.outcome { candidateActive = failure.candidateActive }
         } catch {
-            self.meguriLastError = error; self.meguriCollectionError = error
+            self.meguriFullSync?.note(error: error); self.meguriLastError = error; self.meguriCollectionError = error
             candidateActive = (error as? ManualTransferFailure)?.candidateActive == true
             self.meguriStage = .failed
         }
         candidateActive = candidateActive || before != self.generation
         // Never drain this connection before its own confirmation. The
         // existing replacement path joins only the native facade, not us.
+        self.meguriFullSync?.show(.finalizingCollection)
         guard let current = await finishMeguriActivation(candidateActive) else { return nil }
+        current.meguriFullSync = self.meguriFullSync
+        current.meguriFullSync?.coordinator = current
+        current.meguriFullSync?.note(stage: current.meguriStage)
         if current !== self {
             current.meguriLastCommand = self.meguriLastCommand; current.meguriLastError = self.meguriLastError
             current.meguriReceipt = self.meguriReceipt; current.meguriProgressFailure = self.meguriProgressFailure
@@ -1125,7 +1162,7 @@ public final class SyncCoordinator {
             // Reload after Host adoption or validation of the retained
             // NoCollection attachment. Old opaque handles are never rebound.
             try await current.refreshMeguriAfterCollection()
-        } catch { current.meguriLastError = error; current.meguriStage = .failed; return current }
+        } catch { current.meguriFullSync?.note(error: error); current.meguriLastError = error; current.meguriStage = .failed; return current }
         if let operation = current.meguriOperation,
            operation.receipt.phase == .collectionComplete || operation.receipt.phase == .mediaIncomplete {
             // T19.3: what setup did when it asked nothing, from the end of the collection's transfer.
@@ -1186,7 +1223,7 @@ public final class SyncCoordinator {
             let outcome: MeguriSetupDecisionOutcome
             do { outcome = try await facade.setupDecision(preview) } catch {
                 // The read failed after a preparation that sent nothing: Try Again stays possible.
-                self.meguriLastError = error
+                self.meguriFullSync?.note(error: error); self.meguriLastError = error
                 guard self.meguriCurrent(owner, expected, revision) else { return }
                 await self.abandonMeguriSetupPreview(preview, facade: facade, owner: owner, expected: expected, revision: revision)
                 return
@@ -1214,7 +1251,7 @@ public final class SyncCoordinator {
                 await self.runMeguriSetup(id: id, facade: facade, owner: owner, decision: decision, preview: preview,
                                           choice: choice, reloads: reloads)
             }
-        } catch { self.meguriLastError = error; self.meguriStage = .failed }
+        } catch { self.meguriFullSync?.note(error: error); self.meguriLastError = error; self.meguriStage = .failed }
     }
     /// A prepared setup that no decision followed. It sent nothing: it is
     /// discarded, and after a discard that did not happen the core says
@@ -1296,6 +1333,7 @@ public final class SyncCoordinator {
                                 decision: MeguriSetupDecision, preview: MeguriBootstrapPreview,
                                 choice: MeguriSetupChoice, reloads: Int) async {
         guard Self.meguriSetupConfirmsPreview(decision.facts.row, choice) != nil else { return }
+        let expected = generation, revision = hostRevision
         meguriSetupDonePending = choice == .noQuestion ? Self.meguriSetupDone(decision.facts.row) : nil
         // This attempt's own answer: an earlier attempt's refusal reloads nothing.
         var attempt: MeguriBootstrapOutcome?
@@ -1305,8 +1343,11 @@ public final class SyncCoordinator {
             release: { self.meguriSetupPreview = nil; self.meguriSetupDecision = nil },
             perform: {
                 guard let result = try await MeguriSetupSequence.transfer(facade, decision: decision, preview: preview,
-                    choice: choice, progress: self.progressForMeguri(id),
-                    proceed: { !self.meguriCancelling && !self.settings.paused && !self.providerNeedsAttention }) else { throw CancellationError() }
+                    choice: choice, commands: self.setupCommandProgress(id),
+                    proceed: {
+                        self.meguriSetupCommandAllowed && self.meguriAction?.id == id &&
+                            self.meguriBootstrap === facade && self.meguriCurrent(owner, expected, revision)
+                    }) else { throw CancellationError() }
                 attempt = result.outcome
                 return result
             })
@@ -1351,7 +1392,7 @@ public final class SyncCoordinator {
                 discarded = cancelled.discarded
                 if cancelled.discarded { self.meguriOperation = nil; self.meguriStage = .required; self.meguriChoiceAllowed = true }
                 else { self.applyMeguriOutcome(cancelled.result.outcome) }
-            } catch { self.meguriLastError = error; self.meguriStage = .failed }
+            } catch { self.meguriFullSync?.note(error: error); self.meguriLastError = error; self.meguriStage = .failed }
             // A discard that failed leaves the core to say whether setup can run
             // again, so that Try Again is offered from its answer.
             if discarded != true, let owner {
@@ -1402,7 +1443,7 @@ public final class SyncCoordinator {
                     // Not readable: the state and the exclusion stay.
                     self.meguriStage = .acceptanceUnknown
                 }
-            } catch { self.meguriLastError = error; self.meguriStage = .acceptanceUnknown }
+            } catch { self.meguriFullSync?.note(error: error); self.meguriLastError = error; self.meguriStage = .acceptanceUnknown }
             if finish { self.meguriFinishAfterSettle = true }
         }
         Task {
@@ -1448,7 +1489,7 @@ public final class SyncCoordinator {
             guard let admission, admission.accepted else { return }
             let reservation = admission.id
             guard current(), self.meguriOperation === operation else { return }
-            do { try beginMeguriActivation(reservation) } catch { self.meguriLastError = error; return }
+            do { try beginMeguriActivation(reservation) } catch { self.meguriFullSync?.note(error: error); self.meguriLastError = error; return }
             let before = self.generation
             self.meguriActiveFacade = facade; self.meguriStage = .collection
             self.meguriCollectionError = nil
@@ -1459,19 +1500,23 @@ public final class SyncCoordinator {
                 // ExactOk operation. Core's recovery preview is not a new
                 // upload choice and is confirmed only on this same facade.
                 let finished = try await MeguriSetupSequence.finish(facade, operation: operation, asked: asked,
-                    progress: self.progressForMeguri(id), current: current)
+                    commands: self.setupCommandProgress(id), current: current)
                 self.meguriRecoveryPreparation = finished.preparation
                 self.retainMeguri(finished.preparation)
                 let result = finished.confirmation ?? finished.preparation
                 self.retainMeguriCollectionResult(result)
                 if case .refused(.transfer(let failure), _) = result.outcome { candidateActive = failure.candidateActive }
             } catch {
-                self.meguriLastError = error; self.meguriCollectionError = error
+                self.meguriFullSync?.note(error: error); self.meguriLastError = error; self.meguriCollectionError = error
                 candidateActive = (error as? ManualTransferFailure)?.candidateActive == true
                 self.meguriStage = .failed
             }
             candidateActive = candidateActive || before != self.generation
+            self.meguriFullSync?.show(.finalizingCollection)
             guard let current = await finishMeguriActivation(candidateActive) else { return }
+            current.meguriFullSync = self.meguriFullSync
+            current.meguriFullSync?.coordinator = current
+            current.meguriFullSync?.note(stage: current.meguriStage)
             if current !== self {
                 current.meguriLastCommand = self.meguriLastCommand; current.meguriLastError = self.meguriLastError
                 current.meguriReceipt = self.meguriReceipt; current.meguriProgressFailure = self.meguriProgressFailure
@@ -1479,7 +1524,7 @@ public final class SyncCoordinator {
                 current.meguriFailureKey = self.meguriFailureKey
             }
             do { try await current.refreshMeguriAfterCollection() }
-            catch { current.meguriLastError = error; current.meguriStage = .failed; return }
+            catch { current.meguriFullSync?.note(error: error); current.meguriLastError = error; current.meguriStage = .failed; return }
             if let operation = current.meguriOperation,
                operation.receipt.phase == .collectionComplete || operation.receipt.phase == .mediaIncomplete {
                 await current.runMeguriMediaStep(operation, id: id)
@@ -1521,7 +1566,7 @@ public final class SyncCoordinator {
                 // reads the retained operation again first.
                 if trigger != .launch { try await self.readMeguriConnection() }
             } catch {
-                self.meguriLastError = error
+                self.meguriFullSync?.note(error: error); self.meguriLastError = error
                 if self.meguriStage == .mediaBlocked || self.meguriStage == .mediaPaused || self.meguriStage == .mediaStopped {
                     self.recordMeguriMediaAttempt(.unfinished)
                 }
@@ -1546,7 +1591,7 @@ public final class SyncCoordinator {
         let outcome: MeguriMediaResume.Outcome
         do { outcome = try await continueMeguriMedia(operation, id: id) }
         catch {
-            meguriLastError = error
+            meguriFullSync?.note(error: error); meguriLastError = error
             if suspended || closing || replacing || providerHandoffInProgress {
                 // The app or the connection ended the step: it waits, uncounted.
                 outcome = interruptMeguriMedia(operation)
@@ -1672,14 +1717,24 @@ public final class SyncCoordinator {
         if operation.receipt.phase != .complete {
             // Offline: the core reads the media folder again and binds this run to
             // the same operation, account and activated collection (MP4, MP5).
-            let prepared = try await facade.prepareMedia(operation, progress: progressForMeguri(id))
+            let prepared = try await facade.prepareMedia(operation, progress: progressForMeguri(id, media: true))
             retainMeguri(prepared)
             guard meguriCurrent(owner, expected, revision) else { return interruptMeguriMedia(operation) }
             applyMeguriOutcome(prepared.outcome)
             guard case .mediaConsent(let consent) = prepared.outcome else { return refuseMeguriMedia(prepared.outcome, operation) }
             guard !providerNeedsAttention else { pauseMeguriMedia(operation); return .notRun }
-            let result = try await facade.transferMedia(consent, progress: progressForMeguri(id), mediaProgress: { [weak self] value in
-                Task { @MainActor in if self?.meguriAction?.id == id { self?.meguriMediaProgress = value } }
+            let fullSync = meguriFullSync
+            let token = fullSync?.beginCommand(media: true)
+            let result = try await facade.transferMedia(consent, progress: { value in
+                Task { @MainActor in
+                    if let token { fullSync?.observe(value, token: token) }
+                }
+            }, mediaProgress: { [weak self] value in
+                Task { @MainActor in
+                    guard let token, fullSync?.accepts(token) == true else { return }
+                    fullSync?.observe(value, token: token)
+                    self?.meguriMediaProgress = value
+                }
             })
             retainMeguri(result)
             guard meguriCurrent(owner, expected, revision) else {
@@ -1697,6 +1752,7 @@ public final class SyncCoordinator {
             finished = transferred
             meguriStage = .media
         }
+        meguriFullSync?.show(.finalizing)
         let outcome = try await facade.complete(finished)
         guard meguriCurrent(owner, expected, revision) else { return interruptMeguriMedia(finished) }
         applyMeguriOutcome(outcome)

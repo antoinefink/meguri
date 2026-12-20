@@ -2,6 +2,7 @@
 //! only prepare/confirm/recovery calls supplied by a caller can issue requests.
 mod files;
 mod media_stage;
+mod setup;
 use crate::policy::*;
 use crate::{Endpoint, HostKey, Job, JobOptions, Method, Payload, ServerKind, SyncTransport};
 pub use media_stage::{MediaConfirmation, MediaPreview};
@@ -168,6 +169,8 @@ pub struct TransferAccess {
     options: JobOptions,
     key: HostKey,
     transport: Option<Box<dyn SyncTransport>>,
+    setup_export: Option<Operation>,
+    retained: Option<setup::RetainedServerCopy>,
 }
 impl fmt::Debug for TransferAccess {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -194,6 +197,8 @@ impl TransferAccess {
             options,
             key,
             transport: None,
+            setup_export: None,
+            retained: None,
         })
     }
     /// Host job cancellation must be the same token the transport observes.
@@ -461,6 +466,10 @@ impl ManualTransfers {
     ) -> Result<Preview> {
         let _flight = Flight::acquire()?;
         self.eligibility(slot, direction)?;
+        if access.setup_export.is_some() && (direction != Direction::Import || scope != Scope::CollectionAndMedia) {
+            return Err(TransferError::Unavailable);
+        }
+        let mut retained = access.retained.take();
         let cancel = access.options.cancel.clone();
         cancel.check()?;
         let current = self.inputs.engine.collection().ok();
@@ -508,21 +517,23 @@ impl ManualTransfers {
                 slot.check_verified_review(reason(direction))?; // AFTER drain, before ANY prep/request.
                 meguri_model::faultpoint!("oneway.after_exclusive")?;
                 let c = exclusive.collection();
+                if let Some(export) = &access.setup_export { self.same_local(export, Some(c))?; }
                 let (guard, local) = self.capture(Some(c))?;
                 if direction == Direction::Export && local.is_none() {
                     return Err(TransferError::Unavailable);
                 }
                 op.guard = Some(guard);
                 op.local = local;
-                self.prepare_inside(&mut op, Some(c), &mut access, &cancel, progress)?;
+                self.prepare_inside(&mut op, Some(c), &mut access, &cancel, progress, retained.take())?;
             } else {
                 let _ownership = meguri_storage::lockfile::CollectionLock::acquire(&self.inputs.paths.directory)
                     .map_err(|_| TransferError::Unavailable)?;
                 slot.check_verified_review(reason(direction))?;
+                if let Some(export) = &access.setup_export { self.same_local(export, None)?; }
                 let (guard, local) = self.capture(None)?;
                 op.guard = Some(guard);
                 op.local = local;
-                self.prepare_inside(&mut op, None, &mut access, &cancel, progress)?;
+                self.prepare_inside(&mut op, None, &mut access, &cancel, progress, retained.take())?;
             }
             Ok(preview(&op, false))
         })();
@@ -531,6 +542,7 @@ impl ManualTransfers {
         }
         outcome
     }
+    #[allow(clippy::too_many_arguments)]
     fn prepare_inside(
         &self,
         op: &mut Operation,
@@ -538,23 +550,28 @@ impl ManualTransfers {
         access: &mut TransferAccess,
         cancel: &CancelToken,
         progress: &ProgressSink,
+        mut retained: Option<setup::RetainedServerCopy>,
     ) -> Result<()> {
         let mut job = access.job(self.inputs.random.as_ref(), progress)?;
         if op.direction == Direction::Export {
             self.stage("backup", progress);
             self.backup(op, collection, cancel)?;
         }
-        let _before = self.meta(access, &mut job)?;
+        let before = self.meta(access, &mut job)?;
         let stage = ReplacementStage::new(&self.inputs.paths.directory)?;
+        let reuse = op.direction == Direction::Import
+            && retained.as_ref().is_some_and(|retained| retained.matches(access, &job, &before));
         self.stage(
-            if op.direction == Direction::Export {
-                "server_copy"
-            } else {
-                "downloading"
-            },
+            if reuse { "checking" } else if op.direction == Direction::Export { "server_copy" } else { "downloading" },
             progress,
         );
-        self.download(access, &mut job, &stage.path(), op.direction)?;
+        if reuse {
+            retained.as_mut().ok_or(TransferError::Artifact)?.stage(self, &stage, cancel)?;
+        } else {
+            self.download(access, &mut job, &stage.path(), op.direction)?;
+        }
+        // Bind the retained copy to the route that actually served Download.
+        let serving_route = job.base().as_str().to_owned();
         self.stage("checking", progress);
         if op.direction == Direction::Export {
             let cancelled = || cancel.is_cancelled();
@@ -581,6 +598,9 @@ impl ManualTransfers {
             });
             self.policy.save(op)?;
             let remote = self.meta(access, &mut job)?;
+            if job.base().as_str() != serving_route {
+                return Err(TransferError::Stale(Boundary::RemoteChanged));
+            }
             if let Some(served) = op.server_copy.as_ref().and_then(|c| c.served_facts.as_ref()) {
                 same_served(served, &remote)?;
             }
@@ -619,6 +639,9 @@ impl ManualTransfers {
             )
             .map_err(staging_error)?;
             let remote = self.meta(access, &mut job)?;
+            if reuse && !retained.as_ref().is_some_and(|retained| retained.matches(access, &job, &remote)) {
+                return Err(TransferError::Stale(Boundary::RemoteChanged));
+            }
             if let Some(served) = meguri_storage::one_way::verify_server_copy(&stage.path()).map_err(staging_error)? {
                 same_served(&served.into(), &remote)?;
             }
@@ -1168,6 +1191,9 @@ impl ManualTransfers {
     /// known-accepted incomplete operations cannot be cleared by this action.
     pub fn cancel_prepared(&self, id: &OperationId, interrupted: bool) -> Result<Operation> {
         let _flight = Flight::acquire()?;
+        self.cancel_prepared_inner(id, interrupted)
+    }
+    fn cancel_prepared_inner(&self, id: &OperationId, interrupted: bool) -> Result<Operation> {
         let mut op = self.policy.get(id)?;
         if !matches!(op.acceptance, Acceptance::NotSent | Acceptance::Refused)
             || op.phase == Phase::Activating

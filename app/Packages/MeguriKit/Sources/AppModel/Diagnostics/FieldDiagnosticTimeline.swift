@@ -27,6 +27,16 @@ nonisolated public struct FieldDiagnosticObservation: Codable, Sendable, Equatab
         case completed, cancelled, refused, acceptanceUnknown, fullSyncRequired, authentication
         case network, server, mediaIncomplete, localFailure, unavailable
     }
+    public enum FullSyncPhase: String, Codable, Sendable {
+        case started, preparing, backup, serverCopy, downloading, uploading, checking, replacing, committing
+        case preparingMedia, checkingMedia, comparingMedia, downloadingMedia, uploadingMedia, confirmingMedia
+        case finalizingCollection, finalizing, terminal
+    }
+    /// Optional for archives written before full-sync timing was available.
+    /// Duration is elapsed attempt time; previous-phase duration ends at this event.
+    public let fullSyncID: UUID?
+    public let fullSyncPhase: FullSyncPhase?
+    public let fullSyncPreviousPhaseMilliseconds: UInt64?
     /// Random local correlation only, unrelated to any account, job or collection.
     public let roundID: UUID?
     public let roundMilestone: RoundMilestone?
@@ -41,7 +51,11 @@ nonisolated public struct FieldDiagnosticObservation: Codable, Sendable, Equatab
 
     public init(component: Component, operation: Operation, stage: Stage, outcome: Outcome,
                 failure: Failure? = nil, count: UInt64? = nil, durationMilliseconds: UInt64? = nil,
-                roundID: UUID? = nil, roundMilestone: RoundMilestone? = nil, roundReason: RoundReason? = nil) {
+                roundID: UUID? = nil, roundMilestone: RoundMilestone? = nil, roundReason: RoundReason? = nil,
+                fullSyncID: UUID? = nil, fullSyncPhase: FullSyncPhase? = nil,
+                fullSyncPreviousPhaseMilliseconds: UInt64? = nil) {
+        self.fullSyncID = fullSyncID; self.fullSyncPhase = fullSyncPhase
+        self.fullSyncPreviousPhaseMilliseconds = fullSyncPreviousPhaseMilliseconds
         self.roundID = roundID; self.roundMilestone = roundMilestone; self.roundReason = roundReason
         self.component = component; self.operation = operation; self.stage = stage; self.outcome = outcome
         self.failure = failure; self.count = count; self.durationMilliseconds = durationMilliseconds

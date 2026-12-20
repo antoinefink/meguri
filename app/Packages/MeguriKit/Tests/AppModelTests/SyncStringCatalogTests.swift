@@ -11,6 +11,16 @@ import Testing
         #expect(SyncText.format("sync.meguri.media.left", locale: Locale(identifier: "en_US"), [Int64(4_431)])
             == "4,431 media files are left. Syncing starts when they finish.")
     }
+    @Test func fullSyncCountsHaveShortLocalizedCopy() {
+        let locale = Locale(identifier: "en_US")
+        #expect(SyncText.format("sync.meguri.full.checks", locale: locale, [Int64(1)]) == "1 media check completed")
+        #expect(SyncText.format("sync.meguri.full.checks", locale: locale, [Int64(24)]) == "24 media checks completed")
+        #expect(SyncText.format("sync.meguri.full.downloaded", locale: locale, [Int64(1)]) == "1 media file downloaded")
+        #expect(SyncText.value("sync.meguri.full.comparingMedia") == "Comparing with server…")
+        #expect(SyncText.value("sync.meguri.full.confirmingMedia") == "Confirming media…")
+        #expect(SyncText.value("sync.meguri.full.finalizingCollection") == "Finishing collection transfer…")
+        #expect(SyncText.value("sync.meguri.full.finalizing") == "Finishing sync…")
+    }
     @Test func syncCatalogContainsNoRetiredServiceCopy() throws {
         let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -24,7 +34,7 @@ import Testing
         let catalog = package.appending(path: "Sources/AppModel/Sync/Resources/Sync.xcstrings")
         let document = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: catalog)) as? [String: Any])
         let strings = try #require(document["strings"] as? [String: Any])
-        let modelFiles = ["SyncKinds.swift", "ServiceSwitchConfirmation.swift"]
+        let modelFiles = ["SyncKinds.swift", "ServiceSwitchConfirmation.swift", "MeguriFullSyncProgress.swift"]
         let literal = try NSRegularExpression(pattern: #""(sync\.[A-Za-z0-9_.]+)""#)
         for name in modelFiles {
             let source = try String(contentsOf: package.appending(path: "Sources/AppModel/Sync/\(name)"), encoding: .utf8)

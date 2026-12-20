@@ -553,7 +553,9 @@ impl CoreHost {
     }
 
     /// Row 2, or the sheet's "keep the server's collection": discards the
-    /// upload's preview, which sent nothing, and prepares the download.
+    /// upload's preview, which sent nothing, and prepares a verified import.
+    /// Its verified server package is held open through discard; the ordinary
+    /// import worker copies and verifies it after the original admission gates.
     pub fn prepare_meguri_setup_download(
         &self,
         access: MeguriAccess,
@@ -566,8 +568,14 @@ impl CoreHost {
         if preview.operation.direction != Direction::Export {
             return Err(MeguriBootstrapError::SetupChanged(MeguriSetupChange::Choice));
         }
-        self.discard_meguri_bootstrap_preparation(access.connection(), &preview.operation)?;
-        self.prepare_meguri_bootstrap(access, MeguriBootstrapDirection::UseServerCollection)
+        if self.meguri_structure_job_active() { return Err(MeguriBootstrapError::Busy); }
+        self.check_pending_meguri_preparation(access.connection(), &preview.operation)?;
+        let connection = access.connection().clone();
+        let mut access = access.into_transfer_access()?;
+        self.manual_transfers.retain_setup_server_copy(&mut access, &preview)?;
+        self.discard_meguri_bootstrap_preparation(&connection, &preview.operation)?;
+        if self.meguri_structure_job_active() { return Err(MeguriBootstrapError::Busy); }
+        self.prepare_meguri_bootstrap_transfer(&connection, access, MeguriBootstrapDirection::UseServerCollection)
     }
     fn download_choice(shown: &MeguriSetupDecision, choice: MeguriSetupChoice) -> Result<()> {
         match (shown.row, choice) {

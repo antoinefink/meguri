@@ -126,7 +126,7 @@ impl CoreHost {
             Ok(active)
         })()))?
     }
-    fn check_pending_meguri_preparation(&self, connection: &MeguriConnection, operation: &Operation) -> Result<()> {
+    pub(crate) fn check_pending_meguri_preparation(&self, connection: &MeguriConnection, operation: &Operation) -> Result<()> {
         if self.active_meguri_preparation(connection)?.as_ref() != Some(operation) {
             return Err(MeguriReadyRefusal::OperationMismatch.into());
         }
@@ -192,7 +192,12 @@ impl CoreHost {
         self.prepare_meguri_bootstrap_admitted(access, direction)
     }
     pub(crate) fn prepare_meguri_bootstrap_admitted(&self, access: MeguriAccess, direction: MeguriBootstrapDirection) -> Result<ManualTransferTask<Preview>> {
-        self.check_meguri_bootstrap(access.connection())?;
+        let connection = access.connection().clone();
+        self.prepare_meguri_bootstrap_transfer(&connection, access.into_transfer_access()?, direction)
+    }
+    pub(crate) fn prepare_meguri_bootstrap_transfer(&self, connection: &MeguriConnection,
+        access: TransferAccess, direction: MeguriBootstrapDirection) -> Result<ManualTransferTask<Preview>> {
+        self.check_meguri_bootstrap(connection)?;
         if self.provider_authority().network_blocked()
             || self.manual_transfer_history().active().map_err(|_| MeguriBootstrapError::Busy)?.is_some() {
             return Err(MeguriBootstrapError::Busy);
@@ -202,7 +207,7 @@ impl CoreHost {
         self.setup_retest.disarm();
         let direction = match direction { MeguriBootstrapDirection::UseServerCollection => Direction::Import,
             MeguriBootstrapDirection::UseDeviceCollection => Direction::Export };
-        Ok(self.prepare_manual_transfer(access.into_transfer_access()?, direction, Scope::CollectionAndMedia)?)
+        Ok(self.prepare_manual_transfer(access, direction, Scope::CollectionAndMedia)?)
     }
     pub fn confirm_meguri_bootstrap(&self, access: MeguriAccess, preview: Preview) -> Result<ManualTransferTask<Operation>> {
         if self.meguri_structure_job_active() { return Err(MeguriBootstrapError::Busy); }
