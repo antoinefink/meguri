@@ -156,6 +156,47 @@ struct SyncCoordinatorTests {
         #expect(await sync.cancelAndDrain())
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func secondReplacementDuringSuccessorAttachmentRetiresItBeforeAttachingLatest() async {
+        let original = SyncOwnerFake(), stale = SyncOwnerFake(), latest = SyncOwnerFake()
+        let attachment = SyncOwnerGate()
+        var factories = 0, staleQuiescences = 0
+        stale.onAttached = { _ in await attachment.hold() }
+        stale.onQuiesce = { staleQuiescences += 1 }
+        stale.onClose = { #expect(stale.quiesced && staleQuiescences == 1) }
+        defer { stale.onAttached = nil; stale.onQuiesce = nil; stale.onClose = nil; attachment.release() }
+        let sync = SyncCoordinator(bootstrap: {}, makeBackend: {
+            factories += 1
+            switch factories {
+            case 1: return original
+            case 2:
+                #expect(original.closed && original.closeCount == 1)
+                return stale
+            default:
+                #expect(factories == 3 && stale.closed && stale.closeCount == 1)
+                #expect(staleQuiescences == 1)
+                return latest
+            }
+        }, defaults: nil)
+        await sync.preparePlatform()
+        await sync.completeOpenedHost(generation: 10)
+        sync.collectionReplaced(11)
+        await attachment.waitUntilHeld()
+        #expect(stale.attachmentCount == 1 && factories == 2)
+        // replacing is false here, but the original replacement task still
+        // owns the lane. This intent must run after its suspended attachment.
+        sync.collectionReplaced(12)
+        attachment.release()
+        await sync.waitForReplacement()
+        #expect(factories == 3 && stale.closed && stale.closeCount == 1)
+        #expect(staleQuiescences == 1 && latest.attachmentCount == 1)
+        #expect(sync.generation == 12 && sync.setupState == .attached && !sync.operationFailed)
+        await sync.foregroundAfterLocalResume()
+        #expect(latest.events == ["foreground"])
+        #expect(await sync.cancelAndDrain())
+        #expect(latest.closed && latest.closeCount == 1)
+    }
+
     @Test func attachmentBeforeReplacementClosesStaleCandidateBeforeNextFactory() async {
         let stale = SyncOwnerFake(), successor = SyncOwnerFake(), latest = SyncOwnerFake()
         let factory = SyncOwnerGate(), staleDrain = SyncOwnerGate(), finalDrain = SyncOwnerGate()
@@ -512,15 +553,15 @@ final class SyncOwnerFake: SyncCoordinatorBackend {
     var closed = false
     var closeCount = 0
     var appliedSettings: SyncDeviceSettings?
-    var onAttached: (@MainActor (SyncDeviceSettings) -> Void)?
+    var onAttached: (@MainActor (SyncDeviceSettings) async -> Void)?
     var onQuiesce: (@MainActor () async throws -> Void)?
     var onClose: (@MainActor () async throws -> Void)?
     private let closes = AsyncStream<Void>.makeStream()
     private let quiescences = AsyncStream<Void>.makeStream()
     func waitForClose() async { for await _ in closes.stream { return } }
     func waitForQuiesce() async { for await _ in quiescences.stream { return } }
-    func attached(settings: SyncDeviceSettings) {
-        attachmentCount += 1; appliedSettings = settings; onAttached?(settings)
+    func attached(settings: SyncDeviceSettings) async {
+        attachmentCount += 1; appliedSettings = settings; await onAttached?(settings)
     }
     func resumeAfterCoreResume() { events.append("foreground") }
     func freezeForSuspend() { events.append("background") }

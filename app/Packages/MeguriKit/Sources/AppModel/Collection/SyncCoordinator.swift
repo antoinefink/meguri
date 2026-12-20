@@ -2647,24 +2647,30 @@ public final class SyncCoordinator {
         await originalAttachment?.value
         guard platformPrepared else { return }
         do {
-            await providerSettingsTask?.value
-            meguriWakePending = false
-            let originalWake = meguriWake
-            originalWake?.task.cancel()
-            if let structureAction {
-                meguriStructureReplacementWillJoin?()
-                await structureAction.value
-            }
-            await meguriConnectionOwner?.cancelAndDrain()
-            await originalWake?.task.value
-            meguriReady = false; meguriBootstrap = nil; meguriRound = nil; meguriOperation = nil
-            try await backend?.quiesce()
-            try await backend?.close()
-            backendRetired = true
-            backend = nil
-            provider = nil; meguriConnectionOwner = nil
-            providerHandoff = nil; providerHandoffDestination = nil
-            while !closing {
+            var structureAction = structureAction
+            while true {
+                // Every superseded successor retires through the same complete
+                // teardown before the newest intent constructs another owner.
+                replacing = true
+                await providerSettingsTask?.value
+                meguriWakePending = false
+                let originalWake = meguriWake
+                originalWake?.task.cancel()
+                if let action = structureAction {
+                    structureAction = nil
+                    meguriStructureReplacementWillJoin?()
+                    await action.value
+                }
+                await meguriConnectionOwner?.cancelAndDrain()
+                await originalWake?.task.value
+                meguriReady = false; meguriBootstrap = nil; meguriRound = nil; meguriOperation = nil
+                try await backend?.quiesce()
+                try await backend?.close()
+                backendRetired = true
+                backend = nil
+                provider = nil; meguriConnectionOwner = nil
+                providerHandoff = nil; providerHandoffDestination = nil
+                guard !closing else { return }
                 // generation/revision retain the newest event's successor intent
                 // while this task is joining or awaiting the original factory.
                 let expected = generation, revision = hostRevision
@@ -2679,28 +2685,28 @@ public final class SyncCoordinator {
                 // No later owner is constructed before that candidate drains.
                 backend = successor
                 backendRetired = false
-                guard !closing, expected == generation, revision == hostRevision else {
-                    try await successor.close()
-                    backend = nil
-                    continue
-                }
+                guard !closing, expected == generation, revision == hostRevision else { continue }
                 ownerState = .attached
                 try await attachProvider(to: successor)
-                guard !closing, expected == generation, revision == hostRevision else {
-                    try await successor.close()
-                    backend = nil
-                    continue
-                }
+                guard !closing, expected == generation, revision == hostRevision else { continue }
                 replacing = false
                 await migrateRound2Settings()
+                guard !closing, expected == generation, revision == hostRevision else { continue }
                 await successor.attached(settings: settings)
+                guard !closing, expected == generation, revision == hostRevision else { continue }
                 // attachProvider's load is refused while replacement owns the
                 // guard. Rehydrate only this still-current, idle successor.
                 if !closing, !replacing, !Task.isCancelled, expected == generation,
                    revision == hostRevision, backend === successor, ownerState == .attached,
                    providerState?.selection == .meguri, !meguriBusy {
                     loadMeguriConnection()
+                    // Join only this offline reload. It never waits for the
+                    // replacement or a network round; background must not
+                    // suspend its publication after replacement returns.
+                    let reload = meguriAction?.task
+                    await reload?.value
                 }
+                guard !closing, expected == generation, revision == hostRevision else { continue }
                 if observeSignals { observePlatformSignals() }
                 return
             }

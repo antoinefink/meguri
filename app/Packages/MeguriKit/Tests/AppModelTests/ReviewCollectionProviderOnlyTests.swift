@@ -145,7 +145,10 @@ extension ReviewCollectionStartupTests {
             let jobs = ReplacementStructureJobs(round: round) { sync.collectionReplaced(next) }
             sync.stageMeguriStructureForTests(jobs)
             sync.meguriStructureReplacementWillJoin = { joined.signal() }
-            defer { sync.meguriStructureReplacementWillJoin = nil; jobs.preparation.release(); jobs.media.release() }
+            defer {
+                sync.meguriStructureReplacementWillJoin = nil; sync.meguriStructureJobsOverride = nil
+                jobs.preparation.release(); jobs.media.release()
+            }
             let loads = await store.loadedCount
             let request = NotetypeRemoval(notetypeId: 7, confirmedNotes: notes, confirmedCards: notes,
                                           expectedGeneration: sync.generation)
@@ -180,7 +183,7 @@ extension ReviewCollectionStartupTests {
 
     @Test(.timeLimit(.minutes(1)), arguments: StructureReplacementStop.allCases, [false, true])
     func leavingCancelsMP7BeforeJoiningReplacement(stop: StructureReplacementStop, transferringMedia: Bool) async throws {
-        try await withStructureReplacementOwner { app, _, _, round in
+        try await withStructureReplacementOwner { app, store, connection, round in
             let sync = app.sync, next = sync.generation + 1, joined = StructureSignal()
             let standalone = stop == .close || stop == .quit
             let jobs = ReplacementStructureJobs(round: round, pending: standalone) {
@@ -193,7 +196,11 @@ extension ReviewCollectionStartupTests {
             sync.stageMeguriStructureForTests(jobs)
             await sync.refreshMeguriStructurePending()
             sync.meguriStructureReplacementWillJoin = { joined.signal() }
-            defer { sync.meguriStructureReplacementWillJoin = nil; jobs.preparation.release(); jobs.media.release() }
+            defer {
+                sync.meguriStructureReplacementWillJoin = nil; sync.meguriStructureJobsOverride = nil
+                jobs.preparation.release(); jobs.media.release()
+            }
+            let loads = await store.loadedCount, pendingReads = await jobs.pendingReads
             let operation: Task<Void, Never>
             if standalone { operation = try #require(sync.uploadNotetypeStructure()) }
             else {
@@ -221,6 +228,20 @@ extension ReviewCollectionStartupTests {
             #expect(!(await jobs.mediaComplete))
             #expect(await jobs.uploads == (standalone ? 1 : 0))
             #expect(!sync.meguriBusy && sync.meguriStructureStage == nil)
+            if stop == .background {
+                // Background joins replacement before suspending. The offline
+                // load must publish readiness before that suspension, and a
+                // foreground return must retain the rehydrated successor.
+                #expect(await store.loadedCount == loads + 1)
+                #expect(await jobs.pendingReads == pendingReads + 1)
+                await sync.foregroundAfterLocalResume()
+                await sync.waitForMeguriAction()
+                #expect(try await sync.meguriConnection() !== connection)
+                #expect(await store.loadedCount == loads + 1)
+                #expect(await jobs.pendingReads == pendingReads + 1)
+                #expect(sync.meguriEndpoint == "https://structure-replacement.synthetic.example/")
+                #expect(sync.generation == next && sync.meguriLastError == nil && !sync.operationFailed)
+            }
         }
     }
 
