@@ -375,19 +375,24 @@ frontend build-control digests. The filtered source export is
 
 The server adds the external normal dependency `fsrs = "=6.6.2"`, matching
 core's exact version, for MCP desired retention changes with native FSRS
-history replay. Lock resolution, dependency assessment and verification remain
-integrator work through MG; none ran in this filtered session.
+history replay. The integrator ran
+`tools/mg sync-server-deps --resolve-existing` (receipt `20261220T065507Z-29228`), which
+generated the lock but initially failed cargo-deny on the MPL-2.0 choice.
 
-The seeded `server/Cargo.lock` records `fsrs` 6.6.2's transitive
-`priority-queue` 2.7.0 dependency for its priority-queue operations. Select
-MPL-2.0 from `LGPL-3.0-or-later OR MPL-2.0`, matching core's selection in
+The generated `server/Cargo.lock` records `fsrs` 6.6.2's transitive
+`priority-queue` 2.7.0 dependency for its priority-queue operations. The selected
+license is MPL-2.0 from `LGPL-3.0-or-later OR MPL-2.0`, matching core's selection in
 `core/deny.toml` and the existing `LICENSING.md` policy. `server/deny.toml`
 allows MPL-2.0 only for `priority-queue =2.7.0` through a package and exact
-version scoped exception; the global allowlist is unchanged. `server/about.toml`
+version scoped exception. The global allowlist is unchanged. `server/about.toml`
 already accepts MPL-2.0. `server/NOTICE` records the selection and how to obtain
 the complete, unmodified source by downloading and extracting
 https://static.crates.io/crates/priority-queue/priority-queue-2.7.0.crate.
 The archive SHA-256 from `server/Cargo.lock` is
 `93980406f12d9f8140ed5abe7155acb10bb1e69ea55c88960b9c2f117445ef96`.
-This is lockfile and policy evidence; no new dependency audit, archive download
-or notice generation ran here. The integrator retains those verification steps.
+The integrator independently downloaded the archive with curl and confirmed
+that its SHA-256 matched the lock.
+
+After the exact-version exception, the integrator ran
+`tools/mg sync-server-deps` (receipt `20261220T065738Z-31303`). The locked graph, cargo-deny
+and notices passed with MPL-2.0 selected for `priority-queue`.
