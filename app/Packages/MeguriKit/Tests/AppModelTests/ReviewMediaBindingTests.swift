@@ -51,7 +51,7 @@ import Testing
             binding.owner.receive(CoreEvent(seq: 2, generation: 99, kind: .available))
             #expect(reads == 1)
             opportunity(3)
-            #expect(await binding.owner.mediaResolverForReview() === resolver)
+            await binding.owner.waitForMediaRefresh()
         }
         await binding.review.model.settled()
         #expect(reads == 2)
@@ -66,7 +66,8 @@ import Testing
         #expect(await binding.review.model.end())
     }
 
-    @Test func aChangeReceivedDuringExclusiveWorkWaitsForReadyWithoutARefusedRead() async throws {
+    @Test(arguments: [true, false])
+    func aChangeReceivedDuringExclusiveWorkWaitsForReadyWithoutARefusedRead(prematureAvailable: Bool) async throws {
         let binding = try Binding()
         binding.owner.receiveLifecycle(.ready(generation: 0))
         let resolver = try #require(await binding.owner.mediaResolverForReview())
@@ -77,9 +78,18 @@ import Testing
         binding.owner.receive(CoreEvent(seq: 1, generation: 0, kind: .changes(Self.wholeCollectionChange)))
         #expect(await binding.owner.mediaResolverForReview() === resolver)
         #expect(reads == 0)
+        if prematureAvailable {
+            binding.owner.receive(CoreEvent(seq: 2, generation: 0, kind: .available))
+            await binding.owner.waitForMediaRefresh()
+            #expect(reads == 0)
+        }
         binding.owner.receiveLifecycle(.ready(generation: 0))
-        #expect(await binding.owner.mediaResolverForReview() === resolver)
+        // A resolver request would itself start a read and hide lost scheduling.
+        await binding.owner.waitForMediaRefresh()
         #expect(reads == 1 && binding.owner.error == nil)
+        binding.owner.receive(CoreEvent(seq: 3, generation: 0, kind: .available))
+        await binding.owner.waitForMediaRefresh()
+        #expect(reads == 1)
     }
 
     @Test(arguments: [true, false])
@@ -106,28 +116,11 @@ import Testing
         #expect(await refreshing.value === resolver)
         #expect(await binding.owner.mediaResolverForReview() === resolver)
         #expect(reads == 1 && binding.owner.error == nil)
+        binding.owner.receive(CoreEvent(seq: 1, generation: 0, kind: .available))
+        await binding.owner.waitForMediaRefresh()
+        #expect(reads == 1)
         binding.owner.receiveLifecycle(.ready(generation: 0))
-        #expect(await binding.owner.mediaResolverForReview() === resolver)
-        #expect(reads == 2 && binding.owner.error == nil)
-    }
-
-    @Test func readyDuringOpeningDoesNotLeaveTheJournalDeferred() async throws {
-        let binding = try Binding()
-        binding.owner.receiveLifecycle(.ready(generation: 0))
-        let resolver = try #require(await binding.owner.mediaResolverForReview())
-        var reads = 0
-        let snapshot = binding.snapshot(["First.PNG"])
-        binding.owner.loadMediaIndex = {
-            reads += 1
-            if reads == 1 { throw BridgeError.unavailable(reason: "one-way sync is running") }
-            return snapshot
-        }
-        #expect(await binding.owner.mediaResolverForReview() === resolver)
-        #expect(reads == 1 && binding.owner.error == nil)
-        try binding.owner.beginEntryActivation()
-        binding.owner.receiveLifecycle(.ready(generation: 0))
-        // The retained-host completion uses this same refresh path while opening.
-        #expect(await binding.owner.mediaResolverForReview() === resolver)
+        await binding.owner.waitForMediaRefresh()
         #expect(reads == 2 && binding.owner.error == nil)
     }
 
@@ -396,6 +389,101 @@ import Testing
 }
 
 extension ReviewCollectionStartupTests {
+    @Test(.timeLimit(.minutes(1)), arguments: ["beforeRefusal", "afterRefusal", "none"])
+    func readyDuringOpeningDoesNotLeaveTheJournalDeferred(opportunity: String) async throws {
+        try await withMediaStartupOwner { owner, root in
+            let gate = ReviewMediaBindingTests.Gate()
+            var reads = 0
+            owner.loadMediaIndex = {
+                reads += 1
+                if reads == 1 {
+                    await gate.wait()
+                    throw BridgeError.unavailable(reason: "one-way sync is running")
+                }
+                return MediaNameSnapshot(generation: owner.generation, root: root, names: [])
+            }
+            owner.startupStep = { step in
+                guard step == "mediaRead" else { return }
+                #expect(reads == 1 && owner.error == nil)
+                if opportunity == "afterRefusal" { owner.receiveLifecycle(.ready(generation: owner.generation)) }
+            }
+            let starting = Task { await owner.start() }
+            await gate.requested()
+            if opportunity == "beforeRefusal" { owner.receiveLifecycle(.ready(generation: owner.generation)) }
+            gate.release()
+            await starting.value
+            owner.startupStep = nil
+            // Opening's completion must drain a pending Ready without a reader.
+            await owner.waitForMediaRefresh()
+            #expect(owner.state == .ready && owner.error == nil)
+            #expect(reads == (opportunity == "none" ? 1 : 2))
+            owner.receive(CoreEvent(seq: 1, generation: owner.generation, kind: .available))
+            await owner.waitForMediaRefresh()
+            #expect(reads == 2)
+        }
+    }
+
+    @Test(arguments: ["retention", "resume"], [true, false])
+    func deferredJournalRetriesAfterHostRetentionOrResume(opportunity: String, signalled: Bool) async throws {
+        try await withMediaStartupOwner { owner, root in
+            await owner.start()
+            try #require(owner.state == .ready)
+            let resolver = try #require(await owner.mediaResolverForReview())
+            var reads = 0
+            owner.loadMediaIndex = {
+                reads += 1
+                if reads == 1 { throw BridgeError.unavailable(reason: "one-way sync is running") }
+                return MediaNameSnapshot(generation: owner.generation, root: root, names: [])
+            }
+            #expect(await owner.mediaResolverForReview() === resolver)
+            #expect(reads == 1 && owner.error == nil)
+            if opportunity == "retention" {
+                try owner.beginEntryActivation()
+                try await owner.drainEntryActivation()
+                if signalled { owner.receiveLifecycle(.ready(generation: owner.generation)) }
+                await owner.waitForMediaRefresh()
+                #expect(reads == 1)
+                #expect(await owner.finishEntryActivation(candidateActive: true))
+            } else {
+                owner.setForeground(false)
+                await owner.waitForLifecycle()
+                if signalled { owner.receiveLifecycle(.ready(generation: owner.generation)) }
+                await owner.waitForMediaRefresh()
+                #expect(reads == 1)
+                owner.setForeground(true)
+                await owner.waitForLifecycle()
+            }
+            await owner.waitForMediaRefresh()
+            #expect(reads == 2 && owner.error == nil)
+            owner.receive(CoreEvent(seq: 1, generation: owner.generation, kind: .available))
+            await owner.waitForMediaRefresh()
+            #expect(reads == 2)
+        }
+    }
+
+    private func withMediaStartupOwner(_ body: (ReviewCollection, URL) async throws -> Void) async throws {
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? files.removeItem(at: directory) }
+        try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        let source = try #require(Bundle.module.url(forResource: "schema-18", withExtension: "anki2"))
+        try files.copyItem(at: source, to: directory.appending(path: "collection.anki2"))
+        var configuration = LaunchConfiguration()
+        configuration.collectionLocation = CollectionLocation(directory: directory)
+        configuration.clock = .fixed(Date(timeIntervalSince1970: 1_894_701_600))
+        configuration.timeZone = TimeZone(secondsFromGMT: 0)
+        let owner = ReviewCollection(configuration: configuration, navigation: AppNavigation(),
+            sync: SyncCoordinator(directory: directory, defaults: nil),
+            providerDirectory: directory.appending(path: "synthetic-installation"), maintenanceService: BackupServiceProbe())
+        do {
+            try await body(owner, directory.appending(path: "collection.media", directoryHint: .isDirectory))
+            #expect(await owner.close())
+        } catch {
+            _ = await owner.close()
+            throw error
+        }
+    }
+
     @Test func closeDuringIndexRefreshCannotDeliverOrReopenResolver() async throws {
         let binding = try ReviewMediaBindingTests.Binding()
         await binding.start()
