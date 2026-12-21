@@ -22,10 +22,11 @@ pub(crate) struct Plan {
 pub(crate) struct Operation {
     pub plan_id:String,pub request_id:String,pub plan:Plan,pub operation_id:String,
     pub created:i64,pub status:String,
+    #[serde(default,skip_serializing_if="Option::is_none")] pub post_context:Option<Context>,
 }
 impl Plan {
     pub fn destructive(&self)->bool {
-        !self.changes.is_empty() && (targeted::mandatory_backup(&self.action,&self.arguments) || destructive_name(&self.action)
+        !self.changes.is_empty() && (append::requested(&self.action,&self.arguments) || targeted::mandatory_backup(&self.action,&self.arguments) || destructive_name(&self.action)
             || (self.action=="manage_tags" && self.arguments["mode"]=="remove")
             || self.changes.iter().any(|c|c.after.is_none()))
     }
@@ -50,7 +51,7 @@ impl Plan {
             recovery["expires_at"]=json!(expires_at(self.expires)?);
             recovery["retention_starts_at"]=json!("apply");
         }
-        let out=json!({"status":"preview","plan_id":id,"expires_at":expires_at(self.expires)?,"action":self.action,
+        let mut out=json!({"status":"preview","plan_id":id,"expires_at":expires_at(self.expires)?,"action":self.action,
             "expected_revision":self.expected_revision,"effects":self.result,"conflicts":[],
             // Mandatory server capture still gates apply independently of
             // guidance to retain a separate backup for non-undoable effects.
@@ -58,8 +59,9 @@ impl Plan {
             "backup_required":self.destructive(),
             "backup_retained":self.safety.is_some(),"recovery":recovery,"recovery_source":recovery_source,
             "backup_recovery_required":!self.changes.is_empty() && !undo_supported,
-            "full_sync_required":structural,"apply_allowed":safe_changes(&self.changes) && (!self.destructive() || self.safety.is_some()),
+            "full_sync_required":structural,"apply_allowed":(safe_changes(&self.changes) || append::allowed(self)) && (!self.destructive() || self.safety.is_some()),
             "undo_supported":undo_supported});
+        if append::requested(&self.action,&self.arguments) {append::warn(&mut out);}
         Backend::result_json(&out)?;Ok(out)
     }
 }
@@ -69,7 +71,7 @@ impl Operation {
         // Uncertain writes may need recovery; a proven rollback or no-op does not.
         let recovery_needed=self.status!="not_committed" && !self.plan.changes.is_empty();
         let recovery_source=self.plan.recovery_source(undo_supported,recovery_needed);
-        let out=json!({"operation_id":self.operation_id,"status":self.status,"action":self.plan.action,
+        let mut out=json!({"operation_id":self.operation_id,"status":self.status,"action":self.plan.action,
             "created_at":expires_at(self.created)?,"retry_until":expires_at(self.created+RETRY_SECONDS)?,
             "effects":self.plan.result,"committed":match self.status.as_str() {"committed"=>Some(true),"not_committed"=>Some(false),_=>None},
             "expected_revision":match self.status.as_str() {"committed"=>Some(&self.plan.post_revision),"not_committed"=>Some(&self.plan.expected_revision),_=>None},
@@ -78,6 +80,7 @@ impl Operation {
             "safety_capture_required":self.plan.destructive(),"backup_required":self.plan.destructive(),
             "backup_retained":self.plan.safety.is_some(),"recovery":self.plan.recovery()?,"recovery_source":recovery_source,
             "backup_recovery_required":recovery_needed && !undo_supported});
+        if append::requested(&self.plan.action,&self.plan.arguments) {append::warn(&mut out);}
         Backend::result_json(&out)?;Ok(out)
     }
 }
@@ -182,13 +185,17 @@ impl Journal {
         if op.as_ref().is_some_and(|op|op.plan.binding!=*b) {return Err(conflict());}Ok(op)
     }
     pub fn prepare(&self,b:&Binding,plan_id:&str,request_id:&str,plan:Plan)->Result<Operation> {
-        self.record(b,plan_id,request_id,plan,"prepared")
+        self.record(b,plan_id,request_id,plan,"prepared",None)
+    }
+    pub fn prepare_publication(&self,b:&Binding,plan_id:&str,request_id:&str,plan:Plan,post:Context)->Result<Operation> {
+        if plan.safety.is_none() || !append::allowed(&plan) || !append::valid_context(&b.context,&post) {return Err(conflict());}
+        self.record(b,plan_id,request_id,plan,"prepared",Some(post))
     }
     pub fn complete_noop(&self,b:&Binding,plan_id:&str,request_id:&str,plan:Plan)->Result<Operation> {
         if !plan.changes.is_empty() || plan.expected_revision!=plan.post_revision {return Err(unsupported());}
-        self.record(b,plan_id,request_id,plan,"committed")
+        self.record(b,plan_id,request_id,plan,"committed",None)
     }
-    fn record(&self,b:&Binding,plan_id:&str,request_id:&str,plan:Plan,status:&str)->Result<Operation> {
+    fn record(&self,b:&Binding,plan_id:&str,request_id:&str,plan:Plan,status:&str,post_context:Option<Context>)->Result<Operation> {
         let tx=self.c.unchecked_transaction().map_err(sql_error)?;
         // Request lookup precedes consumption, and the claim and complete intent
         // are one FULL-synchronous transaction outside transferable data.
@@ -203,7 +210,13 @@ impl Journal {
             "SELECT count(*),coalesce(sum(account=?1),0),coalesce(sum(octet_length(body)+octet_length(summary)),0),coalesce(sum(CASE WHEN account=?1 THEN octet_length(body)+octet_length(summary) ELSE 0 END),0) FROM mcp_operations",
             [&b.context.account],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(sql_error)?;
         if count>=MAX_OPERATIONS || account_count>=MAX_ACCOUNT_OPERATIONS {return Err(busy());}
-        let op=Operation {plan_id:plan_id.into(),request_id:request_id.into(),plan,operation_id:crypto::random_token()?,created:crate::accounts::now(),status:status.into()};
+        let op=Operation {plan_id:plan_id.into(),request_id:request_id.into(),plan,operation_id:crypto::random_token()?,created:crate::accounts::now(),status:status.into(),post_context};
+        if op.post_context.is_some() {
+            // Both recoverable outcomes must fit before intent is durable.
+            for status in ["committed","not_committed"] {
+                let mut terminal=op.clone();terminal.status=status.into();terminal.receipt()?;
+            }
+        }
         // Bound total durable receipt storage as well as row count.
         let body=serde_json::to_string(&op).map_err(|_|unsupported())?;
         let summary=Backend::result_json(&op.receipt()?)?;
@@ -217,9 +230,19 @@ impl Journal {
         tx.commit().map_err(sql_error)?;Ok(op)
     }
     pub fn status(&self,op:&mut Operation,status:&str)->Result<()> {
+        let ctx=op.plan.binding.context.clone();
+        self.status_at(op,status,&ctx)
+    }
+    pub fn status_at(&self,op:&mut Operation,status:&str,ctx:&Context)->Result<()> {
         let mut next=op.clone();next.status=status.into();
         if !matches!(status,"committed"|"not_committed"|"indeterminate") {return Err(unsupported());}
-        self.c.execute("UPDATE mcp_operations SET body=?2,summary=?3,status=?4 WHERE id=?1",params![next.operation_id,serde_json::to_string(&next).map_err(|_|unsupported())?,Backend::result_json(&next.receipt()?)?,status]).map_err(sql_error)?;
+        let new_generation=status=="indeterminate" && !same_collection(&op.plan.binding.context,ctx)
+            && op.post_context.as_ref().is_some_and(|post|same_collection(post,ctx));
+        if status=="committed" || new_generation {if let Some(post)=&next.post_context {
+            if op.plan.binding.context!=*post && !append::valid_context(&op.plan.binding.context,post) {return Err(conflict());}
+            next.plan.binding.context=post.clone();
+        }}
+        if self.c.execute("UPDATE mcp_operations SET body=?2,summary=?3,status=?4,publication=?5 WHERE id=?1",params![next.operation_id,serde_json::to_string(&next).map_err(|_|unsupported())?,Backend::result_json(&next.receipt()?)?,status,next.plan.binding.context.publication]).map_err(sql_error)?!=1 {return Err(conflict());}
         *op=next;Ok(())
     }
     pub fn unresolved(&self,account:&str)->Result<Vec<Operation>> {

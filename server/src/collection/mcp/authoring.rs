@@ -34,6 +34,12 @@ pub(super) fn execute(backend: &Backend, c: &Connection, ctx: &Context, name: &s
     no_null(args)?;
     let now = runtime.now_millis()?;
     let stamps = write::Stamps::read(c, now)?;
+    let append_stamp = if name=="update_note_type" && args.get("append_fields").is_some()
+        && args.get("full_sync_ok").and_then(Value::as_bool)==Some(true) {
+        let (modified,schema,last_sync):(i64,i64,i64)=c.query_row(
+            "SELECT mod,scm,ls FROM col WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(sql_error)?;
+        Some(modified.max(schema).max(last_sync).checked_add(1).ok_or_else(unsupported)?.max(now))
+    } else { None };
     let stamp = Stamp { now, usn: stamps.usn };
     let value = match name {
         "create_note_type" | "update_note_type" => note_types::execute(backend,c,ctx,name,args,runtime,&stamp)?,
@@ -41,7 +47,13 @@ pub(super) fn execute(backend: &Backend, c: &Connection, ctx: &Context, name: &s
         _ => return Err(Error::new("unknown_tool")),
     };
     Backend::result_json(&value)?;
-    if value["changed"].as_u64().ok_or_else(unsupported)? != 0 { stamps.save(c)?; }
+    if value["changed"].as_u64().ok_or_else(unsupported)? != 0 {
+        stamps.save(c)?;
+        if value["requires_full_sync"].as_bool()==Some(true) {
+            let next=append_stamp.ok_or_else(unsupported)?;
+            c.execute("UPDATE col SET mod=?1,scm=?1 WHERE id=1",[next]).map_err(sql_error)?;
+        }
+    }
     Ok(value)
 }
 

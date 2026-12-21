@@ -179,7 +179,11 @@ fn build_descriptors() -> Vec<Value> {
     tools.extend(crate::collection::mcp::management::descriptors().into_iter().map(|(name,description,schema)| {
         let mut d=descriptor(name,description,schema,Access::Manage);
         if crate::collection::mcp::management::domains().iter().any(|d|d.0==name) {
-            d["description"]=json!(format!("{description} Returns a frozen preview; expected_revision is optional and accepts only a collection revision token, never an object revision such as note type readback.revision. Omit it to capture the current collection revision; mismatched input is rejected when supplied. The server enforces the captured revision at apply. Commit with apply_changes and request_id. Plans expire within ten minutes. Structural changes requiring full-sync recovery are withheld."));
+            d["description"]=json!(format!("{description} Returns a frozen preview; expected_revision is optional and accepts only a collection revision token, never an object revision such as note type readback.revision. Omit it to capture the current collection revision; mismatched input is rejected when supplied. The server enforces the captured revision at apply. Commit with apply_changes and request_id. Plans expire within ten minutes. Structural changes requiring full-sync recovery are withheld except native update_note_type append_fields with full_sync_ok:true."));
+            if name=="update_note_type" {
+                let description=d["description"].as_str().expect("tool description");
+                d["description"]=json!(format!("{description} Sync all devices before apply_changes. After apply, each device requires a one-way full sync; keep the server copy to preserve the additions. Unsynced device edits may be lost."));
+            }
         }
         if name=="preview_changes" || name=="undo_operation"
             || crate::collection::mcp::management::domains().iter().any(|d|d.0==name) {

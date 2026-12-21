@@ -7,6 +7,8 @@ use unicode_normalization::UnicodeNormalization;
 use unicase::UniCase;
 use std::collections::{BTreeMap,BTreeSet};
 
+#[path = "append_fields.rs"] mod append_fields;
+
 const MAX_AUTHORED_TEMPLATES: usize=50;
 const MAX_GENERATION_SCAN: usize=10_000;
 const MAX_GENERATION_FRONT_BYTES: usize=100*1024*1024;
@@ -29,15 +31,21 @@ pub(super) fn descriptors() -> Vec<(&'static str,&'static str,Value)> {
     let mut template_update=schema(template_patch,&["ordinal"]);template_update["minProperties"]=json!(2);
     let mut update=schema(json!({"note_type_id":id_schema(),"name":string_schema(1024),"css":string_schema(MAX_TEXT),
         "fields":list_schema(field_update,super::super::MAX_FIELDS),
+        "append_fields":list_schema(schema(field_properties(),&["name"]),super::super::MAX_FIELDS),
+        "full_sync_ok":{"type":"boolean","const":true},
         "templates":list_schema(template_update,MAX_AUTHORED_TEMPLATES)}),&["note_type_id"]);
-    update["anyOf"]=json!([{"required":["name"]},{"required":["css"]},{"required":["fields"]},{"required":["templates"]}]);
+    update["anyOf"]=json!([
+        {"required":["append_fields","full_sync_ok"],"properties":{"name":false,"fields":false}},
+        {"properties":{"append_fields":false,"full_sync_ok":false},
+            "anyOf":[{"required":["name"]},{"required":["css"]},{"required":["fields"]},{"required":["templates"]}]}
+    ]);
     vec![
         ("create_note_type","Preview/apply creation from custom fields/templates or clone source_note_type_id. Custom mode requires kind, fields, templates and CSS (inert strings). Clone accepts name and source_note_type_id only. Up to 256 fields, 50 templates, 64 KiB per text and 512 KiB per aggregate. No schema stamp/full sync; unknown clone data survives.",
             schema(json!({"name":string_schema(1024),"source_note_type_id":id_schema(),
                 "kind":{"type":"string","enum":["standard","cloze"]},"css":string_schema(MAX_TEXT),
                 "fields":list_schema(schema(field_properties(),&["name"]),super::super::MAX_FIELDS),
                 "templates":list_schema(schema(template_properties(),&["name","front","back"]),MAX_AUTHORED_TEMPLATES)}),&["name"])),
-        ("update_note_type","Preview/apply incremental name, CSS, field-name/options and template text/options patches by distinct stored ordinal. Preserves IDs, order, opaque data, template row stamps and existing scheduling. Front changes scan at most 10000 notes; only notes actually requiring missing cards count toward the 200-note generation cap. Skips cardless and complete standard notes. Up to 1000 missing cards, 2048 siblings per note, 4096 siblings total, 2 MiB candidate text and 100 MiB evaluated standard front text (no front cost for cloze). Never remove existing cards. expected_revision accepts only a collection revision, not the note type's readback.revision; omit it to capture the current collection revision in the preview. Layout/kind/sort changes and deletion are unavailable.",
+        ("update_note_type","Preview/apply incremental name, CSS, field-name/options and template text/options patches by distinct stored ordinal. Preserves IDs, order, opaque data, template row stamps and existing scheduling. append_fields accepts creation field options and requires full_sync_ok:true; only CSS and existing-ordinal template patches may accompany it, and template name patches are unavailable alongside append_fields. Appends trailing empty note values, requires full sync and never generates or changes cards, even with template edits. At most 256 resulting fields, 150000 matching notes and 128 MiB of field work; management image limits also apply. Other front changes scan at most 10000 notes; only notes actually requiring missing cards count toward the 200-note generation cap. Skips cardless and complete standard notes. Up to 1000 missing cards, 2048 siblings per note, 4096 siblings total, 2 MiB candidate text and 100 MiB evaluated standard front text (no front cost for cloze). Never remove existing cards. expected_revision accepts only a collection revision, not the note type's readback.revision; omit it to capture the current collection revision in the preview. Other layout/kind/sort changes and deletion are unavailable.",
             update),
     ]
 }
@@ -127,6 +135,7 @@ fn aggregate_size(nt: &Notetype) -> Result<()> {
 fn load(c: &Connection,id: i64) -> Result<Notetype> { exists(c,"notetypes",id)?;read::notetype(c,id) }
 fn same(old: &Notetype,nt: &Notetype) -> bool {
     old.name==nt.name && old.config.same_content(&nt.config)
+        && old.fields.len()==nt.fields.len() && old.templates.len()==nt.templates.len()
         && old.fields.iter().zip(&nt.fields).all(|(a,b)|a.name==b.name && a.config.same_content(&b.config))
         && old.templates.iter().zip(&nt.templates).all(|(a,b)|a.name==b.name && a.config.same_content(&b.config))
 }
@@ -141,12 +150,12 @@ fn save(c: &Connection,old: Option<&Notetype>,nt: &Notetype,s: &Stamp) -> Result
     // Delete only changed rows, before any inserts, so simultaneous name swaps
     // do not transiently collide with the per-type unique name indexes.
     for f in &nt.fields {
-        if old.is_some_and(|o|o.fields[f.ord as usize].name!=f.name || !o.fields[f.ord as usize].config.same_content(&f.config)) {
+        if old.and_then(|o|o.fields.get(f.ord as usize)).is_some_and(|before|before.name!=f.name || !before.config.same_content(&f.config)) {
             c.execute("DELETE FROM fields WHERE ntid=?1 AND ord=?2",params![nt.id.0,f.ord]).map_err(sql_error)?;
         }
     }
     for f in &nt.fields {
-        if old.is_none_or(|o|o.fields[f.ord as usize].name!=f.name || !o.fields[f.ord as usize].config.same_content(&f.config)) {
+        if old.and_then(|o|o.fields.get(f.ord as usize)).is_none_or(|before|before.name!=f.name || !before.config.same_content(&f.config)) {
             c.execute("INSERT INTO fields(ntid,ord,name,config) VALUES(?1,?2,?3,?4)",params![nt.id.0,f.ord,f.name,f.config.to_bytes().as_ref()]).map_err(sql_error)?;
         }
     }
@@ -243,6 +252,7 @@ fn create(b: &Backend,c: &Connection,ctx: &Context,args: &Value,runtime: &impl W
     Ok(outcome(1,0,json!({"note_type_ids":[nt.id.0.to_string()],"config_keys":["curModel"]}),json!({"note_types_created":1,"fields_created":nt.fields.len(),"templates_created":nt.templates.len(),"cards_created":0}),readback(b,ctx,&live)?))
 }
 fn update(b: &Backend,c: &Connection,ctx: &Context,args: &Value,runtime: &impl WriteRuntime,s: &Stamp) -> Result<Value> {
+    if args.get("append_fields").is_some() { return append_fields::execute(b,c,ctx,args,runtime,s); }
     let m=object(args,&["note_type_id","name","css","fields","templates"])?;
     if m.len()==1 { return Err(invalid()); }
     let id=id(required(m,"note_type_id")?)?;

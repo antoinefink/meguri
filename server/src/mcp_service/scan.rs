@@ -40,6 +40,7 @@ impl Progress {
         let callback = progress.clone();
         c.progress_handler(1000, Some(move || {
             let instructions = callback.instructions.fetch_add(1000, Ordering::Relaxed).saturating_add(1000);
+            mcp::bulk::note_sqlite_remaining(mcp::bulk::SQLITE_INSTRUCTIONS.saturating_sub(instructions));
             let reason = if callback.cancelled.load(Ordering::Relaxed) { 3 }
                 else if callback.start.elapsed() >= Duration::from_millis(mcp::bulk::SCAN_MILLIS) { 1 }
                 else if instructions >= mcp::bulk::SQLITE_INSTRUCTIONS { 2 } else { 0 };
@@ -111,6 +112,10 @@ impl McpService {
             // disjoint closure captures must not leave them in the async task.
             let source = source;
             let _clock = mcp::bulk::ScanClock::new_at(source.progress.start);
+            // Snapshot admission may already have consumed instructions on a
+            // different worker; seed this request scope before optional work.
+            mcp::bulk::note_sqlite_remaining(mcp::bulk::SQLITE_INSTRUCTIONS.saturating_sub(
+                source.progress.instructions.load(Ordering::Relaxed)));
             #[cfg(any(test, feature = "test-hooks"))]
             if let Some(probe) = &probe { probe(TestBoundary::ScanRunning); }
             let outcome = source.progress.finish(Ok(())).and_then(|()| {

@@ -3,6 +3,22 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn detached_sqlite_handler_marks_optional_reserve_without_interrupting() {
+    assert!(!mcp::bulk::sqlite_reserve_low());
+    {
+        let _clock = mcp::bulk::ScanClock::new();
+        let mut c = rusqlite::Connection::open_in_memory().unwrap();
+        let progress = Progress::install(&mut c, Arc::new(AtomicBool::new(false))).unwrap();
+        progress.instructions.store(mcp::bulk::SQLITE_INSTRUCTIONS - 201_000, Ordering::Relaxed);
+        let result = c.query_row("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000) SELECT sum(x) FROM n", [], |r|r.get::<_,i64>(0)).unwrap();
+        assert_eq!(progress.finish(Ok(result)).unwrap(),500_500);
+        assert!(mcp::bulk::sqlite_reserve_low());
+        assert_eq!(progress.reason.load(Ordering::Relaxed),0);
+    }
+    assert!(!mcp::bulk::sqlite_reserve_low());
+}
+
+#[test]
 fn sqlite_interrupt_and_completion_deadline_report_measured_limits_and_progress() {
     let mut c = rusqlite::Connection::open_in_memory().unwrap();
     let progress = Progress::install(&mut c, Arc::new(AtomicBool::new(false))).unwrap();

@@ -286,7 +286,7 @@ fn response_recovery_guidance_separates_safety_capture_undo_and_independent_back
             assert_eq!(preview["recovery_source"],if !changed {"none"}else if can_undo {"undo"}else if safety {"safety_point"}else{"independent_backup"});
             for status in ["prepared","indeterminate","not_committed","committed"] {
                 let op=Operation {plan_id:"generated-plan".into(),request_id:"generated-request".into(),plan:p.clone(),
-                    operation_id:"generated-operation".into(),created:1_700_000_000,status:status.into()};
+                    operation_id:"generated-operation".into(),created:1_700_000_000,status:status.into(),post_context:None};
                 let receipt=op.receipt().unwrap();let undo=status=="committed" && can_undo;
                 let needs_recovery=changed && status!="not_committed";
                 assert_eq!(receipt["undo_supported"],undo);
@@ -325,7 +325,7 @@ fn response_recovery_guidance_separates_safety_capture_undo_and_independent_back
         p.safety=if safety {Some(SafetyPoint {point_id:"generated-safety".into(),expires:p.expires})}else{None};
         for status in ["prepared","indeterminate","not_committed","committed"] {
             let op=Operation {plan_id:"generated-plan".into(),request_id:"generated-request".into(),plan:p.clone(),
-                operation_id:"generated-operation".into(),created:1_700_000_000,status:status.into()};
+                operation_id:"generated-operation".into(),created:1_700_000_000,status:status.into(),post_context:None};
             assert_eq!(op.receipt().unwrap()["backup_required"],true);
         }
     }

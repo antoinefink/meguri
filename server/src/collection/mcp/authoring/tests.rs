@@ -9,6 +9,9 @@ use std::cell::Cell;
 #[path = "options_clone_tests.rs"]
 mod preset_clone;
 
+#[path = "append_fields_tests.rs"]
+mod append_fields;
+
 fn row_values<T: rusqlite::types::FromSql>(row: &rusqlite::Row<'_>) -> rusqlite::Result<Vec<T>> {
     (0..row.as_ref().column_count()).map(|column| row.get(column)).collect()
 }

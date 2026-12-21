@@ -4,6 +4,7 @@
 mod startup;
 mod collection_scale;
 mod delete_notes;
+mod append_fields;
 use super::*;
 use crate::collection::mcp::management::{self as mg,journal::{Binding,Journal}};
 use crate::mcp_transport::{self as transport,Backend as _,ToolCall,ToolOutput,DispatchFailure,ToolFailure};

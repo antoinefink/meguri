@@ -151,13 +151,15 @@ async fn dispatch(service:Arc<Service>,parts:&axum::http::request::Parts,method:
             // Streaming/storage path selection only follows native authority.
             let id=authority.account_id().to_owned();
             let metadata_reservation=service.temp.reserve(4096)?;
-            let generation=service.collection_staging(authority.clone(),move |root|root.stage_collection(&id)).await?;
+            let (current,generation)=service.collection_staging(authority.clone(),move |root| {
+                Ok((root.collection_path(&id)?,root.stage_collection(&id)?))
+            }).await?;
             let budget=service.temp.clone();
             let upload=framing::receive(service.clone(),body,move |reader,limit| {
                 let _capacity=capacity;
                 full::receive(reader,limit,budget,generation,metadata_reservation)
             }).await?;
-            full::publish(service,authority,upload).await?;
+            full::publish(service,authority,current,upload).await?;
             if let Some(log)=log {log.milestone=Some("upload_published");}
             framing::response(b"OK")
         },

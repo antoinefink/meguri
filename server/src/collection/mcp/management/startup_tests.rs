@@ -6,7 +6,7 @@ fn operation(account: &str, publication: &str) -> journal::Operation {
     journal::Operation {
         plan_id: crypto::random_token().unwrap(), request_id: "generated-request".into(),
         operation_id: crypto::random_token().unwrap(), created: crate::accounts::now(),
-        status: "prepared".into(),
+        status: "prepared".into(), post_context: None,
         plan: journal::Plan {
             binding: journal::Binding {context: Context {account: account.into(),
                 publication: publication.into()}, grant: crypto::random_token().unwrap()},

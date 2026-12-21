@@ -4,6 +4,7 @@
 use super::*;
 mod limits;
 pub(crate) use limits::{ScanClock, check_deadline, with_audit_progress, set_audit_progress, started as scan_started};
+pub(crate) use limits::{note_sqlite_remaining, sqlite_reserve_low};
 #[cfg(test)]
 pub(crate) use limits::instruction_limit;
 mod matching;
@@ -15,6 +16,7 @@ mod audit_schema;
 pub(crate) fn audit(backend: &Backend, c: &Connection, ctx: &Context, args: &Value) -> Result<Value> {
     let _clock = ScanClock::new();
     let mut result = audit::audit(backend, c, ctx, args)?;
+    check_deadline().map_err(with_audit_progress)?;
     super::super::card_search::attach_deck_warnings(c, args, &mut result).map_err(with_audit_progress)?;
     Ok(result)
 }
@@ -115,7 +117,7 @@ pub(crate) fn note_schema() -> Value {
         "type": "string", "enum": ["table", "csv", "jsonl"],
         "description": "Omit for existing note objects. table returns columns (note_id, note_type_id, then fields.<name> for requested fields) and positional rows; missing fields are null. csv/jsonl require explicit fields and return projected file text in data, row_count and format, with exact matching_count, collection_revision and next_cursor. CSV has a formula-safe header on the first page only; concatenate data across pages for the complete file. Continue with identical filters, fields, include_html, output and limit."
     });
-    notes["properties"]["search"]["description"] = json!("Native card search expression, including card:Flag, card:\"Front Name\" (exact case-insensitive template names) and card:1 (one-based stored ordinal, including cloze; zero invalid); matching siblings produce one note. ANDed with all other filters; fields only controls projection.");
+    notes["properties"]["search"]["description"] = json!("Native card search expression, including card:Flag, card:\"Front Name\" (exact case-insensitive template names) and card:1 (one-based stored ordinal, including cloze; zero invalid); matching siblings produce one note. ANDed with all other filters; fields only controls projection. Missing exact template names may return nonfatal template_not_found warnings with template_name and bounded full-name suggestions; selection stays exact. Incomplete catalog scans suppress these diagnostics.");
     notes["properties"]["field_regex"]["description"] = json!("AND named-field regexes on HTML-free, collapsed NFC/case-folded text. Missing or empty values do not match.");
     notes["properties"]["field_comparisons"]["description"] = json!("AND left contains/equals right on normalized text; missing or empty operands do not match.");
     notes["properties"]["limit"] = json!({
@@ -377,6 +379,7 @@ fn ids(c: &Connection, p: &super::super::card_search::Predicate, notes: bool) ->
 pub(crate) fn search(backend: &Backend, c: &Connection, ctx: &Context, args: &Value) -> Result<Value> {
     let _clock = ScanClock::new();
     let mut result = output::search(backend, c, ctx, args)?;
+    check_deadline()?;
     super::super::card_search::attach_deck_warnings(c, args, &mut result)?;
     Ok(result)
 }

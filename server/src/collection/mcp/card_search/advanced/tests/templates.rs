@@ -171,3 +171,70 @@ fn compact_template_ordinals_have_the_same_unsigned_16_bit_domain_as_simple_read
         assert_eq!(compact(&c,1,&json!({}),&t,&mut 0).unwrap_err().code,"unsupported_collection");
     }
 }
+
+#[test]
+fn missing_template_warnings_keep_exact_native_read_totals_under_boolean_queries() {
+    let c=fixture(3);let b=Backend::new([2;32]);
+    c.execute_batch("UPDATE templates SET name='Flag of country';
+        INSERT INTO templates SELECT ntid,1,'Empty',mtime_secs,usn,config FROM templates WHERE ord=0;").unwrap();
+    for (search,total,warns) in [
+        ("card:Flag",0,true),("-card:Flag",3,true),("--card:Flag",0,true),
+        ("(card:Flag OR cid:1) -card:Absent",1,true),
+        ("card:Empty",0,false),("card:Empty cid:999",0,false),("card:3",0,false),
+        (r#"card:"FLAG OF COUNTRY" cid:999"#,0,false),
+    ] {
+        for tool in ["search_cards","count_cards","search_notes"] {
+            let args=json!({"search":search});
+            let result=if tool=="search_notes" {
+                super::super::super::super::bulk::search(&b,&c,&ctx(),&args).unwrap()
+            }else {query(&b,&c,&ctx(),tool,&args).unwrap()};
+            assert_eq!(result["matching_count"],total,"{tool}: {search}");
+            assert_eq!(result.get("warnings").is_some(),warns,"{tool}: {search}");
+            if warns {assert_eq!(result["warnings"][0]["code"],"template_not_found");}
+        }
+    }
+    let mixed=query(&b,&c,&ctx(),"count_cards",&json!({"search":"deck:Missing OR card:Flag"})).unwrap();
+    assert_eq!(mixed["matching_count"],0);
+    assert_eq!(mixed["warnings"][0]["code"],"deck_not_found");
+    assert_eq!(mixed["warnings"][1]["code"],"template_not_found");
+}
+
+#[test]
+fn template_warnings_preserve_table_limits_and_revision_bound_continuations() {
+    let c=fixture(3);let b=Backend::new([2;32]);
+    c.execute("UPDATE templates SET name='Flag of country'",[]).unwrap();
+    for tool in ["search_cards","search_notes"] {
+        let args=json!({"search":"-card:Flag","output":"table","limit":1});
+        let read=|args:&Value| if tool=="search_notes" {
+            super::super::super::super::bulk::search(&b,&c,&ctx(),args).unwrap()
+        }else {query(&b,&c,&ctx(),tool,args).unwrap()};
+        let mut next=args.clone();
+        let mut ids=Vec::new();
+        loop {
+            let result=read(&next);
+            assert_eq!(result["matching_count"],3);
+            assert_eq!(result["format"],"table");
+            assert_eq!(result["rows"].as_array().unwrap().len(),1);
+            assert_eq!(result["warnings"][0]["suggestions"],json!([{"template_name":"Flag of country"}]));
+            ids.push(result["rows"][0][0].clone());
+            assert!(ids.len()<=3);
+            assert!(Backend::result_json(&result).unwrap().len()<=MAX_RESULT_BYTES);
+            if result["next_cursor"].is_null() {break;}
+            next["cursor"]=result["next_cursor"].clone();
+        }
+        assert_eq!(ids,json!(["1","2","3"]).as_array().unwrap().clone());
+    }
+}
+
+#[test]
+fn structured_template_diagnostics_use_the_same_exact_selector_without_search_text() {
+    let c=fixture(1);let b=Backend::new([2;32]);
+    c.execute("UPDATE templates SET name='Flag of country'",[]).unwrap();
+    for name in ["Flag","FLAG OF COUNTRY"] {
+        let args=json!({"template_name":name});
+        Backend::validate_read("search_notes",&args).unwrap();
+        let result=super::super::super::super::bulk::search(&b,&c,&ctx(),&args).unwrap();
+        assert_eq!(result["matching_count"],if name=="Flag" {0}else{1});
+        assert_eq!(result.get("warnings").is_some(),name=="Flag");
+    }
+}

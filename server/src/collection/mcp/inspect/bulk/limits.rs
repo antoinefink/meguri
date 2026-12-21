@@ -4,26 +4,42 @@ use super::*;
 std::thread_local! {
     static AUDIT_PROGRESS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     static STARTED: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+    static SQLITE_RESERVE_LOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 // Nested native scan functions share the outer request's deadline. A detached
 // snapshot caller can install this before its SQLite guard as well.
-pub(crate) struct ScanClock(Option<Instant>, Option<u64>);
+pub(crate) struct ScanClock(Option<Instant>, Option<u64>, bool);
 impl ScanClock {
     pub(crate) fn new() -> Self {
         Self::new_at(Instant::now())
     }
     pub(crate) fn new_at(started: Instant) -> Self {
         let previous_progress = AUDIT_PROGRESS.with(|slot|slot.get());
-        Self(STARTED.with(|slot| { let previous = slot.get(); slot.set(Some(previous.unwrap_or(started))); if previous.is_none() { AUDIT_PROGRESS.with(|slot|slot.set(None)); } previous }), previous_progress)
+        let previous_reserve = SQLITE_RESERVE_LOW.with(|slot|slot.get());
+        Self(STARTED.with(|slot| { let previous = slot.get(); slot.set(Some(previous.unwrap_or(started))); if previous.is_none() {
+            AUDIT_PROGRESS.with(|slot|slot.set(None));
+            SQLITE_RESERVE_LOW.with(|slot|slot.set(false));
+        } previous }), previous_progress, previous_reserve)
     }
 }
 impl Drop for ScanClock {
     fn drop(&mut self) { STARTED.with(|slot| slot.set(self.0));
-        if self.0.is_none() { AUDIT_PROGRESS.with(|slot|slot.set(self.1)); }
+        if self.0.is_none() {
+            AUDIT_PROGRESS.with(|slot|slot.set(self.1));
+            SQLITE_RESERVE_LOW.with(|slot|slot.set(self.2));
+        }
     }
 }
 pub(crate) fn started() -> Instant { STARTED.with(|slot| slot.get()).unwrap_or_else(Instant::now) }
+// Optional diagnostics stop cooperatively; the request's SQLite interrupt
+// handler and its failure latch remain authoritative for all required work.
+pub(crate) fn note_sqlite_remaining(instructions: u64) {
+    if instructions <= 200_000 && STARTED.with(|slot|slot.get().is_some()) {
+        SQLITE_RESERVE_LOW.with(|slot|slot.set(true));
+    }
+}
+pub(crate) fn sqlite_reserve_low() -> bool { SQLITE_RESERVE_LOW.with(|slot|slot.get()) }
 pub(super) fn check_since(started: Instant) -> Result<()> {
     #[cfg(test)]
     if TEST_LIMITS.with(|slot|slot.get().timeout_after).zip(AUDIT_PROGRESS.with(|slot|slot.get()))
@@ -76,6 +92,27 @@ pub(super) fn with_test_limits<T>(limits:TestLimits, f:impl FnOnce()->T)->T {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sqlite_reserve_is_shared_by_nested_clocks_and_restored_between_requests() {
+        assert!(!sqlite_reserve_low());
+        note_sqlite_remaining(0);
+        assert!(!sqlite_reserve_low());
+        {
+            let _clock = ScanClock::new();
+            note_sqlite_remaining(200_001);
+            assert!(!sqlite_reserve_low());
+            {
+                let _nested = ScanClock::new();
+                note_sqlite_remaining(200_000);
+                assert!(sqlite_reserve_low());
+            }
+            note_sqlite_remaining(SQLITE_INSTRUCTIONS);
+            assert!(sqlite_reserve_low());
+        }
+        let _next = ScanClock::new();
+        assert!(!sqlite_reserve_low());
+    }
 
     #[test]
     fn detached_clock_keeps_admission_deadline_and_completed_audit_progress() {

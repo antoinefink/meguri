@@ -73,6 +73,11 @@ fn split_key(s:&str)->Option<(&str,&str)> {
         if c==':' {return Some((&s[..i],&s[i+1..]));}
     }None
 }
+fn template_term_name(value:&str)->Result<String> {
+    let mut name=String::new();let mut chars=value.chars();
+    while let Some(c)=chars.next() {name.push(if c=='\\' {chars.next().ok_or_else(invalid)?}else{c});}
+    Ok(name.nfc().collect())
+}
 
 fn pattern(s:&str,anchored:bool)->Result<String> {
     let mut p=String::from(if anchored {"^"} else {""});let mut chars=s.chars();
@@ -172,9 +177,7 @@ impl Compiler<'_> {
                     let ordinal=value.parse::<i64>().ok().and_then(|n|n.checked_sub(1)).filter(|n|*n>=0).ok_or_else(invalid)?;
                     let b=self.p.bind(ordinal);Ok(format!("c.ord={b}"))
                 }else {
-                    let mut name=String::new();let mut chars=value.chars();
-                    while let Some(c)=chars.next() {name.push(if c=='\\' {chars.next().ok_or_else(invalid)?}else{c});}
-                    Ok(template_name(&mut self.p,&name.nfc().collect::<String>()))
+                    Ok(template_name(&mut self.p,&template_term_name(value)?))
                 }
             }
             "mid"=> {let b=self.p.bind(input::id(value)?);Ok(format!("n.mid={b}"))}
@@ -305,7 +308,7 @@ pub(crate) fn selection(c:&Connection,args:&Value,now:i64)->Result<Vec<i64>> {
 }
 pub(crate) fn selector_schema()->Value {
     json!({"type":"object","additionalProperties":false,"required":["search"],"properties":{
-        "search":{"type":"string","maxLength":4096,"description":"Native expression with AND/OR, parentheses and negation. card:Flag or card:\"Front Name\" matches the candidate card's exact case-insensitive template name (including cloze); card:1 matches stored zero-based ordinal 0, card:2 ordinal 1, including cloze ordinals. Numeric zero is invalid. Supported for reads and one-shot search-based writes; not saved filtered-deck definitions."},
+        "search":{"type":"string","maxLength":4096,"description":"Native expression with AND/OR, parentheses and negation. card:Flag or card:\"Front Name\" matches the candidate card's exact case-insensitive template name (including cloze); card:1 matches stored zero-based ordinal 0, card:2 ordinal 1, including cloze ordinals. Numeric zero is invalid. Native reads may return optional template_not_found warnings with template_name and bounded full-name suggestions; selection stays exact. Incomplete catalog scans suppress these diagnostics. Supported for reads and one-shot search-based writes; not saved filtered-deck definitions."},
         "numeric_fields":{"type":"array","maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["field","operator","value"],"properties":{
             "field":{"type":"string","minLength":1,"maxLength":1024},"operator":{"type":"string","enum":["<","<=","=","!=",">=",">"]},"value":{"type":"number"}}}}}})
 }
@@ -348,7 +351,7 @@ fn observe(c:&Connection,ctx:&Context,args:&Value,backend:&Backend,name:&str)->R
 // Evaluate only bounded compact columns, never templates or old review rows.
 // A numeric sort is allowed to visit all matches, within the same hard budget.
 pub(crate) fn query(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args:&Value)->Result<Value> {
-    let _clock=(name=="search_cards").then(super::super::bulk::ScanClock::new);
+    let _clock=super::super::bulk::ScanClock::new();
     let _scope=if name=="search_cards" && args["numeric_sort_field"].as_str().is_none() {
         SearchScope::streaming()
     }else if name=="search_cards" {SearchScope::materialized()}else{SearchScope::new(true)};
@@ -356,6 +359,7 @@ pub(crate) fn query(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args:&
     let mut p=if name=="search_cards" {super::super::bulk::predicate(c,args,&timing)?}else{compile_search(c,args,&timing)?};
     if name=="count_cards" {
         let mut result=counts(backend,c,ctx,args,&p,&timing)?;
+        check_work_deadline()?;
         attach_deck_warnings(c,args,&mut result)?;return Ok(result);
     }
     let order=if let Some(field)=args["numeric_sort_field"].as_str() {
@@ -384,15 +388,24 @@ pub(crate) fn query(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args:&
             result["columns"]=json!(columns);result["rows"]=rows;
             result["format"]=json!("table");result["row_count"]=json!(next-offset);
         }
-        attach_deck_warnings(c,args,&mut result)?;
         Backend::result_json(&result)?;
         super::super::bulk::check_deadline()?;
+        attach_deck_warnings(c,args,&mut result)?;
+        Backend::result_json(&result)?;
         Ok(result)
     } else {
         let mut result=simulate(c,&ids,args,&timing)?;
         result["collection_revision"]=json!(super::super::management::expected_revision(backend,c,ctx)?);
+        check_work_deadline()?;
         attach_deck_warnings(c,args,&mut result)?;Ok(result)
     }
+}
+fn check_work_deadline()->Result<()> {
+    super::super::bulk::check_deadline()?;
+    let elapsed=super::super::bulk::scan_started().elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+    let limit=super::super::history::WORK_MILLIS;
+    if elapsed>=limit {return Err(Error::too_large(elapsed,limit,"milliseconds"));}
+    Ok(())
 }
 // Select once, retaining bounded IDs while measuring the entire population.
 // Predicate callbacks and sort callbacks share the caller's input budget.

@@ -61,16 +61,17 @@ fn reconcile_account(root: &DataRoot, metadata: &Connection, catalogue: &Connect
     let mut collection = super::super::super::schema::open_mcp(&path, false)?;
     // One account's SQLite work has the same instruction/time bounds as M12
     // staging. There are at most 1024 candidates and 64 MiB parsed per startup.
-    let work = WorkBudget::install(&mut collection)?;
+    let work = WorkBudget::bounded(&mut collection, 300_000, 12)?;
     let tx = work.0.unchecked_transaction()?;
     tx.query_row("SELECT mod FROM col WHERE id=1", [], |r| r.get::<_, i64>(0))?;
     for seq in sequences {
         let operation = read_operation(catalogue, *seq, account, remaining);
         let Ok(Some(mut op)) = operation else { continue };
-        if same_collection(&op.plan.binding.context, &current) {
+        if same_collection(&op.plan.binding.context, &current)
+            || op.post_context.as_ref().is_some_and(|post| same_collection(post, &current)) {
             // The helper uses the ORIGINAL revision context, including after
             // password rotation. Errors leave the intent fenced; never replay.
-            let _ = super::reconcile(backend, &tx, journal, &mut op);
+            let _ = super::reconcile_at(backend, &tx, journal, &mut op, &current);
         }
     }
     tx.commit()?;

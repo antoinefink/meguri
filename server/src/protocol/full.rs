@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use crate::{Error, Result, Service, NativeAuthority, collection::schema, limits::TempReservation, storage::collection::Generation};
-use std::{fs::File, io::{Read,Write}, sync::Arc};
+use std::{fs::File, io::{Read,Write}, path::PathBuf, sync::Arc};
 
 #[cfg(test)]
 std::thread_local! { static STAGE_DISK_FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
@@ -98,22 +98,103 @@ mod tests {
         let authority=service.validate_hostkey(&key).await.unwrap();
         let account=temp.path().join("owner/state/accounts").join(&identity.id);
         let before=std::fs::read(account.join("current-collection")).unwrap();
-        let id=identity.id.clone();let generation=service.metadata.files(move |r|r.stage_collection(&id)).await.unwrap();
+        let id=identity.id.clone();let (current,generation)=service.collection_staging(authority.clone(),move |r|Ok((r.collection_path(&id)?,r.stage_collection(&id)?))).await.unwrap();
         schema::create_blank(&generation.path,123,456).unwrap();let staged=generation.path.clone();
         let upload=Upload {generation,reservations:vec![service.temp.reserve(4096).unwrap()]};
         let held=service.metadata.test_hold_capacity();
-        assert!(matches!(publish(service.clone(),authority,upload).await,Err(e) if e.code=="storage_unavailable"));
+        assert!(matches!(publish(service.clone(),authority,current,upload).await,Err(e) if e.code=="storage_unavailable"));
         drop(held);
         assert_eq!(std::fs::read(account.join("current-collection")).unwrap(),before);
         assert!(!staged.exists());assert_eq!(service.temp.used(),0);
         let _permit=service.native_ingress.enter().expect("transient metadata admission must recover");
         let authority=service.validate_hostkey(&key).await.unwrap();
-        let generation=service.metadata.files(move |r|r.stage_collection(&identity.id)).await.unwrap();
+        let (current,generation)=service.collection_staging(authority.clone(),move |r|Ok((r.collection_path(&identity.id)?,r.stage_collection(&identity.id)?))).await.unwrap();
         schema::create_blank(&generation.path,123,789).unwrap();
         let upload=Upload {generation,reservations:vec![service.temp.reserve(4096).unwrap()]};
-        publish(service.clone(),authority,upload).await.unwrap();
+        publish(service.clone(),authority,current,upload).await.unwrap();
         assert_ne!(std::fs::read(account.join("current-collection")).unwrap(),before);
         assert_eq!(service.temp.used(),0);
+    }
+    #[tokio::test]
+    async fn upload_stream_cannot_replace_a_generation_published_after_staging() {
+        use axum::{body::{Body,Bytes},http::{Request,StatusCode}};
+        use http_body::{Body as HttpBody,Frame};
+        use std::{future::Future,pin::Pin,task::{Context,Poll}};
+        use std::os::unix::fs::OpenOptionsExt;
+        struct Paused {
+            first:Option<Bytes>,last:Option<Bytes>,arrived:Option<tokio::sync::oneshot::Sender<()>>,
+            resume:tokio::sync::oneshot::Receiver<()>,
+        }
+        impl HttpBody for Paused {
+            type Data=Bytes;type Error=std::io::Error;
+            fn poll_frame(mut self:Pin<&mut Self>,cx:&mut Context<'_>)->Poll<Option<std::io::Result<Frame<Bytes>>>> {
+                if let Some(bytes)=self.first.take() {return Poll::Ready(Some(Ok(Frame::data(bytes))));}
+                if self.last.is_none() {return Poll::Ready(None);}
+                if let Some(arrived)=self.arrived.take() {let _=arrived.send(());}
+                match Pin::new(&mut self.resume).poll(cx) {
+                    Poll::Pending=>Poll::Pending,
+                    Poll::Ready(result)=> {result.expect("stream fixture release");Poll::Ready(self.last.take().map(|bytes|Ok(Frame::data(bytes))))},
+                }
+            }
+        }
+        let temp=tempfile::tempdir().unwrap();let mut root=crate::DataRoot::acquire(&temp.path().join("owner"),true).unwrap();root.init().unwrap();
+        let setup=std::fs::read_to_string(root.setup_file()).unwrap();
+        let service=Service::open(root,crate::Config::new("https://example.test","127.0.0.1:0".parse().unwrap()).unwrap()).await.unwrap();
+        let ip="127.0.0.1".parse().unwrap();
+        let identity=service.claim(ip,"setup",setup.trim().into(),"synthetic","synthetic password".into()).await.unwrap();
+        let (_,key)=service.native_login(ip,"synthetic","synthetic password".into()).await.unwrap();
+        let account=temp.path().join("owner/state/accounts").join(&identity.id);
+        let mut inputs=Vec::new();
+        for (stamp,payload) in [(456,17u8),(789,29u8)] {
+            let path=temp.path().join(format!("generated-{stamp}.anki2"));
+            std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&path).unwrap();schema::create_blank(&path,123,stamp).unwrap();
+            let c=schema::open(&path,true).unwrap();
+            c.execute("INSERT INTO config VALUES('generated-payload',0,0,?1)",[vec![payload;131075]]).unwrap();drop(c);
+            inputs.push(std::fs::read(path).unwrap());
+        }
+        let request=|body|Request::builder().method("POST").uri("/sync/upload")
+            .header("anki-sync",serde_json::json!({"v":11,"k":key,"c":"generated","s":"generated"}).to_string()).body(body).unwrap();
+        let normal_request=|method:&str,body:&[u8]|Request::builder().method("POST").uri(format!("/sync/{method}"))
+            .header("anki-sync",serde_json::json!({"v":11,"k":key,"c":"generated","s":"newer-round"}).to_string())
+            .body(Body::from(zstd::stream::encode_all(body,0).unwrap())).unwrap();
+        let compressed=zstd::stream::encode_all(inputs[0].as_slice(),0).unwrap();
+        let split=compressed.len()/2;
+        let (arrived,reached)=tokio::sync::oneshot::channel();let (resume,release)=tokio::sync::oneshot::channel();
+        let body=Body::new(Paused {first:Some(Bytes::copy_from_slice(&compressed[..split])),last:Some(Bytes::copy_from_slice(&compressed[split..])),arrived:Some(arrived),resume:release});
+        let stale=tokio::spawn(super::super::handle(service.clone(),request(body)));
+        let deadline=std::time::Duration::from_secs(10);
+        tokio::time::timeout(deadline,reached).await.unwrap().unwrap();
+        // Staging has completed and the first body chunk has been fed. Publish
+        // another generated collection while the original stream is paused.
+        let staged=std::fs::read_dir(account.join("generations")).unwrap().map(|e|e.unwrap().path())
+            .find(|path|path.file_name().unwrap()!="initial").unwrap();
+        let response=super::super::handle(service.clone(),request(Body::from(zstd::stream::encode_all(inputs[1].as_slice(),0).unwrap()))).await;
+        assert_eq!(response.status(),StatusCode::OK);drop(response);
+        let newer=std::fs::read(account.join("current-collection")).unwrap();
+        let authority=service.validate_hostkey(&key).await.unwrap();let id=identity.id.clone();
+        let newer_path=service.collection_staging(authority,move |r|r.collection_path(&id)).await.unwrap();
+        assert_eq!(std::fs::read(&newer_path).unwrap(),inputs[1]);
+        let response=super::super::handle(service.clone(),normal_request("start",br#"{"minUsn":0,"lnewer":false,"graves":null}"#)).await;
+        assert_eq!(response.status(),StatusCode::OK);drop(response);
+        resume.send(()).unwrap();
+        let response=tokio::time::timeout(deadline,stale).await.unwrap().unwrap();
+        assert_eq!(response.status(),StatusCode::CONFLICT);
+        assert_eq!(axum::body::to_bytes(response.into_body(),1024).await.unwrap().as_ref(),b"invalid_session");
+        assert_eq!(std::fs::read(account.join("current-collection")).unwrap(),newer);
+        assert_eq!(std::fs::read(&newer_path).unwrap(),inputs[1]);
+        // Rejecting the stale upload must preserve the newer generation's round.
+        let response=super::super::handle(service.clone(),normal_request("abort",b"{}")).await;
+        assert_eq!(response.status(),StatusCode::OK);drop(response);
+        assert!(!staged.exists());assert_eq!(service.temp.used(),0);
+        drop(service.native_ingress.enter().unwrap());
+        // A newly authorized upload deliberately targeting the current
+        // generation may still replace it, even with the earlier file bytes.
+        let response=super::super::handle(service.clone(),request(Body::from(compressed))).await;
+        assert_eq!(response.status(),StatusCode::OK);drop(response);
+        assert_ne!(std::fs::read(account.join("current-collection")).unwrap(),newer);
+        let authority=service.validate_hostkey(&key).await.unwrap();
+        let path=service.collection_staging(authority,move |r|r.collection_path(&identity.id)).await.unwrap();
+        assert_eq!(std::fs::read(path).unwrap(),inputs[0]);assert_eq!(service.temp.used(),0);
     }
     #[cfg(feature="test-hooks")]
     async fn uncertain_publication_lifetime(cancel:bool) {
@@ -126,18 +207,19 @@ mod tests {
         let authority=service.validate_hostkey(&key).await.unwrap();
         let account=temp.path().join("owner/state/accounts").join(&identity.id);
         let before=std::fs::read(account.join("current-collection")).unwrap();
-        let id=identity.id.clone();let generation=service.metadata.files(move |r|r.stage_collection(&id)).await.unwrap();
+        let id=identity.id.clone();let (current,generation)=service.collection_staging(authority.clone(),move |r|Ok((r.collection_path(&id)?,r.stage_collection(&id)?))).await.unwrap();
         schema::create_blank(&generation.path,123,456).unwrap();let staged=generation.path.clone();
         let upload=Upload {generation,reservations:vec![service.temp.reserve(4096).unwrap()]};
         let ingress=service.native_ingress.clone();let budget=service.temp.clone();let owner=Arc::downgrade(&service);
-        let callback=publication_callback(service.clone(),identity.id,upload);
+        let gate=service.publication_barrier(&authority).await.unwrap();
+        let callback=publication_callback(service.clone(),gate,identity.id,current,upload);
         let (arrived,reached)=tokio::sync::oneshot::channel();
         let (resume,release)=std::sync::mpsc::sync_channel(1);
         let (finished,done)=tokio::sync::oneshot::channel();
         // Invoke the production callback under the real blocking operation.
         // Only this worker thread gets a one-shot boundary pause and failure.
         let work=tokio::spawn(async move {
-            service.collection_operation(authority,true,move |root| {
+            service.collection_operation(authority,false,move |root| {
                 struct Reset;
                 impl Drop for Reset {fn drop(&mut self){PUBLICATION_BOUNDARY.with(|slot|{slot.borrow_mut().take();});}}
                 let _reset=Reset;
@@ -206,13 +288,14 @@ mod tests {
 }
 pub(crate) struct Snapshot { pub file:File,_generation:Generation,_reservations:Vec<TempReservation>,_capacity:tokio::sync::OwnedSemaphorePermit }
 struct Source {connection:rusqlite::Connection,_pin:crate::storage::collection::ReadPin}
-pub(crate) async fn publish(service:Arc<Service>,authority:NativeAuthority,upload:Upload)->Result<()> {
+pub(crate) async fn publish(service:Arc<Service>,authority:NativeAuthority,current:PathBuf,upload:Upload)->Result<()> {
     service.pause("collection_after_validation").await;
     let id=authority.account_id().to_owned();
-    let callback=publication_callback(service.clone(),id,upload);
-    service.collection_operation(authority,true,callback).await
+    let gate=service.publication_barrier(&authority).await?;
+    let callback=publication_callback(service.clone(),gate,id,current,upload);
+    service.collection_operation(authority,false,callback).await
 }
-fn publication_callback(service:Arc<Service>,id:String,upload:Upload)->impl FnOnce(&crate::storage::DataRoot)->Result<()>+Send+'static {
+fn publication_callback(service:Arc<Service>,gate:Arc<crate::accounts::PublicationBarrier>,id:String,current:PathBuf,upload:Upload)->impl FnOnce(&crate::storage::DataRoot)->Result<()>+Send+'static {
     // The guard lives inside the blocking publication callback, so cancellation
     // cannot lose a rename-uncertainty notification. No callback means no switch.
     struct Publication { service:Arc<Service>, may_have_switched:bool }
@@ -223,8 +306,11 @@ fn publication_callback(service:Arc<Service>,id:String,upload:Upload)->impl FnOn
     move |root| {
         // Move the entire Drop-bearing value, not just its Copy bool field.
         let mut publication=publication;
-        root.collection_path(&id)?;
+        // The authorized staging baseline may have been replaced while bytes
+        // streamed. Compare under the publication barrier before any switch.
+        if root.collection_path(&id)?!=current {return Err(Error::new("invalid_session"));}
         let Upload {generation,reservations}=upload;
+        gate.retire()?;
         let result=generation.activate_notifying(|| {
             publication.may_have_switched=true;
             #[cfg(all(test,feature="test-hooks"))]

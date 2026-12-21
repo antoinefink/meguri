@@ -9,6 +9,7 @@ use std::sync::LazyLock;
 
 pub(crate) mod images;
 pub(crate) mod journal;
+pub(crate) mod append;
 pub(crate) mod startup;
 pub(crate) mod projection;
 mod tracking;
@@ -172,7 +173,7 @@ pub(crate) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
 fn build_descriptors(domains: &[Descriptor]) -> Vec<Descriptor> {
     let mut out = vec![
         ("preview_changes", "Preview one typed action on a committed snapshot. expected_revision is an optional collection revision token, never an object revision such as note type readback.revision. Omit it to capture the current collection revision; when supplied, a mismatched revision is rejected. The server always enforces the captured revision at apply. Never commits collection changes. The frozen plan expires within ten minutes; inspect exact losses and affected identities before apply_changes.", object(json!({"action":{"type":"string","enum":domains.iter().map(|d|d.0).collect::<Vec<_>>()},"arguments":{"type":"object","additionalProperties":true},"expected_revision":revision_schema()}), &["action","arguments"])),
-        ("apply_changes", "Commit an unchanged, unexpired preview atomically. Use a unique caller request_id; identical retries recover the same durable receipt for 24 hours. Stale dependencies refuse the whole plan. Structural full-sync operations are withheld.", object(json!({"plan_id":handle(),"request_id":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9._:-]+$"}}), &["plan_id","request_id"])),
+        ("apply_changes", "Commit an unchanged, unexpired preview atomically. Use a unique caller request_id; identical retries recover the same durable receipt for 24 hours. Stale dependencies refuse the whole plan. Appending note-type fields publishes a new generation and requires a one-way full sync: sync all devices before apply, then download the server collection on every device. Unsynced device edits risk loss. Other structural operations are withheld.", object(json!({"plan_id":handle(),"request_id":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9._:-]+$"}}), &["plan_id","request_id"])),
         ("get_operation", "Read only this grant's durable operation receipt, including indeterminate crash recovery status. backup_required is the legacy compatibility name for safety_capture_required: mandatory server capture. backup_recovery_required means recovery needs a safety_point or independent_backup when undo is unsupported. recovery_source identifies undo, safety_point, independent_backup or none; backup_retained records retained server safety evidence. No-op and proven not_committed receipts need no recovery. undo_expires_at is null unless committed with undo support. Never retries an ambiguous write.", object(json!({"operation_id":handle()}), &["operation_id"])),
         ("list_operations", "Page only this grant's receipts in creation order, with an opaque publication-bound cursor. backup_required is the legacy compatibility name for safety_capture_required: mandatory server capture. backup_recovery_required means recovery needs a safety_point or independent_backup when undo is unsupported. recovery_source identifies undo, safety_point, independent_backup or none; backup_retained records retained server safety evidence. No-op and proven not_committed receipts need no recovery. undo_expires_at is null unless committed with undo support. Terminal receipts expire after 24 hours; unresolved intents retain their write fence.", object(json!({"limit":{"type":"integer","minimum":1,"maximum":50},"cursor":{"type":"string","maxLength":4096}}), &[])),
         ("undo_operation", "Prepare a compensating preview for an eligible operation within ten minutes. Supports existing note field/tag and card flag/home-deck changes only, with exact post-state and dependency checks. Preserves unrelated later rows. Apply the returned plan with apply_changes. Other changes require backup recovery.", object(json!({"operation_id":handle()}), &["operation_id"])),
@@ -346,7 +347,7 @@ fn prepare_using<R:WriteRuntime>(backend:&Backend,c:&Connection,binding:journal:
         validate_result(&result)?;
         let changes=tracking.changes(c)?;
         images::outgoing(c,&changes)?;
-        if !changes.is_empty() && (targeted::mandatory_backup(&action,&arguments) || destructive_name(&action) || (action=="manage_tags" && arguments["mode"]=="remove")
+        if !changes.is_empty() && (append::requested(&action,&arguments) || targeted::mandatory_backup(&action,&arguments) || destructive_name(&action) || (action=="manage_tags" && arguments["mode"]=="remove")
             || changes.iter().any(|ch|ch.after.is_none())) {
             images::recoverable_size(c)?;
         }
@@ -441,7 +442,7 @@ impl Backend {
         if let Some(mut op)=journal.replay(b,request).map_err(uncertain_error)? {
             if op.plan_id!=id {return Err(conflict());}
             if op.status=="prepared" {
-                self.transaction(path,a,false,|c|reconcile(self,c,journal,&mut op))
+                self.transaction(path,a,false,|c|reconcile_at(self,c,journal,&mut op,&b.context))
                     .map_err(uncertain_error)?;
             }
             a.recheck(&guard).map_err(uncertain_error)?;
@@ -544,7 +545,7 @@ impl Backend {
 // Expiry is decided after replay and live authority, immediately before any
 // durable promotion. Crossing the deadline during retention does not abandon a
 // promoted recovery point or turn an admitted apply into an expired refusal.
-fn promote_safety(plan:&mut journal::Plan,a:&impl Authority,now:impl FnOnce()->i64)->Result<()> {
+pub(crate) fn promote_safety(plan:&mut journal::Plan,a:&impl Authority,now:impl FnOnce()->i64)->Result<()> {
     let stamp=now();
     if plan.expires<=stamp {return Err(conflict());}
     if plan.destructive() {
@@ -557,15 +558,28 @@ fn promote_safety(plan:&mut journal::Plan,a:&impl Authority,now:impl FnOnce()->i
 }
 
 pub(crate) fn reconcile(backend:&Backend,c:&Connection,journal:&journal::Journal,op:&mut journal::Operation)->Result<()> {
+    let ctx=op.plan.binding.context.clone();
+    reconcile_at(backend,c,journal,op,&ctx)
+}
+pub(crate) fn reconcile_at(backend:&Backend,c:&Connection,journal:&journal::Journal,op:&mut journal::Operation,ctx:&Context)->Result<()> {
+    let is_old=same_collection(&op.plan.binding.context,ctx);
+    let is_new=op.post_context.as_ref().is_some_and(|post|same_collection(post,ctx));
+    if !is_old && !is_new {return Ok(());}
     if op.status!="prepared" {return Ok(());}
     // Historical prepared no-ops cannot prove whether final authority passed.
-    if op.plan.changes.is_empty() {return journal.status(op,"indeterminate");}
-    let revision=expected_revision(backend,c,&op.plan.binding.context)?;
+    if op.plan.changes.is_empty() {return journal.status_at(op,"indeterminate",ctx);}
+    let old=&op.plan.binding.context;
+    let (revision,old_generation,new_generation)=if let Some(post)=&op.post_context {
+        if !append::valid_context(old,post) || !append::allowed(&op.plan) || op.plan.safety.is_none() {return Err(conflict());}
+        (expected_revision(backend,c,if is_new {post}else{old})?,is_old,is_new)
+    } else {
+        (expected_revision(backend,c,old)?,true,true)
+    };
     let matches=|after| match images::check(c,&op.plan.changes,after) {Ok(())=>Ok(true),Err(e) if e.code=="conflict"=>Ok(false),Err(e)=>Err(e)};
-    let status=if revision==op.plan.post_revision && matches(true)? {"committed"}
-        else if revision==op.plan.expected_revision && matches(false)? {"not_committed"}
+    let status=if new_generation && revision==op.plan.post_revision && matches(true)? {"committed"}
+        else if old_generation && revision==op.plan.expected_revision && matches(false)? {"not_committed"}
         else {"indeterminate"};
-    journal.status(op,status)
+    journal.status_at(op,status,ctx)
 }
 
 /// Run only while retaining the account publication guard and a committed
@@ -582,7 +596,7 @@ pub(crate) fn reconcile_current(backend:&Backend,c:&Connection,journal:&journal:
     for mut op in journal.unresolved(&ctx.account)? {
         // Credential rotation changes the revision context, not the physical
         // collection. Reconcile with the ORIGINAL context inside reconcile().
-        if same_collection(&op.plan.binding.context,ctx) {reconcile(backend,c,journal,&mut op)?;}
+        reconcile_at(backend,c,journal,&mut op,ctx)?;
     }
     Ok(())
 }
@@ -643,7 +657,8 @@ struct WorkBudget<'a>(&'a mut Connection);
 impl<'a> WorkBudget<'a> {
     fn install(c:&'a mut Connection)->Result<Self> {Self::bounded(c,20_000,5)}
     fn for_action(c:&'a mut Connection,action:&str,args:&Value)->Result<Self> {
-        if matches!(action,"create_notes"|"import_notes"|"reposition_cards") || targeted::eligible(action,args) {Self::bounded(c,300_000,12)}else{Self::install(c)}
+        if matches!(action,"create_notes"|"import_notes"|"reposition_cards") || targeted::eligible(action,args)
+            || append::requested(action,args) {Self::bounded(c,300_000,12)}else{Self::install(c)}
     }
     fn bounded(c:&'a mut Connection,max_ticks:u32,seconds:u64)->Result<Self> {
         let start=std::time::Instant::now();let mut ticks=0u32;
