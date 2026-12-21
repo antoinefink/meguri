@@ -9,6 +9,16 @@ use tokio::sync::OwnedSemaphorePermit;
 struct Source {c:rusqlite::Connection,_pin:ReadPin,path:PathBuf,_root:Arc<DataRoot>}
 struct Stage {partial:bool,generation:Generation,media_usn:i32,_budget:Vec<TempReservation>,_capacity:OwnedSemaphorePermit,_root:Arc<DataRoot>}
 
+// Only the safety-preview worker uses this mapping: no live change or apply
+// intent has been attempted. Admission conflicts, busy and measured limits keep
+// their established outcomes; storage causes remain opaque.
+fn safety_preview_error(error:Error)->Error {
+    match error.code {
+        "conflict"|"busy"|"result_too_large"=>error,
+        _=>Error::new("safety_unavailable"),
+    }
+}
+
 fn operation_metadata(receipt:Value)->Result<Value> {
     // Receipt metadata has fixed-size server-owned fields. Effects may contain
     // full readback values; leave those available through get_operation only.
@@ -172,15 +182,13 @@ impl McpService {
                     return Err(Error::too_large(bytes.len() as u64,mcp::safety::MAX_COLLECTION_BYTES as u64,"bytes"));
                 }
                 let root=&stage._root;let ctx=&plan.binding.context;
-                let point=mcp::safety::capture_reserved_preview(root,&ctx.account,&ctx.publication,&bytes,stage.media_usn,&reservation)
-                    .map_err(|_|Error::new("storage_unavailable"))?;
-                let expires=mcp::safety::expires(root,&ctx.account,&point)
-                    .map_err(|_|Error::new("storage_unavailable"))?;
+                let point=mcp::safety::capture_reserved_preview(root,&ctx.account,&ctx.publication,&bytes,stage.media_usn,&reservation)?;
+                let expires=mcp::safety::expires(root,&ctx.account,&point)?;
                 plan.safety=Some(mg::journal::SafetyPoint {point_id:point,expires});
                 // Generation cleanup must finish outside final admission.
                 drop(stage);
                 Ok(plan)
-            }).await.map_err(|_|Error::new("storage_unavailable"))??;
+            }).await.map_err(|_|Error::new("safety_unavailable"))?.map_err(safety_preview_error)?;
         } else {
             tokio::task::spawn_blocking(move ||drop(stage)).await
                 .map_err(|_|Error::new("storage_unavailable"))?;
@@ -213,6 +221,20 @@ impl McpService {
 mod admission_regressions {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn safety_preview_mapping_keeps_conflicts_busy_and_limits_and_erases_storage_causes() {
+        for error in [mg::collection_revision_conflict(),mcp::busy().with_mcp_detail(Detail::PublicationGate),
+            Error::too_large(225,200,"bytes")] {
+            assert_eq!(safety_preview_error(error.clone()),error);
+        }
+        for error in [Error::new("safety_unavailable"),Error::new("safety_conflict"),
+            Error::from(rusqlite::Error::InvalidQuery),
+            Error::from(std::io::Error::other("generated private backup path"))
+                .with_mcp_detail(Detail::CollectionStorage)] {
+            assert_eq!(safety_preview_error(error),Error::new("safety_unavailable"));
+        }
+    }
 
     async fn fixture()->(tempfile::TempDir,Arc<Service>,oauth::Authority) {
         fixture_with_temp(2*1024*1024*1024).await
@@ -389,6 +411,43 @@ mod admission_regressions {
         assert_eq!(receipt["status"],"committed");assert_eq!(service.temp.used(),0);
         let c=schema::open_mcp(&path,false).unwrap();
         assert_eq!(c.query_row("SELECT tags FROM notes WHERE id=1",[],|r|r.get::<_,String>(0)).unwrap(),"");
+    }
+
+    #[tokio::test]
+    async fn safety_reservation_and_capture_failures_leave_collection_and_plan_journal_unchanged() {
+        use meguri_model::proto::{ProtoBlob,notetype::{NotetypeConfig,FieldConfig,TemplateConfig}};
+        for capture_failure in [false,true] {
+            let (_dir,service,a)=fixture_with_temp(if capture_failure {1024*1024*1024} else {256*1024*1024}).await;
+            let root=service.metadata.owner();let path=root.collection_path(a.account_id()).unwrap();
+            let c=schema::open_mcp(&path,true).unwrap();
+            c.execute("INSERT INTO notetypes VALUES(10,'Generated',0,0,?1)",[ProtoBlob::new(NotetypeConfig::default()).to_bytes().into_owned()]).unwrap();
+            c.execute("INSERT INTO fields VALUES(10,0,'Generated',?1)",[ProtoBlob::new(FieldConfig::default()).to_bytes().into_owned()]).unwrap();
+            c.execute("INSERT INTO templates VALUES(10,0,'Generated',0,0,?1)",[ProtoBlob::new(TemplateConfig::default()).to_bytes().into_owned()]).unwrap();
+            c.execute_batch("INSERT INTO notes VALUES(1,'generated-note',10,0,0,' Generated ','generated',0,0,0,''); INSERT INTO cards VALUES(1,1,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,'');").unwrap();
+            let before=mcp::tokens::shape(&mg::images::capture(&c).unwrap()).unwrap();drop(c);
+            if capture_failure {
+                let directory=root.stores(a.account_id()).unwrap().directory.join("mcp-safety");
+                std::fs::create_dir(&directory).unwrap();
+                std::fs::create_dir(directory.join("safety.sqlite")).unwrap();
+            }
+            let bridge=McpService::new(service.clone());
+            let error=bridge.management(a.clone(),"manage_tags".into(),json!({"search":{"search":"cid:1"},"mode":"remove","tags":["Generated"]})).await.unwrap_err();
+            assert_eq!(error,Error::new("safety_unavailable"));assert_eq!(service.temp.used(),0);
+            let c=schema::open_mcp(&path,false).unwrap();
+            assert_eq!(mcp::tokens::shape(&mg::images::capture(&c).unwrap()).unwrap(),before);drop(c);
+            let operations=bridge.management(a,"list_operations".into(),json!({})).await.unwrap();
+            assert_eq!(operations["operations"],json!([]));
+            let journal=rusqlite::Connection::open(root.state().join("mcp-operations.sqlite")).unwrap();
+            assert_eq!(journal.query_row("SELECT count(*) FROM mcp_plans",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        }
+    }
+
+    #[tokio::test]
+    async fn safety_expiry_lookup_failure_uses_the_preview_error_mapping() {
+        let (_dir,service,a)=fixture().await;let root=service.metadata.owner();
+        let error=mcp::safety::expires(&root,a.account_id(),"generated-missing-point").unwrap_err();
+        assert_eq!(safety_preview_error(error),Error::new("safety_unavailable"));
+        assert_eq!(service.temp.used(),0);
     }
 
 }

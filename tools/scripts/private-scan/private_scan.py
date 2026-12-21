@@ -835,6 +835,8 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
+    "server/src/collection/mcp/management/summary.rs":
+        "f813bc6f0b384cb41eb149518297b683098ddf5dfcbad4cf20ad16eedc89eccb",
     "docs/process/review-log/2026-12/21/mcp-import.md":
         "0e00a66f191650cca74022738ceeac29c1169acc290c2382e885cadb2d3a9f26",
     "server/src/limits.rs":
@@ -870,7 +872,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/card_search/advanced.rs":
         "e09878c3262d04736a5654fade41514888b2d839d06335d9a3a06a6de0006563",
     "server/src/collection/mcp/management/selection.rs":
-        "667b0c763c30652abb086a2074f6364bfef021f0960f8799f071a3923f9f4b5b",
+        "83f82d6c110140837c47678a8271def86e761410466362eb85d6d97d88002e7c",
     "server/src/collection/mcp/management/targeted.rs":
         "e5290c8e77a65ff12facdeaec1b829bf8eb9042617302bb428b1f97645fb67b6",
     "server/src/collection/mcp/management/targeted_regressions.rs":
@@ -1317,7 +1319,7 @@ PUBLIC_ARTIFACTS = {
     'server/tests/mcp_oauth.rs':
         'ac82a0e80b0802febde01af59bb0452197a32496af33530bc2d9aea9a16f46d0',
     'server/src/mcp_service/transport.rs':
-        'f09128dd3c3f97cdbd1e7b8e4069673cb286d2b565502428578b1151027a588f',
+        'f7d33f43165b29662bcca1da2995165528ae13e705b46ea921e486cddceab51c',
     # Complete-content PUBLIC review: mcp-search-candidates, 2026-11-22.
     'server/src/collection/mcp/search_cache.rs':
         'f0f5d92a2f3d79056c19d1d4953d2d9376c4633f3ab198380db38c5ba48d82be',
@@ -1693,13 +1695,13 @@ PUBLIC_ARTIFACTS = {
     "server/web/tests/browser/mcp-apps.spec.ts":
         "1f129420b3144cbcad3253b1291e67ac8566f2a3f83d40bd4fe1cb50184df9eb",
     "server/src/collection/mcp/batch.rs":
-        "65ad40ad56bb10d1376d552b7b78a9f4e96b6788dea8f4a60781a634bac21504",
+        "9c778e220f97bb18a1566adaa73fbbe2c22a47c9de004c86f1cd5d9031b0be12",
     "server/src/collection/mcp/organization/tests.rs":
         "e998578f04cda9dfdc811f52a92772c2ad87c1714fce4071f430e45abc37e946",
     "server/src/collection/mcp/authoring/syntax.rs":
         "dde43d0bbbed281cb2025553f1b65971e42bf57d3804046d9f2699fd2b52e95e",
     "server/src/collection/mcp/management.rs":
-        "f7f05ea16de37bd1db9bb533beb4c340cd0f3a0260a2b333511cebe2c121b6a1",
+        "3cc860355f45114836db7329c02b1025d3ff78989b80c4bfc0d765c2c0ae5d8b",
     "server/src/collection/mcp/management/images.rs":
         "8fa6c6d2b449d9dc44a1653fe42f20febc258b87d718c377f6aac43a5c0eb5e6",
     "server/src/collection/mcp/management/journal.rs":
@@ -1717,9 +1719,9 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/integrity.rs":
         "59f2371f61bf7601545551b862ae1ce54907489a2b1813a6f72deec4de84fcb9",
     "server/src/mcp_service/management.rs":
-        "8ddcd33a08c93adc08f40a7f7ade2e5a58079f0587d0cf537e5caaa091639bda",
+        "54dc5b9356cad1a3d84c8e18e7119b8a1614b22fede4057ae3fc9bb9c66a3083",
     "server/src/collection/mcp/manual.rs":
-        "9f3d67f2aef86c6a6b5117ff7eea60cab019d73d2930874204a550eec6cf03f4",
+        "e1c5efc3f523d6e9eaa10bdec960e7c3a431545d37fde8b43d7bddc695f9e135",
     "server/src/collection/mcp/safety/tests.rs":
         "8ca0af4c9ba030e15ffda9cf33525fd1b0dbcfc3ad354b21f1827582cfa12022",
     "server/src/collection/mcp/safety/recovery.rs":

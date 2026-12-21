@@ -83,6 +83,8 @@ fn failure(error: Error) -> ToolFailure {
         "result_too_large" => ToolFailure::ResultTooLarge,
         "busy" => ToolFailure::Busy,
         #[cfg(meguri_native_server)]
+        "safety_unavailable" => ToolFailure::SafetyUnavailable,
+        #[cfg(meguri_native_server)]
         "upload_capacity" => ToolFailure::UploadCapacity,
         "attachment_invalid" => ToolFailure::AttachmentInvalid,
         "attachment_unavailable" => ToolFailure::AttachmentUnavailable,
@@ -239,6 +241,18 @@ mod tests {
         for code in ["storage_unavailable", "provision_unavailable", "media_integrity", "generated_unknown_fault"] {
             assert!(matches!(failure(Error::new(code)),ToolFailure::Internal));
         }
+    }
+    #[test]
+    #[cfg(meguri_native_server)]
+    fn safety_preview_failure_is_distinct_from_opaque_and_uncertain_errors() {
+        assert_eq!(failure(Error::new("safety_unavailable")),ToolFailure::SafetyUnavailable);
+        for error in [Error::from(rusqlite::Error::InvalidQuery),
+            Error::from(std::io::Error::other("generated private backup path")),
+            mcp::management::uncertain_error(mcp::busy())] {
+            assert_eq!(failure(error),ToolFailure::Internal);
+        }
+        assert_eq!(failure(Error::new("conflict")),ToolFailure::Conflict);
+        assert_eq!(failure(mcp::busy()),ToolFailure::Busy);
     }
     #[test]
     fn diagnostic_phases_preserve_generic_errors_and_observed_details() {

@@ -3,6 +3,7 @@
 //! The caller owns the transaction, live authority and whole-plan revision.
 //! Raw JSON must pass the framework's duplicate-member check before Value.
 use super::{Backend, Context, WriteRuntime, input, invalid, sql_error, too_large, unsupported, write};
+use super::management::summary;
 use crate::{Error, Result};
 use meguri_model::{card_data::CardData, proto::deck::DeckKind};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -12,6 +13,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_CARDS: usize = 100;
+const MAX_REPOSITION_CARDS: usize = 1000;
 const MAX_DATA_BYTES: usize = 256 * 1024;
 const CARD_COLUMNS: &str = "id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data";
 
@@ -22,6 +24,8 @@ struct Reposition {
     start: u32,
     #[serde(default = "one")]
     step: u32,
+    #[serde(default)]
+    readback: summary::Readback,
 }
 fn one() -> u32 { 1 }
 
@@ -47,11 +51,13 @@ struct SetDue {
 pub(super) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
     let ids = json!({"type":"array","maxItems":MAX_CARDS,"uniqueItems":true,
         "items":{"type":"string","pattern":"^[0-9]{1,19}$","maxLength":19}});
+    let mut reposition_ids=ids.clone();
+    reposition_ids["maxItems"]=json!(MAX_REPOSITION_CARDS);
     vec![
-        ("reposition_cards", "Preview new-card positions in explicit card order (maximum 100). Only normal-deck new cards; start and step are unsigned 32-bit integers. No randomization, shifting of other cards, sibling expansion or remembered options. Unselected cards keep their positions. Reports old/new positions, unchanged targets, zero displaced cards and exact readback. Limits: 128 KiB card data per row, 256 KiB aggregate card data, 2 MiB dependencies, 512 KiB result. Apply through apply_changes.",
+        ("reposition_cards", "Preview new-card positions in explicit card order (maximum 1000). Only normal-deck new cards; start and step are unsigned 32-bit integers. No randomization, shifting of other cards, sibling expansion or remembered options. Unselected cards keep their positions. Full readback is unchanged up to 100 cards; optional readback:summary (automatic above 100) reports exact counts, bounded ID samples, start, step and last position with ordered replay evidence. The frozen plan automatically carries summary through apply_changes, receipts and retries. Limits: 128 KiB card data per row, 256 KiB aggregate card data, 2 MiB dependencies, 512 KiB result. Apply through apply_changes.",
             json!({"type":"object","additionalProperties":false,"required":["card_ids","start"],
-                "properties":{"card_ids":ids.clone(),"start":{"type":"integer","minimum":0,"maximum":u32::MAX},
-                    "step":{"type":"integer","minimum":1,"maximum":u32::MAX,"default":1}}})),
+                "properties":{"card_ids":reposition_ids,"start":{"type":"integer","minimum":0,"maximum":u32::MAX},
+                    "step":{"type":"integer","minimum":1,"maximum":u32::MAX,"default":1},"readback":summary::schema()}})),
         ("set_due_date", "Preview Set Due Date with FSRS rules, manual history rows and removal from filtered decks (maximum 100). days accepts N, N-M and an optional !, with unsigned 32-bit bounds; ranges are drawn independently in ascending card ID order. Scheduler day uses valid synced localOffset (minutes west), fixed for local rollover, or UTC when absent/invalid; creationOffset only supplies the creation date. Results disclose basis, offset and UTC boundary; no DST/travel prediction or timing-key writes. Optional context remembers the exact text. Missing targets reject the batch. Limits: 128 KiB card data per row, 256 KiB aggregate card data, 2 MiB dependencies, 512 KiB result. Apply through apply_changes.",
             json!({"type":"object","additionalProperties":false,"required":["card_ids","days"],
                 "properties":{"card_ids":ids,"days":{"type":"string","minLength":1,"maxLength":128,
@@ -65,7 +71,10 @@ fn typed<T: DeserializeOwned>(args: &Value) -> Result<T> {
     serde_json::from_value(args.clone()).map_err(|_| invalid())
 }
 fn ids(values: &[String]) -> Result<Vec<i64>> {
-    if values.len() > MAX_CARDS { return Err(invalid()); }
+    bounded_ids(values,MAX_CARDS)
+}
+fn bounded_ids(values: &[String], max: usize) -> Result<Vec<i64>> {
+    if values.len() > max { return Err(invalid()); }
     let mut seen = BTreeSet::new();
     values.iter().map(|value| {
         let id = input::id(value)?;
@@ -225,7 +234,8 @@ fn base_result(backend: &Backend, c: &Connection, ctx: &Context, cards: &[Card],
 
 fn reposition(backend: &Backend, c: &Connection, ctx: &Context, args: Reposition,
     runtime: &impl WriteRuntime) -> Result<Value> {
-    let targets = ids(&args.card_ids)?;
+    let targets = bounded_ids(&args.card_ids,MAX_REPOSITION_CARDS)?;
+    let compact=args.readback==summary::Readback::Summary || targets.len()>MAX_CARDS;
     if args.step == 0 { return Err(invalid()); }
     let cards = load(c, &targets)?;
     let mut positions = Vec::with_capacity(cards.len());
@@ -247,11 +257,25 @@ fn reposition(backend: &Backend, c: &Connection, ctx: &Context, args: Reposition
             if card.due as u32 == *position { continue; }
             c.execute("UPDATE cards SET due=?1,mod=?2,usn=?3 WHERE id=?4",
                 params![*position as i32, now.div_euclid(1000), stamps.usn, card.id]).map_err(sql_error)?;
-            changes.push(json!({"card_id":card.id.to_string(),"old_position":card.due as u32,"position":position}));
+            if !compact { changes.push(json!({"card_id":card.id.to_string(),"old_position":card.due as u32,"position":position})); }
         }
         stamps.save(c)?;
     }
-    base_result(backend, c, ctx, &cards, changed, cards.len()-changed, &[], 0, changes)
+    if !compact { return base_result(backend, c, ctx, &cards, changed, cards.len()-changed, &[], 0, changes); }
+    let mut evidence=summary::Evidence::default();
+    let mut notes=BTreeSet::new();
+    let mut note_sample=Vec::new();
+    for card in &cards {
+        // Include unchanged targets too: a non-sampled no-op card can change
+        // without appearing in the mutation images or collection revision.
+        evidence.push("card",&(card.due as u32,readback(backend,c,ctx,card.id)?))?;
+        if notes.insert(card.note) && note_sample.len()<summary::SAMPLE_IDS { note_sample.push(card.note.to_string()); }
+    }
+    Ok(json!({"changed":changed,"unchanged":cards.len()-changed,
+        "affected":{"card_ids_sample":cards.iter().take(summary::SAMPLE_IDS).map(|card|card.id.to_string()).collect::<Vec<_>>(),"note_ids_sample":note_sample},
+        "counts":{"target_cards":cards.len(),"target_notes":notes.len(),"changed_cards":changed,"unchanged_cards":cards.len()-changed,
+            "review_log_rows":0,"config_rows":0,"displaced_cards":0,"deleted_cards":0,"deleted_notes":0,"deleted_review_logs":0},
+        "losses":[],"readback":{"mode":"summary","digest":evidence.digest()?,"start":args.start,"step":args.step,"last_position":positions.last()}}))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -497,6 +521,8 @@ mod tests {
             ("reposition_cards",json!({"card_ids":["1"],"start":1,"step":null}),"invalid_input"),
             ("reposition_cards",json!({"card_ids":["1"],"start":1,"step":0}),"invalid_input"),
             ("reposition_cards",json!({"card_ids":["1"],"start":1,"shift":true}),"invalid_input"),
+            ("reposition_cards",json!({"card_ids":["1"],"start":1,"readback":null}),"invalid_input"),
+            ("reposition_cards",json!({"card_ids":["1"],"start":1,"readback":"full"}),"invalid_input"),
         ] {
             assert_eq!(run(&mut c,name,args,&Runtime::new()).unwrap_err().code,code);
             assert_eq!(snapshot(&c),before);
