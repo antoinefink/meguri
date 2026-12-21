@@ -1,11 +1,161 @@
 import CardRendering
-import CoreBridge
+@testable import CoreBridge
 import Foundation
 import Testing
 @testable import AppModel
 
 @MainActor
 @Suite struct ReviewMediaBindingTests {
+    @Test(arguments: [true, false], [true, false])
+    func exclusiveJournalRefusalWaitsForReadyOrAvailableWithoutLosingArrivals(
+        opportunityBeforeRefusal: Bool, available: Bool
+    ) async throws {
+        let binding = try Binding()
+        binding.owner.receiveLifecycle(.ready(generation: 0))
+        await binding.start()
+        let resolver = try #require(await binding.owner.mediaResolverForReview())
+        try Data("synthetic media".utf8).write(to: binding.root.appending(path: "First.PNG"))
+        let gate = Gate(), snapshot = binding.snapshot(["First.PNG", "second.css"])
+        var reads = 0
+        binding.owner.loadMediaIndex = {
+            reads += 1
+            if reads == 1 {
+                await gate.wait()
+                throw BridgeError.unavailable(reason: "one-way sync is running")
+            }
+            return snapshot
+        }
+        // A whole-collection commit starts the real owner's journal refresh.
+        binding.owner.receive(CoreEvent(seq: 1, generation: 0, kind: .changes(Self.wholeCollectionChange)))
+        let refreshing = Task { await binding.owner.mediaResolverForReview() }
+        await gate.requested()
+        binding.owner.scheduleMediaRefresh(names: ["second.css"], generation: 0)
+        if !available {
+            binding.owner.receiveLifecycle(.exclusiveBusy(op: .oneWaySync, phase: .working, cancellable: true))
+        }
+        func opportunity(_ seq: UInt64) {
+            binding.owner.receive(CoreEvent(seq: seq, generation: 0,
+                kind: available ? .available : .lifecycle(.ready(generation: 0))))
+        }
+        if opportunityBeforeRefusal { opportunity(2) }
+        gate.release()
+        #expect(await refreshing.value === resolver)
+        #expect(binding.owner.error == nil)
+        if !opportunityBeforeRefusal {
+            #expect(reads == 1)
+            // Neither another commit nor asking for the resolver retries a refusal.
+            binding.owner.scheduleMediaRefresh(names: ["First.PNG"], generation: 0)
+            #expect(await binding.owner.mediaResolverForReview() === resolver)
+            #expect(reads == 1)
+            // Another generation's opportunity does not resume this refresh.
+            binding.owner.receive(CoreEvent(seq: 2, generation: 99, kind: .available))
+            #expect(reads == 1)
+            opportunity(3)
+            #expect(await binding.owner.mediaResolverForReview() === resolver)
+        }
+        await binding.review.model.settled()
+        #expect(reads == 2)
+        #expect(binding.owner.error == nil)
+        // The resolver's index changed and all names survived the deferred read.
+        let file = try await resolver.openURLPath("/first.png")
+        #expect(try await file.read(offset: 0, count: 32) == Data("synthetic media".utf8))
+        await file.close()
+        #expect(binding.review.surface.arrivals == [["First.PNG", "second.css"]])
+        opportunity(4)
+        #expect(reads == 2)
+        #expect(await binding.review.model.end())
+    }
+
+    @Test func aChangeReceivedDuringExclusiveWorkWaitsForReadyWithoutARefusedRead() async throws {
+        let binding = try Binding()
+        binding.owner.receiveLifecycle(.ready(generation: 0))
+        let resolver = try #require(await binding.owner.mediaResolverForReview())
+        var reads = 0
+        let snapshot = binding.snapshot(["First.PNG"])
+        binding.owner.loadMediaIndex = { reads += 1; return snapshot }
+        binding.owner.receiveLifecycle(.exclusiveBusy(op: .oneWaySync, phase: .working, cancellable: true))
+        binding.owner.receive(CoreEvent(seq: 1, generation: 0, kind: .changes(Self.wholeCollectionChange)))
+        #expect(await binding.owner.mediaResolverForReview() === resolver)
+        #expect(reads == 0)
+        binding.owner.receiveLifecycle(.ready(generation: 0))
+        #expect(await binding.owner.mediaResolverForReview() === resolver)
+        #expect(reads == 1 && binding.owner.error == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func exclusiveLifecycleStopsFurtherReadsEvenWhenAnInFlightRevisionChanges(refused: Bool) async throws {
+        let binding = try Binding()
+        binding.owner.receiveLifecycle(.ready(generation: 0))
+        let resolver = try #require(await binding.owner.mediaResolverForReview())
+        let gate = Gate(), snapshot = binding.snapshot(["First.PNG", "second.css"])
+        var reads = 0
+        binding.owner.loadMediaIndex = {
+            reads += 1
+            if reads == 1 {
+                await gate.wait()
+                if refused { throw BridgeError.busy(runningOperation: "synthetic operation") }
+            }
+            return snapshot
+        }
+        binding.owner.scheduleMediaRefresh(names: ["First.PNG"], generation: 0)
+        let refreshing = Task { await binding.owner.mediaResolverForReview() }
+        await gate.requested()
+        binding.owner.receiveLifecycle(.exclusiveBusy(op: .oneWaySync, phase: .working, cancellable: true))
+        binding.owner.scheduleMediaRefresh(names: ["second.css"], generation: 0)
+        gate.release()
+        #expect(await refreshing.value === resolver)
+        #expect(await binding.owner.mediaResolverForReview() === resolver)
+        #expect(reads == 1 && binding.owner.error == nil)
+        binding.owner.receiveLifecycle(.ready(generation: 0))
+        #expect(await binding.owner.mediaResolverForReview() === resolver)
+        #expect(reads == 2 && binding.owner.error == nil)
+    }
+
+    @Test func readyDuringOpeningDoesNotLeaveTheJournalDeferred() async throws {
+        let binding = try Binding()
+        binding.owner.receiveLifecycle(.ready(generation: 0))
+        let resolver = try #require(await binding.owner.mediaResolverForReview())
+        var reads = 0
+        let snapshot = binding.snapshot(["First.PNG"])
+        binding.owner.loadMediaIndex = {
+            reads += 1
+            if reads == 1 { throw BridgeError.unavailable(reason: "one-way sync is running") }
+            return snapshot
+        }
+        #expect(await binding.owner.mediaResolverForReview() === resolver)
+        #expect(reads == 1 && binding.owner.error == nil)
+        try binding.owner.beginEntryActivation()
+        binding.owner.receiveLifecycle(.ready(generation: 0))
+        // The retained-host completion uses this same refresh path while opening.
+        #expect(await binding.owner.mediaResolverForReview() === resolver)
+        #expect(reads == 2 && binding.owner.error == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func deferredJournalReadStillReportsAGenuineFailureOnTheNextOpportunity(busy: Bool) async throws {
+        let binding = try Binding()
+        binding.owner.receiveLifecycle(.ready(generation: 0))
+        let resolver = try #require(await binding.owner.mediaResolverForReview())
+        var reads = 0
+        binding.owner.loadMediaIndex = {
+            reads += 1
+            if reads == 1 { throw BridgeError.unavailable(reason: "one-way sync is running") }
+            if busy { throw BridgeError.busy(runningOperation: "synthetic damaged journal") }
+            throw BridgeError.unavailable(reason: "synthetic damaged journal")
+        }
+        #expect(await binding.owner.mediaResolverForReview() === resolver)
+        #expect(binding.owner.error == nil && reads == 1)
+        binding.owner.receive(CoreEvent(seq: 1, generation: 0, kind: .available))
+        #expect(await binding.owner.mediaResolverForReview() == nil)
+        #expect(reads == 2 && binding.owner.error?.contains("synthetic damaged journal") == true)
+    }
+
+    private static var wholeCollectionChange: ChangeSet {
+        ChangeSet(wholeCollection: true, source: .userUndoable, cards: [], notes: [], notetypes: [], decks: [],
+            deckConfigs: [], configKeys: [], tags: [], revlogAdded: [], revlogRemoved: [], mediaAdded: ["First.PNG"], mediaRemoved: [],
+            skippedIncomingCards: [], skippedIncomingNotes: [], skippedIncomingDecks: [], collectionRow: true)
+    }
+
     @Test func journalArrivalUpdatesResolverAndFailedOrStaleBindingClosesIt() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -211,7 +361,8 @@ import Testing
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             var configuration = LaunchConfiguration()
             configuration.collectionLocation = CollectionLocation(directory: directory)
-            owner = ReviewCollection(configuration: configuration, navigation: AppNavigation())
+            owner = ReviewCollection(configuration: configuration, navigation: AppNavigation(), maintenanceService: BackupServiceProbe())
+            owner.loadDeckTree = { CountedDeckTree(generation: 0, nextChangeAt: Int64.max, nodes: []) }
             let root = root
             owner.loadMediaIndex = { MediaNameSnapshot(generation: 0, root: root, names: []) }
         }
