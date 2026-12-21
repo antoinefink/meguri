@@ -429,9 +429,12 @@ fn oversized_collection_media_manifest_and_full_storage_refuse_closed() {
     let mut c = crate::storage::open(root.database(),false).unwrap();
     let tx = c.transaction().unwrap();
     let blob = format!("blob-{}",crypto::random_token().unwrap());
-    tx.execute("INSERT INTO media_blobs(account_id,blob,size,sha1,sha256) VALUES(?1,?2,?3,?4,?5)",params![f.account,blob,sql_integer(MAX_MEDIA_BYTES+1).unwrap(),"0".repeat(40),vec![0u8;32]]).unwrap();
-    tx.execute("INSERT INTO media_names VALUES(?1,'oversized.bin',1,?2)",params![f.account,blob]).unwrap();
-    tx.execute("UPDATE accounts SET media_usn=1 WHERE id=?1",[&f.account]).unwrap();
+    tx.execute("INSERT INTO media_blobs(account_id,blob,size,sha1,sha256) VALUES(?1,?2,?3,?4,?5)",params![f.account,blob,sql_integer(MAX_FILE_BYTES).unwrap(),"0".repeat(40),vec![0u8;32]]).unwrap();
+    let aliases = MAX_MEDIA_BYTES/MAX_FILE_BYTES+1;
+    for n in 1..=aliases {
+        tx.execute("INSERT INTO media_names VALUES(?1,?2,?3,?4)",params![f.account,format!("oversized-{n}.bin"),sql_integer(n).unwrap(),blob]).unwrap();
+    }
+    tx.execute("UPDATE accounts SET media_usn=?2 WHERE id=?1",params![f.account,sql_integer(aliases).unwrap()]).unwrap();
     tx.commit().unwrap();
     assert!(capture(&root,&f.account,&publication(&root,&f.account),&recovery::snapshot_current(&root,&f.account).unwrap()).is_err());
     c.execute("DELETE FROM media_names WHERE account_id=?1",[&f.account]).unwrap();
@@ -825,7 +828,7 @@ fn expired_restore_deadline_cannot_close_admission_or_replace_publication() {
     mark(&root,&f.account,456);
     let current = generation(&root,&f.account).unwrap();
     let before = state(&crate::storage::inspect(root.database()).unwrap(),&f.account,false).unwrap();
-    let expired = Instant::now()-Duration::from_secs(MAX_WORK_SECONDS+1);
+    let expired = Instant::now()-Duration::from_secs(MAX_RECOVERY_SECONDS+1);
     assert_eq!(recovery::restore_started(&root,&f.account,&point,&current,expired).unwrap_err().code,"safety_unavailable");
     assert!(admission(&root));
     assert_eq!(generation(&root,&f.account).unwrap(),current);
@@ -848,7 +851,7 @@ fn expired_resumption_cannot_commit_a_replacement_recovery_intent() {
     let root = f.root();
     let pending: Vec<u8> = crate::storage::inspect(root.database()).unwrap()
         .query_row("SELECT intent FROM mcp_safety_recovery",[],|r|r.get(0)).unwrap();
-    let expired = Instant::now()-Duration::from_secs(MAX_WORK_SECONDS+1);
+    let expired = Instant::now()-Duration::from_secs(MAX_RECOVERY_SECONDS+1);
     assert_eq!(recovery::restore_started(&root,&f.account,&point,&current,expired).unwrap_err().code,"safety_unavailable");
     assert!(!admission(&root));
     assert_eq!(generation(&root,&f.account).unwrap(),current);
@@ -972,4 +975,274 @@ fn full_preview_reservation_preserves_the_large_database_bound() {
     let occupied=budget.reserve(2*1024*1024*1024-1024).unwrap();
     assert!(reserve_preview(&budget,4096).is_err());
     assert_eq!(budget.used(),2*1024*1024*1024-1024);drop(occupied);
+}
+
+// A generated alias set crosses the original name cap without allocating a
+// large fixture or depending on any real account contents.
+fn referenced_fixture(root: &DataRoot, account: &str) -> String {
+    add_media(root,account,"original.bin",b"generated reference-backed immutable bytes");
+    let mut c = crate::storage::open(root.database(),false).unwrap();
+    let content = index::state(&c,account,"original.bin").unwrap().unwrap().content.unwrap();
+    let changes = (0..INLINE_MEDIA_NAMES).map(|n|(format!("alias-{n:04}.bin"),Some(content.clone()))).collect::<Vec<_>>();
+    let tx = c.transaction().unwrap();
+    index::apply(&tx,account,&changes,&vec![true;changes.len()]).unwrap();
+    index::apply(&tx,account,&[("saved-tombstone.bin".into(),None)],&[true]).unwrap();
+    tx.commit().unwrap();
+    content.blob
+}
+
+#[test]
+fn large_points_pin_original_blobs_reuse_exact_previews_and_restore_after_replacement() {
+    let f = Fixture::new(); let root = f.root();
+    let original = referenced_fixture(&root,&f.account);
+    mark(&root,&f.account,123);
+    let bytes = recovery::snapshot_current(&root,&f.account).unwrap();
+    let live = publication(&root,&f.account);
+    let point = capture_for_preview(&root,&f.account,&live,&bytes).unwrap();
+    assert_eq!(capture_for_preview(&root,&f.account,&live,&bytes).unwrap(),point);
+    verify(&root,&f.account,&live,&point).unwrap();
+    retain_for_apply(&root,&f.account,&live,&point).unwrap();
+    let db = database(&root,&f.account,false).unwrap();
+    let retained = load(&db,&f.account,&point,false).unwrap();
+    assert!(retained.manifest.referenced && retained.media.is_empty());
+    assert_eq!(retained.manifest.media.len(),INLINE_MEDIA_NAMES+2);
+    assert!(media_pinned(&root,&f.account).unwrap());
+    assert!(!media_pinned(&root,&f.sibling).unwrap());
+    assert_eq!(db.query_row("SELECT count(*) FROM media",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(db.query_row("SELECT size FROM points WHERE id=?1",[&point],|r|r.get::<_,i64>(0)).unwrap() as usize,
+        bytes.len()+serde_json::to_vec(&retained.manifest).unwrap().len());
+    drop(db);
+    mark(&root,&f.account,456);
+    add_media(&root,&f.account,"original.bin",b"generated replacement reference bytes");
+    let current = generation(&root,&f.account).unwrap();
+    operator(root,f.account.clone(),PASSWORD.into(),f.request(&point,&current)).unwrap();
+    let root = f.root();
+    assert_eq!(marker(&root,&f.account),123);
+    let c = crate::storage::inspect(root.database()).unwrap();
+    assert_eq!(index::state(&c,&f.account,"original.bin").unwrap().unwrap().content.unwrap().blob,original);
+    assert!(index::state(&c,&f.account,"saved-tombstone.bin").unwrap().unwrap().content.is_none());
+    assert_eq!(c.query_row("SELECT count(*) FROM backup_points",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    let db = database(&root,&f.account,false).unwrap();
+    let rollback: String = db.query_row("SELECT id FROM points WHERE id<>?1",[&point],|r|r.get(0)).unwrap();
+    assert!(load(&db,&f.account,&rollback,false).unwrap().manifest.referenced);
+    drop(c); drop(db);
+    let current = generation(&root,&f.account).unwrap();
+    operator(root,f.account.clone(),PASSWORD.into(),f.request(&rollback,&current)).unwrap();
+    assert_eq!(marker(&f.root(),&f.account),456);
+}
+
+#[test]
+fn reference_points_reject_owned_byte_corruption_and_missing_or_changed_index_metadata() {
+    for damage in ["bytes","index","pin"] {
+        let f = Fixture::new(); let root = f.root();
+        let blob = referenced_fixture(&root,&f.account);
+        let point = capture_current(&root,&f.account);
+        match damage {
+            "bytes" => {
+                let mut file = at::open(&root.media_directory(&f.account).unwrap(),&blob,false,false).unwrap();
+                file.write_all(b"damaged").unwrap(); file.sync_all().unwrap();
+            },
+            "index" => { crate::storage::open(root.database(),false).unwrap()
+                .execute("UPDATE media_blobs SET sha256=zeroblob(32) WHERE account_id=?1 AND blob=?2",params![f.account,blob]).unwrap(); },
+            "pin" => { database(&root,&f.account,false).unwrap()
+                .execute("DELETE FROM referenced_points WHERE point=?1",[&point]).unwrap(); },
+            _ => unreachable!(),
+        }
+        if damage == "pin" {
+            let live = publication(&root,&f.account);
+            let db = database(&root,&f.account,false).unwrap();
+            let expiry = expires(&root,&f.account,&point).unwrap();
+            assert!(verify(&root,&f.account,&live,&point).is_err());
+            assert!(retain_for_apply(&root,&f.account,&live,&point).is_err());
+            assert_eq!(expires(&root,&f.account,&point).unwrap(),expiry);
+            assert_eq!(db.query_row("SELECT count(*) FROM referenced_points",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        }
+        let current = generation(&root,&f.account).unwrap();
+        assert!(operator(root,f.account.clone(),PASSWORD.into(),f.request(&point,&current)).is_err(),"{damage}");
+        let root = f.root();
+        assert!(admission(&root));
+        assert_eq!(generation(&root,&f.account).unwrap(),current);
+    }
+}
+
+#[test]
+fn reference_pin_migration_is_additive_and_cascades_only_with_its_point() {
+    let f = Fixture::new(); let root = f.root();
+    let inline = capture_current(&root,&f.account);
+    let db = database(&root,&f.account,false).unwrap();
+    assert_eq!(db.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0)).unwrap(),1);
+    assert!(!has_reference_points(&db).unwrap());
+    // An actual legacy manifest lacks the mode member entirely.
+    let encoded: Vec<u8> = db.query_row("SELECT manifest FROM points WHERE id=?1",[&inline],|r|r.get(0)).unwrap();
+    let mut legacy: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+    legacy.as_object_mut().unwrap().remove("referenced");
+    let encoded = serde_json::to_vec(&legacy).unwrap();
+    db.execute("UPDATE points SET manifest=?2,digest=?3 WHERE id=?1",params![inline,encoded,hash(&encoded)]).unwrap();
+    drop(db);
+    verify(&root,&f.account,&publication(&root,&f.account),&inline).unwrap();
+    retain_for_apply(&root,&f.account,&publication(&root,&f.account),&inline).unwrap();
+    assert!(!media_pinned(&root,&f.account).unwrap());
+    assert!(!load(&database_mode(&root,&f.account,false,true).unwrap(),&f.account,&inline,false).unwrap().manifest.referenced);
+    referenced_fixture(&root,&f.account);
+    let referenced = capture_current(&root,&f.account);
+    let db = database(&root,&f.account,false).unwrap();
+    assert_eq!(db.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0)).unwrap(),2);
+    assert!(!load(&db,&f.account,&inline,false).unwrap().manifest.referenced);
+    assert!(media_pinned(&root,&f.account).unwrap());
+    db.execute("DELETE FROM points WHERE id=?1",[&inline]).unwrap();
+    assert!(media_pinned(&root,&f.account).unwrap());
+    db.execute("DELETE FROM points WHERE id=?1",[&referenced]).unwrap();
+    assert!(!media_pinned(&root,&f.account).unwrap());
+    db.execute_batch("DROP TABLE referenced_points").unwrap();
+    assert!(media_pinned(&root,&f.account).is_err());
+}
+
+#[test]
+fn referenced_points_preserve_indexed_retired_media_in_startup_and_online_gc_but_not_stages() {
+    let f = Fixture::new(); let root = f.root();
+    let blob = referenced_fixture(&root,&f.account);
+    let point = capture_current(&root,&f.account);
+    add_media(&root,&f.sibling,"retired.bin",b"generated unrelated reclaimable bytes");
+    let mut c = crate::storage::open(root.database(),false).unwrap();
+    let sibling_blob = index::state(&c,&f.sibling,"retired.bin").unwrap().unwrap().content.unwrap().blob;
+    let tx = c.transaction().unwrap();
+    let names = {
+        let mut q = tx.prepare("SELECT name FROM media_names WHERE account_id=?1").unwrap();
+        let names = q.query_map([&f.account],|r|r.get::<_,String>(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        names
+    };
+    let changes = names.into_iter().map(|name|(name,None)).collect::<Vec<_>>();
+    index::apply(&tx,&f.account,&changes,&vec![true;changes.len()]).unwrap();
+    index::apply(&tx,&f.sibling,&[("retired.bin".into(),None)],&[true]).unwrap();
+    tx.execute("UPDATE media_blobs SET retired_at=0",[]).unwrap();
+    tx.commit().unwrap(); drop(c);
+    let stage = format!("stage-{}",crypto::random_token().unwrap());
+    at::open(&root.media_directory(&f.account).unwrap(),&stage,false,true).unwrap();
+    crate::media::recovery::startup(&root).unwrap();
+    assert!(root.media_blob(&f.account,&blob).is_ok());
+    assert!(at::optional_file(&root.media_directory(&f.account).unwrap(),&stage).unwrap().is_none());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let service = Service::open(root,config()).await.unwrap();
+        for _ in 0..8 { service.sweep_media(now()+31*86400).await.unwrap(); }
+    });
+    let root = f.root();
+    assert!(root.media_blob(&f.account,&blob).is_ok());
+    assert!(root.media_blob(&f.sibling,&sibling_blob).is_err());
+    let db = database(&root,&f.account,false).unwrap();
+    db.execute("DELETE FROM points WHERE id=?1",[&point]).unwrap(); drop(db);
+    runtime.block_on(async {
+        let service = Service::open(root,config()).await.unwrap();
+        for _ in 0..8 { service.sweep_media(now()+31*86400).await.unwrap(); }
+    });
+    assert!(f.root().media_blob(&f.account,&blob).is_err());
+}
+
+#[test]
+fn unreadable_pin_state_defers_indexed_gc_without_blocking_startup_or_stage_cleanup() {
+    for damaged in ["uninitialized","locked","hot_journal"] {
+        let f = Fixture::new(); let root = f.root();
+        add_media(&root,&f.account,"retired.bin",b"generated conservatively retained media");
+        add_media(&root,&f.sibling,"retired.bin",b"generated unrelated reclaimable media");
+        let mut metadata = crate::storage::open(root.database(),false).unwrap();
+        let blob = index::state(&metadata,&f.account,"retired.bin").unwrap().unwrap().content.unwrap().blob;
+        let sibling_blob = index::state(&metadata,&f.sibling,"retired.bin").unwrap().unwrap().content.unwrap().blob;
+        let tx = metadata.transaction().unwrap();
+        for account in [&f.account,&f.sibling] {
+            index::apply(&tx,account,&[("retired.bin".into(),None)],&[true]).unwrap();
+        }
+        tx.execute("UPDATE media_blobs SET retired_at=0",[]).unwrap();tx.commit().unwrap();drop(metadata);
+        let directory = root.bound_dir(&relative(&f.account).join("mcp-safety"),true).unwrap();
+        let path = root.stores(&f.account).unwrap().directory.join("mcp-safety/safety.sqlite");
+        let locked = match damaged {
+            "uninitialized" => { at::open(&directory,"safety.sqlite",false,true).unwrap().sync_all().unwrap(); None },
+            "locked" => {
+                let db = database(&root,&f.account,true).unwrap();
+                db.execute_batch("BEGIN EXCLUSIVE").unwrap();Some(db)
+            },
+            "hot_journal" => {
+                let db = database(&root,&f.account,true).unwrap();
+                // Force real DELETE-journal spill, then preserve the interrupted
+                // main file and journal without using a process crash or fixture
+                // bytes from outside this generated account.
+                db.execute_batch("PRAGMA cache_size=1; BEGIN IMMEDIATE;
+                    INSERT INTO points VALUES('generated-interrupted',0,0,'generated',0,1,0,'generated',0,zeroblob(32),x'00',zeroblob(262144));").unwrap();
+                let main = std::fs::read(&path).unwrap();
+                let journal = std::fs::read(path.with_file_name("safety.sqlite-journal")).unwrap();
+                assert_eq!(&journal[..8],&[0xd9,0xd5,0x05,0xf9,0x20,0xa1,0x63,0xd7]);
+                db.execute_batch("ROLLBACK").unwrap();drop(db);
+                std::fs::write(&path,main).unwrap();
+                let mut file = at::open(&directory,"safety.sqlite-journal",false,true).unwrap();
+                file.write_all(&journal).unwrap();file.sync_all().unwrap();directory.sync_all().unwrap();None
+            },
+            _ => unreachable!(),
+        };
+        assert!(media_pinned(&root,&f.account).is_err(),"{damaged}");
+        let stage = format!("stage-{}",crypto::random_token().unwrap());
+        at::open(&root.media_directory(&f.account).unwrap(),&stage,false,true).unwrap();
+        crate::media::recovery::startup(&root).unwrap();
+        assert!(root.media_blob(&f.account,&blob).is_ok(),"{damaged}");
+        assert!(at::optional_file(&root.media_directory(&f.account).unwrap(),&stage).unwrap().is_none());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let service = Service::open(root,config()).await.unwrap();
+            let root = service.metadata.owner();
+            let stage = format!("stage-{}",crypto::random_token().unwrap());
+            at::open(&root.media_directory(&f.account).unwrap(),&stage,false,true).unwrap();
+            for _ in 0..8 { service.sweep_media(now()+31*86400).await.unwrap(); }
+            assert!(root.media_blob(&f.account,&blob).is_ok(),"{damaged}");
+            assert!(root.media_blob(&f.sibling,&sibling_blob).is_err());
+            assert!(at::optional_file(&root.media_directory(&f.account).unwrap(),&stage).unwrap().is_none());
+        });
+        if let Some(db) = locked { db.execute_batch("ROLLBACK").unwrap(); }
+    }
+}
+
+#[cfg(feature="test-hooks")]
+#[test]
+fn reference_restore_crash_retains_selected_and_rollback_pins_until_verified_resumption() {
+    let f = Fixture::new(); let root = f.root();
+    let original = referenced_fixture(&root,&f.account);
+    mark(&root,&f.account,123);
+    let point = capture_current(&root,&f.account);
+    mark(&root,&f.account,456);
+    add_media(&root,&f.account,"original.bin",b"generated rollback reference bytes");
+    let current = generation(&root,&f.account).unwrap();
+    assert!(crate::test_hooks::storage_failure("mcp_safety_after_collection",||
+        operator(root,f.account.clone(),PASSWORD.into(),f.request(&point,&current))).is_err());
+    let root = f.root();
+    assert!(!admission(&root));
+    assert!(media_pinned(&root,&f.account).unwrap());
+    let db = database(&root,&f.account,false).unwrap();
+    let rollback: String = db.query_row("SELECT id FROM points WHERE id<>?1",[&point],|r|r.get(0)).unwrap();
+    // Expiration during a stopped-service recovery must never release pins.
+    db.execute("UPDATE points SET expires=0",[]).unwrap(); drop(db);
+    crate::media::recovery::startup(&root).unwrap();
+    assert!(root.media_blob(&f.account,&original).is_ok());
+    operator(root,f.account.clone(),PASSWORD.into(),f.request(&point,&current)).unwrap();
+    let root = f.root();
+    assert!(admission(&root)); assert_eq!(marker(&root,&f.account),123);
+    database(&root,&f.account,false).unwrap().execute("UPDATE points SET expires=?1 WHERE id=?2",params![now()+RETENTION_SECONDS,rollback]).unwrap();
+    let current = generation(&root,&f.account).unwrap();
+    operator(root,f.account.clone(),PASSWORD.into(),f.request(&rollback,&current)).unwrap();
+    assert_eq!(marker(&f.root(),&f.account),456);
+}
+
+
+#[test]
+fn logical_bytes_above_inline_cap_use_references_even_below_the_name_cap() {
+    let f = Fixture::new(); let root = f.root();
+    let bytes = vec![37;INLINE_MEDIA_BYTES/INLINE_MEDIA_NAMES+1];
+    add_media(&root,&f.account,"original.bin",&bytes);
+    let mut c = crate::storage::open(root.database(),false).unwrap();
+    let content = index::state(&c,&f.account,"original.bin").unwrap().unwrap().content.unwrap();
+    let changes = (1..INLINE_MEDIA_NAMES).map(|n|(format!("alias-{n:04}.bin"),Some(content.clone()))).collect::<Vec<_>>();
+    let tx = c.transaction().unwrap();
+    index::apply(&tx,&f.account,&changes,&vec![true;changes.len()]).unwrap();
+    tx.commit().unwrap(); drop(c);
+    let point = capture_current(&root,&f.account);
+    let payload = load(&database(&root,&f.account,false).unwrap(),&f.account,&point,false).unwrap();
+    assert!(payload.manifest.referenced && payload.media.is_empty());
+    assert_eq!(payload.manifest.media.len(),INLINE_MEDIA_NAMES);
+    verify(&root,&f.account,&publication(&root,&f.account),&point).unwrap();
 }

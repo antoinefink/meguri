@@ -52,7 +52,13 @@ pub(crate) fn startup(root:&DataRoot)->Result<()> {
         let directory=root.media_directory(&id)?;
         let mut q=c.prepare("SELECT blob FROM media_blobs WHERE account_id=?1")?;
         let keep=q.query_map([&id],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<BTreeSet<_>>>()?;
-        let reclaimable=crate::backup_storage::catalog::startup_reclaimable(&c,&id)?;
+        // A hot journal or interrupted initialization may prevent a read-only
+        // pin inspection. Preserve indexed blobs and keep stage cleanup moving.
+        #[cfg(meguri_native_server)]
+        let safety_pinned=crate::collection::mcp::safety::media_pinned(root,&id).unwrap_or(true);
+        #[cfg(not(meguri_native_server))]
+        let safety_pinned=false;
+        let reclaimable=if safety_pinned {BTreeSet::new()} else {crate::backup_storage::catalog::startup_reclaimable(&c,&id)?};
         for entry in std::fs::read_dir(root.stores(&id)?.media)? {
             let entry=entry?;
             let Some(name)=entry.file_name().to_str().map(str::to_owned) else {continue;};

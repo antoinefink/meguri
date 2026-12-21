@@ -78,9 +78,15 @@ impl Service {
             let mut remove=BTreeSet::new();
             let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             eligible(&tx,&id,epoch)?;
+            // A hot journal or interrupted initialization may prevent a read-only
+            // pin inspection. Preserve indexed blobs and keep stage cleanup moving.
+            #[cfg(meguri_native_server)]
+            let safety_pinned=crate::collection::mcp::safety::media_pinned(&root,&id).unwrap_or(true);
+            #[cfg(not(meguri_native_server))]
+            let safety_pinned=false;
             // Offloaded files may already be absent. Retire a small metadata
             // batch as well, using the same reachability window and writer.
-            if crate::backup_storage::catalog::supported(&tx)? {
+            if !safety_pinned && crate::backup_storage::catalog::supported(&tx)? {
                 let mut q=tx.prepare("SELECT m.blob,m.retired_at FROM remote_media_offloads o JOIN media_blobs m USING(account_id,blob)
                     WHERE m.account_id=?1
                     AND NOT EXISTS(SELECT 1 FROM media_names n WHERE n.account_id=m.account_id AND n.blob=m.blob)
@@ -112,6 +118,7 @@ impl Service {
                 let retired:Option<Option<i64>>=tx.query_row("SELECT retired_at FROM media_blobs WHERE account_id=?1 AND blob=?2",params![id,name],|r|r.get(0)).optional()?;
                 match retired {
                     None=>{remove.insert(name);}, // No active producer can own it.
+                    Some(_) if safety_pinned=>{},
                     Some(_) if crate::backup_storage::catalog::media_reclaimable(&tx,&id,&name)?=>{
                         // The committed remote reference already verified these
                         // bytes. Keep its native manifest and mark the offload

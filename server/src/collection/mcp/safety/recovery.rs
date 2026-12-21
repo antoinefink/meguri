@@ -125,7 +125,7 @@ fn completed(s: &State, job: &Intent) -> Result<bool> {
 // active recovery intent. Reuse only a fully verified, identical operator
 // rollback; a pre-close interruption must not spend another reserved slot.
 fn rollback(root: &DataRoot, account: &str, current: &str, before: &State,
-    bytes: &[u8], started: Instant) -> Result<String> {
+    bytes: &[u8], started: Deadline) -> Result<String> {
     let publication = format!("operator:{current}");
     let mut metadata = crate::storage::inspect(root.database())?;
     let snapshot = metadata.transaction()?;
@@ -150,20 +150,24 @@ fn restore(root: &DataRoot, account: &str, point: &str, confirmation: &str) -> R
     restore_started(root,account,point,confirmation,Instant::now())
 }
 pub(super) fn restore_started(root: &DataRoot, account: &str, point: &str, confirmation: &str, started: Instant) -> Result<()> {
+    let started = Deadline {start:started,seconds:MAX_RECOVERY_SECONDS};
     let actual = generation(root,account)?;
     let c = crate::storage::inspect(root.database())?;
     let existing = intent(&c)?;
     if existing.as_ref().is_some_and(|i|i.account!=account || i.point!=point)
         || (actual != confirmation && !existing.as_ref().is_some_and(|i|i.from==confirmation)) { return Err(conflict()); }
     let db = database(root,account,false)?;
-    let payload = load(&db,account,point,existing.as_ref().is_some_and(|i|i.point==point))?;
+    check_deadline(started)?;
+    let payload = load_inner(&db,account,point,existing.as_ref().is_some_and(|i|i.point==point),Some(started))?;
+    verify_references(root,account,&payload,started)?;
     let before = state(&c,account,false)?;
     let mut job = match existing.clone() {
         Some(job) => {
             if job.account != account || job.point != point || (actual != job.from && actual != job.to)
                 || job.collection_digest.len()!=32 || is_open(&c)? { return Err(conflict()); }
             // Corrupt/missing rollback evidence can never resume publication.
-            load(&db,account,&job.rollback,true)?;
+            let retained = load_inner(&db,account,&job.rollback,true,Some(started))?;
+            verify_references(root,account,&retained,started)?;
             job
         },
         None => {
@@ -189,16 +193,16 @@ pub(super) fn restore_started(root: &DataRoot, account: &str, point: &str, confi
         if actual != job.to { return Err(conflict()); }
         validate_collection(&root.collection_path(account)?)?;
         verify_published_collection(root,account,&job)?;
-        verify_published_media(root,account,&payload)?;
+        verify_published_media(root,account,&payload,started)?;
     } else if existing.is_some() && actual == job.to {
         // The pointer already published. Keep its durable intent unchanged so
         // another interruption can still reconcile the original request.
         verify_published_collection(root,account,&job)?;
         validate_collection(&root.collection_path(account)?)?;
-        publish_media(root,account,&payload,&job)?;
+        publish_media(root,account,&payload,&job,started)?;
         crate::accounts::phase("mcp_safety_after_metadata")?;
         verify_published_collection(root,account,&job)?;
-        verify_published_media(root,account,&payload)?;
+        verify_published_media(root,account,&payload,started)?;
     } else {
         // Check cursor capacity before closing admission or publishing a pointer.
         let current_media = crate::storage::backups::media(&c,account,None)?;
@@ -233,10 +237,10 @@ pub(super) fn restore_started(root: &DataRoot, account: &str, point: &str, confi
         crate::accounts::phase("mcp_safety_after_intent")?;
         stage.activate_notifying(||{})?;
         crate::accounts::phase("mcp_safety_after_collection")?;
-        publish_media(root,account,&payload,&job)?;
+        publish_media(root,account,&payload,&job,started)?;
         crate::accounts::phase("mcp_safety_after_metadata")?;
         verify_published_collection(root,account,&job)?;
-        verify_published_media(root,account,&payload)?;
+        verify_published_media(root,account,&payload,started)?;
     }
     // The verified new epoch supersedes every old grant/publication's plans
     // and unresolved receipts. Purge outside the metadata writer, including
@@ -256,8 +260,8 @@ pub(super) fn restore_started(root: &DataRoot, account: &str, point: &str, confi
     tx.execute("UPDATE service_state SET admission_open=1 WHERE singleton=1",[])?;
     crate::accounts::phase("mcp_safety_before_reopen_commit")?;
     tx.commit()?;
-    // Rollback is copied into independent storage. Cleanup may reclaim prior
-    // candidate generations; it cannot reclaim the retained safety contents.
+    // Rollback has independent collection storage and durable media pins.
+    // Cleanup may reclaim prior collection generations.
     if root.cleanup_collection_generations(account).is_err() {
         eprintln!("safety phase=cleanup outcome=deferred");
     }
@@ -283,11 +287,19 @@ fn verify_published_collection(root: &DataRoot, account: &str, job: &Intent) -> 
     Ok(())
 }
 
-fn publish_media(root: &DataRoot, account: &str, payload: &Payload, job: &Intent) -> Result<()> {
+fn publish_media(root: &DataRoot, account: &str, payload: &Payload, job: &Intent, started: Deadline) -> Result<()> {
     let mut desired = BTreeMap::new();
     let mut installs = Vec::new();
-    for (m,bytes) in payload.manifest.media.iter().zip(&payload.media) {
-        let content = if m.blob.is_some() {
+    let directory = root.media_directory(account)?;
+    let metadata = crate::storage::inspect(root.database())?;
+    for (i,m) in payload.manifest.media.iter().enumerate() {
+        check_deadline(started)?;
+        let content = if payload.manifest.referenced {
+            reference_index(&metadata,account,m)?;
+            verify_reference(&directory,m)?;
+            m.blob.as_ref().map(|blob|Content {blob:blob.clone(),size:m.size as u64,sha1:m.sha1.clone(),sha256:m.sha256.clone()})
+        } else if m.blob.is_some() {
+            let bytes = &payload.media[i];
             use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
             // Same intent + manifest always selects the same immutable name.
             // Uncertain commits/resumed operators cannot accumulate another
@@ -312,6 +324,8 @@ fn publish_media(root: &DataRoot, account: &str, payload: &Payload, job: &Intent
     // A resumed install may have crashed after linking but before directory
     // fsync. Make verified existing names durable before metadata names them.
     root.media_directory(account)?.sync_all()?;
+    drop(metadata);
+    check_deadline(started)?;
     let mut c = crate::storage::open(root.database(),false)?;
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if is_open(&tx)? || state(&tx,account,false)? != job.before || generation(root,account)? != job.to { return Err(conflict()); }
@@ -320,6 +334,9 @@ fn publish_media(root: &DataRoot, account: &str, payload: &Payload, job: &Intent
     // Current tombstones stay intact; every live name absent in the restored
     // manifest becomes a fresh tombstone, so offline clients observe deletion.
     let changes = names.into_iter().map(|name| { let value = desired.get(&name).cloned().flatten(); (name,value) }).collect::<Vec<_>>();
+    if payload.manifest.referenced {
+        for m in &payload.manifest.media { reference_index(&tx,account,m)?; }
+    }
     index::apply(&tx,account,&changes,&vec![true;changes.len()])?;
     tx.execute("INSERT INTO account_data_epochs VALUES(?1,?2) ON CONFLICT(account_id) DO UPDATE SET epoch=excluded.epoch",params![account,next(job.before.epoch)?])?;
     tx.execute("UPDATE accounts SET generation=?2 WHERE id=?1",params![account,next(job.before.credential)?])?;
@@ -328,19 +345,29 @@ fn publish_media(root: &DataRoot, account: &str, payload: &Payload, job: &Intent
     // before entering it; authenticated reconciliation checks both outcomes.
     for guard in &mut installs { guard.retain(); }
     crate::accounts::phase("mcp_safety_before_metadata_commit")?;
+    check_deadline(started)?;
     tx.commit()?;
     Ok(())
 }
-fn verify_published_media(root: &DataRoot, account: &str, payload: &Payload) -> Result<()> {
+fn verify_published_media(root: &DataRoot, account: &str, payload: &Payload, started: Deadline) -> Result<()> {
     let c = crate::storage::inspect(root.database())?;
     let desired = payload.manifest.media.iter().filter(|m|m.blob.is_some()).map(|m|(m.name.as_str(),m)).collect::<BTreeMap<_,_>>();
     let current = crate::storage::backups::media(&c,account,None)?;
     if desired.len() != current.len() { return Err(unavailable()); }
+    for m in payload.manifest.media.iter().filter(|m|m.blob.is_none()) {
+        check_deadline(started)?;
+        if !index::state(&c,account,&m.name)?.is_some_and(|s|s.content.is_none()) { return Err(unavailable()); }
+    }
+    let directory = root.media_directory(account)?;
     for (name,content) in current {
+        check_deadline(started)?;
         let m = desired.get(name.as_str()).ok_or_else(unavailable)?;
         if content.sha256 != m.sha256 || content.sha1 != m.sha1 || content.size != m.size as u64 { return Err(unavailable()); }
-        let bytes = read_bounded(root.media_blob(account,&content.blob)?,m.size)?;
-        if hash(&bytes) != m.sha256 { return Err(unavailable()); }
+        if payload.manifest.referenced && m.blob.as_ref() != Some(&content.blob) { return Err(unavailable()); }
+        let mut file = at::open(&directory,&content.blob,false,false)?;
+        crate::media::blobs::verify(&mut file,&content)?;
     }
+    root.media_directory(account)?;
+    check_deadline(started)?;
     Ok(())
 }

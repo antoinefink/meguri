@@ -46,6 +46,31 @@ fn template_names_and_ordinals_match_cards_not_siblings_or_coincident_note_ids()
 }
 
 #[test]
+fn note_search_preserves_cardless_unknowns_for_template_names_and_numbers() {
+    let c=fixture(3);let b=Backend::new([2;32]);
+    c.execute_batch("UPDATE templates SET name='Exercise';
+        INSERT INTO templates SELECT ntid,1,'Answer',mtime_secs,usn,config FROM templates WHERE ord=0;
+        UPDATE cards SET ord=1 WHERE id=2;
+        DELETE FROM cards WHERE id=3;").unwrap();
+    for (search,expected) in [
+        ("",vec!["1","2","3"]),
+        ("card:Exercise",vec!["1"]),("card:1",vec!["1"]),
+        ("-card:Exercise",vec!["2"]),("-card:1",vec!["2"]),
+        ("--card:Exercise",vec!["1"]),("--card:1",vec!["1"]),
+        ("card:Answer",vec!["2"]),("card:2",vec!["2"]),
+        ("card:Exercise OR card:2",vec!["1","2"]),
+        ("-(card:Exercise OR card:2)",vec![]),
+        ("card:Exercise OR nid:3",vec!["1","3"]),
+        ("-card:Exercise OR nid:3",vec!["2","3"]),
+        ("-card:1 OR nid:3",vec!["2","3"]),
+    ] {
+        let notes=super::super::super::super::bulk::search(&b,&c,&ctx(),&json!({"search":search})).unwrap();
+        assert_eq!(notes["matching_count"],expected.len(),"{search}");
+        assert_eq!(notes["notes"].as_array().unwrap().iter().map(|n|n["note_id"].as_str().unwrap()).collect::<Vec<_>>(),expected,"{search}");
+    }
+}
+
+#[test]
 fn exact_template_names_bind_quotes_wildcards_and_unicode() {
     let c=fixture(1);let t=super::super::super::super::history::Timing::read(&c,1897293600).unwrap();
     for (stored,search) in [

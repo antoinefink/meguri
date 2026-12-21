@@ -278,7 +278,7 @@ pub(super) fn bounded_column(column:&str)->String {
 #[cfg(meguri_native_server)]
 pub(super) fn template_name(p:&mut Predicate,name:&str)->String {
     let b=p.bind(name.to_owned());let config=bounded_column("nt.config");
-    format!("c.id IS NOT NULL AND EXISTS(SELECT 1 FROM templates t JOIN notetypes nt ON nt.id=t.ntid WHERE t.ntid=n.mid AND t.name={b} COLLATE unicase AND (t.ord=c.ord OR (t.ord=0 AND mg_bulk_cloze({config}))))")
+    format!("CASE WHEN c.id IS NOT NULL THEN EXISTS(SELECT 1 FROM templates t JOIN notetypes nt ON nt.id=t.ntid WHERE t.ntid=n.mid AND t.name={b} COLLATE unicase AND (t.ord=c.ord OR (t.ord=0 AND mg_bulk_cloze({config})))) END")
 }
 fn guard_columns(sql:&str)->String {
     ["n.flds","n.tags","c.data"].iter().fold(sql.to_owned(),|sql,col|sql.replace(col,&bounded_column(col)))

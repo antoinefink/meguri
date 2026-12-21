@@ -97,6 +97,9 @@ pub(crate) fn execute(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args
     // Keep each existing executor's item and result budgets. Aggregate only
     // exact counters and bounded samples, never 900 full readback objects.
     let chunk=if name=="manage_tags" {10}else{20};
+    let mut state=if name=="set_card_state" && !targets.is_empty() {
+        Some(super::super::organization::SelectedState::new(c,now)?)
+    }else{None};
     let empty_due=(targets.is_empty() && name=="set_due_date").then_some(&[] as &[i64]);
     for (index,part) in targets.chunks(chunk).chain(empty_due).enumerate() {
         if name=="manage_tags" {
@@ -109,6 +112,7 @@ pub(crate) fn execute(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args
             args["notes"]=json!(notes);
         } else {args["card_ids"]=json!(part.iter().map(i64::to_string).collect::<Vec<_>>());}
         let result=if name=="set_due_date" {super::super::manual::selected_due(backend,c,ctx,&args,runtime,index*chunk)?}
+            else if let Some(state)=&mut state {state.chunk(c,&args)?}
             else {super::execute_domain(backend,c,ctx,name,&args,runtime)?};
         if name=="set_due_date" {
             let current=result.get("day").ok_or_else(unsupported)?;
@@ -121,6 +125,7 @@ pub(crate) fn execute(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args
         losses.add(&result["losses"])?;
         if sample.len()<20 {sample.extend(part.iter().take(20-sample.len()).map(|id|json!(id.to_string())));}
     }
+    if let Some(state)=state {state.finish(c)?;}
     let mut result=json!({"changed":changed,"unchanged":unchanged,"selected_cards":ids.len(),"selected_targets":targets.len(),"sample":sample,"counts":counts,"review_log_rows":log_rows,
         "affected":{"sample":sample,"total":targets.len()},"readback":{},"sample_kind":if name=="manage_tags" {"note_id"}else{"card_id"},"selection_digest":tokens::shape(&ids)?,"target_digest":tokens::shape(&targets)?,"selection_revision":selection_revision,"losses":losses.value(),"readback_sample_only":true});
     if let Some(day)=day {result["day"]=day;}

@@ -838,7 +838,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/management/targeted_tests.rs":
         "6e0b8b9667319aa4841c4ee3f57c0747e9bf6689e5c4692c417f34f282702e02",
     "server/src/collection/mcp/card_search/advanced/tests/templates.rs":
-        "124c38dd73e47ec26581383d93d494cbe9c81229afce64b0439efec1a43d5238",
+        "a082c790ce10123087ee90fb53fae57766d7005949e60c634ffce3ca6a35e629",
     "server/src/collection/mcp/management/summary.rs":
         "f813bc6f0b384cb41eb149518297b683098ddf5dfcbad4cf20ad16eedc89eccb",
     "docs/process/review-log/2026-12/21/mcp-import.md":
@@ -872,11 +872,11 @@ PUBLIC_ARTIFACTS = {
     "docs/process/review-log/2026-12/19/batch-mcp.md":
         "0b0a758af9c522cb42997ca3db9f3d59159a3a2fa8f436c164297ff1e517c109",
     "server/src/collection/mcp/card_search.rs":
-        "9c755f0f677761e6eb2b7d0833ad55ba4e4d3a6cd4ad8bfe29ed2291c949d8a0",
+        "86cc6ff4bc0c896e701ac318a4c64ac91176cedf02abbbd4e03d609914d54516",
     "server/src/collection/mcp/card_search/advanced.rs":
         "7dd8557c149de8f0577e8eec7cd61a8c1424022ff5207dfd63d6b2fc5ee665db",
     "server/src/collection/mcp/management/selection.rs":
-        "83f82d6c110140837c47678a8271def86e761410466362eb85d6d97d88002e7c",
+        "ccfd6fa7201f2e95d6b4c0d82e2d80e15823845518f575ad4fe9784724b846bd",
     "server/src/collection/mcp/management/targeted.rs":
         "e5290c8e77a65ff12facdeaec1b829bf8eb9042617302bb428b1f97645fb67b6",
     "server/src/collection/mcp/management/targeted_regressions.rs":
@@ -1131,7 +1131,7 @@ PUBLIC_ARTIFACTS = {
     "server/tests/backup_storage.rs":
         "6f03a2469261eeb98bef2fb64d533b624cbc87c2912d1856d2aa194266ee4ca4",
     "server/src/media/maintenance.rs":
-        "9063db401c58e5282ff4e6d744e18876d3c5e781665525e546b949753632f9fb",
+        "65ee5e1daf9a6d0b62de184bfcd39b1f5dcfd339118090169ccfb57daf78f157",
     "server/src/backup_storage/catalog.rs":
         "4c8dbee4003c8fe7fddc6a0da7f1637cc6c8042f5c7b122f19bb8f9db6561db6",
     "server/src/backup_storage/AGENTS.md":
@@ -1495,7 +1495,7 @@ PUBLIC_ARTIFACTS = {
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     # Complete-content PUBLIC review: docs/process/review-log/2026-12/10/backup-storage-20261210.md.
     'server/README.md':
-        '7db634bb2bd8931e0bb04556c9bcef002f45beddf0891c29f1e7bca93c0d92d3',
+        '32a0de1e17ae487cf13ae44a8bfdc0e156caafa770282cb3d937e2064f85ae1c',
     'server/compose.yaml':
         '03737d36cd35810513c04e39a193b707e14228ca997e116ca93557c09e7a0d9b',
     'server/tools/package-context.py':
@@ -1654,7 +1654,7 @@ PUBLIC_ARTIFACTS = {
     'server/src/media/archive.rs':
         '33e053ff1dc4f8965f61212ae5d56d3e8c3337db173473be46ff8bad0da3bded',
     'server/src/media/recovery.rs':
-        '364a0a8dd87b9498a1187e4cf7fcd450c74a56cd0dd7d6e015adca247386bc98',
+        '0d8658b4781c1b7959b413238d51f7804e201f72a6a41c8f56b125bc6f0982f3',
     'server/tests/media.rs':
         '9aa88101ecdefc8c46120f1adac02655aa3bfe628f458dca7b6f80a6b3297a93',
     'server/tests/media_disk_full.rs':
@@ -1705,7 +1705,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/authoring/syntax.rs":
         "dde43d0bbbed281cb2025553f1b65971e42bf57d3804046d9f2699fd2b52e95e",
     "server/src/collection/mcp/management.rs":
-        "3cc860355f45114836db7329c02b1025d3ff78989b80c4bfc0d765c2c0ae5d8b",
+        "4c947d9ae2844f26a33fe54998388d1021b5b23c2f8adfd80be3ea75d4308ac0",
     "server/src/collection/mcp/management/images.rs":
         "8fa6c6d2b449d9dc44a1653fe42f20febc258b87d718c377f6aac43a5c0eb5e6",
     "server/src/collection/mcp/management/journal.rs":
@@ -1713,7 +1713,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/management/tests.rs":
         "71b8839ee5a060dc79cf881276dd4782ed854e8ab87e359c591874d563f2d163",
     "server/src/mcp_service/management_tests.rs":
-        "3128ed6d894c58cfe53b396b4b60883c2719583042ea71849efde4e77b0d290d",
+        "621518230acb08d11019a76a36dbd8d13524f583f58c739deffa350284bab469",
     "server/src/collection/mcp/tests/read_group.rs":
         "3b772f8cd4d015900a87fa403c5692dfff1b36f70272269a8d65bf67a1c71932",
     "server/src/collection/mcp/read_registry.rs":
@@ -1727,9 +1727,9 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/manual.rs":
         "e1c5efc3f523d6e9eaa10bdec960e7c3a431545d37fde8b43d7bddc695f9e135",
     "server/src/collection/mcp/safety/tests.rs":
-        "8ca0af4c9ba030e15ffda9cf33525fd1b0dbcfc3ad354b21f1827582cfa12022",
+        "86d99fd2413862777731aa64e098632be74ab76cdfac2d7b686e6de3274437c6",
     "server/src/collection/mcp/safety/recovery.rs":
-        "2adcd2af1c6786e1cf39175c8086b44426d8a92ae69f6eb97531e4721c099313",
+        "7b76a277a42e3aaf1c816ac1727848941b5016b6c7203859b79f093fe28de3ab",
     "server/src/mcp_service/management_tests/startup.rs":
         "8fcf6e23eb8318cdd223ba27c90a25a1b4ade4ac7ab8a3f0b27f264592eda217",
     "server/src/collection/mcp/safety/provisional_tests.rs":

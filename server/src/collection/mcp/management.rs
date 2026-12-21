@@ -643,7 +643,7 @@ struct WorkBudget<'a>(&'a mut Connection);
 impl<'a> WorkBudget<'a> {
     fn install(c:&'a mut Connection)->Result<Self> {Self::bounded(c,20_000,5)}
     fn for_action(c:&'a mut Connection,action:&str,args:&Value)->Result<Self> {
-        if matches!(action,"create_notes"|"import_notes") || targeted::eligible(action,args) {Self::bounded(c,300_000,12)}else{Self::install(c)}
+        if matches!(action,"create_notes"|"import_notes"|"reposition_cards") || targeted::eligible(action,args) {Self::bounded(c,300_000,12)}else{Self::install(c)}
     }
     fn bounded(c:&'a mut Connection,max_ticks:u32,seconds:u64)->Result<Self> {
         let start=std::time::Instant::now();let mut ticks=0u32;

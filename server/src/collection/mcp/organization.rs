@@ -193,6 +193,28 @@ pub(super) fn execute(_backend: &Backend, c: &Connection, _ctx: &Context, name: 
     Ok(value)
 }
 
+// Selection keeps the ordinary per-chunk validation/work limits, but consumes
+// only compact effects and saves one collection stamp for the whole action.
+pub(super) struct SelectedState { stamps: Stamps, effective: bool }
+impl SelectedState {
+    pub(super) fn new(c: &Connection, now: i64) -> Result<Self> {
+        Ok(Self { stamps: Stamps::read(c,now)?, effective: false })
+    }
+    pub(super) fn chunk(&mut self, c: &Connection, args: &Value) -> Result<Value> {
+        let action: State = decode(args)?;
+        let mut out = Effects::default();
+        cards::state(c,action,&self.stamps,&mut out)?;
+        let value = out.result_mode(c,false,false)?;
+        Backend::result_json(&value)?;
+        self.effective |= out.effective();
+        Ok(value)
+    }
+    pub(super) fn finish(self, c: &Connection) -> Result<()> {
+        if self.effective { self.stamps.save(c)?; }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 struct FilteredEffects { released: usize, gathered: usize, deck_id: Option<i64> }
 
@@ -234,8 +256,8 @@ impl Effects {
         if changed { self.changed += 1; } else { self.unchanged += 1; }
         self.targets.push(json!({(kind):id.to_string(),"changed":changed}));
     }
-    fn result(&self, c: &Connection) -> Result<Value> { self.result_mode(c,false) }
-    fn result_mode(&self, c: &Connection, force_sample: bool) -> Result<Value> {
+    fn result(&self, c: &Connection) -> Result<Value> { self.result_mode(c,false,true) }
+    fn result_mode(&self, c: &Connection, force_sample: bool, read_cards: bool) -> Result<Value> {
         self.bound()?;
         let mut deck_ids = self.deck_ids.clone();
         let mut card_ids = self.card_ids.clone();
@@ -259,7 +281,7 @@ impl Effects {
         let mut cards = Vec::new();
         let result_limit = if self.filtered.is_some() {super::MAX_RESULT_BYTES-FILTERED_ENVELOPE_BYTES} else {super::MAX_RESULT_BYTES};
         let mut sampled = self.filtered.is_some() && (force_sample || card_ids.len() > MAX_AFFECTED);
-        if !sampled {
+        if !sampled && read_cards {
             for id in card_ids.difference(&self.deleted_cards) {
                 let value = cards::load(c,*id)?.readback();
                 bytes += super::size(&value)?;
@@ -299,7 +321,7 @@ impl Effects {
         // Preserve complete small readbacks only when the outer journal
         // preview and receipt will also fit the public result budget.
         if self.filtered.is_some() && !sampled && super::size(&result)? > result_limit {
-            return self.result_mode(c,true);
+            return self.result_mode(c,true,read_cards);
         }
         Ok(result)
     }

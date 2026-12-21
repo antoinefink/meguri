@@ -41,6 +41,14 @@ impl Fixture {
         Self {dir,path,c,b:Backend::new([41;32]),a:Auth(Context {account:"generated-state".into(),publication:"1:0:generated-state".into()}),stages:0}
     }
     fn binding(&self)->journal::Binding {journal::Binding {context:self.a.0.clone(),grant:"generated-state".into()}}
+    fn large_card_data(&self)->String {
+        let data=json!({"cd":"x".repeat(65_527)}).to_string();
+        assert_eq!(data.len(),65_536);
+        // Nine valid payloads exceed the discarded chunk's readback budget,
+        // while their before/after images stay inside the journal budget.
+        self.c.execute("UPDATE cards SET data=?1 WHERE id<=9",[&data]).unwrap();
+        data
+    }
     fn preview(&mut self,name:&str,args:Value)->Result<journal::Plan> {
         self.stages+=1;
         let path=self.dir.path().join(format!("stage-{}.anki2",self.stages));
@@ -86,8 +94,43 @@ fn large_explicit_state_matches_search_summary_and_replays_at_the_limit() {
 }
 
 #[test]
+fn selected_state_large_data_uses_one_stamp_and_replays_with_one_stamp_remaining() {
+    for search in [false,true] {
+        let mut f=Fixture::new(121);let data=f.large_card_data();let now=Fixed.now_millis().unwrap();
+        let usn=i32::MAX-1;
+        f.c.execute("UPDATE col SET usn=?1,mod=?2",rusqlite::params![usn,now]).unwrap();
+        let args=if search {json!({"search":{"search":"deck:Generated"},"state":"suspend"})}else{arguments(121,"suspend")};
+        let plan=f.preview("set_card_state",args).unwrap();
+        assert_eq!(plan.result["changed"],121);assert_eq!(plan.result["unchanged"],0);
+        assert_eq!(plan.result["counts"]["cards_updated"],121);
+        assert_eq!(plan.result["readback"],json!({}));assert_eq!(plan.result["losses"]["total"],0);
+        targeted::check_plan(&f.c,&plan).unwrap();f.apply_replay(&plan);
+        assert_eq!(f.c.query_row("SELECT usn,mod FROM col WHERE id=1",[],|r|Ok((r.get::<_,i32>(0)?,r.get::<_,i64>(1)?))).unwrap(),(usn+1,now+1));
+        assert_eq!(f.c.query_row("SELECT count(*) FROM cards WHERE queue=-1 AND usn=?1 AND mod=?2",rusqlite::params![usn,now/1000],|r|r.get::<_,i64>(0)).unwrap(),121);
+        assert_eq!(f.c.query_row("SELECT count(*) FROM cards WHERE id<=9 AND data=?1",[&data],|r|r.get::<_,i64>(0)).unwrap(),9);
+    }
+}
+
+#[test]
+fn selected_state_large_data_noop_uses_no_stamps_and_replays_when_exhausted() {
+    for search in [false,true] {
+        let mut f=Fixture::new(121);f.large_card_data();
+        f.c.execute_batch("UPDATE cards SET queue=-1; UPDATE col SET usn=2147483647,mod=9223372036854775807").unwrap();
+        let before=snapshot(&f.c);
+        let args=if search {json!({"search":{"search":"deck:Generated"},"state":"suspend"})}else{arguments(121,"suspend")};
+        let plan=f.preview("set_card_state",args).unwrap();
+        assert_eq!(plan.result["changed"],0);assert_eq!(plan.result["unchanged"],121);
+        assert_eq!(plan.result["counts"]["cards_updated"],0);
+        assert!(plan.changes.is_empty());assert_eq!(plan.expected_revision,plan.post_revision);
+        targeted::check_plan(&f.c,&plan).unwrap();f.apply_replay(&plan);
+        assert_eq!(snapshot(&f.c),before);
+    }
+}
+
+#[test]
 fn explicit_atomic_state_binds_intermediate_revision_and_replays() {
     let mut f=Fixture::new(121);
+    let usn=f.c.query_row("SELECT usn FROM col WHERE id=1",[],|r|r.get::<_,i32>(0)).unwrap();
     let plan=f.preview("atomic_plan",json!({"actions":[
         {"action":"set_card_state","arguments":arguments(121,"suspend")},
         {"action":"set_card_state","arguments":arguments(121,"unbury")}
@@ -98,6 +141,8 @@ fn explicit_atomic_state_binds_intermediate_revision_and_replays() {
     assert_ne!(actions[0]["effects"]["selection_revision"],actions[1]["effects"]["selection_revision"]);
     targeted::check_plan(&f.c,&plan).unwrap();f.apply_replay(&plan);
     assert_eq!(f.c.query_row("SELECT count(*) FROM cards WHERE queue=0",[],|r|r.get::<_,i64>(0)).unwrap(),121);
+    assert_eq!(f.c.query_row("SELECT usn FROM col WHERE id=1",[],|r|r.get::<_,i32>(0)).unwrap(),usn+2);
+    assert_eq!(f.c.query_row("SELECT count(*) FROM cards WHERE usn=?1",[usn+1],|r|r.get::<_,i64>(0)).unwrap(),121);
 }
 
 #[test]
