@@ -591,3 +591,304 @@ fn template_scope_excludes_cardless_cloze_notes() {
         "template_name": "Forward"
     })).unwrap()["matching_count"], 1);
 }
+
+#[test]
+fn bulk_rendered_comparisons_use_answer_only_without_echo_or_inference() {
+    let f = Fixture::new(2240);
+    let mut args = json!({
+        "template_name": "Forward", "rendered_comparisons": [{
+            "left": "front", "operator": "contains", "right": "answer_only"
+        }]
+    });
+    let result = f.run("audit_cards", args.clone()).unwrap();
+    assert_eq!(result["examined_count"], 2240);
+    assert_eq!(result["matched_count"], 2240);
+    assert_eq!(result["reliable_count"], 2240);
+    assert_eq!(result["matching_card_ids"].as_array().unwrap().len(), 2240);
+    assert_eq!(result["examples"][0]["answer_only_text"], "VÉNUS");
+    args["rendered_comparisons"][0]["right"] = json!("back");
+    assert_eq!(f.run("audit_cards", args.clone()).unwrap()["matched_count"], 0);
+    // The existing answer check can infer a field fragment; strict comparisons cannot.
+    f.template("{{Front}}", "{{FrontSide}}<hr>{{Back}}<p>Explanation</p>");
+    args["rendered_comparisons"][0]["right"] = json!("answer_only");
+    assert_eq!(f.run("audit_cards", args).unwrap()["matched_count"], 0);
+}
+
+#[test]
+fn rendered_comparisons_support_equality_prefix_suffix_and_negation() {
+    let f = Fixture::new(4);
+    f.template("{{Front}}", "{{Back}}");
+    f.fields(1, "<b>VÉNUS</b> et Mars", "Ve\u{301}nus", "");
+    f.fields(2, "Mars et Vénus", "Vénus", "");
+    f.fields(3, "Other", "Vénus", "");
+    f.fields(4, "same", "SAME", "");
+    for (left, op, right, negate, ids) in [
+        ("front", "equals", "back", false, vec!["10004"]),
+        ("front", "starts_with", "answer_only", false, vec!["10001", "10004"]),
+        ("front", "ends_with", "back", false, vec!["10002", "10004"]),
+        ("front", "contains", "answer_only", true, vec!["10003"]),
+        ("front", "equals", "back", true, vec!["10001", "10002", "10003"]),
+        ("front", "starts_with", "back", true, vec!["10002", "10003"]),
+        ("front", "ends_with", "answer_only", true, vec!["10001", "10003"]),
+        ("answer_only", "equals", "back", false, vec!["10001", "10002", "10003", "10004"]),
+        ("back", "contains", "front", false, vec!["10004"]),
+    ] {
+        let result = f.run("audit_cards", json!({
+            "template_name": "Forward", "rendered_comparisons": [{
+                "left": left, "operator": op, "right": right, "negate": negate
+            }]
+        })).unwrap();
+        assert_eq!(result["matching_card_ids"], json!(ids), "{left} {op} {right}, negate={negate}");
+        assert_eq!(result["unreliable_count"], 0);
+    }
+}
+
+#[test]
+fn rendered_comparisons_require_both_operands_even_when_negated() {
+    let f = Fixture::new(4);
+    f.fields(1, "<b></b>", "<br>", "");
+    f.fields(2, "front", "", "");
+    f.fields(3, "", "answer", "");
+    f.fields(4, "text", "text", "");
+    for op in ["contains", "equals", "starts_with", "ends_with"] {
+        for (left, right) in [("front", "answer_only"), ("answer_only", "front")] {
+            for negate in [false, true] {
+                let result = f.run("audit_cards", json!({
+                    "template_name": "Forward", "rendered_comparisons": [{
+                        "left": left, "operator": op, "right": right, "negate": negate
+                    }]
+                })).unwrap();
+                assert_eq!(result["matching_card_ids"], if negate { json!([]) } else { json!(["10004"]) });
+                assert_eq!(result["reliable_count"], 4);
+                assert_eq!(result["unreliable_count"], 0);
+            }
+        }
+    }
+    let result = f.run("audit_cards", json!({
+        "template_name": "Forward", "rendered_comparisons": [{
+            "left": "back", "operator": "contains", "right": "front"
+        }]
+    })).unwrap();
+    assert_eq!(result["matching_card_ids"], json!(["10002", "10004"]));
+}
+
+#[test]
+fn rendered_lengths_count_normalized_unicode_scalars_and_include_zero() {
+    let f = Fixture::new(5);
+    for (id, length) in [(1, 499), (2, 500), (3, 501)] {
+        f.fields(id, &"x".repeat(length), "終", "");
+    }
+    f.fields(4, " <b>E\u{301}😀x\u{301}</b> ", "終", "");
+    f.fields(5, "<br>", "終", "");
+    for (op, value, ids) in [
+        ("=", 500, vec!["10002"]),
+        ("!=", 500, vec!["10001", "10003", "10004", "10005"]),
+        ("<", 500, vec!["10001", "10004", "10005"]),
+        ("<=", 500, vec!["10001", "10002", "10004", "10005"]),
+        (">", 500, vec!["10003"]),
+        (">=", 500, vec!["10002", "10003"]),
+        ("=", 4, vec!["10004"]),
+        ("=", 0, vec!["10005"]),
+    ] {
+        let result = f.run("audit_cards", json!({
+            "template_name": "Forward", "rendered_lengths": [{"side": "front", "operator": op, "value": value}]
+        })).unwrap();
+        assert_eq!(result["matching_card_ids"], json!(ids), "{op} {value}");
+        assert_eq!(result["reliable_count"], 5);
+    }
+    let result = f.run("audit_cards", json!({
+        "template_name": "Forward", "rendered_lengths": [
+            {"side": "front", "operator": ">=", "value": 499},
+            {"side": "front", "operator": "<=", "value": 501},
+            {"side": "front", "operator": "!=", "value": 500}
+        ]
+    })).unwrap();
+    assert_eq!(result["matching_card_ids"], json!(["10001", "10003"]));
+    let result = f.run("audit_cards", json!({
+        "template_name": "Forward", "rendered_lengths": [
+            {"side": "front", "operator": "=", "value": 4},
+            {"side": "back", "operator": "=", "value": 6},
+            {"side": "answer_only", "operator": "=", "value": 1}
+        ]
+    })).unwrap();
+    assert_eq!(result["matching_card_ids"], json!(["10004"]));
+    f.fields(5, "", "<br>", "");
+    let result = f.run("audit_cards", json!({
+        "template_name": "Forward", "rendered_lengths": [
+            {"side": "front", "operator": "=", "value": 0},
+            {"side": "back", "operator": "=", "value": 0},
+            {"side": "answer_only", "operator": "=", "value": 0}
+        ]
+    })).unwrap();
+    assert_eq!(result["matching_card_ids"], json!(["10005"]));
+    assert_eq!(result["unreliable_count"], 0);
+}
+
+#[test]
+fn media_only_front_has_zero_text_length_without_matching_empty_or_negated_comparison() {
+    let f = Fixture::new(1);
+    f.fields(1, "<img src=generated.png>", "", "");
+    // A rendered filter disables the default answer check despite the blank answer.
+    let args = json!({
+        "template_name": "Forward",
+        "rendered_lengths": [{"side": "front", "operator": "=", "value": 0}]
+    });
+    let result = f.run("audit_cards", args.clone()).unwrap();
+    assert_eq!(result["matching_card_ids"], json!(["10001"]));
+    assert_eq!(result["examples"][0]["front_text"], "");
+    assert_eq!(result["examples"][0]["checks"], json!([]));
+    assert_eq!(result["reliable_count"], 1);
+    assert_eq!(result["unreliable_count"], 0);
+
+    let mut empty = args.clone();
+    empty["checks"] = json!(["empty_front"]);
+    assert_eq!(f.run("audit_cards", empty).unwrap()["matched_count"], 0);
+
+    let mut negated = args;
+    negated["rendered_comparisons"] = json!([{
+        "left": "front", "operator": "contains", "right": "answer_only", "negate": true
+    }]);
+    let result = f.run("audit_cards", negated).unwrap();
+    assert_eq!(result["matched_count"], 0);
+    assert_eq!(result["reliable_count"], 1);
+}
+
+#[test]
+fn rendered_predicates_share_default_checks_and_answer_field_admission() {
+    let f = Fixture::new(1);
+    f.fields(1, "Question", "Answer", "");
+    for mut args in [json!({}), json!({
+        "rendered_queries": [], "rendered_comparisons": [], "rendered_lengths": []
+    })] {
+        assert_eq!(f.run("audit_cards", args.clone()).unwrap()["matched_count"], 0);
+        args["answer_field"] = json!("Back");
+        assert_eq!(f.run("audit_cards", args).unwrap()["matched_count"], 0);
+    }
+    for mut args in [json!({
+        "rendered_queries": [{"side": "front", "pattern": "Question"}]
+    }), json!({
+        "rendered_comparisons": [{"left": "front", "operator": "equals", "right": "front"}]
+    }), json!({
+        "rendered_lengths": [{"side": "front", "operator": ">", "value": 0}]
+    })] {
+        assert_eq!(f.run("audit_cards", args.clone()).unwrap()["matched_count"], 2);
+        args["answer_field"] = json!("Back");
+        assert_eq!(f.run("audit_cards", args.clone()).unwrap_err().code, "invalid_input");
+        args["checks"] = json!(["answer_visible_on_front"]);
+        assert_eq!(f.run("audit_cards", args.clone()).unwrap()["matched_count"], 0);
+        args["checks"] = json!(["empty_front"]);
+        assert_eq!(f.run("audit_cards", args).unwrap_err().code, "invalid_input");
+    }
+}
+
+#[test]
+fn rendered_predicate_groups_are_anded_with_each_other_and_ored_checks() {
+    let f = Fixture::new(3);
+    f.fields(1, "Pick Venus", "Venus", "");
+    f.fields(2, "Pick Mars", "Mars", "present");
+    f.fields(3, "Other", "Venus", "");
+    let args = json!({
+        "rendered_queries": [{"side": "front", "pattern": "Pick"}],
+        "rendered_comparisons": [{"left": "front", "operator": "contains", "right": "answer_only"}],
+        "rendered_lengths": [{"side": "answer_only", "operator": "=", "value": 5}],
+        "checks": ["empty_front", "missing_fields"], "missing_fields": ["Other"]
+    });
+    let result = f.run("audit_cards", args.clone()).unwrap();
+    assert_eq!(result["matching_card_ids"], json!(["10001", "100001"]));
+    assert_eq!(result["examined_count"], 6);
+    assert_eq!(result["reliable_count"], 6);
+    assert_eq!(result["unreliable_count"], 0);
+    for (key, value) in [
+        ("rendered_queries", json!([{"side": "front", "pattern": "absent"}])),
+        ("rendered_comparisons", json!([{"left": "front", "operator": "equals", "right": "answer_only"}])),
+        ("rendered_lengths", json!([{"side": "answer_only", "operator": "=", "value": 4}])),
+        ("checks", json!(["empty_front", "empty_back"])),
+    ] {
+        let mut changed = args.clone();
+        changed[key] = value;
+        if key == "checks" { changed.as_object_mut().unwrap().remove("missing_fields"); }
+        assert_eq!(f.run("audit_cards", changed).unwrap()["matched_count"], 0, "{key}");
+    }
+}
+
+#[test]
+fn audit_cursor_binds_all_rendered_predicates_and_limit() {
+    let f = Fixture::new(12);
+    let mut args = json!({
+        "template_name": "Forward", "limit": 5,
+        "rendered_queries": [{"side": "front", "pattern": "Vénus"}],
+        "rendered_comparisons": [{"left": "front", "operator": "contains", "right": "answer_only"}],
+        "rendered_lengths": [{"side": "answer_only", "operator": "=", "value": 5}]
+    });
+    let first = f.run("audit_cards", args.clone()).unwrap();
+    assert_eq!(first["matched_count"], 12);
+    args["cursor"] = first["next_cursor"].clone();
+    let next = f.run("audit_cards", args.clone()).unwrap();
+    assert_eq!(next["matched_count"], 12);
+    assert_eq!(next["matching_card_ids"][0], "10006");
+    for (group, key, value) in [
+        ("rendered_queries", "pattern", json!("Mars")),
+        ("rendered_comparisons", "left", json!("back")),
+        ("rendered_comparisons", "right", json!("back")),
+        ("rendered_comparisons", "operator", json!("starts_with")),
+        ("rendered_comparisons", "negate", json!(true)),
+        ("rendered_lengths", "side", json!("front")),
+        ("rendered_lengths", "operator", json!(">=")),
+        ("rendered_lengths", "value", json!(4)),
+    ] {
+        let mut changed = args.clone();
+        changed[group][0][key] = value;
+        assert_eq!(f.run("audit_cards", changed).unwrap_err().code, "invalid_input");
+    }
+    args["limit"] = json!(4);
+    assert_eq!(f.run("audit_cards", args).unwrap_err().code, "invalid_input");
+}
+
+#[test]
+fn rendered_predicate_schemas_are_strict_and_bounded() {
+    for (group, predicate) in [
+        ("rendered_comparisons", json!({"left": "front", "operator": "contains", "right": "answer_only"})),
+        ("rendered_lengths", json!({"side": "front", "operator": "=", "value": 0})),
+    ] {
+        let mut args = json!({});
+        args[group] = json!(vec![predicate.clone(); 16]);
+        Backend::validate_read("audit_cards", &args).unwrap();
+        for bad in [Value::Null, json!({}), json!(true), json!([null]), json!(vec![predicate.clone(); 17])] {
+            args[group] = bad;
+            assert_eq!(Backend::validate_read("audit_cards", &args).unwrap_err().code, "invalid_input");
+        }
+        for required in predicate.as_object().unwrap().keys() {
+            let mut missing = predicate.clone();
+            missing.as_object_mut().unwrap().remove(required);
+            args[group] = json!([missing]);
+            assert!(Backend::validate_read("audit_cards", &args).is_err());
+        }
+        let mut extra = predicate.clone();
+        extra["unknown"] = json!(false);
+        args[group] = json!([extra]);
+        assert!(Backend::validate_read("audit_cards", &args).is_err());
+        let bad_members = if group == "rendered_comparisons" {
+            vec![("left", json!("Front")), ("right", json!("field")), ("operator", json!("!=")),
+                ("operator", json!("regex")), ("negate", json!(1)), ("negate", Value::Null)]
+        } else {
+            vec![("side", json!("answer")), ("operator", json!("==")), ("operator", json!("contains")),
+                ("value", json!(-1)), ("value", json!(1_000_001)), ("value", json!(1.0)),
+                ("value", json!("1")), ("value", Value::Null), ("value", json!(true)),
+                ("value", json!(u64::MAX))]
+        };
+        for (key, value) in bad_members {
+            let mut bad = predicate.clone();
+            bad[key] = value;
+            args[group] = json!([bad]);
+            assert_eq!(Backend::validate_read("audit_cards", &args).unwrap_err().code, "invalid_input", "{args}");
+        }
+        args[group] = json!([predicate]);
+        for tool in ["search_notes", "search_cards", "get_cards"] {
+            assert!(Backend::validate_read(tool, &args).is_err());
+        }
+    }
+    Backend::validate_read("audit_cards", &json!({
+        "rendered_lengths": [{"side": "back", "operator": "<=", "value": 1_000_000}]
+    })).unwrap();
+    assert!(Backend::parse_read(br#"{"rendered_comparisons":[{"left":"front","left":"back","operator":"equals","right":"answer_only"}]}"#).is_err());
+}

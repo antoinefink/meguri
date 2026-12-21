@@ -84,12 +84,9 @@ impl Backend {
                 && !(name=="search_cards" && args["include_descendants"]==false && !super::card_search::compact_cards(args)) {return Err(invalid());}
             #[cfg(meguri_native_server)]
             if name == "audit_cards" {
-                let checks=args["checks"].as_array();
-                let answer_enabled=checks.map_or_else(
-                    || args["rendered_queries"].as_array().is_none_or(Vec::is_empty),
-                    |checks| checks.iter().any(|check|check=="answer_visible_on_front"));
-                if args.get("answer_field").is_some() && !answer_enabled {return Err(invalid());}
-                if args.get("missing_fields").is_some() && !checks.is_some_and(|checks|checks.iter().any(|check|check=="missing_fields")) {return Err(invalid());}
+                let checks=super::bulk::audit_checks(args);
+                if args.get("answer_field").is_some() && !checks.contains(&"answer_visible_on_front") {return Err(invalid());}
+                if args.get("missing_fields").is_some() && !checks.contains(&"missing_fields") {return Err(invalid());}
             }
             #[cfg(meguri_native_server)]
             if name == "search_cards" && args["descending"] == true && args.get("numeric_sort_field").is_none() { return Err(invalid()); }

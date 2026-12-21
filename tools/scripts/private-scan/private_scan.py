@@ -835,6 +835,8 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
+    "server/src/collection/mcp/inspect/bulk.rs":
+        "c05d5d447372a82aad6c8e824f19394bc5714ec8c1d9321b251b26ffa2c49e11",
     "docs/plans/2026-12-20-1950-feat-mcp-deck-audits-plan.md":
         "ca76eb85233e647a60cadc75a0a2bfee010a14718822f5a456bf76d36f0a7903",
     "server/src/collection/mcp/history.rs":
@@ -1467,7 +1469,7 @@ PUBLIC_ARTIFACTS = {
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     # Complete-content PUBLIC review: docs/process/review-log/2026-12/10/backup-storage-20261210.md.
     'server/README.md':
-        '427615e53f050fdc9381bfe290b6777027539d8ae97cdfbddef50adfe103ac37',
+        'e9198b565be68876a768b9907abc8b5743778646c684380939edca44a4495f5a',
     'server/compose.yaml':
         '03737d36cd35810513c04e39a193b707e14228ca997e116ca93557c09e7a0d9b',
     'server/tools/package-context.py':
@@ -1687,9 +1689,9 @@ PUBLIC_ARTIFACTS = {
     "server/src/mcp_service/management_tests.rs":
         "24d233ef5affab34572dbf15403f575cf00737e4e6a711f8bae5273604093174",
     "server/src/collection/mcp/tests/read_group.rs":
-        "e23feeace94a52f347ccb15e3889f585cfef5a73fe0843ed91d51ade10583909",
+        "8cf3559b9c210148186d533b41ec6ba2e0249dd0e93605c865963c726b89285a",
     "server/src/collection/mcp/read_registry.rs":
-        "4ab52f7faa9bb2d19717e8506296827abd0378a6be526f720b18da3139b4a873",
+        "4bc0f6f3d8beab6cffae2870f92e1d493c47854bd13fe564f4178e6b2f253118",
     "server/src/collection/mcp/management/journal_tests.rs":
         "45f2800ee678741d85466e0afcd96e3bf280ae20d783edf4fa472571a7d070c2",
     "server/src/collection/mcp/integrity.rs":
