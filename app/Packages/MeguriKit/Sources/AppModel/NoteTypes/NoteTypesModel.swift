@@ -253,7 +253,7 @@ public final class NoteTypesModel {
     @ObservationIgnored private var reachabilityTask: Task<Void, Never>?
     /// Meguri Sync's job is running for a Save (its cancellation reaches the job).
     @ObservationIgnored private var syncJobRunning = false
-    /// Only the active MP7 removal's status crosses collection replacement.
+    /// Only the active MP7 removal's status and outcome cross replacement.
     /// Its identity fences progress and cleanup independently of data epochs.
     @ObservationIgnored private var removalJob: UUID?
     /// The app is leaving (background, close): a Save that reaches its
@@ -1375,30 +1375,31 @@ public final class NoteTypesModel {
         let epoch = epoch
         let request = NotetypeRemoval(notetypeId: id, confirmedNotes: shown.counts.notes, confirmedCards: shown.counts.cards,
                                       expectedGeneration: shown.expectedGeneration)
+        let job = shown.service == .meguriSync ? UUID() : nil
+        if let job {
+            removalJob = job
+            syncJobRunning = true
+        }
+        defer {
+            if let job, removalJob == job {
+                removalJob = nil
+                progress = nil
+                syncJobRunning = false
+            }
+        }
         progress = Progress(notetypeId: id, stage: shown.service == .other ? nil : (reachable ? .syncing : .saving), removing: true)
         do {
             if shown.service == .meguriSync {
-                guard let meguriSync else { progress = nil; failure = .notSaved; return }
-                let job = UUID()
-                removalJob = job
-                syncJobRunning = true
-                defer {
-                    if removalJob == job {
-                        removalJob = nil
-                        progress = nil
-                        syncJobRunning = false
-                    }
-                }
+                guard let meguriSync, let job else { failure = .notSaved; return }
                 let result = try await meguriSync.removeNotetypeStructure(request, reachable: reachable) { [weak self] stage, completed, _ in
                     guard let self, self.removalJob == job else { return }
                     self.progress?.stage = stage
                     self.progress?.completed = completed
                 }
-                guard self.epoch == epoch else { return }
-                progress = nil
+                guard removalJob == job else { return }
                 switch result {
                 case .saved(let uploaded):
-                    deleted(id)
+                    if self.epoch == epoch { deleted(id) }
                     if !uploaded, reachable { notice = .notUploaded }
                 case .syncStopped: failure = .syncStopped
                 case .cancelled: break
@@ -1415,10 +1416,22 @@ public final class NoteTypesModel {
                 deleted(id)
             }
         } catch {
-            guard self.epoch == epoch else { return }
-            progress = nil
-            if case BridgeError.commitCompleted = error { deleted(id); return }
-            deletionRefused(shown, error)
+            if let job {
+                guard removalJob == job else { return }
+            } else {
+                guard self.epoch == epoch else { return }
+                progress = nil
+            }
+            if case BridgeError.commitCompleted = error {
+                if self.epoch == epoch { deleted(id) }
+                return
+            }
+            if error is CancellationError { return }
+            if case BridgeError.cancelled = error { return }
+            // Only the retained job's outcome crosses replacement; its old
+            // counts and collection mutations remain behind the data epoch.
+            if self.epoch == epoch { deletionRefused(shown, error) }
+            else { failure = .notSaved }
         }
     }
 
