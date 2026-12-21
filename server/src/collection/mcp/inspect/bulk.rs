@@ -2,24 +2,32 @@
 //! Native, read-only bulk projections and inert card audits. Write selectors
 //! deliberately do not accept these additional field predicates.
 use super::*;
+mod limits;
+pub(crate) use limits::{ScanClock, check_deadline, with_audit_progress, set_audit_progress, started as scan_started};
+#[cfg(test)]
+pub(crate) use limits::instruction_limit;
 mod matching;
 mod visible;
 mod rendered;
 mod audit;
 mod report;
 mod audit_schema;
-pub(super) use audit::audit;
+pub(crate) use audit::audit;
 pub(crate) use audit_schema::validate_audit_arguments;
 mod output;
 use meguri_model::notetype::Notetype;
 use std::{
     collections::BTreeSet,
     io::Write,
-    time::{Duration, Instant},
+    time::Instant,
 };
 use unicode_normalization::UnicodeNormalization;
+#[cfg(test)]
+use std::time::Duration;
 pub(crate) const ROWS: usize = 50_000;
 pub(crate) const PAGE: usize = 5_000;
+pub(crate) const SCAN_MILLIS: u64 = 60_000;
+pub(crate) const SQLITE_INSTRUCTIONS: u64 = 300_000_000;
 pub(crate) const WORK_BYTES: usize = 128 * 1024 * 1024;
 pub(crate) const FILE_BYTES: usize = 32 * 1024 * 1024;
 const TYPE_BYTES: usize = 16 * 1024 * 1024;
@@ -117,7 +125,7 @@ pub(crate) fn note_schema() -> Value {
 pub(crate) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
     let notes = note_schema();
     let audit = audit_schema::schema();
-    vec![("search_notes", "Search distinct notes. note_id alone returns the full note with edit revision. query is a literal case-insensitive substring in stored fields; tag is exact. added_since/before and edited_since/before are RFC 3339 bounds (since inclusive, before exclusive); order oldest_first/newest_first preserves browse order. Native search accepts expressions (AND/OR, negation, deck:, tag:, note:, nid:, cid:, is:, prop: and named field wildcards), numeric_fields, deck_id (descendants default true in compact searches), note_type_id, template_name, exclusive note_id_after/before, named field_regex and field_comparisons (left contains/equals right). All supplied filters are ANDed; fields only selects output columns and does not limit filtering. Field regex/comparison predicates compare HTML-free, collapsed NFC/case-folded text; missing/empty operands do not match. Any projection/expression/field predicate or limit above 50 selects compact identities and requested fields only; omitted/empty fields returns identities only. Projected text preserves case, strips markup and collapses whitespace; include_html returns stored HTML. Compact pages default/max 5000, exact matching_count, revision-bound next_cursor; continue with identical arguments. Simple pages default 20/max 50, full fields/tags/revisions and added_at/edited_at when representable. Simple filters are optional and ANDed; use RFC 3339 such as 2026-12-14T00:00:00+01:00, compute yesterday in the user's own time zone; since is inclusive and before exclusive. When scan_incomplete is true, more matches may remain even when notes is empty. Continue next_cursor with the same filters, order and limit. Compact work caps: 50000 candidates, 128 MiB input, 16 MiB type cache, 12 seconds/300M instructions; overflow fails without partial totals.", notes), ("audit_cards", audit_schema::DESCRIPTION, audit), ]
+    vec![("search_notes", "Search distinct notes. note_id alone returns the full note with edit revision. query is a literal case-insensitive substring in stored fields; tag is exact. added_since/before and edited_since/before are RFC 3339 bounds (since inclusive, before exclusive); order oldest_first/newest_first preserves browse order. Native search accepts expressions (AND/OR, negation, deck:, tag:, note:, nid:, cid:, is:, prop: and named field wildcards), numeric_fields, deck_id (descendants default true in compact searches), note_type_id, template_name, exclusive note_id_after/before, named field_regex and field_comparisons (left contains/equals right). All supplied filters are ANDed; fields only selects output columns and does not limit filtering. Field regex/comparison predicates compare HTML-free, collapsed NFC/case-folded text; missing/empty operands do not match. Any projection/expression/field predicate or limit above 50 selects compact identities and requested fields only; omitted/empty fields returns identities only. Projected text preserves case, strips markup and collapses whitespace; include_html returns stored HTML. Compact pages default/max 5000, exact matching_count, revision-bound next_cursor; continue with identical arguments. Simple pages default 20/max 50, full fields/tags/revisions and added_at/edited_at when representable. Simple filters are optional and ANDed; use RFC 3339 such as 2026-12-14T00:00:00+01:00, compute yesterday in the user's own time zone; since is inclusive and before exclusive. When scan_incomplete is true, more matches may remain even when notes is empty. Continue next_cursor with the same filters, order and limit. Compact work caps: 50000 candidates, 128 MiB working set (per-row input/expansion plus retained caches; cumulative input may exceed it), 16 MiB type cache, 60 seconds/300M instructions; overflow fails without partial totals.", notes), ("audit_cards", audit_schema::DESCRIPTION, audit), ]
 }
 /// HTML-free inert comparison text. Block boundaries are spaces; media filenames,
 /// script/style bodies and audio directives are not visible answers.
@@ -198,44 +206,66 @@ impl Filters {
     }
 }
 
+// Reserve scratch before loading each row. This covers the 16 MiB DOM ceiling,
+// renderer's 1 MiB allocation/work cap, field splitting/normalization, predicate
+// operands and output serialization. Retained IDs/caches are charged separately.
+const ROW_SCRATCH: usize = 32 * 1024 * 1024;
+fn filter_work(args: &Value) -> usize {
+    let regexes = args["field_regex"].as_array().map_or(0, Vec::len)
+        + args["rendered_queries"].as_array().map_or(0, |queries|queries.iter().filter(|q|q["regex"]==true).count());
+    // Compiled regex plus lazy DFA and engine overhead, retained during rows.
+    regexes * 2 * 1024 * 1024
+}
+
 struct Work {
     started: Instant,
     bytes: usize,
+    row_bytes: usize,
     types: BTreeMap<i64, Notetype>,
     type_bytes: usize,
 }
 
 impl Work {
     fn new() -> Self {
-        Self {
-            started: Instant::now(), bytes: 0, types: BTreeMap::new(), type_bytes: 0
-        }
+        Self { started: limits::started(), bytes: 2 * 1024 * 1024,
+            row_bytes: 0, types: BTreeMap::new(), type_bytes: 0 }
     }
-    fn charge(&mut self, n: usize) -> Result<()> {
-        super::super::card_search::charge_input(n)?;
-        self.bytes = self.bytes.checked_add(n).ok_or_else(too_large)?;
-        if self.bytes > WORK_BYTES {
-            return Err(Error::too_large(self.bytes as u64, WORK_BYTES as u64, "bytes"));
-        }
-        if self.started.elapsed() >= Duration::from_secs(12) {
-            return Err(too_large());
+    fn check(&self) -> Result<()> {
+        limits::check_since(self.started)?;
+        let actual = self.bytes.saturating_add(self.row_bytes);
+        let limit=limits::working_limit();
+        if actual > limit {
+            return Err(Error::too_large(actual as u64, limit as u64, "working_set_bytes"));
         }
         Ok(())
     }
+    // Only allocations that survive this row belong in the retained budget.
+    fn charge(&mut self, n: usize) -> Result<()> {
+        self.bytes = self.bytes.saturating_add(n);
+        self.check()
+    }
     fn load(&mut self, c: &Connection, id: i64) -> Result<read::StoredNote> {
+        self.row_bytes = 0;
+        self.check()?;
         let note_bytes = note_work(c, id, false)?;
-        self.charge(note_bytes)?;
+        // Conservative allocation allowance: raw SQLite input, split vectors,
+        // Unicode normalization, field maps and temporary predicate copies.
+        self.row_bytes = ROW_SCRATCH.saturating_add(note_bytes.saturating_mul(64));
+        self.check()?;
         let note = read::stored_note(c, id)?.ok_or_else(unsupported)?;
         if !self.types.contains_key(&note.mid) {
-            self.charge(note_work(c, id, true)?.saturating_sub(note_bytes))?;
+            let layout = note_work(c, id, true)?.saturating_sub(note_bytes);
+            // Measure before decoding, including object/vector/tree overhead.
+            self.charge(layout.saturating_mul(8).saturating_add(256))?;
             let nt = read::notetype(c, note.mid)?;
             let n = notetype_work(&nt);
-            self.type_bytes += n;
+            self.type_bytes = self.type_bytes.saturating_add(n);
             if self.type_bytes > TYPE_BYTES {
-                return Err(too_large());
+                return Err(Error::too_large(self.type_bytes as u64, TYPE_BYTES as u64, "working_set_bytes"));
             }
             self.types.insert(note.mid, nt);
         }
+        self.check()?;
         Ok(note)
     }
 }
@@ -276,7 +306,7 @@ pub(in crate::collection::mcp) fn predicate(c: &Connection, args: &Value, timing
             format!("SELECT {b}")
         } else {
             let expression = p.bind(format!("^{}(?:$|\u{1f})", regex::escape(&name)));
-            format!("SELECT id FROM decks WHERE mg_pattern(name,{expression})")
+            format!("SELECT id FROM decks WHERE mg_pattern({},{expression})",super::super::card_search::bounded_column("name"))
         };
         p.and(format!("(c.did IN ({scope}) OR (c.odid!=0 AND c.odid IN ({scope})))"));
     }
@@ -294,7 +324,8 @@ pub(in crate::collection::mcp) fn predicate(c: &Connection, args: &Value, timing
             Ok(config.kind == 1)
         }).map_err(sql_error)?;
         let b = p.bind(name.to_owned());
-        p.and(format!("c.id IS NOT NULL AND EXISTS(SELECT 1 FROM templates t JOIN notetypes nt ON nt.id=t.ntid WHERE t.ntid=n.mid AND t.name={b} COLLATE unicase AND (t.ord=c.ord OR (t.ord=0 AND mg_bulk_cloze(nt.config))))"));
+        let config=super::super::card_search::bounded_column("nt.config");
+        p.and(format!("c.id IS NOT NULL AND EXISTS(SELECT 1 FROM templates t JOIN notetypes nt ON nt.id=t.ntid WHERE t.ntid=n.mid AND t.name={b} COLLATE unicase AND (t.ord=c.ord OR (t.ord=0 AND mg_bulk_cloze({config}))))"));
     }
     for (since, before, column, millis) in [("added_since", "added_before", "n.id", true), ("edited_since", "edited_before", "n.mod", false)] {
         let (lo, hi) = crate::mcp_dates::bounds(args[since].as_str(), args[before].as_str(), millis).ok_or_else(invalid)?;
@@ -351,7 +382,7 @@ fn ids(c: &Connection, p: &super::super::card_search::Predicate, notes: bool) ->
     Ok(ids)
 }
 
-pub(super) fn search(backend: &Backend, c: &Connection, ctx: &Context, args: &Value) -> Result<Value> {
+pub(crate) fn search(backend: &Backend, c: &Connection, ctx: &Context, args: &Value) -> Result<Value> {
     output::search(backend, c, ctx, args)
 }
 
@@ -363,10 +394,14 @@ impl Backend {
     }
 }
 
+fn result_size_error(actual: usize, limit: usize) -> Error {
+    Error::too_large(actual as u64, limit as u64, "result_bytes")
+}
+
 fn write_file(writer: &mut impl Write, line: &str, bytes: &mut usize) -> Result<()> {
     *bytes = bytes.checked_add(line.len()).ok_or_else(too_large)?;
     if *bytes > FILE_BYTES {
-        return Err(Error::too_large( *bytes as u64, FILE_BYTES as u64, "bytes"));
+        return Err(Error::too_large( *bytes as u64, FILE_BYTES as u64, "result_bytes"));
     }
     writer.write_all(line.as_bytes())?;
     Ok(())
@@ -402,7 +437,7 @@ pub(crate) fn validate_note_arguments(args: &Value) -> Result<()> {
 impl Backend {
     pub(crate) fn validate_projected_download(&self, c: &Connection, args: &Value) -> Result<()> {
         validate_download(args)?;
-        let _scope = super::super::card_search::SearchScope::new(true);
+        let _scope = super::super::card_search::SearchScope::streaming();
         let timing = super::super::history::Timing::read(c, time::OffsetDateTime::now_utc().unix_timestamp())?;
         predicate(c, args, &timing)?;
         Ok(())

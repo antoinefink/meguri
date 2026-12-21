@@ -197,6 +197,16 @@ Use `search_notes` for one row per note and `search_cards` for one row per card.
 
 Projected note pages contain up to 5,000 distinct notes. `note_id_after` and `note_id_before` exclude the endpoints. Pass IDs as decimal strings. The 512 KiB result limit can shorten a page. Read `matching_count` for the total, then pass `next_cursor` as `cursor` with the same arguments if you need more rows. Request `include_html: true` to retain the original field markup. Use an exact `note_id` lookup to get the revision for editing.
 
+For a collection-wide audit, omit the deck selector. This example returns totals by deck, no examples and at most one matching card ID.
+
+```json
+{"name":"audit_cards","arguments":{"example_limit":0,"group_by":"deck","limit":1,"whole_word":true}}
+```
+
+The server examines the full selection to compute exact totals. `limit` controls the page of matching IDs or exclusions. It does not reduce the work needed for the totals. A scan can process more than 128 MiB of stored fields and expanded markup by releasing each card's data as it proceeds. Individual records, rendering, cached data and sorting still have bounds. Audits accept up to 50,000 candidates and pages remain limited to 512 KiB.
+
+Native audits and compact note and card searches can run for up to 60 seconds or 300 million SQLite instructions, whichever comes first. They read a consistent snapshot while sync remains free to publish changes. The server rechecks access and the collection revision before returning the result. If the collection changes, start again with a fresh request. A measured `result_too_large` reports the kind of limit and, when available, how many candidates were examined. That count is diagnostic and does not represent a partial result. Narrow the selection for a scan limit. Reduce the returned fields or examples for a response limit.
+
 Use `output: "table"` with either search to return the columns once and the rows as arrays. Field columns use the prefix `fields.` to distinguish them from metadata. A missing field is null. When a client cannot fetch an external file, use `search_notes` with explicit `fields` and `output: "csv"` or `"jsonl"`. Concatenate the decoded `data` strings in cursor order. Pages end on record boundaries and only the first CSV page includes the header.
 
 Use `audit_cards` for questions about expanded templates. It can match text or regexes on the front, back or answer alone. It can also check for `empty_front`, `empty_back` or `missing_fields`. Specify the expected field names in `missing_fields`.
@@ -241,7 +251,7 @@ Native `search_notes`, `search_cards`, `count_cards` and `simulate_workload` sha
 {"name":"simulate_workload","arguments":{"search":"deck:\"Japanese Vocabulary\" -is:suspended","desired_retention":0.9,"new_per_day":20,"days":60,"backlog_spread_days":30}}
 ```
 
-Compact card pages default to 200, maximum 1,000, within the 512 KiB result limit. Continue with the same arguments and `next_cursor`. Cursors bind publication, collection revision, filters, sort and one frozen observation instant; they expire after ten minutes. Compact cards include card/note IDs, home/current decks, state, queue, due and unit, interval, lapses, stability, difficulty, retrievability and requested fields. Numeric comparisons/sorting require a complete finite numeric field value; missing/non-numeric values never match and sort last. Reads refuse incomplete totals or more than 50,000 matches, with native 300-million-instruction / 12-second and 128 MiB input bounds. Counts group by home deck, state or direct stored tag; multi-tag cards contribute to every tag. Workload results explicitly label assumptions: fixed current stability/decay, successful recall without memory growth/lapses, no deck limits/burying, and one introduction event per new card without predicted learning repetitions. This is a scenario estimate, not FSRS fitting.
+Compact card pages default to 200, maximum 1,000, within the 512 KiB result limit. Continue with the same arguments and `next_cursor`. Cursors bind publication, collection revision, filters, sort and one frozen observation instant. They expire after ten minutes. Compact cards include card/note IDs, home/current decks, state, queue, due and unit, interval, lapses, stability, difficulty, retrievability and requested fields. Numeric comparisons/sorting require a complete finite numeric field value. Missing/non-numeric values never match and sort last. Reads refuse incomplete totals or more than 50,000 matches. Compact searches use the scan limits above. Counts and simulations retain their 300 million instruction, 12 second and 128 MiB input limits. Counts group by home deck, state or direct stored tag; multi-tag cards contribute to every tag. Workload results explicitly label assumptions: fixed current stability/decay, successful recall without memory growth/lapses, no deck limits/burying, and one introduction event per new card without predicted learning repetitions. This is a scenario estimate, not FSRS fitting.
 
 `check_collection` inspects stored references and layouts in key order. Native
 pages examine at most 20,000 rows and 32 MiB of work, using bounded reference and
@@ -434,7 +444,11 @@ existing stdout `listening` line is unchanged.
 For MCP, `off` emits nothing and `info` records failures and rejections.
 `debug` emits one `mcp_response_ready` record per prepared MCP response.
 Records contain a fixed stage, operation or tool name, HTTP status, outcome
-and reason. An optional typed `detail` field uses only these fixed labels:
+and reason. Native bulk reads identify the operation as `audit_cards`,
+`search_notes`, `search_cards` or `download_notes`. A limit failure with
+progress can report a coarse range in `detail`. The client receives the
+exact progress count. The optional `detail` field uses only fixed labels.
+`scan_0`, `scan_1_to_999`, `scan_1000_to_9999`, `scan_10000_plus`,
 `mcp_queue`, `publication_gate`, `native_writer`, `collection_path`, `collection_pin`,
 `collection_storage`, `collection_worker`, `authority_storage`, `collection_open`,
 `collection_access`, `sqlite_open`, `sqlite_open_busy`, `sqlite_access`,

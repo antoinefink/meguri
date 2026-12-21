@@ -9,6 +9,7 @@ pub(crate) mod export;
 pub(crate) mod attachments;
 mod management;
 mod preview_media;
+mod scan;
 #[cfg(test)]
 #[path = "../tests/support/attachment_formats.rs"]
 pub(crate) mod attachment_formats;
@@ -34,6 +35,8 @@ pub(crate) struct McpService {
     probe: Option<Arc<dyn Fn(TestBoundary) + Send + Sync>>,
     #[cfg(test)]
     direct_fixture: Option<Arc<dyn Fn(&str) -> Result<Vec<u8>> + Send + Sync>>,
+    #[cfg(test)]
+    scan_capacity: Option<Arc<tokio::sync::Semaphore>>,
 }
 
 impl McpService {
@@ -44,6 +47,8 @@ impl McpService {
             probe: None,
             #[cfg(test)]
             direct_fixture: None,
+            #[cfg(test)]
+            scan_capacity: None,
         }
     }
 
@@ -240,7 +245,7 @@ impl WriteRuntime for Runtime {
 
 #[cfg(any(test, feature = "test-hooks"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TestBoundary { Admitted, BeforeCompletion }
+pub(crate) enum TestBoundary { Admitted, BeforeCompletion, ScanRunning }
 
 #[cfg(test)]
 mod tests {

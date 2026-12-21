@@ -29,6 +29,14 @@ impl<A:Authority> Authority for ReadAuthority<'_,A> {
 
 impl Backend {
     pub fn read_tool<A: Authority>(&self, path: &Path, authority: &A, name: &str, args: Value) -> Result<Value> {
+        #[cfg(meguri_native_server)]
+        let _scan_clock=(name=="audit_cards" || (name=="search_notes" && bulk::compact_notes(&args))
+            || (name=="search_cards" && super::card_search::compact_cards(&args))).then(bulk::ScanClock::new);
+        #[cfg(meguri_native_server)]
+        if name=="audit_cards" {bulk::set_audit_progress(0);}
+        #[cfg(meguri_native_server)]
+        Self::validate_read(name,&args).map_err(bulk::with_audit_progress)?;
+        #[cfg(not(meguri_native_server))]
         Self::validate_read(name,&args)?;
         #[cfg(meguri_native_server)]
         if name == "search_notes" && !bulk::compact_notes(&args) {
@@ -43,7 +51,12 @@ impl Backend {
         }
         let held=ReadAuthority {inner:authority,guard:std::cell::RefCell::new(None)};
         let mut previews=previews::Batch::default();
-        let value=self.transaction_inner(path,&held,false,false,Some(name),|c,_| {
+        #[cfg(meguri_native_server)]
+        let read_budget=if name=="audit_cards" || (name=="search_notes" && bulk::compact_notes(&args))
+            || (name=="search_cards" && super::card_search::compact_cards(&args)) {"bulk_scan"}else{name};
+        #[cfg(not(meguri_native_server))]
+        let read_budget=name;
+        let value=self.transaction_inner(path,&held,false,false,Some(read_budget),|c,_| {
             let ctx=authority.context();
             let value=match name {
                 #[cfg(meguri_native_server)]
@@ -69,6 +82,9 @@ impl Backend {
                 "check_collection" | "validate_note_type"=>super::integrity::query(self,c,ctx,name,&args)?,
                 _=>super::history::query(self,c,ctx,name,&args)?,
             };
+            #[cfg(meguri_native_server)]
+            Backend::result_json(&value).map_err(bulk::with_audit_progress)?;
+            #[cfg(not(meguri_native_server))]
             Backend::result_json(&value)?;
             Ok(value)
         },None)?;
@@ -301,9 +317,10 @@ impl Backend {
             value["limits"]["bulk_note_page_max"]=json!(bulk::PAGE);
             value["limits"]["bulk_candidate_max"]=json!(bulk::ROWS);
             value["limits"]["bulk_work_bytes"]=json!(bulk::WORK_BYTES);
+            value["limits"]["bulk_work_bytes_basis"]=json!("maximum working set: per-row input/render/predicates plus bounded retained IDs and caches; streamed cumulative input may exceed this; numeric sorts retain cumulative input limits");
             value["limits"]["bulk_type_cache_bytes"]=json!(16*1024*1024);
-            value["limits"]["bulk_work_millis"]=json!(12000);
-            value["limits"]["bulk_sqlite_instructions"]=json!(300_000_000);
+            value["limits"]["bulk_work_millis"]=json!(bulk::SCAN_MILLIS);
+            value["limits"]["bulk_sqlite_instructions"]=json!(bulk::SQLITE_INSTRUCTIONS);
             value["limits"]["bulk_regex_program_bytes"]=json!(256*1024);
             value["limits"]["audit_page_max"]=json!(bulk::PAGE);
             value["limits"]["notes_download_bytes"]=json!(bulk::FILE_BYTES);
@@ -538,5 +555,17 @@ mod card_bound_tests {
         let (second,other,_)=card_header(&c,1).unwrap().unwrap();
         assert_eq!(first,second);
         assert_ne!(state.finalize().to_vec(),other.finalize().to_vec());
+    }
+}
+
+// Native pinned scans reuse these exact query implementations on the adapter's
+// already established read transaction. This seam never opens/selects a path.
+#[cfg(meguri_native_server)]
+pub(super) fn scan_read(backend: &Backend, c: &Connection, ctx: &Context, name: &str, args: &Value) -> Result<Value> {
+    match name {
+        "search_notes" => bulk::search(backend, c, ctx, args),
+        "audit_cards" => bulk::audit(backend, c, ctx, args),
+        "search_cards" => super::card_search::query(backend, c, ctx, name, args),
+        _ => Err(invalid()),
     }
 }

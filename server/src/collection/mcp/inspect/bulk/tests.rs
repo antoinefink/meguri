@@ -299,8 +299,10 @@ fn schemas_reject_unbounded_or_ambiguous_inputs_and_write_extensions() {
     let f = Fixture::new(1);
     let mut work = Work::new();
     assert!(work.charge(WORK_BYTES + 1).is_err());
-    work.started = Instant::now()-Duration::from_secs(13);
-    assert!(work.charge(0).is_err());
+    work = Work::new();
+    work.started = Instant::now()-Duration::from_millis(SCAN_MILLIS + 1);
+    let error = work.charge(0).unwrap_err();
+    assert_eq!(error.mcp_size.unwrap().2,"milliseconds");
     f.c.execute("UPDATE notes SET flds=zeroblob(?1)", [(MAX_OBJECT_BYTES + 1) as i64]).unwrap();
     assert_eq!(f.run("search_notes", json!({
     })).unwrap_err().code, "result_too_large");

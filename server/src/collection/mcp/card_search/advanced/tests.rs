@@ -136,7 +136,7 @@ fn negative_predicates_refuse_invalid_text_and_oversized_values() {
     let bytes=MAX_OBJECT_BYTES+1;
     c.execute("UPDATE notes SET flds=?1",["x".repeat(bytes)]).unwrap();
     let error=compile(&c,&json!({"search":"-missing"}),&t).unwrap().ids(&c,0,10,"c.id").unwrap_err();
-    assert_eq!(error.code,"result_too_large");assert_eq!(error.mcp_size,Some((bytes as u64,MAX_OBJECT_BYTES as u64,"bytes")));
+    assert_eq!(error.code,"result_too_large");assert_eq!(error.mcp_size,Some((bytes as u64,MAX_OBJECT_BYTES as u64,"working_set_bytes")));
 }
 
 #[test]
@@ -149,7 +149,7 @@ fn overflow_reports_the_entire_population_for_search_count_and_selection() {
     for name in ["search_cards","count_cards"] {
         let args=if name=="search_cards" {json!({"search":"is:new","numeric_sort_field":"Frequency"})}else{json!({"search":"is:new"})};
         let error=query(&b,&c,&ctx(),name,&args).unwrap_err();
-        assert_eq!(error.mcp_size,Some((total as u64,MAX_MATCHES as u64,"rows")),"{name}");
+        assert_eq!(error.mcp_size,Some((total as u64,MAX_MATCHES as u64,"candidates")),"{name}");
     }
     let error=selection(&c,&json!({"search":"is:new"}),1897293600).unwrap_err();
     assert_eq!(error.mcp_size,Some((total as u64,MAX_SELECTION as u64,"rows")));
@@ -294,17 +294,19 @@ fn advanced_input_budget_covers_predicates_zero_matches_sort_and_grouping_and_re
     // Shared note storage is small, but each callback still processes its input.
     c.execute("UPDATE cards SET nid=1",[]).unwrap();
     c.execute("UPDATE notes SET flds=?1 WHERE id=1",["x".repeat(256*1024)]).unwrap();
-    for name in ["search_cards","count_cards","simulate_workload"] {
+    for name in ["count_cards","simulate_workload"] {
         let error=query(&b,&c,&ctx(),name,&json!({"search":"absent","desired_retention":0.9,"new_per_day":0})).unwrap_err();
         let (actual,limit,unit)=error.mcp_size.unwrap();
-        assert!(actual>limit);assert_eq!((limit,unit),(128*1024*1024,"bytes"));
+        assert!(actual>limit);assert_eq!((limit,unit),(128*1024*1024,"scan_bytes"));
         assert_eq!(query(&b,&c,&ctx(),"count_cards",&json!({"search":"is:new","group_by":"state"})).unwrap()["matching_count"],520);
     }
-    // One predicate pass is below the cap; counting and selecting separately
-    // would charge it twice and incorrectly reject this valid search.
+    assert_eq!(query(&b,&c,&ctx(),"search_cards",&json!({"search":"absent"})).unwrap()["matching_count"],0);
+    // Streaming predicates can exceed the old cumulative cap, including zero
+    // matches and multiple callbacks on a single row. Sorts stay cumulative.
     c.execute("UPDATE notes SET flds=?1 WHERE id=1",["x".repeat(140*1024)]).unwrap();
     assert_eq!(query(&b,&c,&ctx(),"search_cards",&json!({"search":"-absent","limit":1})).unwrap()["matching_count"],520);
-    for args in [json!({"search":"-absent -other"}),json!({"search":"is:new","numeric_sort_field":"Frequency"})] {
+    assert_eq!(query(&b,&c,&ctx(),"search_cards",&json!({"search":"-absent -other","limit":1})).unwrap()["matching_count"],520);
+    for args in [json!({"search":"is:new","numeric_sort_field":"Frequency"})] {
         let error=query(&b,&c,&ctx(),"search_cards",&args).unwrap_err();
         let (actual,limit,_)=error.mcp_size.unwrap();assert!(actual>limit);assert_eq!(limit,128*1024*1024);
     }

@@ -183,12 +183,12 @@ fn generate_notes(
 
     let interrupted = Arc::new(AtomicBool::new(false));
     let stopped = interrupted.clone();
-    let ticks = AtomicU32::new(300_000);
+    let ticks = AtomicU32::new((mcp::bulk::SQLITE_INSTRUCTIONS / 1000) as u32);
     let start = std::time::Instant::now();
     c.progress_handler(1000, Some(move || {
         let stop = stopped.load(Ordering::Relaxed)
             || ticks.fetch_sub(1, Ordering::Relaxed) <= 1
-            || start.elapsed() >= Duration::from_secs(12);
+            || start.elapsed() >= Duration::from_millis(mcp::bulk::SCAN_MILLIS);
         if stop {
             stopped.store(true, Ordering::Relaxed);
         }

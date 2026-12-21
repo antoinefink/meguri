@@ -67,7 +67,13 @@ impl transport::Authorizer<oauth::Authority> for McpService {
     }
 }
 fn failure(error: Error) -> ToolFailure {
-    if error.code=="result_too_large" {if let Some((actual,limit,unit))=error.mcp_size {return ToolFailure::MeasuredTooLarge {actual,limit,unit};}}
+    if error.code == "result_too_large" {
+        let failure = match error.mcp_size {
+            Some((actual, limit, unit)) => ToolFailure::MeasuredTooLarge { actual, limit, unit },
+            None => ToolFailure::ResultTooLarge,
+        };
+        return failure.with_examined_count(error.mcp_progress);
+    }
     match error.code {
         "not_found" => ToolFailure::NotFound,
         "no_matching_cards" => ToolFailure::NoMatchingCards,
@@ -127,6 +133,8 @@ impl transport::Backend<oauth::Authority> for McpService {
                             mcp::Authority::recheck(a,&guard)?;
                             Ok(value)
                         }).await.map_err(|e|self.dispatch_failure(e,access))?
+                    } else if mcp::scan::supports(&name,&arguments) {
+                        self.scan_read(authority,name,arguments).await.map_err(|e|self.dispatch_failure(e,access))?
                     } else {
                         self.execute(authority,false,move |backend,path,a|
                             backend.read_tool(path,a,&name,arguments)).await.map_err(|e|self.dispatch_failure(e,access))?
@@ -230,6 +238,25 @@ mod tests {
         assert_eq!(failure(error),ToolFailure::CollectionRevisionConflict);
         assert_eq!(failure(Error::new("conflict")),ToolFailure::Conflict);
         assert_eq!(failure(Error::too_large(225,200,"notes")),ToolFailure::MeasuredTooLarge {actual:225,limit:200,unit:"notes"});
+    }
+    #[test]
+    fn limit_mapping_preserves_measurements_and_exact_optional_progress() {
+        for unit in ["working_set_bytes", "scan_bytes", "result_bytes", "milliseconds", "sqlite_instructions", "candidates"] {
+            assert_eq!(failure(Error::too_large(201, 200, unit)),
+                ToolFailure::MeasuredTooLarge { actual: 201, limit: 200, unit });
+            for examined_count in [0, 12_345] {
+                assert_eq!(failure(Error::too_large(201, 200, unit).with_mcp_progress(examined_count)),
+                    ToolFailure::MeasuredTooLargeWithProgress { actual: 201, limit: 200, unit, examined_count });
+            }
+        }
+        assert_eq!(failure(Error::new("result_too_large")), ToolFailure::ResultTooLarge);
+        assert_eq!(failure(Error::new("result_too_large").with_mcp_progress(0)),
+            ToolFailure::ResultTooLargeWithProgress { examined_count: 0 });
+        for code in ["busy", "storage_unavailable", "invalid_input", "generated_unknown_fault"] {
+            let mut error = Error::too_large(201, 200, "scan_bytes").with_mcp_progress(12_345);
+            error.code = code;
+            assert_eq!(failure(error), failure(Error::new(code)), "ignore unrelated metadata");
+        }
     }
     #[test]
     fn bearer_is_single_exact_and_has_no_cookie_fallback() {
