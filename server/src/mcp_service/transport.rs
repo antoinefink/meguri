@@ -124,12 +124,14 @@ impl transport::Backend<oauth::Authority> for McpService {
                             .map_err(|e|self.dispatch_failure(e,access));
                     }
                     let value = if name == "get_capabilities" {
+                        Backend::validate_read(&name,&arguments).map_err(|e|self.dispatch_failure(e,access))?;
                         let granted=if authority.can_write() {Access::Write.scopes()} else {Access::Read.scopes()};
                         let mut value=mcp::Backend::runtime_capabilities(transport::descriptors::descriptors(),granted,true);
                         value["modes"]["management"] = json!(authority.can_manage());
                         value["modes"]["preview_media"] = json!(authority.can_preview_media());
                         self.execute(authority,false,move |_,_,a| {
                             let guard=mcp::Authority::admit(a,false)?;
+                            let value=Backend::capabilities_output(value,arguments["compact"]==true)?;
                             mcp::Authority::recheck(a,&guard)?;
                             Ok(value)
                         }).await.map_err(|e|self.dispatch_failure(e,access))?

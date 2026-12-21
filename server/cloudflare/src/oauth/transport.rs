@@ -439,6 +439,7 @@ fn dispatch_tool(
     match call {
         ToolCall::Read { name, arguments } => {
             if name == "get_capabilities" {
+                mcp::Backend::validate_read(&name, &arguments)?;
                 let held = mcp::Authority::admit(&guard, false)?;
                 let value = mcp::Backend::runtime_capabilities(
                     worker_descriptors(),
@@ -451,6 +452,7 @@ fn dispatch_tool(
                     },
                     false,
                 );
+                let value = mcp::Backend::capabilities_output(value, arguments["compact"] == true)?;
                 mcp::Authority::recheck(&guard, &held)?;
                 return Ok(value);
             }

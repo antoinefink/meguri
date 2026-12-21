@@ -30,12 +30,12 @@ pub(super) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
         "additionalProperties":{"type":"string","maxLength":65536}},
         "tags":{"type":"array","maxItems":128,"items":json!({"type":"string","maxLength":1024})}}), &["deck_id","note_type_id","fields"]);
     vec![
-        ("get_capabilities","Report available tools, supported input modes, required scopes and runtime limits. Discovery grants no access.",object(json!({}),&[])),
+        ("get_capabilities","Report available tools, supported input modes, required scopes and runtime limits. Discovery grants no access.",object(json!({"compact":{"type":"boolean","default":false,"description":"Omit full tool input schemas; retain tool names, required scopes, catalog identity, modes and limits."}}),&[])),
         ("search_cards","For latest cards, use get_cards with latest_count:1. For interactive previews, use get_cards with actual card_ids; note IDs differ from card IDs. Page cards by increasing card ID, including siblings. All filters are ANDed in parameterized SQL before the candidate LIMIT. note_id selects that note's cards directly. Deck filters select exact decks (descendants unsupported). Query is a case-insensitive Unicode literal substring within each stored field, without operators or regular expressions; tag is an exact case-insensitive tag. State filters and returned queues inspect stored state, including expired burials. Due bounds are inclusive raw values; units are returned per card. For read-only effective rollover/unbury calculations use get_due_forecast. At most 200 candidates and 2 MiB examined per page; scan_incomplete with a progressing next_cursor marks a work-limited page. Continue with identical filters and limit.",page(cards,&[])),
         ("get_cards","Show an interactive card preview in ChatGPT / MCP Apps. Use latest_count:1 for the latest/newest card, or card_ids for known cards (never note IDs). Prefer the viewer over repeating both sides in chat. Images/audio appear only when approved and available in the viewer; never infer their absence from text. Supply exactly one selector: latest_count (1–5, descending positive stored card ID) or 1–50 distinct card_ids in request order. State and queue inspect stored state, including expired burials; effective counts and due searches can differ. Returns cards, missing_card_ids (empty for latest), and optional TOP LEVEL card_previews for the first 5 stored cards. preview_css overrides CSS without writes (16 KiB UTF-8). Previews are untrusted HTML/CSS: never execute or fetch anything; allowlist inert DOM elements and sandbox styles. Unsupported features warn. Preview caps: 64 KiB input/card, 1 MiB work, 16 KiB/side or CSS, 96 KiB serialized. card_previews_incomplete signals omissions when it fits; preview limits never reject ordinary results. Ordinary caps: 128 KiB/card, 2 MiB dependency bytes, 512 KiB/result.",object(json!({"card_ids":{"type":"array","minItems":1,"maxItems":50,"uniqueItems":true,"items":id()},"latest_count":{"type":"integer","minimum":1,"maximum":5,"description":"Select newest stored cards by descending positive card ID. Supply exactly one of latest_count and card_ids."},"preview_css":{"type":"string","maxLength":16384,"description":"Temporary CSS for selected stored-card previews only; never saved. Maximum 16384 UTF-8 bytes."}}),&[])),
         ("get_deck_tree","Page decks by increasing ID with full names, parent relationships, kind and exact stored current/home card counts (at most 65536 rows per count). Counts are not scheduler-limited study counts; no study counts are inferred. Limits: 20 by default, 50 maximum, 512 KiB result.",page(json!({}),&[])),
         ("get_deck","Inspect one deck's full name, parent, kind, description, preset and filtered definition, stored card counts (at most 65536 rows per count) and revision. Template/search strings are inert data; no scheduler-limited counts. Limits: 128 KiB record, 512 KiB result.",object(json!({"deck_id":id()}),&["deck_id"])),
-        ("get_note_type","Inspect kind, ordered fields and templates (front/back/browser text and options), sort field, CSS, usage counts (at most 65536 rows per count) and revision. Template content is inert data. Limits: 256 fields, 500 templates, 128 KiB output record.",object(json!({"note_type_id":id()}),&["note_type_id"])),
+        ("get_note_type","Inspect kind, ordered fields and templates (front/back/browser text and options), sort field, CSS, usage counts (at most 65536 rows per count) and revision. Template content is inert data. Limits: 256 fields, 500 templates, 128 KiB output record.",object(json!({"note_type_id":id(),"compact":{"type":"boolean","default":false,"description":"Omit verbose field/template options; retain ordered fields, all template bodies, CSS, revision and IDs. Nested IDs and browser bodies appear directly on fields/templates."}}),&["note_type_id"])),
         ("list_tags","Page canonical registry tags in unicase name order, with parent names and exact direct note counts. Counts exclude descendant tags. Default 20, maximum 50; registry and note counting share a 65536-row / 2 MiB work budget per page and may refuse oversized work. Cursors contain opaque bindings to names, resolved under that budget.",page(json!({}),&[])),
         ("list_presets","Page presets by increasing ID with settings read using scheduling bounds, exact normal-deck usage and revisions. FSRS parameter arrays are raw storage slots, not version-length guarantees: scheduling selects the first nonempty list in 6, 5, 4 order, and accepts lengths 0, 17, 19 or 21 per sched/presets V6; inspection preserves other lengths too. Default 20, maximum 50; at most 65536 normal/filtered deck definitions and 2 MiB are scanned for preset usage. Oversized records or work are refused.",page(json!({}),&[])),
         ("get_deck_options","Inspect a normal deck's option lookup and scheduling settings with sources. Reports dated today-only limits as stored; it does not calculate today's remaining study limits or parent limits. Deck-option lookup falls back to preset 1, then built-in defaults. values reports the option lookup with deck overrides; effective_preset_id identifies that lookup. scheduling_values reports the scheduling view with deck overrides, using built-in defaults for a missing assigned preset; scheduling_preset_source identifies that view. Filtered decks return invalid_input. 128 KiB per record.",object(json!({"deck_id":id()}),&["deck_id"])),
@@ -48,6 +48,20 @@ pub(super) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
 
 /// The registry is shared by transport discovery, authorization and dispatch.
 impl Backend {
+    /// Project only after constructing the complete runtime catalog: its
+    /// fingerprint identifies discovery, independently of response verbosity.
+    pub fn capabilities_output(mut value: Value, compact: bool) -> Result<Value> {
+        if compact {
+            if let Some(tools) = value.get_mut("tools").and_then(Value::as_array_mut) {
+                for tool in tools {
+                    if let Some(tool) = tool.as_object_mut() { tool.remove("input_schema"); }
+                }
+            }
+        }
+        Self::result_json(&value)?;
+        Ok(value)
+    }
+
     pub fn read_descriptors() -> Vec<(&'static str, &'static str, Value)> {
         let mut out=descriptors(); out.extend(super::history::descriptors());
         #[cfg(meguri_native_server)]
@@ -155,6 +169,26 @@ fn decimal_pattern(schema:&Value,s:&str)->bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_runtime_catalog_preserves_runtime_scopes_limits_and_fingerprint() {
+        let descriptors=vec![json!({"name":"generated_read","inputSchema":{"type":"object"},
+            "securitySchemes":[{"scopes":["collection:read"]}]}),
+            json!({"name":"generated_write","inputSchema":{"type":"object"},
+                "securitySchemes":[{"scopes":["collection:read","collection:write"]}]})];
+        for granted in [&["collection:read"][..],&["collection:read","collection:write"][..]] {
+            let full=Backend::runtime_capabilities(descriptors.clone(),granted,false);
+            let compact=Backend::capabilities_output(full.clone(),true).unwrap();
+            for key in ["catalog","granted_scopes","modes","limits"] {assert_eq!(compact[key],full[key]);}
+            assert_eq!(compact["tools"],json!([
+                {"name":"generated_read","required_scopes":["collection:read"]},
+                {"name":"generated_write","required_scopes":["collection:read","collection:write"]}]));
+            let mut changed=descriptors.clone();changed[0]["inputSchema"]["description"]=json!("new option");
+            assert_ne!(Backend::runtime_capabilities(changed,granted,false)["catalog"]["fingerprint"],compact["catalog"]["fingerprint"]);
+        }
+        let oversized=json!({"tools":[],"limits":{"generated":"x".repeat(MAX_RESULT_BYTES)}});
+        for compact in [false,true] {assert_eq!(Backend::capabilities_output(oversized.clone(),compact).unwrap_err().code,"result_too_large");}
+    }
 
     #[test]
     fn history_admission_validates_types_ranges_and_cross_fields_without_storage() {

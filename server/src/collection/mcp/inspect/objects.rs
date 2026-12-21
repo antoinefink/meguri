@@ -25,7 +25,7 @@ impl Backend {
         }
         checked_record(&v)?;Ok(v)
     }
-    pub(super) fn note_type_info(&self,c:&Connection,ctx:&Context,id:i64)->Result<Value> {
+    pub(super) fn note_type_info(&self,c:&Connection,ctx:&Context,id:i64,compact:bool)->Result<Value> {
         if !record(c,"notetypes",id,"name,config")? {return Err(Error::new("not_found"));}
         let nt=read::notetype(c,id)?;
         if !matches!(nt.config.kind,0|1) {return Err(unsupported());}
@@ -33,16 +33,23 @@ impl Backend {
         hash_query(c,&mut state,"SELECT id,name,mtime_secs,usn,config FROM notetypes WHERE id=?1",id)?;
         hash_query(c,&mut state,"SELECT ntid,ord,name,config FROM fields WHERE ntid=?1 ORDER BY ord",id)?;
         hash_query(c,&mut state,"SELECT ntid,ord,name,mtime_secs,usn,config FROM templates WHERE ntid=?1 ORDER BY ord",id)?;
-        let fields=nt.fields.iter().map(|f|json!({"ordinal":f.ord,"name":f.name,
+        let fields=nt.fields.iter().map(|f|if compact {
+            json!({"ordinal":f.ord,"name":f.name,"id":f.config.id.map(|n|n.to_string())})
+        } else {json!({"ordinal":f.ord,"name":f.name,
             "options":{"sticky":f.config.sticky,"rtl":f.config.rtl,"font_name":f.config.font_name,"font_size":f.config.font_size,
                 "description":f.config.description,"plain_text":f.config.plain_text,"collapsed":f.config.collapsed,
                 "exclude_from_search":f.config.exclude_from_search,"prevent_deletion":f.config.prevent_deletion,
-                "id":f.config.id.map(|n|n.to_string()),"tag":f.config.tag}})).collect::<Vec<_>>();
-        let templates=nt.templates.iter().map(|t|json!({"ordinal":t.ord,"name":t.name,"front":t.config.q_format,"back":t.config.a_format,
+                "id":f.config.id.map(|n|n.to_string()),"tag":f.config.tag}})}).collect::<Vec<_>>();
+        let templates=nt.templates.iter().map(|t|if compact {
+            json!({"ordinal":t.ord,"name":t.name,"front":t.config.q_format,"back":t.config.a_format,
+                "browser_front":t.config.q_format_browser,"browser_back":t.config.a_format_browser,
+                "target_deck_id":if t.config.target_deck_id<=0 {None}else{Some(t.config.target_deck_id.to_string())},
+                "id":t.config.id.map(|n|n.to_string())})
+        } else {json!({"ordinal":t.ord,"name":t.name,"front":t.config.q_format,"back":t.config.a_format,
             "options":{"browser_front":t.config.q_format_browser,"browser_back":t.config.a_format_browser,
                 "target_deck_id":if t.config.target_deck_id<=0 {None}else{Some(t.config.target_deck_id.to_string())},
                 "browser_font_name":t.config.browser_font_name,"browser_font_size":t.config.browser_font_size,
-                "id":t.config.id.map(|n|n.to_string())}})).collect::<Vec<_>>();
+                "id":t.config.id.map(|n|n.to_string())}})}).collect::<Vec<_>>();
         let v=json!({"note_type_id":id.to_string(),"name":nt.name,"kind":if nt.config.kind==0 {"normal"}else{"cloze"},
             "sort_field_ordinal":nt.config.sort_field_idx,"fields":fields,"templates":templates,"css":nt.config.css,
             "latex":{"before":nt.config.latex_pre,"after":nt.config.latex_post,"svg":nt.config.latex_svg},

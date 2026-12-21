@@ -9,10 +9,17 @@ use std::time::Instant;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 // Process-wide, including bridges over different Service instances. Acquire
-// without waiting before admission, so scans cannot fill the files executor.
+// before collection admission. Transport admission bounds FIFO waiters; they
+// own no collection guard, pin, transaction or files worker while waiting.
 fn capacity() -> Arc<Semaphore> {
     static CAPACITY: OnceLock<Arc<Semaphore>> = OnceLock::new();
     CAPACITY.get_or_init(|| Arc::new(Semaphore::new(2))).clone()
+}
+
+async fn acquire_capacity(capacity: Arc<Semaphore>, wait: Duration) -> Result<OwnedSemaphorePermit> {
+    tokio::time::timeout(wait, capacity.acquire_owned()).await
+        .map_err(|_| mcp::busy())?
+        .map_err(|_| mcp::busy())
 }
 
 struct Cancellation(Arc<AtomicBool>);
@@ -81,7 +88,7 @@ impl McpService {
         let capacity = capacity();
         #[cfg(test)]
         let capacity = self.scan_capacity.clone().unwrap_or(capacity);
-        let permit = capacity.try_acquire_owned().map_err(|_| mcp::busy())?;
+        let permit = acquire_capacity(capacity, Duration::from_secs(6)).await?;
         let cancellation = Cancellation(Arc::new(AtomicBool::new(false)));
         let cancelled = cancellation.0.clone();
         let source = self.execute(original.clone(), false, move |backend, path, a| {

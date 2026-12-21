@@ -3,6 +3,8 @@
 //! grammar is refused; it is never silently treated as a literal predicate.
 use super::*;
 mod output;
+mod deck_warnings;
+pub(crate) use deck_warnings::attach as attach_deck_warnings;
 use serde_json::json;
 use std::collections::BTreeMap;
 use rusqlite::{OptionalExtension,params};
@@ -79,6 +81,26 @@ fn pattern(s:&str,anchored:bool)->Result<String> {
     }
     if anchored {p.push('$');}Ok(p)
 }
+// Keep diagnostic lookup names tied to the exact compiled deck pattern. The
+// pattern contains only escaped literals plus the two supported wildcards.
+fn deck_pattern(value:&str)->Result<(String,Option<String>)> {
+    let converted=pattern(value,false)?;
+    let parts=converted.split("::").map(|p| {
+        let clean=p.chars().filter(|c|!c.is_ascii_control()).collect::<String>();
+        let trimmed=clean.trim_matches(|c:char|c.is_whitespace() || c==':');
+        if trimmed.is_empty() {"blank".into()}else{trimmed.to_owned()}
+    }).collect::<Vec<String>>();
+    let body=parts.join("\u{1f}");
+    let mut literal=String::new();let mut chars=body.chars();let mut exact=true;
+    while let Some(c)=chars.next() {
+        match c {
+            '\\'=>if let Some(c)=chars.next() {literal.push(c);}else{exact=false;},
+            '.'|'*'=>exact=false,
+            _=>literal.push(c),
+        }
+    }
+    Ok((format!("^{body}(?:$|\u{1f})"),exact.then_some(literal)))
+}
 struct Compiler<'a> {p:Predicate,t:Vec<Token>,at:usize,timing:&'a super::super::history::Timing,learn_ahead:u32,connection:&'a Connection}
 impl Compiler<'_> {
     fn expr(&mut self,depth:usize)->Result<String> {
@@ -118,13 +140,7 @@ impl Compiler<'_> {
                     let name=match name {Some(Some(name))=>name,Some(None)=>return Err(too_large()),None=>"Default".into()};
                     format!("^{}(?:$|\u{1f})",regex::escape(&name))
                 }else {
-                    let converted=pattern(&value,false)?;
-                    let parts=converted.split("::").map(|p| {
-                        let clean=p.chars().filter(|c|!c.is_ascii_control()).collect::<String>();
-                        let trimmed=clean.trim_matches(|c:char|c.is_whitespace() || c==':');
-                        if trimmed.is_empty() {"blank".into()}else{trimmed.to_owned()}
-                    }).collect::<Vec<String>>();
-                    format!("^{}(?:$|\u{1f})",parts.join("\u{1f}"))
+                    deck_pattern(&value)?.0
                 };
                 let b=self.p.bind(expression);
                 let name=bounded_column("name");
@@ -320,7 +336,8 @@ pub(crate) fn query(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args:&
     let (timing,shape,offset)=observe(c,ctx,args,backend,name)?;
     let mut p=if name=="search_cards" {super::super::bulk::predicate(c,args,&timing)?}else{compile(c,args,&timing)?};
     if name=="count_cards" {
-        return counts(backend,c,ctx,args,&p,&timing);
+        let mut result=counts(backend,c,ctx,args,&p,&timing)?;
+        attach_deck_warnings(c,args,&mut result)?;return Ok(result);
     }
     let order=if let Some(field)=args["numeric_sort_field"].as_str() {
         let b=p.bind(field.nfc().collect::<String>());let flds=bounded_column("n.flds");let value=format!("(SELECT mg_number({flds},f.ord) FROM fields f WHERE f.ntid=n.mid AND f.name={b} COLLATE unicase LIMIT 1)");
@@ -348,12 +365,14 @@ pub(crate) fn query(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args:&
             result["columns"]=json!(columns);result["rows"]=rows;
             result["format"]=json!("table");result["row_count"]=json!(next-offset);
         }
+        attach_deck_warnings(c,args,&mut result)?;
         Backend::result_json(&result)?;
         super::super::bulk::check_deadline()?;
         Ok(result)
     } else {
         let mut result=simulate(c,&ids,args,&timing)?;
-        result["collection_revision"]=json!(super::super::management::expected_revision(backend,c,ctx)?);Ok(result)
+        result["collection_revision"]=json!(super::super::management::expected_revision(backend,c,ctx)?);
+        attach_deck_warnings(c,args,&mut result)?;Ok(result)
     }
 }
 // Select once, retaining bounded IDs while measuring the entire population.

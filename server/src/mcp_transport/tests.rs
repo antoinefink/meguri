@@ -977,8 +977,13 @@ fn generated_read(account:&str,name:&str,args:Value)->Result<ToolOutput,Dispatch
     crate::collection::schema::create_blank(&path,123,456).unwrap();
     let db=crate::collection::schema::open(&path,true).unwrap();generated_reads::populate(&db);
     let a=ReadAuthority(mcp::Context {account:account.into(),publication:"generated".into()});
-    mcp::Backend::new([1;32]).read_tool(&path,&a,name,args).map(|value|ToolOutput::Read(
-        if name=="get_capabilities" {mcp::Backend::runtime_capabilities(descriptors::descriptors(),&[descriptors::READ_SCOPE],false)}else{value}))
+    let compact=args["compact"]==true;
+    mcp::Backend::new([1;32]).read_tool(&path,&a,name,args).and_then(|value| {
+        let value=if name=="get_capabilities" {
+            mcp::Backend::capabilities_output(mcp::Backend::runtime_capabilities(descriptors::descriptors(),&[descriptors::READ_SCOPE],false),compact)?
+        }else{value};
+        Ok(ToolOutput::Read(value))
+    })
         .map_err(|e|DispatchFailure::Tool(match e.code {
             "invalid_input"=>ToolFailure::InvalidInput,"not_found"=>ToolFailure::NotFound,
             "result_too_large"=>ToolFailure::ResultTooLarge,"busy"=>ToolFailure::Busy,
@@ -1288,6 +1293,48 @@ async fn bounded_search_results_remain_valid_when_pagination_guidance_cannot_fit
         assert!(data.get("bulk_guidance").is_none());
         assert!(json::encode(data,MAX_RESULT_BYTES).is_ok());
         same_content(&reply);
+    }
+    r.stop().await;
+}
+
+#[tokio::test]
+async fn compact_discovery_and_note_types_validate_and_dispatch_on_both_revisions() {
+    let r=Running::start().await;
+    for revision in SUPPORTED_REVISIONS {
+        let listed=rpc(&r,revision,"generated-fixture-read","tools/list",json!({})).await;
+        let tools=listed["result"]["tools"].as_array().unwrap();
+        for (name,base) in [("get_capabilities",json!({})),("get_note_type",json!({"note_type_id":"10"}))] {
+            let descriptor=tools.iter().find(|t|t["name"]==name).unwrap();
+            assert_eq!(descriptor["inputSchema"]["properties"]["compact"]["type"],"boolean");
+            assert_eq!(descriptor["securitySchemes"][0]["scopes"],json!(["collection:read"]));
+            let full=rpc(&r,revision,"generated-fixture-read","tools/call",json!({"name":name,"arguments":base})).await;
+            let mut args=base.clone();args["compact"]=json!(true);
+            let compact=rpc(&r,revision,"generated-fixture-read","tools/call",json!({"name":name,"arguments":args})).await;
+            assert_eq!(compact["result"]["isError"],false);same_content(&compact);
+            let full=&full["result"]["structuredContent"];let small=&compact["result"]["structuredContent"];
+            assert!(small.to_string().len()<full.to_string().len());
+            if name=="get_capabilities" {
+                assert_eq!(small["catalog"],full["catalog"]);
+                assert_eq!(small["limits"],full["limits"]);
+                let full_tools=full["tools"].as_array().unwrap();
+                let small_tools=small["tools"].as_array().unwrap();
+                assert!(!full_tools.is_empty());
+                assert_eq!(small_tools.len(),full_tools.len());
+                for (small,full) in small_tools.iter().zip(full_tools) {
+                    assert_eq!(small["name"],full["name"]);
+                    assert_eq!(small["required_scopes"],full["required_scopes"]);
+                    assert!(small.get("input_schema").is_none());
+                }
+            } else {
+                assert_eq!(small["revision"],full["revision"]);
+                assert_eq!(small["templates"][0]["back"],full["templates"][0]["back"]);
+            }
+            for bad in [json!(null),json!(1),json!("true")] {
+                args["compact"]=bad;
+                let invalid=rpc(&r,revision,"generated-fixture-read","tools/call",json!({"name":name,"arguments":args})).await;
+                assert_eq!(invalid["error"]["code"],-32602);
+            }
+        }
     }
     r.stop().await;
 }

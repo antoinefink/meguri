@@ -6,7 +6,6 @@ pub(super) struct Matching {
     pub whole_word: bool,
     pub case_sensitive: bool,
     pub accent_sensitive: bool,
-    pub minimum: usize,
 }
 impl Matching {
     pub fn new(args: &Value) -> Self {
@@ -15,8 +14,10 @@ impl Matching {
             whole_word,
             case_sensitive: args["case_sensitive"] == true,
             accent_sensitive: args["accent_sensitive"] != false,
-            minimum: args["min_answer_length"].as_u64().unwrap_or(if whole_word { 1 } else { 3 }) as usize,
         }
+    }
+    pub fn answer(args: &Value) -> Self {
+        Self { whole_word: args["whole_word"] != false, ..Self::new(args) }
     }
     pub fn text(&self, text: &str) -> String {
         let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").nfc().collect();
