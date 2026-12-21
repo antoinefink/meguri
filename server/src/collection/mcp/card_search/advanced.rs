@@ -2,6 +2,7 @@
 //! Bounded native expression compiler and compact projections. Unsupported
 //! grammar is refused; it is never silently treated as a literal predicate.
 use super::*;
+mod output;
 use serde_json::json;
 use std::collections::BTreeMap;
 use rusqlite::{OptionalExtension,params};
@@ -273,7 +274,7 @@ pub(crate) fn selector_schema()->Value {
             "field":{"type":"string","minLength":1,"maxLength":1024},"operator":{"type":"string","enum":["<","<=","=","!=",">=",">"]},"value":{"type":"number"}}}}}})
 }
 pub(crate) fn compact_cards(args: &Value) -> bool {
-    ["search", "numeric_fields", "fields", "numeric_sort_field", "descending", "deck_id"].iter().any(|key| args.get(key).is_some())
+    ["output", "search", "numeric_fields", "fields", "numeric_sort_field", "descending", "deck_id"].iter().any(|key| args.get(key).is_some())
         || args["limit"].as_u64().is_some_and(|limit| limit > 50)
 }
 pub(crate) fn descriptors()->Vec<(&'static str,&'static str,Value)> {
@@ -284,6 +285,7 @@ pub(crate) fn descriptors()->Vec<(&'static str,&'static str,Value)> {
     page["properties"]["fields"]=json!({"type":"array","maxItems":16,"uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":1024}});
     page["properties"]["numeric_sort_field"]=json!({"type":"string","minLength":1,"maxLength":1024});
     page["properties"]["descending"]=json!({"type":"boolean"});
+    page["properties"]["output"]=json!({"type":"string","enum":["table"],"description":"Omit for existing card objects. table returns columns once and positional rows, with all compact metadata followed by fields in requested order. Field column names use the literal prefix fields. to avoid metadata collisions; missing values are null. Preserves exact totals, sort and revision-bound cursors; continue with identical arguments."});
     let mut count=selector_schema();count["properties"]["group_by"]=json!({"type":"string","enum":["deck","state","tag"],"default":"deck"});
     let mut workload=selector_schema();
     for (key,schema) in [("days",json!({"type":"integer","minimum":1,"maximum":366,"default":30})),("desired_retention",json!({"type":"number","minimum":0.7,"maximum":0.99})),("new_per_day",json!({"type":"integer","minimum":0,"maximum":10000})),("backlog_spread_days",json!({"type":"integer","minimum":1,"maximum":366,"default":1}))] {workload["properties"][key]=schema;}
@@ -324,17 +326,26 @@ pub(crate) fn query(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args:&
     if name=="search_cards" {
         let limit=args["limit"].as_u64().unwrap_or(200) as usize;
         if offset>ids.len() {return Err(invalid());}
-        let mut cards=vec![];let mut bytes=0usize;let mut work=0usize;
+        let columns=if args["output"]=="table" {Some(output::columns(args)?)}else{None};
+        let mut cards=vec![];let mut bytes=columns.as_ref().map(super::super::size).transpose()?.unwrap_or(0);let mut work=0usize;
         for id in ids.iter().skip(offset).take(limit) {
             let value=compact(c,*id,args,&timing,&mut work)?;
+            let value=if columns.is_some() {output::row(value,args)?}else{value};
             let n=super::super::size(&value)?;
             let required=bytes+n+1+TOKEN_RESERVE+4096;
             if required>MAX_RESULT_BYTES {if cards.is_empty() {return Err(Error::too_large(required as u64,MAX_RESULT_BYTES as u64,"bytes"));}break;}
             bytes+=n+1;cards.push(value);
         }
         let next=offset+cards.len();
-        Ok(json!({"cards":cards,"matching_count":ids.len(),"collection_revision":super::super::management::expected_revision(backend,c,ctx)?,"day_boundary":timing.value(),"burial_policy":timing.burial_value(),"state_basis":"stored",
-            "next_cursor":if next<ids.len() {Some(backend.page_token(ctx,name,&shape,0,timing.now*65536+next as i64)?)} else {None}}))
+        let mut result=json!({"cards":cards,"matching_count":ids.len(),"collection_revision":super::super::management::expected_revision(backend,c,ctx)?,"day_boundary":timing.value(),"burial_policy":timing.burial_value(),"state_basis":"stored",
+            "next_cursor":if next<ids.len() {Some(backend.page_token(ctx,name,&shape,0,timing.now*65536+next as i64)?)} else {None}});
+        if let Some(columns)=columns {
+            let rows=result.as_object_mut().ok_or_else(unsupported)?.remove("cards").ok_or_else(unsupported)?;
+            result["columns"]=json!(columns);result["rows"]=rows;
+            result["format"]=json!("table");result["row_count"]=json!(next-offset);
+        }
+        Backend::result_json(&result)?;
+        Ok(result)
     } else {
         let mut result=simulate(c,&ids,args,&timing)?;
         result["collection_revision"]=json!(super::super::management::expected_revision(backend,c,ctx)?);Ok(result)
