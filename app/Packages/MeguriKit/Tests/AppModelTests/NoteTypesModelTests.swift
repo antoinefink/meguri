@@ -635,6 +635,12 @@ extension NoteTypesModelTests {
         sync.during = {
             seen.locked = !model.editable(7)
             seen.stages.append(model.progress?.stage)
+            #expect(model.toolbarProgress?.notetypeId == 7)
+            model.selection = 8
+            #expect(model.progress?.notetypeId == 7 && model.toolbarProgress == nil,
+                    "An ordinary save remains scoped to its selected type")
+            model.selection = 7
+            #expect(model.toolbarProgress?.notetypeId == 7)
         }
         sync.errors = [BridgeError.stale(table: .notetypes, key: "7")]
         model.addField(7)

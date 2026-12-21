@@ -215,6 +215,9 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     @ObservationIgnored
     var reviewSessionClient: any ReviewSessionClient = CoreReviewSessionClient()
     private var mediaRevision: UInt64 = 0
+    private var mediaReadiness: UInt64 = 0
+    /// Readiness at the refused read; a later signal stays pending until admission.
+    private var mediaRefreshDeferred: UInt64?
     private var mediaTask: Task<Void, Never>?
     private var mediaCloseTask: Task<Void, Never>?
     private var mediaArrivals = ReviewMediaArrivals()
@@ -898,7 +901,9 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     public private(set) var meguriSignInPreparing = false
     private var collectionActivationCompletion: Task<Void, Never>?
     private var meguriActivationAttachment: (sync: SyncCoordinator, generation: UInt64, noFile: Bool)?
-    private var opening = false
+    private var opening = false {
+        didSet { if !opening { drainDeferredMediaRefresh() } }
+    }
     private var preparedGeneration: UInt64?
     private var starting = false
     @ObservationIgnored private var studySyncFacts: StudyPreparationSyncFacts?
@@ -1407,7 +1412,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         await sync.completeOpenedHost(generation: value, startupForeground: startupForeground)
         startupStep?("syncAttached")
         if let recordFailure { throw recordFailure }
-        await refreshMedia()
+        await refreshMedia(freshOpportunity: true)
         startupStep?("mediaRead")
         // Presented whatever the status: the read never waits for the job (F5.1).
         await studyPreparation.collectionOpened()
@@ -1870,6 +1875,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             guard event.generation >= generation else { return }
             receiveLifecycle(value)
         case .available:
+            if event.generation == generation { mediaCollectionReady() }
             #if os(macOS)
             if event.generation == generation, !closing { miningOwner?.collectionAvailable() }
             #endif
@@ -2028,6 +2034,9 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             undoOwner?.scheduleRefresh()
             if !opening {
                 state = .ready
+            }
+            mediaCollectionReady()
+            if !opening {
                 if let review { review.onVisibleMediaChanged?(review.visibleMediaNames) }
                 if !wasReady && foreground { Task { await day?.checkNow() } }
                 if renewed {
@@ -3078,7 +3087,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
                         editFlowOwner?.generationEnded()
                         review?.generationEnded(); review = nil; navigation.endReview()
                     }
-                    await refreshMedia()
+                    await refreshMedia(freshOpportunity: true)
                     if reviewIsActive, resolver != nil { try await review?.resume() }
                     // The collection and the review are back: the deck writers
                     // (Deck Options' Save among them) may start again while sync
@@ -3344,6 +3353,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     }
     private func invalidateMedia() {
         mediaRevision &+= 1
+        mediaRefreshDeferred = nil
         mediaArrivals = ReviewMediaArrivals(); mediaArrivalReview = nil
         let old = resolver; resolver = nil
         // Pages bound to the old media root never serve another session.
@@ -3362,17 +3372,41 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             review?.mediaUnavailable()
         }
         mediaRevision &+= 1
-        guard foreground, state == .ready, !opening else { return }
+        guard foreground, !opening else { return }
+        guard state == .ready else {
+            if case .exclusiveBusy = lifecycle, mediaRefreshDeferred == nil { mediaRefreshDeferred = mediaReadiness }
+            return
+        }
         // One refresh task owns all subsequent revisions; no task per event.
-        if mediaTask == nil { beginMediaRefresh() }
+        if mediaTask == nil, mediaRefreshDeferred == nil { beginMediaRefresh() }
     }
     func mediaResolverForReview() async -> MediaPathResolver? {
         await refreshMedia()
         return resolver
     }
-    private func refreshMedia() async {
-        if mediaTask == nil { beginMediaRefresh() }
+    private func refreshMedia(freshOpportunity: Bool = false) async {
+        // Host retention and foreground resume can be the last opportunity;
+        // no later Ready/Available event is promised.
+        if freshOpportunity { mediaCollectionReady(allowOpening: true) }
+        if mediaTask == nil, mediaRefreshDeferred == nil { beginMediaRefresh() }
+        await waitForMediaRefresh()
+    }
+    /// Joins scheduled work without creating another journal read.
+    func waitForMediaRefresh() async {
         await mediaTask?.value
+    }
+    /// An exclusive phase may refuse a journal read. Its next Ready/Available
+    /// is the next opportunity, including when it overtakes the async refusal.
+    private func mediaCollectionReady(allowOpening: Bool = false) {
+        mediaReadiness &+= 1
+        drainDeferredMediaRefresh(allowOpening: allowOpening)
+    }
+    private func drainDeferredMediaRefresh(allowOpening: Bool = false) {
+        guard let deferred = mediaRefreshDeferred, deferred != mediaReadiness,
+              foreground, state == .ready, !opening || allowOpening, !closed, !closing else { return }
+        mediaRefreshDeferred = nil
+        mediaRevision &+= 1
+        if mediaTask == nil { beginMediaRefresh() }
     }
     private func beginMediaRefresh() {
         let task = Task {
@@ -3381,8 +3415,15 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             repeat {
                 observed = mediaRevision
                 let expected = generation
+                let readiness = mediaReadiness
                 do {
                     await mediaCloseTask?.value
+                    // Recheck on every revision and after the close join: an
+                    // exclusive lifecycle can arrive while a read is in flight.
+                    if case .exclusiveBusy = lifecycle {
+                        mediaRefreshDeferred = readiness
+                        break
+                    }
                     let snapshot = try await loadMediaIndex()
                     let root = configuration.collectionLocation.directory.appending(path: "collection.media", directoryHint: .isDirectory)
                     guard expected == generation, observed == mediaRevision, !closed, !closing, foreground else { continue }
@@ -3403,6 +3444,15 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
                     if let review, mediaArrivalReview === review { review.mediaArrived(arrived) }
                     mediaArrivalReview = nil
                 } catch {
+                    if expected == generation, !closed, !closing, Self.defersMediaRead(error) {
+                        mediaRefreshDeferred = readiness
+                        // Consume an opportunity that arrived while this read
+                        // was in flight. Otherwise leave the work for an event;
+                        // changes or explicit resolver requests cannot spin it.
+                        drainDeferredMediaRefresh()
+                        if mediaRefreshDeferred == nil { continue }
+                        break
+                    }
                     if expected == generation, observed == mediaRevision, !closed, !closing {
                         invalidateMedia()
                         self.error = "Couldn’t read the collection media journal. \(error)"
@@ -3413,6 +3463,14 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             } while observed != mediaRevision && foreground && !closed && !closing
         }
         mediaTask = task
+    }
+    private static func defersMediaRead(_ error: any Error) -> Bool {
+        switch error as? BridgeError {
+        // Engine's exclusive admission (`lifecycle/state.rs`), rather than
+        // arbitrary unavailable errors such as a mismatched journal binding.
+        case .unavailable(reason: "one-way sync is running")?: true
+        default: false
+        }
     }
     static func acceptsMedia(_ snapshot: MediaNameSnapshot, generation: UInt64, root: URL) -> Bool {
         snapshot.generation == generation && snapshot.root.isFileURL &&

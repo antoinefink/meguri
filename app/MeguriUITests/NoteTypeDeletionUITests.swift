@@ -72,6 +72,13 @@ final class NoteTypeDeletionUITests: XCTestCase {
         XCTAssertTrue(element(app, "noteTypes.fields.table").waitForExistence(timeout: 10))
         capture(app.windows.firstMatch, "note-type-delete-remaining-type-selected")
 
+        try openDeleteMenu(app, row: remaining, identifier: "noteTypes.list.delete", title: "Delete").click()
+        assertCounts(app, name: "Meguri Basic", losses: "Its 178 notes and their 178 cards will be deleted.")
+        confirmation(app).buttons["Cancel"].click()
+        XCTAssertTrue(confirmation(app).waitForNonExistence(timeout: 10))
+        XCTAssertTrue(remaining.exists)
+        XCTAssertEqual(listRows(app).count, 2)
+
         app.menuBars.menuBarItems["Edit"].click()
         let undo = try menuAction(app, identifier: "", title: "Undo Remove Note Type",
                                   captureName: "note-type-delete-native-undo-menu")
@@ -150,13 +157,14 @@ final class NoteTypeDeletionUITests: XCTestCase {
         app.windows["main"].sheets.firstMatch
     }
 
-    private func assertCounts(_ app: XCUIApplication) {
+    private func assertCounts(_ app: XCUIApplication, name: String = "Meguri Basic and Reverse",
+                              losses: String = "Its 90 notes and their 180 cards will be deleted.") {
         let alert = confirmation(app)
         XCTAssertTrue(alert.waitForExistence(timeout: 10), "A real native alert is attached to the main window")
-        let title = "Delete “Meguri Basic and Reverse”?"
+        let title = "Delete “\(name)”?"
         assertText(alert.staticTexts.matching(NSPredicate(
             format: "label == %@ OR value == %@ OR title == %@", title, title, title)).firstMatch, title)
-        for text in ["Its 90 notes and their 180 cards will be deleted.", "A backup of the collection is kept on this Mac."] {
+        for text in [losses, "A backup of the collection is kept on this Mac."] {
             let content = alert.staticTexts.matching(NSPredicate(
                 format: "label CONTAINS %@ OR value CONTAINS %@ OR title CONTAINS %@", text, text, text)).firstMatch
             XCTAssertTrue(content.exists, "Native alert includes \(text): \(alert.debugDescription)")

@@ -11,8 +11,22 @@ import SwiftUI
 /// a popover, and Edit gives drag handles and delete buttons.
 struct NoteTypesTouchRoot: View {
     @Bindable var model: NoteTypesModel
+    @Environment(\.locale) private var locale
+    @Environment(\.horizontalSizeClass) private var sizeClass
     /// The sync button (N23.6), in the list's trailing place.
     @Environment(\.syncStatusItem) private var syncStatusItem
+    @State private var jobShown = SaveJobShown()
+
+    private var removalProgress: NoteTypesModel.Progress? {
+        guard let progress = model.progress, progress.removing,
+              jobShown.shown(for: progress.notetypeId) else { return nil }
+        return progress
+    }
+
+    private var subtitle: String {
+        guard sizeClass == .compact, let progress = removalProgress else { return "" }
+        return SaveStatusView.text(progress, locale: locale)
+    }
 
     var body: some View {
         List {
@@ -61,10 +75,30 @@ struct NoteTypesTouchRoot: View {
         }
         .accessibilityIdentifier("noteTypes.list.table")
         .navigationTitle(Text("noteTypes.title", bundle: .module))
+        .navigationSubtitle(subtitle)
         .toolbar {
             if let syncStatusItem { ToolbarItem(placement: .primaryAction) { syncStatusItem } }
+            if let progress = removalProgress {
+                if sizeClass == .compact {
+                    // N22.5: keep the stage in the subtitle, clear of the tab bar.
+                    if syncStatusItem != nil { ToolbarSpacer(.fixed, placement: .primaryAction) }
+                    ToolbarItem(placement: .primaryAction) {
+                        ProgressView()
+                            .accessibilityLabel(Text("noteTypes.delete.confirm", bundle: .module))
+                            .accessibilityValue(Text(verbatim: SaveStatusView.text(progress, locale: locale)))
+                            .accessibilityIdentifier("noteTypes.list.progress")
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .status) {
+                        SaveStatusView(progress: progress, notes: nil)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                }
+            }
         }
         .searchable(text: $model.filter, prompt: Text("noteTypes.list.filter", bundle: .module))
+        .task(id: model.progress?.notetypeId) { await SaveJobShown.follow(model.progress?.notetypeId, into: $jobShown) }
         .onAppear { model.appear() }
     }
 }
@@ -79,7 +113,10 @@ public struct NoteTypePage: View {
     /// The sync button (N23.6): after Fields | Cards, before Save, as on the Mac.
     @Environment(\.syncStatusItem) private var syncStatusItem
     @State private var jobShown = SaveJobShown()
-    private var jobRuns: Bool { model.progress?.notetypeId == id && jobShown.shown(for: id) }
+    private var jobRuns: Bool {
+        guard let progress = model.progress else { return false }
+        return (progress.removing || progress.notetypeId == id) && jobShown.shown(for: progress.notetypeId)
+    }
 
     public init(model: NoteTypesModel, id: Int64) {
         self.model = model
@@ -124,25 +161,25 @@ public struct NoteTypePage: View {
                     ToolbarSpacer(.fixed, placement: .topBarTrailing)
                     ToolbarItem(placement: .topBarTrailing) { syncStatusItem }
                 }
-                if let progress = model.progress, progress.notetypeId == id, jobRuns, sizeClass == .compact {
+                if let progress = model.progress, jobRuns, sizeClass == .compact {
                     // N22.5 at compact width, where the tab bar takes the bottom bar's
                     // middle: the spinner takes Save's place and the stage text the
                     // subtitle's, under the note type's name.
                     ToolbarSpacer(.fixed, placement: .topBarTrailing)
                     ToolbarItem(placement: .topBarTrailing) {
                         ProgressView()
-                            .accessibilityLabel(Text("noteTypes.saving", bundle: .module))
+                            .accessibilityLabel(progress.removing ? Text("noteTypes.delete.confirm", bundle: .module) : Text("noteTypes.saving", bundle: .module))
                             .accessibilityValue(Text(verbatim: SaveStatusView.text(progress, locale: locale)))
                             .accessibilityIdentifier("noteTypes.list.progress")
                     }
                     .sharedBackgroundVisibility(.hidden)
-                } else if let progress = model.progress, progress.notetypeId == id, jobRuns {
+                } else if let progress = model.progress, jobRuns {
                     // N22.5: the job's status takes Save's and Revert's place. It sits in the
                     // bottom toolbar's status place, as Mail's does: the top bar keeps only
                     // narrow items beside the title, so nothing there can run into the
                     // tabs at any width; the bottom bar has the room at every width.
                     ToolbarItem(placement: .status) {
-                        SaveStatusView(progress: progress, notes: model.typeCounts[id]?.notes)
+                        SaveStatusView(progress: progress, notes: progress.removing ? nil : model.typeCounts[progress.notetypeId]?.notes)
                     }
                     .sharedBackgroundVisibility(.hidden)
                 } else {
