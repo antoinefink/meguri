@@ -351,7 +351,7 @@ fn observe(c:&Connection,ctx:&Context,args:&Value,backend:&Backend,name:&str)->R
 // Evaluate only bounded compact columns, never templates or old review rows.
 // A numeric sort is allowed to visit all matches, within the same hard budget.
 pub(crate) fn query(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args:&Value)->Result<Value> {
-    let _clock=(name=="search_cards").then(super::super::bulk::ScanClock::new);
+    let _clock=super::super::bulk::ScanClock::new();
     let _scope=if name=="search_cards" && args["numeric_sort_field"].as_str().is_none() {
         SearchScope::streaming()
     }else if name=="search_cards" {SearchScope::materialized()}else{SearchScope::new(true)};
@@ -359,6 +359,7 @@ pub(crate) fn query(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args:&
     let mut p=if name=="search_cards" {super::super::bulk::predicate(c,args,&timing)?}else{compile_search(c,args,&timing)?};
     if name=="count_cards" {
         let mut result=counts(backend,c,ctx,args,&p,&timing)?;
+        check_work_deadline()?;
         attach_deck_warnings(c,args,&mut result)?;return Ok(result);
     }
     let order=if let Some(field)=args["numeric_sort_field"].as_str() {
@@ -395,8 +396,16 @@ pub(crate) fn query(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args:&
     } else {
         let mut result=simulate(c,&ids,args,&timing)?;
         result["collection_revision"]=json!(super::super::management::expected_revision(backend,c,ctx)?);
+        check_work_deadline()?;
         attach_deck_warnings(c,args,&mut result)?;Ok(result)
     }
+}
+fn check_work_deadline()->Result<()> {
+    super::super::bulk::check_deadline()?;
+    let elapsed=super::super::bulk::scan_started().elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+    let limit=super::super::history::WORK_MILLIS;
+    if elapsed>=limit {return Err(Error::too_large(elapsed,limit,"milliseconds"));}
+    Ok(())
 }
 // Select once, retaining bounded IDs while measuring the entire population.
 // Predicate callbacks and sort callbacks share the caller's input budget.

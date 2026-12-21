@@ -158,10 +158,15 @@ fn template_warnings(c: &Connection, names: Vec<String>, existing: &[Value]) -> 
     template_warnings_with_budget(c, names, existing, || {
         // Leave time for the response envelope and the native request's final
         // checks. Never replace its SQLite instruction/deadline handler.
-        started.elapsed().as_millis()
-            < u128::from(super::super::super::bulk::SCAN_MILLIS - 1000)
+        template_time_left(started.elapsed())
             && super::super::super::bulk::check_deadline().is_ok()
     })
+}
+
+fn template_time_left(elapsed: std::time::Duration) -> bool {
+    // Use the shortest caller's deadline; longer searches keep their full
+    // selection budget even after optional template diagnostics stop.
+    elapsed.as_millis() < u128::from(super::super::super::history::WORK_MILLIS - 1000)
 }
 
 fn template_warnings_with_budget(c: &Connection, names: Vec<String>, existing: &[Value], mut time_left: impl FnMut() -> bool) -> Result<(Vec<Value>, bool)> {

@@ -340,6 +340,30 @@ fn template_warning_counts_bytes_suggestions_and_response_envelope_are_bounded()
 }
 
 #[test]
+fn template_cutoff_respects_short_queries_without_shortening_searches() {
+    use std::time::{Duration, Instant};
+    let cutoff = super::super::super::super::history::WORK_MILLIS - 1000;
+    assert!(template_time_left(Duration::from_millis(cutoff - 1)));
+    assert!(!template_time_left(Duration::from_millis(cutoff)));
+    let c = fixture();
+    template(&c,1,0,"Flag of country");
+    let backend = Backend::new([2;32]);
+    let ctx = Context { account:"generated".into(), publication:"generated".into() };
+    let _clock = super::super::super::super::bulk::ScanClock::new_at(
+        Instant::now() - Duration::from_millis(cutoff + 2000));
+    let args = json!({"search":"card:Flag","desired_retention":0.9,"new_per_day":1,"days":1});
+    let result = super::super::query(&backend,&c,&ctx,"search_cards",&args).unwrap();
+    assert_eq!(result["matching_count"],0);
+    assert!(result.get("warnings").is_none());
+    for tool in ["count_cards","simulate_workload"] {
+        let error = super::super::query(&backend,&c,&ctx,tool,&args).unwrap_err();
+        let (actual,limit,unit) = error.mcp_size.unwrap();
+        assert!(actual >= limit);
+        assert_eq!((limit,unit),(super::super::super::super::history::WORK_MILLIS,"milliseconds"));
+    }
+}
+
+#[test]
 fn template_deadline_discards_incomplete_catalogs_and_partial_diagnostics() {
     let c=fixture();
     template(&c,1,0,"Flag of country");

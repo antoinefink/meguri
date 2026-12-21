@@ -15,6 +15,7 @@ mod audit_schema;
 pub(crate) fn audit(backend: &Backend, c: &Connection, ctx: &Context, args: &Value) -> Result<Value> {
     let _clock = ScanClock::new();
     let mut result = audit::audit(backend, c, ctx, args)?;
+    check_deadline().map_err(with_audit_progress)?;
     super::super::card_search::attach_deck_warnings(c, args, &mut result).map_err(with_audit_progress)?;
     Ok(result)
 }
@@ -377,6 +378,7 @@ fn ids(c: &Connection, p: &super::super::card_search::Predicate, notes: bool) ->
 pub(crate) fn search(backend: &Backend, c: &Connection, ctx: &Context, args: &Value) -> Result<Value> {
     let _clock = ScanClock::new();
     let mut result = output::search(backend, c, ctx, args)?;
+    check_deadline()?;
     super::super::card_search::attach_deck_warnings(c, args, &mut result)?;
     Ok(result)
 }

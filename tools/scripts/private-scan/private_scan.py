@@ -835,6 +835,8 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
+    "docs/process/review-log/2026-12/21/mcp-template-warning.md":
+        "f11a34b8d844bc4ece85052c8a52047e0a23863edbccc5bce935c629d7fe9ec4",
     "server/src/mcp_service/management_tests/append_fields.rs":
         "d2578d2df1a15573e72c10c1547813d21d3c2a0e2a1579869dd9a6afa0f23540",
     "server/src/collection/mcp/management/append.rs":
@@ -854,7 +856,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/batch/large_tests.rs":
         "6399ba7ba885230264fbcffb0533a22d6d9b5da30e384717e082d68ea1016b0b",
     "server/src/collection/mcp/card_search/advanced/deck_warnings/tests.rs":
-        "40797c606c92de94baa11466a722eb0deafab94752eefa456b1107ba55bc0c80",
+        "75c44cf063edce60793b972e8fd1effdfdbc543e9d08baa5163f5e949fef4421",
     "server/src/collection/mcp/inspect/bulk/visible.rs":
         "9c924ef42d90774fdcd012c5231455bd15790c8fd6e763672bfd20b3032caeaa",
     "server/src/mcp_service/scan_tests.rs":
@@ -868,7 +870,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/inspect/bulk/output/tests.rs":
         "a8c9717f033a83f057f4dac7347a378cc220716274f255337c3951fbffc931c3",
     "server/src/collection/mcp/inspect/bulk.rs":
-        "5b8ee5574c5b1a9efcef54ad9a0d477bf3e8484f252034e78d115a523f15291b",
+        "5a6971c752dd9716c3172593783e211b613ca460084f58fd08d8afabc55ac7de",
     "docs/plans/2026-12-20-1950-feat-mcp-deck-audits-plan.md":
         "ca76eb85233e647a60cadc75a0a2bfee010a14718822f5a456bf76d36f0a7903",
     "server/src/collection/mcp/history.rs":
@@ -880,7 +882,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/card_search.rs":
         "86cc6ff4bc0c896e701ac318a4c64ac91176cedf02abbbd4e03d609914d54516",
     "server/src/collection/mcp/card_search/advanced.rs":
-        "01ef46964d251f564431ed675a5e5fa2f26a82039dae40ac1e1bbfd5e056f8b8",
+        "cfd4a45b8f1cf95c0f0f1f0953001cd0949761a39aeb2b97a2183d875edd18fe",
     "server/src/collection/mcp/management/selection.rs":
         "ccfd6fa7201f2e95d6b4c0d82e2d80e15823845518f575ad4fe9784724b846bd",
     "server/src/collection/mcp/management/targeted.rs":
