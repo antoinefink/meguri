@@ -27,17 +27,23 @@ const PREVIEW_REUSE_SECONDS: i64 = 6 * 86400;
 pub const MAX_COLLECTION_BYTES: usize = 64 * 1024 * 1024;
 const INLINE_MEDIA_BYTES: usize = 64 * 1024 * 1024;
 const INLINE_MEDIA_NAMES: usize = 1024;
+const INLINE_MANIFEST_BYTES: usize = 1024 * 1024;
 pub const MAX_MEDIA_BYTES: usize = 8 * 1024 * 1024 * 1024;
 const MAX_FILE_BYTES: usize = 100 * 1024 * 1024;
 pub const MAX_MANIFEST_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_MEDIA_NAMES: usize = 100_000; // Includes tombstones and aliases.
 pub const MAX_POINTS: usize = 16;
-pub const MAX_POINT_BYTES: usize = MAX_COLLECTION_BYTES + INLINE_MEDIA_BYTES + MAX_MANIFEST_BYTES;
+// Inline payloads and reference manifests are mutually exclusive. Keep the
+// original point/rollback allowance while bounding each representation below.
+pub const MAX_POINT_BYTES: usize = MAX_COLLECTION_BYTES + INLINE_MEDIA_BYTES + INLINE_MANIFEST_BYTES;
+// Preserve the larger capture/manifest memory bound independently of disk
+// retention capacity, including complete payload verification during reuse.
+const PREVIEW_MEMORY_BYTES: usize = 2 * (MAX_COLLECTION_BYTES + INLINE_MEDIA_BYTES + MAX_MANIFEST_BYTES);
 pub const MAX_STORED_BYTES: usize = 512 * 1024 * 1024;
 // DELETE journaling bounds the main file and rollback journal independently.
 // One writer per account; no WAL, monotone-read PRAGMA or checkpoint in verify.
 pub const MAX_DATABASE_BYTES: usize = 576 * 1024 * 1024;
-pub const MAX_WORK_SECONDS: u64 = 30;
+pub const MAX_WORK_SECONDS: u64 = 180;
 // Only the authenticated, stopped-service operator receives the longer budget.
 const MAX_RECOVERY_SECONDS: u64 = 30 * 60;
 // A smaller reservation must constrain SQLite itself, including initialization,
@@ -50,7 +56,7 @@ pub(crate) struct PreviewReservation {
 }
 pub(crate) fn reserve_preview(budget: &crate::limits::TempBudget, collection_bytes: u64) -> Result<PreviewReservation> {
     if collection_bytes == 0 || collection_bytes > MAX_COLLECTION_BYTES as u64 { return Err(unavailable()); }
-    let memory = budget.reserve((MAX_POINT_BYTES as u64)*2)?;
+    let memory = budget.reserve(PREVIEW_MEMORY_BYTES as u64)?;
     for database_bytes in [MAX_DATABASE_BYTES, SMALL_PREVIEW_DATABASE_BYTES] {
         // Bound both main DB and rollback journal, with per-page framing and
         // header/mapping margin using the smallest supported SQLite page size.
@@ -412,6 +418,7 @@ fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8],
     let (names,logical) = (sql_size(names)?,sql_size(logical)?);
     if names > MAX_MEDIA_NAMES || logical > MAX_MEDIA_BYTES { return Err(unavailable()); }
     let referenced = names > INLINE_MEDIA_NAMES || logical > INLINE_MEDIA_BYTES;
+    let manifest_limit = if referenced { MAX_MANIFEST_BYTES } else { INLINE_MANIFEST_BYTES };
     let directory = root.media_directory(account)?;
     let mut manifest = Manifest { referenced, account:account.into(), publication:publication.into(),
         generation:original_generation.clone(),state:baseline.clone(),collection_digest:hash(bytes),media:Vec::new() };
@@ -429,7 +436,7 @@ fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8],
         if m.usn > baseline.media_usn { return Err(unavailable()); }
         media_bytes = media_bytes.checked_add(m.size).filter(|n|*n<=MAX_MEDIA_BYTES).ok_or_else(unavailable)?;
         manifest_bytes = manifest_bytes.checked_add(serde_json::to_vec(&m).map_err(|_| unavailable())?.len()+1)
-            .filter(|n|*n<=MAX_MANIFEST_BYTES).ok_or_else(unavailable)?;
+            .filter(|n|*n<=manifest_limit).ok_or_else(unavailable)?;
         media_metadata(&m)?;
         if referenced {
             verify_reference(&directory,&m)?;
@@ -447,7 +454,7 @@ fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8],
     let fresh = metadata.transaction()?;
     if state(&fresh,account,true)? != baseline || generation(root,account)? != original_generation { return Err(conflict()); }
     let encoded = serde_json::to_vec(&manifest).map_err(|_| unavailable())?;
-    if encoded.len() > MAX_MANIFEST_BYTES { return Err(unavailable()); }
+    if encoded.len() > manifest_limit { return Err(unavailable()); }
     let stored_media = if referenced { 0 } else { media_bytes };
     let size = bytes.len().checked_add(stored_media).and_then(|n|n.checked_add(encoded.len())).ok_or_else(unavailable)?;
     if size > MAX_POINT_BYTES || total.checked_add(size).filter(|n|*n<=capacity).is_none() { return Err(unavailable()); }
@@ -589,7 +596,8 @@ fn load_inner(db: &Connection, account: &str, point: &str, allow_expired: bool, 
     let (encoded,collection,digest): (Vec<u8>,Vec<u8>,Vec<u8>) = db.query_row("SELECT manifest,collection,digest FROM points WHERE id=?1",[point],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
     if hash(&encoded) != digest { return Err(unavailable()); }
     let manifest: Manifest = serde_json::from_slice(&encoded).map_err(|_| unavailable())?;
-    if manifest.account != account || manifest.collection_digest != hash(&collection) || manifest.media.len() > MAX_MEDIA_NAMES { return Err(unavailable()); }
+    if manifest.account != account || manifest.collection_digest != hash(&collection) || manifest.media.len() > MAX_MEDIA_NAMES
+        || (!manifest.referenced && ml > INLINE_MANIFEST_BYTES) { return Err(unavailable()); }
     let count: i64 = db.query_row("SELECT count(*) FROM media WHERE point=?1",[point],|r|r.get(0))?;
     if referenced_point(db,point)? != manifest.referenced
         || sql_size(count)? != (if manifest.referenced { 0 } else { manifest.media.len() })

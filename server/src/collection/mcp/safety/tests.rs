@@ -1030,6 +1030,19 @@ fn preview_reservation_falls_back_to_an_enforced_database_cap_on_one_gib() {
 }
 
 #[test]
+fn capture_limits_preserve_ordinary_capacity_and_bounded_work() {
+    assert_eq!(MAX_POINT_BYTES,129*1024*1024);
+    assert!(MAX_STORED_BYTES-2*MAX_POINT_BYTES>=254*1024*1024);
+    assert_eq!(PREVIEW_MEMORY_BYTES,320*1024*1024);
+    assert_eq!(MAX_WORK_SECONDS,180);
+    assert_eq!(MAX_RECOVERY_SECONDS,30*60);
+    let start=Instant::now()-Duration::from_secs(31);
+    assert!(check_deadline(Deadline {start,seconds:MAX_WORK_SECONDS}).is_ok());
+    let start=Instant::now()-Duration::from_secs(MAX_WORK_SECONDS+1);
+    assert!(check_deadline(Deadline {start,seconds:MAX_WORK_SECONDS}).is_err());
+}
+
+#[test]
 fn full_preview_reservation_preserves_the_large_database_bound() {
     let budget=crate::limits::TempBudget::new(std::num::NonZeroU64::new(2*1024*1024*1024).unwrap());
     let reservation=reserve_preview(&budget,MAX_COLLECTION_BYTES as u64).unwrap();
@@ -1039,6 +1052,67 @@ fn full_preview_reservation_preserves_the_large_database_bound() {
     let occupied=budget.reserve(2*1024*1024*1024-1024).unwrap();
     assert!(reserve_preview(&budget,4096).is_err());
     assert_eq!(budget.used(),2*1024*1024*1024-1024);drop(occupied);
+}
+
+#[test]
+fn native_large_preview_fits_default_budget_with_retained_stage() {
+    let f=Fixture::new();let root=f.root();
+    let c=schema::open(&root.collection_path(&f.account).unwrap(),true).unwrap();
+    c.execute_batch("CREATE TABLE generated_safety_padding(bytes BLOB)").unwrap();
+    c.execute("INSERT INTO generated_safety_padding VALUES(zeroblob(?1))",[32*1024*1024]).unwrap();
+    schema::checkpoint(&c).unwrap();
+    let pages:i64=c.pragma_query_value(None,"page_count",|r|r.get(0)).unwrap();
+    let page_size:i64=c.pragma_query_value(None,"page_size",|r|r.get(0)).unwrap();drop(c);
+    add_media(&root,&f.account,"original.bin",b"generated large-preview immutable media");
+    let mut c=crate::storage::open(root.database(),false).unwrap();
+    let content=index::state(&c,&f.account,"original.bin").unwrap().unwrap().content.unwrap();
+    let changes=(0..36_499).map(|n|(format!("{n:05}-{}.bin","x".repeat(128)),Some(content.clone()))).collect::<Vec<_>>();
+    let tx=c.transaction().unwrap();
+    index::apply(&tx,&f.account,&changes,&vec![true;changes.len()]).unwrap();
+    tx.commit().unwrap();
+    let cursor=index::cursor(&c,&f.account).unwrap();drop(c);
+    let bytes=recovery::snapshot_current(&root,&f.account).unwrap();
+    assert!(bytes.len()>=32*1024*1024 && bytes.len()<33*1024*1024);
+    let budget=crate::limits::TempBudget::new(config().temp_bytes);
+    assert_eq!(config().temp_bytes.get(),2*1024*1024*1024);
+    // Match the caller's live full-snapshot disk and image-memory reservations.
+    let stage_disk=budget.reserve(schema::snapshot_reservation_bytes(pages,page_size).unwrap()).unwrap();
+    let stage_memory=budget.reserve(bytes.len() as u64*4+super::super::management::MAX_IMAGE_BYTES as u64*4).unwrap();
+    let reservation=reserve_preview(&budget,bytes.len() as u64).unwrap();
+    assert_eq!(reservation.database_bytes,MAX_DATABASE_BYTES);
+    let live=publication(&root,&f.account);
+    let point=capture_reserved_preview(&root,&f.account,&live,&bytes,cursor,&reservation).unwrap();
+    let db=database(&root,&f.account,false).unwrap();
+    let manifest_bytes:i64=db.query_row("SELECT length(manifest) FROM points WHERE id=?1",[&point],|r|r.get(0)).unwrap();
+    assert!(manifest_bytes>=13*1024*1024);
+    assert!(PREVIEW_MEMORY_BYTES as u64>=2*(bytes.len() as u64+manifest_bytes as u64));
+    assert_eq!(db.query_row("SELECT count(*) FROM media WHERE point=?1",[&point],|r|r.get::<_,i64>(0)).unwrap(),0);
+    // Reuse still checks the full collection, manifest and every live reference.
+    assert_eq!(capture_reserved_preview(&root,&f.account,&live,&bytes,cursor,&reservation).unwrap(),point);
+    verify(&root,&f.account,&live,&point).unwrap();
+    drop(reservation);drop(stage_memory);drop(stage_disk);
+    assert_eq!(budget.used(),0);
+}
+
+#[test]
+fn inline_capture_and_load_refuse_manifests_above_the_legacy_limit() {
+    let f=Fixture::new();let root=f.root();
+    let point=capture_current(&root,&f.account);
+    let db=database(&root,&f.account,false).unwrap();
+    let mut payload=load(&db,&f.account,&point,false).unwrap();
+    payload.manifest.publication="x".repeat(INLINE_MANIFEST_BYTES);
+    let encoded=serde_json::to_vec(&payload.manifest).unwrap();
+    assert!(encoded.len()>INLINE_MANIFEST_BYTES && encoded.len()<MAX_MANIFEST_BYTES);
+    db.execute("UPDATE points SET manifest=?2,digest=?3 WHERE id=?1",params![point,encoded,hash(&encoded)]).unwrap();
+    assert!(load(&db,&f.account,&point,false).is_err());drop(db);
+    // Valid control characters expand during JSON encoding, crossing 1 MiB
+    // while staying within the inline name count and per-name byte limit.
+    let changes=(0..INLINE_MEDIA_NAMES).map(|n|(format!("{n:04}-{}","\u{1}".repeat(240)),None)).collect::<Vec<_>>();
+    let mut c=crate::storage::open(root.database(),false).unwrap();
+    let tx=c.transaction().unwrap();
+    index::apply(&tx,&f.account,&changes,&vec![true;changes.len()]).unwrap();
+    tx.commit().unwrap();drop(c);
+    assert_eq!(capture(&root,&f.account,&publication(&root,&f.account),&recovery::snapshot_current(&root,&f.account).unwrap()).unwrap_err().code,"safety_unavailable");
 }
 
 // A generated alias set crosses the original name cap without allocating a

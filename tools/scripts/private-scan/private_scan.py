@@ -1495,7 +1495,7 @@ PUBLIC_ARTIFACTS = {
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     # Complete-content PUBLIC review: docs/process/review-log/2026-12/10/backup-storage-20261210.md.
     'server/README.md':
-        '32a0de1e17ae487cf13ae44a8bfdc0e156caafa770282cb3d937e2064f85ae1c',
+        'bcd8e72cdf84be1d1753ac46d8409ed04eca8447c7bb3df99317ff0738bddc4a',
     'server/compose.yaml':
         '03737d36cd35810513c04e39a193b707e14228ca997e116ca93557c09e7a0d9b',
     'server/tools/package-context.py':
@@ -1727,7 +1727,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/manual.rs":
         "e1c5efc3f523d6e9eaa10bdec960e7c3a431545d37fde8b43d7bddc695f9e135",
     "server/src/collection/mcp/safety/tests.rs":
-        "74e0e297b27e707fe7cdcdb93171508a392aa5f98efe71eac74efb0c1ab2c39a",
+        "6c8d4a6594c463494bbb89009e95b33828796701e4830f95a2f4eb3a2a359ecf",
     "server/src/collection/mcp/safety/recovery.rs":
         "7b76a277a42e3aaf1c816ac1727848941b5016b6c7203859b79f093fe28de3ab",
     "server/src/mcp_service/management_tests/startup.rs":
