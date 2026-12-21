@@ -220,7 +220,7 @@ struct NoteTypeSaveToolbar: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItem(placement: placement) {
             if let running {
-                SaveStatusView(progress: running.progress, notes: model.typeCounts[running.id]?.notes)
+                SaveStatusView(progress: running.progress, notes: running.progress.removing ? nil : model.typeCounts[running.id]?.notes)
             } else {
                 NoteTypeSaveGroup(model: model)
             }
@@ -366,7 +366,7 @@ struct SaveStatusView: View {
             line(current)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("noteTypes.saving", bundle: .module))
+        .accessibilityLabel(progress.removing ? Text("noteTypes.delete.confirm", bundle: .module) : Text("noteTypes.saving", bundle: .module))
         .accessibilityValue(Text(verbatim: current))
         .accessibilityIdentifier("noteTypes.list.progress")
     }

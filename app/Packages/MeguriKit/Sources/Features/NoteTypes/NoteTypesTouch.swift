@@ -81,17 +81,17 @@ struct NoteTypesTouchRoot: View {
             if let progress = removalProgress {
                 if sizeClass == .compact {
                     // N22.5: keep the stage in the subtitle, clear of the tab bar.
-                    ToolbarSpacer(.fixed, placement: .primaryAction)
+                    if syncStatusItem != nil { ToolbarSpacer(.fixed, placement: .primaryAction) }
                     ToolbarItem(placement: .primaryAction) {
                         ProgressView()
-                            .accessibilityLabel(Text("noteTypes.saving", bundle: .module))
+                            .accessibilityLabel(Text("noteTypes.delete.confirm", bundle: .module))
                             .accessibilityValue(Text(verbatim: SaveStatusView.text(progress, locale: locale)))
                             .accessibilityIdentifier("noteTypes.list.progress")
                     }
                     .sharedBackgroundVisibility(.hidden)
                 } else {
                     ToolbarItem(placement: .status) {
-                        SaveStatusView(progress: progress, notes: model.typeCounts[progress.notetypeId]?.notes)
+                        SaveStatusView(progress: progress, notes: nil)
                     }
                     .sharedBackgroundVisibility(.hidden)
                 }
@@ -168,7 +168,7 @@ public struct NoteTypePage: View {
                     ToolbarSpacer(.fixed, placement: .topBarTrailing)
                     ToolbarItem(placement: .topBarTrailing) {
                         ProgressView()
-                            .accessibilityLabel(Text("noteTypes.saving", bundle: .module))
+                            .accessibilityLabel(progress.removing ? Text("noteTypes.delete.confirm", bundle: .module) : Text("noteTypes.saving", bundle: .module))
                             .accessibilityValue(Text(verbatim: SaveStatusView.text(progress, locale: locale)))
                             .accessibilityIdentifier("noteTypes.list.progress")
                     }
@@ -179,7 +179,7 @@ public struct NoteTypePage: View {
                     // narrow items beside the title, so nothing there can run into the
                     // tabs at any width; the bottom bar has the room at every width.
                     ToolbarItem(placement: .status) {
-                        SaveStatusView(progress: progress, notes: model.typeCounts[progress.notetypeId]?.notes)
+                        SaveStatusView(progress: progress, notes: progress.removing ? nil : model.typeCounts[progress.notetypeId]?.notes)
                     }
                     .sharedBackgroundVisibility(.hidden)
                 } else {
