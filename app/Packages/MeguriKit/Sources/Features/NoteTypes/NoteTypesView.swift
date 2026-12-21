@@ -212,7 +212,7 @@ struct WindowWidthReader: NSViewRepresentable {
 /// keeps its other items as the job starts and ends.
 struct NoteTypeSaveToolbar: ToolbarContent {
     let model: NoteTypesModel
-    /// The selected note type's save job, once the toolbar shows it.
+    /// The selected type's save or the workspace's removal job, once shown.
     let running: (id: Int64, progress: NoteTypesModel.Progress)?
     /// The detail's trailing edge, or (`.automatic`) the inspector's own part of the toolbar.
     var placement: ToolbarItemPlacement = .primaryAction
@@ -290,10 +290,10 @@ struct SaveJobShown: Equatable {
 
     func shown(for notetypeId: Int64) -> Bool { id == notetypeId }
 
-    /// The selected note type's save job, once the toolbar shows it.
+    /// A removal stays visible after its row goes; saves follow selection.
     @MainActor func running(in model: NoteTypesModel) -> (id: Int64, progress: NoteTypesModel.Progress)? {
-        guard let id = model.selection, let progress = model.progress, progress.notetypeId == id, shown(for: id) else { return nil }
-        return (id, progress)
+        guard let progress = model.toolbarProgress, shown(for: progress.notetypeId) else { return nil }
+        return (progress.notetypeId, progress)
     }
 
     /// The job whose status has shown already: a view that appears while it

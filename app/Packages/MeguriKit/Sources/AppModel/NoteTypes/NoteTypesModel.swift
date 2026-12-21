@@ -161,6 +161,12 @@ public final class NoteTypesModel {
     public private(set) var confirming = false
     public private(set) var preparing: Int64?
     public private(set) var progress: Progress?
+    /// A removal outlives its row and selection; ordinary saves stay scoped
+    /// to the selected type (N22.5).
+    public var toolbarProgress: Progress? {
+        guard let progress, progress.removing || progress.notetypeId == selection else { return nil }
+        return progress
+    }
     public var failure: Failure?
     public var notice: Notice?
     /// D4's unreachable case: the check made as the sheet opened found that
@@ -247,6 +253,9 @@ public final class NoteTypesModel {
     @ObservationIgnored private var reachabilityTask: Task<Void, Never>?
     /// Meguri Sync's job is running for a Save (its cancellation reaches the job).
     @ObservationIgnored private var syncJobRunning = false
+    /// Only the active MP7 removal's status crosses collection replacement.
+    /// Its identity fences progress and cleanup independently of data epochs.
+    @ObservationIgnored private var removalJob: UUID?
     /// The app is leaving (background, close): a Save that reaches its
     /// submission now starts no Meguri Sync job.
     @ObservationIgnored private var leaving = false
@@ -1370,10 +1379,18 @@ public final class NoteTypesModel {
         do {
             if shown.service == .meguriSync {
                 guard let meguriSync else { progress = nil; failure = .notSaved; return }
+                let job = UUID()
+                removalJob = job
                 syncJobRunning = true
-                defer { syncJobRunning = false }
+                defer {
+                    if removalJob == job {
+                        removalJob = nil
+                        progress = nil
+                        syncJobRunning = false
+                    }
+                }
                 let result = try await meguriSync.removeNotetypeStructure(request, reachable: reachable) { [weak self] stage, completed, _ in
-                    guard let self, self.epoch == epoch, self.progress?.notetypeId == id else { return }
+                    guard let self, self.removalJob == job else { return }
                     self.progress?.stage = stage
                     self.progress?.completed = completed
                 }
@@ -1550,7 +1567,9 @@ public final class NoteTypesModel {
         preview.close()
         listToken &+= 1
         epoch &+= 1
-        saveTask?.cancel()
+        // MP7 still owns the removal through successor reload and media
+        // transfer. Retain its waiter and status, never its collection data.
+        if removalJob == nil { saveTask?.cancel() }
         countsTask?.cancel()
         for task in summaryTasks.values { task.cancel() }
         for task in detailTasks.values { task.cancel() }
@@ -1567,7 +1586,8 @@ public final class NoteTypesModel {
         if question != nil || deletionQuestion != nil { closeQuestion() }
         phase = .idle; items = []; selection = nil; records = [:]; recordFailed = []; typeCounts = [:]; fieldCounts = [:]
         drafts = [:]; rereading = [:]; revisions = [:]; summaries = [:]; references = [:]; changedElsewhere = []; stale = []; selectedField = [:]
-        renaming = nil; renameRefusal = nil; preparing = nil; progress = nil; failure = nil; notice = nil; confirming = false
+        renaming = nil; renameRefusal = nil; preparing = nil; failure = nil; notice = nil; confirming = false
+        if removalJob == nil { progress = nil }
         meguriUnreachable = false
         saveRunning = false; committingForSave = false
         pendingEdits = [:]; inflightCommits = [:]

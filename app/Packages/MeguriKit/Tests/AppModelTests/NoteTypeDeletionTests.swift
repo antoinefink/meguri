@@ -16,6 +16,14 @@ import Testing
     var result: NoteTypeSyncSaveResult = .saved(uploaded: true)
     var error: BridgeError?
     var requests: [(NotetypeRemoval, Bool)] = []
+    var holdRemoval = false
+    var heldRemoval: CheckedContinuation<Void, Never>?
+    var reportProgress: (@MainActor (NoteTypeSyncStage, UInt64, UInt64?) -> Void)?
+    func finishRemoval() {
+        holdRemoval = false
+        heldRemoval?.resume()
+        heldRemoval = nil
+    }
     func noteTypeSyncReachable() async -> Bool { reachable }
     func saveNotetypeStructure(_ draft: NotetypeStructureDraft, reachable: Bool,
                                progress: @escaping @MainActor (NoteTypeSyncStage, UInt64, UInt64?) -> Void) async throws -> NoteTypeSyncSaveResult {
@@ -25,7 +33,12 @@ import Testing
     func removeNotetypeStructure(_ request: NotetypeRemoval, reachable: Bool,
                                  progress: @escaping @MainActor (NoteTypeSyncStage, UInt64, UInt64?) -> Void) async throws -> NoteTypeSyncSaveResult {
         requests.append((request, reachable))
+        reportProgress = progress
         progress(.saving, 9, nil)
+        if holdRemoval {
+            progress(.uploading, 0, nil)
+            await withCheckedContinuation { heldRemoval = $0 }
+        }
         if let error { throw error }
         return result
     }
@@ -34,6 +47,115 @@ import Testing
 
 /// W12, S12, D4–D8 through the actual model, including zero loss categories.
 @MainActor @Suite struct NoteTypeDeletionTests {
+    @Test(arguments: [false, true])
+    func removalStatusOutlivesItsRowAndRequiresASecondConfirmation(_ replace: Bool) async throws {
+        let (model, backend) = await open()
+        let sync = RemovalSync()
+        sync.holdRemoval = true
+        model.meguriSync = sync
+        model.service = { .meguriSync }
+        model.setText(7, card: 0, part: .front, "Retire this draft")
+        var deleted: [Int64] = []
+        model.didDelete = { deleted.append($0) }
+        model.delete(7)
+        await model.settle()
+        model.confirmDeletion()
+        defer { sync.finishRemoval() }
+        try await waitUntil { sync.heldRemoval != nil }
+        let oldProgress = try #require(sync.reportProgress)
+
+        // The list changes before replacement; MP7 still transfers media.
+        backend.names.removeAll { $0.id == 7 }
+        backend.records[7] = nil
+        model.reloadList()
+        try await waitUntil { model.selection == 8 && model.items.count == 2 }
+        #expect(model.toolbarProgress?.notetypeId == 7)
+        #expect(model.toolbarProgress?.stage == .uploading)
+        #expect(model.toolbarProgress?.removing == true)
+        #expect(!model.canDelete(8))
+        model.delete(8)
+        #expect(model.deletionQuestion == nil && sync.requests.count == 1)
+
+        if replace {
+            backend.names[0] = .init(id: 8, name: "Successor")
+            backend.removalGeneration = 42
+            model.invalidate()
+            #expect(model.items.isEmpty && model.selection == nil && model.draft(7) == nil)
+            #expect(model.toolbarProgress?.stage == .uploading)
+            #expect(model.deletionQuestion == nil && !model.canRequestDeletion)
+            try await waitUntil { model.selection == 8 && model.items.first?.name == "Successor" }
+            oldProgress(.uploading, 16, nil)
+            #expect(model.toolbarProgress?.completed == 16)
+            #expect(!model.canDelete(8))
+            model.delete(8)
+            #expect(model.deletionQuestion == nil && sync.requests.count == 1)
+        }
+
+        sync.finishRemoval()
+        await model.settle()
+        #expect(model.progress == nil && model.toolbarProgress == nil && !model.confirming)
+        #expect(model.canDelete(8) && model.selection == 8 && model.draft(7) == nil)
+        #expect(deleted == (replace ? [] : [7]), "Old completion cannot mutate successor data")
+        #expect(model.failure == nil && model.notice == nil && model.deletionQuestion == nil)
+        oldProgress(.uploading, 99, nil)
+        #expect(model.progress == nil)
+
+        // The next type must obtain its own fresh counts and confirmation.
+        backend.removalCounts = .init(notes: 0, cards: 0)
+        model.delete(8)
+        await model.settle()
+        #expect(model.deletionQuestion?.notetypeId == 8)
+        #expect(model.deletionQuestion?.name == (replace ? "Successor" : "Vocabulary"))
+        #expect(model.deletionQuestion?.counts == .init(notes: 0, cards: 0))
+        #expect(model.deletionQuestion?.expectedGeneration == (replace ? 42 : 0))
+        #expect(sync.requests.count == 1 && model.canConfirmDeletion)
+        model.cancelQuestion()
+        #expect(model.deletionQuestion == nil && sync.requests.count == 1)
+        model.delete(8)
+        await model.settle()
+        model.confirmDeletion()
+        await model.settle()
+        #expect(sync.requests.map { $0.0.notetypeId } == [7, 8])
+        #expect(sync.requests.last?.0.confirmedNotes == 0 && sync.requests.last?.0.confirmedCards == 0)
+    }
+
+    @Test(arguments: [0, 1, 2, 3, 4, 5])
+    func replacementRemovalClearsStatusOnEveryTerminalPath(_ ending: Int) async throws {
+        let (model, backend) = await open()
+        let sync = RemovalSync()
+        sync.holdRemoval = true
+        model.meguriSync = sync
+        model.service = { .meguriSync }
+        model.delete(7)
+        await model.settle()
+        model.confirmDeletion()
+        defer { sync.finishRemoval() }
+        try await waitUntil { sync.heldRemoval != nil }
+        backend.names.removeAll { $0.id == 7 }
+        model.invalidate()
+        switch ending {
+        case 0: sync.result = .cancelled
+        case 1: sync.result = .notSaved
+        case 2: sync.error = .cancelled
+        case 3: sync.result = .syncStopped
+        case 4: sync.result = .unconfirmed
+        default: sync.error = .notetypeStructureRefused(.removalLossesChanged(notes: 30, cards: 40))
+        }
+        #expect(model.toolbarProgress?.stage == .uploading && !model.canRequestDeletion)
+        sync.finishRemoval()
+        await model.settle()
+        #expect(model.progress == nil && model.toolbarProgress == nil && !model.confirming)
+        #expect(model.deletionQuestion == nil && model.failure == nil)
+        #expect(model.canDelete(8))
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(2))
+        while !condition(), clock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(condition())
+    }
+
     @Test(arguments: [true, false])
     func matchingIdentityInANewCoreScopeReconfirmsBeforeEitherRoute(_ mp7: Bool) async {
         let (model, backend) = await open()
