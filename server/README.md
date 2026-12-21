@@ -185,6 +185,10 @@ Native previews journal only touched keyed rows, including newly inserted review
 
 ### Searching a whole deck
 
+Use `get_capabilities` with `compact: true` to see the tool names, scopes, modes and limits without each input schema. Use the same option on `get_note_type` for the ordered fields, templates, CSS and revision without repeated formatting options. Omit `compact` for the full definitions.
+
+Use the full deck path in a search, such as `deck:"Course::Unit 1"`. Check `warnings` before interpreting a zero count. If a literal deck term has no match, `deck_not_found` can suggest full paths and IDs for decks with the same final name. The server keeps the original query intact, including under negation and OR. A deck that exists but has no matching cards produces no such warning.
+
 Use `search_notes` for one row per note and `search_cards` for one row per card. On the native server, use `search` for expressions and `query` for a literal substring. Send `fields` to request just the columns of interest. For example, these independent calls use a generated deck with two fields named Prompt and Answer.
 
 ```jsonl
@@ -207,11 +211,21 @@ The server examines the full selection to compute exact totals. `limit` controls
 
 Native audits and compact note and card searches can run for up to 60 seconds or 300 million SQLite instructions, whichever comes first. They read a consistent snapshot while sync remains free to publish changes. The server rechecks access and the collection revision before returning the result. If the collection changes, start again with a fresh request. A measured `result_too_large` reports the kind of limit and, when available, how many candidates were examined. That count is diagnostic and does not represent a partial result. Narrow the selection for a scan limit. Reduce the returned fields or examples for a response limit.
 
+Native audits and compact searches share two scan slots. A request can wait up to six seconds in arrival order for a slot before returning `busy`. Waiting requests hold no collection lock.
+
 Use `output: "table"` with either search to return the columns once and the rows as arrays. Field columns use the prefix `fields.` to distinguish them from metadata. A missing field is null. When a client cannot fetch an external file, use `search_notes` with explicit `fields` and `output: "csv"` or `"jsonl"`. Concatenate the decoded `data` strings in cursor order. Pages end on record boundaries and only the first CSV page includes the header.
 
 Use `audit_cards` for questions about expanded templates. It can match text or regexes on the front, back or answer alone. It can also check for `empty_front`, `empty_back` or `missing_fields`. Specify the expected field names in `missing_fields`.
 
-For cards with explanations, set `answer_field` or map template names to fields with `answer_fields`. Templates missing from a supplied map appear in the exclusions. With neither option, the answer check considers the answer alone and individual answer-side fields. For short words, `whole_word: true` requires boundaries outside Unicode letters, marks and numbers and lowers the minimum inferred field length from three characters to one. Override that minimum with `min_answer_length`. Matching ignores case and preserves accents by default. Use `case_sensitive` and `accent_sensitive` to change this.
+The default answer check looks for the whole answer on the visible front. It uses a single nonempty `.answer` element when available. Otherwise it compares the complete rendered answer with the repeated front removed. If that text includes an explanation, specify `answer_selector` for one element on the answer side, set `answer_field`, or map templates to fields with `answer_fields`. Choose one method. A missing mapping or an ambiguous explicit selector produces an exclusion. Read `answer_source_counts` to see which methods the audit used, even if it found no matches. The old `min_answer_length` option for field fragments has been removed.
+
+Visible and hidden answer checks default to whole words, including short answers. Set `whole_word: false` for substrings. Other predicates retain their substring defaults when omitted. Boundaries use Unicode letters, marks and numbers. Matching ignores case and preserves accents by default. Use `case_sensitive` and `accent_sensitive` to change this.
+
+To find both visible answers and hidden hints, request both checks. Read `check_counts` for the separate totals. A card can satisfy both checks and contributes only once to `matched_count`.
+
+```json
+{"name":"audit_cards","arguments":{"search":"deck:Sample","checks":["answer_visible_on_front","answer_hidden_on_front"],"answer_selector":".answer","include_details":true}}
+```
 
 These calls check the hints on two templates and retrieve the excluded cards separately.
 
@@ -222,7 +236,7 @@ These calls check the hints on two templates and retrieve the excluded cards sep
 
 `include_details` adds evidence for each match on the page, including normalized text, context, word boundaries and the field when known. With `page_mode: "excluded"`, omit `include_details` to get skipped and unreliable card IDs with reasons. Follow `next_cursor` within each mode. Totals and groups cover the entire selection. Group by `deck`, `template`, `note_type` or `reason`. The default sample contains up to five examples. Set `example_limit` from zero to twenty.
 
-The audit omits hidden content under simple `display: none`, `visibility: hidden` and HTML `hidden` rules. Selectors can combine tags, IDs, classes and descendants. Use `front_selector` for the answer check, `selector` for a rendered query or `left_selector` and `right_selector` for rendered sides in a comparison. Inspect exclusions and examples before acting. Static analysis cannot reproduce browser layout, scripts or every CSS rule.
+The hidden answer check inspects text concealed by supported static styles or HTML, including `display: none`, `visibility: hidden`, zero opacity, the `hidden` attribute and closed details. Normal front text excludes those hints. Neither check counts script or style contents. Selectors can combine tags, IDs, classes and descendants. Use `front_selector` to restrict the front, `selector` for a rendered query or `left_selector` and `right_selector` for comparisons. Inspect exclusions and examples before acting. Static analysis cannot reproduce browser layout, scripts or every CSS rule.
 
 These examples find cards where the front contains the entire answer, where the two sides are identical, or where the front exceeds 500 characters.
 

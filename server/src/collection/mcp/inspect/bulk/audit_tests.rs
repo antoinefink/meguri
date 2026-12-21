@@ -19,7 +19,7 @@ fn unicode_spanish_options_short_answers_and_word_boundaries() {
     f.fields(3,"SÍ, quizá","sí","");
     f.fields(4,"¿a?","a","");
     f.fields(5,"maíz","a","");
-    let args = json!({"answer_field":"Back","whole_word":true,"accent_sensitive":false,"include_details":true});
+    let args = json!({"answer_field":"Back","accent_sensitive":false,"include_details":true});
     let result = audit(&f,args.clone());
     assert_eq!(result["matching_card_ids"],json!(["10001","10003","10004"]));
     assert_eq!(result["details"][0]["evidence"][0]["matched_text"],"SI");
@@ -37,17 +37,25 @@ fn unicode_spanish_options_short_answers_and_word_boundaries() {
     assert!(options.find("(a)","a","contains").is_some());
 }
 #[test]
-fn automatic_fragments_keep_defaults_and_accept_one_or_two_characters() {
+fn inferred_answers_accept_short_words_and_never_use_explanation_fragments() {
     let f = Fixture::new(2);
     f.template("{{Front}}","{{FrontSide}}<hr>{{Back}}<p>Generated explanation</p>");
     f.fields(1,"Choose a or b","a",""); f.fields(2,"Choose sí or no","sí","");
-    assert_eq!(audit(&f,json!({}))["matched_count"],0);
-    assert_eq!(audit(&f,json!({"whole_word":true}))["matched_count"],2);
-    assert_eq!(audit(&f,json!({"min_answer_length":1}))["matched_count"],2);
-    assert_eq!(audit(&f,json!({"min_answer_length":2}))["matching_card_ids"],json!(["10002"]));
-    assert_eq!(audit(&f,json!({"answer_field":"Back","min_answer_length":100}))["matched_count"],2);
+    for args in [json!({}),json!({"whole_word":false})] {
+        assert_eq!(audit(&f,args)["matched_count"],0);
+    }
+    f.template("{{Front}}","{{FrontSide}}<hr><span class=answer>{{Back}}</span><p>Generated explanation</p>");
+    let result = audit(&f,json!({}));
+    assert_eq!(result["matched_count"],2);
+    assert_eq!(result["unreliable_count"],0);
     f.fields(1,"alphabet","a","");
-    assert_eq!(audit(&f,json!({"whole_word":true}))["matching_card_ids"],json!(["10002"]));
+    assert_eq!(audit(&f,json!({}))["matching_card_ids"],json!(["10002"]));
+    assert_eq!(audit(&f,json!({"whole_word":false}))["matched_count"],2);
+    assert_eq!(audit(&f,json!({"answer_field":"Back"}))["matching_card_ids"],json!(["10002"]));
+    // Complete answer-only text also accepts one-character answers.
+    f.template("{{Front}}","{{FrontSide}}<hr>{{Back}}");
+    f.fields(1,"a or b","a","");
+    assert_eq!(audit(&f,json!({}))["matched_count"],2);
 }
 #[test]
 fn template_mapping_is_exact_and_uncovered_templates_are_pageable() {
@@ -57,6 +65,7 @@ fn template_mapping_is_exact_and_uncovered_templates_are_pageable() {
     let first = f.run("audit_cards",args.clone()).unwrap();
     assert_eq!(first["matched_count"],2); assert_eq!(first["unreliable_count"],2);
     assert_eq!(first["reason_counts"]["uncovered_template_answer_field"],2);
+    assert_eq!(first["check_exclusion_counts"]["answer_visible_on_front"]["uncovered_template_answer_field"],2);
     assert_eq!(first["answer_basis"],"template_named_fields");
     args["cursor"] = first["next_cursor"].clone();
     assert_eq!(f.run("audit_cards",args.clone()).unwrap()["matching_card_ids"],json!(["10002"]));
@@ -316,9 +325,16 @@ fn details_use_byte_pages_without_lost_cards_or_truncated_totals() {
 }
 #[test]
 fn strict_schema_admission_exclusive_operands_options_and_selectors() {
+    assert!(audit_schema::schema()["properties"].get("min_answer_length").is_none());
+    assert!(!audit_schema::DESCRIPTION.contains("min_answer_length"));
+    for value in [json!(null),json!(false),json!(0),json!(1),json!(100),json!(1000001),json!("1")] {
+        assert_eq!(Backend::validate_read("audit_cards",&json!({"min_answer_length":value})).unwrap_err().code,"invalid_input");
+    }
     for args in [json!({"answer_field":"Back","answer_fields":{"Forward":"Back"}}),json!({"answer_fields":{}}),
+        json!({"answer_selector":".answer","answer_field":"Back"}),json!({"answer_selector":".answer","answer_fields":{"Forward":"Back"}}),
+        json!({"checks":["empty_back"],"answer_selector":".answer"}),
         json!({"checks":["empty_front"],"answer_fields":{"Forward":"Back"}}),json!({"checks":["empty_front"],"front_selector":".hint"}),
-        json!({"min_answer_length":0}),json!({"min_answer_length":1000001}),json!({"example_limit":21}),json!({"example_limit":-1}),
+        json!({"example_limit":21}),json!({"example_limit":-1}),
         json!({"page_mode":"all"}),json!({"page_mode":"excluded","include_details":true}),json!({"group_by":["deck","deck"]}),json!({"group_by":"unknown"}),
         json!({"whole_word":1}),json!({"accent_sensitive":null}),json!({"case_sensitive":"yes"}),
         json!({"rendered_comparisons":[{"left":"front","left_field":"Front","operator":"equals","right":"back"}]}),
@@ -327,19 +343,22 @@ fn strict_schema_admission_exclusive_operands_options_and_selectors() {
         json!({"field_regex":[{"field":"Front","pattern":"["}]}),
     ] { assert!(Backend::validate_read("audit_cards",&args).is_err(),"{args}"); }
     for selector in ["", ".a > .b", ".a + .b", "[hidden]", "div:hover", "div,span", "*", ".a\\.b", ".a .a .a .a .a .a .a .a .a"] {
-        for args in [json!({"front_selector":selector}),json!({"rendered_queries":[{"side":"front","pattern":"x","selector":selector}]}),
+        for args in [json!({"front_selector":selector}),json!({"answer_selector":selector}),json!({"rendered_queries":[{"side":"front","pattern":"x","selector":selector}]}),
             json!({"rendered_comparisons":[{"left":"front","left_selector":selector,"operator":"equals","right_field":"Back"}]})] {
             assert!(Backend::validate_read("audit_cards",&args).is_err(),"{args}");
         }
     }
-    for option in [json!({"whole_word":true}),json!({"answer_fields":{"Forward":"Back"}}),json!({"include_details":true}),json!({"group_by":"reason"})] {
+    for option in [json!({"whole_word":true}),json!({"answer_fields":{"Forward":"Back"}}),json!({"answer_selector":".answer"}),
+        json!({"checks":["answer_hidden_on_front"],"answer_selector":".answer","front_selector":".scope"}),
+        json!({"checks":["answer_visible_on_front","answer_hidden_on_front","empty_front","empty_back","missing_fields"]}),
+        json!({"include_details":true}),json!({"group_by":"reason"})] {
         Backend::validate_read("audit_cards",&option).unwrap();
         for name in ["search_notes","search_cards"] { assert!(Backend::validate_read(name,&option).is_err()); }
     }
     assert!(Backend::parse_read(br#"{"answer_fields":{"Forward":"Back","Forward":"Other"}}"#).is_err());
     let descriptors = Backend::read_descriptors();
     let (_,description,schema) = descriptors.iter().find(|(name,_,_)|*name=="audit_cards").unwrap();
-    for key in ["whole_word","case_sensitive","accent_sensitive","answer_fields","include_details","group_by","page_mode","front_selector"] {
+    for key in ["whole_word","case_sensitive","accent_sensitive","answer_fields","include_details","group_by","page_mode","front_selector","answer_selector"] {
         assert!(schema["properties"].get(key).is_some()); assert!(description.contains(key));
     }
 }
@@ -410,10 +429,12 @@ fn overlapping_literal_and_regex_matches_keep_actual_unicode_boundary_evidence()
         "rendered_queries":[{"side":"front","pattern":"^cat","regex":true}]}))["matched_count"], 0);
     f.fields(1, "Venus", "Venus", "");
     let result = audit(&f, json!({"include_details":true}));
-    assert_eq!(result["details"][0]["evidence"][0]["field"], "Back");
+    assert!(result["details"][0]["evidence"][0]["field"].is_null());
+    assert_eq!(result["details"][0]["evidence"][0]["answer_source"], "complete_answer_only_text");
     assert_eq!(result["details"][0]["evidence"][0]["whole_word"], true);
     f.fields(1, "Venusian", "Venus", "");
-    assert_eq!(audit(&f, json!({"include_details":true}))["details"][0]["evidence"][0]["whole_word"], false);
+    assert_eq!(audit(&f, json!({"include_details":true}))["matched_count"], 0);
+    assert_eq!(audit(&f, json!({"include_details":true,"whole_word":false}))["details"][0]["evidence"][0]["whole_word"], false);
 }
 
 #[test]
@@ -717,4 +738,245 @@ fn stored_media_scan_accepts_omitted_head_end_without_leaving_nested_inert_conte
         assert_eq!(result["matched_count"], 0);
         assert_eq!(result["reliable_count"], 1);
     }
+}
+
+#[test]
+fn echoed_examples_are_not_answers_and_inference_falls_back_to_complete_text() {
+    let f = Fixture::new(1);
+    f.fields(1,"Repeated example sentence","Venus","Repeated example sentence");
+    f.template("{{Front}}","{{FrontSide}}<hr>{{Back}}<div>{{Other}}</div>");
+    let result = audit(&f,json!({}));
+    assert_eq!(result["matched_count"],0);
+    assert_eq!(result["reliable_count"],1);
+    assert!(result["answer_guidance"].as_str().unwrap().contains("answer_selector"));
+    // Neither the echoed example nor an arbitrary explanation fragment is an answer.
+    f.fields(1,"Repeated example sentence Venus","Venus","Repeated example sentence");
+    assert_eq!(audit(&f,json!({}))["matched_count"],0);
+    assert_eq!(audit(&f,json!({"answer_field":"Back"}))["matched_count"],1);
+    f.template("{{Front}}","{{FrontSide}}<hr><b class=answer>{{Back}}</b><span class=answer></span><div>{{Other}}</div>");
+    let result = audit(&f,json!({"include_details":true}));
+    assert_eq!(result["matched_count"],1);
+    assert_eq!(result["details"][0]["evidence"][0]["answer_source"],"inferred_answer_element");
+    // Multiple nonempty answer elements use the complete text, never one fragment.
+    f.template("{{Front}}","{{FrontSide}}<hr><b class=answer>{{Back}}</b><div class=answer>{{Other}}</div>");
+    assert_eq!(audit(&f,json!({}))["matched_count"],0);
+    f.fields(1,"Venus Repeated example sentence","Venus","Repeated example sentence");
+    let result = audit(&f,json!({"include_details":true}));
+    assert_eq!(result["matched_count"],1);
+    assert_eq!(result["details"][0]["evidence"][0]["answer_source"],"complete_answer_only_text");
+}
+
+#[test]
+fn explicit_answer_selector_uses_answer_only_and_reports_missing_empty_and_ambiguous() {
+    let f = Fixture::new(3);
+    f.template("<span class=target>{{Front}}</span>","{{FrontSide}}<hr><div class=answerbox>{{Back}}</div><p>{{Other}}</p>");
+    f.fields(1,"Venus","<b class=target>Venus</b>","Explanation");
+    f.fields(2,"Venus","<b class=target></b>","Explanation");
+    f.fields(3,"Venus","<b class=target>Venus</b><i class=target>Venus</i>","Explanation");
+    let args = json!({"answer_selector":".answerbox .target","include_details":true});
+    let result = audit(&f,args);
+    assert_eq!(result["matching_card_ids"],json!(["10001"]));
+    assert_eq!(result["unreliable_count"],2);
+    assert_eq!(result["reason_counts"]["missing_or_empty_answer_selector"],1);
+    assert_eq!(result["reason_counts"]["ambiguous_answer_selector"],1);
+    assert_eq!(result["details"][0]["evidence"][0]["answer_source"],"explicit_answer_selector");
+    assert_eq!(result["details"][0]["evidence"][0]["answer_selector"],".answerbox .target");
+    // FrontSide's target is absent from answer_only; it cannot resolve this selector.
+    assert_eq!(audit(&f,json!({"answer_selector":"span.target"}))["reason_counts"]["missing_or_empty_answer_selector"],3);
+    let result = audit(&f,json!({"answer_selector":".answerbox .target","page_mode":"excluded","limit":1}));
+    assert_eq!(result["page_total"],2);
+    assert_eq!(result["exclusions"][0]["card_id"],"10002");
+    assert_eq!(result["exclusions"][0]["reasons"],json!(["missing_or_empty_answer_selector"]));
+    let next = audit(&f,json!({"answer_selector":".answerbox .target","page_mode":"excluded","limit":1,"cursor":result["next_cursor"]}));
+    assert_eq!(next["exclusions"][0]["reasons"],json!(["ambiguous_answer_selector"]));
+    assert_eq!(audit(&f,json!({"answer_selector":".ANSWERBOX .target"}))["unreliable_count"],3);
+}
+
+#[test]
+fn hidden_and_visible_checks_are_opt_in_independent_and_share_selection_options() {
+    let f = Fixture::new(5);
+    css(&f,".scope .secret{display:none}");
+    f.fields(1,"<div class=scope><span class=secret>SÍ</span>no</div>","sí","");
+    f.fields(2,"<div class=scope><span style='visibility:hidden'>si</span>sí</div>","sí","");
+    f.fields(3,"<div class=scope><span hidden>si</span>no</div>","sí","");
+    f.fields(4,"<div class=scope><span hidden>silla</span>no</div>","sí","");
+    f.fields(5,"<div class=scope>no</div><span hidden>sí</span>","sí","");
+    let args = json!({"answer_field":"Back","accent_sensitive":false,"front_selector":".scope","include_details":true,
+        "checks":["answer_visible_on_front","answer_hidden_on_front"]});
+    let result = audit(&f,args.clone());
+    assert_eq!(result["matching_card_ids"],json!(["10001","10002","10003"]));
+    assert_eq!(result["check_counts"]["answer_visible_on_front"],1);
+    assert_eq!(result["check_counts"]["answer_hidden_on_front"],3);
+    assert_eq!(result["examples"][0]["checks"],json!(["answer_hidden_on_front"]));
+    assert_eq!(result["details"][0]["evidence"][0]["source"],"front_hidden");
+    assert_eq!(result["details"][0]["evidence"][0]["answer_source"],"explicit_named_field");
+    assert_eq!(result["details"][1]["evidence"].as_array().unwrap().len(),2);
+    let mut hidden = args.clone(); hidden["checks"] = json!(["answer_hidden_on_front"]);
+    assert_eq!(audit(&f,hidden.clone())["matched_count"],3);
+    hidden["whole_word"] = json!(false);
+    assert_eq!(audit(&f,hidden)["matched_count"],4);
+    let mut visible = args; visible.as_object_mut().unwrap().remove("checks");
+    assert_eq!(audit(&f,visible)["matching_card_ids"],json!(["10002"]));
+}
+
+#[test]
+fn hidden_runs_preserve_inline_text_and_never_join_across_visible_or_inert_content() {
+    let options = matching::Matching::new(&json!({}));
+    let css = visible::Css::new("").unwrap();
+    let doc = visible::Document::new("<head>metadata</head><div hidden>Ve<b>nu</b>s</div><span hidden>red</span> visible <span hidden>blue</span><style>.unused{color:red}</style><!--hidden--><template hidden>inert</template><noscript hidden>inert</noscript><script>hidden</script>",&css).unwrap();
+    assert_eq!(doc.hidden_text(None,options).unwrap(),vec!["VENUS","RED","BLUE"]);
+    assert!(doc.warnings.contains("dynamic_or_visual_visibility"));
+    let commented = visible::Document::new("<div hidden>Ve<!-- inert comment -->nus</div>",&css).unwrap();
+    assert_eq!(commented.hidden_text(None,options).unwrap(),vec!["VENUS"]);
+    let interrupted = visible::Document::new("<div hidden>Ve<template>ignored</template>nus</div>",&css).unwrap();
+    assert_eq!(interrupted.hidden_text(None,options).unwrap(),vec!["VE","NUS"]);
+    let f = Fixture::new(5);
+    f.fields(1,"<span hidden>red</span>visible<span hidden>blue</span>","red blue","");
+    f.fields(2,"<span hidden>Ve</span>visible<span hidden>nus</span>","Venus","");
+    f.fields(3,"<div hidden>Ve<b hidden>nu</b>s</div>","Venus","");
+    f.fields(4,"<span hidden>red</span><span hidden>blue</span>","red blue","");
+    f.fields(5,"<span hidden>Ve</span><span hidden>nus</span>","Venus","");
+    let args = json!({"checks":["answer_hidden_on_front"],"answer_field":"Back"});
+    assert_eq!(audit(&f,args)["matching_card_ids"],json!(["10003"]));
+}
+
+#[test]
+fn answer_exclusions_remain_accounted_when_another_check_matches() {
+    let f = Fixture::new(1); f.fields(1,"Question","","");
+    let result = audit(&f,json!({"checks":["answer_visible_on_front","answer_hidden_on_front","empty_back"],
+        "answer_selector":".missing","include_details":true}));
+    assert_eq!(result["matched_count"],1);
+    assert_eq!(result["check_counts"],json!({"answer_visible_on_front":0,"answer_hidden_on_front":0,"empty_back":1}));
+    for check in ["answer_visible_on_front","answer_hidden_on_front"] {
+        assert_eq!(result["check_exclusion_counts"][check]["missing_or_empty_answer_selector"],1);
+    }
+    assert_eq!(result["details"][0]["evidence"][0]["status"],"excluded");
+    let result = audit(&f,json!({"checks":["answer_visible_on_front","answer_hidden_on_front"],"answer_field":"Absent"}));
+    assert_eq!(result["unreliable_count"],1);
+    assert_eq!(result["check_exclusion_counts"]["answer_hidden_on_front"]["missing_or_empty_answer_field"],1);
+    f.fields(1,"<span style='display:var(--mode)'>answer</span>","answer","");
+    let result = audit(&f,json!({"checks":["answer_visible_on_front","answer_hidden_on_front"],"page_mode":"excluded"}));
+    assert_eq!(result["unreliable_count"],1);
+    assert_eq!(result["check_exclusion_counts"]["answer_hidden_on_front"]["unsupported_hiding_css"],1);
+}
+
+#[test]
+fn answer_check_exclusions_count_matched_and_unreliable_cards_once_each() {
+    let f = Fixture::new(2);
+    f.fields(1,"","Venus",""); f.fields(2,"Question","Venus","");
+    let result = audit(&f,json!({"checks":["answer_visible_on_front","answer_hidden_on_front","empty_front"],
+        "answer_selector":".missing"}));
+    assert_eq!(result["matching_card_ids"],json!(["10001"]));
+    assert_eq!(result["matched_count"],1);
+    assert_eq!(result["unreliable_count"],1);
+    assert_eq!(result["check_counts"],json!({"answer_visible_on_front":0,"answer_hidden_on_front":0,"empty_front":1}));
+    for check in ["answer_visible_on_front","answer_hidden_on_front"] {
+        assert_eq!(result["check_exclusion_counts"][check]["missing_or_empty_answer_selector"],2);
+    }
+    assert_eq!(result["reason_counts"]["missing_or_empty_answer_selector"],1);
+}
+
+#[test]
+fn exposure_word_defaults_do_not_change_combined_rendered_or_field_filters() {
+    let f = Fixture::new(2);
+    f.fields(1,"alphabet a","a","alphabet"); f.fields(2,"alphabet","a","alphabet");
+    let args = json!({"checks":["answer_visible_on_front"],"answer_field":"Back",
+        "rendered_queries":[{"side":"front","pattern":"pha"}],
+        "rendered_comparisons":[{"left":"front","operator":"contains","right_field":"Back"}],
+        "field_comparisons":[{"left":"Other","operator":"contains","right":"Back"}]});
+    assert_eq!(audit(&f,args.clone())["matching_card_ids"],json!(["10001"]));
+    let mut substring = args.clone(); substring["whole_word"] = json!(false);
+    assert_eq!(audit(&f,substring)["matched_count"],2);
+    let mut words = args; words["whole_word"] = json!(true);
+    assert_eq!(audit(&f,words)["matched_count"],0);
+    f.fields(1,"<span hidden>a</span>alphabet","a","alphabet");
+    f.template("{{Front}}","{{FrontSide}}<span class=answer>{{Back}}</span>");
+    let result = audit(&f,json!({"checks":["answer_hidden_on_front"],"answer_selector":".answer",
+        "rendered_queries":[{"side":"front","pattern":"pha"}],
+        "field_comparisons":[{"left":"Other","operator":"contains","right":"Back"}]}));
+    assert_eq!(result["matching_card_ids"],json!(["10001"]));
+    assert_eq!(result["unreliable_count"],0);
+}
+
+#[test]
+fn short_cloze_answers_remain_valid_without_referenced_field_inference() {
+    let f = Fixture::new(1);
+    let mut config = NotetypeConfig::default(); config.kind = 1;
+    f.c.execute("UPDATE notetypes SET config=?1",[ProtoBlob::new(config).to_bytes().into_owned()]).unwrap();
+    f.c.execute_batch("DELETE FROM cards WHERE ord=0; DELETE FROM templates WHERE ord=1").unwrap();
+    f.template("{{cloze:Front}} {{Other}}","{{cloze:Front}}");
+    f.fields(1,"{{c2::sí}}","","sí");
+    let result = audit(&f,json!({"include_details":true}));
+    assert_eq!(result["matching_card_ids"],json!(["100001"]));
+    assert_eq!(result["unreliable_count"],0);
+    assert_eq!(result["details"][0]["evidence"][0]["answer_source"],"complete_answer_only_text");
+}
+
+#[test]
+fn hidden_answers_cover_all_supported_static_hiding_and_preserve_details_summary() {
+    let f = Fixture::new(1);
+    css(&f,".transparent{opacity:0}.collapsed{visibility:collapse}.content{content-visibility:hidden}");
+    f.template("<div class=scope>{{Front}}</div>","{{FrontSide}}<hr><b class=answer>{{Back}}</b>");
+    for html in [
+        "<span style='display:none'>Ve<b>nu</b>s</span>",
+        "<span style='visibility:hidden'>Venus</span>",
+        "<span style='opacity:0'>Venus</span>",
+        "<span style='content-visibility:hidden'>Venus</span>",
+        "<span style='visibility:collapse'>Venus</span>",
+        "<span hidden>Venus</span>",
+        "<span class=transparent>Venus</span>",
+        "<span class=collapsed>Venus</span>",
+        "<span class=content>Venus</span>",
+        "<details><summary>Summary</summary><span>Ve<b>nu</b>s</span></details>",
+    ] {
+        f.fields(1,html,"Venus","");
+        let result = audit(&f,json!({"front_selector":".scope","checks":["answer_visible_on_front","answer_hidden_on_front"]}));
+        assert_eq!(result["matching_card_ids"],json!(["10001"]),"{html}");
+        assert_eq!(result["unreliable_count"],0,"{html}");
+        assert_eq!(result["check_counts"]["answer_visible_on_front"],0,"{html}");
+        assert_eq!(result["check_counts"]["answer_hidden_on_front"],1,"{html}");
+        assert_eq!(result["answer_source_counts"],json!({"inferred_answer_element":1}));
+        assert!(result["rendering_basis"].as_str().unwrap().contains("visible_and_hidden_text"));
+    }
+    for html in ["<details open><summary>Summary</summary>Venus</details>",
+        "<details><summary>Venus</summary>Other</details>"] {
+        f.fields(1,html,"Venus","");
+        let result = audit(&f,json!({"checks":["answer_visible_on_front","answer_hidden_on_front"]}));
+        assert_eq!(result["check_counts"]["answer_visible_on_front"],1);
+        assert_eq!(result["check_counts"]["answer_hidden_on_front"],0);
+    }
+}
+
+#[test]
+fn hidden_only_selectors_and_multi_candidate_fallback_share_existing_step_budgets() {
+    let f = Fixture::new(1);
+    let front = format!("{}{{{{Front}}}}{}",
+        ('a'..='h').map(|class|format!("<div class={class}>")).collect::<String>(),"</div>".repeat(8));
+    f.fields(1,&format!("{}<span hidden>Venus Red</span>","<span>x</span>".repeat(600)),"Venus","Red");
+    f.template(&front,"{{FrontSide}}<hr><b class=answer>{{Back}}</b><p>{{Other}}</p>");
+    let args = json!({"template_name":"Forward","checks":["answer_hidden_on_front"],
+        "front_selector":".a .b .c .d .e .f .g .h","answer_selector":".answer"});
+    let result = f.run("audit_cards",args.clone()).unwrap();
+    assert_eq!(result["matching_card_ids"],json!(["10001"]));
+    assert_eq!(result["answer_source_counts"],json!({"explicit_answer_selector":1}));
+    // Actually asking for both traversals still exceeds the unchanged budget.
+    let mut both = args.clone(); both["checks"] = json!(["answer_visible_on_front","answer_hidden_on_front"]);
+    assert_eq!(f.run("audit_cards",both).unwrap_err().code,"result_too_large");
+    let back = format!("{{{{FrontSide}}}}<hr>{}<b class=answer>{{{{Back}}}}</b> <div class=answer>{{{{Other}}}}</div>",
+        "<span class=answer></span>".repeat(240));
+    f.template(&front,&back);
+    let mut inferred = args; inferred.as_object_mut().unwrap().remove("answer_selector");
+    let result = f.run("audit_cards",inferred).unwrap();
+    assert_eq!(result["matching_card_ids"],json!(["10001"]));
+    assert_eq!(result["unreliable_count"],0);
+    assert_eq!(result["answer_source_counts"],json!({"complete_answer_only_text":1}));
+    // Keep the larger candidate scan outside the renderer's 16 KiB side limit.
+    let css = visible::Css::new("").unwrap();
+    let large = format!("{}<b class=answer>Venus</b> <div class=answer>Red</div>",
+        "<span class=answer></span>".repeat(1500));
+    let doc = visible::Document::new(&large,&css).unwrap();
+    let selector = visible::Selector::parse(".answer").unwrap();
+    let options = matching::Matching::new(&json!({}));
+    assert_eq!(doc.answer_selection(&selector,true,options).unwrap(),(2,String::new()));
+    assert_eq!(doc.text(None,options).unwrap(),"VENUS RED");
 }

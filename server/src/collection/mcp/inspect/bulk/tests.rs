@@ -430,46 +430,31 @@ fn inferred_answers_do_not_treat_an_explicitly_repeated_question_as_the_answer()
 }
 
 #[test]
-fn inferred_answers_follow_active_substitutions_and_allow_explicit_override() {
+fn inferred_answers_use_active_answer_elements_or_complete_text_and_allow_explicit_override() {
     let f = Fixture::new(1);
     f.fields(1, "Pick Mars or Venus", "Venus", "");
-    let args = json!({
-        "template_name": "Forward", "checks": ["answer_visible_on_front"]
-    });
-    // The full answer includes an explanation, so this needs the Back fragment.
+    let args = json!({"template_name":"Forward","checks":["answer_visible_on_front"]});
+    // Complete text includes the explanation; no stored fragment is inferred.
     f.template("{{#Other}}{{Back}}{{/Other}}{{Front}}", "{{FrontSide}}<hr>{{Back}}<p>Explanation</p>");
     let result = f.run("audit_cards", args.clone()).unwrap();
-    assert_eq!(result["matched_count"], 1);
-    assert_eq!(result["reliable_count"], 1);
-    assert_eq!(result["unreliable_count"], 0);
-
-    // An active, filtered Back on the question must still exclude that field.
-    f.template("{{^Other}}{{text:Back}}{{/Other}}{{Front}}", "{{FrontSide}}<hr>{{Back}}<p>Explanation</p>");
-    let result = f.run("audit_cards", args.clone()).unwrap();
     assert_eq!(result["matched_count"], 0);
     assert_eq!(result["reliable_count"], 1);
-    let mut explicit = args.clone();
-    explicit["answer_field"] = json!("Back");
+    let mut explicit = args.clone(); explicit["answer_field"] = json!("Back");
     assert_eq!(f.run("audit_cards", explicit).unwrap()["matched_count"], 1);
 
-    // Matching literal text cannot make an inactive Back a field fragment.
-    f.template("{{Front}}", "{{FrontSide}}<hr>{{#Other}}{{Back}}{{/Other}}<p>Venus Explanation</p>");
+    // A rendered answer element supplies the answer regardless of whether its
+    // stored field was also referenced on the front.
+    for question in ["{{#Other}}{{Back}}{{/Other}}{{Front}}", "{{^Other}}{{text:Back}}{{/Other}}{{Front}}"] {
+        f.template(question, "{{FrontSide}}<hr><span class=answer>{{Back}}</span><p>Explanation</p>");
+        let result = f.run("audit_cards", args.clone()).unwrap();
+        assert_eq!(result["matched_count"], 1);
+        assert_eq!(result["reliable_count"], 1);
+    }
+    // Inactive elements cannot supply an answer; use complete text instead.
+    f.template("{{Front}}", "{{FrontSide}}<hr>{{#Other}}<span class=answer>{{Back}}</span>{{/Other}}<p>Venus Explanation</p>");
     let result = f.run("audit_cards", args.clone()).unwrap();
     assert_eq!(result["matched_count"], 0);
     assert_eq!(result["reliable_count"], 1);
-
-    f.fields(1, "Pick Mars or Venus", "Venus", "Present");
-    for (question, answer, matched) in [
-        ("{{^Other}}{{Back}}{{/Other}}{{Front}}", "{{FrontSide}}<hr>{{Back}}<p>Explanation</p>", 1),
-        ("{{#Other}}{{Back}}{{/Other}}{{Front}}", "{{FrontSide}}<hr>{{Back}}<p>Explanation</p>", 0),
-        ("{{Front}}", "{{FrontSide}}<hr>{{^Other}}{{Back}}{{/Other}}<p>Venus Explanation</p>", 0),
-        ("{{Front}}", "{{FrontSide}}<hr>{{#Other}}{{Back}}{{/Other}}<p>Explanation</p>", 1),
-    ] {
-        f.template(question, answer);
-        let result = f.run("audit_cards", args.clone()).unwrap();
-        assert_eq!(result["matched_count"], matched, "{question} / {answer}");
-        assert_eq!(result["reliable_count"], 1);
-    }
 
     f.template("{{Front}}{{type:Back}}", "{{FrontSide}}<hr>{{Back}}");
     let result = f.run("audit_cards", args).unwrap();
@@ -536,8 +521,16 @@ fn audit_uses_rendered_dependencies_and_ignores_incidental_shared_fields() {
     })).unwrap()["matched_count"], 0);
     f.fields(1, "Pick Mars or Venus", "Venus", "A long explanation");
     f.template("{{Front}}", "{{FrontSide}}<hr>{{Back}}<p>{{Other}}</p>");
-    assert_eq!(f.run("audit_cards", json!({
-    })).unwrap()["matched_count"], 2);
+    assert_eq!(f.run("audit_cards", json!({"answer_field":"Back"})).unwrap()["matched_count"], 2);
+    let fallback = f.run("audit_cards", json!({})).unwrap();
+    assert_eq!(fallback["matched_count"], 0);
+    assert_eq!(fallback["unreliable_count"], 0);
+    assert_eq!(fallback["answer_source_counts"], json!({"complete_answer_only_text":2}));
+    assert!(fallback["answer_guidance"].as_str().unwrap().contains("answer_field"));
+    f.template("{{Front}}", "{{FrontSide}}<hr><span class=answer>{{Back}}</span><p>{{Other}}</p>");
+    let marked = f.run("audit_cards", json!({})).unwrap();
+    assert_eq!(marked["matched_count"], 2);
+    assert_eq!(marked["answer_source_counts"], json!({"inferred_answer_element":2}));
     f.template("{{Front}}", "{{FrontSide}}<hr>{{Back}}");
     f.fields(1, "Ve<b>nu</b>s", "Venus", "");
     assert_eq!(f.run("audit_cards", json!({
@@ -610,7 +603,7 @@ fn bulk_rendered_comparisons_use_answer_only_without_echo_or_inference() {
     assert_eq!(result["examples"][0]["answer_only_text"], "VÉNUS");
     args["rendered_comparisons"][0]["right"] = json!("back");
     assert_eq!(f.run("audit_cards", args.clone()).unwrap()["matched_count"], 0);
-    // The existing answer check can infer a field fragment; strict comparisons cannot.
+    // Complete answer-only comparisons include explanations, without inferring fragments.
     f.template("{{Front}}", "{{FrontSide}}<hr>{{Back}}<p>Explanation</p>");
     args["rendered_comparisons"][0]["right"] = json!("answer_only");
     assert_eq!(f.run("audit_cards", args).unwrap()["matched_count"], 0);

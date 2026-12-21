@@ -314,6 +314,62 @@ fn worker_registry_and_real_read_dispatch_cover_both_revisions() {
                 .get("files")
                 .is_none()
         );
+        for (name, base) in [
+            ("get_capabilities", json!({})),
+            ("get_note_type", json!({"note_type_id":"10"})),
+        ] {
+            let descriptor = tools.iter().find(|t| t["name"] == name).unwrap();
+            assert_eq!(
+                descriptor["inputSchema"]["properties"]["compact"]["type"],
+                "boolean"
+            );
+            assert_eq!(
+                descriptor["securitySchemes"][0]["scopes"],
+                json!(["collection:read"])
+            );
+            let full = invoke("tools/call", json!({"name":name,"arguments":base}));
+            let mut args = base.clone();
+            args["compact"] = json!(true);
+            let compact = invoke("tools/call", json!({"name":name,"arguments":args}));
+            assert_eq!(compact["result"]["isError"], false);
+            let full = &full["result"]["structuredContent"];
+            let small = &compact["result"]["structuredContent"];
+            assert_eq!(
+                *small,
+                serde_json::from_str::<Value>(
+                    compact["result"]["content"][0]["text"].as_str().unwrap()
+                )
+                .unwrap()
+            );
+            assert!(small.to_string().len() < full.to_string().len());
+            if name == "get_capabilities" {
+                for key in ["catalog", "limits", "modes", "granted_scopes"] {
+                    assert_eq!(small[key], full[key]);
+                }
+                let full_tools = full["tools"].as_array().unwrap();
+                let small_tools = small["tools"].as_array().unwrap();
+                assert!(!full_tools.is_empty());
+                assert_eq!(small_tools.len(), full_tools.len());
+                for (small, full) in small_tools.iter().zip(full_tools) {
+                    assert_eq!(small["name"], full["name"]);
+                    assert_eq!(small["required_scopes"], full["required_scopes"]);
+                    assert!(small.get("input_schema").is_none());
+                }
+                assert!(small["tools"].as_array().unwrap().iter().all(|t| !matches!(
+                    t["name"].as_str(),
+                    Some("audit_cards" | "download_notes" | "count_cards")
+                )));
+            } else {
+                assert_eq!(small["revision"], full["revision"]);
+                assert_eq!(small["templates"][0]["back"], full["templates"][0]["back"]);
+                assert!(small["fields"][0].get("options").is_none());
+            }
+            for bad in [json!(null), json!(1), json!("true")] {
+                args["compact"] = bad;
+                let invalid = invoke("tools/call", json!({"name":name,"arguments":args}));
+                assert_eq!(invalid["error"]["code"], -32602);
+            }
+        }
         c.execute("UPDATE cf_oauth_grants SET write_scope=1", [])
             .unwrap();
         let caps = invoke(

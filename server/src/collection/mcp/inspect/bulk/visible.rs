@@ -74,10 +74,10 @@ impl Compound {
 }
 struct Node {
     parent: Option<usize>, tag: String, attrs: BTreeMap<String, String>,
-    text: String, hidden: bool, media: bool,
+    text: String, hidden: bool, inert: bool, concealed_root: Option<usize>, media: bool,
 }
 #[derive(Clone, Copy, PartialEq)]
-enum Visibility { Hidden, Visible }
+enum Visibility { Hidden, OtherHidden, Visible }
 struct Rule { selector: Selector, declarations: Vec<(String, Visibility)> }
 
 pub(super) struct Css { rules: Vec<Rule>, warnings: BTreeSet<String> }
@@ -215,7 +215,8 @@ fn declarations(text: &str, warnings: &mut BTreeSet<String>) -> Vec<(String, Vis
             warnings.insert("unsupported_hiding_css".into());
         }
         let visibility = match (key.as_str(), value) {
-            ("display", "none") | ("visibility", "hidden" | "collapse") | ("content-visibility", "hidden") => Some(Visibility::Hidden),
+            ("display", "none") | ("visibility", "hidden") | ("content-visibility", "hidden") => Some(Visibility::Hidden),
+            ("visibility", "collapse") => Some(Visibility::OtherHidden),
             ("display", "block" | "inline" | "inline-block" | "flex" | "inline-flex" | "grid" | "inline-grid" | "table" | "table-row" | "table-cell" | "list-item" | "contents" | "flow-root")
                 | ("visibility", "visible") | ("content-visibility", "visible" | "auto") => Some(Visibility::Visible),
             ("opacity", v) => match v.parse::<f64>() { Ok(n) if n.is_finite() && n >= 0.0 => Some(if n == 0.0 { Visibility::Hidden } else { Visibility::Visible }), _ => None },
@@ -242,7 +243,7 @@ impl Document {
     fn parse(html: &str, css: &Css, back_styles: Option<&Css>) -> Result<Self> {
         if html.len() > 1024 * 1024 { return Err(too_large()); }
         let mut out = Self { nodes: vec![Node { parent: None, tag: "body".into(),
-            attrs: BTreeMap::from([("class".into(), "card".into())]), text: String::new(), hidden: false, media: false }],
+            attrs: BTreeMap::from([("class".into(), "card".into())]), text: String::new(), hidden: false, inert: false, concealed_root: None, media: false }],
             embedded: Css { rules: vec![], warnings: BTreeSet::new() }, warnings: css.warnings.clone(), steps: std::cell::Cell::new(0) };
         let mut stack = vec![0];
         let mut at = 0;
@@ -259,7 +260,7 @@ impl Document {
                 let n = tail[first..].find('<').map_or(tail.len(), |n| n + first);
                 // The first scalar can be multibyte; search byte slices only
                 // after a complete scalar, never at an arbitrary UTF-8 byte.
-                out.nodes.push(Node { parent: stack.last().copied(), tag: String::new(), attrs: BTreeMap::new(), text: tail[..n].into(), hidden: false, media: tail[..n].contains("[sound:") });
+                out.nodes.push(Node { parent: stack.last().copied(), tag: String::new(), attrs: BTreeMap::new(), text: tail[..n].into(), hidden: false, inert: false, concealed_root: None, media: tail[..n].contains("[sound:") });
                 at += n; continue;
             }
             let Some(end) = tag_end(tail) else { out.warnings.insert("malformed_html".into()); break; };
@@ -276,7 +277,7 @@ impl Document {
                     if stack[pos + 1..].iter().any(|i| !optional_end(&out.nodes[*i].tag)) { out.warnings.insert("malformed_html".into()); }
                     let closed = stack[pos];
                     if pos > 0 { stack.truncate(pos); }
-                    if block(&tag) { out.nodes.push(Node { parent: Some(closed), tag: String::new(), attrs: BTreeMap::new(), text: " ".into(), hidden: false, media: false }); }
+                    if block(&tag) { out.nodes.push(Node { parent: Some(closed), tag: String::new(), attrs: BTreeMap::new(), text: " ".into(), hidden: false, inert: false, concealed_root: None, media: false }); }
                 } else if !void(&tag) { out.warnings.insert("malformed_html".into()); }
                 continue;
             }
@@ -307,7 +308,8 @@ impl Document {
                 out.warnings.insert("external_stylesheet_not_loaded".into());
             }
             out.nodes.push(Node { parent: stack.last().copied(), hidden: matches!(tag.as_str(), "head" | "title" | "script" | "style" | "template" | "noscript") || attrs.contains_key("hidden"),
-                media: media_tag(&tag), tag: tag.clone(), attrs, text: String::new() });
+                inert: matches!(tag.as_str(), "head" | "title" | "script" | "style" | "template" | "noscript"),
+                concealed_root: None, media: media_tag(&tag), tag: tag.clone(), attrs, text: String::new() });
             if matches!(tag.as_str(), "script" | "style" | "textarea" | "title") {
                 let rest = &html[at..];
                 // A single linear raw-text scan; script '<' and quotes cannot
@@ -320,7 +322,7 @@ impl Document {
                         } else { embedded.extend(&rest[..close])?; }
                     }
                     if tag == "textarea" { out.nodes.push(Node { parent: Some(index), tag: String::new(), attrs: BTreeMap::new(),
-                        text: rest[..close].into(), hidden: false, media: false }); }
+                        text: rest[..close].into(), hidden: false, inert: false, concealed_root: None, media: false }); }
                     if let Some(end) = rest[close..].find('>') { at += close + end + 1; }
                     else { out.warnings.insert("malformed_html".into()); break; }
                 } else { out.warnings.insert("malformed_html".into()); break; }
@@ -370,7 +372,16 @@ impl Document {
                 || out.nodes[index].attrs.contains_key("hidden") && declarations_by_property.get("display") == Some(&Visibility::Visible) {
                 out.warnings.insert("visibility_cascade_conflict".into());
             }
-            out.nodes[index].hidden |= inherited || closed_details || declarations_by_property.values().any(|value| *value == Visibility::Hidden);
+            let parent = out.nodes[index].parent;
+            let inert = parent.is_some_and(|p| out.nodes[p].inert);
+            out.nodes[index].inert |= inert;
+            out.nodes[index].hidden |= inherited || closed_details || declarations_by_property.values().any(|value| matches!(value, Visibility::Hidden | Visibility::OtherHidden));
+            // Keep the outer concealed ancestor distinct from the selector
+            // root. All supported static hiding shares the same hidden state.
+            if out.nodes[index].hidden && !out.nodes[index].inert {
+                out.nodes[index].concealed_root = parent.and_then(|p| out.nodes[p].concealed_root)
+                    .or_else(|| if closed_details { parent } else { Some(index) });
+            }
         }
         out.embedded = embedded;
         Ok(out)
@@ -386,12 +397,17 @@ impl Document {
         Ok(())
     }
     pub fn text(&self, selector: Option<&Selector>, options: matching::Matching) -> Result<String> {
+        self.text_at(selector, None, options)
+    }
+    fn text_at(&self, selector: Option<&Selector>, root: Option<usize>, options: matching::Matching) -> Result<String> {
         self.charge_steps(self.nodes.len().checked_mul(selector.map_or(1, Selector::cost)).ok_or_else(too_large)?)?;
         let mut raw = String::new();
         let mut selected = vec![None; self.nodes.len()];
         let mut last_root = None;
         for (index, node) in self.nodes.iter().enumerate() {
-            selected[index] = if selector.is_none() { Some(0) } else {
+            selected[index] = if let Some(root) = root {
+                if index == root { Some(root) } else { node.parent.and_then(|p| selected[p]) }
+            } else if selector.is_none() { Some(0) } else {
                 node.parent.and_then(|p| selected[p]).or_else(|| selector.filter(|s| s.matches(&self.nodes, index)).map(|_| index))
             };
             if node.hidden || selected[index].is_none() { continue; }
@@ -404,6 +420,58 @@ impl Document {
             } else if block(&node.tag) { raw.push(' '); }
         }
         Ok(options.field(&raw))
+    }
+    // Explicit selectors require a single element, even if other selected
+    // elements are empty/hidden. Inference considers only nonempty elements.
+    pub fn answer_selection(&self, selector: &Selector, nonempty_only: bool, options: matching::Matching) -> Result<(usize, String)> {
+        self.charge_steps(self.nodes.len().checked_mul(selector.cost() + 1).ok_or_else(too_large)?)?;
+        let mut candidates = self.nodes.iter().enumerate().filter_map(|(index, _)|
+            selector.matches(&self.nodes, index).then_some(index)).collect::<Vec<_>>();
+        if nonempty_only && candidates.len() > 1 {
+            let mut nonempty = vec![false; self.nodes.len()];
+            for (index, node) in self.nodes.iter().enumerate().rev() {
+                nonempty[index] |= !node.hidden && node.tag.is_empty()
+                    && !options.field(&node.text.replace('<', "&lt;")).is_empty();
+                if nonempty[index] && let Some(parent) = node.parent { nonempty[parent] = true; }
+            }
+            candidates.retain(|index| nonempty[*index]);
+        }
+        if candidates.len() != 1 { return Ok((candidates.len(), String::new())); }
+        let text = self.text_at(None, Some(candidates[0]), options)?;
+        Ok((if nonempty_only && text.is_empty() { 0 } else { 1 }, text))
+    }
+    // Keep distinct runs: removing visible/unselected content must never
+    // manufacture an answer across that gap. Inline descendants still join.
+    pub fn hidden_text(&self, selector: Option<&Selector>, options: matching::Matching) -> Result<Vec<String>> {
+        self.charge_steps(self.nodes.len().checked_mul(selector.map_or(1, Selector::cost)).ok_or_else(too_large)?)?;
+        let mut selected = vec![None; self.nodes.len()];
+        let mut runs = vec![];
+        let mut raw = String::new();
+        let mut last_root = None;
+        for (index, node) in self.nodes.iter().enumerate() {
+            selected[index] = if selector.is_none() { Some(0) } else {
+                node.parent.and_then(|p| selected[p]).or_else(|| selector.filter(|s| s.matches(&self.nodes, index)).map(|_| index))
+            };
+            let eligible = node.hidden && !node.inert && selected[index].is_some();
+            let root = (selected[index], node.concealed_root);
+            if !eligible || last_root.is_some() && last_root != Some(root) {
+                if !raw.is_empty() {
+                    let text = options.field(&raw);
+                    if !text.is_empty() { runs.push(text); }
+                    raw.clear();
+                }
+                last_root = None;
+            }
+            if !eligible { continue; }
+            if node.tag.is_empty() { raw.push_str(&node.text.replace('<', "&lt;")); }
+            else if block(&node.tag) { raw.push(' '); }
+            last_root = Some(root);
+        }
+        if !raw.is_empty() {
+            let text = options.field(&raw);
+            if !text.is_empty() { runs.push(text); }
+        }
+        Ok(runs)
     }
     pub fn media(&self) -> bool { self.nodes.iter().any(|n| !n.hidden && n.media) }
 }

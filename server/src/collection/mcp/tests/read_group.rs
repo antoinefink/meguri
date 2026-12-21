@@ -3,6 +3,95 @@ use super::*;
 use serde_json::{Value,json};
 fn call(f:&Fixture,name:&str,args:Value)->Result<Value> {f.backend.read_tool(&f.path,&f.access,name,args)}
 
+#[test]
+fn compact_inputs_are_strict_booleans_before_authority_admission() {
+    let f=Fixture::new();
+    for (name,base) in [("get_capabilities",json!({})),("get_note_type",json!({"note_type_id":"10"}))] {
+        let (_,_,schema)=Backend::read_descriptors().into_iter().find(|(n,_,_)|*n==name).unwrap();
+        assert_eq!(schema["properties"]["compact"]["type"],"boolean");
+        assert_eq!(schema["properties"]["compact"]["default"],false);
+        assert!(!schema["properties"]["compact"]["description"].as_str().unwrap().is_empty());
+        for value in [json!(null),json!(0),json!(1),json!("true"),json!("false"),json!([]),json!({})] {
+            let mut args=base.clone();args["compact"]=value;
+            assert_eq!(call(&f,name,args).unwrap_err().code,"invalid_input");
+        }
+        for value in [false,true] {
+            let mut args=base.clone();args["compact"]=json!(value);
+            Backend::validate_read(name,&args).unwrap();
+        }
+    }
+    assert_eq!(f.access.admissions.get(),0);
+    assert!(Backend::parse_read(br#"{"compact":true,"compact":false}"#).is_err());
+}
+
+#[test]
+fn compact_capabilities_only_remove_schemas_and_preserve_catalog_identity() {
+    let f=Fixture::new();
+    let full=call(&f,"get_capabilities",json!({})).unwrap();
+    assert_eq!(full,call(&f,"get_capabilities",json!({"compact":false})).unwrap());
+    let compact=call(&f,"get_capabilities",json!({"compact":true})).unwrap();
+    let mut expected=full.clone();
+    for tool in expected["tools"].as_array_mut().unwrap() {tool.as_object_mut().unwrap().remove("input_schema");}
+    assert_eq!(compact,expected);
+    assert!(Backend::result_json(&compact).unwrap().len()<Backend::result_json(&full).unwrap().len()/2);
+    f.access.fail.set(true);
+    assert_eq!(call(&f,"get_capabilities",json!({"compact":true})).unwrap_err().code,"permission_denied");
+}
+
+#[test]
+fn compact_note_types_preserve_order_bodies_ids_and_revision_without_options() {
+    let f=Fixture::new();
+    preview_type(&f,0,".card { color: teal; }");
+    let mut field=FieldConfig::default();field.id=Some(9007199254740993);field.description="generated verbose options".into();
+    f.db.execute("UPDATE fields SET config=?1 WHERE ntid=10 AND ord=0",[ProtoBlob::new(field).to_bytes().into_owned()]).unwrap();
+    let mut template=TemplateConfig::default();template.id=Some(9007199254740994);template.target_deck_id=1;
+    template.q_format="<b>{{Front}}</b>".into();template.a_format="{{FrontSide}}<hr>{{Back}}".into();
+    template.q_format_browser="browser {{Front}}".into();template.a_format_browser="browser {{Back}}".into();
+    f.db.execute("UPDATE templates SET config=?1 WHERE ntid=10 AND ord=0",[ProtoBlob::new(template).to_bytes().into_owned()]).unwrap();
+    let full=call(&f,"get_note_type",json!({"note_type_id":"10"})).unwrap();
+    assert_eq!(full,call(&f,"get_note_type",json!({"note_type_id":"10","compact":false})).unwrap());
+    let compact=call(&f,"get_note_type",json!({"note_type_id":"10","compact":true})).unwrap();
+    let mut expected=full.clone();
+    for field in expected["fields"].as_array_mut().unwrap() {
+        let options=field.as_object_mut().unwrap().remove("options").unwrap();field["id"]=options["id"].clone();
+    }
+    for template in expected["templates"].as_array_mut().unwrap() {
+        let options=template.as_object_mut().unwrap().remove("options").unwrap();
+        for key in ["id","target_deck_id","browser_front","browser_back"] {template[key]=options[key].clone();}
+    }
+    assert_eq!(compact,expected);
+    assert_eq!(compact["fields"][0]["id"],"9007199254740993");
+    assert_eq!(compact["templates"][0]["id"],"9007199254740994");
+    assert_eq!(compact["templates"][0]["target_deck_id"],"1");
+    assert!(Backend::result_json(&compact).unwrap().len()<Backend::result_json(&full).unwrap().len());
+    let mut changed=FieldConfig::default();changed.id=Some(9007199254740993);changed.description="changed omitted option".into();
+    f.db.execute("UPDATE fields SET config=?1 WHERE ntid=10 AND ord=0",[ProtoBlob::new(changed).to_bytes().into_owned()]).unwrap();
+    let after=call(&f,"get_note_type",json!({"note_type_id":"10","compact":true})).unwrap();
+    assert_ne!(compact["revision"],after["revision"]);
+    assert_eq!(compact["fields"],after["fields"]);
+    assert_eq!(after["revision"],call(&f,"get_note_type",json!({"note_type_id":"10"})).unwrap()["revision"]);
+    f.access.fail.set(true);
+    assert_eq!(call(&f,"get_note_type",json!({"note_type_id":"10","compact":true})).unwrap_err().code,"permission_denied");
+}
+
+#[test]
+fn compact_note_types_apply_the_same_record_ceiling_after_projection() {
+    let f=Fixture::new();
+    let mut field=FieldConfig::default();field.description="x".repeat(1500);
+    let bytes=ProtoBlob::new(field).to_bytes().into_owned();
+    f.db.execute("DELETE FROM fields WHERE ntid=10",[]).unwrap();
+    for ord in 0..100 {
+        f.db.execute("INSERT INTO fields VALUES(10,?1,?2,?3)",params![ord,format!("Generated {ord}"),bytes]).unwrap();
+    }
+    assert_eq!(call(&f,"get_note_type",json!({"note_type_id":"10"})).unwrap_err().code,"result_too_large");
+    let compact=call(&f,"get_note_type",json!({"note_type_id":"10","compact":true})).unwrap();
+    assert_eq!(compact["fields"].as_array().unwrap().len(),100);
+    assert!(Backend::result_json(&compact).unwrap().len()<MAX_RECORD_BYTES);
+    let mut config=NotetypeConfig::default();config.css="x".repeat(MAX_RECORD_BYTES);
+    f.db.execute("UPDATE notetypes SET config=?1 WHERE id=10",[ProtoBlob::new(config).to_bytes().into_owned()]).unwrap();
+    assert_eq!(call(&f,"get_note_type",json!({"note_type_id":"10","compact":true})).unwrap_err().code,"result_too_large");
+}
+
 fn preview_template(f:&Fixture,ordinal:i64,front:&str,back:&str) {
     let mut config=TemplateConfig::default();config.q_format=front.into();config.a_format=back.into();
     f.db.execute("UPDATE templates SET config=?1 WHERE ntid=10 AND ord=?2",

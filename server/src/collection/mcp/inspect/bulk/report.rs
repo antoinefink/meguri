@@ -20,24 +20,41 @@ impl Counts {
     }
 }
 pub(super) struct Report {
+    answer_source_counts: BTreeMap<String, usize>,
+    check_counts: BTreeMap<String, usize>, check_exclusion_counts: BTreeMap<String, BTreeMap<String, usize>>,
     counts: Counts, reasons: BTreeMap<String, usize>, groups: BTreeMap<(String, String), (Value, Counts)>, dimensions: Vec<String>,
     excluded: bool, details: bool, example_limit: usize, limit: usize, after: usize,
     group_bytes: usize, example_bytes: usize, selected: usize, items: Vec<Value>, ids: Vec<Value>, examples: Vec<Value>, bytes: usize, full: bool,
 }
 impl Report {
     pub fn new(args: &Value, after: i64) -> Self {
-        Self { counts: Counts::default(), reasons: BTreeMap::new(), groups: BTreeMap::new(),
+        Self { answer_source_counts: BTreeMap::new(), check_counts: audit_checks(args).into_iter().map(|check|(check.to_owned(),0)).collect(), check_exclusion_counts: BTreeMap::new(), counts: Counts::default(), reasons: BTreeMap::new(), groups: BTreeMap::new(),
             dimensions: args["group_by"].as_str().map(|dimension| vec![dimension.to_owned()]).unwrap_or_default(),
             excluded: args["page_mode"] == "excluded", details: args["include_details"] == true,
             example_limit: args["example_limit"].as_u64().unwrap_or(5) as usize,
             limit: args["limit"].as_u64().unwrap_or(PAGE as u64) as usize, after: after as usize,
             group_bytes: 0, example_bytes: 0, selected: 0, items: vec![], ids: vec![], examples: vec![], bytes: 0, full: false }
     }
+    pub fn answer_source(&mut self, source: &str) {
+        *self.answer_source_counts.entry(source.to_owned()).or_default() += 1;
+    }
+    pub fn exclude_check(&mut self, check: &str, reason: &str) {
+        *self.check_exclusion_counts.entry(check.to_owned()).or_default().entry(reason.to_owned()).or_default() += 1;
+    }
     pub fn record(&mut self, identity: &Identity, status: &str, reasons: &[String], evidence: Vec<Value>, sides: Option<&[String; 3]>) -> Result<()> {
         self.counts.add(status);
         let reasons = reasons.iter().cloned().collect::<BTreeSet<_>>();
         if matches!(status, "skipped" | "unreliable") {
             for reason in &reasons { *self.reasons.entry(reason.clone()).or_default() += 1; }
+            for check in self.check_counts.keys().filter(|check| matches!(check.as_str(),"answer_visible_on_front" | "answer_hidden_on_front")) {
+                for reason in &reasons {
+                    *self.check_exclusion_counts.entry(check.clone()).or_default().entry(reason.clone()).or_default() += 1;
+                }
+            }
+        } else if status == "matched" {
+            for reason in &reasons {
+                if let Some(count) = self.check_counts.get_mut(reason) { *count += 1; }
+            }
         }
         for dimension in &self.dimensions {
             let keys = match dimension.as_str() {
@@ -115,10 +132,15 @@ impl Report {
             "reliable_count":self.counts.examined_count-self.counts.skipped_count-self.counts.unreliable_count,
             "collection_revision":observation.revision,"next_cursor":null,"reason_counts":self.reasons,"examples":self.examples,
             "page_total":self.selected,"returned_count":self.ids.len(),
+            "answer_source_counts":self.answer_source_counts,
+            "check_counts":self.check_counts,"check_exclusion_counts":self.check_exclusion_counts,
             "page_mode":if self.excluded {"excluded"}else{"matched"},
             "matching_card_ids":[],
-            "answer_basis":if args["answer_field"].is_string() {"explicit_named_field"} else if args["answer_fields"].is_object() {"template_named_fields"} else {"answer_only_text_and_answer_side_fields"},
-            "rendering_basis":"bounded_inert_html_css_visible_text; no_browser_layout; media_not_played"});
+            "answer_basis":if args["answer_field"].is_string() {"explicit_named_field"} else if args["answer_fields"].is_object() {"template_named_fields"} else if args["answer_selector"].is_string() {"explicit_answer_selector"} else {"unique_nonempty_answer_element_or_complete_answer_only_text"},
+            "answer_guidance":"Inference uses a unique nonempty .answer element, else complete answer_only text. No field fragments are inferred. For explanations or ambiguous layouts, supply answer_field, answer_fields or a unique answer_selector.",
+            "rendering_basis":if audit_checks(args).contains(&"answer_hidden_on_front") {
+                "bounded_inert_html_css_visible_and_hidden_text; no_browser_layout; media_not_played"
+            } else { "bounded_inert_html_css_visible_text; no_browser_layout; media_not_played" }});
         if !self.dimensions.is_empty() { result["groups"] = json!(groups); }
         // Include an actual signed continuation in the envelope budget even
         // when all current rows fit: metadata may still force a shorter page.

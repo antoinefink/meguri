@@ -45,7 +45,7 @@ impl Backend {
         }
         if name=="get_capabilities" {
             let guard=authority.admit(false)?;
-            let value=capabilities();
+            let value=Self::capabilities_output(capabilities(),args["compact"]==true)?;
             authority.recheck(&guard)?;
             return Ok(value);
         }
@@ -71,7 +71,7 @@ impl Backend {
                 "search_cards"=>self.search_cards(c,ctx,&args)?,
                 "get_deck"=>self.deck_info(c,ctx,arg_id(&args,"deck_id")?)?,
                 "get_deck_tree"=>self.object_page(c,ctx,name,&args,"decks","decks")?,
-                "get_note_type"=>self.note_type_info(c,ctx,arg_id(&args,"note_type_id")?)?,
+                "get_note_type"=>self.note_type_info(c,ctx,arg_id(&args,"note_type_id")?,args["compact"]==true)?,
                 "list_presets"=>self.object_page(c,ctx,name,&args,"deck_config","presets")?,
                 "get_deck_options"=>self.deck_options(c,ctx,arg_id(&args,"deck_id")?)?,
                 "get_scheduling_preferences"=>self.preferences(c,ctx)?,

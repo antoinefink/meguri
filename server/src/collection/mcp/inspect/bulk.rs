@@ -12,7 +12,12 @@ mod rendered;
 mod audit;
 mod report;
 mod audit_schema;
-pub(crate) use audit::audit;
+pub(crate) fn audit(backend: &Backend, c: &Connection, ctx: &Context, args: &Value) -> Result<Value> {
+    let _clock = ScanClock::new();
+    let mut result = audit::audit(backend, c, ctx, args)?;
+    super::super::card_search::attach_deck_warnings(c, args, &mut result).map_err(with_audit_progress)?;
+    Ok(result)
+}
 pub(crate) use audit_schema::validate_audit_arguments;
 mod output;
 use meguri_model::notetype::Notetype;
@@ -383,7 +388,10 @@ fn ids(c: &Connection, p: &super::super::card_search::Predicate, notes: bool) ->
 }
 
 pub(crate) fn search(backend: &Backend, c: &Connection, ctx: &Context, args: &Value) -> Result<Value> {
-    output::search(backend, c, ctx, args)
+    let _clock = ScanClock::new();
+    let mut result = output::search(backend, c, ctx, args)?;
+    super::super::card_search::attach_deck_warnings(c, args, &mut result)?;
+    Ok(result)
 }
 
 /// The export adapter supplies a pinned read transaction off publication, plus
@@ -462,3 +470,7 @@ mod tests;
 
 #[cfg(test)]
 mod audit_tests;
+
+#[cfg(test)]
+#[path = "deck_warning_tests.rs"]
+mod deck_warning_tests;

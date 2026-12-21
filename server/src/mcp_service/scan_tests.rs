@@ -36,6 +36,56 @@ fn only_the_three_explicit_native_scan_modes_detach() {
     }
 }
 
+// Poll once to establish a real semaphore queue position, without sleeps.
+async fn pending<F: std::future::Future>(mut future: std::pin::Pin<&mut F>) {
+    std::future::poll_fn(|cx| {
+        assert!(future.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    }).await;
+}
+
+#[tokio::test]
+async fn capacity_waiters_succeed_in_fifo_order_when_a_slot_frees() {
+    let capacity = Arc::new(Semaphore::new(2));
+    let one = capacity.clone().acquire_owned().await.unwrap();
+    let two = capacity.clone().acquire_owned().await.unwrap();
+    let first = acquire_capacity(capacity.clone(), Duration::from_secs(6));
+    let second = acquire_capacity(capacity.clone(), Duration::from_secs(6));
+    tokio::pin!(first, second);
+    pending(first.as_mut()).await;
+    pending(second.as_mut()).await;
+    drop(one);
+    pending(second.as_mut()).await;
+    let first = tokio::time::timeout(Duration::from_secs(1), first).await.unwrap().unwrap();
+    assert_eq!(capacity.available_permits(), 0);
+    drop(first);
+    let second = tokio::time::timeout(Duration::from_secs(1), second).await.unwrap().unwrap();
+    drop((two, second));
+    assert_eq!(capacity.available_permits(), 2);
+}
+
+#[tokio::test]
+async fn cancelled_and_expired_capacity_waiters_release_their_fifo_positions() {
+    let capacity = Arc::new(Semaphore::new(2));
+    let held = capacity.clone().acquire_many_owned(2).await.unwrap();
+    {
+        let cancelled = acquire_capacity(capacity.clone(), Duration::from_secs(6));
+        tokio::pin!(cancelled);
+        pending(cancelled.as_mut()).await;
+        // Drop the actual future while queued, before a slot is available.
+    }
+    let expired = acquire_capacity(capacity.clone(), Duration::ZERO).await.unwrap_err();
+    assert_eq!(expired.code, "busy");
+    let next = acquire_capacity(capacity.clone(), Duration::from_secs(6));
+    tokio::pin!(next);
+    pending(next.as_mut()).await;
+    drop(held);
+    drop(tokio::time::timeout(Duration::from_secs(1), next).await.unwrap().unwrap());
+    assert_eq!(capacity.available_permits(), 2);
+    capacity.close();
+    assert_eq!(acquire_capacity(capacity, Duration::from_secs(6)).await.unwrap_err().code, "busy");
+}
+
 #[cfg(feature = "test-hooks")]
 mod guarded {
     use super::*;
@@ -104,6 +154,64 @@ mod guarded {
             }
         }));
         (bridge, arrival, release)
+    }
+
+    #[tokio::test]
+    async fn compact_capabilities_keep_native_grant_modes_and_required_scopes() {
+        let f = Fixture::new().await;
+        let authority = f.service.mcp_authority(&f.token, false).await.unwrap();
+        let bridge = isolated(f.service.clone());
+        let read = |arguments| transport::ToolCall::Read { name: "get_capabilities".into(), arguments };
+        let transport::ToolOutput::Read(full) = bridge.dispatch(authority.clone(), read(json!({}))).await.ok().unwrap()
+            else { panic!("expected capabilities") };
+        let transport::ToolOutput::Read(compact) = bridge.dispatch(authority.clone(), read(json!({"compact":true}))).await.ok().unwrap()
+            else { panic!("expected capabilities") };
+        let mut expected = full.clone();
+        for tool in expected["tools"].as_array_mut().unwrap() { tool.as_object_mut().unwrap().remove("input_schema"); }
+        assert_eq!(compact, expected);
+        assert_eq!(compact["granted_scopes"], json!(["collection:read"]));
+        assert_eq!(compact["modes"]["management"], false);
+        assert_eq!(compact["modes"]["preview_media"], false);
+        assert!(compact.to_string().len() < full.to_string().len());
+        for bad in [json!(null), json!(1), json!("true")] {
+            assert!(matches!(bridge.dispatch(authority.clone(), read(json!({"compact":bad}))).await,
+                Err(transport::DispatchFailure::Tool(transport::ToolFailure::InvalidInput))));
+        }
+    }
+
+    #[tokio::test]
+    async fn queued_scans_leave_ordinary_reads_free_and_recheck_authority_after_waiting() {
+        for revoke in [false, true] {
+            let f = Fixture::new().await;
+            let authority = f.service.mcp_authority(&f.token, false).await.unwrap();
+            let gate = f.service.mcp_publication_barrier(&authority).await.unwrap();
+            let bridge = isolated(f.service.clone());
+            let capacity = bridge.scan_capacity.clone().unwrap();
+            let held = capacity.clone().acquire_many_owned(2).await.unwrap();
+            {
+                let scan = bridge.scan_read(authority.clone(), "search_notes".into(), json!({"fields":["Front"]}));
+                tokio::pin!(scan);
+                pending(scan.as_mut()).await;
+                assert!(gate.try_enter().is_some(), "capacity waiter owns no publication guard");
+                drop(gate.enter_mcp().await);
+                // Cancel this probe before unrelated I/O can spend its queue deadline.
+            }
+            let ordinary = bridge.search_notes(authority.clone(),
+                SearchInput { note_id: Some("1".into()), ..Default::default() }).await.unwrap();
+            assert_eq!(ordinary.notes[0].fields["Front"], "original");
+            let metadata = storage::open(f.service.metadata.owner().database(), false).unwrap();
+            // Start the authority probe after ordinary I/O. Only the synchronous
+            // revocation occurs between establishing its queue position and release.
+            let scan = bridge.scan_read(authority, "search_notes".into(), json!({"fields":["Front"]}));
+            tokio::pin!(scan);
+            pending(scan.as_mut()).await;
+            if revoke { metadata.execute("UPDATE oauth_grants SET revoked=1", []).unwrap(); }
+            drop(held);
+            let result = tokio::time::timeout(Duration::from_secs(10), scan).await.unwrap();
+            if revoke { assert_eq!(result.unwrap_err().code, "invalid_token"); }
+            else { assert_eq!(result.unwrap()["matching_count"], 1); }
+            assert_eq!(capacity.available_permits(), 2);
+        }
     }
 
     #[tokio::test]

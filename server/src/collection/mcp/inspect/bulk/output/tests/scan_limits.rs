@@ -14,7 +14,7 @@ fn production_request_audits_50000_cards_past_cumulative_input_cap() {
     for (ord, name, class) in [(0, "Generated", "wrapper variant"), (1, "Sibling", "wrapper")] {
         let mut t = TemplateConfig::default();
         t.q_format = format!("<div class='{class}'>{{{{Front}}}}{lesson}{lesson}</div>");
-        t.a_format = format!("{{{{FrontSide}}}}<hr><div>{{{{Back}}}}</div>{lesson}{lesson}");
+        t.a_format = format!("{{{{FrontSide}}}}<hr><div class=answer>{{{{Back}}}}</div>{lesson}{lesson}");
         if ord == 0 {
             f.c.execute("UPDATE templates SET config=?1 WHERE ntid=10 AND ord=0", [ProtoBlob::new(t).to_bytes().into_owned()]).unwrap();
         } else {
