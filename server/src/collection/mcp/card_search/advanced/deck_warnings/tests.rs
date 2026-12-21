@@ -98,6 +98,9 @@ fn suggestion_and_diagnostic_work_and_bytes_are_bounded() {
     let result=diagnostic(&c,&expression);
     assert_eq!(result["warnings"].as_array().unwrap().len(),MAX_WARNINGS);
     assert_eq!(result["deck_warnings_truncated"],true);
+    let mixed = diagnostic(&c,&format!("{expression} card:Absent"));
+    assert_eq!(mixed["warnings"].as_array().unwrap().len(),MAX_WARNINGS+1);
+    assert_eq!(mixed["warnings"][MAX_WARNINGS]["code"],"template_not_found");
     assert!(super::super::super::super::size(&result["warnings"]).unwrap()<=MAX_WARNING_BYTES);
     // Unrelated huge names are not decoded by the suggestion pass.
     c.execute("INSERT INTO decks VALUES(100,?1,0,0,X'',X'')",["x".repeat(MAX_NAME_BYTES+1)]).unwrap();
@@ -180,4 +183,141 @@ fn optional_warnings_preserve_a_page_that_already_fits_the_result_budget() {
     let original = full.clone();
     attach(&c,&json!({"search":"deck:Other OR deck:Missing"}),&mut full).unwrap();
     assert_eq!(full,original);
+}
+
+fn template(c: &Connection, ntid: i64, ord: i64, name: &str) {
+    c.execute("INSERT INTO templates VALUES(?1,?2,?3,0,0,X'')",params![ntid,ord,name]).unwrap();
+}
+
+#[test]
+fn missing_templates_suggest_literal_longer_names_with_deterministic_case_dedup() {
+    let c = fixture();
+    template(&c,1,0,"Flag of country");
+    template(&c,2,0,"FLAG OF COUNTRY");
+    template(&c,3,0,"Country flag reverse");
+    template(&c,4,0,"Unrelated");
+    let result = diagnostic(&c,"card:Flag OR -CARD:flag");
+    assert_eq!(result["warnings"].as_array().unwrap().len(),1);
+    let warning = &result["warnings"][0];
+    assert_eq!(warning["code"],"template_not_found");
+    assert_eq!(warning["template_name"],"Flag");
+    assert!(warning["message"].as_str().unwrap().starts_with("No template named \"Flag\"."));
+    assert!(warning["message"].as_str().unwrap().contains("full template name or a one-based number"));
+    assert_eq!(warning["suggestions"],json!([
+        {"template_name":"Flag of country"},{"template_name":"Country flag reverse"}
+    ]));
+    assert_eq!(warning["suggestions_truncated"],false);
+    for id in 10..20 { template(&c,id,0,&format!("Flag {id}")); }
+    let bounded = diagnostic(&c,"card:Flag");
+    assert_eq!(bounded["warnings"][0]["suggestions"].as_array().unwrap().len(),MAX_SUGGESTIONS);
+    assert_eq!(bounded["warnings"][0]["suggestions_truncated"],true);
+    template(&c,5,0,"Flag");
+    c.execute("UPDATE templates SET config=X'80'",[]).unwrap();
+    assert!(diagnostic(&c,"card:FLAG cid:999").get("warnings").is_none());
+}
+
+#[test]
+fn template_suggestions_use_lowercase_contains_and_collation_dedup() {
+    let c = fixture();
+    template(&c,1,0,"Straße Flag");
+    template(&c,2,0,"STRASSE FLAG");
+    assert_eq!(diagnostic(&c,"card:Flag")["warnings"][0]["suggestions"],json!([
+        {"template_name":"Straße Flag"}
+    ]));
+    assert_eq!(diagnostic(&c,"card:STRASSE")["warnings"][0]["suggestions"],json!([
+        {"template_name":"STRASSE FLAG"}
+    ]));
+}
+
+#[test]
+fn optional_template_scan_preserves_an_exhausted_read_input_allowance() {
+    let c = fixture();
+    template(&c,1,0,"Flag of country");
+    let _scope = SearchScope::new(true);
+    charge_input(super::super::super::MAX_INPUT_BYTES as usize).unwrap();
+    assert_eq!(diagnostic(&c,"card:Flag")["warnings"][0]["suggestions"],json!([
+        {"template_name":"Flag of country"}
+    ]));
+    charge_input(0).unwrap();
+}
+
+#[test]
+fn template_diagnostics_share_exact_parser_escaping_unicode_and_numeric_semantics() {
+    let c = fixture();
+    for (ord,name) in ["Vénus","Straße","A*B_","A\\B:tail","A\"B","3"].into_iter().enumerate() {
+        template(&c,1,ord as i64,name);
+    }
+    for search in [r#"card:"VÉNUS""#,r#""card:STRASSE""#,r#"card:"A\*B\_""#,
+        r#"card:"A\\B\:tail""#,r#"card:"A\"B""#,"card:3","card:03",r#"card\:Missing"#,"Missing"] {
+        assert!(diagnostic(&c,search).get("warnings").is_none(),"{search}");
+    }
+    template(&c,2,0,"Prefix A*B_ suffix");
+    // Wildcards in template names stay literal, even in suggestions.
+    let warning = diagnostic(&c,"card:A*B");
+    assert_eq!(warning["warnings"][0]["suggestions"],json!([
+        {"template_name":"A*B_"},{"template_name":"Prefix A*B_ suffix"}
+    ]));
+    let mut result = json!({});
+    attach(&c,&json!({"query":"card:Missing"}),&mut result).unwrap();
+    assert!(result.get("warnings").is_none());
+    attach(&c,&json!({"template_name":"3"}),&mut result).unwrap();
+    assert!(result.get("warnings").is_none());
+    attach(&c,&json!({"template_name":"A\\B:tail"}),&mut result).unwrap();
+    assert!(result.get("warnings").is_none());
+    attach(&c,&json!({"template_name":"Absent"}),&mut result).unwrap();
+    assert_eq!(result["warnings"][0]["template_name"],"Absent");
+}
+
+#[test]
+fn incomplete_template_catalogs_never_claim_missing_names_or_decode_configs() {
+    for large in [false,true] {
+        let c = fixture();
+        template(&c,1,0,"Flag of country");
+        if large {
+            template(&c,2,0,&"x".repeat(MAX_NAME_BYTES+1));
+        } else {
+            c.execute("INSERT INTO templates VALUES(2,0,X'80',0,0,X'80')",[]).unwrap();
+        }
+        let result = diagnostic(&c,"deck:Missing card:Flag");
+        assert_eq!(result["warnings"].as_array().unwrap().len(),1);
+        assert_eq!(result["warnings"][0]["code"],"deck_not_found");
+    }
+    let c = fixture();
+    for id in 1..=MAX_TEMPLATES as i64 {
+        template(&c,id,0,&format!("Generated {id}"));
+    }
+    // An exact match beyond the row cap must not produce a missing claim.
+    template(&c,10_000,0,"Flag");
+    assert!(diagnostic(&c,"card:Flag").get("warnings").is_none());
+    c.execute("DELETE FROM templates",[]).unwrap();
+    for id in 1..=300 {
+        template(&c,id,0,&format!("{id}{}","x".repeat(4000)));
+    }
+    template(&c,10_000,0,"Flag");
+    assert!(diagnostic(&c,"card:Flag").get("warnings").is_none());
+}
+
+#[test]
+fn template_warning_counts_bytes_suggestions_and_response_envelope_are_bounded() {
+    let c = fixture();
+    for id in 1..=10 {
+        template(&c,id,0,&format!("{} {id} Flag","\u{1}".repeat(3900)));
+    }
+    let result = diagnostic(&c,"deck:Missing card:Flag");
+    assert_eq!(result["warnings"][0]["code"],"deck_not_found");
+    assert_eq!(result["warnings"][1]["suggestions_truncated"],true);
+    assert!(super::super::super::super::size(&result["warnings"]).unwrap()<=MAX_WARNING_BYTES);
+    let expression=(0..12).map(|id|format!("card:Missing{id}")).collect::<Vec<_>>().join(" OR ");
+    let result=diagnostic(&c,&expression);
+    assert_eq!(result["warnings"].as_array().unwrap().len(),MAX_WARNINGS);
+    assert_eq!(result["template_warnings_truncated"],true);
+    let mut page=json!({"data":"","next_cursor":"continuation","warnings":["existing"]});
+    let overhead=super::super::super::super::size(&page).unwrap();
+    page["data"]=json!("x".repeat(MAX_RESULT_BYTES-overhead));
+    let original=page.clone();
+    attach(&c,&json!({"search":"card:Flag"}),&mut page).unwrap();
+    assert_eq!(page,original);
+    let _clock=super::super::super::super::bulk::ScanClock::new_at(
+        std::time::Instant::now()-std::time::Duration::from_secs(61));
+    assert_eq!(attach(&c,&json!({"search":"card:Flag"}),&mut json!({})).unwrap_err().mcp_size.unwrap().2,"milliseconds");
 }

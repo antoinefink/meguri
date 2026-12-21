@@ -73,6 +73,11 @@ fn split_key(s:&str)->Option<(&str,&str)> {
         if c==':' {return Some((&s[..i],&s[i+1..]));}
     }None
 }
+fn template_term_name(value:&str)->Result<String> {
+    let mut name=String::new();let mut chars=value.chars();
+    while let Some(c)=chars.next() {name.push(if c=='\\' {chars.next().ok_or_else(invalid)?}else{c});}
+    Ok(name.nfc().collect())
+}
 
 fn pattern(s:&str,anchored:bool)->Result<String> {
     let mut p=String::from(if anchored {"^"} else {""});let mut chars=s.chars();
@@ -172,9 +177,7 @@ impl Compiler<'_> {
                     let ordinal=value.parse::<i64>().ok().and_then(|n|n.checked_sub(1)).filter(|n|*n>=0).ok_or_else(invalid)?;
                     let b=self.p.bind(ordinal);Ok(format!("c.ord={b}"))
                 }else {
-                    let mut name=String::new();let mut chars=value.chars();
-                    while let Some(c)=chars.next() {name.push(if c=='\\' {chars.next().ok_or_else(invalid)?}else{c});}
-                    Ok(template_name(&mut self.p,&name.nfc().collect::<String>()))
+                    Ok(template_name(&mut self.p,&template_term_name(value)?))
                 }
             }
             "mid"=> {let b=self.p.bind(input::id(value)?);Ok(format!("n.mid={b}"))}
@@ -305,7 +308,7 @@ pub(crate) fn selection(c:&Connection,args:&Value,now:i64)->Result<Vec<i64>> {
 }
 pub(crate) fn selector_schema()->Value {
     json!({"type":"object","additionalProperties":false,"required":["search"],"properties":{
-        "search":{"type":"string","maxLength":4096,"description":"Native expression with AND/OR, parentheses and negation. card:Flag or card:\"Front Name\" matches the candidate card's exact case-insensitive template name (including cloze); card:1 matches stored zero-based ordinal 0, card:2 ordinal 1, including cloze ordinals. Numeric zero is invalid. Supported for reads and one-shot search-based writes; not saved filtered-deck definitions."},
+        "search":{"type":"string","maxLength":4096,"description":"Native expression with AND/OR, parentheses and negation. card:Flag or card:\"Front Name\" matches the candidate card's exact case-insensitive template name (including cloze); card:1 matches stored zero-based ordinal 0, card:2 ordinal 1, including cloze ordinals. Numeric zero is invalid. Native reads may return optional template_not_found warnings with template_name and bounded full-name suggestions; selection stays exact. Incomplete catalog scans suppress these diagnostics. Supported for reads and one-shot search-based writes; not saved filtered-deck definitions."},
         "numeric_fields":{"type":"array","maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["field","operator","value"],"properties":{
             "field":{"type":"string","minLength":1,"maxLength":1024},"operator":{"type":"string","enum":["<","<=","=","!=",">=",">"]},"value":{"type":"number"}}}}}})
 }

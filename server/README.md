@@ -192,6 +192,8 @@ Use `get_capabilities` with `compact: true` to see the tool names, scopes, modes
 
 Use the full deck path in a search, such as `deck:"Course::Unit 1"`. Check `warnings` before interpreting a zero count. If a literal deck term has no match, `deck_not_found` can suggest full paths and IDs for decks with the same final name. The server keeps the original query intact, including under negation and OR. A deck that exists but has no matching cards produces no such warning.
 
+Template names also require an exact match, ignoring case. If the collection has only a template called `Exercise Answer`, searching for `card:Exercise` returns no cards and can include a `template_not_found` warning suggesting the full name. Retry with `card:"Exercise Answer"`. A valid name with no matching cards produces no warning. Numeric selectors such as `card:3` still refer to the one-based ordinal.
+
 Use `search_notes` for one row per note and `search_cards` for one row per card. On the native server, use `search` for expressions and `query` for a literal substring. Send `fields` to request just the columns of interest. For example, these independent calls use a generated deck with two fields named Prompt and Answer.
 
 ```jsonl
