@@ -835,6 +835,8 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
+    "docs/process/review-log/2026-12/21/mcp-import.md":
+        "0e00a66f191650cca74022738ceeac29c1169acc290c2382e885cadb2d3a9f26",
     "server/src/limits.rs":
         "986eea79f6a6584574d41cbc78474c7721d78dea52aef17d906aae1183cedcc7",
     "server/src/collection/mcp/batch/large_tests.rs":
@@ -1376,7 +1378,7 @@ PUBLIC_ARTIFACTS = {
     'server/web/scripts/audit-applicability.py':
         '974bea89755ce61df03b7a8139ec7938cdbabd141339f30ae4904c64b1cfd5ad',
     'server/web/scripts/audit-assessment.json':
-        "3f8afc1fd79bbf5a03aa953482ea8e94ed1dff31653dab57328eaec0ef7fc386",
+        "8e66faf6af3848c5afda6a9078209ebdcf50da79d48e3ac4fef249b380408173",
     'tools/tests/meguri_sync.bats':
         '28f47c0344b00e5586431b8e2efca2e3f870b650d23ba5f6f268d191c4a9d4b5',
     'tools/tests/sync_web_applicability_test.py':
