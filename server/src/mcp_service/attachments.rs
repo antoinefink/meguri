@@ -4,17 +4,22 @@ mod download;
 mod format;
 use super::*;
 use crate::{accounts, mcp_transport::inputs::{FileInput, UploadInput}, media};
-use std::{collections::BTreeMap, sync::{Mutex, Weak}};
-use tokio::sync::{Semaphore, OwnedSemaphorePermit};
+use std::{collections::{BTreeMap, BTreeSet}, sync::{Mutex, Weak, atomic::{AtomicBool, Ordering}}};
+use tokio::sync::{Notify, Semaphore, OwnedSemaphorePermit};
 
 pub(crate) const FILE_BYTES: usize = 8 * 1024 * 1024;
 const TOTAL_BYTES: usize = 16 * 1024 * 1024;
-const STORED_BYTES: usize = 64 * 1024 * 1024;
+pub(super) const STAGED_BYTES: usize = 256 * 1024 * 1024;
+pub(super) const ACCOUNT_SLOTS: usize = 2048;
+pub(super) const GLOBAL_SLOTS: usize = 4096;
+const BATCH_FILES: usize = 100;
+const UPLOAD_WORKERS: usize = 4;
 fn unavailable() -> Error { Error::new("attachment_unavailable") }
 fn invalid() -> Error { Error::new("attachment_invalid") }
 
+#[derive(Clone)]
 pub(crate) struct Validated {
-    pub bytes: Vec<u8>,
+    pub bytes: axum::body::Bytes,
     pub name: String,
     pub sha1: String,
     pub sha256: Vec<u8>,
@@ -28,8 +33,9 @@ impl Validated {
             _ => return None,
         })
     }
-    pub(super) fn new(bytes: Vec<u8>) -> Result<Self> {
+    pub(super) fn new(bytes: impl Into<axum::body::Bytes>) -> Result<Self> {
         use sha2::Digest;
+        let bytes: axum::body::Bytes = bytes.into();
         if bytes.is_empty() || bytes.len() > FILE_BYTES { return Err(invalid()); }
         let extension = format::detect(&bytes).ok_or_else(invalid)?;
         let digest = sha2::Sha256::digest(&bytes);
@@ -56,13 +62,66 @@ struct Record {
 pub(crate) struct Uploads {
     records: Mutex<BTreeMap<[u8;32], Record>>,
     capacity: Arc<Semaphore>,
+    cleanup_running: AtomicBool,
+    cleanup_wake: Arc<Notify>,
+    #[cfg(test)]
+    pub(super) staged_byte_limit: std::sync::atomic::AtomicUsize,
 }
 impl Default for Uploads {
-    fn default() -> Self { Self { records:Mutex::new(BTreeMap::new()), capacity:Arc::new(Semaphore::new(4)) } }
+    fn default() -> Self { Self { records:Mutex::new(BTreeMap::new()), capacity:Arc::new(Semaphore::new(UPLOAD_WORKERS)),
+        cleanup_running:AtomicBool::new(false), cleanup_wake:Arc::new(Notify::new()),
+        #[cfg(test)]
+        staged_byte_limit:std::sync::atomic::AtomicUsize::new(STAGED_BYTES),
+    } }
 }
 impl Uploads {
     fn slot(&self) -> Result<OwnedSemaphorePermit> {
         self.capacity.clone().try_acquire_owned().map_err(|_| mcp::busy())
+    }
+    fn byte_limit(&self) -> usize {
+        #[cfg(test)]
+        { self.staged_byte_limit.load(Ordering::Relaxed) }
+        #[cfg(not(test))]
+        { STAGED_BYTES }
+    }
+    // Called with records locked. One timer per registry, including when many
+    // batches are issued and consumed before their original expiry.
+    fn start_cleanup(self: &Arc<Self>) {
+        if self.cleanup_running.swap(true,Ordering::Relaxed) { self.cleanup_wake.notify_one(); return; }
+        let weak: Weak<Self> = Arc::downgrade(self);
+        let wake = self.cleanup_wake.clone();
+        tokio::spawn(async move {
+            loop {
+                let delay = {
+                    let Some(store) = weak.upgrade() else { return; };
+                    let Ok(mut records) = store.records.lock() else { return; };
+                    let now = accounts::now();
+                    records.retain(|_,r|r.expires > now);
+                    match records.values().map(|r|r.expires).min() {
+                        Some(expires) => Duration::from_secs((expires-now) as u64),
+                        None => { store.cleanup_running.store(false,Ordering::Relaxed); return; }
+                    }
+                };
+                tokio::select! {
+                    _ = tokio::time::sleep(delay) => {},
+                    _ = wake.notified() => {},
+                }
+            }
+        });
+    }
+    fn acquire(&self, original: &oauth::Authority, path: &Path, id: &str) -> Result<(Arc<Validated>, ([u8;32],Record))> {
+        let key = upload_key(id)?;
+        let record = self.read(&key)?;
+        if !record.authority.same_upload_binding(original) || record.path != path { return Err(unavailable()); }
+        let content = record.content.clone().ok_or_else(unavailable)?;
+        Ok((content,(key,record)))
+    }
+    fn consume(&self, redeemed: &[([u8;32],Record)]) {
+        // Publication already committed. Release cannot turn success into an
+        // error, and runs in the same uncancellable serialized worker.
+        let mut records = self.records.lock().unwrap_or_else(|e|e.into_inner());
+        for (key,_) in redeemed { records.remove(key); }
+        self.cleanup_wake.notify_one();
     }
     #[cfg(any(test, feature = "test-hooks"))]
     pub(crate) fn expire_fixture(&self, id: &str) {
@@ -70,7 +129,9 @@ impl Uploads {
     }
     fn read(&self, key: &[u8;32]) -> Result<Record> {
         let mut records = self.records.lock().map_err(|_| unavailable())?;
-        records.retain(|_, r| r.expires > accounts::now());
+        // A batch rechecks only its own keys under publication coordination.
+        // Registry-wide expiry belongs to issuance, staging and the timer.
+        if records.get(key).is_some_and(|r|r.expires <= accounts::now()) { records.remove(key); }
         records.get(key).cloned().ok_or_else(unavailable)
     }
     fn check(&self, key: &[u8;32], expected: &Record) -> Result<()> {
@@ -119,36 +180,87 @@ impl McpService {
         }).await
     }
     pub(crate) async fn prepare_media_upload(&self, original: oauth::Authority) -> Result<(String,String,i64)> {
-        let pinned = self.pin(original.clone()).await?;
-        let id = crypto::random_token()?;
-        let key = upload_key(&id)?;
-        let expires = accounts::now() + 600;
-        // No await between final authority/publication validation and insertion.
-        let store = self.service.mcp_uploads.clone();
-        let record = Record { authority:original.clone(), path:pinned.path, expires, content:None };
+        let (mut ids,url,expires) = self.prepare_media_uploads(original,1).await?;
+        Ok((ids.remove(0),url,expires))
+    }
+    pub(crate) async fn prepare_media_uploads(&self, original: oauth::Authority, count: usize) -> Result<(Vec<String>,String,i64)> {
+        if !(1..=BATCH_FILES).contains(&count) { return Err(invalid()); }
+        let mut ids = Vec::with_capacity(count);
+        let mut keys = BTreeSet::new();
+        for _ in 0..count {
+            let id = crypto::random_token()?;
+            if !keys.insert(upload_key(&id)?) { return Err(Error::new("storage_unavailable")); }
+            ids.push(id);
+        }
+        // Issuance needs neither a media lease nor a collection pin/write. One
+        // bounded wait, followed by live authority/path resolution and insertion.
         let barrier = self.service.mcp_publication_barrier(&original).await?;
-        let guard = barrier.try_enter().ok_or_else(mcp::busy)?;
-        self.service.metadata.files(move |root| {
-            let _held = (pinned._pin, barrier, guard);
-            check_oauth(root, &original, true)?;
-            if root.collection_path(original.account_id())? != record.path { return Err(Error::new("conflict")); }
-            let mut records = store.records.lock().map_err(|_| unavailable())?;
-            records.retain(|_, r| r.expires > accounts::now());
-            if records.len() >= 64 || records.values().filter(|r|r.authority.account_id() == original.account_id()).count() >= 8 {
-                return Err(mcp::busy());
+        let guard = tokio::time::timeout(Duration::from_secs(2),barrier.enter()).await.map_err(|_|mcp::busy())?;
+        let store = self.service.mcp_uploads.clone();
+        let expires = self.service.metadata.files(move |root| {
+            let _held = (barrier,guard);
+            check_oauth(root,&original,true)?;
+            let path = root.collection_path(original.account_id())?;
+            let mut records = store.records.lock().map_err(|_|unavailable())?;
+            let now = accounts::now();
+            records.retain(|_,r|r.expires > now);
+            if records.len()+count > GLOBAL_SLOTS || records.values().filter(|r|r.authority.account_id() == original.account_id()).count()+count > ACCOUNT_SLOTS {
+                return Err(Error::new("upload_capacity"));
             }
-            if records.contains_key(&key) { return Err(Error::new("storage_unavailable")); }
-            records.insert(key, record);
-            Ok(())
+            if keys.iter().any(|key|records.contains_key(key)) { return Err(Error::new("storage_unavailable")); }
+            let expires = now + 600;
+            for key in keys { records.insert(key,Record { authority:original.clone(),path:path.clone(),expires,content:None }); }
+            store.start_cleanup();
+            Ok(expires)
         }).await?;
-        let weak: Weak<Uploads> = Arc::downgrade(&self.service.mcp_uploads);
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(600)).await;
-            if let Some(store) = weak.upgrade() {
-                if let Ok(mut records) = store.records.lock() { records.retain(|_, r|r.expires > accounts::now()); }
+        Ok((ids,format!("{}/api/mcp/media-upload",self.service.config.origin()),expires))
+    }
+    pub(crate) async fn store_media(&self, original: oauth::Authority, upload_ids: Vec<String>, name_stems: Option<Vec<String>>) -> Result<Vec<String>> {
+        let original = original.require(crate::mcp_transport::Access::Manage)?;
+        if !(1..=BATCH_FILES).contains(&upload_ids.len()) || upload_ids.iter().collect::<BTreeSet<_>>().len() != upload_ids.len()
+            || name_stems.as_ref().is_some_and(|stems|stems.len() != upload_ids.len() || stems.iter().any(|stem|!valid_stem(stem))) {
+            return Err(invalid());
+        }
+        let permit = self.service.mcp_uploads.slot()?;
+        let pinned = self.pin(original.clone()).await?;
+        let mut acquired = Vec::with_capacity(upload_ids.len());
+        let mut redeemed = Vec::with_capacity(upload_ids.len());
+        let mut total = 0usize;
+        for (index,id) in upload_ids.iter().enumerate() {
+            let (mut content,record) = self.service.mcp_uploads.acquire(&original,&pinned.path,id)?;
+            total = total.checked_add(content.bytes.len()).filter(|n|*n <= STAGED_BYTES).ok_or_else(invalid)?;
+            if let Some(stems) = &name_stems {
+                // Bytes::clone shares the staged allocation, including when the
+                // same payload is published with several different suffixes.
+                let mut named = (*content).clone();
+                named.name = format!("meguri-{}-{}.{}",media::blobs::hex(&named.sha256),stems[index],named.extension);
+                content = Arc::new(named);
             }
-        });
-        Ok((id, format!("{}/api/mcp/media-upload",self.service.config.origin()), expires))
+            acquired.push(content); redeemed.push(record);
+        }
+        let root = self.service.metadata.owner();
+        let id = original.account_id().to_owned();
+        let directory = pinned.media.try_clone()?;
+        let budget = self.service.temp.clone();
+        let preparing = pinned._media_work.clone();
+        let (names,mut prepared,permit,_preparing) = self.service.metadata.files(move |_| {
+            let names = acquired.iter().map(|v|v.name.clone()).collect::<Vec<_>>();
+            let prepared = media::prepare_insert_in(&root,&id,directory,unique_media(acquired)?,budget)?;
+            Ok((names,prepared,permit,preparing))
+        }).await?;
+        self.service.pause("mcp_media_prepared").await;
+        let store = self.service.mcp_uploads.clone();
+        self.execute_pinned(original,true,Some(pinned),move |_,_,a| {
+            let _permit = permit;
+            // Honor the same retained native writer and completion fences as
+            // note writes, without opening or mutating the collection database.
+            let held = mcp::Authority::admit(a,true)?;
+            mcp::Authority::recheck(a,&held)?;
+            for (key,record) in &redeemed { store.check(key,record)?; }
+            media::install_insert(&a.held.root,&a.original,&mut prepared)?;
+            store.consume(&redeemed);
+            Ok(names)
+        }).await
     }
     pub(super) async fn write_with_media(&self, original: oauth::Authority,
         files: Option<Vec<FileInput>>, fields: Option<Vec<String>>, uploads: Option<Vec<UploadInput>>,
@@ -175,12 +287,9 @@ impl McpService {
         }
         let mut redeemed = Vec::new();
         for upload in uploads.unwrap_or_default() {
-            let key = upload_key(&upload.upload_id)?;
-            let record = self.service.mcp_uploads.read(&key)?;
-            if !record.authority.same_upload_binding(&original) || record.path != pinned.path { return Err(unavailable()); }
-            let content = record.content.clone().ok_or_else(unavailable)?;
+            let (content,record) = self.service.mcp_uploads.acquire(&original,&pinned.path,&upload.upload_id)?;
             total = total.checked_add(content.bytes.len()).filter(|n|*n <= TOTAL_BYTES).ok_or_else(invalid)?;
-            acquired.push((upload.field,content)); redeemed.push((key,record));
+            acquired.push((upload.field,content)); redeemed.push(record);
         }
         let root = self.service.metadata.owner();
         let id = original.account_id().to_owned();
@@ -189,16 +298,8 @@ impl McpService {
         let preparing=pinned._media_work.clone();
         let (references, mut prepared, permit, _preparing) = self.service.metadata.files(move |_| {
             let references = acquired.iter().map(|(field,v)|(field.clone(),v.reference())).collect::<Vec<_>>();
-            let mut unique = BTreeMap::<String,Arc<Validated>>::new();
-            for (_,content) in acquired {
-                match unique.entry(content.name.clone()) {
-                    std::collections::btree_map::Entry::Occupied(prior) => {
-                        if prior.get().bytes != content.bytes { return Err(Error::new("attachment_conflict")); }
-                    }
-                    std::collections::btree_map::Entry::Vacant(slot) => { slot.insert(content); }
-                }
-            }
-            let prepared = media::prepare_insert_in(&root,&id,directory,unique.into_values().collect(),budget)?;
+            let unique = unique_media(acquired.into_iter().map(|(_,content)|content))?;
+            let prepared = media::prepare_insert_in(&root,&id,directory,unique,budget)?;
             Ok((references,prepared,permit,preparing))
         }).await?;
         self.service.pause("mcp_media_prepared").await;
@@ -217,10 +318,27 @@ impl McpService {
 }
 impl Service {
     pub(crate) fn media_upload_slot(&self) -> Result<OwnedSemaphorePermit> { self.mcp_uploads.slot() }
+    pub(crate) fn pending_media_upload(&self, id: &str) -> bool {
+        let Ok(key) = upload_key(id) else { return false; };
+        self.mcp_uploads.records.lock().ok().is_some_and(|records| {
+            records.get(&key).is_some_and(|record| record.expires > accounts::now() && record.content.is_none())
+        })
+    }
     pub(crate) async fn check_media_upload(&self, id: &str) -> Result<()> {
         let key = upload_key(id).map_err(|_| Error::new("capability_invalid"))?;
         let record = self.mcp_uploads.read(&key).map_err(|_| Error::new("capability_invalid"))?;
-        self.metadata.files(move |root| check_upload(root,&record)).await
+        if record.content.is_some() { return Err(Error::new("capability_invalid")); }
+        let store = self.mcp_uploads.clone();
+        self.metadata.files(move |root| {
+            let checked = check_upload(root,&record);
+            if checked.as_ref().is_err_and(|e|e.code == "capability_invalid") {
+                let mut records = store.records.lock().map_err(|_| unavailable())?;
+                // A concurrent POST may have staged this ID after our read.
+                // Never remove that content or evict on a transient failure.
+                if records.get(&key).is_some_and(|r|r.content.is_none()) { records.remove(&key); }
+            }
+            checked
+        }).await
     }
     pub(crate) async fn accept_media_upload(&self, id: String, bytes: Vec<u8>, permit: OwnedSemaphorePermit) -> Result<()> {
         let key = upload_key(&id).map_err(|_| Error::new("capability_invalid"))?;
@@ -228,20 +346,40 @@ impl Service {
         let (content,permit) = self.metadata.files(move |_| Ok((Arc::new(Validated::new(bytes)?),permit))).await?;
         self.pause("mcp_upload_before_commit").await;
         let barrier = self.barriers.get(record.authority.account_id())?;
-        let guard = barrier.try_enter().ok_or_else(mcp::busy)?;
+        let guard = tokio::time::timeout(Duration::from_secs(2),barrier.enter()).await.map_err(|_|mcp::busy())?;
         let store = self.mcp_uploads.clone();
         self.metadata.files(move |root| {
             let _held = (permit,barrier,guard);
             check_upload(root,&record)?;
             store.check(&key,&record).map_err(|_| Error::new("capability_invalid"))?;
             let mut records = store.records.lock().map_err(|_| unavailable())?;
-            if records.values().filter_map(|r|r.content.as_ref()).map(|v|v.bytes.len()).sum::<usize>() + content.bytes.len() > STORED_BYTES { return Err(invalid()); }
+            records.retain(|_,r|r.expires > accounts::now());
+            let used = records.values().filter_map(|r|r.content.as_ref()).map(|v|v.bytes.len()).sum::<usize>();
+            if !fits_staged_bytes(used,content.bytes.len(),store.byte_limit()) { return Err(Error::new("upload_capacity")); }
             let r = records.get_mut(&key).ok_or(Error::new("capability_invalid"))?;
             if r.content.is_some() || r.expires <= accounts::now() { return Err(Error::new("capability_invalid")); }
             r.content = Some(content);
             Ok(())
         }).await
     }
+}
+pub(super) fn fits_staged_bytes(used: usize, added: usize, limit: usize) -> bool {
+    used.checked_add(added).is_some_and(|total|total <= limit)
+}
+fn valid_stem(stem: &str) -> bool {
+    (1..=48).contains(&stem.len()) && stem.as_bytes()[0].is_ascii_alphanumeric() && stem.bytes().all(|b|b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b,b'_'|b'-'))
+}
+fn unique_media(values: impl IntoIterator<Item=Arc<Validated>>) -> Result<Vec<Arc<Validated>>> {
+    let mut unique = BTreeMap::<String,Arc<Validated>>::new();
+    for content in values {
+        match unique.entry(content.name.clone()) {
+            std::collections::btree_map::Entry::Occupied(prior) => {
+                if prior.get().bytes != content.bytes { return Err(Error::new("attachment_conflict")); }
+            }
+            std::collections::btree_map::Entry::Vacant(slot) => { slot.insert(content); }
+        }
+    }
+    Ok(unique.into_values().collect())
 }
 fn check_upload(root: &DataRoot, record: &Record) -> Result<()> {
     let mut c = storage::inspect(root.database())?;

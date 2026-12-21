@@ -219,7 +219,18 @@ fn backend_arguments(bytes: &[u8], name: &str) -> Result<(), ()> {
         "list_decks_and_note_types" => mcp::Backend::parse::<mcp::CatalogInput>(raw).map(|_| ()),
         "create_note" => mcp::Backend::parse::<inputs::CreateNote>(raw).map(|_| ()),
         "edit_note" => mcp::Backend::parse::<inputs::EditNote>(raw).map(|_| ()),
-        "prepare_media_upload" | "download_collection" => {
+        #[cfg(meguri_native_server)]
+        "prepare_media_upload" => mcp::Backend::parse::<inputs::PrepareMediaUploads>(raw).map(|_| ()),
+        #[cfg(meguri_native_server)]
+        "store_media" => mcp::Backend::parse::<inputs::StoreMedia>(raw).map(|_| ()),
+        #[cfg(not(meguri_native_server))]
+        "prepare_media_upload" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Prepare {}
+            mcp::Backend::parse::<Prepare>(raw).map(|_| ())
+        }
+        "download_collection" => {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
             struct Prepare {}

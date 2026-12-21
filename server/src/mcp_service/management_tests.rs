@@ -891,7 +891,7 @@ async fn real_registry_keeps_strict_types_limits_duplicates_and_destructive_gate
         ("set_card_flags",json!({"card_ids":["1"],"flag":8,"expected_revision":revision})),
         ("set_card_flags",json!({"card_ids":["1","1"],"flag":1,"expected_revision":revision})),
         ("create_notes",json!({"notes":[{"deck_id":"1","note_type_id":"10","fields":{"action":null}}],"expected_revision":revision})),
-        ("create_notes",json!({"notes":vec![json!({"deck_id":"1","note_type_id":"10","fields":{"action":"delete"}});51],"expected_revision":revision})),
+        ("create_notes",json!({"notes":vec![json!({"deck_id":"1","note_type_id":"10","fields":{"action":"delete"}});1001],"expected_revision":revision})),
         ("manage_presets",json!({"mode":"remove","preset_id":"1","expected_revision":revision})),
         ("preview_changes",json!({"action":"delete_notes","arguments":{"notes":[]}})),
         ("preview_changes",json!({"action":"manage_tags","arguments":{"mode":"remove","notes":[],"tags":[]}})),
@@ -899,6 +899,8 @@ async fn real_registry_keeps_strict_types_limits_duplicates_and_destructive_gate
     ] {
         assert!(transport::inputs::parse(name,args.as_object().unwrap().clone()).is_err(),"{name} must reject malformed or gated input");
     }
+    let args=json!({"notes":vec![json!({"deck_id":"1","note_type_id":"10","fields":{"action":"delete"}});1000],"expected_revision":revision});
+    assert!(transport::inputs::parse("create_notes",args.as_object().unwrap().clone()).is_ok());
     // Distinct JSON spellings of the same identity pass uniqueItems but must
     // still fail the domain's numeric duplicate check, without partial writes.
     let duplicate=f.call("preview_changes",json!({"action":"set_card_flags","arguments":{"card_ids":["1","01"],"flag":1}})).await;

@@ -686,3 +686,13 @@ update_note_type
 update_scheduling_preferences
 validate_note_type
 validate_notes
+# servers/meguri-collection-mcp M8 native deck imports.
+deck_ids
+direct_attachments
+name_stems
+prepare_media_upload
+source_preset_id
+store_media
+upload_capacity
+upload_ids
+upload_url

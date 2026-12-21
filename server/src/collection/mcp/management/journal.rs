@@ -83,9 +83,9 @@ impl Operation {
 }
 pub(crate) struct Journal {c:Connection}
 const MAX_OPERATIONS:i64=1024;
-const MAX_ACCOUNT_OPERATIONS:i64=128;
+const MAX_ACCOUNT_OPERATIONS:i64=768;
 const MAX_OPERATION_BYTES:i64=64*1024*1024;
-const MAX_ACCOUNT_OPERATION_BYTES:i64=16*1024*1024;
+const MAX_ACCOUNT_OPERATION_BYTES:i64=48*1024*1024;
 impl Journal {
     /// Runs under exclusive startup ownership, before recovery or admission.
     /// A crash before schema commit may leave an empty file; finish it here,
@@ -154,7 +154,7 @@ impl Journal {
         let tx=self.c.unchecked_transaction().map_err(sql_error)?;
         let (count,grant_count,bytes):(i64,i64,i64)=tx.query_row("SELECT count(*),coalesce(sum(account=?1 AND grant_id=?2),0),coalesce(sum(octet_length(body)+coalesce(length(backup),0)),0) FROM mcp_plans",params![plan.binding.context.account,plan.binding.grant],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(sql_error)?;
         let body=serde_json::to_string(plan).map_err(|_|unsupported())?;
-        if count>=64 || grant_count>=8 || bytes+body.len() as i64>64*1024*1024 {return Err(busy());}
+        if count>=1024 || grant_count>=256 || bytes+body.len() as i64>64*1024*1024 {return Err(busy());}
         let id=crypto::random_token()?;
         tx.execute("INSERT INTO mcp_plans VALUES(?1,?2,?3,?4,?5,?6,?7)",params![id,plan.binding.context.account,plan.binding.grant,plan.binding.context.publication,plan.expires,body,rusqlite::types::Null]).map_err(sql_error)?;
         tx.commit().map_err(sql_error)?;Ok(id)
@@ -461,7 +461,7 @@ mod lifecycle_tests {
     fn account_operation_bytes_include_summaries_and_leave_other_account_capacity() {
         let dir=tempfile::tempdir().unwrap();let j=Journal::open(&dir.path().join("journal.sqlite")).unwrap();
         let mut p=generated_plan();
-        p.result=json!({"generated_effects":"generated-byte-quota-payload".repeat(8192)});
+        p.result=json!({"generated_effects":"generated-byte-quota-payload".repeat(9000)});
         let mut rejected=false;
         for index in 0..MAX_ACCOUNT_OPERATIONS {
             let id=j.insert_plan(&p).unwrap();

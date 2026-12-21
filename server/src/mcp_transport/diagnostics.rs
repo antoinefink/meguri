@@ -11,6 +11,7 @@ pub(super) enum Operation { Unknown, Discover, Initialize, Initialized, Ping, Li
     #[cfg(meguri_native_server)] Management,
     #[cfg(meguri_native_server)] AuditCards,
     #[cfg(meguri_native_server)] SearchCards,
+    #[cfg(meguri_native_server)] StoreMedia,
     #[cfg(meguri_native_server)] DownloadNotes }
 impl Operation {
     pub fn classify(value: &serde_json::Value) -> Self {
@@ -30,6 +31,8 @@ impl Operation {
                 Some("edit_note") => Self::Edit,
                 Some("download_collection") => Self::Download,
                 Some("prepare_media_upload") => Self::PrepareUpload,
+                #[cfg(meguri_native_server)]
+                Some("store_media") => Self::StoreMedia,
                 #[cfg(meguri_native_server)]
                 Some("audit_cards") => Self::AuditCards,
                 #[cfg(meguri_native_server)]
@@ -53,6 +56,8 @@ impl Operation {
             Self::Search => "search_notes", Self::Catalog => "list_decks_and_note_types",
             Self::Create => "create_note", Self::Edit => "edit_note", Self::Download => "download_collection",
             Self::PrepareUpload => "prepare_media_upload",
+            #[cfg(meguri_native_server)]
+            Self::StoreMedia => "store_media",
             Self::CollectionRead => "collection_read",
             #[cfg(meguri_native_server)]
             Self::Management => "collection_management",

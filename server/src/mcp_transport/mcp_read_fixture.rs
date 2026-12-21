@@ -6,6 +6,7 @@ pub const BIG_ID:&str="9007199254740993";
 pub const EXPECTED_TOOLS:&[&str]=&[
     #[cfg(meguri_native_server)] "audit_cards",
     #[cfg(meguri_native_server)] "download_notes",
+    #[cfg(meguri_native_server)] "store_media",
     #[cfg(meguri_native_server)] "count_cards",
     #[cfg(meguri_native_server)] "simulate_workload",
     "search_notes","list_decks_and_note_types","create_note","edit_note","prepare_media_upload","download_collection",

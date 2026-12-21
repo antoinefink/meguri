@@ -15,6 +15,8 @@ pub enum ToolFailure {
     MeasuredTooLargeWithProgress { actual: u64, limit: u64, unit: &'static str, examined_count: u64 },
     UnsupportedCollection,
     Busy,
+    #[cfg(meguri_native_server)]
+    UploadCapacity,
     AttachmentInvalid,
     AttachmentUnavailable,
     AttachmentConflict,
@@ -28,6 +30,8 @@ impl ToolFailure {
             Self::ResultTooLarge | Self::MeasuredTooLarge {..}
                 | Self::ResultTooLargeWithProgress {..} | Self::MeasuredTooLargeWithProgress {..} => "result_too_large",
             Self::UnsupportedCollection => "unsupported_collection", Self::Busy => "busy",
+            #[cfg(meguri_native_server)]
+            Self::UploadCapacity => "upload_capacity",
             Self::AttachmentInvalid => "attachment_invalid", Self::AttachmentUnavailable => "attachment_unavailable",
             Self::AttachmentConflict => "attachment_conflict", Self::Internal => "internal_error",
         }
@@ -81,7 +85,15 @@ impl ToolFailure {
                 "The operation exceeds a tool limit. Narrow the selection or reduce the content processed, including oversized individual items.",
             Self::UnsupportedCollection => "This collection is not supported for this operation. Use a supported collection.",
             Self::Busy => "The collection is busy. The write did not commit. Retry after one second.",
+            #[cfg(meguri_native_server)]
+            Self::UploadCapacity => "The staged-upload slot quota is full (2048 per account, 4096 globally). Finish store_media for uploaded batches to release their slots, request smaller batches, or wait ten minutes for outstanding uploads to expire. This is separate from collection busy; notes were not changed.",
+            #[cfg(meguri_native_server)]
+            Self::AttachmentInvalid => "Use a supported image, audio file or PDF within 8 MiB per file. Note attachments allow 16 MiB per call; store_media uses up to 256 MiB of global staging. SVG is unsupported; convert it to PNG first. Notes were not changed.",
+            #[cfg(not(meguri_native_server))]
             Self::AttachmentInvalid => "Use a supported image, audio file or PDF within 8 MiB per file and 16 MiB per call. The note was not changed.",
+            #[cfg(meguri_native_server)]
+            Self::AttachmentUnavailable => "The attachment is unavailable. Use files + file_fields first where supported, only for eligible ChatGPT-provided files.oaiusercontent.com files, never public URLs. For local bytes or unavailable direct transfer, call prepare_media_upload (count 1..100 for a batch), POST local bytes to upload_url with exactly one Authorization: Bearer upload_id header and Content-Type: application/octet-stream (8 MiB each, at most four concurrent POSTs, 256 MiB global staging), then call store_media for filenames to use in import_notes, or create_note or edit_note with uploads before expires_at (ten minutes). Keep upload IDs out of URLs and chat. SVG is unsupported; convert to PNG first. No browser, sign-in or user action is needed. Notes were not changed.",
+            #[cfg(not(meguri_native_server))]
             Self::AttachmentUnavailable => "The attachment is unavailable. Use files + file_fields first where supported. If direct transfer is unavailable, call prepare_media_upload for each file, POST its local bytes to upload_url with exactly one Authorization: Bearer upload_id header and Content-Type: application/octet-stream, then create_note or edit_note with uploads before expires_at. Keep upload_id out of URLs and chat. No browser, sign-in or user action is needed. The note was not changed.",
             Self::AttachmentConflict => "The media state changed or its saved name is occupied. The note was not changed. Check the collection before trying again.",
             Self::Internal => "The operation could not be completed. Check the current collection state before deciding whether to try again.",

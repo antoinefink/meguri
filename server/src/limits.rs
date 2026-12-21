@@ -93,6 +93,7 @@ impl HashPool {
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Key {
     Ip(IpAddr),
+    UploadIp(IpAddr),
     Name([u8; 32]),
     Capability([u8; 32]),
 }
@@ -121,7 +122,21 @@ impl Attempts {
             Instant::now(),
         )
     }
+    /// Only live, unfilled machine uploads get the separate effective-peer
+    /// bucket. Keep the per-capability counter shared across both paths.
+    pub fn media_upload(&self, ip: IpAddr, value: &str, pending: bool) -> Result<()> {
+        if !pending {
+            return self.capability(ip, value);
+        }
+        self.charge_keys(
+            [(Key::UploadIp(ip), 4096), (Key::Capability(crypto::digest(value.as_bytes())), 10)],
+            Instant::now(),
+        )
+    }
     fn charge(&self, ip: IpAddr, other: Key, now: Instant) -> Result<()> {
+        self.charge_keys([(Key::Ip(ip), 20), (other, 10)], now)
+    }
+    fn charge_keys(&self, keys: [(Key, usize); 2], now: Instant) -> Result<()> {
         const WINDOW: Duration = Duration::from_secs(300);
         let mut entries = self.entries.lock().map_err(|_| Error::limited(300))?;
         entries.retain(|_, attempts| {
@@ -133,7 +148,6 @@ impl Attempts {
             }
             !attempts.is_empty()
         });
-        let keys = [(Key::Ip(ip), 20), (other, 10)];
         let needed = keys
             .iter()
             .filter(|(k, _)| !entries.contains_key(k))
@@ -208,6 +222,60 @@ mod tests {
         a.charge(ip, key, now + Duration::from_secs(300)).unwrap();
     }
     #[test]
+    fn pending_uploads_admit_552_ids_without_spending_the_ordinary_ip_budget() {
+        let a = Attempts::default();
+        let ip = "127.0.0.1".parse().unwrap();
+        for n in 0..552 {
+            a.media_upload(ip, &format!("generated-upload-{n}"), true).unwrap();
+        }
+        for n in 0..20 {
+            a.capability(ip, &format!("ordinary-{n}")).unwrap();
+        }
+        assert_eq!(a.capability(ip, "ordinary-over-limit").unwrap_err().code, "rate_limited");
+        // A full ordinary bucket cannot throttle a live pending upload.
+        a.media_upload(ip, "generated-upload-552", true).unwrap();
+        for _ in 1..10 {
+            a.media_upload(ip, "generated-upload-0", true).unwrap();
+        }
+        assert_eq!(a.media_upload(ip, "generated-upload-0", true).unwrap_err().code, "rate_limited");
+    }
+    #[test]
+    fn unavailable_uploads_keep_the_capability_and_shared_ip_budgets() {
+        let a = Attempts::default();
+        let ip = "127.0.0.1".parse().unwrap();
+        for _ in 0..10 {
+            a.media_upload(ip, "unknown", false).unwrap();
+        }
+        assert_eq!(a.media_upload(ip, "unknown", false).unwrap_err().code, "rate_limited");
+        for n in 0..10 {
+            a.media_upload(ip, &format!("unavailable-{n}"), false).unwrap();
+        }
+        assert_eq!(a.media_upload(ip, "another-unknown", false).unwrap_err().code, "rate_limited");
+        assert_eq!(a.capability(ip, "ordinary").unwrap_err().code, "rate_limited");
+        assert_eq!(a.username(ip, "generated-login").unwrap_err().code, "rate_limited");
+        a.media_upload(ip, "pending", true).unwrap();
+        let other_ip = "192.0.2.1".parse().unwrap();
+        for _ in 1..10 {
+            a.media_upload(other_ip, "pending", false).unwrap();
+        }
+        assert_eq!(a.media_upload(other_ip, "pending", false).unwrap_err().code, "rate_limited");
+    }
+    #[test]
+    fn upload_peer_budget_is_bounded_and_expires_at_300_seconds() {
+        let a = Attempts::default();
+        let ip = "127.0.0.1".parse().unwrap();
+        let now = Instant::now();
+        let keys = |n: u32| [(Key::UploadIp(ip), 4096), (Key::Capability(crypto::digest(&n.to_le_bytes())), 10)];
+        for n in 0..4096 {
+            a.charge_keys(keys(n), now).unwrap();
+        }
+        assert_eq!(a.charge_keys(keys(4096), now).unwrap_err().retry_after, Some(300));
+        assert_eq!(a.entries.lock().unwrap().len(), 4097);
+        assert_eq!(a.charge_keys(keys(4096), now + Duration::from_secs(299)).unwrap_err().retry_after, Some(1));
+        a.charge_keys(keys(4096), now + Duration::from_secs(300)).unwrap();
+        assert_eq!(a.entries.lock().unwrap().len(), 2);
+    }
+    #[test]
     fn distinct_buckets_fail_closed() {
         let a = Attempts::default();
         let now = Instant::now();
@@ -224,6 +292,8 @@ mod tests {
             a.charge("192.0.2.1".parse().unwrap(), Key::Capability([0; 32]), now)
                 .is_err()
         );
+        assert_eq!(a.entries.lock().unwrap().len(), 10_000);
+        assert!(a.media_upload("192.0.2.1".parse().unwrap(), "pending", true).is_err());
         assert_eq!(a.entries.lock().unwrap().len(), 10_000);
     }
     #[tokio::test]
