@@ -4,6 +4,11 @@ use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
 use std::{fmt, io};
 
+// Native structured create/import admits up to 1000 rows. Worker parsing
+// retains its existing bound; request bytes and nesting remain independently capped.
+#[cfg(meguri_native_server)]
+const MAX_NODES: usize = 32768;
+#[cfg(not(meguri_native_server))]
 const MAX_NODES: usize = 4096;
 const MAX_DEPTH: usize = 16;
 

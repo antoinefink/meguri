@@ -82,6 +82,8 @@ fn failure(error: Error) -> ToolFailure {
         "invalid_input" => ToolFailure::InvalidInput,
         "result_too_large" => ToolFailure::ResultTooLarge,
         "busy" => ToolFailure::Busy,
+        #[cfg(meguri_native_server)]
+        "upload_capacity" => ToolFailure::UploadCapacity,
         "attachment_invalid" => ToolFailure::AttachmentInvalid,
         "attachment_unavailable" => ToolFailure::AttachmentUnavailable,
         "attachment_conflict" => ToolFailure::AttachmentConflict,
@@ -126,7 +128,7 @@ impl transport::Backend<oauth::Authority> for McpService {
                     let value = if name == "get_capabilities" {
                         Backend::validate_read(&name,&arguments).map_err(|e|self.dispatch_failure(e,access))?;
                         let granted=if authority.can_write() {Access::Write.scopes()} else {Access::Read.scopes()};
-                        let mut value=mcp::Backend::runtime_capabilities(transport::descriptors::descriptors(),granted,true);
+                        let mut value=mcp::Backend::runtime_capabilities(transport::descriptors::descriptors(),granted,oauth::direct_file_client(&authority));
                         value["modes"]["management"] = json!(authority.can_manage());
                         value["modes"]["preview_media"] = json!(authority.can_preview_media());
                         self.execute(authority,false,move |_,_,a| {
@@ -162,6 +164,24 @@ impl transport::Backend<oauth::Authority> for McpService {
                     let expires_at = time::OffsetDateTime::from_unix_timestamp(expires).map_err(|_|DispatchFailure::Tool(ToolFailure::Internal))?
                         .format(&time::format_description::well_known::Rfc3339).map_err(|_|DispatchFailure::Tool(ToolFailure::Internal))?;
                     ToolOutput::Upload {upload_id,upload_url,expires_at}
+                }
+                #[cfg(meguri_native_server)]
+                ToolCall::PrepareMediaUploads(count) => {
+                    let (upload_ids,upload_url,expires) = self.prepare_media_uploads(authority,count).await.map_err(|e|self.dispatch_failure(e,access))?;
+                    let expires_at = time::OffsetDateTime::from_unix_timestamp(expires).map_err(|_|DispatchFailure::Tool(ToolFailure::Internal))?
+                        .format(&time::format_description::well_known::Rfc3339).map_err(|_|DispatchFailure::Tool(ToolFailure::Internal))?;
+                    ToolOutput::Uploads {upload_ids,upload_url,expires_at}
+                }
+                #[cfg(meguri_native_server)]
+                ToolCall::StoreMedia(input) => {
+                    if !Access::Manage.permits(authority.can_write(),authority.can_manage()) {
+                        let failure = if authority.can_write() {oauth::BearerFailure::ManagementConsentRequired}
+                            else {oauth::BearerFailure::InsufficientScope};
+                        return Err(DispatchFailure::Challenge(self.denial(failure,Access::Manage)));
+                    }
+                    let authority=authority.require(Access::Manage).map_err(|e|self.dispatch_failure(e,access))?;
+                    let filenames = self.store_media(authority,input.upload_ids,input.name_stems).await.map_err(|e|self.dispatch_failure(e,access))?;
+                    ToolOutput::StoredMedia {filenames}
                 }
                 ToolCall::SearchNotes(input) => {
                     let order = input.search_order();
@@ -213,6 +233,8 @@ mod tests {
     #[test]
     fn busy_mapping_stays_distinct_from_storage_failure() {
         assert!(matches!(failure(mcp::busy()),ToolFailure::Busy));
+        #[cfg(meguri_native_server)]
+        assert_eq!(failure(Error::new("upload_capacity")),ToolFailure::UploadCapacity);
         assert!(matches!(failure(Error::new("unsupported_collection")),ToolFailure::UnsupportedCollection));
         for code in ["storage_unavailable", "provision_unavailable", "media_integrity", "generated_unknown_fault"] {
             assert!(matches!(failure(Error::new(code)),ToolFailure::Internal));

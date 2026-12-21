@@ -12,8 +12,10 @@ use unicase::UniCase;
 use unicode_normalization::UnicodeNormalization;
 
 mod empty_cards;
+#[cfg(test)] mod large_tests;
 
 const MAX_NOTES: usize = 50;
+const MAX_NEW_NOTES: usize = 1000;
 const MAX_CARDS: usize = 2048;
 const MAX_DUPLICATE_CANDIDATES: usize = 200;
 
@@ -99,6 +101,7 @@ fn revision_schema() -> Value { json!({"type":"string","minLength":1,"maxLength"
 fn fields_schema() -> Value { json!({"type":"object","maxProperties":MAX_FIELDS,"additionalProperties":{"type":"string"}}) }
 fn tags_schema() -> Value { json!({"type":"array","maxItems":MAX_TAGS,"items":{"type":"string","maxLength":1024}}) }
 fn list(item: Value) -> Value { json!({"type":"array","minItems":1,"maxItems":MAX_NOTES,"items":item}) }
+fn new_list(item: Value) -> Value { let mut schema=list(item); schema["maxItems"]=json!(MAX_NEW_NOTES); schema }
 fn target_schema(cards: bool) -> Value {
     if cards {
         object(json!({"note_id":id_schema(),"revision":revision_schema(),"card_ids":{"type":"array","maxItems":MAX_CARDS,"uniqueItems":true,"items":id_schema()}}), &["note_id","revision","card_ids"])
@@ -115,13 +118,13 @@ fn create_schema() -> Value {
 }
 pub(super) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
     vec![
-        ("create_notes", "Create 1–50 notes atomically; at most 2048 affected cards and 2 MiB of note work. Existing cards are preserved.", object(json!({"notes":list(create_schema())}), &["notes"])),
+        ("create_notes", "Create 1–1000 notes atomically; at most 2048 affected cards, 2 MiB of note work and the request/result/journal byte limits. Existing cards are preserved. Above 50 created notes, readback omits only derived added_at/edited_at timestamps; all fields, tags, revisions and card IDs remain.", object(json!({"notes":new_list(create_schema())}), &["notes"])),
         ("edit_notes", "Patch 1–50 revision-checked notes atomically; at most 2048 affected cards and 2 MiB of note work.", object(json!({"notes":list(edit_schema())}), &["notes"])),
         ("delete_notes", "Delete 1–50 revision-checked notes and their exact supplied sibling sets (at most 2048 cards). Preserve review history and write graves.", object(json!({"notes":list(target_schema(true))}), &["notes"])),
         ("find_and_replace", "Replace literal or regex text in explicit revision-checked notes, fields or tags; 50 notes, 2048 cards, 2 MiB of note work and replacement work, 16 KiB find text, 64 KiB replacement, and at most 256 capture references.", object(json!({"notes":list(target_schema(false)),"find":text(),"replacement":text(),"regular_expression":{"type":"boolean"},"match_case":{"type":"boolean"},"target":{"oneOf":[object(json!({"mode":{"const":"all_fields"}}), &["mode"]),object(json!({"mode":{"const":"tags"}}), &["mode"]),object(json!({"mode":{"const":"field"},"name":{"type":"string","minLength":1,"maxLength":1024}}), &["mode","name"])]}}), &["notes","find","replacement","regular_expression","match_case","target"])),
         ("generate_cards", "Generate required missing card ordinals for 1–50 revision-checked notes; preserve existing cards, at most 2048 affected cards and 2 MiB of note work.", object(json!({"notes":list(target_schema(false))}), &["notes"])),
         ("manage_empty_cards", "Preview removal of cards no longer required by current generation rules in 1–50 distinct explicit notes, including malformed or static-only fronts and obsolete cloze ordinals. Preserve required cards; keep_notes defaults to true and preserves the lowest ordinal then ID when all siblings are empty. keep_notes:false can delete notes with nonblank fields when their last card is removed: inspect reported losses before apply. Reports every empty, kept and deleted sibling, last-card note losses and scheduling losses. At most 2048 inspected cards and 2 MiB of note work. Only apply_changes commits; deletions require safety recovery.", empty_cards::schema()),
-        ("import_notes", "Import 1–50 structured rows with explicit source-column to field mapping. Duplicate policy allow, reject or skip compares the first field within the note type; at most 200 checksum candidates per row, 2048 cards and 2 MiB of note work. No CSV or updates.", object(json!({"deck_id":id_schema(),"note_type_id":id_schema(),"field_mapping":fields_schema(),"rows":list(object(json!({"values":fields_schema(),"tags":tags_schema()}), &["values","tags"])),"duplicate_policy":{"enum":["allow","reject","skip"]}}), &["deck_id","note_type_id","field_mapping","rows","duplicate_policy"])),
+        ("import_notes", "Import 1–1000 structured rows with explicit source-column to field mapping. Duplicate policy allow, reject or skip compares the first field within the note type; at most 200 checksum candidates per row, 2048 cards, 2 MiB of note work and the request/result/journal byte limits. Above 50 created notes, readback omits only derived added_at/edited_at timestamps; all fields, tags, revisions and card IDs remain. No CSV or updates.", object(json!({"deck_id":id_schema(),"note_type_id":id_schema(),"field_mapping":fields_schema(),"rows":new_list(object(json!({"values":fields_schema(),"tags":tags_schema()}), &["values","tags"])),"duplicate_policy":{"enum":["allow","reject","skip"]}}), &["deck_id","note_type_id","field_mapping","rows","duplicate_policy"])),
         ("manage_tags", "Apply tags or remove tags and their descendants from 1–50 explicit revision-checked notes; 2048 cards and 2 MiB of note work. Registry rename, move, merge, delete and clear-unused are unavailable.", object(json!({"mode":{"enum":["apply","remove"]},"notes":list(target_schema(false)),"tags":tags_schema()}), &["mode","notes","tags"])),
         ("merge_notes", "Merge 2–50 same-type notes with an explicit survivor, source for every field, tag choice and discard-source-card choice. Preserve survivor cards and all review history; report discarded values and cards. At most 2048 cards and 2 MiB of note work.", object(json!({"notes":merge_targets_schema(),"survivor_note_id":id_schema(),"field_sources":fields_schema(),"tags":{"enum":["keep_survivor","union"]},"cards":{"enum":["keep_survivor_discard_sources"]}}), &["notes","survivor_note_id","field_sources","tags","cards"])),
     ]
@@ -138,6 +141,7 @@ fn parse<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T> {
     serde_json::from_value(v.clone()).map_err(|_|invalid())
 }
 fn count(n: usize) -> Result<()> { if n==0 || n>MAX_NOTES { Err(invalid()) } else { Ok(()) } }
+fn new_count(n: usize) -> Result<()> { if n==0 || n>MAX_NEW_NOTES { Err(invalid()) } else { Ok(()) } }
 fn ids<'a>(items: impl IntoIterator<Item=&'a str>, max: usize) -> Result<Vec<i64>> {
     let mut seen=BTreeSet::new(); let mut out=Vec::new();
     for value in items {
@@ -197,16 +201,47 @@ impl<R: WriteRuntime> WriteRuntime for At<'_,R> {
 struct Outcome {
     changed: usize, unchanged: usize, created: usize,
     affected: Vec<String>, affected_cards: Vec<String>, generated: Vec<String>, deleted_cards: Vec<String>, deleted_notes: Vec<String>,
-    registered: usize, readback: Vec<Value>, rows: Vec<Value>, discarded: Vec<Value>, discarded_tags: Vec<Value>,
+    registered: usize, response_bytes: usize, readback: Vec<Value>, rows: Vec<Value>, discarded: Vec<Value>, discarded_tags: Vec<Value>,
 }
 impl Outcome {
     fn read_note(&mut self,backend: &Backend,c: &Connection,ctx: &Context,id: i64) -> Result<()> {
         let n=read::stored_note(c,id)?.ok_or_else(unsupported)?;
         let nt=read::notetype(c,n.mid)?;
-        self.readback.push(json!({"note":backend.note_result(ctx,&n,&nt)?,"card_ids":siblings(c,id)?}));
-        // Bound cumulative response allocation as well as the final envelope.
-        if size(&self.readback)?+size(&self.discarded)?+size(&self.discarded_tags)?+size(&self.rows)?>MAX_RESULT_BYTES-TOKEN_RESERVE { return Err(too_large()); }
+        self.push_readback(json!({"note":backend.note_result(ctx,&n,&nt)?,"card_ids":siblings(c,id)?}))
+    }
+    // Large creation readbacks retain every normalized field/tag and identity.
+    // Only the two display timestamps (derived from ID/mod) are omitted. Decide
+    // from the actual created count, so mostly-skipped imports stay unchanged.
+    fn read_created(&mut self,backend: &Backend,c: &Connection,ctx: &Context) -> Result<()> {
+        let compact=self.created>MAX_NOTES;
+        for index in 0..self.affected.len() {
+            let id=input::id(&self.affected[index])?;
+            let n=read::stored_note(c,id)?.ok_or_else(unsupported)?;
+            let nt=read::notetype(c,n.mid)?;
+            let mut note=serde_json::to_value(backend.note_result(ctx,&n,&nt)?).map_err(|_|unsupported())?;
+            if compact {
+                let note=note.as_object_mut().ok_or_else(unsupported)?;
+                note.remove("added_at"); note.remove("edited_at");
+            }
+            self.push_readback(json!({"note":note,"card_ids":siblings(c,id)?}))?;
+        }
         Ok(())
+    }
+    fn charge_response(&mut self,value: &Value) -> Result<()> {
+        // Serialize each entry once instead of repeatedly serializing growing
+        // arrays. Include commas and the four arrays' brackets conservatively.
+        let next=self.response_bytes.checked_add(size(value)?+1).ok_or_else(too_large)?;
+        if next+8>MAX_RESULT_BYTES-TOKEN_RESERVE { return Err(too_large()); }
+        self.response_bytes=next; Ok(())
+    }
+    fn push_readback(&mut self,value: Value) -> Result<()> {
+        self.charge_response(&value)?;
+        if self.response_bytes+8+size(&self.discarded)?+size(&self.discarded_tags)?>MAX_RESULT_BYTES-TOKEN_RESERVE { return Err(too_large()); }
+        self.readback.push(value); Ok(())
+    }
+    fn row(&mut self,value: Value) -> Result<()> {
+        // Skipped rows also consume result space, even with no note readback.
+        self.charge_response(&value)?; self.rows.push(value); Ok(())
     }
     fn generated(&mut self,c: &Connection,id: i64,before: &[String],budget: &mut Budget) -> Result<()> {
         let after=siblings(c,id)?; budget.cards(after.len())?;
@@ -234,7 +269,7 @@ fn delete(c: &Connection,id: i64,cards: &[String],stamps: &Stamps,out: &mut Outc
     c.execute("DELETE FROM notes WHERE id=?1",[id]).map_err(sql_error)?;
     out.affected_cards.extend_from_slice(cards); out.deleted_cards.extend_from_slice(cards); out.deleted_notes.push(id.to_string());
     out.affected.push(id.to_string()); out.changed+=1;
-    out.readback.push(json!({"note_id":id.to_string(),"deleted":true,"card_ids":cards}));
+    out.push_readback(json!({"note_id":id.to_string(),"deleted":true,"card_ids":cards}))?;
     Ok(())
 }
 
@@ -247,7 +282,7 @@ pub(super) fn execute(backend: &Backend,c: &Connection,ctx: &Context,name: &str,
     let mut out=Outcome::default(); let mut budget=Budget::default(); let mut saved=None;
     match name {
         "create_notes" => {
-            let input: Notes<CreateInput>=parse(args)?; count(input.notes.len())?;
+            let input: Notes<CreateInput>=parse(args)?; new_count(input.notes.len())?;
             // Validate every proposal's live dependencies before the first insert.
             for n in &input.notes {
                 let did=input::id(&n.deck_id)?; let mid=input::id(&n.note_type_id)?;
@@ -262,8 +297,9 @@ pub(super) fn execute(backend: &Backend,c: &Connection,ctx: &Context,name: &str,
                 let id=input::id(&r.note_id)?; let stored=read::stored_note(c,id)?.ok_or_else(unsupported)?; budget.note(&stored)?;
                 out.registered+=registered; out.created+=1;
                 out.generated(c,id,&[],&mut budget)?; out.affected.push(r.note_id); out.changed+=1;
-                out.read_note(backend,c,ctx,id)?; saved=Some(s);
+                saved=Some(s);
             }
+            out.read_created(backend,c,ctx)?;
         },
         "edit_notes" => {
             let input: Notes<EditInput>=parse(args)?; count(input.notes.len())?;
@@ -461,7 +497,7 @@ fn join_tags(tags: &[String]) -> String { if tags.is_empty() {String::new()} els
 
 #[allow(clippy::too_many_arguments)]
 fn import(backend: &Backend,c: &Connection,ctx: &Context,input: Import,runtime: &At<'_,impl WriteRuntime>,budget: &mut Budget,out: &mut Outcome,saved: &mut Option<Stamps>) -> Result<()> {
-    count(input.rows.len())?;
+    new_count(input.rows.len())?;
     let mid=input::id(&input.note_type_id)?;
     if !c.query_row("SELECT EXISTS(SELECT 1 FROM notetypes WHERE id=?1)",[mid],|r|r.get::<_,bool>(0)).map_err(sql_error)? { return Err(invalid()); }
     let nt=read::notetype(c,mid)?; generation::validate_type(&nt)?;
@@ -489,16 +525,16 @@ fn import(backend: &Backend,c: &Connection,ctx: &Context,input: Import,runtime: 
         let duplicates=if matches!(&input.duplicate_policy,DuplicatePolicy::Allow) {vec![]} else {duplicates(c,mid,&fields,budget)?};
         if !duplicates.is_empty() {
             if matches!(&input.duplicate_policy,DuplicatePolicy::Reject) { return Err(conflict()); }
-            out.unchanged+=1; out.rows.push(json!({"index":index,"status":"skipped","duplicate_note_ids":duplicates})); continue;
+            out.unchanged+=1; out.row(json!({"index":index,"status":"skipped","duplicate_note_ids":duplicates}))?; continue;
         }
         let (r,stamps,registered)=backend.create_note_in_transaction(c,ctx,&n,runtime,&[])?;
         let id=input::id(&r.note_id)?; budget.note(&read::stored_note(c,id)?.ok_or_else(unsupported)?)?;
         out.registered+=registered; out.created+=1;
         out.generated(c,id,&[],budget)?;
-        out.rows.push(json!({"index":index,"status":"created","note_id":r.note_id}));
+        out.row(json!({"index":index,"status":"created","note_id":r.note_id}))?;
         out.affected.push(r.note_id); out.changed+=1; *saved=Some(stamps);
-        out.read_note(backend,c,ctx,id)?;
     }
+    out.read_created(backend,c,ctx)?;
     Ok(())
 }
 fn duplicates(c: &Connection,mid: i64,fields: &str,budget: &mut Budget) -> Result<Vec<String>> {
@@ -1166,7 +1202,7 @@ mod tests {
     #[test]
     fn excessive_batches_results_and_duplicate_buckets_leave_no_effects() {
         let f=Fixture::new(); let stamp=f.stamps();
-        assert_eq!(f.run("create_notes",json!({"notes":(0..51).map(|_|proposal("a","")).collect::<Vec<_>>()}),1000).unwrap_err().code,"invalid_input");
+        assert_eq!(f.run("create_notes",json!({"notes":(0..MAX_NEW_NOTES+1).map(|_|proposal("a","")).collect::<Vec<_>>()}),1000).unwrap_err().code,"invalid_input");
         assert_eq!(f.stamps(),stamp);
         let large="x".repeat(60*1024);
         let mut targets=Vec::new();

@@ -439,11 +439,14 @@ async fn media_upload(service: &Service, parts: &axum::http::request::Parts, bod
     }
     let id = crate::mcp_service::bearer(&parts.headers).map_err(|_| Error::new("authentication_failed"))?;
     crate::crypto::bearer(id).map_err(|_| Error::new("authentication_failed"))?;
-    if !service.admission_open().await? { return Err(Error::new("admission_closed")); }
     let socket = parts.extensions.get::<ConnectInfo<SocketAddr>>().ok_or(Error::new("internal_error"))?.0;
     let (ip,_) = effective_peer(&parts.headers,socket,service);
-    service.attempts.capability(ip,id)?;
-    service.check_media_upload(id).await?;
+    // Unavailable IDs spend the ordinary budget without a metadata or body read.
+    // Live candidates recheck admission and binding before using the upload bucket.
+    let checked=if service.pending_media_upload(id) {service.check_media_upload(id).await}
+        else {Err(Error::new("capability_invalid"))};
+    service.attempts.media_upload(ip,id,checked.is_ok())?;
+    checked?;
     let permit = service.media_upload_slot()?;
     let bytes = service.browser_ingress.read_limit(body,deadline,crate::mcp_service::attachments::FILE_BYTES).await?;
     service.accept_media_upload(id.to_owned(),bytes,permit).await?;

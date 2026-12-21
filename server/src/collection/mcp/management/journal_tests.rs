@@ -42,8 +42,8 @@ fn consumed_previews_release_quota_and_preserve_replay_and_binding_privacy() {
     let j = Journal::open(&path).unwrap();
     let p = plan();
     let mut receipts = vec![];
-    // More than the eight outstanding previews permitted to one grant.
-    for i in 0..12 {
+    // More than the 256 outstanding previews permitted to one grant.
+    for i in 0..257 {
         let id = j.insert_plan(&p).unwrap();
         let request = format!("generated-request-{i}");
         let mut op = j.prepare(&p.binding, &id, &request, p.clone()).unwrap();
@@ -52,7 +52,7 @@ fn consumed_previews_release_quota_and_preserve_replay_and_binding_privacy() {
         j.status(&mut op, "committed").unwrap();
         receipts.push(op);
     }
-    assert_eq!(count(&j, "mcp_plan_claims"), 12);
+    assert_eq!(count(&j, "mcp_plan_claims"), 257);
     drop(j);
     let j = Journal::open(&path).unwrap();
     for op in receipts {
@@ -75,7 +75,7 @@ fn consumed_previews_release_quota_and_preserve_replay_and_binding_privacy() {
             assert!(j.list(&other, 0, 50).unwrap().is_empty());
         }
     }
-    assert_eq!(count(&j, "mcp_operations"), 12);
+    assert_eq!(count(&j, "mcp_operations"), 257);
 }
 
 #[test]
@@ -84,20 +84,20 @@ fn outstanding_preview_limits_remain_enforced_after_consumption() {
     let j = Journal::open(&dir.path().join("journal.sqlite")).unwrap();
     let mut p = plan();
     let mut first = None;
-    for grant in 0..8 {
+    for grant in 0..4 {
         p.binding.grant = format!("generated-grant-{grant}");
-        for _ in 0..8 {
+        for _ in 0..256 {
             let id = j.insert_plan(&p).unwrap();
             if first.is_none() { first = Some((id, p.clone())); }
         }
         assert_eq!(j.insert_plan(&p).err().unwrap().code, "busy");
     }
-    p.binding.grant = "ninth-grant".into();
+    p.binding.grant = "fifth-grant".into();
     assert_eq!(j.insert_plan(&p).err().unwrap().code, "busy");
     let (id, first) = first.unwrap();
     j.prepare(&first.binding, &id, "release-one", first.clone()).unwrap();
     j.insert_plan(&p).unwrap();
-    assert_eq!(count(&j, "mcp_plans"), 64);
+    assert_eq!(count(&j, "mcp_plans"), 1024);
     assert_eq!(j.insert_plan(&p).err().unwrap().code, "busy");
 }
 

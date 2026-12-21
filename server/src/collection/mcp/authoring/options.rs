@@ -30,7 +30,7 @@ fn settings_schema() -> Value {
 }
 pub(super) fn descriptors() -> Vec<(&'static str,&'static str,Value)> {
     vec![
-        ("manage_presets","Preview/apply incremental preset create, clone, rename, update or assignment to explicit distinct deck_ids (maximum 200). Shared edits list every affected deck; collections with more than 200 decks refuse creation, cloning and shared scans. Creation and cloning refuse an allocated ID referenced by a live deck with a missing preset. Removal and subtree assignment are unavailable. Assignment to a different preset and step/order changes require affected decks without cards (including filtered home cards). Desired retention changes replay FSRS memory for affected studied home cards, including filtered cards, even when global FSRS is off. Historical retention is editable; alone it does not trigger native replay. Reports cards_processed/cards_changed and skipped_preset_ids. Streams indexed cards/history under measured work and byte limits; existing atomic plan limits apply. Due dates, intervals, revlog, parameter lists and opaque fields are preserved.",
+        ("manage_presets","Preview/apply incremental presets. create takes name and optional settings; clone takes source_preset_id, name and optional settings and/or deck_ids, atomically creating the preset and assigning only those decks; rename takes preset_id and name; update takes preset_id and settings; assign takes preset_id and deck_ids. Other fields for each mode are rejected. deck_ids must be explicit and distinct (maximum 200). Omitted clone settings preserve the raw source config; neither creation nor cloning implicitly switches decks. Shared edits list every affected deck; collections with more than 200 decks refuse creation, cloning and shared scans. Creation and cloning refuse an allocated ID referenced by a live deck with a missing preset. Removal and subtree assignment are unavailable. Assignment to a different preset and step/order changes require affected normal decks without cards (including filtered home cards). Desired retention changes replay FSRS memory for affected studied home cards, including filtered cards, even when global FSRS is off. Historical retention is editable; alone it does not trigger native replay. Reports cards_processed/cards_changed and skipped_preset_ids. Streams indexed cards/history under measured work and byte limits; existing atomic plan limits apply. Due dates, intervals, revlog, parameter lists and opaque fields are preserved.",
             schema(json!({"mode":{"type":"string","enum":["create","clone","rename","update","assign"]},
                 "preset_id":id_schema(),"source_preset_id":id_schema(),"name":string_schema(1024),
                 "settings":settings_schema(),"deck_ids":list_schema(id_schema(),MAX_TARGETS)}),&["mode"])),
@@ -206,6 +206,26 @@ fn save_deck(c: &Connection, old: &Deck, d: &Deck, s: &Stamp) -> Result<bool> {
         params![d.kind.to_bytes().as_ref(),s.seconds(),s.usn,d.id.0]).map_err(sql_error)?;
     Ok(true)
 }
+fn assign_decks(b: &Backend,c: &Connection,ctx: &Context,preset_id: i64,ids: &[i64],s: &Stamp) -> Result<(usize,Vec<Value>)> {
+    let mut decks=Vec::new(); let mut bytes=0usize;
+    for id in ids {
+        let d=read::deck(c,*id)?.ok_or_else(||Error::new("not_found"))?;
+        if !matches!(&d.kind.kind,DeckKind::Normal(_)) { return Err(invalid()); }
+        check_deck_name(&d)?;
+        if matches!(&d.kind.kind,DeckKind::Normal(n) if n.config_id!=preset_id) && has_cards(c,*id)? { return Err(unsupported()); }
+        bytes+=d.name.len()+d.common.to_bytes().len()+d.kind.to_bytes().len();
+        if bytes>super::super::MAX_PAGE_WORK_BYTES { return Err(too_large()); }
+        decks.push(d);
+    }
+    let mut changed=0; let mut back=Vec::new();
+    for old in decks {
+        let mut d=old.clone();
+        if let DeckKind::Normal(n)=&mut d.kind.kind { n.config_id=preset_id; }
+        changed+=save_deck(c,&old,&d,s)? as usize;
+        back.push(deck_readback(b,ctx,&read::deck(c,d.id.0)?.ok_or_else(unsupported)?)?);
+    }
+    Ok((changed,back))
+}
 fn edit_preset(b: &Backend,c: &Connection,ctx: &Context,p: &DeckConfig,name: Option<&str>,settings: Option<&Value>,s: &Stamp) -> Result<Value> {
     let base=if settings.is_some() {p.for_use()} else {p.clone()};
     let mut next=base.clone();
@@ -258,16 +278,26 @@ fn manage(b: &Backend,c: &Connection,ctx: &Context,args: &Value,s: &Stamp) -> Re
     let mode=text(required(m,"mode")?,16)?;
     match mode {
         "create"|"clone"=>{
-            object(args,if mode=="create" { &["mode","name","settings"] } else { &["mode","name","source_preset_id"] })?;
+            object(args,if mode=="create" { &["mode","name","settings"] } else { &["mode","name","source_preset_id","settings","deck_ids"] })?;
             let name=name_text(required(m,"name")?)?;
-            let mut cfg=if mode=="clone" { preset(c,id(required(m,"source_preset_id")?)?)?.config } else {
+            let selected=m.get("deck_ids").map(ids).transpose()?;
+            let cfg=if mode=="clone" {
+                let p=preset(c,id(required(m,"source_preset_id")?)?)?;
+                if let Some(v)=m.get("settings") {
+                    let base=p.for_use();
+                    let mut next=base.config.clone();
+                    patch_settings(v,&mut next)?;
+                    if base.config.same_content(&next) { p.config } else { next }
+                } else { p.config }
+            } else {
                 let mut defaults=DeckConfigMessage::builtin_defaults();
                 defaults.set_fsrs_params_6(vec![0.212,1.2931,2.3065,8.2956,6.4133,0.8334,3.0194,0.001,1.8722,0.1666,0.796,1.4835,0.0614,0.2629,1.6483,0.6014,1.8729,0.5425,0.0912,0.0658,0.1542]);
-                ProtoBlob::new(defaults)
+                let mut cfg=ProtoBlob::new(defaults);
+                if let Some(v)=m.get("settings") { patch_settings(v,&mut cfg)?; }
+                cfg
             };
-            if let Some(v)=m.get("settings") { patch_settings(v,&mut cfg)?; }
             let id=write::allocate(c,"deck_config",s.now)?;
-            // P4/P5 create an unassigned preset. A missing preset reference is
+            // P4/P5 never implicitly assign decks. A missing preset reference is
             // live state too: inserting at its ID would silently switch that
             // deck away from P3's default fallback without a deck write.
             // Keep I2/I3 allocation exact and refuse instead of skipping IDs.
@@ -275,7 +305,17 @@ fn manage(b: &Backend,c: &Connection,ctx: &Context,args: &Value,s: &Stamp) -> Re
                 return Err(unsupported());
             }
             c.execute("INSERT INTO deck_config(id,name,mtime_secs,usn,config) VALUES(?1,?2,?3,?4,?5)",params![id,name,s.seconds(),s.usn,cfg.to_bytes().as_ref()]).map_err(sql_error)?;
-            Ok(outcome(1,0,json!({"preset_ids":[id.to_string()],"deck_ids":[]}),json!({"presets_created":1,"decks_changed":0}),preset_readback(b,ctx,&preset(c,id)?)?))
+            let mut back=preset_readback(b,ctx,&preset(c,id)?)?;
+            let mut counts=json!({"presets_created":1,"decks_changed":0});
+            let selected=selected.unwrap_or_default();
+            let changed=if m.contains_key("deck_ids") {
+                let (changed,decks)=assign_decks(b,c,ctx,id,&selected,s)?;
+                back["decks"]=json!(decks);
+                counts["decks_selected"]=json!(selected.len());
+                counts["decks_changed"]=json!(changed);
+                changed
+            } else { 0 };
+            Ok(outcome(1+changed,selected.len()-changed,json!({"preset_ids":[id.to_string()],"deck_ids":selected.iter().map(i64::to_string).collect::<Vec<_>>()}),counts,back))
         },
         "rename"|"update"=>{
             object(args,if mode=="rename" { &["mode","preset_id","name"] } else { &["mode","preset_id","settings"] })?;
@@ -288,23 +328,7 @@ fn manage(b: &Backend,c: &Connection,ctx: &Context,args: &Value,s: &Stamp) -> Re
             object(args,&["mode","preset_id","deck_ids"])?;
             let p=preset(c,id(required(m,"preset_id")?)?)?;
             let ids=ids(required(m,"deck_ids")?)?;
-            let mut decks=Vec::new(); let mut bytes=0usize;
-            for id in &ids {
-                let d=read::deck(c,*id)?.ok_or_else(||Error::new("not_found"))?;
-                if !matches!(&d.kind.kind,DeckKind::Normal(_)) { return Err(invalid()); }
-                check_deck_name(&d)?;
-                if matches!(&d.kind.kind,DeckKind::Normal(n) if n.config_id!=p.id.0) && has_cards(c,*id)? { return Err(unsupported()); }
-                bytes+=d.name.len()+d.common.to_bytes().len()+d.kind.to_bytes().len();
-                if bytes>super::super::MAX_PAGE_WORK_BYTES { return Err(too_large()); }
-                decks.push(d);
-            }
-            let mut changed=0; let mut back=Vec::new();
-            for old in decks {
-                let mut d=old.clone();
-                if let DeckKind::Normal(n)=&mut d.kind.kind { n.config_id=p.id.0; }
-                changed+=save_deck(c,&old,&d,s)? as usize;
-                back.push(deck_readback(b,ctx,&read::deck(c,d.id.0)?.ok_or_else(unsupported)?)?);
-            }
+            let (changed,back)=assign_decks(b,c,ctx,p.id.0,&ids,s)?;
             Ok(outcome(changed,ids.len()-changed,json!({"deck_ids":ids.iter().map(i64::to_string).collect::<Vec<_>>(),"preset_ids":[p.id.0.to_string()]}),json!({"decks_changed":changed,"decks_selected":ids.len()}),json!(back)))
         },
         _=>Err(invalid()),

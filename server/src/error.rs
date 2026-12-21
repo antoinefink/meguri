@@ -76,7 +76,7 @@ impl Error {
             | "sole_administrator"
             | "stale_authority" | "backup_storage_permanent" => StatusCode::CONFLICT,
             "validation_failed" => StatusCode::UNPROCESSABLE_ENTITY,
-            "rate_limited" => StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited" | "upload_capacity" => StatusCode::TOO_MANY_REQUESTS,
             "backup_storage_unavailable" | "provision_unavailable" | "storage_unavailable" | "admission_closed" => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
@@ -182,6 +182,12 @@ impl McpDiagnosticDetail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upload_capacity_is_distinct_from_collection_busy() {
+        assert_eq!(Error::new("upload_capacity").status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(Error::new("busy").status(), StatusCode::CONFLICT);
+    }
 
     #[test]
     fn progress_is_optional_observed_metadata_only_for_limit_errors() {

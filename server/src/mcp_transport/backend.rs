@@ -96,6 +96,10 @@ pub enum ToolOutput {
     Changed { note_id: String, revision: String },
     Download { download_url: String, download_token: String, expires_at: String },
     Upload { upload_id: String, upload_url: String, expires_at: String },
+    #[cfg(meguri_native_server)]
+    Uploads { upload_ids: Vec<String>, upload_url: String, expires_at: String },
+    #[cfg(meguri_native_server)]
+    StoredMedia { filenames: Vec<String> },
 }
 impl ToolOutput {
     pub(super) fn into_preview_media(self) -> Option<serde_json::Value> {
@@ -132,6 +136,14 @@ impl ToolOutput {
                 && download_token.len() == 43 && crate::crypto::bearer(download_token).is_ok() && expires_at.len() <= 64,
             Self::Upload { upload_id,upload_url,expires_at } => upload_id.len() == 43 && crate::crypto::bearer(upload_id).is_ok()
                 && upload_url.len() <= MAX_HANDLE_BYTES && expires_at.len() <= 64,
+            #[cfg(meguri_native_server)]
+            Self::Uploads { upload_ids,upload_url,expires_at } => (1..=100).contains(&upload_ids.len())
+                && upload_ids.iter().enumerate().all(|(i,id)| super::inputs::canonical_upload_id(id)
+                    && !upload_ids[..i].contains(id))
+                && upload_url.len() <= MAX_HANDLE_BYTES && expires_at.len() <= 64,
+            #[cfg(meguri_native_server)]
+            Self::StoredMedia { filenames } => (1..=100).contains(&filenames.len())
+                && filenames.iter().all(|name| !name.is_empty() && name.len()<=MAX_HANDLE_BYTES),
         }
     }
 }

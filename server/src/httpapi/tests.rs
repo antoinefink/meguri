@@ -281,6 +281,79 @@ async fn machine_upload_authentication_rejection_never_reads_the_body() {
 }
 
 #[tokio::test]
+async fn only_live_unfilled_uploads_use_the_separate_peer_budget_before_body_read() {
+    use crate::{accounts::oauth, mcp_transport::Backend as _};
+    use serde_json::json;
+    let (_temp,service)=fixture(false).await;
+    let setup=std::fs::read_to_string(service.metadata.owner().setup_file()).unwrap().trim().to_owned();
+    let account_ip="192.0.2.10".parse().unwrap();
+    service.claim(account_ip,"setup",setup,"generated.admin","generated upload password".into()).await.unwrap();
+    let (_,session)=service.browser_login(account_ip,"generated.admin","generated upload password".into()).await.unwrap();
+    let browser=service.browser_authority(&session).await.unwrap();
+    let verifier=crate::crypto::random_token().unwrap();
+    let challenge=base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD,crate::crypto::digest(verifier.as_bytes()));
+    let params=std::collections::BTreeMap::from([
+        ("response_type".into(),"code".into()),("client_id".into(),"https://chatgpt.com/oauth/client.json".into()),
+        ("redirect_uri".into(),"https://chatgpt.com/connector_platform_oauth_redirect".into()),
+        ("resource".into(),"https://example.test/mcp".into()),("scope".into(),oauth::scopes(true).into()),
+        ("code_challenge_method".into(),"S256".into()),("code_challenge".into(),challenge),
+    ]);
+    let redirect=service.oauth_begin(oauth::Authorization::parse("https://example.test",&params).unwrap()).await.unwrap();
+    let consent_request=redirect.split_once("#request=").unwrap().1;
+    service.oauth_consent_read(browser.clone(),consent_request).await.unwrap();
+    let redirect=service.oauth_consent_decide(browser,consent_request,"read_write").await.unwrap();
+    let redirect=url::Url::parse(&redirect).unwrap();
+    let authorization_code=redirect.query_pairs().find(|(k,_)|k=="code").unwrap().1.into_owned();
+    let params=std::collections::BTreeMap::from([
+        ("grant_type".into(),"authorization_code".into()),("client_id".into(),"https://chatgpt.com/oauth/client.json".into()),
+        ("code".into(),authorization_code),("code_verifier".into(),verifier),("resource".into(),"https://example.test/mcp".into()),
+    ]);
+    let tokens=serde_json::to_value(service.oauth_token(params).await.unwrap()).unwrap();
+    let authority=service.mcp_authority(tokens["access_token"].as_str().unwrap(),true).await.unwrap();
+    let bridge=crate::mcp_service::McpService::new(service.clone());
+    let mut ids=Vec::new();
+    for _ in 0..3 {
+        let call=crate::mcp_transport::inputs::parse("prepare_media_upload",json!({}).as_object().unwrap().clone()).unwrap();
+        let output=bridge.dispatch(authority.clone(),call).await.ok().unwrap();
+        ids.push(serde_json::to_value(output).unwrap()["upload_id"].as_str().unwrap().to_owned());
+    }
+    service.mcp_uploads.expire_fixture(&ids[1]);
+    service.accept_media_upload(ids[2].clone(),crate::mcp_service::attachment_formats::gif(),service.media_upload_slot().unwrap()).await.unwrap();
+    assert!(service.pending_media_upload(&ids[0]));
+    for id in [&ids[1],&ids[2],&"A".repeat(43)] { assert!(!service.pending_media_upload(id)); }
+    // Fixture charges only: every unavailable HTTP attempt below must fail
+    // before polling its body. A recognized pending ID still reaches validation.
+    let ip="127.0.0.1".parse().unwrap();
+    for n in 0..20 { service.attempts.capability(ip,&format!("ordinary-{n}")).unwrap(); }
+    let upload=|id: &str,body: Body| Request::builder().method(Method::POST).uri("/api/mcp/media-upload")
+        .header("authorization",format!("Bearer {id}")).header("content-type","application/octet-stream")
+        .extension(ConnectInfo("127.0.0.1:12345".parse::<SocketAddr>().unwrap())).body(body).unwrap();
+    code(handle(State(service.clone()),upload(&ids[0],Body::from("unsupported synthetic bytes"))).await,
+        StatusCode::BAD_REQUEST,"attachment_invalid").await;
+    for id in [&ids[1],&ids[2],&"A".repeat(43)] {
+        let (signal,mut observed)=oneshot::channel();
+        let dropped=Arc::new(AtomicUsize::new(0));
+        let response=handle(State(service.clone()),upload(id,Body::new(ControlledBody {polled:Some(signal),dropped:dropped.clone()}))).await;
+        assert!(matches!(observed.try_recv(),Err(oneshot::error::TryRecvError::Empty)));
+        code(response,StatusCode::TOO_MANY_REQUESTS,"rate_limited").await;
+        assert_eq!(dropped.load(Ordering::SeqCst),1);
+    }
+    service.metadata.run(|c| {c.execute("UPDATE oauth_grants SET revoked=1",[])?;Ok(())}).await.unwrap();
+    assert!(service.pending_media_upload(&ids[0]));
+    // A stale memory hint must spend the exhausted ordinary bucket, then be
+    // evicted so subsequent attempts cannot keep reaching metadata validation.
+    for _ in 0..2 {
+        let (signal,mut observed)=oneshot::channel();
+        let dropped=Arc::new(AtomicUsize::new(0));
+        let response=handle(State(service.clone()),upload(&ids[0],Body::new(ControlledBody {polled:Some(signal),dropped:dropped.clone()}))).await;
+        assert!(matches!(observed.try_recv(),Err(oneshot::error::TryRecvError::Empty)));
+        code(response,StatusCode::TOO_MANY_REQUESTS,"rate_limited").await;
+        assert_eq!(dropped.load(Ordering::SeqCst),1);
+        assert!(!service.pending_media_upload(&ids[0]));
+    }
+}
+
+#[tokio::test]
 async fn single_http_boundary_for_fixture_capacity_and_effective_peer_budget() {
     for (trusted, limited_ip, expected) in [
         (false, "127.0.0.1", 429), // Socket wins over a spoofed forwarded address.

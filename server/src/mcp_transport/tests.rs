@@ -5,6 +5,9 @@ use super::*;
 use super::result::tool_result;
 #[path = "mcp_read_fixture.rs"]
 mod generated_reads;
+#[cfg(meguri_native_server)]
+#[path = "native_media_tests.rs"]
+mod native_media_tests;
 use std::{collections::BTreeMap, sync::Mutex};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,13 +19,15 @@ impl Authorizer<FixtureAuthority> for Fixture {
     fn authorize<'a>(&'a self, request: AuthorizationRequest<'a>)
         -> BoxFuture<'a, Result<FixtureAuthority, Response>> {
         Box::pin(async move {
-            let (account, write) = match request.headers.get("authorization").and_then(|h| h.to_str().ok()) {
-                Some("Bearer generated-fixture-a") => ("a", true),
-                Some("Bearer generated-fixture-b") => ("b", true),
-                Some("Bearer generated-fixture-read") => ("a", false),
+            let (account, write, manage) = match request.headers.get("authorization").and_then(|h| h.to_str().ok()) {
+                Some("Bearer generated-fixture-a") => ("a", true, false),
+                Some("Bearer generated-fixture-b") => ("b", true, false),
+                Some("Bearer generated-fixture-read") => ("a", false, false),
+                #[cfg(meguri_native_server)]
+                Some("Bearer generated-fixture-managed") => ("a", true, true),
                 _ => return Err(StatusCode::UNAUTHORIZED.into_response()),
             };
-            if !request.required.permits(write,false) {
+            if !request.required.permits(write,manage) {
                 let mut response = StatusCode::FORBIDDEN.into_response();
                 response.headers_mut().insert("www-authenticate",
                     "Bearer error=\"insufficient_scope\", scope=\"collection:read collection:write\"".parse().unwrap());
@@ -78,6 +83,18 @@ impl Backend<FixtureAuthority> for Fixture {
                 })),
                 ToolCall::PrepareMediaUpload => ("prepare_media_upload", Ok(ToolOutput::Upload {
                     upload_id:"A".repeat(43),upload_url:"https://generated.example.test/api/mcp/media-upload".into(),expires_at:"2026-11-22T14:00:00Z".into(),
+                })),
+                #[cfg(meguri_native_server)]
+                ToolCall::PrepareMediaUploads(count) => ("prepare_media_upload",Ok(ToolOutput::Uploads {
+                    upload_ids:native_media_tests::upload_ids(count),
+                    upload_url:"https://generated.example.test/api/mcp/media-upload".into(),expires_at:"2026-11-22T14:00:00Z".into(),
+                })),
+                #[cfg(meguri_native_server)]
+                ToolCall::StoreMedia(input) => ("store_media",Ok(ToolOutput::StoredMedia {
+                    filenames:input.upload_ids.iter().enumerate().map(|(i,_)| {
+                        let stem=input.name_stems.as_ref().map(|stems|format!("-{}",stems[i])).unwrap_or_default();
+                        format!("generated-{i}{stem}.png")
+                    }).collect(),
                 })),
             };
             self.calls.lock().unwrap().push((authority.0, name));
@@ -258,7 +275,7 @@ async fn both_lifecycles_list_real_descriptors_and_bind_each_call_to_its_bearer(
             "get_review_history","get_card_history","get_collection_stats","get_study_activity","get_due_forecast","get_sync_status","check_collection","validate_note_type",
         ].into_iter().collect();
         #[cfg(meguri_native_server)]
-        expected.extend(["count_cards","simulate_workload","audit_cards","download_notes"]);
+        expected.extend(["count_cards","simulate_workload","audit_cards","download_notes","store_media"]);
         #[cfg(meguri_native_server)]
         expected.extend(crate::collection::mcp::management::descriptors().into_iter().map(|(name,_,_)|name));
         assert_eq!(tools.iter().map(|t|t["name"].as_str().unwrap()).collect::<std::collections::BTreeSet<_>>(),expected);
@@ -399,7 +416,10 @@ fn named_inputs_preserve_i64_ids_and_enforce_cross_field_constraints() {
 fn duplicate_structure_and_serialization_limits_are_bounded() {
     assert!(json::parse(br#"{"a":{"x":1,"x":2}}"#).is_err());
     assert!(json::parse(format!("{}0{}", "[".repeat(18), "]".repeat(18)).as_bytes()).is_err());
-    assert!(json::parse(&serde_json::to_vec(&vec![0; 4097]).unwrap()).is_err());
+    let max_nodes=if cfg!(meguri_native_server) {32768}else{4096};
+    // The array root consumes one node too.
+    assert!(json::parse(&serde_json::to_vec(&vec![0; max_nodes-1]).unwrap()).is_ok());
+    assert!(json::parse(&serde_json::to_vec(&vec![0; max_nodes]).unwrap()).is_err());
     assert_eq!(json::encode(&"abc", 5).unwrap(), br#""abc""#);
     assert!(json::encode(&"abcd", 5).is_err());
     let busy = ToolFailure::Busy.value();
@@ -741,9 +761,13 @@ async fn diagnosed_failures_keep_access_specific_envelopes_and_fixed_terminal_de
         ("edit_note",json!({"note_id":"1","revision":"generated-private","fields":{}}),Access::Write),
         ("create_note",json!({"deck_id":"1","note_type_id":"1","fields":{}}),Access::Write),
         ("prepare_media_upload",json!({}),Access::Write),
+        #[cfg(meguri_native_server)]
+        ("store_media",json!({"upload_ids":["A".repeat(43)]}),Access::Manage),
     ] {
         for (failure,detail,label) in [
             (ToolFailure::Busy,Detail::McpQueue,"mcp_queue"),
+            #[cfg(meguri_native_server)]
+            (ToolFailure::UploadCapacity,Detail::McpQueue,"mcp_queue"),
             (ToolFailure::Busy,Detail::PublicationGate,"publication_gate"),
             (ToolFailure::Busy,Detail::NativeWriter,"native_writer"),
             (ToolFailure::Busy,Detail::SqliteOpenBusy,"sqlite_open_busy"),

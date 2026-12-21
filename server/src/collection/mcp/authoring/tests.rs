@@ -6,6 +6,9 @@ use meguri_model::proto::{deck::{DeckCommon,DeckKind,DeckKindMessage,NormalDeck,
     deck_config::DeckConfigMessage};
 use std::cell::Cell;
 
+#[path = "options_clone_tests.rs"]
+mod preset_clone;
+
 fn row_values<T: rusqlite::types::FromSql>(row: &rusqlite::Row<'_>) -> rusqlite::Result<Vec<T>> {
     (0..row.as_ref().column_count()).map(|column| row.get(column)).collect()
 }

@@ -352,6 +352,7 @@ async fn native_exchange(h: &Harness, c: &Client, method: &str, key: &str, body:
 }
 
 async fn note_write_tool(h: &Harness, c: &Client, access: &str, name: &str, arguments: Value) -> Value {
+    let batch_count=arguments.get("count").and_then(Value::as_u64);
     let response=mcp_request(h,c,access,"tools/call",json!({"name":name,"arguments":arguments}))
         .timeout(std::time::Duration::from_secs(15)).send().await.unwrap();
     assert_eq!(response.status(),200);
@@ -362,12 +363,24 @@ async fn note_write_tool(h: &Harness, c: &Client, access: &str, name: &str, argu
     if name == "prepare_media_upload" {
         assert_eq!(output["upload_url"],format!("{ORIGIN}/api/mcp/media-upload"));
         assert_eq!(output.as_object().unwrap().len(),3);
-        let id=output["upload_id"].as_str().unwrap();
-        assert_eq!(id.len(),43); crypto::bearer(id).unwrap();
-        assert!(text.contains(&format!("Authorization: Bearer {id}")));
+        if let Some(count)=batch_count {
+            let ids=output["upload_ids"].as_array().unwrap();
+            assert_eq!(ids.len(),count as usize);
+            let mut unique=std::collections::BTreeSet::new();
+            for id in ids {
+                let id=id.as_str().unwrap();
+                assert_eq!(id.len(),43); crypto::bearer(id).unwrap();
+                assert!(unique.insert(id)); assert_eq!(text.matches(id).count(),1);
+            }
+        } else {
+            let id=output["upload_id"].as_str().unwrap();
+            assert_eq!(id.len(),43); crypto::bearer(id).unwrap();
+            assert!(text.contains(&format!("Authorization: Bearer {id}")));
+            assert_eq!(text.matches(id).count(),1);
+        }
         assert!(text.contains("Content-Type: application/octet-stream"));
-        assert!(text.contains("Do not repeat it in your reply or put it in a URL"));
-        assert_eq!(text.matches(id).count(),1);
+        assert!(text.contains(if batch_count.is_some() {"Do not repeat them in your reply or put them in a URL"}
+            else {"Do not repeat it in your reply or put it in a URL"}));
     } else {
         assert_eq!(output,serde_json::from_str::<Value>(text).unwrap());
     }
@@ -758,6 +771,127 @@ async fn attachment_failure(h: &Harness,c: &Client,access: &str,name: &str,args:
     assert_eq!(body["result"]["isError"],true);assert_eq!(body["result"]["structuredContent"]["error"]["code"],code);
 }
 #[tokio::test]
+async fn native_store_media_requires_effective_management_on_both_revisions() {
+    for revision in ["2026-07-28","2025-11-25"] {
+        let h=Harness::new().await;let c=local_client();let identity=h.setup().await;
+        let cookie=h.login("root.admin",PASSWORD).await;
+        let path=attachment_collection(&h,identity["id"].as_str().unwrap());
+        let reader=grant(&h,&c,&cookie,false,false).await;
+        let legacy=grant(&h,&c,&cookie,true,false).await;
+        let managed=preview_media::media_grant(&h,&c,&cookie,true).await;
+        let request=|access:&str,name:&str,arguments:Value| {
+            let mut params=json!({"name":name,"arguments":arguments});
+            let mut request=c.post(format!("{}/mcp",h.base)).bearer_auth(access).header("mcp-protocol-version",revision);
+            if revision=="2026-07-28" {
+                params["_meta"]=json!({"io.modelcontextprotocol/protocolVersion":revision,
+                    "io.modelcontextprotocol/clientInfo":{"name":"Generated media consent","version":"1"},
+                    "io.modelcontextprotocol/clientCapabilities":{}});
+                request=request.header("mcp-method","tools/call").header("mcp-name",name);
+            }
+            request.json(&json!({"jsonrpc":"2.0","id":"generated-media-consent","method":"tools/call","params":params}))
+        };
+        let legacy_access=legacy["access_token"].as_str().unwrap();
+        let prepared=request(legacy_access,"prepare_media_upload",json!({"count":1})).send().await.unwrap();
+        assert_eq!(prepared.status(),200);
+        let prepared:Value=prepared.json().await.unwrap();
+        assert_eq!(prepared["result"]["isError"],false);
+        let id=prepared["result"]["structuredContent"]["upload_ids"][0].as_str().unwrap();
+        assert_eq!(stage_attachment(&h,id,attachment_png()).await.status(),200);
+        for (tokens,description) in [(&reader,"Additional collection permission required"),
+            (&legacy,"Reconnect Meguri and choose Read + Write")] {
+            let denied=request(tokens["access_token"].as_str().unwrap(),"store_media",json!({"upload_ids":[id]})).send().await.unwrap();
+            assert_eq!(denied.status(),200);
+            let denied:Value=denied.json().await.unwrap();
+            let challenge=format!("Bearer resource_metadata=\"{ORIGIN}/.well-known/oauth-protected-resource/mcp\", scope=\"collection:read collection:write\", error=\"insufficient_scope\", error_description=\"{description}\"");
+            assert_eq!(denied["result"]["isError"],true);
+            assert_eq!(denied["result"]["content"],json!([{"type":"text","text":description}]));
+            assert_eq!(denied["result"]["_meta"]["mcp/www_authenticate"],json!([challenge]));
+            assert!(denied["result"].get("structuredContent").is_none());
+            assert!(!denied.to_string().contains(id));
+            if revision=="2026-07-28" {
+                assert_eq!(denied["result"]["resultType"],"complete");
+                assert_eq!(denied["result"]["_meta"]["io.modelcontextprotocol/protocolVersion"],revision);
+            }
+        }
+        let attached=request(legacy_access,"create_note",json!({"deck_id":"1","note_type_id":"10","fields":{"Front":"generated"},
+            "uploads":[{"upload_id":id,"field":"Front"}]})).send().await.unwrap();
+        assert_eq!(attached.status(),200);
+        assert_eq!(attached.json::<Value>().await.unwrap()["result"]["isError"],false);
+        let managed_access=managed["access_token"].as_str().unwrap();
+        let prepared=request(managed_access,"prepare_media_upload",json!({"count":1})).send().await.unwrap();
+        assert_eq!(prepared.status(),200);
+        let prepared:Value=prepared.json().await.unwrap();
+        assert_eq!(prepared["result"]["isError"],false);
+        let ids=&prepared["result"]["structuredContent"]["upload_ids"];
+        assert_eq!(stage_attachment(&h,ids[0].as_str().unwrap(),attachment_mp3()).await.status(),200);
+        let db=meguri_sync_server::collection::schema::open(&path,false).unwrap();
+        let notes=||db.query_row("SELECT count(*) FROM notes",[],|r|r.get::<_,i64>(0)).unwrap();
+        let before=notes();
+        let stored=request(managed_access,"store_media",json!({"upload_ids":ids})).send().await.unwrap();
+        assert_eq!(stored.status(),200);
+        let stored:Value=stored.json().await.unwrap();
+        assert_eq!(stored["result"]["isError"],false);
+        assert_eq!(stored["result"]["structuredContent"]["filenames"].as_array().unwrap().len(),1);
+        assert_eq!(notes(),before);
+        drop(db);h.stop().await;
+    }
+}
+#[tokio::test]
+async fn mcp_machine_batch_uploads_store_in_order_and_reach_native_media_without_note_changes() {
+    let h=Harness::new().await;let c=local_client();let identity=h.setup().await;
+    let cookie=h.login("root.admin",PASSWORD).await;
+    let path=attachment_collection(&h,identity["id"].as_str().unwrap());
+    let tokens=preview_media::media_grant(&h,&c,&cookie,true).await;let access=tokens["access_token"].as_str().unwrap();
+    let key=native_exchange(&h,&c,"hostKey","",json!({"u":"root.admin","p":PASSWORD})).await["key"].as_str().unwrap().to_owned();
+    let db=meguri_sync_server::collection::schema::open(&path,false).unwrap();
+    let collection=||db.query_row("SELECT (SELECT count(*) FROM notes),(SELECT count(*) FROM cards),mod,scm,usn FROM col",[],
+        |r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?))).unwrap();
+    let before=collection();
+    let metadata=rusqlite::Connection::open(h.database()).unwrap();
+    let published=||metadata.query_row("SELECT media_usn,(SELECT count(*) FROM media_names) FROM accounts WHERE id=?1",
+        [identity["id"].as_str().unwrap()],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).unwrap();
+    let prepared=note_write_tool(&h,&c,access,"prepare_media_upload",json!({"count":24})).await;
+    let ids=prepared["upload_ids"].as_array().unwrap();
+    let expiry=prepared["expires_at"].as_str().unwrap();
+    let now=time::OffsetDateTime::now_utc().unix_timestamp();
+    let timestamp=|seconds|time::OffsetDateTime::from_unix_timestamp(seconds).unwrap()
+        .format(&time::format_description::well_known::Rfc3339).unwrap();
+    assert!(expiry>timestamp(now).as_str() && expiry<=timestamp(now+600).as_str());
+    let mut originals=Vec::new();let mut names=Vec::new();let mut stems=Vec::new();
+    for (n,id) in ids.iter().enumerate() {
+        let (bytes,extension)=if n%2==0 {(attachment_png(),"png")} else {(attachment_mp3(),"mp3")};
+        let stem=format!("generated-{n:02}");
+        names.push(format!("meguri-{}-{stem}.{extension}",crypto::digest(&bytes).iter().map(|b|format!("{b:02x}")).collect::<String>()));
+        stems.push(stem);
+        // Leave the final ID pending to prove that a failed store publishes
+        // nothing and leaves the already staged IDs available for a retry.
+        if n+1<ids.len() { assert_eq!(stage_attachment(&h,id.as_str().unwrap(),bytes.clone()).await.status(),200); }
+        originals.push(bytes);
+    }
+    assert_eq!(published(),(0,0));assert_eq!(collection(),before);
+    let store=json!({"upload_ids":ids,"name_stems":stems});
+    attachment_failure(&h,&c,access,"store_media",store.clone(),"attachment_unavailable").await;
+    assert_eq!(published(),(0,0));assert_eq!(collection(),before);
+    assert_eq!(attachment_media_json(&h,&key,"mediaChanges",json!({"lastUsn":0})).await,json!([]));
+    assert_eq!(stage_attachment(&h,ids.last().unwrap().as_str().unwrap(),originals.last().unwrap().clone()).await.status(),200);
+    let stored=note_write_tool(&h,&c,access,"store_media",store.clone()).await;
+    assert_eq!(stored,json!({"filenames":names}));
+    assert_eq!(published(),(24,24));assert_eq!(collection(),before);
+    let listing=attachment_media_json(&h,&key,"mediaChanges",json!({"lastUsn":0})).await;
+    let actual=listing.as_array().unwrap().iter().map(|row|row[0].as_str().unwrap().to_owned()).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(actual,names.iter().cloned().collect::<std::collections::BTreeSet<_>>());
+    let delivered=attachment_download(&h,&key,&names.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    for (name,bytes) in names.iter().zip(&originals) { assert_eq!(&delivered[name],bytes); }
+    assert_eq!(attachment_media_json(&h,&key,"mediaSanity",json!({"local":24})).await,"OK");
+    // Successful publication consumes the batch IDs, without another media USN
+    // or collection write on replay. Single-note reuse has its separate test.
+    attachment_failure(&h,&c,access,"store_media",store,"attachment_unavailable").await;
+    upload_unauthorized(stage_attachment(&h,ids[0].as_str().unwrap(),originals[0].clone()).await).await;
+    assert_eq!(published(),(24,24));assert_eq!(collection(),before);
+    assert_eq!(attachment_media_json(&h,&key,"mediaChanges",json!({"lastUsn":24})).await,json!([]));
+    drop(metadata);drop(db);h.stop().await;
+}
+#[tokio::test]
 async fn mcp_machine_attachments_reach_native_notes_and_media_and_reuse_after_refresh() {
     let h=Harness::new().await;let c=local_client();let identity=h.setup().await;let cookie=h.login("root.admin",PASSWORD).await;
     let path=attachment_collection(&h,identity["id"].as_str().unwrap());
@@ -834,6 +968,8 @@ async fn mcp_uploads_deny_unsupported_direct_clients() {
     let h=Harness::new().await;let c=local_client();let identity=h.setup().await;let cookie=h.login("root.admin",PASSWORD).await;
     attachment_collection(&h,identity["id"].as_str().unwrap());
     let claude=grant(&h,&c,&cookie,true,true).await;
+    let capabilities=note_write_tool(&h,&c,claude["access_token"].as_str().unwrap(),"get_capabilities",json!({})).await;
+    assert_eq!(capabilities["modes"]["direct_attachments"],false);
     attachment_failure(&h,&c,claude["access_token"].as_str().unwrap(),"create_note",json!({"deck_id":"1","note_type_id":"10","fields":{},"files":[{"download_url":"https://files.oaiusercontent.com/never-fetched","file_id":"fixture"}],"file_fields":["Front"]}),"attachment_unavailable").await;
     let db=rusqlite::Connection::open(h.database()).unwrap();assert_eq!(db.query_row::<i64,_,_>("SELECT count(*) FROM media_names",[],|r|r.get(0)).unwrap(),0);drop(db);h.stop().await;
 }
@@ -1730,6 +1866,7 @@ async fn management_http_consent_exchange_refresh_metadata_and_legacy_access_reg
         assert_eq!(tokens["scope"],expected);
         let capabilities=note_write_tool(&h,&c,tokens["access_token"].as_str().unwrap(),"get_capabilities",json!({})).await;
         assert_eq!(capabilities["granted_scopes"],json!(expected.split(' ').collect::<Vec<_>>()));
+        assert_eq!(capabilities["modes"]["direct_attachments"],decision=="read_write");
         assert_eq!(capabilities["modes"]["management"],decision=="read_write");
         assert_eq!(capabilities["modes"]["preview_media"],true);
         assert!(capabilities["tools"].as_array().unwrap().iter().all(|t|t["input_schema"].is_object()));

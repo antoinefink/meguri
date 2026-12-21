@@ -11,7 +11,7 @@
 //! commit, and bounds allocations while reading. Only fixed diagnostic metadata is logged.
 //!
 //! Twelve nonqueued slots cover body reads, dispatch and response ownership. Reads
-//! have a ten-second body-read deadline and 1 MiB cap, with depth 16 / 4096 JSON values.
+//! have a ten-second body-read deadline and 1 MiB cap, with depth 16 / 32768 JSON values.
 //! Tool payloads are limited to 512 KiB; complete HTTP responses have a fixed cap.
 //! Close `Control` at shutdown admission, join the listener, then await `idle`.
 //! Dispatch runs to completion even if its HTTP caller disappears; blocking

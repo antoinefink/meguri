@@ -7,7 +7,7 @@ use std::io::Write;
 #[allow(dead_code)]
 mod generated;
 
-async fn media_grant(h: &Harness, c: &Client, cookie: &str, write: bool) -> Value {
+pub(super) async fn media_grant(h: &Harness, c: &Client, cookie: &str, write: bool) -> Value {
     let verifier = crypto::random_token().unwrap();
     let p = authorization(&verifier,write);
     let response = c.get(format!("{}/oauth/authorize?{}",h.base,encoded(&p))).send().await.unwrap();

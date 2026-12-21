@@ -115,6 +115,33 @@ pub struct FileInput {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UploadInput { pub upload_id: String, pub field: String }
+#[cfg(meguri_native_server)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrepareMediaUploads { pub count: Option<u32> }
+#[cfg(meguri_native_server)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoreMedia {
+    pub upload_ids: Vec<String>,
+    pub name_stems: Option<Vec<String>>,
+}
+#[cfg(meguri_native_server)]
+pub(super) fn canonical_upload_id(id:&str)->bool {
+    id.len()==43 && id.bytes().all(|b|b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        && b"AEIMQUYcgkosw048".contains(&id.as_bytes()[42]) && crate::crypto::bearer(id).is_ok()
+}
+#[cfg(meguri_native_server)]
+impl StoreMedia {
+    fn valid(&self) -> bool {
+        (1..=100).contains(&self.upload_ids.len())
+            && self.upload_ids.iter().enumerate().all(|(i,id)| canonical_upload_id(id) && !self.upload_ids[..i].contains(id))
+            && self.name_stems.as_ref().is_none_or(|stems| stems.len()==self.upload_ids.len()
+                && stems.iter().all(|stem| (1..=48).contains(&stem.len())
+                    && (stem.as_bytes()[0].is_ascii_lowercase() || stem.as_bytes()[0].is_ascii_digit())
+                    && stem.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-".contains(&b))))
+    }
+}
 pub fn validate_attachments(files: &Option<Vec<FileInput>>, fields: &Option<Vec<String>>, uploads: &Option<Vec<UploadInput>>) -> Result<(), ValidationError> {
     let invalid = ValidationError::Arguments;
     if files.is_none() && fields.is_none() && uploads.is_none() { return Ok(()); }
@@ -138,6 +165,10 @@ pub enum ToolCall {
     CreateNote(CreateNote),
     EditNote(EditNote),
     PrepareMediaUpload,
+    #[cfg(meguri_native_server)]
+    PrepareMediaUploads(usize),
+    #[cfg(meguri_native_server)]
+    StoreMedia(StoreMedia),
     DownloadCollection,
     #[cfg(meguri_native_server)]
     DownloadNotes(Value),
@@ -156,6 +187,10 @@ impl ToolCall {
             Self::Management { .. } => Access::Manage,
             #[cfg(meguri_native_server)]
             Self::DownloadNotes(_) => Access::Read,
+            #[cfg(meguri_native_server)]
+            Self::PrepareMediaUploads(_) => Access::Write,
+            #[cfg(meguri_native_server)]
+            Self::StoreMedia(_) => Access::Manage,
             Self::Read { .. } | Self::DownloadCollection | Self::SearchNotes(_) | Self::ListDecksAndNoteTypes(_) => Access::Read,
             Self::CreateNote(_) | Self::EditNote(_) | Self::PrepareMediaUpload => Access::Write,
         }
@@ -248,6 +283,22 @@ pub fn parse(name: &str, arguments: Map<String, Value>) -> Result<ToolCall, Vali
             ToolCall::DownloadNotes(value)
         },
         "download_collection" if value.as_object().is_some_and(|v|v.is_empty()) => ToolCall::DownloadCollection,
+        #[cfg(meguri_native_server)]
+        "prepare_media_upload" => {
+            let v: PrepareMediaUploads = serde_json::from_value(value).map_err(|_|V::Arguments)?;
+            match v.count {
+                Some(count) if (1..=100).contains(&count) => ToolCall::PrepareMediaUploads(count as usize),
+                None => ToolCall::PrepareMediaUpload,
+                _ => return Err(V::Arguments),
+            }
+        }
+        #[cfg(meguri_native_server)]
+        "store_media" => {
+            let v: StoreMedia = serde_json::from_value(value).map_err(|_|V::Arguments)?;
+            if !v.valid() { return Err(V::Arguments); }
+            ToolCall::StoreMedia(v)
+        }
+        #[cfg(not(meguri_native_server))]
         "prepare_media_upload" if value.as_object().is_some_and(|v|v.is_empty()) => ToolCall::PrepareMediaUpload,
         _ if crate::collection::mcp::Backend::read_descriptors().iter().any(|(n,_,_)|*n==name) => {
             crate::collection::mcp::Backend::validate_read(name,&value).map_err(|_|V::Arguments)?;

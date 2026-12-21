@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 #[path = "search_tests.rs"]
 mod search_tests;
+mod attachment_store_tests;
 #[cfg(feature="test-hooks")]
 mod queue_tests;
 
