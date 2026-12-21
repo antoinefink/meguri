@@ -836,7 +836,7 @@ PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/inspect/bulk.rs":
-        "a5ebdc52ac1db8b94a21dcc618f366c5037e447529b8eccccdc200237cf52e11",
+        "c05d5d447372a82aad6c8e824f19394bc5714ec8c1d9321b251b26ffa2c49e11",
     "docs/plans/2026-12-20-1950-feat-mcp-deck-audits-plan.md":
         "ca76eb85233e647a60cadc75a0a2bfee010a14718822f5a456bf76d36f0a7903",
     "server/src/collection/mcp/history.rs":

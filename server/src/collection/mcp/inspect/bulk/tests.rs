@@ -725,6 +725,35 @@ fn rendered_lengths_count_normalized_unicode_scalars_and_include_zero() {
 }
 
 #[test]
+fn media_only_front_has_zero_text_length_without_matching_empty_or_negated_comparison() {
+    let f = Fixture::new(1);
+    f.fields(1, "<img src=generated.png>", "", "");
+    // A rendered filter disables the default answer check despite the blank answer.
+    let args = json!({
+        "template_name": "Forward",
+        "rendered_lengths": [{"side": "front", "operator": "=", "value": 0}]
+    });
+    let result = f.run("audit_cards", args.clone()).unwrap();
+    assert_eq!(result["matching_card_ids"], json!(["10001"]));
+    assert_eq!(result["examples"][0]["front_text"], "");
+    assert_eq!(result["examples"][0]["checks"], json!([]));
+    assert_eq!(result["reliable_count"], 1);
+    assert_eq!(result["unreliable_count"], 0);
+
+    let mut empty = args.clone();
+    empty["checks"] = json!(["empty_front"]);
+    assert_eq!(f.run("audit_cards", empty).unwrap()["matched_count"], 0);
+
+    let mut negated = args;
+    negated["rendered_comparisons"] = json!([{
+        "left": "front", "operator": "contains", "right": "answer_only", "negate": true
+    }]);
+    let result = f.run("audit_cards", negated).unwrap();
+    assert_eq!(result["matched_count"], 0);
+    assert_eq!(result["reliable_count"], 1);
+}
+
+#[test]
 fn rendered_predicates_share_default_checks_and_answer_field_admission() {
     let f = Fixture::new(1);
     f.fields(1, "Question", "Answer", "");

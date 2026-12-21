@@ -138,7 +138,7 @@ pub(crate) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
         "type": "integer", "minimum": 1, "maximum": PAGE, "default": PAGE
     });
     audit["properties"]["cursor"] = text_schema(2048);
-    vec![("search_notes", "Search distinct notes. note_id alone returns the full note with edit revision. query is a literal case-insensitive substring in stored fields; tag is exact. added_since/before and edited_since/before are RFC 3339 bounds (since inclusive, before exclusive); order oldest_first/newest_first preserves browse order. Native search accepts expressions (AND/OR, negation, deck:, tag:, note:, nid:, cid:, is:, prop: and named field wildcards), numeric_fields, deck_id (descendants default true in compact searches), note_type_id, template_name, exclusive note_id_after/before, named field_regex and field_comparisons (left contains/equals right). All supplied filters are ANDed; fields only selects output columns and does not limit filtering. Field regex/comparison predicates compare HTML-free, collapsed NFC/case-folded text; missing/empty operands do not match. Any projection/expression/field predicate or limit above 50 selects compact identities and requested fields only; omitted/empty fields returns identities only. Projected text preserves case, strips markup and collapses whitespace; include_html returns stored HTML. Compact pages default/max 5000, exact matching_count, revision-bound next_cursor; continue with identical arguments. Simple pages default 20/max 50, full fields/tags/revisions and added_at/edited_at when representable. Simple filters are optional and ANDed; use RFC 3339 such as 2026-12-14T00:00:00+01:00, compute yesterday in the user's own time zone; since is inclusive and before exclusive. When scan_incomplete is true, more matches may remain even when notes is empty. Continue next_cursor with the same filters, order and limit. Compact work caps: 50000 candidates, 128 MiB input, 16 MiB type cache, 12 seconds/300M instructions; overflow fails without partial totals.", notes), ("audit_cards", "Native read-only bulk audit by advanced search, deck scope (descendants default true), note type and template name. AND all rendered_queries (literal or regex), rendered_comparisons and rendered_lengths on HTML-free, whitespace-collapsed NFC/case-folded front/back/answer_only text. back includes FrontSide; answer_only omits its echo. Comparisons are strict with no heuristics; both operands must be nonempty even when negated. Lengths count Unicode scalar values, including zero. Optional checks are ORed, then ANDed with all rendered predicates. Checks: answer_visible_on_front, empty_front, empty_back (excluding FrontSide echo), missing_fields (absent or normalized empty named fields). Default check answer_visible_on_front only when checks are omitted and all three rendered predicate arrays are omitted/empty. answer_field requires that check and explicitly selects the answer; otherwise infer answer-only rendered text with FrontSide echo removed. For explanations, also consider directly referenced answer-side field fragments absent from the question (at least 3 characters); use answer_field for shorter fragments. Uses inert preview expansion per card, no script/media execution or five-preview cap. Reports exact examined/matched/skipped/unreliable counts, reason counts, up to 5 short examples and paged matching_card_ids. Unsupported/visual/dynamic rendering is disclosed as unreliable and excluded; static text cannot determine browser visibility. Media is not played; media-only sides are not empty. At most 50000 cards, 128 MiB work, 12 seconds/300M instructions; overflow rejects, never partial totals. Default/max page 5000 IDs; cursor binds revision and frozen time.", audit), ]
+    vec![("search_notes", "Search distinct notes. note_id alone returns the full note with edit revision. query is a literal case-insensitive substring in stored fields; tag is exact. added_since/before and edited_since/before are RFC 3339 bounds (since inclusive, before exclusive); order oldest_first/newest_first preserves browse order. Native search accepts expressions (AND/OR, negation, deck:, tag:, note:, nid:, cid:, is:, prop: and named field wildcards), numeric_fields, deck_id (descendants default true in compact searches), note_type_id, template_name, exclusive note_id_after/before, named field_regex and field_comparisons (left contains/equals right). All supplied filters are ANDed; fields only selects output columns and does not limit filtering. Field regex/comparison predicates compare HTML-free, collapsed NFC/case-folded text; missing/empty operands do not match. Any projection/expression/field predicate or limit above 50 selects compact identities and requested fields only; omitted/empty fields returns identities only. Projected text preserves case, strips markup and collapses whitespace; include_html returns stored HTML. Compact pages default/max 5000, exact matching_count, revision-bound next_cursor; continue with identical arguments. Simple pages default 20/max 50, full fields/tags/revisions and added_at/edited_at when representable. Simple filters are optional and ANDed; use RFC 3339 such as 2026-12-14T00:00:00+01:00, compute yesterday in the user's own time zone; since is inclusive and before exclusive. When scan_incomplete is true, more matches may remain even when notes is empty. Continue next_cursor with the same filters, order and limit. Compact work caps: 50000 candidates, 128 MiB input, 16 MiB type cache, 12 seconds/300M instructions; overflow fails without partial totals.", notes), ("audit_cards", "Native read-only bulk audit by advanced search, deck scope (descendants default true), note type and template name. AND all rendered_queries (literal or regex), rendered_comparisons and rendered_lengths on HTML-free, whitespace-collapsed NFC/case-folded front/back/answer_only text. back includes FrontSide; answer_only omits its echo. Comparisons are strict with no heuristics; both operands must be nonempty even when negated. Lengths count Unicode scalar values, including zero. Optional checks are ORed, then ANDed with all rendered predicates. Checks: answer_visible_on_front, empty_front, empty_back (excluding FrontSide echo), missing_fields (absent or normalized empty named fields). Default check answer_visible_on_front only when checks are omitted and all three rendered predicate arrays are omitted/empty. answer_field requires that check and explicitly selects the answer; otherwise infer answer-only rendered text with FrontSide echo removed. For explanations, also consider directly referenced answer-side field fragments absent from the question (at least 3 characters); use answer_field for shorter fragments. Uses inert preview expansion per card, no script/media execution or five-preview cap. Reports exact examined/matched/skipped/unreliable counts, reason counts, up to 5 short examples and paged matching_card_ids. Unsupported/visual/dynamic rendering is disclosed as unreliable and excluded; static text cannot determine browser visibility. Media is not played; media-only sides have zero normalized text length for rendered filters but do not match empty_front/empty_back. At most 50000 cards, 128 MiB work, 12 seconds/300M instructions; overflow rejects, never partial totals. Default/max page 5000 IDs; cursor binds revision and frozen time.", audit), ]
 }
 /// HTML-free inert comparison text. Block boundaries are spaces; media filenames,
 /// script/style bodies and audio directives are not visible answers.
@@ -188,10 +188,28 @@ fn rendered_side(value: &Value) -> Result<usize> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum RenderedComparisonOp {
+    Contains,
+    Equals,
+    StartsWith,
+    EndsWith,
+}
+
+#[derive(Clone, Copy)]
+enum RenderedLengthOp {
+    Equal,
+    NotEqual,
+    LessThan,
+    LessOrEqual,
+    GreaterThan,
+    GreaterOrEqual,
+}
+
 struct RenderedFilters {
     queries: Vec<(usize, regex::Regex)>,
-    comparisons: Vec<(usize, String, usize, bool)>,
-    lengths: Vec<(usize, String, usize)>,
+    comparisons: Vec<(usize, RenderedComparisonOp, usize, bool)>,
+    lengths: Vec<(usize, RenderedLengthOp, usize)>,
 }
 
 impl RenderedFilters {
@@ -204,22 +222,30 @@ impl RenderedFilters {
         }
         if let Some(comparisons) = args["rendered_comparisons"].as_array() {
             for comparison in comparisons {
-                let op = comparison["operator"].as_str().ok_or_else(invalid)?;
-                if !["contains", "equals", "starts_with", "ends_with"].contains(&op) {
-                    return Err(invalid());
-                }
+                let op = match comparison["operator"].as_str() {
+                    Some("contains") => RenderedComparisonOp::Contains,
+                    Some("equals") => RenderedComparisonOp::Equals,
+                    Some("starts_with") => RenderedComparisonOp::StartsWith,
+                    Some("ends_with") => RenderedComparisonOp::EndsWith,
+                    _ => return Err(invalid()),
+                };
                 let negate = comparison.get("negate").map(|v| v.as_bool().ok_or_else(invalid)).transpose()?.unwrap_or(false);
-                out.comparisons.push((rendered_side(&comparison["left"])?, op.into(), rendered_side(&comparison["right"])?, negate));
+                out.comparisons.push((rendered_side(&comparison["left"])?, op, rendered_side(&comparison["right"])?, negate));
             }
         }
         if let Some(lengths) = args["rendered_lengths"].as_array() {
             for length in lengths {
-                let op = length["operator"].as_str().ok_or_else(invalid)?;
-                if !["=", "!=", "<", "<=", ">", ">="].contains(&op) {
-                    return Err(invalid());
-                }
+                let op = match length["operator"].as_str() {
+                    Some("=") => RenderedLengthOp::Equal,
+                    Some("!=") => RenderedLengthOp::NotEqual,
+                    Some("<") => RenderedLengthOp::LessThan,
+                    Some("<=") => RenderedLengthOp::LessOrEqual,
+                    Some(">") => RenderedLengthOp::GreaterThan,
+                    Some(">=") => RenderedLengthOp::GreaterOrEqual,
+                    _ => return Err(invalid()),
+                };
                 let value = length["value"].as_u64().filter(|n| *n <= 1_000_000).ok_or_else(invalid)?;
-                out.lengths.push((rendered_side(&length["side"])?, op.into(), usize::try_from(value).map_err(|_| invalid())?));
+                out.lengths.push((rendered_side(&length["side"])?, op, usize::try_from(value).map_err(|_| invalid())?));
             }
         }
         Ok(out)
@@ -231,12 +257,11 @@ impl RenderedFilters {
         }
         if !self.comparisons.iter().all(|(left, op, right, negate)| {
             let (left, right) = (sides[*left], sides[*right]);
-            !left.is_empty() && !right.is_empty() && (*negate != match op.as_str() {
-                "contains" => left.contains(right),
-                "equals" => left == right,
-                "starts_with" => left.starts_with(right),
-                "ends_with" => left.ends_with(right),
-                _ => false,
+            !left.is_empty() && !right.is_empty() && (*negate != match *op {
+                RenderedComparisonOp::Contains => left.contains(right),
+                RenderedComparisonOp::Equals => left == right,
+                RenderedComparisonOp::StartsWith => left.starts_with(right),
+                RenderedComparisonOp::EndsWith => left.ends_with(right),
             })
         }) {
             return false;
@@ -244,14 +269,13 @@ impl RenderedFilters {
         let mut lengths = [None; 3];
         self.lengths.iter().all(|(side, op, value)| {
             let length = *lengths[*side].get_or_insert_with(|| sides[*side].chars().count());
-            match op.as_str() {
-                "=" => length == *value,
-                "!=" => length != *value,
-                "<" => length < *value,
-                "<=" => length <= *value,
-                ">" => length > *value,
-                ">=" => length >= *value,
-                _ => false,
+            match *op {
+                RenderedLengthOp::Equal => length == *value,
+                RenderedLengthOp::NotEqual => length != *value,
+                RenderedLengthOp::LessThan => length < *value,
+                RenderedLengthOp::LessOrEqual => length <= *value,
+                RenderedLengthOp::GreaterThan => length > *value,
+                RenderedLengthOp::GreaterOrEqual => length >= *value,
             }
         })
     }
