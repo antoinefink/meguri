@@ -1489,7 +1489,7 @@ PUBLIC_ARTIFACTS = {
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     # Complete-content PUBLIC review: docs/process/review-log/2026-12/10/backup-storage-20261210.md.
     'server/README.md':
-        '6ce682f2309246db44a7a8e9ce28005aa88a5b6fe5dee613caa92d3b93f280d0',
+        '7db634bb2bd8931e0bb04556c9bcef002f45beddf0891c29f1e7bca93c0d92d3',
     'server/compose.yaml':
         '03737d36cd35810513c04e39a193b707e14228ca997e116ca93557c09e7a0d9b',
     'server/tools/package-context.py':
