@@ -423,3 +423,82 @@ async fn note_upload_reuse_remains_available_until_standalone_store_consumes_it(
     assert_eq!(media_counts(&f),(1,1,1));assert_eq!(f.snapshot(),before);
     assert_eq!(bridge.store_media(a,ids,None).await.unwrap_err().code,"attachment_unavailable");
 }
+
+#[cfg(feature="test-hooks")]
+#[tokio::test]
+async fn attachment_batch_publication_failures_never_advance_the_index() {
+    for (phase,renamed) in [
+        ("media_before_blob_durability",false),
+        ("owned_after_publish_rename",true),
+        ("media_before_attachment_directory_sync",true),
+        ("media_after_attachment_directory_sync",true),
+        ("media_before_metadata_commit",true),
+    ] {
+        let f=Fixture::new(true).await;
+        let a=f.service.mcp_authority(&f.token,Access::Write).await.unwrap();
+        let root=f.service.metadata.owner();let before=f.snapshot();
+        let values=(1..=2).map(|i|Arc::new(attachments::Validated::new(item(i)).unwrap())).collect::<Vec<_>>();
+        let mut prepared=media::prepare_insert(&root,a.account_id(),values.clone(),f.service.temp.clone()).unwrap();
+        let gate=f.service.mcp_publication_barrier(&a).await.unwrap();
+        let _queue=gate.enter_mcp().await;let _held=gate.enter().await;
+        assert!(crate::test_hooks::storage_failure(phase,||media::install_insert(&root,&a,&mut prepared)).is_err(),"{phase}");
+        // A failed batch with consumed stage names cannot succeed on reuse.
+        if renamed {assert!(media::install_insert(&root,&a,&mut prepared).is_err(),"{phase}");}
+        let db=storage::inspect(root.database()).unwrap();
+        for value in values {assert!(media::index::state(&db,a.account_id(),&value.name).unwrap().is_none(),"{phase}");}
+        assert_eq!(media::index::cursor(&db,a.account_id()).unwrap(),0,"{phase}");
+        assert_eq!(f.snapshot(),before);
+        assert!(f.service.temp.used()>0);
+        drop(prepared);
+        assert_eq!(f.service.temp.used(),0);
+        assert!(std::fs::read_dir(root.stores(a.account_id()).unwrap().media).unwrap()
+            .all(|entry|!entry.unwrap().file_name().to_string_lossy().starts_with("stage-")));
+    }
+}
+
+#[cfg(feature="test-hooks")]
+#[tokio::test]
+async fn attachment_install_handles_empty_duplicate_noop_and_mixed_batches() {
+    let f=Fixture::new(true).await;
+    let a=f.service.mcp_authority(&f.token,Access::Write).await.unwrap();
+    let root=f.service.metadata.owner();
+    let mut values=(1..=2).map(|i|Arc::new(attachments::Validated::new(item(i)).unwrap())).collect::<Vec<_>>();
+    values.sort_by(|a,b|a.name.cmp(&b.name));
+    let gate=f.service.mcp_publication_barrier(&a).await.unwrap();
+    let _queue=gate.enter_mcp().await;let _held=gate.enter().await;
+    let mut prepared=media::prepare_insert(&root,a.account_id(),vec![values[0].clone();2],f.service.temp.clone()).unwrap();
+    assert_eq!(prepared.len(),1);
+    media::install_insert(&root,&a,&mut prepared).unwrap();drop(prepared);
+    assert_eq!(media_counts(&f),(1,1,1));
+    let mut noop=media::prepare_insert(&root,a.account_id(),vec![values[0].clone();2],f.service.temp.clone()).unwrap();
+    crate::test_hooks::storage_failure("media_before_attachment_directory_sync",||media::install_insert(&root,&a,&mut noop)).unwrap();
+    crate::test_hooks::storage_failure("media_before_attachment_directory_sync",||media::install_insert(&root,&a,&mut [])).unwrap();
+    assert_eq!(media_counts(&f),(1,1,1));
+    let mut mixed=media::prepare_insert(&root,a.account_id(),values,f.service.temp.clone()).unwrap();
+    media::install_insert(&root,&a,&mut mixed).unwrap();drop(mixed);
+    assert_eq!(media_counts(&f),(2,2,2));
+    assert_eq!(f.service.temp.used(),0);
+}
+
+#[tokio::test]
+async fn attachment_install_rejects_mixed_directory_pins_before_any_rename() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let f=Fixture::new(true).await;
+    let a=f.service.mcp_authority(&f.token,Access::Write).await.unwrap();
+    let root=f.service.metadata.owner();
+    let foreign=tempfile::tempdir().unwrap();
+    fs::set_permissions(foreign.path(),fs::Permissions::from_mode(0o700)).unwrap();
+    let value=|i|Arc::new(attachments::Validated::new(item(i)).unwrap());
+    let mut prepared=media::prepare_insert(&root,a.account_id(),vec![value(1)],f.service.temp.clone()).unwrap();
+    prepared.extend(media::prepare_insert_in(&root,a.account_id(),fs::File::open(foreign.path()).unwrap(),vec![value(2)],f.service.temp.clone()).unwrap());
+    let gate=f.service.mcp_publication_barrier(&a).await.unwrap();
+    let _queue=gate.enter_mcp().await;let _held=gate.enter().await;
+    assert_eq!(media::install_insert(&root,&a,&mut prepared).unwrap_err().code,"media_integrity");
+    for path in [root.stores(a.account_id()).unwrap().media,foreign.path().to_owned()] {
+        assert!(fs::read_dir(path).unwrap().all(|entry|entry.unwrap().file_name().to_string_lossy().starts_with("stage-")));
+    }
+    drop(prepared);
+    assert_eq!(media_counts(&f),(0,0,0));
+    assert_eq!(fs::read_dir(foreign.path()).unwrap().count(),0);
+    assert_eq!(f.service.temp.used(),0);
+}

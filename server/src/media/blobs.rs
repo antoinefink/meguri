@@ -4,7 +4,7 @@
 use crate::{DataRoot, Error, Result, crypto, limits::{TempBudget, TempReservation}, storage::owned as at};
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
-use std::{fs::File, io::{Read, Seek, SeekFrom, Write}, path::PathBuf};
+use std::{fs::File, io::{Read, Seek, SeekFrom, Write}, path::PathBuf, sync::Arc};
 
 pub(crate) fn invalid() -> Error { Error::new("invalid_request") }
 pub(crate) fn integrity() -> Error { Error::new("media_integrity") }
@@ -25,20 +25,27 @@ impl DataRoot {
 
 pub(crate) struct Temporary {
     pub file: File,
-    directory: File,
+    directory: Arc<File>,
     name: Option<String>,
     budget: TempBudget,
     holds: Vec<TempReservation>,
+    sync_cleanup: bool,
 }
 impl Temporary {
     pub fn create(root: &DataRoot, id: &str, budget: TempBudget) -> Result<Self> {
         Self::create_in(root.media_directory(id)?, budget)
     }
     pub(crate) fn create_in(directory: File, budget: TempBudget) -> Result<Self> {
+        Self::create_shared(Arc::new(directory), budget, true)
+    }
+    pub(crate) fn create_attachment(directory: Arc<File>, budget: TempBudget) -> Result<Self> {
+        Self::create_shared(directory, budget, false)
+    }
+    fn create_shared(directory: Arc<File>, budget: TempBudget, sync_cleanup: bool) -> Result<Self> {
         let metadata = budget.reserve(4096)?;
         let name = format!("stage-{}", crypto::random_token()?);
         let file = at::open(&directory, &name, false, true)?;
-        Ok(Self { file, directory, name:Some(name), budget, holds:vec![metadata] })
+        Ok(Self { file, directory, name:Some(name), budget, holds:vec![metadata], sync_cleanup })
     }
     pub fn rewind(&mut self) -> Result<()> { self.file.seek(SeekFrom::Start(0))?; Ok(()) }
     pub fn publish(mut self) -> Result<String> {
@@ -47,10 +54,10 @@ impl Temporary {
         self.publish_name()
     }
     /// Attachment staging finishes file durability outside publication scopes.
-    /// The wrapper prevents subsequent writes before the guarded rename.
-    pub(crate) fn into_synced(self) -> Result<SyncedTemporary> {
+    /// Close the file while retaining its name, pinned directory and budget.
+    pub(crate) fn into_synced(mut self) -> Result<SyncedTemporary> {
         self.file.sync_all()?;
-        Ok(SyncedTemporary(self))
+        Ok(SyncedTemporary { directory:self.directory.clone(), name:self.name.take(), _holds:std::mem::take(&mut self.holds) })
     }
     fn publish_name(&mut self) -> Result<String> {
         let blob = format!("blob-{}", crypto::random_token()?);
@@ -61,11 +68,56 @@ impl Temporary {
         Ok(blob)
     }
 }
-pub(crate) struct SyncedTemporary(Temporary);
+pub(crate) struct SyncedTemporary {
+    directory: Arc<File>,
+    name: Option<String>,
+    _holds: Vec<TempReservation>,
+}
 impl SyncedTemporary {
-    pub(crate) fn publish(mut self) -> Result<String> {
+    pub(crate) fn rename(&mut self) -> Result<String> {
         crate::accounts::phase("media_before_blob_durability")?;
-        self.0.publish_name()
+        let blob = format!("blob-{}", crypto::random_token()?);
+        // A post-rename fault leaves an unindexed blob for startup recovery.
+        let stage = self.name.take().ok_or_else(integrity)?;
+        at::rename_noreplace(&self.directory, &stage, &blob)?;
+        Ok(blob)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn attachment_batch_closes_files_but_keeps_one_directory_and_budget_until_drop() {
+    use std::{fs, num::NonZeroU64, os::{fd::AsRawFd, unix::fs::PermissionsExt}};
+    let temp = tempfile::tempdir().unwrap();
+    fs::set_permissions(temp.path(),fs::Permissions::from_mode(0o700)).unwrap();
+    let directory = Arc::new(File::open(temp.path()).unwrap());
+    let budget = TempBudget::new(NonZeroU64::new(100 * 4097).unwrap());
+    let mut batch = Vec::new();
+    for _ in 0..100 {
+        let mut stage = Temporary::create_attachment(directory.clone(),budget.clone()).unwrap();
+        stage.write_all(b"x").unwrap();
+        // Independent opens conflict with this lock until the writable file is
+        // closed. This avoids counting process-wide fds in concurrent tests.
+        // SAFETY: live file descriptor and valid flock flags.
+        assert_eq!(unsafe { libc::flock(stage.file.as_raw_fd(),libc::LOCK_EX | libc::LOCK_NB) },0);
+        let stage = stage.into_synced().unwrap();
+        assert!(Arc::ptr_eq(&stage.directory,&directory));
+        let reopened = at::open(&directory,stage.name.as_ref().unwrap(),false,false).unwrap();
+        // SAFETY: live independent descriptor and valid flock flags.
+        assert_eq!(unsafe { libc::flock(reopened.as_raw_fd(),libc::LOCK_EX | libc::LOCK_NB) },0);
+        batch.push(stage);
+    }
+    assert_eq!(Arc::strong_count(&directory),101);
+    assert_eq!(budget.used(),100 * 4097);
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(),100);
+    drop(batch);
+    assert_eq!(Arc::strong_count(&directory),1);
+    assert_eq!(budget.used(),0);
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(),0);
+}
+impl Drop for SyncedTemporary {
+    fn drop(&mut self) {
+        if let Some(name) = self.name.take() { let _ = at::unlink_unsynced(&self.directory, &name); }
     }
 }
 impl Write for Temporary {
@@ -83,7 +135,10 @@ impl Seek for Temporary {
 }
 impl Drop for Temporary {
     fn drop(&mut self) {
-        if let Some(name) = self.name.take() { let _ = at::unlink(&self.directory, &name); }
+        if let Some(name) = self.name.take() {
+            if self.sync_cleanup { let _ = at::unlink(&self.directory, &name); }
+            else { let _ = at::unlink_unsynced(&self.directory, &name); }
+        }
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,7 +201,9 @@ fn pinned_staging_never_resolves_a_recreated_media_directory() {
         else {
             let mut staged = staged.unwrap();
             staged.write_all(b"generated old epoch bytes").unwrap();
-            let blob = staged.into_synced().unwrap().publish().unwrap();
+            let mut staged = staged.into_synced().unwrap();
+            let blob = staged.rename().unwrap();
+            staged.directory.sync_all().unwrap();
             assert_eq!(fs::read(retired.join(blob)).unwrap(),b"generated old epoch bytes");
         }
         assert_eq!(fs::read_dir(&current).unwrap().count(),0);

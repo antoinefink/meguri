@@ -226,16 +226,31 @@ pub(super) fn read(parent: &File, name: &str) -> Result<Vec<u8>> {
     Ok(result)
 }
 pub(crate) fn unlink(parent: &File, name: &str) -> Result<()> {
+    unlink_unsynced(parent, name)?;
+    parent.sync_all()?;
+    Ok(())
+}
+/// Best-effort stage cleanup; exclusive startup recovery removes stale stages.
+pub(crate) fn unlink_unsynced(parent: &File, name: &str) -> Result<()> {
     let name = CString::new(name).map_err(|_| unavailable())?;
     // SAFETY: live descriptor and single component; unlink never follows links.
     if unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), 0) } != 0 {
         return Err(std::io::Error::last_os_error().into());
     }
-    parent.sync_all()?;
     Ok(())
 }
 /// Atomic no-replace publication. Both directories remain held throughout.
 pub(super) fn publish_between(from: &File, stage: &str, to: &File, final_name: &str) -> Result<()> {
+    rename_between(from, stage, to, final_name)?;
+    to.sync_all()?;
+    from.sync_all()?;
+    Ok(())
+}
+/// The attachment batch caller syncs this directory after every rename succeeds.
+pub(crate) fn rename_noreplace(parent: &File, stage: &str, final_name: &str) -> Result<()> {
+    rename_between(parent, stage, parent, final_name)
+}
+fn rename_between(from: &File, stage: &str, to: &File, final_name: &str) -> Result<()> {
     let a = CString::new(stage).map_err(|_| unavailable())?;
     let b = CString::new(final_name).map_err(|_| unavailable())?;
     // SAFETY: live descriptors and NUL-terminated single components.
@@ -264,8 +279,6 @@ pub(super) fn publish_between(from: &File, stage: &str, to: &File, final_name: &
         return Err(std::io::Error::last_os_error().into());
     }
     crate::accounts::phase("owned_after_publish_rename")?;
-    to.sync_all()?;
-    from.sync_all()?;
     Ok(())
 }
 pub(crate) fn publish(parent: &File, stage: &str, final_name: &str) -> Result<()> {
@@ -296,6 +309,17 @@ mod tests {
     use super::*;
     use crate::storage::{DataRoot, deletion};
     use std::{fs, os::unix::ffi::OsStrExt, path::Path};
+
+    #[test]
+    fn attachment_rename_never_replaces_an_existing_blob() {
+        let temp = tempfile::tempdir().unwrap();
+        let directory = File::open(temp.path()).unwrap();
+        write_new(&directory,"stage",b"new bytes").unwrap();
+        write_new(&directory,"blob",b"existing bytes").unwrap();
+        assert!(rename_noreplace(&directory,"stage","blob").is_err());
+        assert_eq!(read(&directory,"stage").unwrap(),b"new bytes");
+        assert_eq!(read(&directory,"blob").unwrap(),b"existing bytes");
+    }
 
     #[test]
     fn missing_descendant_is_gone_but_root_removal_stays_strict() {
