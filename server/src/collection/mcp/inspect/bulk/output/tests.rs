@@ -170,7 +170,7 @@ fn card_tables_preserve_every_compact_column_numeric_sort_siblings_and_reserved_
             "numeric_sort_field":"Back","descending":descending,"limit":1000});
         let first = f.run("search_cards", args.clone()).unwrap();
         let columns = first["columns"].as_array().unwrap();
-        assert_eq!(columns[0], "card_id"); assert_eq!(&columns[columns.len()-4..],
+        assert_eq!(columns[0], "card_id"); assert_eq!(columns[19], "retrievability"); assert_eq!(columns[20], "template_ordinal"); assert_eq!(&columns[columns.len()-4..],
             &[json!("fields.card_id"),json!("fields.Missing"),json!("fields.Back"),json!("fields.Front")]);
         let unique = columns.iter().map(|v|v.as_str().unwrap()).collect::<std::collections::BTreeSet<_>>();
         assert_eq!(unique.len(), columns.len()); assert_eq!(first["matching_count"], 1300); assert_eq!(first["row_count"], 1000);
@@ -231,7 +231,7 @@ fn oversized_records_fail_and_table_column_headers_are_in_the_byte_budget() {
     f.fields(1, "small", "");
     let page = f.run("search_cards", json!({"output":"table","fields":names,"limit":1000})).unwrap();
     assert_eq!(page["row_count"], 6); assert!(Backend::result_json(&page).unwrap().len() <= MAX_RESULT_BYTES);
-    for row in page["rows"].as_array().unwrap() { assert!(row.as_array().unwrap().iter().skip(20).all(Value::is_null)); }
+    for row in page["rows"].as_array().unwrap() { assert!(row.as_array().unwrap().iter().skip(21).all(Value::is_null)); }
 }
 
 #[test]
@@ -313,9 +313,18 @@ fn tables_page_by_escaped_bytes_including_large_column_names() {
             assert_eq!(page["matching_count"], count);
             let rows = page["rows"].as_array().unwrap(); assert!(!rows.is_empty()); assert!(rows.len() < 24);
             assert!(Backend::result_json(&page).unwrap().len() <= MAX_RESULT_BYTES);
+            let offset = if tool == "search_notes" {
+                assert_eq!(page["columns"][0], "note_id"); assert_eq!(page["columns"][1], "note_type_id");
+                2
+            } else {
+                assert_eq!(page["columns"][20], "template_ordinal");
+                21
+            };
+            assert_eq!(page["columns"].as_array().unwrap().len(), offset+width);
+            assert_eq!(page["columns"][offset], "fields.Front");
             for row in rows {
                 ids.push(row[0].as_str().unwrap().parse::<i64>().unwrap());
-                let offset = if tool == "search_notes" { 2 } else { 20 };
+                if tool == "search_cards" { assert_eq!(row[20], 0); }
                 assert_eq!(row[offset], text); assert!(row[offset+1].is_null());
             }
             pages += 1;
@@ -389,7 +398,7 @@ fn card_table_without_projected_fields_covers_exactly_all_compact_metadata() {
     let page = f.run("search_cards", json!({"output":"table"})).unwrap();
     let objects = f.run("search_cards", json!({"search":""})).unwrap();
     let columns = page["columns"].as_array().unwrap();
-    assert_eq!(columns.len(), 20);
+    assert_eq!(columns.len(), 21);
     assert_eq!(page["rows"].as_array().unwrap().len(), 2);
     for (row, card) in page["rows"].as_array().unwrap().iter().zip(objects["cards"].as_array().unwrap()) {
         let metadata = card.as_object().unwrap().keys().filter(|key| key.as_str() != "fields").map(String::as_str).collect::<std::collections::BTreeSet<_>>();
@@ -398,6 +407,26 @@ fn card_table_without_projected_fields_covers_exactly_all_compact_metadata() {
         for (column, value) in columns.iter().zip(row.as_array().unwrap()) { assert_eq!(value, &card[column.as_str().unwrap()]); }
         assert_eq!(card["fields"], json!({}));
     }
+}
+
+#[test]
+fn template_ordinals_agree_with_simple_reads_and_precede_literal_projected_fields() {
+    let f = Fixture::new(1);
+    f.c.execute_batch("INSERT INTO templates SELECT ntid,1,'Flag',mtime_secs,usn,config FROM templates WHERE ord=0;
+        UPDATE cards SET ord=1 WHERE id=100001;
+        UPDATE fields SET name='template_ordinal' WHERE ord=2;").unwrap();
+    let simple = f.run("search_cards", json!({"template_ordinal":1})).unwrap();
+    let compact = f.run("search_cards", json!({"search":"card:Flag"})).unwrap();
+    assert_eq!(simple["cards"][0]["card_id"], "100001");
+    assert_eq!(compact["matching_count"], 1);
+    assert_eq!(compact["cards"][0]["template_ordinal"], simple["cards"][0]["template_ordinal"]);
+    assert_eq!(compact["cards"][0]["template_ordinal"], 1);
+    let args = json!({"output":"table","fields":["template_ordinal","Front"]});
+    let table = f.run("search_cards", args).unwrap();
+    assert_eq!(&table["columns"].as_array().unwrap()[19..],
+        &[json!("retrievability"),json!("template_ordinal"),json!("fields.template_ordinal"),json!("fields.Front")]);
+    assert_eq!(table["rows"][0][20], 0); assert_eq!(table["rows"][1][20], 1);
+    for row in table["rows"].as_array().unwrap() { assert_eq!(row[21], "field identity"); assert_eq!(row[22], "<b>Front 1</b>"); }
 }
 
 #[test]

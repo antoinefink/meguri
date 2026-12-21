@@ -160,3 +160,78 @@ fn targeted_expiry_refuses_apply_and_flag_undo_preserves_unrelated_rows() {
     assert_eq!(f.c.query_row("SELECT flags FROM cards WHERE id=1",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     assert_eq!(f.c.query_row("SELECT flds,data FROM notes WHERE id=999",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).unwrap(),("unrelated".into(),"opaque".into()));
 }
+
+mod template_selection {
+    use super::*;
+
+    fn untouched(c:&Connection)->Vec<Vec<rusqlite::types::Value>> {
+        let mut q=c.prepare("SELECT * FROM cards WHERE ord!=1 OR nid>250 ORDER BY id").unwrap();
+        let columns=q.column_count();
+        q.query_map([],|r|(0..columns).map(|i|r.get(i)).collect()).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    #[test]
+    fn generated_250_tagged_exercise_cards_suspend_through_targeted_preview_and_apply_without_siblings() {
+        let mut f=Fixture::new(253);
+        f.c.execute_batch("INSERT INTO templates SELECT ntid,1,'Exercise',mtime_secs,usn,config FROM templates WHERE ord=0;
+            INSERT INTO templates SELECT ntid,2,'Exercises',mtime_secs,usn,config FROM templates WHERE ord=0;
+            UPDATE notes SET tags=' generated::exercise::selected ' WHERE id<=250;
+            INSERT INTO cards SELECT id+10000,nid,did,1,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data FROM cards;
+            INSERT INTO cards SELECT id+20000,nid,did,2,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data FROM cards WHERE id<=250;
+            UPDATE cards SET did=2,odid=1,odue=due,due=-100000 WHERE (ord=1 AND nid%3=0) OR (ord=0 AND nid%5=0);").unwrap();
+        let mut filtered=meguri_model::proto::deck::FilteredDeck::default();filtered.reschedule=true;
+        f.c.execute("UPDATE decks SET kind=?1 WHERE id=2",[ProtoBlob::new(DeckKindMessage::new(DeckKind::Filtered(filtered))).to_bytes().into_owned()]).unwrap();
+        let args=json!({"search":{"search":"tag:generated::exercise::selected card:Exercise"},"state":"suspend"});
+        let expected=(10001..=10250).collect::<Vec<i64>>();
+        let selected=super::super::super::card_search::selection(&f.c,&args["search"],Fixed.now_millis().unwrap()/1000).unwrap();
+        assert_eq!(selected,expected);
+        let before=untouched(&f.c);
+        let plan=f.preview("set_card_state",args);
+        assert_eq!(plan.result["selected_cards"],250);assert_eq!(plan.result["selected_targets"],250);
+        assert_eq!(plan.result["selection_digest"],tokens::shape(&expected).unwrap());
+        let changed=plan.changes.iter().filter(|ch|ch.layout.table=="cards").map(|ch|match ch.key.first() {
+            Some(images::Atom::Integer(id))=>*id,_=>panic!("integer card key"),
+        }).collect::<BTreeSet<_>>();
+        assert_eq!(changed,expected.iter().copied().collect());
+        assert_eq!(f.c.query_row("SELECT count(*) FROM cards WHERE queue=-1",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        targeted::check_plan(&f.c,&plan).unwrap();
+        let j=journal::Journal::open(&f.dir.path().join("template-journal.sqlite")).unwrap();let id=j.insert_plan(&plan).unwrap();
+        let receipt=f.b.apply_management(&f.path,&f.a,&j,&f.binding(),&id,"generated-250-template-suspend").unwrap();
+        assert_eq!(receipt["effects"],plan.result);
+        assert_eq!(f.b.apply_management(&f.path,&f.a,&j,&f.binding(),&id,"generated-250-template-suspend").unwrap(),receipt);
+        let suspended=f.c.prepare("SELECT id FROM cards WHERE queue=-1 ORDER BY id").unwrap()
+            .query_map([],|r|r.get::<_,i64>(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert_eq!(suspended,expected);assert_eq!(untouched(&f.c),before);
+    }
+
+    #[test]
+    fn template_ordinal_swap_with_equal_count_rejects_apply_before_effects() {
+        let mut f=Fixture::new(1);
+        f.c.execute_batch("UPDATE notes SET tags=' generated::exercise::selected ';
+            INSERT INTO templates SELECT ntid,1,'Exercise',mtime_secs,usn,config FROM templates WHERE ord=0;
+            INSERT INTO cards SELECT 2,nid,did,1,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data FROM cards;").unwrap();
+        let plan=f.preview("set_card_state",json!({"search":{"search":"tag:generated::exercise::selected card:Exercise"},"state":"suspend"}));
+        assert_eq!(plan.result["selected_cards"],1);
+        f.c.execute_batch("UPDATE cards SET ord=CASE ord WHEN 0 THEN 1 ELSE 0 END;").unwrap();
+        assert_eq!(targeted::check_plan(&f.c,&plan).unwrap_err().code,"conflict");
+        let j=journal::Journal::open(&f.dir.path().join("template-journal.sqlite")).unwrap();let id=j.insert_plan(&plan).unwrap();
+        assert_eq!(f.b.apply_management(&f.path,&f.a,&j,&f.binding(),&id,"generated-template-swap").unwrap_err().code,"conflict");
+        assert_eq!(f.c.query_row("SELECT count(*) FROM cards WHERE queue=-1",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
+
+    #[test]
+    fn template_search_does_not_expand_filtered_deck_persistence_contract() {
+        for search in ["card:Exercise","card:1",r#""card:Exercise""#,"-card:Exercise","(cid:1 OR card:Exercise)"] {
+            let mut f=Fixture::new(1);
+            let args=json!({"mode":"create","name":"Generated Filtered","search":search,"order":2});
+            let path=f.dir.path().join("filtered-template.anki2");
+            std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&path).unwrap();
+            let dependencies=targeted::stage(&mut f.c,&path,"manage_filtered_deck",&args,Fixed.now_millis().unwrap()).unwrap();
+            let mut c=crate::collection::schema::open_mcp(&path,true).unwrap();
+            let error=targeted::prepare(&f.b,&mut c,f.binding(),"manage_filtered_deck".into(),args,dependencies,&Fixed).err().unwrap();
+            assert_eq!(error.code,"invalid_input","{search}");
+            assert_eq!(f.c.query_row("SELECT count(*) FROM decks",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+            assert_eq!(f.c.query_row("SELECT queue FROM cards",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        }
+    }
+}
