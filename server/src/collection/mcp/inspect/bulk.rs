@@ -115,7 +115,7 @@ pub(crate) fn note_schema() -> Value {
         "type": "string", "enum": ["table", "csv", "jsonl"],
         "description": "Omit for existing note objects. table returns columns (note_id, note_type_id, then fields.<name> for requested fields) and positional rows; missing fields are null. csv/jsonl require explicit fields and return projected file text in data, row_count and format, with exact matching_count, collection_revision and next_cursor. CSV has a formula-safe header on the first page only; concatenate data across pages for the complete file. Continue with identical filters, fields, include_html, output and limit."
     });
-    notes["properties"]["search"]["description"] = json!("Native card search expression; matching siblings produce one note. ANDed with all other filters; fields only controls projection.");
+    notes["properties"]["search"]["description"] = json!("Native card search expression, including card:Flag, card:\"Front Name\" (exact case-insensitive template names) and card:1 (one-based stored ordinal, including cloze; zero invalid); matching siblings produce one note. ANDed with all other filters; fields only controls projection.");
     notes["properties"]["field_regex"]["description"] = json!("AND named-field regexes on HTML-free, collapsed NFC/case-folded text. Missing or empty values do not match.");
     notes["properties"]["field_comparisons"]["description"] = json!("AND left contains/equals right on normalized text; missing or empty operands do not match.");
     notes["properties"]["limit"] = json!({
@@ -130,7 +130,7 @@ pub(crate) fn note_schema() -> Value {
 pub(crate) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
     let notes = note_schema();
     let audit = audit_schema::schema();
-    vec![("search_notes", "Search distinct notes. note_id alone returns the full note with edit revision. query is a literal case-insensitive substring in stored fields; tag is exact. added_since/before and edited_since/before are RFC 3339 bounds (since inclusive, before exclusive); order oldest_first/newest_first preserves browse order. Native search accepts expressions (AND/OR, negation, deck:, tag:, note:, nid:, cid:, is:, prop: and named field wildcards), numeric_fields, deck_id (descendants default true in compact searches), note_type_id, template_name, exclusive note_id_after/before, named field_regex and field_comparisons (left contains/equals right). All supplied filters are ANDed; fields only selects output columns and does not limit filtering. Field regex/comparison predicates compare HTML-free, collapsed NFC/case-folded text; missing/empty operands do not match. Any projection/expression/field predicate or limit above 50 selects compact identities and requested fields only; omitted/empty fields returns identities only. Projected text preserves case, strips markup and collapses whitespace; include_html returns stored HTML. Compact pages default/max 5000, exact matching_count, revision-bound next_cursor; continue with identical arguments. Simple pages default 20/max 50, full fields/tags/revisions and added_at/edited_at when representable. Simple filters are optional and ANDed; use RFC 3339 such as 2026-12-14T00:00:00+01:00, compute yesterday in the user's own time zone; since is inclusive and before exclusive. When scan_incomplete is true, more matches may remain even when notes is empty. Continue next_cursor with the same filters, order and limit. Compact work caps: 50000 candidates, 128 MiB working set (per-row input/expansion plus retained caches; cumulative input may exceed it), 16 MiB type cache, 60 seconds/300M instructions; overflow fails without partial totals.", notes), ("audit_cards", audit_schema::DESCRIPTION, audit), ]
+    vec![("search_notes", "Search distinct notes. note_id alone returns the full note with edit revision. query is a literal case-insensitive substring in stored fields; tag is exact. added_since/before and edited_since/before are RFC 3339 bounds (since inclusive, before exclusive); order oldest_first/newest_first preserves browse order. Native search accepts expressions (AND/OR, negation, deck:, tag:, note:, card: (exact case-insensitive template name or one-based stored ordinal, including cloze; zero invalid), nid:, cid:, is:, prop: and named field wildcards), numeric_fields, deck_id (descendants default true in compact searches), note_type_id, template_name, exclusive note_id_after/before, named field_regex and field_comparisons (left contains/equals right). All supplied filters are ANDed; fields only selects output columns and does not limit filtering. Field regex/comparison predicates compare HTML-free, collapsed NFC/case-folded text; missing/empty operands do not match. Any projection/expression/field predicate or limit above 50 selects compact identities and requested fields only; omitted/empty fields returns identities only. Projected text preserves case, strips markup and collapses whitespace; include_html returns stored HTML. Compact pages default/max 5000, exact matching_count, revision-bound next_cursor; continue with identical arguments. Simple pages default 20/max 50, full fields/tags/revisions and added_at/edited_at when representable. Simple filters are optional and ANDed; use RFC 3339 such as 2026-12-14T00:00:00+01:00, compute yesterday in the user's own time zone; since is inclusive and before exclusive. When scan_incomplete is true, more matches may remain even when notes is empty. Continue next_cursor with the same filters, order and limit. Compact work caps: 50000 candidates, 128 MiB working set (per-row input/expansion plus retained caches; cumulative input may exceed it), 16 MiB type cache, 60 seconds/300M instructions; overflow fails without partial totals.", notes), ("audit_cards", audit_schema::DESCRIPTION, audit), ]
 }
 /// HTML-free inert comparison text. Block boundaries are spaces; media filenames,
 /// script/style bodies and audio directives are not visible answers.
@@ -295,7 +295,7 @@ pub(in crate::collection::mcp) fn predicate(c: &Connection, args: &Value, timing
     if search.get("search").is_none() {
         search["search"] = json!("");
     }
-    let mut p = super::super::card_search::compile(c, &search, timing)?;
+    let mut p = super::super::card_search::compile_search(c, &search, timing)?;
     for (key, col, op) in [("note_id_after", "n.id", ">"), ("note_id_before", "n.id", "<")] {
         if let Some(s) = args[key].as_str() {
             let b = p.bind(input::id(s)?);
@@ -316,21 +316,8 @@ pub(in crate::collection::mcp) fn predicate(c: &Connection, args: &Value, timing
         p.and(format!("(c.did IN ({scope}) OR (c.odid!=0 AND c.odid IN ({scope})))"));
     }
     if let Some(name) = args["template_name"].as_str() {
-        // Decode just the bounded kind using the same model codec as read::notetype.
-        c.create_scalar_function("mg_bulk_cloze", 1, rusqlite::functions::FunctionFlags::SQLITE_UTF8 | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC | rusqlite::functions::FunctionFlags::SQLITE_DIRECTONLY, |ctx| {
-            let bytes = match ctx.get_raw(0) {
-                rusqlite::types::ValueRef::Blob(bytes) => bytes, _ => return Err(rusqlite::Error::InvalidQuery)
-            };
-            if bytes.len() > MAX_OBJECT_BYTES {
-                return Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_TOOBIG), None));
-            }
-            super::super::card_search::charge_input(bytes.len()).map_err(|_| rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_TOOBIG), None))?;
-            let config = meguri_model::proto::ProtoBlob::<meguri_model::proto::notetype::NotetypeConfig>::decode(bytes).map_err(|_| rusqlite::Error::InvalidQuery)?;
-            Ok(config.kind == 1)
-        }).map_err(sql_error)?;
-        let b = p.bind(name.to_owned());
-        let config=super::super::card_search::bounded_column("nt.config");
-        p.and(format!("c.id IS NOT NULL AND EXISTS(SELECT 1 FROM templates t JOIN notetypes nt ON nt.id=t.ntid WHERE t.ntid=n.mid AND t.name={b} COLLATE unicase AND (t.ord=c.ord OR (t.ord=0 AND mg_bulk_cloze({config}))))"));
+        let expression = super::super::card_search::template_name(&mut p, name);
+        p.and(expression);
     }
     for (since, before, column, millis) in [("added_since", "added_before", "n.id", true), ("edited_since", "edited_before", "n.mod", false)] {
         let (lo, hi) = crate::mcp_dates::bounds(args[since].as_str(), args[before].as_str(), millis).ok_or_else(invalid)?;

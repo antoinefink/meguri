@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
+mod templates;
 use meguri_model::proto::{ProtoBlob,notetype::{NotetypeConfig,FieldConfig,TemplateConfig},deck::{DeckCommon,DeckKindMessage,DeckKind,NormalDeck}};
 fn fixture(count:i64)->Connection {
     let c=Connection::open_in_memory().unwrap();

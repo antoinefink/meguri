@@ -3,6 +3,7 @@
 //! dispatcher. No private collection, hosted endpoint or oracle is involved.
 mod startup;
 mod collection_scale;
+mod delete_notes;
 use super::*;
 use crate::collection::mcp::management::{self as mg,journal::{Binding,Journal}};
 use crate::mcp_transport::{self as transport,Backend as _,ToolCall,ToolOutput,DispatchFailure,ToolFailure};
@@ -913,16 +914,21 @@ async fn real_registry_keeps_strict_types_limits_duplicates_and_destructive_gate
 }
 
 impl Fixture {
-    async fn deletion_preview(&self)->Value {
+    fn seed_deletion_type(&self) {
         use meguri_model::proto::{ProtoBlob,notetype::{NotetypeConfig,FieldConfig,TemplateConfig}};
         let c=crate::collection::schema::open(&self.path,true).unwrap();
         c.execute("INSERT OR IGNORE INTO notetypes VALUES(10,'Generated safety type',0,0,?1)",[ProtoBlob::new(NotetypeConfig::default()).to_bytes().into_owned()]).unwrap();
         c.execute("INSERT OR IGNORE INTO fields VALUES(10,0,'Generated',?1)",[ProtoBlob::new(FieldConfig::default()).to_bytes().into_owned()]).unwrap();
         let mut template=TemplateConfig::default();template.q_format="{{Generated}}".into();template.a_format="{{Generated}}".into();
         c.execute("INSERT OR IGNORE INTO templates VALUES(10,0,'Generated',0,0,?1)",[ProtoBlob::new(template).to_bytes().into_owned()]).unwrap();drop(c);
+    }
+    async fn deletion_preview(&self)->Value {
+        self.seed_deletion_type();
+        let before=self.state();
         let a=self.service.mcp_authority(&self.token,false).await.unwrap();
         let note=McpService::new(self.service.clone()).search_notes(a,serde_json::from_value(json!({"note_id":"1"})).unwrap()).await.unwrap().notes.remove(0);
-        self.call("preview_changes",json!({"action":"delete_notes","arguments":{"notes":[{"note_id":"1","revision":note.revision,"card_ids":["1"]}]}})).await.ok().unwrap()
+        let preview=self.call("preview_changes",json!({"action":"delete_notes","arguments":{"notes":[{"note_id":"1","revision":note.revision,"card_ids":["1"]}]}})).await.ok().unwrap();
+        assert_eq!(self.state(),before,"deletion preview must preserve the seeded collection");preview
     }
     async fn safety_path(&self)->(PathBuf,String) {
         let a=self.service.mcp_authority(&self.token,false).await.unwrap();
@@ -1026,4 +1032,100 @@ async fn destructive_apply_refuses_media_baseline_change_without_deleting_notes(
     assert!(matches!(f.call("apply_changes",json!({"plan_id":preview["plan_id"],"request_id":"generated-media-conflict"})).await,Err(DispatchFailure::Tool(ToolFailure::Conflict))));
     let c=crate::collection::schema::open(&f.path,false).unwrap();assert_eq!(c.query_row("SELECT count(*) FROM notes",[],|r|r.get::<_,i64>(0)).unwrap(),1);
 
+}
+
+#[tokio::test]
+async fn destructive_dispatch_preserves_large_media_manifest_through_preview_apply_and_replay() {
+    use std::io::Read;
+    use sha2::Digest;
+    const TOMBSTONES:i32=36_500;
+    let f=Fixture::new(true).await;
+    let original=b"generated large-library media";
+    f.safety_media(original).await;
+    let (safety_path,account)=f.safety_path().await;let root=f.service.metadata.owner();
+    {
+        let mut metadata=crate::storage::open(root.database(),false).unwrap();
+        let tx=metadata.transaction().unwrap();let baseline=crate::media::index::cursor(&tx,&account).unwrap();
+        {
+            let mut insert=tx.prepare("INSERT INTO media_names(account_id,name,usn,blob) VALUES(?1,?2,?3,NULL)").unwrap();
+            for index in 1..=TOMBSTONES {
+                insert.execute(rusqlite::params![account,format!("generated-archived-study-audio-{index:05}.mp3"),baseline+index]).unwrap();
+            }
+        }
+        tx.execute("UPDATE accounts SET media_usn=?2 WHERE id=?1",rusqlite::params![account,baseline+TOMBSTONES]).unwrap();
+        tx.commit().unwrap();
+    }
+    let media_state=|| {
+        let metadata=crate::storage::open(root.database(),false).unwrap();
+        let mut query=metadata.prepare("SELECT name,usn,blob FROM media_names WHERE account_id=?1 ORDER BY name").unwrap();
+        let rows=query.query_map([&account],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i32>(1)?,r.get::<_,Option<String>>(2)?))).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        (crate::media::index::cursor(&metadata,&account).unwrap(),rows)
+    };
+    let media_bytes=|| {
+        let metadata=crate::storage::open(root.database(),false).unwrap();
+        let media=crate::storage::backups::media(&metadata,&account,None).unwrap();assert_eq!(media.len(),1);
+        let mut bytes=Vec::new();root.media_blob(&account,&media["generated.bin"].blob).unwrap().read_to_end(&mut bytes).unwrap();bytes
+    };
+    f.seed_deletion_type();
+    let before=f.state();let before_media=media_state();
+    assert_eq!(before_media.0,TOMBSTONES+1);assert_eq!(before_media.1.len(),TOMBSTONES as usize+1);
+    assert!(before_media.1.len()>1024);
+    assert!(before_media.1.iter().map(|(name,_,_)|name.len()).sum::<usize>()>1024*1024);
+    assert_eq!(media_bytes(),original);
+    let preview=f.deletion_preview().await;
+    assert_eq!(preview["status"],"preview");assert_eq!(preview["apply_allowed"],true);
+    assert_eq!(preview["backup_required"],true);assert_eq!(preview["backup_retained"],true);
+    assert_eq!(f.state(),before);assert_eq!(media_state(),before_media);assert_eq!(media_bytes(),original);
+    let point=preview["recovery"]["point_id"].as_str().unwrap();
+    let retained=|| {
+        let safety=rusqlite::Connection::open(&safety_path).unwrap();
+        assert_eq!(safety.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0)).unwrap(),2);
+        assert_eq!(safety.query_row("SELECT point FROM referenced_points WHERE point=?1",[point],|r|r.get::<_,String>(0)).unwrap(),point);
+        assert_eq!(safety.query_row("SELECT count(*) FROM media WHERE point=?1",[point],|r|r.get::<_,i64>(0)).unwrap(),0);
+        safety.query_row("SELECT manifest,collection,digest,size FROM points WHERE id=?1",[point],|r|Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,Vec<u8>>(1)?,r.get::<_,Vec<u8>>(2)?,r.get::<_,i64>(3)?))).unwrap()
+    };
+    let immutable=retained();
+    {
+        let (encoded,collection,digest,size)=&immutable;
+        assert_eq!(*digest,sha2::Sha256::digest(encoded).to_vec());
+        assert_eq!(*size,i64::try_from(encoded.len()+collection.len()).unwrap());
+        assert!(encoded.len()>1024*1024);
+        let manifest:Value=serde_json::from_slice(encoded).unwrap();let media=manifest["media"].as_array().unwrap();
+        assert_eq!(manifest["referenced"],true);assert_eq!(manifest["account"],account);
+        assert_eq!(manifest["collection_digest"],json!(sha2::Sha256::digest(collection).to_vec()));
+        assert_eq!(media.len(),before_media.1.len());assert_eq!(manifest["state"]["media_usn"],before_media.0);
+        for (entry,(name,usn,blob)) in media.iter().zip(&before_media.1) {
+            assert_eq!(entry["name"],name.as_str());assert_eq!(entry["usn"],*usn);assert_eq!(entry["blob"],json!(blob));
+            if blob.is_some() {
+                assert_eq!(name,"generated.bin");assert_eq!(entry["size"],original.len());
+                assert_eq!(entry["sha1"],crate::media::blobs::hex(&sha1::Sha1::digest(original)));
+                assert_eq!(entry["sha256"],json!(sha2::Sha256::digest(original).to_vec()));
+            } else {
+                assert_eq!(entry["size"],0);assert_eq!(entry["sha1"],"");assert_eq!(entry["sha256"],json!([]));
+            }
+        }
+        use std::{io::Write,os::unix::fs::OpenOptionsExt};
+        let backup_path=f._dir.path().join("generated-large-library-backup.sqlite");
+        let mut backup_file=std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&backup_path).unwrap();
+        backup_file.write_all(collection).unwrap();
+        let backup=crate::collection::schema::open(&backup_path,false).unwrap();
+        assert_eq!(mcp::tokens::shape(&mg::images::capture(&backup).unwrap()).unwrap(),before);
+    }
+    assert_eq!(f.service.temp.used(),0);
+    let args=json!({"plan_id":preview["plan_id"],"request_id":"generated-large-media-delete"});
+    let receipt=f.call("apply_changes",args.clone()).await.ok().expect("large media manifest must allow destructive apply");
+    assert_eq!(receipt["status"],"committed");assert_eq!(receipt["committed"],true);assert_eq!(receipt["backup_retained"],true);
+    assert_eq!(receipt["recovery"]["point_id"],point);
+    let after=f.state();assert_ne!(after,before);
+    assert_eq!(retained(),immutable);assert_eq!(media_state(),before_media);assert_eq!(media_bytes(),original);
+    assert_eq!(f.call("apply_changes",args).await.ok().unwrap(),receipt);assert_eq!(f.state(),after);
+    assert_eq!(f.call("get_operation",json!({"operation_id":receipt["operation_id"]})).await.ok().unwrap(),receipt);
+    let c=crate::collection::schema::open(&f.path,false).unwrap();
+    assert_eq!(c.query_row("SELECT count(*) FROM notes",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(c.query_row("SELECT count(*) FROM cards",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(c.query_row("SELECT count(*) FROM revlog",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    let graves:Vec<(i64,i64)>=c.prepare("SELECT oid,type FROM graves ORDER BY type,oid").unwrap().query_map([],|r|Ok((r.get(0)?,r.get(1)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+    assert_eq!(graves,vec![(1,0),(1,1)]);
+    assert_eq!(media_state(),before_media);assert_eq!(media_bytes(),original);
+    assert_eq!(retained(),immutable);assert_eq!(f.service.temp.used(),0);
 }

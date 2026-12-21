@@ -5,10 +5,12 @@
 use super::*;
 
 pub(crate) const ACTIONS:&[&str]=&["manage_tags","set_card_state","move_cards","set_due_date"];
+const MAX_EXPLICIT_STATE:usize=1000;
 pub(crate) fn schema(name:&str,mut s:Value)->Value {
     if !ACTIONS.contains(&name) {return s;}
     let target=if name=="manage_tags" {"notes"} else {"card_ids"};
     s["properties"]["search"]=super::super::card_search::selector_schema();
+    if name=="set_card_state" {s["properties"]["card_ids"]["maxItems"]=json!(MAX_EXPLICIT_STATE);}
     if name=="set_due_date" {s["properties"]["spread"]=json!({"type":"boolean","description":"Spread ascending card IDs cyclically across days N-M, deterministically; default false keeps existing independently drawn range behavior."});}
     if let Some(req)=s["required"].as_array_mut() {req.retain(|v|v.as_str()!=Some(target));}
     s["oneOf"]=json!([{"required":[target]},{"required":["search"]}]);
@@ -42,9 +44,22 @@ pub(crate) fn execute(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args
         counts.insert("actions".into(),results.len() as u64);
         return Ok(Some(json!({"changed":changed,"unchanged":unchanged,"actions":results,"atomic":true,"affected":{},"counts":counts,"losses":losses,"readback":{}})));
     }
-    if !ACTIONS.contains(&name) || args.get("search").is_none() {return Ok(None);}
+    let explicit_state=name=="set_card_state" && args.get("search").is_none()
+        && args["card_ids"].as_array().is_some_and(|ids|ids.len()>100);
+    if !ACTIONS.contains(&name) || (args.get("search").is_none() && !explicit_state) {return Ok(None);}
     let now=runtime.now_millis()?;
-    let ids=super::super::card_search::selection(c,&args["search"],now.div_euclid(1000))?;
+    let ids=if explicit_state {
+        let values=args["card_ids"].as_array().ok_or_else(invalid)?;
+        if values.len()>MAX_EXPLICIT_STATE {return Err(invalid());}
+        // Validate the entire list before splitting: aliases and duplicates
+        // must not evade the ordinary executor's checks across chunks.
+        let mut seen=BTreeSet::new();
+        values.iter().map(|value| {
+            let id=input::id(value.as_str().ok_or_else(invalid)?)?;
+            if !seen.insert(id) {return Err(invalid());}
+            Ok(id)
+        }).collect::<Result<Vec<_>>>()?
+    }else{super::super::card_search::selection(c,&args["search"],now.div_euclid(1000))?};
     let selection_revision=targeted::selection_revision(c,name,args,now,&ids)?;
     let mut args=args.clone();args.as_object_mut().ok_or_else(invalid)?.remove("search");
     let mut targets=ids.clone();
@@ -82,6 +97,9 @@ pub(crate) fn execute(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args
     // Keep each existing executor's item and result budgets. Aggregate only
     // exact counters and bounded samples, never 900 full readback objects.
     let chunk=if name=="manage_tags" {10}else{20};
+    let mut state=if name=="set_card_state" && !targets.is_empty() {
+        Some(super::super::organization::SelectedState::new(c,now)?)
+    }else{None};
     let empty_due=(targets.is_empty() && name=="set_due_date").then_some(&[] as &[i64]);
     for (index,part) in targets.chunks(chunk).chain(empty_due).enumerate() {
         if name=="manage_tags" {
@@ -94,6 +112,7 @@ pub(crate) fn execute(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args
             args["notes"]=json!(notes);
         } else {args["card_ids"]=json!(part.iter().map(i64::to_string).collect::<Vec<_>>());}
         let result=if name=="set_due_date" {super::super::manual::selected_due(backend,c,ctx,&args,runtime,index*chunk)?}
+            else if let Some(state)=&mut state {state.chunk(c,&args)?}
             else {super::execute_domain(backend,c,ctx,name,&args,runtime)?};
         if name=="set_due_date" {
             let current=result.get("day").ok_or_else(unsupported)?;
@@ -106,6 +125,7 @@ pub(crate) fn execute(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args
         losses.add(&result["losses"])?;
         if sample.len()<20 {sample.extend(part.iter().take(20-sample.len()).map(|id|json!(id.to_string())));}
     }
+    if let Some(state)=state {state.finish(c)?;}
     let mut result=json!({"changed":changed,"unchanged":unchanged,"selected_cards":ids.len(),"selected_targets":targets.len(),"sample":sample,"counts":counts,"review_log_rows":log_rows,
         "affected":{"sample":sample,"total":targets.len()},"readback":{},"sample_kind":if name=="manage_tags" {"note_id"}else{"card_id"},"selection_digest":tokens::shape(&ids)?,"target_digest":tokens::shape(&targets)?,"selection_revision":selection_revision,"losses":losses.value(),"readback_sample_only":true});
     if let Some(day)=day {result["day"]=day;}
@@ -148,3 +168,6 @@ impl Losses {
 #[cfg(test)]
 #[path="selection_regressions.rs"]
 mod regressions;
+#[cfg(test)]
+#[path="explicit_state_tests.rs"]
+mod explicit_state_tests;

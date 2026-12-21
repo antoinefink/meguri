@@ -16,6 +16,8 @@ pub enum ToolFailure {
     UnsupportedCollection,
     Busy,
     #[cfg(meguri_native_server)]
+    SafetyUnavailable,
+    #[cfg(meguri_native_server)]
     UploadCapacity,
     AttachmentInvalid,
     AttachmentUnavailable,
@@ -30,6 +32,8 @@ impl ToolFailure {
             Self::ResultTooLarge | Self::MeasuredTooLarge {..}
                 | Self::ResultTooLargeWithProgress {..} | Self::MeasuredTooLargeWithProgress {..} => "result_too_large",
             Self::UnsupportedCollection => "unsupported_collection", Self::Busy => "busy",
+            #[cfg(meguri_native_server)]
+            Self::SafetyUnavailable => "safety_unavailable",
             #[cfg(meguri_native_server)]
             Self::UploadCapacity => "upload_capacity",
             Self::AttachmentInvalid => "attachment_invalid", Self::AttachmentUnavailable => "attachment_unavailable",
@@ -85,6 +89,8 @@ impl ToolFailure {
                 "The operation exceeds a tool limit. Narrow the selection or reduce the content processed, including oversized individual items.",
             Self::UnsupportedCollection => "This collection is not supported for this operation. Use a supported collection.",
             Self::Busy => "The collection is busy. The write did not commit. Retry after one second.",
+            #[cfg(meguri_native_server)]
+            Self::SafetyUnavailable => "The required safety backup could not be captured or retained. The change was not applied. Ask the server operator to check backup storage space and permissions, or wait for retained backups to expire if capacity is full, then retry the preview.",
             #[cfg(meguri_native_server)]
             Self::UploadCapacity => "The staged-upload slot quota is full (2048 per account, 4096 globally). Finish store_media for uploaded batches to release their slots, request smaller batches, or wait ten minutes for outstanding uploads to expire. This is separate from collection busy; notes were not changed.",
             #[cfg(meguri_native_server)]
@@ -176,6 +182,20 @@ mod tests {
         assert_eq!(result["structuredContent"], value);
         assert_eq!(serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap(), value);
         serde_json::from_slice::<Value>(&serde_json::to_vec(&result).unwrap()).unwrap()["structuredContent"]["error"].clone()
+    }
+
+    #[test]
+    #[cfg(meguri_native_server)]
+    fn safety_unavailable_has_fixed_reason_and_actionable_mirrored_error() {
+        let failure=ToolFailure::SafetyUnavailable;
+        assert_eq!(failure.reason(),"safety_unavailable");
+        let error=serialized_error(failure);
+        assert_eq!(error,json!({"code":"safety_unavailable","message":
+            "The required safety backup could not be captured or retained. The change was not applied. Ask the server operator to check backup storage space and permissions, or wait for retained backups to expire if capacity is full, then retry the preview."}));
+        assert_eq!(failure.with_examined_count(Some(123)),failure);
+        assert_eq!(failure.value_for_access(Access::Manage),failure.value());
+        let internal=serialized_error(ToolFailure::Internal);
+        assert!(!internal["message"].as_str().unwrap().contains("not applied"));
     }
 
     #[test]

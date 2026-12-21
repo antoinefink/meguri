@@ -25,16 +25,27 @@ mod provisional_tests;
 pub const RETENTION_SECONDS: i64 = 7 * 86400;
 const PREVIEW_REUSE_SECONDS: i64 = 6 * 86400;
 pub const MAX_COLLECTION_BYTES: usize = 64 * 1024 * 1024;
-pub const MAX_MEDIA_BYTES: usize = 64 * 1024 * 1024;
-pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
-pub const MAX_MEDIA_NAMES: usize = 1024; // Includes tombstones and aliases.
+const INLINE_MEDIA_BYTES: usize = 64 * 1024 * 1024;
+const INLINE_MEDIA_NAMES: usize = 1024;
+const INLINE_MANIFEST_BYTES: usize = 1024 * 1024;
+pub const MAX_MEDIA_BYTES: usize = 8 * 1024 * 1024 * 1024;
+const MAX_FILE_BYTES: usize = 100 * 1024 * 1024;
+pub const MAX_MANIFEST_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_MEDIA_NAMES: usize = 100_000; // Includes tombstones and aliases.
 pub const MAX_POINTS: usize = 16;
-pub const MAX_POINT_BYTES: usize = MAX_COLLECTION_BYTES + MAX_MEDIA_BYTES + MAX_MANIFEST_BYTES;
+// Inline payloads and reference manifests are mutually exclusive. Keep the
+// original point/rollback allowance while bounding each representation below.
+pub const MAX_POINT_BYTES: usize = MAX_COLLECTION_BYTES + INLINE_MEDIA_BYTES + INLINE_MANIFEST_BYTES;
+// Preserve the larger capture/manifest memory bound independently of disk
+// retention capacity, including complete payload verification during reuse.
+const PREVIEW_MEMORY_BYTES: usize = 2 * (MAX_COLLECTION_BYTES + INLINE_MEDIA_BYTES + MAX_MANIFEST_BYTES);
 pub const MAX_STORED_BYTES: usize = 512 * 1024 * 1024;
 // DELETE journaling bounds the main file and rollback journal independently.
 // One writer per account; no WAL, monotone-read PRAGMA or checkpoint in verify.
 pub const MAX_DATABASE_BYTES: usize = 576 * 1024 * 1024;
-pub const MAX_WORK_SECONDS: u64 = 30;
+pub const MAX_WORK_SECONDS: u64 = 180;
+// Only the authenticated, stopped-service operator receives the longer budget.
+const MAX_RECOVERY_SECONDS: u64 = 30 * 60;
 // A smaller reservation must constrain SQLite itself, including initialization,
 // migration and expired-preview reclamation; it is never just an accounting hint.
 const SMALL_PREVIEW_DATABASE_BYTES: usize = 128 * 1024 * 1024;
@@ -45,7 +56,7 @@ pub(crate) struct PreviewReservation {
 }
 pub(crate) fn reserve_preview(budget: &crate::limits::TempBudget, collection_bytes: u64) -> Result<PreviewReservation> {
     if collection_bytes == 0 || collection_bytes > MAX_COLLECTION_BYTES as u64 { return Err(unavailable()); }
-    let memory = budget.reserve((MAX_POINT_BYTES as u64)*2)?;
+    let memory = budget.reserve(PREVIEW_MEMORY_BYTES as u64)?;
     for database_bytes in [MAX_DATABASE_BYTES, SMALL_PREVIEW_DATABASE_BYTES] {
         // Bound both main DB and rollback journal, with per-page framing and
         // header/mapping margin using the smallest supported SQLite page size.
@@ -80,14 +91,25 @@ CREATE TRIGGER IF NOT EXISTS retain_preview_point AFTER UPDATE OF expires ON poi
  BEGIN DELETE FROM preview_points WHERE point=NEW.id; END;
 ";
 
+// Version 2 prevents older operators from mistaking reference points for inline
+// payloads. A point and its account-wide GC pin are committed atomically. Keep
+// pins until the point row is reclaimed, including expired recovery evidence.
+const REFERENCE_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS referenced_points(
+ point TEXT PRIMARY KEY REFERENCES points(id) ON DELETE CASCADE) WITHOUT ROWID;
+PRAGMA user_version=2;
+";
+
 fn unavailable() -> Error { Error::new("safety_unavailable") }
 fn conflict() -> Error { Error::new("safety_conflict") }
 fn now() -> i64 { time::OffsetDateTime::now_utc().unix_timestamp() }
 fn hash(bytes: &[u8]) -> Vec<u8> { Sha256::digest(bytes).to_vec() }
 fn sql_size(value: i64) -> Result<usize> { usize::try_from(value).map_err(|_| unavailable()) }
 fn sql_integer(value: usize) -> Result<i64> { i64::try_from(value).map_err(|_| unavailable()) }
-fn check_deadline(start: Instant) -> Result<()> {
-    if start.elapsed() > Duration::from_secs(MAX_WORK_SECONDS) { Err(unavailable()) } else { Ok(()) }
+#[derive(Clone, Copy)]
+struct Deadline { start: Instant, seconds: u64 }
+fn check_deadline(deadline: Deadline) -> Result<()> {
+    if deadline.start.elapsed() > Duration::from_secs(deadline.seconds) { Err(unavailable()) } else { Ok(()) }
 }
 fn relative(account: &str) -> PathBuf { PathBuf::from("state/accounts").join(account) }
 fn generation(root: &DataRoot, account: &str) -> Result<String> {
@@ -167,11 +189,14 @@ fn database_limited(root: &DataRoot, account: &str, create: bool, readonly: bool
     }
     let owner: (String,String,String) = c.query_row("SELECT account,device,inode FROM owner",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
     if owner != (account.to_owned(),identity.0.to_string(),identity.1.to_string())
-        || c.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0))? != 1
+        || !matches!(c.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0))?,1|2)
         || c.pragma_query_value::<String,_>(None,"journal_mode",|r|r.get(0))? != "delete"
         || (!readonly && c.pragma_query_value::<i64,_>(None,"synchronous",|r|r.get(0))? != 2)
         || at::identity(&file)? != at::identity(&at::open(&directory,"safety.sqlite",false,false)?)? {
         return Err(unavailable());
+    }
+    if c.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0))? == 2 {
+        c.prepare("SELECT point FROM referenced_points LIMIT 1")?;
     }
     // Capture-only migration, outside publication admission. Final checks and
     // operator opens never migrate; legacy points remain conservatively durable.
@@ -181,6 +206,48 @@ fn database_limited(root: &DataRoot, account: &str, create: bool, readonly: bool
         tx.commit()?;
     }
     Ok(c)
+}
+
+/// Called only with media cleanup/backup ownership or exclusive startup ownership.
+/// Callers conservatively defer indexed GC on inspection failure, while still
+/// cleaning abandoned stages. A never-created store has no pins.
+pub(crate) fn media_pinned(root: &DataRoot, account: &str) -> Result<bool> {
+    root.validate()?;
+    let path = root.stores(account)?.directory.join("mcp-safety");
+    match std::fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+        Ok(_) => {},
+    }
+    let directory = root.bound_dir(&relative(account).join("mcp-safety"),false)?;
+    if at::optional_file(&directory,"safety.sqlite")?.is_none() { return Ok(false); }
+    let db = database_mode(root,account,false,true)?;
+    if !has_reference_points(&db)? { return Ok(false); }
+    Ok(db.prepare("SELECT 1 FROM referenced_points LIMIT 1")?.exists([])?)
+}
+fn has_reference_points(db: &Connection) -> Result<bool> {
+    Ok(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='referenced_points'")?.exists([])?)
+}
+fn referenced_point(db: &Connection, point: &str) -> Result<bool> {
+    Ok(has_reference_points(db)? && db.prepare("SELECT 1 FROM referenced_points WHERE point=?1")?.exists([point])?)
+}
+
+// New manifests serialize the mode first. Read only this fixed-size prefix
+// under publication; never parse or hash a full manifest on admission. Legacy
+// v1 manifests start with account and contain only inline payloads.
+fn reference_evidence(db: &Connection, point: &str) -> Result<()> {
+    let rowid: i64 = db.query_row("SELECT rowid FROM points WHERE id=?1",[point],|r|r.get(0))?;
+    // SQL substr can materialize the complete BLOB inside SQLite. Incremental
+    // access keeps both SQLite and Rust reads bounded to the mode prefix.
+    let blob = db.blob_open(rusqlite::MAIN_DB,"points","manifest",rowid,true)?;
+    let mut prefix = [0u8;20];
+    blob.read_at_exact(&mut prefix,0)?;
+    let referenced = if prefix.starts_with(b"{\"referenced\":true,") { true }
+        else if prefix.starts_with(b"{\"referenced\":false,") || prefix.starts_with(b"{\"account\":") { false }
+        else { return Err(unavailable()); };
+    if referenced_point(db,point)? != referenced { return Err(unavailable()); }
+    if referenced && db.prepare("SELECT 1 FROM media WHERE point=?1 LIMIT 1")?.exists([point])? { return Err(unavailable()); }
+    Ok(())
 }
 
 fn has_preview_points(db: &Connection) -> Result<bool> {
@@ -198,6 +265,8 @@ struct Media {
 }
 #[derive(Serialize, Deserialize)]
 struct Manifest {
+    #[serde(default)]
+    referenced: bool,
     account: String, publication: String, generation: String,
     state: State, collection_digest: Vec<u8>, media: Vec<Media>,
 }
@@ -220,12 +289,48 @@ fn validate_collection(path: &std::path::Path) -> Result<()> {
     })).map_err(|_| unavailable())?;
     crate::collection::schema::validate(&c)
 }
-fn media_integrity(m: &Media, bytes: &[u8]) -> Result<()> {
+fn media_metadata(m: &Media) -> Result<()> {
     crate::media::name(&m.name).map_err(|_| unavailable())?;
     if m.usn <= 0 { return Err(unavailable()); }
     if let Some(blob) = &m.blob {
-        if !crate::media::blobs::generated(blob,"blob-") || m.size == 0
-            || m.size != bytes.len() || m.size > MAX_MEDIA_BYTES
+        if !crate::media::blobs::generated(blob,"blob-") || m.size == 0 || m.size > MAX_FILE_BYTES
+            || m.sha256.len() != 32 || m.sha1.len() != 40
+            || !m.sha1.bytes().all(|b|b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { return Err(unavailable()); }
+    } else if m.size != 0 || !m.sha1.is_empty() || !m.sha256.is_empty() { return Err(unavailable()); }
+    Ok(())
+}
+fn verify_reference(directory: &File, m: &Media) -> Result<()> {
+    media_metadata(m)?;
+    if let Some(blob) = &m.blob {
+        let mut file = at::open(directory,blob,false,false)?;
+        crate::media::blobs::verify(&mut file,&crate::media::blobs::Content {
+            blob:blob.clone(),size:m.size as u64,sha1:m.sha1.clone(),sha256:m.sha256.clone()})?;
+    }
+    Ok(())
+}
+fn reference_index(c: &Connection, account: &str, m: &Media) -> Result<()> {
+    if let Some(blob) = &m.blob {
+        if !c.prepare("SELECT 1 FROM media_blobs WHERE account_id=?1 AND blob=?2 AND size=?3 AND sha1=?4 AND sha256=?5")?
+            .exists(params![account,blob,sql_integer(m.size)?,m.sha1,m.sha256])? { return Err(unavailable()); }
+    }
+    Ok(())
+}
+fn verify_references(root: &DataRoot, account: &str, payload: &Payload, started: Deadline) -> Result<()> {
+    if !payload.manifest.referenced { return Ok(()); }
+    let directory = root.media_directory(account)?;
+    let c = crate::storage::inspect(root.database())?;
+    for m in &payload.manifest.media {
+        check_deadline(started)?;
+        reference_index(&c,account,m)?;
+        verify_reference(&directory,m)?;
+    }
+    root.media_directory(account)?; // Revalidate the shared directory binding.
+    check_deadline(started)
+}
+fn media_integrity(m: &Media, bytes: &[u8]) -> Result<()> {
+    media_metadata(m)?;
+    if m.blob.is_some() {
+        if m.size != bytes.len()
             || m.sha256 != hash(bytes)
             || m.sha1 != crate::media::blobs::hex(&sha1::Sha1::digest(bytes)) { return Err(unavailable()); }
     } else if m.size != 0 || !bytes.is_empty() || !m.sha1.is_empty() || !m.sha256.is_empty() {
@@ -252,12 +357,14 @@ fn capture_inner(root: &DataRoot, account: &str, publication: &str, bytes: &[u8]
     capture_mode(root,account,publication,bytes,rollback,None,MAX_DATABASE_BYTES)
 }
 pub(crate) fn capture_reserved_preview(root: &DataRoot, account: &str, publication: &str, bytes: &[u8], media_usn: i32, reservation: &PreviewReservation) -> Result<String> {
-    capture_mode(root,account,publication,bytes,false,Some(media_usn),reservation.database_bytes).map_err(|_| unavailable())
+    capture_mode(root,account,publication,bytes,false,Some(media_usn),reservation.database_bytes)
+        .map_err(|error| if error.code == "safety_conflict" { Error::new("conflict") } else { unavailable() })
 }
 fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8], rollback: bool, preview_media_usn: Option<i32>, database_bytes: usize) -> Result<String> {
-    let start = Instant::now();
+    let start = Deadline {start:Instant::now(),seconds:if rollback {MAX_RECOVERY_SECONDS} else {MAX_WORK_SECONDS}};
     if bytes.is_empty() || bytes.len() > MAX_COLLECTION_BYTES || publication.is_empty() || publication.len() > 256 { return Err(unavailable()); }
     let mut metadata = crate::storage::open(root.database(),false)?;
+    metadata.progress_handler(1000,Some(move || check_deadline(start).is_err())).map_err(|_|unavailable())?;
     let snapshot = metadata.transaction()?;
     let baseline = state(&snapshot,account,true)?; // Establish snapshot first.
     let original_generation = generation(root,account)?;
@@ -269,6 +376,7 @@ fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8],
     baseline.credential.checked_add(1).ok_or_else(unavailable)?;
     baseline.media_usn.checked_add(i32::try_from(2 * MAX_MEDIA_NAMES).map_err(|_| unavailable())?).ok_or_else(unavailable)?;
     let mut db = database_limited(root,account,true,false,database_bytes)?;
+    db.progress_handler(1000,Some(move || check_deadline(start).is_err())).map_err(|_|unavailable())?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let stamp = now();
     // The same write lock serializes reclamation, refresh and apply promotion.
@@ -306,7 +414,13 @@ fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8],
     scm.checked_add(1).ok_or_else(unavailable)?;
     modification.checked_add(1).ok_or_else(unavailable)?;
     drop(stamps);
-    let mut manifest = Manifest { account:account.into(), publication:publication.into(),
+    let (names,logical): (i64,i64) = snapshot.query_row("SELECT count(*),coalesce(sum(coalesce(b.size,0)),0) FROM (SELECT blob FROM media_names WHERE account_id=?1 LIMIT ?2) n LEFT JOIN media_blobs b ON b.account_id=?1 AND b.blob=n.blob",params![account,sql_integer(MAX_MEDIA_NAMES+1)?],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    let (names,logical) = (sql_size(names)?,sql_size(logical)?);
+    if names > MAX_MEDIA_NAMES || logical > MAX_MEDIA_BYTES { return Err(unavailable()); }
+    let referenced = names > INLINE_MEDIA_NAMES || logical > INLINE_MEDIA_BYTES;
+    let manifest_limit = if referenced { MAX_MANIFEST_BYTES } else { INLINE_MANIFEST_BYTES };
+    let directory = root.media_directory(account)?;
+    let mut manifest = Manifest { referenced, account:account.into(), publication:publication.into(),
         generation:original_generation.clone(),state:baseline.clone(),collection_digest:hash(bytes),media:Vec::new() };
     let mut q = snapshot.prepare("SELECT n.name,n.usn,n.blob,coalesce(b.size,0),coalesce(b.sha1,''),coalesce(b.sha256,x'') FROM media_names n LEFT JOIN media_blobs b ON b.account_id=n.account_id AND b.blob=n.blob WHERE n.account_id=?1 ORDER BY n.name LIMIT ?2")?;
     let mut rows = q.query(params![account,sql_integer(MAX_MEDIA_NAMES+1)?])?;
@@ -314,29 +428,45 @@ fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8],
     // FK is deferred explicitly so media may be streamed before the point row.
     tx.pragma_update(None,"defer_foreign_keys",true)?;
     let mut media_bytes = 0usize;
+    let mut manifest_bytes = serde_json::to_vec(&manifest).map_err(|_| unavailable())?.len();
     while let Some(row) = rows.next()? {
         check_deadline(start)?;
         if manifest.media.len() >= MAX_MEDIA_NAMES { return Err(unavailable()); }
         let m = Media { name:row.get(0)?,usn:row.get(1)?,blob:row.get(2)?,size:sql_size(row.get::<_,i64>(3)?)?,sha1:row.get(4)?,sha256:row.get(5)? };
         if m.usn > baseline.media_usn { return Err(unavailable()); }
         media_bytes = media_bytes.checked_add(m.size).filter(|n|*n<=MAX_MEDIA_BYTES).ok_or_else(unavailable)?;
-        let content = match &m.blob { Some(blob) => read_bounded(root.media_blob(account,blob)?,m.size)?, None => Vec::new() };
-        media_integrity(&m,&content)?;
-        tx.execute("INSERT INTO media VALUES(?1,?2,?3)",params![point,m.name,content])?;
+        manifest_bytes = manifest_bytes.checked_add(serde_json::to_vec(&m).map_err(|_| unavailable())?.len()+1)
+            .filter(|n|*n<=manifest_limit).ok_or_else(unavailable)?;
+        media_metadata(&m)?;
+        if referenced {
+            verify_reference(&directory,&m)?;
+        } else {
+            let content = match &m.blob { Some(blob) => read_bounded(at::open(&directory,blob,false,false)?,m.size)?, None => Vec::new() };
+            media_integrity(&m,&content)?;
+            tx.execute("INSERT INTO media VALUES(?1,?2,?3)",params![point,m.name,content])?;
+        }
         manifest.media.push(m);
     }
+    root.media_directory(account)?;
     drop(rows); drop(q); drop(snapshot); drop(metadata);
     // Fresh transaction, never a repeated monotone read on the old snapshot.
     let mut metadata = crate::storage::open(root.database(),false)?;
     let fresh = metadata.transaction()?;
     if state(&fresh,account,true)? != baseline || generation(root,account)? != original_generation { return Err(conflict()); }
     let encoded = serde_json::to_vec(&manifest).map_err(|_| unavailable())?;
-    if encoded.len() > MAX_MANIFEST_BYTES { return Err(unavailable()); }
-    let size = bytes.len().checked_add(media_bytes).and_then(|n|n.checked_add(encoded.len())).ok_or_else(unavailable)?;
+    if encoded.len() > manifest_limit { return Err(unavailable()); }
+    let stored_media = if referenced { 0 } else { media_bytes };
+    let size = bytes.len().checked_add(stored_media).and_then(|n|n.checked_add(encoded.len())).ok_or_else(unavailable)?;
     if size > MAX_POINT_BYTES || total.checked_add(size).filter(|n|*n<=capacity).is_none() { return Err(unavailable()); }
     tx.execute("INSERT INTO points VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
         params![point,stamp,stamp.checked_add(RETENTION_SECONDS).ok_or_else(unavailable)?,publication,
             baseline.epoch,baseline.credential,baseline.media_usn,original_generation,sql_integer(size)?,hash(&encoded),encoded,bytes])?;
+    if referenced {
+        // First reference insertion alone upgrades the store. A failed capture
+        // rolls back its marker, schema and version together with the point.
+        tx.execute_batch(REFERENCE_SCHEMA)?;
+        tx.execute("INSERT INTO referenced_points VALUES(?1)",[&point])?;
+    }
     if preview_media_usn.is_some() {
         tx.execute("INSERT INTO preview_points VALUES(?1,?2)",params![point,
             now().checked_add(super::management::PLAN_SECONDS).ok_or_else(unavailable)?])?;
@@ -350,7 +480,7 @@ fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8],
 // SQL metadata is only a candidate filter: verify the complete retained payload,
 // exact collection bytes, manifest binding and current media before reuse.
 fn reusable_preview(db: &Connection, snapshot: &Connection, root: &DataRoot, account: &str,
-    publication: &str, generation: &str, baseline: &State, bytes: &[u8], start: Instant) -> Result<Option<String>> {
+    publication: &str, generation: &str, baseline: &State, bytes: &[u8], start: Deadline) -> Result<Option<String>> {
     let stamp = now();
     // Only the stopped-service operator uses this exact publication namespace
     // and refreshes verified rollbacks. Preview reuse keeps its six-day floor.
@@ -367,16 +497,22 @@ fn reusable_preview(db: &Connection, snapshot: &Connection, root: &DataRoot, acc
             || manifest.generation != generation || manifest.state != *baseline { continue; }
         let mut media = snapshot.prepare("SELECT n.name,n.usn,n.blob,coalesce(b.size,0),coalesce(b.sha1,''),coalesce(b.sha256,x'') FROM media_names n LEFT JOIN media_blobs b ON b.account_id=n.account_id AND b.blob=n.blob WHERE n.account_id=?1 ORDER BY n.name LIMIT ?2")?;
         let mut current = media.query(params![account,sql_integer(MAX_MEDIA_NAMES+1)?])?;
+        let directory = root.media_directory(account)?;
         let mut matched = true;
-        for (m,retained) in manifest.media.iter().zip(&payload.media) {
+        for (i,m) in manifest.media.iter().enumerate() {
             check_deadline(start)?;
             let Some(row) = current.next()? else { matched=false; break; };
             let live = Media { name:row.get(0)?,usn:row.get(1)?,blob:row.get(2)?,size:sql_size(row.get::<_,i64>(3)?)?,sha1:row.get(4)?,sha256:row.get(5)? };
             if live != *m { matched=false; break; }
-            let content = match &live.blob { Some(blob) => read_bounded(root.media_blob(account,blob)?,live.size)?, None => Vec::new() };
-            media_integrity(&live,&content)?;
-            if content != *retained { return Err(unavailable()); }
+            if manifest.referenced {
+                verify_reference(&directory,&live)?;
+            } else {
+                let content = match &live.blob { Some(blob) => read_bounded(at::open(&directory,blob,false,false)?,live.size)?, None => Vec::new() };
+                media_integrity(&live,&content)?;
+                if content != payload.media[i] { return Err(unavailable()); }
+            }
         }
+        root.media_directory(account)?;
         if matched && current.next()?.is_none() {
             check_deadline(start)?;
             return Ok(Some(point));
@@ -408,6 +544,7 @@ pub(crate) fn verify(root: &DataRoot, account: &str, publication: &str, point: &
         let retained = tx.prepare("SELECT 1 FROM points WHERE id=?1 AND publication=?2 AND epoch=?3 AND credential=?4 AND media_usn=?5 AND generation=?6 AND created<=?7 AND expires>?7")?
             .exists(params![point,publication,s.epoch,s.credential,s.media_usn,generation(root,account)?,stamp])?;
         if !retained || !preview_live(&tx,point,stamp)? { return Err(conflict()); }
+        reference_evidence(&tx,point)?;
         Ok(())
     })().map_err(|_| conflict())
 }
@@ -427,6 +564,7 @@ pub(crate) fn retain_for_apply(root: &DataRoot, account: &str, publication: &str
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let stamp = now();
         if !preview_live(&tx,point,stamp)? { return Err(conflict()); }
+        reference_evidence(&tx,point)?;
         let changed = tx.execute("UPDATE points SET expires=max(expires,?8) WHERE id=?1 AND publication=?2 AND epoch=?3 AND credential=?4 AND media_usn=?5 AND generation=?6 AND created<=?7 AND expires>?7",
             params![point,publication,s.epoch,s.credential,s.media_usn,generation(root,account)?,stamp,
                 stamp.checked_add(RETENTION_SECONDS).ok_or_else(unavailable)?])?;
@@ -440,10 +578,11 @@ pub(crate) fn retain_for_apply(root: &DataRoot, account: &str, publication: &str
     })().map_err(|_: Error| conflict())
 }
 
+#[cfg(test)]
 fn load(db: &Connection, account: &str, point: &str, allow_expired: bool) -> Result<Payload> {
     load_inner(db,account,point,allow_expired,None)
 }
-fn load_inner(db: &Connection, account: &str, point: &str, allow_expired: bool, deadline: Option<Instant>) -> Result<Payload> {
+fn load_inner(db: &Connection, account: &str, point: &str, allow_expired: bool, deadline: Option<Deadline>) -> Result<Payload> {
     if let Some(start) = deadline { check_deadline(start)?; }
     crypto::bearer(point).map_err(|_| unavailable())?;
     if deadline.is_some() {
@@ -457,17 +596,25 @@ fn load_inner(db: &Connection, account: &str, point: &str, allow_expired: bool, 
     let (encoded,collection,digest): (Vec<u8>,Vec<u8>,Vec<u8>) = db.query_row("SELECT manifest,collection,digest FROM points WHERE id=?1",[point],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
     if hash(&encoded) != digest { return Err(unavailable()); }
     let manifest: Manifest = serde_json::from_slice(&encoded).map_err(|_| unavailable())?;
-    if manifest.account != account || manifest.collection_digest != hash(&collection) || manifest.media.len() > MAX_MEDIA_NAMES { return Err(unavailable()); }
+    if manifest.account != account || manifest.collection_digest != hash(&collection) || manifest.media.len() > MAX_MEDIA_NAMES
+        || (!manifest.referenced && ml > INLINE_MANIFEST_BYTES) { return Err(unavailable()); }
     let count: i64 = db.query_row("SELECT count(*) FROM media WHERE point=?1",[point],|r|r.get(0))?;
-    if sql_size(count)? != manifest.media.len() { return Err(unavailable()); }
+    if referenced_point(db,point)? != manifest.referenced
+        || sql_size(count)? != (if manifest.referenced { 0 } else { manifest.media.len() })
+        || (!manifest.referenced && manifest.media.len() > INLINE_MEDIA_NAMES) { return Err(unavailable()); }
     let mut media = Vec::new(); let mut total = 0usize; let mut previous: Option<&str> = None;
     for m in &manifest.media {
         if let Some(start) = deadline { check_deadline(start)?; }
         if previous.is_some_and(|p| p>=m.name.as_str()) || m.usn > manifest.state.media_usn { return Err(unavailable()); }
         previous = Some(&m.name);
+        media_metadata(m)?;
+        if manifest.referenced {
+            total = total.checked_add(m.size).filter(|n|*n<=MAX_MEDIA_BYTES).ok_or_else(unavailable)?;
+            continue;
+        }
         let size: i64 = db.query_row("SELECT length(bytes) FROM media WHERE point=?1 AND name=?2",params![point,m.name],|r|r.get(0))?;
         let size = sql_size(size)?;
-        total = total.checked_add(size).filter(|n|*n<=MAX_MEDIA_BYTES).ok_or_else(unavailable)?;
+        total = total.checked_add(size).filter(|n|*n<=INLINE_MEDIA_BYTES).ok_or_else(unavailable)?;
         if size != m.size { return Err(unavailable()); }
         let bytes: Vec<u8> = db.query_row("SELECT bytes FROM media WHERE point=?1 AND name=?2",params![point,m.name],|r|r.get(0))?;
         media_integrity(m,&bytes)?;

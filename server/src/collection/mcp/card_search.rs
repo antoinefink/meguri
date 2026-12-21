@@ -199,10 +199,26 @@ fn scalar(ctx:&FunctionContext<'_>,op:u8)->rusqlite::Result<Sql> {
             let Some(stored)=t(0)? else {return Ok(Sql::Null);};
             Sql::Integer(i64::from(if op==14 {stored.is_empty()}else{!stored.trim().is_empty()}))
         }
+        #[cfg(meguri_native_server)]
+        16=> {
+            let ValueRef::Blob(bytes)=ctx.get_raw(0) else {return Err(scalar_error("expected notetype config"));};
+            let config=meguri_model::proto::ProtoBlob::<meguri_model::proto::notetype::NotetypeConfig>::decode(bytes)
+                .map_err(|_|scalar_error("invalid notetype config"))?;
+            Sql::Integer(i64::from(config.kind==1))
+        }
         _=>Sql::Null,
     })
 }
 pub(super) fn register(c:&Connection)->Result<()> {
+    // The final callback marks a fully installed set on this connection. Never
+    // replace callbacks while an outer statement is using them (nested reads
+    // and selector revision checks can re-enter compilation). Connections are
+    // exclusively owned; no process/thread-local connection cache is needed.
+    let installed:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_function_list WHERE name='mg_empty_tags' AND narg=1 AND builtin=0)",[],|r|r.get(0)).map_err(sql_error)?;
+    if installed {return Ok(());}
+    #[cfg(meguri_native_server)]
+    c.create_scalar_function("mg_bulk_cloze",1,FunctionFlags::SQLITE_UTF8|FunctionFlags::SQLITE_DETERMINISTIC|FunctionFlags::SQLITE_DIRECTONLY,
+        |ctx|scalar(ctx,16)).map_err(sql_error)?;
     #[cfg(meguri_native_server)]
     c.create_scalar_function("mg_oversized",1,FunctionFlags::SQLITE_UTF8|FunctionFlags::SQLITE_DETERMINISTIC|FunctionFlags::SQLITE_DIRECTONLY,
         |ctx|scalar(ctx,15)).map_err(sql_error)?;
@@ -255,6 +271,14 @@ pub(super) fn bounded_column(column:&str)->String {
         return format!("CASE WHEN {column} IS NULL OR octet_length({column})<={MAX_OBJECT_BYTES} THEN {column} ELSE mg_oversized(octet_length({column})) END");
     }
     column.to_owned()
+}
+// Match the candidate card's template, including the sole cloze template for
+// every stored cloze ordinal. Both bulk template_name and native card: names
+// use this bounded correlated lookup; names remain bound exact values.
+#[cfg(meguri_native_server)]
+pub(super) fn template_name(p:&mut Predicate,name:&str)->String {
+    let b=p.bind(name.to_owned());let config=bounded_column("nt.config");
+    format!("CASE WHEN c.id IS NOT NULL THEN EXISTS(SELECT 1 FROM templates t JOIN notetypes nt ON nt.id=t.ntid WHERE t.ntid=n.mid AND t.name={b} COLLATE unicase AND (t.ord=c.ord OR (t.ord=0 AND mg_bulk_cloze({config})))) END")
 }
 fn guard_columns(sql:&str)->String {
     ["n.flds","n.tags","c.data"].iter().fold(sql.to_owned(),|sql,col|sql.replace(col,&bounded_column(col)))

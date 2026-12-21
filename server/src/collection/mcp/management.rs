@@ -14,6 +14,7 @@ pub(crate) mod projection;
 mod tracking;
 pub(crate) mod targeted;
 mod selection;
+pub(crate) mod summary;
 #[cfg(test)] mod tests;
 #[cfg(test)] mod targeted_tests;
 
@@ -279,7 +280,9 @@ pub(crate) fn execute_domain(backend: &Backend, c: &Connection, ctx: &Context, n
         let changed=result["changed"].as_u64().ok_or_else(unsupported)?;
         let registered=result["counts"]["tags_registered"].as_u64().ok_or_else(unsupported)?;
         result["changed"]=json!(changed.checked_add(registered).ok_or_else(too_large)?);
-        result["affected"]=json!({"note_ids":result["affected_note_ids"],"card_ids":result["affected_card_ids"],"tags_registered":registered});
+        if result.get("affected").is_none() {
+            result["affected"]=json!({"note_ids":result["affected_note_ids"],"card_ids":result["affected_card_ids"],"tags_registered":registered});
+        }
         Ok(result)
     }
     Domain::Organization => super::organization::execute(backend,c,ctx,name,args,runtime),
@@ -640,7 +643,7 @@ struct WorkBudget<'a>(&'a mut Connection);
 impl<'a> WorkBudget<'a> {
     fn install(c:&'a mut Connection)->Result<Self> {Self::bounded(c,20_000,5)}
     fn for_action(c:&'a mut Connection,action:&str,args:&Value)->Result<Self> {
-        if matches!(action,"create_notes"|"import_notes") || targeted::eligible(action,args) {Self::bounded(c,300_000,12)}else{Self::install(c)}
+        if matches!(action,"create_notes"|"import_notes"|"reposition_cards") || targeted::eligible(action,args) {Self::bounded(c,300_000,12)}else{Self::install(c)}
     }
     fn bounded(c:&'a mut Connection,max_ticks:u32,seconds:u64)->Result<Self> {
         let start=std::time::Instant::now();let mut ticks=0u32;

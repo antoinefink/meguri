@@ -6,6 +6,7 @@ const METADATA: &[&str] = &[
     "card_id", "note_id", "deck_id", "current_deck_id", "note_type_id", "state",
     "type", "queue", "state_basis", "effective_queue", "due", "due_unit", "home_due",
     "home_due_unit", "interval", "interval_unit", "lapses", "stability", "difficulty", "retrievability",
+    "template_ordinal",
 ];
 
 pub(super) fn columns(args: &Value) -> Result<Vec<String>> {

@@ -146,7 +146,7 @@ pub(super) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
         ("delete_decks", "Delete deck subtrees, their cards and notes left without cards; filtered cards return home and deck 1 is reset. Review history is retained. Destructive: requires management preview/apply and its safety point. At most 100 targets and 1000 affected objects; returns exact losses and readback.", schema(json!({"deck_ids":many}), &["deck_ids"])),
         ("move_cards", "Move distinct cards to a normal deck, return filtered cards home, remap learning steps and preserve stability, difficulty, last review, retention, decay and opaque card data. At most 100 targets; returns IDs, exact counts, losses and readback. Requires management preview/apply.", schema(json!({"card_ids":many,"deck_id":id}), &["card_ids","deck_id"])),
         ("set_card_flags", "Set the low three flag bits (0 clears), preserving other bits and modification time. At most 100 distinct cards; returns IDs, exact counts, losses and readback. Requires management preview/apply.", schema(json!({"card_ids":many,"flag":{"type":"integer","minimum":0,"maximum":7}}), &["card_ids","flag"])),
-        ("set_card_state", "Suspend, bury, unsuspend or unbury distinct cards, preserving unrelated scheduling and siblings. Restoring a negative queue uses card type and due. At most 100 cards; returns IDs, exact counts, losses and readback. Requires management preview/apply.", schema(json!({"card_ids":many,"state":{"type":"string","enum":["suspend","unsuspend","bury","unbury"]}}), &["card_ids","state"])),
+        ("set_card_state", "Suspend, bury, unsuspend or unbury distinct cards, preserving unrelated scheduling and siblings. Restoring a negative queue uses card type and due. At most 1000 explicit cards; up to 100 returns IDs, exact counts, losses and readback. Larger explicit batches use the search selection summary with exact counts, bounded samples, identity digests and selection_revision. Requires management preview/apply.", schema(json!({"card_ids":many,"state":{"type":"string","enum":["suspend","unsuspend","bury","unbury"]}}), &["card_ids","state"])),
         ("forget_cards", "Reset distinct cards to new, with original-position and repetition-count choices. Leaves filtered decks and adds a reset history marker per card. Destructive scheduling change: requires management preview/apply. At most 100 cards; returns IDs, exact counts, losses and readback.", schema(json!({"card_ids":many,"restore_position":{"type":"boolean"},"reset_counts":{"type":"boolean"},"context":{"type":"string","enum":["none","browser","reviewer"]}}), &["card_ids","restore_position","reset_counts"])),
         ("manage_filtered_deck", "Create-and-build, rebuild or empty a native filtered deck. Create requires name and search; limit defaults to 100 (maximum 5000 across terms), order to random (1), reschedule to true. Rebuild requires deck_id and may override definition. Empty accepts only deck_id and mode and keeps the saved definition. Supported orders 0–10 follow filtered-study F2; no suspended/buried cards or cards in another filtered deck. Rebuild releases existing members before gathering. No-match create/definition update refuses and rolls back unless allow_empty:true; a standalone rebuild can empty. Preserves schedules, opaque memory and review history; stamps all membership changes. At most 10000 released plus gathered cards and 11 changed decks. Large results contain bounded samples, exact counts and SHA-256 identity digests. Native management preview/apply only.", filtered_schema),
     ]
@@ -193,6 +193,28 @@ pub(super) fn execute(_backend: &Backend, c: &Connection, _ctx: &Context, name: 
     Ok(value)
 }
 
+// Selection keeps the ordinary per-chunk validation/work limits, but consumes
+// only compact effects and saves one collection stamp for the whole action.
+pub(super) struct SelectedState { stamps: Stamps, effective: bool }
+impl SelectedState {
+    pub(super) fn new(c: &Connection, now: i64) -> Result<Self> {
+        Ok(Self { stamps: Stamps::read(c,now)?, effective: false })
+    }
+    pub(super) fn chunk(&mut self, c: &Connection, args: &Value) -> Result<Value> {
+        let action: State = decode(args)?;
+        let mut out = Effects::default();
+        cards::state(c,action,&self.stamps,&mut out)?;
+        let value = out.result_mode(c,false,false)?;
+        Backend::result_json(&value)?;
+        self.effective |= out.effective();
+        Ok(value)
+    }
+    pub(super) fn finish(self, c: &Connection) -> Result<()> {
+        if self.effective { self.stamps.save(c)?; }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 struct FilteredEffects { released: usize, gathered: usize, deck_id: Option<i64> }
 
@@ -234,8 +256,8 @@ impl Effects {
         if changed { self.changed += 1; } else { self.unchanged += 1; }
         self.targets.push(json!({(kind):id.to_string(),"changed":changed}));
     }
-    fn result(&self, c: &Connection) -> Result<Value> { self.result_mode(c,false) }
-    fn result_mode(&self, c: &Connection, force_sample: bool) -> Result<Value> {
+    fn result(&self, c: &Connection) -> Result<Value> { self.result_mode(c,false,true) }
+    fn result_mode(&self, c: &Connection, force_sample: bool, read_cards: bool) -> Result<Value> {
         self.bound()?;
         let mut deck_ids = self.deck_ids.clone();
         let mut card_ids = self.card_ids.clone();
@@ -259,7 +281,7 @@ impl Effects {
         let mut cards = Vec::new();
         let result_limit = if self.filtered.is_some() {super::MAX_RESULT_BYTES-FILTERED_ENVELOPE_BYTES} else {super::MAX_RESULT_BYTES};
         let mut sampled = self.filtered.is_some() && (force_sample || card_ids.len() > MAX_AFFECTED);
-        if !sampled {
+        if !sampled && read_cards {
             for id in card_ids.difference(&self.deleted_cards) {
                 let value = cards::load(c,*id)?.readback();
                 bytes += super::size(&value)?;
@@ -299,7 +321,7 @@ impl Effects {
         // Preserve complete small readbacks only when the outer journal
         // preview and receipt will also fit the public result budget.
         if self.filtered.is_some() && !sampled && super::size(&result)? > result_limit {
-            return self.result_mode(c,true);
+            return self.result_mode(c,true,read_cards);
         }
         Ok(result)
     }

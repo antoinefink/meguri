@@ -140,10 +140,13 @@ fn expire_point(root: &DataRoot, account: &str, stamp: i64) -> Result<()> {
     let owner: (String, String, String) = tx.query_row("SELECT account,device,inode FROM owner", [],
         |r|Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     if owner != (account.to_owned(), identity.0.to_string(), identity.1.to_string())
-        || tx.pragma_query_value::<i64, _>(None, "user_version", |r|r.get(0))? != 1
+        || !matches!(tx.pragma_query_value::<i64, _>(None, "user_version", |r|r.get(0))?, 1|2)
         || tx.pragma_query_value::<String, _>(None, "journal_mode", |r|r.get(0))? != "delete"
         || owned::identity(&file)? != owned::identity(&owned::open(&directory, "safety.sqlite", false, false)?)? {
         return Err(unavailable());
+    }
+    if tx.pragma_query_value::<i64, _>(None, "user_version", |r|r.get(0))? == 2 {
+        tx.prepare("SELECT point FROM referenced_points LIMIT 1")?;
     }
     // At most one bounded point (collection + media + manifest) per account
     // visit. FK cascade retires its media atomically. Cooperative interruption
@@ -215,6 +218,36 @@ mod tests {
         cursor.sweep(&f.service).await.unwrap();
         assert_eq!(f.points(), 1);
         assert_eq!(f.safety().query_row("SELECT count(*) FROM media", [], |r|r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn idle_v2_expiry_releases_reference_pin_by_foreign_key_cascade() {
+        let f = Fixture::new().await;
+        let inline = f.capture();
+        assert_eq!(f.safety().pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0)).unwrap(),1);
+        let root = f.root();
+        let mut metadata = storage::open(root.database(),false).unwrap();
+        let tx = metadata.transaction().unwrap();
+        for n in 1..=1025 {
+            tx.execute("INSERT INTO media_names VALUES(?1,?2,?3,NULL)",params![f.account,format!("generated-expired-{n:04}.bin"),n]).unwrap();
+        }
+        tx.execute("UPDATE accounts SET media_usn=1025 WHERE id=?1",[&f.account]).unwrap();
+        tx.commit().unwrap();drop(metadata);
+        let referenced = f.capture();
+        let db = f.safety();
+        assert_eq!(db.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0)).unwrap(),2);
+        assert!(safety::media_pinned(&root,&f.account).unwrap());
+        assert_eq!(db.query_row("SELECT point FROM referenced_points",[],|r|r.get::<_,String>(0)).unwrap(),referenced);
+        assert_eq!(db.query_row("SELECT count(*) FROM media",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        db.execute("UPDATE points SET expires=0 WHERE id=?1",[&referenced]).unwrap();drop(db);
+        assert!(safety::media_pinned(&root,&f.account).unwrap(),"expiry alone cannot release a pin");
+        Cursor::default().sweep(&f.service).await.unwrap();
+        let db = f.safety();
+        assert_eq!(f.points(),1);
+        assert_eq!(db.query_row("SELECT id FROM points",[],|r|r.get::<_,String>(0)).unwrap(),inline);
+        assert_eq!(db.query_row("SELECT count(*) FROM referenced_points",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert!(!safety::media_pinned(&root,&f.account).unwrap());
+        assert_eq!(db.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0)).unwrap(),2);
     }
 
     fn seed_journal(f: &Fixture) {
