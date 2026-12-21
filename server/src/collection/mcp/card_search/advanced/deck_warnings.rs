@@ -159,6 +159,7 @@ fn template_warnings(c: &Connection, names: Vec<String>, existing: &[Value]) -> 
         // Leave time for the response envelope and the native request's final
         // checks. Never replace its SQLite instruction/deadline handler.
         template_time_left(started.elapsed())
+            && !super::super::super::bulk::sqlite_reserve_low()
             && super::super::super::bulk::check_deadline().is_ok()
     })
 }

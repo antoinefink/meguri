@@ -3,6 +3,75 @@ use super::*;
 use crate::collection::mcp::bulk::{self, limits::{self, TestLimits}};
 
 #[test]
+fn optional_template_catalog_cannot_interrupt_completed_native_reads() {
+    let f = Fixture::new(1);
+    f.c.execute("INSERT INTO notetypes VALUES(20,'Generated unused type',0,0,?1)",
+        [ProtoBlob::new(NotetypeConfig::default()).to_bytes().into_owned()]).unwrap();
+    let tx = f.c.unchecked_transaction().unwrap();
+    for ord in 0..4095 {
+        tx.execute("INSERT INTO templates VALUES(20,?1,?2,0,0,?3)", params![ord,
+            format!("Generated unused {ord}"), ProtoBlob::new(TemplateConfig::default()).to_bytes().into_owned()]).unwrap();
+    }
+    tx.commit().unwrap();
+    let budget = TestLimits { sqlite_instructions:Some(20_000), ..Default::default() };
+    // The full names-only diagnostic query would exhaust the shared handler,
+    // even without spending any instructions on the preceding selection.
+    let error = limits::with_test_limits(budget, ||f.backend.transaction_inner(&f.path,&f.access,false,false,Some("bulk_scan"),|c,_| {
+        let mut q = c.prepare("SELECT CASE WHEN typeof(name)='text' AND octet_length(name)<=4096 THEN name END FROM templates ORDER BY ntid,ord LIMIT 4097").map_err(sql_error)?;
+        let mut rows = q.query([]).map_err(sql_error)?;
+        while rows.next().map_err(sql_error)?.is_some() {}
+        Ok(())
+    },None).unwrap_err());
+    assert_eq!(error.mcp_size,Some((20_000,20_000,"sqlite_instructions")));
+    for (tool,args) in [
+        ("search_cards",json!({"search":"-card:Absent","fields":["Back"],"output":"table","limit":1})),
+        ("search_notes",json!({"search":"-card:Absent","fields":["Back"],"output":"table","limit":1})),
+        ("audit_cards",json!({"search":"-card:Absent","rendered_lengths":[{"side":"front","operator":">","value":0}],"example_limit":0,"limit":1})),
+        ("count_cards",json!({"search":"-card:Absent"})),
+        ("simulate_workload",json!({"search":"-card:Absent","desired_retention":0.9,"new_per_day":1,"days":1})),
+    ] {
+        let result = limits::with_test_limits(budget, ||f.run(tool,args.clone()).unwrap());
+        assert!(result.get("warnings").is_none(),"{tool}");
+        assert!(result["matching_count"].as_u64().unwrap() > 0,"{tool}");
+        // A subsequent request still gets complete diagnostics. Compare the
+        // selection payload without depending on observation timestamps.
+        let complete = f.run(tool,args).unwrap();
+        assert_eq!(complete["warnings"][0]["code"],"template_not_found","{tool}");
+        for key in ["matching_count","examined_count","matched_count","returned_count","row_count","rows","groups","matching_card_ids"] {
+            assert_eq!(result.get(key),complete.get(key),"{tool}: {key}");
+        }
+        assert_eq!(result["next_cursor"].is_string(),complete["next_cursor"].is_string(),"{tool}");
+    }
+}
+
+#[test]
+fn count_and_simulation_clock_precedes_authority_admission() {
+    use std::time::Instant;
+    struct ClockAccess<'a> { inner: &'a Access, started: Cell<Option<Instant>> }
+    impl Authority for ClockAccess<'_> {
+        type Guard = ();
+        fn context(&self) -> &Context {
+            self.started.set(Some(bulk::scan_started()));
+            self.inner.context()
+        }
+        fn admit(&self, write: bool) -> Result<()> {
+            assert_eq!(Some(bulk::scan_started()),self.started.get());
+            self.inner.admit(write)
+        }
+        fn recheck(&self, guard: &()) -> Result<()> {
+            assert_eq!(Some(bulk::scan_started()),self.started.get());
+            self.inner.recheck(guard)
+        }
+    }
+    let f = Fixture::new(1);
+    let access = ClockAccess { inner:&f.access, started:Cell::new(None) };
+    for (tool,args) in [("count_cards",json!({"search":""})),
+        ("simulate_workload",json!({"search":"","desired_retention":0.9,"new_per_day":1,"days":1}))] {
+        f.backend.read_tool(&f.path,&access,tool,args).unwrap();
+    }
+}
+
+#[test]
 fn production_request_audits_50000_cards_past_cumulative_input_cap() {
     let f = Fixture::new(25_000);
     let mut config = NotetypeConfig::default();

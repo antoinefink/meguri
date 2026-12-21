@@ -184,11 +184,11 @@ impl Backend {
     fn transaction_inner<A: Authority, T>(&self, path: &Path, authority: &A, write: bool, deck_read: bool, bounded_read: Option<&str>,
         f: impl FnOnce(&Connection, Option<&read::DeckBudget>) -> Result<T>, mut before_commit: Option<&mut dyn FnMut() -> Result<()>>) -> Result<T> {
         #[cfg(meguri_native_server)]
-        let _scan_clock=(bounded_read==Some("bulk_scan")).then(bulk::ScanClock::new);
+        let _scan_clock=matches!(bounded_read,Some("bulk_scan" | "count_cards" | "simulate_workload")).then(bulk::ScanClock::new);
         #[cfg(meguri_native_server)]
         let _read_limit=ReadLimitScope::new();
         #[cfg(all(not(target_arch = "wasm32"),meguri_native_server))]
-        let read_started=if bounded_read==Some("bulk_scan") {bulk::scan_started()}else{std::time::Instant::now()};
+        let read_started=if _scan_clock.is_some() {bulk::scan_started()}else{std::time::Instant::now()};
         #[cfg(all(not(target_arch = "wasm32"),not(meguri_native_server)))]
         let read_started=std::time::Instant::now();
         let context = authority.context();
@@ -218,17 +218,21 @@ impl Backend {
                 (300_000, history::WORK_MILLIS)
             } else { (ticks, millis) };
             #[cfg(all(test,meguri_native_server))]
-            let ticks=if name=="bulk_scan" {(bulk::instruction_limit(u64::from(ticks)*1000)/1000).max(1) as u32}else{ticks};
+            let ticks=if matches!(name,"bulk_scan" | "count_cards" | "simulate_workload") {(bulk::instruction_limit(u64::from(ticks)*1000)/1000).max(1) as u32}else{ticks};
             #[cfg(not(meguri_native_server))]
             let _ = name;
             let started = read_started;
             #[cfg(meguri_native_server)]
             let instruction_limit=u64::from(ticks)*1000;
+            #[cfg(meguri_native_server)]
+            bulk::note_sqlite_remaining(instruction_limit);
             let ticks = std::sync::atomic::AtomicU32::new(ticks);
             let interrupted = read_interrupted.clone();
             c.progress_handler(1000, Some(move || {
                 if interrupted.load(std::sync::atomic::Ordering::Relaxed) { return true; }
                 let remaining=ticks.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                #[cfg(meguri_native_server)]
+                bulk::note_sqlite_remaining(u64::from(remaining.saturating_sub(1))*1000);
                 let elapsed=started.elapsed().as_millis().min(u64::MAX as u128) as u64;
                 let stop = remaining <= 1 || elapsed >= millis;
                 if stop {

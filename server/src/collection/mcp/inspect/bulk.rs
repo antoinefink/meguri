@@ -4,6 +4,7 @@
 use super::*;
 mod limits;
 pub(crate) use limits::{ScanClock, check_deadline, with_audit_progress, set_audit_progress, started as scan_started};
+pub(crate) use limits::{note_sqlite_remaining, sqlite_reserve_low};
 #[cfg(test)]
 pub(crate) use limits::instruction_limit;
 mod matching;

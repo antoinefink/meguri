@@ -836,7 +836,7 @@ PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
     "docs/process/review-log/2026-12/21/mcp-template-warning.md":
-        "f11a34b8d844bc4ece85052c8a52047e0a23863edbccc5bce935c629d7fe9ec4",
+        "aa40c05e7e0c386d5c99d6e39c954c6d5e4d6c578cbee01f9770f4c37491a277",
     "server/src/mcp_service/management_tests/append_fields.rs":
         "d2578d2df1a15573e72c10c1547813d21d3c2a0e2a1579869dd9a6afa0f23540",
     "server/src/collection/mcp/management/append.rs":
@@ -860,9 +860,9 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/inspect/bulk/visible.rs":
         "9c924ef42d90774fdcd012c5231455bd15790c8fd6e763672bfd20b3032caeaa",
     "server/src/mcp_service/scan_tests.rs":
-        "c9788c821ea3dbe3058239a22f37e9555c2d1b2eb9360528141899a70e9140eb",
+        "df4d2ff9ce905f44b9082a0a871608f5b374c2dc56439e21cad88eefea23fa2f",
     "server/src/collection/mcp/inspect/bulk/output/tests/scan_limits.rs":
-        "05fb753af20258777c3129330a2c9583059e85b6452849270a358037abf318cc",
+        "652278275b49393813c924191aa716ab68183c1abd2aa3c3d2a4903301d5fb5a",
     "server/src/collection/mcp/inspect/bulk/audit_schema.rs":
         "b7ce22fc08c94553526be3d0eba9853da5832fb2e03b53e3c00f91cee0689bea",
     "server/src/collection/mcp/inspect/bulk/audit_tests.rs":
@@ -870,7 +870,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/inspect/bulk/output/tests.rs":
         "a8c9717f033a83f057f4dac7347a378cc220716274f255337c3951fbffc931c3",
     "server/src/collection/mcp/inspect/bulk.rs":
-        "5a6971c752dd9716c3172593783e211b613ca460084f58fd08d8afabc55ac7de",
+        "ae5524eb8a8bb7d072fa7c765016f81895adc206344f5d7a7c7e22555d443594",
     "docs/plans/2026-12-20-1950-feat-mcp-deck-audits-plan.md":
         "ca76eb85233e647a60cadc75a0a2bfee010a14718822f5a456bf76d36f0a7903",
     "server/src/collection/mcp/history.rs":
