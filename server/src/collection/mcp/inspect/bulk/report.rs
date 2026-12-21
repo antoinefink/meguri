@@ -22,7 +22,7 @@ impl Counts {
 pub(super) struct Report {
     counts: Counts, reasons: BTreeMap<String, usize>, groups: BTreeMap<(String, String), (Value, Counts)>, dimensions: Vec<String>,
     excluded: bool, details: bool, example_limit: usize, limit: usize, after: usize,
-    selected: usize, items: Vec<Value>, ids: Vec<Value>, examples: Vec<Value>, bytes: usize, full: bool,
+    group_bytes: usize, example_bytes: usize, selected: usize, items: Vec<Value>, ids: Vec<Value>, examples: Vec<Value>, bytes: usize, full: bool,
 }
 impl Report {
     pub fn new(args: &Value, after: i64) -> Self {
@@ -31,7 +31,7 @@ impl Report {
             excluded: args["page_mode"] == "excluded", details: args["include_details"] == true,
             example_limit: args["example_limit"].as_u64().unwrap_or(5) as usize,
             limit: args["limit"].as_u64().unwrap_or(PAGE as u64) as usize, after: after as usize,
-            selected: 0, items: vec![], ids: vec![], examples: vec![], bytes: 0, full: false }
+            group_bytes: 0, example_bytes: 0, selected: 0, items: vec![], ids: vec![], examples: vec![], bytes: 0, full: false }
     }
     pub fn record(&mut self, identity: &Identity, status: &str, reasons: &[String], evidence: Vec<Value>, sides: Option<&[String; 3]>) -> Result<()> {
         self.counts.add(status);
@@ -49,16 +49,19 @@ impl Report {
             };
             for key in keys {
                 let group_key = (dimension.clone(), key.clone());
-                if !self.groups.contains_key(&group_key) && self.groups.len() >= 512 { return Err(too_large()); }
-                self.groups.entry(group_key).or_insert_with(|| {
+                if !self.groups.contains_key(&group_key) && self.groups.len() >= 512 { return Err(Error::too_large((self.groups.len()+1) as u64,512,"groups")); }
+                if !self.groups.contains_key(&group_key) {
                     let value = match dimension.as_str() {
                         "deck" => json!({"deck_id":identity.deck.to_string()}),
                         "note_type" => json!({"note_type_id":identity.note_type.map(|id|id.to_string())}),
                         "template" => json!({"note_type_id":identity.note_type.map(|id|id.to_string()),"template_name":identity.template.as_ref().map(|(_,name)|name)}),
                         _ => json!({"reason":key}),
                     };
-                    (value, Counts::default())
-                }).1.add(status);
+                    self.group_bytes += size(&value)? + key.len() + 64;
+                    if self.group_bytes > 96 * 1024 { return Err(result_size_error(self.group_bytes,96 * 1024)); }
+                    self.groups.insert(group_key.clone(),(value,Counts::default()));
+                }
+                self.groups.get_mut(&group_key).ok_or_else(unsupported)?.1.add(status);
             }
         }
         if status == "matched" && self.examples.len() < self.example_limit
@@ -69,6 +72,8 @@ impl Report {
                 example[*key] = json!(text.chars().take(240).collect::<String>());
                 example[format!("{key}_truncated")] = json!(text.chars().count() > 240);
             }
+            self.example_bytes += size(&example)? + 1;
+            if self.example_bytes > 96 * 1024 { return Err(result_size_error(self.example_bytes,96 * 1024)); }
             self.examples.push(example);
         }
         let selected = if self.excluded { matches!(status,"skipped" | "unreliable") } else { status == "matched" };
@@ -84,7 +89,7 @@ impl Report {
         // Keep rows bounded during scanning. Finish uses the completed groups,
         // examples and envelope to remove trailing rows before signing the page.
         if self.bytes + n + TOKEN_RESERVE + 4096 > MAX_RESULT_BYTES {
-            if self.ids.is_empty() { return Err(too_large()); }
+            if self.ids.is_empty() { return Err(result_size_error(self.bytes+n+TOKEN_RESERVE+4096,MAX_RESULT_BYTES)); }
             self.full = true; return Ok(());
         }
         self.bytes += n;
@@ -102,7 +107,8 @@ impl Report {
             value["reliable_count"] = json!(counts.examined_count - counts.skipped_count - counts.unreliable_count);
             groups.push(value);
         }
-        if size(&json!(groups))? > 96 * 1024 || size(&json!(self.examples))? > 96 * 1024 { return Err(too_large()); }
+        let metadata_bytes = size(&json!(groups))?.max(size(&json!(self.examples))?);
+        if metadata_bytes > 96 * 1024 { return Err(result_size_error(metadata_bytes,96 * 1024)); }
         let mut result = json!({"matching_count":self.counts.matched_count,"matched_count":self.counts.matched_count,
             "examined_count":self.counts.examined_count,"skipped_count":self.counts.skipped_count,
             "unreliable_count":self.counts.unreliable_count,"excluded_count":self.counts.skipped_count+self.counts.unreliable_count,
@@ -125,11 +131,11 @@ impl Report {
         let envelope = size(&result)? + TOKEN_RESERVE + 64;
         let mut page_bytes = self.bytes;
         while envelope + page_bytes > MAX_RESULT_BYTES {
-            let id = self.ids.pop().ok_or_else(too_large)?;
+            let id = self.ids.pop().ok_or_else(||result_size_error(envelope+page_bytes,MAX_RESULT_BYTES))?;
             let item = if self.excluded || self.details { self.items.pop() } else { None };
             page_bytes = page_bytes.saturating_sub(size(&id)? + 2 + item.as_ref().map(size).transpose()?.unwrap_or(0));
         }
-        if self.ids.is_empty() && self.selected > self.after { return Err(too_large()); }
+        if self.ids.is_empty() && self.selected > self.after { return Err(result_size_error(envelope+page_bytes,MAX_RESULT_BYTES)); }
         let next = self.after + self.ids.len();
         if next >= self.selected { result["next_cursor"] = Value::Null; }
         else if next != original_next {
@@ -139,7 +145,8 @@ impl Report {
         if !self.excluded { result["matching_card_ids"] = json!(self.ids); }
         if self.excluded { result["exclusions"] = json!(self.items); }
         else if self.details { result["details"] = json!(self.items); }
-        if size(&result)? + TOKEN_RESERVE > MAX_RESULT_BYTES { return Err(too_large()); }
+        let actual = size(&result)? + TOKEN_RESERVE;
+        if actual > MAX_RESULT_BYTES { return Err(result_size_error(actual,MAX_RESULT_BYTES)); }
         Ok(result)
     }
 }

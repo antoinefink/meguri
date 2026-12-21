@@ -8,7 +8,10 @@ use std::io::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Operation { Unknown, Discover, Initialize, Initialized, Ping, List, Resources, ResourceTemplates, ReadResource, Search, Catalog, Create, Edit, Download, PrepareUpload, CollectionRead,
-    #[cfg(meguri_native_server)] Management }
+    #[cfg(meguri_native_server)] Management,
+    #[cfg(meguri_native_server)] AuditCards,
+    #[cfg(meguri_native_server)] SearchCards,
+    #[cfg(meguri_native_server)] DownloadNotes }
 impl Operation {
     pub fn classify(value: &serde_json::Value) -> Self {
         match value.get("method").and_then(serde_json::Value::as_str) {
@@ -27,6 +30,12 @@ impl Operation {
                 Some("edit_note") => Self::Edit,
                 Some("download_collection") => Self::Download,
                 Some("prepare_media_upload") => Self::PrepareUpload,
+                #[cfg(meguri_native_server)]
+                Some("audit_cards") => Self::AuditCards,
+                #[cfg(meguri_native_server)]
+                Some("search_cards") => Self::SearchCards,
+                #[cfg(meguri_native_server)]
+                Some("download_notes") => Self::DownloadNotes,
                 #[cfg(meguri_native_server)]
                 Some(name) if crate::collection::mcp::management::known(name) => Self::Management,
                 Some(name) if super::descriptors::access(name) == Some(super::descriptors::Access::Read) => Self::CollectionRead,
@@ -47,6 +56,12 @@ impl Operation {
             Self::CollectionRead => "collection_read",
             #[cfg(meguri_native_server)]
             Self::Management => "collection_management",
+            #[cfg(meguri_native_server)]
+            Self::AuditCards => "audit_cards",
+            #[cfg(meguri_native_server)]
+            Self::SearchCards => "search_cards",
+            #[cfg(meguri_native_server)]
+            Self::DownloadNotes => "download_notes",
         }
     }
 }
@@ -80,6 +95,23 @@ pub(super) enum Outcome {
     Success, Transport(TransportFailure), InvalidParameters(ValidationError),
     Protocol(ValidationError), ToolError(ToolFailure), Challenge, StepUp, Internal,
 }
+/// Progress uses the existing fixed detail slot, never a numeric log field.
+#[derive(Clone, Copy)]
+enum ScanProgress { Zero, UnderThousand, UnderTenThousand, TenThousandPlus }
+impl ScanProgress {
+    fn observed(examined: u64) -> Self {
+        match examined {
+            0 => Self::Zero, 1..=999 => Self::UnderThousand,
+            1_000..=9_999 => Self::UnderTenThousand, _ => Self::TenThousandPlus,
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Zero => "scan_0", Self::UnderThousand => "scan_1_to_999",
+            Self::UnderTenThousand => "scan_1000_to_9999", Self::TenThousandPlus => "scan_10000_plus",
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Diagnostic { pub stage: Stage, pub operation: Operation, pub outcome: Outcome, pub detail: Option<McpDiagnosticDetail> }
 impl Diagnostic {
@@ -101,14 +133,18 @@ impl Diagnostic {
             Outcome::Transport(v) => ("rejected", v.reason()),
             Outcome::InvalidParameters(v) => ("invalid_parameters", v.reason()),
             Outcome::Protocol(v) => ("rejected", v.reason()),
-            Outcome::ToolError(v) => ("tool_error", v.code()),
+            Outcome::ToolError(v) => ("tool_error", v.reason()),
             Outcome::Challenge => ("challenge", "authorization_required"),
             Outcome::StepUp => ("step_up", "additional_scope_required"),
             Outcome::Internal => ("failure", "internal_error"),
         };
         let mut record = format!("mcp_response_ready stage={stage} operation={} status={} outcome={outcome} reason={reason}",
             self.operation.label(), status.as_u16());
-        if let Some(detail) = self.detail { record.push_str(&format!(" detail={}", detail.label())); }
+        let detail = self.detail.map(McpDiagnosticDetail::label).or_else(|| match self.outcome {
+            Outcome::ToolError(failure) => failure.examined_count().map(|n| ScanProgress::observed(n).label()),
+            _ => None,
+        });
+        if let Some(detail) = detail { record.push_str(&format!(" detail={detail}")); }
         if level == LogLevel::Debug { record.push_str(&format!(" elapsed_ms={elapsed_ms}")); }
         Some(record)
     }
@@ -130,18 +166,22 @@ mod tests {
             let request=json!({"method":"tools/call","id":"generated-private-id",
                 "params":{"name":name,"arguments":{"generated-private-argument":"generated-private-content"}}});
             let operation=Operation::classify(&request);
-            assert_eq!(operation,if name=="search_notes" {Operation::Search}else{Operation::CollectionRead},"{name}");
+            let label = match name {
+                "search_notes" => "search_notes",
+                #[cfg(meguri_native_server)]
+                "search_cards" => "search_cards",
+                #[cfg(meguri_native_server)]
+                "audit_cards" => "audit_cards",
+                _ => "collection_read",
+            };
+            assert_eq!(operation.label(), label, "{name}");
             let record=Diagnostic {stage:Stage::Protocol,operation,
                 outcome:Outcome::InvalidParameters(ValidationError::Arguments),detail:None}
                 .record(LogLevel::Debug,StatusCode::OK,7).unwrap();
-            let expected=if name=="search_notes" {
-                "mcp_response_ready stage=protocol operation=search_notes status=200 outcome=invalid_parameters reason=invalid_arguments elapsed_ms=7"
-            }else{
-                "mcp_response_ready stage=protocol operation=collection_read status=200 outcome=invalid_parameters reason=invalid_arguments elapsed_ms=7"
-            };
+            let expected=format!("mcp_response_ready stage=protocol operation={label} status=200 outcome=invalid_parameters reason=invalid_arguments elapsed_ms=7");
             assert_eq!(record,expected);
         }
-        for name in ["generated-private-tool","search_cards_generated_private"] {
+        for name in ["generated-private-tool", "search_cards_generated_private", "audit_cards\noperation=generated-private", "download_notes_generated_private"] {
             let request=json!({"method":"tools/call","params":{"name":name,
                 "arguments":{"generated-private-argument":"generated-private-content"}}});
             let operation=Operation::classify(&request);
@@ -164,5 +204,56 @@ mod tests {
         for (name,_,_) in crate::collection::mcp::management::descriptors() {
             assert_eq!(Operation::classify(&json!({"method":"tools/call","params":{"name":name}})),Operation::Management);
         }
+    }
+
+    #[test]
+    #[cfg(meguri_native_server)]
+    fn native_scan_logs_use_fixed_operation_reasons_and_coarse_progress_only() {
+        for name in ["audit_cards", "search_cards", "search_notes", "download_notes"] {
+            let operation = Operation::classify(&json!({"method":"tools/call","id":"generated-private-id",
+                "params":{"name":name,"arguments":{"query":"generated-private-query","deck_id":"987654321"},
+                    "_meta":{"generated-private-key":"generated-private-value"}}}));
+            assert_eq!(operation.label(), name);
+            for (unit, reason) in [
+                ("working_set_bytes", "limit_memory"), ("scan_bytes", "limit_cumulative_scan"),
+                ("result_bytes", "limit_response_size"), ("milliseconds", "limit_deadline"),
+                ("sqlite_instructions", "limit_sqlite_work"), ("candidates", "limit_candidate_count"),
+            ] {
+                for (examined, detail) in [
+                    (None, ""), (Some(0), " detail=scan_0"),
+                    (Some(1), " detail=scan_1_to_999"), (Some(999), " detail=scan_1_to_999"),
+                    (Some(1_000), " detail=scan_1000_to_9999"), (Some(9_999), " detail=scan_1000_to_9999"),
+                    (Some(10_000), " detail=scan_10000_plus"), (Some(54_321), " detail=scan_10000_plus"),
+                    (Some(u64::MAX), " detail=scan_10000_plus"),
+                ] {
+                    let failure = ToolFailure::MeasuredTooLarge { actual: 654_321, limit: 123_456, unit }
+                        .with_examined_count(examined);
+                    let diagnostic = Diagnostic { stage: Stage::Dispatch, operation, outcome: Outcome::ToolError(failure), detail: None };
+                    let expected = format!("mcp_response_ready stage=dispatch operation={name} status=200 outcome=tool_error reason={reason}{detail}");
+                    assert_eq!(diagnostic.record(LogLevel::Info, StatusCode::OK, 17).unwrap(), expected);
+                    assert_eq!(diagnostic.record(LogLevel::Debug, StatusCode::OK, 17).unwrap(), format!("{expected} elapsed_ms=17"));
+                    assert!(diagnostic.record(LogLevel::Off, StatusCode::OK, 17).is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn limit_logs_sanitize_units_and_preserve_explicit_phase_details() {
+        let failure = ToolFailure::MeasuredTooLarge { actual: 654_321, limit: 123_456,
+            unit: "generated-private-unit\nreason=generated-private-value" }.with_examined_count(Some(54_321));
+        let diagnostic = Diagnostic::new(Stage::Dispatch, Outcome::ToolError(failure));
+        assert_eq!(diagnostic.record(LogLevel::Debug, StatusCode::OK, 17).unwrap(),
+            "mcp_response_ready stage=dispatch operation=unknown status=200 outcome=tool_error reason=result_too_large detail=scan_10000_plus elapsed_ms=17");
+        let phase = diagnostic.with_detail(Some(McpDiagnosticDetail::CollectionAccess));
+        assert_eq!(phase.record(LogLevel::Info, StatusCode::OK, 17).unwrap(),
+            "mcp_response_ready stage=dispatch operation=unknown status=200 outcome=tool_error reason=result_too_large detail=collection_access");
+        let unmeasured = Diagnostic::new(Stage::Dispatch,
+            Outcome::ToolError(ToolFailure::ResultTooLarge.with_examined_count(Some(0))));
+        assert_eq!(unmeasured.record(LogLevel::Info, StatusCode::OK, 17).unwrap(),
+            "mcp_response_ready stage=dispatch operation=unknown status=200 outcome=tool_error reason=result_too_large detail=scan_0");
+        let unobserved = Diagnostic::new(Stage::Dispatch, Outcome::ToolError(ToolFailure::ResultTooLarge));
+        assert_eq!(unobserved.record(LogLevel::Info, StatusCode::OK, 17).unwrap(),
+            "mcp_response_ready stage=dispatch operation=unknown status=200 outcome=tool_error reason=result_too_large");
     }
 }

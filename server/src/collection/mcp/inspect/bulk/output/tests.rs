@@ -422,7 +422,7 @@ fn one_production_request_audits_7800_realistic_sibling_cards_with_lesson_html()
     assert!((1500..=2000).contains(&stored.len()), "{}", stored.len());
     f.c.execute("UPDATE notes SET flds=?1", [&stored]).unwrap();
     f.c.execute("UPDATE cards SET ord=1 WHERE id>100000", []).unwrap();
-    // Real read_tool admission, production byte/work limits and the 12s budget.
+    // Real read_tool admission, production byte/work limits and the 60s budget.
     let result = f.run("audit_cards", json!({"answer_fields":{"Generated":"Back","Sibling":"Back"},
         "whole_word":true,"front_selector":".prompt","group_by":"template","limit":5000})).unwrap();
     assert_eq!(result["examined_count"], 7800); assert_eq!(result["reliable_count"], 7800);
@@ -435,3 +435,5 @@ fn one_production_request_audits_7800_realistic_sibling_cards_with_lesson_html()
     assert!(groups.iter().any(|g| g["template_name"] == "Sibling" && g["examined_count"] == 3900 && g["matched_count"] == 3900));
     assert!(Backend::result_json(&result).unwrap().len() <= MAX_RESULT_BYTES);
 }
+
+mod scan_limits;

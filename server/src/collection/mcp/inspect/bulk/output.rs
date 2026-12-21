@@ -32,7 +32,8 @@ pub(super) fn note_object(values: Vec<Value>, args: &Value) -> Result<Value> {
         }
     }
     let row = json!({"note_id": note_id, "note_type_id": note_type_id, "fields": fields});
-    checked_record(&row)?;
+    let bytes=size(&row)?;
+    if bytes>MAX_RECORD_BYTES {return Err(result_size_error(bytes,MAX_RECORD_BYTES));}
     Ok(row)
 }
 
@@ -100,7 +101,7 @@ impl PageOutput {
         // Include columns/header and the entire empty envelope. Reserve the
         // signed continuation and decimal counter growth before admitting rows.
         let bytes = if format.is_empty() { TOKEN_RESERVE + 4096 } else { size(&value)? + TOKEN_RESERVE + 32 };
-        if bytes > MAX_RESULT_BYTES { return Err(too_large()); }
+        if bytes > MAX_RESULT_BYTES { return Err(result_size_error(MAX_RESULT_BYTES + 1, MAX_RESULT_BYTES)); }
         Ok(Self { value, format, count: 0, bytes })
     }
 
@@ -110,7 +111,8 @@ impl PageOutput {
             "" => note_object(values, args)?,
             "table" => {
                 let row = json!(values);
-                checked_record(&row)?;
+                let bytes=size(&row)?;
+                if bytes>MAX_RECORD_BYTES {return Err(result_size_error(bytes,MAX_RECORD_BYTES));}
                 row
             }
             _ => json!(file_record(values, args, &self.format)?),
@@ -123,7 +125,7 @@ impl PageOutput {
             size(&row)? + usize::from(self.format.is_empty() || self.count != 0)
         };
         if self.bytes + extra > MAX_RESULT_BYTES {
-            if self.count == 0 { return Err(too_large()); }
+            if self.count == 0 { return Err(result_size_error(self.bytes + extra, MAX_RESULT_BYTES)); }
             return Ok(false);
         }
         if text {
@@ -151,14 +153,15 @@ impl PageOutput {
 }
 
 pub(super) fn search(backend: &Backend, c: &Connection, ctx: &Context, args: &Value) -> Result<Value> {
-    let _scope = super::super::super::card_search::SearchScope::new(true);
+    let _clock = ScanClock::new();
+    let _scope = super::super::super::card_search::SearchScope::streaming();
     let mut work = Work::new();
     let observation = observe(backend, c, ctx, "search_notes", args)?;
     let timing = super::super::super::history::Timing::read(c, observation.now)?;
-    let filters = Filters::new(args)?;
     let p = predicate(c, args, &timing)?;
     let mut candidates = ids(c, &p, true)?;
-    work.charge(candidates.len() * 8)?;
+    work.charge(candidates.len() * 8 + filter_work(args))?;
+    let filters = Filters::new(args)?;
     if args["order"] == "newest_first" { candidates.reverse(); }
     let mut total = 0;
     let mut out = PageOutput::new(args, &observation)?;
@@ -175,18 +178,21 @@ pub(super) fn search(backend: &Backend, c: &Connection, ctx: &Context, args: &Va
         if !out.push(note_values(&note, nt, args)?, args)? { more = true; }
     }
     if observation.after as usize > total { return Err(invalid()); }
-    out.finish(backend, ctx, &observation, total, more)
+    let value = out.finish(backend, ctx, &observation, total, more)?;
+    work.check()?;
+    Ok(value)
 }
 
 pub(super) fn download(backend: &Backend, c: &Connection, ctx: &Context, args: &Value, writer: &mut impl Write) -> Result<(usize, String)> {
-    let _scope = super::super::super::card_search::SearchScope::new(true);
+    let _clock = ScanClock::new();
+    let _scope = super::super::super::card_search::SearchScope::streaming();
     let mut work = Work::new();
     let observation = observe(backend, c, ctx, "download_notes", args)?;
     let timing = super::super::super::history::Timing::read(c, observation.now)?;
-    let filters = Filters::new(args)?;
     let p = predicate(c, args, &timing)?;
     let mut candidates = ids(c, &p, true)?;
-    work.charge(candidates.len() * 8)?;
+    work.charge(candidates.len() * 8 + filter_work(args))?;
+    let filters = Filters::new(args)?;
     if args["order"] == "newest_first" { candidates.reverse(); }
     let format = args["format"].as_str().ok_or_else(invalid)?;
     let mut bytes = 0;
@@ -199,6 +205,7 @@ pub(super) fn download(backend: &Backend, c: &Connection, ctx: &Context, args: &
         write_file(writer, &file_record(note_values(&note, nt, args)?, args, format)?, &mut bytes)?;
         count += 1;
     }
+    work.check()?;
     Ok((count, observation.revision))
 }
 

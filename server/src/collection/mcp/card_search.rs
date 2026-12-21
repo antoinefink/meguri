@@ -2,13 +2,17 @@
 //! Shared parameterized card predicates. No uploaded SQL is accepted. Scalar
 //! callbacks are DIRECTONLY and bounded before decoding collection text.
 use super::*;
+#[cfg(meguri_native_server)]
+mod scan_memory;
 use rusqlite::{functions::{Context as FunctionContext, FunctionFlags}, types::{Value as Sql, ValueRef}};
 use serde_json::Value;
 use meguri_model::card_data::extractors::Fields;
 
 #[cfg(meguri_native_server)]
 std::thread_local! {
-    static SCALAR_LIMIT:std::cell::Cell<Option<(u64,u64)>>=const {std::cell::Cell::new(None)};
+    static SCALAR_LIMIT:std::cell::Cell<Option<(u64,u64,&'static str)>>=const {std::cell::Cell::new(None)};
+    static MATERIALIZED:std::cell::Cell<bool>=const {std::cell::Cell::new(false)};
+    static STREAMING:std::cell::Cell<bool>=const {std::cell::Cell::new(false)};
     static INPUT_BYTES:std::cell::Cell<Option<u64>>=const {std::cell::Cell::new(None)};
 }
 #[cfg(meguri_native_server)]
@@ -21,13 +25,24 @@ pub(super) struct SearchScope;
 impl SearchScope {
     pub(super) fn new(bounded:bool)->Self {
         SCALAR_LIMIT.with(|v|v.set(None));
+        MATERIALIZED.with(|v|v.set(false));
+        STREAMING.with(|v|v.set(false));
+        scan_memory::reset();
         INPUT_BYTES.with(|v|v.set(if bounded {Some(0)}else{None}));Self
+    }
+    // Streaming predicates retain no collection text across callbacks. Sorts,
+    // management and other reads continue using new(true)'s cumulative budget.
+    pub(super) fn materialized()->Self {
+        let scope=Self::new(true);MATERIALIZED.with(|v|v.set(true));scope
+    }
+    pub(super) fn streaming()->Self {
+        let scope=Self::new(false);STREAMING.with(|v|v.set(true));scan_memory::start();scope
     }
 }
 #[cfg(meguri_native_server)]
 impl Drop for SearchScope {
     fn drop(&mut self) {
-        INPUT_BYTES.with(|v|v.set(None));SCALAR_LIMIT.with(|v|v.set(None));
+        MATERIALIZED.with(|v|v.set(false));scan_memory::reset();STREAMING.with(|v|v.set(false));INPUT_BYTES.with(|v|v.set(None));SCALAR_LIMIT.with(|v|v.set(None));
     }
 }
 #[cfg(meguri_native_server)]
@@ -39,18 +54,38 @@ fn input_overflow(bytes:usize)->Option<(u64,u64)> {
 }
 #[cfg(meguri_native_server)]
 pub(super) fn charge_input(bytes:usize)->Result<()> {
-    if let Some((actual,limit))=input_overflow(bytes) {return Err(Error::too_large(actual,limit,"bytes"));}Ok(())
+    super::bulk::check_deadline().map_err(|error| {
+        SCALAR_LIMIT.with(|slot|slot.set(error.mcp_size));error
+    })?;
+    let error=if STREAMING.with(|v|v.get()) {
+        let actual=(bytes as u64).saturating_mul(64).saturating_add(34*1024*1024).saturating_add(scan_memory::retained() as u64);
+        (actual>MAX_INPUT_BYTES).then(||Error::too_large(actual,MAX_INPUT_BYTES,"working_set_bytes"))
+    } else {
+        input_overflow(bytes).map(|(actual,limit)|Error::too_large(actual,limit,"scan_bytes"))
+    };
+    if let Some(error)=error {
+        SCALAR_LIMIT.with(|slot|slot.set(error.mcp_size));
+        return Err(error);
+    }
+    Ok(())
 }
 fn scalar_too_large(actual:u64,limit:u64)->rusqlite::Error {
     #[cfg(meguri_native_server)]
-    SCALAR_LIMIT.with(|size|size.set(Some((actual,limit))));
+    SCALAR_LIMIT.with(|size|size.set(Some((actual,limit,"working_set_bytes"))));
     #[cfg(not(meguri_native_server))]
     let _=(actual,limit);
     rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_TOOBIG),None)
 }
 #[cfg(meguri_native_server)]
 pub(super) fn take_limit_error()->Option<Error> {
-    SCALAR_LIMIT.with(|v|v.take()).map(|(actual,limit)|Error::too_large(actual,limit,"bytes"))
+    SCALAR_LIMIT.with(|v|v.take()).map(|(actual,limit,unit)|Error::too_large(actual,limit,unit))
+}
+#[cfg(meguri_native_server)]
+fn scalar_input(bytes:usize)->rusqlite::Result<()> {
+    charge_input(bytes).map_err(|error| {
+        SCALAR_LIMIT.with(|slot|slot.set(error.mcp_size));
+        rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_TOOBIG),None)
+    })
 }
 
 pub(super) const HOME:&str="CASE WHEN c.odid!=0 THEN c.odid ELSE c.did END";
@@ -79,16 +114,32 @@ fn int(ctx:&FunctionContext<'_>,index:usize)->rusqlite::Result<Option<i64>> {
         _=>Err(scalar_error("expected collection integer")),
     }
 }
+// Aux data owns its reservation, so SQLite invalidation releases memory too.
+struct ScalarRegex {
+    regex: regex::Regex,
+    #[cfg(meguri_native_server)]
+    _reservation: scan_memory::Reservation,
+}
+
 fn scalar(ctx:&FunctionContext<'_>,op:u8)->rusqlite::Result<Sql> {
     // Reject malformed/oversized values as errors, including under NOT. A
     // false result here would silently broaden a negative selection.
+    #[cfg(meguri_native_server)]
+    if STREAMING.with(|v|v.get()) {
+        // Bound all simultaneously live callback operands, including nested
+        // field extraction. No cumulative allowance is granted to SQL sorts.
+        let bytes=(0..ctx.len()).map(|index|match ctx.get_raw(index) {
+            ValueRef::Text(bytes)|ValueRef::Blob(bytes)=>bytes.len(), _=>0
+        }).fold(0usize,usize::saturating_add);
+        scalar_input(bytes)?;
+    }
     for index in 0..ctx.len() {
         if let ValueRef::Text(bytes)|ValueRef::Blob(bytes)=ctx.get_raw(index) {
             if bytes.len()>MAX_OBJECT_BYTES {
                 return Err(scalar_too_large(bytes.len() as u64,MAX_OBJECT_BYTES as u64));
             }
             #[cfg(meguri_native_server)]
-            if let Some((actual,limit))=input_overflow(bytes.len()) {return Err(scalar_too_large(actual,limit));}
+            if !STREAMING.with(|v|v.get()) {scalar_input(bytes.len())?;}
         }
         if let ValueRef::Text(bytes)=ctx.get_raw(index) {
             std::str::from_utf8(bytes).map_err(|_|scalar_error("invalid collection text"))?;
@@ -97,16 +148,23 @@ fn scalar(ctx:&FunctionContext<'_>,op:u8)->rusqlite::Result<Sql> {
     let t=|index|text(ctx,index);
     let i=|index|int(ctx,index);
     Ok(match op {
+        15=>return Err(scalar_too_large(i(0)?.unwrap_or(i64::MAX).max(0) as u64,MAX_OBJECT_BYTES as u64)),
         1|2|10|12=> {
             let (Some(stored),Some(needle))=(t(0)?,t(1)?) else {return Ok(Sql::Null);};
-            let re=ctx.get_or_create_aux(1,|_|->rusqlite::Result<regex::Regex> {
+            let re=ctx.get_or_create_aux(1,|_|->rusqlite::Result<ScalarRegex> {
+                #[cfg(meguri_native_server)]
+                let reservation=scan_memory::Reservation::new()?;
                 let pattern=if op==1 {regex::escape(needle)}else{needle.to_owned()};
-                regex::RegexBuilder::new(&pattern).case_insensitive(true).dot_matches_new_line(true)
-                    .size_limit(256*1024).build().map_err(|e|rusqlite::Error::UserFunctionError(Box::new(e)))
+                let mut builder=regex::RegexBuilder::new(&pattern);
+                builder.case_insensitive(true).dot_matches_new_line(true).size_limit(256*1024);
+                #[cfg(meguri_native_server)]
+                if STREAMING.with(|v|v.get()) {builder.dfa_size_limit(256*1024);}
+                let regex=builder.build().map_err(|e|rusqlite::Error::UserFunctionError(Box::new(e)))?;
+                Ok(ScalarRegex { regex, #[cfg(meguri_native_server)] _reservation:reservation })
             })?;
             // Deck names use U+001F as hierarchy separators. Only note-field
             // predicates split on it; whole-text patterns must retain it.
-            Sql::Integer(i64::from(if op==2 {re.is_match(stored)}else if op==12 {read::tag_list(stored).iter().any(|tag|re.is_match(tag))}else{stored.split('\u{1f}').any(|field|re.is_match(field))}))
+            Sql::Integer(i64::from(if op==2 {re.regex.is_match(stored)}else if op==12 {read::tag_list(stored).iter().any(|tag|re.regex.is_match(tag))}else{stored.split('\u{1f}').any(|field|re.regex.is_match(field))}))
         }
         3=> {
             let (Some(stored),Some(tag))=(t(0)?,t(1)?) else {return Ok(Sql::Null);};
@@ -145,6 +203,9 @@ fn scalar(ctx:&FunctionContext<'_>,op:u8)->rusqlite::Result<Sql> {
     })
 }
 pub(super) fn register(c:&Connection)->Result<()> {
+    #[cfg(meguri_native_server)]
+    c.create_scalar_function("mg_oversized",1,FunctionFlags::SQLITE_UTF8|FunctionFlags::SQLITE_DETERMINISTIC|FunctionFlags::SQLITE_DIRECTONLY,
+        |ctx|scalar(ctx,15)).map_err(sql_error)?;
     for (name,n,op) in [("mg_literal",2,1u8),("mg_pattern",2,2),("mg_tag",2,3),("mg_field",2,4),("mg_number",2,5),("mg_memory",2,6),("mg_retrievability",5,7),("mg_relative",5,8),("mg_order_hash",2,9),("mg_fields_pattern",2,10),("mg_tags_pattern",2,12),("mg_has_tags",1,13),("mg_empty_tags",1,14)] {
         c.create_scalar_function(name,n,FunctionFlags::SQLITE_UTF8|FunctionFlags::SQLITE_DETERMINISTIC|FunctionFlags::SQLITE_DIRECTONLY,
             move |ctx|scalar(ctx,op)).map_err(sql_error)?;
@@ -188,7 +249,20 @@ impl Predicate {
         Ok(rows)
     }
 }
+pub(super) fn bounded_column(column:&str)->String {
+    #[cfg(meguri_native_server)]
+    if STREAMING.with(|v|v.get()) || MATERIALIZED.with(|v|v.get()) {
+        return format!("CASE WHEN {column} IS NULL OR octet_length({column})<={MAX_OBJECT_BYTES} THEN {column} ELSE mg_oversized(octet_length({column})) END");
+    }
+    column.to_owned()
+}
+fn guard_columns(sql:&str)->String {
+    ["n.flds","n.tags","c.data"].iter().fold(sql.to_owned(),|sql,col|sql.replace(col,&bounded_column(col)))
+}
 pub(super) fn structured(c:&Connection,args:&Value)->Result<Predicate> {
+    let mut p=structured_inner(c,args)?;p.sql=guard_columns(&p.sql);Ok(p)
+}
+fn structured_inner(c:&Connection,args:&Value)->Result<Predicate> {
     register(c)?;
     let mut p=Predicate::new();
     for (key,col) in [("note_id","c.nid"),("home_deck_id",HOME),("current_deck_id","c.did"),("note_type_id","n.mid"),("template_ordinal","c.ord"),("flag","(c.flags & 7)")] {

@@ -13,6 +13,7 @@ pub struct Error {
     pub retry_after: Option<u64>,
     pub(crate) mcp_detail: Option<McpDiagnosticDetail>,
     pub(crate) mcp_size: Option<(u64,u64,&'static str)>,
+    pub(crate) mcp_progress: Option<u64>,
 }
 impl Error {
     pub const fn new(code: &'static str) -> Self {
@@ -22,6 +23,7 @@ impl Error {
             retry_after: None,
             mcp_detail: None,
             mcp_size: None,
+            mcp_progress: None,
         }
     }
     pub const fn field(field: &'static str) -> Self {
@@ -31,6 +33,7 @@ impl Error {
             retry_after: None,
             mcp_detail: None,
             mcp_size: None,
+            mcp_progress: None,
         }
     }
     pub fn limited(seconds: u64) -> Self {
@@ -40,6 +43,7 @@ impl Error {
             retry_after: Some(seconds.max(1)),
             mcp_detail: None,
             mcp_size: None,
+            mcp_progress: None,
         }
     }
     pub(crate) fn with_mcp_detail(mut self, detail: McpDiagnosticDetail) -> Self {
@@ -55,6 +59,13 @@ impl Error {
     }
     pub(crate) fn too_large(actual:u64,limit:u64,unit:&'static str)->Self {
         let mut e=Self::new("result_too_large");e.mcp_size=Some((actual,limit,unit));e
+    }
+    /// Observed progress only; this is never a matching or total row count.
+    pub(crate) fn with_mcp_progress(mut self, examined: u64) -> Self {
+        if self.code == "result_too_large" {
+            self.mcp_progress = Some(examined);
+        }
+        self
     }
     pub fn status(&self) -> StatusCode {
         match self.code {
@@ -165,5 +176,29 @@ impl McpDiagnosticDetail {
             Self::AttachmentHttpResponse => "attachment_http_response",
             Self::AttachmentTimeout => "attachment_timeout", Self::AttachmentBody => "attachment_body",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_is_optional_observed_metadata_only_for_limit_errors() {
+        for error in [Error::new("busy"), Error::field("generated"), Error::limited(0),
+            Error::from(std::io::Error::other("generated private cause")),
+            Error::from(rusqlite::Error::InvalidQuery)] {
+            assert_eq!(error.mcp_progress, None);
+            assert_eq!(error.clone().with_mcp_progress(0), error);
+            assert_eq!(error.clone().with_mcp_progress(12_345), error);
+        }
+        let error = Error::too_large(2, 1, "scan_bytes");
+        assert_eq!(error.mcp_progress, None);
+        let error = error.with_mcp_progress(0);
+        assert_eq!(error.mcp_size, Some((2, 1, "scan_bytes")));
+        assert_eq!(error.mcp_progress, Some(0));
+        assert_eq!(error.to_string(), "result_too_large");
+        assert_eq!(error.with_mcp_progress(12_345).mcp_progress, Some(12_345));
+        assert_eq!(Error::new("result_too_large").with_mcp_progress(0).mcp_progress, Some(0));
     }
 }

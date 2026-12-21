@@ -127,7 +127,8 @@ impl Compiler<'_> {
                     format!("^{}(?:$|\u{1f})",parts.join("\u{1f}"))
                 };
                 let b=self.p.bind(expression);
-                Ok(format!("(c.did IN (SELECT id FROM decks WHERE mg_pattern(name,{b})) OR (c.odid!=0 AND c.odid IN (SELECT id FROM decks WHERE mg_pattern(name,{b}))))"))
+                let name=bounded_column("name");
+                Ok(format!("(c.did IN (SELECT id FROM decks WHERE mg_pattern({name},{b})) OR (c.odid!=0 AND c.odid IN (SELECT id FROM decks WHERE mg_pattern({name},{b}))))"))
             }
             "tag"=> {
                 let value=value.nfc().collect::<String>();
@@ -146,7 +147,7 @@ impl Compiler<'_> {
             "note"=> {
                 let value=value.nfc().collect::<String>();let mut chars=value.chars();let mut wildcard=false;let mut literal=String::new();
                 while let Some(c)=chars.next() {if c=='\\' {literal.push(chars.next().ok_or_else(invalid)?);}else{wildcard|=matches!(c,'*'|'_');literal.push(c);}}
-                if wildcard {let b=self.p.bind(pattern(&value,true)?);Ok(format!("n.mid IN (SELECT id FROM notetypes WHERE mg_pattern(name,{b}))"))}
+                if wildcard {let b=self.p.bind(pattern(&value,true)?);let name=bounded_column("name");Ok(format!("n.mid IN (SELECT id FROM notetypes WHERE mg_pattern({name},{b}))"))}
                 else {let b=self.p.bind(literal);Ok(format!("n.mid IN (SELECT id FROM notetypes WHERE name={b} COLLATE unicase)"))}
             }
             "mid"=> {let b=self.p.bind(input::id(value)?);Ok(format!("n.mid={b}"))}
@@ -250,7 +251,7 @@ fn comparison(s:&str)->Result<(&str,&str)> {
 pub(crate) fn compile(c:&Connection,args:&Value,timing:&super::super::history::Timing)->Result<Predicate> {
     let search=args["search"].as_str().unwrap_or("");let t=lex(search)?;
     let learn_ahead=super::super::write::config_bounded(c,"collapseTime",1024)?.and_then(|v|v.as_u64()).and_then(|n|u32::try_from(n).ok()).unwrap_or(1200);
-    let mut parser=Compiler {p:structured(c,args)?,t,at:0,timing,learn_ahead,connection:c};
+    let mut parser=Compiler {p:structured_inner(c,args)?,t,at:0,timing,learn_ahead,connection:c};
     if !parser.t.is_empty() {let expression=parser.expr(0)?;parser.p.and(expression);if parser.at!=parser.t.len() {return Err(invalid());}}
     if let Some(filters)=args["numeric_fields"].as_array() {
         for f in filters {
@@ -259,7 +260,7 @@ pub(crate) fn compile(c:&Connection,args:&Value,timing:&super::super::history::T
             let n=f["value"].as_f64().filter(|n|n.is_finite()).ok_or_else(invalid)?;let b=parser.p.bind(n);
             parser.p.and(format!("EXISTS(SELECT 1 FROM fields f WHERE f.ntid=n.mid AND f.name={field} COLLATE unicase AND mg_number(n.flds,f.ord){op}{b})"));
         }
-    }Ok(parser.p)
+    }parser.p.sql=guard_columns(&parser.p.sql);Ok(parser.p)
 }
 pub(crate) fn selection(c:&Connection,args:&Value,now:i64)->Result<Vec<i64>> {
     let timing=super::super::history::Timing::read(c,now)?;
@@ -291,7 +292,7 @@ pub(crate) fn descriptors()->Vec<(&'static str,&'static str,Value)> {
     for (key,schema) in [("days",json!({"type":"integer","minimum":1,"maximum":366,"default":30})),("desired_retention",json!({"type":"number","minimum":0.7,"maximum":0.99})),("new_per_day",json!({"type":"integer","minimum":0,"maximum":10000})),("backlog_spread_days",json!({"type":"integer","minimum":1,"maximum":366,"default":1}))] {workload["properties"][key]=schema;}
     workload["required"]=json!(["search","desired_retention","new_per_day"]);
     vec![
-        ("search_cards","Search cards with ANDed structured filters (note_id, home_deck_id, current_deck_id, note_type_id, template_ordinal, query literal substring, tag exact, state, flag, due/interval/lapses bounds) and native search expressions: AND/OR, parentheses, negation, deck: (descendants, quoted names), tag:, note:, nid:, cid:, is:new/learn/review/due/suspended/buried, flag:, prop:due/ivl/reps/lapses/s/d/r comparisons and field wildcard matches. Unsupported reserved predicates reject invalid_input. deck_id selects a deck and descendants by default; include_descendants:false selects only that deck. Any search/numeric_fields/fields/numeric_sort_field/descending/deck_id option or limit above 50 returns compact results; simple pages preserve full card records, 20 default/50 maximum and scan_incomplete with next_cursor for work-limited pages. Numeric fields require a complete finite numeric field value; missing/non-numeric values never match. Compact cards include IDs, deck, state, due units, interval, lapses, FSRS memory/retrievability and requested named fields (stored HTML with case preserved); fields only controls projection. ID order, or numeric field sort with ID tie-break, missing last. Compact pages 200 default, 1000 maximum; exact matching_count and next_cursor; continue with identical filters and limit; exact evaluation bounded to 50000 matches, 128 MiB input, 512 KiB result and native instruction/time budget. Cursors bind filters, collection revision, effective timing keys and a frozen observation instant. Clock uses fixed synced localOffset (minutes west), UTC fallback, no DST/travel prediction. is:due and prop:due use read-only D7 effective queues with current-day manual mtime protection; buried predicates, state, queue and state groups inspect stored queues, so a card can match is:buried and is:due. Compact effective_queue and burial_policy disclose the difference.",page),
+        ("search_cards","Search cards with ANDed structured filters (note_id, home_deck_id, current_deck_id, note_type_id, template_ordinal, query literal substring, tag exact, state, flag, due/interval/lapses bounds) and native search expressions: AND/OR, parentheses, negation, deck: (descendants, quoted names), tag:, note:, nid:, cid:, is:new/learn/review/due/suspended/buried, flag:, prop:due/ivl/reps/lapses/s/d/r comparisons and field wildcard matches. Unsupported reserved predicates reject invalid_input. deck_id selects a deck and descendants by default; include_descendants:false selects only that deck. Any search/numeric_fields/fields/numeric_sort_field/descending/deck_id option or limit above 50 returns compact results; simple pages preserve full card records, 20 default/50 maximum and scan_incomplete with next_cursor for work-limited pages. Numeric fields require a complete finite numeric field value; missing/non-numeric values never match. Compact cards include IDs, deck, state, due units, interval, lapses, FSRS memory/retrievability and requested named fields (stored HTML with case preserved); fields only controls projection. ID order, or numeric field sort with ID tie-break, missing last. Compact pages 200 default, 1000 maximum; exact matching_count and next_cursor; continue with identical filters and limit; exact evaluation bounded to 50000 candidates, 128 MiB working set (streamed input may exceed it; numeric sorts retain a cumulative input bound), 512 KiB result and 60 seconds/300M SQLite instructions. Cursors bind filters, collection revision, effective timing keys and a frozen observation instant. Clock uses fixed synced localOffset (minutes west), UTC fallback, no DST/travel prediction. is:due and prop:due use read-only D7 effective queues with current-day manual mtime protection; buried predicates, state, queue and state groups inspect stored queues, so a card can match is:buried and is:due. Compact effective_queue and burial_policy disclose the difference.",page),
         ("count_cards","Native exact matching-card counts grouped by home deck, state or tag using search_cards syntax and numeric_fields. Due predicates use effective queues; state groups use stored queues (a due match can be grouped as buried). A multi-tag card contributes to each stored direct tag. No incomplete totals: oversized work refuses. At most 50000 matches and 4096 groups.",count),
         ("simulate_workload","Native deterministic per-day workload estimate for the same search. Inputs desired_retention (0.70–0.99), new_per_day, days (1–366), backlog_spread_days. Labels assumptions: current stability/decay, successful recall without memory growth, no lapses, no study limits/burying, new cards introduced as one event without predicted learning repetitions. FSRS intervals use retention and current stability; missing memory uses stored interval. Fixed synced localOffset rollover (UTC fallback; no DST/travel prediction) and queue-specific due units; suspended and remaining effective burials excluded, D7-expired burials restored in memory with current-day manual mtime protection. This is a scenario estimate, not fitted FSRS training or a promise of future workload. Bounded to 50000 cards and 2 million simulated events.",workload),
     ]
@@ -312,14 +313,17 @@ fn observe(c:&Connection,ctx:&Context,args:&Value,backend:&Backend,name:&str)->R
 // Evaluate only bounded compact columns, never templates or old review rows.
 // A numeric sort is allowed to visit all matches, within the same hard budget.
 pub(crate) fn query(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args:&Value)->Result<Value> {
-    let _scope=SearchScope::new(true);
+    let _clock=(name=="search_cards").then(super::super::bulk::ScanClock::new);
+    let _scope=if name=="search_cards" && args["numeric_sort_field"].as_str().is_none() {
+        SearchScope::streaming()
+    }else if name=="search_cards" {SearchScope::materialized()}else{SearchScope::new(true)};
     let (timing,shape,offset)=observe(c,ctx,args,backend,name)?;
     let mut p=if name=="search_cards" {super::super::bulk::predicate(c,args,&timing)?}else{compile(c,args,&timing)?};
     if name=="count_cards" {
         return counts(backend,c,ctx,args,&p,&timing);
     }
     let order=if let Some(field)=args["numeric_sort_field"].as_str() {
-        let b=p.bind(field.nfc().collect::<String>());let value=format!("(SELECT mg_number(n.flds,f.ord) FROM fields f WHERE f.ntid=n.mid AND f.name={b} COLLATE unicase LIMIT 1)");
+        let b=p.bind(field.nfc().collect::<String>());let flds=bounded_column("n.flds");let value=format!("(SELECT mg_number({flds},f.ord) FROM fields f WHERE f.ntid=n.mid AND f.name={b} COLLATE unicase LIMIT 1)");
         format!("{value} IS NULL,{value} {},c.id",if args["descending"]==true {"DESC"} else {"ASC"})
     } else {if args["descending"]==true {return Err(invalid());}"c.id".into()};
     let ids=matching_ids(c,&p,&order)?;
@@ -333,7 +337,7 @@ pub(crate) fn query(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args:&
             let value=if columns.is_some() {output::row(value,args)?}else{value};
             let n=super::super::size(&value)?;
             let required=bytes+n+1+TOKEN_RESERVE+4096;
-            if required>MAX_RESULT_BYTES {if cards.is_empty() {return Err(Error::too_large(required as u64,MAX_RESULT_BYTES as u64,"bytes"));}break;}
+            if required>MAX_RESULT_BYTES {if cards.is_empty() {return Err(Error::too_large(required as u64,MAX_RESULT_BYTES as u64,"result_bytes"));}break;}
             bytes+=n+1;cards.push(value);
         }
         let next=offset+cards.len();
@@ -345,6 +349,7 @@ pub(crate) fn query(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args:&
             result["format"]=json!("table");result["row_count"]=json!(next-offset);
         }
         Backend::result_json(&result)?;
+        super::super::bulk::check_deadline()?;
         Ok(result)
     } else {
         let mut result=simulate(c,&ids,args,&timing)?;
@@ -362,7 +367,7 @@ fn matching_ids(c:&Connection,p:&Predicate,order:&str)->Result<Vec<i64>> {
         total=total.checked_add(1).ok_or_else(too_large)?;
         if ids.len()<MAX_MATCHES {ids.push(row.get(0).map_err(sql_error)?);}
     }
-    if total>MAX_MATCHES as u64 {return Err(Error::too_large(total,MAX_MATCHES as u64,"rows"));}
+    if total>MAX_MATCHES as u64 {return Err(Error::too_large(total,MAX_MATCHES as u64,"candidates"));}
     Ok(ids)
 }
 // One streaming statement supplies every grouping input. Counts never load
@@ -399,7 +404,7 @@ fn counts(backend:&Backend,c:&Connection,ctx:&Context,args:&Value,p:&Predicate,t
         for key in keys {*groups.entry(key).or_default()+=1;}
         if groups.len()>4096 {return Err(Error::too_large(groups.len() as u64,4096,"groups"));}
     }
-    if total>MAX_MATCHES as u64 {return Err(Error::too_large(total,MAX_MATCHES as u64,"rows"));}
+    if total>MAX_MATCHES as u64 {return Err(Error::too_large(total,MAX_MATCHES as u64,"candidates"));}
     Ok(json!({"matching_count":total,"group_by":group,"groups":groups,
         "collection_revision":super::super::management::expected_revision(backend,c,ctx)?,"day_boundary":timing.value(),"burial_policy":timing.burial_value(),"state_basis":"stored"}))
 }
@@ -442,10 +447,11 @@ fn read_card(c:&Connection,id:i64,want_fields:bool,work:&mut usize)->Result<Card
     let mut q=c.prepare(&sql).map_err(sql_error)?;
     let mut rows=q.query([id]).map_err(sql_error)?;let r=rows.next().map_err(sql_error)?.ok_or_else(unsupported)?;
     let bytes=usize::try_from(r.get::<_,i64>(12).map_err(sql_error)?).map_err(|_|unsupported())?;
-    if bytes>MAX_OBJECT_BYTES {return Err(Error::too_large(bytes as u64,MAX_OBJECT_BYTES as u64,"bytes"));}
+    if bytes>MAX_OBJECT_BYTES {return Err(Error::too_large(bytes as u64,MAX_OBJECT_BYTES as u64,"working_set_bytes"));}
     charge_input(bytes)?;
+    if STREAMING.with(|v|v.get()) {*work=0;}
     *work=work.checked_add(bytes).ok_or_else(too_large)?;
-    if *work>128*1024*1024 {return Err(Error::too_large(*work as u64,128*1024*1024,"bytes"));}
+    if *work>128*1024*1024 {return Err(Error::too_large(*work as u64,128*1024*1024,"scan_bytes"));}
     let num=|n|r.get::<_,i64>(n).map_err(sql_error);
     let nid=num(0)?;let did=num(1)?;let odid=num(2)?;let mid=num(10)?;
     let kind=meguri_model::card::CardType::from_stored(num(3)?).ok_or_else(unsupported)?.stored();

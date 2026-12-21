@@ -19,6 +19,8 @@ mod read_registry;
 mod card_search;
 mod inspect;
 #[cfg(meguri_native_server)]
+pub(crate) mod scan;
+#[cfg(meguri_native_server)]
 pub(crate) use inspect::bulk;
 mod history;
 mod integrity;
@@ -161,7 +163,7 @@ impl Backend {
         let bytes = serde_json::to_string(value).map_err(|_| unsupported())?;
         if bytes.len() > MAX_RESULT_BYTES {
             #[cfg(meguri_native_server)]
-            return Err(Error::too_large(bytes.len() as u64,MAX_RESULT_BYTES as u64,"bytes"));
+            return Err(Error::too_large(bytes.len() as u64,MAX_RESULT_BYTES as u64,"result_bytes"));
             #[cfg(not(meguri_native_server))]
             return Err(too_large());
         }
@@ -181,6 +183,14 @@ impl Backend {
     }
     fn transaction_inner<A: Authority, T>(&self, path: &Path, authority: &A, write: bool, deck_read: bool, bounded_read: Option<&str>,
         f: impl FnOnce(&Connection, Option<&read::DeckBudget>) -> Result<T>, mut before_commit: Option<&mut dyn FnMut() -> Result<()>>) -> Result<T> {
+        #[cfg(meguri_native_server)]
+        let _scan_clock=(bounded_read==Some("bulk_scan")).then(bulk::ScanClock::new);
+        #[cfg(meguri_native_server)]
+        let _read_limit=ReadLimitScope::new();
+        #[cfg(all(not(target_arch = "wasm32"),meguri_native_server))]
+        let read_started=if bounded_read==Some("bulk_scan") {bulk::scan_started()}else{std::time::Instant::now()};
+        #[cfg(all(not(target_arch = "wasm32"),not(meguri_native_server)))]
+        let read_started=std::time::Instant::now();
         let context = authority.context();
         if context.account.len() > 256 || context.publication.len() > 256 { return Err(unsupported()); }
         let guard = authority.admit(write)?;
@@ -198,22 +208,35 @@ impl Backend {
             // Only native collection scans receive the larger allowance. Other
             // inspection tools and the Worker's own request hook keep theirs.
             #[cfg(meguri_native_server)]
-            let (ticks, millis) = if matches!(name,
+            let (ticks, millis) = if name=="bulk_scan" {
+                ((bulk::SQLITE_INSTRUCTIONS/1000) as u32,bulk::SCAN_MILLIS)
+            } else if matches!(name,
                 "get_review_history" | "get_card_history" | "get_collection_stats"
                 | "get_study_activity" | "get_due_forecast" | "search_cards"
                 | "search_notes" | "audit_cards" | "count_cards" | "simulate_workload"
                 | "check_collection" | "find_duplicates") {
                 (300_000, history::WORK_MILLIS)
             } else { (ticks, millis) };
+            #[cfg(all(test,meguri_native_server))]
+            let ticks=if name=="bulk_scan" {(bulk::instruction_limit(u64::from(ticks)*1000)/1000).max(1) as u32}else{ticks};
             #[cfg(not(meguri_native_server))]
             let _ = name;
-            let started = std::time::Instant::now();
+            let started = read_started;
+            #[cfg(meguri_native_server)]
+            let instruction_limit=u64::from(ticks)*1000;
             let ticks = std::sync::atomic::AtomicU32::new(ticks);
             let interrupted = read_interrupted.clone();
             c.progress_handler(1000, Some(move || {
-                let stop = ticks.fetch_sub(1, std::sync::atomic::Ordering::Relaxed) <= 1
-                    || started.elapsed() > std::time::Duration::from_millis(millis);
-                if stop { interrupted.store(true, std::sync::atomic::Ordering::Relaxed); }
+                if interrupted.load(std::sync::atomic::Ordering::Relaxed) { return true; }
+                let remaining=ticks.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                let elapsed=started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+                let stop = remaining <= 1 || elapsed >= millis;
+                if stop {
+                    interrupted.store(true, std::sync::atomic::Ordering::Relaxed);
+                    #[cfg(meguri_native_server)]
+                    READ_LIMIT.with(|slot|slot.set(Some(if elapsed>=millis {(elapsed,millis,"milliseconds")}
+                        else {(instruction_limit,instruction_limit,"sqlite_instructions")})));
+                }
                 stop
             })).map_err(sql_error)?;
         }
@@ -228,7 +251,15 @@ impl Backend {
         if version != 18 { return Err(unsupported()); }
         let outcome = f(&tx, budget.as_deref());
         #[cfg(not(target_arch = "wasm32"))]
-        if read_interrupted.load(std::sync::atomic::Ordering::Relaxed) { return Err(too_large()); }
+        if read_interrupted.load(std::sync::atomic::Ordering::Relaxed) {
+            // Preserve a scan's examined-candidate diagnostic when SQL aborts.
+            if let Err(error)=outcome { if error.code=="result_too_large" {return Err(error);} }
+            #[cfg(meguri_native_server)]
+            if let Some(error)=read_limit_error() {return Err(bulk::with_audit_progress(error));}
+            return Err(too_large());
+        }
+        #[cfg(meguri_native_server)]
+        if bounded_read==Some("bulk_scan") {bulk::check_deadline().map_err(bulk::with_audit_progress)?;}
         let value = outcome.map_err(|e| e.mcp_storage_detail(Detail::CollectionAccess))?;
         authority.recheck(&guard)?;
         if let Some(hook) = before_commit.as_mut() {
@@ -238,6 +269,8 @@ impl Backend {
             authority.recheck(&guard)?;
         }
         tx.commit().map_err(sql_error)?;
+        #[cfg(meguri_native_server)]
+        if bounded_read==Some("bulk_scan") {bulk::check_deadline().map_err(bulk::with_audit_progress)?;}
         // This guard also owns any account/path pin and capacity reservation.
         Ok(value)
     }
@@ -250,10 +283,31 @@ fn invalid() -> Error { Error::new("invalid_input") }
 fn conflict() -> Error { Error::new("conflict") }
 fn unsupported() -> Error { Error::new("unsupported_collection") }
 fn too_large() -> Error { Error::new("result_too_large") }
+#[cfg(meguri_native_server)]
+std::thread_local! {
+    static READ_LIMIT:std::cell::Cell<Option<(u64,u64,&'static str)>>=const {std::cell::Cell::new(None)};
+}
+#[cfg(meguri_native_server)]
+struct ReadLimitScope(Option<(u64,u64,&'static str)>);
+#[cfg(meguri_native_server)]
+impl ReadLimitScope {
+    fn new()->Self {Self(READ_LIMIT.with(|slot|slot.take()))}
+}
+#[cfg(meguri_native_server)]
+impl Drop for ReadLimitScope {fn drop(&mut self) {READ_LIMIT.with(|slot|slot.set(self.0));}}
+#[cfg(meguri_native_server)]
+fn read_limit_error()->Option<Error> {
+    READ_LIMIT.with(|slot|slot.get()).map(|(actual,limit,unit)|Error::too_large(actual,limit,unit))
+}
 pub(super) fn sql_error(e: rusqlite::Error) -> Error {
+    // SQLite may wrap failures from aux-data constructors as function errors.
+    #[cfg(meguri_native_server)]
+    if let Some(error)=card_search::take_limit_error() {return bulk::with_audit_progress(error);}
+    #[cfg(meguri_native_server)]
+    if matches!(&e,rusqlite::Error::SqliteFailure(detail,_) if detail.code==rusqlite::ErrorCode::OperationInterrupted) {
+        if let Some(error)=read_limit_error() {return bulk::with_audit_progress(error);}
+    }
     if matches!(&e,rusqlite::Error::SqliteFailure(detail,_) if detail.extended_code & 0xff==rusqlite::ffi::SQLITE_TOOBIG) {
-        #[cfg(meguri_native_server)]
-        if let Some(e)=card_search::take_limit_error() {return e;}
         return too_large();
     }
     sql_error_at(e, Detail::SqliteAccess, Detail::SqliteAccessBusy, unsupported())
