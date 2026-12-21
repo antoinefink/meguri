@@ -26,6 +26,10 @@ fn object(properties: Value, required: &[&str]) -> Value {
     })
 }
 
+fn rendered_side_schema() -> Value {
+    json!({"type": "string", "enum": ["front", "back", "answer_only"]})
+}
+
 fn selector() -> Value {
     let mut schema = super::super::card_search::selector_schema();
     schema["required"] = json!([]);
@@ -107,18 +111,34 @@ pub(crate) fn descriptors() -> Vec<(&'static str, &'static str, Value)> {
     });
     audit["properties"]["rendered_queries"] = json!({
         "type": "array", "maxItems": 16, "items": object(json!({
-            "side": {
-                "type": "string", "enum": ["front", "back", "answer_only"]
-            }, "pattern": text_schema(4096), "regex": {
+            "side": rendered_side_schema(), "pattern": text_schema(4096), "regex": {
                 "type": "boolean", "default": false
             }
         }), &["side", "pattern"])
+    });
+    audit["properties"]["rendered_comparisons"] = json!({
+        "type": "array", "maxItems": 16, "items": object(json!({
+            "left": rendered_side_schema(), "operator": {
+                "type": "string", "enum": ["contains", "equals", "starts_with", "ends_with"]
+            }, "right": rendered_side_schema(), "negate": {
+                "type": "boolean", "default": false
+            }
+        }), &["left", "operator", "right"]),
+        "description": "AND strict normalized side comparisons; both operands must be nonempty, even with negate. back includes FrontSide; answer_only omits its echo. No answer inference."
+    });
+    audit["properties"]["rendered_lengths"] = json!({
+        "type": "array", "maxItems": 16, "items": object(json!({
+            "side": rendered_side_schema(), "operator": {
+                "type": "string", "enum": ["=", "!=", "<", "<=", ">", ">="]
+            }, "value": {"type": "integer", "minimum": 0, "maximum": 1000000}
+        }), &["side", "operator", "value"]),
+        "description": "AND lengths of normalized side text in Unicode scalar values; empty text has length zero."
     });
     audit["properties"]["limit"] = json!({
         "type": "integer", "minimum": 1, "maximum": PAGE, "default": PAGE
     });
     audit["properties"]["cursor"] = text_schema(2048);
-    vec![("search_notes", "Search distinct notes. note_id alone returns the full note with edit revision. query is a literal case-insensitive substring in stored fields; tag is exact. added_since/before and edited_since/before are RFC 3339 bounds (since inclusive, before exclusive); order oldest_first/newest_first preserves browse order. Native search accepts expressions (AND/OR, negation, deck:, tag:, note:, nid:, cid:, is:, prop: and named field wildcards), numeric_fields, deck_id (descendants default true in compact searches), note_type_id, template_name, exclusive note_id_after/before, named field_regex and field_comparisons (left contains/equals right). All supplied filters are ANDed; fields only selects output columns and does not limit filtering. Field regex/comparison predicates compare HTML-free, collapsed NFC/case-folded text; missing/empty operands do not match. Any projection/expression/field predicate or limit above 50 selects compact identities and requested fields only; omitted/empty fields returns identities only. Projected text preserves case, strips markup and collapses whitespace; include_html returns stored HTML. Compact pages default/max 5000, exact matching_count, revision-bound next_cursor; continue with identical arguments. Simple pages default 20/max 50, full fields/tags/revisions and added_at/edited_at when representable. Simple filters are optional and ANDed; use RFC 3339 such as 2026-12-14T00:00:00+01:00, compute yesterday in the user's own time zone; since is inclusive and before exclusive. When scan_incomplete is true, more matches may remain even when notes is empty. Continue next_cursor with the same filters, order and limit. Compact work caps: 50000 candidates, 128 MiB input, 16 MiB type cache, 12 seconds/300M instructions; overflow fails without partial totals.", notes), ("audit_cards", "Native read-only bulk audit by advanced search, deck scope (descendants default true), note type and template name. AND rendered_queries (literal or regex on normalized front/back/answer_only); checks are ORed, then ANDed with queries. Checks: answer_visible_on_front, empty_front, empty_back (excluding FrontSide echo), missing_fields (absent or normalized empty named fields). Default check answer_visible_on_front when no queries/checks supplied. answer_field explicitly selects the answer; otherwise infer answer-only rendered text with FrontSide echo removed. For explanations, also consider directly referenced answer-side field fragments absent from the question (at least 3 characters); use answer_field for shorter fragments. Uses inert preview expansion per card, no script/media execution or five-preview cap. Reports exact examined/matched/skipped/unreliable counts, reason counts, up to 5 short examples and paged matching_card_ids. Unsupported/visual/dynamic rendering is disclosed as unreliable and excluded; static text cannot determine browser visibility. Media is not played; media-only sides are not empty. At most 50000 cards, 128 MiB work, 12 seconds/300M instructions; overflow rejects, never partial totals. Default/max page 5000 IDs; cursor binds revision and frozen time.", audit), ]
+    vec![("search_notes", "Search distinct notes. note_id alone returns the full note with edit revision. query is a literal case-insensitive substring in stored fields; tag is exact. added_since/before and edited_since/before are RFC 3339 bounds (since inclusive, before exclusive); order oldest_first/newest_first preserves browse order. Native search accepts expressions (AND/OR, negation, deck:, tag:, note:, nid:, cid:, is:, prop: and named field wildcards), numeric_fields, deck_id (descendants default true in compact searches), note_type_id, template_name, exclusive note_id_after/before, named field_regex and field_comparisons (left contains/equals right). All supplied filters are ANDed; fields only selects output columns and does not limit filtering. Field regex/comparison predicates compare HTML-free, collapsed NFC/case-folded text; missing/empty operands do not match. Any projection/expression/field predicate or limit above 50 selects compact identities and requested fields only; omitted/empty fields returns identities only. Projected text preserves case, strips markup and collapses whitespace; include_html returns stored HTML. Compact pages default/max 5000, exact matching_count, revision-bound next_cursor; continue with identical arguments. Simple pages default 20/max 50, full fields/tags/revisions and added_at/edited_at when representable. Simple filters are optional and ANDed; use RFC 3339 such as 2026-12-14T00:00:00+01:00, compute yesterday in the user's own time zone; since is inclusive and before exclusive. When scan_incomplete is true, more matches may remain even when notes is empty. Continue next_cursor with the same filters, order and limit. Compact work caps: 50000 candidates, 128 MiB input, 16 MiB type cache, 12 seconds/300M instructions; overflow fails without partial totals.", notes), ("audit_cards", "Native read-only bulk audit by advanced search, deck scope (descendants default true), note type and template name. AND all rendered_queries (literal or regex), rendered_comparisons and rendered_lengths on HTML-free, whitespace-collapsed NFC/case-folded front/back/answer_only text. back includes FrontSide; answer_only omits its echo. Comparisons are strict with no heuristics; both operands must be nonempty even when negated. Lengths count Unicode scalar values, including zero. Optional checks are ORed, then ANDed with all rendered predicates. Checks: answer_visible_on_front, empty_front, empty_back (excluding FrontSide echo), missing_fields (absent or normalized empty named fields). Default check answer_visible_on_front only when checks are omitted and all three rendered predicate arrays are omitted/empty. answer_field requires that check and explicitly selects the answer; otherwise infer answer-only rendered text with FrontSide echo removed. For explanations, also consider directly referenced answer-side field fragments absent from the question (at least 3 characters); use answer_field for shorter fragments. Uses inert preview expansion per card, no script/media execution or five-preview cap. Reports exact examined/matched/skipped/unreliable counts, reason counts, up to 5 short examples and paged matching_card_ids. Unsupported/visual/dynamic rendering is disclosed as unreliable and excluded; static text cannot determine browser visibility. Media is not played; media-only sides are not empty. At most 50000 cards, 128 MiB work, 12 seconds/300M instructions; overflow rejects, never partial totals. Default/max page 5000 IDs; cursor binds revision and frozen time.", audit), ]
 }
 /// HTML-free inert comparison text. Block boundaries are spaces; media filenames,
 /// script/style bodies and audio directives are not visible answers.
@@ -146,6 +166,95 @@ fn regex(pattern: &str, literal: bool) -> Result<regex::Regex> {
 struct Filters {
     regex: Vec<(String, regex::Regex)>,
     comparisons: Vec<(String, String, String)>,
+}
+
+pub(crate) fn audit_checks(args: &Value) -> Vec<&str> {
+    args["checks"].as_array().map(|checks| checks.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_else(|| if ["rendered_queries", "rendered_comparisons", "rendered_lengths"].iter()
+            .all(|key| args[key].as_array().is_none_or(Vec::is_empty)) {
+            vec!["answer_visible_on_front"]
+        } else {
+            vec![]
+        })
+}
+
+// Side indices are validated once, before visiting any cards.
+fn rendered_side(value: &Value) -> Result<usize> {
+    match value.as_str() {
+        Some("front") => Ok(0),
+        Some("back") => Ok(1),
+        Some("answer_only") => Ok(2),
+        _ => Err(invalid()),
+    }
+}
+
+struct RenderedFilters {
+    queries: Vec<(usize, regex::Regex)>,
+    comparisons: Vec<(usize, String, usize, bool)>,
+    lengths: Vec<(usize, String, usize)>,
+}
+
+impl RenderedFilters {
+    fn new(args: &Value) -> Result<Self> {
+        let mut out = Self { queries: vec![], comparisons: vec![], lengths: vec![] };
+        if let Some(queries) = args["rendered_queries"].as_array() {
+            for q in queries {
+                out.queries.push((rendered_side(&q["side"])?, regex(q["pattern"].as_str().ok_or_else(invalid)?, q["regex"] != true)?));
+            }
+        }
+        if let Some(comparisons) = args["rendered_comparisons"].as_array() {
+            for comparison in comparisons {
+                let op = comparison["operator"].as_str().ok_or_else(invalid)?;
+                if !["contains", "equals", "starts_with", "ends_with"].contains(&op) {
+                    return Err(invalid());
+                }
+                let negate = comparison.get("negate").map(|v| v.as_bool().ok_or_else(invalid)).transpose()?.unwrap_or(false);
+                out.comparisons.push((rendered_side(&comparison["left"])?, op.into(), rendered_side(&comparison["right"])?, negate));
+            }
+        }
+        if let Some(lengths) = args["rendered_lengths"].as_array() {
+            for length in lengths {
+                let op = length["operator"].as_str().ok_or_else(invalid)?;
+                if !["=", "!=", "<", "<=", ">", ">="].contains(&op) {
+                    return Err(invalid());
+                }
+                let value = length["value"].as_u64().filter(|n| *n <= 1_000_000).ok_or_else(invalid)?;
+                out.lengths.push((rendered_side(&length["side"])?, op.into(), usize::try_from(value).map_err(|_| invalid())?));
+            }
+        }
+        Ok(out)
+    }
+
+    fn matches(&self, sides: [&str; 3]) -> bool {
+        if !self.queries.iter().all(|(side, re)| !sides[*side].is_empty() && re.is_match(sides[*side])) {
+            return false;
+        }
+        if !self.comparisons.iter().all(|(left, op, right, negate)| {
+            let (left, right) = (sides[*left], sides[*right]);
+            !left.is_empty() && !right.is_empty() && (*negate != match op.as_str() {
+                "contains" => left.contains(right),
+                "equals" => left == right,
+                "starts_with" => left.starts_with(right),
+                "ends_with" => left.ends_with(right),
+                _ => false,
+            })
+        }) {
+            return false;
+        }
+        let mut lengths = [None; 3];
+        self.lengths.iter().all(|(side, op, value)| {
+            let length = *lengths[*side].get_or_insert_with(|| sides[*side].chars().count());
+            match op.as_str() {
+                "=" => length == *value,
+                "!=" => length != *value,
+                "<" => length < *value,
+                "<=" => length <= *value,
+                ">" => length > *value,
+                ">=" => length >= *value,
+                _ => false,
+            }
+        })
+    }
 }
 
 impl Filters {
@@ -501,21 +610,11 @@ pub(super) fn audit(backend: &Backend, c: &Connection, ctx: &Context, args: &Val
     let observation = observe(backend, c, ctx, "audit_cards", args)?;
     let timing = super::super::history::Timing::read(c, observation.now)?;
     let filters = Filters::new(args)?;
+    let rendered_filters = RenderedFilters::new(args)?;
+    let checks = audit_checks(args);
     let p = predicate(c, args, &timing)?;
     let candidates = ids(c, &p, false)?;
     work.charge(candidates.len() * 8)?;
-    let mut queries = vec![];
-    if let Some(q) = args["rendered_queries"].as_array() {
-        for q in q {
-            let re = regex(q["pattern"].as_str().ok_or_else(invalid)?, q["regex"] != true)?;
-            queries.push((q["side"].as_str().ok_or_else(invalid)?.to_owned(), re));
-        }
-    }
-    let checks = args["checks"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>()).unwrap_or_else(|| if queries.is_empty() {
-        vec!["answer_visible_on_front"]
-    } else {
-        vec![]
-    });
     let mut examined = 0;
     let mut matched = 0;
     let mut skipped = 0;
@@ -629,14 +728,7 @@ pub(super) fn audit(backend: &Backend, c: &Connection, ctx: &Context, args: &Val
         let back = normalized(preview["back"].as_str().ok_or_else(unsupported)?);
         let answer_only = normalized(&answer_only);
         let answer_missing = checks.contains(&"answer_visible_on_front") && args["answer_field"].as_str().map_or(answer_only.is_empty(), |name| normalized_fields.get(name).is_none_or(String::is_empty));
-        if !queries.iter().all(|(side, re)| {
-            let text = match side.as_str() {
-                "front" => &front,
-                "back" => &back,
-                _ => &answer_only,
-            };
-            !text.is_empty() && re.is_match(text)
-        }) {
+        if !rendered_filters.matches([&front, &back, &answer_only]) {
             continue;
         }
         let mut issues = vec![];

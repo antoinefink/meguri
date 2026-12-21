@@ -199,6 +199,20 @@ Projected note pages contain up to 5,000 distinct notes. `note_id_after` and `no
 
 Use `audit_cards` for questions about the expanded template. It can match text or regexes on the front, back or answer alone. It can also check for `empty_front`, `empty_back` or `missing_fields`. Specify the expected field names in `missing_fields`. Give an explicit `answer_field` for cards with explanations. Otherwise the audit infers an answer from the back after omitting the repeated front. Inspect the examples and the skipped and unreliable counts before acting on a match. Static text can reveal a multiple-choice hint, but cannot establish what a browser displays after scripts, styles or media run.
 
+These examples find cards where the front contains the entire answer, where the two sides are identical, or where the front exceeds 500 characters.
+
+```jsonl
+{"name":"audit_cards","arguments":{"search":"deck:Sample","rendered_comparisons":[{"left":"front","operator":"contains","right":"answer_only"}]}}
+{"name":"audit_cards","arguments":{"search":"deck:Sample","rendered_comparisons":[{"left":"front","operator":"equals","right":"back"}]}}
+{"name":"audit_cards","arguments":{"search":"deck:Sample","rendered_lengths":[{"side":"front","operator":">","value":500}]}}
+```
+
+Choose `front`, `back` or `answer_only` on either side. The back includes any repeated front. The answer omits `{{FrontSide}}` but keeps explanations. For the multiple-choice heuristic, use the `answer_visible_on_front` check instead. It can detect an answer field among other text.
+
+Comparisons support `contains`, `equals`, `starts_with` and `ends_with`. Set `negate` to true to invert a comparison. Empty operands never match, even when inverted. Length filters accept `=`, `!=`, `<`, `<=`, `>` and `>=`, including comparisons with zero. Length counts Unicode scalar values after markup removal, whitespace normalization, NFC normalization and case folding.
+
+All rendered filters must match. If you also supply `checks`, at least one check must match. With no rendered filters or checks, the default is `answer_visible_on_front`.
+
 For larger results use `download_notes` with `jsonl` or `csv` and the desired fields. Fetch `download_url` once with `Authorization: Bearer <download_token>` before expiry. Keep this credential out of URLs, logs and chat. The file is limited to 32 MiB. CSV escapes spreadsheet formulas. Use JSONL with `include_html: true` for exact field values. Narrow a query that exceeds the 50,000-candidate or work limits.
 
 Compare the names and input schemas from `get_capabilities` with the tools your client exposes. If the client lacks `audit_cards`, `download_notes` or the new search parameters, refresh the Meguri tool list or reconnect. The server reports a catalog fingerprint and cannot force a stateless client to reload its tools.

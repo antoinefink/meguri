@@ -914,3 +914,45 @@ fn duplicate_cursors_survive_ordinary_edits_and_refuse_missing_group_anchors() {
     f.db.execute("DELETE FROM notes WHERE id=1000",[]).unwrap();
     assert_eq!(call(&f,"find_duplicates",args).unwrap_err().code,"conflict");
 }
+
+#[test]
+#[cfg(meguri_native_server)]
+fn audit_rendered_predicates_are_discovered_and_dispatched_without_writes() {
+    let f=Fixture::new();
+    f.create("Pick generated answer",vec![],1000).unwrap();
+    preview_template(&f,0,"{{Front}}","{{FrontSide}}<hr>{{Back}}");
+    let stamp=f.stamp();let note=f.exact("1000");
+    let catalog=call(&f,"get_capabilities",json!({})).unwrap();
+    let tool=catalog["tools"].as_array().unwrap().iter().find(|t|t["name"]=="audit_cards").unwrap();
+    let properties=&tool["input_schema"]["properties"];
+    for group in ["rendered_comparisons","rendered_lengths"] {
+        assert_eq!(properties[group]["maxItems"],16);
+        assert_eq!(properties[group]["items"]["additionalProperties"],false);
+    }
+    assert_eq!(properties["rendered_comparisons"]["items"]["properties"]["negate"]["default"],false);
+    assert_eq!(properties["rendered_lengths"]["items"]["properties"]["value"]["maximum"],1_000_000);
+    let args=json!({
+        "rendered_queries":[{"side":"back","pattern":"Pick"}],
+        "rendered_comparisons":[{"left":"front","operator":"contains","right":"answer_only"}],
+        "rendered_lengths":[{"side":"answer_only","operator":"=","value":16}]
+    });
+    let result=call(&f,"audit_cards",args.clone()).unwrap();
+    assert_eq!(result["matching_card_ids"],json!(["1000"]));
+    for key in ["examined_count","matched_count","reliable_count"] {assert_eq!(result[key],1);}
+    assert_eq!(result["unreliable_count"],0);
+    let mut changed=args.clone();changed["rendered_comparisons"][0]["right"]=json!("back");
+    assert_eq!(call(&f,"audit_cards",changed).unwrap()["matched_count"],0);
+    let admissions=f.access.admissions.get();
+    for (group,key,value) in [
+        ("rendered_comparisons","operator",json!("regex")),
+        ("rendered_comparisons","negate",json!("false")),
+        ("rendered_lengths","value",json!(-1)),
+    ] {
+        let mut bad=args.clone();bad[group][0][key]=value;
+        assert_eq!(call(&f,"audit_cards",bad).unwrap_err().code,"invalid_input");
+    }
+    let mut bad=args;bad["answer_field"]=json!("Back");
+    assert_eq!(call(&f,"audit_cards",bad).unwrap_err().code,"invalid_input");
+    assert_eq!(f.access.admissions.get(),admissions);
+    assert_eq!(f.stamp(),stamp);assert_eq!(f.exact("1000"),note);
+}
