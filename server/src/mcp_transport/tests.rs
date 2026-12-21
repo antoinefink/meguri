@@ -943,8 +943,18 @@ fn search_filter_inputs_and_descriptor_publish_optional_dates_types_and_order() 
     let published:std::collections::BTreeSet<_>=schema["properties"].as_object().unwrap().keys().map(String::as_str).collect();
     let mut covered:std::collections::BTreeSet<_>=members.iter().map(|(member,_)|*member).chain(["note_id"]).collect();
     #[cfg(meguri_native_server)]
-    covered.extend(["search","numeric_fields","include_descendants","template_name","note_id_after","note_id_before","field_regex","field_comparisons","fields","include_html"]);
+    covered.extend(["search","numeric_fields","include_descendants","template_name","note_id_after","note_id_before","field_regex","field_comparisons","fields","include_html","output"]);
     assert_eq!(published,covered);
+    #[cfg(meguri_native_server)]
+    {
+        let cards = descriptors::descriptors().into_iter().find(|t|t["name"]=="search_cards").unwrap();
+        let expected = ["note_id","home_deck_id","current_deck_id","note_type_id","template_ordinal","query","tag","state","flag",
+            "due_min","due_max","interval_min","interval_max","lapses_min","lapses_max","include_descendants",
+            "search","numeric_fields","fields","numeric_sort_field","descending","deck_id","limit","cursor","output"]
+            .into_iter().collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(cards["inputSchema"]["properties"].as_object().unwrap().keys().map(String::as_str).collect::<std::collections::BTreeSet<_>>(), expected);
+        assert_eq!(cards["inputSchema"]["properties"]["output"]["enum"], json!(["table"]));
+    }
     assert_eq!(schema["required"],json!([]));
     let description=tool["description"].as_str().unwrap();
     for guidance in ["note_id alone","optional and ANDed","2026-12-14T00:00:00+01:00","since is inclusive","before exclusive", "user's own time zone","newest_first","added_at/edited_at","next_cursor"] {
@@ -1158,6 +1168,25 @@ async fn native_bulk_discovery_dispatch_guidance_and_capability_catalog_agree() 
             let reply=rpc(&r,revision,"generated-fixture-read","tools/call",json!({"name":name,"arguments":args})).await;
             assert_eq!(reply["result"]["isError"],false,"{reply}");same_content(&reply);
         }
+        let audit_schema = &tools.iter().find(|t|t["name"]=="audit_cards").unwrap()["inputSchema"]["properties"];
+        for key in ["whole_word","case_sensitive","accent_sensitive","answer_fields","front_selector","include_details","example_limit","page_mode","group_by"] {
+            assert!(audit_schema.get(key).is_some(),"{key}");
+        }
+        for args in [json!({"deck_id":"1","whole_word":true,"accent_sensitive":false,"case_sensitive":true,
+            "rendered_comparisons":[{"left":"front","left_selector":".card","operator":"equals","right_field":"Front"}],
+            "include_details":true,"example_limit":0,"group_by":"deck"}),
+            json!({"deck_id":"1","page_mode":"excluded","example_limit":0,"group_by":"reason"})] {
+            let reply=rpc(&r,revision,"generated-fixture-read","tools/call",json!({"name":"audit_cards","arguments":args})).await;
+            assert_eq!(reply["result"]["isError"],false,"{reply}");
+            let data=&reply["result"]["structuredContent"];
+            assert!(data["examined_count"].is_u64()); assert!(data["groups"].is_array());
+            assert_eq!(data["examples"],json!([])); same_content(&reply);
+        }
+        let rejected=rpc(&r,revision,"generated-fixture-read","tools/call",json!({"name":"audit_cards","arguments":{
+            "rendered_comparisons":[{"left":"front","left_field":"Front","operator":"equals","right":"back"}]}})).await;
+        assert_eq!(rejected["error"],json!({"code":-32602,"message":ValidationError::Arguments.message(),
+            "data":{"reason":"invalid_arguments"}}),"{rejected}");
+        assert!(rejected.get("result").is_none());
         let capabilities=rpc(&r,revision,"generated-fixture-read","tools/call",json!({"name":"get_capabilities","arguments":{}})).await;
         let data=&capabilities["result"]["structuredContent"];
         assert_eq!(data["catalog"]["tool_count"],tools.len());

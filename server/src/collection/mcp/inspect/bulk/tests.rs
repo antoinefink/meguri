@@ -7,14 +7,14 @@ use meguri_model::proto::{
         DeckCommon, DeckKindMessage, DeckKind, NormalDeck
     }
 };
-struct Fixture {
-    c: Connection,
+pub(super) struct Fixture {
+    pub(super) c: Connection,
     backend: Backend,
     ctx: Context,
 }
 
 impl Fixture {
-    fn new(count: i64) -> Self {
+    pub(super) fn new(count: i64) -> Self {
         let c = Connection::open_in_memory().unwrap();
         crate::collection::unicase::register(&c).unwrap();
         c.execute_batch(include_str!("../../../schema.sql")).unwrap();
@@ -50,16 +50,16 @@ impl Fixture {
             }
         }
     }
-    fn run(&self, name: &str, args: Value) -> Result<Value> {
+    pub(super) fn run(&self, name: &str, args: Value) -> Result<Value> {
         Backend::validate_read(name, &args)?;
         match name {
             "search_notes" => search(&self.backend, &self.c, &self.ctx, &args), "audit_cards" => audit(&self.backend, &self.c, &self.ctx, &args), _ => unreachable!()
         }
     }
-    fn fields(&self, id: i64, front: &str, back: &str, other: &str) {
+    pub(super) fn fields(&self, id: i64, front: &str, back: &str, other: &str) {
         self.c.execute("UPDATE notes SET flds=?1 WHERE id=?2", params![format!("{front}\u{1f}{back}\u{1f}{other}"), id]).unwrap();
     }
-    fn template(&self, question: &str, answer: &str) {
+    pub(super) fn template(&self, question: &str, answer: &str) {
         let mut t = TemplateConfig::default();
         t.q_format = question.into();
         t.a_format = answer.into();

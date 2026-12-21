@@ -197,17 +197,33 @@ Use `search_notes` for one row per note and `search_cards` for one row per card.
 
 Projected note pages contain up to 5,000 distinct notes. `note_id_after` and `note_id_before` exclude the endpoints. Pass IDs as decimal strings. The 512 KiB result limit can shorten a page. Read `matching_count` for the total, then pass `next_cursor` as `cursor` with the same arguments if you need more rows. Request `include_html: true` to retain the original field markup. Use an exact `note_id` lookup to get the revision for editing.
 
-Use `audit_cards` for questions about the expanded template. It can match text or regexes on the front, back or answer alone. It can also check for `empty_front`, `empty_back` or `missing_fields`. Specify the expected field names in `missing_fields`. Give an explicit `answer_field` for cards with explanations. Otherwise the audit infers an answer from the back after omitting the repeated front. Inspect the examples and the skipped and unreliable counts before acting on a match. Static text can reveal a multiple-choice hint, but cannot establish what a browser displays after scripts, styles or media run.
+Use `output: "table"` with either search to return the columns once and the rows as arrays. Field columns use the prefix `fields.` to distinguish them from metadata. A missing field is null. When a client cannot fetch an external file, use `search_notes` with explicit `fields` and `output: "csv"` or `"jsonl"`. Concatenate the decoded `data` strings in cursor order. Pages end on record boundaries and only the first CSV page includes the header.
+
+Use `audit_cards` for questions about expanded templates. It can match text or regexes on the front, back or answer alone. It can also check for `empty_front`, `empty_back` or `missing_fields`. Specify the expected field names in `missing_fields`.
+
+For cards with explanations, set `answer_field` or map template names to fields with `answer_fields`. Templates missing from a supplied map appear in the exclusions. With neither option, the answer check considers the answer alone and individual answer-side fields. For short words, `whole_word: true` requires boundaries outside Unicode letters, marks and numbers and lowers the minimum inferred field length from three characters to one. Override that minimum with `min_answer_length`. Matching ignores case and preserves accents by default. Use `case_sensitive` and `accent_sensitive` to change this.
+
+These calls check the hints on two templates and retrieve the excluded cards separately.
+
+```jsonl
+{"name":"audit_cards","arguments":{"search":"deck:Sample","answer_fields":{"Forward":"Answer","Reverse":"Prompt"},"whole_word":true,"front_selector":".hint","include_details":true,"group_by":"template"}}
+{"name":"audit_cards","arguments":{"search":"deck:Sample","answer_fields":{"Forward":"Answer","Reverse":"Prompt"},"whole_word":true,"front_selector":".hint","page_mode":"excluded","group_by":"reason","example_limit":0}}
+```
+
+`include_details` adds evidence for each match on the page, including normalized text, context, word boundaries and the field when known. With `page_mode: "excluded"`, omit `include_details` to get skipped and unreliable card IDs with reasons. Follow `next_cursor` within each mode. Totals and groups cover the entire selection. Group by `deck`, `template`, `note_type` or `reason`. The default sample contains up to five examples. Set `example_limit` from zero to twenty.
+
+The audit omits hidden content under simple `display: none`, `visibility: hidden` and HTML `hidden` rules. Selectors can combine tags, IDs, classes and descendants. Use `front_selector` for the answer check, `selector` for a rendered query or `left_selector` and `right_selector` for rendered sides in a comparison. Inspect exclusions and examples before acting. Static analysis cannot reproduce browser layout, scripts or every CSS rule.
 
 These examples find cards where the front contains the entire answer, where the two sides are identical, or where the front exceeds 500 characters.
 
 ```jsonl
 {"name":"audit_cards","arguments":{"search":"deck:Sample","rendered_comparisons":[{"left":"front","operator":"contains","right":"answer_only"}]}}
+{"name":"audit_cards","arguments":{"search":"deck:Sample","rendered_comparisons":[{"left":"front","left_selector":".hint","operator":"contains","right_field":"Answer"}],"whole_word":true}}
 {"name":"audit_cards","arguments":{"search":"deck:Sample","rendered_comparisons":[{"left":"front","operator":"equals","right":"back"}]}}
 {"name":"audit_cards","arguments":{"search":"deck:Sample","rendered_lengths":[{"side":"front","operator":">","value":500}]}}
 ```
 
-Choose `front`, `back` or `answer_only` on either side. The back includes any repeated front. The answer omits `{{FrontSide}}` but keeps explanations. For the multiple-choice heuristic, use the `answer_visible_on_front` check instead. It can detect an answer field among other text.
+Choose `front`, `back` or `answer_only` on either side. Replace either operand with `left_field` or `right_field` to compare a stored field. The back includes any repeated front. The answer omits `{{FrontSide}}` but keeps explanations. The `answer_visible_on_front` check can detect an answer field among other text.
 
 Comparisons support `contains`, `equals`, `starts_with` and `ends_with`. Set `negate` to true to invert a comparison. Empty operands never match, even when inverted. Length filters accept `=`, `!=`, `<`, `<=`, `>` and `>=`, including comparisons with zero. Length counts Unicode scalar values after markup removal, whitespace normalization, NFC normalization and case folding.
 
