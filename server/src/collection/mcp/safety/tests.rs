@@ -229,6 +229,70 @@ fn preview_refuses_torn_collection_and_media_baseline_before_creating_storage() 
 }
 
 #[test]
+fn reserved_preview_reports_stale_cursor_and_publication_as_conflict_without_effects() {
+    for changed in ["media","credential","epoch","generation"] {
+        let f = Fixture::new(); let root = f.root();
+        mark(&root,&f.account,123);
+        let original_publication = publication(&root,&f.account);
+        let bytes = recovery::snapshot_current(&root,&f.account).unwrap();
+        let cursor = index::cursor(&crate::storage::inspect(root.database()).unwrap(),&f.account).unwrap();
+        let budget = crate::limits::TempBudget::new(config().temp_bytes);
+        let reservation = reserve_preview(&budget,bytes.len() as u64).unwrap();
+        match changed {
+            "media" => add_media(&root,&f.account,"advanced.bin",b"generated advanced media"),
+            "credential" => {
+                crate::storage::open(root.database(),false).unwrap()
+                    .execute("UPDATE accounts SET generation=generation+1 WHERE id=?1",[&f.account]).unwrap();
+            },
+            "epoch" => {
+                crate::storage::open(root.database(),false).unwrap()
+                    .execute("INSERT INTO account_data_epochs VALUES(?1,1)",[&f.account]).unwrap();
+            },
+            "generation" => {
+                let mut stage = root.stage_collection(&f.account).unwrap();
+                stage.writer().unwrap().write_all(&bytes).unwrap();
+                stage.durable().unwrap();
+                stage.activate_notifying(||{}).unwrap();
+            },
+            _ => unreachable!(),
+        }
+        if changed == "media" {
+            assert_eq!(publication(&root,&f.account),original_publication);
+            assert!(index::cursor(&crate::storage::inspect(root.database()).unwrap(),&f.account).unwrap()>cursor);
+        } else {
+            assert_ne!(publication(&root,&f.account),original_publication);
+        }
+        mark(&root,&f.account,456);
+        let current = recovery::snapshot_current(&root,&f.account).unwrap();
+        let current_state = state(&crate::storage::inspect(root.database()).unwrap(),&f.account,true).unwrap();
+        let current_generation = generation(&root,&f.account).unwrap();
+        assert_eq!(capture_reserved_preview(&root,&f.account,&original_publication,&bytes,cursor,&reservation).unwrap_err().code,"conflict","{changed}");
+        assert!(!root.stores(&f.account).unwrap().directory.join("mcp-safety").exists(),"stale {changed} must not create a backup");
+        assert_eq!(recovery::snapshot_current(&root,&f.account).unwrap(),current);
+        assert_eq!(state(&crate::storage::inspect(root.database()).unwrap(),&f.account,true).unwrap(),current_state);
+        assert_eq!(generation(&root,&f.account).unwrap(),current_generation);
+        assert!(admission(&root));
+    }
+}
+
+#[test]
+fn reserved_preview_scrubs_storage_failure_as_unavailable() {
+    let f = Fixture::new(); let root = f.root();
+    let bytes = recovery::snapshot_current(&root,&f.account).unwrap();
+    let publication = publication(&root,&f.account);
+    let baseline = state(&crate::storage::inspect(root.database()).unwrap(),&f.account,true).unwrap();
+    let budget = crate::limits::TempBudget::new(config().temp_bytes);
+    let reservation = reserve_preview(&budget,bytes.len() as u64).unwrap();
+    let mut db = database(&root,&f.account,true).unwrap();
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+    assert_eq!(capture_reserved_preview(&root,&f.account,&publication,&bytes,baseline.media_usn,&reservation).unwrap_err().code,"safety_unavailable");
+    assert_eq!(tx.query_row("SELECT count(*) FROM points",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(recovery::snapshot_current(&root,&f.account).unwrap(),bytes);
+    assert_eq!(state(&crate::storage::inspect(root.database()).unwrap(),&f.account,true).unwrap(),baseline);
+    assert!(admission(&root));
+}
+
+#[test]
 fn safety_database_writes_enable_secure_delete_on_create_and_reopen() {
     let f = Fixture::new(); let root = f.root();
     for create in [true,false] {

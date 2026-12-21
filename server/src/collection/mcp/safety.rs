@@ -351,7 +351,8 @@ fn capture_inner(root: &DataRoot, account: &str, publication: &str, bytes: &[u8]
     capture_mode(root,account,publication,bytes,rollback,None,MAX_DATABASE_BYTES)
 }
 pub(crate) fn capture_reserved_preview(root: &DataRoot, account: &str, publication: &str, bytes: &[u8], media_usn: i32, reservation: &PreviewReservation) -> Result<String> {
-    capture_mode(root,account,publication,bytes,false,Some(media_usn),reservation.database_bytes).map_err(|_| unavailable())
+    capture_mode(root,account,publication,bytes,false,Some(media_usn),reservation.database_bytes)
+        .map_err(|error| if error.code == "safety_conflict" { Error::new("conflict") } else { unavailable() })
 }
 fn capture_mode(root: &DataRoot, account: &str, publication: &str, bytes: &[u8], rollback: bool, preview_media_usn: Option<i32>, database_bytes: usize) -> Result<String> {
     let start = Deadline {start:Instant::now(),seconds:if rollback {MAX_RECOVERY_SECONDS} else {MAX_WORK_SECONDS}};
