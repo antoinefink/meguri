@@ -387,9 +387,10 @@ pub(crate) fn query(backend:&Backend,c:&Connection,ctx:&Context,name:&str,args:&
             result["columns"]=json!(columns);result["rows"]=rows;
             result["format"]=json!("table");result["row_count"]=json!(next-offset);
         }
-        attach_deck_warnings(c,args,&mut result)?;
         Backend::result_json(&result)?;
         super::super::bulk::check_deadline()?;
+        attach_deck_warnings(c,args,&mut result)?;
+        Backend::result_json(&result)?;
         Ok(result)
     } else {
         let mut result=simulate(c,&ids,args,&timing)?;

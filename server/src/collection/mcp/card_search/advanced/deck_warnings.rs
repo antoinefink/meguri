@@ -78,6 +78,8 @@ pub(crate) fn attach(c: &Connection, args: &Value, result: &mut Value) -> Result
         if seen_templates.insert(unicase::UniCase::new(name.to_owned())) { template_names.push(name.to_owned()); }
     }
     let mut warnings = deck_suggestions(c, missing)?;
+    if !warnings.is_empty() { super::super::super::bulk::check_deadline()?; }
+    let optional_templates = !template_names.is_empty();
     let (templates, template_truncated) = template_warnings(c, template_names, &warnings)?;
     warnings.extend(templates);
     if warnings.is_empty() && !template_truncated { return Ok(()); }
@@ -96,12 +98,14 @@ pub(crate) fn attach(c: &Connection, args: &Value, result: &mut Value) -> Result
     // Drop added warnings until the envelope fits, even if no marker will fit.
     while super::super::super::size(&candidate)? > MAX_RESULT_BYTES {
         let warnings = candidate["warnings"].as_array_mut().ok_or_else(unsupported)?;
-        if warnings.len() == original_count { return super::super::super::bulk::check_deadline(); }
+        if warnings.len() == original_count {
+            return if optional_templates { Ok(()) } else { super::super::super::bulk::check_deadline() };
+        }
         let template = warnings.pop().is_some_and(|warning| warning["code"] == "template_not_found");
         candidate[if template { "template_warnings_truncated" } else { "deck_warnings_truncated" }] = json!(true);
     }
     *result = candidate;
-    super::super::super::bulk::check_deadline()
+    if optional_templates { Ok(()) } else { super::super::super::bulk::check_deadline() }
 }
 
 fn deck_suggestions(c: &Connection, mut missing: Vec<Missing>) -> Result<Vec<Value>> {
@@ -150,8 +154,19 @@ fn deck_suggestions(c: &Connection, mut missing: Vec<Missing>) -> Result<Vec<Val
 }
 
 fn template_warnings(c: &Connection, names: Vec<String>, existing: &[Value]) -> Result<(Vec<Value>, bool)> {
+    let started = super::super::super::bulk::scan_started();
+    template_warnings_with_budget(c, names, existing, || {
+        // Leave time for the response envelope and the native request's final
+        // checks. Never replace its SQLite instruction/deadline handler.
+        started.elapsed().as_millis()
+            < u128::from(super::super::super::bulk::SCAN_MILLIS - 1000)
+            && super::super::super::bulk::check_deadline().is_ok()
+    })
+}
+
+fn template_warnings_with_budget(c: &Connection, names: Vec<String>, existing: &[Value], mut time_left: impl FnMut() -> bool) -> Result<(Vec<Value>, bool)> {
     if names.is_empty() { return Ok((vec![], false)); }
-    super::super::super::bulk::check_deadline()?;
+    if !time_left() { return Ok((vec![], false)); }
     // One bounded catalog pass, names only. Any incomplete or malformed catalog
     // suppresses template diagnostics: it cannot establish a missing name.
     let mut q = c.prepare(&format!(
@@ -160,8 +175,9 @@ fn template_warnings(c: &Connection, names: Vec<String>, existing: &[Value]) -> 
     let mut rows = q.query([]).map_err(sql_error)?;
     let mut catalog = Vec::new();
     let mut scan_bytes = 0usize;
-    while let Some(row) = rows.next().map_err(sql_error)? {
-        super::super::super::bulk::check_deadline()?;
+    loop {
+        if !time_left() { return Ok((vec![], false)); }
+        let Some(row) = rows.next().map_err(sql_error)? else { break; };
         if catalog.len() == MAX_TEMPLATES { return Ok((vec![], false)); }
         let Ok(Some(name)) = row.get::<_, Option<String>>(0) else { return Ok((vec![], false)); };
         scan_bytes = scan_bytes.saturating_add(name.len());
@@ -174,8 +190,13 @@ fn template_warnings(c: &Connection, names: Vec<String>, existing: &[Value]) -> 
     let mut bytes = super::super::super::size(&existing)?;
     let mut truncated = false;
     for name in names {
-        super::super::super::bulk::check_deadline()?;
-        if catalog.iter().any(|stored| unicase::UniCase::new(stored.as_str()) == unicase::UniCase::new(name.as_str())) { continue; }
+        if !time_left() { return Ok((vec![], false)); }
+        let mut found = false;
+        for stored in &catalog {
+            if !time_left() { return Ok((vec![], false)); }
+            if unicase::UniCase::new(stored.as_str()) == unicase::UniCase::new(name.as_str()) { found = true; break; }
+        }
+        if found { continue; }
         if warnings.len() == MAX_WARNINGS { truncated = true; break; }
         let mut warning = json!({"code":"template_not_found", "template_name":name,
             "message":format!("No template named {name:?}. Use the full template name or a one-based number (for example, card:3). Selection is unchanged, including under NOT or OR."),
@@ -183,12 +204,12 @@ fn template_warnings(c: &Connection, names: Vec<String>, existing: &[Value]) -> 
         let required = super::super::super::size(&warning)? + 1;
         if bytes.saturating_add(required) > MAX_WARNING_BYTES { truncated = true; break; }
         bytes += required;
-        let wanted = name.to_lowercase();
+        let wanted = regex::RegexBuilder::new(&regex::escape(&name)).case_insensitive(true).build().map_err(|_| unsupported())?;
         let mut suggested = std::collections::BTreeSet::new();
         for stored in &catalog {
-            super::super::super::bulk::check_deadline()?;
+            if !time_left() { return Ok((vec![], false)); }
             let key = unicase::UniCase::new(stored.as_str());
-            if !stored.to_lowercase().contains(&wanted) || suggested.contains(&key) { continue; }
+            if !wanted.is_match(stored) || suggested.contains(&key) { continue; }
             let suggestion = json!({"template_name":stored});
             let extra = super::super::super::size(&suggestion)? + 1;
             let suggestions = warning["suggestions"].as_array_mut().ok_or_else(unsupported)?;
@@ -202,6 +223,7 @@ fn template_warnings(c: &Connection, names: Vec<String>, existing: &[Value]) -> 
         }
         warnings.push(warning);
     }
+    if !time_left() { return Ok((vec![], false)); }
     Ok((warnings, truncated))
 }
 

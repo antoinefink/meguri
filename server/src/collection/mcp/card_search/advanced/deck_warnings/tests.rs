@@ -217,7 +217,7 @@ fn missing_templates_suggest_literal_longer_names_with_deterministic_case_dedup(
 }
 
 #[test]
-fn template_suggestions_use_lowercase_contains_and_collation_dedup() {
+fn template_suggestions_use_simple_unicode_folding_and_collation_dedup() {
     let c = fixture();
     template(&c,1,0,"Straße Flag");
     template(&c,2,0,"STRASSE FLAG");
@@ -226,6 +226,14 @@ fn template_suggestions_use_lowercase_contains_and_collation_dedup() {
     ]));
     assert_eq!(diagnostic(&c,"card:STRASSE")["warnings"][0]["suggestions"],json!([
         {"template_name":"STRASSE FLAG"}
+    ]));
+    template(&c,3,0,"Prefix Σuffix");
+    template(&c,4,0,"Prefix ſuffix");
+    assert_eq!(diagnostic(&c,"card:ςuffix")["warnings"][0]["suggestions"],json!([
+        {"template_name":"Prefix Σuffix"}
+    ]));
+    assert_eq!(diagnostic(&c,"card:suffix")["warnings"][0]["suggestions"],json!([
+        {"template_name":"Prefix ſuffix"}
     ]));
 }
 
@@ -319,5 +327,52 @@ fn template_warning_counts_bytes_suggestions_and_response_envelope_are_bounded()
     assert_eq!(page,original);
     let _clock=super::super::super::super::bulk::ScanClock::new_at(
         std::time::Instant::now()-std::time::Duration::from_secs(61));
-    assert_eq!(attach(&c,&json!({"search":"card:Flag"}),&mut json!({})).unwrap_err().mcp_size.unwrap().2,"milliseconds");
+    let mut page=json!({"cards":[{"card_id":"1"}],"matching_count":2,
+        "next_cursor":"continuation","warnings":[{"code":"deck_not_found"}]});
+    let original=page.clone();
+    attach(&c,&json!({"search":"card:Flag"}),&mut page).unwrap();
+    assert_eq!(page,original);
+    // An exhausted selection still refuses before optional diagnostics.
+    let backend=Backend::new([2;32]);
+    let ctx=Context { account:"generated".into(), publication:"generated".into() };
+    let error=super::super::query(&backend,&c,&ctx,"search_cards",&json!({"search":"card:Flag"})).unwrap_err();
+    assert_eq!(error.mcp_size.unwrap().2,"milliseconds");
+}
+
+#[test]
+fn template_deadline_discards_incomplete_catalogs_and_partial_diagnostics() {
+    let c=fixture();
+    template(&c,1,0,"Flag of country");
+    template(&c,2,0,"Flag");
+    let existing=vec![json!({"code":"deck_not_found"})];
+    // Exhaust each cooperative checkpoint in turn, including catalog scan,
+    // exact resolution and suggestion work. No partial missing claim escapes.
+    let mut checkpoints=0;
+    let complete=template_warnings_with_budget(&c,vec!["Absent".into(),"Flag".into()],&existing,|| {
+        checkpoints+=1;true
+    }).unwrap();
+    assert_eq!(complete.0.len(),1);
+    assert_eq!(complete.0[0]["template_name"],"Absent");
+    for stop in 0..checkpoints {
+        let mut remaining=stop;
+        let result=template_warnings_with_budget(&c,vec!["Absent".into(),"Flag".into()],&existing,|| {
+            if remaining==0 {return false;}
+            remaining-=1;true
+        }).unwrap();
+        assert_eq!(result,(vec![],false),"checkpoint {stop}");
+    }
+    assert_eq!(existing,vec![json!({"code":"deck_not_found"})]);
+}
+
+#[test]
+fn optional_template_scan_preserves_sql_errors_and_native_progress_handler() {
+    let mut c=fixture();
+    template(&c,1,0,"Flag of country");
+    c.progress_handler(1,Some(||true)).unwrap();
+    assert!(template_warnings_with_budget(&c,vec!["Flag".into()],&[],||true).is_err());
+    // The diagnostic pass neither replaces nor clears the request's handler.
+    assert!(c.query_row("SELECT count(*) FROM templates",[],|r|r.get::<_,i64>(0)).is_err());
+    c.progress_handler(0,None::<fn()->bool>).unwrap();
+    c.execute_batch("DROP TABLE templates").unwrap();
+    assert!(template_warnings_with_budget(&c,vec!["Flag".into()],&[],||true).is_err());
 }

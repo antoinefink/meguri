@@ -6,6 +6,7 @@ use super::*;
 use crate::{collection::{mcp::management::{self as mg, journal::{Binding,Journal}},schema},limits::TempReservation,storage::collection::Generation};
 use serde_json::{Value,json};
 use tokio::sync::OwnedSemaphorePermit;
+mod publication;
 struct Source {c:rusqlite::Connection,_pin:ReadPin,path:PathBuf,_root:Arc<DataRoot>}
 struct Stage {partial:bool,generation:Generation,media_usn:i32,_budget:Vec<TempReservation>,_capacity:OwnedSemaphorePermit,_root:Arc<DataRoot>}
 
@@ -26,7 +27,7 @@ fn operation_metadata(receipt:Value)->Result<Value> {
     let receipt=receipt.as_object().ok_or_else(||Error::new("storage_unavailable"))?;
     for key in ["operation_id","status","committed","action","created_at","retry_until",
         "expected_revision","undo_supported","undo_expires_at","backup_retained","recovery","backup_recovery_required",
-        "safety_capture_required","backup_required","recovery_source"] {
+        "safety_capture_required","backup_required","recovery_source","requires_full_sync","warning"] {
         if let Some(value)=receipt.get(key) {metadata.insert(key.into(),value.clone());}
     }
     metadata.insert("effects_omitted".into(),json!(true));
@@ -41,7 +42,9 @@ impl McpService {
         if matches!(name.as_str(),"apply_changes"|"get_operation"|"list_operations") {
             let write=mg::writes(&name);
             let apply=name=="apply_changes";
+            let service=self.service.clone();
             let result=self.execute_scoped(original,write,true,None,move |backend,path,a| {
+                publication::check_open(&service)?;
                 let binding=Binding {context:a.context.clone(),grant:a.original.grant_id().into()};
                 a.check()?;
                 let journal=Journal::open(&a.held.root.state().join("mcp-operations.sqlite"))?;
@@ -49,12 +52,12 @@ impl McpService {
                 // Only the backend can prove that request replay was ruled out
                 // and no durable intent/commit was attempted. Keep its outcome
                 // separate from admission and journal-open errors below.
-                if name=="apply_changes" {return Ok(backend.apply_management(path,a,&journal,&binding,args["plan_id"].as_str().ok_or_else(||Error::new("invalid_input"))?,args["request_id"].as_str().ok_or_else(||Error::new("invalid_input"))?));}
+                if name=="apply_changes" {return Ok(publication::apply(&service,backend,path,a,&journal,&binding,args["plan_id"].as_str().ok_or_else(||Error::new("invalid_input"))?,args["request_id"].as_str().ok_or_else(||Error::new("invalid_input"))?));}
                 backend.transaction(path,a,false,|c| {
                     mg::reconcile_current(backend,c,&journal,&binding.context)?;
                     if name=="get_operation" {
                         let mut op=journal.operation(&binding,args["operation_id"].as_str().ok_or_else(||Error::new("invalid_input"))?)?;
-                        mg::reconcile(backend,c,&journal,&mut op)?;return op.receipt();
+                        mg::reconcile_at(backend,c,&journal,&mut op,&binding.context)?;return op.receipt();
                     }
                     // Account-wide recovery above releases only proven fences;
                     // the journal still pages this exact grant and context.
@@ -94,10 +97,13 @@ impl McpService {
                 arguments.as_object_mut().ok_or_else(||Error::new("invalid_input"))?.remove("expected_revision");
                 (name,arguments)
             };
-        let targeted=undo_id.is_none() && mg::targeted::eligible(&action,&arguments) && !mg::targeted::mandatory_backup(&action,&arguments);
-        let projected=undo_id.is_none() && mg::projection::eligible(&action,&arguments);
+        let append=mg::append::requested(&action,&arguments);
+        let targeted=!append && undo_id.is_none() && mg::targeted::eligible(&action,&arguments) && !mg::targeted::mandatory_backup(&action,&arguments);
+        let projected=!append && undo_id.is_none() && mg::projection::eligible(&action,&arguments);
         let budget=self.service.temp.clone();let capacity=self.service.mcp_exports.capacity.clone();
+        let service=self.service.clone();
         let (source,stage,binding,undo)=self.execute_scoped(original.clone(),false,true,None,move |backend,path,a| {
+            publication::check_open(&service)?;
             a.check()?;
             let binding=Binding {context:a.context.clone(),grant:a.original.grant_id().into()};
             let journal_path=a.held.root.state().join("mcp-operations.sqlite");
@@ -107,7 +113,7 @@ impl McpService {
             let undo=if let Some(id)=undo_id {
                 let journal=Journal::open(&a.held.root.state().join("mcp-operations.sqlite"))?;
                 let mut op=journal.operation(&binding,&id)?;
-                backend.transaction(path,a,false,|c|mg::reconcile(backend,c,&journal,&mut op))?;
+                backend.transaction(path,a,false,|c|mg::reconcile_at(backend,c,&journal,&mut op,&binding.context))?;
                 if op.status!="committed" || op.created+mg::PLAN_SECONDS<=crate::accounts::now() || !mg::images::undoable(&op.plan.changes) {return Err(Error::new("conflict"));}
                 Some(op.plan)
             } else {None};
@@ -157,7 +163,7 @@ impl McpService {
         // The private executor has rolled back and its connection is closed.
         // Media work is acquired with no queue/publication/writer ownership and
         // retained by the blocking worker through capture and cancellation.
-        if mg::images::structural(&plan.changes) {return Err(Error::new("conflict"));}
+        if mg::images::structural(&plan.changes) && !mg::append::allowed(&plan) {return Err(Error::new("conflict"));}
         if plan.destructive() {
             // A trusted projection is never a collection recovery image.
             // Refuse before capture, retention or any backup claim.
@@ -193,12 +199,15 @@ impl McpService {
             tokio::task::spawn_blocking(move ||drop(stage)).await
                 .map_err(|_|Error::new("storage_unavailable"))?;
         }
+        let service=self.service.clone();
         self.execute_scoped(original,false,true,None,move |backend,current,a| {
+            publication::check_open(&service)?;
             if path!=current || plan.binding.context!=a.context {return Err(Error::new("conflict"));}
             let journal=Journal::open(&a.held.root.state().join("mcp-operations.sqlite"))?;
             backend.transaction(current,a,false,|c| {
                 if mg::expected_revision(backend,c,&a.context)?!=plan.expected_revision {return Err(Error::new("conflict"));}
                 mg::projection::check_plan(c,&plan)?;
+                if mg::append::requested(&plan.action,&plan.arguments) {mg::append::check_before(c,&plan)?;}
                 // Targeted membership and raw dependency hashing were bound
                 // on the pinned source off-barrier. Revision fences concurrent
                 // supported writers here; apply rechecks full identity under

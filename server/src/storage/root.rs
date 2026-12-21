@@ -723,13 +723,10 @@ impl DataRoot {
         self.validate()?;
         self.stores(id)?;
         let relative = PathBuf::from("state/accounts").join(id);
-        let account = self.bound_dir(&relative, false)?;
         for path in ["generations", "media"] {
             self.bound_dir(&relative.join(path), false)?;
         }
-        let generation = super::collection::manifest(&at::read(&account, "current-collection")?)?;
-        self.bound_dir(&relative.join("generations").join(&generation), false)?;
-        let path = self.stores(id)?.generations.join(generation).join("collection.anki2");
+        let path = self.collection_path(id)?;
         let c = crate::collection::schema::open(&path, false)?;
         crate::collection::schema::validate(&c)?;
         self.validate()
