@@ -229,12 +229,21 @@ fn declarations(text: &str, warnings: &mut BTreeSet<String>) -> Vec<(String, Vis
     out
 }
 
-pub(super) struct Document { nodes: Vec<Node>, pub warnings: BTreeSet<String>, steps: std::cell::Cell<usize> }
+pub(super) struct Document { nodes: Vec<Node>, embedded: Css, pub warnings: BTreeSet<String>, steps: std::cell::Cell<usize> }
 impl Document {
     pub fn new(html: &str, css: &Css) -> Result<Self> {
+        Self::parse(html, css, None)
+    }
+    // answer_only omits FrontSide's content, but its styles still participate
+    // in the back. Borrow that complete parsed sheet once, after cached CSS.
+    pub fn with_back_styles(html: &str, css: &Css, back: &Self) -> Result<Self> {
+        Self::parse(html, css, Some(&back.embedded))
+    }
+    fn parse(html: &str, css: &Css, back_styles: Option<&Css>) -> Result<Self> {
         if html.len() > 1024 * 1024 { return Err(too_large()); }
         let mut out = Self { nodes: vec![Node { parent: None, tag: "body".into(),
-            attrs: BTreeMap::from([("class".into(), "card".into())]), text: String::new(), hidden: false, media: false }], warnings: css.warnings.clone(), steps: std::cell::Cell::new(0) };
+            attrs: BTreeMap::from([("class".into(), "card".into())]), text: String::new(), hidden: false, media: false }],
+            embedded: Css { rules: vec![], warnings: BTreeSet::new() }, warnings: css.warnings.clone(), steps: std::cell::Cell::new(0) };
         let mut stack = vec![0];
         let mut at = 0;
         let mut embedded = Css { rules: vec![], warnings: BTreeSet::new() };
@@ -303,13 +312,11 @@ impl Document {
                 let rest = &html[at..];
                 // A single linear raw-text scan; script '<' and quotes cannot
                 // manufacture elements or affect the surrounding tree.
-                let marker = format!("</{tag}");
-                let close = rest.as_bytes().windows(marker.len()).enumerate().find_map(|(at, bytes)|
-                    (bytes.eq_ignore_ascii_case(marker.as_bytes()) && rest.as_bytes().get(at + marker.len()).is_some_and(|b| b.is_ascii_whitespace() || matches!(b,b'>' | b'/'))).then_some(at));
+                let close = raw_close(rest, &tag);
                 if let Some(close) = close {
-                    if tag == "style" && !inert {
+                    if tag == "style" && !inert && back_styles.is_none() {
                         if out.nodes[index].attrs.get("media").is_some_and(|media| !matches!(media.trim(),"" | "all" | "screen")) {
-                            if relevant(&rest[..close]) { out.warnings.insert("unsupported_hiding_css".into()); }
+                            if relevant(&rest[..close]) { embedded.warnings.insert("unsupported_hiding_css".into()); }
                         } else { embedded.extend(&rest[..close])?; }
                     }
                     if tag == "textarea" { out.nodes.push(Node { parent: Some(index), tag: String::new(), attrs: BTreeMap::new(),
@@ -328,8 +335,9 @@ impl Document {
         if stack.iter().skip(1).any(|i| !optional_end(&out.nodes[*i].tag) && !matches!(out.nodes[*i].tag.as_str(), "html" | "body")) {
             out.warnings.insert("malformed_html".into());
         }
-        out.warnings.extend(embedded.warnings.iter().cloned());
-        let rules = css.rules.iter().chain(&embedded.rules).collect::<Vec<_>>();
+        let effective = back_styles.unwrap_or(&embedded);
+        out.warnings.extend(effective.warnings.iter().cloned());
+        let rules = css.rules.iter().chain(&effective.rules).collect::<Vec<_>>();
         let cost = out.nodes.len().checked_mul(rules.iter().map(|r| r.selector.cost()).sum::<usize>().max(1)).ok_or_else(too_large)?;
         out.charge_steps(cost)?;
         let mut detail_summaries = BTreeSet::new();
@@ -364,11 +372,12 @@ impl Document {
             }
             out.nodes[index].hidden |= inherited || closed_details || declarations_by_property.values().any(|value| *value == Visibility::Hidden);
         }
+        out.embedded = embedded;
         Ok(out)
     }
     pub fn work_bytes(&self) -> usize {
-        self.nodes.iter().map(|node| std::mem::size_of::<Node>() + node.tag.len() + node.text.len()
-            + node.attrs.iter().map(|(key,value)| 64 + key.len() + value.len()).sum::<usize>()).sum()
+        self.embedded.work_bytes() + self.nodes.iter().map(|node| std::mem::size_of::<Node>() + node.tag.len() + node.text.len()
+            + node.attrs.iter().map(|(key,value)| 64 + key.len() + value.len()).sum::<usize>()).sum::<usize>()
     }
     fn charge_steps(&self, steps: usize) -> Result<()> {
         let total = self.steps.get().checked_add(steps).ok_or_else(too_large)?;
@@ -406,6 +415,12 @@ fn tag_end(text: &str) -> Option<usize> {
     }
     None
 }
+fn raw_close(text: &str, tag: &str) -> Option<usize> {
+    let marker = format!("</{tag}");
+    text.as_bytes().windows(marker.len()).enumerate().find_map(|(at, bytes)|
+        (bytes.eq_ignore_ascii_case(marker.as_bytes()) && text.as_bytes().get(at + marker.len())
+            .is_some_and(|b| b.is_ascii_whitespace() || matches!(b,b'>' | b'/'))).then_some(at))
+}
 fn attributes(mut text: &str, warnings: &mut BTreeSet<String>) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     while !text.trim().trim_end_matches('/').is_empty() {
@@ -441,11 +456,65 @@ fn media_tag(tag: &str) -> bool { matches!(tag, "img" | "audio" | "video" | "svg
 
 // Raw field presence is independent of card visibility. Only requested empty
 // missing_fields operands need this scan; comparisons keep text-only values.
-pub(super) fn field_has_media(html: &str) -> bool {
-    if html.contains("[sound:") { return true; }
-    static TAG: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(||
-        regex::Regex::new(r"<([a-zA-Z][a-zA-Z0-9:-]*)(?:[\t\n\f\r />])").expect("field media tags"));
-    TAG.captures_iter(html).any(|capture| media_tag(&capture[1].to_ascii_lowercase()))
+pub(super) fn field_has_media(html: &str) -> Result<bool> {
+    if html.len() > 1024 * 1024 { return Err(too_large()); }
+    let mut at = 0;
+    let mut tokens = 0;
+    let mut inert = Vec::<String>::new();
+    while at < html.len() {
+        tokens += 1;
+        if tokens > MAX_NODES { return Err(too_large()); }
+        let tail = &html[at..];
+        if tail.starts_with("<!--") {
+            let Some(end) = tail.find("-->") else { break; };
+            at += end + 3; continue;
+        }
+        if !tail.starts_with('<') || !tail.as_bytes().get(1).is_some_and(|b| b.is_ascii_alphabetic() || matches!(b,b'/' | b'!')) {
+            let first = tail.chars().next().expect("nonempty text").len_utf8();
+            let end = tail[first..].find('<').map_or(tail.len(), |n| n + first);
+            if inert.last().is_some_and(|tag| tag == "head")
+                && tail[..end].chars().any(|ch| !matches!(ch, ' ' | '\t' | '\n' | '\r' | '\u{c}')) {
+                inert.pop();
+            }
+            if inert.is_empty() && tail[..end].split("[sound:").skip(1)
+                .any(|sound| sound.find(']').is_some_and(|end| end > 0)) { return Ok(true); }
+            at += end; continue;
+        }
+        // Consume a complete token, including quoted attribute values, before
+        // looking for media. Attribute text can never manufacture evidence.
+        let Some(end) = tag_end(tail) else { break; };
+        let raw = &tail[1..end];
+        at += end + 1;
+        if raw.starts_with('!') { continue; }
+        let closing = raw.starts_with('/');
+        let body = raw.trim_start_matches('/').trim();
+        let name_end = body.find(|ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch,'-' | ':')).unwrap_or(body.len());
+        if body[name_end..].chars().next().is_some_and(|ch| !ch.is_ascii_whitespace() && ch != '/') { continue; }
+        let tag = body[..name_end].to_ascii_lowercase();
+        if closing {
+            if let Some(pos) = inert.iter().rposition(|name| name == &tag) { inert.truncate(pos); }
+            continue;
+        }
+        // Nonmetadata content implicitly ends an omitted </head>. A nested
+        // template or noscript remains inert until its own closing tag.
+        if inert.last().is_some_and(|tag| tag == "head")
+            && !matches!(tag.as_str(), "html" | "head" | "base" | "basefont" | "bgsound" | "link" | "meta"
+                | "title" | "script" | "style" | "template" | "noscript" | "noframes") {
+            inert.pop();
+        }
+        if inert.is_empty() && media_tag(&tag) { return Ok(true); }
+        if tag == "plaintext" { break; }
+        if matches!(tag.as_str(),"script" | "style" | "textarea" | "title" | "xmp" | "iframe" | "noembed" | "noframes") {
+            let rest = &html[at..];
+            let Some(close) = raw_close(rest, &tag) else { break; };
+            let Some(end) = tag_end(&rest[close..]) else { break; };
+            at += close + end + 1;
+        } else if matches!(tag.as_str(),"head" | "template" | "noscript") {
+            if inert.len() == MAX_DEPTH { return Err(too_large()); }
+            inert.push(tag);
+        }
+    }
+    Ok(false)
 }
 fn void(tag: &str) -> bool { matches!(tag, "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta" | "param" | "source" | "track" | "wbr") }
 fn block(tag: &str) -> bool { matches!(tag, "address" | "article" | "aside" | "blockquote" | "br" | "div" | "dl" | "dt" | "dd" | "fieldset" | "figcaption" | "figure" | "footer" | "form" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "header" | "hr" | "li" | "main" | "nav" | "ol" | "p" | "pre" | "section" | "summary" | "table" | "td" | "th" | "tr" | "ul") }

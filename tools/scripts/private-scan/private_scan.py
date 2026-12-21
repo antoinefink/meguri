@@ -838,7 +838,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/inspect/bulk/audit_schema.rs":
         "3320b3606d133408be528dcd1be955dedf12b51ba00e2b14650bd4417fcd98c2",
     "server/src/collection/mcp/inspect/bulk/audit_tests.rs":
-        "50d40c1faf4781912a83940f9ca27b7a0829d1b564c16cee97822c953622fb47",
+        "bb851674640671c71f02df34dac18e6ac8e949dbc34bd332fa6449f289fb0caf",
     "server/src/collection/mcp/inspect/bulk/output/tests.rs":
         "0fdd5bcee8829e21407156c9d83c98770783e1b3731c98a6063de1f3325adfcb",
     "server/src/collection/mcp/inspect/bulk.rs":

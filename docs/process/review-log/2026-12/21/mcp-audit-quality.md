@@ -19,6 +19,23 @@ Started 2026-12-21 at `f60f7733b2de40d0b5ded5dea76187b4b1ca923f`. This extends t
 - Antigravity reviewed the revised implementation and found all five audit issues addressed with no remaining blockers.
 - Antigravity verified the eight exact digest updates and confirmed the scanner behavior is unchanged.
 
+## PR review
+
+On PR #372 the first Linux server run failed in the account deletion fixture. It passed alone in MG `20261221T094826Z-47716`. The Worker had a single Miniflare fetch failure. Both jobs passed on the unchanged commit. Neither test was edited.
+
+CodeRabbit flagged answer styles inherited from the front, empty regex alternatives and media in inert markup. Cleanroom `20261221T095239Z-48657` addressed all three. Antigravity then identified repeated suffix scans, a missing stylesheet warning and optional head closing. Cleanroom `20261221T100551Z-50914` addressed these. Consuming paths now run in one regex scan. Long absent queries return zero. Separate regressions check the expression expansion bound and aggregate input limit.
+
+MG `20261221T100858Z-51373` passed 883 focused tests. Lint `20261221T100858Z-51393` and privacy `20261221T101024Z-52217` passed. Antigravity verified the updated test digest. The final Antigravity pass found all three issues resolved.
+
+Antigravity reviewed the complete updated files and classified each digest as PUBLIC.
+
+```
+0af9b81fab8825e840f9cced8ac0e5d5f737f8b33d25eec018f9058fbd046454  server/src/collection/mcp/inspect/bulk/audit.rs
+90b33c93cde2ec222c1c1a91bb08c1636083262b7eb6e9f1dde4a59ab3ff3483  server/src/collection/mcp/inspect/bulk/rendered.rs
+72064d3635c94a538ca67283842f565dc836b89d497c9365c5782ff8c623ebc3  server/src/collection/mcp/inspect/bulk/visible.rs
+bb851674640671c71f02df34dac18e6ac8e949dbc34bd332fa6449f289fb0caf  server/src/collection/mcp/inspect/bulk/audit_tests.rs
+```
+
 ## Privacy review
 
 Antigravity classified the complete files below as PUBLIC. MG scan `20261221T092127Z-42017` identified paths needing admission. Only exact reviewed hashes are admitted. The matcher did not change.

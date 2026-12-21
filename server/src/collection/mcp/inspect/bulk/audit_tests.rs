@@ -107,6 +107,41 @@ fn shared_visibility_applies_to_back_answer_only_and_restricted_raw_tree_selecto
     assert_eq!(audit(&f,json!({"rendered_queries":[{"side":"front","selector":".GROUP","pattern":"sí"}]}))["matched_count"],0);
 }
 #[test]
+fn answer_only_keeps_styles_from_frontside_without_keeping_its_text() {
+    let f = Fixture::new(1);
+    css(&f, ".unused {visibility:hidden}");
+    f.template("<style>.answer{display:none}</style>{{Front}}", "{{FrontSide}}<div class=answer>{{Back}}</div>");
+    f.fields(1, "Venus", "Venus", "");
+    let result = audit(&f, json!({"include_details":true}));
+    assert_eq!(result["matched_count"], 0);
+    assert_eq!(result["reason_counts"]["missing_or_empty_answer"], 1);
+    let result = audit(&f, json!({"checks":["empty_back"],"include_details":true}));
+    assert_eq!(result["matched_count"], 1);
+    assert_eq!(result["unreliable_count"], 0);
+    assert_eq!(result["examples"][0]["front_text"], "VENUS");
+    assert_eq!(result["examples"][0]["back_text"], "VENUS");
+    assert_eq!(result["examples"][0]["answer_only_text"], "");
+    assert_eq!(audit(&f, json!({"rendered_queries":[{"side":"answer_only","pattern":"Venus"}]}))["matched_count"], 0);
+    // Both FrontSide and answer-local embedded rules remain bounded at 256;
+    // answer-local rules must not be appended to the borrowed sheet again.
+    f.template("<style>.answer{display:none}</style>{{Front}}",
+        "{{FrontSide}}<style>{{Other}}</style><div class=answer>{{Back}}</div>");
+    f.fields(1, "Venus", "Venus", &".unused{display:none}".repeat(255));
+    assert_eq!(audit(&f, json!({"checks":["empty_back"]}))["matched_count"], 1);
+}
+#[test]
+fn answer_only_inherits_unsupported_embedded_style_media_warning() {
+    let css = visible::Css::new("").unwrap();
+    let back = visible::Document::new("<style media=print>.answer{display:none}</style>question", &css).unwrap();
+    let answer = visible::Document::with_back_styles("<div class=answer>answer</div>", &css, &back).unwrap();
+    assert!(back.warnings.contains("unsupported_hiding_css"));
+    assert!(answer.warnings.contains("unsupported_hiding_css"));
+    let back = visible::Document::new("<style media=print>.answer{color:red}</style>question", &css).unwrap();
+    let answer = visible::Document::with_back_styles("answer", &css, &back).unwrap();
+    assert!(back.warnings.is_empty());
+    assert!(answer.warnings.is_empty());
+}
+#[test]
 fn unsupported_visibility_dynamic_and_malformed_html_are_explained_without_execution() {
     let f = Fixture::new(1); f.fields(1,"sí","sí","");
     for (style, reason) in [(".hint:hover {display:none}","unsupported_hiding_css"),
@@ -170,6 +205,64 @@ fn rendered_regex_obeys_case_accent_words_and_disallows_empty_match_evidence() {
         "rendered_queries":[{"side":"front","pattern":"si","regex":true}]});
     assert_eq!(audit(&f,args)["matching_card_ids"],json!(["10001"]));
     assert_eq!(audit(&f,json!({"rendered_queries":[{"side":"front","pattern":"^","regex":true}]}))["matched_count"],0);
+}
+
+#[test]
+fn nullable_regexes_recover_consuming_alternatives_with_original_assertion_context() {
+    let f = Fixture::new(1); f.template("{{Front}}", "{{Back}}");
+    for whole_word in [false, true] {
+        for (text, pattern, matched) in [
+            (".cat", "|cat", "CAT"),
+            (".cat", "(?:(?:)|(?:(cat)))", "CAT"),
+            (".cat", "(?P<first>cat?)*?", "CAT"),
+            (".cat", "(?P<first>(?:|cat))(?P<last>(?:|dog))", "CAT"),
+            (".cat", r"(?:\b|cat)", "CAT"),
+            ("cat", "(?:^|cat){2}", "CAT"),
+            ("cat", "(?:^|cat){2,3}", "CAT"),
+            ("cat", "(?:|cat)*?", "CAT"),
+            ("cat", "(?:|cat)+?", "CAT"),
+            ("cat", r"\A(?:|cat)", "CAT"),
+            ("🪐 sí", "(?:|sí)(?:|no)", "SÍ"),
+            (".cat", "(?x) (?:|cat) # comment", "CAT"),
+        ] {
+            f.fields(1, text, "x", "");
+            let result = audit(&f, json!({"whole_word":whole_word,"include_details":true,
+                "rendered_queries":[{"side":"front","pattern":pattern,"regex":true}]}));
+            assert_eq!(result["matched_count"], 1, "{pattern}, whole_word={whole_word}");
+            assert_eq!(result["details"][0]["evidence"][0]["matched_text"], matched);
+        }
+        f.fields(1, ".catx", "x", "");
+        for pattern in [r"\A(?:|cat)", r"(?:\b|cat)\b", r"^", r"\b", r"(?:^|\b|$)"] {
+            assert_eq!(audit(&f, json!({"whole_word":whole_word,
+                "rendered_queries":[{"side":"front","pattern":pattern,"regex":true}]}))["matched_count"], 0, "{pattern}");
+        }
+        f.fields(1, ".cát", "x", "");
+        for accent_sensitive in [false, true] {
+            let result = audit(&f, json!({"whole_word":whole_word,"accent_sensitive":accent_sensitive,
+                "rendered_queries":[{"side":"front","pattern":"(?:|cat)","regex":true}]}));
+            assert_eq!(result["matched_count"], if accent_sensitive { 0 } else { 1 });
+        }
+        f.fields(1, ".cat", "x", "");
+        assert_eq!(audit(&f, json!({"whole_word":whole_word,"case_sensitive":true,
+            "rendered_queries":[{"side":"front","pattern":"(?:|CAT)","regex":true}]}))["matched_count"], 0);
+    }
+}
+#[test]
+fn nullable_regexes_scan_long_present_and_absent_matches_once() {
+    let f = Fixture::new(1); f.template("{{Front}}", "{{Back}}");
+    for whole_word in [false, true] {
+        for (suffix, count) in [("", 0), (" cat", 1), ("cat", if whole_word { 0 } else { 1 }), (" catx cat", 1)] {
+            f.fields(1, &format!("{}{suffix}", "a".repeat(1500)), "x", "");
+            let result = audit(&f, json!({"whole_word":whole_word,"include_details":true,
+                "rendered_queries":[{"side":"front","pattern":"|cat","regex":true}]}));
+            assert_eq!(result["matched_count"], count, "{suffix:?}, whole_word={whole_word}");
+            assert_eq!(result["reliable_count"], 1);
+            if count == 1 {
+                assert_eq!(result["details"][0]["evidence"][0]["matched_text"], "CAT");
+                if whole_word { assert_eq!(result["details"][0]["evidence"][0]["whole_word"], true); }
+            }
+        }
+    }
 }
 #[test]
 fn exclusions_page_both_categories_with_complete_groups_and_cursor_binding() {
@@ -370,7 +463,7 @@ fn css_comments_quoted_delimiters_foreign_voids_and_visibility_conflicts_are_exp
 }
 
 #[test]
-fn selector_and_regex_fallback_work_is_bounded_per_document_and_card() {
+fn selector_and_regex_work_is_bounded_per_document_and_card() {
     let css = visible::Css::new(&".unused {display:none}".repeat(100)).unwrap();
     let doc = visible::Document::new(&"<span>visible</span>".repeat(100), &css).unwrap();
     let options = matching::Matching::new(&json!({}));
@@ -391,13 +484,28 @@ fn selector_and_regex_fallback_work_is_bounded_per_document_and_card() {
     assert_eq!(result["matched_count"], 1);
     assert_eq!(result["details"][0]["evidence"][0]["matched_text"], "CAT");
     assert_eq!(result["details"][0]["evidence"][0]["whole_word"], true);
-    // An empty alternative can retry at every position after scanning the
-    // suffix for an absent z. This still needs the worst-case retry budget.
+    // Removing empty paths leaves one scan, even with no consuming match.
     for (text, whole_word) in [("a".repeat(1500), false), (".a".repeat(1500), true)] {
         f.fields(1, &text, "x", "");
+        let result = audit(&f, json!({"whole_word":whole_word,
+            "rendered_queries":[{"side":"front","pattern":"a.*z|","regex":true}]}));
+        assert_eq!(result["matched_count"], 0);
+        assert_eq!(result["reliable_count"], 1);
         assert_eq!(f.run("audit_cards", json!({"whole_word":whole_word,
-            "rendered_queries":[{"side":"front","pattern":"a.*z|","regex":true}]})).unwrap_err().code, "result_too_large");
+            "rendered_queries":[{"side":"front","pattern":"(?:^|cat){70}","regex":true}]})).unwrap_err().code, "result_too_large");
     }
+}
+
+#[test]
+fn nullable_regex_queries_retain_aggregate_input_work_limit() {
+    let filters = rendered::RenderedFilters::new(&json!({"rendered_queries":[
+        {"side":"front","pattern":"|cat","regex":true},
+        {"side":"front","pattern":"|cat","regex":true}]})).unwrap();
+    let css = visible::Css::new("").unwrap();
+    let doc = visible::Document::new("cat", &css).unwrap();
+    let sides = [format!("cat{}", "a".repeat(500_000)), String::new(), String::new()];
+    assert_eq!(filters.matches(&[&doc, &doc, &doc], &sides, &BTreeMap::new(), false).unwrap_err().code,
+        "result_too_large");
 }
 
 #[test]
@@ -543,4 +651,70 @@ fn missing_fields_counts_media_only_values_without_changing_text_filters() {
         "field_regex":[{"field":"Other","pattern":"."}]}))["matched_count"], 0);
     f.fields(1, "<img src=generated.png>", "[sound:generated.mp3]", "text");
     assert_eq!(audit(&f, json!({"checks":["empty_front","empty_back"]}))["matched_count"], 0);
+}
+
+#[test]
+fn stored_media_scan_ignores_comments_attributes_and_inert_content_but_keeps_hidden_media() {
+    for html in ["<!-- <img src=x> -->", "<!-- [sound:x.mp3] -->",
+        "<span title=\"<img src=x> [sound:x.mp3]\"></span>",
+        "<div data-x='<img src=x> > [sound:x.mp3]'></div>",
+        "<script>const text = '<img src=x> [sound:x.mp3]';</script>",
+        "<style>/* <img src=x> [sound:x.mp3] */</style>",
+        "<textarea><img src=x> [sound:x.mp3]</textarea>",
+        "<template><template><img src=x></template>[sound:x.mp3]</template>",
+        "<noscript><img src=x>[sound:x.mp3]</noscript>",
+        "<iframe><img src=x>[sound:x.mp3]</iframe>",
+        "<!-- unclosed <img src=x>[sound:x.mp3]", "[sound:]", "[sound:x.mp3", "<img!>"] {
+        assert!(!visible::field_has_media(html).unwrap(), "{html}");
+    }
+    for html in ["<!-- <img src=x> -->[sound:actual.mp3]", "<!-- [sound:x.mp3] --><IMG src=actual>",
+        "<script>'<img src=x>'</script><img src=actual>",
+        "<template><img src=x></template>[sound:actual.mp3]",
+        "<div title='<img src=x>'><img src=actual></div>",
+        "<div hidden><img src=actual></div>", "<img style='display:none' src=actual>",
+        "<span style='display:none'>[sound:actual.mp3]</span>"] {
+        assert!(visible::field_has_media(html).unwrap(), "{html}");
+    }
+    assert_eq!(visible::field_has_media(&"<br>".repeat(17_000)).unwrap_err().code, "result_too_large");
+    let f = Fixture::new(7); f.template("{{Front}}", "{{Back}}");
+    for (index, html) in ["<!-- <img src=x> -->", "<!-- [sound:x.mp3] -->",
+        "<!-- <img src=x>[sound:x.mp3] -->", "<!-- <img src=x> --><img src=actual>",
+        "<!-- [sound:x.mp3] -->[sound:actual.mp3]", "<img hidden src=actual>",
+        "<img style='display:none' src=actual>"].into_iter().enumerate() {
+        f.fields(index as i64 + 1, "visible", "x", html);
+    }
+    let result = audit(&f, json!({"checks":["missing_fields"],"missing_fields":["Other"]}));
+    assert_eq!(result["matching_card_ids"], json!(["10001","10002","10003"]));
+    assert_eq!(result["unreliable_count"], 0);
+    f.fields(1, "visible", "x", &"<br>".repeat(17_000));
+    assert_eq!(f.run("audit_cards", json!({"template_name":"Forward",
+        "checks":["missing_fields"],"missing_fields":["Other"]})).unwrap_err().code, "result_too_large");
+}
+
+#[test]
+fn stored_media_scan_accepts_omitted_head_end_without_leaving_nested_inert_content() {
+    for html in ["<head><title>metadata</title><body><img src=actual>",
+        "<head><meta charset=utf-8><img src=actual>",
+        "<head><title>metadata</title>[sound:actual.mp3]",
+        "<head><div>[sound:actual.mp3]</div>",
+        "<head><template><body><img src=inert></template><img src=actual>",
+        "<head><noscript><body>[sound:inert.mp3]</noscript>[sound:actual.mp3]"] {
+        assert!(visible::field_has_media(html).unwrap(), "{html}");
+    }
+    for html in ["<head> \t\n<meta data-x='[sound:inert.mp3]'>",
+        "<head><title>[sound:inert.mp3]</title>",
+        "<head><style>/* [sound:inert.mp3] */</style>",
+        "<head><template><body><img src=inert>[sound:inert.mp3]</template>",
+        "<head><noscript><body><img src=inert>[sound:inert.mp3]</noscript>",
+        "<template><head><body><img src=inert>[sound:inert.mp3]</template>",
+        "<noscript><head>[sound:inert.mp3]</noscript>"] {
+        assert!(!visible::field_has_media(html).unwrap(), "{html}");
+    }
+    let f = Fixture::new(1); f.template("{{Front}}", "{{Back}}");
+    for html in ["<head><title>metadata</title><body><img src=actual>", "<head>[sound:actual.mp3]"] {
+        f.fields(1, "visible", "x", html);
+        let result = audit(&f, json!({"checks":["missing_fields"],"missing_fields":["Other"]}));
+        assert_eq!(result["matched_count"], 0);
+        assert_eq!(result["reliable_count"], 1);
+    }
 }

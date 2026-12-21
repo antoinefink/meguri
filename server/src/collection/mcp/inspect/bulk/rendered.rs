@@ -24,7 +24,7 @@ impl Operand {
     }
     fn source(&self) -> &str { self.side.map_or("field", side_name) }
 }
-enum Query { Literal(String), Regex { re: regex::Regex, retry: Option<regex::Regex> } }
+enum Query { Literal(String), Regex(Option<regex::Regex>) }
 struct RenderedQuery { side: usize, selector: Option<Selector>, query: Query }
 struct Comparison { left: Operand, right: Operand, op: String, negate: bool }
 pub(super) struct RenderedFilters {
@@ -40,21 +40,7 @@ impl RenderedFilters {
             for q in queries {
                 let pattern = q["pattern"].as_str().ok_or_else(invalid)?;
                 let query = if q["regex"] == true {
-                    // Enforce both boundaries in the expression: suffix hits
-                    // must not force retries, and shorter alternatives cannot
-                    // mask a valid longer match. Keep the pattern in group 1.
-                    options.regex(pattern)?;
-                    let head = if options.whole_word { r"(?:\A|[^\p{L}\p{M}\p{N}])" } else { "" };
-                    let tail = if options.whole_word { r"(?:\z|[^\p{L}\p{M}\p{N}])" } else { "" };
-                    // A valid verbose-mode expression can end in a line
-                    // comment. Terminate it before our wrapper in that case.
-                    let wrapped = |head: &str| options.regex(&format!("{head}({pattern}){tail}"))
-                        .or_else(|_| options.regex(&format!("{head}({pattern}\n){tail}")));
-                    let re = wrapped(head)?;
-                    // After an empty capture, the next match may need the
-                    // delimiter at that same position as its left boundary.
-                    let retry = options.whole_word.then(|| wrapped("")).transpose()?;
-                    Query::Regex { re, retry }
+                    Query::Regex(rendered_regex(pattern, options)?)
                 } else {
                     // Closing markup and sound directives can carry no visible
                     // text. A standalone tag can still be a literal search.
@@ -104,32 +90,20 @@ impl RenderedFilters {
             if text.is_empty() { return Ok(None); }
             let span = match &q.query {
                 Query::Literal(pattern) => self.options.find(&text, pattern, "contains"),
-                Query::Regex { re, retry } => {
-                    let mut re = re;
-                    let mut at = 0;
-                    let mut found = None;
-                    while at <= text.len() {
-                        // Zero-width patterns can require overlapping retries
-                        // and scan a suffix before yielding an empty capture.
-                        // Retain a conservative bound on that fallback work.
-                        regex_work = regex_work.checked_add(text.len() - at + 1).ok_or_else(too_large)?;
-                        if regex_work > 1_000_000 { return Err(too_large()); }
-                        let Some(captures) = re.captures_at(&text, at) else { break; };
+                Query::Regex(re) => {
+                    regex_work = regex_work.checked_add(text.len() + 1).ok_or_else(too_large)?;
+                    if regex_work > 1_000_000 { return Err(too_large()); }
+                    let Some(re) = re else { return Ok(None); };
+                    if let Some(captures) = re.captures(&text) {
                         let m = captures.get(1).ok_or_else(unsupported)?;
-                        if m.start() < m.end() && self.options.boundary(&text, m.start(), m.end()) {
-                            found = Some((m.start(), m.end())); break;
-                        }
-                        if m.start() == m.end() && let Some(retry) = retry { re = retry; }
-                        let Some(ch) = text[m.start()..].chars().next() else { break; };
-                        at = m.start() + ch.len_utf8();
-                    }
-                    found
+                        Some((m.start(), m.end()))
+                    } else { None }
                 }
             };
             let Some(span) = span else { return Ok(None); };
             if details {
                 let mut value = evidence("rendered_query", side_name(q.side), None, &text, Some(span), self.options);
-                value["predicate_index"] = json!(index); value["regex"] = json!(matches!(q.query,Query::Regex { .. }));
+                value["predicate_index"] = json!(index); value["regex"] = json!(matches!(q.query,Query::Regex(_)));
                 evidence_out.push(value);
             }
         }
@@ -171,5 +145,107 @@ impl RenderedFilters {
             }
         }
         Ok(Some(evidence_out))
+    }
+}
+
+// Scan only consuming paths, retaining assertions and repetition bounds.
+// Enforce both word boundaries in that same program, with evidence in group 1.
+// Expansion is capped independently of the engine's compiled-size limit.
+fn rendered_regex(pattern: &str, options: Matching) -> Result<Option<regex::Regex>> {
+    let original = options.regex(pattern)?;
+    let hir = regex_syntax::ParserBuilder::new().case_insensitive(!options.case_sensitive)
+        .dot_matches_new_line(true).build().parse(original.as_str()).map_err(|_| invalid())?;
+    if hir.properties().maximum_len() == Some(0) { return Ok(None); }
+    let head = if options.whole_word { r"(?:\A|[^\p{L}\p{M}\p{N}])" } else { "" };
+    let tail = if options.whole_word { r"(?:\z|[^\p{L}\p{M}\p{N}])" } else { "" };
+    if hir.properties().minimum_len() != Some(0) {
+        // Terminate a trailing verbose-mode line comment before our wrapper.
+        return options.regex(&format!("{head}({pattern}){tail}"))
+            .or_else(|_| options.regex(&format!("{head}({pattern}\n){tail}"))).map(Some);
+    }
+    let hir = without_captures(hir);
+    let mut out = NonemptyPattern { text: String::new(), steps: 0 };
+    out.emit(&hir, 0)?;
+    // HIR already contains normalization and inline/global flags. Do not fold
+    // its serialized Unicode class ranges through Matching::regex again.
+    regex::RegexBuilder::new(&format!("{head}({}){tail}", out.text))
+        .size_limit(256 * 1024).dfa_size_limit(256 * 1024).build()
+        .map(Some).map_err(|_| too_large())
+}
+// Captures do not affect this search's language. Remove them before copying
+// subexpressions so named groups cannot be declared twice by the expansion.
+fn without_captures(hir: regex_syntax::hir::Hir) -> regex_syntax::hir::Hir {
+    use regex_syntax::hir::{Hir, HirKind};
+    match hir.into_kind() {
+        HirKind::Empty => Hir::empty(),
+        HirKind::Literal(literal) => Hir::literal(literal.0),
+        HirKind::Class(class) => Hir::class(class),
+        HirKind::Look(look) => Hir::look(look),
+        HirKind::Capture(capture) => without_captures(*capture.sub),
+        HirKind::Repetition(mut rep) => {
+            rep.sub = Box::new(without_captures(*rep.sub));
+            Hir::repetition(rep)
+        }
+        HirKind::Concat(parts) => Hir::concat(parts.into_iter().map(without_captures).collect()),
+        HirKind::Alternation(parts) => Hir::alternation(parts.into_iter().map(without_captures).collect()),
+    }
+}
+struct NonemptyPattern { text: String, steps: usize }
+impl std::fmt::Write for NonemptyPattern {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        if self.text.len() + text.len() > 32 * 1024 { return Err(std::fmt::Error); }
+        self.text.push_str(text);
+        Ok(())
+    }
+}
+impl NonemptyPattern {
+    fn emit(&mut self, hir: &regex_syntax::hir::Hir, depth: usize) -> Result<()> {
+        use regex_syntax::hir::HirKind;
+        use std::fmt::Write;
+        self.steps += 1;
+        if depth > 64 || self.steps > 16_384 { return Err(too_large()); }
+        if hir.properties().minimum_len().is_some_and(|n| n > 0) {
+            return write!(self, "(?:{hir})").map_err(|_| too_large());
+        }
+        self.write_str("(?:").map_err(|_| too_large())?;
+        match hir.kind() {
+            HirKind::Capture(capture) => self.emit(&capture.sub, depth + 1)?,
+            HirKind::Alternation(parts) | HirKind::Concat(parts) => {
+                let concat = matches!(hir.kind(), HirKind::Concat(_));
+                let mut first = true;
+                for (index, part) in parts.iter().enumerate().filter(|(_, p)| p.properties().maximum_len() != Some(0)) {
+                    if !first { self.write_str("|").map_err(|_| too_large())?; }
+                    first = false;
+                    if concat {
+                        for prefix in &parts[..index] { write!(self, "(?:{prefix})").map_err(|_| too_large())?; }
+                    }
+                    self.emit(part, depth + 1)?;
+                    if concat {
+                        for suffix in &parts[index + 1..] { write!(self, "(?:{suffix})").map_err(|_| too_large())?; }
+                    }
+                }
+            }
+            HirKind::Repetition(rep) => self.repeat(&rep.sub, rep.min, rep.max, rep.greedy, depth + 1)?,
+            _ => return Err(unsupported()), // caller excludes assertion-only paths
+        }
+        self.write_str(")").map_err(|_| too_large())
+    }
+    fn repeat(&mut self, sub: &regex_syntax::hir::Hir, min: u32, max: Option<u32>, greedy: bool, depth: usize) -> Result<()> {
+        use std::fmt::Write;
+        self.steps += 1;
+        if depth > 64 || self.steps > 16_384 { return Err(too_large()); }
+        let next_max = max.map(|n| n - 1);
+        self.write_str("(?:").map_err(|_| too_large())?;
+        self.emit(sub, depth + 1)?;
+        write!(self, "(?:{sub}){{{},", min.saturating_sub(1)).map_err(|_| too_large())?;
+        if let Some(max) = next_max { write!(self, "{max}").map_err(|_| too_large())?; }
+        self.write_str(if greedy { "}" } else { "}?" }).map_err(|_| too_large())?;
+        // For required nullable repetitions, the consuming occurrence may
+        // follow an assertion-only occurrence. Keep that prefix in context.
+        if min > 0 && next_max != Some(0) {
+            write!(self, "|(?:{sub})").map_err(|_| too_large())?;
+            self.repeat(sub, min - 1, next_max, greedy, depth + 1)?;
+        }
+        self.write_str(")").map_err(|_| too_large())
     }
 }

@@ -16,7 +16,7 @@ fn audit_fields(note: &read::StoredNote, nt: &Notetype, names: &BTreeSet<String>
     let mut media = BTreeSet::new();
     for (field, value) in nt.fields.iter().zip(raw).filter(|(field, _)| names.contains(&field.name)) {
         let text = options.field(value);
-        if text.is_empty() && missing_names.contains(&field.name) && visible::field_has_media(value) {
+        if text.is_empty() && missing_names.contains(&field.name) && visible::field_has_media(value)? {
             media.insert(field.name.clone());
         }
         fields.insert(field.name.clone(), text);
@@ -76,7 +76,9 @@ pub(in crate::collection::mcp::inspect) fn audit(backend: &Backend, c: &Connecti
         }
         let CachedNames { names, missing_names, .. } = name_cache.as_ref().ok_or_else(unsupported)?;
         let (mut fields, media_fields) = match audit_fields(&note, nt, names, missing_names, options) {
-            Ok(fields) => fields, Err(_) => { excluded(&mut report,&identity,"skipped","field_layout_mismatch")?; continue; }
+            Ok(fields) => fields,
+            Err(error) if error.code == "result_too_large" => return Err(error),
+            Err(_) => { excluded(&mut report,&identity,"skipped","field_layout_mismatch")?; continue; }
         };
         if !filters.fields_match(&fields) { continue; }
         let ordinal = match u16::try_from(ordinal) {
@@ -121,7 +123,7 @@ pub(in crate::collection::mcp::inspect) fn audit(backend: &Backend, c: &Connecti
         let css = &css_cache[&note.mid];
         let front_doc = Document::new(front_html,css)?;
         let back_doc = Document::new(back_html,css)?;
-        let answer_doc = if answer_html == back_html { None } else { Some(Document::new(&answer_html,css)?) };
+        let answer_doc = if answer_html == back_html { None } else { Some(Document::with_back_styles(&answer_html,css,&back_doc)?) };
         // Trees are released after this card, not retained across the audit.
         let transient = front_doc.work_bytes() + back_doc.work_bytes() + answer_doc.as_ref().map_or(0, Document::work_bytes);
         if transient > 16 * 1024 * 1024 { return Err(too_large()); }
