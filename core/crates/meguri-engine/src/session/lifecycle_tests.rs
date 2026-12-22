@@ -80,6 +80,20 @@ fn host_close_without_a_session_reserves_shutdown_and_releases_every_exit() {
     }
 }
 
+/// Locks what a progress delivery must not hold. Another thread may hold it
+/// for a moment and then frees it; a lock the delivery itself holds, or one
+/// whose holder waits for the delivery, stays taken until the listener returns.
+fn unheld<'a, T>(lock: &'a Mutex<T>, held: &str) -> std::sync::MutexGuard<'a, T> {
+    for _ in 0..5_000 {
+        match lock.try_lock() {
+            Ok(guard) => return guard,
+            Err(std::sync::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(1)),
+            Err(error) => panic!("{held}: {error}"),
+        }
+    }
+    panic!("{held}");
+}
+
 struct InspectCommit {
     review: Weak<ReviewService>,
     scope: UndoScope,
@@ -91,18 +105,13 @@ impl ProgressListener for InspectCommit {
         assert_eq!(progress.phase, ProgressPhase::Committing);
         let review = self.review.upgrade().unwrap();
         {
-            let occupied = review
-                .control
-                .occupied
-                .try_lock()
-                .expect("admission mutex held in progress");
-            assert!(*occupied, "lifecycle exclusion must survive delivery");
-            let state = review.inner.state.try_lock().expect("session mutex held in progress");
-            let session = state.session.as_ref().unwrap();
             assert!(
-                session.presentation.try_lock().is_ok(),
-                "presentation mutex held in progress"
+                *unheld(&review.control.occupied, "admission mutex held in progress"),
+                "lifecycle exclusion must survive delivery"
             );
+            let state = unheld(&review.inner.state, "session mutex held in progress");
+            let session = state.session.as_ref().unwrap();
+            drop(unheld(&session.presentation, "presentation mutex held in progress"));
         }
         // This is the short FFI admission path, called synchronously from the
         // listener: it must refuse without waiting on the current owner.
