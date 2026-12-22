@@ -75,6 +75,7 @@ public final class MediaMaintenanceModel {
         let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
+        timer.tolerance = 30
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }

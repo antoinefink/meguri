@@ -605,7 +605,7 @@ public struct HomeDeckTree: View {
     /// N14.11: the collection's activity after the deck rows; nil beside Today, which shows it.
     private let activity: ActivityHeatmapStore?
     private let activityActive: Bool
-    @State private var rowFrames: [Int64: CGRect] = [:]
+    @State private var rowFrames = HomeRowFrames()
     @State private var restoring: Int64?
     @State private var tracking = false
     /// A row the list selected itself (keys) while its page opens: shown until the detail follows.
@@ -650,7 +650,7 @@ public struct HomeDeckTree: View {
                         // N14.10, N26.3: Today in its own section, then the decks under "Decks".
                         Section { HomeTodayRowView(row: today).id(InfoAnchor.today) }
                         Section {
-                            branches
+                            branches(viewportHeight: viewport.size.height)
                         } header: {
                             // The system's header grey falls short of 4.5:1 here, as on the iPad sidebar.
                             Text("Decks", bundle: .module)
@@ -658,7 +658,7 @@ public struct HomeDeckTree: View {
                                 .accessibilityIdentifier("home.collection.decksHeader")
                         }
                     } else {
-                        branches
+                        branches(viewportHeight: viewport.size.height)
                     }
                     if let activity, let navigation {
                         ActivityHeatmapSection(store: activity, scope: .collection, widths: navigation.activityRowWidths,
@@ -689,20 +689,6 @@ public struct HomeDeckTree: View {
                 .onChange(of: marked) { _, _ in pendingRow = nil }
                 .activityLoading(activity, scope: .collection, active: activityActive,
                                  widths: navigation?.activityRowWidths, page: .deckList)
-                // List does not use the ScrollView target-layout modifier.
-                // Track actual row geometry, not lazy row creation, so cached
-                // off-screen rows cannot overwrite the saved navigation anchor.
-                .onChange(of: rowFrames) { _, frames in
-                    let visible = frames.filter { $0.value.maxY > 0 && $0.value.minY < viewport.size.height }
-                    if let restoring {
-                        // Saved anchors can become hidden by a persisted parent disclosure.
-                        guard visible[restoring] != nil || !contains(restoring, in: nodes) else { return }
-                        self.restoring = nil
-                        tracking = true
-                    }
-                    guard tracking, let top = visible.min(by: { $0.value.minY < $1.value.minY })?.key else { return }
-                    navigation?.setScrollPosition(ScrollPosition(id: top, anchor: .top), for: .section(.home))
-                }
                 .task {
                     tracking = false
                     await Task.yield()
@@ -715,7 +701,7 @@ public struct HomeDeckTree: View {
                     } else if let id = saved?.viewID as? Int64, contains(id, in: nodes) {
                         restoring = id
                         proxy.scrollTo(id, anchor: .top)
-                        if let frame = rowFrames[id], frame.maxY > 0, frame.minY < viewport.size.height {
+                        if let frame = rowFrames.frames[id], frame.maxY > 0, frame.minY < viewport.size.height {
                             restoring = nil
                             tracking = true
                         }
@@ -726,8 +712,8 @@ public struct HomeDeckTree: View {
                     }
                 }
                 .onDisappear { tracking = false }
-                .onChange(of: navigation?.scrollPosition(for: .section(.home)).edge) { _, edge in
-                    if edge == .top {
+                .background {
+                    HomeScrollTopWatcher(navigation: navigation) {
                         restoring = nil
                         tracking = true
                         scrollToTop(proxy)
@@ -737,11 +723,13 @@ public struct HomeDeckTree: View {
         }
     }
 
-    private var branches: some View {
+    private func branches(viewportHeight: CGFloat) -> some View {
         ForEach(nodes, id: \.id) { node in
             HomeDeckBranch(node: node, collection: collection, ancestors: [], depth: 0, select: select,
                 isExpanded: isExpanded, isExpansionPending: isExpansionPending,
-                setExpanded: setExpanded, selection: today?.selection, frameChanged: recordFrame)
+                setExpanded: setExpanded, selection: today?.selection, frameChanged: { id, frame in
+                    recordFrame(id, frame, viewportHeight: viewportHeight)
+                })
         }
     }
 
@@ -762,7 +750,31 @@ public struct HomeDeckTree: View {
         }
         return visible(in: nodes).map(HomeListRow.deck)
     }
-    private func recordFrame(_ id: Int64, _ frame: CGRect?) { rowFrames[id] = frame }
+    private func recordFrame(_ id: Int64, _ frame: CGRect?, viewportHeight: CGFloat) {
+        guard rowFrames.frames[id] != frame else { return }
+        rowFrames.frames[id] = frame
+        rowFrames.viewportHeight = viewportHeight
+        // Every row on screen reports in one layout pass: read them together, once.
+        guard !rowFrames.updatePending else { return }
+        rowFrames.updatePending = true
+        Task { @MainActor in
+            rowFrames.updatePending = false
+            anchorChanged(viewportHeight: rowFrames.viewportHeight)
+        }
+    }
+    private func anchorChanged(viewportHeight: CGFloat) {
+        // List keeps off-screen rows alive: only actual visible geometry can
+        // supply the navigation anchor. Run at event time without observing frames.
+        let visible = rowFrames.frames.filter { $0.value.maxY > 0 && $0.value.minY < viewportHeight }
+        if let restoring {
+            // Saved anchors can become hidden by a persisted parent disclosure.
+            guard visible[restoring] != nil || !contains(restoring, in: nodes) else { return }
+            self.restoring = nil
+            tracking = true
+        }
+        guard tracking, let top = visible.min(by: { $0.value.minY < $1.value.minY })?.key else { return }
+        navigation?.setScrollPosition(ScrollPosition(id: top, anchor: .top), for: .section(.home))
+    }
     private func contains(_ id: Int64, in nodes: [CountedDeckNode]) -> Bool {
         nodes.contains { node in
             node.id == id || ((isExpanded?(node) ?? !node.studyCollapsed) && contains(id, in: node.children))
@@ -779,6 +791,28 @@ public struct HomeDeckTree: View {
         } else if let previousAnswerCount, previousAnswerCount > 0 {
             proxy.scrollTo(InfoAnchor.previousSession, anchor: .top)
         }
+    }
+}
+
+/// Geometry is read at event time; scrolling must not invalidate the deck tree's body.
+final class HomeRowFrames {
+    var frames: [Int64: CGRect] = [:]
+    var viewportHeight: CGFloat = 0
+    /// An anchor update is queued for the frames reported in this pass.
+    var updatePending = false
+}
+
+/// Saving the scroll anchor changes navigation on each scroll frame. Only this
+/// watcher observes it; the deck tree needs the explicit scroll-to-top event.
+private struct HomeScrollTopWatcher: View {
+    let navigation: AppNavigation?
+    let scrollToTop: () -> Void
+
+    var body: some View {
+        Color.clear
+            .onChange(of: navigation?.scrollPosition(for: .section(.home)).edge) { _, edge in
+                if edge == .top { scrollToTop() }
+            }
     }
 }
 

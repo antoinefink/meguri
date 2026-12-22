@@ -192,11 +192,12 @@ private struct ActivityGridView: View {
     @Environment(\.colorScheme) private var colorScheme
     #if os(macOS)
     @Environment(\.locale) private var locale
+    @State private var dayLabels = DayLabelCache()
     #endif
 
     var body: some View {
         #if os(macOS)
-        let labels = DayLabels(today: today, locale: locale)
+        let labels = dayLabels.labels(today: today, locale: locale)
         #endif
         HStack(alignment: .top, spacing: geometry.gap) {
             ForEach(0..<grid.weeks, id: \.self) { column in
@@ -285,23 +286,46 @@ private struct MonthLabelsView: View {
 /// The Mac's hover text for a day: its date and count. The core gives today's date; a
 /// day's date is that date minus its days, in plain calendar days (AH6), read back in
 /// the same zone as it was built in.
-private struct DayLabels {
+private final class DayLabels {
     private let calendar: Calendar
     private let start: Date?
     private let format: Date.FormatStyle
+    private var dates: [Int: String] = [:]
 
-    init(today: ActivityDays.Day, locale: Locale) {
+    init(today: ActivityDays.Day, locale: Locale, formatCalendar: Calendar) {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .gmt
         self.calendar = calendar
         start = calendar.date(from: DateComponents(year: today.year, month: today.month, day: today.day))
-        format = Date.FormatStyle(date: .long, time: .omitted, locale: locale, timeZone: .gmt)
+        format = Date.FormatStyle(date: .long, time: .omitted, locale: locale, calendar: formatCalendar, timeZone: .gmt)
     }
 
     func tooltip(_ daysAgo: Int, count: UInt32) -> Text {
-        let date = start.flatMap { calendar.date(byAdding: .day, value: -daysAgo, to: $0) }
-        let label = date.map { $0.formatted(format) } ?? ""
+        let label: String
+        if let cached = dates[daysAgo] {
+            label = cached
+        } else {
+            let date = start.flatMap { calendar.date(byAdding: .day, value: -daysAgo, to: $0) }
+            label = date.map { $0.formatted(format) } ?? ""
+            dates[daysAgo] = label
+        }
         return Text("\(label): \(Int(count)) reviews", bundle: .module)
+    }
+}
+
+/// A redraw keeps formatted dates; a new day, locale or format calendar replaces them.
+/// DayLabels' arithmetic calendar stays Gregorian in GMT, as before.
+private final class DayLabelCache {
+    private var current: (day: ActivityDays.Day, locale: Locale, calendar: Calendar, labels: DayLabels)?
+
+    func labels(today: ActivityDays.Day, locale: Locale) -> DayLabels {
+        // Date.FormatStyle's default is the current calendar, independent of the
+        // Gregorian arithmetic above. Snapshot it so a system calendar change expires the cache.
+        let calendar = Calendar.current
+        if let current, current.day == today, current.locale == locale, current.calendar == calendar { return current.labels }
+        let labels = DayLabels(today: today, locale: locale, formatCalendar: calendar)
+        current = (today, locale, calendar, labels)
+        return labels
     }
 }
 #endif
