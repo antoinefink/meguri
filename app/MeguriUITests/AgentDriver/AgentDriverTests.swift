@@ -534,7 +534,13 @@ final class AgentDriver {
             try labelled(argument).press(forDuration: 1.2)
             #endif
         case "keys":
-            app.typeText(argument)
+            // One arrow or other function key is a key press: as typed text it reaches no view.
+            if argument.unicodeScalars.count == 1, let key = argument.unicodeScalars.first,
+               (0xF700...0xF8FF).contains(key.value) {
+                app.typeKey(XCUIKeyboardKey(rawValue: argument), modifierFlags: [])
+            } else {
+                app.typeText(argument)
+            }
         case "point":
             let values = argument.split(separator: ",").compactMap { Double($0) }
             guard values.count == 2 else { throw StepFailure(message: "point takes x,y in 0...1") }
