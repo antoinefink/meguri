@@ -178,12 +178,11 @@ fn deck_scope_follows_the_home_deck_of_cards_as_they_are_now() {
 fn plan(conn: &Connection, sql: &str) -> Vec<String> {
     let mut statement = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
     let n = statement.parameter_count();
-    let values: Vec<meguri_storage::rusqlite::types::Value> = (1..=n)
-        .map(|i| match i {
-            1 if sql == OLDER_SQL => 1.into(),
-            3 => 10.into(),
-            2 => window_start(N).into(),
-            _ => N.into(),
+    let values: Vec<i64> = (1..=n)
+        .map(|i| match (sql == OLDER_SQL, i) {
+            (true, 1) => 1,
+            (true, 2) | (false, 1) => window_start(N),
+            _ => 10,
         })
         .collect();
     statement

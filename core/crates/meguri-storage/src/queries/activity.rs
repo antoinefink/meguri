@@ -26,24 +26,22 @@ pub enum ActivityScope<'a> {
     HomeDecks(&'a [DeckId]),
 }
 
-/// Collection scope. `?1` is `N` (epoch seconds), `?2` the window's first id.
+/// Collection scope. `?1` is the window's first id.
 /// The `id` range is a rowid range: the statement never reads rows before it.
-/// Negative milliseconds need floor seconds. Adding 1 before dividing is safe
-/// even for i64::MIN; nonnegative ids keep their plain integer division.
-pub const COLLECTION_SQL: &str = "SELECT max(0, (?1 - CASE WHEN id >= 0 THEN id / 1000 ELSE (id + 1) / 1000 - 1 END) / 86400), id, cid, type, factor FROM revlog \
-     WHERE id >= ?2 AND ease > 0";
+pub const COLLECTION_SQL: &str = "SELECT id, cid, type, factor FROM revlog \
+     WHERE id >= ?1 AND ease > 0";
 
-/// Deck scope for `decks` deck ids, bound as `?3` onwards. Each half of
+/// Deck scope for `decks` deck ids, bound as `?2` onwards. Each half of
 /// the card set has its own index: `ix_cards_sched` (`did` first) for cards
 /// in their home deck, the partial `idx_cards_odid` for cards in a filtered
 /// deck. Their rows come through `ix_revlog_cid` with the rowid bound. The
 /// ids are a plain list of parameters, not `json_each`, so SQLite knows how
 /// few they are and keeps to the indexes even with ANALYZE statistics.
 pub fn deck_sql(decks: usize) -> String {
-    let list = (0..decks.max(1)).map(|i| format!("?{}", i + 3)).collect::<Vec<_>>().join(", ");
+    let list = (0..decks.max(1)).map(|i| format!("?{}", i + 2)).collect::<Vec<_>>().join(", ");
     format!(
-        "SELECT max(0, (?1 - CASE WHEN r.id >= 0 THEN r.id / 1000 ELSE (r.id + 1) / 1000 - 1 END) / 86400), r.id, r.cid, r.type, r.factor FROM revlog r \
-         WHERE r.id >= ?2 AND r.ease > 0 AND r.cid IN (\
+        "SELECT r.id, r.cid, r.type, r.factor FROM revlog r \
+         WHERE r.id >= ?1 AND r.ease > 0 AND r.cid IN (\
            SELECT c.id FROM cards c WHERE c.odid = 0 AND c.did IN ({list}) \
            UNION ALL \
            SELECT c.id FROM cards c WHERE c.odid != 0 AND c.odid IN ({list}))"
@@ -122,6 +120,16 @@ fn integer(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<i64>> {
     })
 }
 
+/// AH3: floor milliseconds to seconds, then truncate elapsed days toward zero.
+fn day_for_id(next_day_at: i64, id: i64) -> i64 {
+    let seconds = id.div_euclid(1000);
+    match next_day_at.checked_sub(seconds) {
+        Some(elapsed) => (elapsed / DAY_SECS).max(0),
+        // The difference may exceed i64, but its day quotient always fits.
+        None => ((i128::from(next_day_at) - i128::from(seconds)) / i128::from(DAY_SECS)).max(0) as i64,
+    }
+}
+
 fn sparse_day_counts(
     conn: &Connection,
     scope: ActivityScope<'_>,
@@ -129,24 +137,25 @@ fn sparse_day_counts(
     start: i64,
 ) -> Result<Vec<(i64, ActivityDayCounts)>, StorageError> {
     let (sql, values) = match scope {
-        ActivityScope::Collection => (COLLECTION_SQL.to_owned(), vec![next_day_at, start]),
+        ActivityScope::Collection => (COLLECTION_SQL.to_owned(), vec![start]),
         ActivityScope::HomeDecks([]) => return Ok(Vec::new()),
         ActivityScope::HomeDecks(decks) => {
-            let mut values = vec![next_day_at, start];
+            let mut values = Vec::with_capacity(decks.len() + 1);
+            values.push(start);
             values.extend(decks.iter().map(|d| d.0));
             (deck_sql(decks.len()), values)
         }
     };
     let mut statement = conn.prepare_cached(&sql)?;
     let mut rows = statement.query(rusqlite::params_from_iter(values))?;
-    let mut older = if start != i64::MIN { Some(conn.prepare_cached(OLDER_SQL)?) } else { None };
-    let mut counts: Vec<(i64, ActivityDayCounts)> = Vec::new();
-    let mut days = IdMap::default();
+    let mut counts: Vec<(i64, ActivityDayCounts)> = Vec::with_capacity(ACTIVITY_DAYS as usize);
+    let mut days = IdMap::with_capacity_and_hasher(ACTIVITY_DAYS as usize, BuildHasherDefault::default());
     let mut current = None;
-    // None means this card already had a counted non-cram row before the window.
-    let mut first: IdMap<Option<(i64, usize, bool)>> = IdMap::default();
+    // Keep only the oldest counted non-cram row per identifiable card in this scan.
+    let mut first: IdMap<(i64, usize, bool)> = IdMap::with_capacity_and_hasher(1024, BuildHasherDefault::default());
     while let Some(row) = rows.next()? {
-        let day: i64 = row.get(0)?;
+        let id: i64 = row.get(0)?;
+        let day = day_for_id(next_day_at, id);
         let slot = match current {
             Some((previous, slot)) if previous == day => slot,
             _ => {
@@ -158,38 +167,49 @@ fn sparse_day_counts(
                 slot
             }
         };
-        let kind = integer(row, 3)?.map(|value| value & 255).filter(|kind| *kind <= 5).unwrap_or(0);
+        let kind = integer(row, 2)?.map(|value| value & 255).filter(|kind| *kind <= 5).unwrap_or(0);
         let learning = matches!(kind, 0 | 2);
         let count = &mut counts[slot].1;
         count.reviews = count.reviews.saturating_add(1);
         if learning {
             count.learning = count.learning.saturating_add(1);
         }
-        if kind == 3 && integer(row, 4)? == Some(0) {
+        if kind == 3 && integer(row, 3)? == Some(0) {
             continue;
         }
-        let id: i64 = row.get(1)?;
         // The heatmap counted these rows before it needed card ids (AH10).
         // An unreadable cid still counts, but cannot identify a first review.
-        let Some(cid) = integer(row, 2)? else {
+        let Some(cid) = integer(row, 1)? else {
             continue;
         };
         match first.entry(cid) {
             std::collections::hash_map::Entry::Vacant(entry) => {
-                let before = match older.as_mut() {
-                    Some(older) => older.query_row((cid, start), |row| row.get::<_, bool>(0))?,
-                    None => false,
-                };
-                entry.insert((!before).then_some((id, slot, learning)));
+                entry.insert((id, slot, learning));
             }
             std::collections::hash_map::Entry::Occupied(mut entry) => {
-                if let Some((oldest, _, _)) = entry.get() && id < *oldest {
-                    entry.insert(Some((id, slot, learning)));
+                if id < entry.get().0 {
+                    entry.insert((id, slot, learning));
                 }
             }
         }
     }
-    for (_, slot, learning) in first.into_values().flatten() {
+    drop(rows);
+    drop(statement);
+    let mut first: Vec<_> = first.into_iter().collect();
+    // Probe after the scan, in cid order, to visit ix_revlog_cid pages in sequence.
+    // All-history scans already contain each card's first review and never probe.
+    let mut older = if start != i64::MIN {
+        first.sort_unstable_by_key(|(cid, _)| *cid);
+        Some(conn.prepare_cached(OLDER_SQL)?)
+    } else {
+        None
+    };
+    for (cid, (_, slot, learning)) in first {
+        if let Some(older) = older.as_mut()
+            && older.query_row((cid, start), |row| row.get::<_, bool>(0))?
+        {
+            continue;
+        }
         let count = &mut counts[slot].1;
         count.new = count.new.saturating_add(1);
         if learning {
@@ -206,6 +226,30 @@ fn sparse_day_counts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rust_days_match_the_sql_expression_at_integer_edges() {
+        let conn = Connection::open_in_memory().unwrap();
+        // CAST also handles SQLite promoting an overflowing subtraction to REAL.
+        let mut sql = conn.prepare("SELECT CAST(max(0, (?1 - CASE WHEN ?2 >= 0 THEN ?2 / 1000 ELSE (?2 + 1) / 1000 - 1 END) / 86400) AS INTEGER)").unwrap();
+        let ids = [
+            i64::MIN, i64::MIN + 1, -86_400_001, -86_400_000, -86_399_999,
+            -1001, -1000, -999, -1, 0, 1, 999, 1000, 1001,
+            86_399_999, 86_400_000, 86_400_001, i64::MAX - 1, i64::MAX,
+        ];
+        for next_day_at in [i64::MIN, -86_401, -86_400, -1, 0, 1, 86_399, 86_400, 86_401, 1_791_856_800, i64::MAX] {
+            for id in ids {
+                let expected: i64 = sql.query_row((next_day_at, id), |row| row.get(0)).unwrap();
+                assert_eq!(day_for_id(next_day_at, id), expected, "N={next_day_at}, id={id}");
+            }
+        }
+        let oldest_second = i64::MIN.div_euclid(1000);
+        let boundary = oldest_second.rem_euclid(DAY_SECS);
+        for next_day_at in [boundary - 1, boundary, boundary + 1] {
+            let expected: i64 = sql.query_row((next_day_at, i64::MIN), |row| row.get(0)).unwrap();
+            assert_eq!(day_for_id(next_day_at, i64::MIN), expected, "N={next_day_at}, id=MIN");
+        }
+    }
 
     #[test]
     fn nullable_columns_keep_unknown_kinds_learning_and_unknown_cards_not_new() {
