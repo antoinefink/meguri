@@ -43,8 +43,8 @@ import Testing
     }
 
     func complete(_ request: StatsPageRequest, _ model: StatsPageModel, parts: [StatsPart] = StatsPart.allCases,
-                  context: StatsContext = Fixture.context()) async {
-        service.answer(request, parts, context: context)
+                  context: StatsContext = Fixture.context(), browseScope: StatsBrowseScope = .none) async {
+        service.answer(request, parts, context: context, browseScope: browseScope)
         service.send(request.refresh, .end(.complete))
         await settle { model.boxes.values.allSatisfy { $0.phase != .loading(fraction: nil) } && model.subtitle?.contains("Updated") == true }
     }
@@ -82,6 +82,99 @@ import Testing
         action(-1)
         await settle { !service.dayReads.isEmpty }
         #expect(!navigated)
+    }
+
+    @Test(arguments: [false, true])
+    func onlyTheLatestActivityBrowseReadNavigates(newestFinishesFirst: Bool) async throws {
+        let model = model()
+        var entries: [([Int64], Date)] = []
+        model.activityBrowse = { ids, date, _ in entries.append((ids, date)) }
+        model.appear()
+        await complete(try await request(1), model)
+        service.holdDayReads = true
+        defer {
+            service.holdDayReads = false
+            service.finishDayRead(0, result: .noCards)
+            service.finishDayRead(1, result: .noCards)
+            model.disappear()
+        }
+        let action = try #require(model.activityShowInBrowse)
+        action(-1)
+        await settle({ service.heldDayReads == 1 }, "the first day read is held")
+        let first = try #require(model.activityBrowseTask)
+        action(-2)
+        await settle({ service.heldDayReads == 2 }, "both day reads are held")
+        let second = try #require(model.activityBrowseTask)
+        try #require(service.heldDayReads == 2)
+        if newestFinishesFirst {
+            service.finishDayRead(1, result: .cards([38]))
+            await second.value
+            service.finishDayRead(0, result: .cards([12]))
+            await first.value
+        } else {
+            service.finishDayRead(0, result: .cards([12]))
+            await first.value
+            #expect(entries.isEmpty)
+            service.finishDayRead(1, result: .cards([38]))
+            await second.value
+        }
+        #expect(entries.count == 1 && entries.first?.0 == [38])
+        #expect(entries.first?.1 == StatsDays(context: Fixture.context(), calendar: Fixture.calendar()).civilDate(-2))
+    }
+
+    private nonisolated enum ActivityBrowseChange: CaseIterable, Sendable {
+        case deck, period, disappear, returnToPage, close, reopen, replace, identity
+    }
+
+    @Test(arguments: ActivityBrowseChange.allCases)
+    private func activityBrowseCannotOutliveItsPageOrCollection(change: ActivityBrowseChange) async throws {
+        let model = model()
+        var entries: [[Int64]] = []
+        model.activityBrowse = { ids, _, _ in entries.append(ids) }
+        model.appear()
+        await complete(try await request(1), model)
+        service.holdDayReads = true
+        defer {
+            service.holdDayReads = false
+            service.finishDayRead(0, result: .noCards)
+            model.disappear()
+        }
+        let action = try #require(model.activityShowInBrowse)
+        action(-1)
+        await settle({ service.heldDayReads == 1 }, "the day read is held before changing context")
+        try #require(service.heldDayReads == 1)
+        let pending = try #require(model.activityBrowseTask)
+        switch change {
+        case .deck:
+            model.selectDeck(2)
+            model.selectDeck(nil)
+        case .period: model.selectPeriod(.threeMonths)
+        case .disappear: model.disappear()
+        case .returnToPage:
+            model.disappear()
+            model.appear()
+        case .close: model.collectionClosed()
+        case .reopen:
+            model.collectionClosed()
+            model.collectionOpened(identity: "collection-a")
+        case .replace: model.receive(.collectionReplaced)
+        case .identity: model.collectionOpened(identity: "collection-b")
+        }
+        service.finishDayRead(0, result: .cards([12]))
+        // Join the actual navigation task, so a late callback cannot escape the assertion.
+        await pending.value
+        #expect(entries.isEmpty)
+    }
+
+    @Test func activityDoesNotOfferBrowseForAnUnavailableScope() async throws {
+        let model = model(StatsPageSelection(deck: 2, period: .oneMonth))
+        model.activityBrowse = { _, _, _ in Issue.record("an unavailable scope navigated") }
+        model.appear()
+        defer { model.disappear() }
+        await complete(try await request(1), model, browseScope: .unavailable)
+        #expect(model.box(.activity).source?.browseScope == .unavailable)
+        #expect(model.activityShowInBrowse == nil)
+        #expect(service.dayReads.isEmpty)
     }
 
     // MARK: Kept state (S3.3)

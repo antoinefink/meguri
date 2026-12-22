@@ -227,7 +227,7 @@ struct BrowseTokenMenu: View {
 
     private func toggle(_ value: FilterValue, on: Bool) -> some View {
         Toggle(isOn: Binding(get: { on }, set: { _ in model.toggle(value, in: index) })) {
-            Text(verbatim: BrowseStrings.value(value, flagNames: model.flagNames))
+            Text(verbatim: BrowseStrings.value(value, flagNames: model.flagNames, dates: model.entryDates))
         }
     }
 
@@ -386,7 +386,7 @@ private struct BrowseSuggestionRow: View {
         case .builtIn(let search): BrowseStrings.builtIn(search)
         case .savedSearch(let name, _): name
         case .filterBy(let section): BrowseStrings.filterBy(section)
-        case .value(let value), .cardType(let value, _): BrowseStrings.value(value, flagNames: model.flagNames)
+        case .value(let value), .cardType(let value, _): BrowseStrings.value(value, flagNames: model.flagNames, dates: model.entryDates)
         case .field(let name, _): name
         case .showAll(let section): BrowseStrings.showAllSection(section)
         case .saveSearch: BrowseStrings.text("browse.search.saveSearch")

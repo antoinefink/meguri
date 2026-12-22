@@ -11,9 +11,9 @@ final class ActivityDaySelection {
     private(set) var absoluteDay: Int?
     private(set) var pinned = false
     private(set) var adjusted = false
-    private(set) var gridFrame: CGRect = .zero
-    private(set) var calloutFrame: CGRect = .zero
-    var scrolling = false
+    @ObservationIgnored private(set) var gridFrame: CGRect = .zero
+    @ObservationIgnored private(set) var calloutFrame: CGRect = .zero
+    @ObservationIgnored var scrolling = false
     private(set) var grid: ActivityGrid?
     private(set) var geometry: ActivityGrid.Geometry?
     private(set) var days: ActivityDays?
@@ -74,6 +74,15 @@ extension View {
     }
 }
 
+/// No anchor is contributed until a day is selected.
+nonisolated struct ActivityDayGridPreference: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
 private struct ActivityDayDetailsOverlay: ViewModifier {
     let selection: ActivityDaySelection
     let scope: ActivityScope
@@ -83,33 +92,43 @@ private struct ActivityDayDetailsOverlay: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .overlay {
-                GeometryReader { proxy in
-                    if selection.absoluteDay != nil, let details = selection.details(locale: locale), let days = selection.days,
-                       let day = selection.daysAgo(in: days), let grid = selection.grid, let geometry = selection.geometry,
-                       !selection.gridFrame.isEmpty {
-                        let frame = selection.gridFrame
-                        let page = proxy.frame(in: .global), container = proxy.size
-                        let localGrid = frame.offsetBy(dx: -page.minX, dy: -page.minY)
-                        let rect = grid.rect(daysAgo: day, geometry: geometry, rightToLeft: layoutDirection == .rightToLeft)
-                            .offsetBy(dx: localGrid.minX, dy: localGrid.minY)
-                        ActivityDayCallout(details: details, showInBrowse: action(day: day, days: days, count: details.total))
-                            .environment(\.layoutDirection, layoutDirection)
-                            .fixedSize()
-                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { selection.updateCalloutFrame($0) }
-                            .alignmentGuide(.leading) { dimensions in
-                                -Self.origin(day: rect, grid: localGrid, callout: CGSize(width: dimensions.width, height: dimensions.height),
-                                        container: container).x
-                            }
-                            .alignmentGuide(.top) { dimensions in
-                                -Self.origin(day: rect, grid: localGrid, callout: CGSize(width: dimensions.width, height: dimensions.height),
-                                        container: container).y
-                            }
-                            .allowsHitTesting(selection.pinned)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .overlayPreferenceValue(ActivityDayGridPreference.self) { bounds in
+                if let bounds {
+                    GeometryReader { proxy in
+                        if selection.absoluteDay != nil, let details = selection.details(locale: locale), let days = selection.days,
+                           let day = selection.daysAgo(in: days), let grid = selection.grid, let geometry = selection.geometry {
+                            let container = proxy.size
+                            let localGrid = proxy[bounds]
+                            let rect = grid.rect(daysAgo: day, geometry: geometry, rightToLeft: layoutDirection == .rightToLeft)
+                                .offsetBy(dx: localGrid.minX, dy: localGrid.minY)
+                            ActivityDayCallout(details: details, showInBrowse: action(day: day, days: days, count: details.total),
+                                               maximumWidth: max(0, container.width - 2 * Spacing.xSmall))
+                                .environment(\.layoutDirection, layoutDirection)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { selection.updateCalloutFrame($0) }
+                                .alignmentGuide(.leading) { dimensions in
+                                    -Self.origin(day: rect, grid: localGrid, callout: CGSize(width: dimensions.width, height: dimensions.height),
+                                            container: container).x
+                                }
+                                .alignmentGuide(.top) { dimensions in
+                                    -Self.origin(day: rect, grid: localGrid, callout: CGSize(width: dimensions.width, height: dimensions.height),
+                                            container: container).y
+                                }
+                                .allowsHitTesting(selection.pinned)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        }
                     }
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        let page = proxy.frame(in: .global)
+                        return proxy[bounds].offsetBy(dx: page.minX, dy: page.minY)
+                    } action: { selection.updateGridFrame($0) }
+                    .environment(\.layoutDirection, .leftToRight)
                 }
-                .environment(\.layoutDirection, .leftToRight)
+            }
+            .onKeyPress(.escape) {
+                guard selection.absoluteDay != nil else { return .ignored }
+                selection.clear()
+                return .handled
             }
             .simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { value in
                 guard selection.pinned, !selection.gridFrame.contains(value.location),

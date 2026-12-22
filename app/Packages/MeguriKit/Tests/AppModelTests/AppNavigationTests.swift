@@ -19,9 +19,12 @@ import AppModel
         let deck = FilterValue.deck(id: 5, native: "Languages", tree: [5, 6])
         let date = Date(timeIntervalSince1970: 1_794_614_400)
         navigation.browseSearch = "old search"
+        navigation.openBrowseNote()
+        navigation.show(.stats)
         navigation.showActivityInBrowse(cardIDs: [12, 38], date: date, deck: deck)
         let day = FilterValue.studiedOn(cardIDs: [12, 38])
         #expect(navigation.section == .browse && navigation.path(.browse).isEmpty)
+        #expect(!navigation.showsBrowseNote && navigation.compactPath(.browse).isEmpty)
         #expect(navigation.browseSearch.isEmpty)
         let entry = navigation.takeBrowseEntryQuery()
         #expect(entry?.query == FilterQuery(tokens: [.value([deck], negated: false), .value([day], negated: false)]))

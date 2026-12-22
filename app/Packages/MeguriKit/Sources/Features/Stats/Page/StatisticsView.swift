@@ -243,22 +243,19 @@ private struct StatsPageScroll: View {
                     }
                 }
                 .padding()
-                #if os(macOS)
-                // A click outside every chart unpins (S8.3): a plot's own click is its child's
+                // A tap outside every chart unpins (S8.3): a plot's own click is its child's
                 // gesture and wins over this one, and buttons and controls keep theirs.
                 .contentShape(Rectangle())
                 .onTapGesture { model.unpinAll() }
-                // Esc from wherever focus is on the page clears a pin focus has left (Tab keeps
-                // it): a plot's own Esc handles its own selection first.
-                .onKeyPress(.escape) {
-                    guard model.hasPin else { return .ignored }
-                    model.unpinAll()
-                    return .handled
-                }
-                #endif
                 .scrollTargetLayout()
             }
             .overlayPreferenceValue(StatsActivityCalloutPreference.self) { StatsActivityCalloutOverlay(selection: $0) }
+            // Esc also reaches a callout button after Tab has left the grid.
+            .onKeyPress(.escape) {
+                guard model.hasPin else { return .ignored }
+                model.unpinAll()
+                return .handled
+            }
             .modifier(StatsScrollPosition(navigation: navigation))
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport.height = $0 }
             .environment(\.statsScrolling, scrolling)

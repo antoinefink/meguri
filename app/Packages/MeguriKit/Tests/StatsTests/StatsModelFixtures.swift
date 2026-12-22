@@ -32,11 +32,11 @@ nonisolated enum Fixture {
     }
 
     static func header(refresh: UInt64, history: StatsHistory, oldest: StatsOldestDay = .day(-400),
-                       context: StatsContext = context()) -> StatsPageHeader {
+                       context: StatsContext = context(), browseScope: StatsBrowseScope = .none) -> StatsPageHeader {
         StatsPageHeader(refresh: refresh, history: history, context: context,
                         preferences: StatsPreferences(firstDayOfWeek: 0, cardCountsSeparateInactive: true,
                                                       futureDueShowBacklog: true, fsrs: true),
-                        browseScope: .none, oldestDay: oldest)
+                        browseScope: browseScope, oldestDay: oldest)
     }
 
     static func map<Value>(_ pairs: [Int: Value]) -> StatsSparseMap<Value> {
@@ -187,6 +187,8 @@ nonisolated final class FakeStatsService: StatsService {
         var idle = 0
         var dayResult: StatsDayCards = .noCards
         var dayReads: [DayRead] = []
+        var holdDayReads = false
+        var waitingDays: [Int: CheckedContinuation<StatsDayCards, Never>] = [:]
     }
 
     struct DayRead: Sendable {
@@ -200,6 +202,16 @@ nonisolated final class FakeStatsService: StatsService {
         get { state.withLock { $0.dayResult } }
         set { state.withLock { $0.dayResult = newValue } }
     }
+    var holdDayReads: Bool {
+        get { state.withLock { $0.holdDayReads } }
+        set { state.withLock { $0.holdDayReads = newValue } }
+    }
+    var heldDayReads: Int { state.withLock { $0.waitingDays.count } }
+
+    func finishDayRead(_ index: Int, result: StatsDayCards) {
+        state.withLock { $0.waitingDays.removeValue(forKey: index) }?.resume(returning: result)
+    }
+
     let state = Mutex(State())
 
     var requests: [StatsPageRequest] { state.withLock { $0.requests } }
@@ -233,9 +245,10 @@ nonisolated final class FakeStatsService: StatsService {
     /// Sends `parts` of request `request` with fixture values.
     func answer(_ request: StatsPageRequest, _ parts: [StatsPart], oldest: StatsOldestDay = .day(-400),
                 context: StatsContext = Fixture.context(), values: [StatsPart: StatsPartValue] = [:],
-                failing: [StatsPart: StatsPartFailure] = [:]) {
+                failing: [StatsPart: StatsPartFailure] = [:], browseScope: StatsBrowseScope = .none) {
         let history = request.period.history
-        let header = Fixture.header(refresh: request.refresh, history: history, oldest: oldest, context: context)
+        let header = Fixture.header(refresh: request.refresh, history: history, oldest: oldest, context: context,
+                                    browseScope: browseScope)
         for part in parts {
             let outcome: StatsPartOutcome = failing[part].map { .failed($0) }
                 ?? .data(values[part] ?? Fixture.value(part, history: history))
@@ -245,9 +258,17 @@ nonisolated final class FakeStatsService: StatsService {
 
     func dayCards(scope: StatsPageScope, context: StatsContext, day: Int, kind: StatsDayKind,
                   cancel: CancelToken?) async throws(BridgeError) -> StatsDayCards {
-        state.withLock {
-            $0.dayReads.append(DayRead(scope: scope, context: context, day: day, kind: kind))
-            return $0.dayResult
+        await withCheckedContinuation { continuation in
+            let immediate = state.withLock { state -> StatsDayCards? in
+                let index = state.dayReads.count
+                state.dayReads.append(DayRead(scope: scope, context: context, day: day, kind: kind))
+                if state.holdDayReads {
+                    state.waitingDays[index] = continuation
+                    return nil
+                }
+                return state.dayResult
+            }
+            if let immediate { continuation.resume(returning: immediate) }
         }
     }
 

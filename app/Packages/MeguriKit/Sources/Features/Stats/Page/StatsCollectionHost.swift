@@ -105,7 +105,9 @@ public final class StatsCollectionHost {
         guard let collection else { return }
         if observed.browseAvailable {
             page.model.activityBrowse = { [weak collection] ids, date, deck in
-                guard let collection, collection.deckImportBrowseAvailable else { return }
+                guard let collection, collection.deckImportBrowseAvailable, collection.browseReadable,
+                      collection.review == nil, collection.navigation.review == nil,
+                      collection.navigation.sheet == nil, collection.navigation.section == .stats else { return }
                 collection.navigation.showActivityInBrowse(cardIDs: ids, date: date, deck: deck)
             }
         } else {

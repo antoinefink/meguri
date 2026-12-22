@@ -1,4 +1,5 @@
 import Activity
+import DesignSystem
 import SwiftUI
 
 /// A selected day contributes an anchor only while it is drawn. Scrolling moves the anchor
@@ -34,9 +35,10 @@ struct StatsActivityCalloutOverlay: View {
                     let localDay = day.offsetBy(dx: -grid.minX, dy: 0)
                     let container = CGSize(width: grid.width, height: proxy.size.height)
                     ActivityDayCallout(details: selection.details, showInBrowse: selection.showInBrowse,
-                                       actionIdentifier: "stats.box.activity.showInBrowse")
+                                       actionIdentifier: "stats.box.activity.showInBrowse",
+                                       maximumWidth: max(0, grid.width - 2 * Spacing.xSmall))
                         .environment(\.layoutDirection, layoutDirection)
-                        .fixedSize()
+                        .fixedSize(horizontal: false, vertical: true)
                         .alignmentGuide(.leading) { dimensions in
                             -(grid.minX + StatsActivityBox.calloutOrigin(day: localDay, callout: dimensions.width,
                                                                          dimensions.height, in: container).x)

@@ -54,6 +54,7 @@ struct ActivityHeatmapSection: View {
     var showInBrowse: ((Int, ActivityDays) -> Void)? = nil
     @Environment(\.calendar) private var calendar
     @Environment(\.locale) private var locale
+    @Environment(\.layoutDirection) private var layoutDirection
     /// This row's own measurement. The shared width only seeds a new row's first frame:
     /// while two rows of one page overlap (a fold, a layout switch), the one leaving must
     /// not resize the one that stays.
@@ -152,14 +153,20 @@ struct ActivityHeatmapSection: View {
                             if let grid, let days {
                                 ActivityGridSquares(grid: grid, geometry: geometry)
                                     .equatable()
+                                    .environment(\.layoutDirection, layoutDirection)
                                     .overlay {
                                         ActivityGridInteraction(grid: grid, geometry: geometry, days: days, selection: selection,
                                                                 showInBrowse: showInBrowse)
+                                            .environment(\.layoutDirection, layoutDirection)
                                     }
                                     .overlay(alignment: .topLeading) {
-                                        ActivityGridSelectionMark(grid: grid, geometry: geometry, days: days, selection: selection)
+                                        ActivityGridSelectionMark(grid: grid, geometry: geometry, days: days, selection: selection,
+                                                                  rightToLeft: layoutDirection == .rightToLeft)
                                     }
-                                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { selection.updateGridFrame($0) }
+                                    .environment(\.layoutDirection, .leftToRight)
+                                    .anchorPreference(key: ActivityDayGridPreference.self, value: .bounds) {
+                                        selection.absoluteDay == nil ? nil : $0
+                                    }
                             }
                         }
                     summary(grid, weeks: geometry.weeks)
@@ -173,6 +180,7 @@ struct ActivityHeatmapSection: View {
                     widths.rowAppeared(page)
                     selection.update(grid: grid, geometry: geometry, days: days)
                 }
+                .onChange(of: grid) { _, _ in selection.update(grid: grid, geometry: geometry, days: days) }
                 .onChange(of: geometry) { _, _ in selection.update(grid: grid, geometry: geometry, days: days) }
                 .onChange(of: days) { _, _ in selection.update(grid: grid, geometry: geometry, days: days) }
                 .onDisappear { widths.rowLeft(page); selection.clear() }
@@ -190,8 +198,7 @@ struct ActivityHeatmapSection: View {
                     }
                 }
                 .accessibilityActions {
-                    if let days, let grid, let day = selection.daysAgo(in: days), selection.pinned,
-                       grid.count(daysAgo: day) > 0, let showInBrowse {
+                    if let days, let grid, let day = selection.browseDay(in: days, grid: grid), let showInBrowse {
                         Button { showInBrowse(day, days) } label: { Text("Show in Browse", bundle: .module) }
                     }
                 }

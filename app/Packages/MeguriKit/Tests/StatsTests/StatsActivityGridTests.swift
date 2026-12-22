@@ -2,6 +2,7 @@ import CoreBridge
 import Foundation
 import HeatmapKit
 import Testing
+import SwiftUI
 
 @testable import Stats
 
@@ -37,6 +38,16 @@ import Testing
         #expect(activity.counts == streaks.counts)
         #expect(activity.splits == streaks.splits)
         #expect(activity.context == Fixture.context())
+    }
+
+    @Test(arguments: [0, 212])
+    func todaysAccessibilityLabelStartsWithTodayAndKeepsTheDateAndSplit(count: Int) {
+        let days = StatsDays(context: Fixture.context(), calendar: Fixture.calendar())
+        let labels = StatsActivityDayLabels(days: days, locale: Fixture.locale, calendar: Fixture.calendar(),
+                                            splits: [0: StatsActivityDay(reviews: count, new: 12, learning: 38)])
+        #expect(labels.label(0) == Text("\(Text(verbatim: "Today so far")), \(labels.date(0))"))
+        #expect(labels.label(-1) == labels.date(-1))
+        #expect(labels.value(0, count: count) == (count == 0 ? "No reviews" : "212 reviews, 12 new, 38 learning, 162 review"))
     }
 
     @Test func oneGridFromTheFirstReviewToToday() throws {

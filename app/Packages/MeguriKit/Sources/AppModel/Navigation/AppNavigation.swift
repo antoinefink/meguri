@@ -117,6 +117,7 @@ public final class AppNavigation {
             + [.value([day], negated: false)]
         browseEntryDates = [day: date]
         browseEntryQuery = FilterQuery(tokens: tokens)
+        closeBrowseNote()
         setPath([], for: .browse)
         scrollToTop(.section(.browse))
         show(.browse)

@@ -55,15 +55,14 @@ public struct ActivitySlideGesture: UIGestureRecognizerRepresentable {
 
         public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                       shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            guard other is UIPanGestureRecognizer, !(other is UIScreenEdgePanGestureRecognizer) else { return false }
-            if let scroll = other.view as? UIScrollView, other === scroll.panGestureRecognizer { return false }
-            return true
+            // The grid owns a horizontal slide, including over content and sidebar pans.
+            // Scroll waits too: a vertical movement fails shouldBegin immediately.
+            other is UIPanGestureRecognizer && !(other is UIScreenEdgePanGestureRecognizer)
         }
 
         public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                       shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            guard let scroll = other.view as? UIScrollView else { return false }
-            return other === scroll.panGestureRecognizer
+            false
         }
     }
 }

@@ -26,7 +26,7 @@ struct ActivityGridInteraction: View {
             .onTapGesture(coordinateSpace: .local) { point in
                 let day = day(at: point)
                 selection.select(selection.pinned && day == selection.daysAgo(in: days) ? nil : day, in: days, pinned: true)
-                focused = true
+                if selection.pinned { focused = true }
             }
             #if os(iOS)
             .gesture(ActivitySlideGesture(changed: { point in
@@ -35,10 +35,10 @@ struct ActivityGridInteraction: View {
                 }
             }, ended: { point in
                 selection.select(slide.finish(day(at: point), current: selection.daysAgo(in: days)), in: days, pinned: true)
-                focused = true
+                if selection.pinned { focused = true }
             }, cancelled: {
                 selection.select(slide.finish(current: selection.daysAgo(in: days)), in: days, pinned: true)
-                focused = true
+                if selection.pinned { focused = true }
             }))
             #endif
             #if os(macOS)
@@ -56,13 +56,16 @@ struct ActivityGridInteraction: View {
                 selection.clear()
                 return .handled
             }
-            .onKeyPress(.return) {
-                guard let day = selection.browseDay(in: days, grid: grid),
-                      let showInBrowse else { return .ignored }
-                showInBrowse(day, days)
-                return .handled
-            }
+            .onKeyPress(.return) { browseSelection() }
             .accessibilityHidden(true)
+    }
+
+    func browseSelection() -> KeyPress.Result {
+        guard selection.pinned else { return .ignored }
+        if let day = selection.browseDay(in: days, grid: grid), let showInBrowse {
+            showInBrowse(day, days)
+        }
+        return .handled
     }
 
     private func day(at point: CGPoint) -> Int? {
@@ -82,11 +85,11 @@ struct ActivityGridSelectionMark: View {
     let geometry: ActivityGrid.Geometry
     let days: ActivityDays
     let selection: ActivityDaySelection
-    @Environment(\.layoutDirection) private var layoutDirection
+    let rightToLeft: Bool
 
     var body: some View {
         if let day = selection.daysAgo(in: days), (0...grid.oldestDaysAgo).contains(day) {
-            let rect = grid.rect(daysAgo: day, geometry: geometry, rightToLeft: layoutDirection == .rightToLeft)
+            let rect = grid.rect(daysAgo: day, geometry: geometry, rightToLeft: rightToLeft)
             RoundedRectangle(cornerRadius: geometry.square.cornerRadius + 1)
                 .strokeBorder(.primary, lineWidth: 2)
                 .frame(width: geometry.side + 4, height: geometry.side + 4)

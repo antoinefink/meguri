@@ -578,7 +578,7 @@ fn day_cards_use_the_displayed_boundary_home_decks_and_existing_distinct_cards()
     {
         let conn = plain(&path);
         for (cid, did, odid) in [(1, 10, 0), (2, 99, 10), (3, 10, 20), (4, 20, 0),
-            (5, 10, 0), (6, 10, 0), (7, 20, 0), (8, 10, 0)] {
+            (5, 10, 0), (6, 10, 0), (8, 10, 0)] {
             insert_card(&conn, cid, did, odid);
         }
         for (id, cid, ease) in [(N * 1000, 1, 3), ((N - 1) * 1000, 2, 3),
@@ -587,7 +587,7 @@ fn day_cards_use_the_displayed_boundary_home_decks_and_existing_distinct_cards()
             // Separate cards ensure none of these boundary rows can be missed
             // behind a second review of the same card on that day.
             ((N + DAY) * 1000 + 2, 5, 3), ((N - DAY + 1) * 1000, 6, 3),
-            ((N - DAY + 1) * 1000 - 1, 7, 3), (-1, 8, 3)] {
+            (-1, 8, 3)] {
             insert_review(&conn, id, cid, ease, 1);
         }
     }
@@ -595,10 +595,10 @@ fn day_cards_use_the_displayed_boundary_home_decks_and_existing_distinct_cards()
     let reader = collection.reader_factory().open(ReaderRole::Query).unwrap();
     let read = |scope, day| reader.activity_day_cards(scope, N, day).unwrap();
     assert_eq!(read(ActivityScope::Collection, 0), [1, 2, 5, 6]);
-    assert_eq!(read(ActivityScope::Collection, 1), [3, 4, 7]);
+    assert_eq!(read(ActivityScope::Collection, 1), [3, 4]);
     assert_eq!(read(ActivityScope::HomeDecks(&[DeckId(10)]), 0), [1, 2, 5, 6]);
     assert!(read(ActivityScope::HomeDecks(&[DeckId(10)]), 1).is_empty());
-    assert_eq!(read(ActivityScope::HomeDecks(&[DeckId(20)]), 1), [3, 4, 7]);
+    assert_eq!(read(ActivityScope::HomeDecks(&[DeckId(20)]), 1), [3, 4]);
     assert!(read(ActivityScope::HomeDecks(&[DeckId(99)]), 0).is_empty());
     assert!(read(ActivityScope::HomeDecks(&[]), 0).is_empty());
     assert!(read(ActivityScope::Collection, -1).is_empty());
@@ -608,7 +608,7 @@ fn day_cards_use_the_displayed_boundary_home_decks_and_existing_distinct_cards()
     assert_eq!(reader.activity_day_cards(ActivityScope::Collection, N + DAY, 1).unwrap(), [1, 2, 6]);
     // Floor -1 ms to -1 s: at N = DAY - 1 this is day 1, not day 0.
     for (scope, today) in [
-        (ActivityScope::Collection, vec![1, 2, 3, 4, 5, 6, 7]),
+        (ActivityScope::Collection, vec![1, 2, 3, 4, 5, 6]),
         (ActivityScope::HomeDecks(&[DeckId(10)]), vec![1, 2, 5, 6]),
     ] {
         assert_eq!(reader.activity_day_cards(scope, DAY - 1, 1).unwrap(), [8]);

@@ -4,6 +4,9 @@ import CoreBridge
 import DesignSystem
 import HeatmapKit
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// Activity (`stats/statistics-page` S7.5, contract N25.8, the owner's Option E): one grid for
 /// all of history (HeatmapKit's `ActivityContinuousGrid`: N24.6's fixed squares, the system
@@ -426,15 +429,16 @@ private struct StatsActivityGrid: View {
                 if (activity.counts[found] ?? 0) > 0 { showInBrowse?(found) }
             })
             .simultaneousGesture(SpatialTapGesture(coordinateSpace: .local).onEnded { value in
+                guard (NSApp.currentEvent?.clickCount ?? 1) == 1 else { return }
                 let found = day(at: value.location)
                 select(found == selectedDay && selection.pinned ? nil : found, pinned: true)
-                if found != nil { pinned() }
+                if selection.pinned { pinned() }
             })
             #else
             .onTapGesture(coordinateSpace: .local) { location in
                 let found = day(at: location)
                 select(found == selectedDay && selection.pinned ? nil : found, pinned: true)
-                if found != nil { pinned() }
+                if selection.pinned { pinned() }
             }
             .gesture(ActivitySlideGesture(changed: { point in
                 if let day = slide.changed(day(at: point), current: selectedDay) {
@@ -442,10 +446,10 @@ private struct StatsActivityGrid: View {
                 }
             }, ended: { point in
                 select(slide.finish(day(at: point), current: selectedDay), pinned: true)
-                pinned()
+                if selection.pinned { pinned() }
             }, cancelled: {
                 select(slide.finish(current: selectedDay), pinned: true)
-                pinned()
+                if selection.pinned { pinned() }
             }))
             #endif
             .accessibilityHidden(true)
@@ -645,8 +649,8 @@ private struct StatsActivityCanvas: View, Equatable {
                             .frame(width: square.side, height: square.side)
                             .offset(x: rect.minX, y: rect.minY)
                             .accessibilityElement()
-                            .accessibilityLabel(labels.date(-daysAgo))
-                            .accessibilityValue(labels.details(-daysAgo, count: Int(grid.count(daysAgo: daysAgo))).summary)
+                            .accessibilityLabel(labels.label(-daysAgo))
+                            .accessibilityValue(Text(verbatim: labels.value(-daysAgo, count: Int(grid.count(daysAgo: daysAgo)))))
                             .accessibilityActions {
                                 if grid.count(daysAgo: daysAgo) > 0, let browse {
                                     Button { browse(-daysAgo) } label: { Text("stats.chart.showInBrowse", bundle: .module) }
@@ -661,7 +665,7 @@ private struct StatsActivityCanvas: View, Equatable {
 
 /// The texts of a day's accessibility element: its long date, and its count ("Today" first on
 /// today), and a month container's name (S15).
-private nonisolated struct StatsActivityDayLabels: Equatable {
+nonisolated struct StatsActivityDayLabels: Equatable {
     let days: StatsDays
     let locale: Locale
     let calendar: Calendar
@@ -671,6 +675,18 @@ private nonisolated struct StatsActivityDayLabels: Equatable {
         let split = splits[day] ?? StatsActivityDay(reviews: count)
         return ActivityDayDetails(date: days.civilDate(day), daysAgo: -day, total: count,
                                   new: split.new, learning: split.learning, locale: locale)
+    }
+
+    func value(_ day: Int, count: Int) -> String {
+        details(day, count: count).summary
+    }
+
+    func label(_ day: Int) -> Text {
+        if day == 0 {
+            Text("\(Text(verbatim: details(day, count: 0).title)), \(date(day))")
+        } else {
+            date(day)
+        }
     }
 
     /// The day's long date, formatted only when VoiceOver reads it.

@@ -1,6 +1,9 @@
 import CoreBridge
 import Foundation
 import HeatmapKit
+import Observation
+import Synchronization
+import SwiftUI
 import Testing
 @testable import Home
 
@@ -80,5 +83,66 @@ import Testing
         #expect(selection.browseDay(in: days, grid: grid) == 1)
         selection.select(0, in: days, pinned: true)
         #expect(selection.browseDay(in: days, grid: grid) == nil)
+    }
+
+    @Test func aWeekStartChangeMovesTheAnchorRowAndKeepsTheDate() throws {
+        let selection = ActivityDaySelection()
+        let days = days(100)
+        let geometry = ActivityGrid.Geometry(width: 100, square: .mac)
+        let first = ActivityGrid(counts: days.counts, weeks: geometry.weeks, todayWeekday: days.today.weekday, firstWeekday: 2)
+        selection.update(grid: first, geometry: geometry, days: days)
+        selection.select(0, in: days, pinned: true)
+        let second = ActivityGrid(counts: days.counts, weeks: geometry.weeks, todayWeekday: days.today.weekday, firstWeekday: 7)
+        selection.update(grid: second, geometry: geometry, days: days)
+        let current = try #require(selection.grid)
+        #expect(current == second && current.todayRow != first.todayRow)
+        #expect(selection.daysAgo(in: days) == 0 && selection.pinned)
+        #expect(current.rect(daysAgo: 0, geometry: geometry).minY != first.rect(daysAgo: 0, geometry: geometry).minY)
+    }
+
+    @Test func browseNeverUsesADayOutsideTheDrawnGrid() {
+        let selection = ActivityDaySelection()
+        let days = days(100)
+        let grid = ActivityGrid(counts: days.counts, weeks: 3, todayWeekday: 7, firstWeekday: 2)
+        for day in [-1, grid.oldestDaysAgo + 1] {
+            selection.select(day, in: days, pinned: true)
+            #expect(selection.browseDay(in: days, grid: grid) == nil)
+        }
+    }
+
+    @Test func aPinnedEmptyDayConsumesReturnAndAReviewedDayOpensBrowseOnce() {
+        let selection = ActivityDaySelection()
+        let days = days(100)
+        let geometry = ActivityGrid.Geometry(width: 100, square: .mac)
+        let grid = ActivityGrid(counts: [0, 3], weeks: geometry.weeks, todayWeekday: 7, firstWeekday: 2)
+        var opened: [Int] = []
+        let interaction = ActivityGridInteraction(grid: grid, geometry: geometry, days: days, selection: selection,
+                                                   showInBrowse: { day, _ in opened.append(day) })
+        #expect(interaction.browseSelection() == .ignored)
+        selection.select(0, in: days, pinned: true)
+        #expect(interaction.browseSelection() == .handled)
+        #expect(opened.isEmpty)
+        selection.select(1, in: days, pinned: true)
+        #expect(interaction.browseSelection() == .handled)
+        #expect(opened == [1])
+        let unavailable = ActivityGridInteraction(grid: grid, geometry: geometry, days: days, selection: selection,
+                                                   showInBrowse: nil)
+        #expect(unavailable.browseSelection() == .handled)
+    }
+
+    @Test func hitFramesAndScrollPhaseDoNotInvalidateSelectionObservers() {
+        let selection = ActivityDaySelection()
+        let changed = Mutex(false)
+        withObservationTracking {
+            _ = selection.gridFrame
+            _ = selection.calloutFrame
+            _ = selection.scrolling
+        } onChange: {
+            changed.withLock { $0 = true }
+        }
+        selection.updateGridFrame(CGRect(x: 0, y: 120, width: 300, height: 100))
+        selection.updateCalloutFrame(CGRect(x: 0, y: 240, width: 220, height: 100))
+        selection.scrolling = true
+        #expect(!changed.withLock { $0 })
     }
 }
