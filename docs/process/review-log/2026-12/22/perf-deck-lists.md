@@ -51,13 +51,14 @@ merge keeps that pull request's day details beside the scroll watcher.
 ## Evidence
 
 - `swift-test/20261222T153419Z-32083` (MeguriKit): all 2,506 tests passed,
-  on the branch merged with pull request 385.
-- `build-app/20261222T154852Z-61393` (Mac) and
+  on the branch merged with pull request 385. `swift-test/20261222T160816Z-7933`: all 2,527
+  passed after pull request 389 was merged in too.
+- `build-app/20261222T161911Z-33437` (Mac, final code) and
   `lint-ui/20261222T155102Z-68691` passed.
 - Tests cover the index against a full walk, the caches and which reads
   observe a change. No timing was measured. Scrolling was not checked by
   eye.
 
-GitHub Actions carries the broad Linux suites, the macOS Swift packages and
-the similarity result. The inherited integration gate failure in
+GitHub Actions carries the broad Linux suites and the similarity result. It
+does not run MeguriKit, so those tests ran only on this Mac. The inherited integration gate failure in
 [verification status](../../../verification-status.md) is unchanged.
