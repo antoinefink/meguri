@@ -10,7 +10,9 @@ struct ActivityGridInteraction: View {
     let days: ActivityDays
     let selection: ActivityDaySelection
     @Environment(\.layoutDirection) private var layoutDirection
+    #if !os(macOS)
     @FocusState private var focused: Bool
+    #endif
     @State private var slide = ActivitySlideSelection()
 
     var body: some View {
@@ -25,7 +27,9 @@ struct ActivityGridInteraction: View {
             .onTapGesture(coordinateSpace: .local) { point in
                 let day = day(at: point)
                 selection.select(selection.pinned && day == selection.daysAgo(in: days) ? nil : day, in: days, pinned: true)
+                #if !os(macOS)
                 if selection.pinned { focused = true }
+                #endif
             }
             #if os(iOS)
             .gesture(ActivitySlideGesture(changed: { point in
@@ -41,11 +45,11 @@ struct ActivityGridInteraction: View {
             }))
             #endif
             #if os(macOS)
-            .focusable(interactions: .activate)
+            .modifier(ActivityGridKeyboardFocus(pinned: selection.pinned))
             #else
             .focusable()
-            #endif
             .focused($focused)
+            #endif
             .onKeyPress(.leftArrow) { move(.left) }
             .onKeyPress(.rightArrow) { move(.right) }
             .onKeyPress(.upArrow) { move(.up) }
@@ -67,9 +71,9 @@ struct ActivityGridInteraction: View {
         grid.daysAgo(at: point, geometry: geometry, rightToLeft: layoutDirection == .rightToLeft)
     }
 
-    private func move(_ key: ActivityGrid.Key) -> KeyPress.Result {
+    func move(_ key: ActivityGrid.Key) -> KeyPress.Result {
         let next = grid.moved(selection.daysAgo(in: days), key: key, rightToLeft: layoutDirection == .rightToLeft)
-        selection.select(next, in: days, pinned: true)
+        selection.select(next, in: days, pinned: true, adjusted: true)
         return .handled
     }
 }

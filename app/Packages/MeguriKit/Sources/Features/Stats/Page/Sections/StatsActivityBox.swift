@@ -25,7 +25,9 @@ struct StatsActivityBox: View {
     @Environment(\.statsKeepInPlace) private var keepInPlace
     /// Where Show All Years is in the page's visible area, for `keepInPlace`.
     @State private var tapPlace = StatsTapPlace()
+    #if !os(macOS)
     @FocusState private var focused: Bool
+    #endif
     /// Counts the keys' moves, so the page scrolls the newly selected day into view.
     @State private var revealRequest = 0
     /// Week columns a line holds at the grid's width (0 until laid out): whether the recent
@@ -87,7 +89,11 @@ struct StatsActivityBox: View {
         if let activity {
             ScrollViewReader { proxy in
                 StatsActivityGrid(activity: activity, square: Self.square, recentWeeks: recentWeeks, selection: slot.selection,
-                                  pinned: { focused = true })
+                                  pinned: {
+                                      #if !os(macOS)
+                                      focused = true
+                                      #endif
+                                  })
                     .onChange(of: revealRequest) {
                         // A key moved the selection: the page scrolls just enough to show the day
                         // (a tall grid on an iPad with a keyboard runs past the screen).
@@ -95,13 +101,11 @@ struct StatsActivityBox: View {
                     }
             }
             #if os(macOS)
-            // As the charts' plots: Tab reaches it with keyboard navigation on and a click focuses
-            // it from its tap handler; click-to-focus would take the click that pins (S8.3).
-            .focusable(interactions: .activate)
+            .modifier(ActivityGridKeyboardFocus(pinned: slot.selection.wrappedValue.pinned))
             #else
             .focusable()
-            #endif
             .focused($focused)
+            #endif
             .onKeyPress(.leftArrow) { move(.left, activity: activity) }
             .onKeyPress(.rightArrow) { move(.right, activity: activity) }
             .onKeyPress(.upArrow) { move(.up, activity: activity) }

@@ -1,3 +1,4 @@
+import Activity
 import AppModel
 import CoreBridge
 import DesignSystem
@@ -34,7 +35,7 @@ public struct HomeView: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("home.collection.screen")
             } else if deckID == nil, showsToday, phase.showsDecks || phase == .pending {
-                TodayView(collection: collection)
+                TodayView(collection: collection, activitySelection: activitySelection)
             } else if showsRootDeckList, let query = activeSearch {
                 HomeDeckSearchResults(collection: collection, search: DeckSearchFocus.search(collection.navigation), query: query)
                     .accessibilityIdentifier("home.collection.screen")
@@ -118,6 +119,10 @@ public struct HomeView: View {
         // Home owns unhandled keys without drawing a focus ring around the page.
         .focusEffectDisabled()
         .focused($homeFocused)
+        .environment(\.activityGridFocusReleased) {
+            guard homeKeyboardActive, !(NSApp.keyWindow?.firstResponder is NSTextInputClient) else { return }
+            homeFocused = true
+        }
         .onAppear { isVisible = true }
         .onDisappear { isVisible = false }
         .onChange(of: homeKeyboardActive, initial: true) { _, active in
@@ -145,6 +150,7 @@ public struct HomeView: View {
         .onKeyPress(keys: [.return, KeyEquivalent("s")], phases: .down) { press in
             guard press.modifiers.isEmpty, deckID == nil, showsRootDeckList, showsToday, homeKeyboardActive,
                   !(NSApp.keyWindow?.firstResponder is NSText) else { return .ignored }
+            if press.key == .return, activitySelection.pinned { return .handled }
             DeckListStudy.startAll(collection: collection)
             return .handled
         }

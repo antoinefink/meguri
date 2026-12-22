@@ -170,6 +170,44 @@ import AppKit
         #expect(interaction.handleReturn() == .ignored)
     }
 
+    @Test(arguments: [false, true])
+    func arrowKeysPinAndSpeakTheDayAndClearingRestoresTheSummary(initiallyPinned: Bool) throws {
+        let selection = ActivityDaySelection()
+        let days = days(100)
+        let geometry = ActivityGrid.Geometry(width: 100, square: .mac)
+        let grid = ActivityGrid(counts: days.counts, weeks: geometry.weeks, todayWeekday: days.today.weekday, firstWeekday: 2)
+        selection.update(grid: grid, geometry: geometry, days: days)
+        let interaction = ActivityGridInteraction(grid: grid, geometry: geometry, days: days, selection: selection)
+        selection.select(14, in: days, pinned: initiallyPinned)
+        #expect(!selection.adjusted)
+        #expect(interaction.move(.left) == .handled)
+        #expect(selection.daysAgo(in: days) == 21)
+        #expect(selection.pinned && selection.adjusted)
+        let first = try #require(selection.details(locale: Locale(identifier: "en_US")))
+        #expect(first.spoken == "Sat, Oct 24, 2026: 1 review, 0 new, 0 learning, 1 review")
+        #expect(interaction.move(.down) == .handled)
+        #expect(selection.daysAgo(in: days) == 20)
+        #expect(selection.pinned && selection.adjusted)
+        #expect(selection.details(locale: Locale(identifier: "en_US"))?.spoken
+                == "Sun, Oct 25, 2026: 1 review, 0 new, 0 learning, 1 review")
+        selection.clear()
+        #expect(!selection.pinned && !selection.adjusted)
+        #expect(interaction.handleReturn() == .ignored)
+        #expect(interaction.move(.up) == .handled)
+        #expect(selection.daysAgo(in: days) == 0 && selection.adjusted && selection.pinned)
+        selection.select(2, in: days, pinned: true)
+        #expect(!selection.adjusted)
+    }
+
+    @Test func pendingPagesKeepTheirOwnIdentifiers() {
+        let collection = HomePendingPage(grouped: false)
+        let today = HomePendingPage(grouped: true, identifier: "home.today.pending")
+        #expect(collection.identifier == "home.collection.pending")
+        #expect(collection.progressIdentifier == "home.collection.pending.progress")
+        #expect(today.identifier == "home.today.pending")
+        #expect(today.progressIdentifier == "home.today.pending.progress")
+    }
+
     @Test(arguments: [
         (CGPoint(x: 150, y: 170), false),
         (CGPoint(x: 1, y: 121), false),

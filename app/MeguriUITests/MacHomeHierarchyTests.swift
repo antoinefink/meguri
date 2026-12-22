@@ -679,6 +679,52 @@ final class MacHomeHierarchyTests: XCTestCase {
         try assertExpandedHierarchy(app, parentID: parentID, childID: childID)
     }
 
+    func testHeatmapClickOwnsDayKeysAndEscapeReturnsHomeKeys() throws {
+        let (app, bundle) = try launchFixture()
+        let grids = app.descendants(matching: .any).matching(identifier: "home.activity.grid")
+        let grid = grids.element(boundBy: 0)
+        XCTAssertTrue(grid.waitForExistence(timeout: 20))
+        XCTAssertEqual(grids.count, 1)
+        let ready = expectation(for: NSPredicate { _, _ in
+            guard grid.isHittable, let value = grid.value as? String else { return false }
+            return value.contains(" reviews in the last ") && !value.hasPrefix("0 reviews")
+        }, evaluatedWith: nil)
+        wait(for: [ready], timeout: 20)
+        let summary = try XCTUnwrap(grid.value as? String)
+        let frame = grid.frame
+        // N14.11: 10-point squares, 2-point gaps; the first row is Sunday in en_US.
+        let weeks = Int((frame.width + 2) / 12)
+        XCTAssertGreaterThan(weeks, 17)
+        // Sunday sixteen weeks back has no history in this recipe. The caption and
+        // footnote surround the 82-point grid with the same line height and spacing.
+        let day = grid.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+            dx: CGFloat(weeks - 17) * 12 + 5, dy: (frame.height - 82) / 2 + 5))
+        try click(day, app: app, bundle: bundle)
+
+        func value(_ expected: String) {
+            let changed = expectation(for: NSPredicate(format: "value == %@", expected), evaluatedWith: grid)
+            wait(for: [changed], timeout: 10)
+            XCTAssertEqual(grid.value as? String, expected)
+        }
+        func key(_ key: XCUIKeyboardKey) throws {
+            try app.bringToFront(bundleIdentifier: bundle)
+            app.typeKey(key, modifierFlags: [])
+        }
+        try key(.leftArrow)
+        value("Sun, Sep 16, 2029: No reviews")
+        try key(.downArrow)
+        value("Mon, Sep 17, 2029: No reviews")
+        try key(.return)
+        value("Mon, Sep 17, 2029: No reviews")
+        XCTAssertFalse(element(app, "review.session.screen").exists)
+        try key(.escape)
+        value(summary)
+        XCTAssertFalse(element(app, "review.session.screen").exists)
+        // No click between closing the day and starting Study from Home's keyboard.
+        try key(.return)
+        XCTAssertTrue(element(app, "review.session.screen").waitForExistence(timeout: 20))
+    }
+
     private func launchFixture() throws -> (XCUIApplication, String) {
         continueAfterFailure = false
         let build = try BuildUnderTest.current()
@@ -738,6 +784,11 @@ final class MacHomeHierarchyTests: XCTestCase {
     private func click(_ target: XCUIElement, app: XCUIApplication, bundle: String) throws {
         try app.bringToFront(bundleIdentifier: bundle)
         target.clickOrTap()
+    }
+
+    private func click(_ target: XCUICoordinate, app: XCUIApplication, bundle: String) throws {
+        try app.bringToFront(bundleIdentifier: bundle)
+        target.click()
     }
 
     private func assertExpansionState(_ app: XCUIApplication, parentID: String, expanded: Bool) {
