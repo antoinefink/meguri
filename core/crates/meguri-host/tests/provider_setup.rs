@@ -435,6 +435,31 @@ fn keeping_the_server_collection_needs_the_server_the_sheet_showed() {
     host.close().unwrap();
 }
 
+/// The sheet names what the server holds, so an edit made there since is not
+/// what was chosen, though every count is still the same.
+#[test]
+fn keeping_the_server_collection_is_refused_after_an_edit_that_changes_no_count() {
+    let _lane = LANE.lock().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (host, _config) = seeded(&root.path().join("local"));
+    add_deck(&host, "Mine");
+    let connection = select(&host);
+    let server = server_with(&root.path().join("server"), 2);
+    let preview = prepare_setup(&host, &connection, &upload_preparation(server.clone()));
+    let shown = decide(&host, &connection, &preview);
+    let path = root.path().join("edited.anki2");
+    fs::write(&path, server).unwrap();
+    let edited = meguri_storage::rusqlite::Connection::open(&path).unwrap();
+    edited.execute("UPDATE decks SET mtime_secs = mtime_secs + 1 WHERE id = 101", []).unwrap();
+    edited.close().unwrap();
+    let script = collection_script(fs::read(&path).unwrap(), false);
+    let download = prepare_download(&host, &connection, &script, &shown, preview, Choice::KeepServer);
+    assert!(matches!(refused(host.confirm_meguri_setup_download(access(&connection, &script), &shown, download,
+        Choice::KeepServer)), E::SetupChanged(Change::Remote)));
+    assert_eq!(local_decks(&host), 2);
+    host.close().unwrap();
+}
+
 /// A confirmed upload whose answer was lost: acceptance unknown, exclusion held.
 fn unknown(root: &Path) -> (CoreHost, HostConfig, MeguriConnection, Operation) {
     let (host, config) = seeded(&root.join("local"));
@@ -1610,5 +1635,42 @@ fn local_setup_reuse_reports_checking_without_downloading() {
     assert!(!phases.contains(&meguri_engine::ProgressPhase::Named("downloading")));
     assert_eq!(script.count(Method::Download), 0);
     no_setup_staging(&config);
+    host.close().unwrap();
+}
+
+#[test]
+fn a_decision_names_what_each_side_alone_holds_and_changes_nothing() {
+    let _lane = LANE.lock().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (host, _config) = seeded(&root.path().join("local"));
+    add_deck(&host, "Mine");
+    let connection = select(&host);
+    let script = upload_preparation(server_with(&root.path().join("server"), 2));
+    let preview = prepare_setup(&host, &connection, &script);
+    let shown = decide(&host, &connection, &preview);
+    let compared = host.meguri_setup_comparison(&shown, &|| false).unwrap();
+    assert_eq!((compared.device.decks.count, compared.device.decks.first.as_deref()), (1, Some("Mine")));
+    assert_eq!((compared.other.decks.count, compared.other.decks.first.as_deref()), (2, Some("Server deck 0")));
+    assert_eq!(compared.device.reviews + compared.other.reviews, 0);
+    assert!(host.meguri_setup_comparison(&shown, &|| true).is_none());
+    // The decision still stands, and its choice can still be confirmed.
+    assert_eq!(decide(&host, &connection, &preview), shown);
+    host.close().unwrap();
+}
+
+#[test]
+fn a_legacy_server_collection_is_compared_through_its_upgrade() {
+    let _lane = LANE.lock().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (host, _config) = seeded(&root.path().join("local"));
+    add_deck(&host, "Mine");
+    let connection = select(&host);
+    let (served, facts, answer) = legacy_server(&root.path().join("legacy"));
+    let preview = prepare_setup(&host, &connection, &legacy_upload_preparation(&served, &answer));
+    let shown = decide(&host, &connection, &preview);
+    assert!(shown.server.is_none());
+    let compared = host.meguri_setup_comparison(&shown, &|| false).unwrap();
+    assert_eq!(compared.other.notes_added.notes, facts.totals.notes);
+    assert!(!compared.device.is_empty());
     host.close().unwrap();
 }

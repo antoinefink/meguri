@@ -262,6 +262,10 @@ struct ShellFeatures {
                     #endif
                 )
             case .accountSync: AnyView(AccountSyncSheet(collection: collection))
+            case .meguriChoice:
+                if let choice = collection.navigation.meguriChoice {
+                    AnyView(MeguriChoiceSheet(collection: collection, choice: choice))
+                } else { AnyView(EmptyView()) }
             case .add: AnyView(AddNoteView(collection: collection))
             case .noteTypeSave: AnyView(NoteTypeSaveSheet(model: collection.noteTypes))
             case .browseCardInfo: AnyView(BrowseCardInfoSheet(model: collection.browse, close: navigation.dismissSheet))

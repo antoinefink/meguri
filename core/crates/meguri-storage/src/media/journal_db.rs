@@ -183,8 +183,10 @@ pub(super) fn counter(db: &Connection) -> Result<u64> {
     .map_err(|_| super::MediaError::Database("invalid media change counter".into()))
 }
 pub(super) fn entry(db: &Connection, name: &str) -> Result<Option<MediaEntry>> {
+    const SQL: &str = "SELECT name,sha1,size,mtime_secs,mtime_nanos,live,dirty,change_counter,pending_download,sync_state FROM media WHERE name=?1";
     Ok(db
-        .query_row(&format!("SELECT {COLUMNS} FROM media WHERE name=?1"), [name], row)
+        .prepare_cached(SQL)?
+        .query_row([name], row)
         .optional()?)
 }
 pub(super) fn variants(db: &Connection, name: &str) -> Result<Vec<MediaEntry>> {
@@ -199,6 +201,12 @@ pub(super) fn entries(db: &Connection) -> Result<Vec<MediaEntry>> {
     Ok(db
         .prepare(&format!("SELECT {COLUMNS} FROM media ORDER BY name"))?
         .query_map([], row)?
+        .collect::<std::result::Result<Vec<_>, _>>()?)
+}
+pub(super) fn exclusion_candidates(db: &Connection, max_size: u64) -> Result<Vec<(String, u64)>> {
+    Ok(db
+        .prepare_cached("SELECT name,size FROM media WHERE live=1 AND (size=0 OR size>?1)")?
+        .query_map([sqlite_integer(max_size)?], |row| Ok((row.get(0)?, unsigned(row, 1)?)))?
         .collect::<std::result::Result<Vec<_>, _>>()?)
 }
 /// Spelling and case key are journal bytes, not reconstructed by clients.

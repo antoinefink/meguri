@@ -1720,22 +1720,19 @@ screens:
     variants: pairwise
     references: [grouped-form, confirmation-dialog]
     purpose: >-
-      The one sheet that asks which collection to keep, for both services
-      (native-interface-contract N15.3; sync/cloudkit-recovery V27.4; sync/meguri-provider MP6.3;
-      sync/status-strings T19.3). Title `sync.keep.title`; `sync.keep.message`; both sides' counts
-      and last change; then Keep This Device’s Collection and Keep the iCloud Collection or Keep
-      the Meguri Sync Collection, each with what it replaces and what protects the replaced side
-      under it; Cancel. Both buttons have the destructive role and neither is the default: Return
-      confirms nothing and Esc cancels. Built so far for Meguri Sync only, opened after sign-in when
-      this device holds a collection and by the status action Choose…: it shows the message, the
-      server address, the two buttons with their effect lines and Cancel, and a button still leads
-      to sync.meguriSetup's preview, which keeps the bound confirmation. Not built yet: the counts
-      side by side, the buttons as the confirmation itself, the one-direction form, and the sheet
-      for iCloud, whose choice is still sync.connect's and sync.publicationChoice's. Typical: both
-      sides hold a collection. Loading: the chosen direction's progress. Error: the facts changed
-      and a new choice is needed. Identifiers sync.keepCollection.sheet,
-      sync.keepCollection.message, sync.keepCollection.keepDevice, sync.keepCollection.keepService,
-      sync.keepCollection.cancel. Test route settings/sync/keep-collection.
+      The one sheet that asks which collection to keep, from the first read to the end
+      (native-interface-contract N15.3; sync/meguri-provider MP6.3; sync/status-strings T19.3). It
+      lists what each side alone holds, then Keep This Mac’s (iPhone’s, iPad’s) Collection and Keep
+      the Server’s Collection, each with what the choice loses under it; what protects the replaced
+      side; all counts behind a disclosure; Cancel. Both Keep buttons have the destructive role and
+      neither is the default: Return confirms nothing and Esc cancels. The same sheet then shows
+      three steps and the end, with Show in Backups and Done. It opens over the current screen from
+      the status panel's Compare, and in the Sync section for a setup started there. Typical: both
+      sides hold a collection. Loading: the comparison, or the chosen direction's steps. Error: the
+      setup stopped, or no comparison and the counts alone. Identifiers sync.keepCollection.sheet,
+      .title, .message, .changed, .progress, .safety, .counts, .keepDevice, .keepService, .cancel,
+      .close, .tryAgain, .showBackups and .done. Test routes settings/sync/keep-collection and its
+      device-ahead, same, reading, counts, upload-only, sending, done and stopped.
   - id: sync.serviceSwitch
     title: Change sync service
     units: [U161]

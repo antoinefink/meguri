@@ -7,7 +7,9 @@ import SwiftUI
 /// views over an inert coordinator. No collection, account or server exists.
 public enum SyncSettingsPreview {
     public enum Page: Equatable, Sendable {
-        case settings, troubleshooting, keepCollection, statusPopover
+        case settings, troubleshooting, statusPopover
+        /// N15.3's sheet at one of its moments.
+        case keepCollection(ChoiceExample)
         /// N23's panel as a person sees it. Mac: drawn at the popover's size under
         /// the toolbar button, since a window capture does not include the
         /// popover's own window. Touch: the real popover (the sheet at compact width).
@@ -21,6 +23,11 @@ public enum SyncSettingsPreview {
                                          configuration: LaunchConfiguration = .init()) -> some View {
         SyncSettingsPreviewScreen(collection: ReviewCollection(configuration: configuration, navigation: AppNavigation(),
             sync: .renderFixture(state, clock: configuration.clock, serviceSwitch: serviceSwitch)), page: page)
+    }
+
+    /// Invented moments of N15.3's sheet; no core decided or compared them.
+    public enum ChoiceExample: String, CaseIterable, Sendable {
+        case both, deviceAhead, same, reading, counts, uploadOnly, sending, done, stopped
     }
 
     /// The service change confirmation's examples (T21.1): the old service's
@@ -64,12 +71,10 @@ private struct SyncSettingsPreviewScreen: View {
             #endif
         case .troubleshooting:
             NavigationStack { SyncTroubleshootingPage(collection: collection) }
-        case .keepCollection:
-            // Presented as the sheet it is, over the Settings page.
+        case .keepCollection(let example):
+            // Presented as the sheet it is, over a page.
             NavigationStack { SettingsView(collection: collection) }
-                .sheet(isPresented: .constant(true)) {
-                    MeguriKeepCollectionSheet(collection: collection, facts: Self.keepCollectionFacts(collection))
-                }
+                .sheet(isPresented: .constant(true)) { Self.choice(example, collection) }
         case .statusPanel:
             #if os(macOS)
             // As a person sees it: the popover's size, under the toolbar button
@@ -79,7 +84,7 @@ private struct SyncSettingsPreviewScreen: View {
                 Color.clear
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .topTrailing) {
-                        SyncStatusPanel(collection: collection, showSettings: { _ in })
+                        SyncStatusPanel(collection: collection, showSettings: { _ in }, compare: {})
                             .padding()
                             .frame(width: ContentWidth.primaryAction)
                             .fixedSize(horizontal: false, vertical: true)
@@ -107,12 +112,35 @@ private struct SyncSettingsPreviewScreen: View {
                 .task { collection.syncPresentation.statusPresented = true }
         }
     }
+    private static func choice(_ example: SyncSettingsPreview.ChoiceExample, _ collection: ReviewCollection) -> some View {
+        let now = Int64(collection.configuration.clock.now().timeIntervalSince1970 * 1_000), day: Int64 = 86_400_000
+        let studied = MeguriSetupDifference(reviews: 412, firstReviewMs: now - 19 * day,
+            notesAdded: .init(notes: 26, decks: [.init(name: "Japanese", notes: 26)]))
+        let edited = MeguriSetupDifference(notesEdited: .init(notes: 5, decks: [.init(name: "Spanish", notes: 4), .init(name: "German", notes: 1)]),
+            noteTypes: .init(count: 1, first: "Country"))
+        let state: MeguriSetupComparisonState = switch example {
+        case .both: .ready(.init(device: studied, server: edited))
+        case .deviceAhead: .ready(.init(device: studied, server: .init()))
+        case .reading: .reading
+        case .counts: .unavailable
+        case .same, .uploadOnly, .sending, .done, .stopped: .ready(.init(device: .init(), server: .init()))
+        }
+        let phase: MeguriCollectionChoice.Phase = switch example {
+        case .sending: .transferring
+        case .done: .done
+        case .stopped: .stopped
+        default: .choosing
+        }
+        return MeguriChoiceSheet(collection: collection, choice: .init(host: .main, phase: phase,
+            facts: keepCollectionFacts(collection, row: example == .uploadOnly ? .askUploadOnly : .ask),
+            keeps: phase == .transferring || phase == .done ? .keepDevice : nil), fixture: state)
+    }
     /// Invented counts for both sides (MP6.3 row 4); no core decided them.
-    private static func keepCollectionFacts(_ collection: ReviewCollection) -> MeguriSetupFacts {
+    private static func keepCollectionFacts(_ collection: ReviewCollection, row: MeguriSetupRow) -> MeguriSetupFacts {
         let now = Int64(collection.configuration.clock.now().timeIntervalSince1970 * 1_000)
-        return .init(row: .ask,
-            device: .init(notes: 1_204, cards: 2_318, reviews: 18_452, mediaFiles: 312, lastChangeMs: now - 240_000),
-            server: .init(notes: 1_198, cards: 2_306, reviews: 18_120, mediaFiles: nil, lastChangeMs: now - 86_400_000),
+        return .init(row: row,
+            device: .init(notes: 1_204, cards: 2_318, reviews: 18_452, mediaFiles: 312, lastChangeMs: now - 240_000, lastReviewMs: now - 260_000),
+            server: row == .askUploadOnly ? nil : .init(notes: 1_198, cards: 2_306, reviews: 18_120, mediaFiles: nil, lastChangeMs: now - 86_400_000, lastReviewMs: now - 86_460_000),
             unsent: true)
     }
 }

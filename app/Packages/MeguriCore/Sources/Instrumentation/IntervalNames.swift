@@ -235,6 +235,8 @@ public struct BridgeCall: Sendable, Hashable, CustomStringConvertible {
     public static let providerBootstrapDiscardPreview = BridgeCall("ProviderConnection.discard_bootstrap_preview")
     public static let providerBootstrapDiscardOperation = BridgeCall("ProviderConnection.discard_bootstrap_operation")
     public static let providerBootstrapRecovery = BridgeCall("ProviderConnection.start_bootstrap_recovery")
+    public static let providerSetupComparison = BridgeCall("ProviderSetupDecision.comparison")
+    public static let providerSetupStopComparison = BridgeCall("ProviderSetupDecision.stop_comparison")
     public let interval: IntervalName
 
     init(_ name: StaticString) {
@@ -579,6 +581,7 @@ public struct BridgeCall: Sendable, Hashable, CustomStringConvertible {
         deckImportSessionResult, deckImportSessionLogPage, deckImportSessionClose,
         deckImportSessionStartPreview, deckPreviewOpenJobOutcome, deckPreviewSearch, deckPreviewNote, deckPreviewRender, deckPreviewClose,
         providerBootstrapPendingPreparation, providerBootstrapDiscardPreview, providerBootstrapDiscardOperation, providerBootstrapRecovery,
+        providerSetupComparison, providerSetupStopComparison,
         ManualMediaCalls.preview, ManualMediaCalls.run, ManualMediaCalls.cancelPrepared, ManualMediaCalls.forgetOwner, ManualMediaCalls.readPreview, ManualMediaCalls.readProgress, ManualMediaCalls.stop,
         normalizeManualEndpoint, manualTransferSessionNew, manualTransferSessionStartSetup, manualTransferSessionStartLogin, manualTransferSessionStartHistory, manualTransferSessionStartPrepare, manualTransferSessionStartConfirm, manualTransferSessionStartRecoveryPreview, manualTransferSessionStartCancelHistory, manualTransferSessionStartCancelPreview, manualTransferSessionStartSaveCopy, manualTransferResultOutcome, manualTransferResultOperationID, manualTransferPreviewRecord, manualTransferHistoryEntryRecord,
         startCreateBackup, createBackupResultOutcome, startRestoreBackup, restoreBackupResultOutcome, startRunDueMaintenance, dueMaintenanceResultOutcome, listBackups, backupLimits, setBackupLimits, updateBackupLimit, maintenanceStatus,

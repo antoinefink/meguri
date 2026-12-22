@@ -19,6 +19,8 @@ nonisolated public enum SheetRoute: Hashable, Identifiable, Sendable {
     case manualTransfer
     /// Account & Sync over mobile review; closing preserves the retained card.
     case accountSync
+    /// N15.3's comparison of the two collections, for `SyncPresentation.choice`.
+    case meguriChoice
     /// The Note Types section's Save sheet (`notetypes/draft-save` D4), for
     /// the question `ReviewCollection.noteTypes` holds.
     case noteTypeSave

@@ -22,7 +22,10 @@ import Observation
     private var hasMediaSnapshot = false
     private var outcome: FieldDiagnosticObservation.Outcome = .incomplete
     private var acceptanceUnknown = false
-    private var ended = false
+    /// The attempt is over, also when it never reached a phase.
+    private(set) var ended = false
+    /// Every phase this attempt reached: one phase name can belong to two steps.
+    private(set) var seen: Set<Phase> = []
     @ObservationIgnored weak var coordinator: SyncCoordinator?
     static let transitionLimit = 48
 
@@ -58,6 +61,7 @@ import Observation
             if transitions < Self.transitionLimit { emit(next); transitions += 1 }
             changed = now()
         }
+        if !seen.contains(next) { seen.insert(next) }
         phase = next; detailKey = nil; count = nil; value = .indeterminate
     }
     func accepts(_ token: UUID) -> Bool { command == token && !ended }
@@ -156,7 +160,8 @@ import Observation
         }
     }
     func finish(cancelled: Bool, stage: MeguriSetupStage? = nil) {
-        guard active, !ended else { return }
+        guard !ended else { return }
+        guard active else { ended = true; return }
         // After activation, the adopted owner has the current setup status;
         // even its nil stage supersedes the predecessor's stale stage.
         let stage = coordinator != nil ? coordinator?.meguriStage : stage

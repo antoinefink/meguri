@@ -8,7 +8,8 @@ use meguri_host::{ManualTransferTask, MeguriAccess, MeguriBootstrapDirection, Me
 use meguri_sync::{HostKey, oneway::{MediaConfirmation, MediaPreview, Preview, TransferError},
     policy::Operation, provider::{MeguriConnection, MeguriReadiness, MeguriReadyRefusal, MediaRefusal},
     provider_media::{MediaAccounting, PromisedState}};
-use std::sync::{Arc, Mutex, PoisonError};
+use meguri_storage::compare::{NamedDifference, NoteDifference, SideDifference};
+use std::sync::{Arc, Mutex, PoisonError, atomic::{AtomicBool, Ordering}};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ProviderBootstrapDirection { UseServerCollection, UseDeviceCollection }
@@ -125,20 +126,61 @@ impl From<ProviderSetupChoice> for MeguriSetupChoice {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ProviderSetupSide {
     pub notes: u64, pub cards: u64, pub reviews: u64, pub media_files: Option<u64>, pub last_change_ms: Option<i64>,
+    pub last_review_ms: Option<i64>,
 }
 impl From<MeguriSetupSide> for ProviderSetupSide {
     fn from(value: MeguriSetupSide) -> Self {
         Self { notes: value.notes, cards: value.cards, reviews: value.reviews, media_files: value.media_files,
-            last_change_ms: value.last_change_ms }
+            last_change_ms: value.last_change_ms, last_review_ms: value.last_review_ms }
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ProviderSetupFacts {
     pub row: ProviderSetupRow, pub device: Option<ProviderSetupSide>, pub server: Option<ProviderSetupSide>, pub unsent: bool,
 }
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProviderSetupDeckCount { pub deck: String, pub notes: u64 }
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProviderSetupNoteDifference { pub notes: u64, pub decks: Vec<ProviderSetupDeckCount>, pub other_decks: u64 }
+impl From<NoteDifference> for ProviderSetupNoteDifference {
+    fn from(value: NoteDifference) -> Self {
+        Self { notes: value.notes, other_decks: value.other_decks,
+            decks: value.decks.into_iter().map(|row| ProviderSetupDeckCount { deck: row.deck, notes: row.notes }).collect() }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProviderSetupNamedDifference { pub count: u64, pub first: Option<String> }
+impl From<NamedDifference> for ProviderSetupNamedDifference {
+    fn from(value: NamedDifference) -> Self { Self { count: value.count, first: value.first } }
+}
+/// What one side holds that the other lacks. A row only here may be new here
+/// or deleted there; the core cannot tell.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProviderSetupDifference {
+    pub reviews: u64, pub first_review_ms: Option<i64>,
+    pub notes_added: ProviderSetupNoteDifference, pub notes_edited: ProviderSetupNoteDifference,
+    pub cards_added: u64, pub cards_changed: u64,
+    pub decks: ProviderSetupNamedDifference, pub notetypes: ProviderSetupNamedDifference, pub presets: ProviderSetupNamedDifference,
+}
+impl From<SideDifference> for ProviderSetupDifference {
+    fn from(value: SideDifference) -> Self {
+        Self { reviews: value.reviews, first_review_ms: value.first_review.map(|at| at.0),
+            notes_added: value.notes_added.into(), notes_edited: value.notes_edited.into(),
+            cards_added: value.cards_added, cards_changed: value.cards_changed,
+            decks: value.decks.into(), notetypes: value.notetypes.into(), presets: value.presets.into() }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProviderSetupComparison {
+    pub device: ProviderSetupDifference, pub server: ProviderSetupDifference,
+    /// Tags or collection settings differ; no count above names them.
+    pub settings_differ: bool,
+}
 /// The core's decision for one preview. Opaque: only the core that made it can use it.
 #[derive(uniffi::Object)]
-pub struct ProviderSetupDecision { owner: Arc<ProviderOwner>, connection: MeguriConnection, inner: MeguriSetupDecision }
+pub struct ProviderSetupDecision { owner: Arc<ProviderOwner>, connection: MeguriConnection, inner: MeguriSetupDecision,
+    /// Set once: a stopped comparison never runs again on this decision.
+    comparison_stopped: AtomicBool }
 #[uniffi::export]
 impl ProviderSetupDecision {
     pub fn facts(&self) -> Result<ProviderSetupFacts, CoreError> {
@@ -150,6 +192,21 @@ impl ProviderSetupDecision {
                 MeguriSetupRow::Ask => ProviderSetupRow::Ask, MeguriSetupRow::AskUploadOnly => ProviderSetupRow::AskUploadOnly,
                 MeguriSetupRow::AskDownloadOnly => ProviderSetupRow::AskDownloadOnly },
             device: self.inner.device.map(Into::into), server: self.inner.server.map(Into::into), unsent: self.inner.unsent })
+    }
+    /// Slow, read-only, for display alone. `None`: stopped, or a side cannot
+    /// be read. Stop it and wait for it before confirming a choice: a
+    /// replacement waits for its reader.
+    pub fn comparison(&self) -> Result<Option<ProviderSetupComparison>, CoreError> {
+        callback::enter("ProviderSetupDecision.comparison");
+        self.owner.validate()?;
+        let stopped = || self.comparison_stopped.load(Ordering::Relaxed);
+        if stopped() { return Ok(None); }
+        Ok(self.owner.host.meguri_setup_comparison(&self.inner, &stopped).map(|value| ProviderSetupComparison {
+            device: value.device.into(), server: value.other.into(), settings_differ: value.settings_differ }))
+    }
+    pub fn stop_comparison(&self) {
+        callback::enter("ProviderSetupDecision.stop_comparison");
+        self.comparison_stopped.store(true, Ordering::Relaxed);
     }
 }
 #[derive(Clone, uniffi::Enum)]
@@ -494,7 +551,8 @@ impl ProviderConnection {
         if let Err(error) = self.access(credentials) { return Ok(setup_refused(error)); }
         Ok(match self.owner.host.meguri_setup_decision(&self.inner, &username, &preview.inner) {
             Ok(inner) => ProviderSetupDecisionOutcome::Decision { decision: Arc::new(ProviderSetupDecision {
-                owner: self.owner.clone(), connection: self.inner.clone(), inner }) },
+                owner: self.owner.clone(), connection: self.inner.clone(), inner,
+                comparison_stopped: AtomicBool::new(false) }) },
             Err(error) => setup_refused(error),
         })
     }
