@@ -11,9 +11,14 @@ mod mcp_lifecycle;
 #[cfg(feature = "test-hooks")]
 async fn child_service(path: &std::path::Path, phase: &str, kill: bool, signal: &std::path::Path) -> (Child, String) {
     use std::{io::BufRead, process::{Command, Stdio}};
+    // The startup backup sweep reads the operation journal, whose purge fails
+    // fast when it is busy. Park the sweep, or a lifecycle request can answer
+    // 503 (its intent kept for a retry) before it reaches the selected phase.
+    let backup_gate = signal.with_extension("backup-gate");
     let mut child = Child(Command::new(binary())
         .args(["serve", path.to_str().unwrap(), ORIGIN, "127.0.0.1:0"])
         .env(if kill { "MEGURI_TEST_KILL_PHASE" } else { "MEGURI_TEST_FAIL_PHASE" }, phase).env("MEGURI_TEST_SIGNAL_FILE", signal)
+        .env("MEGURI_TEST_BACKUP_START_SIGNAL", &backup_gate)
         .stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap());
     let stdout = child.0.stdout.take().unwrap();
     let line = within(tokio::task::spawn_blocking(move || {
@@ -21,6 +26,7 @@ async fn child_service(path: &std::path::Path, phase: &str, kill: bool, signal: 
         std::io::BufReader::new(stdout).read_line(&mut line).unwrap();
         line
     })).await.unwrap();
+    wait_file(&backup_gate, &mut child).await;
     (child, format!("http://{}", line.trim().strip_prefix("listening ").unwrap()))
 }
 
