@@ -95,6 +95,7 @@ pub(super) fn open_initial_owned_with_boundary(
         before_effect()?;
     }
     let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE)?;
+    db.set_prepared_statement_cache_capacity(32);
     db.busy_timeout(std::time::Duration::from_secs(5))?;
     #[cfg(target_vendor = "apple")]
     db.execute_batch("PRAGMA fullfsync=ON; PRAGMA checkpoint_fullfsync=ON;")?;
@@ -176,7 +177,7 @@ pub(super) fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MediaEntry> {
     })
 }
 pub(super) fn counter(db: &Connection) -> Result<u64> {
-    db.query_row("SELECT value FROM meta WHERE key='counter'", [], |r| {
+    db.prepare_cached("SELECT value FROM meta WHERE key='counter'")?.query_row([], |r| {
         r.get::<_, String>(0)
     })?
     .parse()
@@ -191,7 +192,7 @@ pub(super) fn entry(db: &Connection, name: &str) -> Result<Option<MediaEntry>> {
 }
 pub(super) fn variants(db: &Connection, name: &str) -> Result<Vec<MediaEntry>> {
     Ok(db
-        .prepare(&format!(
+        .prepare_cached(&format!(
             "SELECT {COLUMNS} FROM media WHERE live=1 AND case_key=?1 ORDER BY name"
         ))?
         .query_map([case_key(name)], row)?
@@ -247,10 +248,10 @@ fn save_observed(db: &Connection, value: &MediaEntry, file_observed: bool) -> Re
     // T8 assigns the next global stamp when saving a row. This savepoint
     // also undoes that allocation if SQL fails; an outer transaction may
     // still discard the completed save.
-    db.execute_batch("SAVEPOINT media_entry_write")?;
+    db.prepare_cached("SAVEPOINT media_entry_write")?.execute([])?;
     let outcome = (|| {
         let counter = next_counter(db)?;
-        db.execute(
+        db.prepare_cached(
             "INSERT INTO media(name,case_key,sha1,size,mtime_secs,mtime_nanos,live,dirty,change_counter,pending_download,sync_state,absence_cause)
             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,
                 CASE WHEN ?7 THEN 'missing' ELSE COALESCE((SELECT absence_cause FROM media_feed_removals
@@ -262,21 +263,22 @@ fn save_observed(db: &Connection, value: &MediaEntry, file_observed: bool) -> Re
             absence_cause=CASE WHEN excluded.live=1 THEN 'missing' WHEN media.live=0 THEN media.absence_cause
                 WHEN media.explicit_removal=1 THEN 'removed' ELSE 'missing' END,
             explicit_removal=CASE WHEN excluded.live=1 AND NOT ?12 THEN media.explicit_removal ELSE 0 END",
+        )?.execute(
             params![value.name,case_key(&value.name),value.sha1,sqlite_integer(value.size)?,value.mtime_secs,
                 value.mtime_nanos,value.live,value.dirty,sqlite_integer(counter)?,value.pending_download,value.sync_state as i64,file_observed],
         )?;
         if file_observed {
-            db.execute("DELETE FROM media_feed_facts WHERE name=?1", [&value.name])?;
+            db.prepare_cached("DELETE FROM media_feed_facts WHERE name=?1")?.execute([&value.name])?;
         }
         if value.live {
-            db.execute("DELETE FROM media_feed_removals WHERE name=?1", [&value.name])?;
+            db.prepare_cached("DELETE FROM media_feed_removals WHERE name=?1")?.execute([&value.name])?;
         }
         Ok(())
     })();
     if outcome.is_err() {
-        db.execute_batch("ROLLBACK TO media_entry_write")?;
+        db.prepare_cached("ROLLBACK TO media_entry_write")?.execute([])?;
     }
-    db.execute_batch("RELEASE media_entry_write")?;
+    db.prepare_cached("RELEASE media_entry_write")?.execute([])?;
     outcome
 }
 pub(super) fn next_counter(db: &Connection) -> Result<u64> {
@@ -284,7 +286,7 @@ pub(super) fn next_counter(db: &Connection) -> Result<u64> {
         .checked_add(1)
         .ok_or_else(|| super::MediaError::Database("media counter exhausted".into()))?;
     sqlite_integer(next)?;
-    db.execute("UPDATE meta SET value=?1 WHERE key='counter'", [next.to_string()])?;
+    db.prepare_cached("UPDATE meta SET value=?1 WHERE key='counter'")?.execute([next.to_string()])?;
     Ok(next)
 }
 /// The J6 deletion trigger also covers bulk clears. It allocates the same T8
@@ -326,19 +328,19 @@ pub(super) fn pending_any(db: &Connection) -> Result<bool> {
 }
 pub(super) fn marker(db: &Connection) -> Result<Option<String>> {
     Ok(db
-        .query_row("SELECT value FROM meta WHERE key='folder_mtime'", [], |r| r.get(0))
+        .prepare_cached("SELECT value FROM meta WHERE key='folder_mtime'")?
+        .query_row([], |r| r.get(0))
         .optional()?)
 }
 pub(super) fn set_marker(db: &Connection, value: Option<&str>) -> Result<()> {
     match value {
         Some(value) => {
-            db.execute(
+            db.prepare_cached(
                 "INSERT INTO meta VALUES('folder_mtime',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                [value],
-            )?;
+            )?.execute([value])?;
         }
         None => {
-            db.execute("DELETE FROM meta WHERE key='folder_mtime'", [])?;
+            db.prepare_cached("DELETE FROM meta WHERE key='folder_mtime'")?.execute([])?;
         }
     }
     Ok(())

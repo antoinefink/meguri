@@ -155,3 +155,70 @@ fn media_staged_add_sees_outside_changes_after_preparation_started() {
     assert_eq!(fs::read(store.media_dir().join("Photo.PNG")).unwrap(), b"outside");
     assert_eq!(fs::read(store.media_dir().join(name)).unwrap(), b"attachment");
 }
+
+#[test]
+fn bulk_staging_reads_other_operations_linearly_and_preserves_name_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    let mut other = store.begin_staging().unwrap();
+    assert_eq!(other.add("Shared.PNG", b"shared").unwrap(), "shared.png");
+    let mut op = store.begin_staging().unwrap();
+    // Keep a full report as a sentinel: per-file marker hits must not replace it.
+    let report = store.register_full_report(|_, _| true).unwrap();
+    let before = store.diagnostics().staged_rows_read;
+    for i in 0..500 {
+        assert_eq!(op.add(&format!("Image-{i:03}.PNG"), b"body").unwrap(), format!("image-{i:03}.png"));
+    }
+    assert_eq!(store.last_check_report().unwrap().as_ref(), Some(&report));
+    assert_eq!(store.diagnostics().staged_rows_read - before, 1_000);
+    assert_eq!(op.add("IMAGE-000.PNG", b"body").unwrap(), "image-000.png");
+    assert_eq!(op.add("SHARED.PNG", b"shared").unwrap(), "shared.png");
+    assert_eq!(op.add("İ.PNG", b"unicode").unwrap(), "i\u{307}.png");
+    assert_eq!(op.add("i\u{307}.PNG", b"unicode").unwrap(), "i\u{307}.png");
+    let digest = {
+        use sha1::{Digest, Sha1};
+        format!("{:x}", Sha1::digest(b"conflict"))
+    };
+    let hashed = format!("image-000-{digest}.png");
+    assert_eq!(op.add("Image-000.PNG", b"conflict").unwrap(), hashed);
+    assert_eq!(op.add("IMAGE-000.PNG", b"conflict").unwrap(), hashed);
+    // Non-staging callers must still see this op's rows and keep their own bytes.
+    assert_eq!(store.add("IMAGE-001.PNG", b"body").unwrap(), "image-001.png");
+    assert_eq!(store.ensure_static_media("image-002.png", b"body").unwrap(), "image-002.png");
+    store.recover(|_| panic!("a live staging operation cannot be recovered")).unwrap();
+    assert_eq!(op.add("IMAGE-003.PNG", b"body").unwrap(), "image-003.png");
+    other.rollback().unwrap();
+    // The other op's rollback cannot discard our independent shared copy.
+    op.set_references(&[reference()]).unwrap();
+    // Repeated hash fallback retains the existing duplicate manifest row.
+    assert_eq!(op.publish().unwrap(), 504);
+    assert_eq!(fs::read(store.media_dir().join("shared.png")).unwrap(), b"shared");
+    assert_eq!(fs::read(store.media_dir().join(hashed)).unwrap(), b"conflict");
+}
+
+#[test]
+fn staging_map_reloads_after_external_sql_changes_and_journal_reopen() {
+    for suspended in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let mut op = store.begin_staging().unwrap();
+        assert_eq!(op.add("Clip.PNG", b"before").unwrap(), "clip.png");
+        if suspended {
+            assert!(store.try_close().unwrap());
+        }
+        // Simulate out-of-process removal of the row and its unpublished bytes.
+        let db = rusqlite::Connection::open(dir.path().join("meguri-media.db")).unwrap();
+        db.execute("DELETE FROM staged_files", []).unwrap();
+        drop(db);
+        for entry in fs::read_dir(store.staging_dir()).unwrap() {
+            fs::remove_file(entry.unwrap().path()).unwrap();
+        }
+        if suspended {
+            store.resume().unwrap();
+        }
+        assert_eq!(op.add("CLIP.PNG", b"after").unwrap(), "clip.png");
+        op.set_references(&[reference()]).unwrap();
+        assert_eq!(op.publish().unwrap(), 1);
+        assert_eq!(fs::read(store.media_dir().join("clip.png")).unwrap(), b"after");
+    }
+}

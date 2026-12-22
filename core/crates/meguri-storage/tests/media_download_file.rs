@@ -1152,3 +1152,164 @@ fn startup_copy_cleanup_preserves_legacy_boundaries_and_never_follows_the_stagin
             .is_symlink()
     );
 }
+
+#[test]
+fn bulk_downloads_reuse_one_listing_and_leave_the_check_report_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    for i in 0..500 {
+        fs::write(store.media_dir().join(format!("local-{i:03}.png")), b"local").unwrap();
+    }
+    let intents = (0..200)
+        .map(|i| plan(&store, &format!("remote-{i:03}.png"), b"remote", i + 3))
+        .collect::<Vec<_>>();
+    let report = store.check_changes_report().unwrap();
+    assert!(report.listed && report.completed);
+    assert_eq!(report.seen, 500);
+    let before = store.diagnostics();
+    let baseline = store.sync_baseline().unwrap();
+    let source = payload(dir.path(), b"remote");
+    let mut records = Vec::new();
+    for (i, intent) in intents.iter().enumerate() {
+        let saved = if i % 2 == 0 {
+            store.save_downloaded_file(&baseline, intent, source.path())
+        } else {
+            store.save_downloaded_file_guarded(&baseline, intent, source.path(), || true, &mut || Ok(()))
+        }.unwrap();
+        let expected = format!("remote-{i:03}.png");
+        assert_eq!(saved.record.stored_name.as_deref(), Some(expected.as_str()));
+        assert_eq!(fs::read(store.media_dir().join(&expected)).unwrap(), b"remote");
+        assert_eq!(store.last_check_report().unwrap().as_ref(), Some(&report));
+        records.push(saved.record);
+    }
+    assert_eq!(store.diagnostics().directory_entries_visited - before.directory_entries_visited, 500);
+    assert_eq!(store.diagnostics().scans, before.scans);
+    store.commit_media_downloads(&baseline, &records).unwrap();
+    assert!(store.download_intents().unwrap().is_empty());
+    assert_eq!(store.entries().unwrap().iter().filter(|e| e.live).count(), 700);
+}
+
+/// Changes the folder until its times move, so that no result depends on how fine the
+/// filesystem's timestamps are.
+fn move_folder_times(folder: &Path) {
+    let times = || {
+        let m = fs::metadata(folder).unwrap();
+        (m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec())
+    };
+    let before = times();
+    while times() == before {
+        fs::write(folder.join("tick"), b"").unwrap();
+        fs::remove_file(folder.join("tick")).unwrap();
+    }
+}
+
+#[test]
+fn download_listing_detects_external_add_rename_symlink_and_case_change() {
+    for mutation in ["add", "rename", "symlink", "case"] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        if mutation == "rename" {
+            fs::write(store.media_dir().join("Prior.PNG"), b"remote").unwrap();
+        } else if mutation != "add" {
+            fs::write(store.media_dir().join("Clip.PNG"), b"remote").unwrap();
+        }
+        let warm = plan(&store, "seed.png", b"seed", 3);
+        let seed = payload(dir.path(), b"seed");
+        let baseline = store.sync_baseline().unwrap();
+        let saved = store.save_downloaded_file(&baseline, &warm, seed.path()).unwrap();
+        store.commit_media_downloads(&baseline, &[saved.record]).unwrap();
+        let before = store.diagnostics().directory_entries_visited;
+        let outside = dir.path().join("outside");
+        let expected = match mutation {
+            "add" => {
+                fs::write(store.media_dir().join("Clip.PNG"), b"remote").unwrap();
+                "Clip.PNG"
+            }
+            "rename" => {
+                fs::rename(store.media_dir().join("Prior.PNG"), store.media_dir().join("Clip.PNG")).unwrap();
+                "Clip.PNG"
+            }
+            "case" => {
+                fs::rename(store.media_dir().join("Clip.PNG"), store.media_dir().join("CLIP.PNG")).unwrap();
+                "CLIP.PNG"
+            }
+            _ => {
+                fs::remove_file(store.media_dir().join("Clip.PNG")).unwrap();
+                fs::write(&outside, b"outside").unwrap();
+                symlink(&outside, store.media_dir().join("Clip.PNG")).unwrap();
+                "clip.png"
+            }
+        };
+        move_folder_times(store.media_dir());
+        let intent = plan(&store, "clip.png", b"remote", 5);
+        let source = payload(dir.path(), b"remote");
+        let result = store.save_downloaded_file(&store.sync_baseline().unwrap(), &intent, source.path());
+        if mutation == "symlink" && !store.diagnostics().case_sensitive {
+            assert!(matches!(result, Err(MediaError::NameTaken)));
+        } else {
+            let saved = result.unwrap();
+            assert_eq!(saved.record.stored_name.as_deref(), Some(expected), "{mutation}");
+            assert_eq!(fs::read(store.media_dir().join(expected)).unwrap(), b"remote");
+        }
+        assert!(store.diagnostics().directory_entries_visited > before, "{mutation}");
+        if mutation == "symlink" {
+            assert!(fs::symlink_metadata(store.media_dir().join("Clip.PNG")).unwrap().file_type().is_symlink());
+            assert_eq!(fs::read(&outside).unwrap(), b"outside");
+        }
+    }
+}
+
+#[test]
+fn a_file_added_while_an_install_flushes_is_not_taken_for_ours() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    let save = |name: &str, bytes: &[u8], usn| {
+        let intent = plan(&store, name, bytes, usn);
+        let source = payload(dir.path(), bytes);
+        let baseline = store.sync_baseline().unwrap();
+        let saved = store.save_downloaded_file(&baseline, &intent, source.path()).unwrap();
+        store.commit_media_downloads(&baseline, std::slice::from_ref(&saved.record)).unwrap();
+        saved.record.stored_name
+    };
+    save("seed.png", b"seed", 3);
+    // After the rename, before the directory sync and the journal commit.
+    let outside = store.media_dir().join("Clip.PNG");
+    *HOOK.lock().unwrap() = Some(Box::new(move || {
+        fs::write(&outside, b"remote").unwrap();
+        move_folder_times(outside.parent().unwrap());
+    }));
+    faultpoint::arm("storage.atomic.after_rename", Fault::Callback(run_hook));
+    save("second.png", b"second", 5);
+    faultpoint::disarm_all();
+    assert!(HOOK.lock().unwrap().is_none(), "the install must pass the hook");
+    assert_eq!(save("clip.png", b"remote", 7).as_deref(), Some("Clip.PNG"));
+}
+
+#[test]
+fn cached_download_names_still_hash_current_bytes_and_close_drops_the_listing() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    fs::write(store.media_dir().join("Clip.PNG"), b"before").unwrap();
+    let seed = payload(dir.path(), b"seed");
+    let warm = plan(&store, "seed.png", b"seed", 3);
+    let baseline = store.sync_baseline().unwrap();
+    let saved = store.save_downloaded_file(&baseline, &warm, seed.path()).unwrap();
+    store.commit_media_downloads(&baseline, &[saved.record]).unwrap();
+    let before = store.diagnostics().directory_entries_visited;
+    // In-place replacement leaves the directory stamp unchanged.
+    fs::write(store.media_dir().join("Clip.PNG"), b"remote").unwrap();
+    let intent = plan(&store, "clip.png", b"remote", 5);
+    let source = payload(dir.path(), b"remote");
+    let baseline = store.sync_baseline().unwrap();
+    let saved = store.save_downloaded_file(&baseline, &intent, source.path()).unwrap();
+    assert!(!saved.changed);
+    assert_eq!(saved.record.stored_name.as_deref(), Some("Clip.PNG"));
+    assert_eq!(store.diagnostics().directory_entries_visited, before);
+    store.commit_media_downloads(&baseline, &[saved.record]).unwrap();
+    assert!(store.try_close().unwrap());
+    store.resume().unwrap();
+    let intent = plan(&store, "clip.png", b"remote", 7);
+    let saved = store.save_downloaded_file(&store.sync_baseline().unwrap(), &intent, source.path()).unwrap();
+    assert_eq!(saved.record.stored_name.as_deref(), Some("Clip.PNG"));
+    assert_eq!(store.diagnostics().directory_entries_visited - before, 2);
+}
