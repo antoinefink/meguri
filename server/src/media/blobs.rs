@@ -48,24 +48,23 @@ impl Temporary {
         Ok(Self { file, directory, name:Some(name), budget, holds:vec![metadata], sync_cleanup })
     }
     pub fn rewind(&mut self) -> Result<()> { self.file.seek(SeekFrom::Start(0))?; Ok(()) }
+    #[cfg(test)]
     pub fn publish(mut self) -> Result<String> {
         crate::accounts::phase("media_before_blob_durability")?;
         self.file.sync_all()?;
-        self.publish_name()
+        let blob = format!("blob-{}", crypto::random_token()?);
+        let stage = self.name.take().ok_or_else(integrity)?;
+        at::publish(&self.directory, &stage, &blob)?;
+        Ok(blob)
     }
-    /// Attachment staging finishes file durability outside publication scopes.
+    pub(crate) fn directory_identity(&self) -> Result<(u64,u64)> {
+        at::identity(&self.directory)
+    }
+    /// Batch staging finishes file durability before publication renames.
     /// Close the file while retaining its name, pinned directory and budget.
     pub(crate) fn into_synced(mut self) -> Result<SyncedTemporary> {
         self.file.sync_all()?;
         Ok(SyncedTemporary { directory:self.directory.clone(), name:self.name.take(), _holds:std::mem::take(&mut self.holds) })
-    }
-    fn publish_name(&mut self) -> Result<String> {
-        let blob = format!("blob-{}", crypto::random_token()?);
-        // Disarm before the rename: a directory-sync error can mean the rename
-        // already happened. Preserve either name for exclusive startup recovery.
-        let stage = self.name.take().ok_or_else(integrity)?;
-        at::publish(&self.directory, &stage, &blob)?;
-        Ok(blob)
     }
 }
 pub(crate) struct SyncedTemporary {

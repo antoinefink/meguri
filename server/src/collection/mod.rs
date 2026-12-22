@@ -10,6 +10,7 @@ pub(crate) mod changes;
 pub(crate) mod chunks;
 pub(crate) mod sanity;
 pub(crate) mod mcp;
+pub(crate) mod statements;
 pub mod validation;
 
 #[cfg(meguri_native_server)]
