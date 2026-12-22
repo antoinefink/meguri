@@ -253,19 +253,18 @@ fn service_stages_cannot_consume_native_capacity_and_both_have_anonymous_reserve
 
 #[test]
 fn trusted_clients_normalize_mapped_ipv4_and_ipv6_networks_before_hashing() {
-    use crate::authority::client_key;
-    assert_eq!(client_key("192.0.2.1"), client_key("::ffff:c000:201"));
-    assert_eq!(
-        client_key("2001:db8:1:2::1"),
-        client_key("2001:0db8:0001:0002::/64")
-    );
-    assert_eq!(
-        client_key("2001:db8:1:2::1"),
-        client_key("2001:db8:1:2:ffff::1")
-    );
-    assert_ne!(client_key("2001:db8:1:2::1"), client_key("2001:db8:1:3::1"));
-    assert_eq!(client_key(""), client_key("invalid"));
-    assert_eq!(client_key("192.0.2.01"), client_key("unknown"));
+    let key = crate::authority::client_key;
+    let same_client = [
+        ("192.0.2.1", "::ffff:c000:201"),
+        ("2001:db8:1:2::1", "2001:0db8:0001:0002::/64"),
+        ("2001:db8:1:2::1", "2001:db8:1:2:ffff::1"),
+        ("", "invalid"),
+        ("192.0.2.01", "unknown"),
+    ];
+    for (left, right) in same_client {
+        assert_eq!(key(left), key(right), "{left} and {right}");
+    }
+    assert_ne!(key("2001:db8:1:2::1"), key("2001:db8:1:3::1"));
 }
 
 #[test]

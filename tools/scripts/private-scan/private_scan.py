@@ -836,7 +836,7 @@ PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
     "docs/process/review-log/2026-12/22/sync-security.md":
-        "7155b799fa65f5df6c07d3c5fb617affcb12bb53ae7d5908df526f02f57ba559",
+        "955cf06b92eff68ef34d8fa287cd6a5afa86a0fdaca1161f4da6c12b27291806",
     "server/src/protocol/tests.rs":
         "f83cf5be0cb93ff698eeaab54348b63bb145a01cf951de1a8f46780c1c6479a5",
     "server/src/collection/notes.rs":
@@ -852,7 +852,7 @@ PUBLIC_ARTIFACTS = {
     "server/cloudflare/src/web/auth.rs":
         "acd067cb80776afb19f213bc99dc33b659088ea80ce81b37b0ebe9e53cb9a01e",
     "server/cloudflare/src/tests.rs":
-        "55539fba95da4a8c7de939a7e1c0122176a1fd92bdd4bb75af412ee11dc03fc5",
+        "11185266e8479bc0e19f5b94260fed67efd0186898e9c6d9bc0f1575ce0afabc",
     "server/cloudflare/src/oauth/tests.rs":
         "dbfa1e197f5deabb7be16b382a25a38153022921c0c60018b758f73630b9ce2d",
     "server/cloudflare/src/web/tests.rs":
