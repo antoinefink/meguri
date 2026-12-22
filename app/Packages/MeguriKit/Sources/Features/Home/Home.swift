@@ -119,10 +119,10 @@ public struct HomeView: View {
         // Home owns unhandled keys without drawing a focus ring around the page.
         .focusEffectDisabled()
         .focused($homeFocused)
-        .environment(\.activityGridFocusReleased) {
+        .environment(\.activityGridFocusRelease, ActivityGridFocusRelease {
             guard homeKeyboardActive, !(NSApp.keyWindow?.firstResponder is NSTextInputClient) else { return }
             homeFocused = true
-        }
+        })
         .onAppear { isVisible = true }
         .onDisappear { isVisible = false }
         .onChange(of: homeKeyboardActive, initial: true) { _, active in
