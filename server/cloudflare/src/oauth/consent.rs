@@ -158,6 +158,12 @@ fn local_error() -> Result<web::Response> {
     r.body=b"<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Authorization unavailable</title><h1>Authorization unavailable</h1><p>Return to the client and start again.</p></html>".to_vec();
     Ok(r)
 }
+pub(super) fn unavailable(req: &web::Request) -> Result<web::Response> {
+    match form(req.query.as_bytes()).and_then(|p| Authorization::parse(&req.origin, &p)) {
+        Ok(request) => redirect(request.callback(&req.origin, "error", "temporarily_unavailable")),
+        Err(_) => local_error(),
+    }
+}
 pub(super) fn begin(c: &Connection, req: &web::Request, now: i64) -> Result<web::Response> {
     let p = match form(req.query.as_bytes()) {
         Ok(p) => p,
@@ -183,9 +189,6 @@ pub(super) fn begin(c: &Connection, req: &web::Request, now: i64) -> Result<web:
             };
         }
     };
-    if authority::bucket(c, "cf-oauth-begin", now, 60).is_err() {
-        return redirect(request.callback(&req.origin, "error", "temporarily_unavailable"));
-    }
     sweep(c, now)?;
     room(c, "cf_oauth_pending", 10_000, 1)?;
     let handle = files::token();
@@ -224,7 +227,6 @@ pub(super) fn handle(
         r.headers.insert("allow".into(), "POST".into());
         return Ok(r);
     }
-    authority::bucket(c, "cf-oauth-consent", now, 120)?;
     match req.path.as_str() {
         "/api/mcp/authorization/preview" => {
             let input: Read = parse(body)?;

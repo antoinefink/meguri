@@ -195,3 +195,142 @@ fn native_hostkeys_survive_legacy_expiry_and_sweeps_until_revoked() {
         "authentication_failed"
     );
 }
+
+/// An empty metadata database with the current schema.
+fn metadata() -> rusqlite::Connection {
+    let c = rusqlite::Connection::open_in_memory().unwrap();
+    c.execute_batch(include_str!("authority.sql")).unwrap();
+    c
+}
+
+fn number(c: &rusqlite::Connection, sql: &str, params: impl rusqlite::Params) -> i64 {
+    c.query_row(sql, params, |row| row.get(0)).unwrap()
+}
+
+fn add_stage(c: &rusqlite::Connection, id: &str, account: Option<&str>, route: &str) {
+    c.execute(
+        "INSERT INTO stages VALUES(?1,?2,1,1,999999,?3)",
+        (id, account, route),
+    )
+    .unwrap();
+}
+
+#[track_caller]
+fn assert_rate_limited(result: crate::Result<()>) {
+    assert_eq!(result.unwrap_err().code, "rate_limited");
+}
+
+#[test]
+fn service_stages_cannot_consume_native_capacity_and_both_have_anonymous_reserves() {
+    let c = metadata();
+    for n in 0..12 {
+        let account = if n < 6 { None } else { Some("owner") };
+        add_stage(&c, &format!("service-{n}"), account, "/api/login");
+    }
+    crate::authority::stage_room(&c, true, true).unwrap();
+    assert_rate_limited(crate::authority::stage_room(&c, false, false));
+    c.execute("DELETE FROM stages WHERE id='service-11'", [])
+        .unwrap();
+    assert_rate_limited(crate::authority::stage_room(&c, false, true));
+    crate::authority::stage_room(&c, false, false).unwrap();
+    for n in 0..8 {
+        let (account, route) = if n < 2 {
+            (None, "/sync/hostKey")
+        } else {
+            (Some("owner"), "/msync/begin")
+        };
+        add_stage(&c, &format!("native-{n}"), account, route);
+        if n == 1 {
+            assert_rate_limited(crate::authority::stage_room(&c, true, true));
+            crate::authority::stage_room(&c, true, false).unwrap();
+        }
+    }
+    assert_rate_limited(crate::authority::stage_room(&c, true, false));
+    crate::authority::stage_room(&c, false, false).unwrap();
+    add_stage(&c, "last", Some("owner"), "/api/status");
+    assert_rate_limited(crate::authority::stage_room(&c, false, false));
+}
+
+#[test]
+fn trusted_clients_normalize_mapped_ipv4_and_ipv6_networks_before_hashing() {
+    let key = crate::authority::client_key;
+    let same_client = [
+        ("192.0.2.1", "::ffff:c000:201"),
+        ("2001:db8:1:2::1", "2001:0db8:0001:0002::/64"),
+        ("2001:db8:1:2::1", "2001:db8:1:2:ffff::1"),
+        ("", "invalid"),
+        ("192.0.2.01", "unknown"),
+    ];
+    for (left, right) in same_client {
+        assert_eq!(key(left), key(right), "{left} and {right}");
+    }
+    assert_ne!(key("2001:db8:1:2::1"), key("2001:db8:1:3::1"));
+}
+
+#[test]
+fn minute_buckets_are_bounded_pruned_and_client_refusals_do_not_spend_the_ceiling() {
+    let c = metadata();
+    c.execute_batch("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000) INSERT INTO buckets SELECT 'fixture-'||i,0,1 FROM n").unwrap();
+    assert_rate_limited(crate::authority::bucket(&c, "new", 1000, 60));
+    assert_eq!(number(&c, "SELECT count(*) FROM buckets", []), 10000);
+    crate::authority::bucket(&c, "new", 60000, 60).unwrap();
+    assert_eq!(number(&c, "SELECT count(*) FROM buckets", []), 1);
+    for _ in 0..60 {
+        crate::authority::client_bucket(&c, "oauth", "192.0.2.1", 60000, 60, 600).unwrap();
+    }
+    assert_rate_limited(crate::authority::client_bucket(
+        &c,
+        "oauth",
+        "192.0.2.1",
+        60000,
+        60,
+        600,
+    ));
+    crate::authority::client_bucket(&c, "oauth", "192.0.2.2", 60000, 60, 600).unwrap();
+    assert_eq!(
+        number(
+            &c,
+            "SELECT count FROM buckets WHERE name='oauth:installation'",
+            []
+        ),
+        61
+    );
+    for client in 3..=11 {
+        let count = if client == 11 { 59 } else { 60 };
+        for _ in 0..count {
+            crate::authority::client_bucket(
+                &c,
+                "oauth",
+                &format!("192.0.2.{client}"),
+                60000,
+                60,
+                600,
+            )
+            .unwrap();
+        }
+    }
+    assert_rate_limited(crate::authority::client_bucket(
+        &c,
+        "oauth",
+        "192.0.2.12",
+        60000,
+        60,
+        600,
+    ));
+    assert_eq!(
+        number(
+            &c,
+            "SELECT count FROM buckets WHERE name='oauth:installation'",
+            []
+        ),
+        600
+    );
+    let key = format!(
+        "oauth:client:{}",
+        crate::authority::client_key("192.0.2.12")
+    );
+    assert_eq!(
+        number(&c, "SELECT count(*) FROM buckets WHERE name=?1", [key]),
+        0
+    );
+}

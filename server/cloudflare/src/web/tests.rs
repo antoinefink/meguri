@@ -363,7 +363,7 @@ fn failed_mutation_rolls_back_but_attempt_and_clock_accounting_remains() {
         db.query_row("SELECT count(*) FROM web_attempts", [], |r| r
             .get::<_, i64>(0))
             .unwrap(),
-        2
+        3
     );
     error(authority::clock(&db, NOW - 1000), "storage_unavailable");
 }
@@ -712,5 +712,250 @@ fn closed_status_and_password_attempts_do_not_bypass_admission() {
             NOW
         )
         .is_ok()
+    );
+}
+
+#[test]
+fn clients_share_login_and_claim_budgets_without_blocking_other_clients() {
+    let db = db();
+    let mut login = req("POST", "/api/login");
+    login
+        .headers
+        .insert("meguri-client".into(), "192.0.2.1".into());
+    for n in 0..20 {
+        login.path = if n % 2 == 0 {
+            "/api/login"
+        } else {
+            "/api/invitations/claim"
+        }
+        .into();
+        let body =
+            serde_json::to_vec(&json!({"username":format!("user{n}"),"token":format!("cap{n}")}))
+                .unwrap();
+        admission(&db, &login, &body, NOW).unwrap();
+    }
+    let before: i64 = db
+        .query_row("SELECT count(*) FROM web_attempts", [], |r| r.get(0))
+        .unwrap();
+    error(
+        admission(&db, &login, br#"{"token":"fresh"}"#, NOW),
+        "rate_limited",
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM web_attempts", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        before
+    );
+    login
+        .headers
+        .insert("meguri-client".into(), "192.0.2.2".into());
+    admission(&db, &login, br#"{"token":"fresh"}"#, NOW).unwrap();
+    let raw: i64 = db
+        .query_row(
+            "SELECT count(*) FROM web_attempts WHERE bucket LIKE '%192.0.2.%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(raw, 0);
+}
+
+#[test]
+fn identity_refusal_is_atomic_and_native_and_browser_share_the_name_budget() {
+    let db = db();
+    let key = identity_key("identity", "owner");
+    // Native admission spends its client/ceiling budget before reading; body
+    // execution spends the canonical-name budget without charging those twice.
+    for _ in 0..10 {
+        attempts_for(&db, "192.0.2.1", None, NOW).unwrap();
+        attempt_identity(&db, &key, NOW).unwrap();
+    }
+    let mut login = req("POST", "/api/login");
+    login
+        .headers
+        .insert("meguri-client".into(), "192.0.2.2".into());
+    let before: i64 = db
+        .query_row("SELECT count(*) FROM web_attempts", [], |r| r.get(0))
+        .unwrap();
+    error(
+        admission(&db, &login, br#"{"username":"OWNER"}"#, NOW),
+        "rate_limited",
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM web_attempts", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        before
+    );
+    admission(&db, &login, br#"{"username":"member"}"#, NOW).unwrap();
+}
+
+#[test]
+fn installation_ceiling_and_anonymous_exhaustion_preserve_signed_in_password_changes() {
+    let db = db();
+    for client in 1..=10 {
+        for _ in 0..20 {
+            attempts_for(&db, &format!("192.0.2.{client}"), None, NOW).unwrap();
+        }
+    }
+    error(attempts_for(&db, "192.0.2.11", None, NOW), "rate_limited");
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM web_attempts WHERE bucket='installation'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        200
+    );
+    let mut request = req("POST", "/api/password");
+    request
+        .headers
+        .insert("meguri-client".into(), "192.0.2.1".into());
+    admission(&db, &request, b"{}", NOW).unwrap();
+    let proof = Proof {
+        at: NOW,
+        operation: Operation::Password {
+            original: snapshot(&db, OWNER).unwrap(),
+            actor: authenticate(&db, &request, NOW).unwrap(),
+            password: "replacement-phc".into(),
+        },
+    };
+    assert_eq!(finish(&db, proof, NOW + 1).unwrap().status, 200);
+    assert_eq!(
+        db.query_row("SELECT password FROM accounts WHERE id=?1", [OWNER], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap(),
+        "replacement-phc"
+    );
+    request.headers.remove("cookie");
+    error(admission(&db, &request, b"{}", NOW + 1), "rate_limited");
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM web_attempts WHERE bucket='installation'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        200
+    );
+}
+
+#[test]
+fn malformed_names_never_spend_a_real_names_budget() {
+    let db = db();
+    assert!(crate::credential::username(MALFORMED_NAME).is_err());
+    for _ in 0..10 {
+        admission(&db, &req("POST", "/api/login"), br#"{"username":"?"}"#, NOW).unwrap();
+    }
+    error(
+        admission(&db, &req("POST", "/api/login"), br#"{}"#, NOW),
+        "rate_limited",
+    );
+    admission(
+        &db,
+        &req("POST", "/api/login"),
+        br#"{"username":"invalid"}"#,
+        NOW,
+    )
+    .unwrap();
+}
+
+#[test]
+fn full_capability_pool_does_not_block_passwords_and_expiry_reclaims_it() {
+    let db = db();
+    db.execute("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000) INSERT INTO web_attempts(bucket,at) SELECT 'cap:'||i,?1 FROM n",[NOW]).unwrap();
+    error(
+        attempts_for(&db, "192.0.2.1", Some(&identity_key("cap", "new")), NOW),
+        "rate_limited",
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM web_attempts WHERE bucket='installation'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    admission(
+        &db,
+        &req("POST", "/api/login"),
+        br#"{"username":"owner"}"#,
+        NOW,
+    )
+    .unwrap();
+    attempts_for(
+        &db,
+        "192.0.2.1",
+        Some(&identity_key("cap", "new")),
+        NOW + 300000,
+    )
+    .unwrap();
+}
+
+#[test]
+fn anonymous_oauth_exhaustion_cannot_spend_an_owners_consent_or_revocation_budget() {
+    let db = db();
+    db.execute(
+        "INSERT INTO cf_oauth_config VALUES(1,1,?1)",
+        [[7u8; 32].as_slice()],
+    )
+    .unwrap();
+    let mut request = req("POST", "/api/me/mcp-grants/generated/revoke");
+    let browser = mirror(&db, &mut request, NOW).unwrap();
+    let a = crate::service::account(&db, &browser.id).unwrap();
+    db.execute("INSERT INTO cf_oauth_grants VALUES('generated',?1,1,1,'https://chatgpt.com/oauth/client.json',?2,0,?3,?4,0)",
+        params![OWNER,format!("{SITE}/mcp"),NOW,NOW+600000]).unwrap();
+    for family in ["cf-oauth-preview", "cf-oauth-token", "cf-oauth-begin"] {
+        db.execute(
+            "INSERT INTO buckets VALUES(?1,?2,600)",
+            params![format!("{family}:installation"), NOW / 60000],
+        )
+        .unwrap();
+    }
+    let mut anonymous = req("POST", "/api/mcp/authorization/preview");
+    anonymous.headers.remove("cookie");
+    error(
+        crate::oauth::admission(&db, &anonymous, NOW),
+        "rate_limited",
+    );
+    request.path = "/api/me/mcp-grants".into();
+    request.method = "GET".into();
+    assert!(
+        crate::oauth::admission(&db, &request, NOW)
+            .unwrap()
+            .is_none()
+    );
+    let listed = crate::oauth::handle(&db, &request, b"", Some(&a), NOW, "").unwrap();
+    assert_eq!(listed.status, 200);
+    assert!(
+        String::from_utf8(listed.body)
+            .unwrap()
+            .contains("generated")
+    );
+    request.path = "/api/me/mcp-grants/generated/revoke".into();
+    request.method = "POST".into();
+    assert!(
+        crate::oauth::admission(&db, &request, NOW)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        crate::oauth::handle(&db, &request, b"{}", Some(&a), NOW, "")
+            .unwrap()
+            .status,
+        200
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT revoked FROM cf_oauth_grants WHERE id='generated'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
     );
 }

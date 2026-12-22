@@ -15,6 +15,36 @@ origin. Forwarded host, protocol and IP headers never select authority. Setup
 permanently binds the installation to that origin. Keep its hostname stable.
 No permissive CORS is enabled.
 
+Only Cloudflare's `CF-Connecting-IP` selects the effective client for attempt
+budgets. The edge strictly parses the address, maps IPv4-mapped IPv6 to IPv4,
+and groups other IPv6 addresses by /64. Missing or invalid values share one
+unknown-client bucket. Forwarded IP headers are ignored. Client-supplied
+`meguri-*` and `x-meguri-internal-*` headers are rejected before internal fields
+are added; only a digest of the normalized address is stored in limiter state.
+
+Browser sign-in, setup, invitation/reset claims and native hostKey share
+20 attempts per client in a rolling five minutes and an installation ceiling
+of 200 attempts in five minutes. Canonical usernames and capability digests
+have separate ten-attempt budgets. The client, username, signed-in account and
+capability pools each hold at most 10,000 distinct entries; expired entries are pruned and
+new entries are refused when their pool is full. Native hostKey spends its
+client/installation budget before body reading, then its username budget before
+hashing, without charging the client twice. Signed-in password changes spend
+only ten attempts per account in five minutes. An unauthenticated password
+change spends the client/installation budget.
+
+OAuth authorize-begin and token exchange allow 60 and 120 attempts per client
+per minute respectively, each with a 600-per-minute installation ceiling.
+Anonymous consent preview has 120 per client per minute and a ceiling of 600;
+signed-in consent, grant listing and revocation use an independent account
+budget of 120 per minute. Anonymous exhaustion cannot spend an owner's budget.
+Minute buckets prune expired windows and refuse new keys at 10,000 rows.
+Attempt accounting survives rejected requests and mutation rollback.
+
+Native and service bodies each allow 3,000 requests per minute for one signed-in
+account, and 3,000 in total for anonymous and rejected requests. The two are
+separate, so anonymous traffic never spends an account's allowance.
+
 `GET /health` reports health without setup or account details. While admission
 is open, `GET /api/status` returns the browser envelope shown below. After claim,
 `setup_required` is false. Closed admission returns `503 admission_closed`.
@@ -110,7 +140,11 @@ The host byte ABI carries length-prefixed UTF-8 control fields bounded at
 16 KiB and raw file bodies. Protocol bodies never pass through JavaScript JSON.
 Signed i64 values remain exact. Bounded offsets and lengths use JS Number.
 Wasm i64/u64 values use BigInt. Binding version is 2. Service opcodes
-10–21 and private operator opcodes 40–42 are internal only.
+10–22 and private operator opcodes 40–42 are internal only. Native admission
+opcode 1 accepts the original two fields or an optional third effective-client
+field; omitted clients share the unknown bucket. Service descriptors carry the
+optional internal `meguri-client` value in the existing header map. Older stored
+stages and limiter tables remain readable; these limits require no schema change.
 
 The synchronous host transaction spans metadata, VFS blocks, publications and
 retirements. No await separates Rust's final publication decision from host
@@ -128,9 +162,10 @@ storage I/O and a fresh clock, then rechecks authority and expiry.
 | Resource | Ceiling |
 | --- | --- |
 | Collection file | 64 MiB |
-| Native compressed body or media archive | 32 MiB |
+| Native compressed body or media archive (general routes) | 32 MiB |
+| Small native request, compressed and decoded | 16 KiB each |
 | Individual native or MCP attachment | 8 MiB |
-| Native decoded JSON | 2 MiB |
+| Native decoded JSON (general routes) | 2 MiB |
 | General browser JSON | 16 KiB |
 | Browse body | 256 KiB |
 | MCP JSON | 1 MiB |
@@ -140,8 +175,20 @@ storage I/O and a fresh clock, then rechecks authority and expiry.
 | Dirty overlay | 16 MiB |
 | Retained native round | One, with a 120-second lease |
 | Staged request | 120-second lease, 60-second no-progress timeout |
-| Service requests, media uploads, collection exports | 12, 4, 2 concurrent respectively |
+| Small native and service request bodies, including MCP JSON | Ten seconds total; expiry is 400 invalid_request |
+| Native requests | Four in flight, at most two unauthenticated hostKey bodies |
+| Durable request stages | Eight native, twelve service, twenty total; at most two anonymous native and six anonymous service stages |
+| Service requests, media uploads, collection exports | 12 (at most six anonymous bodies), 4, 2 concurrent respectively |
 | Collection export | Five minutes total, 60 seconds without progress |
+
+The small native routes are `/sync/hostKey`, `/sync/meta`, `/sync/download`,
+`/sync/start`, `/sync/chunk`, `/sync/sanityCheck2`, `/sync/finish` and
+`/sync/abort`. Both host and Rust enforce their 16 KiB limits. Their zstd window
+bound remains log 23, within the Worker's existing memory bound. `/sync/applyGraves`,
+`/sync/applyChanges`, `/sync/applyChunk`, `/sync/upload`, `/msync/*` transfers and
+`/api/mcp/media-upload` retain progress-only body timing without a total deadline.
+Other service bodies, including 1 MiB `/mcp` and browse requests, have a ten-second
+total deadline. All bodies stop at the first byte above their applicable limit.
 
 Media, safety points and temporary copies reduce effective collection capacity.
 Operations below these ceilings can still be refused for insufficient headroom

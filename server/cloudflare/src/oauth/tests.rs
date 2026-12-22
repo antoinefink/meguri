@@ -781,3 +781,48 @@ fn legacy_pending_and_code_encoding_omits_management() {
     manage.manage = true;
     assert_eq!(serde_json::to_value(manage).unwrap()["manage"], true);
 }
+
+#[test]
+fn token_admission_is_per_client_and_failed_attempts_do_not_refund_the_budget() {
+    let c = setup();
+    let mut req = web::Request::new(
+        "POST".into(),
+        "/oauth/token".into(),
+        String::new(),
+        ORIGIN.into(),
+        BTreeMap::from([("meguri-client".into(), "192.0.2.1".into())]),
+    );
+    for _ in 0..120 {
+        assert!(super::admission(&c, &req, 1000).unwrap().is_none());
+        // Bad form/exchange work happens after admission. Its own savepoint
+        // cannot roll back the committed accounting that precedes it.
+        c.execute_batch(
+            "SAVEPOINT rejected_exchange; ROLLBACK TO rejected_exchange; RELEASE rejected_exchange",
+        )
+        .unwrap();
+    }
+    let refused = super::admission(&c, &req, 1000).unwrap().unwrap();
+    assert_eq!(refused.status, 429);
+    assert_eq!(refused.headers["retry-after"], "60");
+    req.headers
+        .insert("meguri-client".into(), "192.0.2.2".into());
+    assert!(super::admission(&c, &req, 1000).unwrap().is_none());
+    assert_eq!(
+        c.query_row(
+            "SELECT count FROM buckets WHERE name='cf-oauth-token:installation'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        121
+    );
+    req.path = "/oauth/authorize".into();
+    req.method = "GET".into();
+    for _ in 0..60 {
+        assert!(super::admission(&c, &req, 1000).unwrap().is_none());
+    }
+    assert!(super::admission(&c, &req, 1000).unwrap().is_some());
+    req.headers
+        .insert("meguri-client".into(), "192.0.2.3".into());
+    assert!(super::admission(&c, &req, 1000).unwrap().is_none());
+}

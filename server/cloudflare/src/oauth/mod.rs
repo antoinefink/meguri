@@ -253,7 +253,11 @@ fn oauth_error(e: Error) -> Result<web::Response> {
         "storage_unavailable" | "admission_closed" => (503, "temporarily_unavailable"),
         _ => (500, "server_error"),
     };
-    response(status, json!({"error":code}))
+    let mut r = response(status, json!({"error":code}))?;
+    if status == 429 {
+        r.headers.insert("retry-after".into(), "60".into());
+    }
+    Ok(r)
 }
 fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
     if body.len() > 16 * 1024 {
@@ -310,6 +314,37 @@ pub(crate) fn disabled_grants(
     }
     Ok(None)
 }
+/// Durable accounting precedes the service mutation savepoint, so malformed
+/// requests and denied exchanges cannot refund anonymous budgets.
+pub(crate) fn admission(
+    c: &Connection,
+    req: &web::Request,
+    now: i64,
+) -> Result<Option<web::Response>> {
+    if !enabled(c)? {
+        return Ok(None);
+    }
+    if req.path == "/oauth/token" && req.method == "POST" {
+        if let Err(e) = authority::client_bucket(c, "cf-oauth-token", req.client(), now, 120, 600) {
+            return Ok(Some(oauth_error(e)?));
+        }
+    } else if req.path == "/oauth/authorize" && req.method == "GET" {
+        if authority::client_bucket(c, "cf-oauth-begin", req.client(), now, 60, 600).is_err() {
+            return Ok(Some(consent::unavailable(req)?));
+        }
+    } else if req.path == "/api/mcp/authorization/preview" && req.method == "POST" {
+        authority::client_bucket(c, "cf-oauth-preview", req.client(), now, 120, 600)?;
+    } else if req.path.starts_with("/api/me/mcp-grants")
+        || matches!(
+            req.path.as_str(),
+            "/api/mcp/authorization/read" | "/api/mcp/authorization/decide"
+        )
+    {
+        let a = web::authenticate(c, req, now)?;
+        authority::bucket(c, &format!("cf-oauth-owner:{}", a.id), now, 120)?;
+    }
+    Ok(None)
+}
 pub(crate) enum BodyAdmission {
     Ready(Option<authority::Authority>),
     Denied(web::Response),
@@ -329,10 +364,7 @@ pub(crate) fn admit_body(c: &Connection, req: &web::Request, now: i64) -> Result
     if req.path == "/mcp" {
         transport::admit_body(c, req, now)
     } else {
-        Ok(match transfers::admit_body(c, req, now)? {
-            Some(r) => BodyAdmission::Denied(r),
-            None => BodyAdmission::Ready(None),
-        })
+        transfers::admit_body(c, req, now)
     }
 }
 
@@ -417,7 +449,6 @@ pub(crate) fn handle(
                 return Err(Error::new("invalid_request"));
             }
             tokens::content_type(req)?;
-            authority::bucket(c, "cf-oauth-token", now, 120)?;
             tokens::exchange(c, &req.origin, form(body)?, now)
         })();
         return match result {

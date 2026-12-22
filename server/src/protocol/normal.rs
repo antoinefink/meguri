@@ -18,9 +18,13 @@ pub(super) async fn handle(service:Arc<Service>,authority:NativeAuthority,key:St
     if key.is_empty() {return Err(Error::new("invalid_request"));}
     // Decompress before acquiring the account barrier. Decode/merge errors are
     // then retired only if the request owns the currently live round.
-    let bytes=super::framing::receive(service.clone(),body,move |reader,limit| {
-        let mut bytes=Vec::new();super::framing::decode(reader,&mut bytes,limit)?;Ok(bytes)
-    }).await;
+    let bytes=if matches!(method.as_str(),"start"|"chunk"|"sanityCheck2"|"finish"|"abort") {
+        super::framing::receive_small(service.clone(),body).await
+    } else {
+        super::framing::receive(service.clone(),body,move |reader,limit| {
+            let mut bytes=Vec::new();super::framing::decode(reader,&mut bytes,limit)?;Ok(bytes)
+        }).await
+    };
     let gate=service.publication_barrier(&authority).await?;
     let slot=service.normal_sessions.slot(authority.account_id(),gate.clone())?;
     let owner=service.metadata.owner();

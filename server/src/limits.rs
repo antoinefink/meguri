@@ -2,7 +2,7 @@
 use crate::{Error, Result, crypto};
 use std::{
     collections::{HashMap, VecDeque},
-    net::IpAddr,
+    net::{IpAddr, Ipv6Addr},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -96,18 +96,53 @@ enum Key {
     UploadIp(IpAddr),
     Name([u8; 32]),
     Capability([u8; 32]),
+    Account([u8; 32]),
+}
+impl Key {
+    fn pool(&self) -> usize {
+        match self {
+            Self::Ip(_) => 0,
+            Self::Name(_) => 1,
+            Self::Capability(_) => 2,
+            Self::UploadIp(_) => 3,
+            // Never shared with keys an anonymous request can create.
+            Self::Account(_) => 4,
+        }
+    }
+}
+fn client_key(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+            Some(ip) => IpAddr::V4(ip),
+            None => {
+                let mut octets = ip.octets();
+                octets[8..].fill(0);
+                IpAddr::V6(Ipv6Addr::from(octets))
+            }
+        },
+        ip => ip,
+    }
 }
 pub struct Attempts {
-    entries: Mutex<HashMap<Key, VecDeque<Instant>>>,
+    entries: Mutex<[HashMap<Key, VecDeque<Instant>>; 5]>,
 }
 impl Default for Attempts {
     fn default() -> Self {
         Self {
-            entries: Mutex::new(HashMap::new()),
+            entries: Mutex::new(std::array::from_fn(|_| HashMap::new())),
         }
     }
 }
 impl Attempts {
+    pub(crate) fn client(&self, ip: IpAddr) -> Result<()> {
+        self.charge_keys([(Key::Ip(client_key(ip)), 20)], Instant::now())
+    }
+    pub(crate) fn username_only(&self, name: &str) -> Result<()> {
+        self.charge_keys([(Key::Name(crypto::digest(name.as_bytes())), 10)], Instant::now())
+    }
+    pub(crate) fn account(&self, id: &str) -> Result<()> {
+        self.charge_keys([(Key::Account(crypto::digest(id.as_bytes())), 10)], Instant::now())
+    }
     pub fn username(&self, ip: IpAddr, name: &str) -> Result<()> {
         self.charge(
             ip,
@@ -129,35 +164,34 @@ impl Attempts {
             return self.capability(ip, value);
         }
         self.charge_keys(
-            [(Key::UploadIp(ip), 4096), (Key::Capability(crypto::digest(value.as_bytes())), 10)],
+            [(Key::UploadIp(client_key(ip)), 4096), (Key::Capability(crypto::digest(value.as_bytes())), 10)],
             Instant::now(),
         )
     }
     fn charge(&self, ip: IpAddr, other: Key, now: Instant) -> Result<()> {
-        self.charge_keys([(Key::Ip(ip), 20), (other, 10)], now)
+        self.charge_keys([(Key::Ip(client_key(ip)), 20), (other, 10)], now)
     }
-    fn charge_keys(&self, keys: [(Key, usize); 2], now: Instant) -> Result<()> {
+    fn charge_keys<const N: usize>(&self, keys: [(Key, usize); N], now: Instant) -> Result<()> {
         const WINDOW: Duration = Duration::from_secs(300);
         let mut entries = self.entries.lock().map_err(|_| Error::limited(300))?;
-        entries.retain(|_, attempts| {
-            while attempts
-                .front()
-                .is_some_and(|t| now.duration_since(*t) >= WINDOW)
-            {
-                attempts.pop_front();
+        for pool in entries.iter_mut() {
+            pool.retain(|_, attempts| {
+                while attempts.front().is_some_and(|t| now.duration_since(*t) >= WINDOW) {
+                    attempts.pop_front();
+                }
+                !attempts.is_empty()
+            });
+        }
+        // Preflight every affected pool and counter before inserting or charging.
+        for (index, pool) in entries.iter().enumerate() {
+            let needed = keys.iter().filter(|(k, _)| k.pool() == index && !pool.contains_key(k)).count();
+            if pool.len() + needed > 10_000 {
+                return Err(Error::limited(300));
             }
-            !attempts.is_empty()
-        });
-        let needed = keys
-            .iter()
-            .filter(|(k, _)| !entries.contains_key(k))
-            .count();
-        if entries.len() + needed > 10_000 {
-            return Err(Error::limited(300));
         }
         let mut retry = 0;
         for (key, max) in &keys {
-            if let Some(values) = entries.get(key) {
+            if let Some(values) = entries[key.pool()].get(key) {
                 if values.len() >= *max {
                     retry = retry.max(300 - now.duration_since(values[0]).as_secs());
                 }
@@ -167,7 +201,7 @@ impl Attempts {
             return Err(Error::limited(retry));
         }
         for (key, _) in keys {
-            entries.entry(key).or_default().push_back(now);
+            entries[key.pool()].entry(key).or_default().push_back(now);
         }
         Ok(())
     }
@@ -270,31 +304,97 @@ mod tests {
             a.charge_keys(keys(n), now).unwrap();
         }
         assert_eq!(a.charge_keys(keys(4096), now).unwrap_err().retry_after, Some(300));
-        assert_eq!(a.entries.lock().unwrap().len(), 4097);
+        assert_eq!(a.entries.lock().unwrap().iter().map(HashMap::len).sum::<usize>(), 4097);
         assert_eq!(a.charge_keys(keys(4096), now + Duration::from_secs(299)).unwrap_err().retry_after, Some(1));
         a.charge_keys(keys(4096), now + Duration::from_secs(300)).unwrap();
-        assert_eq!(a.entries.lock().unwrap().len(), 2);
+        assert_eq!(a.entries.lock().unwrap().iter().map(HashMap::len).sum::<usize>(), 2);
     }
     #[test]
-    fn distinct_buckets_fail_closed() {
+    fn client_addresses_are_normalised() {
+        assert_eq!(client_key("::ffff:192.0.2.1".parse().unwrap()), "192.0.2.1".parse::<IpAddr>().unwrap());
+        assert_eq!(client_key("2001:db8:1:2:3:4:5:6".parse().unwrap()), "2001:db8:1:2::".parse::<IpAddr>().unwrap());
+        let a = Attempts::default();
+        for _ in 0..10 { a.username("192.0.2.1".parse().unwrap(), "first").unwrap(); }
+        for _ in 0..10 { a.capability("::ffff:192.0.2.1".parse().unwrap(), "second").unwrap(); }
+        assert_eq!(a.client("192.0.2.1".parse().unwrap()).unwrap_err().code, "rate_limited");
+        for _ in 0..20 { a.client("2001:db8:1:2::1".parse().unwrap()).unwrap(); }
+        assert_eq!(a.client("2001:db8:1:2::ffff".parse().unwrap()).unwrap_err().code, "rate_limited");
+        a.client("2001:db8:1:3::1".parse().unwrap()).unwrap();
+    }
+    #[test]
+    fn pools_are_independent_and_refusals_never_partially_charge() {
         let a = Attempts::default();
         let now = Instant::now();
-        for n in 0..5000_u32 {
-            a.charge(
-                IpAddr::V4(n.into()),
-                Key::Name(crypto::digest(&n.to_le_bytes())),
-                now,
-            )
-            .unwrap();
+        {
+            let mut entries = a.entries.lock().unwrap();
+            for n in 0..10_000_u32 {
+                entries[2].insert(Key::Capability(crypto::digest(&n.to_le_bytes())), VecDeque::from([now]));
+            }
         }
-        assert_eq!(a.entries.lock().unwrap().len(), 10_000);
-        assert!(
-            a.charge("192.0.2.1".parse().unwrap(), Key::Capability([0; 32]), now)
-                .is_err()
-        );
-        assert_eq!(a.entries.lock().unwrap().len(), 10_000);
-        assert!(a.media_upload("192.0.2.1".parse().unwrap(), "pending", true).is_err());
-        assert_eq!(a.entries.lock().unwrap().len(), 10_000);
+        let ip = "192.0.2.1".parse().unwrap();
+        a.username(ip, "generated-login").unwrap();
+        a.media_upload(ip, "0", true).unwrap_err(); // Capability pool is full.
+        {
+            let entries = a.entries.lock().unwrap();
+            assert_eq!(entries[0][&Key::Ip(ip)].len(), 1);
+            assert_eq!(entries[1].len(), 1);
+            assert_eq!(entries[2].len(), 10_000);
+            assert!(entries[3].is_empty());
+        }
+        // A refused capability cannot spend an already established client key.
+        assert_eq!(a.capability(ip, "new-capability").unwrap_err().retry_after, Some(300));
+        assert_eq!(a.entries.lock().unwrap()[0][&Key::Ip(ip)].len(), 1);
+        // Exhausted client counters cannot create or charge username entries.
+        for n in 1..20 { a.username(ip, &format!("generated-{n}")).unwrap(); }
+        assert_eq!(a.username(ip, "new-name").unwrap_err().code, "rate_limited");
+        assert_eq!(a.entries.lock().unwrap()[1].len(), 20);
+        let other_ip = "192.0.2.2".parse().unwrap();
+        for _ in 1..10 { a.username(other_ip, "generated-login").unwrap(); }
+        let fresh_ip = "192.0.2.3".parse().unwrap();
+        assert_eq!(a.username(fresh_ip, "generated-login").unwrap_err().code, "rate_limited");
+        assert!(!a.entries.lock().unwrap()[0].contains_key(&Key::Ip(fresh_ip)));
+        // Filling either remaining identity pool cannot borrow the other's slots.
+        let mut entries = a.entries.lock().unwrap();
+        for n in 0..10_000_u32 {
+            entries[3].insert(Key::UploadIp(IpAddr::V4(n.into())), VecDeque::from([now]));
+        }
+        drop(entries);
+        a.username(other_ip, "another-login").unwrap();
+    }
+    #[test]
+    fn each_pool_caps_new_entries_without_partial_charges() {
+        let now = Instant::now();
+        let key = |pool, n: u32| {
+            let mut digest = [0; 32];
+            digest[..4].copy_from_slice(&n.to_le_bytes());
+            match pool {
+                0 => Key::Ip(IpAddr::V4(n.into())),
+                1 => Key::Name(digest),
+                2 => Key::Capability(digest),
+                3 => Key::UploadIp(IpAddr::V4(n.into())),
+                4 => Key::Account(digest),
+                _ => unreachable!(),
+            }
+        };
+        for pool in 0..5 {
+            let a = Attempts::default();
+            {
+                let mut entries = a.entries.lock().unwrap();
+                for n in 0..10_000 {entries[pool].insert(key(pool,n),VecDeque::from([now]));}
+            }
+            // Existing entries still admit attempts in a full pool.
+            a.charge_keys([(key(pool,0),10)],now).unwrap();
+            let before = a.entries.lock().unwrap().clone();
+            assert_eq!(a.charge_keys([(key((pool+1)%5,20_000),10),(key(pool,20_000),10)],now).unwrap_err().retry_after,Some(300));
+            assert!(*a.entries.lock().unwrap() == before);
+        }
+        let a = Attempts::default();
+        for _ in 0..10 {
+            a.username_only("generated-account").unwrap();
+            a.account("generated-account").unwrap();
+        }
+        assert_eq!(a.username_only("generated-account").unwrap_err().code,"rate_limited");
+        assert_eq!(a.account("generated-account").unwrap_err().code,"rate_limited");
     }
     #[tokio::test]
     async fn hash_queue_is_bounded_before_spawn() {

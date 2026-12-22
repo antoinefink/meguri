@@ -38,6 +38,8 @@ pub mod media;
 pub mod media_disk_full;
 #[path = "media_recovery.rs"]
 pub mod media_recovery;
+#[path = "native_limits.rs"]
+pub mod native_limits;
 #[path = "normal.rs"]
 pub mod normal;
 #[path = "perf_server.rs"]

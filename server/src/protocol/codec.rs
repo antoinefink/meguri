@@ -35,6 +35,12 @@ pub fn decode<R: Read, W: Write>(reader: R, sink: &mut W, limit: u64) -> Result<
     decode_with_window(reader, sink, limit, 27)
 }
 
+/// Small payloads still need to accept streaming frames with unknown content
+/// size: legitimate client compression levels can declare windows up to 8 MiB.
+pub(crate) fn decode_small<R: Read, W: Write>(reader:R, sink:&mut W, limit:u64)->Result<()> {
+    decode_with_window(reader, sink, limit, 23)
+}
+
 /// Hosts with a smaller memory budget select a bounded zstd window.
 pub fn decode_with_window<R: Read, W: Write>(reader:R, sink:&mut W, limit:u64, window:u32)->Result<()> {
     let mut decoder = zstd::stream::read::Decoder::new(reader).map_err(|_| Error::new("invalid_request"))?;
