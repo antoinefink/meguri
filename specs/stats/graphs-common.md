@@ -213,7 +213,7 @@ A refresh is one computation of the screen for a scope and history: opening Stat
 
 While a collection is open, the core can hold column copies of the review log and of the cards (R1289):
 
-- Review log, sorted by `id`: `id`, the card's slot in the card columns (or none for a deleted card's row), `ease`, `ivl`, `lastIvl`, `factor`, `time`, `type`, each as G4 reads it. Unreadable rows are listed apart with their `id`, `cid` and column, so G4's error is raised exactly when a request selects one.
+- Review log, sorted by `id`: `id`, the card's slot in the card columns (or, for a deleted card's row, which deleted card it was, so its rows stay together; changed 2026-12-22 (day details) for `stats/activity-heatmap` AH10: it said none), `ease`, `ivl`, `lastIvl`, `factor`, `time`, `type`, each as G4 reads it. Unreadable rows are listed apart with their `id`, `cid` and column, so G4's error is raised exactly when a request selects one.
 - Cards: `id`, `nid`, `did`, `odid`, `type`, `queue`, `due`, `odue`, `ivl`, stability, difficulty, `decay` and `lrt` (each of the last four absent when the card data has none), and any other card column a graph spec reads. Unreadable card rows are listed apart in the same way.
 - Each column uses the narrowest width that holds every stored value without loss.
 - `lrt` is the card data's value only. A card without one gets its last review instant from the retrievability rule of `stats/graphs-cards` (U101), which reads the card's own columns, as Anki's graph data does. The review log is not read for it. Decided 2026-10-27; it replaces the plan's fill from the card's newest review-log row, which Anki's graph data does not do.
