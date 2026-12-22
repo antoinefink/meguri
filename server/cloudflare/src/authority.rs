@@ -119,8 +119,47 @@ pub(crate) fn serving(db: &Connection) -> Result<()> {
     }
     Ok(())
 }
+/// Only digests of the edge's effective address enter durable limiter keys.
+/// Old descriptors and old opcode-1 callers share the unknown-client bucket.
+pub(crate) fn client_key(peer: &str) -> String {
+    use sha2::{Digest, Sha256};
+    use std::net::IpAddr;
+    let address = peer
+        .strip_suffix("/64")
+        .unwrap_or(peer)
+        .parse::<IpAddr>()
+        .ok();
+    let canonical = match address {
+        Some(IpAddr::V4(ip)) if !peer.ends_with("/64") => ip.to_string(),
+        Some(IpAddr::V6(ip)) => match ip.to_ipv4_mapped() {
+            Some(ip) => ip.to_string(),
+            None => {
+                let mut octets = ip.octets();
+                octets[8..].fill(0);
+                format!("{}/64", std::net::Ipv6Addr::from(octets))
+            }
+        },
+        _ => "unknown".into(),
+    };
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(canonical.as_bytes()))
+}
+/// Native and service stages have independent budgets and a shared hard bound.
+pub(crate) fn stage_room(db: &Connection, native: bool, anonymous: bool) -> Result<()> {
+    let (total, own, unauthenticated): (i64, i64, i64) = db.query_row(
+        "SELECT count(*),coalesce(sum((route GLOB '/sync/*' OR route GLOB '/msync/*')=?1),0),coalesce(sum(((route GLOB '/sync/*' OR route GLOB '/msync/*')=?1) AND account IS NULL),0) FROM stages",
+        [native], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+    if total >= 20
+        || own >= (if native { 8 } else { 12 })
+        || anonymous && unauthenticated >= (if native { 2 } else { 6 })
+    {
+        return Err(Error::new("rate_limited"));
+    }
+    Ok(())
+}
 pub(crate) fn bucket(db: &Connection, key: &str, now: i64, max: i64) -> Result<()> {
     let start = now / 60_000;
+    db.execute("DELETE FROM buckets WHERE window<?1", [start])?;
     let prior: Option<(i64, i64)> = db
         .query_row(
             "SELECT window,count FROM buckets WHERE name=?1",
@@ -128,6 +167,12 @@ pub(crate) fn bucket(db: &Connection, key: &str, now: i64, max: i64) -> Result<(
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
+    if prior.is_none() {
+        let rows: i64 = db.query_row("SELECT count(*) FROM buckets", [], |r| r.get(0))?;
+        if rows >= 10_000 {
+            return Err(Error::new("rate_limited"));
+        }
+    }
     let count = match prior {
         Some((window, count)) if window >= start => {
             count.checked_add(1).ok_or(Error::new("rate_limited"))?
@@ -139,6 +184,44 @@ pub(crate) fn bucket(db: &Connection, key: &str, now: i64, max: i64) -> Result<(
     }
     db.execute("INSERT INTO buckets VALUES(?1,?2,?3) ON CONFLICT(name) DO UPDATE SET window=excluded.window,count=excluded.count",params![key,start,count])?;
     Ok(())
+}
+/// Bounds request rate. Each signed-in account has its own allowance, so
+/// anonymous or rejected requests cannot exhaust it.
+pub(crate) fn request_bucket(
+    db: &Connection,
+    family: &str,
+    account: Option<&Authority>,
+    now: i64,
+) -> Result<()> {
+    match account {
+        Some(a) => bucket(db, &format!("{family}:account:{}", a.id), now, 3000),
+        None => bucket(db, family, now, 3000),
+    }
+}
+/// Check the pair atomically, so a refused client never spends the ceiling.
+pub(crate) fn client_bucket(
+    db: &Connection,
+    family: &str,
+    peer: &str,
+    now: i64,
+    max: i64,
+    ceiling: i64,
+) -> Result<()> {
+    db.execute_batch("SAVEPOINT client_budget")?;
+    let result = (|| {
+        bucket(
+            db,
+            &format!("{family}:client:{}", client_key(peer)),
+            now,
+            max,
+        )?;
+        bucket(db, &format!("{family}:installation"), now, ceiling)
+    })();
+    if result.is_err() {
+        db.execute_batch("ROLLBACK TO client_budget")?;
+    }
+    db.execute_batch("RELEASE client_budget")?;
+    result
 }
 pub(crate) fn authenticate(db: &Connection, key: &str, _now: i64) -> Result<Authority> {
     let digest = credential::bearer(key).map_err(|_| Error::new("authentication_failed"))?;

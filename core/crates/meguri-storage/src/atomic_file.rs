@@ -50,15 +50,28 @@ impl AtomicFile {
         self.temp.as_file_mut()
     }
     pub fn publish(self, verify: impl FnOnce(&Path) -> Result<(), StorageError>) -> Result<(), StorageError> {
-        self.finish(verify, true)
+        self.finish(verify, true, || ())
     }
 
     /// Backups and other unique outputs must never overwrite a collision.
     pub fn publish_new(self, verify: impl FnOnce(&Path) -> Result<(), StorageError>) -> Result<(), StorageError> {
-        self.finish(verify, false)
+        self.finish(verify, false, || ())
+    }
+    /// `publish_new`, with `renamed` called between the rename and the directory sync.
+    pub(crate) fn publish_new_then(
+        self,
+        verify: impl FnOnce(&Path) -> Result<(), StorageError>,
+        renamed: impl FnOnce(),
+    ) -> Result<(), StorageError> {
+        self.finish(verify, false, renamed)
     }
 
-    fn finish(self, verify: impl FnOnce(&Path) -> Result<(), StorageError>, replace: bool) -> Result<(), StorageError> {
+    fn finish(
+        self,
+        verify: impl FnOnce(&Path) -> Result<(), StorageError>,
+        replace: bool,
+        renamed: impl FnOnce(),
+    ) -> Result<(), StorageError> {
         meguri_model::faultpoint!("storage.atomic.after_write")?;
         full_sync(self.temp.as_file())?;
         meguri_model::faultpoint!("storage.atomic.after_sync")?;
@@ -83,6 +96,7 @@ impl AtomicFile {
                 StorageError::from(e.error)
             }
         })?;
+        renamed();
         meguri_model::faultpoint!("storage.atomic.after_rename")?;
         sync_directory(parent(&self.destination))
     }
@@ -94,13 +108,18 @@ pub(crate) fn parent(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 pub fn full_sync(file: &File) -> Result<(), StorageError> {
+    #[cfg(not(target_vendor = "apple"))]
     file.sync_all()?;
+    // One flush, asked for directly so that a refused full flush stays an error.
     #[cfg(target_vendor = "apple")]
     {
         use std::os::fd::AsRawFd;
         // SAFETY: a live file descriptor; fcntl retains no pointer.
-        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_FULLFSYNC) } == -1 {
-            return Err(std::io::Error::last_os_error().into());
+        while unsafe { libc::fcntl(file.as_raw_fd(), libc::F_FULLFSYNC) } == -1 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() != std::io::ErrorKind::Interrupted {
+                return Err(error.into());
+            }
         }
     }
     Ok(())
@@ -111,12 +130,17 @@ pub fn sync_directory(path: &Path) -> Result<(), StorageError> {
 
 /// Move an already synchronized file without replacing another directory entry.
 pub fn move_new(source: &Path, destination: &Path) -> Result<(), StorageError> {
+    move_new_then(source, destination, || ())
+}
+/// `move_new`, with `renamed` called between the rename and the directory syncs.
+pub(crate) fn move_new_then(source: &Path, destination: &Path, renamed: impl FnOnce()) -> Result<(), StorageError> {
     move_new_relative(
         libc::AT_FDCWD,
         source.as_os_str(),
         libc::AT_FDCWD,
         destination.as_os_str(),
     )?;
+    renamed();
     sync_directory(parent(destination))?;
     if parent(source) != parent(destination) {
         sync_directory(parent(source))?;

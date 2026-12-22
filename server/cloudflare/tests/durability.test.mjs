@@ -53,11 +53,13 @@ const start='{"minUsn":0,"lnewer":true,"graves":null}';
 const tags='{"changes":{"models":[],"decks":[[],[]],"tags":["uncommitted"]}}';
 async function delayed(env,path,value='{}') {
   const installation=await env.s.control();await installation.watchBodies(1);
-  // An ignored JSON field keeps the compressed request larger than one block.
-  // Wait for that block's durable write, proving admission before replacement.
-  const padding=createHash('shake256',{outputLength:131072}).update('Meguri synthetic delayed body').digest('hex');
-  const payload=compress(JSON.stringify({...JSON.parse(value),padding})),block=65536;
-  assert.ok(payload.length>block);
+  // An ignored JSON field keeps the body in two parts. The harness observes the
+  // first part's read, which follows admission, before the round is replaced.
+  // Small routes stay below their 16 KiB limits; others also fill one block.
+  const small=['start','chunk','sanityCheck2','finish','abort'].some(m=>path===`/sync/${m}`);
+  const padding=createHash('shake256',{outputLength:small?4096:131072}).update('Meguri synthetic delayed body').digest('hex');
+  const json=JSON.stringify({...JSON.parse(value),padding}),payload=compress(json),block=small?1024:65536;
+  assert.ok(payload.length>block);if(small)assert.ok(json.length<=16384&&payload.length<=16384);
   let feed;const body=new ReadableStream({start(c){feed=c;c.enqueue(payload.subarray(0,block));}});
   const pending=env.s.fetch(path,{method:'POST',headers:{'anki-sync':env.a.header()},body,duplex:'half'});
   await installation.bodiesObserved();

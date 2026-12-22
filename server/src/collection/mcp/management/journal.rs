@@ -85,6 +85,10 @@ impl Operation {
     }
 }
 pub(crate) struct Journal {c:Connection}
+const MAX_PLANS:i64=1024;
+const MAX_ACCOUNT_PLANS:i64=768;
+const MAX_PLAN_BYTES:i64=64*1024*1024;
+const MAX_ACCOUNT_PLAN_BYTES:i64=48*1024*1024;
 const MAX_OPERATIONS:i64=1024;
 const MAX_ACCOUNT_OPERATIONS:i64=768;
 const MAX_OPERATION_BYTES:i64=64*1024*1024;
@@ -155,9 +159,14 @@ impl Journal {
     pub(super) fn test_connection(&self)->&Connection {&self.c}
     pub fn insert_plan(&self,plan:&Plan)->Result<String> {
         let tx=self.c.unchecked_transaction().map_err(sql_error)?;
-        let (count,grant_count,bytes):(i64,i64,i64)=tx.query_row("SELECT count(*),coalesce(sum(account=?1 AND grant_id=?2),0),coalesce(sum(octet_length(body)+coalesce(length(backup),0)),0) FROM mcp_plans",params![plan.binding.context.account,plan.binding.grant],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(sql_error)?;
+        // Account quotas span grants and publications, including backup bytes.
+        let (count,grant_count,account_count,bytes,account_bytes):(i64,i64,i64,i64,i64)=tx.query_row(
+            "SELECT count(*),coalesce(sum(account=?1 AND grant_id=?2),0),coalesce(sum(account=?1),0),coalesce(sum(octet_length(body)+coalesce(length(backup),0)),0),coalesce(sum(CASE WHEN account=?1 THEN octet_length(body)+coalesce(length(backup),0) ELSE 0 END),0) FROM mcp_plans",
+            params![plan.binding.context.account,plan.binding.grant],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).map_err(sql_error)?;
         let body=serde_json::to_string(plan).map_err(|_|unsupported())?;
-        if count>=1024 || grant_count>=256 || bytes+body.len() as i64>64*1024*1024 {return Err(busy());}
+        let added=body.len() as i64;
+        if count>=MAX_PLANS || grant_count>=256 || account_count>=MAX_ACCOUNT_PLANS
+            || bytes+added>MAX_PLAN_BYTES || account_bytes+added>MAX_ACCOUNT_PLAN_BYTES {return Err(busy());}
         let id=crypto::random_token()?;
         tx.execute("INSERT INTO mcp_plans VALUES(?1,?2,?3,?4,?5,?6,?7)",params![id,plan.binding.context.account,plan.binding.grant,plan.binding.context.publication,plan.expires,body,rusqlite::types::Null]).map_err(sql_error)?;
         tx.commit().map_err(sql_error)?;Ok(id)

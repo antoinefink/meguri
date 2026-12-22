@@ -39,6 +39,20 @@ pub(crate) const MEDIA: &[&str] = &[
     "downloadFiles",
     "mediaSanity",
 ];
+fn small(method: &str, media: bool) -> bool {
+    !media
+        && matches!(
+            method,
+            "hostKey"
+                | "meta"
+                | "download"
+                | "start"
+                | "chunk"
+                | "sanityCheck2"
+                | "finish"
+                | "abort"
+        )
+}
 fn route(path: &str) -> Result<(&str, bool)> {
     if let Some(method) = path.strip_prefix("/sync/").filter(|p| SYNC.contains(p)) {
         Ok((method, false))
@@ -133,6 +147,9 @@ pub(crate) struct Engine {
 }
 impl Engine {
     pub(crate) fn admit(&mut self, path: &str, raw: &str) -> Result<Output> {
+        self.admit_client(path, raw, "unknown")
+    }
+    pub(crate) fn admit_client(&mut self, path: &str, raw: &str, client: &str) -> Result<Output> {
         let c = authority::open()?;
         c.execute_batch("BEGIN IMMEDIATE")?;
         let now = authority::clock(&c, files::now())?;
@@ -141,27 +158,27 @@ impl Engine {
             authority::sweep(&c, now)?;
             let (method, _) = route(path)?;
             let h = header(path, raw)?;
-            authority::bucket(&c, "native", now, 3000)?;
-            if method == "hostKey" {
-                authority::bucket(&c, "password", now, 6)?;
-            }
             let a = if method == "hostKey" {
-                None
+                Ok(None)
             } else {
-                Some(authority::authenticate(
-                    &c,
-                    &h.as_ref().ok_or_else(invalid)?.k,
-                    now,
-                )?)
+                h.as_ref()
+                    .ok_or_else(invalid)
+                    .and_then(|h| authority::authenticate(&c, &h.k, now))
+                    .map(Some)
             };
+            // Rejected keys share the anonymous allowance, never an account's.
+            authority::request_bucket(&c, "native", a.as_ref().ok().and_then(Option::as_ref), now)?;
+            let a = a?;
             self.identity = a.as_ref().map(|a| a.id.clone()).unwrap_or_default();
-            let count: i64 = c.query_row("SELECT count(*) FROM stages", [], |r| r.get(0))?;
-            if count >= 8 {
-                return Err(Error::new("rate_limited"));
+            authority::stage_room(&c, true, a.is_none())?;
+            if method == "hostKey" {
+                // Before the host reads one body byte, but after every capacity
+                // check: a busy server never spends the client's budget.
+                crate::web::attempts_for(&c, client, None, now)?;
             }
             if let Some(a) = &a {
                 let count: i64 = c.query_row(
-                    "SELECT count(*) FROM stages WHERE account=?1",
+                    "SELECT count(*) FROM stages WHERE account=?1 AND (route GLOB '/sync/*' OR route GLOB '/msync/*')",
                     [&a.id],
                     |r| r.get(0),
                 )?;
@@ -193,6 +210,7 @@ impl Engine {
         let c = authority::open()?;
         c.execute_batch("BEGIN IMMEDIATE")?;
         let now = authority::clock(&c, files::now())?;
+        let mut accounted = false;
         let result = (|| {
             authority::serving(&c)?;
             let l = lease(&c, id, now)?;
@@ -201,13 +219,25 @@ impl Engine {
             self.identity = a.as_ref().map(|a| a.id.clone()).unwrap_or_default();
             let (method, is_media) = route(&l.route)?;
             let mut input = File::open(id)?;
-            if input.len()? > crate::WIRE_LIMIT {
+            let small = small(method, is_media);
+            let wire_limit = if small { 16_384 } else { crate::WIRE_LIMIT };
+            if input.len()? > wire_limit {
                 return Err(Error::new("request_too_large"));
             }
             if method == "hostKey" {
                 let mut bytes = Vec::new();
-                crate::codec::decode_with_window(input, &mut bytes, 65536, 23)?;
-                let proof = authority::prepare_login(&c, crate::codec::json(&bytes)?)?;
+                crate::codec::decode_with_window(input, &mut bytes, 16_384, 23)?;
+                let login: crate::login::Login = crate::codec::json(&bytes)?;
+                let name = crate::credential::username(&login.u)
+                    .unwrap_or_else(|_| crate::web::MALFORMED_NAME.into());
+                crate::web::attempt_identity(
+                    &c,
+                    &crate::web::identity_key("identity", &name),
+                    now,
+                )?;
+                c.execute_batch("SAVEPOINT native_mutation")?;
+                accounted = true;
+                let proof = authority::prepare_login(&c, login)?;
                 self.pending = Some(Pending {
                     proof,
                     stage: id.into(),
@@ -249,7 +279,12 @@ impl Engine {
             }
             let bytes = (|| {
                 let mut out = Vec::new();
-                crate::codec::decode_with_window(&mut input, &mut out, crate::JSON_LIMIT, 23)?;
+                crate::codec::decode_with_window(
+                    &mut input,
+                    &mut out,
+                    if small { 16_384 } else { crate::JSON_LIMIT },
+                    23,
+                )?;
                 Ok(out)
             })();
             if !is_media && method == "start" {
@@ -327,6 +362,17 @@ impl Engine {
                 _ => Err(Error::new("route_not_found")),
             }
         })();
+        if accounted {
+            // Hash failures and pending proofs keep identity accounting, without
+            // publishing any mutation performed during password preparation.
+            c.execute_batch("ROLLBACK TO native_mutation; RELEASE native_mutation")?;
+            if !matches!(&result, Ok(Output::Pending)) {
+                discard(&c, id)?;
+            }
+            c.execute_batch("COMMIT")?;
+            authority::persist(c)?;
+            return result;
+        }
         self.finish_request(c, id, result)
     }
     fn finish_request(

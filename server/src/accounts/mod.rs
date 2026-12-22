@@ -236,12 +236,18 @@ impl Service {
             .await
     }
     pub(crate) fn name_attempt(&self, ip: IpAddr, name: &str) -> Result<String> {
+        self.login_name_attempt(Some(ip), name)
+    }
+    pub(crate) fn login_name_attempt(&self, ip: Option<IpAddr>, name: &str) -> Result<String> {
         // Invalid names still consume a bounded digest bucket; never retain the
         // supplied name in a limiter key. Login maps validation to generic auth.
         let canonical = name
             .trim_matches(|c: char| c.is_ascii_whitespace())
             .to_ascii_lowercase();
-        self.attempts.username(ip, &canonical)?;
+        match ip {
+            Some(ip) => self.attempts.username(ip, &canonical)?,
+            None => self.attempts.username_only(&canonical)?,
+        }
         crypto::username(&canonical)
     }
 }

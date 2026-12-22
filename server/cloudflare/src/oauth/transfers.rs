@@ -199,30 +199,28 @@ fn unauthorized() -> Result<web::Response> {
     r.headers.insert("www-authenticate".into(), "Bearer".into());
     Ok(r)
 }
-pub(super) fn admit_body(
-    c: &Connection,
-    req: &web::Request,
-    now: i64,
-) -> Result<Option<web::Response>> {
+pub(super) fn admit_body(c: &Connection, req: &web::Request, now: i64) -> Result<BodyAdmission> {
     let resolved = (|| {
         let digest = hash(bearer(req)?, "capability_invalid")?;
         let t = read(c, &digest, "upload", now)?;
-        bound(c, &t, &req.origin, now, true)?;
+        let a = bound(c, &t, &req.origin, now, true)?;
         if t.file.is_some() {
             return Err(Error::new("capability_invalid"));
         }
-        Ok(t)
+        Ok((t, a.account))
     })();
-    let t = match resolved {
-        Ok(t) => t,
-        Err(e) if e.code == "capability_invalid" => return Ok(Some(unauthorized()?)),
+    let (t, a) = match resolved {
+        Ok(pair) => pair,
+        Err(e) if e.code == "capability_invalid" => {
+            return Ok(BodyAdmission::Denied(unauthorized()?));
+        }
         Err(e) => return Err(e),
     };
     if req.headers.get("content-type").map(String::as_str) != Some("application/octet-stream") {
         return Err(Error::new("unsupported_content_type"));
     }
     authority::bucket(c, &format!("upload-body:{}", t.account), now, 60)?;
-    Ok(None)
+    Ok(BodyAdmission::Ready(Some(a)))
 }
 pub(super) fn upload(
     c: &Connection,

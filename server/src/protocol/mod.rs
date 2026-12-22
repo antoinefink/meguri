@@ -131,13 +131,18 @@ async fn dispatch(service:Arc<Service>,parts:&axum::http::request::Parts,method:
     let header=header(parts)?;
     let media_route=parts.uri.path().starts_with("/msync/");
     if !media_route && method=="hostKey" {
-        let bytes=framing::receive(service.clone(),body,move |reader,limit| {
-            let mut bytes=Vec::new(); framing::decode(reader,&mut bytes,limit)?; Ok(bytes)
-        }).await?;
-        let login:login::Login=framing::json(&bytes)?;
         let socket=parts.extensions.get::<ConnectInfo<SocketAddr>>().ok_or(Error::new("internal_error"))?.0;
         let (ip,_)=crate::httpapi::effective_peer(&parts.headers,socket,&service);
-        let (_,key)=service.native_login(ip,&login.u,login.p).await?;
+        // Capacity first: a busy or closing server never spends the client's budget.
+        let body_permit=service.native_ingress.hostkey_body()?;
+        service.attempts.client(ip)?;
+        let parsed=async {
+            let bytes=framing::receive_small(service.clone(),body).await?;
+            framing::json::<login::Login>(&bytes)
+        }.await;
+        drop(body_permit);
+        let login=parsed?;
+        let (_,key)=service.native_login_after_client(&login.u,login.p).await?;
         return framing::response(&serde_json::to_vec(&serde_json::json!({"key":key})).map_err(|_|Error::new("internal_error"))?);
     }
     let authority=service.validate_hostkey(&header.k).await?;
@@ -164,9 +169,7 @@ async fn dispatch(service:Arc<Service>,parts:&axum::http::request::Parts,method:
             framing::response(b"OK")
         },
         "meta" | "download" => {
-            let bytes=framing::receive(service.clone(),body,move |reader,limit| {
-                let mut bytes=Vec::new(); framing::decode(reader,&mut bytes,limit)?; Ok(bytes)
-            }).await?;
+            let bytes=framing::receive_small(service.clone(),body).await?;
             if method=="meta" {
                 let request:meta::Request=framing::json(&bytes)?;
                 if request.v!=11 { return Err(Error::new("invalid_request")); }
@@ -195,3 +198,6 @@ async fn dispatch(service:Arc<Service>,parts:&axum::http::request::Parts,method:
         _ => Err(Error::new("route_not_found")),
     }
 }
+
+#[cfg(test)]
+mod tests;
