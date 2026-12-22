@@ -29,6 +29,8 @@ Rust core, the sync server and the Swift app. Started at
   no pending rows, so it would panic: removed. It also noted that a caller
   could commit a batch after a failed page: the batch now refuses to commit,
   with a test.
+- CodeRabbit found that an oversized page was refused without marking the
+  batch as failed: fixed, with a case in the failed-batch test.
 - Session record SHA-256 (verified by the coordinator):
   `ea27c63315d3f994678b3d458be678a3cd069da769ee3aae8b2218e00f904a60`.
   Antigravity objected to its local `checkout` path. That field is part of
