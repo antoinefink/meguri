@@ -2403,6 +2403,61 @@
           }
         }
       }
+    },
+    "noteTypes.rename.menu": {
+      "comment": "The list's command for a note type, and the button of the alert that asks its name (W12).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename"
+          }
+        }
+      }
+    },
+    "noteTypes.rename.title": {
+      "comment": "Title of the alert that asks a note type's new name on touch.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename Note Type"
+          }
+        }
+      }
+    },
+    "noteTypes.rename.name": {
+      "comment": "The field with a note type's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name"
+          }
+        }
+      }
+    },
+    "noteTypes.rename.failed.title": {
+      "comment": "Alert after a rename that changed nothing.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t Rename the Note Type"
+          }
+        }
+      }
+    },
+    "noteTypes.rename.failed.templates": {
+      "comment": "The rename was refused because a card type's template has an error.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One of its card types has an error. Fix it in Cards, then rename the note type."
+          }
+        }
+      }
     }
   },
   "version": "1.0"
