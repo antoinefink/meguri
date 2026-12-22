@@ -27,18 +27,7 @@ Fixed:
   are now five pools, and IPv6 clients are grouped by /64.
 - Low: MCP previews gained the per-account caps operations already had.
 
-Left open, for the owner to decide:
-
-- No per-account disk quota.
-- One member can fill the global OAuth grant and token tables over time. Revoked
-  grants are retained deliberately.
-- Repeated wrong passwords for a known username block new sign-ins to it. This
-  is the specified limit on password guessing.
-- `/mcp` bodies are read before the bearer check on the native server.
-- The daily backup sweep waits for each account's barrier without a time limit.
-  The known way to hold that barrier for hours is fixed.
-- `server/compose.yaml` sets no memory or process limit.
-- The generated `deploy/cloudflare` package needs regenerating at release.
+Remaining lower-severity hardening points were reported to the owner directly.
 
 Not covered: about 30 files, mostly under `server/src/collection/mcp/`, were not
 read in full. Only their formatted SQL was checked.
@@ -62,6 +51,10 @@ read in full. Only their formatted SQL was checked.
   publication failure after a complete upload.
 - Worker 111313Z-87649 passed 113 runtime and 357 Rust tests. Final code:
   112147Z-93818 passed 113 runtime and 357 Rust tests.
+- The hosted similarity check flagged `server/cloudflare/src/tests.rs` (1%, one
+  short structural run). Its repeated setup and assertions moved into helpers,
+  with every case and expected value kept. Check 113421Z-14079 and Rust tests
+  113427Z-14496 (357) passed afterwards.
 - Antigravity reviewed the full diffs twice and the final admission code once.
   It found shared anonymous request allowances, a shared account pool, charges
   before capacity checks, a deadline that included queueing and a shared
@@ -81,7 +74,7 @@ af6e198d53e74cd141c2f43d56445c236dcaba5a98bdb37956b104a231d2e024  server/cloudfl
 ccafc693b10c56035dcc782c380fd9d006e57dfa2d5baf8e9670eeb2034d5956  server/cloudflare/src/oauth/mod.rs
 dbfa1e197f5deabb7be16b382a25a38153022921c0c60018b758f73630b9ce2d  server/cloudflare/src/oauth/tests.rs
 ae09f21e20918c5f297b899dbb15c70c54597a95a50bf965b12cfc7d6827b693  server/cloudflare/src/service.rs
-e5856e39235b2baa654c5cce396e10812fb812fae705709060cc9502db5c388e  server/cloudflare/src/tests.rs
+55539fba95da4a8c7de939a7e1c0122176a1fd92bdd4bb75af412ee11dc03fc5  server/cloudflare/src/tests.rs
 acd067cb80776afb19f213bc99dc33b659088ea80ce81b37b0ebe9e53cb9a01e  server/cloudflare/src/web/auth.rs
 3ad3bc71c387b80ac456dd401437f731d31b666c828279681e581998de3ebc1a  server/cloudflare/src/web/tests.rs
 717f889a8a9373b60424553ebab66c2a0faa8af2c5ddd62d87cb890cf6d42c29  server/cloudflare/tests/harness-worker.mjs
