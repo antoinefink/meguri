@@ -24,6 +24,9 @@ pub mod collation_order;
 #[path = "collection_package.rs"]
 pub mod collection_package;
 #[cfg(feature = "test-hooks")]
+#[path = "compare.rs"]
+pub mod compare;
+#[cfg(feature = "test-hooks")]
 #[path = "config_bytes.rs"]
 pub mod config_bytes;
 #[cfg(feature = "test-hooks")]

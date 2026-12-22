@@ -253,11 +253,12 @@ pub struct CopyBatch<'a> {
 }
 impl CopyBatch<'_> {
     pub fn copy_page(&mut self, table: Table, images: &[RowImage]) -> Result<(), StorageError> {
-        if images.len() > PAGE {
-            return Err(bad("snapshot page size"));
-        }
         // No savepoint: a failed page may be half written, so the batch can only be dropped.
-        let copied = copy_page_rows(&self.tx, table, images);
+        let copied = if images.len() > PAGE {
+            Err(bad("snapshot page size"))
+        } else {
+            copy_page_rows(&self.tx, table, images)
+        };
         self.failed |= copied.is_err();
         copied
     }

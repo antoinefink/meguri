@@ -272,6 +272,13 @@ fn failed_copy_batch_drops_all_prior_pages_and_is_reusable() {
             assert_eq!(stage.count(table).unwrap(), 0, "{table:?}");
         }
     }
+    {
+        let mut copy = stage.copy_batch().unwrap();
+        copy.copy_page(Table::Graves, std::slice::from_ref(&grave)).unwrap();
+        assert!(copy.copy_page(Table::Graves, &vec![grave.clone(); 10_000]).is_err());
+        assert!(copy.commit().is_err());
+        assert_eq!(stage.count(Table::Graves).unwrap(), 0);
+    }
     let mut copy = stage.copy_batch().unwrap();
     copy.copy_page(Table::Graves, std::slice::from_ref(&grave)).unwrap();
     copy.commit().unwrap();

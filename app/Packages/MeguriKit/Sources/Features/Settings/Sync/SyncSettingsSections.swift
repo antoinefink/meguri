@@ -333,12 +333,20 @@ struct MeguriAccountRows: View {
         .onChange(of: sync.meguriCanChoose) { _, _ in startSetupIfAsked() }
         .onChange(of: sync.meguriCanSettle) { _, _ in startSetupIfAsked() }
         .onChange(of: collection.syncPresentation.keepCollectionRequested) { _, _ in startSetupIfAsked() }
-        // The one presentation of the keep-collection sheet (N15.3). The core's
-        // decision opens it; no view state can.
-        .sheet(isPresented: Binding(get: { sync.meguriSetupDecision != nil }, set: { _ in })) {
-            if let decision = sync.meguriSetupDecision {
-                MeguriKeepCollectionSheet(collection: collection, facts: decision.facts, account: decision.account)
+        // N15.3's sheet for a setup that began here. The core's decision opens
+        // it, unless the sheet over the main screen already shows it.
+        .onChange(of: sync.meguriSetupDecision != nil, initial: true) { _, asks in
+            guard asks, collection.navigation.sheet != .meguriChoice else { return }
+            #if !os(macOS)
+            // Settings is a page of the main window here, unless it is a sheet itself.
+            if collection.navigation.sheet == nil { collection.openMeguriChoice(); return }
+            #endif
+            if collection.navigation.meguriChoice?.host != .settings {
+                collection.navigation.meguriChoice = MeguriCollectionChoice(host: .settings)
             }
+        }
+        .sheet(isPresented: Binding(get: { collection.navigation.meguriChoice?.host == .settings }, set: { _ in })) {
+            if let choice = collection.navigation.meguriChoice { MeguriChoiceSheet(collection: collection, choice: choice) }
         }
         .sheet(isPresented: Binding(get: { sync.meguriPreview != nil }, set: { _ in })) {
             if let preview = sync.meguriPreview { MeguriSetupPreviewSheet(collection: collection, preview: preview) }
@@ -407,164 +415,6 @@ struct MeguriAccountRows: View {
             collection.syncPresentation.keepCollectionRequested = false
             // A sheet opened by the status action keeps the service on Cancel (V27.4).
             sync.startMeguriSetup(keepingService: requested)
-        }
-    }
-}
-
-/// N15.3 for Meguri Sync: both sides' counts, then one button per collection.
-/// A button is the confirmation, bound by the core to the facts shown here
-/// (MP6.3); changed facts reload the sheet and need a new choice.
-struct MeguriKeepCollectionSheet: View {
-    let collection: ReviewCollection
-    let facts: MeguriSetupFacts
-    /// The account the core decided for; the one-direction forms name it (MP6.3).
-    var account = ""
-    @Environment(\.appClock) private var clock
-    @State private var cancelling = false
-    #if os(macOS)
-    /// Keyboard focus starts on Cancel: neither replacement reads as the default (N15.3).
-    @FocusState private var cancelFocused: Bool
-    #endif
-    private var sync: SyncCoordinator { collection.sync }
-    private var choices: [MeguriSetupChoice] { SyncCoordinator.meguriSetupChoices(facts.row) }
-    private var working: Bool { cancelling || sync.meguriBusy }
-    /// The one-direction forms (MP6.3): a changed endpoint or account whose
-    /// server is empty, or media files on a device with no collection.
-    private var oneDirection: Bool { facts.row == .askUploadOnly || facts.row == .askDownloadOnly }
-    private var titleKey: String {
-        switch facts.row {
-        case .askUploadOnly: "sync.keep.uploadOnly.title"
-        case .askDownloadOnly: "sync.keep.downloadOnly.title.meguri"
-        default: "sync.keep.title"
-        }
-    }
-    private var messageKey: String {
-        switch facts.row {
-        case .askUploadOnly: "sync.keep.uploadOnly.message.meguri"
-        case .askDownloadOnly: "sync.keep.downloadOnly.message.meguri"
-        default: "sync.keep.message"
-        }
-    }
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    #if !os(macOS)
-                    // The title is a question longer than a navigation bar holds: it wraps here.
-                    Text(SyncText.value(titleKey)).font(.headline)
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("sync.keepCollection.title")
-                    #endif
-                    if let key = sync.meguriSetupNoticeKey {
-                        Text(SyncText.value(key)).accessibilityIdentifier("sync.keepCollection.changed")
-                    }
-                    Text(SyncText.value(messageKey))
-                        .accessibilityIdentifier("sync.keepCollection.message")
-                }
-                if let device = facts.device {
-                    Section(SyncText.value("sync.counts.thisDevice")) {
-                        if facts.row == .askDownloadOnly {
-                            // No collection on this device: only its media files are counted.
-                            if let media = device.mediaFiles {
-                                LabeledContent(SyncText.value("sync.counts.mediaFiles"), value: media.formatted(.number))
-                            }
-                        } else { rows(device) }
-                    }
-                }
-                if facts.server != nil || oneDirection {
-                    Section(SyncText.value("sync.service.meguri")) {
-                        LabeledContent(SyncText.value("sync.meguri.preview.server"), value: sync.meguriEndpoint)
-                        if oneDirection, !account.isEmpty {
-                            LabeledContent(SyncText.value("sync.settings.account"), value: account)
-                                .accessibilityIdentifier("sync.keepCollection.account")
-                        }
-                        if let server = facts.server { rows(server) }
-                    }
-                }
-                if choices.contains(.keepDevice) {
-                    Section {
-                        Button(SyncText.value(facts.row == .askUploadOnly ? "sync.keep.uploadOnly.confirm" : "sync.keep.device"),
-                               role: .destructive) { sync.answerMeguriSetup(.keepDevice) }
-                            .disabled(working)
-                            .accessibilityIdentifier("sync.keepCollection.keepDevice")
-                    } footer: {
-                        VStack(alignment: .leading) {
-                            // Upload only: the server holds no user content, so nothing there is replaced (T19.3).
-                            if facts.row != .askUploadOnly { Text(SyncText.value("sync.keep.device.effect.meguri")) }
-                            Text(SyncText.value("sync.meguri.preview.otherClients"))
-                        }
-                    }
-                }
-                if choices.contains(.keepServer) {
-                    Section {
-                        Button(SyncText.value(facts.row == .askDownloadOnly ? "sync.keep.downloadOnly.confirm" : "sync.keep.service.meguri"),
-                               role: .destructive) { sync.answerMeguriSetup(.keepServer) }
-                            .disabled(working)
-                            .accessibilityIdentifier("sync.keepCollection.keepService")
-                    } footer: {
-                        VStack(alignment: .leading) {
-                            // With no collection on this device nothing is replaced or backed up.
-                            if facts.row != .askDownloadOnly { Text(SyncText.value("sync.keep.service.effect")) }
-                            if facts.unsent { Text(SyncText.value("sync.meguri.preview.unsent")) }
-                        }
-                    }
-                }
-                Section {} footer: {
-                    VStack(alignment: .leading) {
-                        Text(SyncText.value("sync.meguri.preview.media"))
-                        if sync.storedAutomatic { Text(SyncText.value("sync.meguri.preview.automatic")) }
-                    }
-                }
-            }
-            .formStyle(.grouped)
-            #if os(macOS)
-            .navigationTitle(SyncText.value(titleKey))
-            #else
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    // Cancel is always available: only its own run disables it.
-                    Button(SyncText.value("sync.service.cancel"), role: .cancel, action: cancel)
-                        .disabled(cancelling)
-                        #if os(macOS)
-                        .focused($cancelFocused)
-                        #endif
-                        .accessibilityIdentifier("sync.keepCollection.cancel")
-                }
-            }
-            .interactiveDismissDisabled()
-        }
-        #if os(macOS)
-        // On the stack, so that the toolbar's Cancel is inside the focus scope.
-        // The toolbar joins the key view loop after the form, so focus is also asked for once shown.
-        .defaultFocus($cancelFocused, true)
-        .task { cancelFocused = true }
-        #endif
-        .accessibilityIdentifier("sync.keepCollection.sheet")
-    }
-    @ViewBuilder private func rows(_ side: MeguriSetupSide) -> some View {
-        LabeledContent(SyncText.value("sync.counts.notes"), value: side.notes.formatted(.number))
-        LabeledContent(SyncText.value("sync.counts.cards"), value: side.cards.formatted(.number))
-        LabeledContent(SyncText.value("sync.counts.reviews"), value: side.reviews.formatted(.number))
-        if let media = side.mediaFiles {
-            LabeledContent(SyncText.value("sync.counts.mediaFiles"), value: media.formatted(.number))
-        }
-        if let change = side.lastChangeMs {
-            LabeledContent(SyncText.value("sync.counts.lastChange"), value: SyncText.instant(change, now: clock.now()))
-        }
-    }
-    /// MP6.3, V27.4: during setup Cancel leaves the service Off, which removes
-    /// the sign-in; from a status action it changes nothing but the sheet.
-    private func cancel() {
-        cancelling = true
-        Task {
-            if sync.meguriBusy { sync.cancelMeguriPreparation() }
-            if await sync.cancelMeguriSetup() {
-                let removed = await sync.removeMeguriConnection()
-                collection.syncPresentation.serviceChangeFailed = !removed
-            }
-            cancelling = false
         }
     }
 }

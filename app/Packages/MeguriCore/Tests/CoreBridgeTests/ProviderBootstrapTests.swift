@@ -243,6 +243,25 @@ extension EventTests {
             }
         }
     }
+    @Test func ProviderSetupDifferenceKeepsEveryCountAndName() {
+        let raw = MeguriCoreBindings.ProviderSetupDifference(reviews: 1, firstReviewMs: 2,
+            notesAdded: .init(notes: 3, decks: [.init(deck: "Japanese", notes: 4)], otherDecks: 5),
+            notesEdited: .init(notes: 6, decks: [], otherDecks: 0), cardsAdded: 7, cardsChanged: 8,
+            decks: .init(count: 9, first: "Spanish"), notetypes: .init(count: 10, first: "Country"),
+            presets: .init(count: 11, first: nil))
+        let value = MeguriSetupDifference(raw)
+        #expect(value == .init(reviews: 1, firstReviewMs: 2,
+            notesAdded: .init(notes: 3, decks: [.init(name: "Japanese", notes: 4)], otherDecks: 5),
+            notesEdited: .init(notes: 6), cardsAdded: 7, cardsChanged: 8, decks: .init(count: 9, first: "Spanish"),
+            noteTypes: .init(count: 10, first: "Country"), presets: .init(count: 11)))
+        #expect(!value.isEmpty && MeguriSetupDifference().isEmpty)
+    }
+    @Test func ADetachedSetupDecisionComparesNothingByItself() async throws {
+        let facts = MeguriSetupFacts(row: .ask, device: nil, server: nil, unsent: false)
+        await #expect(throws: BridgeError.self) { _ = try await MeguriSetupDecision(detached: facts).comparison() }
+        let same = MeguriSetupComparison(device: .init(), server: .init())
+        #expect(try await MeguriSetupDecision(detached: facts, comparison: { same }).comparison() == same)
+    }
     @Test func ProviderBootstrapProgressHasOnlyActualObservedCounters() {
         let progress = MeguriBootstrapMediaProgress(.init(phase: .confirming, checked: 1, uploadedFiles: 2,
             downloadedFiles: 3, bytesUploaded: 4, bytesDownloaded: 5, awaiting: 6))
