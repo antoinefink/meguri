@@ -801,10 +801,7 @@ final class MacHomeHierarchyTests: XCTestCase {
             let matches = app.menuItems.matching(identifier: "home.deckMenu.\(action).\(deckID)")
             XCTAssertTrue(matches.element(boundBy: 0).waitForExistence(timeout: 10))
             XCTAssertEqual(matches.count, 1)
-            // Custom Study availability depends on the deck's study state (canCustom).
-            if action != "customStudy" {
-                XCTAssertTrue(matches.element(boundBy: 0).isEnabled)
-            }
+            XCTAssertTrue(matches.element(boundBy: 0).isEnabled)
             XCTAssertTrue(matches[title].exists, "The owned action must have its native caption: \(title)")
         }
         let ownedItems = app.menuItems.matching(NSPredicate(
