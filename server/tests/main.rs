@@ -40,6 +40,8 @@ pub mod media_disk_full;
 pub mod media_recovery;
 #[path = "normal.rs"]
 pub mod normal;
+#[path = "perf_server.rs"]
+pub mod perf_server;
 #[path = "provision.rs"]
 pub mod provision;
 #[path = "races.rs"]

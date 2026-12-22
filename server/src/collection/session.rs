@@ -68,10 +68,16 @@ impl Sessions {
             loop {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 let Some(sessions)=weak.upgrade() else {break;};
+                if !sessions.may_hold_rounds() {continue;}
                 let _=tokio::task::spawn_blocking(move ||sessions.expire_idle()).await;
             }
         });
         sessions
+    }
+    /// Lets the sweeper skip its blocking pass while no slot holds a round. A slot in
+    /// use or a poisoned lock counts as a round.
+    fn may_hold_rounds(&self) -> bool {
+        !self.0.lock().is_ok_and(|map|map.values().all(|e|e.slot.0.try_lock().is_ok_and(|state|state.is_none())))
     }
     fn expire_idle(&self) {
         let slots=match self.0.lock() {
@@ -150,11 +156,13 @@ mod tests {
         // No production clock override, export, environment switch, or sleep.
         let gate=service.publication_barrier(&authority).await.unwrap();
         let slot=service.normal_sessions.slot(&id,gate).unwrap();
+        assert!(service.normal_sessions.may_hold_rounds(),"the sweeper must visit a retained round");
         slot.0.lock().unwrap().as_mut().unwrap().completed=Instant::now()-IDLE;
         let r=client.post(format!("http://{address}/sync/chunk")).header("anki-sync",json!({"v":11,"k":key,"s":"expiry","c":"synthetic"}).to_string())
             .body(zstd::stream::encode_all(b"{}".as_slice(),0).unwrap()).send().await.unwrap();
         assert_eq!(r.status(),409);r.bytes().await.unwrap();
         assert!(slot.0.lock().unwrap().is_none());
+        assert!(!service.normal_sessions.may_hold_rounds(),"a slot whose round ended needs no sweep");
         let root=service.metadata.owner();let committed=crate::collection::schema::open(&root.collection_path(&id).unwrap(),false).unwrap();
         assert_eq!(committed.query_row("SELECT count(*) FROM tags",[],|r|r.get::<_,i64>(0)).unwrap(),0);
         let held=(0..16).map(|_|service.collections.acquire().unwrap()).collect::<Vec<_>>();

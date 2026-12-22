@@ -242,9 +242,13 @@ pub(crate) fn unlink_unsynced(parent: &File, name: &str) -> Result<()> {
 /// Atomic no-replace publication. Both directories remain held throughout.
 pub(super) fn publish_between(from: &File, stage: &str, to: &File, final_name: &str) -> Result<()> {
     rename_between(from, stage, to, final_name)?;
-    to.sync_all()?;
-    from.sync_all()?;
-    Ok(())
+    sync_directory(to)?;
+    sync_directory(from)
+}
+/// Every blob publication syncs its directory here, so tests can count syncs.
+pub(crate) fn sync_directory(directory: &File) -> Result<()> {
+    directory.sync_all()?;
+    crate::accounts::phase("owned_after_directory_sync")
 }
 /// The attachment batch caller syncs this directory after every rename succeeds.
 pub(crate) fn rename_noreplace(parent: &File, stage: &str, final_name: &str) -> Result<()> {
