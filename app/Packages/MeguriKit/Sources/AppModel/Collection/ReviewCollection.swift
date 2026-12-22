@@ -24,8 +24,8 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     public private(set) var decks: [CountedDeckNode] = [] {
         // A write changes the tree's counts or names: Edit › Undo's step may have changed.
         didSet {
-            rebuildDeckIndex()
             if decks != oldValue {
+                rebuildDeckIndex()
                 deckTreeVersion &+= 1
                 undoOwner?.scheduleRefresh()
             }

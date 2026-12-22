@@ -751,15 +751,8 @@ public struct HomeDeckTree: View {
         return visible(in: nodes).map(HomeListRow.deck)
     }
     private func recordFrame(_ id: Int64, _ frame: CGRect?, viewportHeight: CGFloat) {
-        guard rowFrames.frames[id] != frame else { return }
-        rowFrames.frames[id] = frame
-        rowFrames.viewportHeight = viewportHeight
-        // Every row on screen reports in one layout pass: read them together, once.
-        guard !rowFrames.updatePending else { return }
-        rowFrames.updatePending = true
-        Task { @MainActor in
-            rowFrames.updatePending = false
-            anchorChanged(viewportHeight: rowFrames.viewportHeight)
+        rowFrames.report(id, frame, atTop: { navigation?.scrollPosition(for: .section(.home)).edge == .top }) {
+            anchorChanged(viewportHeight: viewportHeight)
         }
     }
     private func anchorChanged(viewportHeight: CGFloat) {
@@ -795,11 +788,27 @@ public struct HomeDeckTree: View {
 }
 
 /// Geometry is read at event time; scrolling must not invalidate the deck tree's body.
-final class HomeRowFrames {
+@MainActor final class HomeRowFrames {
     var frames: [Int64: CGRect] = [:]
-    var viewportHeight: CGFloat = 0
-    /// An anchor update is queued for the frames reported in this pass.
-    var updatePending = false
+    private var update: (() -> Void)?
+
+    /// Records a row's frame and runs `update` once for all the frames of a layout pass.
+    /// A scroll to the top asked for in between wins: saving an anchor would erase it
+    /// before the deck list sees it.
+    func report(_ id: Int64, _ frame: CGRect?, atTop: @escaping () -> Bool, update: @escaping () -> Void) {
+        guard frames[id] != frame else { return }
+        frames[id] = frame
+        let queued = self.update != nil
+        // A removed row reports from the list as it was; prefer a row that is still there.
+        if frame != nil || !queued { self.update = update }
+        guard !queued else { return }
+        let wasAtTop = atTop()
+        Task { @MainActor in
+            let update = self.update
+            self.update = nil
+            if wasAtTop || !atTop() { update?() }
+        }
+    }
 }
 
 /// Saving the scroll anchor changes navigation on each scroll frame. Only this
