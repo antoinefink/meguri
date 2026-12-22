@@ -14,7 +14,7 @@ Started 2026-12-22 from `611797b6260966a35cae09ef046367426dc9bf4f`. Follows note
 Antigravity reviewed the whole diff and found three things, all handled:
 
 - An automatic sync that started while the accent was still held could end in the accent colour. A new sync now ends the accent; a test covers it.
-Antigravity reviewed the full diff. Its three findings are resolved:
+- `SyncToolbarSymbol` read its live `SyncTurn` binding during the removal transition. It now captures the value first.
 - A test of the redraw after a text replacement could not tell whether the fix was there, and failed without a window. It is removed; that redraw has no test.
 
 It read the fixes and found nothing more. CodeRabbit did not review [pull request #387](https://github.com/antoinefink/meguri/pull/387): its review limit was reached.
