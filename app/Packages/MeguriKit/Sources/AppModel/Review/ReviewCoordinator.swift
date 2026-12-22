@@ -121,7 +121,6 @@ public final class ReviewCoordinator {
     private var pendingAnswer: ReviewRecord.Answer?
     private var version: UInt64 = 0
     private var persistence: Task<Void, any Error>?
-    private var pendingPersistenceFailure: (any Error)?
     // The production store remains actor-isolated; tests can hold an exact write.
     var saveRecord: (ReviewRecord, UInt64) async throws -> Void
     private var preload: Task<Void, Never>?
@@ -728,12 +727,6 @@ public final class ReviewCoordinator {
     #endif
     private func completeOperation() {
         busy = false
-        if let error = pendingPersistenceFailure {
-            pendingPersistenceFailure = nil
-            refreshPending = false; heldInput = nil
-            fail(error)
-            return
-        }
         if refreshPending && !paused && !editingNote { refresh() }
         else {
             // A media retry keeps the presentation: the held input goes first.
@@ -773,12 +766,6 @@ public final class ReviewCoordinator {
                 if !mediaArrivals.insert(names) { mediaUnavailable() }
                 // Presentation/resume owns the next attempt; never spin on readiness.
                 busy = false
-                if let error = pendingPersistenceFailure {
-                    pendingPersistenceFailure = nil
-                    refreshPending = false; heldInput = nil
-                    fail(error)
-                    return
-                }
                 if refreshPending && !paused { refresh() }
                 else {
                     giveHeldInput()
@@ -961,7 +948,7 @@ public final class ReviewCoordinator {
         if !paused { activeTime.resume(at: uptime()) }
         let next = head.items.dropFirst().first
         if renderLater || next != nil {
-            let revision = pauseRevision, presentation = presentationRevision
+            let revision = pauseRevision
             preload = Task { [weak self] in
                 guard let self else { return }
                 do {
@@ -969,7 +956,7 @@ public final class ReviewCoordinator {
                     if renderLater { try await surface.render(sessionID: sessionID, items: head.items) }
                     try Task.checkCancellation()
                     guard self.sessionID == sessionID, pauseRevision == revision,
-                          presentationRevision == presentation, !closingAdmission else { return }
+                          presentedKey == item.renderKey, !closingAdmission else { return }
                     publishVisibleMedia()
                     if let next { try await surface.preload(item: next) }
                 } catch {
@@ -1240,7 +1227,7 @@ public final class ReviewCoordinator {
         clearVisibleMedia()
         mediaArrivals = ReviewMediaArrivals()
     }
-    private enum PersistenceFailure { case propagate, notice, presentation }
+    private enum PersistenceFailure { case propagate, notice }
 
     private func persist(diagnosticAnswer: Bool = false) async throws {
         record.activeMilliseconds = activeTime.milliseconds(at: uptime(), capSeconds: UInt32.max)
@@ -1248,7 +1235,7 @@ public final class ReviewCoordinator {
     }
     private func persistAfterPresentation(diagnosticAnswer: Bool) {
         record.activeMilliseconds = activeTime.milliseconds(at: uptime(), capSeconds: UInt32.max)
-        _ = queuePersistence(diagnosticAnswer: diagnosticAnswer, notify: true, failure: .presentation)
+        _ = queuePersistence(diagnosticAnswer: diagnosticAnswer, notify: true, failure: .notice)
     }
     private func enqueuePersistence(diagnosticAnswer: Bool = false) {
         _ = queuePersistence(diagnosticAnswer: diagnosticAnswer, notify: false, failure: .notice)
@@ -1272,12 +1259,8 @@ public final class ReviewCoordinator {
                 if diagnosticAnswer { recordDiagnostic(.init(component: .review, operation: .save, stage: .persistence, outcome: .failed, failure: .storageUnavailable)) }
                 switch failure {
                 case .propagate: break
+                // Core has the answer; the record is presentation history, so the review goes on.
                 case .notice: self?.notice = "Couldn’t save the session record. \(error)"
-                case .presentation:
-                    // A later input may already own a Core call. Drain it before exposing
-                    // the persistence failure, so its continuation cannot restore a card.
-                    if let self, self.busy { self.pendingPersistenceFailure = error }
-                    else { self?.fail(error) }
                 }
                 throw error
             }
@@ -1290,7 +1273,6 @@ public final class ReviewCoordinator {
         _ = await persistence?.result
     }
     private func fail(_ error: any Error) {
-        pendingPersistenceFailure = nil
         guard phase != .ended else { return }
         #if os(macOS)
         editedCardToRefocus = nil

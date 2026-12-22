@@ -288,6 +288,35 @@ extension ReviewCollectionStartupTests {
         }
     }
 
+    @Test func aLateAnswerUndoAtWalkEndDrainsOnceWhenTheNextStartIsRefused() async throws {
+        let tree = [Self.node(1, "Languages", (1, 0, 0)), Self.node(2, "Science", (1, 0, 0))]
+        let client = WalkClient([1: [[11]], 2: [[21]]])
+        client.refused = [2]
+        try await withWalkOwner(tree: tree, client: client) { owner in
+            await owner.startStudyAll()
+            await owner.waitForCounts()
+            var reads = 0
+            let latest = [Self.node(1, "Languages", (0, 0, 0)), Self.node(2, "Science", (1, 0, 0))]
+            owner.loadDeckTree = {
+                reads += 1
+                return CountedDeckTree(generation: owner.generation, nextChangeAt: Int64.max, nodes: latest)
+            }
+            client.onStart = { deck in
+                guard deck == 2 else { return }
+                owner.receive(CoreEvent(seq: 1, generation: owner.generation, kind: .changes(ChangeSet(
+                    wholeCollection: false, source: .userUndoable, cards: [], notes: [], notetypes: [],
+                    decks: [.init(id: 1, change: .updated)], deckConfigs: [], configKeys: [], tags: [],
+                    revlogAdded: [], revlogRemoved: [1], mediaAdded: [], mediaRemoved: [],
+                    skippedIncomingCards: [], skippedIncomingNotes: [], skippedIncomingDecks: [], collectionRow: false))))
+            }
+            try await answer(owner)
+            await owner.waitForCounts()
+            #expect(owner.review == nil && owner.navigation.review == nil && owner.walk == nil)
+            #expect(owner.decks == latest && reads == 1)
+            client.onStart = nil
+        }
+    }
+
     @Test func undoReachesOnlyTheOpenDecksAnswers() async throws {
         let tree = [Self.node(1, "Languages", (2, 0, 0)), Self.node(2, "Science", (2, 0, 0))]
         let client = WalkClient([1: [[11, 12]], 2: [[21, 22]]])

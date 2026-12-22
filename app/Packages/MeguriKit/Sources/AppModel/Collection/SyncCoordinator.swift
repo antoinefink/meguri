@@ -515,7 +515,11 @@ public final class SyncCoordinator {
     public private(set) var meguriCollectionError: (any Error)?
     public private(set) var meguriLastError: (any Error)?
     public private(set) var meguriProgressFailure: BridgeError?
-    public private(set) var meguriBusy = false
+    public private(set) var meguriBusy = false {
+        didSet { if oldValue, !meguriBusy { finishedJobs &+= 1 } }
+    }
+    /// Counts the jobs that ended. A round's media scan can register files with no event.
+    @ObservationIgnored private(set) var finishedJobs: UInt64 = 0
     public private(set) var meguriCancelling = false
     /// MP7: the phase of the note type structure save job (or Upload…) that runs.
     public private(set) var meguriStructureStage: MeguriStructureStage?

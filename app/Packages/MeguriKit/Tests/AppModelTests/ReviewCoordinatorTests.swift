@@ -101,7 +101,7 @@ extension ReviewCollectionStartupTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aDeferredSaveFailureSurvivesARevealAlreadyInFlight() async throws {
+    func aFailedDeferredSaveShowsANoticeAndTheReviewGoesOn() async throws {
         let fixture = Fixture(), write = CancellableGate(), reveal = CancellableGate()
         defer { write.release(); reveal.release() }
         await fixture.model.start()
@@ -126,7 +126,7 @@ extension ReviewCollectionStartupTests {
         await settleReview { failed }
         reveal.release()
         await fixture.model.settled()
-        #expect(fixture.model.phase == .error)
+        #expect(fixture.model.phase == .answer)
         #expect(fixture.model.notice?.contains("synthetic second-write failure") == true)
         #expect(await fixture.model.end())
     }

@@ -107,6 +107,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     public private(set) var review: ReviewCoordinator? {
         didSet {
             widgetActivity?.reviewOpenChanged(review != nil)
+            if review == nil { drainStaleCounts() }
             // A review that ends, however it ends, ends Study's walk with it (N24.3).
             if review == nil, let walk { closeWalk(walk) }
             // Another session, or none, no longer waits to appear (N16.8).
@@ -220,7 +221,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     /// Readiness at the refused read; a later signal stays pending until admission.
     private var mediaRefreshDeferred: UInt64?
     private var mediaTask: Task<Void, Never>?
-    private var appliedMediaIndex: (revision: UInt64, generation: UInt64)?
+    private var appliedMediaIndex: (revision: UInt64, generation: UInt64, syncJobs: UInt64)?
     private var mediaLastReadAt: TimeInterval?
     private var mediaReadImmediately = false
     private var mediaDelayTask: Task<Void, any Error>?
@@ -898,6 +899,8 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     private let records: ReviewRecordStore
     private var resolver: MediaPathResolver?
     private var countsTask: Task<Void, Never>?
+    /// Lets review exit reuse a read already requested for this presentation.
+    @ObservationIgnored private var reviewCountsRevision: UInt64 = 0
     private var countTimer: Timer?
     private var countsRevision: UInt64 = 0
     private var deckTreeRevision: UInt64 = 0
@@ -1005,6 +1008,8 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         configureSyncOwnership()
         configureStudyPreparation()
         configureStudyWarmup()
+        // The next Study or preview reads the index again.
+        mediaMaintenance.filesMayHaveChanged = { [weak self] in self?.mediaRevision &+= 1 }
         mediaMaintenance.start { [weak self] in
             self?.mediaMaintenanceContext ?? .init(generation: nil, foreground: false, idle: false)
         }
@@ -1860,6 +1865,20 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             && changes.skippedIncomingCards.isEmpty && changes.skippedIncomingNotes.isEmpty
             && changes.skippedIncomingDecks.isEmpty
     }
+    /// An answer (or its undo) changes counts while the review owns the whole
+    /// workspace. Structural edits have no revlog rows and still refresh at once.
+    private func defersAnswerCounts(_ changes: ChangeSet, generation: UInt64) -> Bool {
+        review != nil && navigation.review != nil && generation == self.generation
+            && (changes.source == .userUndoable || changes.source == .userNonUndoable)
+            && !changes.wholeCollection && !changes.collectionRow
+            && (!changes.revlogAdded.isEmpty || !changes.revlogRemoved.isEmpty)
+            && changes.notes.isEmpty && changes.notetypes.isEmpty && changes.deckConfigs.isEmpty
+            && changes.tags.isEmpty && changes.mediaAdded.isEmpty && changes.mediaRemoved.isEmpty
+            && changes.decks.allSatisfy { $0.change == .updated }
+            // sched/answering A1: sibling burial may write only lastUnburied.
+            // No other answer-owned config key is admitted here.
+            && changes.configKeys.allSatisfy { $0.name == "lastUnburied" }
+    }
     /// The Statistics page's change signals (U296; `stats/graphs-common` G10): the open
     /// collection's change sets and day changes, and every replacement. Set by the page's host
     /// only while Statistics can be reached; nothing else listens.
@@ -1903,7 +1922,11 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             if event.generation == generation, changes.wholeCollection || !changes.cards.isEmpty || !changes.decks.isEmpty {
                 deckSearchRevision &+= 1
             }
-            refreshCounts()
+            if defersAnswerCounts(changes, generation: event.generation) {
+                countsStale = true
+            } else {
+                refreshCounts()
+            }
             // Any change, a sync's or an options save included, may move the first card;
             // new or removed media make a prepared page's resources stale (R1813).
             if !changes.mediaAdded.isEmpty || !changes.mediaRemoved.isEmpty || changes.wholeCollection {
@@ -2256,7 +2279,14 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         }
     }
 
+    @ObservationIgnored private var countsStale = false
+
+    private func drainStaleCounts() {
+        if countsStale { refreshCounts() }
+    }
+
     public func refreshCounts() {
+        countsStale = false
         countsRevision &+= 1
         guard countsTask == nil, foreground, state == .ready, !opening else { return }
         countsTask = Task {
@@ -2301,6 +2331,8 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             }
         } catch {
             if expected == generation, revision == deckTreeRevision, !closed {
+                // A read that failed during a review is tried again when it ends.
+                if review != nil { countsStale = true }
                 if self.error != "Couldn’t select this deck. Try again." {
                     self.error = "Couldn’t refresh decks. Try again."
                 }
@@ -2644,6 +2676,22 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     #endif
     func presentReview(_ model: ReviewCoordinator, walk: StudyWalk? = nil, retry: Bool = false, deferred: Bool = false,
                        since clicked: ContinuousClock.Instant = .now) {
+        let onTerminal = model.onTerminal
+        model.onTerminal = { [weak self, weak model] in
+            if let self, self.review === model { self.drainStaleCounts() }
+            onTerminal?()
+        }
+        // A commit/record delivery can follow the terminal presentation. Reuse
+        // the existing notification so those counts also arrive before leaving.
+        let onRecordChanged = model.onRecordChanged
+        model.onRecordChanged = { [weak self, weak model] record in
+            if let self, let model, self.review === model,
+               model.phase == .waiting || model.phase == .finished {
+                self.drainStaleCounts()
+            }
+            onRecordChanged?(record)
+        }
+        reviewCountsRevision = countsRevision
         reviewVisible = true
         review = model
         // The walk is the presentation: its next deck keeps the same review on screen.
@@ -2709,6 +2757,10 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             navigation.startReview(ReviewPresentation(deck: DeckID(rawValue: review.record.deckID), session: session))
         }
         guard await editFlowOwner?.requestCancel() != false, self.review === review else { return }
+        let countsBeforeEnd = reviewCountsRevision
+        // Start Home's read before end() drains outstanding review work. A late
+        // answer marks stale again and review's didSet requests the coalesced repeat.
+        drainStaleCounts()
         // Back to Decks, Esc and Done stop the walk: no other deck starts (N24.3).
         walk?.stop()
         let expected = generation
@@ -2720,8 +2772,10 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         // when it closes, only if it answered a card.
         if walk == nil { previousRecord = review.record; previousWalk = nil }
         self.review = nil; navigation.endReview()
+        // The reads made during the review saved no snapshot for the next launch (N27.2).
+        saveHomeSnapshot()
         await studyPreparation.sessionEnded()
-        refreshCounts()
+        if countsRevision == countsBeforeEnd { refreshCounts() }
     }
 
     /// N16.11: the leech popover's Show in Browse, where Browse is shown. It leaves the
@@ -2825,6 +2879,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     /// now and start that one, or show the walk's finished screen on the open deck.
     private func advance(_ walk: StudyWalk, entry: StudyPreparation.Entry = .study) async {
         guard self.walk === walk, !walk.stopped else { return }
+        let countsBeforeAdvance = countsRevision
         let open = walk.current
         // Keep Going (or an error) can take the open deck away from its end at any await.
         func openStillEnded() -> Bool {
@@ -2864,7 +2919,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
                     walk.stop()
                     return
                 }
-                endWalkAtToday(walk)
+                endWalkAtToday(walk, countsBeforeAdvance: countsBeforeAdvance)
                 return
             }
             // A start that found no card has asked for the next step already.
@@ -2874,7 +2929,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         guard walk.current != nil else {
             // No deck had a card ready after all: nothing was presented.
             self.walk = nil
-            refreshCounts()
+            if countsRevision == countsBeforeAdvance { refreshCounts() }
             return
         }
         walk.finish()
@@ -2892,10 +2947,11 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     }
 
     /// The next deck could not start: the window returns to Today, with what was answered.
-    private func endWalkAtToday(_ walk: StudyWalk) {
+    private func endWalkAtToday(_ walk: StudyWalk, countsBeforeAdvance: UInt64) {
         if review != nil { review = nil } else { closeWalk(walk) }
         navigation.endReview()
-        refreshCounts()
+        saveHomeSnapshot()
+        if countsRevision == countsBeforeAdvance { refreshCounts() }
     }
 
     private func closeWalk(_ walk: StudyWalk) {
@@ -2990,7 +3046,10 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     /// Waits for queued snapshot writes (tests).
     func flushHomeSnapshot() { homeSnapshots?.flush() }
     public func navigationChanged() {
-        if navigation.review == nil, review != nil { Task { await finishReview() } }
+        if navigation.review == nil, review != nil {
+            drainStaleCounts()
+            Task { await finishReview() }
+        }
     }
     public func setSceneActive(_ active: Bool) {
         if !active { syncPresentation.cancelStatusHandoff(); widgetActivity?.startFlush() }
@@ -3190,6 +3249,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         }
     }
     public func waitForLifecycle() async { await lifecycleTask?.value }
+    func waitForCounts() async { await countsTask?.value }
     func waitForTodayNumbers() async { await todayTask?.value }
     /// Waits for the walk's queued steps, the ones they queue included.
     func waitForWalk() async {
@@ -3396,7 +3456,8 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     }
     func mediaResolverForReview() async -> MediaPathResolver? {
         if let appliedMediaIndex, appliedMediaIndex.revision == mediaRevision,
-           appliedMediaIndex.generation == generation, mediaTask == nil, mediaRefreshDeferred == nil,
+           appliedMediaIndex.generation == generation,
+           !sync.meguriBusy, appliedMediaIndex.syncJobs == sync.finishedJobs, mediaTask == nil, mediaRefreshDeferred == nil,
            let resolver { return resolver }
         await refreshMedia()
         return resolver
@@ -3428,11 +3489,14 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
               foreground, state == .ready, !opening || allowOpening, !closed, !closing else { return }
         mediaRefreshDeferred = nil
         mediaRevision &+= 1
+        requestImmediateMediaRead()
         if mediaTask == nil { beginMediaRefresh() }
     }
     private func beginMediaRefresh() {
         let task = Task {
-            defer { mediaTask = nil }
+            // A caller that waits keeps skipping the delay until an index is applied, also
+            // when an arrival supersedes the read it waits for.
+            defer { mediaTask = nil; mediaReadImmediately = false }
             var observed: UInt64
             repeat {
                 // A single owner includes the trailing read. Start/preview requests cancel
@@ -3446,7 +3510,6 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
                         mediaDelayTask = nil
                     }
                 }
-                mediaReadImmediately = false
                 observed = mediaRevision
                 let expected = generation
                 let readiness = mediaReadiness
@@ -3460,6 +3523,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
                     }
                     guard !closed, !closing, foreground else { break }
                     mediaLastReadAt = configuration.clock.uptime()
+                    let syncJobs = sync.finishedJobs
                     let snapshot = try await loadMediaIndex()
                     let root = configuration.collectionLocation.directory.appending(path: "collection.media", directoryHint: .isDirectory)
                     guard expected == generation, observed == mediaRevision, !closed, !closing, foreground else { continue }
@@ -3477,7 +3541,8 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
                         guard expected == generation, observed == mediaRevision, !closed, !closing, foreground else { await bound.close(); continue }
                         resolver = bound
                     }
-                    appliedMediaIndex = (observed, expected)
+                    appliedMediaIndex = (observed, expected, syncJobs)
+                    mediaReadImmediately = false
                     let arrived = mediaArrivals.take()
                     if let review, mediaArrivalReview === review { review.mediaArrived(arrived) }
                     mediaArrivalReview = nil
