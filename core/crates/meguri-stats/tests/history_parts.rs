@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use meguri_engine::CancelToken;
 use meguri_model::clock::UtcOffset;
-use meguri_model::ids::DeckId;
+use meguri_model::ids::{CardId, DeckId};
 use meguri_model::proto::deck::DeckKind;
 use meguri_stats::graphs::encoding::{Decoder, Encoder, MemberKind};
 use meguri_stats::graphs::records::FutureDueRecord;
@@ -818,6 +818,104 @@ fn activity(f: &Fixture, scope: Scope, history: History) -> ActivityDaysPart {
         PartValue::ActivityDays(part) => part,
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn ah10_deleted_cards_keep_their_split_through_overlay_merge_restore_and_rekey() {
+    fn check(f: &Fixture, cid: i64, live_deck: Option<i64>) {
+        use meguri_stats::parts::activity::ActivityDay;
+        f.host.derived().flush().unwrap();
+        let day = |reviews, new, learning| ActivityDay { reviews, new, learning };
+        let all = BTreeMap::from([
+            (-500, day(1, 0, 0)), (-400, day(3, 3, 0)),
+            (-3, day(2, 0, 2)), (0, day(3, 0, 1)),
+        ]);
+        let one = BTreeMap::from([(-400, day(1, 1, 0)), (-3, day(1, 0, 1)), (0, day(1, 0, 0))]);
+        for scope in [Scope::Collection, Scope::Deck(DeckId(LANG)), Scope::Deck(DeckId(VERBS))] {
+            let selected = match scope {
+                Scope::Collection => true,
+                Scope::Deck(deck) => live_deck.is_some_and(|live| deck.0 == LANG || deck.0 == live),
+                _ => unreachable!(),
+            };
+            let expected = if scope == Scope::Collection {
+                all.clone()
+            } else if selected {
+                one.clone()
+            } else {
+                BTreeMap::new()
+            };
+            for history in [History::Last12Months, History::AllHistory] {
+                for columns in [Columns::Cached, Columns::Snapshot] {
+                    let mut parts = page_parts_with(f, scope.clone(), history, &[Part::ActivityDays], columns).0;
+                    match parts.remove(&Part::ActivityDays) {
+                        Some(PartOutcome::Data(PartValue::ActivityDays(part))) => assert_eq!(part.days, expected,
+                            "{scope:?} {history:?} {columns:?}"),
+                        other => panic!("{other:?}"),
+                    }
+                }
+            }
+            // Check identities as well as aggregate counts: different deleted
+            // cards must not be coalesced, including one deleted after the base.
+            let data = f.data(scope.clone(), History::AllHistory);
+            assert!(data.scope.from_caches());
+            let rows: Vec<_> = data.scope.rows().collect();
+            let card_rows: Vec<_> = rows.iter().filter(|r| r.cid == cid).collect();
+            assert_eq!(card_rows.len(), if selected { 3 } else { 0 });
+            assert!(card_rows.iter().all(|r| r.card == live_deck.map(|_| cid)));
+            if scope == Scope::Collection {
+                assert_eq!(rows.iter().filter(|r| r.cid == GONE).count(), 4);
+                assert_eq!(rows.iter().filter(|r| r.cid == GONE + 1).count(), 2);
+                assert!(rows.iter().filter(|r| r.cid != cid).all(|r| r.card.is_none()));
+            }
+        }
+    }
+
+    let mut f = empty();
+    let n = f.next_day_at();
+    let at = |back| at_second(n - back * DAY - 600);
+    put_deck_cards(&f, &[(1, LANG, 0, 2, 2, 30)]);
+    put_rows(&f, &[
+        row(at(500)).kind(259).factor(0), row(at(400)),
+        row(at(3)).kind(2), row(at(0)),
+    ]);
+    put_rows_on(&f, GONE + 1, &[row(at(400) + 1).kind(0), row(at(0) + 1).kind(0)]);
+    let ids = [at(400) + 2, at(3) + 2, at(0) + 2];
+    put_rows_on(&f, 1, &[row(ids[0]).kind(0), row(ids[1]).kind(2), row(ids[2])]);
+    build_columns(&f);
+    check(&f, 1, Some(LANG));
+    f.write(|scope| {
+        scope.remove_card(CardId(1))?;
+        Ok(())
+    });
+    check(&f, 1, None);
+    f.reopen();
+    check(&f, 1, None);
+    // The restored card attaches rows from the deleted-card list.
+    put_deck_cards(&f, &[(1, VERBS, 0, 2, 2, 30)]);
+    check(&f, 1, Some(VERBS));
+    f.write_raw(move |scope| {
+        scope.remove_card(CardId(1))?;
+        scope.put(&crate::graphs_common::card(2, VERBS))?;
+        for id in ids {
+            let mut cells = scope.row_image(Table::Revlog, &RowKey::Id(id))?.unwrap();
+            cells[1] = Cell::Integer(2);
+            scope.restore(Table::Revlog, &RowKey::Id(id), Some(&cells))?;
+        }
+        Ok(())
+    });
+    check(&f, 2, Some(VERBS));
+    // Deleting an attached/re-keyed card must retain its new id at merge.
+    f.write(|scope| {
+        scope.remove_card(CardId(2))?;
+        Ok(())
+    });
+    check(&f, 2, None);
+    f.reopen();
+    check(&f, 2, None);
+    put_deck_cards(&f, &[(2, VERBS, 0, 2, 2, 30)]);
+    check(&f, 2, Some(VERBS));
+    f.reopen();
+    check(&f, 2, Some(VERBS));
 }
 
 #[test]

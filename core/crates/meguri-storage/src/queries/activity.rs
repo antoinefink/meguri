@@ -112,7 +112,7 @@ type IdMap<V> = HashMap<i64, V, BuildHasherDefault<IdHasher>>;
 /// The upper rowid bound avoids reading later rows of a busy card.
 pub const OLDER_SQL: &str = "SELECT EXISTS(SELECT 1 FROM revlog INDEXED BY ix_revlog_cid \
     WHERE cid = ?1 AND id < ?2 AND ease > 0 \
-    AND NOT (typeof(type) = 'integer' AND type = 3 AND typeof(factor) = 'integer' AND factor = 0) LIMIT 1)";
+    AND NOT (typeof(type) = 'integer' AND (type & 255) = 3 AND typeof(factor) = 'integer' AND factor = 0) LIMIT 1)";
 
 fn integer(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<i64>> {
     Ok(match row.get_ref(column)? {
@@ -157,18 +157,22 @@ fn sparse_day_counts(
                 slot
             }
         };
-        let kind = integer(row, 3)?;
-        let learning = matches!(kind, Some(0 | 2));
+        let kind = integer(row, 3)?.map(|value| value & 255).filter(|kind| *kind <= 5).unwrap_or(0);
+        let learning = matches!(kind, 0 | 2);
         let count = &mut counts[slot].1;
         count.reviews = count.reviews.saturating_add(1);
         if learning {
             count.learning = count.learning.saturating_add(1);
         }
-        if kind == Some(3) && integer(row, 4)? == Some(0) {
+        if kind == 3 && integer(row, 4)? == Some(0) {
             continue;
         }
         let id: i64 = row.get(1)?;
-        let cid: i64 = row.get(2)?;
+        // The heatmap counted these rows before it needed card ids (AH10).
+        // An unreadable cid still counts, but cannot identify a first review.
+        let Some(cid) = integer(row, 2)? else {
+            continue;
+        };
         match first.entry(cid) {
             std::collections::hash_map::Entry::Vacant(entry) => {
                 let before = start != i64::MIN && older.query_row((cid, start), |row| row.get::<_, bool>(0))?;
@@ -221,23 +225,49 @@ pub(crate) fn day_cards(
     let end = i64::try_from(upper).unwrap_or(i64::MAX);
     let mut values = vec![start, end];
     let decks = match scope {
-        ActivityScope::Collection => String::new(),
+        ActivityScope::Collection => 0,
         ActivityScope::HomeDecks([]) => return Ok(Vec::new()),
         ActivityScope::HomeDecks(decks) => {
             values.extend(decks.iter().map(|deck| deck.0));
-            let list = (0..decks.len()).map(|i| format!("?{}", i + 3)).collect::<Vec<_>>().join(", ");
-            format!(" AND ((c.odid = 0 AND c.did IN ({list})) OR (c.odid != 0 AND c.odid IN ({list})))")
+            decks.len()
         }
     };
-    let sql = format!("SELECT DISTINCT r.cid FROM revlog r JOIN cards c ON c.id = r.cid \
-        WHERE r.id >= ?1 AND r.id <= ?2 AND r.ease > 0{decks} ORDER BY r.cid");
+    let sql = day_cards_sql(decks);
     let mut statement = conn.prepare_cached(&sql)?;
     Ok(statement.query_map(rusqlite::params_from_iter(values), |row| row.get(0))?.collect::<Result<_, _>>()?)
+}
+
+/// AH10.1's statement: zero decks means Collection, otherwise ids bind
+/// from ?3. Keep the bounded rowid lookup outside the card lookup even
+/// when DISTINCT and ORDER BY could favor walking ix_revlog_cid.
+pub fn day_cards_sql(decks: usize) -> String {
+    let filter = if decks == 0 {
+        String::new()
+    } else {
+        let list = (0..decks).map(|i| format!("?{}", i + 3)).collect::<Vec<_>>().join(", ");
+        format!(" AND ((c.odid = 0 AND c.did IN ({list})) OR (c.odid != 0 AND c.odid IN ({list})))")
+    };
+    format!("SELECT DISTINCT r.cid FROM revlog r NOT INDEXED CROSS JOIN cards c \
+        WHERE c.id = r.cid AND r.id >= ?1 AND r.id <= ?2 AND r.ease > 0{filter} ORDER BY r.cid")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nullable_columns_keep_unknown_kinds_learning_and_unknown_cards_not_new() {
+        // A relaxed synthetic table also covers NULL, which schema 18's
+        // NOT NULL constraints ordinarily prevent storing.
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE revlog (id INTEGER PRIMARY KEY, cid INTEGER, ease INTEGER, type INTEGER, factor INTEGER);
+            CREATE INDEX ix_revlog_cid ON revlog(cid);
+            INSERT INTO revlog VALUES (1000, 1, 3, 1, 2500), (2000, 1, 3, NULL, 0),
+                (3000, NULL, 3, 0, 0), (4000, NULL, 3, 1, 0);").unwrap();
+        let expected = vec![(0, ActivityDayCounts { reviews: 4, new: 1, learning: 2 })];
+        assert_eq!(sparse_day_counts(&conn, ActivityScope::Collection, 10, i64::MIN).unwrap(), expected);
+        assert_eq!(sparse_day_counts(&conn, ActivityScope::Collection, 10, window_start(10)).unwrap(), expected);
+    }
 
     #[test]
     fn the_window_starts_one_second_after_371_days_before_the_boundary() {

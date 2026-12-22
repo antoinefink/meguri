@@ -191,16 +191,24 @@ impl Shared {
         Ok(table)
     }
 
-    fn revlog_table(self: &Arc<Shared>, dir: &Path, record: &FileRecord) -> Result<Arc<RevlogTable>, EngineError> {
+    fn revlog_table(
+        self: &Arc<Shared>,
+        dir: &Path,
+        record: &FileRecord,
+        card_slots: usize,
+    ) -> Result<Arc<RevlogTable>, EngineError> {
         let epoch = {
             let state = self.lock();
             if let Some(table) = state.revlog.get(&record.name) {
+                if table.card_slots() != card_slots {
+                    return Err(internal("the review-log copy names another card table"));
+                }
                 return Ok(Arc::clone(table));
             }
             state.epoch
         };
         let table = Arc::new(
-            RevlogTable::open(Backing::Mapped(self.map(dir, record)?))
+            RevlogTable::open(Backing::Mapped(self.map(dir, record)?), card_slots)
                 .map_err(|e| internal(format!("the review-log copy {}: {}", record.name, e.0)))?,
         );
         let mut state = self.lock();
@@ -258,7 +266,10 @@ impl Shared {
         let (card_file, revlog_file) = base_records(records?)?;
         let tables = self
             .card_table(dir, &card_file)
-            .and_then(|cards| Ok((cards, self.revlog_table(dir, &revlog_file)?)));
+            .and_then(|cards| {
+                let revlog = self.revlog_table(dir, &revlog_file, cards.slots())?;
+                Ok((cards, revlog))
+            });
         let (cards, revlog) = match tables {
             Ok(tables) => tables,
             Err(error) => {
@@ -418,7 +429,7 @@ fn rebase(view: &View) -> (CardsBuilder, RevlogBuilder) {
     let mut others = others.into_iter().peekable();
     let mut revlog = RevlogBuilder::default();
     for index in 0..view.revlog.len() {
-        let slotted = view.revlog.get(index);
+        let slotted = view.revlog.get(index, &view.cards);
         if patch.hidden.contains(&slotted.row.id) {
             continue;
         }
@@ -430,7 +441,9 @@ fn rebase(view: &View) -> (CardsBuilder, RevlogBuilder) {
             Some(CardKey::Patched(id)) => Some(id),
             None => None,
         };
-        let cid = patch.attach.get(&slotted.row.id).copied().unwrap_or(slotted.cid);
+        // A removed base card still supplies its old id; an attached card
+        // removed since a re-key must instead retain the attachment's id.
+        let cid = card.or_else(|| patch.attach.get(&slotted.row.id).copied()).unwrap_or(slotted.cid);
         revlog.push_slotted(slotted.row, cid, card.and_then(slot_of));
     }
     for row in others {
@@ -605,8 +618,8 @@ impl DerivedComponent for StatsColumns {
             // A file that no longer matches its row is a rebuild (G9.3): the
             // error marks the component `ready` 0 and queues one (D4). Until
             // then requests compute from their snapshot.
-            self.shared.card_table(&dir, &card_file)?;
-            self.shared.revlog_table(&dir, &revlog_file)?;
+            let cards = self.shared.card_table(&dir, &card_file)?;
+            self.shared.revlog_table(&dir, &revlog_file, cards.slots())?;
             let base = self.shared.base_seq(generation, &card_file, &revlog_file);
             let through = {
                 let state = self.shared.lock();
@@ -619,8 +632,8 @@ impl DerivedComponent for StatsColumns {
             };
             if let Some(through) = through {
                 let view = View {
-                    cards: self.shared.card_table(&dir, &card_file)?,
-                    revlog: self.shared.revlog_table(&dir, &revlog_file)?,
+                    revlog: self.shared.revlog_table(&dir, &revlog_file, cards.slots())?,
+                    cards,
                     patch: Arc::new(
                         self.shared
                             .patch(generation, base, through)

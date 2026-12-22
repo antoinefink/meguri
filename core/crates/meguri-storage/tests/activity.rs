@@ -11,7 +11,7 @@ use common::{empty_collection, open, plain};
 use meguri_model::ids::DeckId;
 use meguri_model::rng::{RandomSource, SeededRandom};
 use meguri_storage::queries::activity::{
-    ACTIVITY_DAYS, ActivityDayCounts, ActivityScope, COLLECTION_SQL, OLDER_SQL, deck_sql, window_start,
+    ACTIVITY_DAYS, ActivityDayCounts, ActivityScope, COLLECTION_SQL, OLDER_SQL, day_cards_sql, deck_sql, window_start,
 };
 use meguri_storage::rusqlite::{Connection, params};
 use meguri_storage::{ReadRows, ReaderRole};
@@ -210,6 +210,14 @@ fn assert_bounded(lines: &[String], context: &str) {
 
 /// Both halves of the deck scope's card set come through their index.
 fn assert_plans(conn: &Connection, context: &str) {
+    for decks in [0, 1, 2] {
+        let lines = plan(conn, &day_cards_sql(decks));
+        assert!(lines.iter().any(|line| line.contains("SEARCH r USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)")),
+            "{context}: day cards ({decks} decks): {lines:#?}");
+        assert!(lines.iter().any(|line| line.contains("SEARCH c USING INTEGER PRIMARY KEY (rowid=?)")),
+            "{context}: day cards ({decks} decks): {lines:#?}");
+        assert!(!lines.iter().any(|line| line.starts_with("SCAN ")), "{context}: {lines:#?}");
+    }
     let collection = plan(conn, COLLECTION_SQL);
     assert_bounded(&collection, context);
     assert!(
@@ -416,9 +424,10 @@ fn ah10_table_is_partitioned_per_row_in_both_reads_and_scopes() {
         vec![(3, 3, 2500), (1, 3, 2500)],
         vec![(4, 0, 0), (1, 3, 2500)],
         vec![(0, 3, 0), (4, 0, 0), (0, 3, 0)],
+        vec![(1, 3, 2500), (4, 2, 0), (6, 3, 0), (259, 3, 0)],
     ];
     let kinds = [vec!['n', 'l', 'r'], vec!['n', 'r', 'l'], vec!['r', 'n'],
-                 vec!['n', 'r'], vec!['-', 'n'], vec!['n', '-', 'l']];
+                 vec!['n', 'r'], vec!['-', 'n'], vec!['n', '-', 'l'], vec!['n', 'r', 'l', 'r']];
     let mut expected = std::collections::BTreeMap::new();
     {
         let conn = plain(&path);
@@ -456,10 +465,10 @@ fn bounded_first_reviews_look_before_the_window_and_ignore_cram_and_reset() {
     let (_dir, path) = empty_collection();
     {
         let conn = plain(&path);
-        for cid in 1..=3 {
+        for cid in 1..=4 {
             insert_card(&conn, cid, 10, 0);
         }
-        for (cid, kind, ease, factor) in [(1, 0, 3, 0), (2, 3, 3, 0), (3, 4, 0, 0)] {
+        for (cid, kind, ease, factor) in [(1, 0, 3, 0), (2, 3, 3, 0), (3, 4, 0, 0), (4, 259, 3, 0)] {
             let id = window_start(N) - cid;
             insert_review(&conn, id, cid, ease, kind);
             conn.execute("UPDATE revlog SET factor = ?1 WHERE id = ?2", params![factor, id]).unwrap();
@@ -469,8 +478,8 @@ fn bounded_first_reviews_look_before_the_window_and_ignore_cram_and_reset() {
     let collection = open(&path).unwrap();
     let reader = collection.reader_factory().open(ReaderRole::Query).unwrap();
     for scope in [ActivityScope::Collection, ActivityScope::HomeDecks(&[DeckId(10)])] {
-        assert_eq!(reader.activity_day_counts(scope, N).unwrap()[0], ActivityDayCounts { reviews: 3, new: 2, learning: 1 });
-        assert_eq!(reader.activity_history_counts(scope, N).unwrap()[0].1, ActivityDayCounts { reviews: 3, new: 2, learning: 1 });
+        assert_eq!(reader.activity_day_counts(scope, N).unwrap()[0], ActivityDayCounts { reviews: 4, new: 3, learning: 1 });
+        assert_eq!(reader.activity_history_counts(scope, N).unwrap()[0].1, ActivityDayCounts { reviews: 4, new: 3, learning: 1 });
     }
     let conn = plain(&path);
     let lines = plan(&conn, OLDER_SQL);
@@ -479,22 +488,42 @@ fn bounded_first_reviews_look_before_the_window_and_ignore_cram_and_reset() {
 }
 
 #[test]
-fn odd_kind_and_factor_storage_classes_do_not_fail_or_become_learning_or_cram() {
+fn odd_kind_and_factor_storage_classes_follow_g4_and_only_integer_zero_makes_cram() {
     let (_dir, path) = empty_collection();
     {
         let conn = plain(&path);
         insert_card(&conn, 1, 10, 0);
-        for (offset, kind, factor) in [(0, "'odd'", "0"), (1, "3", "'odd'"), (2, "2.5", "0.5")] {
+        for (offset, kind, factor) in [(0, "'odd'", "0"), (1, "3", "'odd'"), (2, "2.5", "0.5"),
+            (3, "6", "0"), (4, "-1", "0"), (5, "x'03'", "0"), (6, "258", "0"), (7, "259", "0")] {
             conn.execute_batch(&format!("INSERT INTO revlog VALUES ({}, 1, 0, 3, 1, 1, {factor}, 1, {kind})", N * 1000 + offset)).unwrap();
         }
     }
     let collection = open(&path).unwrap();
     let reader = collection.reader_factory().open(ReaderRole::Query).unwrap();
     for scope in [ActivityScope::Collection, ActivityScope::HomeDecks(&[DeckId(10)])] {
-        let expected = ActivityDayCounts { reviews: 3, new: 1, learning: 0 };
+        let expected = ActivityDayCounts { reviews: 8, new: 1, learning: 5 };
         assert_eq!(reader.activity_day_counts(scope, N).unwrap()[0], expected);
         assert_eq!(reader.activity_history_counts(scope, N).unwrap(), [(0, expected)]);
     }
+}
+
+#[test]
+fn non_integer_card_ids_count_without_becoming_new() {
+    let (_dir, path) = empty_collection();
+    {
+        let conn = plain(&path);
+        for (offset, cid) in ["1.5", "'odd'", "x'01'"].into_iter().enumerate() {
+            for (review, kind) in [0, 1].into_iter().enumerate() {
+                let id = N * 1000 + (offset * 2 + review) as i64;
+                conn.execute_batch(&format!("INSERT INTO revlog VALUES ({id}, {cid}, 0, 3, 1, 1, 0, 1, {kind})")).unwrap();
+            }
+        }
+    }
+    let collection = open(&path).unwrap();
+    let reader = collection.reader_factory().open(ReaderRole::Query).unwrap();
+    let expected = ActivityDayCounts { reviews: 6, new: 0, learning: 3 };
+    assert_eq!(reader.activity_day_counts(ActivityScope::Collection, N).unwrap()[0], expected);
+    assert_eq!(reader.activity_history_counts(ActivityScope::Collection, N).unwrap(), [(0, expected)]);
 }
 
 #[test]

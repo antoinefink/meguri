@@ -415,8 +415,8 @@ impl Rows<'_> {
                     if !data.row_counts(card) {
                         continue;
                     }
-                    let slotted = revlog.get(index);
-                    let cid = patch.attach.get(&id).copied().unwrap_or(slotted.cid);
+                    let slotted = revlog.get(index, &data.view.cards);
+                    let cid = data.card_id(card).or_else(|| patch.attach.get(&id).copied()).unwrap_or(slotted.cid);
                     (Some(slotted.row), cid, card)
                 }
             };
