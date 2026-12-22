@@ -161,6 +161,8 @@ public struct HomeView: View {
         .onKeyPress(keys: [.return, KeyEquivalent("s")], phases: .down) { press in
             guard press.modifiers.isEmpty, deckID == nil, showsRootDeckList, showsToday, homeKeyboardActive,
                   !(NSApp.keyWindow?.firstResponder is NSText) else { return .ignored }
+            // N14.11: Return does nothing while a day is pinned.
+            if press.key == .return, activitySelection.pinned { return .handled }
             DeckListStudy.startAll(collection: collection)
             return .handled
         }
