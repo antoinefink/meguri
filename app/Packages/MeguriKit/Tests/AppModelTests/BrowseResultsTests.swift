@@ -71,7 +71,7 @@ import Testing
 
         // A search run while no table shows reads its first rows at once.
         results.tableDisappeared()
-        session.results["other"] = [5, 6]
+        session.results["run:0:other"] = [5, 6]
         results.run(FilterQuery(text: "other"), mode: .cards)
         try await until { results.list?.count == 2 && results.row(at: 1) != nil }
     }
