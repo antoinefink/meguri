@@ -38,6 +38,9 @@ a4bc9233c26e6eaaab813eb67319a93a533e7d1b1a287f29034dc145740d4a15  docs/process/p
 38d118d51bd60b6aca1f70211b2fccdbae63b906c75ec04167c6b64909f822b0  docs/process/provenance/sessions/s-20261222T134309Z-843c132b.json
 8a6256e45a678d483fc8efc67273e860f98cf9d0c0552b5e6856e5b9e5f47834  docs/process/provenance/sessions/s-20261222T140903Z-ea26867d.json
 a5c468b58301263a6494dfe52caac628fd766e509b12f25e9d7800cf1cfe506f  docs/process/provenance/sessions/s-20261222T142702Z-f56cb917.json
+2fbb66a4b6a82625b1743ee6806c989afbece88cb418a665031a8ef89ae043f0  docs/process/provenance/sessions/s-20261222T150043Z-3119bc9d.json
+863c2161f592fb206e305f4fc25723b884687559d3c436beceee63e059b7ff2e  docs/process/provenance/sessions/s-20261222T153247Z-52e0c269.json
+bb51e01974e8afb1b395a56d56eca02be00ba00c1c309417f766fa9204050b41  docs/process/provenance/sessions/s-20261222T155219Z-4f8305d4.json
 ```
 
 ## Evidence
@@ -46,3 +49,18 @@ a5c468b58301263a6494dfe52caac628fd766e509b12f25e9d7800cf1cfe506f  docs/process/p
 - Speed: hosted CI failed the million-review test at 307 ms cold against its 300 ms limit, which is unchanged. One lookup per card for its older reviews took most of that. The year read now walks back through the log while that is cheaper and looks up only the cards left: 207 to 90 ms cold and 176 to 61 ms warm on this Mac.
 - An unrelated intermittent failure had its cause here: `BrowseFilterPickerTests` opened a real collection beside the serialized `ReviewCollectionStartupTests`; the test moved into that suite.
 - `quitBudgetCancelsTheHeldOperationAndStillWaitsForItsTerminalResult` and `delayedBackupPreparationCannotRepublishPredecessorAfterReplacement` failed in a full run on a loaded Mac and passed alone. The first times a real two-second budget; its fix is a separate change.
+
+## Follow-up: the keys on the Mac (PR #391)
+
+The agent driver typed arrow keys as text, so no capture had shown that they did nothing with the system's keyboard navigation off, its default. The driver now sends key presses. Four causes, found one behind the other on the built app:
+
+- A view inside a Mac list never got the keyboard. On Home the page now handles the keys while a day is pinned, and a click that pins gives the page the keyboard. A first version gave the grid itself the focus; review showed it could cost a click and leave Home's keys dead, and it drew a ring around Statistics' grid. It was replaced.
+- The sidebar's Return shortcut is an event monitor that runs before SwiftUI, and started Study behind a pinned day (Antigravity). It now stands aside.
+- Home's own Return handler also ran before the pinned day's. Only the live test `testHeatmapClickOwnsDayKeysAndEscapeReturnsHomeKeys` showed it: click, Left, Down, Return, another click, Esc, then Return starts Study.
+- Statistics withdrew its focus request before the focus arrived, so Down changed the sidebar's selection. The request now stands until the focus arrives.
+
+Antigravity's last review had two findings on Statistics, both declined. It said Esc would reopen the hovered day under a still pointer: the capture after Esc, with the pointer on the grid, shows the grid closed. It said a refused focus request could cost the next click: the captures show the focus arriving, and letting the day go clears the request.
+
+CodeRabbit asked on #385 whether a tap on a bar on iPhone could unpin itself. On the simulator a tap on a bar keeps its pin; a tap outside every chart lets go, as S8.3 now says.
+
+Runs `20261222T150049Z-45871` (replaced), `20261222T153248Z-27725` and the run of session `s-20261222T155219Z-4f8305d4` produced the code; the orchestrator added Home's one-line Return guard.
