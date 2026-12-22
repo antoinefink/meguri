@@ -171,6 +171,9 @@ impl Environment {
     pub fn filtered(&self, i: usize) -> bool {
         matches!(self.decks[i].kind.kind, DeckKind::Filtered(_))
     }
+    pub fn filtered_decks(&self) -> Vec<DeckId> {
+        self.decks.iter().enumerate().filter(|(i, _)| self.filtered(*i)).map(|(_, d)| d.id).collect()
+    }
     pub fn preset(&self, i: usize) -> Option<&DeckConfigMessage> {
         match &self.decks[i].kind.kind {
             DeckKind::Normal(n) => self.presets.get(&DeckConfigId(n.config_id)),

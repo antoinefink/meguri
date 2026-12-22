@@ -20,6 +20,8 @@ private extension QueryLane {
                 0xA5,
                 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, // generation: UInt64.max
                 0x80, 0, 0, 0, 0, 0, 0, 0, // nextChangeAt: Int64.min
+                1, // nextLearningReadyAt: present
+                0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, // Int64.max
                 0, 0, 0, 1, // one node
                 0x80, 0, 0, 0, 0, 0, 0, 0, // id: Int64.min
                 0, 0, 0, 5, 0xC3, 0xA9, 0xE7, 0x8C, 0xAB, // "é猫", five UTF-8 bytes
@@ -29,7 +31,7 @@ private extension QueryLane {
                 0x80, 0, 0, 0, // review: 2^31
                 0, 0, 0, 0, // no children
             ])
-            let expected = CoreBridge.CountedDeckTree(generation: .max, nextChangeAt: .min, nodes: [
+            let expected = CoreBridge.CountedDeckTree(generation: .max, nextChangeAt: .min, nextLearningReadyAt: .max, nodes: [
                 .init(id: .min, name: "é猫", filtered: true, studyCollapsed: false, browserCollapsed: true,
                       counts: .init(new: 0, learning: 0xFFFF_FFFF, review: 0x8000_0000), children: [])
             ])
