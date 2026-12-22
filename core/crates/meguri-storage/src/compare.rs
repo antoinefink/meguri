@@ -53,8 +53,8 @@ pub struct SideDifference {
     pub notes_edited: NoteDifference,
     /// Cards only here, of notes that both sides hold.
     pub cards_added: u64,
-    /// Cards moved, suspended, flagged or rescheduled here. A card with a
-    /// review that only one side holds is left to that review.
+    /// Cards moved, suspended, flagged or rescheduled here. The schedule of a
+    /// card with a review that only one side holds is left to that review.
     pub cards_changed: u64,
     /// Only here, or changed here.
     pub decks: NamedDifference,
@@ -106,15 +106,19 @@ impl Cancel<'_> {
 }
 
 /// Which side a changed row is credited to. The later change, both on a tie,
-/// and an earlier one too when that side is known to have changed the row
-/// since this device last synced.
+/// and an earlier one too when that side changed the row since this device last
+/// synced. Without a last sync that both sides share, an older version is not
+/// known to be superseded: both sides are credited.
 struct Credit {
-    last_sync: i64,
+    /// Milliseconds.
+    last_shared: Option<i64>,
 }
 impl Credit {
     /// Modification times in seconds.
     fn sides(&self, device: i64, device_usn: i64, other: i64) -> (bool, bool) {
-        let since = self.last_sync > 0 && other.saturating_mul(1000) > self.last_sync;
+        let Some(last_shared) = self.last_shared else { return (true, true) };
+        // Seconds against milliseconds: the second of the sync itself counts.
+        let since = other.saturating_mul(1000).saturating_add(999) > last_shared;
         (device >= other || device_usn == -1, other >= device || since)
     }
 }
@@ -285,19 +289,29 @@ fn settings(conn: &Connection) -> rusqlite::Result<Settings> {
     Ok((tags, config))
 }
 
-fn compare(device: &Connection, other: &Connection, cancelled: &dyn Fn() -> bool) -> Step<CollectionComparison> {
+fn compare(
+    device: &Connection,
+    other: &Connection,
+    synced_before: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Step<CollectionComparison> {
     let mut cancel = Cancel { asked: cancelled, rows: 0 };
+    // Two collections created at different moments never shared a sync.
+    let col = |conn: &Connection| {
+        conn.query_row("SELECT crt, ls FROM col WHERE id = 1", [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
+    };
+    let ((created, last_sync), (other_created, _)) = (col(device)?, col(other)?);
     let credit = Credit {
-        last_sync: device.query_row("SELECT ls FROM col WHERE id = 1", [], |row| row.get(0))?,
+        last_shared: (synced_before && last_sync > 0 && created == other_created).then_some(last_sync),
     };
     let mut result = CollectionComparison::default();
     let CollectionComparison { device: here, other: there, .. } = &mut result;
 
-    let mut reviewed = HashSet::new();
+    let (mut reviewed_here, mut reviewed_there) = (HashSet::new(), HashSet::new());
     walk(device, other, "SELECT id, cid FROM revlog ORDER BY id", &mut cancel, |a, b| {
-        let (side, row) = match (a, b) {
-            (Some(row), None) => (&mut *here, row),
-            (None, Some(row)) => (&mut *there, row),
+        let (side, reviewed, row) = match (a, b) {
+            (Some(row), None) => (&mut *here, &mut reviewed_here, row),
+            (None, Some(row)) => (&mut *there, &mut reviewed_there, row),
             _ => return Ok(()),
         };
         side.reviews += 1;
@@ -335,7 +349,7 @@ fn compare(device: &Connection, other: &Connection, cancelled: &dyn Fn() -> bool
     // housekeeping: such a card compares by everything but its queue. The deck
     // of a card in a filtered deck is its home deck.
     let cards = "SELECT id, mod, usn, nid, ord, CASE WHEN odid != 0 THEN odid ELSE did END,
-        queue, type, odid, due, ivl, factor, reps, lapses, left, odue, flags, data FROM cards ORDER BY id";
+        queue, flags, type, odid, due, ivl, factor, reps, lapses, left, odue, data FROM cards ORDER BY id";
     walk(device, other, cards, &mut cancel, |a, b| {
         for (row, notes) in [(a, &mut notes_here), (b, &mut notes_there)] {
             if let Some(row) = row {
@@ -345,15 +359,23 @@ fn compare(device: &Connection, other: &Connection, cancelled: &dyn Fn() -> bool
         match (a, b) {
             (Some(row), None) if !notes_here.added.contains_key(&row.get(3)?) => here.cards_added += 1,
             (None, Some(row)) if !notes_there.added.contains_key(&row.get(3)?) => there.cards_added += 1,
-            (Some(a), Some(b)) if !reviewed.contains(&a.get(0)?) => {
+            (Some(a), Some(b)) => {
                 let (from, to): (i64, i64) = (a.get(6)?, b.get(6)?);
                 let buried = |queue| matches!(queue, -3 | -2);
-                let moved = a.get::<_, i64>(5)? != b.get::<_, i64>(5)?;
-                let queue = from != to && !buried(from) && !buried(to);
-                if moved || queue || !same_cells(a, b, 7)? {
+                // No review explains a move, a suspension or a flag.
+                let chosen = a.get::<_, i64>(5)? != b.get::<_, i64>(5)?
+                    || (from == -1) != (to == -1)
+                    || a.get::<_, i64>(7)? != b.get::<_, i64>(7)?;
+                let rescheduled = (from != to && !buried(from) && !buried(to)) || !same_cells(a, b, 8)?;
+                if chosen || rescheduled {
+                    // A side's own review explains its new schedule. With no
+                    // shared sync, a review on either side explains both.
+                    let card = a.get(0)?;
+                    let (seen_here, seen_there) = (reviewed_here.contains(&card), reviewed_there.contains(&card));
+                    let apart = credit.last_shared.is_none();
                     let (left, right) = credit.sides(a.get(1)?, a.get(2)?, b.get(1)?);
-                    here.cards_changed += u64::from(left);
-                    there.cards_changed += u64::from(right);
+                    here.cards_changed += u64::from(left && (chosen || !(seen_here || apart && seen_there)));
+                    there.cards_changed += u64::from(right && (chosen || !(seen_there || apart && seen_here)));
                 }
             }
             _ => {}
@@ -379,18 +401,23 @@ fn compare(device: &Connection, other: &Connection, cancelled: &dyn Fn() -> bool
 impl Reader {
     /// Compares the open collection, in one read view, with a closed collection
     /// file that a package inspection just produced. `None`: `cancelled` said
-    /// so, or the file has a schema this cannot read.
+    /// so, or the file has a schema this cannot read. `synced_before`: this
+    /// collection last synced with the one the file is a copy of.
     ///
     /// It holds a read transaction for the whole walk: never call it on the
     /// interactive or query reader.
     pub fn compare_with_closed_copy(
         &self,
         path: &std::path::Path,
+        synced_before: bool,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<CollectionComparison>, ReplaceError> {
+        if cancelled() {
+            return Ok(None);
+        }
         let Some(other) = open_closed_copy(path)? else { return Ok(None) };
         let view = self.begin_snapshot()?;
-        let compared = compare(view.conn(), &other, cancelled);
+        let compared = compare(view.conn(), &other, synced_before, cancelled);
         drop(view);
         match compared {
             Ok(comparison) => Ok(Some(comparison)),

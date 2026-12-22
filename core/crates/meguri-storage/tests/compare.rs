@@ -98,9 +98,9 @@ fn pair() -> Pair {
 }
 impl Pair {
     fn compare(self) -> CollectionComparison {
-        self.compare_until(&|| false).unwrap()
+        self.compare_until(true, &|| false).unwrap()
     }
-    fn compare_until(self, cancelled: &dyn Fn() -> bool) -> Option<CollectionComparison> {
+    fn compare_until(self, synced_before: bool, cancelled: &dyn Fn() -> bool) -> Option<CollectionComparison> {
         // As a package's inspection leaves it: one file, no write-ahead log.
         self.other.close().unwrap();
         let plain = common::plain(&self.copy);
@@ -108,7 +108,7 @@ impl Pair {
         drop(plain);
         let before = std::fs::read(&self.copy).unwrap();
         let reader = self.device.open_reader(ReaderRole::Sync).unwrap();
-        let compared = reader.compare_with_closed_copy(&self.copy, cancelled).unwrap();
+        let compared = reader.compare_with_closed_copy(&self.copy, synced_before, cancelled).unwrap();
         assert_eq!(std::fs::read(&self.copy).unwrap(), before);
         compared
     }
@@ -207,6 +207,49 @@ fn a_card_with_a_review_on_one_side_is_left_to_that_review() {
 }
 
 #[test]
+fn a_review_hides_no_suspension_flag_or_move_made_on_the_other_side() {
+    let pair = pair();
+    write(&pair.device, |scope| {
+        edit_card(scope, 1, 2_000, |card| {
+            card.usn = Usn(-1);
+            card.flags = 2;
+        });
+        edit_card(scope, 2, 2_000, |card| {
+            card.usn = Usn(-1);
+            card.queue = CardQueue::Suspended;
+        });
+        // Rescheduled here without a review.
+        edit_card(scope, 3, 2_000, |card| {
+            card.usn = Usn(-1);
+            card.lapses = 5;
+        });
+    });
+    write(&pair.other, |scope| {
+        add_review(scope, 5_000, 1);
+        edit_card(scope, 1, 3_000, |card| card.reps = 1);
+        // Put off until tomorrow there, suspended here.
+        edit_card(scope, 2, 1_500, |card| card.queue = CardQueue::BuriedByUser);
+        add_review(scope, 5_001, 3);
+        edit_card(scope, 3, 3_000, |card| card.reps = 1);
+    });
+    let compared = pair.compare();
+    assert_eq!((compared.other.reviews, compared.device.cards_changed), (2, 3), "{compared:?}");
+}
+
+#[test]
+fn an_older_version_is_superseded_only_after_a_sync_that_both_share() {
+    let changed = || {
+        let pair = pair();
+        write(&pair.device, |scope| edit_note(scope, 1, 2_000, -1));
+        pair
+    };
+    let shared = changed().compare();
+    assert_eq!((shared.device.notes_edited.notes, shared.other.notes_edited.notes), (1, 0));
+    let apart = changed().compare_until(false, &|| false).unwrap();
+    assert_eq!((apart.device.notes_edited.notes, apart.other.notes_edited.notes), (1, 1));
+}
+
+#[test]
 fn decks_note_types_presets_and_settings_are_named() {
     let pair = pair();
     write(&pair.device, |scope| {
@@ -243,8 +286,9 @@ fn a_cancelled_comparison_gives_nothing_and_releases_its_read_view() {
     let asked = Cell::new(0);
     let cancelled = || {
         asked.set(asked.get() + 1);
-        true
+        // Not before the walk, but during it.
+        asked.get() == 2
     };
-    assert_eq!(pair.compare_until(&cancelled), None);
-    assert_eq!(asked.get(), 1);
+    assert_eq!(pair.compare_until(true, &cancelled), None);
+    assert_eq!(asked.get(), 2);
 }

@@ -100,12 +100,14 @@ impl UserContentRows {
     }
 }
 
-/// Row counts and newest modification stamps of every synced table. It reads
+/// Row counts and newest modification stamps of every synced table, and the
+/// sum of the stamps of the large ones: an edit that arrives with an older
+/// stamp than the newest still changes the sum. It reads
 /// no `usn` and no stamp of `col`, so a collection and the full-upload
 /// candidate prepared from it give the same value; a row added, removed or
 /// stamped again since gives another. Graves are left out: the candidate has none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ContentWitness([Option<i64>; 18]);
+pub struct ContentWitness([Option<i64>; 21]);
 
 fn content_witness(conn: &rusqlite::Connection) -> Result<ContentWitness, StorageError> {
     // One statement, one read view.
@@ -118,10 +120,11 @@ fn content_witness(conn: &rusqlite::Connection) -> Result<ContentWitness, Storag
          (SELECT count(*) FROM notetypes), (SELECT max(mtime_secs) FROM notetypes),
          (SELECT count(*) FROM templates), (SELECT max(mtime_secs) FROM templates),
          (SELECT count(*) FROM config), (SELECT max(mtime_secs) FROM config),
-         (SELECT count(*) FROM fields), (SELECT count(*) FROM tags)",
+         (SELECT count(*) FROM fields), (SELECT count(*) FROM tags),
+         (SELECT sum(mod) FROM notes), (SELECT sum(mod) FROM cards), (SELECT sum(id % 1000003) FROM revlog)",
         [],
         |row| {
-            let mut values = [None; 18];
+            let mut values = [None; 21];
             for (index, value) in values.iter_mut().enumerate() {
                 *value = row.get(index)?;
             }
