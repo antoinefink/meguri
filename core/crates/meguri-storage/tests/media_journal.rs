@@ -100,3 +100,47 @@ fn tracked_names_preserve_journal_bytes_filter_nonlive_and_never_scan() {
     assert!(store.try_close().unwrap());
     assert!(store.tracked_names().is_err());
 }
+
+#[test]
+fn exclusion_candidates_keep_only_live_empty_or_over_limit_file_facts() {
+    const LIMIT: u64 = 104_857_600;
+    let dir = tempfile::tempdir().unwrap();
+    let store = MediaStore::open(
+        &dir.path().join("collection.anki2"),
+        Arc::new(common::clock()),
+        common::media_random(),
+    ).unwrap();
+    assert!(store.exclusion_candidates(LIMIT).unwrap().is_empty());
+    let db = Connection::open(dir.path().join("meguri-media.db")).unwrap();
+    for (name, size, live) in [
+        ("a-empty", 0, true), ("Z-empty", 0, true), ("é-empty", 0, true),
+        ("a-large", LIMIT + 1, true), ("Z-large", LIMIT + 1, true),
+        ("exact-limit", LIMIT, true), ("ordinary", 1, true),
+        ("deleted-empty", 0, false), ("deleted-large", LIMIT + 1, false),
+    ] {
+        db.execute(
+            "INSERT INTO media(name,case_key,sha1,size,mtime_secs,mtime_nanos,live,dirty,change_counter) VALUES(?1,?1,NULL,?2,0,0,?3,0,1)",
+            rusqlite::params![name, i64::try_from(size).unwrap(), live],
+        ).unwrap();
+    }
+    let before = store.diagnostics();
+    let counter = store.change_counter().unwrap();
+    let mut actual = store.exclusion_candidates(LIMIT).unwrap();
+    actual.sort();
+    assert_eq!(actual, [
+        ("Z-empty".into(), 0), ("Z-large".into(), LIMIT + 1),
+        ("a-empty".into(), 0), ("a-large".into(), LIMIT + 1), ("é-empty".into(), 0),
+    ]);
+    // These names distinguish Rust's byte order from SQL's NOCASE collation.
+    let nocase: Vec<(String, u64)> = db.prepare(
+        "SELECT name,size FROM media WHERE live=1 AND (size=0 OR size>?1) ORDER BY name COLLATE NOCASE",
+    ).unwrap().query_map([i64::try_from(LIMIT).unwrap()], |row| {
+        Ok((row.get(0)?, u64::try_from(row.get::<_, i64>(1)?).unwrap()))
+    }).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+    assert_ne!(actual, nocase);
+    assert_eq!(store.diagnostics(), before);
+    assert_eq!(store.change_counter().unwrap(), counter);
+    assert_eq!(store.exclusion_candidates(u64::MAX), Err(MediaError::Database("media integer exceeds SQLite range".into())));
+    assert!(store.try_close().unwrap());
+    assert!(store.exclusion_candidates(LIMIT).is_err());
+}

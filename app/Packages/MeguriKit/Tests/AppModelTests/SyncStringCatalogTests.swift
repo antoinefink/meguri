@@ -34,7 +34,8 @@ import Testing
         let catalog = package.appending(path: "Sources/AppModel/Sync/Resources/Sync.xcstrings")
         let document = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: catalog)) as? [String: Any])
         let strings = try #require(document["strings"] as? [String: Any])
-        let modelFiles = ["SyncKinds.swift", "ServiceSwitchConfirmation.swift", "MeguriFullSyncProgress.swift"]
+        let modelFiles = ["SyncKinds.swift", "ServiceSwitchConfirmation.swift", "MeguriFullSyncProgress.swift",
+                          "MeguriCollectionChoice.swift"]
         let literal = try NSRegularExpression(pattern: #""(sync\.[A-Za-z0-9_.]+)""#)
         for name in modelFiles {
             let source = try String(contentsOf: package.appending(path: "Sources/AppModel/Sync/\(name)"), encoding: .utf8)

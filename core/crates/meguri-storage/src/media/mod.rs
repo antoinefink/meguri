@@ -326,6 +326,10 @@ impl MediaStore {
     pub fn entries(&self) -> Result<Vec<MediaEntry>> {
         journal_db::entries(&*self.db()?)
     }
+    /// Live empty or oversized file facts only; callers choose their name ordering.
+    pub fn exclusion_candidates(&self, max_size: u64) -> Result<Vec<(String, u64)>> {
+        journal_db::exclusion_candidates(&*self.db()?, max_size)
+    }
 }
 
 struct JournalGuard<'a>(MutexGuard<'a, Option<Connection>>);

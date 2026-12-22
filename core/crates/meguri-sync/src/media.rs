@@ -376,17 +376,16 @@ impl Stage<'_> {
         response.bytes().await.map_err(|e| self.job.error_for(method, e))
     }
     fn exclusions(&mut self) -> Result<(), JobError> {
-        let entries = local(|| self.store().entries())?;
-        self.snapshot.totals.oversized = entries
-            .iter()
-            .filter(|e| e.live && e.size > wire::media::MAX_DOWNLOAD_ENTRY_BYTES)
-            .map(|e| e.name.clone())
-            .collect();
-        self.snapshot.totals.empty = entries
-            .iter()
-            .filter(|e| e.live && e.size == 0)
-            .map(|e| e.name.clone())
-            .collect();
+        let entries = local(|| self.store().exclusion_candidates(wire::media::MAX_DOWNLOAD_ENTRY_BYTES))?;
+        self.snapshot.totals.oversized.clear();
+        self.snapshot.totals.empty.clear();
+        for (name, size) in entries {
+            if size == 0 {
+                self.snapshot.totals.empty.push(name);
+            } else {
+                self.snapshot.totals.oversized.push(name);
+            }
+        }
         self.snapshot.totals.oversized.sort();
         self.snapshot.totals.empty.sort();
         self.snapshot.totals.awaiting = local(|| self.store().awaiting_count())?;
