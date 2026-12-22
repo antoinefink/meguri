@@ -191,6 +191,46 @@ fn same_owner_unchanged_media_stage_skips_listing_and_hashing() {
 }
 
 #[test]
+fn media_exclusions_keep_rust_name_order_and_refresh_after_begin() {
+    with_collection(|h| {
+        const LIMIT: i64 = 104_857_600;
+        let store = h.media.store();
+        store.bind_sync_owner(&MediaBaselineOwner::new("configured-owner-111")).unwrap();
+        store.register_full(|_, _| true).unwrap();
+        let journal = store.media_dir().parent().unwrap().join("meguri-media.db");
+        let db = rusqlite::Connection::open(&journal).unwrap();
+        // Journal-only facts keep this test independent of large files and hashing.
+        // Z/a have the opposite order under SQL NOCASE and Rust String ordering.
+        for (name, size) in [("a-empty", 0), ("Z-empty", 0), ("a-large", LIMIT + 1), ("Z-large", LIMIT + 1)] {
+            db.execute(
+                "INSERT INTO media(name,case_key,size,mtime_secs,mtime_nanos,live,dirty,change_counter) VALUES(?1,?1,?2,0,0,1,0,1)",
+                rusqlite::params![name, size],
+            ).unwrap();
+        }
+        drop(db);
+        let invalid = SyncStub::serve(|_| Reply::ok(b"invalid begin response"));
+        let failure = h.run(&invalid, |_, _| {}).unwrap_err();
+        assert_eq!(failure.snapshot.totals.empty, ["Z-empty", "a-empty"]);
+        assert_eq!(failure.snapshot.totals.oversized, ["Z-large", "a-large"]);
+        let stub = SyncStub::serve(move |head| {
+            assert_eq!(head.index, 0, "no changes require only begin");
+            let db = rusqlite::Connection::open(&journal).unwrap();
+            db.execute("UPDATE media SET size=CASE WHEN size=0 THEN ?1 ELSE 0 END", [LIMIT + 1]).unwrap();
+            db.execute(
+                "INSERT INTO media(name,case_key,size,mtime_secs,mtime_nanos,live,dirty,change_counter,sync_state) VALUES('waiting','waiting',0,0,0,0,0,1,3)",
+                [],
+            ).unwrap();
+            begin(0)
+        });
+        let result = h.run(&stub, |_, _| {}).unwrap();
+        assert_eq!(result.empty, ["Z-large", "a-large"]);
+        assert_eq!(result.oversized, ["Z-empty", "a-empty"]);
+        assert_eq!(result.awaiting, 1);
+        assert_eq!(paths(&stub), ["/msync/begin"]);
+    });
+}
+
+#[test]
 fn missing_media_folder_stage_fails_with_fresh_zero_counts_and_resumes() {
     with_collection(|h| {
         let store = h.media.store();

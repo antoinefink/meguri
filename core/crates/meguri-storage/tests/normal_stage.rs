@@ -219,3 +219,84 @@ fn sent_batch_drop_rolls_back_and_empty_batch_opens_no_transaction() {
     sent.commit().unwrap();
     assert_eq!(stage.page(Namespace::Sent, Table::Config, None, false).unwrap(), view(&stage));
 }
+
+#[test]
+fn copy_batch_commits_multiple_tables_and_pages_before_a_write_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let stage = NormalStage::create(&dir.path().join("collection.anki2")).unwrap();
+    let configs: Vec<_> = (0..PAGE * 2 + 3).map(|i| config(&format!("key-{i:04}"), 7)).collect();
+    let graves: Vec<_> = (0..PAGE + 7)
+        .map(|i| vec![Cell::Integer(i64::try_from(i).unwrap()), Cell::Integer(1), Cell::Integer(-1)])
+        .collect();
+    let mut copy = stage.copy_batch().unwrap();
+    for (table, images) in [(Table::Config, &configs), (Table::Graves, &graves)] {
+        for page in images.chunks(PAGE) {
+            copy.copy_page(table, page).unwrap();
+        }
+    }
+    copy.commit().unwrap();
+    for (table, images) in [(Table::Config, &configs), (Table::Graves, &graves)] {
+        let mut after = None;
+        for expected in images.chunks(PAGE) {
+            let actual = stage.page(Namespace::View, table, after.as_ref(), false).unwrap();
+            assert_eq!(actual, expected);
+            after = actual.last().map(|row| NormalStage::row_key(table, row));
+        }
+        assert!(stage.page(Namespace::View, table, after.as_ref(), false).unwrap().is_empty());
+    }
+    let clock = FixedClock::new(42_000, UtcOffset::UTC);
+    let replacement = config("key-0000", 8);
+    stage.write::<_, StorageError>(&clock, |scope| {
+        scope.restore(Table::Config, &RowKey::text("key-0000"), Some(&replacement))
+    }).unwrap();
+    assert_eq!(stage.get(Namespace::View, Table::Config, &RowKey::text("key-0000")).unwrap(), Some(replacement));
+    assert_eq!(stage.count(Table::Graves).unwrap(), u32::try_from(graves.len()).unwrap());
+}
+
+#[test]
+fn failed_copy_batch_drops_all_prior_pages_and_is_reusable() {
+    let dir = tempfile::tempdir().unwrap();
+    let stage = NormalStage::create(&dir.path().join("collection.anki2")).unwrap();
+    let grave = vec![Cell::Integer(9), Cell::Integer(1), Cell::Integer(-1)];
+    let mut invalid = config("invalid", 3);
+    invalid[3] = Cell::Null;
+    for malformed in [Vec::new(), invalid] {
+        {
+            let mut copy = stage.copy_batch().unwrap();
+            copy.copy_page(Table::Config, &[config("earlier-page", 1)]).unwrap();
+            copy.copy_page(Table::Graves, std::slice::from_ref(&grave)).unwrap();
+            assert!(copy.copy_page(Table::Config, &[config("partial-page", 2), malformed]).is_err());
+            assert!(copy.commit().is_err());
+        }
+        for table in Table::ALL {
+            assert_eq!(stage.count(table).unwrap(), 0, "{table:?}");
+        }
+    }
+    {
+        let mut copy = stage.copy_batch().unwrap();
+        copy.copy_page(Table::Graves, std::slice::from_ref(&grave)).unwrap();
+        assert!(copy.copy_page(Table::Graves, &vec![grave.clone(); 10_000]).is_err());
+        assert!(copy.commit().is_err());
+        assert_eq!(stage.count(Table::Graves).unwrap(), 0);
+    }
+    let mut copy = stage.copy_batch().unwrap();
+    copy.copy_page(Table::Graves, std::slice::from_ref(&grave)).unwrap();
+    copy.commit().unwrap();
+    assert_eq!(stage.page(Namespace::View, Table::Graves, None, false).unwrap(), [grave]);
+}
+
+#[test]
+fn dropping_a_successful_uncommitted_copy_batch_rolls_back_every_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let stage = NormalStage::create(&dir.path().join("collection.anki2")).unwrap();
+    {
+        let mut copy = stage.copy_batch().unwrap();
+        copy.copy_page(Table::Config, &[config("uncommitted", 1)]).unwrap();
+        copy.copy_page(Table::Graves, &[vec![Cell::Integer(9), Cell::Integer(1), Cell::Integer(-1)]]).unwrap();
+    }
+    for table in Table::ALL {
+        assert_eq!(stage.count(table).unwrap(), 0, "{table:?}");
+    }
+    stage.copy_page(Table::Config, &[config("reused", 2)]).unwrap();
+    assert_eq!(view(&stage), [config("reused", 2)]);
+}
