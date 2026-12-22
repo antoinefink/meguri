@@ -835,6 +835,8 @@ def refresh_public(repo, expected, shared_main=False):
 PUBLIC_NOTICE_PATH = "specs/render/unicode-data-LICENSE.txt"
 PUBLIC_NOTICE_SHA256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
 PUBLIC_ARTIFACTS = {
+    "docs/process/review-log/2026-12/22/sync-security.md":
+        "6f606db323907a44f07ae820a0889b4f2edefedceb5b4c4aa9e3d2940608c73e",
     "server/src/protocol/tests.rs":
         "f83cf5be0cb93ff698eeaab54348b63bb145a01cf951de1a8f46780c1c6479a5",
     "server/src/collection/notes.rs":
