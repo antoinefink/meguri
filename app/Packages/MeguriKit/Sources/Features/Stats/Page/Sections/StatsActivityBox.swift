@@ -25,7 +25,9 @@ struct StatsActivityBox: View {
     @Environment(\.statsKeepInPlace) private var keepInPlace
     /// Where Show All Years is in the page's visible area, for `keepInPlace`.
     @State private var tapPlace = StatsTapPlace()
-    #if !os(macOS)
+    #if os(macOS)
+    @State private var focusRequest = 0
+    #else
     @FocusState private var focused: Bool
     #endif
     /// Counts the keys' moves, so the page scrolls the newly selected day into view.
@@ -90,7 +92,9 @@ struct StatsActivityBox: View {
             ScrollViewReader { proxy in
                 StatsActivityGrid(activity: activity, square: Self.square, recentWeeks: recentWeeks, selection: slot.selection,
                                   pinned: {
-                                      #if !os(macOS)
+                                      #if os(macOS)
+                                      focusRequest += 1
+                                      #else
                                       focused = true
                                       #endif
                                   })
@@ -101,7 +105,7 @@ struct StatsActivityBox: View {
                     }
             }
             #if os(macOS)
-            .modifier(ActivityGridKeyboardFocus(pinned: slot.selection.wrappedValue.pinned))
+            .modifier(ActivityGridKeyboardFocus(pinned: slot.selection.wrappedValue.pinned, request: focusRequest))
             #else
             .focusable()
             .focused($focused)

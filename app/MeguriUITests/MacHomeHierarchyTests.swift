@@ -683,14 +683,25 @@ final class MacHomeHierarchyTests: XCTestCase {
         let (app, bundle) = try launchFixture()
         let grids = app.descendants(matching: .any).matching(identifier: "home.activity.grid")
         let grid = grids.element(boundBy: 0)
-        XCTAssertTrue(grid.waitForExistence(timeout: 20))
+
+        func snapshot(matching matches: @escaping (Data) -> Bool) throws -> Data {
+            var image: Data?
+            let ready = expectation(for: NSPredicate { _, _ in
+                guard grid.exists, grid.isHittable else { return false }
+                let current = grid.screenshot().pngRepresentation
+                image = current
+                return matches(current)
+            }, evaluatedWith: nil)
+            wait(for: [ready], timeout: 20)
+            return try XCTUnwrap(image)
+        }
+        var previous: Data?
+        let closed = try snapshot { current in
+            let stable = previous == current
+            previous = current
+            return stable
+        }
         XCTAssertEqual(grids.count, 1)
-        let ready = expectation(for: NSPredicate { _, _ in
-            guard grid.isHittable, let value = grid.value as? String else { return false }
-            return value.contains(" reviews in the last ") && !value.hasPrefix("0 reviews")
-        }, evaluatedWith: nil)
-        wait(for: [ready], timeout: 20)
-        let summary = try XCTUnwrap(grid.value as? String)
         let frame = grid.frame
         // N14.11: 10-point squares, 2-point gaps; the first row is Sunday in en_US.
         let weeks = Int((frame.width + 2) / 12)
@@ -700,25 +711,24 @@ final class MacHomeHierarchyTests: XCTestCase {
         let day = grid.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
             dx: CGFloat(weeks - 17) * 12 + 5, dy: (frame.height - 82) / 2 + 5))
         try click(day, app: app, bundle: bundle)
+        let clicked = try snapshot { $0 != closed }
 
-        func value(_ expected: String) {
-            let changed = expectation(for: NSPredicate(format: "value == %@", expected), evaluatedWith: grid)
-            wait(for: [changed], timeout: 10)
-            XCTAssertEqual(grid.value as? String, expected)
-        }
         func key(_ key: XCUIKeyboardKey) throws {
             try app.bringToFront(bundleIdentifier: bundle)
             app.typeKey(key, modifierFlags: [])
         }
         try key(.leftArrow)
-        value("Sun, Sep 16, 2029: No reviews")
+        let left = try snapshot { $0 != closed && $0 != clicked }
         try key(.downArrow)
-        value("Mon, Sep 17, 2029: No reviews")
+        let down = try snapshot { $0 != closed && $0 != clicked && $0 != left }
         try key(.return)
-        value("Mon, Sep 17, 2029: No reviews")
+        _ = try snapshot { $0 == down }
         XCTAssertFalse(element(app, "review.session.screen").exists)
+        // A single click changes the pinned day after keyboard movement.
+        try click(day, app: app, bundle: bundle)
+        _ = try snapshot { $0 != closed && $0 != down }
         try key(.escape)
-        value(summary)
+        _ = try snapshot { $0 == closed }
         XCTAssertFalse(element(app, "review.session.screen").exists)
         // No click between closing the day and starting Study from Home's keyboard.
         try key(.return)

@@ -14,10 +14,22 @@ struct ActivityGridInteraction: View {
     @FocusState private var focused: Bool
     #endif
     @State private var slide = ActivitySlideSelection()
+    #if os(macOS)
+    @State private var hoverPoint: CGPoint?
+    #endif
 
     var body: some View {
         Rectangle().fill(.clear).contentShape(Rectangle())
             .onContinuousHover(coordinateSpace: .local) { phase in
+                #if os(macOS)
+                switch phase {
+                case let .active(point):
+                    let moved = hoverPoint != point
+                    hoverPoint = point
+                    guard moved else { return }
+                case .ended: hoverPoint = nil
+                }
+                #endif
                 guard !selection.pinned, !selection.scrolling else { return }
                 switch phase {
                 case let .active(point): selection.select(day(at: point), in: days, pinned: false)
@@ -45,7 +57,7 @@ struct ActivityGridInteraction: View {
             }))
             #endif
             #if os(macOS)
-            .modifier(ActivityGridKeyboardFocus(pinned: selection.pinned))
+            .focusable(interactions: .activate)
             #else
             .focusable()
             .focused($focused)
@@ -72,9 +84,7 @@ struct ActivityGridInteraction: View {
     }
 
     func move(_ key: ActivityGrid.Key) -> KeyPress.Result {
-        let next = grid.moved(selection.daysAgo(in: days), key: key, rightToLeft: layoutDirection == .rightToLeft)
-        selection.select(next, in: days, pinned: true, adjusted: true)
-        return .handled
+        selection.move(key, in: days, grid: grid, rightToLeft: layoutDirection == .rightToLeft)
     }
 }
 

@@ -1,4 +1,3 @@
-import Activity
 import AppModel
 import CoreBridge
 import DesignSystem
@@ -52,6 +51,9 @@ public struct HomeView: View {
                     activityActive: collection.heatmapRefreshes) { id in
                     collection.navigation.select(.deck(DeckID(id)))
                 }
+                #if os(macOS)
+                .sharingActivitySelection(activitySelection)
+                #endif
             } else if phase == .welcome {
                 welcome
                     .accessibilityIdentifier("home.collection.screen")
@@ -119,10 +121,7 @@ public struct HomeView: View {
         // Home owns unhandled keys without drawing a focus ring around the page.
         .focusEffectDisabled()
         .focused($homeFocused)
-        .environment(\.activityGridFocusRelease, ActivityGridFocusRelease {
-            guard homeKeyboardActive, !(NSApp.keyWindow?.firstResponder is NSTextInputClient) else { return }
-            homeFocused = true
-        })
+        .activityDayKeys(activitySelection)
         .onAppear { isVisible = true }
         .onDisappear { isVisible = false }
         .onChange(of: homeKeyboardActive, initial: true) { _, active in
@@ -150,7 +149,6 @@ public struct HomeView: View {
         .onKeyPress(keys: [.return, KeyEquivalent("s")], phases: .down) { press in
             guard press.modifiers.isEmpty, deckID == nil, showsRootDeckList, showsToday, homeKeyboardActive,
                   !(NSApp.keyWindow?.firstResponder is NSText) else { return .ignored }
-            if press.key == .return, activitySelection.pinned { return .handled }
             DeckListStudy.startAll(collection: collection)
             return .handled
         }
@@ -620,7 +618,9 @@ public struct HomeDeckTree: View {
     /// N14.11: the collection's activity after the deck rows; nil beside Today, which shows it.
     private let activity: ActivityHeatmapStore?
     private let activityActive: Bool
-    @State private var activitySelection = ActivityDaySelection()
+    @State private var ownActivitySelection = ActivityDaySelection()
+    private var sharedActivitySelection: ActivityDaySelection?
+    private var activitySelection: ActivityDaySelection { sharedActivitySelection ?? ownActivitySelection }
     @State private var rowFrames: [Int64: CGRect] = [:]
     @State private var restoring: Int64?
     @State private var tracking = false
@@ -641,6 +641,12 @@ public struct HomeDeckTree: View {
         self.isExpansionPending = isExpansionPending
         self.today = today
         self.activity = activity; self.activityActive = activityActive
+    }
+
+    func sharingActivitySelection(_ selection: ActivityDaySelection) -> Self {
+        var view = self
+        view.sharedActivitySelection = selection
+        return view
     }
 
     public var body: some View {

@@ -208,6 +208,39 @@ import AppKit
         #expect(today.progressIdentifier == "home.today.pending.progress")
     }
 
+    @Test(arguments: [false, true])
+    func pageKeysActOnlyOnPinnedDays(rightToLeft: Bool) {
+        let selection = ActivityDaySelection()
+        let days = days(100)
+        let geometry = ActivityGrid.Geometry(width: 100, square: .mac)
+        let grid = ActivityGrid(counts: days.counts, weeks: geometry.weeks, todayWeekday: 7, firstWeekday: 2)
+        selection.update(grid: grid, geometry: geometry, days: days)
+        let keys: [KeyEquivalent] = [.leftArrow, .rightArrow, .upArrow, .downArrow, .escape, .return, "s"]
+        for hoveredDay in [nil, 14] as [Int?] {
+            selection.select(hoveredDay, in: days, pinned: false)
+            for key in keys {
+                #expect(selection.handleKey(key, rightToLeft: rightToLeft) == .ignored)
+                #expect(selection.daysAgo(in: days) == hoveredDay && !selection.pinned && !selection.adjusted)
+            }
+        }
+        selection.select(14, in: days, pinned: true)
+        #expect(selection.handleKey(.leftArrow, rightToLeft: rightToLeft) == .handled)
+        #expect(selection.daysAgo(in: days) == (rightToLeft ? 7 : 21))
+        #expect(selection.pinned && selection.adjusted)
+        #expect(selection.handleKey(.rightArrow, rightToLeft: rightToLeft) == .handled)
+        #expect(selection.daysAgo(in: days) == 14)
+        #expect(selection.handleKey(.upArrow, rightToLeft: rightToLeft) == .handled)
+        #expect(selection.daysAgo(in: days) == 15)
+        #expect(selection.handleKey(.downArrow, rightToLeft: rightToLeft) == .handled)
+        #expect(selection.daysAgo(in: days) == 14)
+        #expect(selection.handleKey(.return, rightToLeft: rightToLeft) == .handled)
+        #expect(selection.daysAgo(in: days) == 14 && selection.pinned && selection.adjusted)
+        #expect(selection.handleKey("s", rightToLeft: rightToLeft) == .ignored)
+        #expect(selection.handleKey(.escape, rightToLeft: rightToLeft) == .handled)
+        #expect(selection.absoluteDay == nil && !selection.pinned && !selection.adjusted)
+        #expect(selection.handleKey(.return, rightToLeft: rightToLeft) == .ignored)
+    }
+
     @Test(arguments: [
         (CGPoint(x: 150, y: 170), false),
         (CGPoint(x: 1, y: 121), false),

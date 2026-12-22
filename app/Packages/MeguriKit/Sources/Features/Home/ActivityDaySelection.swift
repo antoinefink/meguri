@@ -47,6 +47,29 @@ final class ActivityDaySelection {
         select(next, in: days, pinned: true, adjusted: true)
     }
 
+    func move(_ key: ActivityGrid.Key, in days: ActivityDays, grid: ActivityGrid, rightToLeft: Bool) -> KeyPress.Result {
+        let next = grid.moved(daysAgo(in: days), key: key, rightToLeft: rightToLeft)
+        select(next, in: days, pinned: true, adjusted: true)
+        return .handled
+    }
+
+    func handleKey(_ key: KeyEquivalent, rightToLeft: Bool) -> KeyPress.Result {
+        guard pinned else { return .ignored }
+        switch key {
+        case .escape: clear(); return .handled
+        case .return: return .handled
+        default: break
+        }
+        guard let days, let grid else { return .ignored }
+        switch key {
+        case .leftArrow: return move(.left, in: days, grid: grid, rightToLeft: rightToLeft)
+        case .rightArrow: return move(.right, in: days, grid: grid, rightToLeft: rightToLeft)
+        case .upArrow: return move(.up, in: days, grid: grid, rightToLeft: rightToLeft)
+        case .downArrow: return move(.down, in: days, grid: grid, rightToLeft: rightToLeft)
+        default: return .ignored
+        }
+    }
+
     func update(grid: ActivityGrid?, geometry: ActivityGrid.Geometry, days: ActivityDays?) {
         if let previous = self.days, let days, previous.generation != days.generation { clear() }
         self.grid = grid
@@ -70,7 +93,27 @@ extension View {
     func activityDayDetails(_ selection: ActivityDaySelection, scope: ActivityScope) -> some View {
         modifier(ActivityDayDetailsOverlay(selection: selection, scope: scope))
     }
+
+    #if os(macOS)
+    func activityDayKeys(_ selection: ActivityDaySelection) -> some View {
+        modifier(ActivityDayKeys(selection: selection))
+    }
+    #endif
 }
+
+#if os(macOS)
+private struct ActivityDayKeys: ViewModifier {
+    let selection: ActivityDaySelection
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    func body(content: Content) -> some View {
+        content.onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .escape, .return],
+                           phases: [.down, .repeat]) { press in
+            selection.handleKey(press.key, rightToLeft: layoutDirection == .rightToLeft)
+        }
+    }
+}
+#endif
 
 /// No anchor is contributed until a day is selected.
 nonisolated struct ActivityDayGridPreference: PreferenceKey {
@@ -127,6 +170,9 @@ private struct ActivityDayDetailsOverlay: ViewModifier {
                     .environment(\.layoutDirection, .leftToRight)
                 }
             }
+            #if os(macOS)
+            .activityDayKeys(selection)
+            #endif
             .onKeyPress(.escape) {
                 guard selection.absoluteDay != nil else { return .ignored }
                 selection.clear()
