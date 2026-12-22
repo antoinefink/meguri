@@ -109,6 +109,7 @@ public struct TodayView: View {
             // Not known yet, or kept from an earlier study day: nothing here would be true
             // yet, so the page waits for the read in its own background (N27.3).
             HomePendingPage(grouped: true, label: Text("Loading Today", bundle: .module))
+                .accessibilityIdentifier("home.collection.screen")
                 .modifier(TodayTitle(enabled: besideDeckList))
         } else {
             let decks = collection.homeDecks
@@ -178,6 +179,7 @@ struct TodaySummaryContent: View {
             }
         }
         .activityLoading(activity, scope: .collection, active: activityActive, widths: widths, page: .today)
+        .accessibilityIdentifier("home.collection.screen")
         .activityDayDetails(activitySelection, scope: .collection)
         #if !os(macOS)
         // N24.5: the deck page's inset grouped list (N14.3).

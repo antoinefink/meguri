@@ -249,6 +249,7 @@ private struct StatsPageScroll: View {
                 .onTapGesture { model.unpinAll() }
                 .scrollTargetLayout()
             }
+            .accessibilityIdentifier("stats.page.content")
             .overlayPreferenceValue(StatsActivityCalloutPreference.self) { StatsActivityCalloutOverlay(selection: $0) }
             // Esc clears a pin after Tab has left the grid.
             .onKeyPress(.escape) {
@@ -284,7 +285,6 @@ private struct StatsPageScroll: View {
                 page.requestedSection = nil
             }
         }
-        .accessibilityIdentifier("stats.page.content")
     }
 }
 

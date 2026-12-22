@@ -102,6 +102,11 @@ private struct ActivityDayDetailsOverlay: ViewModifier {
                                                maximumWidth: max(0, container.width - 2 * Spacing.xSmall))
                                 .environment(\.layoutDirection, layoutDirection)
                                 .fixedSize(horizontal: false, vertical: true)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                                    selection.updateCalloutFrame($0)
+                                }
+                                .onDisappear { selection.updateCalloutFrame(.zero) }
+                                // The frame must read these guides directly from its child.
                                 .alignmentGuide(.leading) { dimensions in
                                     -Self.origin(day: rect, grid: localGrid, callout: CGSize(width: dimensions.width, height: dimensions.height),
                                             container: container).x
@@ -110,10 +115,6 @@ private struct ActivityDayDetailsOverlay: ViewModifier {
                                     -Self.origin(day: rect, grid: localGrid, callout: CGSize(width: dimensions.width, height: dimensions.height),
                                             container: container).y
                                 }
-                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
-                                    selection.updateCalloutFrame($0)
-                                }
-                                .onDisappear { selection.updateCalloutFrame(.zero) }
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         }
                     }

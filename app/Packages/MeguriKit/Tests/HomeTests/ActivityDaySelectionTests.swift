@@ -6,6 +6,9 @@ import Synchronization
 import SwiftUI
 import Testing
 @testable import Home
+#if os(macOS)
+import AppKit
+#endif
 
 @MainActor @Suite struct ActivityDaySelectionTests {
     private func days(_ schedulerDay: UInt32) -> ActivityDays {
@@ -13,6 +16,63 @@ import Testing
                      today: .init(year: 2026, month: 11, day: 14 + Int(schedulerDay) - 100, weekday: ((Int(schedulerDay) - 100 + 6) % 7) + 1),
                      counts: [UInt32](repeating: 1, count: 371))
     }
+
+    #if os(macOS)
+    private final class OverlayFrames {
+        var container: CGRect = .zero
+    }
+
+    /// N14.11: exercise the overlay's actual modifier chain, including frame tracking.
+    /// The placement function's own tests cannot see a modifier dropping the guides.
+    @Test(arguments: [false, true])
+    func theHostedCalloutReportsItsPlacedPanelFrame(rightToLeft: Bool) async throws {
+        let selection = ActivityDaySelection()
+        let days = days(100)
+        let geometry = ActivityGrid.Geometry(width: 300, square: .mac)
+        let grid = ActivityGrid(counts: days.counts, weeks: geometry.weeks,
+                                todayWeekday: days.today.weekday, firstWeekday: 2)
+        let selectedDay = 10
+        selection.update(grid: grid, geometry: geometry, days: days)
+        selection.select(selectedDay, in: days, pinned: true)
+        let frames = OverlayFrames()
+        let size = CGSize(width: 400, height: 700)
+        let view = Color.clear
+            .frame(width: geometry.width, height: geometry.height)
+            .anchorPreference(key: ActivityDayGridPreference.self, value: .bounds) { $0 }
+            .padding(.leading, 40)
+            .padding(.top, 260)
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .accessibilityIdentifier("home.collection.screen")
+            .activityDayDetails(selection, scope: .collection)
+            .environment(\.layoutDirection, rightToLeft ? .rightToLeft : .leftToRight)
+            .environment(\.locale, Locale(identifier: "en_GB"))
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frames.container = $0 }
+        // Same off-screen host as ReviewLayoutTests; never order this window in.
+        let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -30_000, y: -30_000), size: size),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let hosting = NSHostingView(rootView: view)
+        hosting.frame = CGRect(origin: .zero, size: size)
+        window.contentView = hosting
+        // Yield only while the host delivers the first geometry reports; no assertion retries.
+        for _ in 0..<100 {
+            hosting.layoutSubtreeIfNeeded()
+            if !frames.container.isEmpty && !selection.gridFrame.isEmpty && !selection.calloutFrame.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(!frames.container.isEmpty && !selection.gridFrame.isEmpty && !selection.calloutFrame.isEmpty)
+        let panel = selection.calloutFrame
+        let day = grid.rect(daysAgo: selectedDay, geometry: geometry, rightToLeft: rightToLeft)
+            .offsetBy(dx: selection.gridFrame.minX, dy: selection.gridFrame.minY)
+        #expect(frames.container.contains(panel))
+        #expect(panel.width < frames.container.width && panel.height < frames.container.height / 2)
+        #expect(!panel.intersects(day))
+        // Both sides have room: the Mac must choose below the whole grid.
+        // With tracking between the guides and frame, the panel instead lands at the page origin.
+        #expect(panel.minY > selection.gridFrame.maxY)
+    }
+    #endif
 
     @Test func aRolloverKeepsTheAbsoluteSchedulerDay() {
         let selection = ActivityDaySelection()

@@ -13,10 +13,12 @@ public enum HomeDeckListPreview: PreviewStates {
                 } else if state == .loading {
                     // N27.3: the page's own background, as after half a second of waiting.
                     HomePendingPage(grouped: false, indicatorAtOnce: true)
+                        .accessibilityIdentifier("home.collection.screen")
                 } else {
                     if state == .empty {
                         // The live screen's three rows, enabled (N18.3).
                         HomeWelcome(sync: .init(), importFile: .init(), startEmpty: .init())
+                            .accessibilityIdentifier("home.collection.screen")
                     } else {
                         GeometryReader { geometry in
                             scrollContent(state: state, availableHeight: geometry.size.height)
@@ -27,7 +29,6 @@ public enum HomeDeckListPreview: PreviewStates {
             .background(.token(.backgroundPrimary))
             .navigationTitle(Text("Decks", bundle: .module))
             .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("home.collection.screen")
         } }
     }
     /// The welcome while Start Empty waits for sync work (N18.3): its row disabled,
@@ -52,7 +53,6 @@ public enum HomeDeckListPreview: PreviewStates {
             .toolbar(removing: .title)
             #endif
             .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("home.collection.screen")
     }
     /// The typical tree with the collection's heatmap after its rows, as the tab layout shows
     /// it (N14.11, N24.6), over a year of sample days (route `home/deck-list/typical`). The
@@ -65,7 +65,6 @@ public enum HomeDeckListPreview: PreviewStates {
         .background(.token(.backgroundPrimary))
         .navigationTitle(Text("Decks", bundle: .module))
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("home.collection.screen")
     }
     /// Every state view is centred, as in `HomeView` (N2).
     private static func scrollContent(state: PreviewState, availableHeight: CGFloat) -> some View {
@@ -82,6 +81,7 @@ public enum HomeDeckListPreview: PreviewStates {
             .frame(maxWidth: .infinity)
             .frame(minHeight: availableHeight, alignment: .center)
         }
+        .accessibilityIdentifier("home.collection.screen")
     }
     private static func nodes(overflow: Bool) -> [CountedDeckNode] {
         let child = CountedDeckNode(id: 2, name: overflow ? "Japanese::Vocabulary with a longer deck title that wraps onto another line" : "Japanese::Vocabulary",
@@ -172,7 +172,6 @@ private struct TodayPreviewHost: View {
         #if os(macOS)
         .navigationSubtitle(Text(verbatim: HomeHeading.todaySubtitle(totals, locale: locale)))
         #endif
-        .accessibilityIdentifier("home.collection.screen")
     }
 }
 

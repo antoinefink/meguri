@@ -31,10 +31,12 @@ public struct HomeView: View {
             if let deckID, collection.navigation.pendingDeckPage == DeckID(deckID) {
                 HomePendingPage(grouped: true, label: Text("Loading Deck", bundle: .module),
                     deckName: collection.homeDeck(deckID)?.name)
+                    .accessibilityIdentifier("home.collection.screen")
             } else if deckID == nil, showsToday, phase.showsDecks || phase == .pending {
                 TodayView(collection: collection)
             } else if showsRootDeckList, let query = activeSearch {
                 HomeDeckSearchResults(collection: collection, search: DeckSearchFocus.search(collection.navigation), query: query)
+                    .accessibilityIdentifier("home.collection.screen")
             } else if showsRootDeckList {
                 HomeDeckTree(nodes: collection.homeDecks, navigation: collection.navigation, collection: collection,
                     previousAnswerCount: showsPreviousSession ? collection.homePreviousAnswerCount : nil, error: collection.error,
@@ -50,9 +52,11 @@ public struct HomeView: View {
                 }
             } else if phase == .welcome {
                 welcome
+                    .accessibilityIdentifier("home.collection.screen")
             } else if phase.unknown, deckPageDetail == nil || collection.homeCountsHeld {
                 // No counts yet: keep only the requested deck's known name (N27.3).
                 HomePendingPage(grouped: deckID != nil, deckName: deckID.flatMap { collection.homeDeck($0)?.name })
+                    .accessibilityIdentifier("home.collection.screen")
             } else {
                 if let deck = deckPageDetail {
                     // Keeps the screen's and the page's identifiers on separate elements.
@@ -154,7 +158,6 @@ public struct HomeView: View {
             return .handled
         }
         .modifier(FilteredStudyFeedback(model: collection.filteredStudy))
-        .accessibilityIdentifier("home.collection.screen")
     }
     #if !os(macOS)
     /// The tab layout's deck page: Add Note only (N14.3).
@@ -292,6 +295,7 @@ public struct HomeView: View {
             .scrollTargetLayout()
         }
         .navigationScrollPosition(collection.navigation, .section(.home), idType: Int64.self)
+        .accessibilityIdentifier("home.collection.screen")
     }
     private var hasFailed: Bool {
         if case .failed = collection.state { return true }
@@ -437,6 +441,7 @@ public struct HomeView: View {
         #endif
         .activityLoading(collection.activity, scope: .deck(deck.id), active: collection.heatmapRefreshes,
                          widths: collection.navigation.activityRowWidths, page: .deck)
+        .accessibilityIdentifier("home.collection.screen")
         .activityDayDetails(activitySelection, scope: .deck(deck.id))
     }
     @ViewBuilder private func deckAction(_ deck: ReviewCollection.DeckPageDetail, empty: Bool) -> some View {
@@ -692,6 +697,7 @@ public struct HomeDeckTree: View {
                 .onChange(of: marked) { _, _ in pendingRow = nil }
                 .activityLoading(activity, scope: .collection, active: activityActive,
                                  widths: navigation?.activityRowWidths, page: .deckList)
+                .accessibilityIdentifier("home.collection.screen")
                 .activityDayDetails(activitySelection, scope: .collection)
                 // List does not use the ScrollView target-layout modifier.
                 // Track actual row geometry, not lazy row creation, so cached
