@@ -1,3 +1,4 @@
+import DesignSystem
 import Foundation
 
 /// How the chart system writes numbers, dates and bin names (S8.7): the system's

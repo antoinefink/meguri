@@ -15,7 +15,7 @@ use meguri_storage::derived::MappedFile;
 use super::rows::{BadCard, BadColumn, BadRow, CardRead, RowRead, StatsCard, StatsRow};
 
 const MAGIC: [u8; 4] = *b"MGSC";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const KIND_CARDS: u8 = 1;
 const KIND_REVLOG: u8 = 2;
 
@@ -346,7 +346,7 @@ impl CardTable {
 
 // Review-log columns, in image order.
 const R_ID: usize = 0;
-/// The card's slot, −1 for none (a deleted card's row).
+/// A card slot, or −1 − d for deleted-card id d in the extras.
 const R_SLOT: usize = 1;
 const R_EASE: usize = 2;
 const R_IVL: usize = 3;
@@ -367,19 +367,36 @@ pub(crate) struct RevlogTable {
     rows: usize,
     columns: Vec<Column>,
     bad: Vec<BadRow>,
+    deleted: Vec<i64>,
+    card_slots: usize,
 }
 
-/// A readable row of the copy, with its card's slot.
+/// A readable row of the copy, retaining cid even when its card is gone.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SlottedRow {
     pub row: StatsRow,
+    pub cid: i64,
     pub slot: Option<usize>,
 }
 
 impl RevlogTable {
-    pub(crate) fn open(backing: Backing) -> Result<RevlogTable, Malformed> {
+    pub(crate) fn open(backing: Backing, card_slots: usize) -> Result<RevlogTable, Malformed> {
         let parsed = parse(&backing, KIND_REVLOG, REVLOG_COLUMNS)?;
         let extras = &backing.bytes()[parsed.extras];
+        let mut at = 0;
+        let deleted_count = usize::try_from(u64::from_le_bytes(take::<8>(extras, &mut at)?))
+            .map_err(|_| Malformed("the deleted cards"))?;
+        let end = deleted_count
+            .checked_mul(8)
+            .and_then(|len| at.checked_add(len))
+            .ok_or(Malformed("the deleted cards"))?;
+        let ids = extras.get(at..end).ok_or(Malformed("the deleted cards"))?;
+        let deleted: Vec<i64> = ids.as_chunks::<8>().0.iter().map(|id| i64::from_le_bytes(*id)).collect();
+        let distinct: std::collections::HashSet<i64> = deleted.iter().copied().collect();
+        if distinct.len() != deleted.len() {
+            return Err(Malformed("duplicate deleted cards"));
+        }
+        let extras = &extras[end..];
         if !extras.len().is_multiple_of(BAD_ROW_BYTES) {
             return Err(Malformed("the unreadable rows"));
         }
@@ -392,11 +409,27 @@ impl RevlogTable {
                 column: BadColumn::from_code(entry[17]).ok_or(Malformed("an unreadable column"))?,
             });
         }
-        Ok(RevlogTable {
+        let table = RevlogTable {
             rows: parsed.rows,
             columns: parsed.columns,
             bad,
-        })
+            deleted,
+            card_slots,
+        };
+        // Validate before exposing get()/slot(): malformed indexes must cause
+        // a rebuild, never an out-of-bounds read in a request.
+        for index in 0..table.rows {
+            let slot = table.columns[R_SLOT].get(index);
+            let valid = if slot < 0 {
+                usize::try_from(-(slot + 1)).is_ok_and(|d| d < table.deleted.len())
+            } else {
+                usize::try_from(slot).is_ok_and(|slot| slot < card_slots)
+            };
+            if !valid {
+                return Err(Malformed("a review-log card slot"));
+            }
+        }
+        Ok(table)
     }
 
     #[cfg(test)]
@@ -405,7 +438,7 @@ impl RevlogTable {
         for row in rows {
             builder.push(*row, |cid| slots.get(&cid).copied());
         }
-        builder.table()
+        builder.table(slots.values().copied().max().map_or(0, |slot| slot + 1))
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -421,10 +454,20 @@ impl RevlogTable {
         usize::try_from(self.columns[R_SLOT].get(index)).ok()
     }
 
-    pub(crate) fn get(&self, index: usize) -> SlottedRow {
+    /// The base card count this image's slots were validated against.
+    pub(crate) fn card_slots(&self) -> usize {
+        self.card_slots
+    }
+
+    pub(crate) fn get(&self, index: usize, cards: &CardTable) -> SlottedRow {
         let get = |column: usize| self.columns[column].get(index);
         let slot = get(R_SLOT);
         SlottedRow {
+            cid: if slot < 0 {
+                self.deleted[(-(slot + 1)) as usize]
+            } else {
+                cards.id(slot as usize)
+            },
             row: StatsRow {
                 id: get(R_ID),
                 ease: get(R_EASE) as u8,
@@ -578,6 +621,8 @@ impl CardsBuilder {
 #[derive(Default)]
 pub(crate) struct RevlogBuilder {
     ids: Vec<i64>,
+    deleted: Vec<i64>,
+    deleted_slots: HashMap<i64, i32>,
     slots: Vec<i32>,
     eases: Vec<u8>,
     ivls: Vec<i32>,
@@ -593,6 +638,8 @@ impl RevlogBuilder {
     pub(crate) fn with_capacity(rows: usize) -> RevlogBuilder {
         RevlogBuilder {
             ids: Vec::with_capacity(rows),
+            deleted: Vec::new(),
+            deleted_slots: HashMap::new(),
             slots: Vec::with_capacity(rows),
             eases: Vec::with_capacity(rows),
             ivls: Vec::with_capacity(rows),
@@ -607,15 +654,23 @@ impl RevlogBuilder {
     /// Adds a row; `slot` gives its card's slot, none for a deleted card.
     pub(crate) fn push(&mut self, row: RowRead, slot: impl Fn(i64) -> Option<usize>) {
         match row {
-            RowRead::Row { row, cid } => self.push_slotted(row, slot(cid)),
+            RowRead::Row { row, cid } => self.push_slotted(row, cid, slot(cid)),
             RowRead::Bad(bad) => self.bad.push(bad),
         }
     }
 
     /// Adds a readable row with its card's slot, none for a deleted card.
-    pub(crate) fn push_slotted(&mut self, row: StatsRow, slot: Option<usize>) {
+    pub(crate) fn push_slotted(&mut self, row: StatsRow, cid: i64, slot: Option<usize>) {
         self.ids.push(row.id);
-        self.slots.push(slot.and_then(|slot| i32::try_from(slot).ok()).unwrap_or(-1));
+        let slot = match slot {
+            Some(slot) => i32::try_from(slot).expect("card slot fits i32"),
+            None => *self.deleted_slots.entry(cid).or_insert_with(|| {
+                let d = i32::try_from(self.deleted.len()).expect("deleted-card slot fits i32");
+                self.deleted.push(cid);
+                -1 - d
+            }),
+        };
+        self.slots.push(slot);
         self.eases.push(row.ease);
         self.ivls.push(row.ivl);
         self.last_ivls.push(row.last_ivl);
@@ -625,7 +680,11 @@ impl RevlogBuilder {
     }
 
     pub(crate) fn image(self) -> Vec<u8> {
-        let mut extras = Vec::with_capacity(self.bad.len() * BAD_ROW_BYTES);
+        let mut extras = Vec::with_capacity(8 + self.deleted.len() * 8 + self.bad.len() * BAD_ROW_BYTES);
+        extras.extend_from_slice(&(self.deleted.len() as u64).to_le_bytes());
+        for cid in &self.deleted {
+            extras.extend_from_slice(&cid.to_le_bytes());
+        }
         for bad in &self.bad {
             extras.extend_from_slice(&bad.id.to_le_bytes());
             extras.extend_from_slice(&bad.cid.unwrap_or(0).to_le_bytes());
@@ -646,8 +705,8 @@ impl RevlogBuilder {
         image(KIND_REVLOG, rows, columns, &extras)
     }
 
-    pub(crate) fn table(self) -> RevlogTable {
-        RevlogTable::open(Backing::Owned(Arc::new(self.image()))).expect("an image this code wrote")
+    pub(crate) fn table(self, card_slots: usize) -> RevlogTable {
+        RevlogTable::open(Backing::Owned(Arc::new(self.image())), card_slots).expect("an image this code wrote")
     }
 }
 
@@ -739,16 +798,65 @@ mod tests {
                 row: row(12, RevlogKind::Rescheduled),
                 cid: 2,
             },
+            RowRead::Row { row: row(13, RevlogKind::Learning), cid: 2 },
+            RowRead::Row { row: row(14, RevlogKind::Review), cid: i64::MIN },
         ];
+        let cards = CardTable::from_cards(&[CardRead::Bad(BadCard {
+            id: 1, did: None, odid: None, column: BadColumn::CardQueue,
+        })]);
         let slots = HashMap::from([(1, 0)]);
         let table = RevlogTable::from_rows(&rows, &slots);
-        assert_eq!(table.len(), 2);
-        assert_eq!(table.get(0).row, row(10, RevlogKind::Manual));
-        assert_eq!(table.get(0).slot, Some(0));
-        assert_eq!(table.get(1).slot, None);
+        assert_eq!(table.len(), 4);
+        assert_eq!(table.get(0, &cards).row, row(10, RevlogKind::Manual));
+        assert_eq!(table.get(0, &cards).slot, Some(0));
+        assert_eq!(table.get(1, &cards).slot, None);
+        assert_eq!(table.get(0, &cards).cid, 1);
+        assert_eq!(table.get(1, &cards).cid, 2);
+        assert_eq!(table.get(2, &cards).cid, 2);
+        assert_eq!(table.get(3, &cards).cid, i64::MIN);
+        assert_eq!(table.deleted, [2, i64::MIN]);
+        assert_eq!(table.columns[R_SLOT].get(1), -1);
+        assert_eq!(table.columns[R_SLOT].get(2), -1);
+        assert_eq!(table.columns[R_SLOT].get(3), -2);
         assert_eq!(table.bad().len(), 1);
         assert_eq!(table.lower_bound(11), 1);
         assert_eq!(table.lower_bound(13), 2);
+        assert_eq!(table.lower_bound(15), 4);
+    }
+
+    #[test]
+    fn revlog_images_refuse_slots_outside_the_cards_or_deleted_list() {
+        let row = StatsRow { id: 10, ease: 3, ivl: 1, last_ivl: 1,
+            factor: 2500, time: 1000, kind: RevlogKind::Review };
+        for original_slot in [Some(0), None] {
+            let mut builder = RevlogBuilder::default();
+            builder.push_slotted(row, 99, original_slot);
+            let bytes = builder.image();
+            let parsed = parse(&Backing::Owned(Arc::new(bytes.clone())), KIND_REVLOG, REVLOG_COLUMNS).unwrap();
+            let slot = &parsed.columns[R_SLOT];
+            assert_eq!(slot.width, 1);
+            assert!(RevlogTable::open(Backing::Owned(Arc::new(bytes.clone())), 1).is_ok());
+            for bad_slot in [1i8, -2, i8::MIN] {
+                let mut damaged = bytes.clone();
+                damaged[slot.offset] = bad_slot as u8;
+                assert!(RevlogTable::open(Backing::Owned(Arc::new(damaged)), 1).is_err());
+            }
+            let mut damaged = bytes.clone();
+            damaged[parsed.extras.start..parsed.extras.start + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+            assert!(RevlogTable::open(Backing::Owned(Arc::new(damaged)), 1).is_err());
+        }
+    }
+
+    #[test]
+    fn revlog_columns_use_thirty_bytes_with_four_byte_values_and_slots() {
+        let mut builder = RevlogBuilder::default();
+        builder.push_slotted(StatsRow { id: 1_700_000_000_000, ease: 3,
+            ivl: i32::MIN, last_ivl: i32::MAX, factor: 100_000, time: 60_000,
+            kind: RevlogKind::Review }, 1_600_000_000_000, Some(149_999));
+        let table = builder.table(150_000);
+        assert_eq!(table.columns.len(), 8);
+        assert_eq!(table.columns.iter().map(|column| usize::from(column.width)).sum::<usize>(), 30);
+        assert!(table.deleted.is_empty());
     }
 
     #[test]
@@ -757,7 +865,7 @@ mod tests {
         let short = Backing::Owned(Arc::new(image[..image.len() - 1].to_vec()));
         assert!(CardTable::open(short).is_err());
         let revlog = Backing::Owned(Arc::new(image.clone()));
-        assert!(RevlogTable::open(revlog).is_err());
+        assert!(RevlogTable::open(revlog, 0).is_err());
         assert!(CardTable::open(Backing::Owned(Arc::new(image))).is_ok());
     }
 }

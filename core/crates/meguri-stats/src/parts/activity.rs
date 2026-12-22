@@ -2,7 +2,9 @@
 //! the scope's review log (H9): both read the scope's rows of all history
 //! (`id` ≥ 0) whatever the request's window.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+
+use meguri_model::revlog::RevlogKind;
 
 use super::page_day;
 use crate::graphs::ScopeData;
@@ -14,7 +16,15 @@ pub struct ActivityDaysPart {
     /// Sparse: H1 day (folded at 0) → the number of the scope's rows of
     /// `stats/activity-heatmap` AH2 (`ease` ≥ 1, any `type`) on it, from the
     /// oldest such row with `id` ≥ 0 to today; days with a count only.
-    pub days: BTreeMap<i32, u64>,
+    pub days: BTreeMap<i32, ActivityDay>,
+}
+
+/// AH10: review is the remainder of the day's rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ActivityDay {
+    pub reviews: u64,
+    pub new: u64,
+    pub learning: u64,
 }
 
 /// H11's counts, fed the scope's rows with `id` ≥ 0 in id order (a later
@@ -23,7 +33,8 @@ pub struct ActivityDaysPart {
 pub(crate) struct ActivityCounter {
     next_day_at: i64,
     part: ActivityDaysPart,
-    open: Option<(i32, u64)>,
+    open: Option<(i32, ActivityDay)>,
+    reviewed: HashSet<i64>,
 }
 
 impl ActivityCounter {
@@ -34,23 +45,28 @@ impl ActivityCounter {
         }
     }
 
-    pub(crate) fn add(&mut self, row: &StatsRow) {
+    pub(crate) fn add(&mut self, row: &StatsRow, cid: i64) {
         if row.ease == 0 {
             return;
         }
         let day = page_day(row.id, self.next_day_at);
-        match &mut self.open {
-            Some((open, count)) if *open == day => *count += 1,
-            _ => {
-                self.store();
-                self.open = Some((day, 1));
-            }
+        if self.open.as_ref().is_none_or(|(open, _)| *open != day) {
+            self.store();
+            self.open = Some((day, ActivityDay::default()));
+        }
+        let count = &mut self.open.as_mut().expect("the current day").1;
+        count.reviews = count.reviews.saturating_add(1);
+        let cram = row.kind == RevlogKind::Filtered && row.factor == 0;
+        if !cram && self.reviewed.insert(cid) {
+            count.new = count.new.saturating_add(1);
+        } else if matches!(row.kind, RevlogKind::Learning | RevlogKind::Relearning) {
+            count.learning = count.learning.saturating_add(1);
         }
     }
 
     fn store(&mut self) {
         if let Some((day, count)) = self.open.take() {
-            *self.part.days.entry(day).or_default() += count;
+            self.part.days.insert(day, count);
         }
     }
 

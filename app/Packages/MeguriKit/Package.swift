@@ -17,7 +17,7 @@ let settings: [SwiftSetting] = [
 let features = [
     "Home", "Review", "Browse", "CardInfo", "Editor", "NoteTypes",
     "ImageOcclusion", "DeckOptions", "Stats", "Settings", "Onboarding",
-    "Integrations",
+    "Integrations", "Activity",
 ]
 
 let package = Package(
@@ -88,7 +88,8 @@ let package = Package(
         ),
         .testTarget(name: "DesignSystemTests", dependencies: ["DesignSystem"], swiftSettings: settings),
         .testTarget(name: "ImageOcclusionTests", dependencies: ["ImageOcclusion", .product(name: "CoreBridge", package: "MeguriCore")], swiftSettings: settings),
-        .testTarget(name: "HomeTests", dependencies: ["Home"], swiftSettings: settings),
+        .testTarget(name: "ActivityTests", dependencies: ["Activity"], swiftSettings: settings),
+        .testTarget(name: "HomeTests", dependencies: ["Home", "Activity"], swiftSettings: settings),
         .testTarget(name: "DeckOptionsTests", dependencies: ["DeckOptions", "AppModel"], swiftSettings: settings),
         .testTarget(name: "BrowseTests", dependencies: ["Browse", "AppModel", .product(name: "CoreBridge", package: "MeguriCore")], swiftSettings: settings),
         .testTarget(name: "CardInfoTests", dependencies: ["CardInfo", "AppModel", .product(name: "CoreBridge", package: "MeguriCore")], swiftSettings: settings),
@@ -114,10 +115,10 @@ let package = Package(
             name: name,
             dependencies: ["AppModel", "DesignSystem"] + (["Review", "Browse"].contains(name) ? ["CardRendering"] : [])
                 // Browse's inspector shows the note in the round 5 editor (U273) and its Card Info (U274).
-                + (name == "Browse" ? ["Editor", "CardInfo"] : []) + (name == "Editor" ? ["ImageOcclusion"] : []) + (["Home", "Stats"].contains(name) ? ["HeatmapKit"] : []) + (["Home", "Review", "Settings", "Editor", "DeckOptions", "NoteTypes", "Browse", "Stats", "CardInfo", "ImageOcclusion"].contains(name) ? [.product(name: "CoreBridge", package: "MeguriCore")] : []) + (["Editor", "Stats"].contains(name) ? [.product(name: "Instrumentation", package: "MeguriCore")] : []),
+                + (["Home", "Stats"].contains(name) ? ["Activity"] : []) + (name == "Browse" ? ["Editor", "CardInfo"] : []) + (name == "Editor" ? ["ImageOcclusion"] : []) + (["Home", "Stats"].contains(name) ? ["HeatmapKit"] : []) + (["Home", "Review", "Settings", "Editor", "DeckOptions", "NoteTypes", "Browse", "Stats", "CardInfo", "ImageOcclusion"].contains(name) ? [.product(name: "CoreBridge", package: "MeguriCore")] : []) + (["Editor", "Stats"].contains(name) ? [.product(name: "Instrumentation", package: "MeguriCore")] : []),
             path: "Sources/Features/\(name)",
             exclude: ["ImageOcclusion", "Editor"].contains(name) ? ["AGENTS.md"] : [],
-            resources: ["Home", "Review", "Settings", "Editor", "DeckOptions", "NoteTypes", "Browse", "Stats", "CardInfo", "ImageOcclusion"].contains(name) ? [.process("Resources")] : [],
+            resources: ["Home", "Review", "Settings", "Editor", "DeckOptions", "NoteTypes", "Browse", "Stats", "CardInfo", "ImageOcclusion", "Activity"].contains(name) ? [.process("Resources")] : [],
             swiftSettings: settings
         )
     }

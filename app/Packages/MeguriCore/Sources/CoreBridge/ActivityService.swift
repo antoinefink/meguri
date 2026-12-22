@@ -14,6 +14,16 @@ public struct ActivityDays: Sendable, Hashable {
         }
     }
 
+    /// AH10: the rest of the day's count is review.
+    public struct Split: Sendable, Hashable {
+        public let new: UInt32
+        public let learning: UInt32
+        public init(new: UInt32, learning: UInt32) {
+            self.new = new; self.learning = learning
+        }
+        public static let none = Split(new: 0, learning: 0)
+    }
+
     public let generation: UInt64
     /// The scheduler day number the counts were taken for.
     public let schedulerDay: UInt32
@@ -26,17 +36,21 @@ public struct ActivityDays: Sendable, Hashable {
     /// All studied days when requested by Mac Home. Missing days are zero only
     /// when this is non-nil; a bounded result does not claim older coverage.
     public let history: [Int: UInt32]?
+    /// Days ago → split; missing days have no new or learning reviews.
+    public let splits: [Int: Split]
 
-    public init(generation: UInt64, schedulerDay: UInt32, nextDayAt: Int64, today: Day, counts: [UInt32], history: [Int: UInt32]? = nil) {
+    public init(generation: UInt64, schedulerDay: UInt32, nextDayAt: Int64, today: Day, counts: [UInt32], history: [Int: UInt32]? = nil, splits: [Int: Split] = [:]) {
         self.generation = generation; self.schedulerDay = schedulerDay; self.nextDayAt = nextDayAt
-        self.today = today; self.counts = counts; self.history = history
+        self.today = today; self.counts = counts; self.history = history; self.splits = splits
     }
 
     init(_ raw: MeguriCoreBindings.ActivityCounts) {
         self.init(generation: raw.generation, schedulerDay: raw.schedulerDay, nextDayAt: raw.boundarySecs,
                   today: Day(year: Int(raw.dayZeroYear), month: Int(raw.dayZeroMonth), day: Int(raw.dayZeroDay),
                              weekday: Int(raw.dayZeroWeekday) + 1),
-                  counts: raw.perDay)
+                  counts: raw.perDay, splits: Dictionary(raw.splits.compactMap { day in
+                      Int(exactly: day.daysAgo).map { ($0, Split(new: day.new, learning: day.learning)) }
+                  }, uniquingKeysWith: { _, last in last }))
     }
 
     init(_ raw: MeguriCoreBindings.ActivityHistoryCounts) {
@@ -45,7 +59,7 @@ public struct ActivityDays: Sendable, Hashable {
             Int(exactly: day.daysAgo).map { ($0, day.count) }
         }, uniquingKeysWith: { _, last in last })
         self.init(generation: window.generation, schedulerDay: window.schedulerDay, nextDayAt: window.nextDayAt,
-                  today: window.today, counts: window.counts, history: history)
+                  today: window.today, counts: window.counts, history: history, splits: window.splits)
     }
 }
 

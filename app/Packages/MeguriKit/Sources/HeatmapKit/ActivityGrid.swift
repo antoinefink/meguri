@@ -163,6 +163,38 @@ public nonisolated struct ActivityGrid: Sendable, Equatable {
         return days >= 0 ? days : nil
     }
 
+    public var oldestDaysAgo: Int { max(0, (weeks - 1) * 7 + todayRow) }
+
+    /// Gaps belong to the preceding square in the grid's logical direction.
+    public func daysAgo(at point: CGPoint, geometry: Geometry, rightToLeft: Bool = false) -> Int? {
+        guard weeks > 0, point.x.isFinite, point.y.isFinite, point.x >= 0, point.y >= 0,
+              point.x < geometry.width, point.y < geometry.height else { return nil }
+        let x = rightToLeft ? min(geometry.width.nextDown, geometry.width - point.x) : point.x
+        let column = Int(x / geometry.pitch), row = Int(point.y / geometry.pitch)
+        guard column < weeks, row < 7 else { return nil }
+        return daysAgo(column: column, row: row)
+    }
+
+    public func rect(daysAgo: Int, geometry: Geometry, rightToLeft: Bool = false) -> CGRect {
+        let index = oldestDaysAgo - daysAgo
+        let x = CGFloat(index / 7) * geometry.pitch
+        return CGRect(x: rightToLeft ? geometry.width - x - geometry.side : x,
+                      y: CGFloat(index % 7) * geometry.pitch, width: geometry.side, height: geometry.side)
+    }
+
+    public enum Key: Sendable { case left, right, up, down }
+
+    public func moved(_ daysAgo: Int?, key: Key, rightToLeft: Bool = false) -> Int {
+        guard let daysAgo else { return 0 }
+        let step = switch key {
+        case .left: rightToLeft ? -7 : 7
+        case .right: rightToLeft ? 7 : -7
+        case .up: 1
+        case .down: -1
+        }
+        return min(oldestDaysAgo, max(0, daysAgo + step))
+    }
+
     public func count(daysAgo: Int) -> UInt32 {
         if let history { return history[daysAgo] ?? 0 }
         return counts.indices.contains(daysAgo) ? counts[daysAgo] : 0

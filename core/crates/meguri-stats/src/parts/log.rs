@@ -53,7 +53,7 @@ pub(crate) fn compute(inputs: &LogInputs<'_>) -> LogParts {
         for (scoped, card_decks) in source.rows_with_decks() {
             let row = &scoped.row;
             if let Some(counter) = activity.as_mut() {
-                counter.add(row);
+                counter.add(row, scoped.cid);
             }
             if !windowed || row.id < start {
                 continue;

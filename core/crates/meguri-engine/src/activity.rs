@@ -32,6 +32,8 @@ pub struct ActivityHeatmap {
     pub today_date: CivilDate,
     /// Reviews per day, index `k` = days ago, 0 to 370 (AH5).
     pub counts: Vec<u32>,
+    /// AH10: days with new or learning reviews, including older history when requested.
+    pub splits: Vec<(i64, u32, u32)>,
 }
 
 /// Mac Home's all-history result, retaining the existing bounded value unchanged.
@@ -70,18 +72,29 @@ fn read_activity(
     let hour = SchedConfig::new(&*rows).rollover_hour()?;
     let decks = deck.map(|id| subtree(&*rows, id)).transpose()?;
     let scope = decks.as_deref().map(ActivityScope::HomeDecks).unwrap_or(ActivityScope::Collection);
-    let (counts, history) = if all_history {
-        let history = rows.activity_history_counts(scope, day.next_day_at)?;
-        let mut counts = vec![0; ACTIVITY_DAYS as usize];
-        for &(k, n) in &history {
-            if let Some(slot) = usize::try_from(k).ok().and_then(|k| counts.get_mut(k)) {
-                *slot = n;
-            }
-        }
-        (counts, history)
+    let daily = if all_history {
+        rows.activity_history_counts(scope, day.next_day_at)?
     } else {
-        (rows.activity_day_counts(scope, day.next_day_at)?, Vec::new())
+        rows.activity_day_counts(scope, day.next_day_at)?
+            .into_iter()
+            .enumerate()
+            .map(|(day, count)| (day as i64, count))
+            .collect()
     };
+    let mut counts = vec![0; ACTIVITY_DAYS as usize];
+    let mut splits = Vec::new();
+    let mut history = Vec::new();
+    for (k, count) in daily {
+        if let Some(slot) = usize::try_from(k).ok().and_then(|k| counts.get_mut(k)) {
+            *slot = count.reviews;
+        }
+        if count.new != 0 || count.learning != 0 {
+            splits.push((k, count.new, count.learning));
+        }
+        if all_history && count.reviews != 0 {
+            history.push((k, count.reviews));
+        }
+    }
     debug_assert_eq!(counts.len(), ACTIVITY_DAYS as usize);
     Ok(ActivityHeatmapHistory {
         window: ActivityHeatmap {
@@ -90,6 +103,7 @@ fn read_activity(
             next_day_at: day.next_day_at,
             today_date: today_date(day.next_day_at, hour, offset),
             counts,
+            splits,
         },
         history,
     })

@@ -44,6 +44,10 @@ nonisolated enum Fixture {
         return StatsSparseMap(keys: keys, values: keys.map { pairs[$0]! })
     }
 
+    static func activityMap(_ pairs: [Int: Int]) -> StatsSparseMap<StatsActivityDay> {
+        map(pairs.mapValues { StatsActivityDay(reviews: $0) })
+    }
+
     static func ranges<Value>(_ value: Value, all: Value? = nil) -> StatsRanges<Value> {
         StatsRanges(oneMonth: value, threeMonths: value, sixMonths: value, oneYear: value, allTime: all)
     }
@@ -122,7 +126,7 @@ nonisolated enum Fixture {
                 StatsDeckRow(deckID: 1, ownCards: false, cards: 70, windows: ranges(values, all: all ? values : nil)),
                 StatsDeckRow(deckID: 2, ownCards: false, cards: 30, windows: ranges(other, all: all ? other : nil)),
             ]))
-        case .activityDays: return .activityDays(map([-3: 4, -2: 6, -1: 5, -400: 2]))
+        case .activityDays: return .activityDays(activityMap([-3: 4, -2: 6, -1: 5, -400: 2]))
         case .knowledgeOverTime:
             return .knowledgeOverTime(StatsKnowledgeOverTime(samples: [
                 StatsKnowledgeSample(day: -30, instantMilliseconds: 0, knowledge: 70.4, studied: 80),
@@ -227,7 +231,9 @@ nonisolated final class FakeStatsService: StatsService {
     }
 
     func dayCards(scope: StatsPageScope, context: StatsContext, day: Int, kind: StatsDayKind,
-                  cancel: CancelToken?) async throws(BridgeError) -> StatsDayCards { .noCards }
+                  cancel: CancelToken?) async throws(BridgeError) -> StatsDayCards {
+        .noCards
+    }
 
     func releaseCaches() async throws(BridgeError) { state.withLock { $0.released += 1 } }
 

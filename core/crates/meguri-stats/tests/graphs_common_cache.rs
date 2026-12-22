@@ -24,7 +24,7 @@ const WAIT: Duration = Duration::from_secs(60);
 enum Outcome {
     Data {
         cards: Vec<StatsCard>,
-        rows: Vec<(i64, Option<i64>, meguri_stats::graphs::rows::StatsRow)>,
+        rows: Vec<(i64, Option<i64>, meguri_stats::graphs::rows::StatsRow, i64)>,
         cached: bool,
     },
     Unreadable(Unreadable),
@@ -35,7 +35,7 @@ fn outcome(result: GraphResult) -> Outcome {
     match result {
         GraphResult::Data(data) => Outcome::Data {
             cards: data.scope.cards().collect(),
-            rows: data.scope.rows().map(|r| (r.row.id, r.card, r.row)).collect(),
+            rows: data.scope.rows().map(|r| (r.row.id, r.card, r.row, r.cid)).collect(),
             cached: data.scope.from_caches(),
         },
         GraphResult::UnreadableRow(bad) => Outcome::Unreadable(bad),

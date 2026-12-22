@@ -2,6 +2,7 @@ import CoreBridge
 import Foundation
 import HeatmapKit
 import Testing
+import SwiftUI
 
 @testable import Stats
 
@@ -20,6 +21,33 @@ import Testing
     }
 
     struct Missing: Error {}
+
+    @Test func activityCarriesTheSplitAndFoldsFutureRowsWithItsCounts() throws {
+        let map = Fixture.map([
+            -1: StatsActivityDay(reviews: 212, new: 12, learning: 38),
+             0: StatsActivityDay(reviews: 5, new: 1, learning: 2),
+             2: StatsActivityDay(reviews: 7, new: 2, learning: 1),
+        ])
+        let streaks = StatsStreaks(map)
+        #expect(streaks.counts == [-1: 212, 0: 12])
+        #expect(streaks.splits[-1] == StatsActivityDay(reviews: 212, new: 12, learning: 38))
+        #expect(streaks.splits[0] == StatsActivityDay(reviews: 12, new: 3, learning: 3))
+        let set = Fixture.set(values: [.activityDays: .activityDays(map)])
+        let box = try #require(Fixture.content(.activity, Fixture.presenter(set)))
+        guard case let .activity(activity)? = box.detail else { throw Missing() }
+        #expect(activity.counts == streaks.counts)
+        #expect(activity.splits == streaks.splits)
+    }
+
+    @Test(arguments: [0, 212])
+    func todaysAccessibilityLabelStartsWithTodayAndKeepsTheDateAndSplit(count: Int) {
+        let days = StatsDays(context: Fixture.context(), calendar: Fixture.calendar())
+        let labels = StatsActivityDayLabels(days: days, locale: Fixture.locale, calendar: Fixture.calendar(),
+                                            splits: [0: StatsActivityDay(reviews: count, new: 12, learning: 38)])
+        #expect(labels.label(0) == Text("\(Text(verbatim: "Today so far")), \(labels.date(0))"))
+        #expect(labels.label(-1) == labels.date(-1))
+        #expect(labels.value(0, count: count) == (count == 0 ? "No reviews" : "212 reviews, 12 new, 38 learning, 162 review"))
+    }
 
     @Test func oneGridFromTheFirstReviewToToday() throws {
         let activity = try Self.activity()
@@ -71,7 +99,7 @@ import Testing
     }
 
     /// N25.4: the callout sits beside the day where a side has room, else under or over it;
-    /// never over the day, always inside the grid.
+    /// never over the day, using the page's available height.
     @Test func theCalloutNeverCoversTheDay() {
         let grid = CGSize(width: 330, height: 400)
         let left = StatsActivityBox.calloutOrigin(day: CGRect(x: 20, y: 50, width: 16, height: 16), callout: 200, 60, in: grid)
@@ -91,6 +119,17 @@ import Testing
         let short = CGSize(width: 330, height: 100)
         let past = StatsActivityBox.calloutOrigin(day: CGRect(x: 160, y: 40, width: 16, height: 16), callout: 200, 80, in: short)
         #expect(past == CGPoint(x: 68, y: 64))
+    }
+
+    @Test func aShortGridCanUseThePageAboveTheDay() {
+        // The grid's bottom is near the page's bottom. The panel is taller than the grid.
+        let day = CGRect(x: 160, y: 380, width: 16, height: 16)
+        let origin = StatsActivityBox.calloutOrigin(day: day, callout: 220, 180,
+                                                     in: CGSize(width: 330, height: 430))
+        let panel = CGRect(origin: origin, size: CGSize(width: 220, height: 180))
+        #expect(panel.minY >= 0 && panel.maxY <= 430)
+        #expect(panel.maxY <= day.minY - 8)
+        #expect(!panel.intersects(day))
     }
 
     /// S14 on the grid: Left and Right a week (the square beside), Up and Down a day (the

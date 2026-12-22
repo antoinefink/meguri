@@ -11,6 +11,7 @@ import UIKit
 public struct HomeView: View {
     public let collection: ReviewCollection
     public let deckID: Int64?
+    @State private var activitySelection = ActivityDaySelection()
     #if os(macOS)
     @Environment(\.openSettings) private var openSettings
     @State private var isVisible = false
@@ -30,10 +31,13 @@ public struct HomeView: View {
             if let deckID, collection.navigation.pendingDeckPage == DeckID(deckID) {
                 HomePendingPage(grouped: true, label: Text("Loading Deck", bundle: .module),
                     deckName: collection.homeDeck(deckID)?.name)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("home.collection.screen")
             } else if deckID == nil, showsToday, phase.showsDecks || phase == .pending {
                 TodayView(collection: collection)
             } else if showsRootDeckList, let query = activeSearch {
                 HomeDeckSearchResults(collection: collection, search: DeckSearchFocus.search(collection.navigation), query: query)
+                    .accessibilityIdentifier("home.collection.screen")
             } else if showsRootDeckList {
                 HomeDeckTree(nodes: collection.homeDecks, navigation: collection.navigation, collection: collection,
                     previousAnswerCount: showsPreviousSession ? collection.homePreviousAnswerCount : nil, error: collection.error,
@@ -49,9 +53,12 @@ public struct HomeView: View {
                 }
             } else if phase == .welcome {
                 welcome
+                    .accessibilityIdentifier("home.collection.screen")
             } else if phase.unknown, deckPageDetail == nil || collection.homeCountsHeld {
                 // No counts yet: keep only the requested deck's known name (N27.3).
                 HomePendingPage(grouped: deckID != nil, deckName: deckID.flatMap { collection.homeDeck($0)?.name })
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("home.collection.screen")
             } else {
                 if let deck = deckPageDetail {
                     // Keeps the screen's and the page's identifiers on separate elements.
@@ -153,7 +160,6 @@ public struct HomeView: View {
             return .handled
         }
         .modifier(FilteredStudyFeedback(model: collection.filteredStudy))
-        .accessibilityIdentifier("home.collection.screen")
     }
     #if !os(macOS)
     /// The tab layout's deck page: Add Note only (N14.3).
@@ -291,6 +297,7 @@ public struct HomeView: View {
             .scrollTargetLayout()
         }
         .navigationScrollPosition(collection.navigation, .section(.home), idType: Int64.self)
+        .accessibilityIdentifier("home.collection.screen")
     }
     private var hasFailed: Bool {
         if case .failed = collection.state { return true }
@@ -415,7 +422,7 @@ public struct HomeView: View {
             }
             // N14.11: this deck's and its subdecks' activity, after the subdecks.
             ActivityHeatmapSection(store: collection.activity, scope: .deck(deck.id),
-                                   widths: collection.navigation.activityRowWidths, page: .deck)
+                                   widths: collection.navigation.activityRowWidths, page: .deck, selection: activitySelection)
             if let error = collection.error {
                 Text(verbatim: error).foregroundStyle(.token(.statusError))
                     .accessibilityIdentifier("home.collection.error")
@@ -436,6 +443,8 @@ public struct HomeView: View {
         #endif
         .activityLoading(collection.activity, scope: .deck(deck.id), active: collection.heatmapRefreshes,
                          widths: collection.navigation.activityRowWidths, page: .deck)
+        .accessibilityIdentifier("home.collection.screen")
+        .activityDayDetails(activitySelection, scope: .deck(deck.id))
     }
     @ViewBuilder private func deckAction(_ deck: ReviewCollection.DeckPageDetail, empty: Bool) -> some View {
         if collection.deck(deck.id)?.filtered == true && deck.counts.waiting == 0 {
@@ -605,6 +614,7 @@ public struct HomeDeckTree: View {
     /// N14.11: the collection's activity after the deck rows; nil beside Today, which shows it.
     private let activity: ActivityHeatmapStore?
     private let activityActive: Bool
+    @State private var activitySelection = ActivityDaySelection()
     @State private var rowFrames = HomeRowFrames()
     @State private var restoring: Int64?
     @State private var tracking = false
@@ -662,7 +672,7 @@ public struct HomeDeckTree: View {
                     }
                     if let activity, let navigation {
                         ActivityHeatmapSection(store: activity, scope: .collection, widths: navigation.activityRowWidths,
-                                               page: .deckList)
+                                               page: .deckList, selection: activitySelection)
                     }
                     if let error {
                         Section {
@@ -689,6 +699,8 @@ public struct HomeDeckTree: View {
                 .onChange(of: marked) { _, _ in pendingRow = nil }
                 .activityLoading(activity, scope: .collection, active: activityActive,
                                  widths: navigation?.activityRowWidths, page: .deckList)
+                .accessibilityIdentifier("home.collection.screen")
+                .activityDayDetails(activitySelection, scope: .collection)
                 .task {
                     tracking = false
                     await Task.yield()

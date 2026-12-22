@@ -168,18 +168,18 @@ import Testing
 
     @Test func streaks() {
         // Today not studied yet: the streak ends yesterday.
-        #expect(StatsStreaks(Fixture.map([-3: 1, -2: 1, -1: 1])).current == 3)
-        #expect(StatsStreaks(Fixture.map([-2: 1, -1: 1, 0: 1])).current == 3)
+        #expect(StatsStreaks(Fixture.activityMap([-3: 1, -2: 1, -1: 1])).current == 3)
+        #expect(StatsStreaks(Fixture.activityMap([-2: 1, -1: 1, 0: 1])).current == 3)
         // A gap: yesterday and today missing.
-        #expect(StatsStreaks(Fixture.map([-3: 1, -2: 1])).current == 0)
-        #expect(StatsStreaks(Fixture.map([-5: 1, -4: 1, -2: 1, -1: 1, 0: 2])).current == 3)
+        #expect(StatsStreaks(Fixture.activityMap([-3: 1, -2: 1])).current == 0)
+        #expect(StatsStreaks(Fixture.activityMap([-5: 1, -4: 1, -2: 1, -1: 1, 0: 2])).current == 3)
         // The longest run, across a year boundary, anywhere in history.
-        let longest = StatsStreaks(Fixture.map(Dictionary(uniqueKeysWithValues: (-300 ... -280).map { ($0, 1) } + [(-1, 1)])))
+        let longest = StatsStreaks(Fixture.activityMap(Dictionary(uniqueKeysWithValues: (-300 ... -280).map { ($0, 1) } + [(-1, 1)])))
         #expect(longest.longest == 21)
         #expect(longest.current == 1)
         // A row dated after today counts today.
-        #expect(StatsStreaks(Fixture.map([-1: 1, 2: 1])).current == 2)
-        #expect(StatsStreaks(Fixture.map([0: 0])).current == 0)
+        #expect(StatsStreaks(Fixture.activityMap([-1: 1, 2: 1])).current == 2)
+        #expect(StatsStreaks(Fixture.activityMap([0: 0])).current == 0)
     }
 
     @Test func activity() throws {

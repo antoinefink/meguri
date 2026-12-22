@@ -94,6 +94,7 @@ fn days_scopes_and_today_follow_the_collection() {
     assert_eq!(nonzero(&all.counts), [(0, 1), (1, 1), (2, 1), (3, 1), (4, 1)]);
     // The subtree by name: Lang::Sub is in, Language is not (but card 4,
     // whose home is Lang, is).
+    assert_eq!(all.splits, [(2, 0, 1), (4, 0, 1)]);
     let lang_counts = activity_heatmap(&collection, Some(lang)).unwrap();
     assert_eq!(nonzero(&lang_counts.counts), [(1, 1), (2, 1), (4, 1)]);
     assert_eq!(nonzero(&activity_heatmap(&collection, Some(sub)).unwrap().counts), [(2, 1)]);
@@ -109,6 +110,8 @@ fn days_scopes_and_today_follow_the_collection() {
         history.history,
         vec![(0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (371, 1), (400, 1), (500, 1), (600, 1), (700, 1), (ancient, 1)]
     );
+    assert_eq!(history.window.splits,
+        [(2, 0, 1), (4, 0, 1), (400, 1, 0), (500, 1, 0), (600, 1, 0), (700, 1, 0), (ancient, 1, 0)]);
     let scoped = activity_heatmap_history(&collection, Some(lang)).unwrap();
     assert_eq!(scoped.window.counts, lang_counts.counts);
     assert_eq!(scoped.history, vec![(1, 1), (2, 1), (4, 1), (371, 1), (400, 1), (500, 1), (ancient, 1)]);
