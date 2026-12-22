@@ -38,7 +38,7 @@ test('parallel first-owner claims publish exactly one account', async t => {
   const replies=await Promise.all([claim(s),claim(s)]);assert.deepEqual(replies.map(r=>r.status).sort(),[201,403]);
   const a=new Client(s);assert.equal((await a.login()).status,200);
 });
-test('global password admission is durable, bounded and independent of forwarded headers', async t => {
+test('unknown-client admission is durable, bounded and independent of forwarded headers', async t => {
   const dir=await mkdtemp(join(tmpdir(),'meguri-worker-admission-'));let s=await server(join(dir,'state'));
   t.after(async()=>{await s.stop();await rm(dir,{recursive:true,force:true});});
   for(let i=0;i<20;i++) {

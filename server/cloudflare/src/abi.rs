@@ -160,6 +160,7 @@ pub extern "C" fn op(command: u32) -> u32 {
                     Ok(Output::Bytes(b"{\"ok\":true}".to_vec(), 11))
                 }
                 (1, [path, header]) => s.engine.admit(path, header),
+                (1, [path, header, client]) => s.engine.admit_client(path, header, client),
                 (2, [stage, header, setup]) => s.engine.execute(stage, header, setup),
                 (3, []) => s.engine.complete(),
                 (7, [stage, header]) => s.engine.renew(stage, header),

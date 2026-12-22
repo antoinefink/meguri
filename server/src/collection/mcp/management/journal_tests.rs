@@ -85,6 +85,8 @@ fn outstanding_preview_limits_remain_enforced_after_consumption() {
     let mut p = plan();
     let mut first = None;
     for grant in 0..4 {
+        // The global limit still applies across independently capped accounts.
+        p.binding.context.account = format!("generated-account-{}", grant / 2);
         p.binding.grant = format!("generated-grant-{grant}");
         for _ in 0..256 {
             let id = j.insert_plan(&p).unwrap();
@@ -99,6 +101,65 @@ fn outstanding_preview_limits_remain_enforced_after_consumption() {
     j.insert_plan(&p).unwrap();
     assert_eq!(count(&j, "mcp_plans"), 1024);
     assert_eq!(j.insert_plan(&p).err().unwrap().code, "busy");
+}
+
+#[test]
+fn preview_account_count_cap_spans_grants_and_publications_and_reserves_capacity() {
+    let dir = tempfile::tempdir().unwrap();
+    let j = Journal::open(&dir.path().join("journal.sqlite")).unwrap();
+    let mut p = plan();
+    // Seed within one transaction to avoid hundreds of unrelated fsyncs.
+    let tx = j.c.unchecked_transaction().unwrap();
+    for i in 0..(MAX_ACCOUNT_PLANS - 1) {
+        p.binding.grant = format!("generated-grant-{}", i / 256);
+        p.binding.context.publication = format!("generated-publication-{i}");
+        tx.execute("INSERT INTO mcp_plans VALUES(?1,?2,?3,?4,?5,?6,NULL)",
+            params![format!("generated-plan-{i}"),p.binding.context.account,p.binding.grant,
+                p.binding.context.publication,p.expires,serde_json::to_string(&p).unwrap()]).unwrap();
+    }
+    tx.commit().unwrap();
+    p.binding.grant = "generated-unused-grant".into();
+    p.binding.context.publication = "generated-new-publication".into();
+    let last = j.insert_plan(&p).unwrap();
+    j.plan(&p.binding, &last).unwrap();
+    assert_eq!(j.insert_plan(&p).err().unwrap().code, "busy");
+    assert_eq!(count(&j, "mcp_plans"), MAX_ACCOUNT_PLANS);
+    p.binding.context.account = "another-generated-account".into();
+    let id = j.insert_plan(&p).unwrap();
+    j.plan(&p.binding, &id).unwrap();
+    assert_eq!(count(&j, "mcp_plans"), MAX_ACCOUNT_PLANS + 1);
+}
+
+#[test]
+fn preview_account_byte_cap_counts_utf8_and_backups_and_reserves_capacity() {
+    let dir = tempfile::tempdir().unwrap();
+    let j = Journal::open(&dir.path().join("journal.sqlite")).unwrap();
+    let mut p = plan();
+    p.arguments = json!({"generated":"é"});
+    let body = serde_json::to_string(&p).unwrap();
+    let backup = MAX_ACCOUNT_PLAN_BYTES - body.len() as i64;
+    j.c.execute("INSERT INTO mcp_plans VALUES('generated-full',?1,?2,?3,?4,?5,zeroblob(?6))",
+        params![p.binding.context.account,p.binding.grant,p.binding.context.publication,p.expires,body,backup]).unwrap();
+    p.binding.grant = "generated-unused-grant".into();
+    p.binding.context.publication = "generated-new-publication".into();
+    assert_eq!(j.insert_plan(&p).err().unwrap().code, "busy");
+    assert_eq!(count(&j, "mcp_plans"), 1);
+    p.binding.context.account = "another-generated-account".into();
+    let id = j.insert_plan(&p).unwrap();
+    j.plan(&p.binding, &id).unwrap();
+    // At exactly the account byte limit insertion is allowed; one byte over is
+    // refused. octet_length must count the two UTF-8 bytes of é.
+    p.binding.context.account = "generated-account".into();
+    let added_for_owner = serde_json::to_string(&p).unwrap().len() as i64;
+    j.c.execute("UPDATE mcp_plans SET backup=zeroblob(?1) WHERE id='generated-full'",
+        [backup - added_for_owner + 1]).unwrap();
+    assert_eq!(j.insert_plan(&p).err().unwrap().code, "busy");
+    j.c.execute("UPDATE mcp_plans SET backup=zeroblob(?1) WHERE id='generated-full'",
+        [backup - added_for_owner]).unwrap();
+    j.insert_plan(&p).unwrap();
+    let bytes: i64 = j.c.query_row("SELECT sum(octet_length(body)+coalesce(length(backup),0)) FROM mcp_plans WHERE account=?1",
+        [&p.binding.context.account], |r| r.get(0)).unwrap();
+    assert_eq!(bytes, MAX_ACCOUNT_PLAN_BYTES);
 }
 
 #[test]

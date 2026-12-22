@@ -15,8 +15,8 @@ mod wire;
 use crate::{Error, Result, authority, credential, files, invalid};
 pub(crate) use accounts::{empty_collection, summary};
 pub(crate) use auth::{
-    BrowserAuthority, administrator, attempts, authenticate, authorize, mirror, recheck,
-    recheck_data, revoke,
+    BrowserAuthority, MALFORMED_NAME, administrator, attempt_identity, attempts, attempts_for,
+    authenticate, authorize, identity_key, mirror, recheck, recheck_data, revoke,
 };
 pub(crate) use cleanup::{
     acknowledge_retirement, deletion_pending, deletions_pending, finish_deletions,
@@ -228,8 +228,21 @@ pub(crate) fn admission(db: &Connection, req: &Request, body: &[u8], now: i64) -
     check_request(db, req, body)?;
     authority::serving(db)?;
     let now = authority::clock(db, now)?;
-    if let Some(key) = auth::attempt_key(db, req, body)? {
-        attempts(db, &key, now)?;
+    if let Some(key) = auth::attempt_key(db, req, body, now)? {
+        if req.path == "/api/password" && !key.is_empty() {
+            attempt_identity(db, &key, now)?;
+        } else {
+            attempts_for(
+                db,
+                req.client(),
+                if key.is_empty() {
+                    None
+                } else {
+                    Some(key.as_str())
+                },
+                now,
+            )?;
+        }
     }
     Ok(now)
 }
