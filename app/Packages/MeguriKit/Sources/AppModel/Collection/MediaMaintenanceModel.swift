@@ -51,6 +51,9 @@ public final class MediaMaintenanceModel {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var readContext: (@MainActor () -> Context)?
+    /// Called after an operation that may have moved or registered files: no media event
+    /// reports a restore from the trash or a file a scan finds.
+    @ObservationIgnored var filesMayHaveChanged: (() -> Void)?
 
     public init(service: any MediaMaintenanceService = CoreMediaMaintenanceService(), clock: AppClock = .system,
                 defaults: UserDefaults? = nil,
@@ -147,7 +150,10 @@ public final class MediaMaintenanceModel {
             report = nil; reportDate = nil; trashSummary = nil; trashResult = nil; restored = false
         }
         task = Task {
-            defer { self.task = nil; self.operation = nil; self.work = nil }
+            defer {
+                self.task = nil; self.operation = nil; self.work = nil
+                if requested != .status { filesMayHaveChanged?() }
+            }
             do {
                 switch requested {
                 case .scan:

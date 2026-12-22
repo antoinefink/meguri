@@ -134,13 +134,15 @@ extension WebKitSuites {
         }
 
         private static func bundledMathScriptPaths() throws -> Set<String> {
-            let root = try #require(CardRuntime.bundledMathResourceURL)
+            // Resolved the same way as each file below: an enumerator can spell a parent
+            // folder differently from the URL it was given (/private/tmp and /tmp).
+            let root = try #require(CardRuntime.bundledMathResourceURL).resolvingSymlinksInPath()
             let files = try #require(FileManager.default.enumerator(
                 at: root, includingPropertiesForKeys: [.isRegularFileKey]))
             var bundledScripts: Set<String> = []
             for case let file as URL in files where file.pathExtension == "js" {
                 #expect(try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true)
-                bundledScripts.insert("mathjax/" + String(file.path.dropFirst(root.path.count + 1)))
+                bundledScripts.insert("mathjax/" + String(file.resolvingSymlinksInPath().path.dropFirst(root.path.count + 1)))
             }
             return bundledScripts
         }

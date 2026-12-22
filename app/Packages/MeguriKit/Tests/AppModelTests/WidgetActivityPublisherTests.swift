@@ -161,6 +161,46 @@ import Testing
                   skippedIncomingCards: [], skippedIncomingNotes: [], skippedIncomingDecks: [], collectionRow: false)
     }
 
+    @Test func reviewAnswersStayDirtyWithoutDebouncingUntilTheReviewCloses() async throws {
+        let service = FakeService(), sleeper = Sleeper()
+        let publisher = try publisher(service, sleeper)
+        publisher.reviewOpenChanged(true)
+        for _ in 0..<20 { publisher.changesCommitted(Self.reviews()) }
+        #expect(service.reads == 0 && sleeper.started == 0)
+        publisher.reviewOpenChanged(false)
+        await settle { sleeper.asleep == 1 }
+        #expect(sleeper.started == 1)
+        sleeper.wake()
+        await service.reads(atLeast: 1)
+        await publisher.flushPending()
+        #expect(service.reads == 1 && written()?.counts.first == 5)
+    }
+
+    @Test func backgroundFlushStillWritesMidReviewAndFurtherAnswersStayDeferred() async throws {
+        let service = FakeService(), sleeper = Sleeper()
+        let publisher = try publisher(service, sleeper)
+        publisher.reviewOpenChanged(true)
+        publisher.changesCommitted(Self.reviews())
+        publisher.startFlush()
+        await publisher.flushPending()
+        #expect(service.reads == 1 && written() != nil && sleeper.started == 0)
+        publisher.changesCommitted(Self.reviews())
+        await publisher.flushPending()
+        #expect(service.reads == 2 && sleeper.started == 0)
+        // Explicit day and generation changes keep their existing scheduling mid-review.
+        publisher.dayChanged()
+        await settle { sleeper.asleep == 1 }
+        sleeper.wake()
+        await service.reads(atLeast: 3)
+        await publisher.flushPending()
+        publisher.generationChanged(to: 2)
+        await settle { sleeper.asleep == 1 }
+        sleeper.wake()
+        await service.reads(atLeast: 4)
+        await publisher.flushPending()
+        #expect(service.reads == 4)
+    }
+
     @Test func changesInQuickSuccessionWriteOnceAfterTheQuiet() async throws {
         let service = FakeService(), sleeper = Sleeper()
         var reloads = 0

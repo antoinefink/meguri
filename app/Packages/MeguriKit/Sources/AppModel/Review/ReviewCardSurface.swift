@@ -12,6 +12,8 @@ public protocol ReviewCardSurface: AnyObject {
     func beginPresentationAudio()
     /// Terminal/error teardown; the next eligible card presentation reopens audio.
     func invalidatePresentationAudio()
+    /// True only when present can use this exact render key without another Core read.
+    func hasRender(for item: ReviewHeadItem) -> Bool
     func render(sessionID: UInt64, items: [ReviewHeadItem]) async throws
     func present(item: ReviewHeadItem, inputTime: TimeInterval) async throws
     func preload(item: ReviewHeadItem) async throws
@@ -36,6 +38,7 @@ public protocol ReviewCardSurface: AnyObject {
 }
 
 extension ReviewCardSurface {
+    public func hasRender(for item: ReviewHeadItem) -> Bool { false }
     public func beginPresentationAudio() {}
     public func invalidatePresentationAudio() { pair?.invalidateReviewPresentation() }
     public var onWillPresent: (() -> Void)? { get { nil } set {} }
@@ -240,6 +243,7 @@ public final class ReviewPages: ReviewCardSurface {
             replayQuestion: !item.homePreset.skipQuestionWhenReplayingAnswer)
         return result
     }
+    public func hasRender(for item: ReviewHeadItem) -> Bool { !closed && cards[item.renderKey] != nil }
     public func render(sessionID: UInt64, items: [ReviewHeadItem]) async throws {
         guard !closed else { throw CancellationError() }
         renderRevision &+= 1

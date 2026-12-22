@@ -236,6 +236,30 @@ extension ReviewCollectionStartupTests {
         #expect(await second.close())
     }
 
+    /// N27.2: counts read on the review's last screen are kept when the review closes,
+    /// though no other read follows.
+    @Test(.timeLimit(.minutes(3))) func homeLaunchKeepsTheCountsReadBeforeAReviewClosed() async throws {
+        let fixture = try HomeLaunchTests.Fixture()
+        defer { fixture.remove() }
+        let first = fixture.owner()
+        await first.start()
+        let review = ReviewCoordinatorTests.Fixture()
+        first.presentReview(review.model)
+        await review.model.start()
+        let deck = try #require(first.decks.first)
+        let after = CountedDeckTree(generation: first.generation, nextChangeAt: Int64.max, nodes: [
+            CountedDeckNode(id: deck.id, name: deck.name, filtered: deck.filtered, studyCollapsed: deck.studyCollapsed,
+                browserCollapsed: deck.browserCollapsed, counts: ReviewCounts(new: 41, learning: 0, review: 0), children: []),
+        ])
+        first.loadDeckTree = { after }
+        first.refreshCounts(); await first.waitForCounts()
+        await first.finishReview(); await first.waitForCounts()
+        first.flushHomeSnapshot()
+        #expect(await first.close())
+        let kept = try #require(fixture.owner().keptHome)
+        #expect(kept.snapshot.decks.first?.new == 41)
+    }
+
     /// N14.3, H5.4: a deck page read empty offers Add Note on the next launch's kept page,
     /// and still after the tree read, until its own page reads it again.
     @Test(.timeLimit(.minutes(3))) func homeLaunchKeepsWhichDeckPagesWereEmpty() async throws {

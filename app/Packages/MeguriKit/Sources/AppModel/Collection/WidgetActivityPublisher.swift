@@ -28,6 +28,7 @@ public final class WidgetActivityPublisher {
     /// Writes queued so far, to tell whether one was queued while a flush waited.
     private var queued = 0
     private var generation: UInt64?
+    private var reviewOpen = false
 
     init(service: any ActivityService, locate: @escaping @Sendable () -> URL?,
          firstWeekday: @escaping () -> Int = { Calendar.current.firstWeekday },
@@ -63,9 +64,17 @@ public final class WidgetActivityPublisher {
     /// move the Home scope's counts.
     func changesCommitted(_ changes: ChangeSet) {
         switch ActivityHeatmapStore.effect(of: changes) {
-        case .reviews, .day: schedule()
+        case .reviews, .day:
+            dirty = true
+            if !reviewOpen { schedule() }
         case .membership, .none: break
         }
+    }
+    /// The collection owns this fact; opening a review also cancels a quiet-period read.
+    func reviewOpenChanged(_ open: Bool) {
+        reviewOpen = open
+        if open { cancelPending() }
+        else if dirty { schedule() }
     }
     func sessionEnded() { schedule() }
     func dayChanged() { schedule() }

@@ -26,7 +26,7 @@ public actor CoreMediaService: MediaService {
     private let expectedGeneration: UInt64?
     public init(expectedGeneration: UInt64? = nil) { self.expectedGeneration = expectedGeneration }
     public func trackedNames() async throws(BridgeError) -> MediaNameSnapshot {
-        try await InteractiveLane.shared.call(.trackedMediaNames) {
+        try await QueryLane.shared.call(.trackedMediaNames) {
             MediaNameSnapshot(try MeguriCoreBindings.trackedMediaNames())
         }
     }

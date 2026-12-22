@@ -1,11 +1,141 @@
 import CardRendering
 @testable import CoreBridge
 import Foundation
+import Synchronization
 import Testing
 @testable import AppModel
 
 @MainActor
 @Suite struct ReviewMediaBindingTests {
+    @Test func aSecondStudyResolverRequestReusesTheAppliedIndex() async throws {
+        let binding = try Binding()
+        let snapshot = binding.snapshot([])
+        var reads = 0
+        binding.owner.loadMediaIndex = { reads += 1; return snapshot }
+        let first = try #require(await binding.owner.mediaResolverForReview())
+        #expect(await binding.owner.mediaResolverForReview() === first)
+        #expect(reads == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func arrivalsHaveOneReadPerSecondAndATrailingReadForAnInFlightArrival() async throws {
+        let time = Mutex<TimeInterval>(0)
+        let clock = AppClock({ Date(timeIntervalSince1970: 1_800_000_000) }, monotonic: { time.withLock { $0 } })
+        let binding = try Binding(clock: clock), sleeper = WidgetActivityPublisherTests.Sleeper(), held = Gate()
+        binding.owner.mediaRefreshSleep = { _ in try await sleeper.sleep() }
+        binding.owner.receiveLifecycle(.ready(generation: 0))
+        let snapshot = binding.snapshot([])
+        var reads = 0
+        binding.owner.loadMediaIndex = {
+            reads += 1
+            if reads == 2 { await held.wait() }
+            return snapshot
+        }
+        _ = await binding.owner.mediaResolverForReview()
+        for seq in 1...20 {
+            binding.owner.receive(CoreEvent(seq: UInt64(seq), generation: 0, kind: .mediaArrived(names: ["first.png"])))
+        }
+        await settleMedia { sleeper.asleep == 1 }
+        #expect(reads == 1 && sleeper.started == 1)
+        time.withLock { $0 = 1 }
+        sleeper.wake()
+        await held.requested()
+        binding.owner.receive(CoreEvent(seq: 21, generation: 0, kind: .mediaArrived(names: ["last.png"])))
+        held.release()
+        await settleMedia { sleeper.started == 2 && sleeper.asleep == 1 }
+        #expect(reads == 2)
+        time.withLock { $0 = 2 }
+        sleeper.wake()
+        await binding.owner.waitForMediaRefresh()
+        #expect(reads == 3)
+        _ = await binding.owner.mediaResolverForReview()
+        #expect(reads == 3)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aStudyOrPreviewRequestBypassesTheArrivalDelay() async throws {
+        let binding = try Binding(clock: .fixed(Date(timeIntervalSince1970: 1_800_000_000)))
+        let sleeper = WidgetActivityPublisherTests.Sleeper(), snapshot = binding.snapshot([])
+        binding.owner.mediaRefreshSleep = { _ in try await sleeper.sleep() }
+        binding.owner.receiveLifecycle(.ready(generation: 0))
+        var reads = 0
+        binding.owner.loadMediaIndex = { reads += 1; return snapshot }
+        let first = try #require(await binding.owner.mediaResolverForReview())
+        binding.owner.receive(CoreEvent(seq: 1, generation: 0, kind: .mediaArrived(names: ["first.png"])))
+        await settleMedia { sleeper.asleep == 1 }
+        #expect(reads == 1)
+        #expect(await binding.owner.mediaResolverForReview() === first)
+        #expect(reads == 2 && sleeper.asleep == 0)
+    }
+
+    @Test func aMaintenanceChangeMakesTheNextStudyReadTheIndexAgain() async throws {
+        let binding = try Binding()
+        var reads = 0
+        let snapshot = binding.snapshot([])
+        binding.owner.loadMediaIndex = { reads += 1; return snapshot }
+        _ = await binding.owner.mediaResolverForReview()
+        _ = await binding.owner.mediaResolverForReview()
+        #expect(reads == 1)
+        binding.owner.mediaMaintenance.filesMayHaveChanged?()
+        _ = await binding.owner.mediaResolverForReview()
+        #expect(reads == 2)
+    }
+
+    @Test func aSyncJobThatEndedMakesTheNextStudyReadTheIndexAgain() async throws {
+        let binding = try Binding()
+        var reads = 0
+        let snapshot = binding.snapshot([])
+        binding.owner.loadMediaIndex = { reads += 1; return snapshot }
+        _ = await binding.owner.mediaResolverForReview()
+        binding.owner.sync.mediaJobEnded()
+        _ = await binding.owner.mediaResolverForReview()
+        #expect(reads == 2)
+        _ = await binding.owner.mediaResolverForReview()
+        #expect(reads == 2)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSyncJobThatEndsDuringTheReadGetsAnotherRead() async throws {
+        let binding = try Binding(), held = Gate(), snapshot = binding.snapshot([])
+        defer { held.release() }
+        var reads = 0
+        binding.owner.loadMediaIndex = {
+            reads += 1
+            if reads == 1 { await held.wait() }
+            return snapshot
+        }
+        let study = Task { await binding.owner.mediaResolverForReview() }
+        await held.requested()
+        binding.owner.sync.mediaJobEnded()
+        held.release()
+        _ = await study.value
+        #expect(reads == 2)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anArrivalDuringAWaitedReadIsReadAtOnce() async throws {
+        let clock = AppClock.system, binding = try Binding(clock: clock), held = Gate()
+        defer { held.release() }
+        let sleeper = WidgetActivityPublisherTests.Sleeper(), snapshot = binding.snapshot([])
+        binding.owner.mediaRefreshSleep = { _ in try await sleeper.sleep() }
+        var reads = 0
+        binding.owner.loadMediaIndex = {
+            reads += 1
+            if reads == 1 { await held.wait() }
+            return snapshot
+        }
+        let study = Task { await binding.owner.mediaResolverForReview() }
+        await held.requested()
+        binding.owner.scheduleMediaRefresh(names: ["late.png"], generation: 0, coalescingArrivals: true)
+        held.release()
+        _ = await study.value
+        #expect(reads == 2 && sleeper.started == 0)
+    }
+
+    private func settleMedia(_ condition: () -> Bool) async {
+        for _ in 0..<10_000 {
+            if condition() { return }
+            await Task.yield()
+        }
+        #expect(condition())
+    }
+
     @Test(arguments: [true, false], [true, false])
     func exclusiveJournalRefusalWaitsForReadyOrAvailableWithoutLosingArrivals(
         opportunityBeforeRefusal: Bool, available: Bool
@@ -136,6 +266,7 @@ import Testing
             if busy { throw BridgeError.busy(runningOperation: "synthetic damaged journal") }
             throw BridgeError.unavailable(reason: "synthetic damaged journal")
         }
+        binding.owner.scheduleMediaRefresh(names: [], generation: 0)
         #expect(await binding.owner.mediaResolverForReview() === resolver)
         #expect(binding.owner.error == nil && reads == 1)
         binding.owner.receive(CoreEvent(seq: 1, generation: 0, kind: .available))
@@ -164,12 +295,14 @@ import Testing
         owner.loadMediaIndex = {
             MediaNameSnapshot(generation: 0, root: root, names: [TrackedMediaName(name: "MiXeD.PNG", caseKey: "mixed.png")])
         }
+        owner.scheduleMediaRefresh(names: ["MiXeD.PNG"], generation: 0)
         let refreshed = try #require(await owner.mediaResolverForReview())
         #expect(refreshed === resolver)
         let file = try await resolver.openURLPath("/mixed.png")
         #expect(try await file.read(offset: 0, count: 16) == Data("asset".utf8))
         await file.close()
         owner.loadMediaIndex = { MediaNameSnapshot(generation: 1, root: root, names: []) }
+        owner.scheduleMediaRefresh(names: [], generation: 0)
         #expect(await owner.mediaResolverForReview() == nil)
         await #expect(throws: (any Error).self) { try await resolver.openURLPath("/MiXeD.PNG") }
         owner.loadMediaIndex = { throw BridgeError.internal("journal read failed") }
@@ -348,12 +481,13 @@ import Testing
         let directory: URL
         let root: URL
         let owner: ReviewCollection
-        init() throws {
+        init(clock: AppClock? = nil) throws {
             directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
             root = directory.appending(path: "collection.media", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             var configuration = LaunchConfiguration()
             configuration.collectionLocation = CollectionLocation(directory: directory)
+            if let clock { configuration.clock = clock }
             owner = ReviewCollection(configuration: configuration, navigation: AppNavigation(), maintenanceService: BackupServiceProbe())
             owner.loadDeckTree = { CountedDeckTree(generation: 0, nextChangeAt: Int64.max, nodes: []) }
             let root = root
@@ -435,6 +569,7 @@ extension ReviewCollectionStartupTests {
                 if reads == 1 { throw BridgeError.unavailable(reason: "one-way sync is running") }
                 return MediaNameSnapshot(generation: owner.generation, root: root, names: [])
             }
+            owner.scheduleMediaRefresh(names: [], generation: owner.generation)
             #expect(await owner.mediaResolverForReview() === resolver)
             #expect(reads == 1 && owner.error == nil)
             if opportunity == "retention" {
