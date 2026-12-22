@@ -173,7 +173,6 @@ Changed 2026-11-22 (round 11; `stats/statistics-page` S8.4). The Statistics page
 | Difficulty, a bar [`a`, `a` + 10) of percent keys | its cards | `"prop:d<0.1"` for the first, `"prop:d>=0.9"` for the last (keys of 100 and above included), else `"prop:d>=<a ÷ 100>" AND "prop:d<<(a + 10) ÷ 100>"` |
 | Retrievability, a bar [`a`, `a` + 5) | its cards | `"prop:r<0.05"`, `"prop:r>=0.95"`, else `"prop:r>=<a ÷ 100>" AND "prop:r<<(a + 5) ÷ 100>"` |
 | Reviews Over Time, a day bar | Cards Reviewed on <date> | card ids, H13 `reviewed`; Studied On token labelled "Studied on <date>" |
-| Activity, a day with reviews | Cards Reviewed on <date> | card ids, H13 `answered`; the same token |
 | Forgotten, a day bar | Cards Forgotten on <date> | card ids, H13 `forgotten`; Studied On token labelled "Forgotten on <date>" |
 
 - Numbers are written as `stats/graph-presentation` P4.7 writes them (shortest decimal, no grouping).

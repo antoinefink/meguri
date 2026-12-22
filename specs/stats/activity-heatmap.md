@@ -150,7 +150,3 @@ Added 2026-12-22 (day details; Antoine chose option B of the heatmap day page in
 | (4, 0, 0), (1, 3, 2500) | not counted, new |
 | (0, 3, 0), (4, 0, 0), (0, 3, 0) | new, not counted, learning |
 | (1, 3, 2500), (4, 2, 0), (6, 3, 0), (259, 3, 0) | new, review, learning, review |
-
-### AH10.1 Cards of a day
-
-Show in Browse on a heatmap day reads the ids of the existing cards that have a counted row on that day in the heatmap's scope (AH4), ascending, as `browser/workspace` V15 says: against the `N` of the result on screen, day 0 holding every row with `t` > `N` − 86,400. An unknown deck or a day whose cards are all deleted gives no ids, and nothing opens.
