@@ -656,3 +656,45 @@ async fn cancelled_http_restore_after_lease_stays_busy_through_committed_intent_
         assert!(restored.1 > state.1 && restored.2 > state.2);
     }
 }
+
+#[tokio::test]
+async fn signed_in_password_changes_have_an_independent_account_budget() {
+    for wrong_passwords in [false,true] {
+        let (_temp,service)=fixture(false).await;
+        let setup=service.metadata.files(|root|Ok(std::fs::read_to_string(root.setup_file())?)).await.unwrap();
+        let setup_ip="192.0.2.1".parse().unwrap();
+        service.claim(setup_ip,"setup",setup.trim().into(),"generated.member","generated initial password".into()).await.unwrap();
+        let (_,session)=service.browser_login(setup_ip,"generated.member","generated initial password".into()).await.unwrap();
+        let ip="127.0.0.1".parse().unwrap();
+        // Seed the same atomic anonymous-login admission used before hashing.
+        // The successful fixture login above already spent one username entry.
+        for _ in 0..9 {service.name_attempt(ip,"generated.member").unwrap();}
+        for n in 0..11 {service.name_attempt(ip,&format!("generated.other{n}")).unwrap();}
+        assert_eq!(service.name_attempt(ip,"generated.member").unwrap_err().code,"rate_limited");
+        assert_eq!(service.name_attempt("192.0.2.2".parse().unwrap(),"generated.member").unwrap_err().code,"rate_limited");
+        let password_request=|current:&str,cookie:bool| {
+            let mut r=request("/api/password",Body::from(serde_json::to_vec(&serde_json::json!({
+                "current_password":current,"new_password":"generated replacement password"
+            })).unwrap()));
+            if cookie {r.headers_mut().insert("cookie",format!("__Host-meguri-session={session}").parse().unwrap());}
+            r
+        };
+        // An unauthenticated request still has today's authentication outcome
+        // and cannot spend the signed-in account counter.
+        code(handle(State(service.clone()),password_request("wrong",false)).await,StatusCode::UNAUTHORIZED,"authentication_failed").await;
+        if wrong_passwords {
+            for _ in 0..10 {
+                code(handle(State(service.clone()),password_request("wrong",true)).await,StatusCode::UNAUTHORIZED,"authentication_failed").await;
+            }
+            let response=handle(State(service.clone()),password_request("wrong",true)).await;
+            assert!(response.headers().contains_key("retry-after"));
+            code(response,StatusCode::TOO_MANY_REQUESTS,"rate_limited").await;
+        } else {
+            let response=handle(State(service.clone()),password_request("generated initial password",true)).await;
+            assert_eq!(response.status(),StatusCode::OK);
+            let bytes=to_bytes(response.into_body(),1024).await.unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),serde_json::json!({"data":null}));
+            assert_eq!(service.browser_authority(&session).await.err().unwrap().code,"authentication_failed");
+        }
+    }
+}

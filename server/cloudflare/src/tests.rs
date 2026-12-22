@@ -195,3 +195,178 @@ fn native_hostkeys_survive_legacy_expiry_and_sweeps_until_revoked() {
         "authentication_failed"
     );
 }
+
+#[test]
+fn service_stages_cannot_consume_native_capacity_and_both_have_anonymous_reserves() {
+    let c = rusqlite::Connection::open_in_memory().unwrap();
+    c.execute_batch(include_str!("authority.sql")).unwrap();
+    for n in 0..12 {
+        c.execute(
+            "INSERT INTO stages VALUES(?1,?2,1,1,999999,'/api/login')",
+            rusqlite::params![
+                format!("service-{n}"),
+                if n < 6 { None } else { Some("owner") }
+            ],
+        )
+        .unwrap();
+    }
+    crate::authority::stage_room(&c, true, true).unwrap();
+    assert_eq!(
+        crate::authority::stage_room(&c, false, false)
+            .unwrap_err()
+            .code,
+        "rate_limited"
+    );
+    c.execute("DELETE FROM stages WHERE id='service-11'", [])
+        .unwrap();
+    assert_eq!(
+        crate::authority::stage_room(&c, false, true)
+            .unwrap_err()
+            .code,
+        "rate_limited"
+    );
+    crate::authority::stage_room(&c, false, false).unwrap();
+    for n in 0..8 {
+        c.execute(
+            "INSERT INTO stages VALUES(?1,?2,1,1,999999,?3)",
+            rusqlite::params![
+                format!("native-{n}"),
+                if n < 2 { None } else { Some("owner") },
+                if n < 2 {
+                    "/sync/hostKey"
+                } else {
+                    "/msync/begin"
+                }
+            ],
+        )
+        .unwrap();
+        if n == 1 {
+            assert_eq!(
+                crate::authority::stage_room(&c, true, true)
+                    .unwrap_err()
+                    .code,
+                "rate_limited"
+            );
+            crate::authority::stage_room(&c, true, false).unwrap();
+        }
+    }
+    assert_eq!(
+        crate::authority::stage_room(&c, true, false)
+            .unwrap_err()
+            .code,
+        "rate_limited"
+    );
+    crate::authority::stage_room(&c, false, false).unwrap();
+    c.execute(
+        "INSERT INTO stages VALUES('last','owner',1,1,999999,'/api/status')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        crate::authority::stage_room(&c, false, false)
+            .unwrap_err()
+            .code,
+        "rate_limited"
+    );
+}
+
+#[test]
+fn trusted_clients_normalize_mapped_ipv4_and_ipv6_networks_before_hashing() {
+    use crate::authority::client_key;
+    assert_eq!(client_key("192.0.2.1"), client_key("::ffff:c000:201"));
+    assert_eq!(
+        client_key("2001:db8:1:2::1"),
+        client_key("2001:0db8:0001:0002::/64")
+    );
+    assert_eq!(
+        client_key("2001:db8:1:2::1"),
+        client_key("2001:db8:1:2:ffff::1")
+    );
+    assert_ne!(client_key("2001:db8:1:2::1"), client_key("2001:db8:1:3::1"));
+    assert_eq!(client_key(""), client_key("invalid"));
+    assert_eq!(client_key("192.0.2.01"), client_key("unknown"));
+}
+
+#[test]
+fn minute_buckets_are_bounded_pruned_and_client_refusals_do_not_spend_the_ceiling() {
+    let c = rusqlite::Connection::open_in_memory().unwrap();
+    c.execute_batch(include_str!("authority.sql")).unwrap();
+    c.execute_batch("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000) INSERT INTO buckets SELECT 'fixture-'||i,0,1 FROM n").unwrap();
+    assert_eq!(
+        crate::authority::bucket(&c, "new", 1000, 60)
+            .unwrap_err()
+            .code,
+        "rate_limited"
+    );
+    assert_eq!(
+        c.query_row("SELECT count(*) FROM buckets", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        10000
+    );
+    crate::authority::bucket(&c, "new", 60000, 60).unwrap();
+    assert_eq!(
+        c.query_row("SELECT count(*) FROM buckets", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    for _ in 0..60 {
+        crate::authority::client_bucket(&c, "oauth", "192.0.2.1", 60000, 60, 600).unwrap();
+    }
+    assert_eq!(
+        crate::authority::client_bucket(&c, "oauth", "192.0.2.1", 60000, 60, 600)
+            .unwrap_err()
+            .code,
+        "rate_limited"
+    );
+    crate::authority::client_bucket(&c, "oauth", "192.0.2.2", 60000, 60, 600).unwrap();
+    assert_eq!(
+        c.query_row(
+            "SELECT count FROM buckets WHERE name='oauth:installation'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        61
+    );
+    for client in 3..=11 {
+        let count = if client == 11 { 59 } else { 60 };
+        for _ in 0..count {
+            crate::authority::client_bucket(
+                &c,
+                "oauth",
+                &format!("192.0.2.{client}"),
+                60000,
+                60,
+                600,
+            )
+            .unwrap();
+        }
+    }
+    assert_eq!(
+        crate::authority::client_bucket(&c, "oauth", "192.0.2.12", 60000, 60, 600)
+            .unwrap_err()
+            .code,
+        "rate_limited"
+    );
+    assert_eq!(
+        c.query_row(
+            "SELECT count FROM buckets WHERE name='oauth:installation'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        600
+    );
+    let key = format!(
+        "oauth:client:{}",
+        crate::authority::client_key("192.0.2.12")
+    );
+    assert_eq!(
+        c.query_row("SELECT count(*) FROM buckets WHERE name=?1", [key], |r| r
+            .get::<_, i64>(
+            0
+        ))
+        .unwrap(),
+        0
+    );
+}

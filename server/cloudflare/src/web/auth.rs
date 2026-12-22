@@ -194,83 +194,130 @@ pub(super) fn replace_password(db: &Connection, id: &str, password: &str) -> Res
     revoke(db, id)
 }
 
-/// No request-header-derived peer identity exists in the U1 host contract. Use
-/// an installation-wide bucket as a conservative bound of 20/5m, plus 10/5m per
-/// canonical identity/digested capability. The host may add a trusted peer limit,
-/// but must never replace this with a client-supplied forwarding-header key.
-/// Called outside the mutation savepoint: callers commit these even on failure.
-pub(crate) fn attempts(db: &Connection, key: &str, now: i64) -> Result<()> {
+/// Rolling windows reuse the deployed table. Check every pool before adding
+/// anything: capacity or identity refusal never leaves a partial client charge.
+fn charge(db: &Connection, budgets: &[(String, i64, &str)], now: i64) -> Result<()> {
     db.execute(
         "DELETE FROM web_attempts WHERE at<=?1",
         [now.saturating_sub(300_000)],
     )?;
-    let entries: i64 =
-        db.query_row("SELECT count(DISTINCT bucket) FROM web_attempts", [], |r| {
-            r.get(0)
-        })?;
-    for (bucket, max) in [("installation".to_owned(), 20), (key.to_owned(), 10)] {
+    for (bucket, max, pool) in budgets {
         let count: i64 = db.query_row(
             "SELECT count(*) FROM web_attempts WHERE bucket=?1",
-            [&bucket],
+            [bucket],
             |r| r.get(0),
         )?;
-        if count >= max || (count == 0 && entries >= 9_999) {
+        if count >= *max {
             return Err(Error::new("rate_limited"));
         }
+        if count == 0 {
+            let entries: i64 = db.query_row(
+                "SELECT count(DISTINCT bucket) FROM web_attempts WHERE bucket GLOB ?1",
+                [*pool],
+                |r| r.get(0),
+            )?;
+            if entries >= 10_000 {
+                return Err(Error::new("rate_limited"));
+            }
+        }
     }
-    db.execute(
-        "INSERT INTO web_attempts(bucket,at) VALUES('installation',?1)",
-        [now],
-    )?;
-    db.execute(
-        "INSERT INTO web_attempts(bucket,at) VALUES(?1,?2)",
-        params![key, now],
-    )?;
+    for (bucket, _, _) in budgets {
+        db.execute(
+            "INSERT INTO web_attempts(bucket,at) VALUES(?1,?2)",
+            params![bucket, now],
+        )?;
+    }
     Ok(())
 }
-
-pub(super) fn attempt_key(db: &Connection, req: &Request, body: &[u8]) -> Result<Option<String>> {
-    if !matches!(
-        req.path.as_str(),
-        "/api/setup"
-            | "/api/invitations/claim"
-            | "/api/login"
-            | "/api/password"
-            | "/api/resets/claim"
-    ) || req.method != "POST"
+/// Sign-in names that cannot be canonical share this key. It is not itself a
+/// valid name, so they never spend a real account's budget.
+pub(crate) const MALFORMED_NAME: &str = "!malformed";
+/// The limiter pool of a key. Signed-in accounts have their own pool, which
+/// anonymous names and capabilities cannot fill.
+fn pool(key: &str) -> &'static str {
+    match key.split(':').next() {
+        Some("cap") => "cap:*",
+        Some("account") => "account:*",
+        _ => "identity:*",
+    }
+}
+pub(crate) fn identity_key(pool: &str, value: &str) -> String {
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+    format!(
+        "{pool}:{}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(value.as_bytes()))
+    )
+}
+pub(crate) fn attempt_identity(db: &Connection, key: &str, now: i64) -> Result<()> {
+    let pool = pool(key);
+    charge(db, &[(key.into(), 10, pool)], now)
+}
+pub(crate) fn attempts_for(db: &Connection, peer: &str, key: Option<&str>, now: i64) -> Result<()> {
+    let mut budgets = vec![
+        (
+            format!("client:{}", authority::client_key(peer)),
+            20,
+            "client:*",
+        ),
+        ("installation".into(), 200, "installation"),
+    ];
+    if let Some(key) = key {
+        budgets.push((key.into(), 10, pool(key)));
+    }
+    charge(db, &budgets, now)
+}
+pub(crate) fn attempts(db: &Connection, key: &str, now: i64) -> Result<()> {
+    attempts_for(db, "unknown", Some(key), now)
+}
+pub(super) fn attempt_key(
+    db: &Connection,
+    req: &Request,
+    body: &[u8],
+    now: i64,
+) -> Result<Option<String>> {
+    if req.method != "POST"
+        || !matches!(
+            req.path.as_str(),
+            "/api/setup"
+                | "/api/invitations/claim"
+                | "/api/login"
+                | "/api/password"
+                | "/api/resets/claim"
+        )
     {
         return Ok(None);
     }
     let value = serde_json::from_slice::<Value>(body).ok();
     let value = value.as_ref();
-    let key = if req.path == "/api/login" {
-        value
-            .and_then(|v| v.get("username"))
-            .and_then(Value::as_str)
-            .and_then(|v| credential::username(v).ok())
-            .unwrap_or_else(|| "invalid".into())
-    } else if req.path == "/api/password" {
-        let digest = wire::cookie(req)
-            .ok()
-            .and_then(|v| credential::bearer(&v).ok());
-        match digest {
-            Some(digest) => db.query_row("SELECT a.username FROM web_sessions s JOIN accounts a ON a.id=s.account WHERE s.digest=?1",
-                [digest.as_slice()], |r|r.get::<_,String>(0)).optional()?.unwrap_or_else(|| "invalid".into()),
-            None => "invalid".into(),
-        }
+    if req.path == "/api/password" {
+        // Only a live session can select the independent signed-in budget.
+        return Ok(Some(match authenticate(db, req, now) {
+            Ok(a) => identity_key("account", &a.id),
+            Err(e) if e.code == "authentication_failed" => String::new(),
+            Err(e) => return Err(e),
+        }));
+    }
+    let (pool, key) = if req.path == "/api/login" {
+        (
+            "identity",
+            value
+                .and_then(|v| v.get("username"))
+                .and_then(Value::as_str)
+                .and_then(|v| credential::username(v).ok())
+                .unwrap_or_else(|| MALFORMED_NAME.into()),
+        )
     } else {
-        value
-            .and_then(|v| v.get("token"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned()
+        (
+            "cap",
+            value
+                .and_then(|v| v.get("token"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+        )
     };
-    use base64::Engine;
-    use sha2::{Digest, Sha256};
-    Ok(Some(format!(
-        "identity:{}",
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(key.as_bytes()))
-    )))
+    Ok(Some(identity_key(pool, &key)))
 }
 
 /// Canonical browser credential for OAuth, derived only after session validation.

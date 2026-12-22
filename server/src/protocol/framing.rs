@@ -10,14 +10,20 @@ use tokio::sync::{mpsc, watch, Semaphore, OwnedSemaphorePermit};
 const BLOCK: usize = 64 * 1024;
 const SLOTS: u32 = 16;
 const STALL: Duration = Duration::from_secs(60);
-pub(crate) struct Ingress { slots: Arc<Semaphore>, encoders:Arc<Semaphore>, stopping: watch::Sender<bool> }
+const SMALL_BYTES: u64 = 16 * 1024;
+const SMALL_DEADLINE: Duration = Duration::from_secs(10);
+pub(crate) struct Ingress { slots: Arc<Semaphore>, hostkey_bodies: Arc<Semaphore>, encoders:Arc<Semaphore>, stopping: watch::Sender<bool> }
 impl Default for Ingress {
-    fn default() -> Self { Self { slots:Arc::new(Semaphore::new(SLOTS as usize)), encoders:Arc::new(Semaphore::new(SLOTS as usize)), stopping:watch::channel(false).0 } }
+    fn default() -> Self { Self { slots:Arc::new(Semaphore::new(SLOTS as usize)), hostkey_bodies:Arc::new(Semaphore::new(4)), encoders:Arc::new(Semaphore::new(SLOTS as usize)), stopping:watch::channel(false).0 } }
 }
 impl Ingress {
     pub fn enter(&self) -> Result<OwnedSemaphorePermit> {
         if *self.stopping.borrow() { return Err(Error::new("admission_closed")); }
         self.slots.clone().try_acquire_owned().map_err(|_|Error::limited(1))
+    }
+    pub fn hostkey_body(&self) -> Result<OwnedSemaphorePermit> {
+        if *self.stopping.borrow() { return Err(Error::new("admission_closed")); }
+        self.hostkey_bodies.clone().try_acquire_owned().map_err(|_|Error::limited(1))
     }
     pub fn close(&self) { self.stopping.send_replace(true); }
     pub async fn idle(&self) {
@@ -47,10 +53,26 @@ pub(crate) async fn receive<T:Send+'static>(
     service:Arc<Service>, body:&mut Body,
     consume:impl FnOnce(Box<dyn Read+Send>,u64)->Result<T>+Send+'static,
 ) -> Result<T> {
+    receive_inner(service,body,false,consume).await
+}
+pub(crate) async fn receive_small(service:Arc<Service>,body:&mut Body)->Result<Vec<u8>> {
+    receive_inner(service,body,true,|reader,limit| {
+        let mut bytes=Vec::new();
+        super::codec::decode_small(reader,&mut bytes,limit)?;
+        Ok(bytes)
+    }).await
+}
+async fn receive_inner<T:Send+'static>(
+    service:Arc<Service>, body:&mut Body, small:bool,
+    consume:impl FnOnce(Box<dyn Read+Send>,u64)->Result<T>+Send+'static,
+) -> Result<T> {
+    // Capture once, before spawning the decoder; progress never extends this.
+    let total_deadline=tokio::time::Instant::now()+SMALL_DEADLINE;
+    let compressed_limit=service.config.native_compressed_bytes.get().min(if small {SMALL_BYTES} else {u64::MAX});
+    let limit=service.config.native_decompressed_bytes.get().min(if small {SMALL_BYTES} else {u64::MAX});
     let (tx,rx)=mpsc::channel(2);
-    let limit=service.config.native_decompressed_bytes.get();
     let owner=service.clone();
-    let worker=tokio::task::spawn_blocking(move || {
+    let mut worker=tokio::task::spawn_blocking(move || {
         let _owner=owner;
         consume(Box::new(Reader { rx,current:io::Cursor::new(Bytes::new()),ended:false }),limit)
     });
@@ -67,7 +89,7 @@ pub(crate) async fn receive<T:Send+'static>(
             let Some(frame)=next else { break; };
             if let Ok(bytes)=frame.map_err(|_|Error::new("invalid_request"))?.into_data() {
                 if !bytes.is_empty() { deadline=tokio::time::Instant::now()+STALL; }
-                compressed=compressed.checked_add(bytes.len() as u64).filter(|n|*n<=service.config.native_compressed_bytes.get()).ok_or(Error::new("request_too_large"))?;
+                compressed=compressed.checked_add(bytes.len() as u64).filter(|n|*n<=compressed_limit).ok_or(Error::new("request_too_large"))?;
                 for part in bytes.chunks(BLOCK) {
                     tokio::time::timeout(STALL,tx.send(Input::Bytes(Bytes::copy_from_slice(part)))).await
                         .map_err(|_|Error::new("invalid_request"))?.map_err(|_|Error::new("invalid_request"))?;
@@ -77,10 +99,26 @@ pub(crate) async fn receive<T:Send+'static>(
         }
         if compressed==0 { return Err(Error::new("invalid_request")); }
         tx.send(Input::End).await.map_err(|_|Error::new("invalid_request"))
-    }.await;
+    };
+    // The total deadline covers channel backpressure and end-of-body as well
+    // as incoming frames. General transfers retain only their progress timer.
+    let mut joined=None;
+    let (feed,late)=if small {
+        tokio::select! {
+            biased;
+            outcome=tokio::time::timeout_at(total_deadline,feed)=>match outcome {
+                Ok(result)=>(result,false),
+                Err(_)=>(Err(Error::new("invalid_request")),true),
+            },
+            // Return a decoder refusal even if the peer withholds the next
+            // frame/EOF. This branch has already joined the decoder worker.
+            result=&mut worker=>{joined=Some(result);(Ok(()),false)},
+        }
+    } else {(feed.await,false)};
     drop(tx);
     // Always join: a failed body cannot release root/budget while decoder writes.
-    let result=worker.await.map_err(|_|Error::new("storage_unavailable"))?;
+    let result=match joined {Some(result)=>result,None=>worker.await}.map_err(|_|Error::new("storage_unavailable"))?;
+    if late { return Err(Error::new("invalid_request")); }
     match (feed,result) {
         (Err(e),Err(worker)) if e.code=="invalid_request" => Err(worker),
         (Err(e),_) => Err(e),

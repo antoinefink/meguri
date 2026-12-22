@@ -7,6 +7,9 @@ import { initializeOperator } from './operator.mjs';
 const BINDING_VERSION = '2';
 const WIRE_MAX = 32 * 1024 * 1024;
 const STALL_MS = 60000;
+// Total time for a small body, from the first read: queueing never counts.
+const SMALL_BODY_MS = 10000;
+const SMALL = new Set(['hostKey','meta','download','start','chunk','sanityCheck2','finish','abort'].map(p => '/sync/'+p));
 const EXPORT_RESPONSE_MS = 300000;
 const LEASE_MS = 120000;
 const INFLIGHT_MAX = 4;
@@ -34,7 +37,7 @@ class NativeInstallation extends DurableObject {
     super(ctx, env);
     this.ctx = ctx; this.env = env; this.worker = null; this.round = null; this.roundOwner = '';
     this.roundEpoch = 0; this.roundExpires = 0; this.starting = null;
-    this.inflight = 0; this.responseBytes = 0; this.lock = Promise.resolve(); this.alarmAt = null;
+    this.inflight = 0; this.anonymousInflight = 0; this.responseBytes = 0; this.lock = Promise.resolve(); this.alarmAt = null;
     ctx.blockConcurrencyWhile(() => this.exclusive(async () => {
       this.store = new Storage(ctx);
       await this.boundary();
@@ -106,16 +109,20 @@ class NativeInstallation extends DurableObject {
   }
   async fetch(request) {
     if (request.headers.get('meguri-binding-version') !== BINDING_VERSION) return error(503, 'binding_version');
+    const url = new URL(request.url), path = url.pathname;
+    const anonymous = path === '/sync/hostKey';
+    const bodyMs = SMALL.has(path) ? SMALL_BODY_MS : Infinity;
+    if (anonymous && (this.anonymousInflight??0) >= 2) return error(429, 'rate_limited');
     if (this.inflight >= INFLIGHT_MAX) return error(429, 'rate_limited');
     this.inflight++;
+    if (anonymous) this.anonymousInflight=(this.anonymousInflight??0)+1;
     const slot = { held: false, released: false, release: () => { if (!slot.released) { slot.released = true; this.inflight--; } } };
     let stage = null;
     const bodyState = {};
-    const url = new URL(request.url), path = url.pathname;
     try {
       const rawHeader = request.headers.get('anki-sync') ?? '';
       if (rawHeader.length > 4096 || url.search || request.headers.has('content-encoding')) return error(400, 'invalid_request');
-      const max = WIRE_MAX;
+      const max = SMALL.has(path) ? 16*1024 : WIRE_MAX;
       const declared = request.headers.get('content-length');
       if (declared !== null && (!/^(0|[1-9][0-9]*)$/.test(declared) || declared.length > 10 || BigInt(declared) > BigInt(max))) return error(413, 'request_too_large');
       const admitted = await this.exclusive(async () => {
@@ -128,7 +135,7 @@ class NativeInstallation extends DurableObject {
         if (known.status !== 200) return error(known.status, 'route_not_found');
         if (request.method !== 'POST') return error(405, 'method_not_allowed');
         // Authentication and a durable private spool precede any body read.
-        const admission = this.run(1, [path, rawHeader]);
+        const admission = this.run(1, [path, rawHeader, request.headers.get('meguri-client')??'unknown']);
         if (admission.status !== 200) return this.response(admission, false, false, slot);
         stage = admission.file;
         if (this.busy(path, admission.owner)) return error(429, 'rate_limited');
@@ -137,7 +144,7 @@ class NativeInstallation extends DurableObject {
       });
       if (admitted instanceof Response) return admitted;
       if (!request.body) return error(400, 'invalid_request');
-      const read = await this.readBody(request, stage, max, () => this.run(7, [stage, rawHeader]), bodyState);
+      const read = await this.readBody(request, stage, max, () => this.run(7, [stage, rawHeader]), bodyState, false, Date.now() + bodyMs);
       if (read) return error(read, read === 413 ? 'request_too_large' : 'invalid_request');
       return await this.exclusive(async () => {
         await this.refresh();
@@ -193,6 +200,7 @@ class NativeInstallation extends DurableObject {
         finally { if (this.starting?.stage === stage) this.starting = null; }
         try { await this.schedule(); } catch {}
       }); } finally {
+        if (anonymous) this.anonymousInflight--;
         if (!slot.held) slot.release();
       }
     }
@@ -205,7 +213,7 @@ class NativeInstallation extends DurableObject {
     });
     this.ctx.waitUntil(state.cancel);
   }
-  async readBody(request, stage, max, renew, state, fragments = false) {
+  async readBody(request, stage, max, renew, state, fragments = false, deadline = Infinity, clock = Date.now) {
     const declared = request.headers.get('content-length');
     if (declared !== null && (!/^(0|[1-9][0-9]*)$/.test(declared) || declared.length > 10 || BigInt(declared) > BigInt(max))) return 413;
     state.reader = request.body?.getReader();
@@ -213,17 +221,17 @@ class NativeInstallation extends DurableObject {
     state.signal = request.signal;
     state.abort = () => this.cancelBody(state);
     request.signal.addEventListener('abort', state.abort, { once: true });
-    if (request.signal.aborted) {this.cancelBody(state); return 400;}
-    let offset = 0, renewed = Date.now(), lastProgress = Date.now(), buffered = 0;
+    if (request.signal.aborted || clock() >= deadline) {this.cancelBody(state); return 400;}
+    let offset = 0, renewed = clock(), lastProgress = clock(), buffered = 0;
     const buffer = new Uint8Array(BLOCK);
     const progress = async (flush = false) => this.exclusive(async () => {
       await this.boundary();
-      const now = Date.now();
+      const now = clock();
       if (now - renewed >= 10000) {
         const result = renew();
         if (result.status !== 200 || result.failed) throw Error('stage authority');
         // Metadata and the actual spool have independent durable leases. Even
-        // sub-block progress renews both; no total transfer deadline applies.
+        // sub-block progress renews both. Large transfers have no total deadline.
         this.store.sql.exec('UPDATE files SET expires=? WHERE name=? AND expires IS NOT NULL AND expires>?', now + LEASE_MS, stage, now);
         renewed = now;
       }
@@ -232,22 +240,27 @@ class NativeInstallation extends DurableObject {
     });
     const flush = async () => {if (buffered) {await progress(true);buffered = 0;}};
     for (;;) {
-      const { value, done } = await timed(state.reader.read(), STALL_MS - (Date.now() - lastProgress));
+      if (clock() >= deadline) return 400;
+      let chunk;
+      try { chunk = await timed(state.reader.read(), Math.min(STALL_MS - (clock() - lastProgress), deadline - clock())); }
+      catch (e) { if (e.message === 'stalled' && Number.isFinite(deadline)) return 400; throw e; }
+      const { value, done } = chunk;
+      if (clock() >= deadline) return 400;
       if (request.signal.aborted) return 400;
       if (done) break;
       if (!(value instanceof Uint8Array)) throw Error('body shape');
       if (value.length > max - offset) return 413;
-      if (value.length) lastProgress = Date.now();
+      if (value.length) lastProgress = clock();
       for (let at = 0; at < value.length;) {
         const n = Math.min(BLOCK - buffered, value.length - at);
         buffer.set(value.subarray(at, at + n), buffered); at += n; buffered += n; offset += n;
         if (buffered === BLOCK) await flush();
       }
       if (fragments) await flush();
-      else if (value.length && Date.now() - renewed >= 10000) await progress();
+      else if (value.length && clock() - renewed >= 10000) await progress();
     }
     if (declared !== null && BigInt(declared) !== BigInt(offset)) return 400;
-    await flush(); return 0;
+    await flush(); return clock() >= deadline ? 400 : 0;
   }
   retireOutput(file, raw) {
     if (raw) this.store.retirePrivate(file); else this.store.retireResponse(file);

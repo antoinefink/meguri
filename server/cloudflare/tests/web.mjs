@@ -179,7 +179,7 @@ export async function testWeb(fetchOrigin, secret) {
   await fail("/api/me", { session: secondCookie }, 401, "authentication_failed");
   assert.equal((await ok("/api/me", { session: ownerCookie })).data.id, owner.id);
 
-  // The conservative installation budget is intentionally exercised last; no
+  // The shared client budget is intentionally exercised last; no
   // fixture-only time travel, sleeps, private endpoints or limiter bypasses.
   let limited = false;
   for (let n = 0; n < 21; n++) {

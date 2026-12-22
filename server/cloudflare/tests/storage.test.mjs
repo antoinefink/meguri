@@ -341,7 +341,7 @@ function installation(t) {
     const result = { status: 200, active, owner, kind: 0, bytes: new Uint8Array(), original: '0', file: '' };
     if (command === 1 || command === 16) {
       const stage = key('stage', ++serial); h.store.create(stage, now); stages.set(stage, { path: command===16?JSON.parse(fields[0]).path:fields[0], owner: fields[1], expires:now+120000 });
-      result.owner = fields[1]; result.file = stage; result.kind=2;
+      result.owner = fields[0]==='/sync/hostKey'?'':fields[1]; result.file = stage; result.kind=2;
     }
     if (command===19) result.bytes=new Uint8Array([0]);
     if (command===7 || command===17) {
@@ -500,7 +500,7 @@ test('network fragments coalesce before SQL writes and idle installations have n
     const n = Math.min(17, BLOCK + 1 - sent);
     if (n) { sent += n; c.enqueue(new Uint8Array(n).fill(1)); } else c.close();
   } });
-  assert.equal((await h.object.fetch(request('/sync/meta', 'A', body))).status, 200);
+  assert.equal((await h.object.fetch(request('/sync/applyChanges', 'A', body))).status, 200);
   assert.equal(h.blockWrites, 2); assert.equal(h.alarm, null); assert.equal(h.object.inflight, 0);
 });
 
@@ -520,11 +520,11 @@ test('fragmented web and MCP bodies write once per block through the service pat
   }
 });
 
-test('buffered service body progress renews both leases without fragment writes', async t => {
+test('buffered media-upload body progress renews both leases without fragment writes', async t => {
   t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
   const h=installation(t),waiting=deferred();let feed;
   const body=new ReadableStream({start(c){feed=c;},pull(){waiting.resolve();}},{highWaterMark:0});
-  const pending=h.object.fetch(request('/api/login','A',body));
+  const pending=h.object.fetch(request('/api/mcp/media-upload','A',body));
   await waiting.promise;
   const stage=[...h.stages.keys()][0];
   for(let n=0;n<3;n++) {
@@ -617,12 +617,12 @@ test('only MCP exports expire after five minutes of progress; their stall limit 
   assert.equal(store.sql.exec('SELECT bytes FROM usage').one().bytes,0);
 });
 
-test('partial upload progress renews both leases past 120 seconds; a 60-second stall cleans stage and starting reservation', async t => {
+test('partial upload progress renews both leases past 120 seconds; a 60-second stall cleans stage and slot', async t => {
   t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
   const h=installation(t),{object,store,stages}=h; let feed;
   const reading=deferred();
   const body=new ReadableStream({start(c){feed=c;},pull(){reading.resolve();}},{highWaterMark:0});
-  const pending=object.fetch(request('/sync/start','A',body));
+  const pending=object.fetch(request('/sync/applyChanges','A',body));
   await reading.promise;
   const stage=[...stages.keys()][0];
   for(let n=0;n<3;n++) {
@@ -640,7 +640,7 @@ test('partial upload progress renews both leases past 120 seconds; a 60-second s
 
   const waiting=deferred();
   const stalled=new ReadableStream({start(c){feed=c;},pull(){waiting.resolve();}},{highWaterMark:0});
-  const blocked=object.fetch(request('/sync/start','A',stalled));
+  const blocked=object.fetch(request('/sync/applyChanges','A',stalled));
   await waiting.promise;
   t.mock.timers.tick(60000);assert.equal((await blocked).status,503);
   assert.equal(stages.size,0);assert.equal(object.starting,null);assert.equal(object.inflight,0);
@@ -879,4 +879,93 @@ test('operator rejection waits for durable journal confirmation before logging o
   await syncing.promise;assert.deepEqual(events,[]);
   confirmed.resolve();assert.equal(await pending,false);
   assert.equal(events.length,1);assert.equal(events[0].reason,'operation_failed');
+});
+
+
+test('edge trusts only Cloudflare client addresses, groups IPv6 /64s and rejects internal spoofing', async () => {
+  const {edgeFetch,effectiveClient}=await import('../worker/service.mjs');
+  for(const [input,want] of [
+    ['192.0.2.1','192.0.2.1'],['::ffff:192.0.2.1','192.0.2.1'],['::FFFF:c000:201','192.0.2.1'],
+    ['2001:db8:1:2:3:4:5:6','2001:0db8:0001:0002::/64'],['2001:db8:1:2::7','2001:0db8:0001:0002::/64'],
+    [null,'unknown'],['','unknown'],['192.0.2.01','unknown'],['256.0.0.1','unknown'],['127.1','unknown'],
+    ['[::1]','unknown'],['::1%lo','unknown'],['::1:443, ::2','unknown'],['1::2::3','unknown'],
+    ['1:2:3:4:5:6:7','unknown'],['1:2:3:4:5:6:7:8::','unknown'],[' 192.0.2.1','unknown'],
+  ]) assert.equal(effectiveClient(input),want,String(input));
+  let forwarded;
+  const env={MEGURI:{getByName:()=>({fetch:async r=>{forwarded=r;return new Response('ok');}})}};
+  for(const key of ['meguri-client','meguri-binding-version','meguri-anything','x-meguri-internal-client']) {
+    forwarded=null;
+    assert.equal((await edgeFetch(new Request('https://worker.test/health',{headers:{[key]:'spoof'}}),env)).status,400);
+    assert.equal(forwarded,null);
+  }
+  assert.equal((await edgeFetch(new Request('https://worker.test/health',{headers:{
+    'cf-connecting-ip':'::ffff:192.0.2.1','x-forwarded-for':'203.0.113.8',forwarded:'for=203.0.113.8',
+  }}),env)).status,200);
+  assert.equal(forwarded.headers.get('meguri-client'),'192.0.2.1');
+  assert.equal(forwarded.headers.has('x-forwarded-for'),false);
+  assert.equal(forwarded.headers.has('forwarded'),false);
+  for(const value of [undefined,'not-an-ip']) {
+    await edgeFetch(new Request('https://worker.test/health',{headers:value?{'cf-connecting-ip':value}:{}}),env);
+    assert.equal(forwarded.headers.get('meguri-client'),'unknown');
+  }
+});
+
+test('small native and service bodies expire at ten seconds despite dripped progress', async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  for(const path of [
+    ...['hostKey','meta','download','start','chunk','sanityCheck2','finish','abort'].map(p=>'/sync/'+p),
+    '/api/setup','/api/login','/api/password','/api/invitations/claim','/api/resets/claim',
+    '/oauth/token','/api/mcp/authorization/preview','/api/me/browse/page','/mcp',
+  ]) {
+    const h=installation(t),waiting=deferred();let feed;
+    const body=new ReadableStream({start(c){feed=c;},pull(){waiting.resolve();}},{highWaterMark:0});
+    const pending=h.object.fetch(request(path,'A',body));
+    await waiting.promise;
+    for(let n=0;n<3;n++) {
+      t.mock.timers.tick(3000);feed.enqueue(new Uint8Array([1]));
+      await h.object.exclusive(async()=>{});
+    }
+    t.mock.timers.tick(1000);
+    const response=await pending;
+    assert.equal(response.status,400,path);assert.match(await response.text(),/invalid_request/);
+    assert.equal(h.stages.size,0,path);assert.equal(h.object.inflight,0);
+    assert.equal(h.object.serviceInflight,0);assert.equal(h.object.anonymousInflight??0,0);
+    assert.equal(h.object.anonymousServiceInflight??0,0);assert.equal(h.object.starting,null);
+    assert.equal(h.store.nextExpiry(),undefined);
+  }
+});
+
+test('readBody absolute deadline has an injectable clock and accepts completion before it', async t => {
+  for(const end of [9999,10000]) {
+    const h=installation(t),stage=key('stage',99);h.store.create(stage,Date.now());
+    let now=0,sent=false;
+    const body=new ReadableStream({pull(c){
+      if(!sent){sent=true;now=end;c.enqueue(new Uint8Array([1]));}else c.close();
+    }},{highWaterMark:0});
+    const req=request('/sync/meta','A',body),state={};
+    assert.equal(await h.object.readBody(req,stage,16384,()=>({status:200}),state,false,10000,()=>now),end<10000?0:400);
+    h.object.cancelBody(state);
+  }
+});
+
+test('anonymous bodies reserve only two native and six service slots and release them on cancellation', async t => {
+  const h=installation(t),{object}=h,held=[];
+  const hold=async path=>{
+    const waiting=deferred();let feed;
+    const body=new ReadableStream({start(c){feed=c;},pull(){waiting.resolve();}},{highWaterMark:0});
+    const done=object.fetch(request(path,'A',body));await waiting.promise;held.push({feed,done});
+  };
+  await hold('/sync/hostKey');await hold('/sync/hostKey');
+  assert.equal((await object.fetch(request('/sync/hostKey'))).status,429);
+  assert.equal((await object.fetch(request('/sync/meta'))).status,200);
+  for(let n=0;n<6;n++)await hold('/api/login');
+  assert.equal((await object.fetch(request('/api/setup'))).status,429);
+  h.onOperation=(command,r)=>{if(command===16)r.owner='validated-account';};
+  assert.equal((await object.fetch(request('/api/password'))).status,200);
+  assert.equal((await object.fetch(request('/sync/meta'))).status,200);
+  for(const item of held)item.feed.error(Error('synthetic cancellation'));
+  for(const item of held)assert.equal((await item.done).status,503);
+  assert.equal(object.anonymousInflight,0);assert.equal(object.anonymousServiceInflight,0);
+  assert.equal(object.inflight,0);assert.equal(object.serviceInflight,0);assert.equal(h.stages.size,0);
+  assert.equal(h.store.nextExpiry(),undefined);
 });

@@ -98,6 +98,16 @@ fn browser_oauth(path: &str) -> bool {
     ) || path.starts_with("/api/me/mcp-grants/")
 }
 fn authorize_body(c: &Connection, req: &web::Request, now: i64) -> Result<()> {
+    if req.path == "/api/password" {
+        match web::authenticate(c, req, now) {
+            Ok(_) => (),
+            Err(e) if e.code == "authentication_failed" => {
+                web::attempts_for(c, req.client(), None, now)?;
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        }
+    }
     if data_route(&req.path) || browser_oauth(&req.path) || req.path == "/api/password" {
         web::authorize(
             c,
@@ -109,6 +119,22 @@ fn authorize_body(c: &Connection, req: &web::Request, now: i64) -> Result<()> {
         )?;
     }
     Ok(())
+}
+/// Resolves who is sending a body, for capacity and rate classification.
+fn classify_body(c: &Connection, req: &web::Request, now: i64) -> Result<oauth::BodyAdmission> {
+    authorize_body(c, req, now)?;
+    let admitted = oauth::admit_body(c, req, now)?;
+    // Machine routes never inherit an ambient browser cookie.
+    if matches!(admitted, oauth::BodyAdmission::Ready(None))
+        && (!oauth_route(&req.path) || browser_oauth(&req.path))
+    {
+        match web::authenticate(c, req, now) {
+            Ok(browser) => return Ok(oauth::BodyAdmission::Ready(Some(account(c, &browser.id)?))),
+            Err(e) if e.code == "authentication_failed" => (),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(admitted)
 }
 fn mutates_data(req: &web::Request) -> bool {
     req.method == "POST"
@@ -257,16 +283,27 @@ impl Engine {
             web::check_request(&c, &req, &[])?;
             authority::serving(&c)?;
             authority::sweep(&c, now)?;
-            authority::bucket(&c, "service", now, 3000)?;
-            authorize_body(&c, &req, now)?;
-            let a = match oauth::admit_body(&c, &req, now)? {
+            // Classification can spend attempt or upload budgets. A refusal for
+            // lack of capacity gives those charges back.
+            c.execute_batch("SAVEPOINT body_charges")?;
+            let admitted = classify_body(&c, &req, now);
+            let capacity = match &admitted {
+                Ok(oauth::BodyAdmission::Ready(a)) => {
+                    authority::request_bucket(&c, "service", a.as_ref(), now)
+                        .and_then(|()| authority::stage_room(&c, false, a.is_none()))
+                }
+                _ => authority::request_bucket(&c, "service", None, now),
+            };
+            if capacity.is_err() {
+                c.execute_batch("ROLLBACK TO body_charges")?;
+            }
+            c.execute_batch("RELEASE body_charges")?;
+            capacity?;
+            let a = match admitted? {
                 oauth::BodyAdmission::Ready(a) => a,
                 oauth::BodyAdmission::Denied(r) => return Ok(Output::Web(r, None, false)),
             };
-            let count: i64 = c.query_row("SELECT count(*) FROM stages", [], |r| r.get(0))?;
-            if count >= 20 {
-                return Err(Error::new("rate_limited"));
-            }
+            self.identity = a.as_ref().map(|a| a.id.clone()).unwrap_or_default();
             let file = File::create("stage")?;
             c.execute(
                 "INSERT INTO stages(id,account,generation,epoch,expires,route) VALUES(?1,?2,?3,?4,?5,?6)",
@@ -353,6 +390,19 @@ impl Engine {
             if let Err(e) = web::admission(&c, &req, &bytes, now) {
                 persist(c)?;
                 return Ok(Output::Web(web::Response::error(e), None, true));
+            }
+        }
+        if oauth_route(&req.path) {
+            match oauth::admission(&c, &req, now) {
+                Ok(None) => (),
+                Ok(Some(r)) => {
+                    persist(c)?;
+                    return Ok(Output::Web(r, None, false));
+                }
+                Err(e) => {
+                    persist(c)?;
+                    return Ok(Output::Web(web::Response::error(e), None, true));
+                }
             }
         }
         c.execute_batch("SAVEPOINT service_mutation")?;

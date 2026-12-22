@@ -43,6 +43,9 @@ export class TestInstallation extends NativeInstallation {
     });
     });
   }
+  // Arms the fault once the next request body has been read in full, so it hits
+  // that request's own publication instead of the admission before its body.
+  failPublicationAfterBody() {this.failAfterBody=true;}
   failPublicationOnce() {
     const put=this.store.put.bind(this.store);
     this.store.put=(name,...args)=>{
@@ -100,7 +103,10 @@ export class TestInstallation extends NativeInstallation {
         return reader;
       };
     }
-    return super.readBody(request,stage,...args);
+    const read=super.readBody(request,stage,...args);
+    if(!this.failAfterBody)return read;
+    this.failAfterBody=false;
+    return read.then(result=>{this.failPublicationOnce();return result;});
   }
   async bodiesObserved() {await this.bodyObserved;}
   async removeBlock(name,id) {
