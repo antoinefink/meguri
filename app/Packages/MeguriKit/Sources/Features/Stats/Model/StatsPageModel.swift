@@ -154,42 +154,6 @@ public final class StatsPageModel {
     @ObservationIgnored private let currentFormatting: @MainActor () -> (calendar: Calendar, locale: Locale)
     @ObservationIgnored private var text: StatsText { StatsText(locale: locale) }
 
-    /// The host offers navigation only where Browse is available.
-    public var activityBrowse: (([Int64], Date, FilterValue?) -> Void)?
-    @ObservationIgnored private var activityBrowseRequest: UInt64 = 0
-    @ObservationIgnored private(set) var activityBrowseTask: Task<Void, Never>?
-    @ObservationIgnored var activityDeckValue: @Sendable (Int64) async throws -> FilterValue? = { id in
-        try await CoreBrowseQuery.deckValue(id)
-    }
-
-    public var activityShowInBrowse: ((Int) -> Void)? {
-        guard visible, activityBrowse != nil, box(.activity).source?.browseScope != .unavailable,
-              case let .activity(activity)? = box(.activity).detail,
-              let context = activity.context else { return nil }
-        let scope = selection.scope
-        return { [weak self] day in
-            guard let self, (activity.counts[day] ?? 0) > 0 else { return }
-            self.activityBrowseRequest &+= 1
-            let request = self.activityBrowseRequest, identity = self.openedIdentity
-            let service = self.service, deckValue = self.activityDeckValue
-            self.activityBrowseTask = Task { [weak self] in
-                let result = await Task.detached { () -> ([Int64], FilterValue?)? in
-                    guard let read = try? await service.dayCards(scope: scope, context: context, day: day,
-                                                                kind: .answered, cancel: nil),
-                          case let .cards(ids) = read, !ids.isEmpty else { return nil }
-                    if case let .deck(id) = scope {
-                        guard let deck = try? await deckValue(id) else { return nil }
-                        return (ids, deck)
-                    }
-                    return (ids, nil)
-                }.value
-                guard let self, let result, self.visible, self.activityBrowseRequest == request, self.collectionOpen,
-                      self.openedIdentity == identity, self.selection.scope == scope else { return }
-                self.activityBrowse?(result.0, activity.days.civilDate(day), result.1)
-            }
-        }
-    }
-
     /// S11: a visible page refreshes this long after the last change.
     static let liveDelay = Duration.milliseconds(500)
     /// S10.4: "Updated just now" lasts a minute.
@@ -285,7 +249,6 @@ public final class StatsPageModel {
 
     /// No collection is open (the welcome screen, an opening, a failed open): S12.1.
     public func collectionClosed() {
-        activityBrowseRequest &+= 1
         cancelRunning()
         live?.cancel()
         live = nil
@@ -330,7 +293,6 @@ public final class StatsPageModel {
 
     /// The page is left: its request is cancelled (H16) and what it showed is kept.
     public func disappear() {
-        activityBrowseRequest &+= 1
         visible = false
         live?.cancel()
         live = nil
@@ -346,7 +308,6 @@ public final class StatsPageModel {
     /// hidden page refreshes when it appears. `CollectionReplaced` drops the kept results.
     public func receive(_ staleness: StatsStaleness) {
         if staleness == .collectionReplaced {
-            activityBrowseRequest &+= 1
             cancelRunning()
             kept.collectionReplaced()
             rendered = [:]
@@ -378,7 +339,6 @@ public final class StatsPageModel {
     /// The deck pop-up, a By Deck row or a way in from a deck (S3.1, S13): the period stays.
     public func selectDeck(_ id: Int64?) {
         guard id != selection.deck else { return }
-        activityBrowseRequest &+= 1
         cancelRunning()
         selection.deck = id
         store.save(selection)
@@ -399,7 +359,6 @@ public final class StatsPageModel {
     public func selectPeriod(_ period: StatsPagePeriod) {
         let previous = selection.period
         guard period != previous else { return }
-        activityBrowseRequest &+= 1
         selection.period = period
         store.save(selection)
         inputs &+= 1

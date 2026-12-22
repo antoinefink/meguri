@@ -92,15 +92,6 @@ pub fn activity_heatmap_history(deck_id: Option<i64>) -> Result<ActivityHistoryC
     })
 }
 
-/// Existing cards answered on the selected heatmap day, with the displayed boundary.
-#[uniffi::export]
-pub fn activity_day_cards(deck_id: Option<i64>, days_ago: i64, next_day_at: i64) -> Result<Vec<i64>, CoreError> {
-    callback::enter("activity_day_cards");
-    let host = runtime::host()?;
-    let collection = host.collection()?;
-    Ok(meguri_engine::activity::activity_day_cards(&collection, deck_id.map(DeckId), days_ago, next_day_at)?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,6 +120,5 @@ mod tests {
     fn a_read_with_no_collection_open_is_unavailable() {
         assert!(matches!(activity_heatmap(None), Err(CoreError::Unavailable { .. })));
         assert!(matches!(activity_heatmap_history(None), Err(CoreError::Unavailable { .. })));
-        assert!(matches!(activity_day_cards(None, 0, 0), Err(CoreError::Unavailable { .. })));
     }
 }

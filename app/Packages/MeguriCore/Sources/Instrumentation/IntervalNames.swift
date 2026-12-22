@@ -273,7 +273,6 @@ public struct BridgeCall: Sendable, Hashable, CustomStringConvertible {
     public static let deckDescriptionHtml = BridgeCall("deck_description_html")
     public static let activityHeatmap = BridgeCall("activity_heatmap")
     public static let activityHeatmapHistory = BridgeCall("activity_heatmap_history")
-    public static let activityDayCards = BridgeCall("activity_day_cards")
     public static let studiedTodayNumbers = BridgeCall("studied_today_numbers")
     public static let startStatsPage = BridgeCall("start_stats_page")
     public static let startReleaseStatsCaches = BridgeCall("start_release_stats_caches")
@@ -588,7 +587,7 @@ public struct BridgeCall: Sendable, Hashable, CustomStringConvertible {
         startCreateBackup, createBackupResultOutcome, startRestoreBackup, restoreBackupResultOutcome, startRunDueMaintenance, dueMaintenanceResultOutcome, listBackups, backupLimits, setBackupLimits, updateBackupLimit, maintenanceStatus,
         startDeckExport, startCollectionExport, collectionExportResultOutcome, collectionExportArtifactMetadata, collectionExportArtifactAcquire, collectionExportArtifactDiscard, collectionExportLeasePath, collectionExportLeaseFinish, startCollectionExportSave, collectionExportSaveResultOutcome,
         startCollectionInspection, collectionInspectResultOutcome, collectionInspectionFacts, collectionInspectionDiscard, startCollectionActivation, collectionActivationResultOutcome, jobProgressSetListener,
-        startOpen, startCreateEmpty, prepareProviderHost, closeCollection, collectionLifecycle, waitCollectionAvailable, deckTreeWithCounts, filteredStudyDeckScope, filteredStudyDefinition, customStudyDefaults, startFilteredStudy, filteredStudyJobResult, allDeckNames, defaultDeckHasCards, matchDeckName, deckStudyState, deckDescriptionHtml, activityHeatmap, activityHeatmapHistory, activityDayCards, studiedTodayNumbers, startStatsPage, startReleaseStatsCaches, statsHomeIdle, statsDayCards, cardInfo, cardInfoDebugJSON,
+        startOpen, startCreateEmpty, prepareProviderHost, closeCollection, collectionLifecycle, waitCollectionAvailable, deckTreeWithCounts, filteredStudyDeckScope, filteredStudyDefinition, customStudyDefaults, startFilteredStudy, filteredStudyJobResult, allDeckNames, defaultDeckHasCards, matchDeckName, deckStudyState, deckDescriptionHtml, activityHeatmap, activityHeatmapHistory, studiedTodayNumbers, startStatsPage, startReleaseStatsCaches, statsHomeIdle, statsDayCards, cardInfo, cardInfoDebugJSON,
         startSession, reviewSessionJobResult, peekFirstCard, sessionHead, refreshSessionCard, renderSessionHead, answerSession, endSession, peekReviewUndo, flushReviewForBackground,
         coreVersion, coreBuildInfo, setEventListener, cancelTokenNew, cancelTokenCancel, cancelTokenIsCancelled, renderCard, compareTypedAnswer, cardExcerpts,
         deckDeletionJobResult, addDeck, startRenameDeck, startMoveDecks, startCollapseDecks,

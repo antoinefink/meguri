@@ -11,7 +11,7 @@ use common::{empty_collection, open, plain};
 use meguri_model::ids::DeckId;
 use meguri_model::rng::{RandomSource, SeededRandom};
 use meguri_storage::queries::activity::{
-    ACTIVITY_DAYS, ActivityDayCounts, ActivityScope, COLLECTION_SQL, OLDER_SQL, day_cards_sql, deck_sql, window_start,
+    ACTIVITY_DAYS, ActivityDayCounts, ActivityScope, COLLECTION_SQL, OLDER_SQL, deck_sql, window_start,
 };
 use meguri_storage::rusqlite::{Connection, params};
 use meguri_storage::{ReadRows, ReaderRole};
@@ -215,14 +215,6 @@ fn assert_plans(conn: &Connection, context: &str) {
     assert!(older.iter().any(|line| line.contains("ix_revlog_cid") && line.contains("cid=? AND rowid<?")),
         "{context}: older rows: {older:#?}");
     assert!(!older.iter().any(|line| line.starts_with("SCAN revlog")), "{context}: older rows: {older:#?}");
-    for decks in [0, 1, 2] {
-        let lines = plan(conn, &day_cards_sql(decks));
-        assert!(lines.iter().any(|line| line.contains("SEARCH r USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)")),
-            "{context}: day cards ({decks} decks): {lines:#?}");
-        assert!(lines.iter().any(|line| line.contains("SEARCH c USING INTEGER PRIMARY KEY (rowid=?)")),
-            "{context}: day cards ({decks} decks): {lines:#?}");
-        assert!(!lines.iter().any(|line| line.starts_with("SCAN ")), "{context}: {lines:#?}");
-    }
     let collection = plan(conn, COLLECTION_SQL);
     assert_bounded(&collection, context);
     assert!(
@@ -570,48 +562,4 @@ fn non_integer_card_ids_count_without_becoming_new() {
     let expected = ActivityDayCounts { reviews: 6, new: 0, learning: 3 };
     assert_eq!(reader.activity_day_counts(ActivityScope::Collection, N).unwrap()[0], expected);
     assert_eq!(reader.activity_history_counts(ActivityScope::Collection, N).unwrap(), [(0, expected)]);
-}
-
-#[test]
-fn day_cards_use_the_displayed_boundary_home_decks_and_existing_distinct_cards() {
-    let (_dir, path) = empty_collection();
-    {
-        let conn = plain(&path);
-        for (cid, did, odid) in [(1, 10, 0), (2, 99, 10), (3, 10, 20), (4, 20, 0),
-            (5, 10, 0), (6, 10, 0), (8, 10, 0)] {
-            insert_card(&conn, cid, did, odid);
-        }
-        for (id, cid, ease) in [(N * 1000, 1, 3), ((N - 1) * 1000, 2, 3),
-            ((N - DAY) * 1000 + 999, 3, 3), ((N - DAY - 1) * 1000, 4, 3),
-            ((N + DAY) * 1000, 1, 3), ((N + DAY) * 1000 + 1, 999, 3), ((N - 2) * 1000, 4, 0),
-            // Separate cards ensure none of these boundary rows can be missed
-            // behind a second review of the same card on that day.
-            ((N + DAY) * 1000 + 2, 5, 3), ((N - DAY + 1) * 1000, 6, 3),
-            (-1, 8, 3)] {
-            insert_review(&conn, id, cid, ease, 1);
-        }
-    }
-    let collection = open(&path).unwrap();
-    let reader = collection.reader_factory().open(ReaderRole::Query).unwrap();
-    let read = |scope, day| reader.activity_day_cards(scope, N, day).unwrap();
-    assert_eq!(read(ActivityScope::Collection, 0), [1, 2, 5, 6]);
-    assert_eq!(read(ActivityScope::Collection, 1), [3, 4]);
-    assert_eq!(read(ActivityScope::HomeDecks(&[DeckId(10)]), 0), [1, 2, 5, 6]);
-    assert!(read(ActivityScope::HomeDecks(&[DeckId(10)]), 1).is_empty());
-    assert_eq!(read(ActivityScope::HomeDecks(&[DeckId(20)]), 1), [3, 4]);
-    assert!(read(ActivityScope::HomeDecks(&[DeckId(99)]), 0).is_empty());
-    assert!(read(ActivityScope::HomeDecks(&[]), 0).is_empty());
-    assert!(read(ActivityScope::Collection, -1).is_empty());
-    assert!(read(ActivityScope::Collection, i64::MAX).is_empty());
-    assert!(reader.activity_day_cards(ActivityScope::Collection, i64::MIN, 1).unwrap().is_empty());
-    assert!(reader.activity_day_cards(ActivityScope::Collection, i64::MAX, 1).unwrap().is_empty());
-    assert_eq!(reader.activity_day_cards(ActivityScope::Collection, N + DAY, 1).unwrap(), [1, 2, 6]);
-    // Floor -1 ms to -1 s: at N = DAY - 1 this is day 1, not day 0.
-    for (scope, today) in [
-        (ActivityScope::Collection, vec![1, 2, 3, 4, 5, 6]),
-        (ActivityScope::HomeDecks(&[DeckId(10)]), vec![1, 2, 5, 6]),
-    ] {
-        assert_eq!(reader.activity_day_cards(scope, DAY - 1, 1).unwrap(), [8]);
-        assert_eq!(reader.activity_day_cards(scope, DAY - 1, 0).unwrap(), today);
-    }
 }

@@ -150,11 +150,7 @@ extension TestHooks {
 
         var body: some View {
             SampleRows(key: .section(section), prefix: section.rawValue, navigation: navigation) {
-                if section == .browse, let query = navigation.browseEntryQuery {
-                    Text("Query tokens: \(query.tokens.count)")
-                        .font(.headline)
-                        .accessibilityIdentifier("testhooks.shell.browseEntryQuery")
-                } else if section == .browse, !navigation.browseSearch.isEmpty {
+                if section == .browse, !navigation.browseSearch.isEmpty {
                     Text("Search: \(navigation.browseSearch)")
                         .font(.headline)
                         .accessibilityIdentifier("testhooks.shell.browseSearch")
@@ -335,7 +331,6 @@ extension TestHooks {
                 "home=\(path(.home))", "browse=\(path(.browse))", "settings=\(path(.settings))",
                 "scroll.browse=\(scroll(.section(.browse)))", "scroll.deckPage=\(scroll(.deckPage))",
                 "search=\(navigation.browseSearch)",
-                "entry=\(navigation.browseEntryQuery.map { String($0.tokens.count) } ?? "none")",
                 "review=\(navigation.review.map { String($0.deck.rawValue) } ?? "none")",
                 "sheet=\(navigation.sheet == nil ? "none" : "add")",
                 "columns=\(columns)",

@@ -554,7 +554,6 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             self?.collectionUndo.name(step: seq, title, ordered: true)
         }
         value.tagDeletion.refreshUndo = { [weak self] in await self?.collectionUndo.refreshNow() }
-        value.takeEntryQuery = { [weak self] in self?.navigation.takeBrowseEntryQuery() }
         value.takeEntrySearch = { [weak self] in
             guard let self, !self.navigation.browseSearch.isEmpty else { return nil }
             defer { self.navigation.browseSearch = "" }

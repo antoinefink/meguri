@@ -337,11 +337,6 @@ fn h13_the_cards_behind_a_day_cross_with_every_result() {
     // A commit since the result on screen does not refuse the read.
     meguri_ffi::decks::add_deck("Elsewhere".into()).unwrap();
     assert_eq!(cards(StatsScope::AllDecks, -2, StatsDayKind::Answered), StatsDayCards::Cards { ids: vec![REVIEW_CARD] });
-    let n = context.next_day_at;
-    assert_eq!(meguri_ffi::activity::activity_day_cards(None, 2, n).unwrap(), [REVIEW_CARD]);
-    assert_eq!(meguri_ffi::activity::activity_day_cards(Some(LANG), 2, n).unwrap(), [REVIEW_CARD]);
-    assert!(meguri_ffi::activity::activity_day_cards(Some(42), 2, n).unwrap().is_empty());
-    assert!(meguri_ffi::activity::activity_day_cards(None, -1, n).unwrap().is_empty());
     let cancel = meguri_ffi::CancelToken::new().unwrap();
     cancel.cancel().unwrap();
     assert_eq!(

@@ -418,7 +418,6 @@ nonisolated struct StatsPresenter {
         var activity = StatsActivity(span: span, counts: streaks.counts, years: years, currentStreak: streaks.current,
                                      longestStreak: streaks.longest, daysStudiedThisYear: thisYear, days: days)
         activity.splits = streaks.splits
-        activity.context = header.context
         activity.daysThisYear = max(1, 1 - thisYearStart)
         activity.windowed = period.activityWindowDays != nil
         return content(.ready, figure: Self.activityFigure(activity, text: text, count: count), data: StatsChartData(bins: [], series: []),

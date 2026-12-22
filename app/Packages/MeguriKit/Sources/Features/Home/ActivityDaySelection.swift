@@ -12,7 +12,6 @@ final class ActivityDaySelection {
     private(set) var pinned = false
     private(set) var adjusted = false
     @ObservationIgnored private(set) var gridFrame: CGRect = .zero
-    @ObservationIgnored private(set) var calloutFrame: CGRect = .zero
     @ObservationIgnored var scrolling = false
     private(set) var grid: ActivityGrid?
     private(set) var geometry: ActivityGrid.Geometry?
@@ -32,20 +31,10 @@ final class ActivityDaySelection {
         if gridFrame != frame { gridFrame = frame }
     }
 
-    func updateCalloutFrame(_ frame: CGRect) {
-        if calloutFrame != frame { calloutFrame = frame }
-    }
-
     func adjust(older: Bool, in days: ActivityDays, grid: ActivityGrid) {
         let current = pinned ? daysAgo(in: days) : nil
         let next = current.map { min(grid.oldestDaysAgo, max(0, $0 + (older ? 1 : -1))) } ?? 0
         select(next, in: days, pinned: true, adjusted: true)
-    }
-
-    func browseDay(in days: ActivityDays, grid: ActivityGrid) -> Int? {
-        guard pinned, let day = daysAgo(in: days), (0...grid.oldestDaysAgo).contains(day),
-              grid.count(daysAgo: day) > 0 else { return nil }
-        return day
     }
 
     func update(grid: ActivityGrid?, geometry: ActivityGrid.Geometry, days: ActivityDays?) {
@@ -68,9 +57,8 @@ final class ActivityDaySelection {
 }
 
 extension View {
-    func activityDayDetails(_ selection: ActivityDaySelection, scope: ActivityScope,
-                            showInBrowse: ((ActivityScope, Int, ActivityDays) -> Void)?) -> some View {
-        modifier(ActivityDayDetailsOverlay(selection: selection, scope: scope, showInBrowse: showInBrowse))
+    func activityDayDetails(_ selection: ActivityDaySelection, scope: ActivityScope) -> some View {
+        modifier(ActivityDayDetailsOverlay(selection: selection, scope: scope))
     }
 }
 
@@ -86,7 +74,6 @@ nonisolated struct ActivityDayGridPreference: PreferenceKey {
 private struct ActivityDayDetailsOverlay: ViewModifier {
     let selection: ActivityDaySelection
     let scope: ActivityScope
-    let showInBrowse: ((ActivityScope, Int, ActivityDays) -> Void)?
     @Environment(\.locale) private var locale
     @Environment(\.layoutDirection) private var layoutDirection
 
@@ -101,11 +88,10 @@ private struct ActivityDayDetailsOverlay: ViewModifier {
                             let localGrid = proxy[bounds]
                             let rect = grid.rect(daysAgo: day, geometry: geometry, rightToLeft: layoutDirection == .rightToLeft)
                                 .offsetBy(dx: localGrid.minX, dy: localGrid.minY)
-                            ActivityDayCallout(details: details, showInBrowse: action(day: day, days: days, count: details.total),
+                            ActivityDayCallout(details: details,
                                                maximumWidth: max(0, container.width - 2 * Spacing.xSmall))
                                 .environment(\.layoutDirection, layoutDirection)
                                 .fixedSize(horizontal: false, vertical: true)
-                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { selection.updateCalloutFrame($0) }
                                 .alignmentGuide(.leading) { dimensions in
                                     -Self.origin(day: rect, grid: localGrid, callout: CGSize(width: dimensions.width, height: dimensions.height),
                                             container: container).x
@@ -114,10 +100,12 @@ private struct ActivityDayDetailsOverlay: ViewModifier {
                                     -Self.origin(day: rect, grid: localGrid, callout: CGSize(width: dimensions.width, height: dimensions.height),
                                             container: container).y
                                 }
-                                .allowsHitTesting(selection.pinned)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         }
                     }
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("")
+                    .accessibilityHidden(true)
                     .onGeometryChange(for: CGRect.self) { proxy in
                         let page = proxy.frame(in: .global)
                         return proxy[bounds].offsetBy(dx: page.minX, dy: page.minY)
@@ -131,8 +119,7 @@ private struct ActivityDayDetailsOverlay: ViewModifier {
                 return .handled
             }
             .simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { value in
-                guard selection.pinned, !selection.gridFrame.contains(value.location),
-                      !selection.calloutFrame.contains(value.location) else { return }
+                guard selection.pinned, !selection.gridFrame.contains(value.location) else { return }
                 selection.clear()
             }, including: selection.pinned ? .all : .subviews)
             .onScrollPhaseChange { _, phase in
@@ -141,11 +128,6 @@ private struct ActivityDayDetailsOverlay: ViewModifier {
             }
             .onChange(of: scope) { _, _ in selection.clear() }
             .onDisappear { selection.clear(); selection.scrolling = false }
-    }
-
-    private func action(day: Int, days: ActivityDays, count: Int) -> (() -> Void)? {
-        guard selection.pinned, count > 0, let showInBrowse else { return nil }
-        return { showInBrowse(scope, day, days) }
     }
 
     nonisolated private static func origin(day: CGRect, grid: CGRect, callout: CGSize, container: CGSize) -> CGPoint {

@@ -2120,17 +2120,6 @@
           }
         }
       }
-    },
-    "Show in Browse": {
-      "comment": "N14.11: accessibility action on the activity grid for a selected day with reviews.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show in Browse"
-          }
-        }
-      }
     }
   },
   "version": "1.0"

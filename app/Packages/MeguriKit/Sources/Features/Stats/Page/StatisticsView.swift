@@ -250,7 +250,7 @@ private struct StatsPageScroll: View {
                 .scrollTargetLayout()
             }
             .overlayPreferenceValue(StatsActivityCalloutPreference.self) { StatsActivityCalloutOverlay(selection: $0) }
-            // Esc also reaches a callout button after Tab has left the grid.
+            // Esc clears a pin after Tab has left the grid.
             .onKeyPress(.escape) {
                 guard model.hasPin else { return .ignored }
                 model.unpinAll()

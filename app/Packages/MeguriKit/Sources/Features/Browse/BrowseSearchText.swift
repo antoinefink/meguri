@@ -66,7 +66,7 @@ extension BrowseStrings {
 
     /// A value's label (T3, T15); flags by their shown names (`flagNames`,
     /// F4). A deck shows its last name component.
-    static func value(_ value: FilterValue, flagNames: [String], locale: Locale = .current, dates: [FilterValue: Date] = [:]) -> String {
+    static func value(_ value: FilterValue, flagNames: [String], locale: Locale = .current) -> String {
         switch value {
         case .deck:
             let name = value.deckName ?? ""
@@ -90,9 +90,7 @@ extension BrowseStrings {
         case .field(_, .empty): return text("browse.token.isEmpty", locale: locale)
         case .field(_, .hasContent): return text("browse.token.hasContent", locale: locale)
         case .duplicates(let ids): return ids.count.formatted(.number.locale(locale))
-        case .studiedOn(let ids):
-            guard let date = dates[value] else { return ids.count.formatted(.number.locale(locale)) }
-            return date.formatted(Date.FormatStyle(locale: locale, timeZone: .gmt).day().month().year())
+        case .studiedOn(let ids): return ids.count.formatted(.number.locale(locale))
         }
     }
 
@@ -103,9 +101,9 @@ extension BrowseStrings {
     }
 
     /// A token's values joined with "or" (T15: "alpha or beta").
-    static func values(_ values: [FilterValue], flagNames: [String], locale: Locale = .current, dates: [FilterValue: Date] = [:]) -> String {
+    static func values(_ values: [FilterValue], flagNames: [String], locale: Locale = .current) -> String {
         let or = " " + text("browse.token.or", locale: locale) + " "
-        return values.map { value($0, flagNames: flagNames, locale: locale, dates: dates) }.joined(separator: or)
+        return values.map { value($0, flagNames: flagNames, locale: locale) }.joined(separator: or)
     }
 
     /// The kind label with "is not" after it for a negated token (T15).
@@ -116,13 +114,13 @@ extension BrowseStrings {
 
     /// The whole token as VoiceOver reads it: the kind, is not, the values
     /// (a deck by its path); an advanced token's text.
-    static func accessibility(_ token: FilterToken, flagNames: [String], locale: Locale = .current, dates: [FilterValue: Date] = [:]) -> String {
+    static func accessibility(_ token: FilterToken, flagNames: [String], locale: Locale = .current) -> String {
         switch token {
         case .advanced(let text): return text
         case .value(let values, let negated):
             guard let kind = token.kind else { return "" }
             let or = " " + text("browse.token.or", locale: locale) + " "
-            let shown = values.map { path($0) ?? value($0, flagNames: flagNames, locale: locale, dates: dates) }.joined(separator: or)
+            let shown = values.map { path($0) ?? value($0, flagNames: flagNames, locale: locale) }.joined(separator: or)
             return kindLabel(kind, negated: negated, locale: locale) + " " + shown
         }
     }

@@ -109,20 +109,6 @@ fn read_activity(
     })
 }
 
-/// AH10.1: use the boundary of the displayed result, including after a rollover.
-pub fn activity_day_cards(
-    collection: &Collection,
-    deck: Option<DeckId>,
-    days_ago: i64,
-    next_day_at: i64,
-) -> Result<Vec<i64>, EngineError> {
-    let lease = collection.reader(ReaderRole::Query)?;
-    let rows = lease.snapshot()?;
-    let decks = deck.map(|id| subtree(&*rows, id)).transpose()?;
-    let scope = decks.as_deref().map(ActivityScope::HomeDecks).unwrap_or(ActivityScope::Collection);
-    Ok(rows.activity_day_cards(scope, next_day_at, days_ago)?)
-}
-
 /// The deck and its descendants; nothing when the id names no deck (AH4).
 fn subtree(rows: &impl ReadRows, deck: DeckId) -> Result<Vec<DeckId>, EngineError> {
     let Some(root) = rows.deck(deck)? else {

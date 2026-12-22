@@ -203,58 +203,6 @@ fn sparse_day_counts(
     Ok(counts)
 }
 
-/// AH10.1: existing cards answered on the selected day, against the displayed N.
-pub(crate) fn day_cards(
-    conn: &Connection,
-    scope: ActivityScope<'_>,
-    next_day_at: i64,
-    days_ago: i64,
-) -> Result<Vec<i64>, StorageError> {
-    if days_ago < 0 {
-        return Ok(Vec::new());
-    }
-    let Some(offset) = days_ago.checked_add(1).and_then(|k| k.checked_mul(DAY_SECS)) else {
-        return Ok(Vec::new());
-    };
-    let lower = (i128::from(next_day_at) - i128::from(offset) + 1).saturating_mul(1000);
-    let upper = if days_ago == 0 {
-        i128::from(i64::MAX)
-    } else {
-        (i128::from(next_day_at) - i128::from(offset - DAY_SECS)).saturating_mul(1000).saturating_add(999)
-    };
-    if lower > i128::from(i64::MAX) || upper < i128::from(i64::MIN) {
-        return Ok(Vec::new());
-    }
-    let start = i64::try_from(lower).unwrap_or(i64::MIN);
-    let end = i64::try_from(upper).unwrap_or(i64::MAX);
-    let mut values = vec![start, end];
-    let decks = match scope {
-        ActivityScope::Collection => 0,
-        ActivityScope::HomeDecks([]) => return Ok(Vec::new()),
-        ActivityScope::HomeDecks(decks) => {
-            values.extend(decks.iter().map(|deck| deck.0));
-            decks.len()
-        }
-    };
-    let sql = day_cards_sql(decks);
-    let mut statement = conn.prepare_cached(&sql)?;
-    Ok(statement.query_map(rusqlite::params_from_iter(values), |row| row.get(0))?.collect::<Result<_, _>>()?)
-}
-
-/// AH10.1's statement: zero decks means Collection, otherwise ids bind
-/// from ?3. Keep the bounded rowid lookup outside the card lookup even
-/// when DISTINCT and ORDER BY could favor walking ix_revlog_cid.
-pub fn day_cards_sql(decks: usize) -> String {
-    let filter = if decks == 0 {
-        String::new()
-    } else {
-        let list = (0..decks).map(|i| format!("?{}", i + 3)).collect::<Vec<_>>().join(", ");
-        format!(" AND ((c.odid = 0 AND c.did IN ({list})) OR (c.odid != 0 AND c.odid IN ({list})))")
-    };
-    format!("SELECT DISTINCT r.cid FROM revlog r NOT INDEXED CROSS JOIN cards c \
-        WHERE c.id = r.cid AND r.id >= ?1 AND r.id <= ?2 AND r.ease > 0{filter} ORDER BY r.cid")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

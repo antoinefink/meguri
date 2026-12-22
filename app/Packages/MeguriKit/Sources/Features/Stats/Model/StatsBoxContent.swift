@@ -257,7 +257,6 @@ nonisolated public struct StatsActivity: Hashable, Sendable {
     /// Day (H1) → reviews, only days with some.
     public let counts: [Int: Int]
     public var splits: [Int: StatsActivityDay] = [:]
-    public var context: StatsContext? = nil
     /// The current year first, then every earlier year back to the scope's first review.
     public let years: [Year]
     public let currentStreak: Int

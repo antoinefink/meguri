@@ -232,9 +232,6 @@ public final class BrowseModel {
     }
     /// A handed search whose reading failed, tried again on the next appear.
     var pendingSearch: String?
-    /// Display dates for the Studied On tokens still in the query.
-    public private(set) var entryDates: [FilterValue: Date] = [:]
-    @ObservationIgnored public var takeEntryQuery: @MainActor () -> BrowseEntryQuery? = { nil }
     /// A search handed to Browse (a deep link, R319), taken once: T14's
     /// "with a search" replaces the query by its reading.
     @ObservationIgnored public var takeEntrySearch: @MainActor () -> String? = { nil }
@@ -499,11 +496,6 @@ public final class BrowseModel {
         } else {
             next = duplicatesRule(nextQuery)
         }
-        let values = Set(next.tokens.flatMap { token -> [FilterValue] in
-            if case let .value(values, _) = token { return values }
-            return []
-        })
-        entryDates = entryDates.filter { values.contains($0.key) }
         results.displayField = duplicates.flatMap { next.tokens.contains($0.token) ? $0.field : nil }
         queryRevision &+= 1
         liveRun?.cancel()
@@ -599,15 +591,7 @@ public final class BrowseModel {
 
     /// The search handed to Browse, or one whose reading failed before.
     private func takeHandedSearch() {
-        if let entry = takeEntryQuery() {
-            pendingSearch = nil
-            _ = takeEntrySearch()
-            entryDates = entry.dates
-            setQuery(entry.query)
-        } else if let search = takeEntrySearch() ?? pendingSearch, !search.isEmpty {
-            entryDates = [:]
-            replace(byReading: search, handed: true)
-        }
+        if let search = takeEntrySearch() ?? pendingSearch, !search.isEmpty { replace(byReading: search, handed: true) }
     }
 
     /// T9: a click on a filter row.
@@ -909,7 +893,6 @@ public final class BrowseModel {
         unwrittenMode = nil
         replacements &+= 1
         query = FilterQuery()
-        entryDates = [:]
         duplicates = nil
         results.displayField = nil
         queryRevision &+= 1

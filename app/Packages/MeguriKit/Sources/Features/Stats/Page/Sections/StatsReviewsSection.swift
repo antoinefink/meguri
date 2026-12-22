@@ -6,7 +6,7 @@ import SwiftUI
 enum StatsReviewsSection {
     @MainActor @ViewBuilder static func box(_ slot: StatsBoxSlot) -> some View {
         switch slot.id {
-        case .activity: StatsActivityBox(slot: slot, showInBrowse: slot.model.activityShowInBrowse)
+        case .activity: StatsActivityBox(slot: slot)
         default: StatsReviewsOverTimeBox(slot: slot, showInBrowse: nil)
         }
     }

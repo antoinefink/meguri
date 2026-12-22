@@ -416,10 +416,7 @@ public struct HomeView: View {
             }
             // N14.11: this deck's and its subdecks' activity, after the subdecks.
             ActivityHeatmapSection(store: collection.activity, scope: .deck(deck.id),
-                                   widths: collection.navigation.activityRowWidths, page: .deck, selection: activitySelection,
-                                   showInBrowse: collection.heatmapShowInBrowse.map { action in
-                                       { day, days in action(.deck(deck.id), day, days) }
-                                   })
+                                   widths: collection.navigation.activityRowWidths, page: .deck, selection: activitySelection)
             if let error = collection.error {
                 Text(verbatim: error).foregroundStyle(.token(.statusError))
                     .accessibilityIdentifier("home.collection.error")
@@ -440,7 +437,7 @@ public struct HomeView: View {
         #endif
         .activityLoading(collection.activity, scope: .deck(deck.id), active: collection.heatmapRefreshes,
                          widths: collection.navigation.activityRowWidths, page: .deck)
-        .activityDayDetails(activitySelection, scope: .deck(deck.id), showInBrowse: collection.heatmapShowInBrowse)
+        .activityDayDetails(activitySelection, scope: .deck(deck.id))
     }
     @ViewBuilder private func deckAction(_ deck: ReviewCollection.DeckPageDetail, empty: Bool) -> some View {
         if collection.deck(deck.id)?.filtered == true && deck.counts.waiting == 0 {
@@ -668,10 +665,7 @@ public struct HomeDeckTree: View {
                     }
                     if let activity, let navigation {
                         ActivityHeatmapSection(store: activity, scope: .collection, widths: navigation.activityRowWidths,
-                                               page: .deckList, selection: activitySelection,
-                                               showInBrowse: collection?.heatmapShowInBrowse.map { action in
-                                                   { day, days in action(.collection, day, days) }
-                                               })
+                                               page: .deckList, selection: activitySelection)
                     }
                     if let error {
                         Section {
@@ -698,7 +692,7 @@ public struct HomeDeckTree: View {
                 .onChange(of: marked) { _, _ in pendingRow = nil }
                 .activityLoading(activity, scope: .collection, active: activityActive,
                                  widths: navigation?.activityRowWidths, page: .deckList)
-                .activityDayDetails(activitySelection, scope: .collection, showInBrowse: collection?.heatmapShowInBrowse)
+                .activityDayDetails(activitySelection, scope: .collection)
                 // List does not use the ScrollView target-layout modifier.
                 // Track actual row geometry, not lazy row creation, so cached
                 // off-screen rows cannot overwrite the saved navigation anchor.

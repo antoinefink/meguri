@@ -51,7 +51,6 @@ struct ActivityHeatmapSection: View {
     let widths: ActivityRowWidths
     let page: ActivityRowWidths.Page
     let selection: ActivityDaySelection
-    var showInBrowse: ((Int, ActivityDays) -> Void)? = nil
     @Environment(\.calendar) private var calendar
     @Environment(\.locale) private var locale
     @Environment(\.layoutDirection) private var layoutDirection
@@ -155,8 +154,7 @@ struct ActivityHeatmapSection: View {
                                     .equatable()
                                     .environment(\.layoutDirection, layoutDirection)
                                     .overlay {
-                                        ActivityGridInteraction(grid: grid, geometry: geometry, days: days, selection: selection,
-                                                                showInBrowse: showInBrowse)
+                                        ActivityGridInteraction(grid: grid, geometry: geometry, days: days, selection: selection)
                                             .environment(\.layoutDirection, layoutDirection)
                                     }
                                     .overlay(alignment: .topLeading) {
@@ -195,11 +193,6 @@ struct ActivityHeatmapSection: View {
                     case .decrement: selection.adjust(older: true, in: days, grid: grid)
                     case .increment: selection.adjust(older: false, in: days, grid: grid)
                     @unknown default: return
-                    }
-                }
-                .accessibilityActions {
-                    if let days, let grid, let day = selection.browseDay(in: days, grid: grid), let showInBrowse {
-                        Button { showInBrowse(day, days) } label: { Text("Show in Browse", bundle: .module) }
                     }
                 }
                 .accessibilityIdentifier("home.activity.grid")
@@ -287,7 +280,8 @@ private struct MonthLabelsView: View {
     @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
-        Canvas { context, size in
+        let rightToLeft = layoutDirection == .rightToLeft
+        return Canvas { context, size in
             var calendar = Calendar(identifier: .gregorian)
             calendar.locale = locale
             let names = calendar.shortStandaloneMonthSymbols
@@ -299,7 +293,7 @@ private struct MonthLabelsView: View {
             #endif
             let labels = grid.monthLabels(year: today.year, month: today.month, day: today.day,
                                           pitch: geometry.pitch, width: size.width,
-                                          rightToLeft: layoutDirection == .rightToLeft) {
+                                          rightToLeft: rightToLeft) {
                 // Unbounded, so a label wider than the grid measures as drawn and is left out.
                 resolved[$0 - 1].measure(in: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)).width
             }
@@ -308,6 +302,8 @@ private struct MonthLabelsView: View {
                 context.draw(resolved[label.month - 1], at: CGPoint(x: label.x, y: 0), anchor: .topLeading)
             }
         }
+        // Positions already mirror the columns; the canvas uses physical coordinates.
+        .environment(\.layoutDirection, .leftToRight)
     }
 }
 

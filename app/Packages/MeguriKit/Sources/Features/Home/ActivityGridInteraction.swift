@@ -9,7 +9,6 @@ struct ActivityGridInteraction: View {
     let geometry: ActivityGrid.Geometry
     let days: ActivityDays
     let selection: ActivityDaySelection
-    let showInBrowse: ((Int, ActivityDays) -> Void)?
     @Environment(\.layoutDirection) private var layoutDirection
     @FocusState private var focused: Bool
     @State private var slide = ActivitySlideSelection()
@@ -56,16 +55,12 @@ struct ActivityGridInteraction: View {
                 selection.clear()
                 return .handled
             }
-            .onKeyPress(.return) { browseSelection() }
+            .onKeyPress(.return) { handleReturn() }
             .accessibilityHidden(true)
     }
 
-    func browseSelection() -> KeyPress.Result {
-        guard selection.pinned else { return .ignored }
-        if let day = selection.browseDay(in: days, grid: grid), let showInBrowse {
-            showInBrowse(day, days)
-        }
-        return .handled
+    func handleReturn() -> KeyPress.Result {
+        selection.pinned ? .handled : .ignored
     }
 
     private func day(at point: CGPoint) -> Int? {

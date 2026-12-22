@@ -541,14 +541,6 @@ extension EventTests {
                     #expect(activity.splits[-day, default: .none]
                         == .init(new: UInt32(value.new), learning: UInt32(value.learning)))
                 }
-                if let day = days.keys.last {
-                    let ids = try await activityService.dayCards(deckID: nil, daysAgo: -day,
-                                                                nextDayAt: activity.nextDayAt)
-                    let behind = try await stats.dayCards(scope: .allDecks, context: header.context,
-                                                          day: day, kind: .answered, cancel: nil)
-                    if ids.isEmpty { #expect(behind == .noCards) }
-                    else { #expect(behind == .cards(ids)) }
-                }
             }
             // H13 on the day of the oldest row, and on a day after today.
             if case .day(let oldest) = header.oldestDay {

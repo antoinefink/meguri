@@ -41,6 +41,26 @@ import Testing
         #expect(origin.x >= 8 && origin.x + callout.width <= container.width - 8)
     }
 
+    @Test(arguments: [ActivityCalloutPlacement.Side.above, .below, .beside], [false, true])
+    func horizontalEdgesStayInsideAnInsetGrid(preferred: ActivityCalloutPlacement.Side, trailing: Bool) {
+        let insetGrid = CGRect(x: 32, y: 180, width: 326, height: 82)
+        let selected = CGRect(x: trailing ? insetGrid.maxX - 10 : insetGrid.minX, y: 216, width: 10, height: 10)
+        let origin = ActivityCalloutPlacement.origin(day: selected, grid: insetGrid, callout: callout,
+                                                     container: container, preferred: preferred, margin: 8)
+        let panel = CGRect(origin: origin, size: callout)
+        #expect(panel.minX >= insetGrid.minX && panel.maxX <= insetGrid.maxX)
+        #expect(!panel.intersects(selected))
+    }
+
+    @Test func aPanelWiderThanTheGridUsesThePageBounds() {
+        let narrowGrid = CGRect(x: 140, y: 180, width: 70, height: 82)
+        let selected = CGRect(x: 200, y: 216, width: 10, height: 10)
+        let origin = ActivityCalloutPlacement.origin(day: selected, grid: narrowGrid, callout: callout,
+                                                     container: container, preferred: .below, margin: 8)
+        #expect(origin.x >= 8 && origin.x + callout.width <= container.width - 8)
+        #expect(!CGRect(origin: origin, size: callout).intersects(selected))
+    }
+
     @Test func aCalloutWiderThanTheContainerStillClearsTheDay() {
         let narrow = CGSize(width: 180, height: 500)
         let rect = CGRect(x: 80, y: 216, width: 10, height: 10)

@@ -8,17 +8,6 @@ import Testing
 @MainActor @Suite struct BrowseStringsTests {
     private let english = Locale(identifier: "en_US")
 
-    @Test func studiedOnShowsItsDateWhenTheEntryKnowsIt() {
-        let value = FilterValue.studiedOn(cardIDs: [12, 38])
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .gmt
-        let date = calendar.date(from: DateComponents(year: 2026, month: 11, day: 14))!
-        #expect(BrowseStrings.value(value, flagNames: [], locale: Locale(identifier: "en_US"), dates: [value: date]) == "Nov 14, 2026")
-        #expect(BrowseStrings.value(value, flagNames: [], locale: english) == "2")
-        let token = FilterToken.value([value], negated: false)
-        #expect(BrowseStrings.accessibility(token, flagNames: [], locale: english, dates: [value: date]).contains("Nov 14, 2026"))
-    }
-
     @Test func theSidebarsSectionsAndValuesReadAsTheSpecSays() {
         #expect(BrowserSections.allTitles(english) == ["Saved Searches", "Card State", "Flags", "Decks", "Note Types", "Tags"])
         #expect(BrowseModel.states.map { BrowseStrings.state($0, locale: english) } == ["New", "Learning", "Review", "Suspended", "Buried"])

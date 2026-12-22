@@ -68,15 +68,9 @@ public protocol ActivityService: Sendable {
     func heatmap(deckID: Int64?) async throws(BridgeError) -> ActivityDays
     /// Optional all-history capability for Mac Home. Older conformers remain bounded.
     func heatmapHistory(deckID: Int64?) async throws(BridgeError) -> ActivityDays
-    /// AH10.1: existing cards answered on this day of the displayed result, ascending.
-    func dayCards(deckID: Int64?, daysAgo: Int, nextDayAt: Int64) async throws(BridgeError) -> [Int64]
 }
 
 extension ActivityService {
-    public func dayCards(deckID: Int64?, daysAgo: Int, nextDayAt: Int64) async throws(BridgeError) -> [Int64] {
-        []
-    }
-
     public func heatmapHistory(deckID: Int64?) async throws(BridgeError) -> ActivityDays {
         try await heatmap(deckID: deckID)
     }
@@ -100,14 +94,6 @@ public struct CoreActivityService: ActivityService {
         return try await QueryLane.shared.call(.activityHeatmapHistory) {
             if Task.isCancelled { throw BridgeError.cancelled }
             return ActivityDays(try activityHeatmapHistory(deckId: deckID))
-        }
-    }
-    public func dayCards(deckID: Int64?, daysAgo: Int, nextDayAt: Int64) async throws(BridgeError) -> [Int64] {
-        if Task.isCancelled { throw .cancelled }
-        guard let day = Int64(exactly: daysAgo), day >= 0 else { return [] }
-        return try await QueryLane.shared.call(.activityDayCards) {
-            if Task.isCancelled { throw BridgeError.cancelled }
-            return try activityDayCards(deckId: deckID, daysAgo: day, nextDayAt: nextDayAt)
         }
     }
 }

@@ -933,40 +933,6 @@ import Testing
             skippedIncomingNotes: [], skippedIncomingDecks: [], collectionRow: false)
     }
 
-    @Test func aStructuredEntryReplacesTheQueryAndIsTakenOnce() async {
-        let (model, _) = await makeModel()
-        let navigation = AppNavigation()
-        let date = Date(timeIntervalSince1970: 1_794_614_400)
-        navigation.showActivityInBrowse(cardIDs: [12, 38], date: date)
-        model.takeEntryQuery = { navigation.takeBrowseEntryQuery() }
-        model.appear()
-        let value = FilterValue.studiedOn(cardIDs: [12, 38])
-        #expect(model.query == FilterQuery(tokens: [token(value)]))
-        #expect(model.entryDates[value] == date)
-        #expect(navigation.browseEntryQuery == nil && navigation.browseEntryDates.isEmpty)
-        model.activate(.state(.suspended))
-        let edited = model.query
-        model.disappear()
-        model.appear()
-        #expect(model.query == edited)
-        model.clearQuery()
-        #expect(model.entryDates.isEmpty)
-    }
-
-    @Test func aStructuredEntryWaitsUntilBrowseCanRead() async {
-        let (model, _) = await makeModel()
-        let navigation = AppNavigation()
-        navigation.showActivityInBrowse(cardIDs: [99], date: Date(timeIntervalSince1970: 0))
-        model.takeEntryQuery = { navigation.takeBrowseEntryQuery() }
-        model.ready = { false }
-        model.appear()
-        #expect(navigation.browseEntryQuery != nil)
-        model.ready = { true }
-        model.appear()
-        #expect(model.query == FilterQuery(tokens: [token(.studiedOn(cardIDs: [99]))]))
-        #expect(navigation.browseEntryQuery == nil)
-    }
-
     private func makeModel(opening: BrowseOpening = BrowseOpening(defaultSearch: nil, notesMode: false),
                            store: BrowseDeviceStore = BrowseDeviceStore(defaults: nil), holdCounts: Bool = false,
                            tags: [TagNode]? = nil, reads: [String: FilterQuery] = [:]) async -> (BrowseModel, FakeBrowseBackend) {

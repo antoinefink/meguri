@@ -125,7 +125,7 @@ private struct BrowseTokenView: View {
                         // V10: "Duplicates in <field>: <g> groups", the kind drawn by the token.
                         Text(verbatim: BrowseFindText.duplicatesValue(field: duplicates.field, groups: duplicates.groups))
                     } else {
-                        Text(verbatim: BrowseStrings.values(values, flagNames: model.flagNames, dates: model.entryDates))
+                        Text(verbatim: BrowseStrings.values(values, flagNames: model.flagNames))
                     }
                 } icon: {
                     if let flag {
@@ -148,7 +148,7 @@ private struct BrowseTokenView: View {
         if let duplicates = duplicates(filter) {
             return BrowseFindText.duplicates(field: duplicates.field, groups: duplicates.groups)
         }
-        return BrowseStrings.accessibility(filter, flagNames: model.flagNames, dates: model.entryDates)
+        return BrowseStrings.accessibility(filter, flagNames: model.flagNames)
     }
 }
 
@@ -227,7 +227,7 @@ struct BrowseTokenMenu: View {
 
     private func toggle(_ value: FilterValue, on: Bool) -> some View {
         Toggle(isOn: Binding(get: { on }, set: { _ in model.toggle(value, in: index) })) {
-            Text(verbatim: BrowseStrings.value(value, flagNames: model.flagNames, dates: model.entryDates))
+            Text(verbatim: BrowseStrings.value(value, flagNames: model.flagNames))
         }
     }
 
@@ -386,7 +386,7 @@ private struct BrowseSuggestionRow: View {
         case .builtIn(let search): BrowseStrings.builtIn(search)
         case .savedSearch(let name, _): name
         case .filterBy(let section): BrowseStrings.filterBy(section)
-        case .value(let value), .cardType(let value, _): BrowseStrings.value(value, flagNames: model.flagNames, dates: model.entryDates)
+        case .value(let value), .cardType(let value, _): BrowseStrings.value(value, flagNames: model.flagNames)
         case .field(let name, _): name
         case .showAll(let section): BrowseStrings.showAllSection(section)
         case .saveSearch: BrowseStrings.text("browse.search.saveSearch")

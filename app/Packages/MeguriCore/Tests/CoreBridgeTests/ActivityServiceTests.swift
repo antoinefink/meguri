@@ -27,15 +27,4 @@ import Testing
         #expect(bounded.history == nil, "existing DTO callers do not claim unqueried older data")
     }
 
-    @Test func olderConformersHaveNoDayCards() async throws {
-        struct OlderService: ActivityService {
-            let days: ActivityDays
-            func heatmap(deckID: Int64?) async throws(BridgeError) -> ActivityDays { days }
-        }
-        let days = ActivityDays(generation: 1, schedulerDay: 1, nextDayAt: 123,
-                                today: .init(year: 2026, month: 12, day: 22, weekday: 3), counts: [0])
-        let service = OlderService(days: days)
-        #expect(try await service.heatmapHistory(deckID: nil) == days)
-        #expect(try await service.dayCards(deckID: nil, daysAgo: 0, nextDayAt: 123).isEmpty)
-    }
 }

@@ -160,7 +160,7 @@ private struct TodayPreviewHost: View {
             TodaySummaryContent(summary: HomeTodayPreview.summary(state, now: now),
                 nextLearningReadyAt: state == .nothingWaiting ? now.addingTimeInterval(2 * 3_600) : nil,
                 totals: totals, error: nil, canStudy: true, study: {},
-                activity: activity, widths: navigation.activityRowWidths, showInBrowse: { _, _, _ in },
+                activity: activity, widths: navigation.activityRowWidths,
                 activitySelection: selection)
                 .onChange(of: selection.grid, initial: true) { _, grid in
                     if let day = prePinnedDay, let days = activity.days(.collection), (grid?.weeks ?? 0) > 0 {

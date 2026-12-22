@@ -4,9 +4,6 @@ import CoreBridge
 import DesignSystem
 import HeatmapKit
 import SwiftUI
-#if os(macOS)
-import AppKit
-#endif
 
 /// Activity (`stats/statistics-page` S7.5, contract N25.8, the owner's Option E): one grid for
 /// all of history (HeatmapKit's `ActivityContinuousGrid`: N24.6's fixed squares, the system
@@ -19,10 +16,6 @@ import AppKit
 /// The model writes every value (`StatsBoxDetail.activity`); this view only lays them out.
 struct StatsActivityBox: View {
     let slot: StatsBoxSlot
-    /// Show in Browse for a day with reviews (S8.4: "Cards Reviewed on <date>", H13's
-    /// `answered`), given the day (H1); U303 passes its `StatsBrowseLink` here. nil offers none.
-    let showInBrowse: ((Int) -> Void)?
-
     @Environment(\.locale) private var locale
     @Environment(\.calendar) private var calendar
     @Environment(\.layoutDirection) private var layoutDirection
@@ -94,7 +87,7 @@ struct StatsActivityBox: View {
         if let activity {
             ScrollViewReader { proxy in
                 StatsActivityGrid(activity: activity, square: Self.square, recentWeeks: recentWeeks, selection: slot.selection,
-                                  showInBrowse: showInBrowse, pinned: { focused = true })
+                                  pinned: { focused = true })
                     .onChange(of: revealRequest) {
                         // A key moved the selection: the page scrolls just enough to show the day
                         // (a tall grid on an iPad with a keyboard runs past the screen).
@@ -114,7 +107,7 @@ struct StatsActivityBox: View {
             .onKeyPress(.upArrow) { move(.up, activity: activity) }
             .onKeyPress(.downArrow) { move(.down, activity: activity) }
             .onKeyPress(.escape) { clear() }
-            .onKeyPress(.return) { browseSelected(activity) }
+            .onKeyPress(.return) { slot.selection.wrappedValue.pinned ? .handled : .ignored }
             // Losing the focus never unpins (Tab moves on and the pin stays); a click elsewhere
             // does, as on every chart (S8.3).
             .accessibilityElement(children: .contain)
@@ -245,14 +238,6 @@ struct StatsActivityBox: View {
         selection.wrappedValue = .none
         return .handled
     }
-
-    private func browseSelected(_ activity: StatsActivity) -> KeyPress.Result {
-        guard slot.selection.wrappedValue.pinned,
-              let day = slot.selection.wrappedValue.bin.map(activity.day(ofAbsoluteDay:)), let showInBrowse,
-              shows(day, activity: activity), (activity.counts[day] ?? 0) > 0 else { return .ignored }
-        showInBrowse(day)
-        return .handled
-    }
 }
 
 // MARK: - Layout
@@ -333,7 +318,6 @@ private struct StatsActivityGrid: View {
     /// The pinned or hovered day as an absolute day (`StatsActivity.absoluteDay`), so a
     /// rollover never moves it to another date.
     @Binding var selection: StatsChartSelection
-    let showInBrowse: ((Int) -> Void)?
     /// A click or tap pinned a day: the box takes the focus, so the keys move it.
     let pinned: () -> Void
 
@@ -349,12 +333,11 @@ private struct StatsActivityGrid: View {
     @State private var slide = ActivitySlideSelection()
 
     init(activity: StatsActivity, square: ActivityGrid.Square, recentWeeks: Int?, selection: Binding<StatsChartSelection>,
-         showInBrowse: ((Int) -> Void)?, pinned: @escaping () -> Void) {
+         pinned: @escaping () -> Void) {
         self.activity = activity
         self.square = square
         self.recentWeeks = recentWeeks
         _selection = selection
-        self.showInBrowse = showInBrowse
         self.pinned = pinned
     }
 
@@ -374,7 +357,7 @@ private struct StatsActivityGrid: View {
             StatsActivityCanvas(grid: grid, square: square, recentWeeks: recentWeeks, rightToLeft: rightToLeft, size: size,
                                 labels: StatsActivityDayLabels(days: activity.days, locale: locale, calendar: calendar,
                                                                splits: activity.splits),
-                                years: activity.years, browseAvailable: showInBrowse != nil, browse: showInBrowse, context: activity.context)
+                                years: activity.years)
                 .equatable()
                 .onGeometryChange(for: CGSize.self) { $0.size } action: {
                     size = $0
@@ -405,8 +388,7 @@ private struct StatsActivityGrid: View {
     }
 
     /// The pointer and the finger (S8.3): hover shows a day, a click or tap pins it, a click on
-    /// no day clears; on the Mac a double-click runs Show in Browse (S8.4). Hit-testing is by
-    /// the grid's geometry, with no view per day.
+    /// no day clears. Hit-testing is by the grid's geometry, with no view per day.
     private var interaction: some View {
         Rectangle()
             .fill(.clear)
@@ -421,25 +403,12 @@ private struct StatsActivityGrid: View {
                     if selection.bin != nil { selection = .none }
                 }
             }
-            #if os(macOS)
-            .gesture(SpatialTapGesture(count: 2, coordinateSpace: .local).onEnded { value in
-                guard let found = day(at: value.location) else { return }
-                select(found, pinned: true)
-                pinned()
-                if (activity.counts[found] ?? 0) > 0 { showInBrowse?(found) }
-            })
-            .simultaneousGesture(SpatialTapGesture(coordinateSpace: .local).onEnded { value in
-                guard (NSApp.currentEvent?.clickCount ?? 1) == 1 else { return }
-                let found = day(at: value.location)
-                select(found == selectedDay && selection.pinned ? nil : found, pinned: true)
-                if selection.pinned { pinned() }
-            })
-            #else
             .onTapGesture(coordinateSpace: .local) { location in
                 let found = day(at: location)
                 select(found == selectedDay && selection.pinned ? nil : found, pinned: true)
                 if selection.pinned { pinned() }
             }
+            #if os(iOS)
             .gesture(ActivitySlideGesture(changed: { point in
                 if let day = slide.changed(day(at: point), current: selectedDay) {
                     select(day, pinned: false)
@@ -464,11 +433,7 @@ private struct StatsActivityGrid: View {
         let split = activity.splits[day] ?? StatsActivityDay(reviews: count)
         let details = ActivityDayDetails(date: activity.days.civilDate(day), daysAgo: -day, total: count,
                                          new: split.new, learning: split.learning, locale: locale)
-        let action: (() -> Void)?
-        if count > 0, selection.pinned, let showInBrowse { action = { showInBrowse(day) } }
-        else { action = nil }
-        return StatsActivityCalloutPreference.Selection(bounds: bounds, day: rect, details: details,
-                                                        pinned: selection.pinned, showInBrowse: action)
+        return StatsActivityCalloutPreference.Selection(bounds: bounds, day: rect, details: details)
     }
 
     /// The outline and scroll target stay on the grid, independently of the page's callout.
@@ -508,9 +473,6 @@ private struct StatsActivityCanvas: View, Equatable {
     let labels: StatsActivityDayLabels
     /// Each year's total, after its label on the grid and in its container's label (Option B).
     let years: [StatsActivity.Year]
-    let browseAvailable: Bool
-    let browse: ((Int) -> Void)?
-    let context: StatsContext?
 
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var colorScheme
@@ -522,7 +484,6 @@ private struct StatsActivityCanvas: View, Equatable {
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.grid == rhs.grid && lhs.square == rhs.square && lhs.recentWeeks == rhs.recentWeeks && lhs.rightToLeft == rhs.rightToLeft
             && lhs.labels == rhs.labels && lhs.years == rhs.years && lhs.placesKey == rhs.placesKey
-            && lhs.browseAvailable == rhs.browseAvailable && lhs.context == rhs.context
     }
 
     private nonisolated var placesKey: [CGFloat] {
@@ -651,11 +612,6 @@ private struct StatsActivityCanvas: View, Equatable {
                             .accessibilityElement()
                             .accessibilityLabel(labels.label(-daysAgo))
                             .accessibilityValue(Text(verbatim: labels.value(-daysAgo, count: Int(grid.count(daysAgo: daysAgo)))))
-                            .accessibilityActions {
-                                if grid.count(daysAgo: daysAgo) > 0, let browse {
-                                    Button { browse(-daysAgo) } label: { Text("stats.chart.showInBrowse", bundle: .module) }
-                                }
-                            }
                     }
                 }
                 .accessibilityElement(children: .contain)

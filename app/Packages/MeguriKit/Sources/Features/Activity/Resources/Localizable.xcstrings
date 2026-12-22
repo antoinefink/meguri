@@ -56,17 +56,6 @@
         }
       }
     },
-    "activity.day.showInBrowse": {
-      "comment": "V15: opens the existing cards answered on the selected day.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show in Browse"
-          }
-        }
-      }
-    },
     "activity.day.reviews %lld %@": {
       "comment": "N14.11: day headline. First argument selects plural; second is the grouped count.",
       "localizations": {

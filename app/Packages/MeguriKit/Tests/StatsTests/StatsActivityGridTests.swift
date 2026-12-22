@@ -37,7 +37,6 @@ import SwiftUI
         guard case let .activity(activity)? = box.detail else { throw Missing() }
         #expect(activity.counts == streaks.counts)
         #expect(activity.splits == streaks.splits)
-        #expect(activity.context == Fixture.context())
     }
 
     @Test(arguments: [0, 212])

@@ -265,15 +265,6 @@ pub trait ReadRows: sealed::Connected {
     ) -> Result<Vec<(i64, crate::queries::activity::ActivityDayCounts)>, StorageError> {
         crate::queries::activity::history_counts(self.connection(), scope, next_day_at)
     }
-    /// AH10.1: existing cards on a day of the result whose boundary is supplied.
-    fn activity_day_cards(
-        &self,
-        scope: crate::queries::activity::ActivityScope<'_>,
-        next_day_at: i64,
-        days_ago: i64,
-    ) -> Result<Vec<i64>, StorageError> {
-        crate::queries::activity::day_cards(self.connection(), scope, next_day_at, days_ago)
-    }
     /// `stats/studied-today` T12.1: the number of N6's rows after review-log
     /// id `after` (`stats/day-buckets` B2) and the sum of their `time`.
     fn studied_since(&self, after: i64) -> Result<crate::queries::studied::Studied, StorageError> {

@@ -1,21 +1,16 @@
 import DesignSystem
 import SwiftUI
 
-/// N14.11's shared day details. Only its action joins the accessibility tree.
+/// N14.11's shared day details, read through the grid's accessibility element.
 public struct ActivityDayCallout: View {
     public let details: ActivityDayDetails
-    private let showInBrowse: (() -> Void)?
-    private let actionIdentifier: String
     private let maximumWidth: CGFloat
     private static let minimumWidth: CGFloat = 220
     private static let barHeight: CGFloat = 4
     private static let minimumSegment: CGFloat = 2
 
-    public init(details: ActivityDayDetails, showInBrowse: (() -> Void)? = nil,
-                actionIdentifier: String = "home.activity.showInBrowse", maximumWidth: CGFloat = .infinity) {
+    public init(details: ActivityDayDetails, maximumWidth: CGFloat = .infinity) {
         self.details = details
-        self.showInBrowse = showInBrowse
-        self.actionIdentifier = actionIdentifier
         self.maximumWidth = maximumWidth
     }
 
@@ -30,42 +25,34 @@ public struct ActivityDayCallout: View {
             content
         }
         .materialPanel(in: Radius.rounded(Radius.small))
+        .allowsHitTesting(false)
+        // A page identifier must not propagate into the visual overlay.
+        .accessibilityIdentifier("")
+        .accessibilityHidden(true)
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: Spacing.xSmall) {
-            VStack(alignment: .leading, spacing: Spacing.xxSmall) {
-                Text(verbatim: details.title).font(.caption).foregroundStyle(.secondary)
-                Text(verbatim: details.headline).font(.headline).monospacedDigit()
-                if details.total > 0 {
-                    splitBar
-                    Grid(alignment: .leading, horizontalSpacing: Spacing.xSmall, verticalSpacing: Spacing.xxSmall) {
-                        ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                            GridRow {
-                                StatsLegendSwatch(color: row.color)
-                                Text(verbatim: row.name)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Text(verbatim: row.count.formatted(.number.locale(details.locale)))
-                                    .monospacedDigit().gridColumnAlignment(.trailing)
-                                    .fixedSize(horizontal: true, vertical: true)
-                                    .layoutPriority(1)
-                                    .frame(maxWidth: .infinity, alignment: .trailing)
-                            }
-                            .foregroundStyle(row.count == 0 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+        VStack(alignment: .leading, spacing: Spacing.xxSmall) {
+            Text(verbatim: details.title).font(.caption).foregroundStyle(.secondary)
+            Text(verbatim: details.headline).font(.headline).monospacedDigit()
+            if details.total > 0 {
+                splitBar
+                Grid(alignment: .leading, horizontalSpacing: Spacing.xSmall, verticalSpacing: Spacing.xxSmall) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        GridRow {
+                            StatsLegendSwatch(color: row.color)
+                            Text(verbatim: row.name)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(verbatim: row.count.formatted(.number.locale(details.locale)))
+                                .monospacedDigit().gridColumnAlignment(.trailing)
+                                .fixedSize(horizontal: true, vertical: true)
+                                .layoutPriority(1)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
                         }
+                        .foregroundStyle(row.count == 0 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
                     }
-                    .font(.caption)
                 }
-            }
-            .accessibilityHidden(true)
-            if details.total > 0, let showInBrowse {
-                Button(action: showInBrowse) {
-                    Text("activity.day.showInBrowse", bundle: .module)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                    .font(.caption)
-                    .controlSize(.small)
-                    .accessibilityIdentifier(actionIdentifier)
+                .font(.caption)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
