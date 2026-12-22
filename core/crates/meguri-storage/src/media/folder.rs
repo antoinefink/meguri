@@ -3,7 +3,7 @@ use crate::atomic_file::{AtomicFile, Purpose};
 use rusqlite::Connection;
 use sha1::{Digest, Sha1};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, Metadata, OpenOptions},
     io::{Read, Seek, Write},
     os::fd::{AsRawFd, FromRawFd},
@@ -179,6 +179,50 @@ pub(super) struct FileInstallation {
     pub replacements: Vec<(String, String)>,
 }
 
+/// A listing is valid only for this native directory and both full timestamps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DirectoryStamp {
+    dev: u64,
+    ino: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+}
+impl DirectoryStamp {
+    /// False on volumes with whole-second times (HFS+, exFAT), where a listing cannot
+    /// show that something else changed the folder.
+    fn fine(&self) -> bool {
+        self.mtime.1 != 0 || self.ctime.1 != 0
+    }
+    fn of(m: &Metadata) -> Self {
+        Self {
+            dev: m.dev(), ino: m.ino(),
+            mtime: (m.mtime(), m.mtime_nsec()),
+            ctime: (m.ctime(), m.ctime_nsec()),
+        }
+    }
+}
+#[derive(Debug)]
+pub(super) struct DirectoryListing {
+    stamp: DirectoryStamp,
+    names: BTreeMap<String, Vec<(usize, String)>>,
+    entries: usize,
+}
+impl DirectoryListing {
+    fn matching(&self, keys: &[String]) -> Vec<(usize, String)> {
+        let mut names = Vec::new();
+        for key in keys.iter().collect::<BTreeSet<_>>() {
+            if let Some(matches) = self.names.get(key) {
+                names.extend(matches.iter().cloned());
+            }
+        }
+        names.sort_by_key(|(index, _)| *index);
+        names
+    }
+    fn insert(&mut self, index: usize, name: String) {
+        self.names.entry(case_key(&name)).or_default().push((index, name));
+    }
+}
+
 /// A short journal snapshot followed by descriptor-based filesystem reads.
 /// The publisher checks both again before using these hashes under its guard.
 pub(super) struct DownloadObservation {
@@ -261,16 +305,35 @@ pub(super) fn deleted(db: &Connection, name: &str) -> Result<()> {
     journal_db::save(db, &entry)
 }
 
+/// The folder before and after one install; none when it could not be read.
+type Stamps = Option<(DirectoryStamp, DirectoryStamp)>;
 enum Publication {
     Temporary(AtomicFile),
     Existing(std::path::PathBuf),
 }
 impl Publication {
-    fn publish(self, destination: &Path) -> std::result::Result<(), crate::StorageError> {
+    /// Returns the folder's stamps right before and right after the rename, with no
+    /// flush between them: an outside change during a flush must not pass for ours.
+    fn publish(self, destination: &Path) -> std::result::Result<Stamps, crate::StorageError> {
+        let stamp = || {
+            let m = fs::symlink_metadata(crate::atomic_file::parent(destination)).ok()?;
+            m.is_dir().then(|| DirectoryStamp::of(&m))
+        };
+        let (mut before, mut after) = (None, None);
         match self {
-            Self::Temporary(file) => file.publish_new(|_| Ok(())),
-            Self::Existing(source) => crate::atomic_file::move_new(&source, destination),
+            Self::Temporary(file) => file.publish_new_then(
+                |_| {
+                    before = stamp();
+                    Ok(())
+                },
+                || after = stamp(),
+            )?,
+            Self::Existing(source) => {
+                before = stamp();
+                crate::atomic_file::move_new_then(&source, destination, || after = stamp())?;
+            }
         }
+        Ok(before.zip(after))
     }
 }
 
@@ -356,6 +419,17 @@ impl MediaStore {
         progress: impl FnMut(usize, usize) -> bool,
         before_effect: &mut dyn FnMut() -> Result<()>,
     ) -> Result<super::MediaCheckReport> {
+        self.check_changes_report_inner(progress, before_effect, true)
+    }
+    pub(super) fn check_changes_per_file(&self, before_effect: &mut dyn FnMut() -> Result<()>) -> Result<()> {
+        self.check_changes_report_inner(|_, _| true, before_effect, false).map(|_| ())
+    }
+    fn check_changes_report_inner(
+        &self,
+        progress: impl FnMut(usize, usize) -> bool,
+        before_effect: &mut dyn FnMut() -> Result<()>,
+        persist_marker_hit: bool,
+    ) -> Result<super::MediaCheckReport> {
         // Refuse suspended stores before touching the folder or callbacks.
         drop(self.db_with_boundary(before_effect)?);
         let current = match fs::metadata(self.media_dir()) {
@@ -371,7 +445,13 @@ impl MediaStore {
         if journal_db::marker(&*self.db_with_boundary(before_effect)?)?.as_deref() == Some(&current) {
             let mut report = super::MediaCheckReport::started(self.inner.clock.now_ms());
             report.completed = true;
-            self.finish_check_report_with_boundary(&mut report, before_effect)?;
+            if persist_marker_hit {
+                self.finish_check_report_with_boundary(&mut report, before_effect)?;
+            } else {
+                // Retain the report path's guard/recovery and boundary ordering.
+                let _db = self.db_with_boundary(before_effect)?;
+                before_effect()?;
+            }
             return Ok(report);
         }
         self.register_full_report_with_boundary(progress, before_effect)
@@ -634,6 +714,14 @@ impl MediaStore {
         Ok(Some(file))
     }
     pub(super) fn candidates(&self, db: &mut Connection, name: &str) -> Result<Vec<(String, String)>> {
+        self.candidates_with_staged(db, name, None)
+    }
+    pub(super) fn candidates_with_staged(
+        &self,
+        db: &mut Connection,
+        name: &str,
+        own: Option<(i64, &super::staging::StagedNames)>,
+    ) -> Result<Vec<(String, String)>> {
         let mut files = journal_db::variants(db, name)?;
         files.sort_by(|a, b| a.name.cmp(&b.name));
         let mut result = Vec::new();
@@ -653,16 +741,49 @@ impl MediaStore {
             };
             result.push((entry.name, hash));
         }
-        let mut q = db.prepare("SELECT name,sha1 FROM staged_files ORDER BY name")?;
-        for value in q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
-            let (other, hash) = value?;
-            if case_key(&other) == case_key(name) {
-                result.push((other, hash));
+        let key = case_key(name);
+        let staged = if let Some((id, names)) = own {
+            let mut rows = names.get(&key).cloned().unwrap_or_default();
+            // Two primary-key ranges avoid even scanning this op's rows.
+            let mut q = db.prepare_cached(
+                "SELECT rowid,name,sha1 FROM staged_files WHERE op_id<?1
+                 UNION ALL SELECT rowid,name,sha1 FROM staged_files WHERE op_id>?1",
+            )?;
+            for value in q.query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))? {
+                let row = value?;
+                self.inner.staged_rows_read.fetch_add(1, Ordering::Relaxed);
+                if case_key(&row.1) == key {
+                    rows.push(row);
+                }
             }
-        }
+            // staged_name orders equal names by rowid, including interleaved ops.
+            rows.sort_by(|a, b| (&a.1, a.0).cmp(&(&b.1, b.0)));
+            rows
+        } else {
+            let mut q = db.prepare_cached("SELECT rowid,name,sha1 FROM staged_files ORDER BY name")?;
+            let mut rows = Vec::new();
+            for value in q.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))? {
+                let row = value?;
+                self.inner.staged_rows_read.fetch_add(1, Ordering::Relaxed);
+                if case_key(&row.1) == key {
+                    rows.push(row);
+                }
+            }
+            rows
+        };
+        result.extend(staged.into_iter().map(|(_, name, hash)| (name, hash)));
         Ok(result)
     }
     pub(super) fn choose(&self, db: &mut Connection, desired: &str, hash: &str) -> Result<(String, bool)> {
+        self.choose_with_staged(db, desired, hash, None)
+    }
+    pub(super) fn choose_with_staged(
+        &self,
+        db: &mut Connection,
+        desired: &str,
+        hash: &str,
+        own: Option<(i64, &super::staging::StagedNames)>,
+    ) -> Result<(String, bool)> {
         let name = meguri_text::media_name::safe_media_name(desired);
         if name.is_empty() {
             return Err(MediaError::InvalidName);
@@ -671,8 +792,8 @@ impl MediaStore {
             return Err(MediaError::IgnoredName);
         }
         let lower = lowercase_candidate(&name);
-        let mut variants = self.candidates(db, &name)?;
-        for value in self.candidates(db, &lower)? {
+        let mut variants = self.candidates_with_staged(db, &name, own)?;
+        for value in self.candidates_with_staged(db, &lower, own)? {
             if !variants.contains(&value) {
                 variants.push(value);
             }
@@ -732,6 +853,7 @@ impl MediaStore {
         marker: &str,
     ) -> Result<()> {
         let target = self.media_dir().join(name);
+        let mut stamps = None;
         db.execute_batch("SAVEPOINT media_install")?;
         let outcome = (|| {
             let mut moved = Vec::new();
@@ -744,7 +866,8 @@ impl MediaStore {
                     moved.push((old.clone(), entry));
                 }
                 meguri_model::faultpoint!("media.install.before_publish")?;
-                publication.publish(&target)?;
+                // A failed stat only discards an optimization.
+                stamps = publication.publish(&target)?;
                 live(db, name, hash.clone(), &fs::symlink_metadata(&target)?, true)?;
                 self.advance_marker(db, marker)?;
                 Ok(())
@@ -790,7 +913,26 @@ impl MediaStore {
         if !db.is_autocommit() {
             db.execute_batch("ROLLBACK")?;
         }
+        // Never bless a changed listing after a failed or replacing install.
+        let stamps = stamps.filter(|_| outcome.is_ok() && replacements.is_empty());
+        self.advance_download_listing(stamps, name);
         outcome
+    }
+    fn advance_download_listing(&self, stamps: Stamps, name: &str) {
+        let Ok(mut listing) = self.inner.download_listing.lock() else { return; };
+        if let (Some((before, after)), Some(cached)) = (stamps, listing.as_mut())
+            && cached.stamp == before
+            // Our rename left the times equal, so they cannot show another change either.
+            && after != before
+        {
+            if !cached.names.get(&case_key(name)).is_some_and(|names| names.iter().any(|(_, n)| n == name)) {
+                cached.insert(cached.entries, name.to_owned());
+                cached.entries += 1;
+            }
+            cached.stamp = after;
+        } else {
+            *listing = None;
+        }
     }
     pub(super) fn add_installation_locked(
         &self,
@@ -850,21 +992,24 @@ impl MediaStore {
         if !directory.is_dir() {
             return Err(MediaError::InvalidName);
         }
+        let directory_stamp = DirectoryStamp::of(&directory);
+        let cached = {
+            let mut listing = self.inner.download_listing.lock()
+                .map_err(|_| MediaError::Database("media listing mutex poisoned".into()))?;
+            if listing.as_ref().is_some_and(|l| l.stamp != directory_stamp) {
+                *listing = None;
+            }
+            listing.as_ref().map(|l| (l.entries, l.matching(&keys)))
+        };
         let mut files = Vec::new();
-        for entry in fs::read_dir(self.media_dir())? {
-            let entry = entry?;
-            if !keep_going() {
-                return Err(MediaError::Cancelled);
+        let mut observe = |name: String, cached: bool, keep_going: &mut dyn FnMut() -> bool| -> Result<()> {
+            let path = self.media_dir().join(&name);
+            // Names only are cached. Exclude symlinks and other nonregular
+            // entries at use time, then open without following links as before.
+            if cached && regular(&path)?.is_none() {
+                return Ok(());
             }
-            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
-            if !keys.contains(&case_key(&name)) || !entry.file_type()?.is_file() {
-                continue;
-            }
-            // Opening an alias does not establish spelling on Apple volumes.
-            // Only names observed in this directory listing become candidates.
-            let mut file = open_regular(&entry.path())?;
+            let mut file = open_regular(&path)?;
             let before = file.metadata()?;
             let mut digest = Sha1::new();
             let mut bytes = [0_u8; 65_536];
@@ -883,6 +1028,52 @@ impl MediaStore {
                 return Err(MediaError::NameTaken);
             }
             files.push((name, before, format!("{:x}", digest.finalize())));
+            Ok(())
+        };
+        if let Some((entries, names)) = cached {
+            let mut names = names.into_iter().peekable();
+            for index in 0..entries {
+                // Preserve per-entry cancellation, interleaved with hashing,
+                // including entries that cannot match this download.
+                if !keep_going() {
+                    return Err(MediaError::Cancelled);
+                }
+                if names.peek().is_some_and(|(slot, _)| *slot == index) {
+                    observe(names.next().expect("peeked name").1, true, keep_going)?;
+                }
+            }
+        } else {
+            let mut listing = DirectoryListing { stamp: directory_stamp, names: BTreeMap::new(), entries: 0 };
+            for entry in fs::read_dir(self.media_dir())? {
+                let entry = entry?;
+                self.inner.directory_entries_visited.fetch_add(1, Ordering::Relaxed);
+                if !keep_going() {
+                    return Err(MediaError::Cancelled);
+                }
+                let index = listing.entries;
+                listing.entries += 1;
+                let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                    continue;
+                };
+                listing.insert(index, name.clone());
+                if keys.contains(&case_key(&name)) && entry.file_type()?.is_file() {
+                    // Only actual names from the listing establish spelling,
+                    // including on case-insensitive Apple volumes.
+                    observe(name, false, keep_going)?;
+                }
+            }
+            // A callback may suspend the store during hashing. Never repopulate
+            // its cache while closed; take locks in journal -> listing order.
+            let db = self.inner.db.lock()
+                .map_err(|_| MediaError::Database("media mutex poisoned".into()))?;
+            let mut cached = self.inner.download_listing.lock()
+                .map_err(|_| MediaError::Database("media listing mutex poisoned".into()))?;
+            *cached = if db.is_some() && directory_stamp.fine() && fs::symlink_metadata(self.media_dir())
+                .is_ok_and(|m| m.is_dir() && DirectoryStamp::of(&m) == directory_stamp) {
+                Some(listing)
+            } else {
+                None
+            };
         }
         Ok(DownloadObservation {
             counter,

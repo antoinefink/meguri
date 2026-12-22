@@ -477,7 +477,7 @@ impl MediaStore {
             require_download(&db, expected, download)?;
             return self.saved_download_locked(&db, download, None, &source.hash, false);
         }
-        self.check_changes_with_boundary(before_effect)?;
+        self.check_changes_per_file(before_effect)?;
         let mut reusable_observation = None;
         for attempt in 0..3 {
             let result = (|| {
@@ -507,7 +507,7 @@ impl MediaStore {
                         return Err(MediaError::Cancelled);
                     }
                     if legacy { self.register_full(|_, _| true)?; }
-                    else { self.check_changes_with_boundary(before_effect)?; }
+                    else { self.check_changes_per_file(before_effect)?; }
                 },
                 Err(error) => return Err(error),
             }
@@ -520,7 +520,7 @@ impl MediaStore {
         if !keep_going() {
             return Err(MediaError::Cancelled);
         }
-        self.check_changes_with_boundary(before_effect)?;
+        self.check_changes_per_file(before_effect)?;
         for attempt in 0..3 {
             let result = (|| {
                 if !keep_going() {
@@ -548,7 +548,7 @@ impl MediaStore {
                             return Err(MediaError::Cancelled);
                         }
                         if legacy { self.register_full(|_, _| true)?; }
-                        else { self.check_changes_with_boundary(before_effect)?; }
+                        else { self.check_changes_per_file(before_effect)?; }
                         observed = self.observe_download(&download.name, &source.hash, keep_going)?;
                         if !keep_going() {
                             return Err(MediaError::Cancelled);
@@ -572,7 +572,7 @@ impl MediaStore {
                         return Err(MediaError::Cancelled);
                     }
                     if legacy { self.register_full(|_, _| true)?; }
-                    else { self.check_changes_with_boundary(before_effect)?; }
+                    else { self.check_changes_per_file(before_effect)?; }
                 },
                 other => return other,
             }

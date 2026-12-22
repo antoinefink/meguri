@@ -57,7 +57,7 @@ The journal also holds, once per media folder:
 |---|---|
 | media USN | integer, initially 0: every server change up to this USN has been applied locally. Media sync advances it and resumes from it (R1577); reset sets it to 0 (T11). |
 | change marker | the folder's own modification time at full precision, or unset (initially, and after a reset). T4 and `media/media-files#M7.3` set it. |
-| last check report | the report of the most recent check (T6), kept for diagnostics and tests. |
+| last check report | the report of the most recent check (T6; an unchanged per-file guard stores none), kept for diagnostics and tests. |
 
 Persist the media baseline's owner with its USN and sync state, using the opaque configured-endpoint/account
 reference of `sync/anki-transfers#M6`. Do not store credentials or a raw username here. Equality follows M6's
@@ -77,7 +77,7 @@ even if the USN values happen to match. Apply T11 before reconciliation under th
 ### T4.2 Steps
 
 1. Read the folder's modification time, F.
-2. If the change marker is set and equals F, the check ends: no listing, no stat of any file, no hashing and no journal write other than the report (T6). This is the whole cost of a check when nothing in the folder was created, removed or renamed since the last one.
+2. If the change marker is set and equals F, the check ends: no listing, no stat of any file, no hashing and no journal write other than the report (T6, which exempts per-file guards). This is the whole cost of a check when nothing in the folder was created, removed or renamed since the last one.
 3. Otherwise list the folder. Each entry is skipped or tracked by `media/media-files#M7.1` and M8, except that T5 replaces M7.1's rule for names that are not in NFC, on every platform. A tracked file whose size and modification time both equal its entry's file facts is not opened or hashed, and its entry is written only when T4.3 changes its sync state. Any other tracked file is hashed, and its entry changes by T4.3.
 4. After the whole listing, every entry with file facts whose name the listing did not yield as a tracked file changes by T4.3, in the same transaction that sets the change marker to F, the value read in step 1. A time read after the listing is never used: a change made while the check runs moves the folder's time past F, so the next check lists the folder again.
 
@@ -122,7 +122,7 @@ Anki on Apple platforms registers such a file under C and leaves the name on dis
 
 ## T6. Check report
 
-Every check returns a report, and the journal keeps the last one:
+Every check returns a report, and the journal keeps the last one. The per-file guards are the exception (2026-12-22): those media sync runs before and after each downloaded file, and the one a staged operation runs for each file it adds. When such a guard ends at T4.2 step 2 it found nothing to report, so it writes no report and the stored one stays, complete or not. A guard that lists the folder or fails stores its report like any check.
 
 | Field | Meaning |
 |---|---|

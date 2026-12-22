@@ -101,6 +101,7 @@ struct Inner {
     db: Mutex<Option<Connection>>,
     journal: PathBuf,
     journal_native: (u64, u64),
+    journal_generation: AtomicU64,
     // Access while holding db: registration and recovery share one boundary.
     active_stages: Mutex<BTreeMap<i64, Weak<()>>>,
     media: PathBuf,
@@ -112,6 +113,10 @@ struct Inner {
     removal_intents: Mutex<std::collections::BTreeSet<String>>,
     scans: AtomicU64,
     hashes: AtomicU64,
+    directory_entries_visited: AtomicU64,
+    staged_rows_read: AtomicU64,
+    // Lock order: journal, then listing. Never hold the listing across callbacks.
+    download_listing: Mutex<Option<folder::DirectoryListing>>,
     case_sensitive: bool,
     importing: std::sync::atomic::AtomicBool,
 }
@@ -124,6 +129,10 @@ pub struct MediaStore {
 pub struct Diagnostics {
     pub scans: u64,
     pub hashes: u64,
+    /// Entries enumerated by download observations, excluding cache hits.
+    pub directory_entries_visited: u64,
+    /// Staged candidate rows materialized from SQLite (not the op-local map).
+    pub staged_rows_read: u64,
     pub case_sensitive: bool,
 }
 
@@ -197,6 +206,7 @@ impl MediaStore {
                 db: Mutex::new(Some(db)),
                 journal,
                 journal_native,
+                journal_generation: AtomicU64::new(0),
                 active_stages: Mutex::new(BTreeMap::new()),
                 media_native: { let m = std::fs::symlink_metadata(&media)?; (m.dev(), m.ino()) },
                 media,
@@ -207,6 +217,9 @@ impl MediaStore {
                 removal_intents: Mutex::new(Default::default()),
                 scans: AtomicU64::new(0),
                 hashes: AtomicU64::new(0),
+                directory_entries_visited: AtomicU64::new(0),
+                staged_rows_read: AtomicU64::new(0),
+                download_listing: Mutex::new(None),
                 case_sensitive,
                 importing: std::sync::atomic::AtomicBool::new(false),
             }),
@@ -260,6 +273,8 @@ impl MediaStore {
             Err(std::sync::TryLockError::WouldBlock) => return Ok(false),
             Err(_) => return Err(MediaError::Database("media mutex poisoned".into())),
         };
+        *self.inner.download_listing.lock()
+            .map_err(|_| MediaError::Database("media listing mutex poisoned".into()))? = None;
         if let Some(db) = guard.take()
             && let Err((db, error)) = db.close()
         {
@@ -281,6 +296,7 @@ impl MediaStore {
                 return Err(MediaError::InvalidName);
             }
             *guard = Some(journal_db::open(&self.inner.journal, self.inner.random.as_ref())?);
+            self.inner.journal_generation.fetch_add(1, Ordering::Relaxed);
         }
         Ok(())
     }
@@ -297,6 +313,8 @@ impl MediaStore {
         Diagnostics {
             scans: self.inner.scans.load(Ordering::Relaxed),
             hashes: self.inner.hashes.load(Ordering::Relaxed),
+            directory_entries_visited: self.inner.directory_entries_visited.load(Ordering::Relaxed),
+            staged_rows_read: self.inner.staged_rows_read.load(Ordering::Relaxed),
             case_sensitive: self.inner.case_sensitive,
         }
     }
