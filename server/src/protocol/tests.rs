@@ -85,6 +85,30 @@ async fn parsed_hostkey_charges_client_and_canonical_username_once() {
     }
     code(handle(service,request("hostKey","",Body::empty())).await,StatusCode::TOO_MANY_REQUESTS,"rate_limited").await;
 }
+/// Delivers `wire` in two frames, the second only after the first was read.
+async fn split_hostkey(wire:Vec<u8>)->Response {
+    let (_temp,service)=fixture().await;
+    let (body,tx,_arrived,mut read)=controlled();
+    let task=tokio::spawn(handle(service,request("hostKey","",body)));
+    let (first,rest)=wire.split_at(wire.len()/2);
+    tx.send(Bytes::copy_from_slice(first)).unwrap();
+    read.recv().await.unwrap();
+    tx.send(Bytes::copy_from_slice(rest)).unwrap();
+    drop(tx);
+    task.await.unwrap()
+}
+#[tokio::test]
+async fn split_oversized_hostkey_body_is_refused_by_its_wire_size() {
+    // A skippable frame keeps the stream valid and its decoded size small.
+    let end=zstd::stream::encode_all(b"{}".as_slice(),0).unwrap();
+    let skipped=16*1024+1-8-end.len();
+    let mut wire=0x184D_2A50u32.to_le_bytes().to_vec();
+    wire.extend((skipped as u32).to_le_bytes());
+    wire.resize(8+skipped,0);
+    wire.extend(end);
+    assert_eq!(wire.len(),16*1024+1);
+    code(split_hostkey(wire).await,StatusCode::PAYLOAD_TOO_LARGE,"request_too_large").await;
+}
 #[tokio::test]
 async fn slow_drip_hostkey_has_a_total_deadline_despite_progress() {
     let (_temp,service)=fixture().await;

@@ -18,6 +18,19 @@ fn streamed(bytes:&[u8])->Vec<u8> {
     encoder.write_all(rest).unwrap();encoder.finish().unwrap()
 }
 fn compressed(bytes:&[u8])->Vec<u8> {zstd::stream::encode_all(bytes,0).unwrap()}
+/// A valid stream one byte over the wire limit that decodes to a small login: a
+/// zstd skippable frame, then the login. Only the wire limit can refuse it,
+/// however the network splits the body.
+fn oversized_wire()->Vec<u8> {
+    let login=compressed(br#"{"u":"synthetic","p":"synthetic password"}"#);
+    let skipped=16*1024+1-8-login.len();
+    let mut wire=0x184D_2A50u32.to_le_bytes().to_vec();
+    wire.extend((skipped as u32).to_le_bytes());
+    wire.resize(8+skipped,0);
+    wire.extend(login);
+    assert_eq!(wire.len(),16*1024+1);
+    wire
+}
 async fn too_large(response:reqwest::Response) {
     assert_eq!(response.status(),413);
     assert_eq!(response.text().await.unwrap(),"request_too_large");
@@ -66,8 +79,7 @@ async fn small_native_routes_accept_legitimate_unknown_size_high_window_frames()
 #[tokio::test]
 async fn small_native_routes_enforce_compressed_and_lower_operator_limits() {
     let h=Harness::new().await;
-    // Oversized wire bytes are rejected before the malformed frame is decoded.
-    too_large(native(&h,"hostKey","","compressed",vec![0;16*1024+1]).await).await;
+    too_large(native(&h,"hostKey","","compressed",oversized_wire()).await).await;
     let mut temp=h.stop().await;
     for compressed_limit in [true,false] {
         let mut config=meguri_sync_server::Config::new(ORIGIN,"127.0.0.1:0".parse().unwrap()).unwrap();

@@ -56,6 +56,10 @@ read in full. Only their formatted SQL was checked.
   Fingerprinting only our own versions narrowed it to the client address test,
   now a table with the same six cases. Check 114001Z-22833 and
   Rust tests 114006Z-22831 (357) passed afterwards.
+- Hosted native tests failed once: a new test's body was both malformed and
+  oversized, so a split body could get 400 before 413. The old body reproduced
+  that when split. The body is now valid and one byte oversized, and a new test
+  splits it deliberately. 120629Z-56081 passed 150 tests; lint 120746Z-56079.
 - Antigravity reviewed the full diffs twice and the final admission code once.
   It found shared anonymous request allowances, a shared account pool, charges
   before capacity checks, a deadline that included queueing and a shared
@@ -92,7 +96,7 @@ f6e193174ee7710b04e5cfc01813506a992cc5e930532e3d42b1aa788385d4d7  server/src/htt
 5bc10d8eeb71a92fde42dac7dc697bf1c2af8d8943a0912740ba3f371a72bcc1  server/src/limits.rs
 fe4a3eda45c86c5264da7c88a9780991bcfeb7cf622cec035fb9903c09cf45ae  server/src/protocol/framing.rs
 92c76736a67caee8d995840cf2b2e2c20db5fa07fb71ff39cbc26a79b29ac85e  server/src/protocol/mod.rs
-f83cf5be0cb93ff698eeaab54348b63bb145a01cf951de1a8f46780c1c6479a5  server/src/protocol/tests.rs
-6da26d2dd5f22f69214042e44849fbcfb8660235e77d209515d1778ed9aa4f80  server/tests/native_limits.rs
+e01cccc6886958bca53e563c8485bda8dc725529cdbaf84c9d90016064830eca  server/src/protocol/tests.rs
+191926e1d866429f9c449259d2b043cd4c91b585286a6da0310f2569d4b02d16  server/tests/native_limits.rs
 27b4001925551a89a93782a6343364fd88be6289827f3f01a3aa1c8f6c981d0a  specs/servers/meguri-sync-web.md
 ~~~
