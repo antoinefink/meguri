@@ -395,8 +395,7 @@ public struct BrowseSidebar<Header: View>: View {
 
     // Decks: the deck tree, with Today's expansion (V6).
     private var deckNodes: [BrowseSidebarFilter.Node<CountedDeckNode>] {
-        guard filter.isOn else { return [] }
-        return filter.tree(decks, label: Self.deckName, children: \.children, rootMatched: rootMatched(.decks))
+        model.filteredDecks(filter, decks: decks, rootMatched: rootMatched(.decks))
     }
 
     private static func deckName(_ node: CountedDeckNode) -> String {

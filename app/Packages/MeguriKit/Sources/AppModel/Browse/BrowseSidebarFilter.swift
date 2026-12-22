@@ -50,3 +50,21 @@ public nonisolated struct BrowseSidebarFilter: Sendable, Hashable {
         return items.filter { matches(label($0)) }
     }
 }
+
+/// A view can ask for its filtered tree several times in one body evaluation. Comparing
+/// with the kept tree is immediate while both share one array's storage.
+final class BrowseSidebarTreeCache<Item: Equatable> {
+    private var cached: (text: String, rootMatched: Bool, tree: [Item], nodes: [BrowseSidebarFilter.Node<Item>])?
+
+    func nodes(_ filter: BrowseSidebarFilter, tree: [Item], rootMatched: Bool,
+               label: (Item) -> String, children: (Item) -> [Item]) -> [BrowseSidebarFilter.Node<Item>] {
+        guard filter.isOn else { return [] }
+        if let cached, cached.text == filter.text, cached.rootMatched == rootMatched, cached.tree == tree {
+            self.cached?.tree = tree
+            return cached.nodes
+        }
+        let nodes = filter.tree(tree, label: label, children: children, rootMatched: rootMatched)
+        cached = (filter.text, rootMatched, tree, nodes)
+        return nodes
+    }
+}

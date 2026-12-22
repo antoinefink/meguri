@@ -47,8 +47,8 @@ the deck count part.
 
 - `swift-test/20261222T134437Z-12566` (MeguriKit): 2,450 of 2,451 tests
   passed. `cancelledBackupInspectionReattachesProviderBeforeLifecycleDrain`
-  fails in full runs on this Mac on unrelated branches too, passes alone, and
-  passes in the macOS job on GitHub. Its cause is being looked into.
+  fails in full runs on this Mac on unrelated branches too, and
+  passes alone. Its cause is in `perf-deck-lists.md`.
 - `build-app/20261222T140858Z-68456` (Mac) and
   `lint-ui/20261222T141404Z-79927` passed.
 - The bundled math path test no longer fails in a checkout under
@@ -57,6 +57,6 @@ the deck count part.
   drives a real sync round, only the signal that one ended. The app was not
   exercised by hand.
 
-GitHub Actions carries the broad Linux suites, the macOS Swift packages and
-the similarity result. The inherited integration gate failure in
+GitHub Actions carries the broad Linux suites and the similarity result. It
+does not run MeguriKit; this note first said that it did. The inherited integration gate failure in
 [verification status](../../../verification-status.md) is unchanged.
