@@ -93,10 +93,12 @@ public enum MeguriSetupComparisonState: Equatable, Sendable {
     public var step: Int { Self.step(keeps: keeps, phase: progress?.phase, seen: progress?.seen ?? []) }
     static func step(keeps: MeguriSetupChoice?, phase: FieldDiagnosticObservation.FullSyncPhase?,
                      seen: Set<FieldDiagnosticObservation.FullSyncPhase>) -> Int {
-        if !seen.isDisjoint(with: [.replacing, .committing, .finalizingCollection]) { return 2 }
+        // `finalizingCollection` also ends an attempt that was refused, so by
+        // itself it is no progress.
+        if !seen.isDisjoint(with: [.replacing, .committing]) { return 2 }
         if keeps == .keepDevice {
             guard seen.contains(.uploading) else { return 0 }
-            return phase == .checking ? 2 : 1
+            return phase == .checking || phase == .finalizingCollection ? 2 : 1
         }
         return seen.contains(.downloading) ? 1 : 0
     }

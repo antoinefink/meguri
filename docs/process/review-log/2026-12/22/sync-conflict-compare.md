@@ -16,6 +16,17 @@ Codex, Antigravity and CodeRabbit reviewed the change separately. The first two 
 - The media line says again that files can be replaced or deleted.
 - On Mac a long list scrolls. VoiceOver names the side of each count and the state of each step.
 
+A second Codex review of the fixes found, and this change fixes:
+
+- An edit made before this device's last sync but uploaded after it counted as superseded.
+- Two reviews under one id were not listed.
+- Cancel after Compare left the status without Compare. Cancel during the first read could leave setup without an action.
+- After a refused answer the sheet offered Close, which could hide the new question.
+- Try Again changed what Cancel does.
+- The warning about other devices did not say that their changes can be lost.
+
+Not changed: a legacy server copy is bound by its counts, which are all the sheet shows for it.
+
 Not changed: stopping a comparison goes through the control lane, as every other stop does; that lane never waits for a reader.
 
 ## Differences from the prototype
@@ -24,4 +35,4 @@ When the server cannot be reached, the sheet shows one page with the failure and
 
 ## Evidence
 
-- Core: 65 focused tests passed. A synthetic pair of 150,000 notes and 1,000,000 reviews compared in 0.17 s; the timing test was not kept.
+- Core: 67 focused tests passed. A synthetic pair of 150,000 notes and 1,000,000 reviews compared in 0.17 s; the timing test was not kept.

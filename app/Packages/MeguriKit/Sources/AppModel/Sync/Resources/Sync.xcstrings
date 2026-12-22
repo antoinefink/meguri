@@ -4431,7 +4431,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Don’t sync other devices until this finishes."
+            "value": "Don’t sync other devices until this finishes, or their changes can be lost."
           }
         }
       }

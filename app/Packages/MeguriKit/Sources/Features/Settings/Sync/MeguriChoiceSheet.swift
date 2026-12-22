@@ -19,6 +19,7 @@ public struct MeguriChoiceSheet: View {
     @State private var fold = FoldGeometry()
     @State private var width: CGFloat = 0
     @State private var contentHeight: CGFloat = 0
+    @State private var effectHeights: [Bool: CGFloat] = [:]
     #if os(macOS)
     /// Keyboard focus starts on Cancel: neither replacement reads as the default (N15.3).
     @FocusState private var cancelFocused: Bool
@@ -209,9 +210,9 @@ public struct MeguriChoiceSheet: View {
             }
         }
     }
+    private var beside: Bool { !dynamicTypeSize.isAccessibilitySize && (fold.acrossWidth != nil || width >= Self.besideWidth) }
     /// Side by side where both fit, each on its own side of a fold; otherwise one above the other.
     @ViewBuilder private func columns(@ViewBuilder _ content: () -> some View) -> some View {
-        let beside = !dynamicTypeSize.isAccessibilitySize && (fold.acrossWidth != nil || width >= Self.besideWidth)
         let layout = beside ? AnyLayout(FoldAvoidingRow(fold: fold.acrossWidth, spacing: Spacing.medium))
             : AnyLayout(VStackLayout(spacing: Spacing.medium))
         layout { content() }
@@ -253,6 +254,9 @@ public struct MeguriChoiceSheet: View {
                     if !reading {
                         Text(consequence(side)).font(.footnote).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { effectHeights[device] = $0 }
+                            // Side by side, the two Keep buttons stand on one line.
+                            .frame(minHeight: beside ? effectHeights.values.max() : nil, alignment: .top)
                             .accessibilityIdentifier(device ? "sync.keepCollection.keepDevice.effect" : "sync.keepCollection.keepService.effect")
                     }
                 }
@@ -444,7 +448,7 @@ public struct MeguriChoiceSheet: View {
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("sync.keepCollection.done")
         case .stopped where sync.meguriCanChoose:
-            Button(SyncText.value("sync.recovery.tryAgain")) { sync.startMeguriSetup(keepingService: true) }
+            Button(SyncText.value("sync.recovery.tryAgain")) { sync.startMeguriSetup(keepingService: sync.meguriSetupKeepsService) }
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("sync.keepCollection.tryAgain")
         default: EmptyView()

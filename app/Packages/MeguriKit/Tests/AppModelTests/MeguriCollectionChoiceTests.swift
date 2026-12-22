@@ -28,6 +28,10 @@ import Testing
         #expect(Choice.step(keeps: .keepDevice, phase: .checking, seen: [.checking]) == 0)
         #expect(Choice.step(keeps: .keepDevice, phase: .uploading, seen: [.checking, .uploading]) == 1)
         #expect(Choice.step(keeps: .keepDevice, phase: .checking, seen: [.uploading, .checking]) == 2)
+        #expect(Choice.step(keeps: .keepDevice, phase: .finalizingCollection, seen: [.uploading, .finalizingCollection]) == 2)
+        // A refused answer reads both sides again: it replaced nothing.
+        #expect(Choice.step(keeps: .keepDevice, phase: .finalizingCollection, seen: [.checking, .finalizingCollection]) == 0)
+        #expect(Choice.step(keeps: .keepServer, phase: .finalizingCollection, seen: [.finalizingCollection]) == 0)
         #expect(Choice.step(keeps: .keepServer, phase: .backup, seen: [.backup]) == 0)
         #expect(Choice.step(keeps: .keepServer, phase: .checking, seen: [.backup, .downloading, .checking]) == 1)
         #expect(Choice.step(keeps: .keepServer, phase: .committing, seen: [.downloading, .replacing, .committing]) == 2)
