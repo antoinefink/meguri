@@ -1174,6 +1174,8 @@ private struct HomeSidebarBranch: View {
                                 previewSelection: previewSelection,
                                 waiting: countsHeld ? nil : DeckWaiting(counts: node.counts, filtered: node.filtered))
                     .lineLimit(1)
+                    // N14.6: the system sizes the gap after the triangle for a leading icon, which deck rows do not have.
+                    .padding(.leading, Spacing.xxSmall)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
