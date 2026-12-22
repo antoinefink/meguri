@@ -165,7 +165,8 @@ import Testing
         let target = try #require(model.commands.target(rows: [1]))
         #expect(model.commands.state(.unsuspend, on: target).shown)
         model.commands.perform(.unsuspend, on: target)
-        try await Task.sleep(for: .milliseconds(50))
+        #expect(model.commands.busy)
+        await until { !model.commands.busy }
         #expect(session.actions.isEmpty && model.commands.failed == nil && !model.commands.busy)
     }
 
