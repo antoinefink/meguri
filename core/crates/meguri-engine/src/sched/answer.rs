@@ -860,7 +860,6 @@ pub(crate) fn apply_in(
     } else {
         scope.add_answer_revlog(&log, request.answered_at)?
     };
-    let decks = scope.deck_rows()?;
     let answered_deck = scope.deck(card.deck_id)?.ok_or_else(|| missing(Table::Decks, card.deck_id.0))?;
     let mut current = Some(answered_deck);
     while let Some(deck) = current {
@@ -872,12 +871,10 @@ pub(crate) fn apply_in(
             request.answered_at.whole_secs().0,
         );
         scope.put(&changed)?;
-        current = deck.name.rsplit_once('\u{1f}').and_then(|(parent, _)| {
-            decks
-                .iter()
-                .find(|d| meguri_text::fold::compare_folded(&d.name, parent).is_eq())
-                .cloned()
-        });
+        current = match deck.name.rsplit_once('\u{1f}') {
+            Some((parent, _)) => scope.deck_with_name(parent)?,
+            None => None,
+        };
     }
     let buried = if preview {
         Vec::new()

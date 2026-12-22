@@ -540,62 +540,63 @@ extension ReviewCollectionStartupTests {
 
     // MARK: Today's numbers
 
-    @Test func aDeckThatCannotBeReadLeavesTheNextLearningTimeUnknown() async throws {
+    @Test func theLearningTimeComesFromTheCountedTreeAndIsUnknownWithoutOne() async throws {
         let tree = [Self.node(1, "Languages", (0, 0, 0)), Self.node(2, "Science", (0, 0, 0))]
-        try await withWalkOwner(tree: tree, client: WalkClient([:])) { owner in
-            // A read that succeeds with no learning card still counts.
-            owner.loadDeckStudyState = { deck in
-                WalkClient.state(deck: deck, ready: false, learningLater: deck == 1, readyAt: deck == 1 ? 1_894_705_400 : nil)
-            }
+        let client = WalkClient([:])
+        try await withWalkOwner(tree: tree, client: client) { owner in
+            owner.loadDeckTree = { throw BridgeError.internal("Not readable now") }
+            await owner.loadCounts()
             await owner.loadTodayNumbers()
+            #expect(owner.nextLearningReadyAt == nil)
+            owner.loadDeckTree = { [unowned owner] in
+                CountedDeckTree(generation: owner.generation, nextChangeAt: Int64.max,
+                    nextLearningReadyAt: 1_894_705_400, nodes: tree)
+            }
+            await owner.loadCounts()
+            await owner.waitForTodayNumbers()
             #expect(owner.nextLearningReadyAt == Date(timeIntervalSince1970: 1_894_705_400))
-            // One deck that cannot be read: the time is unknown, not the other deck's.
-            owner.loadDeckStudyState = { deck in
-                if deck == 2 { throw BridgeError.internal("Not readable now") }
-                return WalkClient.state(deck: deck, ready: false, learningLater: true, readyAt: 1_894_705_400)
+            owner.loadDeckTree = { [unowned owner] in
+                CountedDeckTree(generation: owner.generation, nextChangeAt: Int64.max, nodes: tree)
             }
-            await owner.loadTodayNumbers()
+            await owner.loadCounts()
+            await owner.waitForTodayNumbers()
             #expect(owner.nextLearningReadyAt == nil)
         }
     }
 
-    @Test func aScanOfOlderCountsIsDropped() async throws {
+    @Test func aLearningTimeFromOlderCountsIsDropped() async throws {
         let tree = [Self.node(1, "Languages", (0, 0, 0))]
-        try await withWalkOwner(tree: tree, client: WalkClient([:])) { owner in
-            let once = Calls()
-            owner.loadDeckStudyState = { [unowned owner] deck in
-                if once.decks.isEmpty {
-                    once.decks.append(deck)
-                    // Newer counts arrive while the scan reads: it belongs to the old ones.
-                    await owner.loadCounts()
+        try await withWalkOwner(tree: tree, nextLearningReadyAt: 1_894_705_400, client: WalkClient([:])) { owner in
+            owner.studiedTodayService = ReadingStudied { [unowned owner] in
+                owner.studiedTodayService = FailingStudied()
+                owner.loadDeckTree = { [unowned owner] in
+                    CountedDeckTree(generation: owner.generation, nextChangeAt: Int64.max,
+                        nextLearningReadyAt: 1_894_709_000, nodes: tree)
                 }
-                return WalkClient.state(deck: deck, ready: false, learningLater: true, readyAt: 1_894_705_400)
+                await owner.loadCounts()
+                await owner.waitForTodayNumbers()
             }
             await owner.loadTodayNumbers()
-            #expect(owner.nextLearningReadyAt == nil)
-            // The newer counts' own scan sets it.
-            await owner.waitForTodayNumbers()
-            #expect(owner.nextLearningReadyAt == Date(timeIntervalSince1970: 1_894_705_400))
+            #expect(owner.nextLearningReadyAt == Date(timeIntervalSince1970: 1_894_709_000))
+            owner.loadDeckTree = { [unowned owner] in
+                CountedDeckTree(generation: owner.generation &+ 1, nextChangeAt: Int64.max,
+                    nextLearningReadyAt: 1_894_701_700, nodes: tree)
+            }
+            await owner.loadCounts()
+            await owner.loadTodayNumbers()
+            #expect(owner.nextLearningReadyAt == Date(timeIntervalSince1970: 1_894_709_000))
         }
     }
 
     @Test func todaysNumbersAndTheNextLearningCardWhileNothingWaits() async throws {
         let tree = [Self.node(1, "Languages", (0, 0, 0)), Self.node(2, "Science", (0, 0, 0)),
                     Self.node(3, "Quick Review", (0, 0, 0), filtered: true)]
-        try await withWalkOwner(tree: tree, client: WalkClient([:])) { owner in
-            let asked = Calls()
-            let ready: [Int64: Int64] = [1: 1_894_709_000, 2: 1_894_705_400, 3: 1_894_701_700]
-            owner.loadDeckStudyState = { deck in
-                asked.decks.append(deck)
-                return WalkClient.state(deck: deck, ready: false, learningLater: true, readyAt: ready[deck])
-            }
+        try await withWalkOwner(tree: tree, nextLearningReadyAt: 1_894_705_400, client: WalkClient([:])) { owner in
             let numbers = StudiedToday(answers: 140, cards: 128, timeMilliseconds: 1_140_000, recentAnswers: 900,
                                        recentTimeMilliseconds: 5_400_000, generation: owner.generation)
             owner.studiedTodayService = FixedStudied(value: numbers)
             await owner.loadTodayNumbers()
             #expect(owner.studiedToday == numbers)
-            // The earliest among the top-level normal decks: never the filtered deck's.
-            #expect(asked.decks == [1, 2])
             #expect(owner.nextLearningReadyAt == Date(timeIntervalSince1970: 1_894_705_400))
             // A read that fails keeps the last value; one of another collection is dropped.
             owner.studiedTodayService = FailingStudied()
@@ -608,16 +609,30 @@ extension ReviewCollectionStartupTests {
         }
     }
 
-    @Test func noLearningReadIsMadeWhileCardsWait() async throws {
-        let tree = [Self.node(1, "Languages", (1, 0, 0))]
-        try await withWalkOwner(tree: tree, client: WalkClient([1: [[11]]])) { owner in
-            let asked = Calls()
-            owner.loadDeckStudyState = { deck in
-                asked.decks.append(deck)
-                return WalkClient.state(deck: deck, ready: true, learningLater: false)
+    /// Deck names read again while Today's read runs: that read is dropped, and another follows.
+    @Test func aDeckNameReadDuringTodaysReadIsFollowedByAnother() async throws {
+        let tree = [Self.node(1, "Languages", (0, 0, 0))]
+        try await withWalkOwner(tree: tree, nextLearningReadyAt: 1_894_705_400, client: WalkClient([:])) { owner in
+            owner.studiedTodayService = ReadingStudied { [unowned owner] in
+                owner.studiedTodayService = FailingStudied()
+                owner.loadDeckTree = { [unowned owner] in
+                    CountedDeckTree(generation: owner.generation, nextChangeAt: Int64.max,
+                        nextLearningReadyAt: 1_894_709_000, nodes: tree)
+                }
+                #expect(try await owner.refreshDeckNames(generation: owner.generation))
             }
+            owner.refreshTodayNumbers()
+            await owner.waitForTodayNumbers()
+            #expect(owner.nextLearningReadyAt == Date(timeIntervalSince1970: 1_894_709_000))
+        }
+    }
+
+    @Test func noLearningTimeShowsWhileCardsWait() async throws {
+        let tree = [Self.node(1, "Languages", (1, 0, 0))]
+        let client = WalkClient([1: [[11]]])
+        try await withWalkOwner(tree: tree, nextLearningReadyAt: 1_894_705_400, client: client) { owner in
             await owner.loadTodayNumbers()
-            #expect(asked.decks.isEmpty && owner.nextLearningReadyAt == nil)
+            #expect(owner.nextLearningReadyAt == nil)
         }
     }
 
@@ -631,7 +646,7 @@ extension ReviewCollectionStartupTests {
         await owner.waitForWalk()
     }
 
-    private func withWalkOwner(tree: [CountedDeckNode], client: WalkClient,
+    private func withWalkOwner(tree: [CountedDeckNode], nextLearningReadyAt: Int64? = nil, client: WalkClient,
                                _ body: (ReviewCollection) async throws -> Void) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -648,11 +663,10 @@ extension ReviewCollectionStartupTests {
         owner.makeReviewSurface = { _ in ReviewCoordinatorTests.Surface() }
         owner.reviewSessionClient = client
         owner.loadDeckTree = { [unowned owner] in
-            CountedDeckTree(generation: owner.generation, nextChangeAt: Int64.max, nodes: tree)
+            CountedDeckTree(generation: owner.generation, nextChangeAt: Int64.max, nextLearningReadyAt: nextLearningReadyAt, nodes: tree)
         }
         owner.saveSelectedDeck = { [unowned owner] _ in owner.generation }
         owner.studiedTodayService = FailingStudied()
-        owner.loadDeckStudyState = { _ in throw BridgeError.internal("No study state scripted") }
         do {
             await owner.start()
             try #require(owner.state == .ready)
@@ -668,12 +682,20 @@ extension ReviewCollectionStartupTests {
         }
     }
 
-    private final class Calls { var decks: [Int64] = [] }
     private final class Finishing { var task: Task<Void, Never>? }
 
     private struct FixedStudied: StudiedTodayService {
         let value: StudiedToday
         func numbers() async throws(BridgeError) -> StudiedToday { value }
+    }
+
+    @MainActor private final class ReadingStudied: StudiedTodayService {
+        let read: @MainActor () async -> Void
+        init(_ read: @escaping @MainActor () async -> Void) { self.read = read }
+        func numbers() async throws(BridgeError) -> StudiedToday {
+            await read()
+            throw .internal("No numbers scripted")
+        }
     }
 
     private struct FailingStudied: StudiedTodayService {
@@ -771,12 +793,12 @@ extension ReviewCollectionStartupTests {
             }
         }
 
-        static func state(deck: Int64, ready: Bool, learningLater: Bool, readyAt: Int64? = nil) -> ReviewDeckStudyState {
+        static func state(deck: Int64, ready: Bool, learningLater: Bool) -> ReviewDeckStudyState {
             let none = ReviewCounts(new: 0, learning: 0, review: 0)
             return ReviewDeckStudyState(deck: deck, queueCounts: none, listCounts: none,
                 difference: .init(new: 0, learning: 0, review: 0), finished: !ready,
                 learningRemainingToday: learningLater ? 1 : 0, learningLaterToday: learningLater ? 1 : 0,
-                nextLearningDue: readyAt, nextLearningReadyAt: readyAt, reviewLimitReached: false, newLimitReached: false,
+                nextLearningDue: nil, nextLearningReadyAt: nil, reviewLimitReached: false, newLimitReached: false,
                 learningRemaining: learningLater ? 1 : 0, secsUntilNextLearn: 0, reviewRemaining: false, newRemaining: false,
                 siblingBuried: 0, userBuried: 0, tomorrow: none, empty: false)
         }
