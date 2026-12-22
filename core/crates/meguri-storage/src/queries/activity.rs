@@ -129,39 +129,45 @@ fn integer(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<i64>> {
     })
 }
 
+/// True when older history is exhausted or no candidate remains to probe.
 fn discard_older_candidates(
     conn: &Connection,
     start: i64,
     first: &mut IdMap<(i64, usize, bool)>,
-) -> Result<(), StorageError> {
-    if first.len() < OLDER_WALK_BLOCK_ROWS.div_ceil(OLDER_WALK_ROWS_PER_PROBE) {
-        return Ok(());
+) -> Result<bool, StorageError> {
+    if first.is_empty() {
+        return Ok(true);
     }
     let mut statement = conn.prepare_cached(OLDER_WALK_SQL)?;
     let mut rows = statement.query([start])?;
+    let Some(mut row) = rows.next()? else {
+        return Ok(true);
+    };
+    if first.len() < OLDER_WALK_BLOCK_ROWS.div_ceil(OLDER_WALK_ROWS_PER_PROBE) {
+        return Ok(false);
+    }
     loop {
         let before = first.len();
         for _ in 0..OLDER_WALK_BLOCK_ROWS {
-            let Some(row) = rows.next()? else {
-                return Ok(());
-            };
-            if row.get::<_, Option<bool>>(3)? != Some(true)
-                || (integer(row, 1)?.map(|kind| kind & 255) == Some(3) && integer(row, 2)? == Some(0))
+            if row.get::<_, Option<bool>>(3)? == Some(true)
+                && !(integer(row, 1)?.map(|kind| kind & 255) == Some(3) && integer(row, 2)? == Some(0))
+                && let Some(cid) = integer(row, 0)?
             {
-                continue;
-            }
-            if let Some(cid) = integer(row, 0)? {
                 first.remove(&cid);
                 if first.is_empty() {
-                    return Ok(());
+                    return Ok(true);
                 }
             }
+            let Some(next) = rows.next()? else {
+                return Ok(true);
+            };
+            row = next;
         }
         let dropped = before - first.len();
         if dropped * OLDER_WALK_ROWS_PER_PROBE < OLDER_WALK_BLOCK_ROWS
             || first.len() < OLDER_WALK_BLOCK_ROWS.div_ceil(OLDER_WALK_ROWS_PER_PROBE)
         {
-            return Ok(());
+            return Ok(false);
         }
     }
 }
@@ -241,13 +247,11 @@ fn sparse_day_counts(
     }
     drop(rows);
     drop(statement);
-    if start != i64::MIN {
-        discard_older_candidates(conn, start, &mut first)?;
-    }
+    let older_complete = start == i64::MIN || discard_older_candidates(conn, start, &mut first)?;
     let mut first: Vec<_> = first.into_iter().collect();
     // Probe the remaining cards in cid order to visit ix_revlog_cid pages in sequence.
     // All-history scans already contain each first review and never walk or probe.
-    let mut older = if start != i64::MIN {
+    let mut older = if !older_complete {
         first.sort_unstable_by_key(|(cid, _)| *cid);
         Some(conn.prepare_cached(OLDER_SQL)?)
     } else {
@@ -363,21 +367,24 @@ mod tests {
             .map(|cid| ModelReview { kind: Value::Integer(3), factor: Value::Text("odd".into()), ..review(cid) })
             .collect();
         let cases = [
-            ("all found", 400, matching(400), Vec::new()),
-            ("full blocks", 1200, repeated, Vec::new()),
-            ("early stop", 1000, sparse, (1..=400).chain(501..=1000).collect()),
-            ("skip", 4, matching(4), (1..=4).collect()),
-            ("below walk threshold", 341, matching(341), (1..=341).collect()),
-            ("at walk threshold", 342, matching(342), Vec::new()),
-            ("cram only", 400, cram, (1..=400).collect()),
-            ("unrated only", 400, unrated_only, (1..=400).collect()),
-            ("unrated run", 400, unrated, (1..=400).collect()),
-            ("non-integer type", 400, odd_kind, Vec::new()),
-            ("non-integer cid", 400, odd_cid, (1..=400).collect()),
-            ("non-integer factor", 400, odd_factor, Vec::new()),
-            ("first log row", 400, vec![review(1)], (2..=400).collect()),
+            ("all found", 400, matching(400), Vec::new(), true),
+            ("full blocks", 1200, repeated, Vec::new(), true),
+            ("early stop", 1000, sparse, (1..=400).chain(501..=1000).collect(), false),
+            ("skip", 4, matching(4), (1..=4).collect(), false),
+            ("below walk threshold", 341, matching(341), (1..=341).collect(), false),
+            ("at walk threshold", 342, matching(342), Vec::new(), true),
+            ("cram only", 400, cram, (1..=400).collect(), true),
+            ("unrated only", 400, unrated_only, (1..=400).collect(), true),
+            ("unrated run", 400, unrated, (1..=400).collect(), false),
+            ("non-integer type", 400, odd_kind, Vec::new(), true),
+            ("non-integer cid", 400, odd_cid, (1..=400).collect(), true),
+            ("non-integer factor", 400, odd_factor, Vec::new(), true),
+            ("first log row", 400, vec![review(1)], (2..=400).collect(), true),
+            ("no candidates", 0, matching(4), Vec::new(), true),
+            ("no older row, few cards", 4, Vec::new(), (1..=4).collect(), true),
+            ("no older row, many cards", 400, Vec::new(), (1..=400).collect(), true),
         ];
-        for (name, cards, mut rows, survivors) in cases {
+        for (name, cards, mut rows, survivors, complete) in cases {
             let conn = Connection::open_in_memory().unwrap();
             conn.execute_batch("CREATE TABLE revlog (id INTEGER PRIMARY KEY, cid INTEGER, ease INTEGER, type INTEGER, factor INTEGER);
                 CREATE INDEX ix_revlog_cid ON revlog(cid);").unwrap();
@@ -401,7 +408,11 @@ mod tests {
                     conn.execute_batch("DROP INDEX ix_revlog_cid").unwrap();
                 }
                 let mut first: IdMap<_> = (1..=cards).map(|cid| (cid, (start + cid * 1000, 0, false))).collect();
-                discard_older_candidates(&conn, start, &mut first).unwrap();
+                assert_eq!(
+                    discard_older_candidates(&conn, start, &mut first).unwrap(),
+                    complete,
+                    "{name}, indexed={indexed}: older history complete"
+                );
                 let mut remaining: Vec<_> = first.into_keys().collect();
                 remaining.sort_unstable();
                 assert_eq!(remaining, survivors, "{name}, indexed={indexed}: walk survivors");

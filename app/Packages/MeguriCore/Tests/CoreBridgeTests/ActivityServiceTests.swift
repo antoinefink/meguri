@@ -27,4 +27,18 @@ import Testing
         #expect(bounded.history == nil, "existing DTO callers do not claim unqueried older data")
     }
 
+    @Test func defaultHeatmapHistoryReturnsHeatmapDays() async throws {
+        let days = ActivityDays(generation: 9, schedulerDay: 10, nextDayAt: 1_795_579_200,
+                                today: .init(year: 2026, month: 11, day: 24, weekday: 3),
+                                counts: [2] + [UInt32](repeating: 0, count: 370))
+        let service = HeatmapOnlyService(days: days)
+        let history = try await service.heatmapHistory(deckID: nil)
+        #expect(history == days)
+    }
+}
+
+private struct HeatmapOnlyService: ActivityService {
+    let days: ActivityDays
+
+    func heatmap(deckID: Int64?) async throws(BridgeError) -> ActivityDays { days }
 }
