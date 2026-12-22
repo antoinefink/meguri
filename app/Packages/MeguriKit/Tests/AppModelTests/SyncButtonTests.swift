@@ -69,6 +69,22 @@ import Testing
         #expect(!feedback.accented)
     }
 
+    @Test func t22_1AAutomaticSyncEndsAnEarlierButtonAccent() {
+        var feedback = SyncButton.Feedback()
+        let start = Date(timeIntervalSince1970: 1_000)
+        feedback.requested(at: start)
+        #expect(feedback.observe(moving: true, upToDate: false, needsYou: false, now: start) == nil)
+        #expect(feedback.observe(moving: false, upToDate: true, needsYou: false, now: start + 1) == .succeeded)
+        #expect(feedback.accented)
+
+        #expect(feedback.observe(moving: true, upToDate: false, needsYou: false, now: start + 1.1) == nil)
+        #expect(!feedback.accented)
+        #expect(feedback.observe(moving: false, upToDate: true, needsYou: false, now: start + 1.2) == nil)
+        #expect(!feedback.accented)
+        #expect(feedback.observe(moving: false, upToDate: true, needsYou: false, now: start + 1.3) == nil)
+        #expect(!feedback.accented)
+    }
+
     @Test func t22_1AFailureEndsWithoutTheAccent() {
         let start = Date(timeIntervalSince1970: 1_000)
         // It ran and ended waiting (no network): its own symbol, no accent.

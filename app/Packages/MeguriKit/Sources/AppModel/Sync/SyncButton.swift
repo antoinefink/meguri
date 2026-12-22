@@ -41,6 +41,8 @@ public enum SyncButton {
 
     /// The symbol keeps the accent colour this long after a success.
     public static let accentDuration: Duration = .seconds(1)
+    /// The Mac's check holds its accent before the colour fades.
+    public static let accentHold: Duration = .seconds(0.4)
 
     /// Follows one sync the person started from the button, from the tap to
     /// the end of the work it started. Presentation only.
@@ -71,6 +73,7 @@ public enum SyncButton {
         public mutating func observe(moving: Bool, upToDate: Bool, needsYou: Bool, now: Date) -> Outcome? {
             switch phase {
             case .idle:
+                if moving { endAccent() }
                 return nil
             case .requested(let at):
                 // Expired first: a later round the person did not start must not

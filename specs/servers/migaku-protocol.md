@@ -28,6 +28,8 @@ Mac Settings offers two independent loopback endpoints, Migaku on 44432 and Anki
 
 Each endpoint reports its own listening or conflict state. Enabling or disabling one leaves the other endpoint and its established connections working. Turning an endpoint off closes its listener and rejects stale work, while an admitted collection write finishes under the existing transaction rules. Each request's Host check uses the port that actually accepted it. The app keeps receiving while either endpoint is enabled. After restart, a previously enabled single-port preference for 44432 or 8765 restores only its matching endpoint. An unrecognized legacy port leaves both endpoints off.
 
+The chosen deck and note type persist on this Mac for the collection (changed 2026-12-22). Replacing the collection, as a sync download or an import does, keeps the choice. A chosen deck or note type that the open collection does not hold shows as not chosen and incoming cards are refused; it returns when the collection holds it again. Only the person changes the choice.
+
 ## P2. Requests in order
 
 Every HTTP request on the Migaku server goes through these steps, in this order. The first step that answers ends the request.

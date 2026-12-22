@@ -36,6 +36,8 @@ import Observation
     public private(set) var types: [NotetypeName] = []
     public private(set) var selectedDeck: Int64
     public private(set) var selectedType: Int64
+    @ObservationIgnored private var chosenDeck: Int64
+    @ObservationIgnored private var chosenType: Int64
     public private(set) var fieldMapping: [String] = []
     public private(set) var error: String?
     @ObservationIgnored private let defaults: UserDefaults?
@@ -77,8 +79,10 @@ import Observation
         ankiConnect = Endpoint(enabled: defaults?.bool(forKey: "mining.ankiConnect.enabled") ?? false,
             port: ports?.ankiConnect ?? 8765)
         prefix = "mining.destination." + MiningPayload.hash(Data(collectionKey.utf8))
-        selectedDeck = Int64(defaults?.string(forKey: prefix + ".deck") ?? "") ?? 0
-        selectedType = Int64(defaults?.string(forKey: prefix + ".type") ?? "") ?? 0
+        chosenDeck = Int64(defaults?.string(forKey: prefix + ".deck") ?? "") ?? 0
+        chosenType = Int64(defaults?.string(forKey: prefix + ".type") ?? "") ?? 0
+        selectedDeck = chosenDeck
+        selectedType = chosenType
         updateStatus()
     }
 
@@ -97,12 +101,14 @@ import Observation
     }
 
     public func selectDeck(_ id: Int64) {
+        chosenDeck = id
         selectedDeck = id
         defaults?.set(String(id), forKey: prefix + ".deck")
         apply()
     }
 
     public func selectType(_ id: Int64) {
+        chosenType = id
         selectedType = id
         defaults?.set(String(id), forKey: prefix + ".type")
         apply()
@@ -124,11 +130,9 @@ import Observation
         if replaced {
             generation = nil
             available = false
-            // A replacement may reuse deck and model ids for unrelated data.
-            selectedDeck = 0
-            selectedType = 0
-            defaults?.removeObject(forKey: prefix + ".deck")
-            defaults?.removeObject(forKey: prefix + ".type")
+            // Keep the choices across downloads. Ids are creation times, so a
+            // different collection does not share the note type's id. Both
+            // ids must be present in the new catalog before anything is written.
             apply()
         }
         if began { refresh() }
@@ -160,10 +164,9 @@ import Observation
                 types = catalog.types
                 available = true
                 error = nil
-                // Persisted selections are kept only if still present. Do not
-                // silently redirect an incoming card to a different destination.
-                if !decks.contains(where: { $0.id == selectedDeck }) { selectedDeck = 0 }
-                if !types.contains(where: { $0.id == selectedType }) { selectedType = 0 }
+                // Missing choices stay saved, but never redirect incoming cards.
+                selectedDeck = decks.contains(where: { $0.id == chosenDeck }) ? chosenDeck : 0
+                selectedType = types.contains(where: { $0.id == chosenType }) ? chosenType : 0
                 if selectedType != 0 {
                     let type = try await receiver.collection.notetype(selectedType)
                     guard !Task.isCancelled, refreshToken == token else {
@@ -184,6 +187,7 @@ import Observation
                 guard !Task.isCancelled, refreshToken == token else {
                     return
                 }
+                generation = nil
                 available = false
                 self.error = "Collection unavailable. Open a collection to choose a destination."
                 updateStatus()
