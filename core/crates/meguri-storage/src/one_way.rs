@@ -339,6 +339,45 @@ pub fn server_copy_user_content(path: &std::path::Path) -> Result<Option<UserCon
 fn inspect_server_copy(
     path: &std::path::Path,
 ) -> Result<Option<(LocalTransferFacts, UserContentRows, ContentWitness)>, ReplaceError> {
+    let (conn, current) = gated_copy(path)?;
+    if !verified_replace::healthy(&conn)? {
+        return Err(ReplaceError::StagingCorrupt);
+    }
+    let result = if current {
+        require_tables(&conn)?;
+        Some((facts(&conn)?, user_content(&conn)?, content_witness(&conn)?))
+    } else {
+        None
+    };
+    conn.close().map_err(|(_, e)| StorageError::from(e))?;
+    Ok(result)
+}
+
+/// A closed copy opened for reading rows, behind the same gate but without the
+/// integrity scan: for a file whose inspection has already made that scan.
+/// `None` for a legacy schema.
+pub(crate) fn open_closed_copy(path: &std::path::Path) -> Result<Option<rusqlite::Connection>, ReplaceError> {
+    let (conn, current) = gated_copy(path)?;
+    if !current {
+        return Ok(None);
+    }
+    require_tables(&conn)?;
+    Ok(Some(conn))
+}
+
+fn require_tables(conn: &rusqlite::Connection) -> Result<(), ReplaceError> {
+    let objects = crate::schema::expected_objects::read(conn).map_err(StorageError::from)?;
+    let checked = crate::schema::expected_objects::check(&objects);
+    if checked.missing_tables.is_empty() {
+        return Ok(());
+    }
+    Err(ReplaceError::StagingRefused(crate::OpenError::NotACollection {
+        missing_tables: checked.missing_tables,
+    }))
+}
+
+/// The closed file, and whether it has the current schema.
+fn gated_copy(path: &std::path::Path) -> Result<(rusqlite::Connection, bool), ReplaceError> {
     use crate::schema::{refuse, version};
     for suffix in ["-wal", "-shm", "-journal"] {
         if crate::connections::sibling(path, suffix).symlink_metadata().is_ok() {
@@ -361,23 +400,7 @@ fn inspect_server_copy(
     )
     .map_err(StorageError::from)?;
     crate::conn_init::probe(&conn).map_err(|detail| StorageError::ConnectionInit { detail })?;
-    if !verified_replace::healthy(&conn)? {
-        return Err(ReplaceError::StagingCorrupt);
-    }
-    let result = if probed.version == crate::schema::SCHEMA_VERSION {
-        let objects = crate::schema::expected_objects::read(&conn).map_err(StorageError::from)?;
-        let checked = crate::schema::expected_objects::check(&objects);
-        if !checked.missing_tables.is_empty() {
-            return Err(ReplaceError::StagingRefused(crate::OpenError::NotACollection {
-                missing_tables: checked.missing_tables,
-            }));
-        }
-        Some((facts(&conn)?, user_content(&conn)?, content_witness(&conn)?))
-    } else {
-        None
-    };
-    conn.close().map_err(|(_, e)| StorageError::from(e))?;
-    Ok(result)
+    Ok((conn, probed.version == crate::schema::SCHEMA_VERSION))
 }
 
 /// Revalidate finalised O6.2 bytes without opening a writer or preparing again.

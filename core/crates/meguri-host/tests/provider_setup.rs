@@ -1612,3 +1612,40 @@ fn local_setup_reuse_reports_checking_without_downloading() {
     no_setup_staging(&config);
     host.close().unwrap();
 }
+
+#[test]
+fn a_decision_names_what_each_side_alone_holds_and_changes_nothing() {
+    let _lane = LANE.lock().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (host, _config) = seeded(&root.path().join("local"));
+    add_deck(&host, "Mine");
+    let connection = select(&host);
+    let script = upload_preparation(server_with(&root.path().join("server"), 2));
+    let preview = prepare_setup(&host, &connection, &script);
+    let shown = decide(&host, &connection, &preview);
+    let compared = host.meguri_setup_comparison(&shown, &|| false).unwrap();
+    assert_eq!((compared.device.decks.count, compared.device.decks.first.as_deref()), (1, Some("Mine")));
+    assert_eq!((compared.other.decks.count, compared.other.decks.first.as_deref()), (2, Some("Server deck 0")));
+    assert_eq!(compared.device.reviews + compared.other.reviews, 0);
+    assert!(host.meguri_setup_comparison(&shown, &|| true).is_none());
+    // The decision still stands, and its choice can still be confirmed.
+    assert_eq!(decide(&host, &connection, &preview), shown);
+    host.close().unwrap();
+}
+
+#[test]
+fn a_legacy_server_collection_is_compared_through_its_upgrade() {
+    let _lane = LANE.lock().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (host, _config) = seeded(&root.path().join("local"));
+    add_deck(&host, "Mine");
+    let connection = select(&host);
+    let (served, facts, answer) = legacy_server(&root.path().join("legacy"));
+    let preview = prepare_setup(&host, &connection, &legacy_upload_preparation(&served, &answer));
+    let shown = decide(&host, &connection, &preview);
+    assert!(shown.server.is_none());
+    let compared = host.meguri_setup_comparison(&shown, &|| false).unwrap();
+    assert_eq!(compared.other.notes_added.notes, facts.totals.notes);
+    assert!(!compared.device.is_empty());
+    host.close().unwrap();
+}
