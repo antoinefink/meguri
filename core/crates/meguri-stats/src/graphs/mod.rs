@@ -615,7 +615,7 @@ fn cold_view(
     })?;
     Ok(View {
         cards: Arc::new(cards.table()),
-        revlog: Arc::new(revlog.table()),
+        revlog: Arc::new(revlog.table(slots.len())),
         patch: Arc::new(Patch::default()),
     })
 }

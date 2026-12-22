@@ -1,4 +1,5 @@
 import CoreBridge
+import DesignSystem
 import Foundation
 import HeatmapKit
 
@@ -255,6 +256,7 @@ nonisolated public struct StatsActivity: Hashable, Sendable {
     public let grid: ActivityContinuousGrid
     /// Day (H1) → reviews, only days with some.
     public let counts: [Int: Int]
+    public var splits: [Int: StatsActivityDay] = [:]
     /// The current year first, then every earlier year back to the scope's first review.
     public let years: [Year]
     public let currentStreak: Int

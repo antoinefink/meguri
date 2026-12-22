@@ -548,7 +548,7 @@ pub(crate) fn stats_error(error: StatsError) -> CoreError {
 /// | `studied_today` | `answers`, `cards`, `time_ms` |
 /// | `retention_by_day` | one sparse map keyed by day (H1) with five integer members: `young_passed`, `young_failed`, `mature_passed`, `mature_failed`, `desired_rows`; then `desired_sum` as a list of binary64, one per key in key order; then `retentions` as a list of binary32; then `several` as 0 or 1 |
 /// | `by_deck` | `rows` as a list in the deck tree's order, each: the deck id, `own_cards` as 0 or 1, `cards`, then the windows `one_month`, `three_months`, `six_months`, `one_year`, each `reviews`, `time_ms`, `passed`, `failed`, then `all_time` as an optional value of the same four |
-/// | `activity_days` | one sparse map keyed by day (H1) with one integer member (rows) |
+/// | `activity_days` | one sparse map keyed by day (H1) with three integer members: reviews, new, learning |
 /// | `card_states_over_time` | `start`: five integers, New, Learning, Relearning, Young, Mature; `deltas`: one sparse map keyed by day (H1) with five integer members in the same order; `left_out`; `first_day` as an optional integer |
 /// | `started` | one sparse map keyed by day (H1) with one integer member (cards); `first_day` as an optional integer |
 /// | `knowledge_over_time` | `samples`: a list, ascending by instant with today's point last, each item `day` (H1), `instant_ms`, `knowledge` as binary64, `studied`; then `failed`; then `left_out` |
@@ -645,8 +645,10 @@ fn by_deck(out: &mut Encoder, part: &ByDeckPart) {
 
 fn activity_days(out: &mut Encoder, part: &ActivityDaysPart) {
     let keys: Vec<i64> = part.days.keys().map(|day| i64::from(*day)).collect();
-    let counts: Vec<i64> = part.days.values().map(|count| *count as i64).collect();
-    out.sparse_map(&keys, &[Member::Integers(&counts)]);
+    let reviews: Vec<i64> = part.days.values().map(|day| day.reviews as i64).collect();
+    let new: Vec<i64> = part.days.values().map(|day| day.new as i64).collect();
+    let learning: Vec<i64> = part.days.values().map(|day| day.learning as i64).collect();
+    out.sparse_map(&keys, &[Member::Integers(&reviews), Member::Integers(&new), Member::Integers(&learning)]);
 }
 
 fn knowledge_part(out: &mut Encoder, knowledge: &KnowledgeOverTime) {

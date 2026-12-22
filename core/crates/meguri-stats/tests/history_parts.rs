@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use meguri_engine::CancelToken;
 use meguri_model::clock::UtcOffset;
-use meguri_model::ids::DeckId;
+use meguri_model::ids::{CardId, DeckId};
 use meguri_model::proto::deck::DeckKind;
 use meguri_stats::graphs::encoding::{Decoder, Encoder, MemberKind};
 use meguri_stats::graphs::records::FutureDueRecord;
@@ -821,6 +821,104 @@ fn activity(f: &Fixture, scope: Scope, history: History) -> ActivityDaysPart {
 }
 
 #[test]
+fn ah10_deleted_cards_keep_their_split_through_overlay_merge_restore_and_rekey() {
+    fn check(f: &Fixture, cid: i64, live_deck: Option<i64>) {
+        use meguri_stats::parts::activity::ActivityDay;
+        f.host.derived().flush().unwrap();
+        let day = |reviews, new, learning| ActivityDay { reviews, new, learning };
+        let all = BTreeMap::from([
+            (-500, day(1, 0, 0)), (-400, day(3, 3, 0)),
+            (-3, day(2, 0, 2)), (0, day(3, 0, 1)),
+        ]);
+        let one = BTreeMap::from([(-400, day(1, 1, 0)), (-3, day(1, 0, 1)), (0, day(1, 0, 0))]);
+        for scope in [Scope::Collection, Scope::Deck(DeckId(LANG)), Scope::Deck(DeckId(VERBS))] {
+            let selected = match scope {
+                Scope::Collection => true,
+                Scope::Deck(deck) => live_deck.is_some_and(|live| deck.0 == LANG || deck.0 == live),
+                _ => unreachable!(),
+            };
+            let expected = if scope == Scope::Collection {
+                all.clone()
+            } else if selected {
+                one.clone()
+            } else {
+                BTreeMap::new()
+            };
+            for history in [History::Last12Months, History::AllHistory] {
+                for columns in [Columns::Cached, Columns::Snapshot] {
+                    let mut parts = page_parts_with(f, scope.clone(), history, &[Part::ActivityDays], columns).0;
+                    match parts.remove(&Part::ActivityDays) {
+                        Some(PartOutcome::Data(PartValue::ActivityDays(part))) => assert_eq!(part.days, expected,
+                            "{scope:?} {history:?} {columns:?}"),
+                        other => panic!("{other:?}"),
+                    }
+                }
+            }
+            // Check identities as well as aggregate counts: different deleted
+            // cards must not be coalesced, including one deleted after the base.
+            let data = f.data(scope.clone(), History::AllHistory);
+            assert!(data.scope.from_caches());
+            let rows: Vec<_> = data.scope.rows().collect();
+            let card_rows: Vec<_> = rows.iter().filter(|r| r.cid == cid).collect();
+            assert_eq!(card_rows.len(), if selected { 3 } else { 0 });
+            assert!(card_rows.iter().all(|r| r.card == live_deck.map(|_| cid)));
+            if scope == Scope::Collection {
+                assert_eq!(rows.iter().filter(|r| r.cid == GONE).count(), 4);
+                assert_eq!(rows.iter().filter(|r| r.cid == GONE + 1).count(), 2);
+                assert!(rows.iter().filter(|r| r.cid != cid).all(|r| r.card.is_none()));
+            }
+        }
+    }
+
+    let mut f = empty();
+    let n = f.next_day_at();
+    let at = |back| at_second(n - back * DAY - 600);
+    put_deck_cards(&f, &[(1, LANG, 0, 2, 2, 30)]);
+    put_rows(&f, &[
+        row(at(500)).kind(259).factor(0), row(at(400)),
+        row(at(3)).kind(2), row(at(0)),
+    ]);
+    put_rows_on(&f, GONE + 1, &[row(at(400) + 1).kind(0), row(at(0) + 1).kind(0)]);
+    let ids = [at(400) + 2, at(3) + 2, at(0) + 2];
+    put_rows_on(&f, 1, &[row(ids[0]).kind(0), row(ids[1]).kind(2), row(ids[2])]);
+    build_columns(&f);
+    check(&f, 1, Some(LANG));
+    f.write(|scope| {
+        scope.remove_card(CardId(1))?;
+        Ok(())
+    });
+    check(&f, 1, None);
+    f.reopen();
+    check(&f, 1, None);
+    // The restored card attaches rows from the deleted-card list.
+    put_deck_cards(&f, &[(1, VERBS, 0, 2, 2, 30)]);
+    check(&f, 1, Some(VERBS));
+    f.write_raw(move |scope| {
+        scope.remove_card(CardId(1))?;
+        scope.put(&crate::graphs_common::card(2, VERBS))?;
+        for id in ids {
+            let mut cells = scope.row_image(Table::Revlog, &RowKey::Id(id))?.unwrap();
+            cells[1] = Cell::Integer(2);
+            scope.restore(Table::Revlog, &RowKey::Id(id), Some(&cells))?;
+        }
+        Ok(())
+    });
+    check(&f, 2, Some(VERBS));
+    // Deleting an attached/re-keyed card must retain its new id at merge.
+    f.write(|scope| {
+        scope.remove_card(CardId(2))?;
+        Ok(())
+    });
+    check(&f, 2, None);
+    f.reopen();
+    check(&f, 2, None);
+    put_deck_cards(&f, &[(2, VERBS, 0, 2, 2, 30)]);
+    check(&f, 2, Some(VERBS));
+    f.reopen();
+    check(&f, 2, Some(VERBS));
+}
+
+#[test]
 fn h11_equals_the_heatmaps_371_days_and_extends_to_every_year() {
     let f = empty();
     let n = f.next_day_at();
@@ -831,7 +929,12 @@ fn h11_equals_the_heatmaps_371_days_and_extends_to_every_year() {
     for (k, back) in [0_i64, 0, 1, 6, 52, 369, 370, 371, 400, 800, 1_500].into_iter().enumerate() {
         let id = at_second(n - back * DAY - 600) - k as i64;
         // AH2: every rating and type counts, `ease` 0 never.
-        let shapes = [row(id), row(id - 100).ease(1).kind(0), row(id - 200).ease(2).kind(4), row(id - 300).ease(0)];
+        let shapes = [
+            row(id), row(id - 100).ease(1).kind(0), row(id - 200).ease(2).kind(4), row(id - 300).ease(0).kind(4),
+            // G4: unknown kinds become learning, low byte 2 is relearning,
+            // and low byte 3 with integer factor 0 is cram.
+            row(id - 400).kind(6), row(id - 500).kind(-1), row(id - 600).kind(258), row(id - 700).kind(259).factor(0),
+        ];
         match k % 3 {
             0 => lang.extend(shapes),
             1 => verbs.extend(shapes),
@@ -842,21 +945,36 @@ fn h11_equals_the_heatmaps_371_days_and_extends_to_every_year() {
     lang.push(row(at_second(n + 7_200)));
     put_rows_on(&f, 1, &lang);
     put_rows_on(&f, 2, &verbs);
+    let second_gone = [
+        row(at_second(n - 800 * DAY) + 77).kind(3).factor(0),
+        row(at_second(n - 6 * DAY) + 77).kind(0),
+        row(at_second(n - DAY) + 77).kind(2),
+    ];
     put_rows(&f, &gone);
+    put_rows_on(&f, GONE + 1, &second_gone);
     let collection = f.collection();
     for (scope, deck) in [(Scope::Collection, None), (Scope::Deck(DeckId(VERBS)), Some(DeckId(VERBS)))] {
         let heatmap = meguri_engine::activity::activity_heatmap(&collection, deck).unwrap();
+        let all = meguri_engine::activity::activity_heatmap_history(&collection, deck).unwrap();
         for history in [History::Last12Months, History::AllHistory] {
             let part = activity(&f, scope.clone(), history);
             for (k, count) in heatmap.counts.iter().enumerate() {
                 let day = -(k as i32);
-                assert_eq!(part.days.get(&day).copied().unwrap_or(0), u64::from(*count), "{scope:?} {history:?} day {day}");
+                assert_eq!(part.days.get(&day).map_or(0, |count| count.reviews), u64::from(*count), "{scope:?} {history:?} day {day}");
             }
-            assert!(part.days.values().all(|count| *count > 0));
+            let splits: Vec<_> = part.days.iter().rev().filter(|(_, count)| count.new != 0 || count.learning != 0)
+                .map(|(day, count)| (-i64::from(*day), count.new as u32, count.learning as u32)).collect();
+            assert_eq!(splits, all.window.splits, "{scope:?} {history:?}");
+            for (day, count) in &all.history {
+                let value = part.days.get(&(-(*day as i32))).unwrap();
+                assert_eq!(value.reviews, u64::from(*count));
+                assert!(value.new + value.learning <= value.reviews);
+            }
+            assert!(part.days.values().all(|count| count.reviews > 0));
             // Every year: the rows older than the heatmap's window, by a
             // direct count.
             let rows: &[&[Row]] = match deck {
-                None => &[&lang, &verbs, &gone],
+                None => &[&lang, &verbs, &gone, &second_gone],
                 Some(_) => &[&verbs],
             };
             let mut older: BTreeMap<i32, u64> = BTreeMap::new();
@@ -867,7 +985,7 @@ fn h11_equals_the_heatmaps_371_days_and_extends_to_every_year() {
                 }
             }
             assert!(!older.is_empty());
-            assert_eq!(part.days.range(..-370).map(|(d, c)| (*d, *c)).collect::<BTreeMap<_, _>>(), older);
+            assert_eq!(part.days.range(..-370).map(|(d, c)| (*d, c.reviews)).collect::<BTreeMap<_, _>>(), older);
         }
     }
 }
@@ -887,7 +1005,8 @@ fn h11_days_are_anki_days_across_a_year_end_the_rollover_hour_and_a_time_zone_ch
     // 2030-01-14 23:30Z: day −1 in UTC.
     let late = row(at_second(1_894_663_800));
     put_rows(&f, &[year_end.as_slice(), &[early, late]].concat());
-    let days = |f: &Fixture| activity(f, Scope::Collection, History::AllHistory).days;
+    let days = |f: &Fixture| activity(f, Scope::Collection, History::AllHistory).days.into_iter()
+        .map(|(day, count)| (day, count.reviews)).collect::<BTreeMap<_, _>>();
     assert_eq!(days(&f), BTreeMap::from([(-16, 1), (-15, 1), (-14, 1), (-13, 1), (-2, 1), (-1, 1)]));
     // Rollover at midnight: 02:00 is on its own calendar day, −1.
     f.write(|scope| {
@@ -906,7 +1025,7 @@ fn h11_days_are_anki_days_across_a_year_end_the_rollover_hour_and_a_time_zone_ch
     assert_eq!(header.context.next_day_at, 1_894_734_000);
     match &outcomes[&Part::ActivityDays] {
         PartOutcome::Data(PartValue::ActivityDays(part)) => {
-            assert_eq!(part.days, BTreeMap::from([(-16, 1), (-15, 1), (-14, 1), (-13, 1), (-1, 1), (0, 1)]));
+            assert_eq!(part.days.iter().map(|(day, count)| (*day, count.reviews)).collect::<BTreeMap<_, _>>(), BTreeMap::from([(-16, 1), (-15, 1), (-14, 1), (-13, 1), (-1, 1), (0, 1)]));
         }
         other => panic!("{other:?}"),
     }

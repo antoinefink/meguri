@@ -13,10 +13,13 @@ public enum HomeDeckListPreview: PreviewStates {
                 } else if state == .loading {
                     // N27.3: the page's own background, as after half a second of waiting.
                     HomePendingPage(grouped: false, indicatorAtOnce: true)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("home.collection.screen")
                 } else {
                     if state == .empty {
                         // The live screen's three rows, enabled (N18.3).
                         HomeWelcome(sync: .init(), importFile: .init(), startEmpty: .init())
+                            .accessibilityIdentifier("home.collection.screen")
                     } else {
                         GeometryReader { geometry in
                             scrollContent(state: state, availableHeight: geometry.size.height)
@@ -27,7 +30,6 @@ public enum HomeDeckListPreview: PreviewStates {
             .background(.token(.backgroundPrimary))
             .navigationTitle(Text("Decks", bundle: .module))
             .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("home.collection.screen")
         } }
     }
     /// The welcome while Start Empty waits for sync work (N18.3): its row disabled,
@@ -52,7 +54,6 @@ public enum HomeDeckListPreview: PreviewStates {
             .toolbar(removing: .title)
             #endif
             .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("home.collection.screen")
     }
     /// The typical tree with the collection's heatmap after its rows, as the tab layout shows
     /// it (N14.11, N24.6), over a year of sample days (route `home/deck-list/typical`). The
@@ -65,7 +66,6 @@ public enum HomeDeckListPreview: PreviewStates {
         .background(.token(.backgroundPrimary))
         .navigationTitle(Text("Decks", bundle: .module))
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("home.collection.screen")
     }
     /// Every state view is centred, as in `HomeView` (N2).
     private static func scrollContent(state: PreviewState, availableHeight: CGFloat) -> some View {
@@ -82,6 +82,7 @@ public enum HomeDeckListPreview: PreviewStates {
             .frame(maxWidth: .infinity)
             .frame(minHeight: availableHeight, alignment: .center)
         }
+        .accessibilityIdentifier("home.collection.screen")
     }
     private static func nodes(overflow: Bool) -> [CountedDeckNode] {
         let child = CountedDeckNode(id: 2, name: overflow ? "Japanese::Vocabulary with a longer deck title that wraps onto another line" : "Japanese::Vocabulary",
@@ -108,7 +109,9 @@ public enum HomeTodayPreview {
         case afterWalk
     }
 
-    public static func preview(_ state: State) -> some View { TodayPreviewHost(state: state) }
+    public static func preview(_ state: State, prePinnedDay: Int? = nil) -> some View {
+        TodayPreviewHost(state: state, prePinnedDay: prePinnedDay)
+    }
 
     static func nodes(_ state: State) -> [CountedDeckNode] {
         func deck(_ id: Int64, _ name: String, _ counts: (UInt32, UInt32, UInt32), filtered: Bool = false,
@@ -146,6 +149,8 @@ public enum HomeTodayPreview {
 
 private struct TodayPreviewHost: View {
     let state: HomeTodayPreview.State
+    var prePinnedDay: Int? = nil
+    @State private var selection = ActivityDaySelection()
     @Environment(\.appClock) private var clock
     @Environment(\.locale) private var locale
 
@@ -156,15 +161,18 @@ private struct TodayPreviewHost: View {
             TodaySummaryContent(summary: HomeTodayPreview.summary(state, now: now),
                 nextLearningReadyAt: state == .nothingWaiting ? now.addingTimeInterval(2 * 3_600) : nil,
                 totals: totals, error: nil, canStudy: true, study: {},
-                activity: activity, widths: navigation.activityRowWidths)
-                .activityLoading(activity, scope: .collection, active: true,
-                                 widths: navigation.activityRowWidths, page: .today)
+                activity: activity, widths: navigation.activityRowWidths,
+                activitySelection: selection)
+                .onChange(of: selection.grid, initial: true) { _, grid in
+                    if let day = prePinnedDay, let days = activity.days(.collection), (grid?.weeks ?? 0) > 0 {
+                        selection.select(day, in: days, pinned: true)
+                    }
+                }
         }
         .navigationTitle(Text("Today", bundle: .module))
         #if os(macOS)
         .navigationSubtitle(Text(verbatim: HomeHeading.todaySubtitle(totals, locale: locale)))
         #endif
-        .accessibilityIdentifier("home.collection.screen")
     }
 }
 
@@ -205,7 +213,8 @@ private struct PreviewActivity: ActivityService {
         // Sample older reviews exercise the production sparse path on wide Mac rows.
         for day in stride(from: 371, through: 1_100, by: 5) { history[day] = UInt32(40 + (day * 37) % 140) }
         return ActivityDays(generation: bounded.generation, schedulerDay: bounded.schedulerDay,
-                            nextDayAt: bounded.nextDayAt, today: today, counts: bounded.counts, history: history)
+                            nextDayAt: bounded.nextDayAt, today: today, counts: bounded.counts, history: history,
+                            splits: history.mapValues { ActivityDays.Split(new: $0 / 12, learning: $0 / 5) })
     }
     func heatmap(deckID: Int64?) async throws(BridgeError) -> ActivityDays {
         var counts = [UInt32](repeating: 0, count: 371)
@@ -214,6 +223,9 @@ private struct PreviewActivity: ActivityService {
             counts[day] = UInt32(40 + spread)
         }
         counts[12] = 1_400
-        return ActivityDays(generation: 0, schedulerDay: 1, nextDayAt: 0, today: today, counts: counts)
+        let splits = Dictionary(uniqueKeysWithValues: counts.enumerated().filter { $0.element > 0 }.map {
+            ($0.offset, ActivityDays.Split(new: $0.element / 12, learning: $0.element / 5))
+        })
+        return ActivityDays(generation: 0, schedulerDay: 1, nextDayAt: 0, today: today, counts: counts, splits: splits)
     }
 }

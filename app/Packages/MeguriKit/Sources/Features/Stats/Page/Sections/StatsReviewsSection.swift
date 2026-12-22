@@ -3,14 +3,10 @@ import SwiftUI
 
 /// The Reviews section's boxes: Reviews Over Time and Activity (`stats/statistics-page` S7.4,
 /// S7.5; contract N25.4, N25.8).
-///
-/// Show in Browse (S8.4) is a seam here: until U303 lands no callout offers it (S20's last line),
-/// so both boxes get nil. U303 passes its `StatsBrowseLink` for a day bar of Reviews Over Time
-/// (1M) and a day of Activity, both "Cards Reviewed on <date>" (`stats/browse-queries` Q9).
 enum StatsReviewsSection {
     @MainActor @ViewBuilder static func box(_ slot: StatsBoxSlot) -> some View {
         switch slot.id {
-        case .activity: StatsActivityBox(slot: slot, showInBrowse: nil)
+        case .activity: StatsActivityBox(slot: slot)
         default: StatsReviewsOverTimeBox(slot: slot, showInBrowse: nil)
         }
     }

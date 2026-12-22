@@ -1,0 +1,116 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "activity.day.today": {
+      "comment": "AH10, N14.11: title for the current scheduler day.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today so far"
+          }
+        }
+      }
+    },
+    "activity.day.empty": {
+      "comment": "N14.11: headline for a day with no counted reviews.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No reviews"
+          }
+        }
+      }
+    },
+    "activity.day.new": {
+      "comment": "AH10: split row label in the day callout.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New"
+          }
+        }
+      }
+    },
+    "activity.day.learning": {
+      "comment": "AH10: split row label in the day callout.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Learning"
+          }
+        }
+      }
+    },
+    "activity.day.review": {
+      "comment": "AH10: split row label in the day callout.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review"
+          }
+        }
+      }
+    },
+    "activity.day.reviews %lld %@": {
+      "comment": "N14.11: day headline. First argument selects plural; second is the grouped count.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@reviews@"
+          },
+          "substitutions": {
+            "reviews": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%2$@ review"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%2$@ reviews"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "activity.day.summary %@ %@ %@ %@": {
+      "comment": "N14.11: accessible counts. Review headline, new, learning, review; numbers are localized and grouped.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@, %2$@ new, %3$@ learning, %4$@ review"
+          }
+        }
+      }
+    },
+    "activity.day.spoken %@ %@": {
+      "comment": "N14.11: accessible day details, with the date or Today so far followed by the counts.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@: %2$@"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

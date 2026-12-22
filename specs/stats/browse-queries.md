@@ -161,7 +161,7 @@ Meguri-only tests: the `did:` form, with a name of each Q2.2 case (an empty leve
 
 ## Q9. The Statistics page's items (round 11)
 
-Changed 2026-11-22 (round 11; `stats/statistics-page` S8.4). The Statistics page has no Search scope (`stats/history-reads` H1), so its scope text is Q2.1's or Q2.2's. Show in Browse opens Browse (Q5's route) with a query made of tokens (`search/filter-tokens`): the deck's part and the item's part, each read into tokens by `search/filter-tokens` T7 on its own, not as Q3's joined text (whose bracketed scope T7 would keep as one advanced token). The deck's part is the scope text of Q2.2: a name `deck:` matches becomes the Deck token, so its sidebar row is selected and its token menu works; Q2.2's `did:` text stays an advanced token. The item's part becomes the tokens T7 gives it, or an advanced token when no kind shows it. Tokens narrow each other, so the query finds what Q3's joined text finds. A card-ids item is made as the heatmap's day is (`browser/workspace` V15): the deck's part as above, when a deck is the filter, and a Studied On token holding the ids that `stats/history-reads` H13 returned. Scope text `unavailable` makes no item of the page clickable (Q2.2).
+Changed 2026-11-22 (round 11; `stats/statistics-page` S8.4). The Statistics page has no Search scope (`stats/history-reads` H1), so its scope text is Q2.1's or Q2.2's. Show in Browse opens Browse (Q5's route) with a query made of tokens (`search/filter-tokens`): the deck's part and the item's part, each read into tokens by `search/filter-tokens` T7 on its own, not as Q3's joined text (whose bracketed scope T7 would keep as one advanced token). The deck's part is the scope text of Q2.2: a name `deck:` matches becomes the Deck token, so its sidebar row is selected and its token menu works; Q2.2's `did:` text stays an advanced token. The item's part becomes the tokens T7 gives it, or an advanced token when no kind shows it. Tokens narrow each other, so the query finds what Q3's joined text finds. A card-ids item is made so (changed 2026-12-22: it named the heatmap's day, which no longer opens Browse): the deck's part as above, when a deck is the filter, and a Studied On token holding the ids that `stats/history-reads` H13 returned. Scope text `unavailable` makes no item of the page clickable (Q2.2).
 
 | Box (`stats/statistics-page`) | Item | Item text |
 |---|---|---|
@@ -173,7 +173,6 @@ Changed 2026-11-22 (round 11; `stats/statistics-page` S8.4). The Statistics page
 | Difficulty, a bar [`a`, `a` + 10) of percent keys | its cards | `"prop:d<0.1"` for the first, `"prop:d>=0.9"` for the last (keys of 100 and above included), else `"prop:d>=<a ÷ 100>" AND "prop:d<<(a + 10) ÷ 100>"` |
 | Retrievability, a bar [`a`, `a` + 5) | its cards | `"prop:r<0.05"`, `"prop:r>=0.95"`, else `"prop:r>=<a ÷ 100>" AND "prop:r<<(a + 5) ÷ 100>"` |
 | Reviews Over Time, a day bar | Cards Reviewed on <date> | card ids, H13 `reviewed`; Studied On token labelled "Studied on <date>" |
-| Activity, a day with reviews | Cards Reviewed on <date> | card ids, H13 `answered`; the same token |
 | Forgotten, a day bar | Cards Forgotten on <date> | card ids, H13 `forgotten`; Studied On token labelled "Forgotten on <date>" |
 
 - Numbers are written as `stats/graph-presentation` P4.7 writes them (shortest decimal, no grouping).

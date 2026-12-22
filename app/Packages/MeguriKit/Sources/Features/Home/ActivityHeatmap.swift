@@ -1,3 +1,4 @@
+import Activity
 import AppModel
 import CoreBridge
 import DesignSystem
@@ -49,7 +50,10 @@ struct ActivityHeatmapSection: View {
     let scope: ActivityScope
     let widths: ActivityRowWidths
     let page: ActivityRowWidths.Page
+    let selection: ActivityDaySelection
     @Environment(\.calendar) private var calendar
+    @Environment(\.locale) private var locale
+    @Environment(\.layoutDirection) private var layoutDirection
     /// This row's own measurement. The shared width only seeds a new row's first frame:
     /// while two rows of one page overlap (a fold, a layout switch), the one leaving must
     /// not resize the one that stays.
@@ -146,7 +150,21 @@ struct ActivityHeatmapSection: View {
                         }
                         .overlay(alignment: Self.gridAlignment) {
                             if let grid, let days {
-                                ActivityGridView(grid: grid, geometry: geometry, today: days.today)
+                                ActivityGridSquares(grid: grid, geometry: geometry)
+                                    .equatable()
+                                    .environment(\.layoutDirection, layoutDirection)
+                                    .overlay {
+                                        ActivityGridInteraction(grid: grid, geometry: geometry, days: days, selection: selection)
+                                            .environment(\.layoutDirection, layoutDirection)
+                                    }
+                                    .overlay(alignment: .topLeading) {
+                                        ActivityGridSelectionMark(grid: grid, geometry: geometry, days: days, selection: selection,
+                                                                  rightToLeft: layoutDirection == .rightToLeft)
+                                    }
+                                    .environment(\.layoutDirection, .leftToRight)
+                                    .anchorPreference(key: ActivityDayGridPreference.self, value: .bounds) {
+                                        selection.absoluteDay == nil ? nil : $0
+                                    }
                             }
                         }
                     summary(grid, weeks: geometry.weeks)
@@ -156,12 +174,27 @@ struct ActivityHeatmapSection: View {
                         .opacity(shown ? 1 : 0)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .onAppear { widths.rowAppeared(page) }
-                .onDisappear { widths.rowLeft(page) }
+                .onAppear {
+                    widths.rowAppeared(page)
+                    selection.update(grid: grid, geometry: geometry, days: days)
+                }
+                .onChange(of: grid) { _, _ in selection.update(grid: grid, geometry: geometry, days: days) }
+                .onChange(of: geometry) { _, _ in selection.update(grid: grid, geometry: geometry, days: days) }
+                .onChange(of: days) { _, _ in selection.update(grid: grid, geometry: geometry, days: days) }
+                .onDisappear { widths.rowLeft(page); selection.clear() }
                 // One element: the grid's squares say nothing one by one (N14.11).
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text("Review activity", bundle: .module))
-                .accessibilityValue(summary(grid, weeks: geometry.weeks))
+                .accessibilityValue(selection.adjusted ? selection.details(locale: locale).map { Text(verbatim: $0.spoken) }
+                                    ?? summary(grid, weeks: geometry.weeks) : summary(grid, weeks: geometry.weeks))
+                .accessibilityAdjustableAction { direction in
+                    guard let grid, let days else { return }
+                    switch direction {
+                    case .decrement: selection.adjust(older: true, in: days, grid: grid)
+                    case .increment: selection.adjust(older: false, in: days, grid: grid)
+                    @unknown default: return
+                    }
+                }
                 .accessibilityIdentifier("home.activity.grid")
                 .accessibilityHidden(!shown)
                 .listRowSeparator(.hidden)
@@ -184,30 +217,20 @@ struct ActivityHeatmapSection: View {
 
 /// Weeks as columns, the newest the grid's trailing column; days as rows from the locale's
 /// first weekday. The row places the grid at its leading edge.
-private struct ActivityGridView: View {
+private struct ActivityGridSquares: View, Equatable {
     let grid: ActivityGrid
     let geometry: ActivityGrid.Geometry
-    let today: ActivityDays.Day
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var colorScheme
-    #if os(macOS)
-    @Environment(\.locale) private var locale
-    #endif
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.grid == rhs.grid && lhs.geometry == rhs.geometry }
 
     var body: some View {
-        #if os(macOS)
-        let labels = DayLabels(today: today, locale: locale)
-        #endif
         HStack(alignment: .top, spacing: geometry.gap) {
             ForEach(0..<grid.weeks, id: \.self) { column in
                 VStack(spacing: geometry.gap) {
                     ForEach(0..<7, id: \.self) { row in
                         if let daysAgo = grid.daysAgo(column: column, row: row) {
-                            #if os(macOS)
-                            square(daysAgo).help(labels.tooltip(daysAgo, count: grid.count(daysAgo: daysAgo)))
-                            #else
                             square(daysAgo)
-                            #endif
                         } else {
                             // After today: not drawn, the place kept.
                             Color.clear.frame(width: geometry.side, height: geometry.side)
@@ -257,7 +280,8 @@ private struct MonthLabelsView: View {
     @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
-        Canvas { context, size in
+        let rightToLeft = layoutDirection == .rightToLeft
+        return Canvas { context, size in
             var calendar = Calendar(identifier: .gregorian)
             calendar.locale = locale
             let names = calendar.shortStandaloneMonthSymbols
@@ -269,7 +293,7 @@ private struct MonthLabelsView: View {
             #endif
             let labels = grid.monthLabels(year: today.year, month: today.month, day: today.day,
                                           pitch: geometry.pitch, width: size.width,
-                                          rightToLeft: layoutDirection == .rightToLeft) {
+                                          rightToLeft: rightToLeft) {
                 // Unbounded, so a label wider than the grid measures as drawn and is left out.
                 resolved[$0 - 1].measure(in: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)).width
             }
@@ -278,33 +302,10 @@ private struct MonthLabelsView: View {
                 context.draw(resolved[label.month - 1], at: CGPoint(x: label.x, y: 0), anchor: .topLeading)
             }
         }
+        // Positions already mirror the columns; the canvas uses physical coordinates.
+        .environment(\.layoutDirection, .leftToRight)
     }
 }
-
-#if os(macOS)
-/// The Mac's hover text for a day: its date and count. The core gives today's date; a
-/// day's date is that date minus its days, in plain calendar days (AH6), read back in
-/// the same zone as it was built in.
-private struct DayLabels {
-    private let calendar: Calendar
-    private let start: Date?
-    private let format: Date.FormatStyle
-
-    init(today: ActivityDays.Day, locale: Locale) {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .gmt
-        self.calendar = calendar
-        start = calendar.date(from: DateComponents(year: today.year, month: today.month, day: today.day))
-        format = Date.FormatStyle(date: .long, time: .omitted, locale: locale, timeZone: .gmt)
-    }
-
-    func tooltip(_ daysAgo: Int, count: UInt32) -> Text {
-        let date = start.flatMap { calendar.date(byAdding: .day, value: -daysAgo, to: $0) }
-        let label = date.map { $0.formatted(format) } ?? ""
-        return Text("\(label): \(Int(count)) reviews", bundle: .module)
-    }
-}
-#endif
 
 extension View {
     /// Loads the page's heatmap scope off the main actor whenever the store says a

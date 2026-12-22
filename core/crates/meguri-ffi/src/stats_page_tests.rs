@@ -13,7 +13,7 @@ use meguri_model::clock::{StepClock, UtcOffset};
 use meguri_stats::graphs::encoding::{Decoder, Encoder, MemberKind};
 use meguri_stats::graphs::{Columns, Graph, History, Scope, ScopeError, StatsError, Unreadable};
 use meguri_stats::history::{CardStatesOverTime, KnowledgeOverTime, KnowledgeSample, Progress, StartedPart, StateCounts};
-use meguri_stats::parts::activity::ActivityDaysPart;
+use meguri_stats::parts::activity::{ActivityDay, ActivityDaysPart};
 use meguri_stats::parts::by_deck::{ByDeckPart, DeckRow, DeckValues, DeckWindows};
 use meguri_stats::parts::retention_by_day::{RetentionByDayPart, RetentionDay};
 use meguri_stats::parts::studied_today::StudiedTodayPart;
@@ -304,15 +304,16 @@ fn decode_by_deck(bytes: &[u8]) -> ByDeckPart {
 
 fn decode_activity_days(bytes: &[u8]) -> ActivityDaysPart {
     let mut decoder = Decoder::new(bytes);
-    let map = decoder.sparse_map(&[MemberKind::Integers]).unwrap();
+    let map = decoder.sparse_map(&[MemberKind::Integers; 3]).unwrap();
     assert!(decoder.is_done());
     ActivityDaysPart {
-        days: map
-            .keys
-            .iter()
-            .zip(&map.integers[0])
-            .map(|(key, count)| (i32::try_from(*key).unwrap(), u64::try_from(*count).unwrap()))
-            .collect(),
+        days: map.keys.iter().enumerate().map(|(index, key)| {
+            (i32::try_from(*key).unwrap(), ActivityDay {
+                reviews: u64::try_from(map.integers[0][index]).unwrap(),
+                new: u64::try_from(map.integers[1][index]).unwrap(),
+                learning: u64::try_from(map.integers[2][index]).unwrap(),
+            })
+        }).collect(),
     }
 }
 
