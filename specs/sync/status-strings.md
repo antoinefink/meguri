@@ -958,6 +958,12 @@ Under each button, after its effect line, the work that the choice loses or that
 | `sync.keep.unavailable.none` | There is no collection in iCloud to keep. |
 | `sync.keep.unavailable.unreadable` | The iCloud collection can’t be read, so it can’t be kept. |
 
+- **The comparison, Meguri Sync** (Changed 2026-12-22 (Antoine, design option B)). For Meguri Sync, `sync.keep.title` and the `sync.choice.*` keys of `Sync.xcstrings` replace the two tables above, except `sync.meguri.preview.unsent`, which shows with the counts. In order:
+  1. Under the title, one sentence for the state: reading, one side ahead, both the same, only settings differ, both changed, or no comparison.
+  2. Per side: the name (`sync.choice.thisDevice` or `sync.service.meguri`), the last change, "Only on …" with one row for each kind of difference, or the sentence that there is none; the Keep button; what the choice loses, built from the other side's rows with the same words. Under this device's button also `sync.choice.otherDevices.wait`.
+  3. `sync.choice.safety`, then `sync.choice.counts` (notes, cards, reviews, last review; equal rows are secondary).
+  - A row held by one side may be new there or deleted on the other, so no text calls it added. New notes' cards, and card changes that the reviews explain, have no row of their own. When only settings or tags differ, `sync.choice.loses.settings` shows, never `sync.choice.loses.nothing`.
+  - After the choice: the title, three `sync.choice.step.*` lines and one bar; then the end's title, where the replaced collection is, and that other devices ask once when this device's collection was kept. A setup that ends with neither shows `sync.choice.stopped.title`, the failure's sentence and `sync.recovery.tryAgain`.
 - **One direction** (V27.4, V27.6: lost iCloud data, another account with one side empty). The sheet is T12's: `sync.connect.upload.title`, the row's sentence, `sync.connect.upload.message`, this device's counts and `sync.connect.upload.confirm`; or `sync.connect.useICloud.title`, the row's sentence, `sync.connect.useICloud.message`, both sides' counts and `sync.connect.useICloud.confirm`. These keys are shown nowhere else.
 - **One direction, Meguri Sync** (added 2026-11-20; `sync/meguri-provider#MP6.3`'s lines "Changed 2026-11-20", under review there: these forms are shown as that approval allows). The sheet keeps `sync.keepCollection`'s order with one destructive button and Cancel. The keys below take the place of `sync.keep.title`, `sync.keep.message` and the button's key:
 
@@ -1114,7 +1120,7 @@ The same four rules make the main status. The first condition that applies decid
 | round checking media | none | `sync.meguri.round.checkingMedia.title`: Checking media… | |
 | round transferring media | none | `sync.meguri.round.syncingMedia.title`: Syncing media… | |
 | round failed, acceptance unknown | waiting | `sync.meguri.round.acceptanceUnknown` | `sync.recovery.tryAgain`: runs MP6.9's settling step (decided 2026-11-19 (review F4)) |
-| round failed, full sync required | needs you | `sync.needsYou.meguri.chooseCollection`: Choose which collection to keep before syncing continues. | `sync.decision.action`: opens `sync.keepCollection` (MP6.3 row 4) |
+| round failed, full sync required | needs you | title `sync.status.decision.title`: Sync Needs a Decision; `sync.needsYou.meguri.chooseCollection`: This %@ and your Meguri Sync server have changes that can’t be merged. Sync is paused until you choose which collection to keep. (`%@`: Mac, iPhone or iPad) | `sync.choice.compare`: Compare; opens `sync.keepCollection` (MP6.3 row 4). Changed 2026-12-22 (Antoine, design option B) |
 | round failed, network | waiting | `sync.meguri.round.network` | |
 | round failed, server | waiting | `sync.meguri.round.server` | |
 | round failed, cancelled | none | as round with pending work | |

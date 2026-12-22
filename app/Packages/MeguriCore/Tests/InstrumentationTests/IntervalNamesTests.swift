@@ -92,6 +92,7 @@ import Testing
             "DeckPreviewHandle.note", "DeckPreviewHandle.render", "DeckPreviewHandle.close",
             "ProviderConnection.pending_bootstrap_preparation", "ProviderConnection.discard_bootstrap_preview",
             "ProviderConnection.discard_bootstrap_operation", "ProviderConnection.start_bootstrap_recovery",
+            "ProviderSetupDecision.comparison", "ProviderSetupDecision.stop_comparison",
             ] + mediaExports + [
             "normalize_manual_endpoint", "ManualTransferSession.new", "ManualTransferSession.start_setup", "ManualTransferSession.start_login", "ManualTransferSession.start_history", "ManualTransferSession.start_prepare", "ManualTransferSession.start_confirm", "ManualTransferSession.start_recovery_preview", "ManualTransferSession.start_cancel_history", "ManualTransferSession.start_cancel_preview", "ManualTransferSession.start_save_copy", "ManualTransferResult.outcome", "ManualTransferResult.operation_id", "ManualTransferPreview.record", "ManualTransferHistoryEntry.record",
             "start_create_backup", "CreateBackupResult.outcome", "start_restore_backup", "RestoreBackupResult.outcome", "start_run_due_maintenance", "DueMaintenanceResult.outcome", "list_backups", "backup_limits", "set_backup_limits", "update_backup_limit", "maintenance_status",

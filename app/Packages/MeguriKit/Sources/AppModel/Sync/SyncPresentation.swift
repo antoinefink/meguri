@@ -43,6 +43,8 @@ nonisolated public enum SettingsPage: String, Hashable, Codable, CaseIterable, S
     public private(set) var statusPresentationID = UUID()
     fileprivate enum StatusDestination {
         case accountSync(keepCollection: Bool)
+        /// N15.3's comparison, over the screen the status was opened from.
+        case choice
     }
     fileprivate struct StatusEntry {
         let presentationID: UUID
@@ -56,6 +58,8 @@ nonisolated public enum SettingsPage: String, Hashable, Codable, CaseIterable, S
     public var statusHandoffPending: Bool { pendingStatusEntry != nil }
     public func cancelStatusHandoff() { pendingStatusEntry = nil }
     public var settingsRequest: UUID?
+    /// The section `settingsRequest` shows; read once, with it.
+    public var settingsPage = SettingsPage.accountSync
     public var settingsSearch = ""
     public var meguriAffectedFilesPresented = false
     /// A status action asked for N15.3's sheet; the Sync section presents it.
@@ -109,6 +113,7 @@ extension ReviewCollection {
     @discardableResult public func requestSyncNow(source: SyncSource = .command, showStatus: Bool = false) -> Bool {
         guard navigation.sheet == nil, syncNowAvailability() == .available else { return false }
         if sync.providerState?.selection == .meguri, case .account(let key) = sync.meguriStatus.route {
+            if sync.meguriRoutine == .fullSyncRequired { return openMeguriChoice() }
             if key == "sync.meguri.media.showAffected" { syncPresentation.meguriAffectedFilesPresented = true }
             #if os(macOS)
             syncPresentation.settingsRequest = UUID()
@@ -170,6 +175,42 @@ extension ReviewCollection {
         if keepCollection { syncPresentation.keepCollectionRequested = true }
         return true
     }
+    /// N15.3, N23.3: compares the two collections over the current screen and
+    /// opens at once; the core's answer fills it in. Nothing opens when setup
+    /// cannot start, so the sheet is never without work.
+    @discardableResult public func openMeguriChoice() -> Bool {
+        guard navigation.sheet == nil else { return false }
+        #if !os(macOS)
+        // The status sheet or popover leaves first.
+        if syncPresentation.statusPresented { queueMeguriChoiceAfterStatusDismissal(); return true }
+        #endif
+        // The Settings window already asks it.
+        if navigation.meguriChoice?.host == .settings, sync.meguriSetupDecision != nil || sync.meguriBusy {
+            syncPresentation.statusPresented = false
+            return navigation.openAccountSync()
+        }
+        guard sync.meguriSetupDecision != nil || sync.startMeguriSetup(keepingService: true) else { return false }
+        syncPresentation.statusPresented = false
+        navigation.meguriChoice = MeguriCollectionChoice(host: .main)
+        navigation.present(.meguriChoice)
+        return true
+    }
+    /// A sheet cannot open over the status sheet or popover: it opens once that is dismissed.
+    public func queueMeguriChoiceAfterStatusDismissal() { queueSyncStatusDestination(.choice) }
+    /// Closes N15.3's sheet. Work that runs continues behind the status button.
+    public func closeMeguriChoice() {
+        navigation.meguriChoice = nil
+        if navigation.sheet == .meguriChoice { navigation.dismissSheet() }
+    }
+    /// The done page's Show in Backups.
+    public func showBackups() {
+        syncPresentation.settingsPage = .backups
+        syncPresentation.settingsRequest = UUID()
+        #if !os(macOS)
+        navigation.show(.settings)
+        navigation.setPath([.settingsPage(.backups)], for: .settings)
+        #endif
+    }
     private func queueSyncStatusDestination(_ destination: SyncPresentation.StatusDestination) {
         let presentation = syncPresentation
         guard presentation.statusPresented, !presentation.statusHandoffPending,
@@ -188,6 +229,7 @@ extension ReviewCollection {
               request.reviewID == navigation.review?.id, navigation.sheet == nil else { return }
         switch request.destination {
         case .accountSync(let keepCollection): openAccountSyncFromStatus(keepCollection: keepCollection)
+        case .choice: openMeguriChoice()
         }
     }
 }

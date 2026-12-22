@@ -491,14 +491,22 @@ public final class SyncCoordinator {
     private var meguriSetupPreview: MeguriBootstrapPreview?
     /// T19.3: shown in the sheet after changed facts reloaded it.
     public private(set) var meguriSetupNoticeKey: String?
+    /// MP6.3 row 4: what each side alone holds, for display. It decides nothing.
+    public private(set) var meguriSetupComparison: MeguriSetupComparisonState = .unavailable
+    private var meguriSetupComparing: (decision: MeguriSetupDecision, task: Task<Void, Never>)?
+    /// The collection that the setup transfer running now, or the last one, keeps.
+    public private(set) var meguriSetupKeeps: MeguriSetupChoice?
     /// T19.3: what setup did when it asked nothing, until Meguri is next launched.
     public private(set) var meguriSetupDone: MeguriSetupDone?
     private var meguriSetupDonePending: MeguriSetupDone?
-    private var meguriSetupKeepsService = false
+    public private(set) var meguriSetupKeepsService = false
+    /// What the status said when Compare opened the sheet. Cancel puts it back:
+    /// the two collections still need a choice.
+    private var meguriSetupOrigin: (stage: MeguriSetupStage?, failureKey: String?)?
     private var meguriFinishAfterSettle = false
     public private(set) var meguriReceipt: MeguriBootstrapReceipt?
     public private(set) var meguriAccounting: MeguriBootstrapMediaAccounting?
-    private var meguriFullSync: MeguriFullSyncProgress?
+    private(set) var meguriFullSync: MeguriFullSyncProgress?
     public private(set) var meguriProgress: CoreProgress?
     public private(set) var meguriMediaProgress: MeguriBootstrapMediaProgress?
     public private(set) var meguriFailureKey: String?
@@ -604,7 +612,7 @@ public final class SyncCoordinator {
     private var meguriRound: CoreMeguriRoundService? {
         didSet { if meguriRound !== oldValue { meguriLastExchange = nil; meguriRoutinePhase = nil; meguriRoutineFilesLeft = nil } }
     }
-    private var meguriReady = false {
+    private(set) var meguriReady = false {
         didSet { if !meguriReady { meguriLastExchange = nil; meguriRoutinePhase = nil; meguriRoutineFilesLeft = nil } }
     }
     private var meguriWakePending = false
@@ -670,7 +678,7 @@ public final class SyncCoordinator {
         meguriAction = (id, task)
         return true
     }
-    func waitForMeguriAction() async { await meguriAction?.task.value }
+    public func waitForMeguriAction() async { await meguriAction?.task.value }
     var meguriSignInAddressRevision: UInt64 { meguriAddressEditRevision }
     var meguriSignInAttachmentRevision: UInt64 { hostRevision }
     var meguriSignInAvailable: Bool {
@@ -774,6 +782,7 @@ public final class SyncCoordinator {
             let round = try await owner.roundService()
             guard meguriCurrent(owner, expected, revision), meguriBootstrap === facade else { return }
             meguriReady = true; meguriRound = round; meguriStage = nil; meguriOperation = nil; meguriStructureRound = nil
+            meguriSetupOrigin = nil
             if meguriRoutine == nil { meguriRoutine = .unreported }
             // MP7 step 5's state survives a relaunch in the core: it is read with the binding.
             await refreshMeguriStructurePending()
@@ -1157,6 +1166,8 @@ public final class SyncCoordinator {
             current.meguriReceipt = self.meguriReceipt; current.meguriProgressFailure = self.meguriProgressFailure
             current.meguriCollectionCommand = self.meguriCollectionCommand; current.meguriCollectionError = self.meguriCollectionError
             current.meguriFailureKey = self.meguriFailureKey
+            current.meguriSetupKeeps = self.meguriSetupKeeps
+            current.meguriSetupKeepsService = self.meguriSetupKeepsService; current.meguriSetupOrigin = self.meguriSetupOrigin
         }
         do {
             // Reload after Host adoption or validation of the retained
@@ -1180,13 +1191,21 @@ public final class SyncCoordinator {
     /// reads both sides and decides: it transfers with no question only what
     /// MP6.3 rows 1 to 3 allow, and otherwise the keep-collection sheet opens.
     /// `keepingService`: Cancel in that sheet changes nothing (V27.4).
-    public func startMeguriSetup(keepingService: Bool = false) {
+    /// False when setup could not start.
+    @discardableResult public func startMeguriSetup(keepingService: Bool = false) -> Bool {
         guard meguriCanChoose, providerChangeAllowed(), meguriSetupDecision == nil,
-              let facade = meguriBootstrap, let owner = meguriConnectionOwner else { return }
+              let facade = meguriBootstrap, let owner = meguriConnectionOwner else { return false }
         let overtaken = meguriStage == .failed && meguriFailureKey == MeguriSetupSequence.overtakenKey
         meguriSetupKeepsService = MeguriSetupSequence.keepsService(requested: keepingService, stage: meguriStage,
                                                                    failureKey: meguriFailureKey)
-        issueMeguri { id in
+        // Try Again in the sheet keeps what opened it.
+        if !meguriSetupKeepsService { meguriSetupOrigin = nil }
+        else if meguriSetupOrigin == nil || meguriFailureKey == MeguriSetupSequence.fullSyncKey {
+            meguriSetupOrigin = (meguriStage, meguriFailureKey)
+        }
+        // An earlier setup's end is not this one's.
+        meguriSetupKeeps = nil; meguriSetupComparison = .reading
+        return issueMeguri { id in
             // The sentence of the row that opened the sheet is its first line (T19.3).
             self.meguriSetupNoticeKey = overtaken ? MeguriSetupSequence.overtakenKey : nil
             await self.prepareMeguriSetup(id: id, facade: facade, owner: owner, reloads: 1)
@@ -1196,6 +1215,7 @@ public final class SyncCoordinator {
                                     reloads: Int) async {
         let expected = self.generation, revision = self.hostRevision
         self.meguriActiveFacade = facade; self.meguriFailureKey = nil; self.meguriChoiceAllowed = false
+        self.meguriSetupKeeps = nil
         do {
             // A preparation that sent nothing is discarded before a new one.
             if let pending = self.meguriOperation {
@@ -1246,12 +1266,19 @@ public final class SyncCoordinator {
                 // Nothing is replaced before the sheet's answer.
                 self.meguriSetupPreview = preview; self.meguriSetupDecision = decision
                 self.meguriStage = .preview
+                self.beginMeguriComparison(decision)
             case .run(let choice):
                 self.meguriSetupPreview = preview
                 await self.runMeguriSetup(id: id, facade: facade, owner: owner, decision: decision, preview: preview,
                                           choice: choice, reloads: reloads)
             }
-        } catch { self.meguriFullSync?.note(error: error); self.meguriLastError = error; self.meguriStage = .failed }
+        } catch {
+            self.meguriFullSync?.note(error: error); self.meguriLastError = error; self.meguriStage = .failed
+            // Cancel or a failure before a result: the core says whether setup can run again.
+            guard self.meguriCurrent(owner, expected, revision) else { return }
+            try? await self.readMeguriReadiness(facade, owner: owner, expected: expected, revision: revision)
+            if self.meguriChoiceAllowed { self.meguriStage = .failed }
+        }
     }
     /// A prepared setup that no decision followed. It sent nothing: it is
     /// discarded, and after a discard that did not happen the core says
@@ -1267,6 +1294,33 @@ public final class SyncCoordinator {
         if discarded { meguriChoiceAllowed = true; return }
         try? await readMeguriReadiness(facade, owner: owner, expected: expected, revision: revision)
         if meguriChoiceAllowed { meguriStage = .failed }
+    }
+    /// Only two collections can be compared. After a comparison that fails the
+    /// sheet still asks, from the counts alone (N15.3).
+    private func beginMeguriComparison(_ decision: MeguriSetupDecision) {
+        guard decision.facts.row == .ask else { meguriSetupComparison = .unavailable; return }
+        meguriSetupComparison = .reading
+        let task = Task {
+            let value = try? await decision.comparison()
+            // A decision that was answered, cancelled or replaced shows nothing late.
+            guard self.meguriSetupComparing?.decision === decision else { return }
+            self.meguriSetupComparison = value.map { .ready($0) } ?? .unavailable
+        }
+        meguriSetupComparing = (decision, task)
+    }
+    /// A replacement, a suspension and a close all wait for the core's readers,
+    /// so the comparison's reader ends first.
+    private func endMeguriComparison() async {
+        guard let (decision, task) = meguriSetupComparing else { return }
+        await decision.stopComparison()
+        await task.value
+        if meguriSetupComparing?.decision === decision { meguriSetupComparing = nil }
+    }
+    /// The collection a transfer keeps; nil when the row cannot run that choice.
+    static func meguriSetupKeeps(_ row: MeguriSetupRow, _ choice: MeguriSetupChoice) -> MeguriSetupChoice? {
+        guard meguriSetupConfirmsPreview(row, choice) != nil else { return nil }
+        guard choice == .noQuestion else { return choice }
+        return row == .uploadToEmptyServer ? .keepDevice : .keepServer
     }
     enum MeguriSetupStep: Equatable { case ask, run(MeguriSetupChoice) }
     /// Only rows 1 to 3 run without the sheet (MP6.3).
@@ -1332,7 +1386,11 @@ public final class SyncCoordinator {
     private func runMeguriSetup(id: UUID, facade: MeguriProviderBootstrapService, owner: MeguriProviderConnectionOwner,
                                 decision: MeguriSetupDecision, preview: MeguriBootstrapPreview,
                                 choice: MeguriSetupChoice, reloads: Int) async {
-        guard Self.meguriSetupConfirmsPreview(decision.facts.row, choice) != nil else { return }
+        guard let keeps = Self.meguriSetupKeeps(decision.facts.row, choice) else { return }
+        meguriSetupKeeps = keeps
+        // Cancel reaches this attempt from its first moment.
+        meguriActiveFacade = facade
+        await endMeguriComparison()
         let expected = generation, revision = hostRevision
         meguriSetupDonePending = choice == .noQuestion ? Self.meguriSetupDone(decision.facts.row) : nil
         // This attempt's own answer: an earlier attempt's refusal reloads nothing.
@@ -1372,6 +1430,8 @@ public final class SyncCoordinator {
     /// Returns whether the caller must also leave the service Off (MP6.3).
     public func cancelMeguriSetup() async -> Bool {
         let leavesOff = !meguriSetupKeepsService
+        defer { restoreMeguriSetupOrigin() }
+        await endMeguriComparison()
         guard let preview = meguriSetupPreview, let facade = meguriBootstrap else {
             meguriSetupDecision = nil; meguriSetupPreview = nil
             // A transfer that already took the preview is not undone by leaving the service Off.
@@ -1406,6 +1466,11 @@ public final class SyncCoordinator {
         if meguriSetupPreview === preview { meguriSetupPreview = nil; meguriSetupDecision = nil }
         // A download whose discard failed is not abandoned by removing the sign-in.
         return MeguriSetupSequence.cancelLeavesOff(keepsService: !leavesOff, discarded: discarded)
+    }
+    private func restoreMeguriSetupOrigin() {
+        guard meguriSetupKeepsService, meguriSetupDecision == nil, meguriCanChoose, let origin = meguriSetupOrigin else { return }
+        meguriStage = origin.stage; meguriFailureKey = origin.failureKey
+        meguriSetupOrigin = nil
     }
     /// MP6.9 for a setup upload: one read of the server's facts. It starts no upload.
     public var meguriCanSettle: Bool {
@@ -2018,6 +2083,7 @@ public final class SyncCoordinator {
         cancelMeguriEditorDecision(action?.id)
         wake?.task.cancel()
         await facade?.stop(.system)
+        await endMeguriComparison()
         if meguriAuthenticating { await meguriConnectionOwner?.cancelAndDrain() }
         // MP7: a structure job (a save, or an Upload… on the connection's own
         // round service) stops where MP7 allows; a stopped upload stays pending.
@@ -2028,6 +2094,8 @@ public final class SyncCoordinator {
         if let structureRound = meguriStructureRound, structureRound !== round { await structureRound.cancelAndDrain() }
         await wake?.task.value
         await action?.task.value
+        // A preparation that was ending could still have asked its question.
+        await endMeguriComparison()
         await meguriCancellation?.value
         await meguriAddressDrain?.value
     }
@@ -2712,8 +2780,10 @@ public final class SyncCoordinator {
                 // actions may await replacement and must never be joined here.
                 if meguriStructureRun != nil, let action = meguriAction?.task {
                     meguriStructureReplacementWillJoin?()
+                    await endMeguriComparison()
                     await action.value
                 }
+                await endMeguriComparison()
                 await meguriConnectionOwner?.cancelAndDrain()
                 await originalWake?.task.value
                 meguriReady = false; meguriBootstrap = nil; meguriRound = nil; meguriStructureRound = nil; meguriOperation = nil

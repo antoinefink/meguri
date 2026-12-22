@@ -737,17 +737,6 @@
         }
       }
     },
-    "sync.decision.action.label": {
-      "comment": "Approved sync/status-strings copy; displayed only for the corresponding typed backend fact.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose where to keep this collection"
-          }
-        }
-      }
-    },
     "sync.decision.keepLocal": {
       "comment": "Approved sync/status-strings copy; displayed only for the corresponding typed backend fact.",
       "localizations": {
@@ -2990,61 +2979,6 @@
         }
       }
     },
-    "sync.keep.message": {
-      "comment": "Approved sync/status-strings T19; shown only for the corresponding local or typed Core fact.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Meguri doesn’t merge two collections. The one you don’t keep is replaced."
-          }
-        }
-      }
-    },
-    "sync.keep.device": {
-      "comment": "Approved sync/status-strings T19; shown only for the corresponding local or typed Core fact.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep This Device’s Collection"
-          }
-        }
-      }
-    },
-    "sync.keep.device.effect.meguri": {
-      "comment": "Approved sync/status-strings T19; shown only for the corresponding local or typed Core fact.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The collection on your Meguri Sync server is replaced. Meguri first saves a copy of it on this device."
-          }
-        }
-      }
-    },
-    "sync.keep.service.meguri": {
-      "comment": "Approved sync/status-strings T19; shown only for the corresponding local or typed Core fact.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep the Meguri Sync Collection"
-          }
-        }
-      }
-    },
-    "sync.keep.service.effect": {
-      "comment": "Approved sync/status-strings T19; shown only for the corresponding local or typed Core fact.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This device’s collection is replaced. Meguri backs it up on this device first; media files are not in the backup."
-          }
-        }
-      }
-    },
     "sync.keep.uploadOnly.title": {
       "comment": "Proposed for sync/status-strings T19.3 by the round 2 setup fix (2026-11-19), not yet approved; shown only for the corresponding typed Core fact.",
       "localizations": {
@@ -3332,12 +3266,12 @@
       }
     },
     "sync.needsYou.meguri.chooseCollection": {
-      "comment": "Approved sync/status-strings T19; shown only for the corresponding local or typed Core fact.",
+      "comment": "T19.5: the status row's sentence. %@ is this kind of device.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose which collection to keep before syncing continues."
+            "value": "This %@ and your Meguri Sync server have changes that can’t be merged. Sync is paused until you choose which collection to keep."
           }
         }
       }
@@ -4113,6 +4047,851 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "sync.choice.device.mac": {
+      "comment": "The kind of device, inside a sentence.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac"
+          }
+        }
+      }
+    },
+    "sync.choice.device.iphone": {
+      "comment": "The kind of device, inside a sentence.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone"
+          }
+        }
+      }
+    },
+    "sync.choice.device.ipad": {
+      "comment": "The kind of device, inside a sentence.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPad"
+          }
+        }
+      }
+    },
+    "sync.status.decision.title": {
+      "comment": "T20: status title while the two collections need a choice.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync Needs a Decision"
+          }
+        }
+      }
+    },
+    "sync.choice.compare": {
+      "comment": "T19.5: opens the comparison. It changes nothing.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compare"
+          }
+        }
+      }
+    },
+    "sync.choice.compare.label": {
+      "comment": "Accessibility label of Compare.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compare the two collections"
+          }
+        }
+      }
+    },
+    "sync.choice.reading": {
+      "comment": "N15.3 comparison sheet. %@ is this kind of device: Mac, iPhone or iPad.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comparing this %@ with your Meguri Sync server. Nothing changes yet."
+          }
+        }
+      }
+    },
+    "sync.choice.thisDevice": {
+      "comment": "N15.3 comparison sheet. %@ is this kind of device: Mac, iPhone or iPad.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %@"
+          }
+        }
+      }
+    },
+    "sync.choice.keep.device": {
+      "comment": "N15.3 comparison sheet. %@ is this kind of device: Mac, iPhone or iPad.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep This %@’s Collection"
+          }
+        }
+      }
+    },
+    "sync.choice.only.device": {
+      "comment": "N15.3 comparison sheet. %@ is this kind of device: Mac, iPhone or iPad.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only on this %@"
+          }
+        }
+      }
+    },
+    "sync.choice.only.none.server": {
+      "comment": "N15.3 comparison sheet. %@ is this kind of device: Mac, iPhone or iPad.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing that isn’t also on this %@"
+          }
+        }
+      }
+    },
+    "sync.choice.replaces.device": {
+      "comment": "N15.3 comparison sheet. %@ is this kind of device: Mac, iPhone or iPad.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %@’s collection is replaced."
+          }
+        }
+      }
+    },
+    "sync.choice.changed.device": {
+      "comment": "N15.3 comparison sheet. %@ is this kind of device: Mac, iPhone or iPad.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %@’s collection changed. This is the new comparison."
+          }
+        }
+      }
+    },
+    "sync.choice.summary.deviceAhead": {
+      "comment": "N15.3 comparison sheet. %@ is this kind of device: Mac, iPhone or iPad.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %@ has everything the server has, and more."
+          }
+        }
+      }
+    },
+    "sync.choice.summary.serverAhead": {
+      "comment": "N15.3 comparison sheet. %@ is this kind of device: Mac, iPhone or iPad.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server has everything this %@ has, and more."
+          }
+        }
+      }
+    },
+    "sync.choice.keeping.device": {
+      "comment": "N15.3 comparison sheet. %@ is this kind of device: Mac, iPhone or iPad.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keeping This %@’s Collection"
+          }
+        }
+      }
+    },
+    "sync.choice.done.device": {
+      "comment": "N15.3 comparison sheet. %@ is this kind of device: Mac, iPhone or iPad.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %@’s Collection Is on the Server"
+          }
+        }
+      }
+    },
+    "sync.choice.done.server": {
+      "comment": "N15.3 comparison sheet. %@ is this kind of device: Mac, iPhone or iPad.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %@ Has the Server’s Collection"
+          }
+        }
+      }
+    },
+    "sync.choice.done.backup.device": {
+      "comment": "N15.3 comparison sheet. %@ is this kind of device: Mac, iPhone or iPad.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %@’s earlier collection is in Backups if you need it."
+          }
+        }
+      }
+    },
+    "sync.choice.step.send": {
+      "comment": "N15.3 comparison sheet. %@ is this kind of device: Mac, iPhone or iPad.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending this %@’s collection"
+          }
+        }
+      }
+    },
+    "sync.choice.step.backUp": {
+      "comment": "N15.3 comparison sheet. %@ is this kind of device: Mac, iPhone or iPad.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backing up this %@’s collection"
+          }
+        }
+      }
+    },
+    "sync.choice.step.replace": {
+      "comment": "N15.3 comparison sheet. %@ is this kind of device: Mac, iPhone or iPad.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replacing this %@’s collection"
+          }
+        }
+      }
+    },
+    "sync.choice.keep.server": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep the Server’s Collection"
+          }
+        }
+      }
+    },
+    "sync.choice.only.server": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only on the server"
+          }
+        }
+      }
+    },
+    "sync.choice.only.none.device": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing that isn’t also on the server"
+          }
+        }
+      }
+    },
+    "sync.choice.readingSide": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading…"
+          }
+        }
+      }
+    },
+    "sync.choice.replaces.server": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server’s collection is replaced."
+          }
+        }
+      }
+    },
+    "sync.choice.changed.server": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server’s collection changed. This is the new comparison."
+          }
+        }
+      }
+    },
+    "sync.choice.summary.same": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Both hold the same notes, cards, reviews and settings. Sync only needs to know which copy to continue from."
+          }
+        }
+      }
+    },
+    "sync.choice.summary.settings": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Both hold the same notes, cards and reviews. Only settings or tags differ."
+          }
+        }
+      }
+    },
+    "sync.choice.summary.both": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each has changes the other doesn’t. Meguri can’t merge them, so one collection replaces the other."
+          }
+        }
+      }
+    },
+    "sync.choice.summary.unavailable": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meguri couldn’t list the differences, so compare the counts. Meguri can’t merge the two collections, so one replaces the other."
+          }
+        }
+      }
+    },
+    "sync.choice.loses.nothing": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing is lost."
+          }
+        }
+      }
+    },
+    "sync.choice.loses.settings": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only settings and tags can change."
+          }
+        }
+      }
+    },
+    "sync.choice.otherDevices.wait": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Don’t sync other devices until this finishes, or their changes can be lost."
+          }
+        }
+      }
+    },
+    "sync.choice.safety": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meguri first saves the collection you don’t keep in Backups, without its media files. Media then syncs both ways. On either side, files can be added, replaced or deleted."
+          }
+        }
+      }
+    },
+    "sync.choice.counts": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show All Counts"
+          }
+        }
+      }
+    },
+    "sync.choice.keeping.server": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keeping the Server’s Collection"
+          }
+        }
+      }
+    },
+    "sync.choice.step.saveServer": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving the server’s collection to Backups"
+          }
+        }
+      }
+    },
+    "sync.choice.step.check": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking"
+          }
+        }
+      }
+    },
+    "sync.choice.step.download": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading the server’s collection"
+          }
+        }
+      }
+    },
+    "sync.choice.done.backup.server": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server’s earlier collection is in Backups if you need it."
+          }
+        }
+      }
+    },
+    "sync.choice.done.media": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Media is still syncing; you can study meanwhile."
+          }
+        }
+      }
+    },
+    "sync.choice.done.otherDevices": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your other devices will ask this question once. Choose Keep the Server’s Collection there."
+          }
+        }
+      }
+    },
+    "sync.choice.done.showBackups": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show in Backups"
+          }
+        }
+      }
+    },
+    "sync.choice.done.close": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        }
+      }
+    },
+    "sync.choice.close": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
+          }
+        }
+      }
+    },
+    "sync.choice.stopped.title": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync Didn’t Finish"
+          }
+        }
+      }
+    },
+    "sync.choice.lastChanged": {
+      "comment": "A side's last change; %@ is a date and time in the middle of a sentence.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last changed %@"
+          }
+        }
+      }
+    },
+    "sync.choice.since": {
+      "comment": "Under a number of reviews: the day of the first one.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Since %@"
+          }
+        }
+      }
+    },
+    "sync.choice.deck": {
+      "comment": "A deck's name and its number of notes, in a list: Spanish 4 · German 1.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ %2$lld"
+          }
+        }
+      }
+    },
+    "sync.choice.loses.device": {
+      "comment": "%1$@ is a list such as '412 reviews and 26 notes'; %2$@ is this kind of device.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You lose %1$@ from this %2$@."
+          }
+        }
+      }
+    },
+    "sync.choice.loses.server": {
+      "comment": "%@ is a list such as '412 reviews and 26 notes'.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You lose %@ from the server."
+          }
+        }
+      }
+    },
+    "sync.choice.row.edits": {
+      "comment": "A row of what one side alone holds; also used inside 'You lose … from the server.'",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld edited note"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld edited notes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "sync.choice.row.reviews": {
+      "comment": "A row of what one side alone holds; also used inside 'You lose … from the server.'",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld review"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld reviews"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "sync.choice.row.notes": {
+      "comment": "A row of what one side alone holds; also used inside 'You lose … from the server.'",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld note"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld notes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "sync.choice.row.cards": {
+      "comment": "A row of what one side alone holds; also used inside 'You lose … from the server.'",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld card"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld cards"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "sync.choice.row.cardChanges": {
+      "comment": "A row of what one side alone holds; also used inside 'You lose … from the server.'",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld changed card"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld changed cards"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "sync.choice.row.noteTypes": {
+      "comment": "A row of what one side alone holds; also used inside 'You lose … from the server.'",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld new or changed note type"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld new or changed note types"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "sync.choice.row.decks": {
+      "comment": "A row of what one side alone holds; also used inside 'You lose … from the server.'",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld new or changed deck"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld new or changed decks"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "sync.choice.row.presets": {
+      "comment": "A row of what one side alone holds; also used inside 'You lose … from the server.'",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld new or changed deck preset"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld new or changed deck presets"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "sync.choice.moreDecks": {
+      "comment": "The decks after the first three, in a list of decks.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld more deck"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld more decks"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "sync.choice.afterReview": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish reviewing to compare them."
+          }
+        }
+      }
+    },
+    "sync.choice.counts.none": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None"
+          }
+        }
+      }
+    },
+    "sync.choice.step.state.done": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        }
+      }
+    },
+    "sync.choice.step.state.now": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In progress"
+          }
+        }
+      }
+    },
+    "sync.choice.step.state.later": {
+      "comment": "N15.3 comparison sheet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not started"
           }
         }
       }

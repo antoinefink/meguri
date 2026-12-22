@@ -13,6 +13,7 @@ pub mod checkpoint;
 mod cloud_rekey;
 pub mod collation;
 pub mod collection_package;
+pub mod compare;
 pub mod conn_init;
 pub mod connections;
 #[cfg(feature = "test-hooks")]
