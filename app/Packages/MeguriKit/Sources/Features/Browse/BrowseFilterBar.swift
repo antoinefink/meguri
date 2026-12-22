@@ -54,6 +54,13 @@ enum BrowseFilterMenuText {
 
 #if os(macOS)
 
+private extension VerticalAlignment {
+    nonisolated enum FirstLineCentre: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[VerticalAlignment.center] }
+    }
+    nonisolated static let firstLineCentre = VerticalAlignment(FirstLineCentre.self)
+}
+
 /// The filter bar (N21.2 of 2026-11-24; `search/filter-tokens` T1, T10): the
 /// query's tokens in their order, each a menu button with T10's menu, across
 /// the table's width and on as many lines as they need; then Filter, which
@@ -70,7 +77,7 @@ struct BrowseFilterBar: View {
     var body: some View {
         if !model.query.tokens.isEmpty {
             VStack(spacing: 0) {
-                HStack(alignment: .top, spacing: Spacing.small) {
+                HStack(alignment: .firstLineCentre, spacing: Spacing.small) {
                     FlowLayout(spacing: Spacing.xSmall) {
                         ForEach(Array(model.query.tokens.enumerated()), id: \.offset) { index, token in
                             BrowseFilterChip(model: model, index: index, token: token)
@@ -192,6 +199,12 @@ private struct FlowLayout: Layout {
             subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.midY), anchor: .leading,
                           proposal: ProposedViewSize(frame.size))
         }
+    }
+
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout ()) -> CGFloat? {
+        guard guide == .firstLineCentre, let first = arrange(width: bounds.width, subviews).frames.first else { return nil }
+        return bounds.minY + first.midY
     }
 
     private func arrange(width: CGFloat, _ subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
