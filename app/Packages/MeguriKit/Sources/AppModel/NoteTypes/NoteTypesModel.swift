@@ -108,8 +108,15 @@ public final class NoteTypesModel {
     public var tab: Tab = .fields {
         didSet {
             if tab == .cards, oldValue != .cards, let id = selection, records[id] != nil { refreshIssues(id, immediately: true) }
-            if tab != oldValue { preview.subjectChanged() }
+            if tab != oldValue { commitTypedText(); preview.subjectChanged() }
         }
+    }
+    /// Text still being typed in the tab that leaves is committed, as a click
+    /// elsewhere commits it; a name left as it was just stops being edited.
+    private func commitTypedText() {
+        guard let id = selection else { return }
+        if pendingEdits.isEmpty { renaming = nil; renamingCard = nil }
+        for (key, commit) in pendingEdits { trackCommit(id, "tab.\(key)", commit) }
     }
     /// iPad: the field whose options show in a popover.
     public var optionsField: Int?
@@ -196,6 +203,7 @@ public final class NoteTypesModel {
     private var summaries: [Int64: (revision: UInt64, summary: NotetypeDraftSummary)] = [:]
     private var references: [Int64: (texts: [String], references: [[String]], cards: [Int])] = [:]
     private var listToken: UInt64 = 0
+    @ObservationIgnored private var listTask: Task<Void, Never>?
     @ObservationIgnored private var summaryTasks: [Int64: Task<Void, Never>] = [:]
     @ObservationIgnored private var detailTasks: [Int64: Task<Void, Never>] = [:]
     /// Records read ahead (`warm`) that are still in flight.
@@ -279,6 +287,7 @@ public final class NoteTypesModel {
     @ObservationIgnored private var saveRunning = false
     /// The newest read per note type after a change to it.
     @ObservationIgnored private var followTokens: [Int64: UInt64] = [:]
+    @ObservationIgnored private var followTasks: [Int64: Task<Void, Never>] = [:]
     /// Commits a view started (a rename still being checked after focus
     /// left), awaited by Save whatever field has the focus now.
     @ObservationIgnored private var inflightCommits: [TrackedCommitKey: Task<Bool, Never>] = [:]
@@ -313,13 +322,13 @@ public final class NoteTypesModel {
         reloadList()
     }
 
-    @discardableResult public func reloadList() -> Task<Void, Never>? {
+    public func reloadList() {
         listToken &+= 1
         let token = listToken
         // No collection: nothing to read and nothing failed.
-        guard hasCollection() else { items = []; selection = nil; phase = .noCollection; return nil }
+        guard hasCollection() else { items = []; selection = nil; phase = .noCollection; return }
         if items.isEmpty { phase = .loading }
-        return Task {
+        listTask = Task {
             do {
                 let names = try await backend.list()
                 guard token == listToken else { return }
@@ -1343,7 +1352,10 @@ public final class NoteTypesModel {
         }
         guard self.epoch == epoch else { return false }
         if records[id] != nil, rereading[id] == nil {
-            await follow(id)
+            // The rename's own event can start a newer read: the last one counts.
+            recheck(id)
+            var token: UInt64?
+            while token != followTokens[id] { token = followTokens[id]; await followTasks[id]?.value }
         } else {
             // A first read still in flight may hold the old version: it is read again.
             detailTasks[id]?.cancel()
@@ -1355,7 +1367,9 @@ public final class NoteTypesModel {
         guard self.epoch == epoch else { return false }
         // Read again: another name can take another place, and one another
         // note type has gets a "+" (N4 step 7).
-        await reloadList()?.value
+        reloadList()
+        var token: UInt64?
+        while token != listToken { token = listToken; await listTask?.value }
         guard self.epoch == epoch else { return false }
         typeRenamed &+= 1
         return true
@@ -1683,15 +1697,15 @@ public final class NoteTypesModel {
     }
 
     private func recheck(_ id: Int64) {
-        Task { await follow(id) }
+        let token = followTokens[id, default: 0] &+ 1
+        followTokens[id] = token
+        followTasks[id] = Task { await follow(id, token) }
     }
 
     /// Reads a loaded note type again after a change to it. The newest read
     /// alone counts: an older one could put back the version from before a rename.
-    private func follow(_ id: Int64) async {
+    private func follow(_ id: Int64, _ token: UInt64) async {
         let epoch = epoch
-        followTokens[id, default: 0] &+= 1
-        let token = followTokens[id]
         let read = try? await backend.read(id)
         guard self.epoch == epoch, followTokens[id] == token else { return }
         guard let record = read else { readCounts(id); return }

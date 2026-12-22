@@ -97,6 +97,23 @@ import Testing
         #expect(hosted.window.firstResponder is NSTableView)
     }
 
+    @Test func aFieldNameBeingTypedIsKeptOnTheWayToCards() async throws {
+        let hosted = HostedNoteTypes()
+        defer { hosted.close() }
+        try await hosted.open()
+        let row = try #require(hosted.model.draft(3)?.rows[1].id)
+        hosted.model.renaming = row
+        try await hosted.settle()
+        let editor = try #require(hosted.window.firstResponder as? NSTextView)
+        editor.insertText("Kana", replacementRange: editor.selectedRange())
+        try await hosted.settle()
+        #expect(hosted.model.renaming == row && hosted.model.draft(3)?.rows[1].name == "Reading")
+        hosted.model.tab = .cards
+        try await hosted.settle()
+        #expect(hosted.model.draft(3)?.rows[1].name == "Kana")
+        #expect(hosted.model.renaming == nil)
+    }
+
     @Test(arguments: [NoteTypesModel.Tab.fields, .cards]) func aRenameInsideATabTakesTheKeys(tab: NoteTypesModel.Tab) async throws {
         let hosted = HostedNoteTypes()
         defer { hosted.close() }

@@ -115,6 +115,25 @@ import Testing
         #expect(backend.saved.first?.name == "Words" && backend.saved.first?.base == [1, 2, 3, 1])
     }
 
+    /// The rename's event comes while its own read runs, and starts a slower one: Save waits for that one.
+    @Test func saveWaitsForTheNewestReadOfTheRenamedVersion() async {
+        let (model, backend) = await open()
+        model.setText(7, card: 0, part: .front, "{{Back}}")
+        backend.renamed = { [weak model, weak backend] in
+            backend?.afterRead = {
+                backend?.readWait = .milliseconds(100)
+                model?.changesCommitted(.notetypes([7]))
+                await Task.yield()
+            }
+        }
+        model.startRenamingType(7)
+        model.typedTypeName = "Words"
+        model.save()
+        await model.settle()
+        #expect(backend.saved.map(\.name) == ["Words"] && backend.saved.first?.base == [1, 2, 3, 1])
+        #expect(!model.changedElsewhere.contains(7) && model.failure == nil)
+    }
+
     @Test func deleteSavesTheTypedNameFirst() async {
         let (model, backend) = await open()
         model.startRenamingType(7)

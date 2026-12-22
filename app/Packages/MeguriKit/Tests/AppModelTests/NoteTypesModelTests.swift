@@ -32,8 +32,11 @@ import Testing
         reads.append(id)
         if let readWait { try? await Task.sleep(for: readWait) }
         guard let record = records[id] else { throw BridgeError.notFound(table: .notetypes, key: "\(id)") }
+        if let hook = afterRead { afterRead = nil; await hook() }
         return record
     }
+    /// Runs once, before the next record read answers.
+    var afterRead: (@MainActor () async -> Void)?
     /// Each type count read waits this long first.
     var countsWait: Duration?
     var removalCounts = NotetypeRemovalCounts(notes: 20, cards: 31)

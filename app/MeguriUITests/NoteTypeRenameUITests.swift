@@ -112,6 +112,7 @@ final class NoteTypeRenameUITests: XCTestCase {
         capture(app, "touch-note-type-renamed")
 
         openRename(app, row)
+        XCTAssertTrue(alert.waitForExistence(timeout: 10))
         clear(field)
         field.typeText("Dropped")
         alert.buttons["Cancel"].tap()
@@ -124,7 +125,7 @@ final class NoteTypeRenameUITests: XCTestCase {
     func testARefusedRenameSaysSo() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = MeguriLaunch(route: "notetypes/list/typical", locale: "en_US").arguments
+        app.launchArguments = MeguriLaunch(locale: "en_US", route: "notetypes/list/typical").arguments
         addTeardownBlock { @MainActor in app.terminate() }
         app.launch()
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'noteTypes.list.row.'")).firstMatch
