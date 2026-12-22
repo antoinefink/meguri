@@ -76,6 +76,23 @@ pub(crate) fn raw_page(conn: &Connection, table: Table, after: Option<&RowKey>) 
 fn page_with_byte_limit(
     conn: &Connection, prefix: &str, table: Table, after: Option<&RowKey>, pending: bool, byte_limit: Option<usize>,
 ) -> Result<Vec<RowImage>, StorageError> {
+    let (sql, params) = page_query(prefix, table, after, pending)?;
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let mut cursor = stmt.query(params_from_iter(params))?;
+    let mut out = Vec::new();
+    let mut bytes = 0usize;
+    while let Some(row) = cursor.next()? {
+        let size = if byte_limit.is_some() { borrowed_row_size(row, table)? } else { 0 };
+        // Copy a first row even when oversized; later rows wait for the next keyset page.
+        if !out.is_empty() && byte_limit.is_some_and(|limit| bytes.saturating_add(size) > limit) { break; }
+        out.push(rows::row_image(row, table)?);
+        bytes = bytes.saturating_add(size);
+    }
+    Ok(out)
+}
+fn page_query(
+    prefix: &str, table: Table, after: Option<&RowKey>, pending: bool,
+) -> Result<(String, Vec<Cell>), StorageError> {
     let mut predicates = Vec::new();
     let mut params = Vec::new();
     if let Some(key) = after {
@@ -101,18 +118,23 @@ fn page_with_byte_limit(
         table.name(),
         keys(table)
     );
-    let mut stmt = conn.prepare_cached(&sql)?;
-    let mut cursor = stmt.query(params_from_iter(params))?;
-    let mut out = Vec::new();
-    let mut bytes = 0usize;
-    while let Some(row) = cursor.next()? {
-        let size = if byte_limit.is_some() { borrowed_row_size(row, table)? } else { 0 };
-        // Copy a first row even when oversized; later rows wait for the next keyset page.
-        if !out.is_empty() && byte_limit.is_some_and(|limit| bytes.saturating_add(size) > limit) { break; }
-        out.push(rows::row_image(row, table)?);
-        bytes = bytes.saturating_add(size);
-    }
-    Ok(out)
+    Ok((sql, params))
+}
+
+fn pending_unsent_query(table: Table) -> String {
+    // The sent key columns are untyped. Unary + drops the view column's affinity
+    // (not its collation), so the sent primary key can serve this lookup.
+    let join = table.columns()[..table.key_len()]
+        .iter()
+        .map(|c| format!("+v.\"{c}\"=s.\"{c}\""))
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    format!(
+        "SELECT EXISTS(SELECT 1 FROM {} v WHERE v.\"{}\"=-1 AND NOT EXISTS(SELECT 1 FROM sent_{} s WHERE {join}))",
+        table.name(),
+        table.columns()[table.usn_column().unwrap()],
+        table.name()
+    )
 }
 pub(crate) fn borrowed_row_size(row: &rusqlite::Row<'_>, table: Table) -> rusqlite::Result<usize> {
     let mut size = table.columns().len() * std::mem::size_of::<rows::Cell>();
@@ -158,6 +180,19 @@ fn save(conn: &Connection, prefix: &str, table: Table, image: &[Cell]) -> Result
     Ok(())
 }
 
+fn copy_page_rows(conn: &Connection, table: Table, images: &[RowImage]) -> Result<(), StorageError> {
+    if let Some(first) = images.first() {
+        // Preserve width validation before SQL preparation and received-order errors.
+        check_width(table, first)?;
+        let mut stmt = conn.prepare_cached(&save_sql("", table))?;
+        for image in images {
+            check_width(table, image)?;
+            stmt.execute(params_from_iter(image))?;
+        }
+    }
+    Ok(())
+}
+
 /// One received note's preparation result; no payload or error text is retained.
 #[derive(Clone, Copy, Debug)]
 pub struct NoteValidation {
@@ -168,11 +203,9 @@ pub struct NoteValidation {
 }
 
 fn received_max(conn: &Connection, prefix: &str, table: Table, id: i64) -> Result<EpochSecs, StorageError> {
-    Ok(EpochSecs(conn.query_row(
-        &format!("SELECT max_mod FROM {prefix}incoming_merge WHERE kind=?1 AND id=?2"),
-        (table.name(), id),
-        |r| r.get(0),
-    )?))
+    Ok(EpochSecs(conn
+        .prepare_cached(&format!("SELECT max_mod FROM {prefix}incoming_merge WHERE kind=?1 AND id=?2"))?
+        .query_row((table.name(), id), |r| r.get(0))?))
 }
 
 fn validation_page(
@@ -211,6 +244,31 @@ fn validation_page(
 pub struct NormalStage {
     conn: Connection,
     path: PathBuf,
+}
+
+/// One snapshot-copy transaction; dropping without committing rolls back all pages.
+pub struct CopyBatch<'a> {
+    tx: Transaction<'a>,
+    failed: bool,
+}
+impl CopyBatch<'_> {
+    pub fn copy_page(&mut self, table: Table, images: &[RowImage]) -> Result<(), StorageError> {
+        // No savepoint: a failed page may be half written, so the batch can only be dropped.
+        let copied = if images.len() > PAGE {
+            Err(bad("snapshot page size"))
+        } else {
+            copy_page_rows(&self.tx, table, images)
+        };
+        self.failed |= copied.is_err();
+        copied
+    }
+    pub fn commit(self) -> Result<(), StorageError> {
+        if self.failed {
+            return Err(bad("snapshot copy failed"));
+        }
+        self.tx.commit()?;
+        Ok(())
+    }
 }
 
 /// Synchronous sent-image batch on the scratch database only. The first store
@@ -258,6 +316,11 @@ impl NormalStage {
             "PRAGMA journal_mode=DELETE; PRAGMA synchronous=OFF; PRAGMA temp_store=FILE; PRAGMA cache_size=-8192;",
         )?;
         stage.conn.execute_batch(include_str!("schema/ddl18.sql"))?;
+        // Stage reads go by primary key, pending usn and unique name.
+        stage.conn.execute_batch(
+            "DROP INDEX ix_cards_nid; DROP INDEX ix_cards_sched; DROP INDEX ix_revlog_cid;
+             DROP INDEX ix_notes_csum; DROP INDEX idx_notes_mid; DROP INDEX idx_cards_odid;",
+        )?;
         for prefix in ["incoming_", "sent_"] {
             for table in Table::ALL {
                 let names = table
@@ -292,18 +355,15 @@ impl NormalStage {
             return Err(bad("snapshot page size"));
         }
         let tx = self.conn.unchecked_transaction()?;
-        if let Some(first) = images.first() {
-            // Preserve width validation before SQL preparation, including for
-            // the first row. Later failures roll back the entire page.
-            check_width(table, first)?;
-            let mut stmt = tx.prepare_cached(&save_sql("", table))?;
-            for image in images {
-                check_width(table, image)?;
-                stmt.execute(params_from_iter(image))?;
-            }
-        }
+        copy_page_rows(&tx, table, images)?;
         tx.commit()?;
         Ok(())
+    }
+    pub fn copy_batch(&self) -> Result<CopyBatch<'_>, StorageError> {
+        Ok(CopyBatch {
+            tx: self.conn.unchecked_transaction()?,
+            failed: false,
+        })
     }
     pub fn pending_graves(
         &self,
@@ -370,8 +430,9 @@ impl NormalStage {
         let RowKey::Id(id) = key else {
             return Err(bad("incoming summary key"));
         };
-        self.conn.execute(
+        self.conn.prepare_cached(
             "INSERT INTO incoming_merge(kind,id,max_mod) VALUES (?1,?2,?3) ON CONFLICT(kind,id) DO UPDATE SET max_mod=max(max_mod,excluded.max_mod)",
+        )?.execute(
             (table.name(), id, incoming_mod),
         )?;
         if prior
@@ -392,8 +453,9 @@ impl NormalStage {
             Some(SyncNoteFault::MissingNotetype { .. }) => 1,
             Some(SyncNoteFault::FieldsMismatch { .. }) => 2,
         };
-        self.conn.execute(
+        self.conn.prepare_cached(
             "INSERT INTO note_validation(ordinal,nid,mod,usn,fault,ntid) SELECT coalesce(max(ordinal),0)+1,?1,?2,?3,?4,?5 FROM note_validation",
+        )?.execute(
             (note.id.0, note.mtime.0, note.usn.0, code, note.notetype_id.0),
         )?;
         Ok(())
@@ -464,17 +526,7 @@ impl NormalStage {
             if table == Table::Config {
                 continue;
             }
-            let join = table.columns()[..table.key_len()]
-                .iter()
-                .map(|c| format!("v.\"{c}\"=s.\"{c}\""))
-                .collect::<Vec<_>>()
-                .join(" AND ");
-            let sql = format!(
-                "SELECT EXISTS(SELECT 1 FROM {} v WHERE v.\"{}\"=-1 AND NOT EXISTS(SELECT 1 FROM sent_{} s WHERE {join}))",
-                table.name(),
-                table.columns()[table.usn_column().unwrap()],
-                table.name()
-            );
+            let sql = pending_unsent_query(table);
             if self.conn.query_row(&sql, [], |r| r.get::<_, bool>(0))? {
                 return Ok(true);
             }
@@ -492,6 +544,7 @@ impl Drop for NormalStage {
         }
     }
 }
+
 impl WriteScope<'_> {
     /// Attached only within the sync op; scope completion/rollback detaches it.
     pub fn attach_normal_stage(&mut self, path: &Path) -> Result<(), StorageError> {
@@ -567,5 +620,72 @@ impl WriteScope<'_> {
             }
         }
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    fn indexes(conn: &Connection) -> BTreeSet<String> {
+        conn.prepare("SELECT name FROM sqlite_master WHERE type='index'")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn stage_retains_exactly_the_needed_schema_indexes() {
+        let ddl = Connection::open_in_memory().unwrap();
+        crate::conn_init::probe(&ddl).unwrap();
+        ddl.execute_batch(include_str!("schema/ddl18.sql")).unwrap();
+        let mut expected = indexes(&ddl);
+        for name in ["ix_cards_nid", "ix_cards_sched", "ix_revlog_cid", "ix_notes_csum", "idx_notes_mid", "idx_cards_odid"] {
+            assert!(expected.remove(name));
+        }
+        // This pre-existing index belongs to the stage's own validation table.
+        expected.insert("note_validation_key".into());
+        let dir = tempfile::tempdir().unwrap();
+        let stage = NormalStage::create(&dir.path().join("collection.anki2")).unwrap();
+        assert_eq!(indexes(&stage.conn), expected);
+    }
+
+    fn plan(conn: &Connection, sql: &str, params: Vec<Cell>) -> Vec<String> {
+        conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .query_map(params_from_iter(params), |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn pending_pages_and_unsent_checks_use_retained_usn_indexes() {
+        let dir = tempfile::tempdir().unwrap();
+        let stage = NormalStage::create(&dir.path().join("collection.anki2")).unwrap();
+        for (table, index) in [
+            (Table::Cards, "ix_cards_usn"),
+            (Table::Notes, "ix_notes_usn"),
+            (Table::Revlog, "ix_revlog_usn"),
+            (Table::Graves, "idx_graves_pending"),
+            (Table::Notetypes, "idx_notetypes_usn"),
+        ] {
+            let key = if table.key_len() == 2 { RowKey::Pair(0, 0) } else { RowKey::Id(0) };
+            for after in [None, Some(&key)] {
+                let (sql, params) = page_query("", table, after, true).unwrap();
+                let details = plan(&stage.conn, &sql, params);
+                assert!(details.iter().any(|line| line.contains(index)), "{sql}: {details:?}");
+            }
+            let sql = pending_unsent_query(table);
+            let details = plan(&stage.conn, &sql, Vec::new());
+            assert!(details.iter().any(|line| line.contains(index)), "{sql}: {details:?}");
+            assert!(
+                details.iter().any(|line| line.starts_with("SEARCH s USING PRIMARY KEY")),
+                "{sql}: {details:?}"
+            );
+        }
     }
 }

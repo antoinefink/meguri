@@ -16,7 +16,7 @@ import Testing
         #expect(BrowseStrings.value(value, flagNames: [], locale: Locale(identifier: "en_US"), dates: [value: date]) == "Nov 14, 2026")
         #expect(BrowseStrings.value(value, flagNames: [], locale: english) == "2")
         let token = FilterToken.value([value], negated: false)
-        #expect(BrowseStrings.accessibility(token, flagNames: [], locale: english, dates: [value: date]).contains(shown))
+        #expect(BrowseStrings.accessibility(token, flagNames: [], locale: english, dates: [value: date]).contains("Nov 14, 2026"))
     }
 
     @Test func theSidebarsSectionsAndValuesReadAsTheSpecSays() {

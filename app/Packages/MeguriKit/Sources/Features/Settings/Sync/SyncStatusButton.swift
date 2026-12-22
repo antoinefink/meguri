@@ -96,6 +96,8 @@ public struct SyncStatusButton: View {
             }
             .frame(width: ContentWidth.primaryAction)
             .frame(idealHeight: popoverHeight)
+            // A popover has no dismissal callback; its content leaves at the same moment.
+            .onDisappear { [id = collection.syncPresentation.statusPresentationID] in collection.compactSyncStatusDidDismiss(id) }
             .presentationCompactAdaptation(.sheet)
             .presentationDetents(Self.fittedDetents(popoverHeight))
             #else
@@ -235,9 +237,17 @@ public struct SyncStatusButton: View {
         height.map { [.height($0)] } ?? [.medium]
     }
     private var panel: some View {
-        SyncStatusPanel(collection: collection, showSettings: { showSettings(keepCollection: $0) })
+        SyncStatusPanel(collection: collection, showSettings: { showSettings(keepCollection: $0) }, compare: compare)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("sync.status.popover")
+    }
+    /// N23.3: the comparison opens over this screen, once the panel is gone.
+    private func compare() {
+        #if os(macOS)
+        collection.openMeguriChoice()
+        #else
+        collection.queueMeguriChoiceAfterStatusDismissal()
+        #endif
     }
     /// `keepCollection`: Choose… or Try Again for Meguri Sync. The Sync section
     /// presents N15.3's sheet, so the action opens it there.
@@ -281,7 +291,7 @@ public struct SyncPanelMeasure: View {
     @ViewBuilder private func measure(_ kind: SheetMetrics.Kind) -> some View {
         if let width = SheetMetrics.contentWidth(kind) {
             let presentation = collection.syncPresentation
-            SyncStatusPanel(collection: collection, showSettings: { _ in })
+            SyncStatusPanel(collection: collection, showSettings: { _ in }, compare: {})
                 .padding()
                 .frame(width: width)
                 .fixedSize(horizontal: false, vertical: true)

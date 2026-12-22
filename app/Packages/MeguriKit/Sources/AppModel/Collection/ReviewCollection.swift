@@ -1954,7 +1954,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             navigation.collectionReplaced(keepingEntrySheet: opening)
             browseCollectionReplaced()
             if !opening {
-                if navigation.sheet != .backupRestore { navigation.dismissSheet() }
+                if navigation.sheet != .backupRestore, navigation.sheet != .meguriChoice { navigation.dismissSheet() }
                 entryOwner?.destinationChanged()
                 collectionActivationCompletion = Task { [weak self] in
                     guard let self else { return }

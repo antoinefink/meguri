@@ -144,8 +144,22 @@ pub fn snapshot(source: &Connection, destination: &Path) -> Result<()> {
     let page_size: i64 = source.pragma_query_value(None, "page_size", |r| r.get(0))?;
     target.pragma_update(None, "page_size", page_size)?;
     let mut target = configure(target, true)?;
+    #[cfg(all(test,feature="test-hooks"))]
+    crate::accounts::phase("snapshot_before_backup")?;
     let backup = rusqlite::backup::Backup::new(source, &mut target)?;
-    backup.run_to_completion(128, Duration::from_millis(5), None)?;
+    loop {
+        use rusqlite::backup::StepResult;
+        match backup.step(128)? {
+            StepResult::More => {},
+            StepResult::Busy | StepResult::Locked => {
+                #[cfg(all(test,feature="test-hooks"))]
+                crate::accounts::phase("snapshot_backup_retry")?;
+                std::thread::sleep(Duration::from_millis(5));
+            },
+            StepResult::Done => break,
+            _ => unreachable!("unknown SQLite backup step result"),
+        }
+    }
     drop(backup);
     checkpoint(&target)?;
     target.pragma_update(None, "journal_mode", "DELETE")?;
@@ -157,6 +171,70 @@ pub fn snapshot(source: &Connection, destination: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn private_file(path:&Path) {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(path).unwrap();
+    }
+    fn snapshot_source(path:&Path) -> Connection {
+        private_file(path);
+        let c=Connection::open(path).unwrap();
+        c.execute_batch("PRAGMA page_size=4096; CREATE TABLE payload(id INTEGER PRIMARY KEY,bytes BLOB NOT NULL);
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1200)
+            INSERT INTO payload SELECT i,CAST(printf('%08d',i) || zeroblob(4096) AS BLOB) FROM n;").unwrap();
+        assert!(c.pragma_query_value(None,"page_count",|r|r.get::<_,i64>(0)).unwrap()>1000);
+        c
+    }
+    fn payload(c:&Connection) -> Vec<(i64,Vec<u8>)> {
+        c.prepare("SELECT id,bytes FROM payload ORDER BY id").unwrap()
+            .query_map([],|r|Ok((r.get(0)?,r.get(1)?))).unwrap().map(|r|r.unwrap()).collect()
+    }
+    #[test]
+    fn snapshot_over_a_thousand_pages_preserves_schema_and_committed_wal_rows() {
+        let temp=tempfile::tempdir().unwrap();
+        let source=snapshot_source(&temp.path().join("source"));
+        source.pragma_update(None,"journal_mode","WAL").unwrap();
+        source.execute("UPDATE payload SET bytes=?1 WHERE id=1",[b"committed WAL".as_slice()]).unwrap();
+        let destination=temp.path().join("snapshot");private_file(&destination);
+        snapshot(&source,&destination).unwrap();
+        let copy=Connection::open(&destination).unwrap();
+        assert_eq!(payload(&copy),payload(&source));
+        let schema=|c:&Connection|c.query_row("SELECT sql FROM sqlite_schema WHERE name='payload'",[],|r|r.get::<_,String>(0)).unwrap();
+        assert_eq!(schema(&copy),schema(&source));
+        assert_eq!(copy.query_row("PRAGMA integrity_check",[],|r|r.get::<_,String>(0)).unwrap(),"ok");
+    }
+    #[cfg(feature="test-hooks")]
+    #[test]
+    fn snapshot_retries_a_locked_source_until_the_writer_releases_it() {
+        use std::sync::mpsc;
+        let temp=tempfile::tempdir().unwrap();
+        let path=temp.path().join("source");
+        let source=snapshot_source(&path);
+        source.busy_timeout(Duration::ZERO).unwrap();
+        let expected=payload(&source);
+        let (start_tx,start_rx)=mpsc::channel();
+        let (locked_tx,locked_rx)=mpsc::channel();
+        let (release_tx,release_rx)=mpsc::channel();
+        let writer=std::thread::spawn(move || {
+            let c=Connection::open(path).unwrap();
+            start_rx.recv().unwrap();
+            c.execute_batch("BEGIN EXCLUSIVE").unwrap();
+            locked_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            c.execute_batch("COMMIT").unwrap();
+        });
+        let destination=temp.path().join("snapshot");private_file(&destination);
+        let mut release=Some(release_tx);
+        let result=crate::test_hooks::observe_storage(move |name| {
+            if name=="snapshot_before_backup" {
+                start_tx.send(()).unwrap();locked_rx.recv().unwrap();
+            } else if name=="snapshot_backup_retry" {
+                if let Some(tx)=release.take() {tx.send(()).unwrap();}
+            }
+        },||snapshot(&source,&destination));
+        writer.join().unwrap();result.unwrap();
+        assert_eq!(payload(&Connection::open(destination).unwrap()),expected);
+    }
 
     #[test]
     fn snapshot_reservation_covers_wal_overhead_and_refuses_overflow() {

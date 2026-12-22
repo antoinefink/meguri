@@ -589,7 +589,11 @@ public final class AppNavigation {
         selectedDeck = nil; showsDeckPage = false; restoredDeckPagePending = false; showsBrowseNote = false
         paths.removeAll(); scrollPositions.removeAll(); featureStates.removeAll()
         browseSearch = ""; browseEntryQuery = nil; browseEntryDates = [:]; section = .home; settingsTabSection = .settings
-        if sheet != .manualTransfer, sheet != .backupRestore, !keepingEntrySheet || sheet != .collectionEntry { dismissSheet() }
+        #if !os(macOS)
+        // Its Settings sheet closes here; the Mac's Settings window stays.
+        if meguriChoice?.host == .settings { meguriChoice = nil }
+        #endif
+        if sheet != .manualTransfer, sheet != .backupRestore, sheet != .meguriChoice, !keepingEntrySheet || sheet != .collectionEntry { dismissSheet() }
     }
 
     // MARK: Scroll positions (R5, R19)
@@ -655,6 +659,10 @@ public final class AppNavigation {
     }
 
     // MARK: Sheets (R25)
+
+    /// N15.3's sheet while it is open. It outlives the collection it replaces,
+    /// so that it can say where each collection is.
+    public var meguriChoice: MeguriCollectionChoice?
 
     public func present(_ sheet: SheetRoute) {
         if self.sheet.isAddNote || Optional(sheet).isAddNote, addSheetRequest != nil {

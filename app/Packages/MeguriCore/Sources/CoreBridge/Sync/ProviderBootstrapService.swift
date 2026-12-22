@@ -1,3 +1,4 @@
+import Dispatch
 import Instrumentation
 import Synchronization
 internal import MeguriCoreBindings
@@ -159,12 +160,14 @@ public enum MeguriSetupChoice: Sendable, Equatable { case noQuestion, keepDevice
 /// One side's counts. A nil value is a fact the core does not have.
 public struct MeguriSetupSide: Sendable, Equatable {
     public let notes: UInt64, cards: UInt64, reviews: UInt64
-    public let mediaFiles: UInt64?, lastChangeMs: Int64?
-    public init(notes: UInt64, cards: UInt64, reviews: UInt64, mediaFiles: UInt64?, lastChangeMs: Int64?) {
+    public let mediaFiles: UInt64?, lastChangeMs: Int64?, lastReviewMs: Int64?
+    public init(notes: UInt64, cards: UInt64, reviews: UInt64, mediaFiles: UInt64?, lastChangeMs: Int64?, lastReviewMs: Int64? = nil) {
         self.notes = notes; self.cards = cards; self.reviews = reviews; self.mediaFiles = mediaFiles; self.lastChangeMs = lastChangeMs
+        self.lastReviewMs = lastReviewMs
     }
     init(_ raw: MeguriCoreBindings.ProviderSetupSide) {
-        self.init(notes: raw.notes, cards: raw.cards, reviews: raw.reviews, mediaFiles: raw.mediaFiles, lastChangeMs: raw.lastChangeMs)
+        self.init(notes: raw.notes, cards: raw.cards, reviews: raw.reviews, mediaFiles: raw.mediaFiles, lastChangeMs: raw.lastChangeMs,
+                  lastReviewMs: raw.lastReviewMs)
     }
 }
 /// The display half of a decision; it carries no authority.
@@ -176,14 +179,92 @@ public struct MeguriSetupFacts: Sendable, Equatable {
         self.row = row; self.device = device; self.server = server; self.unsent = unsent
     }
 }
+/// What one side of the question holds that the other lacks (MP6.3 row 4), for
+/// display alone. A row held by one side may be new there or deleted on the
+/// other: the core cannot tell.
+public struct MeguriSetupDifference: Sendable, Equatable {
+    public struct Notes: Sendable, Equatable {
+        public struct Deck: Sendable, Equatable {
+            public let name: String, notes: UInt64
+            public init(name: String, notes: UInt64) { self.name = name; self.notes = notes }
+        }
+        public let notes: UInt64, decks: [Deck], otherDecks: UInt64
+        public init(notes: UInt64 = 0, decks: [Deck] = [], otherDecks: UInt64 = 0) {
+            self.notes = notes; self.decks = decks; self.otherDecks = otherDecks
+        }
+    }
+    public struct Named: Sendable, Equatable {
+        public let count: UInt64, first: String?
+        public init(count: UInt64 = 0, first: String? = nil) { self.count = count; self.first = first }
+    }
+    public let reviews: UInt64, firstReviewMs: Int64?
+    public let notesAdded: Notes, notesEdited: Notes
+    public let cardsAdded: UInt64, cardsChanged: UInt64
+    public let decks: Named, noteTypes: Named, presets: Named
+    public init(reviews: UInt64 = 0, firstReviewMs: Int64? = nil, notesAdded: Notes = .init(), notesEdited: Notes = .init(),
+                cardsAdded: UInt64 = 0, cardsChanged: UInt64 = 0, decks: Named = .init(), noteTypes: Named = .init(),
+                presets: Named = .init()) {
+        self.reviews = reviews; self.firstReviewMs = firstReviewMs
+        self.notesAdded = notesAdded; self.notesEdited = notesEdited
+        self.cardsAdded = cardsAdded; self.cardsChanged = cardsChanged
+        self.decks = decks; self.noteTypes = noteTypes; self.presets = presets
+    }
+    public var isEmpty: Bool { self == .init() }
+    init(_ raw: MeguriCoreBindings.ProviderSetupDifference) {
+        func notes(_ raw: MeguriCoreBindings.ProviderSetupNoteDifference) -> Notes {
+            .init(notes: raw.notes, decks: raw.decks.map { .init(name: $0.deck, notes: $0.notes) }, otherDecks: raw.otherDecks)
+        }
+        func named(_ raw: MeguriCoreBindings.ProviderSetupNamedDifference) -> Named { .init(count: raw.count, first: raw.first) }
+        self.init(reviews: raw.reviews, firstReviewMs: raw.firstReviewMs, notesAdded: notes(raw.notesAdded),
+                  notesEdited: notes(raw.notesEdited), cardsAdded: raw.cardsAdded, cardsChanged: raw.cardsChanged,
+                  decks: named(raw.decks), noteTypes: named(raw.notetypes), presets: named(raw.presets))
+    }
+}
+public struct MeguriSetupComparison: Sendable, Equatable {
+    public let device: MeguriSetupDifference, server: MeguriSetupDifference
+    /// Tags or collection settings differ; no count of either side names them.
+    public let settingsDiffer: Bool
+    public init(device: MeguriSetupDifference, server: MeguriSetupDifference, settingsDiffer: Bool = false) {
+        self.device = device; self.server = server; self.settingsDiffer = settingsDiffer
+    }
+}
+/// The comparison can take seconds on a large collection. It has a queue of its
+/// own, so that no other maintenance call waits for it.
+private actor SetupComparisonLane: CoreLane {
+    static let lane = Lane.maintenance
+    static let shared = SetupComparisonLane()
+    nonisolated let queue = DispatchSerialQueue(label: "com.antoinefink.meguri.core.setup-comparison", qos: .userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+}
 /// The core's decision for one preview. Only the core that made it can use it.
 public final class MeguriSetupDecision: Sendable {
     private let handle: MeguriCoreBindings.ProviderSetupDecision?
+    private let detachedComparison: (@Sendable () async throws -> MeguriSetupComparison?)?
+    private let detachedStop: (@Sendable () -> Void)?
     public let facts: MeguriSetupFacts
     /// The account that was signed in to when the core decided, as the user typed it.
     public let account: String
     /// A decision with no core behind it, for tests of the callers of a bridge. The service refuses it.
-    init(detached facts: MeguriSetupFacts, account: String = "") { handle = nil; self.facts = facts; self.account = account }
+    init(detached facts: MeguriSetupFacts, account: String = "",
+         comparison: (@Sendable () async throws -> MeguriSetupComparison?)? = nil, stop: (@Sendable () -> Void)? = nil) {
+        handle = nil; self.facts = facts; self.account = account
+        detachedComparison = comparison; detachedStop = stop
+    }
+    /// Reads both collections and changes nothing. Nil when it was stopped or a
+    /// side cannot be read. A replacement waits for this reader: stop it and
+    /// await it before an answer, a cancel or a drain.
+    public func comparison() async throws -> MeguriSetupComparison? {
+        if let detachedComparison { return try await detachedComparison() }
+        let raw = try raw
+        guard let value = try await SetupComparisonLane.shared.call(.providerSetupComparison, { try raw.comparison() }) else { return nil }
+        return .init(device: .init(value.device), server: .init(value.server), settingsDiffer: value.settingsDiffer)
+    }
+    /// Permanent for this decision.
+    public func stopComparison() async {
+        detachedStop?()
+        guard let handle else { return }
+        try? await ControlLane.shared.call(.providerSetupStopComparison) { handle.stopComparison() }
+    }
     fileprivate var raw: MeguriCoreBindings.ProviderSetupDecision {
         get throws {
             guard let handle else { throw BridgeError.internal("A detached Meguri setup decision has no core") }
@@ -192,7 +273,7 @@ public final class MeguriSetupDecision: Sendable {
     }
     fileprivate init(_ raw: MeguriCoreBindings.ProviderSetupDecision, _ facts: MeguriCoreBindings.ProviderSetupFacts,
                      account: String) {
-        handle = raw; self.account = account
+        handle = raw; self.account = account; detachedComparison = nil; detachedStop = nil
         let row: MeguriSetupRow = switch facts.row {
         case .download: .download
         case .downloadOverEmptyDevice: .downloadOverEmptyDevice

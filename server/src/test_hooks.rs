@@ -45,6 +45,10 @@ impl Pause {
 /// test sends SIGKILL. No timing-based crash assumptions. Never built by default.
 pub(crate) fn process_phase(name: &str) -> Result<()> {
     #[cfg(test)]
+    STORAGE_OBSERVER.with(|observer| {
+        if let Some(observer)=observer.borrow_mut().as_mut() {observer(name);}
+    });
+    #[cfg(test)]
     if STORAGE_FAILURE.with(|p| p.get() == Some(name)) {
         return Err(Error::new("provision_unavailable"));
     }
@@ -102,6 +106,20 @@ fn signal_and_park(name: &str, path: std::path::PathBuf) -> Result<()> {
 #[cfg(test)]
 std::thread_local! {
     static STORAGE_FAILURE: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+    static STORAGE_OBSERVER: std::cell::RefCell<Option<Box<dyn FnMut(&str)>>> = const { std::cell::RefCell::new(None) };
+}
+#[cfg(test)]
+pub(crate) fn observe_storage<T>(observer: impl FnMut(&str)+'static, operation: impl FnOnce()->T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {STORAGE_OBSERVER.with(|observer|observer.borrow_mut().take());}
+    }
+    STORAGE_OBSERVER.with(|slot| {
+        assert!(slot.borrow().is_none());
+        *slot.borrow_mut()=Some(Box::new(observer));
+    });
+    let _reset=Reset;
+    operation()
 }
 #[cfg(test)]
 pub(crate) fn storage_failure<T>(name: &'static str, operation: impl FnOnce() -> T) -> T {

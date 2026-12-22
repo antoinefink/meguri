@@ -11,6 +11,7 @@ pub(super) fn build(
     clock: &dyn Clock,
     cancel: &CancelToken,
 ) -> Result<()> {
+    let mut copy = stage.copy_batch().map_err(storage_error)?;
     for table in Table::ALL {
         let mut after = None;
         loop {
@@ -20,9 +21,10 @@ pub(super) fn build(
                 break;
             }
             after = page.last().map(|r| NormalStage::row_key(table, r));
-            stage.copy_page(table, &page).map_err(storage_error)?;
+            copy.copy_page(table, &page).map_err(storage_error)?;
         }
     }
+    copy.commit().map_err(storage_error)?;
     stage.write(clock, |scope| -> Result<()> {
         // Remove the whole held set before restoring, so a rename cannot
         // conflict with another name created later in the held run.
