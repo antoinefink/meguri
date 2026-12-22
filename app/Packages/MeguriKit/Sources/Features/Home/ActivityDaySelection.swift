@@ -109,7 +109,8 @@ private struct ActivityDayKeys: ViewModifier {
     func body(content: Content) -> some View {
         content.onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .escape, .return],
                            phases: [.down, .repeat]) { press in
-            selection.handleKey(press.key, rightToLeft: layoutDirection == .rightToLeft)
+            guard press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) else { return .ignored }
+            return selection.handleKey(press.key, rightToLeft: layoutDirection == .rightToLeft)
         }
     }
 }

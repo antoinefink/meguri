@@ -16,9 +16,9 @@ public enum SidebarReturnKey {
     /// modifier, not a repeat, in the main window with no sheet, and nothing else owning
     /// the keys (a text input, a sheet of the app's own, a review).
     public static func acts(keyCode: UInt16, isRepeat: Bool, modifiers: NSEvent.ModifierFlags, inMainWindow: Bool,
-                            windowSheet: Bool, appSheet: Bool, review: Bool, textInput: Bool) -> Bool {
+                            windowSheet: Bool, appSheet: Bool, review: Bool, textInput: Bool, homeActivityDayPinned: Bool) -> Bool {
         keyCodes.contains(keyCode) && !isRepeat && modifiers.isDisjoint(with: shortcutModifiers) && inMainWindow
-            && !windowSheet && !appSheet && !review && !textInput
+            && !windowSheet && !appSheet && !review && !textInput && !homeActivityDayPinned
     }
 }
 #endif

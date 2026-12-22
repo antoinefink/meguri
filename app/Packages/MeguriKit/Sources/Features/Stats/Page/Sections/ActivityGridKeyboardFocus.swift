@@ -20,11 +20,16 @@ struct ActivityGridKeyboardFocus: ViewModifier {
             .focused($focused)
             .task(id: request) {
                 guard request != completedRequest else { return }
-                if pinned { focused = true }
-                completedRequest = request
+                guard pinned, !focused else { completedRequest = request; return }
+                await Task.yield()
+                guard !Task.isCancelled, request != completedRequest else { return }
+                focused = true
+            }
+            .onChange(of: focused) { _, focused in
+                if focused { completedRequest = request }
             }
             .onChange(of: pinned) { _, pinned in
-                if !pinned { focused = false }
+                if !pinned { completedRequest = request; focused = false }
             }
     }
 }

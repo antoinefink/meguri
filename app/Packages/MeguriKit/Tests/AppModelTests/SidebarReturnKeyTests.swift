@@ -8,15 +8,23 @@ import Testing
 @Suite struct SidebarReturnKeyTests {
     private func acts(keyCode: UInt16 = 36, isRepeat: Bool = false, modifiers: NSEvent.ModifierFlags = [],
                       inMainWindow: Bool = true, windowSheet: Bool = false, appSheet: Bool = false,
-                      review: Bool = false, textInput: Bool = false) -> Bool {
+                      review: Bool = false, textInput: Bool = false, homeActivityDayPinned: Bool = false) -> Bool {
         SidebarReturnKey.acts(keyCode: keyCode, isRepeat: isRepeat, modifiers: modifiers, inMainWindow: inMainWindow,
-                              windowSheet: windowSheet, appSheet: appSheet, review: review, textInput: textInput)
+                              windowSheet: windowSheet, appSheet: appSheet, review: review, textInput: textInput,
+                              homeActivityDayPinned: homeActivityDayPinned)
     }
 
     @Test func returnAndEnterAct() {
         #expect(acts())
         #expect(acts(keyCode: 76))
         #expect(!acts(keyCode: 1))
+    }
+
+    @Test(arguments: [UInt16(36), UInt16(76)])
+    func aPinnedHomeDayKeepsReturn(keyCode: UInt16) {
+        #expect(!acts(keyCode: keyCode, homeActivityDayPinned: true))
+        #expect(!acts(keyCode: keyCode, modifiers: [.numericPad, .function], homeActivityDayPinned: true))
+        #expect(acts(keyCode: keyCode, homeActivityDayPinned: false))
     }
 
     /// Caps Lock, the keypad's flag and Fn leave Return plain.
