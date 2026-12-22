@@ -1174,6 +1174,8 @@ private struct HomeSidebarBranch: View {
                                 previewSelection: previewSelection,
                                 waiting: countsHeld ? nil : DeckWaiting(counts: node.counts, filtered: node.filtered))
                     .lineLimit(1)
+                    // N14.6: the system leaves room for an icon that these deck rows do not have.
+                    .padding(.leading, Spacing.xxSmall)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
