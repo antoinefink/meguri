@@ -619,7 +619,7 @@ extension ReviewCollectionStartupTests {
                     CountedDeckTree(generation: owner.generation, nextChangeAt: Int64.max,
                         nextLearningReadyAt: 1_894_709_000, nodes: tree)
                 }
-                #expect(try await owner.refreshDeckNames(generation: owner.generation))
+                #expect((try? await owner.refreshDeckNames(generation: owner.generation)) == true)
             }
             owner.refreshTodayNumbers()
             await owner.waitForTodayNumbers()
