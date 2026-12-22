@@ -929,7 +929,12 @@ fn h11_equals_the_heatmaps_371_days_and_extends_to_every_year() {
     for (k, back) in [0_i64, 0, 1, 6, 52, 369, 370, 371, 400, 800, 1_500].into_iter().enumerate() {
         let id = at_second(n - back * DAY - 600) - k as i64;
         // AH2: every rating and type counts, `ease` 0 never.
-        let shapes = [row(id), row(id - 100).ease(1).kind(0), row(id - 200).ease(2).kind(4), row(id - 300).ease(0).kind(4)];
+        let shapes = [
+            row(id), row(id - 100).ease(1).kind(0), row(id - 200).ease(2).kind(4), row(id - 300).ease(0).kind(4),
+            // G4: unknown kinds become learning, low byte 2 is relearning,
+            // and low byte 3 with integer factor 0 is cram.
+            row(id - 400).kind(6), row(id - 500).kind(-1), row(id - 600).kind(258), row(id - 700).kind(259).factor(0),
+        ];
         match k % 3 {
             0 => lang.extend(shapes),
             1 => verbs.extend(shapes),

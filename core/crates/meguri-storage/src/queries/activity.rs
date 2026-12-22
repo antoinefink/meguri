@@ -109,8 +109,9 @@ impl Hasher for IdHasher {
 }
 type IdMap<V> = HashMap<i64, V, BuildHasherDefault<IdHasher>>;
 
-/// The upper rowid bound avoids reading later rows of a busy card.
-pub const OLDER_SQL: &str = "SELECT EXISTS(SELECT 1 FROM revlog INDEXED BY ix_revlog_cid \
+/// Keep the upper rowid bound usable with ix_revlog_cid's trailing rowid,
+/// but leave the index optional for collections missing it (schema-18 S6.1).
+pub const OLDER_SQL: &str = "SELECT EXISTS(SELECT 1 FROM revlog \
     WHERE cid = ?1 AND id < ?2 AND ease > 0 \
     AND NOT (typeof(type) = 'integer' AND (type & 255) = 3 AND typeof(factor) = 'integer' AND factor = 0) LIMIT 1)";
 
@@ -138,7 +139,7 @@ fn sparse_day_counts(
     };
     let mut statement = conn.prepare_cached(&sql)?;
     let mut rows = statement.query(rusqlite::params_from_iter(values))?;
-    let mut older = conn.prepare_cached(OLDER_SQL)?;
+    let mut older = if start != i64::MIN { Some(conn.prepare_cached(OLDER_SQL)?) } else { None };
     let mut counts: Vec<(i64, ActivityDayCounts)> = Vec::new();
     let mut days = IdMap::default();
     let mut current = None;
@@ -175,7 +176,10 @@ fn sparse_day_counts(
         };
         match first.entry(cid) {
             std::collections::hash_map::Entry::Vacant(entry) => {
-                let before = start != i64::MIN && older.query_row((cid, start), |row| row.get::<_, bool>(0))?;
+                let before = match older.as_mut() {
+                    Some(older) => older.query_row((cid, start), |row| row.get::<_, bool>(0))?,
+                    None => false,
+                };
                 entry.insert((!before).then_some((id, slot, learning)));
             }
             std::collections::hash_map::Entry::Occupied(mut entry) => {

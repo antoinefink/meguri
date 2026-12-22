@@ -180,6 +180,7 @@ fn plan(conn: &Connection, sql: &str) -> Vec<String> {
     let n = statement.parameter_count();
     let values: Vec<meguri_storage::rusqlite::types::Value> = (1..=n)
         .map(|i| match i {
+            1 if sql == OLDER_SQL => 1.into(),
             3 => 10.into(),
             2 => window_start(N).into(),
             _ => N.into(),
@@ -210,6 +211,10 @@ fn assert_bounded(lines: &[String], context: &str) {
 
 /// Both halves of the deck scope's card set come through their index.
 fn assert_plans(conn: &Connection, context: &str) {
+    let older = plan(conn, OLDER_SQL);
+    assert!(older.iter().any(|line| line.contains("ix_revlog_cid") && line.contains("cid=? AND rowid<?")),
+        "{context}: older rows: {older:#?}");
+    assert!(!older.iter().any(|line| line.starts_with("SCAN revlog")), "{context}: older rows: {older:#?}");
     for decks in [0, 1, 2] {
         let lines = plan(conn, &day_cards_sql(decks));
         assert!(lines.iter().any(|line| line.contains("SEARCH r USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)")),
@@ -245,6 +250,7 @@ fn neither_statement_scans_the_review_log() {
     for row in 0..3_000 {
         insert_review(&conn, (N - row * 3 * 365 * DAY / 3_000) * 1000 - row, 1 + row % 300, 3, 1);
     }
+    assert_plans(&conn, "small file before ANALYZE");
     conn.execute_batch("ANALYZE revlog; ANALYZE cards").unwrap();
     assert_plans(&conn, "analyzed file");
 }
@@ -405,10 +411,11 @@ fn a_million_reviews_count_correctly_and_quickly() {
         }
     }
 
-    // With Anki's statistics in the file the plans stay bounded.
+    // Both before and after ANALYZE, the plans stay bounded at this size too.
     drop(reader);
     drop(collection);
     let conn = plain(&path);
+    assert_plans(&conn, "million-row file before ANALYZE");
     conn.execute_batch("ANALYZE revlog; ANALYZE cards").unwrap();
     assert_plans(&conn, "analyzed million-row file");
     eprintln!("analyzed plans: collection {:#?}, deck {:#?}", plan(&conn, COLLECTION_SQL), plan(&conn, &deck_sql(1)));
@@ -488,6 +495,45 @@ fn bounded_first_reviews_look_before_the_window_and_ignore_cram_and_reset() {
 }
 
 #[test]
+fn missing_revlog_card_index_preserves_bounded_and_all_history_counts() {
+    let (_dir, path) = empty_collection();
+    {
+        let conn = plain(&path);
+        for cid in 1..=4 {
+            insert_card(&conn, cid, if cid == 4 { 20 } else { 10 }, 0);
+        }
+        // A rated older row prevents a new review; older cram and reset rows
+        // do not. Card 5 is deleted but still counts in collection scope.
+        for (cid, kind, ease, factor) in [(1, 0, 3, 0), (2, 259, 3, 0), (3, 4, 0, 0), (4, 1, 3, 2500), (5, 2, 3, 2500)] {
+            let id = window_start(N) - cid;
+            insert_review(&conn, id, cid, ease, kind);
+            conn.execute("UPDATE revlog SET factor = ?1 WHERE id = ?2", params![factor, id]).unwrap();
+            insert_review(&conn, N * 1000 + cid, cid, 3, 0);
+        }
+    }
+    let read = || {
+        let collection = open(&path).unwrap();
+        let reader = collection.reader_factory().open(ReaderRole::Query).unwrap();
+        [ActivityScope::Collection, ActivityScope::HomeDecks(&[DeckId(10)])].map(|scope| {
+            (reader.activity_day_counts(scope, N).unwrap(), reader.activity_history_counts(scope, N).unwrap())
+        })
+    };
+    let indexed = read();
+    let collection_today = ActivityDayCounts { reviews: 5, new: 2, learning: 3 };
+    let deck_today = ActivityDayCounts { reviews: 3, new: 2, learning: 1 };
+    let mut collection_window = vec![ActivityDayCounts::default(); ACTIVITY_DAYS as usize];
+    collection_window[0] = collection_today;
+    let mut deck_window = vec![ActivityDayCounts::default(); ACTIVITY_DAYS as usize];
+    deck_window[0] = deck_today;
+    assert_eq!(indexed, [
+        (collection_window, vec![(0, collection_today), (371, ActivityDayCounts { reviews: 4, new: 3, learning: 0 })]),
+        (deck_window, vec![(0, deck_today), (371, ActivityDayCounts { reviews: 2, new: 1, learning: 0 })]),
+    ]);
+    plain(&path).execute_batch("DROP INDEX ix_revlog_cid").unwrap();
+    assert_eq!(read(), indexed);
+}
+
+#[test]
 fn odd_kind_and_factor_storage_classes_follow_g4_and_only_integer_zero_makes_cram() {
     let (_dir, path) = empty_collection();
     {
@@ -531,28 +577,41 @@ fn day_cards_use_the_displayed_boundary_home_decks_and_existing_distinct_cards()
     let (_dir, path) = empty_collection();
     {
         let conn = plain(&path);
-        for (cid, did, odid) in [(1, 10, 0), (2, 99, 10), (3, 10, 20), (4, 20, 0)] {
+        for (cid, did, odid) in [(1, 10, 0), (2, 99, 10), (3, 10, 20), (4, 20, 0),
+            (5, 10, 0), (6, 10, 0), (7, 20, 0), (8, 10, 0)] {
             insert_card(&conn, cid, did, odid);
         }
         for (id, cid, ease) in [(N * 1000, 1, 3), ((N - 1) * 1000, 2, 3),
             ((N - DAY) * 1000 + 999, 3, 3), ((N - DAY - 1) * 1000, 4, 3),
-            ((N + DAY) * 1000, 1, 3), ((N + DAY) * 1000 + 1, 999, 3), ((N - 2) * 1000, 4, 0)] {
+            ((N + DAY) * 1000, 1, 3), ((N + DAY) * 1000 + 1, 999, 3), ((N - 2) * 1000, 4, 0),
+            // Separate cards ensure none of these boundary rows can be missed
+            // behind a second review of the same card on that day.
+            ((N + DAY) * 1000 + 2, 5, 3), ((N - DAY + 1) * 1000, 6, 3),
+            ((N - DAY + 1) * 1000 - 1, 7, 3), (-1, 8, 3)] {
             insert_review(&conn, id, cid, ease, 1);
         }
     }
     let collection = open(&path).unwrap();
     let reader = collection.reader_factory().open(ReaderRole::Query).unwrap();
     let read = |scope, day| reader.activity_day_cards(scope, N, day).unwrap();
-    assert_eq!(read(ActivityScope::Collection, 0), [1, 2]);
-    assert_eq!(read(ActivityScope::Collection, 1), [3, 4]);
-    assert_eq!(read(ActivityScope::HomeDecks(&[DeckId(10)]), 0), [1, 2]);
+    assert_eq!(read(ActivityScope::Collection, 0), [1, 2, 5, 6]);
+    assert_eq!(read(ActivityScope::Collection, 1), [3, 4, 7]);
+    assert_eq!(read(ActivityScope::HomeDecks(&[DeckId(10)]), 0), [1, 2, 5, 6]);
     assert!(read(ActivityScope::HomeDecks(&[DeckId(10)]), 1).is_empty());
-    assert_eq!(read(ActivityScope::HomeDecks(&[DeckId(20)]), 1), [3, 4]);
+    assert_eq!(read(ActivityScope::HomeDecks(&[DeckId(20)]), 1), [3, 4, 7]);
     assert!(read(ActivityScope::HomeDecks(&[DeckId(99)]), 0).is_empty());
     assert!(read(ActivityScope::HomeDecks(&[]), 0).is_empty());
     assert!(read(ActivityScope::Collection, -1).is_empty());
     assert!(read(ActivityScope::Collection, i64::MAX).is_empty());
     assert!(reader.activity_day_cards(ActivityScope::Collection, i64::MIN, 1).unwrap().is_empty());
     assert!(reader.activity_day_cards(ActivityScope::Collection, i64::MAX, 1).unwrap().is_empty());
-    assert_eq!(reader.activity_day_cards(ActivityScope::Collection, N + DAY, 1).unwrap(), [1, 2]);
+    assert_eq!(reader.activity_day_cards(ActivityScope::Collection, N + DAY, 1).unwrap(), [1, 2, 6]);
+    // Floor -1 ms to -1 s: at N = DAY - 1 this is day 1, not day 0.
+    for (scope, today) in [
+        (ActivityScope::Collection, vec![1, 2, 3, 4, 5, 6, 7]),
+        (ActivityScope::HomeDecks(&[DeckId(10)]), vec![1, 2, 5, 6]),
+    ] {
+        assert_eq!(reader.activity_day_cards(scope, DAY - 1, 1).unwrap(), [8]);
+        assert_eq!(reader.activity_day_cards(scope, DAY - 1, 0).unwrap(), today);
+    }
 }
