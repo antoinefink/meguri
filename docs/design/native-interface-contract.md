@@ -1204,6 +1204,8 @@ A native `Table` (Name, Sort, Used On, Notes with a share indicator) with drag r
 
 Changed 2026-11-22 (Antoine's annotation on the Mac toolbar with the inspector open; decided by Claude (coordinator) under his delegation): the inspector's toggle is the last item of the window's toolbar, at its trailing end, as in Pages and Xcode. While the inspector shows, Revert and Save and then the toggle sit in the toolbar above the inspector; while it is hidden they trail the detail's toolbar, which then reaches the window's edge. Fields | Cards stays the detail's centred control. The order at the trailing end is the sync status (when it is there), Revert and Save, then the toggle.
 
+Changed 2026-12-22 (at Antoine's request; decided by Claude under his delegation): switching Fields | Cards is immediate, with no animation. Both tabs stay built and share one inspector and one set of toolbar items. The tab off screen is out of the window, as with an `NSTabView`. Fields | Cards keeps its position beside the title on both tabs. It is no longer centred: only the Fields tab has an inspector, so centring moved the control on every switch.
+
 ### N22.3 Cards tab (4B, 5A)
 
 Three columns: the card types list (with counts and an issue dot) over the Fields list; the code editor with Front | Back | Styling and the Insert menu in its bar and the issues list under it; the live preview with its note menu, Question | Answer, Light | Dark (sun and moon), and the Cloze Number menu for cloze types. No device or size picker.
@@ -1239,6 +1241,8 @@ Changed 2026-11-22 (Antoine's feedback on the captures of PR #112: on Mac "I can
 ### N22.6 New and Duplicate (7B)
 
 New Note Type… is a sheet listing the six stock kinds as rows, each with its one-line explanation in secondary text, and a Name field; Cancel and Create. Duplicate is a direct command (⌘D, context menu).
+
+Rename (2026-12-22): in the row's menu above Delete, with `pencil` and a separator between them, as a deck's menu has. On the Mac the name is edited in its row, as in the Finder and the Fields table (menu, Return or double-click; Return or a click elsewhere saves, Escape cancels). On iPad and iPhone the system's alert asks for it, as Notes and Files do. It is saved at once: a name is not part of the draft (`notetypes/workspace` W12).
 
 ### N22.7 iPad, the Duo, the iPhone (8B)
 

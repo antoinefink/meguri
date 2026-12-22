@@ -101,7 +101,7 @@ public nonisolated struct NoteTypeDraft: Sendable, Hashable {
         let state: State
     }
 
-    public let base: NotetypeRecord
+    public private(set) var base: NotetypeRecord
     private var state: State
     private var undoStack: [Entry] = []
     private var redoStack: [Entry] = []
@@ -127,6 +127,20 @@ public nonisolated struct NoteTypeDraft: Sendable, Hashable {
         })
         css = base.css
         name = base.name
+    }
+
+    /// The draft on `record`, a version of its note type that only got
+    /// another name (W12's Rename, here or elsewhere): every unsaved change
+    /// and undo step stays. Nil when anything else differs: the draft's rows
+    /// then belong to the version it was made from (D1).
+    func renamed(to record: NotetypeRecord) -> NoteTypeDraft? {
+        guard record.id == base.id, record.name != base.name, record.kind == base.kind, record.originalStockKind == base.originalStockKind,
+              record.clozeFields == base.clozeFields, record.sortField == base.sortField, record.css == base.css,
+              record.fields == base.fields, record.templates == base.templates else { return nil }
+        var draft = self
+        if name == base.name { draft.name = record.name }
+        draft.base = record
+        return draft
     }
 
     /// Cloze and Image Occlusion note types (stored kind 1) have one card type.

@@ -143,24 +143,15 @@ public struct NoteTypesView: View {
             .disabled(model.selection == nil)
             .accessibilityIdentifier("noteTypes.list.tabs")
         }
-        // Revert and Save trail the detail's toolbar. On the Fields tab its
-        // inspector's toolbar holds them with its toggle, at the window's
-        // trailing end, shown or hidden (`NoteTypeFieldsTab`).
-        // The sync button first, then Revert and Save: [sync] [Revert] [Save].
-        if !inspectorHoldsSave {
+        // The trailing items belong to the inspector's own part of the toolbar
+        // (`NoteTypeTabs`); without a note type on screen there is no
+        // inspector, and the window's toolbar holds them.
+        if model.selection == nil || model.shownSelection.flatMap(model.draft) == nil {
             if let syncStatusItem { ToolbarItem(placement: .primaryAction) { syncStatusItem } }
             NoteTypeSaveToolbar(model: model, running: jobShown.running(in: model))
-            // The Cards tab's preview toggle, last, as the Fields tab's inspector toggle is.
-            if model.tab == .cards, model.selection != nil {
-                ToolbarItem(placement: .primaryAction) { PreviewToggle(preview: model.preview, elsewhere: model.templateEditorShown) }
-            }
         }
     }
 
-    /// The Fields tab is on screen: its inspector's toolbar holds Revert, Save and the toggle.
-    private var inspectorHoldsSave: Bool {
-        model.tab == .fields && model.selection != nil && model.shownSelection.flatMap(model.draft) != nil
-    }
     #endif
 }
 
@@ -264,24 +255,6 @@ private struct NoteTypeSaveGroup: View {
     }
 }
 
-/// The Fields tab's inspector toggle, last in the window's toolbar, as in
-/// Apple's apps: above the inspector while it shows, at the toolbar's
-/// trailing end while it is hidden.
-struct InspectorToggle: View {
-    @Bindable var model: NoteTypesModel
-
-    var body: some View {
-        let key: LocalizedStringKey = model.inspectorShown ? "noteTypes.inspector.hide" : "noteTypes.inspector.show"
-        Button {
-            model.inspectorShown.toggle()
-        } label: {
-            Label { Text(key, bundle: .module) } icon: { Image(systemName: "sidebar.trailing") }
-        }
-        .help(Text(key, bundle: .module))
-        .accessibilityIdentifier("noteTypes.fields.inspectorToggle")
-    }
-}
-
 /// When the toolbar shows a running save job (N22.5): half a second after it
 /// starts (D5 step 5's "once a save has run for a moment"). A short save
 /// leaves the toolbar as it was.
@@ -331,10 +304,14 @@ struct NoteTypeDetailContent: View {
                     ChangedElsewhereRow(model: model, id: id)
                     Divider()
                 }
+                #if os(macOS)
+                NoteTypeTabs(model: model, id: id)
+                #else
                 switch model.tab {
                 case .fields: NoteTypeFieldsTab(model: model, id: id)
                 case .cards: NoteTypeCardsTab(model: model, id: id)
                 }
+                #endif
             }
         } else if model.recordFailed.contains(id) {
             ContentUnavailableView {
@@ -346,6 +323,202 @@ struct NoteTypeDetailContent: View {
             DelayedProgress()
         }
     }
+}
+
+#if os(macOS)
+/// Fields and Cards on the Mac, with the inspector and the trailing toolbar items they share.
+private struct NoteTypeTabs: View {
+    @Bindable var model: NoteTypesModel
+    let id: Int64
+    /// The save job's status, as the toolbar shows it (N22.5).
+    @State private var jobShown = SaveJobShown()
+    /// The sync button (N23.6), before Revert and Save.
+    @Environment(\.syncStatusItem) private var syncStatusItem
+
+    var body: some View {
+        NoteTypeTabPages(shown: model.tab, fields: NoteTypeFieldsTab(model: model, id: id), cards: NoteTypeCardsTab(model: model, id: id))
+        .inspector(isPresented: inspectorPresented) {
+            NoteTypeFieldInspector(model: model, id: id)
+                .inspectorColumnWidth(min: Self.inspectorMinimum, ideal: Self.inspectorIdeal, max: Self.inspectorMaximum)
+                // Both tabs' trailing items, at the window's trailing end: above the
+                // inspector while it shows, at the end of the toolbar while it is
+                // hidden and on the Cards tab. One set for both tabs: switching
+                // rebuilds none of it.
+                .toolbar {
+                    // Items of the inspector's own part of the toolbar, pushed to its end.
+                    ToolbarSpacer()
+                    if let syncStatusItem { ToolbarItem(placement: .automatic) { syncStatusItem } }
+                    NoteTypeSaveToolbar(model: model, running: jobShown.running(in: model), placement: .automatic)
+                    ToolbarItem(placement: .automatic) { TabToggle(model: model) }
+                }
+        }
+        // The inspector comes and goes with the Fields tab at once; its own toggle animates.
+        .transaction(value: model.tab) { transaction in
+            transaction.animation = nil
+            transaction.disablesAnimations = true
+        }
+        .task(id: model.progress?.notetypeId) { await SaveJobShown.follow(model.progress?.notetypeId, into: $jobShown) }
+    }
+
+    /// The selected field's options, on the Fields tab only.
+    private var inspectorPresented: Binding<Bool> {
+        Binding(get: { model.inspectorShown && model.tab == .fields }, set: { if model.tab == .fields { model.inspectorShown = $0 } })
+    }
+
+    private static let inspectorMinimum: CGFloat = 240
+    private static let inspectorIdeal: CGFloat = 280
+    private static let inspectorMaximum: CGFloat = 360
+
+}
+
+/// The shown tab's trailing column, last in the toolbar: the inspector's
+/// toggle or the preview's. One button, so the toolbar keeps its item.
+private struct TabToggle: View {
+    @Bindable var model: NoteTypesModel
+
+    private var cards: Bool { model.tab == .cards }
+    private var previewFits: Bool { model.preview.fits }
+
+    private var title: Text {
+        let key: LocalizedStringKey = if cards {
+            model.preview.requested && previewFits && !model.templateEditorShown ? "noteTypes.preview.hide" : "noteTypes.preview.show"
+        } else {
+            model.inspectorShown ? "noteTypes.inspector.hide" : "noteTypes.inspector.show"
+        }
+        return Text(key, bundle: .module)
+    }
+
+    var body: some View {
+        Button {
+            if cards { model.preview.requested.toggle() } else { model.inspectorShown.toggle() }
+        } label: {
+            Label { title } icon: { Image(systemName: "sidebar.trailing") }
+        }
+        .disabled(cards && (!previewFits || model.templateEditorShown))
+        .help(!cards ? title : model.templateEditorShown ? Text("noteTypes.preview.inTemplateEditor", bundle: .module)
+              : previewFits ? title : Text("noteTypes.preview.narrow", bundle: .module))
+        .accessibilityIdentifier(cards ? "noteTypes.cards.previewToggle" : "noteTypes.fields.inspectorToggle")
+    }
+}
+
+/// The two tabs' pages, as an `NSTabView` holds them: the page off screen
+/// stays built but out of the window, so switching only puts it back, and
+/// it takes no clicks, keys, drops, focus or VoiceOver meanwhile. (Both in
+/// one SwiftUI stack, the hidden page's column widths still sized the
+/// window; an `NSTabView` itself sizes its pages from their content.)
+private struct NoteTypeTabPages: NSViewRepresentable {
+    let shown: NoteTypesModel.Tab
+    let fields: NoteTypeFieldsTab
+    let cards: NoteTypeCardsTab
+
+    func makeNSView(context: Context) -> NoteTypeTabPagesView { NoteTypeTabPagesView() }
+
+    func updateNSView(_ view: NoteTypeTabPagesView, context: Context) {
+        let environment = context.environment
+        view.update(shown) { tab in
+            AnyView(Group {
+                switch tab {
+                case .fields: fields
+                case .cards: cards
+                }
+            }
+            .environment(\.noteTypesTabShown, tab == shown)
+            .environment(\.self, environment))
+        }
+    }
+
+    static func dismantleNSView(_ view: NoteTypeTabPagesView, coordinator: ()) { view.stop() }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NoteTypeTabPagesView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
+    }
+}
+
+final class NoteTypeTabPagesView: NSView {
+    private var pages: [NoteTypesModel.Tab: NSHostingView<AnyView>] = [:]
+    private var content: (NoteTypesModel.Tab) -> AnyView = { _ in AnyView(EmptyView()) }
+    private var building: Task<Void, Never>?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    func update(_ tab: NoteTypesModel.Tab, content: @escaping (NoteTypesModel.Tab) -> AnyView) {
+        self.content = content
+        for (tab, page) in pages { page.rootView = content(tab) }
+        let page = page(tab)
+        if page.superview == nil {
+            for other in pages.values where other !== page { other.removeFromSuperview() }
+            addSubview(page)
+            fit()
+            // The inspector comes or goes a moment later, and not at all when it is hidden.
+            needsLayout = true
+        }
+        // The other page is built once the section has been still for a moment, so its first showing is as quick.
+        if pages.count < 2, building == nil {
+            building = Task { [weak self] in
+                guard (try? await Task.sleep(for: .milliseconds(300))) != nil, let self else { return }
+                for tab in [NoteTypesModel.Tab.fields, .cards] where pages[tab] == nil {
+                    self.page(tab).layoutSubtreeIfNeeded()
+                }
+            }
+        }
+    }
+
+    /// The section left the screen: the pages' own disappearances run.
+    func stop() {
+        building?.cancel()
+        for page in pages.values {
+            page.rootView = AnyView(EmptyView())
+            page.layoutSubtreeIfNeeded()
+        }
+        pages = [:]
+    }
+
+    private func page(_ tab: NoteTypesModel.Tab) -> NSHostingView<AnyView> {
+        if let page = pages[tab] { return page }
+        let page = NSHostingView(rootView: content(tab))
+        // The section sizes the page, never the page the section.
+        page.sizingOptions = []
+        pages[tab] = page
+        fit()
+        return page
+    }
+
+    /// Cards never has the inspector beside it: its page always has the width
+    /// up to the window's trailing edge, also while the inspector is still
+    /// there, so its preview neither folds nor is built again on a switch.
+    private func fit() {
+        for (tab, page) in pages {
+            var frame = bounds
+            if tab == .cards, let content = window?.contentView {
+                let area = convert(content.bounds, from: content)
+                if userInterfaceLayoutDirection == .rightToLeft {
+                    frame.origin.x = min(area.minX, bounds.minX)
+                    frame.size.width = bounds.maxX - frame.minX
+                } else {
+                    frame.size.width = max(area.maxX, bounds.maxX) - bounds.minX
+                }
+            }
+            if page.frame != frame { page.frame = frame }
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        fit()
+    }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) { fit() }
+}
+#endif
+
+extension EnvironmentValues {
+    /// False in the Mac's tab that is built but not on screen.
+    @Entry var noteTypesTabShown = true
 }
 
 /// D5 step 5's status while a save job runs (N22.5): a small spinner and
@@ -432,10 +605,11 @@ struct SaveOutcomeAlerts: ViewModifier {
     #else
     private var canPresent: Bool { active }
     #endif
+    private var renameFailed: Bool { model.failure == .notRenamed || model.failure == .notRenamedTemplates }
 
     func body(content: Content) -> some View {
         content
-            .alert(Text("noteTypes.failed.title", bundle: .module), isPresented: Binding(
+            .alert(Text(renameFailed ? "noteTypes.rename.failed.title" : "noteTypes.failed.title", bundle: .module), isPresented: Binding(
                 get: { canPresent && model.failure != nil }, set: { if !$0, canPresent { model.failure = nil } })) {
                 Button(role: .cancel) { model.failure = nil } label: { Text("noteTypes.failed.ok", bundle: .module) }
             } message: {
@@ -443,6 +617,8 @@ struct SaveOutcomeAlerts: ViewModifier {
                     Text("noteTypes.failed.syncMessage", bundle: .module)
                 } else if model.failure == .unconfirmed {
                     Text("noteTypes.failed.unconfirmedMessage", bundle: .module)
+                } else if model.failure == .notRenamedTemplates {
+                    Text("noteTypes.rename.failed.templates", bundle: .module)
                 } else {
                     Text("noteTypes.failed.message", bundle: .module)
                 }
@@ -504,6 +680,8 @@ struct ChangedElsewhereRow: View {
 
 private struct NoteTypeListColumn: View {
     @Bindable var model: NoteTypesModel
+    /// The keys return to the list when a rename ends, as in the Finder.
+    @FocusState private var listFocused: Bool
 
     var body: some View {
         VStack(spacing: .zero) {
@@ -516,14 +694,35 @@ private struct NoteTypeListColumn: View {
     }
 
     private var list: some View {
+        ScrollViewReader { proxy in
+            rows.onChange(of: model.typeRenamed) {
+                // Another name can move the row out of sight.
+                if let id = model.selection { proxy.scrollTo(id) }
+            }
+        }
+    }
+
+    private var rows: some View {
         List(selection: $model.selection) {
             ForEach(model.filteredItems) { item in
-                NoteTypeListRow(item: item, edited: model.isEdited(item.id))
+                NoteTypeListRow(item: item, edited: model.isEdited(item.id), renaming: model.renamingType == item.id,
+                                // A field on its way out has nothing left to say: the model ended it.
+                                rename: { if model.renamingType == item.id { model.renameType(item.id, to: $0) } },
+                                typing: { if model.renamingType == item.id { model.typedTypeName = $0 } },
+                                endRename: { model.cancelRenamingType(); listFocused = true })
                     .tag(item.id)
             }
         }
+        .focused($listFocused)
         .contextMenu(forSelectionType: Int64.self) { rows in
-            if rows.count == 1, let id = rows.first { NoteTypeDeletionMenu(model: model, id: id) }
+            if rows.count == 1, let id = rows.first { NoteTypeListMenu(model: model, id: id) }
+        } primaryAction: { rows in
+            // Return or a double-click renames in place, as in the Fields tab (W3).
+            if rows.count == 1, let id = rows.first { model.startRenamingType(id) }
+        }
+        .onChange(of: model.renamingType) { _, id in
+            // The renamed note type is the selected one (`editor-actions` A2).
+            if let id { model.selection = id }
         }
         // A content list beside the app's sidebar (N22.1): the window's own
         // background, as the filter field above it, with the system selection.
@@ -567,18 +766,28 @@ private struct NoteTypeListColumn: View {
 struct NoteTypeListRow: View {
     let item: NoteTypesModel.Item
     let edited: Bool
+    /// The name is a text field in its place (Mac, W12).
+    var renaming = false
+    var rename: (String) -> Void = { _ in }
+    var typing: (String?) -> Void = { _ in }
+    /// The rename ended with Return or Escape, not by a click elsewhere.
+    var endRename: () -> Void = {}
 
     var body: some View {
         HStack(spacing: Spacing.xSmall) {
-            Text(verbatim: item.name)
-                .lineLimit(1)
-            if edited {
-                Text("noteTypes.list.edited", bundle: .module)
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-                    .accessibilityIdentifier("noteTypes.list.edited.\(item.id)")
+            if renaming {
+                NoteTypeRenameField(name: item.name, commit: rename, end: endRename, typed: typing)
+            } else {
+                Text(verbatim: item.name)
+                    .lineLimit(1)
+                if edited {
+                    Text("noteTypes.list.edited", bundle: .module)
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        .accessibilityIdentifier("noteTypes.list.edited.\(item.id)")
+                }
+                Spacer(minLength: Spacing.xSmall)
             }
-            Spacer(minLength: Spacing.xSmall)
             if let notes = item.notes {
                 Text(notes, format: .number)
                     .foregroundStyle(.secondary)
@@ -587,7 +796,47 @@ struct NoteTypeListRow: View {
                     .fixedSize()
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: renaming ? .contain : .combine)
         .accessibilityIdentifier("noteTypes.list.row.\(item.id)")
+    }
+}
+
+/// The name being edited in its row: all of it selected; Return or a click
+/// elsewhere saves it, Escape keeps the old one.
+private struct NoteTypeRenameField: View {
+    let name: String
+    let commit: (String) -> Void
+    let end: () -> Void
+    /// Save commits what the field holds first (`NoteTypesModel.save`).
+    let typed: (String?) -> Void
+    @State private var text = ""
+    /// Return and Escape end the edit before the focus leaves the field.
+    @State private var ended = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField(text: $text) { Text("noteTypes.rename.name", bundle: .module) }
+            .labelsHidden()
+            .focused($focused)
+            .autocorrectionDisabled()
+            .onSubmit { finish { commit(text) }; end() }
+            #if os(macOS)
+            .onExitCommand { finish {}; end() }
+            #endif
+            .onChange(of: focused) { _, now in if !now { finish { commit(text) } } }
+            .onAppear {
+                text = name
+                // The field takes the keys once it is in the window; asked before, it never does.
+                Task { @MainActor in focused = true }
+            }
+            .onChange(of: text) { _, text in typed(text) }
+            .onDisappear { typed(nil) }
+            .accessibilityIdentifier("noteTypes.list.renameField")
+    }
+
+    private func finish(_ action: () -> Void) {
+        guard !ended else { return }
+        ended = true
+        action()
     }
 }

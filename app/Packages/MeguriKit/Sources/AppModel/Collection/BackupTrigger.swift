@@ -20,6 +20,8 @@ final class BackupTrigger {
     private let clock: AppClock
     private let usesInjectedSchedule: Bool
     private let schedule: (Date, @escaping @MainActor () -> Void) -> (() -> Void)
+    /// Waits out quit's budget; a test ends it without the clock.
+    @ObservationIgnored var budgetSleep: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     @ObservationIgnored var willRun: (@MainActor () async -> Void)?
     var didRun: (@MainActor () async -> Void)?
 
@@ -65,8 +67,8 @@ final class BackupTrigger {
         let expected = epoch, previous = task, id = UUID()
         // The budget includes time queued behind a previous automatic archive.
         // Cancellation still joins its terminal result before suspend/close.
-        let budget: Task<Void, Never>? = trigger == .quit ? Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+        let budget: Task<Void, Never>? = trigger == .quit ? Task { [weak self, budgetSleep] in
+            do { try await budgetSleep(.seconds(2)) } catch { return }
             self?.cancel(id)
         } : nil
         defer { budget?.cancel() }

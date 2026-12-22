@@ -23,17 +23,13 @@ nonisolated struct FieldLine: Identifiable, Hashable, Sendable {
 
 /// The Fields tab (`notetypes/workspace` W3, W4; N22.2): a native table of
 /// the draft's fields (Name, Sort, Used On, Notes) with drag reordering, +
-/// and − under it, and the selected field's options in the inspector.
+/// and − under it; the selected field's options are in the section's inspector.
 /// Nothing here writes before Save.
 struct NoteTypeFieldsTab: View {
     @Bindable var model: NoteTypesModel
     let id: Int64
     /// Empty: field order, with no sort indicator. A header click sorts the view.
     @State private var sortOrder: [KeyPathComparator<FieldLine>] = []
-    /// The save job's status, as the toolbar shows it (N22.5).
-    @State private var jobShown = SaveJobShown()
-    /// The sync button (N23.6), before Revert and Save.
-    @Environment(\.syncStatusItem) private var syncStatusItem
     @State private var columns = TableColumnCustomization<FieldLine>()
     @Environment(\.locale) private var locale
 
@@ -75,26 +71,7 @@ struct NoteTypeFieldsTab: View {
             Divider()
             bottomBar
         }
-        .inspector(isPresented: $model.inspectorShown) {
-            NoteTypeFieldInspector(model: model, id: id)
-                .inspectorColumnWidth(min: Self.inspectorMinimum, ideal: Self.inspectorIdeal, max: Self.inspectorMaximum)
-                // The inspector's toolbar, at the window's trailing end as in Apple's apps:
-                // Revert and Save, then the toggle; above the inspector while it shows,
-                // at the end of the window's toolbar while it is hidden.
-                .toolbar {
-                    // Items of the inspector's own part of the toolbar, pushed to its end.
-                    ToolbarSpacer()
-                    if let syncStatusItem { ToolbarItem(placement: .automatic) { syncStatusItem } }
-                    NoteTypeSaveToolbar(model: model, running: jobShown.running(in: model), placement: .automatic)
-                    ToolbarItem(placement: .automatic) { InspectorToggle(model: model) }
-                }
-        }
-        .task(id: model.progress?.notetypeId) { await SaveJobShown.follow(model.progress?.notetypeId, into: $jobShown) }
     }
-
-    private static let inspectorMinimum: CGFloat = 240
-    private static let inspectorIdeal: CGFloat = 280
-    private static let inspectorMaximum: CGFloat = 360
 
     private var table: some View {
         Table(of: FieldLine.self, selection: selection, sortOrder: $sortOrder, columnCustomization: $columns) {
@@ -297,7 +274,8 @@ private struct FieldNameCell: View {
             }
             .onAppear {
                 text = line.name
-                focused = true
+                // The field takes the keys once it is in the window.
+                Task { @MainActor in focused = true }
                 pending()
             }
             .onChange(of: text) { _, _ in pending() }

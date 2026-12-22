@@ -1,12 +1,18 @@
 import AppModel
 import SwiftUI
 
-/// The same action on Mac and on compact/wide touch lists.
-struct NoteTypeDeletionMenu: View {
+/// A note type's commands in the list (W12), the same on the Mac and on touch.
+struct NoteTypeListMenu: View {
     let model: NoteTypesModel
     let id: Int64
 
     var body: some View {
+        Button { model.startRenamingType(id) } label: {
+            Label { Text("noteTypes.rename.menu", bundle: .module) } icon: { Image(systemName: "pencil") }
+        }
+        .disabled(!model.canRename(id))
+        .accessibilityIdentifier("noteTypes.list.rename")
+        Divider()
         Button(role: .destructive) { model.delete(id) } label: {
             Label { Text("noteTypes.delete.menu", bundle: .module) } icon: { Image(systemName: "trash") }
         }

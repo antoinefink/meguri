@@ -22,18 +22,28 @@ import Testing
     func list() async throws -> [NotetypeName] {
         listReads += 1
         if !listErrors.isEmpty { throw listErrors.removeFirst() }
-        return names
+        let answer = names
+        if let listWait { try? await Task.sleep(for: listWait) }
+        return answer
     }
+    /// Each list read answers this long after it was read.
+    var listWait: Duration?
     func noteCounts() async throws -> [Int64: UInt64] { [7: 20, 8: 5] }
     /// Each record read waits this long first.
     var readWait: Duration?
     private(set) var reads: [Int64] = []
     func read(_ id: Int64) async throws -> NotetypeRecord {
         reads.append(id)
+        if !readErrors.isEmpty { throw readErrors.removeFirst() }
         if let readWait { try? await Task.sleep(for: readWait) }
         guard let record = records[id] else { throw BridgeError.notFound(table: .notetypes, key: "\(id)") }
+        if let hook = afterRead { afterRead = nil; await hook() }
         return record
     }
+    /// Each record read throws the first of these.
+    var readErrors: [any Error] = []
+    /// Runs once, before the next record read answers.
+    var afterRead: (@MainActor () async -> Void)?
     /// Each type count read waits this long first.
     var countsWait: Duration?
     var removalCounts = NotetypeRemovalCounts(notes: 20, cards: 31)
@@ -65,6 +75,25 @@ import Testing
         return removalCounts
     }
     func fieldContentCounts(_ id: Int64) async throws -> NotetypeFieldContentCounts { contentCounts }
+    /// The core's rename: the base must be the stored one; the name gets a new base.
+    var renameErrors: [any Error] = []
+    var beforeRename: (@MainActor () async -> Void)?
+    /// The commit is in place, its answer not given yet.
+    var renamed: (@MainActor () async -> Void)?
+    private(set) var renames: [String] = []
+    func rename(_ id: Int64, base: [UInt8], to name: String) async throws -> String {
+        renames.append(name)
+        if let beforeRename { await beforeRename() }
+        if !renameErrors.isEmpty { throw renameErrors.removeFirst() }
+        guard let record = records[id], record.base == base else { throw BridgeError.stale(table: .notetypes, key: "\(id)") }
+        var stored = name.replacingOccurrences(of: "\"", with: "")
+        while names.contains(where: { $0.id != id && $0.name.lowercased() == stored.lowercased() }) { stored += "+" }
+        records[id] = NotetypeRecord(id: id, name: stored, kind: record.kind, sortField: record.sortField, css: record.css, base: base + [1],
+                                     fields: record.fields, templates: record.templates)
+        names = names.map { $0.id == id ? NotetypeName(id: id, name: stored) : $0 }.sorted { $0.name.lowercased() < $1.name.lowercased() }
+        if let renamed { await renamed() }
+        return stored
+    }
     func summary(_ draft: NotetypeStructureDraft) async throws -> NotetypeDraftSummary {
         summaryReads += 1
         if let summaryWait { try? await Task.sleep(for: summaryWait) }
@@ -768,7 +797,7 @@ private extension NoteTypesModel {
     func renameField() { edit(7) { $0.rename(0, to: "Prompt") } }
 }
 
-private extension ChangeSet {
+extension ChangeSet {
     static func notetypes(_ ids: [Int64]) -> ChangeSet {
         ChangeSet(wholeCollection: false, source: .syncIncoming, cards: [], notes: [], notetypes: ids.map { .init(id: $0, change: .updated, schemaChanged: false) },
                   decks: [], deckConfigs: [], configKeys: [], tags: [], revlogAdded: [], revlogRemoved: [], mediaAdded: [], mediaRemoved: [],

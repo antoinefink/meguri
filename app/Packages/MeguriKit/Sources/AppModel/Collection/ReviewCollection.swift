@@ -25,10 +25,32 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         // A write changes the tree's counts or names: Edit › Undo's step may have changed.
         didSet {
             if decks != oldValue {
+                rebuildDeckIndex()
                 deckTreeVersion &+= 1
                 undoOwner?.scheduleRefresh()
             }
         }
+    }
+    @ObservationIgnored private var deckIndex: [Int64: CountedDeckNode] = [:]
+    @ObservationIgnored private var deckNameIndex: [Int64: String] = [:]
+
+    private func rebuildDeckIndex() {
+        var nodes: [Int64: CountedDeckNode] = [:]
+        var names: [Int64: String] = [:]
+        func visit(_ tree: [CountedDeckNode], parent: String?) {
+            for node in tree {
+                let path = node.name.contains("::") ? node.name : parent.map { $0 + "::" + node.name } ?? node.name
+                // Preserve the tree walk's first match, including descendants of duplicate IDs.
+                if nodes[node.id] == nil {
+                    nodes[node.id] = node
+                    names[node.id] = path
+                }
+                visit(node.children, parent: path)
+            }
+        }
+        visit(decks, parent: nil)
+        deckIndex = nodes
+        deckNameIndex = names
     }
     /// The generation `decks` was read for, once a read applied; nil while the tree of the open
     /// collection has not been read (a launch, a replacement). The Statistics page reads it so a
@@ -822,15 +844,9 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     }
 
     public func fullDeckName(_ id: Int64) -> String? {
-        func find(_ nodes: [CountedDeckNode], parents: [String]) -> String? {
-            for node in nodes {
-                let path = node.name.contains("::") ? node.name : (parents + [node.name]).joined(separator: "::")
-                if node.id == id { return path }
-                if let match = find(node.children, parents: path.components(separatedBy: "::")) { return match }
-            }
-            return nil
-        }
-        return find(decks, parents: []) ?? currentSelectedDeckDetail.flatMap { $0.id == id ? $0.name : nil }
+        // Even a cache hit observes tree replacements, as the former walk did.
+        _ = decks
+        return deckNameIndex[id] ?? currentSelectedDeckDetail.flatMap { $0.id == id ? $0.name : nil }
     }
     func refreshDeckNames(generation expected: UInt64) async throws -> Bool {
         deckTreeRevision &+= 1; countsRevision &+= 1
@@ -2367,11 +2383,8 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         }
     }
     public func deck(_ id: Int64) -> CountedDeckNode? {
-        func find(_ nodes: [CountedDeckNode]) -> CountedDeckNode? {
-            for node in nodes { if node.id == id { return node }; if let found = find(node.children) { return found } }
-            return nil
-        }
-        return find(decks)
+        _ = decks
+        return deckIndex[id]
     }
 
     /// What waits in the deck, from its tree or page counts. A deck outside the

@@ -642,7 +642,7 @@ public struct HomeDeckTree: View {
     @State private var ownActivitySelection = ActivityDaySelection()
     private var sharedActivitySelection: ActivityDaySelection?
     private var activitySelection: ActivityDaySelection { sharedActivitySelection ?? ownActivitySelection }
-    @State private var rowFrames: [Int64: CGRect] = [:]
+    @State private var rowFrames = HomeRowFrames()
     @State private var restoring: Int64?
     @State private var tracking = false
     /// A row the list selected itself (keys) while its page opens: shown until the detail follows.
@@ -734,20 +734,6 @@ public struct HomeDeckTree: View {
                                  widths: navigation?.activityRowWidths, page: .deckList)
                 .accessibilityIdentifier("home.collection.screen")
                 .activityDayDetails(activitySelection, scope: .collection)
-                // List does not use the ScrollView target-layout modifier.
-                // Track actual row geometry, not lazy row creation, so cached
-                // off-screen rows cannot overwrite the saved navigation anchor.
-                .onChange(of: rowFrames) { _, frames in
-                    let visible = frames.filter { $0.value.maxY > 0 && $0.value.minY < viewport.size.height }
-                    if let restoring {
-                        // Saved anchors can become hidden by a persisted parent disclosure.
-                        guard visible[restoring] != nil || !contains(restoring, in: nodes) else { return }
-                        self.restoring = nil
-                        tracking = true
-                    }
-                    guard tracking, let top = visible.min(by: { $0.value.minY < $1.value.minY })?.key else { return }
-                    navigation?.setScrollPosition(ScrollPosition(id: top, anchor: .top), for: .section(.home))
-                }
                 .task {
                     tracking = false
                     await Task.yield()
@@ -760,7 +746,7 @@ public struct HomeDeckTree: View {
                     } else if let id = saved?.viewID as? Int64, contains(id, in: nodes) {
                         restoring = id
                         proxy.scrollTo(id, anchor: .top)
-                        if let frame = rowFrames[id], frame.maxY > 0, frame.minY < viewport.size.height {
+                        if let frame = rowFrames.frames[id], frame.maxY > 0, frame.minY < viewport.size.height {
                             restoring = nil
                             tracking = true
                         }
@@ -771,8 +757,10 @@ public struct HomeDeckTree: View {
                     }
                 }
                 .onDisappear { tracking = false }
-                .onChange(of: navigation?.scrollPosition(for: .section(.home)).edge) { _, edge in
-                    if edge == .top {
+                .background {
+                    HomeScrollWatcher(navigation: navigation, rowFrames: rowFrames) {
+                        anchorChanged(viewportHeight: viewport.size.height)
+                    } scrollToTop: {
                         restoring = nil
                         tracking = true
                         scrollToTop(proxy)
@@ -786,7 +774,7 @@ public struct HomeDeckTree: View {
         ForEach(nodes, id: \.id) { node in
             HomeDeckBranch(node: node, collection: collection, ancestors: [], depth: 0, select: select,
                 isExpanded: isExpanded, isExpansionPending: isExpansionPending,
-                setExpanded: setExpanded, selection: today?.selection, frameChanged: recordFrame)
+                setExpanded: setExpanded, selection: today?.selection, frameChanged: rowFrames.report)
         }
     }
 
@@ -807,7 +795,19 @@ public struct HomeDeckTree: View {
         }
         return visible(in: nodes).map(HomeListRow.deck)
     }
-    private func recordFrame(_ id: Int64, _ frame: CGRect?) { rowFrames[id] = frame }
+    private func anchorChanged(viewportHeight: CGFloat) {
+        // List keeps off-screen rows alive: only actual visible geometry can
+        // supply the navigation anchor. Run at event time without observing frames.
+        let visible = rowFrames.frames.filter { $0.value.maxY > 0 && $0.value.minY < viewportHeight }
+        if let restoring {
+            // Saved anchors can become hidden by a persisted parent disclosure.
+            guard visible[restoring] != nil || !contains(restoring, in: nodes) else { return }
+            self.restoring = nil
+            tracking = true
+        }
+        guard tracking, let top = visible.min(by: { $0.value.minY < $1.value.minY })?.key else { return }
+        navigation?.setScrollPosition(ScrollPosition(id: top, anchor: .top), for: .section(.home))
+    }
     private func contains(_ id: Int64, in nodes: [CountedDeckNode]) -> Bool {
         nodes.contains { node in
             node.id == id || ((isExpanded?(node) ?? !node.studyCollapsed) && contains(id, in: node.children))
@@ -824,6 +824,37 @@ public struct HomeDeckTree: View {
         } else if let previousAnswerCount, previousAnswerCount > 0 {
             proxy.scrollTo(InfoAnchor.previousSession, anchor: .top)
         }
+    }
+}
+
+/// The rows' frames, kept outside the deck tree's own state so that scrolling does not
+/// redraw it. Only `HomeScrollWatcher` observes `revision`.
+@MainActor @Observable final class HomeRowFrames {
+    @ObservationIgnored private(set) var frames: [Int64: CGRect] = [:]
+    private(set) var revision: UInt64 = 0
+
+    func report(_ id: Int64, _ frame: CGRect?) {
+        guard frames[id] != frame else { return }
+        frames[id] = frame
+        revision &+= 1
+    }
+}
+
+/// Saving the scroll anchor changes navigation on each scroll frame. Only this watcher
+/// observes it and the row frames, in the view update itself: an anchor saved in that
+/// update cannot hide a scroll to the top asked for before it.
+private struct HomeScrollWatcher: View {
+    let navigation: AppNavigation?
+    let rowFrames: HomeRowFrames
+    let framesChanged: () -> Void
+    let scrollToTop: () -> Void
+
+    var body: some View {
+        Color.clear
+            .onChange(of: rowFrames.revision) { framesChanged() }
+            .onChange(of: navigation?.scrollPosition(for: .section(.home)).edge) { _, edge in
+                if edge == .top { scrollToTop() }
+            }
     }
 }
 

@@ -327,6 +327,8 @@ extension ReviewCollectionStartupTests {
         var configuration = LaunchConfiguration()
         configuration.collectionLocation = AppModel.CollectionLocation(directory: root.appending(path: "Collection"))
         configuration.clock = .fixed(Date(timeIntervalSince1970: 1_894_701_600))
+        // Suites run side by side in one process: its shared preferences hold their Browse mode.
+        configuration.deviceDefaults = nil
         configuration.timeZone = TimeZone(secondsFromGMT: 0)
         let owner = ReviewCollection(configuration: configuration, navigation: AppNavigation(),
             providerDirectory: root.appending(path: "synthetic-installation"))
