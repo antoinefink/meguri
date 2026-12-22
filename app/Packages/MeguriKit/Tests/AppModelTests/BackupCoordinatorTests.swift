@@ -491,13 +491,22 @@ actor BackupServiceProbe: MaintenanceService {
         let trigger = BackupTrigger(service: service, schedule: { _, _ in {} })
         trigger.own(1)
         var ended = false
-        let began = ContinuousClock.now
+        var budgets: [Duration] = []
+        let budget = AsyncStream.makeStream(of: Void.self)
+        trigger.budgetSleep = { duration in
+            budgets.append(duration)
+            for await _ in budget.stream { return }
+            throw CancellationError()
+        }
         let quit = Task { await trigger.run(.quit); ended = true }
         do {
             try await service.waitForStart()
+            // Until the budget ends, quit lets the operation run.
+            try await service.requireOperationNotCancelled()
+            budget.continuation.yield()
             try await service.waitForOperationCancellation()
         } catch { trigger.own(nil); await service.release(); await quit.value; throw error }
-        #expect(began.duration(to: .now) < .seconds(3))
+        #expect(budgets == [.seconds(2)])
         #expect(!ended)
         await service.release(); await quit.value
         #expect(ended && trigger.deadlineMilliseconds == nil)
