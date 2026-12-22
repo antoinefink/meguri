@@ -225,10 +225,12 @@ struct TemplateCodeEditor: NSViewRepresentable {
             historyText[newKey.history] = text
             if textView.string != text {
                 textView.string = text
+                textView.needsDisplay = true
             }
             let length = (text as NSString).length
             let selection = sameKey ? textView.selectedRange() : (selections[newKey.history] ?? NSRange(location: 0, length: 0))
             textView.setSelectedRange(NSRange(location: min(selection.location, length), length: 0))
+            textView.fitText()
             recolour()
         }
 
@@ -246,6 +248,7 @@ struct TemplateCodeEditor: NSViewRepresentable {
             // The swatches' ranges are the last colouring's until the next lands.
             if !applyingSwatch { swatches.forEach { $0.isEnabled = false } }
             parent?.onChange(textView.string)
+            textView.fitText()
             recolour()
             // W6: typing `{{`, `{{#`, `{{^` or a filter prefix lists the names.
             let caret = textView.selectedRange().location
@@ -342,6 +345,7 @@ struct TemplateCodeEditor: NSViewRepresentable {
                 }
             }
             storage.endEditing()
+            textView.fitText()
             self.colours = colours.map(\.0)
             layoutSwatches(colours)
         }
@@ -554,8 +558,25 @@ final class CodeTextView: NSTextView {
 
     override func setFrameSize(_ newSize: NSSize) {
         let widthChanged = newSize.width != frame.width
-        super.setFrameSize(newSize)
+        var size = newSize
+        size.height = max(size.height, fittedHeight)
+        super.setFrameSize(size)
         if widthChanged { coordinator?.relayoutSwatches() }
+    }
+
+    // AppKit can leave the view at the previous text's height after layout.
+    private var fittedHeight: CGFloat {
+        let scroll = enclosingScrollView
+        let clipHeight = (scroll?.contentSize.height ?? 0)
+            - (scroll?.contentInsets.top ?? 0) - (scroll?.contentInsets.bottom ?? 0)
+        let textHeight = textContainer.flatMap { layoutManager?.usedRect(for: $0).height } ?? 0
+        return max(clipHeight, textHeight + 2 * textContainerInset.height)
+    }
+
+    func fitText() {
+        if let layoutManager, let textContainer { layoutManager.ensureLayout(for: textContainer) }
+        let height = fittedHeight
+        if frame.height != height { setFrameSize(NSSize(width: frame.width, height: height)) }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
