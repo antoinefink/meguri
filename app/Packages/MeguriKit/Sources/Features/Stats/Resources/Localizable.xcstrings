@@ -116,16 +116,6 @@
         }
       }
     },
-    "stats.activity.today %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Today, %@"
-          }
-        }
-      }
-    },
     "stats.activity.totalFull %lld %@": {
       "localizations": {
         "en": {

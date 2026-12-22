@@ -60,6 +60,9 @@ extension TestHooks {
             // N24.4: the production sidebar's rows over sample decks, Today's summary beside them.
             registry.register("home/sidebar/typical") { _ in .screen { SidebarPreview() } }
             // N24.2: Today's summary beside the deck list (Mac, iPad, the Duo held wide), over sample values.
+            registry.register("home/today/heatmap-day") { _ in .screen { HomeTodayPreview.preview(.summary, prePinnedDay: 3) } }
+            registry.register("home/today/heatmap-day-empty") { _ in .screen { HomeTodayPreview.preview(.summary, prePinnedDay: 4) } }
+            registry.register("home/today/heatmap-today") { _ in .screen { HomeTodayPreview.preview(.summary, prePinnedDay: 0) } }
             registry.register("home/today/summary") { _ in .screen { HomeTodayPreview.preview(.summary) } }
             registry.register("home/today/nothing-waiting") { _ in .screen { HomeTodayPreview.preview(.nothingWaiting) } }
             registry.register("home/today/after-walk") { _ in .screen { HomeTodayPreview.preview(.afterWalk) } }

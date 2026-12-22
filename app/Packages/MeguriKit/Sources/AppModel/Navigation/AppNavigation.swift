@@ -1,3 +1,4 @@
+import CoreBridge
 import Observation
 import SwiftUI
 
@@ -91,7 +92,35 @@ public final class AppNavigation {
     @ObservationIgnored private var narrowing = false
     /// Browse's search text, as a deep link (R319) or another screen hands
     /// it to Browse (U210).
-    public var browseSearch = ""
+    public var browseSearch = "" {
+        didSet {
+            if !browseSearch.isEmpty { browseEntryQuery = nil; browseEntryDates = [:] }
+        }
+    }
+    /// A structured query handed to Browse, consumed once without reparsing ids.
+    public var browseEntryQuery: FilterQuery? {
+        didSet { if browseEntryQuery != nil { browseSearch = "" } }
+    }
+    public var browseEntryDates: [FilterValue: Date] = [:]
+
+    public func takeBrowseEntryQuery() -> BrowseEntryQuery? {
+        guard let query = browseEntryQuery else { return nil }
+        defer { browseEntryQuery = nil; browseEntryDates = [:] }
+        return BrowseEntryQuery(query: query, dates: browseEntryDates)
+    }
+
+    /// V15, Q9: start at Browse's root with the day's token, and a Deck token when given.
+    public func showActivityInBrowse(cardIDs: [Int64], date: Date, deck: FilterValue? = nil) {
+        guard !cardIDs.isEmpty else { return }
+        let day = FilterValue.studiedOn(cardIDs: cardIDs)
+        let tokens = (deck.map { [FilterToken.value([$0], negated: false)] } ?? [])
+            + [.value([day], negated: false)]
+        browseEntryDates = [day: date]
+        browseEntryQuery = FilterQuery(tokens: tokens)
+        setPath([], for: .browse)
+        scrollToTop(.section(.browse))
+        show(.browse)
+    }
 
     private var paths: [AppSection: [Destination]] = [:] {
         didSet {
@@ -559,7 +588,7 @@ public final class AppNavigation {
         endReview()
         selectedDeck = nil; showsDeckPage = false; restoredDeckPagePending = false; showsBrowseNote = false
         paths.removeAll(); scrollPositions.removeAll(); featureStates.removeAll()
-        browseSearch = ""; section = .home; settingsTabSection = .settings
+        browseSearch = ""; browseEntryQuery = nil; browseEntryDates = [:]; section = .home; settingsTabSection = .settings
         if sheet != .manualTransfer, sheet != .backupRestore, !keepingEntrySheet || sheet != .collectionEntry { dismissSheet() }
     }
 

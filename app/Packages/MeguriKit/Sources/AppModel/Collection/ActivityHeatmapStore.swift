@@ -36,6 +36,7 @@ public final class ActivityHeatmapStore {
     /// Scopes kept: the collection and the last few deck pages.
     static let capacity = 6
 
+    @ObservationIgnored private var browseRequest: UInt64 = 0
     private let service: any ActivityService
     private var entries: [ActivityScope: Entry] = [:]
     /// Least recently used first.
@@ -99,6 +100,19 @@ public final class ActivityHeatmapStore {
         touch(scope)
     }
 
+    /// AH10.1: only the most recent request for the collection still open may navigate.
+    public func dayCards(scope: ActivityScope, daysAgo: Int, days: ActivityDays) async -> [Int64]? {
+        guard daysAgo >= 0, generation.map({ $0 == days.generation }) ?? true else { return nil }
+        browseRequest &+= 1
+        let request = browseRequest, expected = generation, service = service
+        let deckID: Int64? = if case let .deck(id) = scope { id } else { nil }
+        let ids = await Task.detached {
+            try? await service.dayCards(deckID: deckID, daysAgo: daysAgo, nextDayAt: days.nextDayAt)
+        }.value
+        guard !Task.isCancelled, request == browseRequest, expected == generation else { return nil }
+        return ids
+    }
+
     // MARK: Invalidation, from the collection's events
 
     /// A committed op's changes (`ChangeFanout`): answers, undo, sync and imports.
@@ -130,6 +144,7 @@ public final class ActivityHeatmapStore {
     /// Another collection, or the same file reopened: nothing kept applies.
     public func generationChanged(to next: UInt64?) {
         guard next != generation || next == nil else { return }
+        browseRequest &+= 1
         generation = next
         entries.removeAll(); order.removeAll()
         reviews &+= 1

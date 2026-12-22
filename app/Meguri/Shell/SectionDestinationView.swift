@@ -374,6 +374,9 @@ private struct BrowseSidebarHost: View {
         .onChange(of: navigation.browseSearch) { _, search in
             if !search.isEmpty { collection.browse.appear() }
         }
+        .onChange(of: navigation.browseEntryQuery) { _, query in
+            if query != nil { collection.browse.appear() }
+        }
     }
 }
 
@@ -419,6 +422,9 @@ private struct BrowseTouchHost: View {
             }
             .onChange(of: navigation.browseSearch) { _, search in
                 if !search.isEmpty, navigation.compactTab == .browse { collection.browse.appear() }
+            }
+            .onChange(of: navigation.browseEntryQuery) { _, query in
+                if query != nil, navigation.compactTab == .browse { collection.browse.appear() }
             }
             // Leaving saves the shown note; coming back reads again even when a pushed
             // note page covers the list, whose onAppear then does not run.
@@ -503,8 +509,9 @@ struct SectionPlaceholder: View {
     var body: some View {
         EmptyStateView(
             Text(section.title), systemImage: section.systemImage,
-            description: section == .browse && !navigation.browseSearch.isEmpty
-                ? Text("Search: \(navigation.browseSearch)") : Text("Not built yet.")
+            description: section == .browse && navigation.browseEntryQuery != nil ? Text("Selected activity day")
+                : section == .browse && !navigation.browseSearch.isEmpty
+                    ? Text("Search: \(navigation.browseSearch)") : Text("Not built yet.")
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("shell.placeholder.\(section.rawValue)")

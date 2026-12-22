@@ -44,6 +44,10 @@ nonisolated enum Fixture {
         return StatsSparseMap(keys: keys, values: keys.map { pairs[$0]! })
     }
 
+    static func activityMap(_ pairs: [Int: Int]) -> StatsSparseMap<StatsActivityDay> {
+        map(pairs.mapValues { StatsActivityDay(reviews: $0) })
+    }
+
     static func ranges<Value>(_ value: Value, all: Value? = nil) -> StatsRanges<Value> {
         StatsRanges(oneMonth: value, threeMonths: value, sixMonths: value, oneYear: value, allTime: all)
     }
@@ -122,7 +126,7 @@ nonisolated enum Fixture {
                 StatsDeckRow(deckID: 1, ownCards: false, cards: 70, windows: ranges(values, all: all ? values : nil)),
                 StatsDeckRow(deckID: 2, ownCards: false, cards: 30, windows: ranges(other, all: all ? other : nil)),
             ]))
-        case .activityDays: return .activityDays(map([-3: 4, -2: 6, -1: 5, -400: 2]))
+        case .activityDays: return .activityDays(activityMap([-3: 4, -2: 6, -1: 5, -400: 2]))
         case .knowledgeOverTime:
             return .knowledgeOverTime(StatsKnowledgeOverTime(samples: [
                 StatsKnowledgeSample(day: -30, instantMilliseconds: 0, knowledge: 70.4, studied: 80),
@@ -181,8 +185,21 @@ nonisolated final class FakeStatsService: StatsService {
         var cancelled: Set<UInt64> = []
         var released = 0
         var idle = 0
+        var dayResult: StatsDayCards = .noCards
+        var dayReads: [DayRead] = []
     }
 
+    struct DayRead: Sendable {
+        let scope: StatsPageScope
+        let context: StatsContext
+        let day: Int
+        let kind: StatsDayKind
+    }
+    var dayReads: [DayRead] { state.withLock { $0.dayReads } }
+    var dayResult: StatsDayCards {
+        get { state.withLock { $0.dayResult } }
+        set { state.withLock { $0.dayResult = newValue } }
+    }
     let state = Mutex(State())
 
     var requests: [StatsPageRequest] { state.withLock { $0.requests } }
@@ -227,7 +244,12 @@ nonisolated final class FakeStatsService: StatsService {
     }
 
     func dayCards(scope: StatsPageScope, context: StatsContext, day: Int, kind: StatsDayKind,
-                  cancel: CancelToken?) async throws(BridgeError) -> StatsDayCards { .noCards }
+                  cancel: CancelToken?) async throws(BridgeError) -> StatsDayCards {
+        state.withLock {
+            $0.dayReads.append(DayRead(scope: scope, context: context, day: day, kind: kind))
+            return $0.dayResult
+        }
+    }
 
     func releaseCaches() async throws(BridgeError) { state.withLock { $0.released += 1 } }
 

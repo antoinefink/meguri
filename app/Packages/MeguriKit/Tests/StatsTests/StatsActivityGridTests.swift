@@ -21,6 +21,24 @@ import Testing
 
     struct Missing: Error {}
 
+    @Test func activityCarriesTheSplitAndFoldsFutureRowsWithItsCounts() throws {
+        let map = Fixture.map([
+            -1: StatsActivityDay(reviews: 212, new: 12, learning: 38),
+             0: StatsActivityDay(reviews: 5, new: 1, learning: 2),
+             2: StatsActivityDay(reviews: 7, new: 2, learning: 1),
+        ])
+        let streaks = StatsStreaks(map)
+        #expect(streaks.counts == [-1: 212, 0: 12])
+        #expect(streaks.splits[-1] == StatsActivityDay(reviews: 212, new: 12, learning: 38))
+        #expect(streaks.splits[0] == StatsActivityDay(reviews: 12, new: 3, learning: 3))
+        let set = Fixture.set(values: [.activityDays: .activityDays(map)])
+        let box = try #require(Fixture.content(.activity, Fixture.presenter(set)))
+        guard case let .activity(activity)? = box.detail else { throw Missing() }
+        #expect(activity.counts == streaks.counts)
+        #expect(activity.splits == streaks.splits)
+        #expect(activity.context == Fixture.context())
+    }
+
     @Test func oneGridFromTheFirstReviewToToday() throws {
         let activity = try Self.activity()
         #expect(activity.span.firstDay == -400 && activity.span.years == [2026, 2025])

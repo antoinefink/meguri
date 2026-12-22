@@ -1,3 +1,5 @@
+import Foundation
+import CoreBridge
 import Observation
 import SwiftUI
 import Testing
@@ -11,6 +13,30 @@ import AppModel
 @Suite struct AppNavigationTests {
     private let spanishMining = DeckID(1_700_000_000_001)
     private let japanese = DeckID(1_700_000_000_002)
+
+    @Test func activityBrowseStartsAtTheRootAndCarriesADeckBeforeTheDay() {
+        let navigation = AppNavigation()
+        let deck = FilterValue.deck(id: 5, native: "Languages", tree: [5, 6])
+        let date = Date(timeIntervalSince1970: 1_794_614_400)
+        navigation.browseSearch = "old search"
+        navigation.showActivityInBrowse(cardIDs: [12, 38], date: date, deck: deck)
+        let day = FilterValue.studiedOn(cardIDs: [12, 38])
+        #expect(navigation.section == .browse && navigation.path(.browse).isEmpty)
+        #expect(navigation.browseSearch.isEmpty)
+        let entry = navigation.takeBrowseEntryQuery()
+        #expect(entry?.query == FilterQuery(tokens: [.value([deck], negated: false), .value([day], negated: false)]))
+        #expect(entry?.dates == [day: date])
+        #expect(navigation.takeBrowseEntryQuery() == nil)
+    }
+
+    @Test func anEmptyDayDoesNothingAndATextEntryReplacesAStructuredOne() {
+        let navigation = AppNavigation()
+        navigation.showActivityInBrowse(cardIDs: [], date: Date(timeIntervalSince1970: 0))
+        #expect(navigation.section == .home && navigation.browseEntryQuery == nil)
+        navigation.showActivityInBrowse(cardIDs: [1], date: Date(timeIntervalSince1970: 0))
+        navigation.browseSearch = "cid:2"
+        #expect(navigation.browseEntryQuery == nil && navigation.browseEntryDates.isEmpty)
+    }
 
     @Test func statisticsEntriesUseTheVisibleDeckBeforeChangingSection() {
         let navigation = AppNavigation()

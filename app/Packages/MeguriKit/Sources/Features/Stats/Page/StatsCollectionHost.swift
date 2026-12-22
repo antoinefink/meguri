@@ -68,6 +68,7 @@ public final class StatsCollectionHost {
         var noFile: Bool
         var tree: UInt64?
         var treeVersion: UInt64
+        var browseAvailable: Bool
         var homeIdle: Bool
     }
 
@@ -84,7 +85,7 @@ public final class StatsCollectionHost {
         // Read so a change of the tree's counts is seen.
         let treeVersion = collection.deckTreeVersion
         return Observed(readable: collection.browseReadable, closed: closed, opening: collection.state == .unopened || (!closed && !collection.browseReadable),
-                        noFile: collection.state == .noFile, tree: tree, treeVersion: treeVersion, homeIdle: homeIdle)
+                        noFile: collection.state == .noFile, tree: tree, treeVersion: treeVersion, browseAvailable: collection.deckImportBrowseAvailable, homeIdle: homeIdle)
     }
 
     private func track() {
@@ -102,6 +103,14 @@ public final class StatsCollectionHost {
 
     private func apply(_ observed: Observed) {
         guard let collection else { return }
+        if observed.browseAvailable {
+            page.model.activityBrowse = { [weak collection] ids, date, deck in
+                guard let collection, collection.deckImportBrowseAvailable else { return }
+                collection.navigation.showActivityInBrowse(cardIDs: ids, date: date, deck: deck)
+            }
+        } else {
+            page.model.activityBrowse = nil
+        }
         // While a collection is opening or busy for a moment the page keeps what it shows and
         // shows no "No Collection" (S12.1, S10.2).
         if page.opening != observed.opening { page.opening = observed.opening }

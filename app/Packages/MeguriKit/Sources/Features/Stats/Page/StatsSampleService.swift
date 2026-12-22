@@ -358,7 +358,7 @@ nonisolated struct StatsSampleCollection {
         case .activityDays:
             return .activityDays(map(Array(firstDay...0)) { day in
                 let n = reviews(on: day)
-                return n > 0 ? n : nil
+                return n > 0 ? StatsActivityDay(reviews: n, new: n / 12, learning: n / 5) : nil
             })
         case .knowledgeOverTime:
             return .knowledgeOverTime(knowledge)

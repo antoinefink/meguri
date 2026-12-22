@@ -154,7 +154,7 @@ struct BrowseFilterChip: View {
             guard let kind = token.kind else { return Text(verbatim: "") }
             var label = AttributedString(BrowseStrings.kindLabel(kind, negated: negated) + " ")
             label.foregroundColor = .secondary
-            return Text(label + AttributedString(BrowseStrings.values(values, flagNames: model.flagNames)))
+            return Text(label + AttributedString(BrowseStrings.values(values, flagNames: model.flagNames, dates: model.entryDates)))
         }
     }
 
@@ -172,7 +172,7 @@ struct BrowseFilterChip: View {
 
     private var spoken: String {
         if let duplicates { return BrowseFindText.duplicates(field: duplicates.field, groups: duplicates.groups) }
-        return BrowseStrings.accessibility(token, flagNames: model.flagNames)
+        return BrowseStrings.accessibility(token, flagNames: model.flagNames, dates: model.entryDates)
     }
 }
 

@@ -1,4 +1,5 @@
 import CoreBridge
+import DesignSystem
 import Foundation
 import HeatmapKit
 
@@ -416,6 +417,8 @@ nonisolated struct StatsPresenter {
         let thisYear = streaks.counts.keys.filter { $0 >= thisYearStart }.count
         var activity = StatsActivity(span: span, counts: streaks.counts, years: years, currentStreak: streaks.current,
                                      longestStreak: streaks.longest, daysStudiedThisYear: thisYear, days: days)
+        activity.splits = streaks.splits
+        activity.context = header.context
         activity.daysThisYear = max(1, 1 - thisYearStart)
         activity.windowed = period.activityWindowDays != nil
         return content(.ready, figure: Self.activityFigure(activity, text: text, count: count), data: StatsChartData(bins: [], series: []),
@@ -759,13 +762,22 @@ nonisolated struct StatsPresenter {
 nonisolated struct StatsStreaks {
     /// Day (folded at 0) → reviews, only studied days.
     let counts: [Int: Int]
+    let splits: [Int: StatsActivityDay]
     let current: Int
     let longest: Int
 
-    init(_ map: StatsSparseMap<Int>) {
+    init(_ map: StatsSparseMap<StatsActivityDay>) {
         var counts: [Int: Int] = [:]
-        for (key, value) in zip(map.keys, map.values) where value > 0 { counts[min(key, 0), default: 0] += value }
+        var splits: [Int: StatsActivityDay] = [:]
+        for (key, value) in zip(map.keys, map.values) where value.reviews > 0 {
+            let day = min(key, 0)
+            counts[day, default: 0] += value.reviews
+            let previous = splits[day] ?? StatsActivityDay(reviews: 0)
+            splits[day] = StatsActivityDay(reviews: previous.reviews + value.reviews,
+                                           new: previous.new + value.new, learning: previous.learning + value.learning)
+        }
         self.counts = counts
+        self.splits = splits
         // Today not yet studied does not break the streak: it then ends yesterday.
         current = ActivityStreak.current { counts[-$0] != nil }
         longest = ActivityStreak.longest(counts.keys)

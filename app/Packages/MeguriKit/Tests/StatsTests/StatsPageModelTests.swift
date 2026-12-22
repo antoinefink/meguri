@@ -49,6 +49,41 @@ import Testing
         await settle { model.boxes.values.allSatisfy { $0.phase != .loading(fraction: nil) } && model.subtitle?.contains("Updated") == true }
     }
 
+    @Test func activityBrowseUsesTheDisplayedContextAndAnsweredRows() async throws {
+        let model = model(StatsPageSelection(deck: 2, period: .oneMonth))
+        var entry: (ids: [Int64], date: Date, deck: FilterValue?)?
+        let deck = FilterValue.deck(id: 2, native: "Languages", tree: [2, 3])
+        model.activityDeckValue = { id in id == 2 ? deck : nil }
+        model.activityBrowse = { ids, date, value in entry = (ids, date, value) }
+        model.appear()
+        let request = try await request(1)
+        await complete(request, model)
+        service.dayResult = .cards([12, 38])
+        let action = try #require(model.activityShowInBrowse)
+        action(-1)
+        await settle { entry != nil }
+        let read = try #require(service.dayReads.first)
+        #expect(read.scope == .deck(2) && read.context == Fixture.context())
+        #expect(read.day == -1 && read.kind == .answered)
+        #expect(entry?.ids == [12, 38] && entry?.deck == deck)
+        let days = StatsDays(context: Fixture.context(), calendar: Fixture.calendar())
+        #expect(entry?.date == days.civilDate(-1))
+    }
+
+    @Test func activityOffersNoBrowseWithoutAHostAndEmptyReadsDoNotNavigate() async throws {
+        let model = model()
+        model.appear()
+        let request = try await request(1)
+        await complete(request, model)
+        #expect(model.activityShowInBrowse == nil)
+        var navigated = false
+        model.activityBrowse = { _, _, _ in navigated = true }
+        let action = try #require(model.activityShowInBrowse)
+        action(-1)
+        await settle { !service.dayReads.isEmpty }
+        #expect(!navigated)
+    }
+
     // MARK: Kept state (S3.3)
 
     @Test func navigationScopesTheFirstQueryAndBrowseKeepsTheSelection() async throws {

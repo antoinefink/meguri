@@ -1,4 +1,6 @@
+import Activity
 import AppModel
+import CoreBridge
 import DesignSystem
 import HeatmapKit
 import SwiftUI
@@ -255,7 +257,8 @@ struct StatsActivityBox: View {
     }
 
     private func browseSelected(_ activity: StatsActivity) -> KeyPress.Result {
-        guard let day = slot.selection.wrappedValue.bin.map(activity.day(ofAbsoluteDay:)), let showInBrowse,
+        guard slot.selection.wrappedValue.pinned,
+              let day = slot.selection.wrappedValue.bin.map(activity.day(ofAbsoluteDay:)), let showInBrowse,
               shows(day, activity: activity), (activity.counts[day] ?? 0) > 0 else { return .ignored }
         showInBrowse(day)
         return .handled
@@ -378,8 +381,9 @@ private struct StatsActivityGrid: View {
         StatsActivityLayout(columns: grid.columns, square: square, recentWeeks: recentWeeks) {
             StatsActivityBandProbe()
             StatsActivityCanvas(grid: grid, square: square, recentWeeks: recentWeeks, rightToLeft: rightToLeft, size: size,
-                                labels: StatsActivityDayLabels(days: activity.days, locale: locale, calendar: calendar),
-                                years: activity.years)
+                                labels: StatsActivityDayLabels(days: activity.days, locale: locale, calendar: calendar,
+                                                               splits: activity.splits),
+                                years: activity.years, browseAvailable: showInBrowse != nil, browse: showInBrowse, context: activity.context)
                 .equatable()
                 .onGeometryChange(for: CGSize.self) { $0.size } action: {
                     size = $0
@@ -415,7 +419,6 @@ private struct StatsActivityGrid: View {
         Rectangle()
             .fill(.clear)
             .contentShape(Rectangle())
-            #if os(macOS)
             .onContinuousHover(coordinateSpace: .local) { phase in
                 guard !selection.pinned, !scrolling.active else { return }
                 switch phase {
@@ -426,6 +429,7 @@ private struct StatsActivityGrid: View {
                     if selection.bin != nil { selection = .none }
                 }
             }
+            #if os(macOS)
             .gesture(SpatialTapGesture(count: 2, coordinateSpace: .local).onEnded { value in
                 guard let found = day(at: value.location) else { return }
                 select(found, pinned: true)
@@ -434,14 +438,21 @@ private struct StatsActivityGrid: View {
             })
             .simultaneousGesture(SpatialTapGesture(coordinateSpace: .local).onEnded { value in
                 let found = day(at: value.location)
-                select(found, pinned: true)
+                select(found == selectedDay && selection.pinned ? nil : found, pinned: true)
                 if found != nil { pinned() }
             })
             #else
             .onTapGesture(coordinateSpace: .local) { location in
                 let found = day(at: location)
                 select(found == selectedDay && selection.pinned ? nil : found, pinned: true)
+                if found != nil { pinned() }
             }
+            .gesture(ActivitySlideGesture(changed: { point in
+                select(day(at: point), pinned: false)
+            }, ended: { point in
+                select(day(at: point), pinned: true)
+                pinned()
+            }))
             #endif
             .accessibilityHidden(true)
     }
@@ -458,8 +469,9 @@ private struct StatsActivityGrid: View {
         let geometry = geometry
         let rect = grid.rect(daysAgo: -day, geometry: geometry, rightToLeft: rightToLeft)
         let count = activity.counts[day] ?? 0
-        let format = StatsChartFormat(locale: locale, calendar: calendar, now: activity.date(ofDay: 0))
-        let text = StatsText(locale: locale)
+        let split = activity.splits[day] ?? StatsActivityDay(reviews: count)
+        let details = ActivityDayDetails(date: activity.days.civilDate(day), daysAgo: -day, total: count,
+                                         new: split.new, learning: split.learning, locale: locale)
         let height = size.height
         let width = size.width
         return ZStack(alignment: .topLeading) {
@@ -469,17 +481,15 @@ private struct StatsActivityGrid: View {
                 .padding(.leading, rect.minX)
                 .padding(.top, rect.minY)
                 .id(Self.selectedDayID)
+                .accessibilityHidden(true)
             RoundedRectangle(cornerRadius: square.cornerRadius + 1)
                 .strokeBorder(.primary, lineWidth: 2)
                 .frame(width: square.side + 4, height: square.side + 4)
                 .offset(x: rect.minX - 2, y: rect.minY - 2)
                 .allowsHitTesting(false)
-            StatsChartCallout(
-                box: "activity",
-                title: format.name(.day(activity.date(ofDay: day))),
-                rows: [(name: text.reviewsSeries, value: format.count(Double(count)), color: nil)],
-                showInBrowse: browseAction(count: count, day: day)
-            )
+                .accessibilityHidden(true)
+            ActivityDayCallout(details: details, showInBrowse: browseAction(count: count, day: day),
+                               actionIdentifier: "stats.box.activity.showInBrowse")
             // Its own text in the app's direction; the grid around it is laid out left to right.
             .environment(\.layoutDirection, layoutDirection)
             .fixedSize()
@@ -491,7 +501,6 @@ private struct StatsActivityGrid: View {
             }
             .allowsHitTesting(selection.pinned)
         }
-        .accessibilityHidden(true)
     }
 }
 
@@ -511,6 +520,9 @@ private struct StatsActivityCanvas: View, Equatable {
     let labels: StatsActivityDayLabels
     /// Each year's total, after its label on the grid and in its container's label (Option B).
     let years: [StatsActivity.Year]
+    let browseAvailable: Bool
+    let browse: ((Int) -> Void)?
+    let context: StatsContext?
 
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var colorScheme
@@ -522,6 +534,7 @@ private struct StatsActivityCanvas: View, Equatable {
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.grid == rhs.grid && lhs.square == rhs.square && lhs.recentWeeks == rhs.recentWeeks && lhs.rightToLeft == rhs.rightToLeft
             && lhs.labels == rhs.labels && lhs.years == rhs.years && lhs.placesKey == rhs.placesKey
+            && lhs.browseAvailable == rhs.browseAvailable && lhs.context == rhs.context
     }
 
     private nonisolated var placesKey: [CGFloat] {
@@ -649,7 +662,12 @@ private struct StatsActivityCanvas: View, Equatable {
                             .offset(x: rect.minX, y: rect.minY)
                             .accessibilityElement()
                             .accessibilityLabel(labels.date(-daysAgo))
-                            .accessibilityValue(labels.value(Int(grid.count(daysAgo: daysAgo)), today: daysAgo == 0))
+                            .accessibilityValue(labels.details(-daysAgo, count: Int(grid.count(daysAgo: daysAgo))).summary)
+                            .accessibilityActions {
+                                if grid.count(daysAgo: daysAgo) > 0, let browse {
+                                    Button { browse(-daysAgo) } label: { Text("stats.chart.showInBrowse", bundle: .module) }
+                                }
+                            }
                     }
                 }
                 .accessibilityElement(children: .contain)
@@ -663,6 +681,13 @@ private nonisolated struct StatsActivityDayLabels: Equatable {
     let days: StatsDays
     let locale: Locale
     let calendar: Calendar
+    let splits: [Int: StatsActivityDay]
+
+    func details(_ day: Int, count: Int) -> ActivityDayDetails {
+        let split = splits[day] ?? StatsActivityDay(reviews: count)
+        return ActivityDayDetails(date: days.civilDate(day), daysAgo: -day, total: count,
+                                  new: split.new, learning: split.learning, locale: locale)
+    }
 
     /// The day's long date, formatted only when VoiceOver reads it.
     func date(_ day: Int) -> Text {
@@ -677,12 +702,6 @@ private nonisolated struct StatsActivityDayLabels: Equatable {
         gregorian.timeZone = calendar.timeZone
         return days.date(ofDay: day).formatted(Date.FormatStyle(locale: locale, calendar: gregorian, timeZone: calendar.timeZone)
             .month(.wide).year())
-    }
-
-    func value(_ count: Int, today: Bool) -> String {
-        let reviews = String(localized: "stats.value.reviews \(count) \(count.formatted(.number.locale(locale)))",
-                             bundle: .module, locale: locale)
-        return today ? String(localized: "stats.activity.today \(reviews)", bundle: .module, locale: locale) : reviews
     }
 }
 

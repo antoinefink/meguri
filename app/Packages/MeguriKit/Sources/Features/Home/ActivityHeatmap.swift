@@ -1,3 +1,4 @@
+import Activity
 import AppModel
 import CoreBridge
 import DesignSystem
@@ -49,7 +50,10 @@ struct ActivityHeatmapSection: View {
     let scope: ActivityScope
     let widths: ActivityRowWidths
     let page: ActivityRowWidths.Page
+    let selection: ActivityDaySelection
+    var showInBrowse: ((Int, ActivityDays) -> Void)? = nil
     @Environment(\.calendar) private var calendar
+    @Environment(\.locale) private var locale
     /// This row's own measurement. The shared width only seeds a new row's first frame:
     /// while two rows of one page overlap (a fold, a layout switch), the one leaving must
     /// not resize the one that stays.
@@ -146,7 +150,16 @@ struct ActivityHeatmapSection: View {
                         }
                         .overlay(alignment: Self.gridAlignment) {
                             if let grid, let days {
-                                ActivityGridView(grid: grid, geometry: geometry, today: days.today)
+                                ActivityGridSquares(grid: grid, geometry: geometry)
+                                    .equatable()
+                                    .overlay {
+                                        ActivityGridInteraction(grid: grid, geometry: geometry, days: days, selection: selection,
+                                                                showInBrowse: showInBrowse)
+                                    }
+                                    .overlay(alignment: .topLeading) {
+                                        ActivityGridSelectionMark(grid: grid, geometry: geometry, days: days, selection: selection)
+                                    }
+                                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { selection.gridFrame = $0 }
                             }
                         }
                     summary(grid, weeks: geometry.weeks)
@@ -156,12 +169,35 @@ struct ActivityHeatmapSection: View {
                         .opacity(shown ? 1 : 0)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .onAppear { widths.rowAppeared(page) }
-                .onDisappear { widths.rowLeft(page) }
+                .onAppear {
+                    widths.rowAppeared(page)
+                    selection.update(grid: grid, geometry: geometry, days: days)
+                }
+                .onChange(of: geometry) { _, _ in selection.update(grid: grid, geometry: geometry, days: days) }
+                .onChange(of: days) { _, _ in selection.update(grid: grid, geometry: geometry, days: days) }
+                .onDisappear { widths.rowLeft(page); selection.clear() }
                 // One element: the grid's squares say nothing one by one (N14.11).
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text("Review activity", bundle: .module))
-                .accessibilityValue(summary(grid, weeks: geometry.weeks))
+                .accessibilityValue(selection.adjusted ? selection.details(locale: locale).map { Text(verbatim: $0.spoken) }
+                                    ?? summary(grid, weeks: geometry.weeks) : summary(grid, weeks: geometry.weeks))
+                .accessibilityAdjustableAction { direction in
+                    guard let grid, let days else { return }
+                    let current = selection.daysAgo(in: days) ?? 0
+                    let next: Int
+                    switch direction {
+                    case .decrement: next = min(grid.oldestDaysAgo, current + 1)
+                    case .increment: next = max(0, current - 1)
+                    @unknown default: return
+                    }
+                    selection.select(next, in: days, pinned: true, adjusted: true)
+                }
+                .accessibilityActions {
+                    if let days, let grid, let day = selection.daysAgo(in: days), selection.pinned,
+                       grid.count(daysAgo: day) > 0, let showInBrowse {
+                        Button { showInBrowse(day, days) } label: { Text("Show in Browse", bundle: .module) }
+                    }
+                }
                 .accessibilityIdentifier("home.activity.grid")
                 .accessibilityHidden(!shown)
                 .listRowSeparator(.hidden)
@@ -184,30 +220,20 @@ struct ActivityHeatmapSection: View {
 
 /// Weeks as columns, the newest the grid's trailing column; days as rows from the locale's
 /// first weekday. The row places the grid at its leading edge.
-private struct ActivityGridView: View {
+private struct ActivityGridSquares: View, Equatable {
     let grid: ActivityGrid
     let geometry: ActivityGrid.Geometry
-    let today: ActivityDays.Day
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var colorScheme
-    #if os(macOS)
-    @Environment(\.locale) private var locale
-    #endif
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.grid == rhs.grid && lhs.geometry == rhs.geometry }
 
     var body: some View {
-        #if os(macOS)
-        let labels = DayLabels(today: today, locale: locale)
-        #endif
         HStack(alignment: .top, spacing: geometry.gap) {
             ForEach(0..<grid.weeks, id: \.self) { column in
                 VStack(spacing: geometry.gap) {
                     ForEach(0..<7, id: \.self) { row in
                         if let daysAgo = grid.daysAgo(column: column, row: row) {
-                            #if os(macOS)
-                            square(daysAgo).help(labels.tooltip(daysAgo, count: grid.count(daysAgo: daysAgo)))
-                            #else
                             square(daysAgo)
-                            #endif
                         } else {
                             // After today: not drawn, the place kept.
                             Color.clear.frame(width: geometry.side, height: geometry.side)
@@ -280,31 +306,6 @@ private struct MonthLabelsView: View {
         }
     }
 }
-
-#if os(macOS)
-/// The Mac's hover text for a day: its date and count. The core gives today's date; a
-/// day's date is that date minus its days, in plain calendar days (AH6), read back in
-/// the same zone as it was built in.
-private struct DayLabels {
-    private let calendar: Calendar
-    private let start: Date?
-    private let format: Date.FormatStyle
-
-    init(today: ActivityDays.Day, locale: Locale) {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .gmt
-        self.calendar = calendar
-        start = calendar.date(from: DateComponents(year: today.year, month: today.month, day: today.day))
-        format = Date.FormatStyle(date: .long, time: .omitted, locale: locale, timeZone: .gmt)
-    }
-
-    func tooltip(_ daysAgo: Int, count: UInt32) -> Text {
-        let date = start.flatMap { calendar.date(byAdding: .day, value: -daysAgo, to: $0) }
-        let label = date.map { $0.formatted(format) } ?? ""
-        return Text("\(label): \(Int(count)) reviews", bundle: .module)
-    }
-}
-#endif
 
 extension View {
     /// Loads the page's heatmap scope off the main actor whenever the store says a

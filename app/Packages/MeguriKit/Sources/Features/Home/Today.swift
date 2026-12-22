@@ -121,9 +121,8 @@ public struct TodayView: View {
                 // on kept content it looks as it will, and its press waits for the read (N27.4).
                 canStudy: collection.studyAllAvailable || collection.studyStarting || collection.studyAllKept,
                 study: { Task { await collection.startStudyAll() } },
-                activity: collection.activity, widths: collection.navigation.activityRowWidths)
-                .activityLoading(collection.activity, scope: .collection, active: collection.heatmapRefreshes,
-                                 widths: collection.navigation.activityRowWidths, page: .today)
+                activity: collection.activity, widths: collection.navigation.activityRowWidths,
+                activityActive: collection.heatmapRefreshes, showInBrowse: collection.heatmapShowInBrowse)
                 .modifier(TodayTitle(enabled: besideDeckList))
                 // Study starts the walk's first deck: its first card waits beneath (N16.8).
                 .modifier(StudyActionTarget(collection: collection, deckID: collection.studyAllDecks.first?.id))
@@ -148,6 +147,9 @@ struct TodaySummaryContent: View {
     let study: () -> Void
     let activity: ActivityHeatmapStore
     let widths: ActivityRowWidths
+    var activityActive = true
+    var showInBrowse: ((ActivityScope, Int, ActivityDays) -> Void)? = nil
+    @State var activitySelection = ActivityDaySelection()
     @Environment(\.locale) private var locale
     @Environment(\.calendar) private var calendar
     @Environment(\.timeZone) private var timeZone
@@ -167,7 +169,10 @@ struct TodaySummaryContent: View {
                 Section { previousRow(decks: summary.previousDecks(locale: locale), value: value) }
             }
             // N14.11, N24.6: the collection's activity, with its header.
-            ActivityHeatmapSection(store: activity, scope: .collection, widths: widths, page: .today)
+            ActivityHeatmapSection(store: activity, scope: .collection, widths: widths, page: .today,
+                                   selection: activitySelection, showInBrowse: showInBrowse.map { action in
+                                       { day, days in action(.collection, day, days) }
+                                   })
             if let error {
                 Section {
                     Text(verbatim: error)
@@ -176,6 +181,8 @@ struct TodaySummaryContent: View {
                 }
             }
         }
+        .activityLoading(activity, scope: .collection, active: activityActive, widths: widths, page: .today)
+        .activityDayDetails(activitySelection, scope: .collection, showInBrowse: showInBrowse)
         #if !os(macOS)
         // N24.5: the deck page's inset grouped list (N14.3).
         .listStyle(.insetGrouped)

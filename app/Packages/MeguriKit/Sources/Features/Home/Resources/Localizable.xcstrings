@@ -1261,38 +1261,6 @@
         }
       }
     },
-    "%@: %lld reviews": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@: %#@reviews@"
-          },
-          "substitutions": {
-            "reviews": {
-              "argNum": 2,
-              "formatSpecifier": "lld",
-              "variations": {
-                "plural": {
-                  "one": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "%arg review"
-                    }
-                  },
-                  "other": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "%arg reviews"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "Deck Options": {
       "comment": "N20.9: the deck menu's entry to the Deck Options page.",
       "localizations": {
@@ -2149,6 +2117,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Get your collection from Meguri Sync."
+          }
+        }
+      }
+    },
+    "Show in Browse": {
+      "comment": "N14.11: accessibility action on the activity grid for a selected day with reviews.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show in Browse"
           }
         }
       }

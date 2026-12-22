@@ -125,7 +125,7 @@ private struct BrowseTokenView: View {
                         // V10: "Duplicates in <field>: <g> groups", the kind drawn by the token.
                         Text(verbatim: BrowseFindText.duplicatesValue(field: duplicates.field, groups: duplicates.groups))
                     } else {
-                        Text(verbatim: BrowseStrings.values(values, flagNames: model.flagNames))
+                        Text(verbatim: BrowseStrings.values(values, flagNames: model.flagNames, dates: model.entryDates))
                     }
                 } icon: {
                     if let flag {
@@ -148,7 +148,7 @@ private struct BrowseTokenView: View {
         if let duplicates = duplicates(filter) {
             return BrowseFindText.duplicates(field: duplicates.field, groups: duplicates.groups)
         }
-        return BrowseStrings.accessibility(filter, flagNames: model.flagNames)
+        return BrowseStrings.accessibility(filter, flagNames: model.flagNames, dates: model.entryDates)
     }
 }
 
