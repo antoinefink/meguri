@@ -27,10 +27,10 @@ pub(crate) fn apply(c:&Connection, g:Graves, usn:i32) -> Result<()> {
                 // neither card stamp changes. Default-deck deletion remains
                 // unobserved and is explicitly outside this policy.
                 if id==1 {return Err(super::session::unsupported());}
-                super::prepare_once(&mut relocate,c,"UPDATE cards SET did=1 WHERE did=?1")?.execute([id])?;
+                super::statements::prepare_once(&mut relocate,c,"UPDATE cards SET did=1 WHERE did=?1")?.execute([id])?;
             }
-            super::prepare_once(&mut delete,c,&delete_sql)?.execute([id])?;
-            super::prepare_once(&mut grave_insert,c,"INSERT INTO graves(oid,type,usn) VALUES(?1,?2,?3) ON CONFLICT(oid,type) DO NOTHING")?.execute(rusqlite::params![id,kind,usn])?;
+            super::statements::prepare_once(&mut delete,c,&delete_sql)?.execute([id])?;
+            super::statements::prepare_once(&mut grave_insert,c,"INSERT INTO graves(oid,type,usn) VALUES(?1,?2,?3) ON CONFLICT(oid,type) DO NOTHING")?.execute(rusqlite::params![id,kind,usn])?;
         }
     }
     Ok(())

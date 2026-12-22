@@ -66,28 +66,28 @@ fn apply_to(c:&rusqlite::Connection, min_usn:i32, chunk:Chunk)->Result<()> {
     let mut note_types=std::collections::BTreeMap::new();
     for r in chunk.revlog {
         let kind=r.8.as_i64().filter(|n|(0..=5).contains(n)).unwrap_or(0);
-        super::prepare_once(&mut review_insert,c,"INSERT INTO revlog VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(id) DO NOTHING")?.execute(
+        super::statements::prepare_once(&mut review_insert,c,"INSERT INTO revlog VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(id) DO NOTHING")?.execute(
             params![r.0,r.1,r.2,r.3,r.4.0 as i32,r.5.0 as i32,r.6.0.max(0) as u32,r.7.0.max(0) as u32,kind])?;
     }
     for r in chunk.cards {
         if r.6>3 || !(-3..=4).contains(&r.7) {return Err(invalid());}
-        let local:Option<(i64,i32)>=super::prepare_once(&mut card_local,c,"SELECT mod,usn FROM cards WHERE id=?1")?.query_row([r.0],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        let local:Option<(i64,i32)>=super::statements::prepare_once(&mut card_local,c,"SELECT mod,usn FROM cards WHERE id=?1")?.query_row([r.0],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         if local.is_some_and(|(mtime,usn)|usn>=min_usn && mtime>=r.4.0) {continue;}
         let data=card_data(&r.17)?;
-        super::prepare_once(&mut card_insert,c,"INSERT INTO cards VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18) ON CONFLICT(id) DO UPDATE SET nid=excluded.nid,did=excluded.did,ord=excluded.ord,mod=excluded.mod,usn=excluded.usn,type=excluded.type,queue=excluded.queue,due=excluded.due,ivl=excluded.ivl,factor=excluded.factor,reps=excluded.reps,lapses=excluded.lapses,left=excluded.left,odue=excluded.odue,odid=excluded.odid,flags=excluded.flags,data=excluded.data")?.execute(
+        super::statements::prepare_once(&mut card_insert,c,"INSERT INTO cards VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18) ON CONFLICT(id) DO UPDATE SET nid=excluded.nid,did=excluded.did,ord=excluded.ord,mod=excluded.mod,usn=excluded.usn,type=excluded.type,queue=excluded.queue,due=excluded.due,ivl=excluded.ivl,factor=excluded.factor,reps=excluded.reps,lapses=excluded.lapses,left=excluded.left,odue=excluded.odue,odid=excluded.odid,flags=excluded.flags,data=excluded.data")?.execute(
             params![r.0,r.1,r.2,r.3,r.4.0,r.5,r.6,r.7,r.8.0 as i32,r.9.0.max(0) as u32,r.10,r.11,r.12,r.13,r.14.0 as i32,r.15,r.16,data])?;
     }
     for r in chunk.notes {
-        let local:Option<(i64,i32)>=super::prepare_once(&mut note_local,c,"SELECT mod,usn FROM notes WHERE id=?1")?.query_row([r.0],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        let local:Option<(i64,i32)>=super::statements::prepare_once(&mut note_local,c,"SELECT mod,usn FROM notes WHERE id=?1")?.query_row([r.0],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         if local.is_some_and(|(mtime,usn)|usn>=min_usn && mtime>=r.3) {continue;}
         // Note types cannot change within a chunk. Cache only after the local
         // row wins/loses check; skipped notes must never validate their types.
         let (sort_field,count)=match note_types.get(&r.2) {
             Some(values)=>*values,
             None=>{
-                let nt:Option<Vec<u8>>=super::prepare_once(&mut note_type,c,"SELECT config FROM notetypes WHERE id=?1")?.query_row([r.2],|r|r.get(0)).optional()?;
+                let nt:Option<Vec<u8>>=super::statements::prepare_once(&mut note_type,c,"SELECT config FROM notetypes WHERE id=?1")?.query_row([r.2],|r|r.get(0)).optional()?;
                 let config=blob::<NotetypeConfig>(&nt.ok_or(invalid())?)?;
-                let count:i64=super::prepare_once(&mut field_count,c,"SELECT count(*) FROM fields WHERE ntid=?1")?.query_row([r.2],|r|r.get(0))?;
+                let count:i64=super::statements::prepare_once(&mut field_count,c,"SELECT count(*) FROM fields WHERE ntid=?1")?.query_row([r.2],|r|r.get(0))?;
                 let values=(config.sort_field_idx as usize,count);
                 note_types.insert(r.2,values);
                 values
@@ -95,7 +95,7 @@ fn apply_to(c:&rusqlite::Connection, min_usn:i32, chunk:Chunk)->Result<()> {
         };
         if count<1 || usize::try_from(count).ok()!=Some(super::notes::fields(&r.6).count()) {return Err(invalid());}
         let derived=super::notes::derive_values(&r.6,sort_field);
-        super::prepare_once(&mut note_insert,c,"INSERT INTO notes VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,0,'') ON CONFLICT(id) DO UPDATE SET guid=excluded.guid,mid=excluded.mid,mod=excluded.mod,usn=excluded.usn,tags=excluded.tags,flds=excluded.flds,sfld=excluded.sfld,csum=excluded.csum,flags=0,data=''")?.execute(
+        super::statements::prepare_once(&mut note_insert,c,"INSERT INTO notes VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,0,'') ON CONFLICT(id) DO UPDATE SET guid=excluded.guid,mid=excluded.mid,mod=excluded.mod,usn=excluded.usn,tags=excluded.tags,flds=excluded.flds,sfld=excluded.sfld,csum=excluded.csum,flags=0,data=''")?.execute(
             params![r.0,r.1,r.2,r.3,r.4,tags(&r.5),derived.fields,derived.sort_field,derived.checksum])?;
     }
     Ok(())
@@ -274,6 +274,7 @@ mod tests {
             (0..11).map(|i|r.get(i)).collect::<rusqlite::Result<Vec<_>>>()
         }).unwrap().map(|r|r.unwrap()).collect()
     }
+    fn code(result:&Result<()>) -> Option<&'static str> {result.as_ref().err().map(|e|e.code)}
     #[test]
     fn mixed_note_types_preserve_ordered_errors_skips_repeated_ids_and_stored_rows() {
         let prefix=vec![
@@ -299,7 +300,8 @@ mod tests {
                 uncached=apply_to(&separate,5,Chunk {notes:vec![note],..Default::default()});
                 if uncached.is_err() {break;}
             }
-            assert_eq!(result,expected);assert_eq!(result,uncached);
+            // The Cloudflare Worker compiles this file too, and its error has no equality.
+            assert_eq!(code(&result),code(&expected));assert_eq!(code(&result),code(&uncached));
             assert_eq!(stored_notes(&batch),stored_notes(&separate));
             assert_eq!(batch.query_row("SELECT count(*) FROM notes",[],|r|r.get::<_,i64>(0)).unwrap(),5);
             assert_eq!(batch.query_row("SELECT sfld FROM notes WHERE id=1",[],|r|r.get::<_,String>(0)).unwrap(),if result.is_ok() {"final"} else {"answer one"});
@@ -310,8 +312,8 @@ mod tests {
     fn absent_kinds_and_skipped_note_types_do_not_prepare_unused_statements() {
         let c=incoming_db();
         c.execute_batch("DROP TABLE cards; DROP TABLE revlog; DROP TABLE notetypes; DROP TABLE fields;").unwrap();
-        assert_eq!(apply_to(&c,5,Chunk {notes:vec![incoming_note(90,99,1,0,"skip")],..Default::default()}),Ok(()));
-        assert_eq!(apply_to(&rusqlite::Connection::open_in_memory().unwrap(),5,Chunk::default()),Ok(()));
+        assert!(apply_to(&c,5,Chunk {notes:vec![incoming_note(90,99,1,0,"skip")],..Default::default()}).is_ok());
+        assert!(apply_to(&rusqlite::Connection::open_in_memory().unwrap(),5,Chunk::default()).is_ok());
     }
 
     #[test]

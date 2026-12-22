@@ -16,6 +16,8 @@ pub mod notes;
 pub mod objects;
 #[path = "../../../src/collection/sanity.rs"]
 pub(crate) mod sanity;
+#[path = "../../../src/collection/statements.rs"]
+pub(crate) mod statements;
 #[path = "../../../src/collection/unicase.rs"]
 pub mod unicase;
 #[path = "../../../src/collection/validation.rs"]
