@@ -7,7 +7,7 @@ mod common;
 use std::sync::Arc;
 
 use common::day::{self, Timing};
-use meguri_engine::activity::{CivilDate, activity_heatmap, activity_heatmap_history};
+use meguri_engine::activity::{CivilDate, activity_day_cards, activity_heatmap, activity_heatmap_history};
 use meguri_engine::{Collection, Ports};
 use meguri_model::clock::{StepClock, UtcOffset};
 use meguri_model::ids::DeckId;
@@ -94,6 +94,15 @@ fn days_scopes_and_today_follow_the_collection() {
     assert_eq!(nonzero(&all.counts), [(0, 1), (1, 1), (2, 1), (3, 1), (4, 1)]);
     // The subtree by name: Lang::Sub is in, Language is not (but card 4,
     // whose home is Lang, is).
+    assert_eq!(all.splits, [(2, 0, 1), (4, 0, 1)]);
+    assert!(activity_day_cards(&collection, None, 0, N).unwrap().is_empty(), "only a deleted card answered today");
+    assert_eq!(activity_day_cards(&collection, Some(lang), 1, N).unwrap(), [1]);
+    assert_eq!(activity_day_cards(&collection, Some(lang), 2, N).unwrap(), [2]);
+    assert_eq!(activity_day_cards(&collection, Some(lang), 4, N).unwrap(), [4]);
+    assert!(activity_day_cards(&collection, Some(other), 4, N).unwrap().is_empty());
+    assert!(activity_day_cards(&collection, Some(DeckId(424_242)), 1, N).unwrap().is_empty());
+    assert!(activity_day_cards(&collection, None, -1, N).unwrap().is_empty());
+    assert!(activity_day_cards(&collection, None, i64::MAX, N).unwrap().is_empty());
     let lang_counts = activity_heatmap(&collection, Some(lang)).unwrap();
     assert_eq!(nonzero(&lang_counts.counts), [(1, 1), (2, 1), (4, 1)]);
     assert_eq!(nonzero(&activity_heatmap(&collection, Some(sub)).unwrap().counts), [(2, 1)]);
@@ -109,6 +118,8 @@ fn days_scopes_and_today_follow_the_collection() {
         history.history,
         vec![(0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (371, 1), (400, 1), (500, 1), (600, 1), (700, 1), (ancient, 1)]
     );
+    assert_eq!(history.window.splits,
+        [(2, 0, 1), (4, 0, 1), (400, 1, 0), (500, 1, 0), (600, 1, 0), (700, 1, 0), (ancient, 1, 0)]);
     let scoped = activity_heatmap_history(&collection, Some(lang)).unwrap();
     assert_eq!(scoped.window.counts, lang_counts.counts);
     assert_eq!(scoped.history, vec![(1, 1), (2, 1), (4, 1), (371, 1), (400, 1), (500, 1), (ancient, 1)]);
@@ -118,6 +129,8 @@ fn days_scopes_and_today_follow_the_collection() {
 
     // Past the boundary the day clock moves N; every row is a day older.
     clock.set_now_ms((N + 60) * 1000);
+    // The caller's N remains authoritative after the clock crosses rollover.
+    assert_eq!(activity_day_cards(&collection, Some(lang), 1, N).unwrap(), [1]);
     let next = activity_heatmap(&collection, None).unwrap();
     assert_eq!(next.next_day_at, N + DAY);
     assert_eq!(next.today, all.today + 1);

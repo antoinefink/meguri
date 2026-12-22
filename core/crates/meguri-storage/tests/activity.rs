@@ -11,7 +11,7 @@ use common::{empty_collection, open, plain};
 use meguri_model::ids::DeckId;
 use meguri_model::rng::{RandomSource, SeededRandom};
 use meguri_storage::queries::activity::{
-    ACTIVITY_DAYS, ActivityScope, COLLECTION_SQL, deck_sql, window_start,
+    ACTIVITY_DAYS, ActivityDayCounts, ActivityScope, COLLECTION_SQL, OLDER_SQL, deck_sql, window_start,
 };
 use meguri_storage::rusqlite::{Connection, params};
 use meguri_storage::{ReadRows, ReaderRole};
@@ -41,7 +41,11 @@ fn insert_review(conn: &Connection, id: i64, cid: i64, ease: i64, kind: i64) {
 fn counts(path: &Path, scope: ActivityScope<'_>, next_day_at: i64) -> Vec<u32> {
     let collection = open(path).unwrap();
     let reader = collection.reader_factory().open(ReaderRole::Query).unwrap();
-    reader.activity_day_counts(scope, next_day_at).unwrap()
+    reader.activity_day_counts(scope, next_day_at).unwrap().into_iter().map(|day| day.reviews).collect()
+}
+
+fn history_reviews(reader: &impl ReadRows, scope: ActivityScope<'_>, n: i64) -> Vec<(i64, u32)> {
+    reader.activity_history_counts(scope, n).unwrap().into_iter().map(|(day, count)| (day, count.reviews)).collect()
 }
 
 /// `k` values as (day, count) pairs, zeros left out.
@@ -107,12 +111,12 @@ fn sparse_history_uses_the_same_day_bounds_without_dense_ancient_padding() {
     let collection = open(&path).unwrap();
     let reader = collection.reader_factory().open(ReaderRole::Query).unwrap();
     let ancient = (N - i64::MIN.div_euclid(1000)) / DAY;
-    let all = reader.activity_history_counts(ActivityScope::Collection, N).unwrap();
+    let all = history_reviews(&reader, ActivityScope::Collection, N);
     assert_eq!(all, vec![(0, 1), (370, 1), (371, 1), (500, 2), (700, 1), (ancient, 1)]);
-    let scoped = reader.activity_history_counts(ActivityScope::HomeDecks(&[DeckId(10)]), N).unwrap();
+    let scoped = history_reviews(&reader, ActivityScope::HomeDecks(&[DeckId(10)]), N);
     assert_eq!(scoped, vec![(0, 1), (370, 1), (371, 1), (500, 1), (ancient, 1)]);
     assert!(reader.activity_history_counts(ActivityScope::HomeDecks(&[]), N).unwrap().is_empty());
-    assert_eq!(days(&reader.activity_day_counts(ActivityScope::Collection, N).unwrap()), vec![(0, 1), (370, 1)]);
+    assert_eq!(days(&reader.activity_day_counts(ActivityScope::Collection, N).unwrap().iter().map(|day| day.reviews).collect::<Vec<_>>()), vec![(0, 1), (370, 1)]);
 }
 
 #[test]
@@ -133,15 +137,15 @@ fn negative_milliseconds_floor_to_seconds_at_distinguishing_day_boundaries() {
         // At N = 86399, -1 ms floors to -1 s and belongs to day 1, not day 0.
         let boundary = DAY - 1;
         let ancient = (boundary - oldest_second) / DAY;
-        assert_eq!(reader.activity_history_counts(scope, boundary).unwrap(), [(0, 3), (1, 4), (ancient, 1)]);
-        assert_eq!(days(&reader.activity_day_counts(scope, boundary).unwrap()), [(0, 3), (1, 4)]);
+        assert_eq!(history_reviews(&reader, scope, boundary), [(0, 3), (1, 4), (ancient, 1)]);
+        assert_eq!(days(&reader.activity_day_counts(scope, boundary).unwrap().iter().map(|day| day.reviews).collect::<Vec<_>>()), [(0, 3), (1, 4)]);
 
         // Put i64::MIN itself exactly a whole number of days before N. Truncating
         // its fractional second would put it one day later; subtracting 999 overflows.
         let boundary = oldest_second.rem_euclid(DAY);
         let ancient = (boundary - oldest_second) / DAY;
-        assert_eq!(reader.activity_history_counts(scope, boundary).unwrap(), [(0, 7), (ancient, 1)]);
-        assert_eq!(days(&reader.activity_day_counts(scope, boundary).unwrap()), [(0, 7)]);
+        assert_eq!(history_reviews(&reader, scope, boundary), [(0, 7), (ancient, 1)]);
+        assert_eq!(days(&reader.activity_day_counts(scope, boundary).unwrap().iter().map(|day| day.reviews).collect::<Vec<_>>()), [(0, 7)]);
     }
 }
 
@@ -263,12 +267,10 @@ fn home_and_current(card: i64) -> (i64, i64, i64) {
 fn a_million_reviews_count_correctly_and_quickly() {
     let (_dir, path) = empty_collection();
     let mix = SeededRandom::new(20_261_120);
-    let mut expected_all = vec![0u32; ACTIVITY_DAYS as usize];
-    let mut expected_large = vec![0u32; ACTIVITY_DAYS as usize];
-    let mut expected_small = vec![0u32; ACTIVITY_DAYS as usize];
-    let mut history_all = std::collections::BTreeMap::new();
-    let mut history_large = std::collections::BTreeMap::new();
-    let mut history_small = std::collections::BTreeMap::new();
+    let mut history_all = std::collections::BTreeMap::<i64, ActivityDayCounts>::new();
+    let mut history_large = std::collections::BTreeMap::<i64, ActivityDayCounts>::new();
+    let mut history_small = std::collections::BTreeMap::<i64, ActivityDayCounts>::new();
+    let mut first = std::collections::HashMap::<i64, (i64, bool)>::new();
     let built = Stopwatch::start();
     {
         let mut conn = plain(&path);
@@ -308,25 +310,22 @@ fn a_million_reviews_count_correctly_and_quickly() {
                     continue;
                 }
                 let k = ((N - id / 1000) / DAY).max(0) as usize;
-                let in_window = id >= window_start(N);
-                *history_all.entry(k as i64).or_insert(0u32) += 1;
-                if in_window {
-                    expected_all[k] += 1;
-                }
+                let learning = kind == 0 || kind == 2;
+                first.entry(card).and_modify(|oldest| {
+                    if id < oldest.0 {
+                        *oldest = (id, learning);
+                    }
+                }).or_insert((id, learning));
+                let add = |history: &mut std::collections::BTreeMap<i64, ActivityDayCounts>| {
+                    let day = history.entry(k as i64).or_default();
+                    day.reviews += 1;
+                    day.learning += u32::from(learning);
+                };
+                add(&mut history_all);
                 if card <= CARDS {
                     match home_and_current(card).0 {
-                        LARGE => {
-                            *history_large.entry(k as i64).or_insert(0u32) += 1;
-                            if in_window {
-                                expected_large[k] += 1;
-                            }
-                        }
-                        SMALL => {
-                            *history_small.entry(k as i64).or_insert(0u32) += 1;
-                            if in_window {
-                                expected_small[k] += 1;
-                            }
-                        }
+                        LARGE => add(&mut history_large),
+                        SMALL => add(&mut history_small),
                         _ => {}
                     }
                 }
@@ -336,6 +335,28 @@ fn a_million_reviews_count_correctly_and_quickly() {
     }
     eprintln!("built {CARDS} cards and {REVIEWS} reviews in {:?}", built.elapsed());
 
+    for (card, (id, learning)) in first {
+        let k = ((N - id / 1000) / DAY).max(0);
+        let promote = |history: &mut std::collections::BTreeMap<i64, ActivityDayCounts>| {
+            let day = history.get_mut(&k).unwrap();
+            day.new += 1;
+            day.learning -= u32::from(learning);
+        };
+        promote(&mut history_all);
+        if card <= CARDS {
+            match home_and_current(card).0 {
+                LARGE => promote(&mut history_large),
+                SMALL => promote(&mut history_small),
+                _ => {}
+            }
+        }
+    }
+    let bounded = |history: &std::collections::BTreeMap<i64, ActivityDayCounts>| {
+        (0..ACTIVITY_DAYS).map(|k| history.get(&i64::from(k)).copied().unwrap_or_default()).collect::<Vec<_>>()
+    };
+    let expected_all = bounded(&history_all);
+    let expected_large = bounded(&history_large);
+    let expected_small = bounded(&history_small);
     let collection = open(&path).unwrap();
     let reader = collection.reader_factory().open(ReaderRole::Query).unwrap();
     fn timed<T: std::fmt::Debug + PartialEq>(read: impl Fn() -> T) -> (T, Duration, Duration) {
@@ -358,7 +379,7 @@ fn a_million_reviews_count_correctly_and_quickly() {
         ("small deck", ActivityScope::HomeDecks(&[DeckId(SMALL)]), &expected_small, &history_small),
     ] {
         let (bounded, cold, warm) = timed(|| reader.activity_day_counts(scope, N).unwrap());
-        eprintln!("activity bounded, {name}, {} reviews: {cold:?} cold / {warm:?} warm", expected.iter().sum::<u32>());
+        eprintln!("activity bounded, {name}, {} reviews: {cold:?} cold / {warm:?} warm", expected.iter().map(|day| day.reviews).sum::<u32>());
         assert_eq!(&bounded, expected, "{name} bounded counts");
         for (run, took) in [("cold", cold), ("warm", warm)] {
             assert!(took < Duration::from_millis(300), "{name} bounded {run} took {took:?}");
@@ -368,7 +389,7 @@ fn a_million_reviews_count_correctly_and_quickly() {
         let expected: Vec<_> = history.iter().map(|(&k, &n)| (k, n)).collect();
         eprintln!(
             "activity all history, {name}, {} reviews: {cold:?} cold / {warm:?} warm",
-            history.values().sum::<u32>()
+            history.values().map(|day| day.reviews).sum::<u32>()
         );
         assert_eq!(sparse, expected, "{name} all-history counts");
         for (run, took) in [("cold", cold), ("warm", warm)] {
@@ -383,4 +404,126 @@ fn a_million_reviews_count_correctly_and_quickly() {
     conn.execute_batch("ANALYZE revlog; ANALYZE cards").unwrap();
     assert_plans(&conn, "analyzed million-row file");
     eprintln!("analyzed plans: collection {:#?}, deck {:#?}", plan(&conn, COLLECTION_SQL), plan(&conn, &deck_sql(1)));
+}
+
+#[test]
+fn ah10_table_is_partitioned_per_row_in_both_reads_and_scopes() {
+    let (_dir, path) = empty_collection();
+    let table = [
+        vec![(0, 3, 0), (0, 3, 0), (1, 3, 2500)],
+        vec![(0, 1, 0), (1, 1, 2300), (2, 3, 2300)],
+        vec![(3, 3, 0), (0, 3, 0)],
+        vec![(3, 3, 2500), (1, 3, 2500)],
+        vec![(4, 0, 0), (1, 3, 2500)],
+        vec![(0, 3, 0), (4, 0, 0), (0, 3, 0)],
+    ];
+    let kinds = [vec!['n', 'l', 'r'], vec!['n', 'r', 'l'], vec!['r', 'n'],
+                 vec!['n', 'r'], vec!['-', 'n'], vec!['n', '-', 'l']];
+    let mut expected = std::collections::BTreeMap::new();
+    {
+        let conn = plain(&path);
+        for (card, rows) in table.iter().enumerate() {
+            // Card order and timestamp order disagree, as a deck's cid lookup does.
+            let cid = 10 - card as i64;
+            insert_card(&conn, cid, 10, 0);
+            for (index, &(kind, ease, factor)) in rows.iter().enumerate() {
+                let day = 30 - (card * 4 + index) as i64;
+                let id = (N - day * DAY) * 1000;
+                insert_review(&conn, id, cid, ease, kind);
+                conn.execute("UPDATE revlog SET factor = ?1 WHERE id = ?2", params![factor, id]).unwrap();
+                if kinds[card][index] != '-' {
+                    expected.insert(day, ActivityDayCounts { reviews: 1,
+                        new: u32::from(kinds[card][index] == 'n'), learning: u32::from(kinds[card][index] == 'l') });
+                }
+            }
+        }
+    }
+    let collection = open(&path).unwrap();
+    let reader = collection.reader_factory().open(ReaderRole::Query).unwrap();
+    for scope in [ActivityScope::Collection, ActivityScope::HomeDecks(&[DeckId(10)])] {
+        let history = reader.activity_history_counts(scope, N).unwrap();
+        assert_eq!(history, expected.iter().map(|(&day, &count)| (day, count)).collect::<Vec<_>>());
+        let bounded = reader.activity_day_counts(scope, N).unwrap();
+        for (day, count) in bounded.iter().enumerate() {
+            assert_eq!(*count, expected.get(&(day as i64)).copied().unwrap_or_default(), "day {day}");
+            assert!(count.new + count.learning <= count.reviews);
+        }
+    }
+}
+
+#[test]
+fn bounded_first_reviews_look_before_the_window_and_ignore_cram_and_reset() {
+    let (_dir, path) = empty_collection();
+    {
+        let conn = plain(&path);
+        for cid in 1..=3 {
+            insert_card(&conn, cid, 10, 0);
+        }
+        for (cid, kind, ease, factor) in [(1, 0, 3, 0), (2, 3, 3, 0), (3, 4, 0, 0)] {
+            let id = window_start(N) - cid;
+            insert_review(&conn, id, cid, ease, kind);
+            conn.execute("UPDATE revlog SET factor = ?1 WHERE id = ?2", params![factor, id]).unwrap();
+            insert_review(&conn, N * 1000 + cid, cid, 3, 0);
+        }
+    }
+    let collection = open(&path).unwrap();
+    let reader = collection.reader_factory().open(ReaderRole::Query).unwrap();
+    for scope in [ActivityScope::Collection, ActivityScope::HomeDecks(&[DeckId(10)])] {
+        assert_eq!(reader.activity_day_counts(scope, N).unwrap()[0], ActivityDayCounts { reviews: 3, new: 2, learning: 1 });
+        assert_eq!(reader.activity_history_counts(scope, N).unwrap()[0].1, ActivityDayCounts { reviews: 3, new: 2, learning: 1 });
+    }
+    let conn = plain(&path);
+    let lines = plan(&conn, OLDER_SQL);
+    assert!(lines.iter().any(|line| line.contains("ix_revlog_cid") && line.contains("rowid<?")), "{lines:?}");
+    assert!(!lines.iter().any(|line| line.starts_with("SCAN revlog")), "{lines:?}");
+}
+
+#[test]
+fn odd_kind_and_factor_storage_classes_do_not_fail_or_become_learning_or_cram() {
+    let (_dir, path) = empty_collection();
+    {
+        let conn = plain(&path);
+        insert_card(&conn, 1, 10, 0);
+        for (offset, kind, factor) in [(0, "'odd'", "0"), (1, "3", "'odd'"), (2, "2.5", "0.5")] {
+            conn.execute_batch(&format!("INSERT INTO revlog VALUES ({}, 1, 0, 3, 1, 1, {factor}, 1, {kind})", N * 1000 + offset)).unwrap();
+        }
+    }
+    let collection = open(&path).unwrap();
+    let reader = collection.reader_factory().open(ReaderRole::Query).unwrap();
+    for scope in [ActivityScope::Collection, ActivityScope::HomeDecks(&[DeckId(10)])] {
+        let expected = ActivityDayCounts { reviews: 3, new: 1, learning: 0 };
+        assert_eq!(reader.activity_day_counts(scope, N).unwrap()[0], expected);
+        assert_eq!(reader.activity_history_counts(scope, N).unwrap(), [(0, expected)]);
+    }
+}
+
+#[test]
+fn day_cards_use_the_displayed_boundary_home_decks_and_existing_distinct_cards() {
+    let (_dir, path) = empty_collection();
+    {
+        let conn = plain(&path);
+        for (cid, did, odid) in [(1, 10, 0), (2, 99, 10), (3, 10, 20), (4, 20, 0)] {
+            insert_card(&conn, cid, did, odid);
+        }
+        for (id, cid, ease) in [(N * 1000, 1, 3), ((N - 1) * 1000, 2, 3),
+            ((N - DAY) * 1000 + 999, 3, 3), ((N - DAY - 1) * 1000, 4, 3),
+            ((N + DAY) * 1000, 1, 3), ((N + DAY) * 1000 + 1, 999, 3), ((N - 2) * 1000, 4, 0)] {
+            insert_review(&conn, id, cid, ease, 1);
+        }
+    }
+    let collection = open(&path).unwrap();
+    let reader = collection.reader_factory().open(ReaderRole::Query).unwrap();
+    let read = |scope, day| reader.activity_day_cards(scope, N, day).unwrap();
+    assert_eq!(read(ActivityScope::Collection, 0), [1, 2]);
+    assert_eq!(read(ActivityScope::Collection, 1), [3, 4]);
+    assert_eq!(read(ActivityScope::HomeDecks(&[DeckId(10)]), 0), [1, 2]);
+    assert!(read(ActivityScope::HomeDecks(&[DeckId(10)]), 1).is_empty());
+    assert_eq!(read(ActivityScope::HomeDecks(&[DeckId(20)]), 1), [3, 4]);
+    assert!(read(ActivityScope::HomeDecks(&[DeckId(99)]), 0).is_empty());
+    assert!(read(ActivityScope::HomeDecks(&[]), 0).is_empty());
+    assert!(read(ActivityScope::Collection, -1).is_empty());
+    assert!(read(ActivityScope::Collection, i64::MAX).is_empty());
+    assert!(reader.activity_day_cards(ActivityScope::Collection, i64::MIN, 1).unwrap().is_empty());
+    assert!(reader.activity_day_cards(ActivityScope::Collection, i64::MAX, 1).unwrap().is_empty());
+    assert_eq!(reader.activity_day_cards(ActivityScope::Collection, N + DAY, 1).unwrap(), [1, 2]);
 }

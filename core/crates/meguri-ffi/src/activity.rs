@@ -22,6 +22,16 @@ pub struct ActivityCounts {
     pub boundary_secs: i64,
     /// The collection generation the read saw.
     pub generation: u64,
+    /// AH10: sparse new and learning counts, including all history when requested.
+    pub splits: Vec<ActivityDaySplit>,
+}
+
+/// AH10: the remainder of a day's count is review.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ActivityDaySplit {
+    pub days_ago: i64,
+    pub new: u32,
+    pub learning: u32,
 }
 
 /// One studied day, sparse so ancient timestamps cannot cause dense allocation.
@@ -51,6 +61,9 @@ impl From<meguri_engine::activity::ActivityHeatmap> for ActivityCounts {
             scheduler_day: read.today,
             boundary_secs: read.next_day_at,
             generation: read.generation,
+            splits: read.splits.into_iter()
+                .map(|(days_ago, new, learning)| ActivityDaySplit { days_ago, new, learning })
+                .collect(),
         }
     }
 }
@@ -79,13 +92,43 @@ pub fn activity_heatmap_history(deck_id: Option<i64>) -> Result<ActivityHistoryC
     })
 }
 
+/// Existing cards answered on the selected heatmap day, with the displayed boundary.
+#[uniffi::export]
+pub fn activity_day_cards(deck_id: Option<i64>, days_ago: i64, next_day_at: i64) -> Result<Vec<i64>, CoreError> {
+    callback::enter("activity_day_cards");
+    let host = runtime::host()?;
+    let collection = host.collection()?;
+    Ok(meguri_engine::activity::activity_day_cards(&collection, deck_id.map(DeckId), days_ago, next_day_at)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn splits_keep_sparse_older_days_when_the_counts_cross_the_bridge() {
+        let raw: ActivityCounts = meguri_engine::activity::ActivityHeatmap {
+            generation: 7,
+            today: 10,
+            next_day_at: 123,
+            today_date: meguri_engine::activity::CivilDate { year: 2026, month: 12, day: 22, weekday: 2 },
+            counts: vec![5; 371],
+            splits: vec![(0, 1, 2), (500, 3, 4), (100_000_000_000, 1, 0)],
+        }
+        .into();
+        assert_eq!(raw.per_day, vec![5; 371]);
+        assert_eq!(raw.splits, vec![
+            ActivityDaySplit { days_ago: 0, new: 1, learning: 2 },
+            ActivityDaySplit { days_ago: 500, new: 3, learning: 4 },
+            ActivityDaySplit { days_ago: 100_000_000_000, new: 1, learning: 0 },
+        ]);
+        assert_eq!((raw.generation, raw.scheduler_day, raw.boundary_secs), (7, 10, 123));
+    }
+
+    #[test]
     fn a_read_with_no_collection_open_is_unavailable() {
         assert!(matches!(activity_heatmap(None), Err(CoreError::Unavailable { .. })));
         assert!(matches!(activity_heatmap_history(None), Err(CoreError::Unavailable { .. })));
+        assert!(matches!(activity_day_cards(None, 0, 0), Err(CoreError::Unavailable { .. })));
     }
 }

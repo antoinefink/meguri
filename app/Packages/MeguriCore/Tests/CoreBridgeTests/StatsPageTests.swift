@@ -325,8 +325,15 @@ private func routed(events: [StatsPageEvent], cancelAfter: Int? = nil) async -> 
                                               oneYear: values(12), allTime: nil)),
         ])))
 
-        #expect(try decoded(.activityDays) { $0.map([-800, -799, 0], [[4], [1], [9]]) }
-            == .activityDays(StatsSparseMap(keys: [-800, -799, 0], values: [4, 1, 9])))
+        #expect(try decoded(.activityDays) { $0.map([-800, -799, 0], [[4, 2, 1], [1, 0, 0], [9, 1, 5]]) }
+            == .activityDays(StatsSparseMap(keys: [-800, -799, 0], values: [
+                .init(reviews: 4, new: 2, learning: 1), .init(reviews: 1), .init(reviews: 9, new: 1, learning: 5)])))
+    }
+
+    @Test func activityDaysRejectTheOldSingleMemberRecord() {
+        #expect(throws: StatsBytes.Failure.self) {
+            try decoded(.activityDays) { $0.map([0], [[9]]) }
+        }
     }
 
     @Test func periodsReadTheirHistoryAndOnlyAllNeedsANewRequest() {
@@ -525,6 +532,23 @@ extension EventTests {
             if case .data(.knowledgeOverTime(let knowledge)) = outcome(.knowledgeOverTime) {
                 #expect(knowledge.samples.allSatisfy { $0.knowledge <= Double($0.studied) + 1e-9 })
                 #expect(knowledge.samples.last.map { $0.day == 0 } ?? true, "today's point last")
+            }
+            let activityService = CoreActivityService()
+            let activity = try await activityService.heatmapHistory(deckID: nil)
+            if case .data(.activityDays(let days)) = outcome(.activityDays) {
+                for (day, value) in zip(days.keys, days.values) {
+                    #expect(activity.history?[-day] == UInt32(value.reviews))
+                    #expect(activity.splits[-day, default: .none]
+                        == .init(new: UInt32(value.new), learning: UInt32(value.learning)))
+                }
+                if let day = days.keys.last {
+                    let ids = try await activityService.dayCards(deckID: nil, daysAgo: -day,
+                                                                nextDayAt: activity.nextDayAt)
+                    let behind = try await stats.dayCards(scope: .allDecks, context: header.context,
+                                                          day: day, kind: .answered, cancel: nil)
+                    if ids.isEmpty { #expect(behind == .noCards) }
+                    else { #expect(behind == .cards(ids)) }
+                }
             }
             // H13 on the day of the oldest row, and on a day after today.
             if case .day(let oldest) = header.oldestDay {

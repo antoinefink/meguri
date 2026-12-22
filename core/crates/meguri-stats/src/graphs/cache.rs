@@ -34,7 +34,7 @@ use super::rows::{self, RowRead};
 /// The component's name (D4).
 pub const COMPONENT: &str = "stats_columns";
 /// Its version: a change rebuilds it.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const FILES: &str = "files";
 const KIND_CARDS: i64 = 1;
 const KIND_REVLOG: i64 = 2;
@@ -430,7 +430,8 @@ fn rebase(view: &View) -> (CardsBuilder, RevlogBuilder) {
             Some(CardKey::Patched(id)) => Some(id),
             None => None,
         };
-        revlog.push_slotted(slotted.row, card.and_then(slot_of));
+        let cid = patch.attach.get(&slotted.row.id).copied().unwrap_or(slotted.cid);
+        revlog.push_slotted(slotted.row, cid, card.and_then(slot_of));
     }
     for row in others {
         revlog.push(row, slot_of);

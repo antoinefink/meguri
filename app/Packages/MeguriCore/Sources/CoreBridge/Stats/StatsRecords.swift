@@ -51,6 +51,16 @@ public struct StatsRetentionCounts: Sendable, Hashable, Codable {
     }
 }
 
+/// One day of `activity_days` (H11, AH10); review is the remainder.
+nonisolated public struct StatsActivityDay: Sendable, Hashable, Codable {
+    public let reviews: Int
+    public let new: Int
+    public let learning: Int
+    public init(reviews: Int, new: Int = 0, learning: Int = 0) {
+        self.reviews = reviews; self.new = new; self.learning = learning
+    }
+}
+
 // MARK: - Anki's records (G6's table)
 
 /// `reviews` (`stats/graphs-revlog` V2.2): the same day keys in both maps.
@@ -368,7 +378,7 @@ public enum StatsPartValue: Sendable, Hashable, Codable {
     case retentionByDay(StatsRetentionByDay)
     case byDeck(StatsByDeck)
     /// H1 day → AH2's rows, every year (H11).
-    case activityDays(StatsSparseMap<Int>)
+    case activityDays(StatsSparseMap<StatsActivityDay>)
 }
 
 // MARK: - Decoding
@@ -404,7 +414,10 @@ extension StatsPartValue {
                                                     timeMilliseconds: try bytes.integer()))
         case .retentionByDay: value = .retentionByDay(try .decode(&bytes))
         case .byDeck: value = .byDeck(try .decode(&bytes))
-        case .activityDays: value = .activityDays(try bytes.counts())
+        case .activityDays:
+            value = .activityDays(try bytes.map(members: 3) { values in
+                StatsActivityDay(reviews: values[0], new: values[1], learning: values[2])
+            })
         }
         try bytes.finish()
         return value

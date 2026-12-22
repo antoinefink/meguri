@@ -831,7 +831,7 @@ fn h11_equals_the_heatmaps_371_days_and_extends_to_every_year() {
     for (k, back) in [0_i64, 0, 1, 6, 52, 369, 370, 371, 400, 800, 1_500].into_iter().enumerate() {
         let id = at_second(n - back * DAY - 600) - k as i64;
         // AH2: every rating and type counts, `ease` 0 never.
-        let shapes = [row(id), row(id - 100).ease(1).kind(0), row(id - 200).ease(2).kind(4), row(id - 300).ease(0)];
+        let shapes = [row(id), row(id - 100).ease(1).kind(0), row(id - 200).ease(2).kind(4), row(id - 300).ease(0).kind(4)];
         match k % 3 {
             0 => lang.extend(shapes),
             1 => verbs.extend(shapes),
@@ -842,21 +842,36 @@ fn h11_equals_the_heatmaps_371_days_and_extends_to_every_year() {
     lang.push(row(at_second(n + 7_200)));
     put_rows_on(&f, 1, &lang);
     put_rows_on(&f, 2, &verbs);
+    let second_gone = [
+        row(at_second(n - 800 * DAY) + 77).kind(3).factor(0),
+        row(at_second(n - 6 * DAY) + 77).kind(0),
+        row(at_second(n - DAY) + 77).kind(2),
+    ];
     put_rows(&f, &gone);
+    put_rows_on(&f, GONE + 1, &second_gone);
     let collection = f.collection();
     for (scope, deck) in [(Scope::Collection, None), (Scope::Deck(DeckId(VERBS)), Some(DeckId(VERBS)))] {
         let heatmap = meguri_engine::activity::activity_heatmap(&collection, deck).unwrap();
+        let all = meguri_engine::activity::activity_heatmap_history(&collection, deck).unwrap();
         for history in [History::Last12Months, History::AllHistory] {
             let part = activity(&f, scope.clone(), history);
             for (k, count) in heatmap.counts.iter().enumerate() {
                 let day = -(k as i32);
-                assert_eq!(part.days.get(&day).copied().unwrap_or(0), u64::from(*count), "{scope:?} {history:?} day {day}");
+                assert_eq!(part.days.get(&day).map_or(0, |count| count.reviews), u64::from(*count), "{scope:?} {history:?} day {day}");
             }
-            assert!(part.days.values().all(|count| *count > 0));
+            let splits: Vec<_> = part.days.iter().rev().filter(|(_, count)| count.new != 0 || count.learning != 0)
+                .map(|(day, count)| (-i64::from(*day), count.new as u32, count.learning as u32)).collect();
+            assert_eq!(splits, all.window.splits, "{scope:?} {history:?}");
+            for (day, count) in &all.history {
+                let value = part.days.get(&(-(*day as i32))).unwrap();
+                assert_eq!(value.reviews, u64::from(*count));
+                assert!(value.new + value.learning <= value.reviews);
+            }
+            assert!(part.days.values().all(|count| count.reviews > 0));
             // Every year: the rows older than the heatmap's window, by a
             // direct count.
             let rows: &[&[Row]] = match deck {
-                None => &[&lang, &verbs, &gone],
+                None => &[&lang, &verbs, &gone, &second_gone],
                 Some(_) => &[&verbs],
             };
             let mut older: BTreeMap<i32, u64> = BTreeMap::new();
@@ -867,7 +882,7 @@ fn h11_equals_the_heatmaps_371_days_and_extends_to_every_year() {
                 }
             }
             assert!(!older.is_empty());
-            assert_eq!(part.days.range(..-370).map(|(d, c)| (*d, *c)).collect::<BTreeMap<_, _>>(), older);
+            assert_eq!(part.days.range(..-370).map(|(d, c)| (*d, c.reviews)).collect::<BTreeMap<_, _>>(), older);
         }
     }
 }
@@ -887,7 +902,8 @@ fn h11_days_are_anki_days_across_a_year_end_the_rollover_hour_and_a_time_zone_ch
     // 2030-01-14 23:30Z: day −1 in UTC.
     let late = row(at_second(1_894_663_800));
     put_rows(&f, &[year_end.as_slice(), &[early, late]].concat());
-    let days = |f: &Fixture| activity(f, Scope::Collection, History::AllHistory).days;
+    let days = |f: &Fixture| activity(f, Scope::Collection, History::AllHistory).days.into_iter()
+        .map(|(day, count)| (day, count.reviews)).collect::<BTreeMap<_, _>>();
     assert_eq!(days(&f), BTreeMap::from([(-16, 1), (-15, 1), (-14, 1), (-13, 1), (-2, 1), (-1, 1)]));
     // Rollover at midnight: 02:00 is on its own calendar day, −1.
     f.write(|scope| {
@@ -906,7 +922,7 @@ fn h11_days_are_anki_days_across_a_year_end_the_rollover_hour_and_a_time_zone_ch
     assert_eq!(header.context.next_day_at, 1_894_734_000);
     match &outcomes[&Part::ActivityDays] {
         PartOutcome::Data(PartValue::ActivityDays(part)) => {
-            assert_eq!(part.days, BTreeMap::from([(-16, 1), (-15, 1), (-14, 1), (-13, 1), (-1, 1), (0, 1)]));
+            assert_eq!(part.days.iter().map(|(day, count)| (*day, count.reviews)).collect::<BTreeMap<_, _>>(), BTreeMap::from([(-16, 1), (-15, 1), (-14, 1), (-13, 1), (-1, 1), (0, 1)]));
         }
         other => panic!("{other:?}"),
     }

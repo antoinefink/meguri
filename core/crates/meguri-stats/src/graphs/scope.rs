@@ -125,6 +125,8 @@ impl From<(BadColumn, i64)> for Unreadable {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScopeRow {
     pub row: StatsRow,
+    /// Stored card id, retained for deleted cards too (AH10).
+    pub cid: i64,
     pub card: Option<i64>,
 }
 
@@ -400,7 +402,7 @@ impl Rows<'_> {
                 .then(|| revlog.id(self.next))
                 .filter(|id| data.window_end.is_none_or(|end| *id < end));
             let patched = self.patched.peek().map(|(id, _)| **id);
-            let (row, card) = match (base, patched) {
+            let (row, cid, card) = match (base, patched) {
                 (None, None) => return None,
                 (Some(base), Some(patched)) if patched < base => self.take_patched()?,
                 (None, Some(_)) => self.take_patched()?,
@@ -413,7 +415,9 @@ impl Rows<'_> {
                     if !data.row_counts(card) {
                         continue;
                     }
-                    (Some(revlog.get(index).row), card)
+                    let slotted = revlog.get(index);
+                    let cid = patch.attach.get(&id).copied().unwrap_or(slotted.cid);
+                    (Some(slotted.row), cid, card)
                 }
             };
             if let Some(row) = row
@@ -421,6 +425,7 @@ impl Rows<'_> {
             {
                 let scoped = ScopeRow {
                     row,
+                    cid,
                     card: data.card_id(card),
                 };
                 return Some((scoped, card));
@@ -431,7 +436,7 @@ impl Rows<'_> {
 
 impl Rows<'_> {
     /// The next patch row: its readable row (none when unreadable) and card.
-    fn take_patched(&mut self) -> Option<(Option<StatsRow>, Option<CardKey>)> {
+    fn take_patched(&mut self) -> Option<(Option<StatsRow>, i64, Option<CardKey>)> {
         let (_, row) = self.patched.next()?;
         let card = row.cid().and_then(|card| self.data.view.key_of(card));
         Some((
@@ -439,6 +444,7 @@ impl Rows<'_> {
                 RowRead::Row { row, .. } => Some(*row),
                 RowRead::Bad(_) => None,
             },
+            row.cid().unwrap_or(0),
             card,
         ))
     }

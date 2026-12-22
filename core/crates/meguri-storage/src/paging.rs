@@ -247,12 +247,13 @@ pub trait ReadRows: sealed::Connected {
         crate::queries::sched_queue::empty(self.connection(), decks)
     }
     /// The activity heatmap's counts of days 0 to 370 before `next_day_at`
-    /// (`stats/activity-heatmap` AH5): one statement, bounded by `id`.
+    /// (`stats/activity-heatmap` AH5): one row read bounded by `id`, plus
+    /// at most one pre-window first-review lookup per card (AH10).
     fn activity_day_counts(
         &self,
         scope: crate::queries::activity::ActivityScope<'_>,
         next_day_at: i64,
-    ) -> Result<Vec<u32>, StorageError> {
+    ) -> Result<Vec<crate::queries::activity::ActivityDayCounts>, StorageError> {
         crate::queries::activity::day_counts(self.connection(), scope, next_day_at)
     }
     /// All rated history, with AH3 day bounds and AH4 home-deck scope.
@@ -261,8 +262,17 @@ pub trait ReadRows: sealed::Connected {
         &self,
         scope: crate::queries::activity::ActivityScope<'_>,
         next_day_at: i64,
-    ) -> Result<Vec<(i64, u32)>, StorageError> {
+    ) -> Result<Vec<(i64, crate::queries::activity::ActivityDayCounts)>, StorageError> {
         crate::queries::activity::history_counts(self.connection(), scope, next_day_at)
+    }
+    /// AH10.1: existing cards on a day of the result whose boundary is supplied.
+    fn activity_day_cards(
+        &self,
+        scope: crate::queries::activity::ActivityScope<'_>,
+        next_day_at: i64,
+        days_ago: i64,
+    ) -> Result<Vec<i64>, StorageError> {
+        crate::queries::activity::day_cards(self.connection(), scope, next_day_at, days_ago)
     }
     /// `stats/studied-today` T12.1: the number of N6's rows after review-log
     /// id `after` (`stats/day-buckets` B2) and the sum of their `time`.

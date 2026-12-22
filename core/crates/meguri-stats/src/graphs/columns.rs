@@ -15,7 +15,7 @@ use meguri_storage::derived::MappedFile;
 use super::rows::{BadCard, BadColumn, BadRow, CardRead, RowRead, StatsCard, StatsRow};
 
 const MAGIC: [u8; 4] = *b"MGSC";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const KIND_CARDS: u8 = 1;
 const KIND_REVLOG: u8 = 2;
 
@@ -354,7 +354,8 @@ const R_LAST_IVL: usize = 4;
 const R_FACTOR: usize = 5;
 const R_TIME: usize = 6;
 const R_KIND: usize = 7;
-const REVLOG_COLUMNS: usize = 8;
+const R_CID: usize = 8;
+const REVLOG_COLUMNS: usize = 9;
 
 const BAD_ROW_BYTES: usize = 8 + 8 + 1 + 1;
 
@@ -369,10 +370,11 @@ pub(crate) struct RevlogTable {
     bad: Vec<BadRow>,
 }
 
-/// A readable row of the copy, with its card's slot.
+/// A readable row of the copy, retaining cid even when its card is gone.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SlottedRow {
     pub row: StatsRow,
+    pub cid: i64,
     pub slot: Option<usize>,
 }
 
@@ -425,6 +427,7 @@ impl RevlogTable {
         let get = |column: usize| self.columns[column].get(index);
         let slot = get(R_SLOT);
         SlottedRow {
+            cid: get(R_CID),
             row: StatsRow {
                 id: get(R_ID),
                 ease: get(R_EASE) as u8,
@@ -578,6 +581,7 @@ impl CardsBuilder {
 #[derive(Default)]
 pub(crate) struct RevlogBuilder {
     ids: Vec<i64>,
+    cids: Vec<i64>,
     slots: Vec<i32>,
     eases: Vec<u8>,
     ivls: Vec<i32>,
@@ -593,6 +597,7 @@ impl RevlogBuilder {
     pub(crate) fn with_capacity(rows: usize) -> RevlogBuilder {
         RevlogBuilder {
             ids: Vec::with_capacity(rows),
+            cids: Vec::with_capacity(rows),
             slots: Vec::with_capacity(rows),
             eases: Vec::with_capacity(rows),
             ivls: Vec::with_capacity(rows),
@@ -607,14 +612,15 @@ impl RevlogBuilder {
     /// Adds a row; `slot` gives its card's slot, none for a deleted card.
     pub(crate) fn push(&mut self, row: RowRead, slot: impl Fn(i64) -> Option<usize>) {
         match row {
-            RowRead::Row { row, cid } => self.push_slotted(row, slot(cid)),
+            RowRead::Row { row, cid } => self.push_slotted(row, cid, slot(cid)),
             RowRead::Bad(bad) => self.bad.push(bad),
         }
     }
 
     /// Adds a readable row with its card's slot, none for a deleted card.
-    pub(crate) fn push_slotted(&mut self, row: StatsRow, slot: Option<usize>) {
+    pub(crate) fn push_slotted(&mut self, row: StatsRow, cid: i64, slot: Option<usize>) {
         self.ids.push(row.id);
+        self.cids.push(cid);
         self.slots.push(slot.and_then(|slot| i32::try_from(slot).ok()).unwrap_or(-1));
         self.eases.push(row.ease);
         self.ivls.push(row.ivl);
@@ -642,6 +648,7 @@ impl RevlogBuilder {
             Box::new(self.factors),
             Box::new(self.times),
             Box::new(self.kinds),
+            Box::new(self.cids),
         ];
         image(KIND_REVLOG, rows, columns, &extras)
     }
@@ -746,6 +753,8 @@ mod tests {
         assert_eq!(table.get(0).row, row(10, RevlogKind::Manual));
         assert_eq!(table.get(0).slot, Some(0));
         assert_eq!(table.get(1).slot, None);
+        assert_eq!(table.get(0).cid, 1);
+        assert_eq!(table.get(1).cid, 2);
         assert_eq!(table.bad().len(), 1);
         assert_eq!(table.lower_bound(11), 1);
         assert_eq!(table.lower_bound(13), 2);
