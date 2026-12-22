@@ -2302,10 +2302,12 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         }
         guard countsTask == nil else { return }
         countsTask = Task {
-            let owed = countsStale || review != nil
+            var owed = review != nil
             var observed: UInt64, shown: UInt64
             repeat {
                 observed = countsRevision; shown = countsSnapshot
+                // An answer can mark counts stale during the read before this one.
+                owed = owed || countsStale
                 countsStale = false
                 await loadCounts()
             } while observed != countsRevision && foreground && state == .ready && !opening && !Task.isCancelled
@@ -3465,6 +3467,8 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
            appliedMediaIndex.generation == generation, !maintained,
            !sync.jobRunning, appliedMediaIndex.syncJobs == sync.finishedJobs, mediaTask == nil, mediaRefreshDeferred == nil,
            let resolver { return resolver }
+        // A read in flight can predate files the running job registered: have it repeated.
+        if mediaTask != nil, maintained || sync.jobRunning { mediaRevision &+= 1 }
         await refreshMedia()
         // The read joined here can have started before a sync job ended.
         if let appliedMediaIndex, appliedMediaIndex.syncJobs != sync.finishedJobs { await refreshMedia() }

@@ -163,6 +163,32 @@ extension ReviewCollectionStartupTests {
         #expect(fixture.owner.deck(1)?.counts.new == 5)
     }
 
+    /// The refresh starts before the review, so only the answer during its first read needs one.
+    @Test(.timeLimit(.minutes(1))) func anAnswerDuringAReadStaysOwedWhenTheRepeatIsDropped() async {
+        let fixture = Fixture(), first = CancellableGate(), second = CancellableGate()
+        defer { first.release(); second.release() }
+        fixture.owner.receiveLifecycle(.ready(generation: 1))
+        await fixture.owner.loadCounts()
+        fixture.holdRead = first
+        fixture.owner.refreshCounts()
+        await first.requested()
+        fixture.owner.presentReview(fixture.review.model)
+        await fixture.review.model.start()
+        fixture.deliver(Self.answer())
+        fixture.holdRead = second
+        fixture.owner.refreshCounts()
+        first.release()
+        await second.requested()
+        fixture.owner.receiveLifecycle(.exclusiveBusy(op: .oneWaySync, phase: .working, cancellable: true))
+        second.release()
+        await fixture.owner.waitForCounts()
+        fixture.owner.receiveLifecycle(.ready(generation: 1))
+        fixture.nextCount = 9
+        await fixture.owner.finishReview()
+        await fixture.owner.waitForCounts()
+        #expect(fixture.owner.deck(1)?.counts.new == 9)
+    }
+
     @Test func replacingTheCollectionLeavesTheReadToTheNewCollectionsOpening() async {
         let fixture = Fixture()
         await fixture.start()
