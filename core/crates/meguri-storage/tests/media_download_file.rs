@@ -1241,7 +1241,7 @@ fn download_listing_detects_external_add_rename_symlink_and_case_change() {
             }
         };
         move_folder_times(store.media_dir());
-        let intent = plan(&store, "clip.png", b"remote", 4);
+        let intent = plan(&store, "clip.png", b"remote", 5);
         let source = payload(dir.path(), b"remote");
         let result = store.save_downloaded_file(&store.sync_baseline().unwrap(), &intent, source.path());
         if mutation == "symlink" && !store.diagnostics().case_sensitive {
@@ -1279,10 +1279,10 @@ fn a_file_added_while_an_install_flushes_is_not_taken_for_ours() {
         move_folder_times(outside.parent().unwrap());
     }));
     faultpoint::arm("storage.atomic.after_rename", Fault::Callback(run_hook));
-    save("second.png", b"second", 4);
+    save("second.png", b"second", 5);
     faultpoint::disarm_all();
     assert!(HOOK.lock().unwrap().is_none(), "the install must pass the hook");
-    assert_eq!(save("clip.png", b"remote", 5).as_deref(), Some("Clip.PNG"));
+    assert_eq!(save("clip.png", b"remote", 7).as_deref(), Some("Clip.PNG"));
 }
 
 #[test]
@@ -1298,7 +1298,7 @@ fn cached_download_names_still_hash_current_bytes_and_close_drops_the_listing() 
     let before = store.diagnostics().directory_entries_visited;
     // In-place replacement leaves the directory stamp unchanged.
     fs::write(store.media_dir().join("Clip.PNG"), b"remote").unwrap();
-    let intent = plan(&store, "clip.png", b"remote", 4);
+    let intent = plan(&store, "clip.png", b"remote", 5);
     let source = payload(dir.path(), b"remote");
     let baseline = store.sync_baseline().unwrap();
     let saved = store.save_downloaded_file(&baseline, &intent, source.path()).unwrap();
@@ -1308,7 +1308,7 @@ fn cached_download_names_still_hash_current_bytes_and_close_drops_the_listing() 
     store.commit_media_downloads(&baseline, &[saved.record]).unwrap();
     assert!(store.try_close().unwrap());
     store.resume().unwrap();
-    let intent = plan(&store, "clip.png", b"remote", 5);
+    let intent = plan(&store, "clip.png", b"remote", 7);
     let saved = store.save_downloaded_file(&store.sync_baseline().unwrap(), &intent, source.path()).unwrap();
     assert_eq!(saved.record.stored_name.as_deref(), Some("Clip.PNG"));
     assert_eq!(store.diagnostics().directory_entries_visited - before, 2);
