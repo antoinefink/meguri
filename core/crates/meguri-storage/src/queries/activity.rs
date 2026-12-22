@@ -113,11 +113,57 @@ pub const OLDER_SQL: &str = "SELECT EXISTS(SELECT 1 FROM revlog \
     WHERE cid = ?1 AND id < ?2 AND ease > 0 \
     AND NOT (typeof(type) = 'integer' AND (type & 255) = 3 AND typeof(factor) = 'integer' AND factor = 0) LIMIT 1)";
 
+/// Visit every older row, including unrated rows, so each walk block is bounded.
+/// Evaluate the rating in SQL to preserve its storage-class comparison rules.
+pub const OLDER_WALK_SQL: &str = "SELECT cid, type, factor, ease > 0 FROM revlog NOT INDEXED \
+    WHERE id < ?1 ORDER BY id DESC";
+
+const OLDER_WALK_BLOCK_ROWS: usize = 4096;
+// Measured rowid walks cost about 1/12 of an ix_revlog_cid probe per row.
+const OLDER_WALK_ROWS_PER_PROBE: usize = 12;
+
 fn integer(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<i64>> {
     Ok(match row.get_ref(column)? {
         ValueRef::Integer(value) => Some(value),
         _ => None,
     })
+}
+
+fn discard_older_candidates(
+    conn: &Connection,
+    start: i64,
+    first: &mut IdMap<(i64, usize, bool)>,
+) -> Result<(), StorageError> {
+    if first.len() < OLDER_WALK_BLOCK_ROWS.div_ceil(OLDER_WALK_ROWS_PER_PROBE) {
+        return Ok(());
+    }
+    let mut statement = conn.prepare_cached(OLDER_WALK_SQL)?;
+    let mut rows = statement.query([start])?;
+    loop {
+        let before = first.len();
+        for _ in 0..OLDER_WALK_BLOCK_ROWS {
+            let Some(row) = rows.next()? else {
+                return Ok(());
+            };
+            if row.get::<_, Option<bool>>(3)? != Some(true)
+                || (integer(row, 1)?.map(|kind| kind & 255) == Some(3) && integer(row, 2)? == Some(0))
+            {
+                continue;
+            }
+            if let Some(cid) = integer(row, 0)? {
+                first.remove(&cid);
+                if first.is_empty() {
+                    return Ok(());
+                }
+            }
+        }
+        let dropped = before - first.len();
+        if dropped * OLDER_WALK_ROWS_PER_PROBE < OLDER_WALK_BLOCK_ROWS
+            || first.len() < OLDER_WALK_BLOCK_ROWS.div_ceil(OLDER_WALK_ROWS_PER_PROBE)
+        {
+            return Ok(());
+        }
+    }
 }
 
 /// AH3: floor milliseconds to seconds, then truncate elapsed days toward zero.
@@ -195,9 +241,12 @@ fn sparse_day_counts(
     }
     drop(rows);
     drop(statement);
+    if start != i64::MIN {
+        discard_older_candidates(conn, start, &mut first)?;
+    }
     let mut first: Vec<_> = first.into_iter().collect();
-    // Probe after the scan, in cid order, to visit ix_revlog_cid pages in sequence.
-    // All-history scans already contain each card's first review and never probe.
+    // Probe the remaining cards in cid order to visit ix_revlog_cid pages in sequence.
+    // All-history scans already contain each first review and never walk or probe.
     let mut older = if start != i64::MIN {
         first.sort_unstable_by_key(|(cid, _)| *cid);
         Some(conn.prepare_cached(OLDER_SQL)?)
@@ -226,6 +275,144 @@ fn sparse_day_counts(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusqlite::{params, types::Value};
+
+    struct ModelReview {
+        id: i64,
+        cid: Value,
+        ease: i64,
+        kind: Value,
+        factor: Value,
+    }
+
+    impl ModelReview {
+        fn cram(&self) -> bool {
+            matches!(self.kind, Value::Integer(kind) if kind & 255 == 3) && self.factor == Value::Integer(0)
+        }
+    }
+
+    fn model_counts(rows: &[ModelReview], n: i64, start: i64) -> Vec<(i64, ActivityDayCounts)> {
+        let mut days = std::collections::BTreeMap::<i64, ActivityDayCounts>::new();
+        for row in rows.iter().filter(|row| row.id >= start && row.ease > 0) {
+            let day = ((n - row.id.div_euclid(1000)) / 86_400).max(0);
+            let count = days.entry(day).or_default();
+            count.reviews += 1;
+            let new = matches!(row.cid, Value::Integer(_))
+                && !row.cram()
+                && !rows.iter().any(|older| older.id < row.id && older.cid == row.cid && older.ease > 0 && !older.cram());
+            if new {
+                count.new += 1;
+            } else {
+                let kind = match row.kind {
+                    Value::Integer(kind) if kind & 255 <= 5 => kind & 255,
+                    _ => 0,
+                };
+                if matches!(kind, 0 | 2) {
+                    count.learning += 1;
+                }
+            }
+        }
+        days.into_iter().collect()
+    }
+
+    #[test]
+    fn bounded_walk_and_probe_paths_match_a_whole_history_model() {
+        let n = 1_791_856_800;
+        let start = window_start(n);
+        let review = |cid| ModelReview {
+            id: 0,
+            cid: Value::Integer(cid),
+            ease: 3,
+            kind: Value::Integer(0),
+            factor: Value::Integer(2500),
+        };
+        let matching = |cards| (1..=cards).map(review).collect::<Vec<_>>();
+        // Oldest first: the first block drops 100 cards, then probes must
+        // still find the 400 matching rows beyond the unrelated run.
+        let mut sparse = matching(400);
+        sparse.extend((0..OLDER_WALK_BLOCK_ROWS).map(|_| review(-1)));
+        sparse.extend((401..=500).map(review));
+        // Two full full blocks must both be followed by another block.
+        let mut repeated = Vec::new();
+        for group in 0..3 {
+            repeated.extend((0..OLDER_WALK_BLOCK_ROWS - 400).map(|_| review(-1)));
+            repeated.extend((1..=400).map(|cid| review(group * 400 + cid)));
+        }
+        let cram = (1..=400)
+            .map(|cid| ModelReview { kind: Value::Integer(259), factor: Value::Integer(0), ..review(cid) })
+            .collect();
+        // All of these rows must count towards the first block's limit.
+        let unrated_only = (1..=400).map(|cid| ModelReview { ease: 0, ..review(cid) }).collect();
+        let mut unrated = matching(400);
+        unrated.extend((0..OLDER_WALK_BLOCK_ROWS * 2).map(|_| ModelReview { ease: 0, ..review(1) }));
+        let odd_kind = (1..=400)
+            .map(|cid| ModelReview {
+                kind: match cid % 4 {
+                    0 => Value::Text("odd".into()),
+                    1 => Value::Real(3.5),
+                    2 => Value::Blob(vec![3]),
+                    _ => Value::Null,
+                },
+                ..review(cid)
+            })
+            .collect();
+        let odd_cid = (1..=400)
+            .map(|cid: i32| ModelReview { cid: Value::Real(f64::from(cid) + 0.5), ..review(i64::from(cid)) })
+            .collect();
+        let odd_factor = (1..=400)
+            .map(|cid| ModelReview { kind: Value::Integer(3), factor: Value::Text("odd".into()), ..review(cid) })
+            .collect();
+        let cases = [
+            ("all found", 400, matching(400), Vec::new()),
+            ("full blocks", 1200, repeated, Vec::new()),
+            ("early stop", 1000, sparse, (1..=400).chain(501..=1000).collect()),
+            ("skip", 4, matching(4), (1..=4).collect()),
+            ("below walk threshold", 341, matching(341), (1..=341).collect()),
+            ("at walk threshold", 342, matching(342), Vec::new()),
+            ("cram only", 400, cram, (1..=400).collect()),
+            ("unrated only", 400, unrated_only, (1..=400).collect()),
+            ("unrated run", 400, unrated, (1..=400).collect()),
+            ("non-integer type", 400, odd_kind, Vec::new()),
+            ("non-integer cid", 400, odd_cid, (1..=400).collect()),
+            ("non-integer factor", 400, odd_factor, Vec::new()),
+            ("first log row", 400, vec![review(1)], (2..=400).collect()),
+        ];
+        for (name, cards, mut rows, survivors) in cases {
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch("CREATE TABLE revlog (id INTEGER PRIMARY KEY, cid INTEGER, ease INTEGER, type INTEGER, factor INTEGER);
+                CREATE INDEX ix_revlog_cid ON revlog(cid);").unwrap();
+            let length = i64::try_from(rows.len()).unwrap();
+            for (offset, row) in rows.iter_mut().enumerate() {
+                row.id = start - length + i64::try_from(offset).unwrap();
+            }
+            for cid in 1..=cards {
+                rows.push(ModelReview { id: start + cid * 1000, kind: Value::Integer(cid % 6), ..review(cid) });
+                rows.push(ModelReview { id: n * 1000 + cid, ..review(cid) });
+            }
+            {
+                let mut insert = conn.prepare("INSERT INTO revlog VALUES (?1, ?2, ?3, ?4, ?5)").unwrap();
+                for row in &rows {
+                    insert.execute(params![row.id, row.cid, row.ease, row.kind, row.factor]).unwrap();
+                }
+            }
+            let expected = model_counts(&rows, n, start);
+            for indexed in [true, false] {
+                if !indexed {
+                    conn.execute_batch("DROP INDEX ix_revlog_cid").unwrap();
+                }
+                let mut first: IdMap<_> = (1..=cards).map(|cid| (cid, (start + cid * 1000, 0, false))).collect();
+                discard_older_candidates(&conn, start, &mut first).unwrap();
+                let mut remaining: Vec<_> = first.into_keys().collect();
+                remaining.sort_unstable();
+                assert_eq!(remaining, survivors, "{name}, indexed={indexed}: walk survivors");
+                assert_eq!(
+                    sparse_day_counts(&conn, ActivityScope::Collection, n, start).unwrap(),
+                    expected,
+                    "{name}, indexed={indexed}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn rust_days_match_the_sql_expression_at_integer_edges() {

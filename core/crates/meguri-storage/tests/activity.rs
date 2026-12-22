@@ -11,7 +11,7 @@ use common::{empty_collection, open, plain};
 use meguri_model::ids::DeckId;
 use meguri_model::rng::{RandomSource, SeededRandom};
 use meguri_storage::queries::activity::{
-    ACTIVITY_DAYS, ActivityDayCounts, ActivityScope, COLLECTION_SQL, OLDER_SQL, deck_sql, window_start,
+    ACTIVITY_DAYS, ActivityDayCounts, ActivityScope, COLLECTION_SQL, OLDER_SQL, OLDER_WALK_SQL, deck_sql, window_start,
 };
 use meguri_storage::rusqlite::{Connection, params};
 use meguri_storage::{ReadRows, ReaderRole};
@@ -210,6 +210,15 @@ fn assert_bounded(lines: &[String], context: &str) {
 
 /// Both halves of the deck scope's card set come through their index.
 fn assert_plans(conn: &Connection, context: &str) {
+    let walk = plan(conn, OLDER_WALK_SQL);
+    assert!(
+        walk.iter().any(|line| line.contains("SEARCH revlog USING INTEGER PRIMARY KEY (rowid<?)")),
+        "{context}: older walk: {walk:#?}"
+    );
+    assert!(
+        !walk.iter().any(|line| line.starts_with("SCAN revlog") || line.contains("USE TEMP B-TREE")),
+        "{context}: older walk: {walk:#?}"
+    );
     let older = plan(conn, OLDER_SQL);
     assert!(older.iter().any(|line| line.contains("ix_revlog_cid") && line.contains("cid=? AND rowid<?")),
         "{context}: older rows: {older:#?}");
