@@ -76,7 +76,8 @@ enum SyncStatusCopy {
             // N23.1: a detail that repeats the title is not shown ("Setting Up…").
             guard status.shownDetailKey != nil else { return nil }
             if let count = status.detailCount { return SyncText.format(key, Int64(clamping: count)) }
-            return SyncText.value(key)
+            // T19.5: the question names this device.
+            return status.action == .chooseCollection ? MeguriChoiceText.named(key) : SyncText.value(key)
         }
         guard status.titleKey == "sync.status.upToDate.title" else { return nil }
         return sync.meguriLastExchange.map { SyncText.format("sync.status.upToDate.detail", SyncText.instant($0, now: now)) }

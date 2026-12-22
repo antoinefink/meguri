@@ -1159,7 +1159,7 @@ V22 invariant 5 keeps its rule: nothing replaces a collection that holds user co
 
 ### V27.4 Which collection to keep
 
-One sheet, with the same wording for iCloud and Meguri Sync (`sync/status-strings#T19.3`, screen contract `sync.keepCollection`). It replaces V13.5's decision, V12.2's choice sheet, the choice of V15.2 step 5 and, for the paths below, the previews of V14.2 step 1 and V15.2 step 1 followed by a second confirmation.
+One sheet, with the same wording for iCloud and Meguri Sync until 2026-12-22, when Meguri Sync's became a comparison (`sync/status-strings#T19.3`, screen contract `sync.keepCollection`). It replaces V13.5's decision, V12.2's choice sheet, the choice of V15.2 step 5 and, for the paths below, the previews of V14.2 step 1 and V15.2 step 1 followed by a second confirmation.
 
 It is shown for:
 

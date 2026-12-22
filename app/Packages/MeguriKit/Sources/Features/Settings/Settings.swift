@@ -113,8 +113,10 @@ public struct SettingsSectionList: View {
     /// A request to show the Sync section selects it where sections are a list.
     static func consumeSyncRequest(_ collection: ReviewCollection, select: (String) -> Void) {
         guard collection.syncPresentation.settingsRequest != nil else { return }
-        select("accountSync")
+        let page = collection.syncPresentation.settingsPage
+        collection.syncPresentation.settingsPage = .accountSync
         collection.syncPresentation.settingsRequest = nil
+        select(page.rawValue)
     }
 }
 
@@ -425,7 +427,8 @@ public struct MacSettingsView: View {
     private func consumeAccountRequest() {
         guard collection.syncPresentation.settingsRequest != nil else { return }
         detailPath.removeAll()
-        selectedSection = "accountSync"
+        selectedSection = collection.syncPresentation.settingsPage.rawValue
+        collection.syncPresentation.settingsPage = .accountSync
         collection.syncPresentation.settingsSearch = ""
         collection.syncPresentation.settingsRequest = nil
     }
