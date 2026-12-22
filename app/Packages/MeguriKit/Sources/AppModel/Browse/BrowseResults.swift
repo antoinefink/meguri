@@ -293,6 +293,11 @@ public final class BrowseResults {
     @ObservationIgnored private var qaGivenUp: Set<Int> = []
     /// Between a table's appear and disappear events.
     @ObservationIgnored private var tableOnScreen = false
+    /// The last table on screen left it: nothing is read until one returns. A new list's
+    /// first rows are read before its table appears.
+    @ObservationIgnored private var tableLeft = false
+    /// Another list is another table, and the new one can appear before the old one leaves.
+    @ObservationIgnored private var tablesOnScreen = 0
     /// Counts the table's appearances, so a delayed settle names the one it belongs to.
     @ObservationIgnored public private(set) var appearance: UInt64 = 0
     @ObservationIgnored private var qaFetching: Set<Int> = []
@@ -673,6 +678,7 @@ public final class BrowseResults {
             lastReport = nil
             let opening = currentIndex ?? 0
             visibleRows = opening...opening
+            tableLeft = false
             scrollingDown = true
             fetching = []
             qaFetching = []
@@ -911,6 +917,8 @@ public final class BrowseResults {
     public func tableAppeared() -> Int? {
         tableShown = false
         tableOnScreen = true
+        tableLeft = false
+        tablesOnScreen += 1
         appearance &+= 1
         trace("appear kept=\(keptRow.map { "\($0.token):\($0.index)" } ?? "nil") list=\(list?.token ?? 0)")
         guard let kept = keptRow, kept.token == list?.token else { pendingRestore = nil; return nil }
@@ -967,6 +975,8 @@ public final class BrowseResults {
     public func tableDisappeared() {
         tableShown = false
         tableOnScreen = false
+        tablesOnScreen = max(0, tablesOnScreen - 1)
+        tableLeft = tablesOnScreen == 0
         onScreen = []
     }
 
@@ -1058,7 +1068,9 @@ public final class BrowseResults {
             givenUp = []
             qaGivenUp = []
         }
-        guard let list, !list.released, let session, list.count > 0 else { return }
+        // Change/day invalidation remains in the store while hidden. tableSettled reads
+        // those stale pages on return; completed in-flight reads cannot start more here.
+        guard !tableLeft, let list, !list.released, let session, list.count > 0 else { return }
         let pages = Self.pagesToRead(visibleRows, down: scrollingDown, count: list.count)
         for candidate in pages {
             guard fetching.count < 2 else { break }

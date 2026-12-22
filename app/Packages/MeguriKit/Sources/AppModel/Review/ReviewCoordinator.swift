@@ -120,6 +120,9 @@ public final class ReviewCoordinator {
     private var forceQuestion = false
     private var pendingAnswer: ReviewRecord.Answer?
     private var version: UInt64 = 0
+    private var persistence: Task<Void, any Error>?
+    // The production store remains actor-isolated; tests can hold an exact write.
+    var saveRecord: (ReviewRecord, UInt64) async throws -> Void
     private var preload: Task<Void, Never>?
     private var operation: Task<Void, Never>?
     private var resumeOperation: Task<Void, any Error>?
@@ -144,6 +147,7 @@ public final class ReviewCoordinator {
         self.recordDiagnostic = recordDiagnostic
         self.nativeInput = nativeInput; self.nativeGeneration = nativeGeneration
         self.surface = surface; self.store = store; self.clock = clock; self.client = client; self.uptime = uptime
+        saveRecord = { record, version in try await store.save(record, version: version) }
         retryMedia = { names in
             guard let pages = surface as? ReviewPages else { return false }
             return try await pages.retryMedia(names)
@@ -453,7 +457,7 @@ public final class ReviewCoordinator {
                         try await persist(diagnosticAnswer: true)
                         throw error
                     }
-                    try await persist(diagnosticAnswer: true)
+                    persistAfterPresentation(diagnosticAnswer: true)
                 case .stale(let head, let showNotice):
                     recordDiagnostic(.init(component: .review, operation: .answer, stage: .coreAccepted, outcome: .stale))
                     if let use { nativeInput?.completed(use, outcome: "stale") }
@@ -894,7 +898,11 @@ public final class ReviewCoordinator {
         logger.notice("render.begin")
         #endif
         surface.beginPresentationAudio()
-        try await surface.render(sessionID: sessionID, items: head.items)
+        // Stop the previous head's speculative work before admitting this presentation.
+        preload?.cancel(); await preload?.value; preload = nil
+        try Task.checkCancellation()
+        let renderLater = surface.hasRender(for: item)
+        if !renderLater { try await surface.render(sessionID: sessionID, items: head.items) }
         try Task.checkCancellation()
         startTrace?.mark(.rendered)
         #if DEBUG
@@ -938,10 +946,23 @@ public final class ReviewCoordinator {
         firstPresentation()
         finishRestoration(intent)
         if !paused { activeTime.resume(at: uptime()) }
-        if let next = head.items.dropFirst().first {
-            preload?.cancel(); await preload?.value
-            try Task.checkCancellation()
-            preload = Task { try? await surface.preload(item: next) }
+        let next = head.items.dropFirst().first
+        if renderLater || next != nil {
+            let revision = pauseRevision
+            preload = Task { [weak self] in
+                guard let self else { return }
+                do {
+                    try Task.checkCancellation()
+                    if renderLater { try await surface.render(sessionID: sessionID, items: head.items) }
+                    try Task.checkCancellation()
+                    guard self.sessionID == sessionID, pauseRevision == revision,
+                          presentedKey == item.renderKey, !closingAdmission else { return }
+                    publishVisibleMedia()
+                    if let next { try await surface.preload(item: next) }
+                } catch {
+                    // Speculative preparation has the same cancellation/failure policy as preload.
+                }
+            }
         }
     }
 
@@ -980,6 +1001,7 @@ public final class ReviewCoordinator {
         surface.pair?.pauseAudio()
         await operation?.value
         _ = await resumeOperation?.result
+        _ = await persistence?.result
         timer.pause(at: uptime()); activeTime.pause(at: uptime())
         preload?.cancel(); await preload?.value; preload = nil
         await surface.suspend()
@@ -1205,35 +1227,50 @@ public final class ReviewCoordinator {
         clearVisibleMedia()
         mediaArrivals = ReviewMediaArrivals()
     }
+    private enum PersistenceFailure { case propagate, notice }
+
     private func persist(diagnosticAnswer: Bool = false) async throws {
         record.activeMilliseconds = activeTime.milliseconds(at: uptime(), capSeconds: UInt32.max)
-        do {
-            if version == 0 { try await store.begin(record) }
-            version &+= 1
-            let snapshot = record; let revision = version
-            try await store.save(snapshot, version: revision)
-            if diagnosticAnswer { recordDiagnostic(.init(component: .review, operation: .save, stage: .persistence, outcome: .succeeded)) }
-            onRecordChanged?(snapshot)
-        } catch {
-            if diagnosticAnswer { recordDiagnostic(.init(component: .review, operation: .save, stage: .persistence, outcome: .failed, failure: .storageUnavailable)) }
-            throw error
-        }
+        try await queuePersistence(diagnosticAnswer: diagnosticAnswer, notify: true, failure: .propagate).value
+    }
+    private func persistAfterPresentation(diagnosticAnswer: Bool) {
+        record.activeMilliseconds = activeTime.milliseconds(at: uptime(), capSeconds: UInt32.max)
+        _ = queuePersistence(diagnosticAnswer: diagnosticAnswer, notify: true, failure: .notice)
     }
     private func enqueuePersistence(diagnosticAnswer: Bool = false) {
+        _ = queuePersistence(diagnosticAnswer: diagnosticAnswer, notify: false, failure: .notice)
+    }
+    /// Capture versions and snapshots synchronously, then write in that same order. A
+    /// failed write does not prevent a later recovery snapshot from being saved.
+    private func queuePersistence(diagnosticAnswer: Bool, notify: Bool,
+                                  failure: PersistenceFailure) -> Task<Void, any Error> {
+        let begin = version == 0
         version &+= 1
-        let snapshot = record; let revision = version; let store = store; let recordDiagnostic = recordDiagnostic
-        Task { [weak self] in
+        let snapshot = record, revision = version, previous = persistence
+        let store = store, saveRecord = saveRecord, recordDiagnostic = recordDiagnostic
+        let next = Task { [weak self] in
+            _ = await previous?.result
             do {
-                try await store.save(snapshot, version: revision)
+                if begin { try await store.begin(snapshot) }
+                try await saveRecord(snapshot, revision)
                 if diagnosticAnswer { recordDiagnostic(.init(component: .review, operation: .save, stage: .persistence, outcome: .succeeded)) }
+                if notify { self?.onRecordChanged?(snapshot) }
             } catch {
                 if diagnosticAnswer { recordDiagnostic(.init(component: .review, operation: .save, stage: .persistence, outcome: .failed, failure: .storageUnavailable)) }
-                self?.notice = "Couldn’t save the session record. \(error)"
+                switch failure {
+                case .propagate: break
+                // Core has the answer; the record is presentation history, so the review goes on.
+                case .notice: self?.notice = "Couldn’t save the session record. \(error)"
+                }
+                throw error
             }
         }
+        persistence = next
+        return next
     }
     func settled() async {
         while busy { let task = operation; await task?.value; if case nil = task { await Task.yield() } }
+        _ = await persistence?.result
     }
     private func fail(_ error: any Error) {
         guard phase != .ended else { return }

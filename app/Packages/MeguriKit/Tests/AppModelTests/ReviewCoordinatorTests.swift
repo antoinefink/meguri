@@ -56,6 +56,111 @@ extension ReviewCollectionStartupTests {
 
 @MainActor
 @Suite(.serialized) struct ReviewCoordinatorTests {
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func deferredAnswerWritesStayOrderedAndLifecycleWaitsForThem(ending: Bool) async throws {
+        let fixture = Fixture(), held = CancellableGate()
+        defer { held.release() }
+        await fixture.model.start()
+        var starts: [UInt64] = [], completed: [UInt64] = []
+        var notified: [Int] = []
+        let store = fixture.store
+        fixture.model.onRecordChanged = { notified.append($0.answers.count) }
+        fixture.model.saveRecord = { record, version in
+            starts.append(version)
+            if version == 3 { try await held.wait() }
+            try await store.save(record, version: version)
+            completed.append(version)
+        }
+        fixture.model.reveal(); await fixture.model.settled()
+        fixture.model.rate(.good)
+        await held.requested()
+        await settleReview { fixture.model.canReveal }
+        #expect(fixture.surface.presented == [1, 2] && starts == [2, 3] && completed == [2])
+        // The second write is held; both revealing and answering the next card still work.
+        fixture.model.reveal()
+        await settleReview { fixture.model.canRate }
+        fixture.client.answerHead = .accepted(headDiff: ReviewHeadDiff(head: Self.head(3), marks: [], removed: [2]),
+            leech: false, suspended: false, rolledOver: false)
+        fixture.model.rate(.good)
+        await settleReview { fixture.model.canReveal }
+        #expect(fixture.surface.presented == [1, 2, 3] && starts == [2, 3] && notified.isEmpty)
+        var physicallySuspended = false
+        fixture.surface.onSuspend = { physicallySuspended = true }
+        let stopping = Task {
+            if ending { #expect(await fixture.model.end()) }
+            else { try await fixture.model.pause() }
+        }
+        await settleReview { fixture.model.paused }
+        #expect(!physicallySuspended && starts == [2, 3])
+        held.release()
+        try await stopping.value
+        let expected = Array(UInt64(2)...UInt64(ending ? 7 : 6))
+        #expect(starts == expected && completed == expected)
+        #expect(physicallySuspended && notified == (ending ? [1, 2, 2, 2] : [1, 2, 2]))
+        if !ending { #expect(await fixture.model.end()) }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aFailedDeferredSaveShowsANoticeAndTheReviewGoesOn() async throws {
+        let fixture = Fixture(), write = CancellableGate(), reveal = CancellableGate()
+        defer { write.release(); reveal.release() }
+        await fixture.model.start()
+        let store = fixture.store
+        var failed = false
+        fixture.model.saveRecord = { record, version in
+            if version == 3 {
+                try await write.wait()
+                failed = true
+                throw BridgeError.internal("synthetic second-write failure")
+            }
+            try await store.save(record, version: version)
+        }
+        fixture.model.reveal(); await fixture.model.settled()
+        fixture.model.rate(.good)
+        await write.requested()
+        await settleReview { fixture.model.canReveal }
+        fixture.surface.onReveal = { try await reveal.wait() }
+        fixture.model.reveal()
+        await reveal.requested()
+        write.release()
+        await settleReview { failed }
+        reveal.release()
+        await fixture.model.settled()
+        #expect(fixture.model.phase == .answer)
+        #expect(fixture.model.notice?.contains("synthetic second-write failure") == true)
+        #expect(await fixture.model.end())
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func cachedNextCardIsPresentedAndAdmitsInputBeforeLaterRendersFinish() async throws {
+        let fixture = Fixture(), later = CancellableGate()
+        defer { later.release() }
+        await fixture.model.start()
+        fixture.model.reveal(); await fixture.model.settled()
+        let next = Self.head(2), tail = Self.head(3)
+        fixture.surface.availableRenders = Set(next.items.map(\.renderKey))
+        let head = ReviewHead(items: next.items + tail.items, counts: next.counts,
+            validUntil: Int64.max, terminalState: .active)
+        fixture.client.answerHead = .accepted(headDiff: ReviewHeadDiff(head: head, marks: [], removed: [1]),
+            leech: false, suspended: false, rolledOver: false)
+        fixture.surface.onRender = { try await later.wait() }
+        fixture.model.rate(.good)
+        await later.requested()
+        await fixture.model.settled()
+        #expect(fixture.surface.presented == [1, 2] && fixture.model.canReveal)
+        #expect(fixture.surface.rendered.last == [2, 3])
+        later.release()
+        #expect(await fixture.model.end())
+    }
+
+    private func settleReview(_ condition: () -> Bool) async {
+        for _ in 0..<10_000 {
+            if condition() { return }
+            await Task.yield()
+        }
+        #expect(condition())
+    }
+
     #if DEBUG
     @Test(arguments: [false, true])
     func startDiagnostic(cardLoad: Bool) async {
@@ -1691,13 +1796,18 @@ extension ReviewCollectionStartupTests {
         var calls: [String] = []
         var onLoad: (() async throws -> Void)?
         var onRender: (() async throws -> Void)?
+        var availableRenders: Set<ReviewRenderKey> = []
+        var rendered: [[Int64]] = []
+        func hasRender(for item: ReviewHeadItem) -> Bool { availableRenders.contains(item.renderKey) }
         var onSuspend: (() async -> Void)?
         var onReveal: (() async throws -> Void)?
         var onResume: (() -> Void)?
         var onPresent: (() async throws -> Void)?
         var arrivals: [[String]] = []
         func load() async throws { calls.append("load"); try await onLoad?() }
-        func render(sessionID: UInt64, items: [ReviewHeadItem]) async throws { calls.append("render"); try await onRender?() }
+        func render(sessionID: UInt64, items: [ReviewHeadItem]) async throws {
+            calls.append("render"); rendered.append(items.map(\.cardId)); try await onRender?()
+        }
         func present(item: ReviewHeadItem, inputTime: TimeInterval) async throws {
             onWillPresent?()
             presented.append(item.cardId); calls.append("present"); try await onPresent?()
