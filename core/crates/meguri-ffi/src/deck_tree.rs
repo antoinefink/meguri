@@ -36,6 +36,7 @@ impl From<Node> for CountedDeckNode {
 pub struct CountedDeckTree {
     pub generation: u64,
     pub next_change_at: i64,
+    pub next_learning_ready_at: Option<i64>,
     pub nodes: Vec<CountedDeckNode>,
 }
 #[uniffi::export]
@@ -47,6 +48,7 @@ pub fn deck_tree_with_counts() -> Result<CountedDeckTree, CoreError> {
     Ok(CountedDeckTree {
         generation: collection.generation().0,
         next_change_at: tree.next_change_at,
+        next_learning_ready_at: tree.next_learning_ready_at,
         nodes: tree.nodes.into_iter().map(Into::into).collect(),
     })
 }

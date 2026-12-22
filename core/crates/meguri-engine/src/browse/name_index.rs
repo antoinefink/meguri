@@ -6,7 +6,8 @@
 //! for no write and no reader.
 //!
 //! A change set rebuilds only the parts it touches (`Sections::of`): the
-//! deck and preset lists are reread whole (they are short), tags change one
+//! deck and preset lists are reread whole (except proven counter-only deck
+//! updates), tags change one
 //! row at a time, a note type is reread by id, and the two config keys are
 //! read again. A whole-collection change rereads everything. The observer
 //! reads only the committed writer's rows it is handed. A build or update
@@ -27,7 +28,7 @@ use meguri_search::name_index::{DeckRow, NameIndex, NotetypeNames, PresetName, S
 use meguri_storage::rows::config::stored_value;
 use meguri_storage::{Cell, ConfigValue, ReadRows, ReaderRole, Record, RowError, RowImage, RowKey, StorageError, Table};
 
-use crate::changes::observers::{ObservedCommit, ObserverRows};
+use crate::changes::observers::{ObservedCommit, ObserverRows, RowAfter, RowDelta};
 use crate::lifecycle::Generation;
 use crate::ports::{ChangeObserver, GenerationListener, OpenStep};
 use crate::{Collection, EngineError};
@@ -100,8 +101,9 @@ impl NameIndexProvider {
     }
 
     /// Applies one committed change set.
-    fn apply(&self, changes: &ChangeSet, rows: &ObserverRows<'_>) -> Result<(), EngineError> {
-        let sections = Sections::of(changes);
+    fn apply(&self, commit: &ObservedCommit<'_>, rows: &ObserverRows<'_>) -> Result<(), EngineError> {
+        let changes = commit.changes;
+        let sections = changed_sections(changes, |key| commit.payload.row(Table::Decks, key));
         // Read the flag under the lock: a rebuild that fails while this
         // commit waits leaves an empty index that only a full reread mends.
         let _building = self.building.lock().unwrap_or_else(PoisonError::into_inner);
@@ -149,7 +151,7 @@ impl ChangeObserver for NameIndexProvider {
         Ok(())
     }
     fn observe_with_rows(&self, commit: &ObservedCommit<'_>, rows: &ObserverRows<'_>) -> Result<(), EngineError> {
-        self.apply(commit.changes, rows)
+        self.apply(commit, rows)
     }
 }
 
@@ -162,6 +164,28 @@ impl GenerationListener for NameIndexProvider {
         Ok(())
     }
     fn collection_replaced(&self, _old: Generation, _new: Generation) {}
+}
+
+/// Only a complete, decodable update proves that the deck names are unchanged.
+/// Missing payloads and whole-collection changes keep the ordinary reread.
+fn changed_sections(
+    changes: &ChangeSet,
+    mut row: impl FnMut(&RowKey) -> Result<Option<RowDelta>, StorageError>,
+) -> Sections {
+    let mut sections = Sections::of(changes);
+    if sections.decks && !changes.whole_collection && changes.decks.iter().all(|change| {
+        if change.kind != ChangeKind::Updated { return false; }
+        let Ok(Some(delta)) = row(&RowKey::Id(change.id.0)) else { return false; };
+        let (Some(before), RowAfter::Row(after)) = (delta.before, delta.after) else { return false; };
+        if before.len() != Table::Decks.columns().len() || after.len() != Table::Decks.columns().len() { return false; }
+        let (Ok(before), Ok(after)) = (Deck::from_cells(&before), Deck::from_cells(&after)) else { return false; };
+        delta.table == Table::Decks && delta.key == RowKey::Id(change.id.0)
+            && before.id == change.id && after.id == change.id && before.name == after.name
+            && crate::decks::is_filtered(&before) == crate::decks::is_filtered(&after)
+    }) {
+        sections.decks = false;
+    }
+    sections
 }
 
 /// The reads the index needs, from a reader snapshot or a commit's rows.
@@ -366,5 +390,70 @@ fn text(table: Table, cells: &[Cell], column: usize) -> Result<String, StorageEr
             String::from_utf8(bytes.clone()).map_err(|_| bad(table, column, "invalid UTF-8 text"))
         }
         _ => Err(bad(table, column, "expected text")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meguri_model::{changes::{DeckChange, OpSource}, ids::DeckId, proto::{ProtoBlob, deck::{DeckKind, DeckKindMessage}}};
+
+    fn change(id: i64) -> DeckChange { DeckChange { id: DeckId(id), kind: ChangeKind::Updated } }
+    fn delta(id: i64) -> RowDelta {
+        let mut deck = crate::decks::new_deck(format!("Deck {id}")); deck.id = DeckId(id);
+        let before = deck.to_cells(); deck.common.new_studied += 1;
+        RowDelta { table: Table::Decks, key: RowKey::Id(id), before: Some(before), after: RowAfter::Row(deck.to_cells()) }
+    }
+
+    #[test]
+    fn only_complete_deck_updates_with_identical_names_and_kind_skip_the_section() {
+        let mut changes = ChangeSet::empty(OpSource::UserUndoable);
+        changes.decks = vec![change(1), change(2)];
+        let mut reads = 0;
+        let sections = changed_sections(&changes, |key| {
+            reads += 1;
+            let RowKey::Id(id) = key else { unreachable!() };
+            Ok(Some(delta(*id)))
+        });
+        assert!(!sections.decks); assert_eq!(reads, 2);
+        assert!(changed_sections(&changes, |_| Ok(None)).decks, "no journal/payload");
+        assert!(changed_sections(&changes, |_| Err(RowError { table: "decks", column: "name", key: "2".into(), reason: "unreadable".into() }.into())).decks);
+        for case in 0..8 {
+            let sections = changed_sections(&changes, |key| {
+                let RowKey::Id(id) = key else { unreachable!() };
+                let mut d = delta(*id);
+                if *id == 2 {
+                    match case {
+                        0 => d.before = None,
+                        1 => d.after = RowAfter::Absent,
+                        2 => d.before = Some(vec![]),
+                        3 => d.after = RowAfter::Row(vec![]),
+                        4 => {
+                            let RowAfter::Row(cells) = &mut d.after else { unreachable!() };
+                            cells[1] = Cell::text("DECK 2"); // folded equal still changes display
+                        }
+                        5 => {
+                            let mut deck = crate::decks::new_deck("Deck 2".into()); deck.id = DeckId(2);
+                            deck.kind = ProtoBlob::new(DeckKindMessage::new(DeckKind::Filtered(Default::default())));
+                            d.after = RowAfter::Row(deck.to_cells());
+                        }
+                        6 => { let RowAfter::Row(cells) = &mut d.after else { unreachable!() }; cells[5] = Cell::Blob(vec![0xff]); }
+                        7 => d.key = RowKey::Id(999),
+                        _ => unreachable!(),
+                    }
+                }
+                Ok(Some(d))
+            });
+            assert!(sections.decks, "case {case} requires the ordinary reread");
+        }
+        for kind in [ChangeKind::Added, ChangeKind::Removed] {
+            changes.decks[1].kind = kind;
+            assert!(changed_sections(&changes, |key| {
+                let RowKey::Id(id) = key else { unreachable!() }; Ok(Some(delta(*id)))
+            }).decks);
+        }
+        changes.decks[1].kind = ChangeKind::Updated;
+        changes.whole_collection = true;
+        assert_eq!(changed_sections(&changes, |_| panic!("whole collection does not inspect deltas")), Sections::ALL);
     }
 }

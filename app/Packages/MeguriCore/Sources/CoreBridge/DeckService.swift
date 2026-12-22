@@ -56,12 +56,14 @@ public struct CountedDeckNode: Sendable, Hashable {
 public struct CountedDeckTree: Sendable, Hashable {
     public let generation: UInt64
     public let nextChangeAt: Int64
+    public let nextLearningReadyAt: Int64?
     public let nodes: [CountedDeckNode]
-    public init(generation: UInt64, nextChangeAt: Int64, nodes: [CountedDeckNode]) {
-        self.generation = generation; self.nextChangeAt = nextChangeAt; self.nodes = nodes
+    public init(generation: UInt64, nextChangeAt: Int64, nextLearningReadyAt: Int64? = nil, nodes: [CountedDeckNode]) {
+        self.generation = generation; self.nextChangeAt = nextChangeAt
+        self.nextLearningReadyAt = nextLearningReadyAt; self.nodes = nodes
     }
     init(_ raw: MeguriCoreBindings.CountedDeckTree) {
-        self.init(generation: raw.generation, nextChangeAt: raw.nextChangeAt, nodes: raw.nodes.map(CountedDeckNode.init))
+        self.init(generation: raw.generation, nextChangeAt: raw.nextChangeAt, nextLearningReadyAt: raw.nextLearningReadyAt, nodes: raw.nodes.map(CountedDeckNode.init))
     }
 }
 public protocol DeckService: Sendable {

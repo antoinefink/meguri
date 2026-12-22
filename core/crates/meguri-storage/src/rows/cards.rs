@@ -101,30 +101,39 @@ impl Record for Card {
     }
 
     fn from_cells(cells: &[Cell]) -> Result<Card, RowError> {
-        let scalars = read_scalars(cells)?;
-        let row = RowCells {
-            table: Table::Cards,
-            cells,
-        };
-        Ok(Card {
-            id: scalars.id,
-            note_id: scalars.note_id,
-            deck_id: scalars.deck_id,
-            ord: scalars.ord,
-            mtime: scalars.mtime,
-            usn: scalars.usn,
-            card_type: scalars.card_type,
-            queue: scalars.queue,
-            due: scalars.due,
-            interval: scalars.interval,
-            ease_factor: scalars.ease_factor,
-            reps: scalars.reps,
-            lapses: scalars.lapses,
-            remaining_steps: scalars.remaining_steps,
-            original_due: scalars.original_due,
-            original_deck_id: scalars.original_deck_id,
-            flags: scalars.flags,
-            data: CardData::parse(&row.text_or_empty(17)),
+        read_card(cells, || {
+            let row = RowCells { table: Table::Cards, cells };
+            CardData::parse(&row.text_or_empty(17))
         })
     }
+}
+
+/// Queue candidates are never persisted or used as answer/head card images.
+/// Preserve every scalar read tolerance and error, without parsing data.
+pub(crate) fn candidate_from_cells(cells: &[Cell]) -> Result<Card, RowError> {
+    read_card(cells, CardData::default)
+}
+
+fn read_card(cells: &[Cell], data: impl FnOnce() -> CardData) -> Result<Card, RowError> {
+    let scalars = read_scalars(cells)?;
+    Ok(Card {
+        id: scalars.id,
+        note_id: scalars.note_id,
+        deck_id: scalars.deck_id,
+        ord: scalars.ord,
+        mtime: scalars.mtime,
+        usn: scalars.usn,
+        card_type: scalars.card_type,
+        queue: scalars.queue,
+        due: scalars.due,
+        interval: scalars.interval,
+        ease_factor: scalars.ease_factor,
+        reps: scalars.reps,
+        lapses: scalars.lapses,
+        remaining_steps: scalars.remaining_steps,
+        original_due: scalars.original_due,
+        original_deck_id: scalars.original_deck_id,
+        flags: scalars.flags,
+        data: data(),
+    })
 }

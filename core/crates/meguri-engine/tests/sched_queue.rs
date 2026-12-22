@@ -813,11 +813,11 @@ fn grouped_inputs_remain_coherent_while_writer_commits() {
     let reader = c.reader(ReaderRole::Query).unwrap();
     let snapshot = reader.snapshot().unwrap();
     let before = snapshot
-        .sched_deck_aggregates(day.today, now, day.next_day_at, 1200)
+        .sched_deck_aggregates(day.today, now, day.next_day_at, 1200, &[])
         .unwrap();
     populate(c, vec![(CardQueue::New, 2, 0)]);
     let held = snapshot
-        .sched_deck_aggregates(day.today, now, day.next_day_at, 1200)
+        .sched_deck_aggregates(day.today, now, day.next_day_at, 1200, &[])
         .unwrap();
     assert_eq!(before.iter().map(|g| g.today.new).sum::<u32>(), 1);
     assert_eq!(held.iter().map(|g| g.today.new).sum::<u32>(), 1);
@@ -1371,6 +1371,8 @@ fn ordinary_counts_issue_one_grouped_card_read_and_no_card_images() {
         .collect::<Vec<_>>();
     assert_eq!(reads.len(), 1, "{reads:?}");
     assert!(reads[0].contains("group by did"));
+    let deck_reads = log.lock().unwrap().iter().filter(|s| s.to_ascii_lowercase().contains("from decks")).count();
+    assert_eq!(deck_reads, 1, "Environment is the sole deck enumeration");
     h.engine.close().unwrap();
 }
 
@@ -1434,4 +1436,53 @@ fn queue_plus_head_uses_real_u45_and_refuses_writer_reentry() {
         },
     );
     assert!(result.is_ok());
+}
+
+#[test]
+fn tree_learning_deadline_matches_top_level_normal_study_states_and_expires_at_due() {
+    use meguri_model::proto::{ProtoBlob, deck::{DeckKind, DeckKindMessage}};
+    let h = common::fresh();
+    let c = &h.collection;
+    let provider = QueueProvider::default();
+    let now = h.clock.now_ms() / 1000;
+    let boundary = c.check_rollover().unwrap().next_day_at;
+    c.run(OpSpec::named("learning deadline hierarchy", OpSource::Maintenance).stamp(StampMode::Raw), move |ctx| {
+        for (id, name, filtered) in [(2, "Root", false), (3, "root\u{1f}Child", false),
+            (4, "root\u{1f}Filtered", true), (5, "root\u{1f}Filtered\u{1f}Normal", false),
+            (6, "Filtered root", true), (7, "Filtered root\u{1f}Normal", false),
+            (8, "Missing\u{1f}Orphan", false), (9, "Other", false)] {
+            let mut deck = hierarchy_deck(id, name);
+            if filtered { deck.kind = ProtoBlob::new(DeckKindMessage::new(DeckKind::Filtered(Default::default()))); }
+            ctx.scope().put(&deck)?;
+        }
+        ctx.scope().set_config("collapseTime", &ConfigValue::from(1200_i64))?;
+        for (index, did, due, queue, odid) in [
+            (0, 2, now - 60, CardQueue::Learning, 0), // overdue supplies no next due
+            (1, 3, now + 600, CardQueue::Preview, 0), // already inside learn-ahead
+            (2, 5, now + 2400, CardQueue::Learning, 0), // normal below filtered, normal root
+            (3, 4, now + 10, CardQueue::Learning, 3), // filtered card excluded
+            (4, 6, now + 20, CardQueue::Learning, 2),
+            (5, 7, now + 30, CardQueue::Learning, 0), // normal under filtered root excluded
+            (6, 8, now + 40, CardQueue::Learning, 0), // detached excluded
+            (7, 9, boundary + 10, CardQueue::Learning, 0), // tomorrow excluded
+        ] {
+            let nid = ctx.scope().add_note(&common::note(&[&format!("deadline-{index}"), "back"]))?;
+            let mut card = common::card(nid, 0);
+            card.deck_id = DeckId(did); card.original_deck_id = DeckId(odid);
+            card.card_type = CardType::Learning; card.queue = queue; card.due = due as i32;
+            ctx.scope().add_card(&card)?;
+        }
+        Ok(())
+    }).unwrap();
+    // Reuse the cache across the due instant too: count changes and C7's
+    // later-today membership have different boundaries.
+    for (advance, expected) in [(0, Some(now - 600)), (600, Some(now + 1200)), (1800, None)] {
+        h.clock.step_ms(advance * 1000);
+        let tree = provider.deck_counts(c).unwrap();
+        let minimum = tree.nodes.iter().filter(|n| !n.filtered).filter_map(|n| {
+            provider.deck_study_state(c, Some(n.id)).unwrap().next_learning_ready_at
+        }).min();
+        assert_eq!(tree.next_learning_ready_at, minimum);
+        assert_eq!(minimum, expected);
+    }
 }
