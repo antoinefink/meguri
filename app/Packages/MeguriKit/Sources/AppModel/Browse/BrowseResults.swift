@@ -293,6 +293,9 @@ public final class BrowseResults {
     @ObservationIgnored private var qaGivenUp: Set<Int> = []
     /// Between a table's appear and disappear events.
     @ObservationIgnored private var tableOnScreen = false
+    /// The table that showed this list left the screen: nothing is read until one returns.
+    /// A new list's first rows are read before its table appears.
+    @ObservationIgnored private var tableLeft = false
     /// Counts the table's appearances, so a delayed settle names the one it belongs to.
     @ObservationIgnored public private(set) var appearance: UInt64 = 0
     @ObservationIgnored private var qaFetching: Set<Int> = []
@@ -673,6 +676,7 @@ public final class BrowseResults {
             lastReport = nil
             let opening = currentIndex ?? 0
             visibleRows = opening...opening
+            tableLeft = false
             scrollingDown = true
             fetching = []
             qaFetching = []
@@ -911,6 +915,7 @@ public final class BrowseResults {
     public func tableAppeared() -> Int? {
         tableShown = false
         tableOnScreen = true
+        tableLeft = false
         appearance &+= 1
         trace("appear kept=\(keptRow.map { "\($0.token):\($0.index)" } ?? "nil") list=\(list?.token ?? 0)")
         guard let kept = keptRow, kept.token == list?.token else { pendingRestore = nil; return nil }
@@ -967,6 +972,7 @@ public final class BrowseResults {
     public func tableDisappeared() {
         tableShown = false
         tableOnScreen = false
+        tableLeft = true
         onScreen = []
     }
 
@@ -1060,7 +1066,7 @@ public final class BrowseResults {
         }
         // Change/day invalidation remains in the store while hidden. tableSettled reads
         // those stale pages on return; completed in-flight reads cannot start more here.
-        guard tableOnScreen, let list, !list.released, let session, list.count > 0 else { return }
+        guard !tableLeft, let list, !list.released, let session, list.count > 0 else { return }
         let pages = Self.pagesToRead(visibleRows, down: scrollingDown, count: list.count)
         for candidate in pages {
             guard fetching.count < 2 else { break }

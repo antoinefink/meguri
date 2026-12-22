@@ -15,8 +15,6 @@ import Testing
         backend.searchSession = session
         let results = BrowseResults(backend: backend)
         results.progressDelay = .seconds(60)
-        // Most cases exercise a table on screen, before it settles its kept scroll.
-        _ = results.tableAppeared()
         return results
     }
 
@@ -53,7 +51,10 @@ import Testing
         session.results[""] = [1, 2, 3, 4]
         let results = results(session)
         results.run(FilterQuery(), mode: .cards)
+        // A new list's first rows do not wait for its table.
         try await until { results.row(at: 3) != nil }
+        _ = results.tableAppeared()
+        results.tableSettled()
         results.tableDisappeared()
         let reads = session.rowCalls.count
         session.invalidation = BrowseInvalidation(removed: [], refetch: .rows([0]), revision: 1,
@@ -67,6 +68,12 @@ import Testing
         results.tableSettled()
         try await until { session.rowCalls.count == reads + 1 && results.row(at: 3) != nil }
         #expect(session.rowCalls.last?.revision == 1)
+
+        // A search run while no table shows reads its first rows at once.
+        results.tableDisappeared()
+        session.results["other"] = [5, 6]
+        results.run(FilterQuery(text: "other"), mode: .cards)
+        try await until { results.list?.count == 2 && results.row(at: 1) != nil }
     }
 
     @Test func aFocusRequestIsTakenOnceAndAKeptRowIsTheShownLists() async throws {
