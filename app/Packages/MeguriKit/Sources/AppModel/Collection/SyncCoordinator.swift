@@ -524,10 +524,13 @@ public final class SyncCoordinator {
     public private(set) var meguriLastError: (any Error)?
     public private(set) var meguriProgressFailure: BridgeError?
     public private(set) var meguriBusy = false {
-        didSet { if oldValue, !meguriBusy { finishedJobs &+= 1 } }
+        didSet { if oldValue, !meguriBusy { mediaJobEnded() } }
     }
-    /// Counts the jobs that ended. A round's media scan can register files with no event.
+    /// A job or an ordinary sync round runs.
+    var jobRunning: Bool { meguriBusy || meguriWake != nil }
+    /// Counts the jobs and rounds that ended. A round's media scan can register files with no event.
     @ObservationIgnored private(set) var finishedJobs: UInt64 = 0
+    func mediaJobEnded() { finishedJobs &+= 1 }
     public private(set) var meguriCancelling = false
     /// MP7: the phase of the note type structure save job (or Upload…) that runs.
     public private(set) var meguriStructureStage: MeguriStructureStage?
@@ -633,7 +636,9 @@ public final class SyncCoordinator {
     @ObservationIgnored var meguriMediaRetryDelay: ((Duration?) -> Duration?)?
     @ObservationIgnored var meguriMediaResumeObserver: ((MeguriMediaResume.Trigger) -> Void)?
     @ObservationIgnored var drainMediaMaintenance: (@MainActor () async -> Void)?
-    private var meguriWake: (id: UUID, task: Task<Void, Never>, availability: MeguriWakeAvailability)?
+    private var meguriWake: (id: UUID, task: Task<Void, Never>, availability: MeguriWakeAvailability)? {
+        didSet { if oldValue != nil, oldValue?.id != meguriWake?.id { mediaJobEnded() } }
+    }
     /// MP6.10: a review session's changes wait for one window before their round.
     @ObservationIgnored lazy var meguriReviewRounds = MeguriReviewRounds { [weak self] in
         self?.requestMeguriWake(automatic: true)

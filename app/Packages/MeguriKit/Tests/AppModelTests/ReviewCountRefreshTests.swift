@@ -109,7 +109,7 @@ extension ReviewCollectionStartupTests {
         #expect(fixture.owner.deck(1)?.counts.new == 3 && fixture.reads == 2)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aCommitAfterTerminalPresentationDrainsThroughTheRecordNotification() async {
+    @Test(.timeLimit(.minutes(1))) func aCommitAfterTheTerminalPresentationIsReadWithoutWaitingForTheRecord() async {
         let fixture = Fixture(), saving = CancellableGate()
         defer { saving.release() }
         await fixture.start()
@@ -125,15 +125,45 @@ extension ReviewCollectionStartupTests {
             await Task.yield()
         }
         #expect(fixture.review.model.phase == .finished)
-        fixture.deliver(Self.answer())
         #expect(fixture.reads == 0)
+        fixture.deliver(Self.answer())
+        await fixture.owner.waitForCounts()
+        #expect(fixture.reads == 1)
         saving.release(); await fixture.review.model.settled()
         await fixture.owner.waitForCounts()
         #expect(fixture.reads == 1)
         #expect(await fixture.review.model.end())
     }
 
-    @Test func replacingTheCollectionDrainsTheHeldCountsForTheNewGeneration() async {
+    /// `duringRead`: the collection closes off while the read runs, which drops its result.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func countsAskedForWhileTheCollectionIsBusyAreReadWhenTheReviewEnds(duringRead: Bool) async {
+        let fixture = Fixture(), reading = CancellableGate()
+        defer { reading.release() }
+        await fixture.start()
+        fixture.deliver(Self.answer())
+        if duringRead {
+            fixture.holdRead = reading
+            fixture.owner.refreshCounts()
+            await reading.requested()
+        }
+        fixture.owner.receiveLifecycle(.exclusiveBusy(op: .oneWaySync, phase: .working, cancellable: true))
+        fixture.owner.refreshCounts()
+        reading.release()
+        await fixture.owner.waitForCounts()
+        let before = fixture.reads
+        fixture.nextCount = 5
+        fixture.owner.receiveLifecycle(.ready(generation: 1))
+        await fixture.owner.waitForCounts()
+        // The review still covers the counts.
+        #expect(fixture.reads == before)
+        await fixture.owner.finishReview()
+        await fixture.owner.waitForCounts()
+        #expect(fixture.reads == before + 1)
+        #expect(fixture.owner.deck(1)?.counts.new == 5)
+    }
+
+    @Test func replacingTheCollectionLeavesTheReadToTheNewCollectionsOpening() async {
         let fixture = Fixture()
         await fixture.start()
         fixture.deliver(Self.answer())
@@ -147,8 +177,9 @@ extension ReviewCollectionStartupTests {
         await fixture.owner.waitForCollectionActivation()
         #expect(fixture.owner.review == nil && fixture.owner.navigation.review == nil)
         #expect(fixture.review.model.phase == .ended)
-        #expect(fixture.reads == 1 && fixture.owner.deckTreeGeneration == 2)
-        #expect(fixture.owner.deck(1)?.counts.new == 6)
+        #expect(fixture.reads == 0 && fixture.owner.deckTreeGeneration == nil)
+        await fixture.owner.loadCounts()
+        #expect(fixture.owner.deckTreeGeneration == 2 && fixture.owner.deck(1)?.counts.new == 6)
     }
 
     private static func answer(undo: Bool = false, config: String? = nil, source: OpSource = .userUndoable,

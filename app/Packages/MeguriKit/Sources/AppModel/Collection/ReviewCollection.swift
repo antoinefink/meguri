@@ -1865,10 +1865,15 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             && changes.skippedIncomingCards.isEmpty && changes.skippedIncomingNotes.isEmpty
             && changes.skippedIncomingDecks.isEmpty
     }
+    /// A review that covers the counts. Its last screen shows them again.
+    private var reviewHoldsCounts: Bool {
+        guard let review, navigation.review != nil else { return false }
+        return review.phase != .waiting && review.phase != .finished
+    }
     /// An answer (or its undo) changes counts while the review owns the whole
     /// workspace. Structural edits have no revlog rows and still refresh at once.
     private func defersAnswerCounts(_ changes: ChangeSet, generation: UInt64) -> Bool {
-        review != nil && navigation.review != nil && generation == self.generation
+        reviewHoldsCounts && generation == self.generation
             && (changes.source == .userUndoable || changes.source == .userNonUndoable)
             && !changes.wholeCollection && !changes.collectionRow
             && (!changes.revlogAdded.isEmpty || !changes.revlogRemoved.isEmpty)
@@ -1978,6 +1983,8 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             noteTypesOwner?.invalidate(); templateEditorOwner?.invalidate()
             generation = next; day?.pause()
             invalidateMedia()
+            // The new collection's opening reads its own counts.
+            countsStale = false
             review?.generationEnded(); review = nil; navigation.endReview()
             previousRecord = nil; studyRefusal = nil; dropWalk()
             studyPreparation.collectionEnded()
@@ -2071,6 +2078,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             mediaCollectionReady()
             if !opening {
                 if let review { review.onVisibleMediaChanged?(review.visibleMediaNames) }
+                if !reviewHoldsCounts { drainStaleCounts() }
                 if !wasReady && foreground { Task { await day?.checkNow() } }
                 if renewed {
                     browseOwner?.collectionReady()
@@ -2279,6 +2287,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         }
     }
 
+    /// Counts a review put off that no read has shown yet. Only a read clears it.
     @ObservationIgnored private var countsStale = false
 
     private func drainStaleCounts() {
@@ -2286,15 +2295,22 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     }
 
     public func refreshCounts() {
-        countsStale = false
         countsRevision &+= 1
-        guard countsTask == nil, foreground, state == .ready, !opening else { return }
+        guard foreground, state == .ready, !opening else {
+            if review != nil { countsStale = true }
+            return
+        }
+        guard countsTask == nil else { return }
         countsTask = Task {
-            var observed: UInt64
+            let owed = countsStale || review != nil
+            var observed: UInt64, shown: UInt64
             repeat {
-                observed = countsRevision
+                observed = countsRevision; shown = countsSnapshot
+                countsStale = false
                 await loadCounts()
             } while observed != countsRevision && foreground && state == .ready && !opening && !Task.isCancelled
+            // The read failed, was dropped, or another one was due when the collection closed off.
+            if owed, !Task.isCancelled, shown == countsSnapshot || observed != countsRevision { countsStale = true }
             countsTask = nil
         }
     }
@@ -2331,8 +2347,6 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             }
         } catch {
             if expected == generation, revision == deckTreeRevision, !closed {
-                // A read that failed during a review is tried again when it ends.
-                if review != nil { countsStale = true }
                 if self.error != "Couldn’t select this deck. Try again." {
                     self.error = "Couldn’t refresh decks. Try again."
                 }
@@ -2680,16 +2694,6 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         model.onTerminal = { [weak self, weak model] in
             if let self, self.review === model { self.drainStaleCounts() }
             onTerminal?()
-        }
-        // A commit/record delivery can follow the terminal presentation. Reuse
-        // the existing notification so those counts also arrive before leaving.
-        let onRecordChanged = model.onRecordChanged
-        model.onRecordChanged = { [weak self, weak model] record in
-            if let self, let model, self.review === model,
-               model.phase == .waiting || model.phase == .finished {
-                self.drainStaleCounts()
-            }
-            onRecordChanged?(record)
         }
         reviewCountsRevision = countsRevision
         reviewVisible = true
@@ -3455,11 +3459,15 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         if mediaTask == nil, mediaRefreshDeferred == nil { beginMediaRefresh() }
     }
     func mediaResolverForReview() async -> MediaPathResolver? {
+        // Sync and maintenance register files with no event: nothing is reused while they run.
+        let maintained = mediaMaintenance.work != nil && mediaMaintenance.work != .status
         if let appliedMediaIndex, appliedMediaIndex.revision == mediaRevision,
-           appliedMediaIndex.generation == generation,
-           !sync.meguriBusy, appliedMediaIndex.syncJobs == sync.finishedJobs, mediaTask == nil, mediaRefreshDeferred == nil,
+           appliedMediaIndex.generation == generation, !maintained,
+           !sync.jobRunning, appliedMediaIndex.syncJobs == sync.finishedJobs, mediaTask == nil, mediaRefreshDeferred == nil,
            let resolver { return resolver }
         await refreshMedia()
+        // The read joined here can have started before a sync job ended.
+        if let appliedMediaIndex, appliedMediaIndex.syncJobs != sync.finishedJobs { await refreshMedia() }
         return resolver
     }
     private func requestImmediateMediaRead() {

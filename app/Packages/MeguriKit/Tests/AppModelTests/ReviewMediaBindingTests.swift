@@ -79,6 +79,36 @@ import Testing
         #expect(reads == 2)
     }
 
+    @Test func aSyncJobThatEndedMakesTheNextStudyReadTheIndexAgain() async throws {
+        let binding = try Binding()
+        var reads = 0
+        let snapshot = binding.snapshot([])
+        binding.owner.loadMediaIndex = { reads += 1; return snapshot }
+        _ = await binding.owner.mediaResolverForReview()
+        binding.owner.sync.mediaJobEnded()
+        _ = await binding.owner.mediaResolverForReview()
+        #expect(reads == 2)
+        _ = await binding.owner.mediaResolverForReview()
+        #expect(reads == 2)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSyncJobThatEndsDuringTheReadGetsAnotherRead() async throws {
+        let binding = try Binding(), held = Gate(), snapshot = binding.snapshot([])
+        defer { held.release() }
+        var reads = 0
+        binding.owner.loadMediaIndex = {
+            reads += 1
+            if reads == 1 { await held.wait() }
+            return snapshot
+        }
+        let study = Task { await binding.owner.mediaResolverForReview() }
+        await held.requested()
+        binding.owner.sync.mediaJobEnded()
+        held.release()
+        _ = await study.value
+        #expect(reads == 2)
+    }
+
     @Test(.timeLimit(.minutes(1))) func anArrivalDuringAWaitedReadIsReadAtOnce() async throws {
         let clock = AppClock.system, binding = try Binding(clock: clock), held = Gate()
         defer { held.release() }
