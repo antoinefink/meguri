@@ -169,10 +169,14 @@ pub(crate) fn insert(c: &Connection,id: &str,point: &Point,media: &BTreeMap<Stri
     c.execute("INSERT INTO backup_points VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![id,p.id,p.created_at,p.kind,point.payload,bytes,point.digest,epoch])?;
     let mut q=c.prepare("INSERT INTO backup_media VALUES(?1,?2,?3,?4)")?;
     let retention=c.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0))? >= 7;
+    let mut retain:Option<rusqlite::Statement<'_>>=None;
     for (name,content) in media {
         q.execute(params![id,p.id,name,content.blob])?;
         if retention {
-            c.execute("UPDATE media_blobs SET retired_at=NULL WHERE account_id=?1 AND blob=?2 AND retired_at IS NOT NULL",params![id,content.blob])?;
+            if retain.is_none() {
+                retain=Some(c.prepare("UPDATE media_blobs SET retired_at=NULL WHERE account_id=?1 AND blob=?2 AND retired_at IS NOT NULL")?);
+            }
+            retain.as_mut().expect("retention statement just prepared").execute(params![id,content.blob])?;
         }
     }
     Ok(())

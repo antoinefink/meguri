@@ -10,6 +10,37 @@ pub mod note_scenarios;
 pub mod notes;
 pub mod steps;
 pub mod tagging;
+pub mod sql_trace {
+    use meguri_storage::{Initializers, rusqlite::ffi};
+    use std::{ffi::{CStr, c_int, c_uint, c_void}, sync::{Arc, Mutex}};
+
+    #[derive(Default)]
+    pub struct SqlTrace(Arc<Mutex<Vec<String>>>);
+    impl SqlTrace {
+        pub fn initializers(&self) -> Initializers {
+            unsafe extern "C" fn trace(mask: c_uint, context: *mut c_void, _: *mut c_void, text: *mut c_void) -> c_int {
+                if mask == ffi::SQLITE_TRACE_STMT as c_uint && !text.is_null() {
+                    let log = unsafe { &*(context as *const Mutex<Vec<String>>) };
+                    let sql = unsafe { CStr::from_ptr(text.cast()) }.to_string_lossy().to_ascii_lowercase();
+                    log.lock().unwrap().push(sql);
+                }
+                0
+            }
+            let capture = self.0.clone();
+            let mut init = Initializers::new();
+            init.register(move |conn| {
+                // The initializer retains the Arc as long as any connection can call it.
+                let result = unsafe { ffi::sqlite3_trace_v2(conn.handle(), ffi::SQLITE_TRACE_STMT as c_uint,
+                    Some(trace), Arc::as_ptr(&capture).cast_mut().cast()) };
+                assert_eq!(result, ffi::SQLITE_OK);
+                Ok(())
+            });
+            init
+        }
+        pub fn clear(&self) { self.0.lock().unwrap().clear(); }
+        pub fn statements(&self) -> Vec<String> { self.0.lock().unwrap().clone() }
+    }
+}
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -123,7 +154,7 @@ pub fn fresh() -> Harness {
 
 // Explicit unit-test witness: these raw engine fixtures exercise transactions,
 // not production package publication. Safety tests inject a counted provider.
-struct SafetyWitness;
+pub struct SafetyWitness;
 impl meguri_engine::ports::BackupService for SafetyWitness {
     fn before_deck_delete(&self) -> Result<(), meguri_engine::EngineError> {
         Ok(())

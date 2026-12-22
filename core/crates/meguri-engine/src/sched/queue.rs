@@ -255,11 +255,14 @@ impl QueueProvider {
                         && c.colmod == colmod
                         && env.now >= c.now
                         && env.now < c.value.next_change_at
+                        // C7's next due excludes cards once due <= now, even
+                        // when the displayed counts have no further change.
+                        && c.value.next_learning_ready_at.is_none_or(|ready| env.now < ready + i64::from(env.ahead))
                 }) {
                     return Ok(c.value.clone());
                 }
             }
-            let groups = snapshot.sched_deck_aggregates(env.today, env.now, env.next_day_at, env.ahead)?;
+            let groups = snapshot.sched_deck_aggregates(env.today, env.now, env.next_day_at, env.ahead, &env.filtered_decks())?;
             let value = deck_tree::build(env, &groups, false);
             *self.tree.lock().unwrap() = Some(CachedTree {
                 stamp,
@@ -280,7 +283,7 @@ impl QueueProvider {
         self.read(collection, ReaderRole::Interactive, |snapshot, env| {
             let deck = deck.unwrap_or(env.current);
             let q = queue::build(&**snapshot, env, deck)?;
-            let groups = snapshot.sched_deck_aggregates(env.today, env.now, env.next_day_at, env.ahead)?;
+            let groups = snapshot.sched_deck_aggregates(env.today, env.now, env.next_day_at, env.ahead, &env.filtered_decks())?;
             let list = deck_tree::build(env, &groups, false);
             let tomorrow = deck_tree::build(env, &groups, true);
             let empty = snapshot.sched_subtree_empty(&env.subtree(deck, false))?;

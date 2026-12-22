@@ -1054,3 +1054,53 @@ fn boundary_build_proof_rejects_dirty_day_offset_and_zone_changes() {
         assert_ne!(fresh.identity(), cache.identity());
     }
 }
+
+#[test]
+fn answer_reads_only_named_ancestors_and_counter_updates_keep_the_name_index() {
+    use meguri_engine::{Ports, browse::NameIndexProvider};
+    use meguri_storage::StampMode;
+    use std::sync::Arc;
+    let h = fresh();
+    let cards = h.collection.run(OpSpec::named("ancestor inputs", OpSource::Maintenance).stamp(StampMode::Raw), |ctx| {
+        for (id, name) in [(2, "Straße"), (3, "STRASSE\u{1f}Child"),
+            (4, "strasse\u{1f}CHILD\u{1f}Leaf"), (5, "Straße\u{1f}Missing\u{1f}Leaf")] {
+            let mut deck = meguri_engine::decks::new_deck(name.into());
+            deck.id = DeckId(id); deck.common.learning_studied = 7;
+            ctx.scope().put(&deck)?;
+        }
+        for id in 100..400 {
+            let mut deck = meguri_engine::decks::new_deck(format!("Unrelated {id}"));
+            deck.id = DeckId(id); ctx.scope().put(&deck)?;
+        }
+        let mut cards = Vec::new();
+        for did in [2, 4, 5] {
+            let nid = ctx.scope().add_note(&note(&[&format!("ancestor-{did}"), "back"]))?;
+            let mut card = card(nid, 0); card.deck_id = DeckId(did);
+            cards.push(ctx.scope().add_card(&card)?);
+        }
+        Ok(cards)
+    }).unwrap().value;
+    h.engine.close().unwrap();
+    let trace = common::sql_trace::SqlTrace::default();
+    let index = Arc::new(NameIndexProvider::new());
+    let ports = Ports::new().backup_service(Arc::new(common::SafetyWitness))
+        .open_step(index.clone()).observer(index.clone());
+    let c = h.engine.open_raw(&h.path, open_config(&h.clock).ports(ports).initializers(trace.initializers())).unwrap();
+    for (card, parents) in cards.into_iter().zip([0, 2, 1]) {
+        let prediction = answer::predict(&c, card, &mut FsrsCache::default(), None).unwrap();
+        let names = index.index();
+        trace.clear();
+        answer::answer(&c, prediction.answer(Rating::Good, 1000)).unwrap();
+        let reads = trace.statements().into_iter().filter(|s| s.contains("from decks")).collect::<Vec<_>>();
+        assert_eq!(reads.iter().filter(|s| s.contains("where name=")).count(), parents, "{reads:?}");
+        assert!(reads.iter().all(|s| s.contains("where")), "no full deck enumeration: {reads:?}");
+        assert!(Arc::ptr_eq(&names, &index.index()), "counter-only deck updates keep the index");
+    }
+    let reader = c.reader(ReaderRole::Query).unwrap();
+    for (id, new) in [(2, 2), (3, 1), (4, 1), (5, 1)] {
+        let deck = reader.deck(DeckId(id)).unwrap().unwrap();
+        assert_eq!((deck.common.new_studied, deck.common.learning_studied, deck.common.milliseconds_studied), (new, 7, new * 1000));
+        assert_eq!(deck.mtime.0, h.clock.now_ms() / 1000);
+        assert_eq!(deck.usn, meguri_model::usn::Usn::PENDING);
+    }
+}

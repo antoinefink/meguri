@@ -171,12 +171,10 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     /// becomes ready (`sched/counts` C7's earliest `next_learning_ready_at`).
     public private(set) var nextLearningReadyAt: Date?
     @ObservationIgnored var studiedTodayService: any StudiedTodayService = CoreStudiedTodayService()
-    @ObservationIgnored var loadDeckStudyState: @MainActor (Int64) async throws -> ReviewDeckStudyState = {
-        try await CoreDeckService().studyState(deckID: $0)
-    }
     @ObservationIgnored private var todayTask: Task<Void, Never>?
-    /// Moves with each count read that `loadCounts` applies: Today's learning-card scan
-    /// belongs to the counts it started from.
+    /// The learning deadline belongs to the same tree snapshot as its counts.
+    @ObservationIgnored private var countsNextLearningReadyAt: Int64?
+    /// Moves with each applied tree read; an older Today read cannot replace it.
     @ObservationIgnored private var countsSnapshot: UInt64 = 0
     @ObservationIgnored private var todayRevision: UInt64 = 0
     /// Turns FSRS on by itself for an open collection (`sched/fsrs-policy` A1).
@@ -841,7 +839,11 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         guard expected == generation, tree.generation == expected, revision == deckTreeRevision,
               foreground, !closed, !closing, !resuming else { return false }
         decks = tree.nodes
+        countsNextLearningReadyAt = tree.nextLearningReadyAt
+        countsSnapshot &+= 1
         deckTreeGeneration = tree.generation
+        // A Today read already on its way belongs to the older tree and is dropped.
+        refreshTodayNumbers()
         return true
     }
     private let exportService: any CollectionExportService
@@ -1988,7 +1990,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             review?.generationEnded(); review = nil; navigation.endReview()
             previousRecord = nil; studyRefusal = nil; dropWalk()
             studyPreparation.collectionEnded()
-            decks = []; deckTreeGeneration = nil; countTimer?.invalidate(); countsTask?.cancel()
+            decks = []; countsNextLearningReadyAt = nil; deckTreeGeneration = nil; countTimer?.invalidate(); countsTask?.cancel()
             dropKeptHome(replaced: true)
             navigation.collectionReplaced(keepingEntrySheet: opening)
             browseCollectionReplaced()
@@ -2327,6 +2329,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             // New counts can mean another first card (a learning card came due).
             if tree.nodes != decks { studyWarmup.invalidate() }
             decks = tree.nodes
+            countsNextLearningReadyAt = tree.nextLearningReadyAt
             // The kept read's empty pages hold until their own page reads them (N27.2).
             if readEmptyDecks?.generation != tree.generation {
                 readEmptyDecks = (generation: tree.generation, ids: Set(keptHome?.snapshot.emptyDecks ?? []))
@@ -2980,7 +2983,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
 
     // MARK: Today's numbers (T12, N24.2)
 
-    /// Reads T12's numbers again, and while nothing waits the next learning card's time;
+    /// Reads T12's numbers again, and while nothing waits uses the counted tree's learning time;
     /// coalesced, and never on the page's path (the counts show first).
     func refreshTodayNumbers() {
         todayRevision &+= 1
@@ -2997,25 +3000,16 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
 
     func loadTodayNumbers() async {
         let expected = generation, snapshot = countsSnapshot
+        let readyAt = countsNextLearningReadyAt
         let dayEnd = day?.nextDayAt
         if let numbers = try? await studiedTodayService.numbers(),
            expected == generation, numbers.generation == expected, !closed {
             studiedToday = numbers
             studiedDayEndsAt = dayEnd
         }
-        guard expected == generation, !closed else { return }
-        guard studyAllDecks.isEmpty else { nextLearningReadyAt = nil; todayNumbersRead(generation: expected); return }
-        // Only while nothing waits: one C7 read per top-level normal deck. A deck that could
-        // not be read leaves the time unknown, so none shows until a later refresh reads it.
-        var earliest: Int64?
-        var unread = false
-        for node in decks where !node.filtered {
-            guard let state = try? await loadDeckStudyState(node.id) else { unread = true; break }
-            if let ready = state.nextLearningReadyAt { earliest = min(earliest ?? ready, ready) }
-        }
-        // A newer count read asked for its own scan meanwhile: this one is dropped.
-        guard expected == generation, snapshot == countsSnapshot, !closed, studyAllDecks.isEmpty else { return }
-        nextLearningReadyAt = unread ? nil : earliest.map { Date(timeIntervalSince1970: Double($0)) }
+        guard expected == generation, snapshot == countsSnapshot, !closed else { return }
+        nextLearningReadyAt = studyAllDecks.isEmpty && deckTreeGeneration == expected
+            ? readyAt.map { Date(timeIntervalSince1970: Double($0)) } : nil
         todayNumbersRead(generation: expected)
     }
     private func todayNumbersRead(generation expected: UInt64) {

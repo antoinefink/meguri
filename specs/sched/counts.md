@@ -77,7 +77,8 @@ No count subtracts siblings skipped during a queue build (R625). Every matching 
 ## C6. When counts change, and caching them (R1819)
 
 - Within a day and with no change to the collection, a deck's counts change only when an intraday learning card starts to count: a queue 1 card at `due` − L + 1, a queue 4 card at `due` − L. The deck list record carries **next_change_at**: the earliest of those instants still after now, and `next_day_at`. Home arms one timer on it.
-- Counts may be cached in the derived store (U26) under the key (day number, `col.mod`), valid until `next_change_at`. A cached value whose day is not the current day, whose `col.mod` differs, or whose `next_change_at` has passed is never served; the counts are computed again.
+- The record also carries **next_learning_ready_at** (2026-12-22): the earliest C7 `next_learning_ready_at` over the top-level normal decks, from the same snapshot as the counts, or absent. Today shows it while nothing waits.
+- Counts may be cached in the derived store (U26) under the key (day number, `col.mod`), valid until `next_change_at` or the due time of the next learning card (`next_learning_ready_at` plus the learn-ahead limit), whichever comes first. A cached value whose day is not the current day, whose `col.mod` differs, or for which either instant has passed is never served; the counts are computed again.
 - Production reads complete automatic maintenance (`sched/day-clock#D8`) before opening the read-only count snapshot. The count calculation writes nothing. Automatic maintenance restores eligible buried cards, preserves missing rollover values and writes no empty-unbury marker. It runs outside a busy writer operation. Conformance `deck_counts` separately retains Q3's explicit compatibility prelude; it must not become the production read helper.
 - A generation replacement or whole-collection invalidation discards the cached record, even when the numeric day and `col.mod` match.
 

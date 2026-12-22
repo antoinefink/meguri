@@ -71,9 +71,15 @@ fn candidates_overlay_sql(phase: Phase, order: u8, has_overrides: bool) -> Strin
         .map(|c| format!("c.\"{c}\""))
         .collect::<Vec<_>>()
         .join(",");
+    // Gather/order/bury consume scalars only and reduce candidates to queue
+    // entries. Head/answer readers reload the full card by id. Keep c.data
+    // in the inner arms and all sort expressions, including overlay ordering.
+    let output_columns = Table::Cards.columns().iter().map(|column| {
+        if *column == "data" { "'' AS data".into() } else { format!("c.\"{column}\"") }
+    }).collect::<Vec<_>>().join(",");
     if !has_overrides {
         return format!(
-            "SELECT {columns} FROM cards c JOIN json_each(?1) d ON c.did=d.value WHERE {predicate} AND {membership} AND ?2 IS NOT NULL AND ?3 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL ORDER BY {keys}"
+            "SELECT {output_columns} FROM cards c JOIN json_each(?1) d ON c.did=d.value WHERE {predicate} AND {membership} AND ?2 IS NOT NULL AND ?3 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL ORDER BY {keys}"
         );
     }
     let projection = Table::Cards
@@ -86,7 +92,7 @@ fn candidates_overlay_sql(phase: Phase, order: u8, has_overrides: bool) -> Strin
     let outer_keys = keys.replace("d.key", "c.\"__dkey\"");
     format!(
         "WITH override_cards AS (SELECT {projection} FROM json_each(?5) o) \
-         SELECT {columns} FROM (\
+         SELECT {output_columns} FROM (\
            SELECT {columns},d.key AS \"__dkey\" FROM main.cards c JOIN json_each(?1) d ON c.did=d.value \
              WHERE {predicate} AND {membership} AND c.id NOT IN (SELECT id FROM override_cards) \
              AND ?2 IS NOT NULL AND ?3 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL \
@@ -132,7 +138,7 @@ pub(crate) fn candidates_overlay(
         rows::row_image(row, Table::Cards)
     })?;
     found
-        .map(|row| Card::from_cells(&row?).map_err(StorageError::from))
+        .map(|row| rows::cards::candidate_from_cells(&row?).map_err(StorageError::from))
         .collect()
 }
 
@@ -167,15 +173,9 @@ pub(crate) fn aggregate(
     now: i64,
     boundary: i64,
     ahead: u32,
+    filtered: &[DeckId],
 ) -> Result<Vec<DeckAggregate>, StorageError> {
-    let mut decks = conn.prepare_cached("SELECT id,name,mtime_secs,usn,common,kind FROM decks")?;
-    let decks = decks.query_map([], |row| rows::row_image(row, Table::Decks))?
-        .map(|row| meguri_model::deck::Deck::from_cells(&row?).map_err(StorageError::from))
-        .collect::<Result<Vec<_>, _>>()?;
-    let filtered = decks.into_iter().filter_map(|deck| {
-        matches!(deck.kind.kind, meguri_model::proto::deck::DeckKind::Filtered(_)).then_some(deck.id.0)
-    }).collect::<Vec<_>>();
-    let filtered = serde_json::to_string(&filtered).expect("integer ids");
+    let filtered = serde_json::to_string(&filtered.iter().map(|d| d.0).collect::<Vec<_>>()).expect("integer ids");
     let sums = |q: &str, day: &str, instant: &str| {
         format!(
             "sum({q}=0),sum({q}=2 AND (due<={day} OR did IN (SELECT value FROM json_each(?6)))),sum({q}=3 AND due<={day}),sum(({q}=1 AND due<{instant}+?4) OR ({q}=4 AND due<={instant}+?4))"
@@ -413,4 +413,65 @@ mod tests {
         // DeckId(0) retains legacy odid = 0 match.
         assert!(!empty(&conn, &[DeckId(0)]).unwrap());
     }
+    #[test]
+    fn candidate_projection_omits_json_but_preserves_scalar_errors_and_sql_order_keys() {
+        use std::sync::{Arc, Mutex};
+        let conn = schema18_conn();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        for (name, args) in [("meguri_card_f32", 2), ("meguri_retrievability", 5), ("meguri_relative_retrievability", 5)] {
+            let seen = seen.clone();
+            conn.create_scalar_function(name, args, FunctionFlags::SQLITE_DETERMINISTIC, move |ctx| {
+                let text = ctx.get::<String>(0)?;
+                assert!(!text.is_empty(), "sort scalars must see actual data");
+                let data: serde_json::Value = serde_json::from_str(&text).unwrap();
+                seen.lock().unwrap().push(text);
+                Ok(data["d"].as_f64().unwrap())
+            }).unwrap();
+        }
+        let mut cards = Vec::new();
+        for (id, did, odid, queue, due) in [(1, 10, 0, CardQueue::Review, 4), (2, 20, 0, CardQueue::Review, 3),
+            (3, 10, 0, CardQueue::New, 1), (4, 20, 0, CardQueue::Learning, 1500),
+            (5, 10, 0, CardQueue::InterdayLearning, 3), (6, 20, 10, CardQueue::Review, 1)] {
+            let mut c = card(id, id, did, odid, queue, due, 10);
+            c.data = CardData::parse(&format!("{{\"d\":{},\"s\":4,\"cd\":\"large custom data {}\"}}", 7 - id, "x".repeat(4096)));
+            insert_card(&conn, &c); cards.push(c);
+        }
+        let mut overrides = vec![cards[0].clone(), cards[1].clone()];
+        overrides[0].queue = CardQueue::BuriedByScheduler;
+        overrides[1].data = CardData::parse("{\"d\":9,\"s\":8,\"cd\":\"overlay custom data\"}");
+        for overlay in [false, true] {
+            let active = if overlay { overrides.as_slice() } else { &[] };
+            let json = serde_json::to_string(&active.iter().map(|c| c.to_cells().into_iter().map(|v| match v {
+                rows::Cell::Integer(v) => serde_json::Value::from(v),
+                rows::Cell::Text(v) => serde_json::Value::String(String::from_utf8(v).unwrap()),
+                _ => unreachable!(),
+            }).collect::<Vec<_>>()).collect::<Vec<_>>()).unwrap();
+            for phase in [Phase::Intraday, Phase::Interday, Phase::Review, Phase::New,
+                Phase::FilteredIntraday, Phase::FilteredInterday, Phase::FilteredReview, Phase::FilteredNew] {
+                for order in 0..=12 {
+                    let sql = candidates_overlay_sql(phase, order, overlay);
+                    // The previous full projection, with identical predicates and keys.
+                    let reference = sql.replacen("'' AS data", "c.\"data\"", 1);
+                    let expected = conn.prepare(&reference).unwrap()
+                        .query_map(("[20,10]", 10, 1000, 2000, &json), |r| rows::row_image(r, Table::Cards)).unwrap()
+                        .map(|r| Card::from_cells(&r.unwrap()).unwrap()).collect::<Vec<_>>();
+                    let actual = candidates_overlay(&conn, &[DeckId(20), DeckId(10)], phase, order, 10, 1000, 2000, active).unwrap();
+                    assert_eq!(actual.len(), expected.len());
+                    for (a, e) in actual.iter().zip(&expected) {
+                        assert_eq!(&a.to_cells()[..17], &e.to_cells()[..17], "{phase:?} order {order} overlay {overlay}");
+                        assert_eq!(a.data.to_text(), CardData::default().to_text());
+                    }
+                }
+            }
+        }
+        let seen = seen.lock().unwrap();
+        assert!(seen.iter().any(|v| v.contains("large custom data")));
+        assert!(seen.iter().any(|v| v.contains("overlay custom data")));
+        // All scalar coercions/errors are shared with the full card reader.
+        for column in 0..17 {
+            let mut cells = cards[0].to_cells(); cells[column] = rows::Cell::Null;
+            assert_eq!(Card::from_cells(&cells).err(), rows::cards::candidate_from_cells(&cells).err());
+        }
+    }
+
 }
