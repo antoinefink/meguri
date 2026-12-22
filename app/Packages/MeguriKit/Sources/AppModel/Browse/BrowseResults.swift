@@ -293,9 +293,11 @@ public final class BrowseResults {
     @ObservationIgnored private var qaGivenUp: Set<Int> = []
     /// Between a table's appear and disappear events.
     @ObservationIgnored private var tableOnScreen = false
-    /// The table that showed this list left the screen: nothing is read until one returns.
-    /// A new list's first rows are read before its table appears.
+    /// The last table on screen left it: nothing is read until one returns. A new list's
+    /// first rows are read before its table appears.
     @ObservationIgnored private var tableLeft = false
+    /// Another list is another table, and the new one can appear before the old one leaves.
+    @ObservationIgnored private var tablesOnScreen = 0
     /// Counts the table's appearances, so a delayed settle names the one it belongs to.
     @ObservationIgnored public private(set) var appearance: UInt64 = 0
     @ObservationIgnored private var qaFetching: Set<Int> = []
@@ -916,6 +918,7 @@ public final class BrowseResults {
         tableShown = false
         tableOnScreen = true
         tableLeft = false
+        tablesOnScreen += 1
         appearance &+= 1
         trace("appear kept=\(keptRow.map { "\($0.token):\($0.index)" } ?? "nil") list=\(list?.token ?? 0)")
         guard let kept = keptRow, kept.token == list?.token else { pendingRestore = nil; return nil }
@@ -972,7 +975,8 @@ public final class BrowseResults {
     public func tableDisappeared() {
         tableShown = false
         tableOnScreen = false
-        tableLeft = true
+        tablesOnScreen = max(0, tablesOnScreen - 1)
+        tableLeft = tablesOnScreen == 0
         onScreen = []
     }
 

@@ -76,6 +76,26 @@ import Testing
         try await until { results.list?.count == 2 && results.row(at: 1) != nil }
     }
 
+    @Test func aTableThatLeavesAfterItsSuccessorAppearedDoesNotStopItsReads() async throws {
+        let session = FakeSearchSession()
+        session.results[""] = [1, 2, 3, 4]
+        session.results["run:0:other"] = Array(1...3_000)
+        let results = results(session)
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.row(at: 3) != nil }
+        _ = results.tableAppeared()
+        results.tableSettled()
+        results.run(FilterQuery(text: "other"), mode: .cards)
+        try await until { results.list?.count == 3_000 }
+        // Another list is another table: SwiftUI can show it before the old one leaves.
+        _ = results.tableAppeared()
+        results.tableSettled()
+        results.tableDisappeared()
+        let token = try #require(results.list?.token)
+        results.rowsShown(first: 2_000, last: 2_020, token: token)
+        try await until { results.row(at: 2_010) != nil }
+    }
+
     @Test func aFocusRequestIsTakenOnceAndAKeptRowIsTheShownLists() async throws {
         let session = FakeSearchSession()
         session.results[""] = Array(1...1_000)
