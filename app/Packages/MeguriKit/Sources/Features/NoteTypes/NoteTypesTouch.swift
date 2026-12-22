@@ -16,6 +16,7 @@ struct NoteTypesTouchRoot: View {
     /// The sync button (N23.6), in the list's trailing place.
     @Environment(\.syncStatusItem) private var syncStatusItem
     @State private var jobShown = SaveJobShown()
+    @State private var onScreen = false
 
     private var removalProgress: NoteTypesModel.Progress? {
         guard let progress = model.progress, progress.removing,
@@ -37,7 +38,7 @@ struct NoteTypesTouchRoot: View {
                 }
                 // Its record is read ahead (a pure read), so its page opens drawn.
                 .onAppear { model.warm(item.id) }
-                .contextMenu { NoteTypeDeletionMenu(model: model, id: item.id) }
+                .contextMenu { NoteTypeListMenu(model: model, id: item.id) }
                 .swipeActions {
                     Button(role: .destructive) { model.delete(item.id) } label: {
                         Label { Text("noteTypes.delete.menu", bundle: .module) } icon: { Image(systemName: "trash") }
@@ -98,8 +99,35 @@ struct NoteTypesTouchRoot: View {
             }
         }
         .searchable(text: $model.filter, prompt: Text("noteTypes.list.filter", bundle: .module))
+        .modifier(RenameNoteTypeAlert(model: model))
+        // A rename or removal from the list tells its outcome here; a pushed page tells its own.
+        .modifier(SaveOutcomeAlerts(model: model, active: onScreen && !model.templateEditorShown))
         .task(id: model.progress?.notetypeId) { await SaveJobShown.follow(model.progress?.notetypeId, into: $jobShown) }
-        .onAppear { model.appear() }
+        .onAppear { onScreen = true; model.appear() }
+        .onDisappear { onScreen = false }
+    }
+}
+
+/// Rename on touch (W12): the system's alert with a name field, as Notes and
+/// Files ask for a folder's name.
+private struct RenameNoteTypeAlert: ViewModifier {
+    let model: NoteTypesModel
+    @State private var name = ""
+
+    func body(content: Content) -> some View {
+        content.alert(Text("noteTypes.rename.title", bundle: .module), isPresented: Binding(
+            get: { model.renamingType != nil }, set: { if !$0 { model.cancelRenamingType() } }), presenting: model.renamingType) { id in
+            TextField(text: $name) { Text("noteTypes.rename.name", bundle: .module) }
+                .autocorrectionDisabled()
+                .accessibilityIdentifier("noteTypes.rename.name")
+            Button(role: .cancel) { model.cancelRenamingType() } label: { Text("noteTypes.save.cancel", bundle: .module) }
+            Button { model.renameType(id, to: name) } label: { Text("noteTypes.rename.menu", bundle: .module) }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!NoteTypesModel.acceptsTypeName(name))
+        }
+        .onChange(of: model.renamingType, initial: true) { _, id in
+            if let id { name = model.item(id)?.name ?? "" }
+        }
     }
 }
 

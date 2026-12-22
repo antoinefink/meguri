@@ -16,7 +16,17 @@ struct NoteTypePreviewPane: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.locale) private var locale
 
+    @Environment(\.noteTypesTabShown) private var tabShown
+    /// Whether this pane counts among the preview's hosts now.
+    @State private var hosting = false
+
     private var preview: NoteTypePreview { model.preview }
+
+    private func host(_ shown: Bool) {
+        guard hosting != shown else { return }
+        hosting = shown
+        if shown { preview.hostAppeared() } else { preview.hostDisappeared() }
+    }
 
     var body: some View {
         VStack(spacing: .zero) {
@@ -26,8 +36,10 @@ struct NoteTypePreviewPane: View {
             Divider()
             page
         }
-        .onAppear { preview.hostAppeared() }
-        .onDisappear { preview.hostDisappeared() }
+        // Behind the Fields tab (Mac) it keeps its page and reads nothing.
+        .onAppear { host(tabShown) }
+        .onChange(of: tabShown) { _, shown in host(shown) }
+        .onDisappear { host(false) }
         .onChange(of: colorScheme, initial: true) { _, scheme in
             preview.systemAppearance = scheme == .dark ? .dark : .light
         }
