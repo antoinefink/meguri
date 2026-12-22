@@ -433,7 +433,7 @@ private struct StatsActivityGrid: View {
         let split = activity.splits[day] ?? StatsActivityDay(reviews: count)
         let details = ActivityDayDetails(date: activity.days.civilDate(day), daysAgo: -day, total: count,
                                          new: split.new, learning: split.learning, locale: locale)
-        return StatsActivityCalloutPreference.Selection(bounds: bounds, day: rect, details: details)
+        return StatsActivityCalloutPreference.Selection(bounds: bounds, day: rect, details: details, pinned: selection.pinned)
     }
 
     /// The outline and scroll target stay on the grid, independently of the page's callout.

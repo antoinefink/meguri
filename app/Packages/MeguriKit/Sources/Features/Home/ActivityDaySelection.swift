@@ -12,6 +12,7 @@ final class ActivityDaySelection {
     private(set) var pinned = false
     private(set) var adjusted = false
     @ObservationIgnored private(set) var gridFrame: CGRect = .zero
+    @ObservationIgnored private(set) var calloutFrame: CGRect = .zero
     @ObservationIgnored var scrolling = false
     private(set) var grid: ActivityGrid?
     private(set) var geometry: ActivityGrid.Geometry?
@@ -25,10 +26,19 @@ final class ActivityDaySelection {
         self.adjusted = daysAgo != nil && adjusted
     }
 
-    func clear() { absoluteDay = nil; pinned = false; adjusted = false }
+    func clear() { absoluteDay = nil; pinned = false; adjusted = false; calloutFrame = .zero }
 
     func updateGridFrame(_ frame: CGRect) {
         if gridFrame != frame { gridFrame = frame }
+    }
+
+    func updateCalloutFrame(_ frame: CGRect) {
+        if calloutFrame != frame { calloutFrame = frame }
+    }
+
+    func dismissIfOutside(at point: CGPoint) {
+        guard pinned, !gridFrame.contains(point), !calloutFrame.contains(point) else { return }
+        clear()
     }
 
     func adjust(older: Bool, in days: ActivityDays, grid: ActivityGrid) {
@@ -88,7 +98,7 @@ private struct ActivityDayDetailsOverlay: ViewModifier {
                             let localGrid = proxy[bounds]
                             let rect = grid.rect(daysAgo: day, geometry: geometry, rightToLeft: layoutDirection == .rightToLeft)
                                 .offsetBy(dx: localGrid.minX, dy: localGrid.minY)
-                            ActivityDayCallout(details: details,
+                            ActivityDayCallout(details: details, pinned: selection.pinned,
                                                maximumWidth: max(0, container.width - 2 * Spacing.xSmall))
                                 .environment(\.layoutDirection, layoutDirection)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -100,10 +110,14 @@ private struct ActivityDayDetailsOverlay: ViewModifier {
                                     -Self.origin(day: rect, grid: localGrid, callout: CGSize(width: dimensions.width, height: dimensions.height),
                                             container: container).y
                                 }
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                                    selection.updateCalloutFrame($0)
+                                }
+                                .onDisappear { selection.updateCalloutFrame(.zero) }
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         }
                     }
-                    .allowsHitTesting(false)
+                    .allowsHitTesting(selection.pinned)
                     .accessibilityIdentifier("")
                     .accessibilityHidden(true)
                     .onGeometryChange(for: CGRect.self) { proxy in
@@ -119,8 +133,7 @@ private struct ActivityDayDetailsOverlay: ViewModifier {
                 return .handled
             }
             .simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { value in
-                guard selection.pinned, !selection.gridFrame.contains(value.location) else { return }
-                selection.clear()
+                selection.dismissIfOutside(at: value.location)
             }, including: selection.pinned ? .all : .subviews)
             .onScrollPhaseChange { _, phase in
                 selection.scrolling = phase != .idle

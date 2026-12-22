@@ -4,13 +4,15 @@ import SwiftUI
 /// N14.11's shared day details, read through the grid's accessibility element.
 public struct ActivityDayCallout: View {
     public let details: ActivityDayDetails
+    private let pinned: Bool
     private let maximumWidth: CGFloat
     private static let minimumWidth: CGFloat = 220
     private static let barHeight: CGFloat = 4
     private static let minimumSegment: CGFloat = 2
 
-    public init(details: ActivityDayDetails, maximumWidth: CGFloat = .infinity) {
+    public init(details: ActivityDayDetails, pinned: Bool = false, maximumWidth: CGFloat = .infinity) {
         self.details = details
+        self.pinned = pinned
         self.maximumWidth = maximumWidth
     }
 
@@ -25,7 +27,10 @@ public struct ActivityDayCallout: View {
             content
         }
         .materialPanel(in: Radius.rounded(Radius.small))
-        .allowsHitTesting(false)
+        // Consume taps within the panel while letting a drag scroll its page.
+        .contentShape(Rectangle())
+        .onTapGesture { }
+        .allowsHitTesting(pinned)
         // A page identifier must not propagate into the visual overlay.
         .accessibilityIdentifier("")
         .accessibilityHidden(true)

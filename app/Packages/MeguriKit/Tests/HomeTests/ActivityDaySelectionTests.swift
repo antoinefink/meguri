@@ -105,16 +105,58 @@ import Testing
         #expect(interaction.handleReturn() == .ignored)
     }
 
+    @Test(arguments: [
+        (CGPoint(x: 150, y: 170), false),
+        (CGPoint(x: 1, y: 121), false),
+        (CGPoint(x: 299, y: 219), false),
+        (CGPoint(x: 160, y: 310), false),
+        (CGPoint(x: 41, y: 251), false),
+        (CGPoint(x: 279, y: 369), false),
+        (CGPoint(x: 160, y: 235), true),
+        (CGPoint(x: 39, y: 310), true),
+        (CGPoint(x: 281, y: 310), true),
+        (CGPoint(x: 160, y: 371), true),
+        (CGPoint(x: 301, y: 170), true),
+        (CGPoint(x: 150, y: 119), true)
+    ])
+    func onlyTapsOutsideTheGridAndCalloutReleaseAPinnedDay(point: CGPoint, unpins: Bool) {
+        let selection = ActivityDaySelection()
+        let days = days(100)
+        selection.updateGridFrame(CGRect(x: 0, y: 120, width: 300, height: 100))
+        selection.updateCalloutFrame(CGRect(x: 40, y: 250, width: 240, height: 120))
+        selection.select(3, in: days, pinned: true)
+        selection.dismissIfOutside(at: point)
+        #expect(selection.pinned == !unpins)
+        #expect(selection.daysAgo(in: days) == (unpins ? nil : 3))
+    }
+
+    @Test func anOutsideTapLeavesAHoverAloneAndAClearedCalloutProtectsNoArea() {
+        let selection = ActivityDaySelection()
+        let days = days(100)
+        let point = CGPoint(x: 160, y: 310)
+        selection.select(3, in: days, pinned: false)
+        selection.dismissIfOutside(at: point)
+        #expect(selection.daysAgo(in: days) == 3 && !selection.pinned)
+        selection.updateCalloutFrame(CGRect(x: 40, y: 250, width: 240, height: 120))
+        selection.clear()
+        #expect(selection.calloutFrame == .zero)
+        selection.select(3, in: days, pinned: true)
+        selection.dismissIfOutside(at: point)
+        #expect(selection.absoluteDay == nil && !selection.pinned)
+    }
+
     @Test func hitFramesAndScrollPhaseDoNotInvalidateSelectionObservers() {
         let selection = ActivityDaySelection()
         let changed = Mutex(false)
         withObservationTracking {
             _ = selection.gridFrame
+            _ = selection.calloutFrame
             _ = selection.scrolling
         } onChange: {
             changed.withLock { $0 = true }
         }
         selection.updateGridFrame(CGRect(x: 0, y: 120, width: 300, height: 100))
+        selection.updateCalloutFrame(CGRect(x: 40, y: 250, width: 240, height: 120))
         selection.scrolling = true
         #expect(!changed.withLock { $0 })
     }

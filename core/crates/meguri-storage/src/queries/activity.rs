@@ -143,7 +143,21 @@ fn discard_older_candidates(
     let Some(mut row) = rows.next()? else {
         return Ok(true);
     };
-    if first.len() < OLDER_WALK_BLOCK_ROWS.div_ceil(OLDER_WALK_ROWS_PER_PROBE) {
+    // Check the schema only when a switch to probes would otherwise happen.
+    // Without the card index, one walk costs less than a scan for each card.
+    let mut card_index = None;
+    let mut can_probe = || -> Result<bool, StorageError> {
+        if let Some(exists) = card_index {
+            return Ok(exists);
+        }
+        let sql = "SELECT EXISTS(SELECT 1 FROM sqlite_master \
+            WHERE type = 'index' AND name = 'ix_revlog_cid' COLLATE NOCASE \
+            AND tbl_name = 'revlog' COLLATE NOCASE)";
+        let exists = conn.prepare_cached(sql)?.query_row([], |row| row.get::<_, bool>(0))?;
+        card_index = Some(exists);
+        Ok(exists)
+    };
+    if first.len() < OLDER_WALK_BLOCK_ROWS.div_ceil(OLDER_WALK_ROWS_PER_PROBE) && can_probe()? {
         return Ok(false);
     }
     loop {
@@ -164,8 +178,9 @@ fn discard_older_candidates(
             row = next;
         }
         let dropped = before - first.len();
-        if dropped * OLDER_WALK_ROWS_PER_PROBE < OLDER_WALK_BLOCK_ROWS
-            || first.len() < OLDER_WALK_BLOCK_ROWS.div_ceil(OLDER_WALK_ROWS_PER_PROBE)
+        if (dropped * OLDER_WALK_ROWS_PER_PROBE < OLDER_WALK_BLOCK_ROWS
+            || first.len() < OLDER_WALK_BLOCK_ROWS.div_ceil(OLDER_WALK_ROWS_PER_PROBE))
+            && can_probe()?
         {
             return Ok(false);
         }
@@ -403,6 +418,11 @@ mod tests {
                 }
             }
             let expected = model_counts(&rows, n, start);
+            let final_survivors: Vec<_> = (1..=cards)
+                .filter(|cid| {
+                    !rows.iter().any(|row| row.id < start && row.cid == Value::Integer(*cid) && row.ease > 0 && !row.cram())
+                })
+                .collect();
             for indexed in [true, false] {
                 if !indexed {
                     conn.execute_batch("DROP INDEX ix_revlog_cid").unwrap();
@@ -410,12 +430,16 @@ mod tests {
                 let mut first: IdMap<_> = (1..=cards).map(|cid| (cid, (start + cid * 1000, 0, false))).collect();
                 assert_eq!(
                     discard_older_candidates(&conn, start, &mut first).unwrap(),
-                    complete,
+                    !indexed || complete,
                     "{name}, indexed={indexed}: older history complete"
                 );
                 let mut remaining: Vec<_> = first.into_keys().collect();
                 remaining.sort_unstable();
-                assert_eq!(remaining, survivors, "{name}, indexed={indexed}: walk survivors");
+                assert_eq!(
+                    &remaining,
+                    if indexed { &survivors } else { &final_survivors },
+                    "{name}, indexed={indexed}: walk survivors"
+                );
                 assert_eq!(
                     sparse_day_counts(&conn, ActivityScope::Collection, n, start).unwrap(),
                     expected,

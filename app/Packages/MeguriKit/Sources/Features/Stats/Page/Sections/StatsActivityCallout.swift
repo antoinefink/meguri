@@ -9,6 +9,7 @@ nonisolated struct StatsActivityCalloutPreference: PreferenceKey {
         let bounds: Anchor<CGRect>
         let day: CGRect
         let details: ActivityDayDetails
+        let pinned: Bool
     }
 
     static var defaultValue: Selection? { nil }
@@ -32,7 +33,7 @@ struct StatsActivityCalloutOverlay: View {
                     // Horizontal positions are local to the box; vertical positions use the page.
                     let localDay = day.offsetBy(dx: -grid.minX, dy: 0)
                     let container = CGSize(width: grid.width, height: proxy.size.height)
-                    ActivityDayCallout(details: selection.details,
+                    ActivityDayCallout(details: selection.details, pinned: selection.pinned,
                                        maximumWidth: max(0, grid.width - 2 * Spacing.xSmall))
                         .environment(\.layoutDirection, layoutDirection)
                         .fixedSize(horizontal: false, vertical: true)
@@ -49,7 +50,7 @@ struct StatsActivityCalloutOverlay: View {
             }
         }
         .environment(\.layoutDirection, .leftToRight)
-        .allowsHitTesting(false)
+        .allowsHitTesting(selection?.pinned == true)
         .accessibilityIdentifier("")
         .accessibilityHidden(true)
     }
