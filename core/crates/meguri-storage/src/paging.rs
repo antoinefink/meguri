@@ -240,8 +240,9 @@ pub trait ReadRows: sealed::Connected {
         now: i64,
         boundary: i64,
         ahead: u32,
+        filtered: &[DeckId],
     ) -> Result<Vec<crate::queries::sched_queue::DeckAggregate>, StorageError> {
-        crate::queries::sched_queue::aggregate(self.connection(), today, now, boundary, ahead)
+        crate::queries::sched_queue::aggregate(self.connection(), today, now, boundary, ahead, filtered)
     }
     fn sched_subtree_empty(&self, decks: &[DeckId]) -> Result<bool, StorageError> {
         crate::queries::sched_queue::empty(self.connection(), decks)
@@ -702,6 +703,12 @@ pub trait ReadRows: sealed::Connected {
 
     fn deck(&self, id: DeckId) -> Result<Option<Deck>, StorageError> {
         rows::get(self.connection(), &RowKey::Id(id.0))
+    }
+
+    /// Folded name equality uses the unique unicase deck-name index.
+    fn deck_with_name(&self, name: &str) -> Result<Option<Deck>, StorageError> {
+        let mut found = rows::select_where(self.connection(), Table::Decks, "name=?1 COLLATE unicase", &[Cell::text(name)])?;
+        found.pop().map(|cells| Deck::from_cells(&cells).map_err(StorageError::from)).transpose()
     }
 
     /// Read only the selected name, without decoding unrelated record blobs.
@@ -1293,4 +1300,21 @@ mod tests {
         let zero_ids: Vec<CardId> = reader.cards_of_deck(DeckId(0)).unwrap().into_iter().map(|c| c.id).collect();
         assert_eq!(zero_ids, vec![CardId(1), CardId(3)]);
     }
+    #[test]
+    fn deck_with_folded_name_uses_unique_index_and_same_collation() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::collation::register(&conn).unwrap();
+        for sql in crate::schema::ddl18_statements() { conn.execute_batch(sql).unwrap(); }
+        conn.execute("INSERT INTO decks VALUES (2,'Straße',0,0,x'',x'0a00')", []).unwrap();
+        let sql = rows::select_where_sql(Table::Decks, "name=?1 COLLATE unicase");
+        let plan = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap()
+            .query_map(["STRASSE"], |r| r.get::<_, String>(3)).unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert!(plan.iter().any(|d| d.contains("SEARCH decks USING INDEX idx_decks_name")), "{plan:?}");
+        assert!(!plan.iter().any(|d| d.contains("SCAN decks")), "{plan:?}");
+        let rows = MemConn(conn);
+        assert_eq!(rows.deck_with_name("STRASSE").unwrap().unwrap().id, DeckId(2));
+        assert!(rows.deck_with_name("missing").unwrap().is_none());
+    }
+
 }

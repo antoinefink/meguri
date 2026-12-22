@@ -866,3 +866,44 @@ fn later_grade_now_sibling_reads_the_burial_written_by_the_earlier_answer() {
     drop(rows);
     exact_undo_redo(c, before, "Grade Now");
 }
+
+#[test]
+fn set_due_reads_each_home_preset_once_including_filtered_cards_and_fallback() {
+    let h = fresh();
+    let ids = h.collection.run(OpSpec::named("set due memo inputs", OpSource::Maintenance), |ctx| {
+        for (id, missing_preset) in [(2, false), (3, true)] {
+            let mut deck = meguri_engine::decks::new_deck(format!("Home {id}"));
+            deck.id = DeckId(id);
+            if let DeckKind::Normal(n) = &mut deck.kind.kind { n.config_id = if missing_preset { 999 } else { 1 }; }
+            ctx.scope().put(&deck)?;
+        }
+        let mut preset = ctx.scope().deck_config(DeckConfigId(1))?.unwrap();
+        preset.config.initial_ease = 3.1; ctx.scope().put(&preset)?;
+        let mut ids = Vec::new();
+        for i in 0..60 {
+            let nid = ctx.scope().add_note(&note(&[&format!("memo-{i}"), "back"]))?;
+            let mut card = card(nid, 0);
+            let home = DeckId(if i % 2 == 0 { 2 } else { 3 });
+            card.deck_id = if i % 3 == 0 { DeckId(77) } else { home };
+            if card.deck_id != home { card.original_deck_id = home; }
+            ids.push(ctx.scope().add_card(&card)?);
+        }
+        Ok(ids)
+    }).unwrap().value;
+    h.engine.close().unwrap();
+    let trace = common::sql_trace::SqlTrace::default();
+    let c = h.engine.open_raw(&h.path, common::open_config(&h.clock).initializers(trace.initializers())).unwrap();
+    c.check_rollover().unwrap(); trace.clear();
+    let result = run(&c, Request::SetDue { cards: ids.clone(), days: "4".into(), context: None });
+    assert_eq!(result.value.count, 60);
+    let statements = trace.statements();
+    let decks = statements.iter().filter(|s| s.starts_with("select") && s.contains("from decks")).collect::<Vec<_>>();
+    let presets = statements.iter().filter(|s| s.starts_with("select") && s.contains("from deck_config")).collect::<Vec<_>>();
+    assert_eq!(decks.len(), 2, "{decks:?}");
+    assert_eq!(presets.len(), 3, "two homes, one missing-preset fallback: {presets:?}");
+    for id in ids {
+        let card = read(&c, id);
+        assert_eq!(card.ease_factor, 3100);
+        assert_eq!(card.original_deck_id, DeckId(0));
+    }
+}

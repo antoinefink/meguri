@@ -19,6 +19,7 @@ pub struct Node {
 pub struct DeckTree {
     pub nodes: Vec<Node>,
     pub next_change_at: i64,
+    pub next_learning_ready_at: Option<i64>,
 }
 impl DeckTree {
     pub fn counts(&self, id: DeckId) -> Counts {
@@ -122,6 +123,18 @@ pub fn build(env: &Environment, groups: &[DeckAggregate], tomorrow: bool) -> Dec
             })
             .collect()
     }
+    // Match C7's normal-only subtree for every top-level normal deck.
+    // Normal descendants below an imported filtered node still belong to
+    // that root; filtered roots and detached chains never supply a deadline.
+    let mut normal_root = Vec::with_capacity(env.decks.len());
+    for i in 0..env.decks.len() {
+        normal_root.push(env.parents[i].map_or_else(|| !env.filtered(i), |p| normal_root[p]));
+    }
+    let next_learning_ready_at = groups.values()
+        .filter(|g| env.index(g.deck).is_some_and(|i| env.attached[i] && !env.filtered(i) && normal_root[i]))
+        .filter_map(|g| g.next_learning_due)
+        .min()
+        .map(|due| due - i64::from(env.ahead));
     let next_change_at = groups
         .values()
         .filter(|g| env.index(g.deck).is_some_and(|i| env.attached[i]))
@@ -136,5 +149,6 @@ pub fn build(env: &Environment, groups: &[DeckAggregate], tomorrow: bool) -> Dec
             .map(|(n, _)| n)
             .collect(),
         next_change_at,
+        next_learning_ready_at,
     }
 }

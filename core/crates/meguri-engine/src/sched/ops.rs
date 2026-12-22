@@ -280,7 +280,7 @@ pub(crate) fn apply_in(
     let mut cards = Vec::with_capacity(ids.len());
     let mut unsupported = BTreeSet::new();
     let mut models = FsrsCache::default();
-    let mut starting = BTreeMap::new();
+    let mut starting_by_home = BTreeMap::new();
     for id in ids {
         let Some(card) = ctx.scope().card(id)? else {
             if matches!(request, Request::GradeNow { .. }) {
@@ -306,24 +306,20 @@ pub(crate) fn apply_in(
         }
         if matches!(request, Request::SetDue { .. }) {
             let home_id = CardSched::new(&card).home_deck();
-            let home = ctx
-                .scope()
-                .deck(home_id)?
-                .ok_or_else(|| missing(Table::Decks, home_id.0))?;
-            let DeckKind::Normal(n) = &home.kind.kind else {
-                return Err(refused(Refusal::HomeDeckFiltered { deck: home_id }));
-            };
-            let config = match ctx.scope().deck_config(DeckConfigId(n.config_id))? {
-                Some(c) => Some(c),
-                None => ctx.scope().deck_config(DeckConfigId(1))?,
-            };
-            starting.insert(
-                id,
-                config
-                    .as_ref()
-                    .map(|c| PresetView::new(c).fields().initial_ease)
-                    .unwrap_or(2.5),
-            );
+            if let std::collections::btree_map::Entry::Vacant(entry) = starting_by_home.entry(home_id) {
+                let home = ctx
+                    .scope()
+                    .deck(home_id)?
+                    .ok_or_else(|| missing(Table::Decks, home_id.0))?;
+                let DeckKind::Normal(n) = &home.kind.kind else {
+                    return Err(refused(Refusal::HomeDeckFiltered { deck: home_id }));
+                };
+                let config = match ctx.scope().deck_config(DeckConfigId(n.config_id))? {
+                    Some(c) => Some(c),
+                    None => ctx.scope().deck_config(DeckConfigId(1))?,
+                };
+                entry.insert(config.as_ref().map(|c| PresetView::new(c).fields().initial_ease).unwrap_or(2.5));
+            }
         }
         cards.push(card);
     }
@@ -400,7 +396,7 @@ pub(crate) fn apply_in(
                 Request::Unsuspend(_) | Request::UnburyDeck { .. } => values::suspend::restore(&mut card),
                 Request::SetDue { .. } => {
                     let d = days.expect("parsed days").draw(ctx.random());
-                    let ease = starting[&card.id];
+                    let ease = starting_by_home[&CardSched::new(&card).home_deck()];
                     values::set_due::apply(&mut card, d, day.today, day.next_day_at, ease);
                     true
                 }

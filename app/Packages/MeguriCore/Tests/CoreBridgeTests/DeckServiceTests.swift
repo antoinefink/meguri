@@ -26,7 +26,7 @@ import MeguriCoreBindings
         #expect(value.job.rawValue == 37 && value.completed == 0 && value.total == nil)
     }
     @Test func countedTreePreservesNestedOrderingCountsAndRefreshBoundary() {
-        let raw = MeguriCoreBindings.CountedDeckTree(generation: 29, nextChangeAt: 1_894_766_400, nodes: [
+        let raw = MeguriCoreBindings.CountedDeckTree(generation: 29, nextChangeAt: 1_894_766_400, nextLearningReadyAt: 1_894_705_400, nodes: [
             .init(id: -1, name: "alpha", filtered: false, studyCollapsed: true, browserCollapsed: false,
                   counts: .init(new: 13, learning: 17, review: 19), children: [
                     .init(id: 7, name: "Child", filtered: true, studyCollapsed: false, browserCollapsed: true,
@@ -34,7 +34,7 @@ import MeguriCoreBindings
             .init(id: 9, name: "Zoo", filtered: true, studyCollapsed: false, browserCollapsed: false,
                   counts: .init(new: 23, learning: 29, review: 31), children: []),
         ])
-        #expect(CoreBridge.CountedDeckTree(raw) == CoreBridge.CountedDeckTree(generation: 29, nextChangeAt: 1_894_766_400, nodes: [
+        #expect(CoreBridge.CountedDeckTree(raw) == CoreBridge.CountedDeckTree(generation: 29, nextChangeAt: 1_894_766_400, nextLearningReadyAt: 1_894_705_400, nodes: [
             .init(id: -1, name: "alpha", filtered: false, studyCollapsed: true, browserCollapsed: false,
                   counts: .init(new: 13, learning: 17, review: 19), children: [
                     .init(id: 7, name: "Child", filtered: true, studyCollapsed: false, browserCollapsed: true,
@@ -59,7 +59,7 @@ private extension QueryLane {
                     counts: counts, children: [])
                 children.append(child)
             }
-            let raw = MeguriCoreBindings.CountedDeckTree(generation: 37, nextChangeAt: 1_894_766_400, nodes: [
+            let raw = MeguriCoreBindings.CountedDeckTree(generation: 37, nextChangeAt: 1_894_766_400, nextLearningReadyAt: nil, nodes: [
                 .init(id: 1, name: "Root", filtered: false, studyCollapsed: false, browserCollapsed: true,
                       counts: .init(new: 7, learning: 11, review: 13), children: children)
             ])

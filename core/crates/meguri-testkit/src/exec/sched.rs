@@ -685,7 +685,7 @@ fn queue_observation(session: &mut Session<'_>, request: &ObservationRequest) ->
             })
         };
         let env=Environment::read(rows,day.today,now,day.next_day_at).map_err(core)?;
-        let groups=rows.sched_deck_aggregates(env.today,env.now,env.next_day_at,env.ahead).map_err(core)?;
+        let groups=rows.sched_deck_aggregates(env.today,env.now,env.next_day_at,env.ahead,&env.filtered_decks()).map_err(core)?;
         let list=deck_tree::build(&env,&groups,false);
         if request.kind==ObservationKind::DeckCounts {
             fn node(n:&deck_tree::Node)->Value { json!({"name":n.name,"new":n.counts.new,"learning":n.counts.learning,"review":n.counts.review,"children":n.children.iter().map(node).collect::<Vec<_>>()}) }
