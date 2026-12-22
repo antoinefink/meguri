@@ -13,7 +13,7 @@ How the Note Types section saves: one draft per note type, one Save, and one she
 - One draft per note type, holding the Fields tab and the Cards tab together (fields, sort field, field options, card types, their names, order, texts, deck overrides, styling, the note type's name when renamed from the detail). It is made from the base when the user first changes something and carries the base token (S1.1).
 - It survives leaving the section, switching to another note type and switching Fields and Cards; it lives while the app runs (device memory), and the list marks its note type "Edited" (W2). Quitting asks as N11.11 says ("Discard changes?" with Keep Editing and Discard).
 - Revert (toolbar) discards it after "Discard changes?".
-- A change made elsewhere (sync, another window) to a note type with a draft: the detail shows a row "This note type changed on another device." with Reload (discards the draft) and Keep Editing; Save then meets `Stale` (S1.2 item 1) and offers Reload.
+- A change made elsewhere (sync, another window) to a note type with a draft, other than its name alone (`notetypes/workspace` W12): the detail shows a row "This note type changed on another device." with Reload (discards the draft) and Keep Editing; Save then meets `Stale` (S1.2 item 1) and offers Reload.
 
 ## D2. The save summary (core read)
 

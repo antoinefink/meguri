@@ -8,8 +8,8 @@ import Observation
 /// leaving the section, the Fields and Cards tabs' edits with the editor's
 /// own undo, the Cards tab's live issues, and Save with its one sheet, alone
 /// (D5) or as Meguri Sync's structure save job (D6, `sync/meguri-provider`
-/// MP7). Held by `ReviewCollection` above the layout switch. Nothing here
-/// writes before Save.
+/// MP7). Held by `ReviewCollection` above the layout switch. The draft writes
+/// nothing before Save; Rename and Delete in the list act at once (W12).
 @Observable @MainActor
 public final class NoteTypesModel {
     public nonisolated enum Tab: String, Sendable, Hashable, CaseIterable { case fields, cards }
@@ -63,6 +63,11 @@ public final class NoteTypesModel {
         /// Meguri Sync's job ended with an error and whether it saved could
         /// not be read: the draft stays, to be checked before saving again.
         case unconfirmed
+        /// Rename (W12) changed nothing.
+        case notRenamed
+        /// The core refused the rename because a card type has a template
+        /// error: a rename is a checked save (`notetypes/records` N8).
+        case notRenamedTemplates
     }
 
     /// Said once a save has ended, when the person must know more than "saved".
@@ -103,8 +108,15 @@ public final class NoteTypesModel {
     public var tab: Tab = .fields {
         didSet {
             if tab == .cards, oldValue != .cards, let id = selection, records[id] != nil { refreshIssues(id, immediately: true) }
-            if tab != oldValue { preview.subjectChanged() }
+            if tab != oldValue { commitTypedText(); preview.subjectChanged() }
         }
+    }
+    /// Text still being typed in the tab that leaves is committed, as a click
+    /// elsewhere commits it; a name left as it was just stops being edited.
+    private func commitTypedText() {
+        guard let id = selection else { return }
+        if pendingEdits.isEmpty { renaming = nil; renamingCard = nil }
+        for (key, commit) in pendingEdits { trackCommit(id, "tab.\(key)", commit) }
     }
     /// iPad: the field whose options show in a popover.
     public var optionsField: Int?
@@ -143,6 +155,13 @@ public final class NoteTypesModel {
         didSet { if cardPart != oldValue { preview.follow(part: cardPart) } }
     }
     public var renamingCard: Int?
+    /// The note type being renamed from the list (W12): in place on the Mac,
+    /// in an alert on touch.
+    public private(set) var renamingType: Int64?
+    /// What the Mac's rename field holds, not saved yet: Save saves it first.
+    @ObservationIgnored public var typedTypeName: String?
+    /// Raised each time a rename has moved its row in the list.
+    public private(set) var typeRenamed: UInt64 = 0
     /// W5's counts per stored template ordinal, as read for the base.
     public private(set) var templateCardCounts: [Int64: [UInt64]] = [:]
     /// W7's red issues and W8's blank fronts as last read; each keeps the
@@ -184,6 +203,7 @@ public final class NoteTypesModel {
     private var summaries: [Int64: (revision: UInt64, summary: NotetypeDraftSummary)] = [:]
     private var references: [Int64: (texts: [String], references: [[String]], cards: [Int])] = [:]
     private var listToken: UInt64 = 0
+    @ObservationIgnored private var listTask: Task<Void, Never>?
     @ObservationIgnored private var summaryTasks: [Int64: Task<Void, Never>] = [:]
     @ObservationIgnored private var detailTasks: [Int64: Task<Void, Never>] = [:]
     /// Records read ahead (`warm`) that are still in flight.
@@ -264,7 +284,11 @@ public final class NoteTypesModel {
     /// Each returns false when the text was refused (V5), and Save stops.
     public var pendingEdits: [String: @MainActor () async -> Bool] = [:]
     /// A Save is between its first commit and its end: a second one waits.
-    @ObservationIgnored private var saveRunning = false
+    /// Observed: the list's menus are enabled again when it ends.
+    private var saveRunning = false
+    /// The newest read per note type after a change to it.
+    @ObservationIgnored private var followTokens: [Int64: UInt64] = [:]
+    @ObservationIgnored private var followTasks: [Int64: Task<Void, Never>] = [:]
     /// Commits a view started (a rename still being checked after focus
     /// left), awaited by Save whatever field has the focus now.
     @ObservationIgnored private var inflightCommits: [TrackedCommitKey: Task<Bool, Never>] = [:]
@@ -305,7 +329,7 @@ public final class NoteTypesModel {
         // No collection: nothing to read and nothing failed.
         guard hasCollection() else { items = []; selection = nil; phase = .noCollection; return }
         if items.isEmpty { phase = .loading }
-        Task {
+        listTask = Task {
             do {
                 let names = try await backend.list()
                 guard token == listToken else { return }
@@ -1002,6 +1026,7 @@ public final class NoteTypesModel {
     /// `id`: the note type on screen (iPad's page); the selection otherwise.
     public func save(_ notetype: Int64? = nil) {
         guard let id = notetype ?? selection, canSave(id) else { return }
+        if finishRenamingType(then: { [self] in save(id) }) { return }
         let epoch = epoch
         saveRunning = true
         saveTask = Task {
@@ -1236,6 +1261,127 @@ public final class NoteTypesModel {
         }
     }
 
+    // MARK: Rename Note Type (W12, `notetypes/records` N8)
+
+    public func canRename(_ id: Int64) -> Bool { canRequestDeletion && item(id) != nil }
+
+    /// Rename in the list's menu, or Return on its row.
+    public func startRenamingType(_ id: Int64) {
+        guard renamingType != id, canRename(id) else { return }
+        // Another row's name still being typed is saved, as a click elsewhere saves it.
+        if let other = renamingType, let typed = typedTypeName { renameType(other, to: typed) }
+        typedTypeName = nil
+        renamingType = id
+    }
+
+    public func cancelRenamingType() { renamingType = nil; typedTypeName = nil }
+
+    /// A name Rename takes: not blank once every `"` is removed (A4).
+    public nonisolated static func acceptsTypeName(_ typed: String) -> Bool {
+        !typed.replacingOccurrences(of: "\"", with: "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Saves the typed name at once, apart from the note type's draft: the
+    /// draft stays open on the renamed version. A blank or unchanged name
+    /// keeps the old one. The row shows the new name meanwhile.
+    public func renameType(_ id: Int64, to typed: String) {
+        if renamingType == id { cancelRenamingType() }
+        guard showTypeName(id, typed) else { return }
+        let epoch = epoch
+        let running = saveTask
+        // From here on no save or removal starts before this ends.
+        let free = canRename(id)
+        if free { saveRunning = true }
+        saveTask = Task {
+            if !free {
+                // A save, or a removal's question being prepared, ends first.
+                await running?.value
+                guard self.epoch == epoch else { return }
+                guard canRename(id) else { typeNotRenamed(.notRenamed); return }
+                saveRunning = true
+            }
+            _ = await saveTypeName(id, typed)
+            if self.epoch == epoch { saveRunning = false }
+        }
+    }
+
+    /// Save and Delete first save a name still being typed in the list, then
+    /// go on, with nothing in between; a refused name stops them. False when
+    /// no name waits.
+    private func finishRenamingType(then next: @escaping @MainActor () -> Void) -> Bool {
+        guard let id = renamingType else { return false }
+        let typed = typedTypeName
+        cancelRenamingType()
+        guard let typed, showTypeName(id, typed) else { return false }
+        let epoch = epoch
+        saveRunning = true
+        saveTask = Task {
+            let saved = await saveTypeName(id, typed)
+            guard self.epoch == epoch else { return }
+            saveRunning = false
+            guard saved else { saveEnded &+= 1; return }
+            next()
+            if saveRunning { await saveTask?.value }
+        }
+        return true
+    }
+
+    /// The row shows the typed name at once. False when it is blank or the name it has.
+    private func showTypeName(_ id: Int64, _ typed: String) -> Bool {
+        // The core drops every `"` (N4 step 1).
+        let name = typed.replacingOccurrences(of: "\"", with: "")
+        guard let at = items.firstIndex(where: { $0.id == id }), Self.acceptsTypeName(typed), items[at].name != name else { return false }
+        items[at] = Item(id: id, name: name, notes: items[at].notes)
+        return true
+    }
+
+    private func saveTypeName(_ id: Int64, _ typed: String) async -> Bool {
+        let epoch = epoch
+        do {
+            // The version stored now: only its name changes, whatever this
+            // screen last read of it.
+            let base = try await backend.read(id).base
+            guard self.epoch == epoch else { return false }
+            _ = try await backend.rename(id, base: base, to: typed)
+        } catch {
+            guard self.epoch == epoch else { return false }
+            switch error as? BridgeError {
+            case .commitCompleted?: break
+            case .notetypeRefused(.template)?: typeNotRenamed(.notRenamedTemplates); return false
+            default: typeNotRenamed(.notRenamed); return false
+            }
+        }
+        guard self.epoch == epoch else { return false }
+        if records[id] != nil, rereading[id] == nil {
+            // The rename's own event can start a newer read: the last one counts.
+            recheck(id)
+            var token: UInt64?
+            while token != followTokens[id] { token = followTokens[id]; await followTasks[id]?.value }
+        } else {
+            // A first read still in flight may hold the old version: it is read again.
+            detailTasks[id]?.cancel()
+            detailTasks[id] = nil
+            warming[id] = nil
+            if selection == id || rereading[id] != nil { loadDetail(id, force: true) }
+            await detailTasks[id]?.value
+        }
+        guard self.epoch == epoch else { return false }
+        // Read again: another name can take another place, and one another
+        // note type has gets a "+" (N4 step 7).
+        reloadList()
+        var token: UInt64?
+        while token != listToken { token = listToken; await listTask?.value }
+        guard self.epoch == epoch else { return false }
+        typeRenamed &+= 1
+        return true
+    }
+
+    /// Nothing was written: the row takes its stored name back.
+    private func typeNotRenamed(_ reason: Failure) {
+        failure = reason
+        reloadList()
+    }
+
     // MARK: Delete Note Type (W12, S12, D4–D8)
 
     /// Shared admission for the list and Browse's note type row menu. The
@@ -1253,6 +1399,7 @@ public final class NoteTypesModel {
     /// saved type and only then retires its draft; it never saves that draft.
     public func delete(_ id: Int64) {
         guard canRequestDeletion else { return }
+        if finishRenamingType(then: { [self] in delete(id) }) { return }
         let epoch = epoch
         let pending = selection == id ? Array(pendingEdits.values) : []
         saveRunning = true
@@ -1468,6 +1615,7 @@ public final class NoteTypesModel {
         selectedField[id] = nil; selectedCard[id] = nil
         stale.remove(id); changedElsewhere.remove(id); recordFailed.remove(id)
         items.removeAll { $0.id == id }
+        if renamingType == id { cancelRenamingType() }
         didDelete(id)
         if selection == id || selection == nil {
             if filteredItems.isEmpty { filter = "" }
@@ -1533,10 +1681,10 @@ public final class NoteTypesModel {
         for id in touched where records[id] != nil {
             if notesMoved || changes.wholeCollection || changes.notetypes.contains(where: { $0.id == id }) {
                 typeCounts[id] = nil
-                fieldCounts[id] = nil
-                templateCardCounts[id] = nil
                 blankKeys[id] = nil
             }
+            // Counts of other notes go now; of another version of the note type, once it is read (`follow`).
+            if notesMoved || changes.wholeCollection { fieldCounts[id] = nil; templateCardCounts[id] = nil }
             recheck(id)
         }
         if notesMoved, !changes.wholeCollection {
@@ -1550,29 +1698,45 @@ public final class NoteTypesModel {
     }
 
     private func recheck(_ id: Int64) {
+        let token = followTokens[id, default: 0] &+ 1
+        followTokens[id] = token
+        followTasks[id] = Task { await follow(id, token) }
+    }
+
+    /// Reads a loaded note type again after a change to it. The newest read
+    /// alone counts: an older one could put back the version from before a rename.
+    private func follow(_ id: Int64, _ token: UInt64) async {
         let epoch = epoch
-        Task {
-            let read = try? await backend.read(id)
-            guard self.epoch == epoch else { return }
-            guard let record = read else { readCounts(id); return }
-            // Counts are read for the record the rows show, once it is in place.
-            guard record.base != records[id]?.base else { readCounts(id); return }
-            if let draft = drafts[id], !draft.isEdited { drafts[id] = nil; draftChanged(id) }
-            if let draft = drafts[id], draft.base.base != record.base, progress?.notetypeId != id {
-                // The draft keeps its base: Save meets `Stale` and offers Reload (D1).
-                changedElsewhere.insert(id)
-                stale.insert(id)
-                // The subtitle's counts were dropped with the change: they read again (type counts only).
-                readCounts(id)
-                return
-            }
-            records[id] = record
-            readCounts(id)
-            if drafts[id] == nil { refreshIssues(id, immediately: true) }
-            // The newer version is what the preview shows now.
-            if selection == id { preview.subjectChanged() }
-            await readReferences(id)
+        let read = try? await backend.read(id)
+        guard self.epoch == epoch, followTokens[id] == token else { return }
+        guard let record = read else { readCounts(id); return }
+        // Counts are read for the record the rows show, once it is in place.
+        guard record.base != records[id]?.base else { readCounts(id); return }
+        // Another name alone moves nothing: the counts beside the rows stay
+        // while they are read again, and an open draft goes on.
+        if !stale.contains(id), let shown = records[id], NoteTypeDraft(shown).renamed(to: record) != nil {
+            if fieldCountsBase[id] == shown.base { fieldCountsBase[id] = record.base }
+            if cardCountsBase[id] == shown.base { cardCountsBase[id] = record.base }
+        } else {
+            fieldCounts[id] = nil
+            templateCardCounts[id] = nil
         }
+        if let draft = drafts[id], !draft.isEdited { drafts[id] = nil; draftChanged(id) }
+        if !stale.contains(id), let moved = drafts[id]?.renamed(to: record) { drafts[id] = moved; draftChanged(id) }
+        if let draft = drafts[id], draft.base.base != record.base, progress?.notetypeId != id {
+            // The draft keeps its base: Save meets `Stale` and offers Reload (D1).
+            changedElsewhere.insert(id)
+            stale.insert(id)
+            // The subtitle's counts were dropped with the change: they read again (type counts only).
+            readCounts(id)
+            return
+        }
+        records[id] = record
+        readCounts(id)
+        if drafts[id] == nil { refreshIssues(id, immediately: true) }
+        // The newer version is what the preview shows now.
+        if selection == id { preview.subjectChanged() }
+        await readReferences(id)
     }
 
     /// The collection closed or was replaced: every draft and read goes.
@@ -1599,7 +1763,7 @@ public final class NoteTypesModel {
         if question != nil || deletionQuestion != nil { closeQuestion() }
         phase = .idle; items = []; selection = nil; records = [:]; recordFailed = []; typeCounts = [:]; fieldCounts = [:]
         drafts = [:]; rereading = [:]; revisions = [:]; summaries = [:]; references = [:]; changedElsewhere = []; stale = []; selectedField = [:]
-        renaming = nil; renameRefusal = nil; preparing = nil; failure = nil; notice = nil; confirming = false
+        renaming = nil; renameRefusal = nil; cancelRenamingType(); preparing = nil; failure = nil; notice = nil; confirming = false
         if removalJob == nil { progress = nil }
         meguriUnreachable = false
         saveRunning = false; committingForSave = false

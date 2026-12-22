@@ -20,6 +20,8 @@ import Foundation
     func summary(_ draft: NotetypeStructureDraft) async throws -> NotetypeDraftSummary
     /// S1's op with the confirmed losses; `progress` gets (completed, total).
     func save(_ draft: NotetypeStructureDraft, progress: @escaping @MainActor (UInt64, UInt64?) -> Void) async throws
+    /// `notetypes/records` N8: the name alone, saved at once. The name as stored.
+    func rename(_ id: Int64, base: [UInt8], to name: String) async throws -> String
     /// S12; progress counts cards, without a total.
     func remove(_ request: NotetypeRemoval, progress: @escaping @MainActor (UInt64, UInt64?) -> Void) async throws
     /// `notetypes/validation` V5.
@@ -48,6 +50,10 @@ extension NoteTypesBackend {
         let names = try await list()
         let counts = try await typeCounts(id)
         return .init(value: .init(names: names, counts: counts), generation: 0)
+    }
+    /// Read-only test backends rename nothing.
+    public func rename(_ id: Int64, base: [UInt8], to name: String) async throws -> String {
+        throw BridgeError.invalidArgument("Note type rename is unavailable")
     }
     /// Read-only test backends cannot accidentally remove anything.
     public func remove(_ request: NotetypeRemoval, progress: @escaping @MainActor (UInt64, UInt64?) -> Void) async throws {
@@ -96,6 +102,9 @@ public nonisolated struct NotetypeDeletionRead: Sendable {
         defer { reports.cancel() }
         // A save is never cancelled by leaving the section: it runs to its end (D5 step 5).
         _ = try await job.value()
+    }
+    public func rename(_ id: Int64, base: [UInt8], to name: String) async throws -> String {
+        try await service.renameNotetype(id: id, base: base, name: name).name
     }
     public func remove(_ request: NotetypeRemoval, progress: @escaping @MainActor (UInt64, UInt64?) -> Void) async throws {
         guard let generation = request.expectedGeneration, generation != 0 else {

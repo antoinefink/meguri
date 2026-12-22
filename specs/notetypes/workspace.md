@@ -133,6 +133,12 @@ The last declaration of a property in the rule is the one read and edited. Chang
 ## W12. Rename and Delete
 
 - **Rename…**: in place in the list (Return commits; `notetypes/records` N8). Not a structure change.
+  Built 2026-12-22, named "Rename":
+  - Mac: Rename in the row's menu, Return on the selected row, or a double-click puts the name in a text field in its row, all of it selected. Return or a click elsewhere saves it; Escape keeps the old name. A name that is blank (`notetypes/editor-actions` A4) or unchanged also keeps the old one.
+  - iPad and iPhone: Rename in the row's menu opens the system's alert with the name in a field, Cancel and Rename; Rename is disabled while the name is blank.
+  - It is saved at once, apart from Save and the draft, against the version stored at that moment. The note type stays selected and in view at its new place in the list, with the stored name.
+  - An open draft goes on, on the renamed version, with its changes and undo steps: a new version that differs from the draft's base in its name alone, renamed here or elsewhere, is not "changed on another device" (`notetypes/draft-save` D1). Counts on screen stay while they are read again.
+  - A refused rename puts the old name back and says "Couldn’t Rename the Note Type": "Nothing was changed.", or, when N8's template check refused it, "One of its card types has an error. Fix it in Cards, then rename the note type."
 - **Delete…**: disabled for the only note type; otherwise asks "Delete “<name>”?" with "Its <n> notes and their <c> cards will be deleted." (or "It has no notes." with 0), Delete (destructive) and Cancel (R918's question, reworded). With a ready Meguri Sync binding it adds `notetypes/draft-save` D4's sync paragraph and the button "Delete and Upload". The op is `notetypes/structure-changes` S12 through the save flow of D5 and D6. Changed 2026-11-21 (implementation review): the question's counts are the removal's own count (`notetypes/structure-changes` S12), read on one snapshot; its progress counts cards and has no total.
 
 ## W13. iPhone, the folded Duo, and the editor's own undo
