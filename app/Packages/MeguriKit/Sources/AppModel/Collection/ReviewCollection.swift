@@ -106,6 +106,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     }
     public private(set) var review: ReviewCoordinator? {
         didSet {
+            widgetActivity?.reviewOpenChanged(review != nil)
             // A review that ends, however it ends, ends Study's walk with it (N24.3).
             if review == nil, let walk { closeWalk(walk) }
             // Another session, or none, no longer waits to appear (N16.8).
@@ -219,6 +220,13 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     /// Readiness at the refused read; a later signal stays pending until admission.
     private var mediaRefreshDeferred: UInt64?
     private var mediaTask: Task<Void, Never>?
+    private var appliedMediaIndex: (revision: UInt64, generation: UInt64)?
+    private var mediaLastReadAt: TimeInterval?
+    private var mediaReadImmediately = false
+    private var mediaDelayTask: Task<Void, any Error>?
+    @ObservationIgnored var mediaRefreshSleep: @MainActor (Duration) async throws -> Void = {
+        try await Task.sleep(for: $0)
+    }
     private var mediaCloseTask: Task<Void, Never>?
     private var mediaArrivals = ReviewMediaArrivals()
     private weak var mediaArrivalReview: ReviewCoordinator?
@@ -916,7 +924,9 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     public let activity = ActivityHeatmapStore()
     /// The widget's file, fed the same events as the heatmap's cache.
     // Internal injection keeps lifecycle tests on synthetic widget files.
-    @ObservationIgnored var widgetActivity = WidgetActivityPublisher.forAppGroup(service: CoreActivityService())
+    @ObservationIgnored var widgetActivity = WidgetActivityPublisher.forAppGroup(service: CoreActivityService()) {
+        didSet { widgetActivity?.reviewOpenChanged(review != nil) }
+    }
     private var recoveryDrops: [Int64] = []
 
     // MARK: Home before its first read (N27)
@@ -1926,7 +1936,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
                 Task { await studyPreparation.changesCommitted(changes) }
             }
         case .mediaArrived(let names):
-            scheduleMediaRefresh(names: names, generation: event.generation)
+            scheduleMediaRefresh(names: names, generation: event.generation, coalescingArrivals: true)
             studyWarmup.mediaChanged()
         case .collectionReplaced(let next):
             #if os(macOS)
@@ -3353,6 +3363,9 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
     }
     private func invalidateMedia() {
         mediaRevision &+= 1
+        appliedMediaIndex = nil
+        mediaLastReadAt = nil
+        mediaDelayTask?.cancel()
         mediaRefreshDeferred = nil
         mediaArrivals = ReviewMediaArrivals(); mediaArrivalReview = nil
         let old = resolver; resolver = nil
@@ -3362,7 +3375,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         mediaCloseTask = Task { await previous?.value; await old?.close() }
     }
     // The ordered event consumer and focused media-binding tests share admission.
-    func scheduleMediaRefresh(names: [String], generation expected: UInt64) {
+    func scheduleMediaRefresh(names: [String], generation expected: UInt64, coalescingArrivals: Bool = false) {
         guard expected == generation, !closed, !closing else { return }
         if mediaArrivalReview !== review {
             mediaArrivals = ReviewMediaArrivals(); mediaArrivalReview = review
@@ -3372,6 +3385,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             review?.mediaUnavailable()
         }
         mediaRevision &+= 1
+        if !coalescingArrivals { requestImmediateMediaRead() }
         guard foreground, !opening else { return }
         guard state == .ready else {
             if case .exclusiveBusy = lifecycle, mediaRefreshDeferred == nil { mediaRefreshDeferred = mediaReadiness }
@@ -3381,10 +3395,18 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         if mediaTask == nil, mediaRefreshDeferred == nil { beginMediaRefresh() }
     }
     func mediaResolverForReview() async -> MediaPathResolver? {
+        if let appliedMediaIndex, appliedMediaIndex.revision == mediaRevision,
+           appliedMediaIndex.generation == generation, mediaTask == nil, mediaRefreshDeferred == nil,
+           let resolver { return resolver }
         await refreshMedia()
         return resolver
     }
+    private func requestImmediateMediaRead() {
+        mediaReadImmediately = true
+        mediaDelayTask?.cancel()
+    }
     private func refreshMedia(freshOpportunity: Bool = false) async {
+        requestImmediateMediaRead()
         // Host retention and foreground resume can be the last opportunity;
         // no later Ready/Available event is promised.
         if freshOpportunity { mediaCollectionReady(allowOpening: true) }
@@ -3413,6 +3435,18 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             defer { mediaTask = nil }
             var observed: UInt64
             repeat {
+                // A single owner includes the trailing read. Start/preview requests cancel
+                // this delay, but do not overlap an index read already in flight.
+                if !mediaReadImmediately, let last = mediaLastReadAt {
+                    let remaining = 1 - (configuration.clock.uptime() - last)
+                    if remaining > 0 {
+                        let delay = Task { try await mediaRefreshSleep(.seconds(remaining)) }
+                        mediaDelayTask = delay
+                        _ = await delay.result
+                        mediaDelayTask = nil
+                    }
+                }
+                mediaReadImmediately = false
                 observed = mediaRevision
                 let expected = generation
                 let readiness = mediaReadiness
@@ -3424,13 +3458,16 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
                         mediaRefreshDeferred = readiness
                         break
                     }
+                    guard !closed, !closing, foreground else { break }
+                    mediaLastReadAt = configuration.clock.uptime()
                     let snapshot = try await loadMediaIndex()
                     let root = configuration.collectionLocation.directory.appending(path: "collection.media", directoryHint: .isDirectory)
                     guard expected == generation, observed == mediaRevision, !closed, !closing, foreground else { continue }
                     guard Self.acceptsMedia(snapshot, generation: expected, root: root) else {
                         throw BridgeError.unavailable(reason: "Media journal binding differs from the open collection")
                     }
-                    let names = snapshot.names.map { MediaPathResolver.TrackedName(name: $0.name, caseKey: $0.caseKey) }
+                    let names = await Self.mappedMediaNames(snapshot.names)
+                    guard expected == generation, observed == mediaRevision, !closed, !closing, foreground else { continue }
                     if let resolver {
                         await resolver.update(trackedNames: names)
                         guard expected == generation, observed == mediaRevision, !closed, !closing, foreground,
@@ -3440,6 +3477,7 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
                         guard expected == generation, observed == mediaRevision, !closed, !closing, foreground else { await bound.close(); continue }
                         resolver = bound
                     }
+                    appliedMediaIndex = (observed, expected)
                     let arrived = mediaArrivals.take()
                     if let review, mediaArrivalReview === review { review.mediaArrived(arrived) }
                     mediaArrivalReview = nil
@@ -3463,6 +3501,9 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
             } while observed != mediaRevision && foreground && !closed && !closing
         }
         mediaTask = task
+    }
+    @concurrent private nonisolated static func mappedMediaNames(_ names: [TrackedMediaName]) async -> [MediaPathResolver.TrackedName] {
+        names.map { MediaPathResolver.TrackedName(name: $0.name, caseKey: $0.caseKey) }
     }
     private static func defersMediaRead(_ error: any Error) -> Bool {
         switch error as? BridgeError {

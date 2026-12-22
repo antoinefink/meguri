@@ -15,6 +15,8 @@ import Testing
         backend.searchSession = session
         let results = BrowseResults(backend: backend)
         results.progressDelay = .seconds(60)
+        // Most cases exercise a table on screen, before it settles its kept scroll.
+        _ = results.tableAppeared()
         return results
     }
 
@@ -44,6 +46,27 @@ import Testing
         #expect(session.rowCalls.allSatisfy { $0.range.count <= 1_000 })
         #expect(results.row(at: 50_000) == nil)
         #expect(results.content == .table)
+    }
+
+    @Test func hiddenChangesAndDayInvalidationReadNoRowsUntilTheTableReturns() async throws {
+        let session = FakeSearchSession()
+        session.results[""] = [1, 2, 3, 4]
+        let results = results(session)
+        results.run(FilterQuery(), mode: .cards)
+        try await until { results.row(at: 3) != nil }
+        results.tableDisappeared()
+        let reads = session.rowCalls.count
+        session.invalidation = BrowseInvalidation(removed: [], refetch: .rows([0]), revision: 1,
+            isComplete: true, count: 4)
+        results.changesCommitted(Self.changes(removing: 2), seq: 9)
+        try await until { results.list?.revision == 1 }
+        #expect(session.rowCalls.count == reads)
+        results.dayChanged()
+        #expect(session.rowCalls.count == reads)
+        _ = results.tableAppeared()
+        results.tableSettled()
+        try await until { session.rowCalls.count == reads + 1 && results.row(at: 3) != nil }
+        #expect(session.rowCalls.last?.revision == 1)
     }
 
     @Test func aFocusRequestIsTakenOnceAndAKeptRowIsTheShownLists() async throws {

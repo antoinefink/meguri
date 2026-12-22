@@ -1058,7 +1058,9 @@ public final class BrowseResults {
             givenUp = []
             qaGivenUp = []
         }
-        guard let list, !list.released, let session, list.count > 0 else { return }
+        // Change/day invalidation remains in the store while hidden. tableSettled reads
+        // those stale pages on return; completed in-flight reads cannot start more here.
+        guard tableOnScreen, let list, !list.released, let session, list.count > 0 else { return }
         let pages = Self.pagesToRead(visibleRows, down: scrollingDown, count: list.count)
         for candidate in pages {
             guard fetching.count < 2 else { break }
