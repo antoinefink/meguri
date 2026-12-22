@@ -37,6 +37,8 @@ struct SyncStatusSymbol: View {
 struct SyncStatusPanel: View {
     let collection: ReviewCollection
     let showSettings: (_ keepCollection: Bool) -> Void
+    /// N15.3's sheet over the current screen.
+    let compare: () -> Void
     @Environment(\.appClock) private var clock
     #if !os(macOS)
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -62,6 +64,10 @@ struct SyncStatusPanel: View {
                     Text(SyncText.value(status.titleKey)).font(.headline)
                     if let detail = SyncStatusCopy.detail(sync, now: clock.now()) {
                         Text(detail).font(.callout).foregroundStyle(.secondary)
+                    }
+                    // N23.3: nothing interrupts a review, and a disabled button says why.
+                    if slot == .action(.chooseCollection), collection.navigation.review != nil {
+                        Text(SyncText.value("sync.choice.afterReview")).font(.callout).foregroundStyle(.secondary)
                     }
                     if let issues = issuesLine(status) {
                         Text(issues).font(.footnote).foregroundStyle(.secondary)
@@ -116,10 +122,17 @@ struct SyncStatusPanel: View {
         dynamicTypeSize.isAccessibilitySize
         #endif
     }
-    private var settingsButton: some View {
-        Button(SyncText.value("sync.status.openSettings")) { showSettings(false) }
-            .modifier(PanelDefault(isDefault: SyncPanel.settingsIsDefault(slot)))
-            .accessibilityIdentifier("sync.status.settings")
+    @ViewBuilder private var settingsButton: some View {
+        if slot == .action(.chooseCollection) {
+            // N23.3: the question needs an answer, not a setting.
+            Button(SyncText.value("sync.decision.notNow"), role: .cancel) { collection.syncPresentation.statusPresented = false }
+                .modifier(PanelDefault(isDefault: false))
+                .accessibilityIdentifier("sync.status.notNow")
+        } else {
+            Button(SyncText.value("sync.status.openSettings")) { showSettings(false) }
+                .modifier(PanelDefault(isDefault: SyncPanel.settingsIsDefault(slot)))
+                .accessibilityIdentifier("sync.status.settings")
+        }
     }
     @ViewBuilder private var slotButton: some View {
         let slot = slot
@@ -131,7 +144,7 @@ struct SyncStatusPanel: View {
                 .modifier(PanelDefault(isDefault: true))
         case .action(let action):
             SyncStatusActionButton(collection: collection, action: action, host: .main,
-                showInSettings: showSettings, identifier: "sync.status.action", inPanel: true)
+                showInSettings: showSettings, compare: compare, identifier: "sync.status.action", inPanel: true)
                 .modifier(PanelDefault(isDefault: SyncPanel.slotIsDefault(slot)))
         }
     }
@@ -181,6 +194,8 @@ struct SyncStatusActionButton: View {
     /// Set outside Settings (the panel): Meguri's setup sheets belong to the
     /// Sync section, so its actions open that section, asking for N15.3's sheet or not.
     var showInSettings: ((_ keepCollection: Bool) -> Void)? = nil
+    /// Outside Settings, a setup that may ask opens N15.3's sheet over the current screen.
+    var compare: (() -> Void)? = nil
     var identifier = "settings.sync.statusAction"
     /// The panel offers Sign In…, which opens the Sync section's fields (N23.3).
     var inPanel = false
@@ -234,7 +249,8 @@ struct SyncStatusActionButton: View {
         switch action {
         case .chooseCollection:
             Button(title) { askKeepCollection() }
-                .accessibilityLabel(SyncText.value("sync.decision.action.label"))
+                .disabled(inPanel && collection.navigation.review != nil)
+                .accessibilityLabel(SyncText.value("sync.choice.compare.label"))
                 .accessibilityIdentifier(id)
         case .copyDebugInfo:
             if let callbacks = collection.configuration.fieldDiagnostics {
@@ -264,9 +280,8 @@ struct SyncStatusActionButton: View {
             }.accessibilityIdentifier(id)
         case .meguriTryAgain:
             // An unknown acceptance runs MP6.9's settling step; any other
-            // failure runs setup again from preparation (T19.5). The sheet that
-            // setup may open belongs to the Sync section, so outside Settings
-            // that section opens too.
+            // failure runs setup again from preparation (T19.5), in N15.3's
+            // sheet outside Settings.
             if sync.meguriCanSettle {
                 Button(title) { sync.settleMeguriSetup() }.accessibilityIdentifier(id)
             } else if sync.meguriRoutine == .acceptanceUnknown {
@@ -274,7 +289,9 @@ struct SyncStatusActionButton: View {
                     .disabled(sync.meguriBusy).accessibilityIdentifier(id)
             } else {
                 // A sheet opened from a status action keeps the service on Cancel (V27.4).
-                Button(title) { sync.startMeguriSetup(keepingService: true); showInSettings?(false) }.accessibilityIdentifier(id)
+                Button(title) {
+                    if let compare { compare() } else { sync.startMeguriSetup(keepingService: true) }
+                }.accessibilityIdentifier(id)
             }
         case .meguriFinishSetup:
             Button(title) { sync.finishMeguriSetup() }.accessibilityIdentifier(id)
@@ -296,7 +313,7 @@ struct SyncStatusActionButton: View {
         }
     }
     private func askKeepCollection() {
-        if let showInSettings { showInSettings(true) }
+        if let compare { compare() }
         else { collection.syncPresentation.keepCollectionRequested = true }
     }
 }

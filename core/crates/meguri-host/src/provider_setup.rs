@@ -11,6 +11,7 @@ use meguri_engine::{
 };
 use meguri_storage::{
     ReaderRole,
+    compare::CollectionComparison,
     media::MediaStore,
     one_way::{ContentWitness, UserContentRows},
 };
@@ -74,6 +75,7 @@ pub struct MeguriSetupSide {
     pub reviews: u64,
     pub media_files: Option<u64>,
     pub last_change_ms: Option<i64>,
+    pub last_review_ms: Option<i64>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MeguriSetupDecision {
@@ -82,6 +84,8 @@ pub struct MeguriSetupDecision {
     pub server: Option<MeguriSetupSide>,
     /// This device holds changes that were never sent.
     pub unsent: bool,
+    /// This installation exchanged with this account and with no other.
+    synced_before: bool,
     operation: OperationId,
     revision: u64,
     local: Option<LocalFacts>,
@@ -98,6 +102,9 @@ struct ServedContent {
     last_review: Option<i64>,
     /// Absent for a legacy schema, whose upgrade may write it.
     schema_modified: Option<i64>,
+    /// Absent with it. Equal counts do not make two copies the same: an edit
+    /// changes only stamps.
+    witness: Option<ContentWitness>,
 }
 pub enum MeguriSetupSettlement {
     /// The exact acceptance is recorded. `local_unchanged` is a hint read
@@ -262,6 +269,7 @@ fn side(facts: &LocalFacts, media_files: Option<u64>, last_change_ms: Option<i64
         reviews: facts.reviews,
         media_files,
         last_change_ms,
+        last_review_ms: facts.last_review,
     }
 }
 /// A transfer that completed, or that may have reached a server: this device
@@ -320,6 +328,33 @@ impl CoreHost {
     /// What the retained server copy of an upload preview holds. `None`: an
     /// unverified copy, a changed file, a package that cannot be read.
     fn served_content(&self, operation: &Operation) -> Option<ServedContent> {
+        let inspected = self.served_package(operation, &|| false)?;
+        let collection = inspected.collection_path();
+        let facts = meguri_storage::one_way::verify_server_copy(&collection).ok().flatten()?;
+        let rows = meguri_storage::one_way::server_copy_user_content(&collection).ok().flatten()?;
+        let schema_modified = operation
+            .server_copy
+            .as_ref()
+            .and_then(|copy| copy.served_facts.as_ref())
+            .map(|served| served.schema_modified);
+        let witness = match schema_modified {
+            Some(_) => Some(meguri_storage::one_way::closed_content_witness(&collection).ok().flatten()?),
+            None => None,
+        };
+        Some(ServedContent {
+            rows,
+            last_review: facts.last_review.map(|at| at.0),
+            schema_modified,
+            witness,
+        })
+    }
+    /// The retained server copy, extracted again and upgraded when it is a
+    /// legacy one. The extracted file goes away with the returned value.
+    fn served_package(
+        &self,
+        operation: &Operation,
+        is_cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Option<meguri_package::InspectedCollection> {
         let copy = operation.server_copy.as_ref()?;
         if copy.kind != CopyKind::VerifiedPackage || !plain_name(&copy.artifact.name) {
             return None;
@@ -336,17 +371,9 @@ impl CoreHost {
             clock: inputs.clock.as_ref(),
             random: inputs.random.as_ref(),
             space: inputs.space.as_ref(),
-            is_cancelled: &|| false,
+            is_cancelled,
         };
-        let inspected = meguri_package::inspect_collection_package(&path, &context).ok()?;
-        let collection = inspected.collection_path();
-        let facts = meguri_storage::one_way::verify_server_copy(&collection).ok().flatten()?;
-        let rows = meguri_storage::one_way::server_copy_user_content(&collection).ok().flatten()?;
-        Some(ServedContent {
-            rows,
-            last_review: facts.last_review.map(|at| at.0),
-            schema_modified: copy.served_facts.as_ref().map(|served| served.schema_modified),
-        })
+        meguri_package::inspect_collection_package(&path, &context).ok()
     }
     fn retained_candidate(&self, operation: &Operation) -> Option<PathBuf> {
         let candidate = operation.candidate.as_ref()?;
@@ -406,7 +433,7 @@ impl CoreHost {
         }
         let account = self.check_setup_preview(connection, username, preview)?;
         let op = &preview.operation;
-        let decision = |row, device, server, served_content: Option<ServedContent>| MeguriSetupDecision {
+        let decision = |row, device, server, synced_before, served_content: Option<ServedContent>| MeguriSetupDecision {
             row,
             device,
             server,
@@ -414,6 +441,7 @@ impl CoreHost {
                 .local
                 .as_ref()
                 .is_some_and(|local| local.pending_reviews > 0 || local.pending_rows.iter().any(|n| *n > 0)),
+            synced_before,
             operation: op.id.clone(),
             revision: op.revision,
             local: op.local.clone(),
@@ -442,7 +470,7 @@ impl CoreHost {
             // the reconciliation after a download can replace or delete them.
             let media = folder_files(&self.device_media_folder());
             if media == Some(0) {
-                return Ok(decision(MeguriSetupRow::Download, None, None, None));
+                return Ok(decision(MeguriSetupRow::Download, None, None, false, None));
             }
             let device = MeguriSetupSide {
                 notes: 0,
@@ -450,8 +478,9 @@ impl CoreHost {
                 reviews: 0,
                 media_files: media,
                 last_change_ms: None,
+                last_review_ms: None,
             };
-            return Ok(decision(MeguriSetupRow::AskDownloadOnly, Some(device), None, None));
+            return Ok(decision(MeguriSetupRow::AskDownloadOnly, Some(device), None, false, None));
         }
         let history = self
             .manual_transfer_history()
@@ -501,7 +530,25 @@ impl CoreHost {
                 let none = op.remote.as_ref().is_some_and(|remote| remote.media_usn == 0);
                 side(facts, none.then_some(0), None)
             });
-        Ok(decision(row, device_side, server_side, served_content))
+        Ok(decision(row, device_side, server_side, !first && !other_account, served_content))
+    }
+    /// What each side of a decision holds that the other lacks, for the sheet
+    /// alone: no confirmation reads it, and a changed side is still refused by
+    /// [`Self::same_decision`]. It reads this device's collection as it is now.
+    /// `None`: cancelled, or one side cannot be read; the counts then stand alone.
+    ///
+    /// Slow on a large collection. A replacement waits for its reader, so a
+    /// caller cancels it and waits for it before it confirms a choice.
+    pub fn meguri_setup_comparison(
+        &self,
+        shown: &MeguriSetupDecision,
+        is_cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Option<CollectionComparison> {
+        let operation = self.manual_transfer_history().get(&shown.operation).ok()?;
+        let copy = self.served_package(&operation, is_cancelled)?;
+        let collection = self.collection().ok()?;
+        let reader = collection.reader(ReaderRole::Sync).ok()?;
+        reader.compare_with_closed_copy(&copy.collection_path(), shown.synced_before, is_cancelled).ok().flatten()
     }
     fn same_decision(&self, connection: &MeguriConnection, username: &str, preview: &Preview,
         shown: &MeguriSetupDecision) -> Result<()> {
@@ -591,8 +638,9 @@ impl CoreHost {
     /// the exclusive phase. "Keep the server's collection" also needs the
     /// server the sheet showed: serving a download rewrites the server's
     /// modification time and sequence number, so it is compared by content
-    /// (rows, last review, and the schema time unless the retained copy had a
-    /// legacy schema, whose content is read through the package's upgrade).
+    /// (rows, last review, and, unless the retained copy had a legacy schema
+    /// whose content is read through the package's upgrade, the schema time
+    /// and the [`ContentWitness`]).
     pub fn confirm_meguri_setup_download(
         &self,
         access: MeguriAccess,
@@ -619,6 +667,8 @@ impl CoreHost {
             if rows != sheet.rows
                 || facts.last_review != sheet.last_review
                 || sheet.schema_modified.is_some_and(|schema| schema != facts.schema_modified)
+                || (sheet.witness.is_some()
+                    && sheet.witness != meguri_storage::one_way::closed_content_witness(&candidate).ok().flatten())
             {
                 return Err(remote);
             }

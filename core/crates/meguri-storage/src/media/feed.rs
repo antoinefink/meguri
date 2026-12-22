@@ -349,8 +349,10 @@ pub(super) fn observe_registered(
 /// bytes. These physical facts therefore have their own stamp and lifetime.
 pub(super) fn independent(db: &Connection, name: &str) -> Result<Option<(u64, Option<MediaFileFacts>)>> {
     Ok(db
-        .query_row(
+        .prepare_cached(
             "SELECT change_counter,live,sha1,size,mtime_secs,mtime_nanos FROM media_feed_facts WHERE name=?1",
+        )?
+        .query_row(
             [name],
             |r| {
                 Ok((

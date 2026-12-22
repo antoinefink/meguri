@@ -67,8 +67,16 @@ extension TestHooks {
                 .screen { SyncSettingsPreview.screen(.meguriConnected, page: .troubleshooting, configuration: context.configuration) }
             }
             registry.register("settings/sync/keep-collection") { context in
-                .screen { SyncSettingsPreview.screen(.meguriNeedsYou, page: .keepCollection, configuration: context.configuration) }
+                .screen { SyncSettingsPreview.screen(.meguriNeedsYou, page: .keepCollection(.both), configuration: context.configuration) }
             }
+            registry.register("settings/sync/keep-collection/device-ahead") { keepCollection(.deviceAhead, $0) }
+            registry.register("settings/sync/keep-collection/same") { keepCollection(.same, $0) }
+            registry.register("settings/sync/keep-collection/reading") { keepCollection(.reading, $0) }
+            registry.register("settings/sync/keep-collection/counts") { keepCollection(.counts, $0) }
+            registry.register("settings/sync/keep-collection/upload-only") { keepCollection(.uploadOnly, $0) }
+            registry.register("settings/sync/keep-collection/sending") { keepCollection(.sending, $0) }
+            registry.register("settings/sync/keep-collection/done") { keepCollection(.done, $0) }
+            registry.register("settings/sync/keep-collection/stopped") { keepCollection(.stopped, $0) }
             registry.register("settings/sync/status-needs-you") { context in
                 .screen { SyncSettingsPreview.screen(.meguriNeedsYou, page: .statusPopover, configuration: context.configuration) }
             }
@@ -178,6 +186,9 @@ extension TestHooks {
         }
         private static func panel(_ state: SyncCoordinator.RenderState, _ context: RouteContext) -> InitialPresentation {
             .screen { SyncSettingsPreview.screen(state, page: .statusPanel, configuration: context.configuration) }
+        }
+        private static func keepCollection(_ example: SyncSettingsPreview.ChoiceExample, _ context: RouteContext) -> InitialPresentation {
+            .screen { SyncSettingsPreview.screen(.meguriNeedsYou, page: .keepCollection(example), configuration: context.configuration) }
         }
         private static func settings(_ state: SyncCoordinator.RenderState, _ context: RouteContext) -> InitialPresentation {
             .screen { SyncSettingsPreview.screen(state, configuration: context.configuration) }
