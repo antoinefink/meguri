@@ -22,19 +22,26 @@ import Testing
     func list() async throws -> [NotetypeName] {
         listReads += 1
         if !listErrors.isEmpty { throw listErrors.removeFirst() }
-        return names
+        let answer = names
+        if let listWait { try? await Task.sleep(for: listWait) }
+        return answer
     }
+    /// Each list read answers this long after it was read.
+    var listWait: Duration?
     func noteCounts() async throws -> [Int64: UInt64] { [7: 20, 8: 5] }
     /// Each record read waits this long first.
     var readWait: Duration?
     private(set) var reads: [Int64] = []
     func read(_ id: Int64) async throws -> NotetypeRecord {
         reads.append(id)
+        if !readErrors.isEmpty { throw readErrors.removeFirst() }
         if let readWait { try? await Task.sleep(for: readWait) }
         guard let record = records[id] else { throw BridgeError.notFound(table: .notetypes, key: "\(id)") }
         if let hook = afterRead { afterRead = nil; await hook() }
         return record
     }
+    /// Each record read throws the first of these.
+    var readErrors: [any Error] = []
     /// Runs once, before the next record read answers.
     var afterRead: (@MainActor () async -> Void)?
     /// Each type count read waits this long first.

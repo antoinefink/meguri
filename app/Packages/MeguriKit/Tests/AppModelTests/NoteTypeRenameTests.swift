@@ -134,6 +134,95 @@ import Testing
         #expect(!model.changedElsewhere.contains(7) && model.failure == nil)
     }
 
+    /// The renamed version cannot be read at first: Save reads it again, and says so when it still cannot.
+    @Test(arguments: [1, 2]) func saveReadsTheRenamedVersionFirst(_ failures: Int) async {
+        let (model, backend) = await open()
+        model.setText(7, card: 0, part: .front, "{{Back}}")
+        backend.renamed = { [weak backend] in
+            backend?.readErrors = Array(repeating: BridgeError.unavailable(reason: "test"), count: failures)
+        }
+        model.startRenamingType(7)
+        model.typedTypeName = "Words"
+        model.save()
+        await model.settle()
+        if failures == 2 {
+            #expect(backend.saved.isEmpty && model.failure == .notSaved && model.isEdited(7))
+            model.failure = nil
+            model.save()
+            await model.settle()
+        }
+        #expect(backend.renames == ["Words"] && backend.saved.map(\.base) == [[1, 2, 3, 1]])
+        #expect(model.failure == nil && !model.changedElsewhere.contains(7))
+    }
+
+    /// The list read after a rename can fail: the row still shows the stored name.
+    @Test func theRowShowsTheStoredNameWithoutTheList() async {
+        let (model, backend) = await open()
+        backend.listErrors = [BridgeError.unavailable(reason: "test")]
+        model.renameType(7, to: "VOCABULARY")
+        await model.settle()
+        #expect(model.item(7)?.name == "VOCABULARY+" && backend.listErrors.isEmpty)
+        backend.listErrors = [BridgeError.unavailable(reason: "test")]
+        backend.renameErrors = [BridgeError.unavailable(reason: "test")]
+        model.renameType(7, to: "Words")
+        await model.settle()
+        #expect(model.item(7)?.name == "VOCABULARY+" && model.failure == .notRenamed && backend.listErrors.isEmpty)
+    }
+
+    /// A list read that lands while another name waits leaves the typed name on its row.
+    @Test func aWaitingNameStaysOnItsRowWhileTheListIsRead() async {
+        let (model, backend) = await open()
+        backend.records[8] = NoteTypeDraftTests.record()
+        model.renameType(8, to: "Other")
+        model.renameType(7, to: "VOCABULARY")
+        var shown: [String?] = []
+        backend.beforeRename = { [weak model, weak backend] in
+            shown.append(model?.item(7)?.name)
+            if shown.count == 2 { backend?.listErrors = [BridgeError.unavailable(reason: "test")] }
+        }
+        await model.settle()
+        #expect(shown == ["VOCABULARY", "VOCABULARY"] && backend.listErrors.isEmpty)
+        #expect(model.item(7)?.name == backend.names.first { $0.id == 7 }?.name && model.item(8)?.name == "Other")
+    }
+
+    /// A list read that started before the rename ends after it, and the next one fails.
+    @Test func anOlderListReadLeavesTheNewName() async {
+        let (model, backend) = await open()
+        backend.beforeRename = { [weak model, weak backend] in
+            backend?.listWait = .milliseconds(60)
+            model?.changesCommitted(.notetypes([9]))
+            for _ in 0..<10 { await Task.yield() }
+            backend?.listErrors = [BridgeError.unavailable(reason: "test")]
+        }
+        backend.readWait = .milliseconds(100)
+        model.renameType(7, to: "Words")
+        await model.settle()
+        #expect(model.item(7)?.name == "Words" && backend.listErrors.isEmpty)
+    }
+
+    /// The renamed row stays under a filter its new name does not match, until the filter changes.
+    @Test func aRenamedRowStaysUnderTheFilter() async {
+        let (model, _) = await open()
+        model.filter = "sample"
+        model.renameType(7, to: "Words")
+        #expect(model.filteredItems.contains { $0.id == 7 })
+        await model.settle()
+        #expect(model.filteredItems.contains { $0.id == 7 } && model.selection == 7)
+        model.filter = "sampl"
+        #expect(!model.filteredItems.contains { $0.id == 7 })
+    }
+
+    /// An edit taken back leaves an unedited draft whose undo steps a rename keeps.
+    @Test func aRenameKeepsTheUndoStepsOfAnUneditedDraft() async {
+        let (model, _) = await open()
+        model.deleteField(7, row: 2)
+        model.undo()
+        #expect(!model.isEdited(7) && model.redoStep != nil)
+        model.renameType(7, to: "Words")
+        await model.settle()
+        #expect(model.redoStep != nil && model.draft(7)?.name == "Words")
+    }
+
     /// A menu drawn while the rename is saved draws again once it can be used.
     @Test func theMenuLearnsThatTheRenameEnded() async {
         let (model, backend) = await open()
