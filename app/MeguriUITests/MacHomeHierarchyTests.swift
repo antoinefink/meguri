@@ -796,9 +796,12 @@ final class MacHomeHierarchyTests: XCTestCase {
     private func openChildMenu(_ row: XCUIElement, deckID: String, app: XCUIApplication, bundle: String) throws {
         try app.bringToFront(bundleIdentifier: bundle)
         row.rightClick()
-        // N20.2: Study and Add Note, then Rename and New Subdeck; no Overview.
+        // N20.2: Normal decks expose all ten actions in DeckMenu order.
         let actions = [(action: "study", title: "Study"), (action: "addNote", title: "Add Note"),
-            (action: "rename", title: "Rename"), (action: "subdeck", title: "New Subdeck")]
+            (action: "browse", title: "Browse Cards"), (action: "statistics", title: "Deck Statistics"),
+            (action: "customStudy", title: "Custom Study"), (action: "rename", title: "Rename"),
+            (action: "subdeck", title: "New Subdeck"), (action: "options", title: "Deck Options"),
+            (action: "export", title: "Export Deck"), (action: "delete", title: "Delete Deck")]
         for (action, title) in actions {
             let matches = app.menuItems.matching(identifier: "home.deckMenu.\(action).\(deckID)")
             XCTAssertTrue(matches.element(boundBy: 0).waitForExistence(timeout: 10))
