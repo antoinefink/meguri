@@ -439,6 +439,7 @@ public final class NoteTypesModel {
                 let record = try await backend.read(id)
                 guard !Task.isCancelled, self.epoch == epoch, records[id] == nil else { return }
                 records[id] = record
+                renameUnread.remove(id)
                 if drafts[id] == nil, selectedField[id] == nil { selectedField[id] = record.fields.first.map { Int($0.ord) } }
                 // Selected while it was read: it loads as a selection does.
                 if selection == id {
@@ -483,6 +484,7 @@ public final class NoteTypesModel {
                 let record = try await backend.read(id)
                 guard !Task.isCancelled, self.epoch == epoch else { return }
                 records[id] = record
+                renameUnread.remove(id)
                 rereading[id] = nil
                 if drafts[id] == nil, selectedField[id] == nil { selectedField[id] = record.fields.first.map { Int($0.ord) } }
                 finishLoading(id)
@@ -1368,6 +1370,8 @@ public final class NoteTypesModel {
             }
         }
         guard self.epoch == epoch else { return false }
+        // A list read from before the rename would put the old name back.
+        listToken &+= 1
         if records[id] != nil, rereading[id] == nil {
             renameUnread.insert(id)
             await readAgain(id)

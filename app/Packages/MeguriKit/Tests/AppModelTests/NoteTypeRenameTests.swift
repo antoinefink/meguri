@@ -185,6 +185,21 @@ import Testing
         #expect(model.item(7)?.name == backend.names.first { $0.id == 7 }?.name && model.item(8)?.name == "Other")
     }
 
+    /// A list read that started before the rename ends after it, and the next one fails.
+    @Test func anOlderListReadLeavesTheNewName() async {
+        let (model, backend) = await open()
+        backend.beforeRename = { [weak model, weak backend] in
+            backend?.listWait = .milliseconds(60)
+            model?.changesCommitted(.notetypes([9]))
+            for _ in 0..<10 { await Task.yield() }
+            backend?.listErrors = [BridgeError.unavailable(reason: "test")]
+        }
+        backend.readWait = .milliseconds(100)
+        model.renameType(7, to: "Words")
+        await model.settle()
+        #expect(model.item(7)?.name == "Words" && backend.listErrors.isEmpty)
+    }
+
     /// The renamed row stays under a filter its new name does not match, until the filter changes.
     @Test func aRenamedRowStaysUnderTheFilter() async {
         let (model, _) = await open()

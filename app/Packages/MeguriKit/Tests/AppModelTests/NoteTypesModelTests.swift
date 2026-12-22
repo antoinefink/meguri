@@ -22,8 +22,12 @@ import Testing
     func list() async throws -> [NotetypeName] {
         listReads += 1
         if !listErrors.isEmpty { throw listErrors.removeFirst() }
-        return names
+        let answer = names
+        if let listWait { try? await Task.sleep(for: listWait) }
+        return answer
     }
+    /// Each list read answers this long after it was read.
+    var listWait: Duration?
     func noteCounts() async throws -> [Int64: UInt64] { [7: 20, 8: 5] }
     /// Each record read waits this long first.
     var readWait: Duration?

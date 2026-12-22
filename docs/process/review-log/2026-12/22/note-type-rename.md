@@ -79,4 +79,11 @@ request: a list read could take a waiting name off its row, Save could miss
 text typed while it read the renamed version, and a rename whose answer was
 lost left an old name behind.
 
-Package tests: 108 in the note type models and 21 in the note type views passed.
+Its last round found three more, each needing two failed reads in a row. Two
+are fixed: an older list read could put the old name back, and Save could ask
+for a renamed version that was already loaded. Not changed: a note type
+renamed to a name, another, and the first again before the first rename ends
+can show an older name if the list then cannot be read. The next read of the
+list corrects it.
+
+Package tests: 109 in the note type models and 21 in the note type views passed.
