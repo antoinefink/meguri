@@ -1294,9 +1294,9 @@ The first row that applies decides, in this order.
 | Status | Buttons, trailing |
 |---|---|
 | Sync is off (no service, and the provider does not need the person) | Sync Settings, as the default button |
+| Needs you, with Meguri Sync's Compare (Changed 2026-12-22 (Antoine, design option B)) | Not Now, then Compare as the default button: it only opens N15.3's comparison. During a review Compare is disabled and a line says to finish reviewing |
 | Needs you, with a built action (T19.4, T19.5 Action column) | Sync Settings, then the action, as the default button unless the "No default button" bullet below says otherwise |
 | Needs you, with no built action (iCloud's `noAccount` and `restricted` states, Update Meguri (T19.4 row 4), Abandon Change… (row 25, not built)) | Sync Settings, with no default button: Return does nothing |
-| Needs you, with Meguri Sync's Compare (Changed 2026-12-22 (Antoine, design option B)) | Not Now, then Compare as the default button: it only opens N15.3's comparison |
 | Not needs you, with the row's own action (Cancel Setup while setup prepares; Try Again for an acceptance that is not known, T19.1; Try Again for a paused setup media step, changed 2026-11-21 (resume fix)) | Sync Settings, then that action; Cancel Setup is never the default |
 | Meguri Sync with no round reported yet, or with round media blocked | Sync Settings, then Sync Now, disabled, as the default button, with no help tag; File › Sync Now and Y still open the Sync section (T18.7) |
 | Any other status with a service | Sync Settings, then Sync Now as the default button |
