@@ -16,7 +16,7 @@ Antigravity reviewed the specification and asked for changes, all made: the enco
 - Interface: 13 findings (the right-to-left outline, slides against scrolling and system swipes, wrapping at large text, Escape and outside taps, focus, Today's spoken form, and others). All fixed. Decision: a sideways slide on the grid wins over the content's back swipe; a swipe from the screen's edge wins over the grid.
 - The changes after those reviews: two findings, both fixed. Lookups went on after the log had been read to its start, and the removal had dropped the only test of the default history read. The backward read also had its own review: no findings.
 
-- CodeRabbit on the pull request: five comments, all addressed. A pinned callout let clicks through to the page under it, since the button's removal; it now takes them and stays. Without the card index the year read scanned the log for each card left; it now walks the log once. Two texts still named the button or the heatmap's day; corrected.
+- CodeRabbit on the pull request: five comments, all addressed. A pinned callout let clicks through to the page under it, since the button's removal; it now takes them and stays. Without the card index the year read scanned the log for each card left; it now walks the log once. Two texts still named the button or the heatmap's day; corrected. Antigravity then noted that a scroll starting on a pinned callout does not move the page; accepted, as a system popover does the same.
 
 The captures showed three more faults, fixed: the callout passed the grid's edge, it repeated the page's identifier, and Home's month labels were drawn over each other in right-to-left layouts (older than this change).
 
