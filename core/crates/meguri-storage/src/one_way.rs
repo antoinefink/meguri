@@ -107,7 +107,7 @@ impl UserContentRows {
 /// candidate prepared from it give the same value; a row added, removed or
 /// stamped again since gives another. Graves are left out: the candidate has none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ContentWitness([Option<i64>; 21]);
+pub struct ContentWitness([Option<i64>; 26]);
 
 fn content_witness(conn: &rusqlite::Connection) -> Result<ContentWitness, StorageError> {
     // One statement, one read view.
@@ -121,10 +121,13 @@ fn content_witness(conn: &rusqlite::Connection) -> Result<ContentWitness, Storag
          (SELECT count(*) FROM templates), (SELECT max(mtime_secs) FROM templates),
          (SELECT count(*) FROM config), (SELECT max(mtime_secs) FROM config),
          (SELECT count(*) FROM fields), (SELECT count(*) FROM tags),
-         (SELECT sum(mod) FROM notes), (SELECT sum(mod) FROM cards), (SELECT sum(id % 1000003) FROM revlog)",
+         (SELECT sum(mod) FROM notes), (SELECT sum(mod) FROM cards), (SELECT sum(id % 1000003) FROM revlog),
+         (SELECT sum(mtime_secs) FROM decks), (SELECT sum(mtime_secs) FROM deck_config),
+         (SELECT sum(mtime_secs) FROM notetypes), (SELECT sum(mtime_secs) FROM templates),
+         (SELECT sum(mtime_secs) FROM config)",
         [],
         |row| {
-            let mut values = [None; 21];
+            let mut values = [None; 26];
             for (index, value) in values.iter_mut().enumerate() {
                 *value = row.get(index)?;
             }

@@ -112,13 +112,17 @@ impl Cancel<'_> {
 struct Credit {
     /// Milliseconds.
     last_shared: Option<i64>,
+    /// The sync count this device continues from: the server stamped a row at
+    /// or above it after that sync, however old the edit itself is.
+    next_usn: i64,
 }
 impl Credit {
-    /// Modification times in seconds.
-    fn sides(&self, device: i64, device_usn: i64, other: i64) -> (bool, bool) {
+    /// Each row's modification time in seconds, and its usn.
+    fn sides(&self, device: (i64, i64), other: (i64, i64)) -> (bool, bool) {
+        let ((device, device_usn), (other, other_usn)) = (device, other);
         let Some(last_shared) = self.last_shared else { return (true, true) };
         // Seconds against milliseconds: the second of the sync itself counts.
-        let since = other.saturating_mul(1000).saturating_add(999) > last_shared;
+        let since = other_usn >= self.next_usn || other.saturating_mul(1000).saturating_add(999) > last_shared;
         (device >= other || device_usn == -1, other >= device || since)
     }
 }
@@ -225,7 +229,7 @@ fn named(device: &Named, other: &Named, credit: &Credit) -> (NamedDifference, Na
         match other.get(id) {
             None => here.push(&row.0),
             Some(b) if (&b.0, &b.3) != (&row.0, &row.3) => {
-                let (left, right) = credit.sides(row.1, row.2, b.1);
+                let (left, right) = credit.sides((row.1, row.2), (b.1, b.2));
                 if left {
                     here.push(&row.0);
                 }
@@ -298,27 +302,35 @@ fn compare(
     let mut cancel = Cancel { asked: cancelled, rows: 0 };
     // Two collections created at different moments never shared a sync.
     let col = |conn: &Connection| {
-        conn.query_row("SELECT crt, ls FROM col WHERE id = 1", [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
+        conn.query_row("SELECT crt, ls, usn, scm FROM col WHERE id = 1", [], |row| {
+            Ok([row.get::<_, i64>(0)?, row.get(1)?, row.get(2)?, row.get(3)?])
+        })
     };
-    let ((created, last_sync), (other_created, _)) = (col(device)?, col(other)?);
-    let credit = Credit {
-        last_shared: (synced_before && last_sync > 0 && created == other_created).then_some(last_sync),
-    };
+    let ([created, last_sync, next_usn, _], [other_created, _, _, other_schema]) = (col(device)?, col(other)?);
+    // A schema time after the sync: the server's collection was changed as a
+    // whole since, and an upload clears the usn of its rows.
+    let shared = synced_before && last_sync > 0 && created == other_created && other_schema <= last_sync;
+    let credit = Credit { last_shared: shared.then_some(last_sync), next_usn };
     let mut result = CollectionComparison::default();
     let CollectionComparison { device: here, other: there, .. } = &mut result;
 
     let (mut reviewed_here, mut reviewed_there) = (HashSet::new(), HashSet::new());
-    walk(device, other, "SELECT id, cid FROM revlog ORDER BY id", &mut cancel, |a, b| {
-        let (side, reviewed, row) = match (a, b) {
-            (Some(row), None) => (&mut *here, &mut reviewed_here, row),
-            (None, Some(row)) => (&mut *there, &mut reviewed_there, row),
-            _ => return Ok(()),
-        };
-        side.reviews += 1;
-        if side.first_review.is_none() {
-            side.first_review = Some(EpochMillis(row.get(0)?));
+    let reviews = "SELECT id, cid, ease, ivl, lastIvl, factor, time, type FROM revlog ORDER BY id";
+    walk(device, other, reviews, &mut cancel, |a, b| {
+        // Two devices that answered in the same millisecond each hold a review under one id.
+        if let (Some(a), Some(b)) = (a, b)
+            && same_cells(a, b, 1)?
+        {
+            return Ok(());
         }
-        reviewed.insert(row.get::<_, i64>(1)?);
+        for (side, reviewed, row) in [(&mut *here, &mut reviewed_here, a), (&mut *there, &mut reviewed_there, b)] {
+            let Some(row) = row else { continue };
+            side.reviews += 1;
+            if side.first_review.is_none() {
+                side.first_review = Some(EpochMillis(row.get(0)?));
+            }
+            reviewed.insert(row.get::<_, i64>(1)?);
+        }
         Ok(())
     })?;
 
@@ -332,7 +344,7 @@ fn compare(
                 notes_there.added.insert(row.get(0)?, None);
             }
             (Some(a), Some(b)) if !same_cells(a, b, 3)? => {
-                let (left, right) = credit.sides(a.get(1)?, a.get(2)?, b.get(1)?);
+                let (left, right) = credit.sides((a.get(1)?, a.get(2)?), (b.get(1)?, b.get(2)?));
                 if left {
                     notes_here.edited.insert(a.get(0)?, None);
                 }
@@ -373,7 +385,7 @@ fn compare(
                     let card = a.get(0)?;
                     let (seen_here, seen_there) = (reviewed_here.contains(&card), reviewed_there.contains(&card));
                     let apart = credit.last_shared.is_none();
-                    let (left, right) = credit.sides(a.get(1)?, a.get(2)?, b.get(1)?);
+                    let (left, right) = credit.sides((a.get(1)?, a.get(2)?), (b.get(1)?, b.get(2)?));
                     here.cards_changed += u64::from(left && (chosen || !(seen_here || apart && seen_there)));
                     there.cards_changed += u64::from(right && (chosen || !(seen_there || apart && seen_here)));
                 }

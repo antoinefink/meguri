@@ -75,6 +75,8 @@ fn pair() -> Pair {
     write(&base, |scope| {
         let mut col = scope.col().unwrap();
         col.last_sync = EpochMillis(LAST_SYNC * 1000);
+        col.schema_modified = EpochMillis(1);
+        col.usn = Usn(50);
         scope.put_col(&col).unwrap();
         for (id, name) in [(11, "Geography"), (12, "Languages\u{1f}Spanish"), (13, "Music"), (14, "Art")] {
             let mut deck = common::deck(name);
@@ -247,6 +249,31 @@ fn an_older_version_is_superseded_only_after_a_sync_that_both_share() {
     assert_eq!((shared.device.notes_edited.notes, shared.other.notes_edited.notes), (1, 0));
     let apart = changed().compare_until(false, &|| false).unwrap();
     assert_eq!((apart.device.notes_edited.notes, apart.other.notes_edited.notes), (1, 1));
+}
+
+/// It was edited there before this device's last sync and arrived after it.
+#[test]
+fn an_edit_that_reached_the_server_late_is_listed() {
+    let pair = pair();
+    write(&pair.device, |scope| {
+        edit_note(scope, 1, 2_000, -1);
+        edit_note(scope, 2, 2_000, -1);
+    });
+    write(&pair.other, |scope| {
+        edit_note(scope, 1, 900, 50);
+        edit_note(scope, 2, 900, 49);
+    });
+    let compared = pair.compare();
+    assert_eq!((compared.device.notes_edited.notes, compared.other.notes_edited.notes), (2, 1), "{compared:?}");
+}
+
+#[test]
+fn two_reviews_under_one_id_are_listed_on_both_sides() {
+    let pair = pair();
+    write(&pair.device, |scope| add_review(scope, 5_000, 1));
+    write(&pair.other, |scope| add_review(scope, 5_000, 2));
+    let compared = pair.compare();
+    assert_eq!((compared.device.reviews, compared.other.reviews), (1, 1), "{compared:?}");
 }
 
 #[test]
