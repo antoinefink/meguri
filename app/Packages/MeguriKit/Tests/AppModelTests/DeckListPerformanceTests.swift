@@ -63,8 +63,8 @@ import Testing
         let cache = BrowseSidebarTreeCache<CountedDeckNode>()
         let tree = [node(1, "Root", [node(2, "Branch", [node(3, "Leaf")])])]
         var labelsRead = 0
-        func read(_ text: String = "Leaf", rootMatched: Bool = false,
-                  _ tree: [CountedDeckNode]) -> [BrowseSidebarFilter.Node<CountedDeckNode>] {
+        func read(_ tree: [CountedDeckNode], _ text: String = "Leaf",
+                  rootMatched: Bool = false) -> [BrowseSidebarFilter.Node<CountedDeckNode>] {
             cache.nodes(BrowseSidebarFilter(text), tree: tree, rootMatched: rootMatched,
                         label: { labelsRead += 1; return $0.name }, children: \.children)
         }
@@ -73,11 +73,11 @@ import Testing
         // An equal tree read again is the same tree.
         _ = read([node(1, "Root", [node(2, "Branch", [node(3, "Leaf")])])])
         #expect(labelsRead == 3)
-        _ = read("Root", tree)
+        _ = read(tree, "Root")
         #expect(labelsRead == 6)
-        _ = read("Root", rootMatched: true, tree)
+        _ = read(tree, "Root", rootMatched: true)
         #expect(labelsRead == 9)
-        #expect(read(" ", tree).isEmpty)
+        #expect(read(tree, " ").isEmpty)
         #expect(labelsRead == 9)
         #expect(read([node(4, "Leaf")]).first?.item.id == 4)
         #expect(labelsRead == 10)
