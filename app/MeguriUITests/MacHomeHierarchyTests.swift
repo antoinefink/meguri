@@ -200,6 +200,8 @@ final class MacHomeHierarchyTests: XCTestCase {
             XCTAssertEqual(keeps.count, 1)
             XCTAssertEqual(settings.sheets.count, 1)
             XCTAssertEqual(count("settings.sync.meguri.signIn"), 0, "The sign-in fields give way to the Account row")
+            // Both choices wait for the comparison.
+            waitForJourney({ unique(keep, "sync.keepCollection.keepDevice").isEnabled }, "The comparison must end")
             for id in ["keepDevice", "keepService", "cancel"] {
                 let control = unique(keep, "sync.keepCollection.\(id)")
                 XCTAssertEqual(control.elementType, .button)
@@ -211,9 +213,8 @@ final class MacHomeHierarchyTests: XCTestCase {
             // N15.3: a button of the sheet is the confirmation, bound by the core to the
             // facts shown; no preview sheet and no alert follow it.
             for caption in [
-                "The collection on your Meguri Sync server is replaced. Meguri first saves a copy of it on this device.",
-                "Stop syncing on your other devices until this finishes. Changes they send to the server meanwhile can be replaced.",
-                "Media then syncs both ways. On either side, files can be added, replaced or deleted. Files that no card uses are kept."
+                "Only on this Mac", "Only on the server",
+                "Meguri first saves the collection you don’t keep in Backups, without its media files. Media then syncs both ways. On either side, files can be added, replaced or deleted."
             ] {
                 let content = keep.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", caption, caption))
                 XCTAssertTrue(content.element(boundBy: 0).waitForExistence(timeout: 10), "Require the choice's consequence in the sheet")
@@ -223,6 +224,10 @@ final class MacHomeHierarchyTests: XCTestCase {
             try click(keepDevice, app: app, bundle: bundle)
             XCTAssertEqual(settings.descendants(matching: .any).matching(identifier: "sync.meguriSetup.confirm").count, 0,
                 "No second confirmation follows the sheet's button")
+            // The sheet stays through the transfer and says where each copy is.
+            let done = settings.buttons.matching(identifier: "sync.keepCollection.done").element(boundBy: 0)
+            XCTAssertTrue(done.waitForExistence(timeout: 120), "The sheet must show the end of the replacement")
+            try click(done, app: app, bundle: bundle)
             waitForJourney({ availableSync() }, "Setup must finish with available native Sync Now and no unresolved setup sheet")
             XCTAssertEqual(unique(settings, "settings.sync.syncNow").elementType, .button)
             // N15.2 row 2: once signed in, one Account row takes the fields' place.

@@ -14,7 +14,7 @@ public enum SyncStatusAction: String, Sendable, Equatable, CaseIterable {
     public var titleKey: String {
         switch self {
         case .copyDebugInfo: "sync.action.copyDebugInfo"
-        case .chooseCollection: "sync.decision.action"
+        case .chooseCollection: "sync.choice.compare"
         case .serviceRecovery: "sync.service.recovery.action"
         case .meguriConnectionRetry: "sync.meguri.connection.retry"
         case .meguriSignIn: "sync.meguri.signIn"
@@ -321,7 +321,7 @@ public enum SyncKinds {
     public static func meguri(_ facts: MeguriKindFacts) -> SyncMainStatus {
         let row = meguriRow(facts)
         if row.kind == .needsYou {
-            return .init(symbol: needsYouSymbol, titleKey: "sync.status.needsAttention.title", detailKey: row.textKey,
+            return .init(symbol: needsYouSymbol, titleKey: row.action == .chooseCollection ? "sync.status.decision.title" : "sync.status.needsAttention.title", detailKey: row.textKey,
                          detailCount: row.count, action: row.action, kind: .needsYou, issues: [], issuesRowKey: nil)
         }
         let title = meguriTitle(facts)
