@@ -65,9 +65,10 @@ With `t = floor(id / 1,000)`, a row in the window (AH5) is on day
 
 ## AH5. Window and query
 
-- Mac Home reads all counted reviews for the requested scope (AH2, AH4). The query groups them in SQLite by the day index in AH3. A cached result for the scope and scheduler day serves every window width. A resize alone never requests another read.
+- Mac Home reads all counted reviews for the requested scope (AH2, AH4). They are added up by the day index in AH3. A cached result for the scope and scheduler day serves every window width. A resize alone never requests another read.
 - Touch reads 371 days, `k` = 0 to 370, enough for up to 53 week columns including the current partial week. Its query reads rows with `id` ≥ (N − 371 × 86,400 + 1) × 1,000. With the AH3 example's `N` the bound is 1759802401000.
-- Each read groups the counted rows for its scope in one statement and returns (`k`, count) pairs.
+- Each read returns, per day, the counted rows and AH10's split. Changed 2026-12-22 (day details): the rows of the scope come from one statement and are added up per day in the core, because a card's first review needs the card of each row; it said the statement groups them.
+- The touch read finds whether a card was reviewed before its window by looking up that card's rows through `ix_revlog_cid`, once per card at most. It never reads the older history of cards with no row in the window.
 - The deck scope finds its cards through the existing indexes: `ix_cards_sched` (its `did` prefix, for cards with `odid` 0) and `idx_cards_odid` (partial, `odid` != 0). It finds their rows through `ix_revlog_cid` or the `id` range. It adds no index (`storage/schema-18` S3; the S6 guard).
 - It runs on a read-only reader, the query role of `storage/open-and-connections` C6.
 - It never writes the collection, as `stats/counting-rules` N8 says (R1295): no row, `usn`, `mod` or config key changes. The day query that gives `N` may write as `sched/day-clock` D5 and D8 say; those writes belong to the day clock, not to this query.
@@ -78,6 +79,7 @@ With `t = floor(id / 1,000)`, a row in the window (AH5) is on day
 - `T0`, as a date and its weekday (AH3).
 - The collection generation (`engine/lifecycle`) the query read.
 - Mac Home receives a sparse result keyed by days ago (`k`), with one entry for each day with counted reviews. A day absent from that result has zero counted reviews. Touch receives 371 counts indexed by `k`, zeros included.
+- Added 2026-12-22 (day details): with each day's count, AH10's `new` and `learning`.
 
 The host derives everything it shows from these values. Its only day arithmetic is `T0 − k` for labels.
 
@@ -120,3 +122,34 @@ Changed 2026-11-21 (round 10; `docs/design/native-interface-contract.md` N24.6).
 - Labels are placed from the newest column back. A label that would run past the grid's trailing edge ends at that edge instead; a label that would overlap one already placed is left out. Under right-to-left layout the labels mirror with the columns.
 - When a Mac window widens, apply the same label rules to the earlier week columns it reveals. The view derives the labels from the dates in the visible grid.
 - `ActivityGridTests` checks: a 1st in each of a few columns; a partial current week whose 1st is after today; the first-column rule with two and with three columns of its month; and an overlap.
+
+## AH10. A day's split
+
+Added 2026-12-22 (day details; Antoine chose option B of the heatmap day page in chat, `docs/design/decisions.md`). In force: decided by Claude (coordinator) under Antoine's delegation, after independent review (`docs/process/review-log/2026-12/22/heatmap-day-details.md`).
+
+Each counted row (AH2) of a day is exactly one of:
+
+| Kind | Rows |
+|---|---|
+| `new` | the card's first review of `stats/history-reads` H2.3: its oldest row with `ease` ≥ 1 that is not a cram row (`type` 3 with `factor` 0), over all its history, whatever came after. A Reset does not make a later row new again |
+| `learning` | any other counted row with `type` 0 or 2 (learning and relearning) |
+| `review` | every other counted row: `type` 1, filtered and cram answers, and rated rows of another `type` |
+
+- `new` + `learning` + `review` is always the day's count, so the read returns `new` and `learning` and the host subtracts.
+- The first review is looked up over the card's whole history, not the days read: a card reviewed before touch's window (AH5) has no `new` row in it.
+- A deleted card's rows follow the same rule in the collection scope. So on a day, `new` equals Started (H2.3) plus the first reviews of deleted cards.
+- A card brought in with its schedule but without its older rows has its first recorded review as `new`, as Started counts it.
+- The part `activity_days` (`stats/history-reads` H11) carries the same split for the page scope. It reads the rows with `id` ≥ 0 only, so a first review with a negative `id` is not seen there.
+
+| Card's rows, oldest first (`type`, `ease`, `factor`) | Kinds |
+|---|---|
+| (0, 3, 0), (0, 3, 0), (1, 3, 2500) | new, learning, review |
+| (0, 1, 0), (1, 1, 2300), (2, 3, 2300) | new, review, learning |
+| (3, 3, 0), (0, 3, 0) | review, new |
+| (3, 3, 2500), (1, 3, 2500) | new, review |
+| (4, 0, 0), (1, 3, 2500) | not counted, new |
+| (0, 3, 0), (4, 0, 0), (0, 3, 0) | new, not counted, learning |
+
+### AH10.1 Cards of a day
+
+Show in Browse on a heatmap day reads the ids of the existing cards that have a counted row on that day in the heatmap's scope (AH4), ascending, as `browser/workspace` V15 says: against the `N` of the result on screen, day 0 holding every row with `t` > `N` − 86,400. An unknown deck or a day whose cards are all deleted gives no ids, and nothing opens.
