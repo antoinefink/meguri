@@ -234,7 +234,6 @@ extension ReviewCollectionStartupTests {
             owner = ReviewCollection(configuration: configuration, navigation: AppNavigation(),
                 maintenanceService: BackupServiceProbe())
             owner.studiedTodayService = NoStudiedNumbers()
-            owner.loadDeckStudyState = { _ in throw BridgeError.internal("No state scripted") }
             owner.loadMediaIndex = { MediaNameSnapshot(generation: 1, root: URL(filePath: "/tmp/synthetic-media"), names: []) }
             owner.loadDeckTree = { [unowned self] in
                 reads += 1
