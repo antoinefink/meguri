@@ -41,6 +41,8 @@ public enum SyncButton {
 
     /// The symbol keeps the accent colour this long after a success.
     public static let accentDuration: Duration = .seconds(1)
+    /// The Mac's check holds its accent before the colour fades.
+    public static let accentHold: Duration = .seconds(0.4)
 
     /// Follows one sync the person started from the button, from the tap to
     /// the end of the work it started. Presentation only.

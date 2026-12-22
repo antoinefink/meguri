@@ -4,6 +4,8 @@ import DesignSystem
 import SwiftUI
 #if os(iOS)
 import UIKit
+#elseif os(macOS)
+import AppKit
 #endif
 
 /// The same quiet control is injected into the platform toolbar and review.
@@ -20,6 +22,9 @@ public struct SyncStatusButton: View {
     #endif
     #if os(macOS)
     @Environment(\.openSettings) private var openSettings
+    @State private var turn: SyncTurn?
+    private static let clearSymbol = NSImage(size: NSImage(systemSymbolName: SyncSymbol.upToDate,
+        accessibilityDescription: nil)?.size ?? .zero)
     #endif
     #if os(iOS)
     /// The panel's height in each presentation, whose widths differ: it sizes the sheet.
@@ -65,19 +70,32 @@ public struct SyncStatusButton: View {
         // status line, Sync Now and Sync Settings. A secondary click on a Mac
         // toolbar is the system's own toolbar menu. No text beside it and
         // no view around it, so the system draws it as one item of its group.
+        // The Mac draws the live symbol over the Menu: AppKit copies its label
+        // into a static image, which cannot show motion or colour changes.
         Menu {
             menuItems
         } label: {
             // The symbol alone, not a Label: a toolbar draws a Label's icon in its
             // own colour, which drops needs you's orange and the accent after a
-            // success. N23.2: the moving symbol turns exactly while the panel's bar shows.
+            // success. The Mac reserves that symbol's size with a clear image (N23.7).
+            #if os(macOS)
+            Image(nsImage: Self.clearSymbol)
+            #else
             SyncStatusSymbol(status: main,
                 turning: !reduceMotion && collection.sync.panelProgress != nil,
                 accented: feedback.accented)
+            #endif
         } primaryAction: {
             tap()
         }
         .menuIndicator(.hidden)
+        #if os(macOS)
+        .overlay {
+            SyncToolbarSymbol(status: main,
+                turning: moving && main.symbol == SyncSymbol.moving && !reduceMotion,
+                accented: feedback.accented && turn == nil, turn: $turn)
+        }
+        #endif
         .accessibilityLabel(SyncText.value("sync.button.accessibilityLabel"))
         .accessibilityValue(SyncText.value(titleKey).replacingOccurrences(of: "…", with: ""))
         .accessibilityHint(hint)
@@ -144,12 +162,21 @@ public struct SyncStatusButton: View {
         }
         // The check keeps the accent colour for a moment after a success, then
         // returns to the default colour.
+        #if os(macOS)
+        .task(id: feedback.accented && turn == nil) {
+            guard feedback.accented, turn == nil else { return }
+            try? await Task.sleep(for: reduceMotion ? SyncButton.accentDuration : SyncButton.accentHold)
+            guard !Task.isCancelled else { return }
+            collection.syncPresentation.buttonFeedback.endAccent()
+        }
+        #else
         .task(id: feedback.accented) {
             guard feedback.accented else { return }
             try? await Task.sleep(for: SyncButton.accentDuration)
             guard !Task.isCancelled else { return }
             collection.syncPresentation.buttonFeedback.endAccent()
         }
+        #endif
     }
     private var feedback: SyncButton.Feedback { collection.syncPresentation.buttonFeedback }
     /// The long-press menu: the status line, then Sync Now where the panel has it

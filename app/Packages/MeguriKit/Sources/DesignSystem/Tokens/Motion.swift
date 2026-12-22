@@ -65,9 +65,30 @@ nonisolated public enum Motion {
     public static let standard = MotionToken(name: "standard", duration: 0.25, curve: .easeInOut, reduced: .crossfade(duration: 0.15))
     /// Large, deliberate moves: sheets of content, reveals.
     public static let emphasized = MotionToken(name: "emphasized", duration: 0.35, curve: .spring(bounce: 0.15), reduced: .crossfade(duration: 0.2))
+    /// A highlight that fades back to the default colour.
+    public static let lingering = MotionToken(name: "lingering", duration: 1, curve: .easeInOut, reduced: .crossfade(duration: 0.2))
+
+    /// The Mac sync arrows scale and fade in, then fade out (N23.7).
+    /// Reduce Motion uses the tokens' crossfade and instant alternatives.
+    @MainActor public static func turningSymbol(reduceMotion: Bool) -> AnyTransition {
+        .asymmetric(
+            insertion: standard.transition(.scale(scale: 0.7).combined(with: .opacity), reduceMotion: reduceMotion),
+            removal: quick.transition(.opacity, reduceMotion: reduceMotion))
+    }
+
+    /// The Mac sync status is drawn in when it is up to date, otherwise it
+    /// fades in; it scales and fades out. Reduce Motion only crossfades (N23.7).
+    @MainActor public static func syncResult(drawn: Bool, reduceMotion: Bool) -> AnyTransition {
+        if reduceMotion { return standard.transition(.opacity, reduceMotion: true) }
+        let insertion = drawn
+            ? AnyTransition(.symbolEffect(.drawOn, options: .speed(1.5)))
+            : standard.transition(.opacity, reduceMotion: false)
+        return .asymmetric(insertion: insertion,
+            removal: standard.transition(.scale(scale: 0.5).combined(with: .opacity), reduceMotion: false))
+    }
 
     /// Every token. A new token joins this list.
-    public static let all: [MotionToken] = [quick, standard, emphasized]
+    public static let all: [MotionToken] = [quick, standard, emphasized, lingering]
 }
 
 extension View {
