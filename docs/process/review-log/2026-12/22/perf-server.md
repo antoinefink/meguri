@@ -28,6 +28,10 @@ The filtered implementer session `s-20261222T102251Z-94af1d3d` exported
 - Antigravity found that the sweeper resumed for good after the first round,
   because an account's slot outlives its rounds. Fixed: it now checks for a
   held round, with a test. It found the rest sound.
+- The first CI run found that the Cloudflare Worker, which compiles the
+  server's collection files, no longer built: the new statement helper sat in
+  a file the Worker replaces. The helper now has its own shared file, and the
+  new tests compare error codes, which both builds can do.
 - Session record SHA-256 (verified by the coordinator):
   `9fe4bd9d040723e8d6082b1ce16224baf57f188d7f590cbe7d2183295008661d`.
   Antigravity classified it as public operational metadata; its local
@@ -37,6 +41,10 @@ The filtered implementer session `s-20261222T102251Z-94af1d3d` exported
 
 - `sync-server-test/20261222T105106Z-59559`: 1,427 cases passed.
 - `sync-server-lint/20261222T105442Z-59558` passed.
+- After the Worker fix: `sync-cloudflare-rust-test/20261222T113405Z-13367`
+  (347 cases), `sync-cloudflare-check/20261222T113453Z-15044` (native and
+  Wasm), `sync-server-test/20261222T113526Z-15886` (1,427 cases) and
+  `sync-server-lint/20261222T113808Z-19355` passed.
 - Two earlier runs, `sync-server-test/20261222T104130Z-40516` and
   `sync-server-lint/20261222T104136Z-40878`, failed before compiling because
   the new worktree had no web dependencies. `sync-web-deps --install` fixed it.
