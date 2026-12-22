@@ -11,16 +11,19 @@ struct HomePendingPage: View {
     let grouped: Bool
     let label: Text
     let deckName: String?
+    let identifier: String
+    var progressIdentifier: String { "\(identifier).progress" }
     /// How long the page stays empty before the indicator shows.
     var indicatorDelay: Duration = .milliseconds(500)
     @State private var showsIndicator: Bool
 
     /// `indicatorAtOnce`: as it is after the delay (the DTO preview's capture).
     init(grouped: Bool, indicatorAtOnce: Bool = false, label: Text = Text("Loading Decks", bundle: .module),
-         deckName: String? = nil) {
+         deckName: String? = nil, identifier: String = "home.collection.pending") {
         self.grouped = grouped
         self.label = label
         self.deckName = deckName
+        self.identifier = identifier
         _showsIndicator = State(initialValue: indicatorAtOnce)
     }
 
@@ -31,14 +34,14 @@ struct HomePendingPage: View {
                     ProgressView()
                         .controlSize(.small)
                         .accessibilityLabel(label)
-                        .accessibilityIdentifier("home.collection.pending.progress")
+                        .accessibilityIdentifier(progressIdentifier)
                 }
             }
             .task {
                 try? await Task.sleep(for: indicatorDelay)
                 if !Task.isCancelled { showsIndicator = true }
             }
-            .accessibilityIdentifier("home.collection.pending")
+            .accessibilityIdentifier(identifier)
     }
 
     @ViewBuilder private var list: some View {

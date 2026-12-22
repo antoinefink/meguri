@@ -34,7 +34,7 @@ public struct HomeView: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("home.collection.screen")
             } else if deckID == nil, showsToday, phase.showsDecks || phase == .pending {
-                TodayView(collection: collection)
+                TodayView(collection: collection, activitySelection: activitySelection)
             } else if showsRootDeckList, let query = activeSearch {
                 HomeDeckSearchResults(collection: collection, search: DeckSearchFocus.search(collection.navigation), query: query)
                     .accessibilityIdentifier("home.collection.screen")
@@ -51,6 +51,9 @@ public struct HomeView: View {
                     activityActive: collection.heatmapRefreshes) { id in
                     collection.navigation.select(.deck(DeckID(id)))
                 }
+                #if os(macOS)
+                .sharingActivitySelection(activitySelection)
+                #endif
             } else if phase == .welcome {
                 welcome
                     .accessibilityIdentifier("home.collection.screen")
@@ -118,8 +121,21 @@ public struct HomeView: View {
         // Home owns unhandled keys without drawing a focus ring around the page.
         .focusEffectDisabled()
         .focused($homeFocused)
+        .activityDayKeys(activitySelection)
         .onAppear { isVisible = true }
-        .onDisappear { isVisible = false }
+        .onDisappear { isVisible = false; releaseActivityDayKeys() }
+        .onChange(of: homePageVisible, initial: true) { _, _ in
+            guard homePageVisible else { releaseActivityDayKeys(); return }
+            collection.navigation.homeActivityDayOwner = ObjectIdentifier(activitySelection)
+            collection.navigation.homeActivityDayPinned = activitySelection.pinned
+        }
+        .onChange(of: activitySelection.pinned) { _, _ in
+            guard homePageVisible, collection.navigation.homeActivityDayOwner == ObjectIdentifier(activitySelection) else { return }
+            collection.navigation.homeActivityDayPinned = activitySelection.pinned
+        }
+        .onChange(of: activitySelection.pinned && !activitySelection.adjusted ? activitySelection.absoluteDay : nil) { _, day in
+            if day != nil, homeKeyboardActive { homeFocused = true }
+        }
         .onChange(of: homeKeyboardActive, initial: true) { _, active in
             // The deck page can change while the picker still owns focus.
             // Hand it to the visible Home only after the sheet is dismissed.
@@ -145,6 +161,8 @@ public struct HomeView: View {
         .onKeyPress(keys: [.return, KeyEquivalent("s")], phases: .down) { press in
             guard press.modifiers.isEmpty, deckID == nil, showsRootDeckList, showsToday, homeKeyboardActive,
                   !(NSApp.keyWindow?.firstResponder is NSText) else { return .ignored }
+            // N14.11: Return does nothing while a day is pinned.
+            if press.key == .return, activitySelection.pinned { return .handled }
             DeckListStudy.startAll(collection: collection)
             return .handled
         }
@@ -249,12 +267,19 @@ public struct HomeView: View {
         return !collection.offersStudy(deckID: deck.id)
     }
     #if os(macOS)
-    private var homeKeyboardActive: Bool {
+    private var homePageVisible: Bool {
         isVisible && collection.navigation.pendingDeckPage == nil && collection.navigation.section == .home &&
             collection.navigation.homeDeckPage?.rawValue == deckID &&
-            collection.navigation.path(.home).isEmpty &&
-            collection.review == nil && collection.navigation.review == nil &&
+            collection.navigation.path(.home).isEmpty
+    }
+    private var homeKeyboardActive: Bool {
+        homePageVisible && collection.review == nil && collection.navigation.review == nil &&
             collection.navigation.sheet == nil
+    }
+    private func releaseActivityDayKeys() {
+        guard collection.navigation.homeActivityDayOwner == ObjectIdentifier(activitySelection) else { return }
+        collection.navigation.homeActivityDayOwner = nil
+        collection.navigation.homeActivityDayPinned = false
     }
     #endif
     private var phase: HomePhase { collection.homePhase }
@@ -614,7 +639,9 @@ public struct HomeDeckTree: View {
     /// N14.11: the collection's activity after the deck rows; nil beside Today, which shows it.
     private let activity: ActivityHeatmapStore?
     private let activityActive: Bool
-    @State private var activitySelection = ActivityDaySelection()
+    @State private var ownActivitySelection = ActivityDaySelection()
+    private var sharedActivitySelection: ActivityDaySelection?
+    private var activitySelection: ActivityDaySelection { sharedActivitySelection ?? ownActivitySelection }
     @State private var rowFrames = HomeRowFrames()
     @State private var restoring: Int64?
     @State private var tracking = false
@@ -635,6 +662,12 @@ public struct HomeDeckTree: View {
         self.isExpansionPending = isExpansionPending
         self.today = today
         self.activity = activity; self.activityActive = activityActive
+    }
+
+    func sharingActivitySelection(_ selection: ActivityDaySelection) -> Self {
+        var view = self
+        view.sharedActivitySelection = selection
+        return view
     }
 
     public var body: some View {

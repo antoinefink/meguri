@@ -22,7 +22,7 @@ struct SidebarView: View {
             // A row's click leaves focus with its button, so the window monitors the key;
             // text input, sheets, review, shortcut modifiers and repeats keep their keys.
             .background(ReturnKeyStudyMonitor(
-                allowed: { (navigation.review == nil, navigation.sheet == nil, !textInputHasFocus) },
+                allowed: { (navigation.review == nil, navigation.sheet == nil, !textInputHasFocus, navigation.homeActivityDayPinned) },
                 act: studyOnReturn))
             #endif
             .sidebarColumnChrome()
@@ -167,8 +167,8 @@ struct SidebarView: View {
 /// H12: Return in the main window's sidebar layout, through a local key monitor that
 /// lives as long as the sidebar. `act` returns whether it used the key.
 private struct ReturnKeyStudyMonitor: View {
-    /// (no review, no app sheet, no text input): read when the key arrives.
-    let allowed: @MainActor () -> (noReview: Bool, noSheet: Bool, noTextInput: Bool)
+    /// Read when the key arrives.
+    let allowed: @MainActor () -> (noReview: Bool, noSheet: Bool, noTextInput: Bool, homeActivityDayPinned: Bool)
     let act: @MainActor () -> Bool
     @State private var monitor: Any?
     var body: some View {
@@ -182,7 +182,8 @@ private struct ReturnKeyStudyMonitor: View {
                                 modifiers: event.modifierFlags.intersection(.deviceIndependentFlagsMask),
                                 inMainWindow: event.window != nil && event.window === NSApp.mainWindow,
                                 windowSheet: event.window?.attachedSheet != nil, appSheet: !state.noSheet,
-                                review: !state.noReview, textInput: !state.noTextInput) else { return false }
+                                review: !state.noReview, textInput: !state.noTextInput,
+                                homeActivityDayPinned: state.homeActivityDayPinned) else { return false }
                         return act()
                     }
                     return used ? nil : event

@@ -95,6 +95,7 @@ extension ReviewCounts {
 public struct TodayView: View {
     public let collection: ReviewCollection
     private let besideDeckList: Bool
+    private var activitySelection: ActivityDaySelection?
     @Environment(\.locale) private var locale
 
     /// `besideDeckList` on an unfolded iPhone held wide: no Home screen around it names
@@ -103,12 +104,18 @@ public struct TodayView: View {
         self.collection = collection; self.besideDeckList = besideDeckList
     }
 
+    init(collection: ReviewCollection, activitySelection: ActivityDaySelection) {
+        self.init(collection: collection)
+        self.activitySelection = activitySelection
+    }
+
     public var body: some View {
         let phase = collection.homePhase
         if phase == .pending || collection.homeCountsHeld || !phase.showsDecks {
             // Not known yet, or kept from an earlier study day: nothing here would be true
             // yet, so the page waits for the read in its own background (N27.3).
-            HomePendingPage(grouped: true, label: Text("Loading Today", bundle: .module))
+            HomePendingPage(grouped: true, label: Text("Loading Today", bundle: .module),
+                            identifier: besideDeckList ? "home.today.pending" : "home.collection.pending")
                 .accessibilityElement(children: .contain)
                 .modifier(TodayScreenIdentifier(enabled: !besideDeckList))
                 .modifier(TodayTitle(enabled: besideDeckList))
@@ -124,7 +131,8 @@ public struct TodayView: View {
                 canStudy: collection.studyAllAvailable || collection.studyStarting || collection.studyAllKept,
                 study: { Task { await collection.startStudyAll() } },
                 activity: collection.activity, widths: collection.navigation.activityRowWidths,
-                activityActive: collection.heatmapRefreshes, identifiesScreen: !besideDeckList)
+                activityActive: collection.heatmapRefreshes, identifiesScreen: !besideDeckList,
+                activitySelection: activitySelection ?? ActivityDaySelection())
                 .modifier(TodayTitle(enabled: besideDeckList))
                 // Study starts the walk's first deck: its first card waits beneath (N16.8).
                 .modifier(StudyActionTarget(collection: collection, deckID: collection.studyAllDecks.first?.id))

@@ -20,6 +20,10 @@ import SwiftUI
 ///   drafts, Browse's search session), `featureState(_:make:)`.
 @Observable
 public final class AppNavigation {
+    #if os(macOS)
+    public var homeActivityDayPinned = false
+    @ObservationIgnored public var homeActivityDayOwner: ObjectIdentifier?
+    #endif
     public private(set) var section: AppSection = .home {
         didSet { homeDeckPageChanged() }
     }

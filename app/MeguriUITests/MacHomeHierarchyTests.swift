@@ -679,6 +679,62 @@ final class MacHomeHierarchyTests: XCTestCase {
         try assertExpandedHierarchy(app, parentID: parentID, childID: childID)
     }
 
+    func testHeatmapClickOwnsDayKeysAndEscapeReturnsHomeKeys() throws {
+        let (app, bundle) = try launchFixture()
+        let grids = app.descendants(matching: .any).matching(identifier: "home.activity.grid")
+        let grid = grids.element(boundBy: 0)
+
+        func snapshot(matching matches: @escaping (Data) -> Bool) throws -> Data {
+            var image: Data?
+            let ready = expectation(for: NSPredicate { _, _ in
+                guard grid.exists, grid.isHittable else { return false }
+                let current = grid.screenshot().pngRepresentation
+                image = current
+                return matches(current)
+            }, evaluatedWith: nil)
+            wait(for: [ready], timeout: 20)
+            return try XCTUnwrap(image)
+        }
+        var previous: Data?
+        let closed = try snapshot { current in
+            let stable = previous == current
+            previous = current
+            return stable
+        }
+        XCTAssertEqual(grids.count, 1)
+        let frame = grid.frame
+        // N14.11: 10-point squares, 2-point gaps; the first row is Sunday in en_US.
+        let weeks = Int((frame.width + 2) / 12)
+        XCTAssertGreaterThan(weeks, 17)
+        // Sunday sixteen weeks back has no history in this recipe. The caption and
+        // footnote surround the 82-point grid with the same line height and spacing.
+        let day = grid.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+            dx: CGFloat(weeks - 17) * 12 + 5, dy: (frame.height - 82) / 2 + 5))
+        try click(day, app: app, bundle: bundle)
+        let clicked = try snapshot { $0 != closed }
+
+        func key(_ key: XCUIKeyboardKey) throws {
+            try app.bringToFront(bundleIdentifier: bundle)
+            app.typeKey(key, modifierFlags: [])
+        }
+        try key(.leftArrow)
+        let left = try snapshot { $0 != closed && $0 != clicked }
+        try key(.downArrow)
+        let down = try snapshot { $0 != closed && $0 != clicked && $0 != left }
+        try key(.return)
+        _ = try snapshot { $0 == down }
+        XCTAssertFalse(element(app, "review.session.screen").exists)
+        // A single click changes the pinned day after keyboard movement.
+        try click(day, app: app, bundle: bundle)
+        _ = try snapshot { $0 != closed && $0 != down }
+        try key(.escape)
+        _ = try snapshot { $0 == closed }
+        XCTAssertFalse(element(app, "review.session.screen").exists)
+        // No click between closing the day and starting Study from Home's keyboard.
+        try key(.return)
+        XCTAssertTrue(element(app, "review.session.screen").waitForExistence(timeout: 20))
+    }
+
     private func launchFixture() throws -> (XCUIApplication, String) {
         continueAfterFailure = false
         let build = try BuildUnderTest.current()
@@ -738,6 +794,11 @@ final class MacHomeHierarchyTests: XCTestCase {
     private func click(_ target: XCUIElement, app: XCUIApplication, bundle: String) throws {
         try app.bringToFront(bundleIdentifier: bundle)
         target.clickOrTap()
+    }
+
+    private func click(_ target: XCUICoordinate, app: XCUIApplication, bundle: String) throws {
+        try app.bringToFront(bundleIdentifier: bundle)
+        target.click()
     }
 
     private func assertExpansionState(_ app: XCUIApplication, parentID: String, expanded: Bool) {
