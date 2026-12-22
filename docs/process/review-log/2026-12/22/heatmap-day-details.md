@@ -18,6 +18,8 @@ Antigravity reviewed the specification and asked for changes, all made: the enco
 
 - CodeRabbit on the pull request: five comments, all addressed. A pinned callout let clicks through to the page under it, since the button's removal; it now takes them and stays. Without the card index the year read scanned the log for each card left; it now walks the log once. Two texts still named the button or the heatmap's day; corrected. Antigravity then noted that a scroll starting on a pinned callout does not move the page; accepted, as a system popover does the same.
 
+- The iPhone captures of `56bb52dac` showed the callout in the page's corner: the hosted-review fix had put frame tracking between the alignment guides and their frame. Fixed, with a hosted layout test that fails on the old order (both directions) and passes now. The page's identifier also reached the callout's texts on iOS; it now sits on the scrollable content only.
+
 The captures showed three more faults, fixed: the callout passed the grid's edge, it repeated the page's identifier, and Home's month labels were drawn over each other in right-to-left layouts (older than this change).
 
 Antigravity read each complete session record and confirmed public operational metadata only.
@@ -34,11 +36,12 @@ a4bc9233c26e6eaaab813eb67319a93a533e7d1b1a287f29034dc145740d4a15  docs/process/p
 23e7789973808edebedc2e0e54ae099b33c735112eaaf3eb0fe607e983dc3397  docs/process/provenance/sessions/s-20261222T125832Z-fad84b3e.json
 7c3e29539a85172f4e2b4c9a30213662fb23f3470509938cba4c378fcba26751  docs/process/provenance/sessions/s-20261222T131832Z-5e31aaa9.json
 38d118d51bd60b6aca1f70211b2fccdbae63b906c75ec04167c6b64909f822b0  docs/process/provenance/sessions/s-20261222T134309Z-843c132b.json
+8a6256e45a678d483fc8efc67273e860f98cf9d0c0552b5e6856e5b9e5f47834  docs/process/provenance/sessions/s-20261222T140903Z-ea26867d.json
 ```
 
 ## Evidence
 
-- Filtered runs `20261222T110426Z-75523` (core), `20261222T110426Z-75560` (interface), `20261222T112259Z-94834` and `20261222T121710Z-63670` (core fixes), `20261222T120302Z-50240` and `20261222T122834Z-80636` (interface fixes), `20261222T124258Z-4900` (button removal), `20261222T125151Z-13911`, `20261222T125833Z-20706`, `20261222T132056Z-56634` (faster count) and `20261222T134311Z-9875` (hosted review) produced the code. The orchestrator added the imports the colour type's move needed and an actor-isolation fix, reworded names and comments the privacy hook refused, put three files back as they were, and resolved one merge conflict in `AppNavigation.swift` by keeping both sides.
+- Filtered runs `20261222T110426Z-75523` (core), `20261222T110426Z-75560` (interface), `20261222T112259Z-94834` and `20261222T121710Z-63670` (core fixes), `20261222T120302Z-50240` and `20261222T122834Z-80636` (interface fixes), `20261222T124258Z-4900` (button removal), `20261222T125151Z-13911`, `20261222T125833Z-20706`, `20261222T132056Z-56634` (faster count) and `20261222T134311Z-9875` (hosted review), `20261222T140904Z-70142` (callout place) produced the code. The orchestrator added the imports the colour type's move needed and an actor-isolation fix, reworded names and comments the privacy hook refused, put three files back as they were, and resolved one merge conflict in `AppNavigation.swift` by keeping both sides.
 - Speed: hosted CI failed the million-review test at 307 ms cold against its 300 ms limit, which is unchanged. One lookup per card for its older reviews took most of that. The year read now walks back through the log while that is cheaper and looks up only the cards left: 207 to 90 ms cold and 176 to 61 ms warm on this Mac.
 - An unrelated intermittent failure had its cause here: `BrowseFilterPickerTests` opened a real collection beside the serialized `ReviewCollectionStartupTests`; the test moved into that suite.
 - `quitBudgetCancelsTheHeldOperationAndStillWaitsForItsTerminalResult` and `delayedBackupPreparationCannotRepublishPredecessorAfterReplacement` failed in a full run on a loaded Mac and passed alone. The first times a real two-second budget; its fix is a separate change.
