@@ -119,7 +119,6 @@ private struct ActivityDayDetailsOverlay: ViewModifier {
                         }
                     }
                     .allowsHitTesting(selection.pinned)
-                    .accessibilityIdentifier("")
                     .accessibilityHidden(true)
                     .onGeometryChange(for: CGRect.self) { proxy in
                         let page = proxy.frame(in: .global)

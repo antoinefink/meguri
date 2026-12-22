@@ -31,8 +31,6 @@ public struct ActivityDayCallout: View {
         .contentShape(Rectangle())
         .onTapGesture { }
         .allowsHitTesting(pinned)
-        // A page identifier must not propagate into the visual overlay.
-        .accessibilityIdentifier("")
         .accessibilityHidden(true)
     }
 

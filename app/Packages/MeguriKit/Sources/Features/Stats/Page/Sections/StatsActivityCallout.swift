@@ -51,7 +51,6 @@ struct StatsActivityCalloutOverlay: View {
         }
         .environment(\.layoutDirection, .leftToRight)
         .allowsHitTesting(selection?.pinned == true)
-        .accessibilityIdentifier("")
         .accessibilityHidden(true)
     }
 }

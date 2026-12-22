@@ -31,6 +31,7 @@ public struct HomeView: View {
             if let deckID, collection.navigation.pendingDeckPage == DeckID(deckID) {
                 HomePendingPage(grouped: true, label: Text("Loading Deck", bundle: .module),
                     deckName: collection.homeDeck(deckID)?.name)
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("home.collection.screen")
             } else if deckID == nil, showsToday, phase.showsDecks || phase == .pending {
                 TodayView(collection: collection)
@@ -56,6 +57,7 @@ public struct HomeView: View {
             } else if phase.unknown, deckPageDetail == nil || collection.homeCountsHeld {
                 // No counts yet: keep only the requested deck's known name (N27.3).
                 HomePendingPage(grouped: deckID != nil, deckName: deckID.flatMap { collection.homeDeck($0)?.name })
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("home.collection.screen")
             } else {
                 if let deck = deckPageDetail {

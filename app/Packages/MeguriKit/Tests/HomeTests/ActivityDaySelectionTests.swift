@@ -67,6 +67,11 @@ import AppKit
             .offsetBy(dx: selection.gridFrame.minX, dy: selection.gridFrame.minY)
         #expect(frames.container.contains(panel))
         #expect(panel.width < frames.container.width && panel.height < frames.container.height / 2)
+        #expect(panel.minX >= selection.gridFrame.minX)
+        #expect(panel.maxX <= selection.gridFrame.maxX)
+        // Span the day's centre, or meet the grid edge on that side.
+        #expect(panel.minX <= day.midX || abs(panel.minX - selection.gridFrame.minX) < 1)
+        #expect(panel.maxX >= day.midX || abs(panel.maxX - selection.gridFrame.maxX) < 1)
         #expect(!panel.intersects(day))
         // Both sides have room: the Mac must choose below the whole grid.
         // With tracking between the guides and frame, the panel instead lands at the page origin.

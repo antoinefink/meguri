@@ -109,7 +109,8 @@ public struct TodayView: View {
             // Not known yet, or kept from an earlier study day: nothing here would be true
             // yet, so the page waits for the read in its own background (N27.3).
             HomePendingPage(grouped: true, label: Text("Loading Today", bundle: .module))
-                .accessibilityIdentifier("home.collection.screen")
+                .accessibilityElement(children: .contain)
+                .modifier(TodayScreenIdentifier(enabled: !besideDeckList))
                 .modifier(TodayTitle(enabled: besideDeckList))
         } else {
             let decks = collection.homeDecks
@@ -123,7 +124,7 @@ public struct TodayView: View {
                 canStudy: collection.studyAllAvailable || collection.studyStarting || collection.studyAllKept,
                 study: { Task { await collection.startStudyAll() } },
                 activity: collection.activity, widths: collection.navigation.activityRowWidths,
-                activityActive: collection.heatmapRefreshes)
+                activityActive: collection.heatmapRefreshes, identifiesScreen: !besideDeckList)
                 .modifier(TodayTitle(enabled: besideDeckList))
                 // Study starts the walk's first deck: its first card waits beneath (N16.8).
                 .modifier(StudyActionTarget(collection: collection, deckID: collection.studyAllDecks.first?.id))
@@ -149,6 +150,7 @@ struct TodaySummaryContent: View {
     let activity: ActivityHeatmapStore
     let widths: ActivityRowWidths
     var activityActive = true
+    var identifiesScreen = true
     @State var activitySelection = ActivityDaySelection()
     @Environment(\.locale) private var locale
     @Environment(\.calendar) private var calendar
@@ -179,7 +181,7 @@ struct TodaySummaryContent: View {
             }
         }
         .activityLoading(activity, scope: .collection, active: activityActive, widths: widths, page: .today)
-        .accessibilityIdentifier("home.collection.screen")
+        .modifier(TodayScreenIdentifier(enabled: identifiesScreen))
         .activityDayDetails(activitySelection, scope: .collection)
         #if !os(macOS)
         // N24.5: the deck page's inset grouped list (N14.3).
@@ -326,6 +328,17 @@ private struct TodaySubtitle: ViewModifier {
     }
 }
 #endif
+
+private struct TodayScreenIdentifier: ViewModifier {
+    let enabled: Bool
+    func body(content: Content) -> some View {
+        if enabled {
+            content.accessibilityIdentifier("home.collection.screen")
+        } else {
+            content
+        }
+    }
+}
 
 private struct TodayTitle: ViewModifier {
     let enabled: Bool

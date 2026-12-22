@@ -13,6 +13,7 @@ public enum HomeDeckListPreview: PreviewStates {
                 } else if state == .loading {
                     // N27.3: the page's own background, as after half a second of waiting.
                     HomePendingPage(grouped: false, indicatorAtOnce: true)
+                        .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("home.collection.screen")
                 } else {
                     if state == .empty {
