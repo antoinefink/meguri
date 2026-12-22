@@ -59,57 +59,39 @@ import Testing
         #expect(owner.fullDeckName(7) == "Arrived")
     }
 
-    @Test func browseTreeFilteringRunsOncePerTextRootMatchAndVersion() {
+    @Test func browseTreeFilteringRunsOncePerTextRootMatchAndTree() {
         let cache = BrowseSidebarTreeCache<CountedDeckNode>()
         let tree = [node(1, "Root", [node(2, "Branch", [node(3, "Leaf")])])]
         var labelsRead = 0
-        func read(_ text: String = "Leaf", rootMatched: Bool = false, version: UInt64 = 1) -> [BrowseSidebarFilter.Node<CountedDeckNode>] {
-            cache.nodes(BrowseSidebarFilter(text), tree: tree, version: version, rootMatched: rootMatched,
+        func read(_ text: String = "Leaf", rootMatched: Bool = false,
+                  _ tree: [CountedDeckNode]) -> [BrowseSidebarFilter.Node<CountedDeckNode>] {
+            cache.nodes(BrowseSidebarFilter(text), tree: tree, rootMatched: rootMatched,
                         label: { labelsRead += 1; return $0.name }, children: \.children)
         }
-        #expect(read().first?.children.first?.children.first?.item.id == 3)
-        _ = read(); _ = read()
+        #expect(read(tree).first?.children.first?.children.first?.item.id == 3)
+        _ = read(tree)
+        // An equal tree read again is the same tree.
+        _ = read([node(1, "Root", [node(2, "Branch", [node(3, "Leaf")])])])
         #expect(labelsRead == 3)
-        _ = read("Root")
+        _ = read("Root", tree)
         #expect(labelsRead == 6)
-        _ = read("Root", rootMatched: true)
+        _ = read("Root", rootMatched: true, tree)
         #expect(labelsRead == 9)
-        _ = read("Root", rootMatched: true, version: 2)
-        _ = read("Root", rootMatched: true, version: 2)
-        #expect(labelsRead == 12)
-        #expect(read(" ").isEmpty)
-        #expect(labelsRead == 12)
+        #expect(read(" ", tree).isEmpty)
+        #expect(labelsRead == 9)
+        #expect(read([node(4, "Leaf")]).first?.item.id == 4)
+        #expect(labelsRead == 10)
+        #expect(read(tree).first?.item.id == 1)
     }
 
-    @Test func standaloneBrowseTreesInvalidateByValueWithoutAnOwnerVersion() {
-        let cache = BrowseSidebarTreeCache<CountedDeckNode>()
-        let filter = BrowseSidebarFilter("Leaf")
-        var labelsRead = 0
-        func read(_ tree: [CountedDeckNode]) -> [BrowseSidebarFilter.Node<CountedDeckNode>] {
-            cache.nodes(filter, tree: tree, version: nil, rootMatched: false,
-                        label: { labelsRead += 1; return $0.name }, children: \.children)
-        }
-        #expect(read([node(1, "Leaf")]).first?.item.id == 1)
-        _ = read([node(1, "Leaf")])
-        #expect(labelsRead == 1)
-        #expect(read([node(2, "Leaf")]).first?.item.id == 2)
-        #expect(labelsRead == 2)
-    }
-
-    @Test func browseCacheHitsObserveTheCollectionsDeckVersion() async throws {
+    @Test func theCollectionsSidebarNeverKeepsAnotherTreesDecks() async throws {
         let owner = ReviewCollection(configuration: LaunchConfiguration(), navigation: AppNavigation())
-        try await replace(owner, with: [node(1, "Leaf")])
-        let model = owner.browse
         let filter = BrowseSidebarFilter("Leaf")
-        _ = model.filteredDecks(filter, decks: owner.decks, rootMatched: false)
-        // Do not read owner.decks inside tracking: the cache's version read must subscribe.
+        try await replace(owner, with: [node(1, "Leaf")])
         let before = owner.decks
-        let changes = Mutex(0)
-        withObservationTracking {
-            _ = model.filteredDecks(filter, decks: before, rootMatched: false)
-        } onChange: { changes.withLock { $0 += 1 } }
         try await replace(owner, with: [node(2, "Leaf")])
-        #expect(changes.withLock { $0 } == 1)
-        #expect(model.filteredDecks(filter, decks: owner.decks, rootMatched: false).first?.item.id == 2)
+        // A view still holding the earlier tree asks first.
+        #expect(owner.browse.filteredDecks(filter, decks: before, rootMatched: false).first?.item.id == 1)
+        #expect(owner.browse.filteredDecks(filter, decks: owner.decks, rootMatched: false).first?.item.id == 2)
     }
 }

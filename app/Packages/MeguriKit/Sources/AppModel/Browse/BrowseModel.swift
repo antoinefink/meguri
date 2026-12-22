@@ -117,7 +117,6 @@ public final class BrowseModel {
     }
     @ObservationIgnored private var tagsRevision: UInt64 = 0
     @ObservationIgnored private var filteredTagsCache: (text: String, revision: UInt64, nodes: [BrowseSidebarFilter.Node<TagNode>])?
-    @ObservationIgnored var sidebarDeckTreeVersion: @MainActor () -> UInt64? = { nil }
     @ObservationIgnored private var filteredDecksCache = BrowseSidebarTreeCache<CountedDeckNode>()
     var visible = false
     private var stale = true
@@ -1164,11 +1163,10 @@ public final class BrowseModel {
         return nodes
     }
 
-    /// Like the tag cache, retained across sidebar redraws. Reading the version even on
-    /// hits subscribes the caller to tree changes. Standalone previews have no owner version.
+    /// Like the tag cache, retained across sidebar redraws.
     public func filteredDecks(_ filter: BrowseSidebarFilter, decks: [CountedDeckNode],
                               rootMatched: Bool) -> [BrowseSidebarFilter.Node<CountedDeckNode>] {
-        filteredDecksCache.nodes(filter, tree: decks, version: sidebarDeckTreeVersion(), rootMatched: rootMatched,
+        filteredDecksCache.nodes(filter, tree: decks, rootMatched: rootMatched,
                                  label: { $0.name.components(separatedBy: "::").last ?? $0.name }, children: \.children)
     }
 

@@ -579,7 +579,6 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         let value = BrowseModel(backend: CoreBrowseBackend(), store: BrowseDeviceStore(defaults: configuration.deviceDefaults))
         value.ready = { [weak self] in self?.browseReadable ?? false }
         value.generation = { [weak self] in self?.generation ?? 0 }
-        value.sidebarDeckTreeVersion = { [weak self] in self?.deckTreeVersion }
         value.tagDeletion.stepRecorded = { [weak self] seq, title in
             self?.collectionUndo.name(step: seq, title, ordered: true)
         }
@@ -3624,7 +3623,6 @@ public final class ReviewCollection: ChangeFanoutSink, BackupHost {
         loadDeckTree = tree
         saveSelectedDeck = select
         loadFixtureDeckEmptiness = deckEmpty
-        browse.sidebarDeckTreeVersion = { [weak self] in self?.deckTreeVersion }
         browseOwner = browse
         noteTypesOwner = noteTypes
         // This explicit synthetic owner has no Core host. Production lifecycle
