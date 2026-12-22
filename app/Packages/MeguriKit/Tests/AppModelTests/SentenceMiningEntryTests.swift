@@ -8,6 +8,79 @@ import Testing
 // Shares the normal app-entry suite's process-wide Core ownership. Select
 // this method alone in the VM; no production defaults or collection is read.
 extension ReviewCollectionStartupTests {
+    @Test(.timeLimit(.minutes(2)))
+    func sentenceMiningKeepsChosenDestinationAcrossReplacementAndMissingCatalogEntries() async throws {
+        let temporary = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
+        let root = URL(filePath: String(cString: temporary)).appending(path: "destination-mining-\(UUID().uuidString)")
+        free(temporary)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directory = root.appending(path: "collection")
+        var configuration = LaunchConfiguration()
+        let suite = "SentenceMiningDestinationTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        configuration.deviceDefaults = defaults
+        configuration.migakuPort = 0
+        configuration.ankiConnectPort = 0
+        configuration.collectionLocation = AppModel.CollectionLocation(directory: directory,
+            backupsDirectory: root.appending(path: "backups"))
+        let owner = ReviewCollection(configuration: configuration, navigation: AppNavigation(),
+            sync: SyncCoordinator(directory: directory, defaults: nil),
+            providerDirectory: root.appending(path: "installation"))
+        let mining = owner.sentenceMining
+        do {
+            await owner.start()
+            await owner.startEmpty()
+            try #require(owner.state == .ready)
+            let deck = try await CoreDeckService().addDeck(name: "Mining Destination")
+            let type = try await CoreNotetypeService().addNotetype(.init(name: "Mining Sentence", cloze: false,
+                fields: ["Sentence", "Translation"], templates: [
+                    .init(name: "Sentence", front: "{{Sentence}}", back: "{{Translation}}", browserFront: "", browserBack: "")], css: nil))
+            mining.selectDeck(deck.id)
+            mining.selectType(type.id)
+            await mining.settle()
+            mining.collectionChanged(replaced: true)
+            await mining.settle()
+            #expect(mining.selectedDeck == deck.id && mining.selectedType == type.id && mining.available)
+            let restored = SentenceMining(defaults: defaults, collectionKey: directory.path, ports: (0, 0))
+            #expect(restored.selectedDeck == deck.id && restored.selectedType == type.id)
+
+            mining.setEnabled(true, for: .migaku)
+            await mining.settle()
+            let port = try await miningListeningPort(mining.migaku)
+            let raw = Data(#"{"sentence":"Mining after a collection download.","translation":"The chosen destination stays."}"#.utf8)
+            let created = try await miningExchange(port: port, method: "POST", path: "/receive", body: raw)
+            try #require(created.status == 200)
+            let id = try #require((created.json?["id"] as? NSNumber)?.int64Value)
+            #expect(try await CoreNoteService().readNote(id: id).notetypeId == type.id)
+            #expect(try await CoreNoteService().noteCards(noteId: id).first?.deckId == deck.id)
+
+            let missingDeck = Int64.max
+            try #require(!mining.decks.contains { $0.id == missingDeck })
+            mining.selectDeck(missingDeck)
+            mining.refresh()
+            await mining.settle()
+            #expect(mining.selectedDeck == 0 && mining.selectedType == type.id)
+            let next = Data(#"{"sentence":"Mining waits for the chosen deck."}"#.utf8)
+            let refused = try await miningExchange(port: port, method: "POST", path: "/receive", body: next)
+            #expect(refused.status == 400)
+            #expect((refused.json?["error"] as? String)?.contains("Choose a destination") == true)
+            let missing = SentenceMining(defaults: defaults, collectionKey: directory.path, ports: (0, 0))
+            #expect(missing.selectedDeck == missingDeck && missing.selectedType == type.id)
+
+            mining.selectDeck(deck.id)
+            await mining.settle()
+            let accepted = try await miningExchange(port: port, method: "POST", path: "/receive", body: next)
+            #expect(accepted.status == 200)
+            let acceptedID = try #require((accepted.json?["id"] as? NSNumber)?.int64Value)
+            #expect(try await CoreNoteService().noteCards(noteId: acceptedID).first?.deckId == deck.id)
+            try #require(await owner.closeForQuit())
+        } catch {
+            _ = await owner.closeForQuit()
+            throw error
+        }
+    }
+
     @Test(.timeLimit(.minutes(2)), arguments: [true, false])
     func sentenceMiningCommitsWhileCollectionIsBackgrounded(migakuFirst: Bool) async throws {
         let temporary = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
