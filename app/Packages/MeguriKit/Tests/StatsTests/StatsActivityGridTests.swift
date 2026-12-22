@@ -89,7 +89,7 @@ import Testing
     }
 
     /// N25.4: the callout sits beside the day where a side has room, else under or over it;
-    /// never over the day, always inside the grid.
+    /// never over the day, using the page's available height.
     @Test func theCalloutNeverCoversTheDay() {
         let grid = CGSize(width: 330, height: 400)
         let left = StatsActivityBox.calloutOrigin(day: CGRect(x: 20, y: 50, width: 16, height: 16), callout: 200, 60, in: grid)
@@ -109,6 +109,17 @@ import Testing
         let short = CGSize(width: 330, height: 100)
         let past = StatsActivityBox.calloutOrigin(day: CGRect(x: 160, y: 40, width: 16, height: 16), callout: 200, 80, in: short)
         #expect(past == CGPoint(x: 68, y: 64))
+    }
+
+    @Test func aShortGridCanUseThePageAboveTheDay() {
+        // The grid's bottom is near the page's bottom. The panel is taller than the grid.
+        let day = CGRect(x: 160, y: 380, width: 16, height: 16)
+        let origin = StatsActivityBox.calloutOrigin(day: day, callout: 220, 180,
+                                                     in: CGSize(width: 330, height: 430))
+        let panel = CGRect(origin: origin, size: CGSize(width: 220, height: 180))
+        #expect(panel.minY >= 0 && panel.maxY <= 430)
+        #expect(panel.maxY <= day.minY - 8)
+        #expect(!panel.intersects(day))
     }
 
     /// S14 on the grid: Left and Right a week (the square beside), Up and Down a day (the

@@ -42,4 +42,9 @@ import Testing
         #expect(grid.moved(3, key: .right, rightToLeft: true) == 10)
         #expect(grid.moved(10, key: .left, rightToLeft: true) == 3)
     }
+
+    @Test(arguments: [ActivityGrid.Key.left, .right, .up, .down], [false, true])
+    func theFirstArrowSelectsToday(key: ActivityGrid.Key, rightToLeft: Bool) {
+        #expect(grid.moved(nil, key: key, rightToLeft: rightToLeft) == 0)
+    }
 }

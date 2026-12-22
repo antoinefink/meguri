@@ -12,6 +12,7 @@ struct ActivityGridInteraction: View {
     let showInBrowse: ((Int, ActivityDays) -> Void)?
     @Environment(\.layoutDirection) private var layoutDirection
     @FocusState private var focused: Bool
+    @State private var slide = ActivitySlideSelection()
 
     var body: some View {
         Rectangle().fill(.clear).contentShape(Rectangle())
@@ -29,9 +30,14 @@ struct ActivityGridInteraction: View {
             }
             #if os(iOS)
             .gesture(ActivitySlideGesture(changed: { point in
-                selection.select(day(at: point), in: days, pinned: false)
+                if let day = slide.changed(day(at: point), current: selection.daysAgo(in: days)) {
+                    selection.select(day, in: days, pinned: false)
+                }
             }, ended: { point in
-                selection.select(day(at: point), in: days, pinned: true)
+                selection.select(slide.finish(day(at: point), current: selection.daysAgo(in: days)), in: days, pinned: true)
+                focused = true
+            }, cancelled: {
+                selection.select(slide.finish(current: selection.daysAgo(in: days)), in: days, pinned: true)
                 focused = true
             }))
             #endif
@@ -51,7 +57,7 @@ struct ActivityGridInteraction: View {
                 return .handled
             }
             .onKeyPress(.return) {
-                guard selection.pinned, let day = selection.daysAgo(in: days), grid.count(daysAgo: day) > 0,
+                guard let day = selection.browseDay(in: days, grid: grid),
                       let showInBrowse else { return .ignored }
                 showInBrowse(day, days)
                 return .handled

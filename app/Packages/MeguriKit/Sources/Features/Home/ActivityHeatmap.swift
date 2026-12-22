@@ -159,7 +159,7 @@ struct ActivityHeatmapSection: View {
                                     .overlay(alignment: .topLeading) {
                                         ActivityGridSelectionMark(grid: grid, geometry: geometry, days: days, selection: selection)
                                     }
-                                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { selection.gridFrame = $0 }
+                                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { selection.updateGridFrame($0) }
                             }
                         }
                     summary(grid, weeks: geometry.weeks)
@@ -183,14 +183,11 @@ struct ActivityHeatmapSection: View {
                                     ?? summary(grid, weeks: geometry.weeks) : summary(grid, weeks: geometry.weeks))
                 .accessibilityAdjustableAction { direction in
                     guard let grid, let days else { return }
-                    let current = selection.daysAgo(in: days) ?? 0
-                    let next: Int
                     switch direction {
-                    case .decrement: next = min(grid.oldestDaysAgo, current + 1)
-                    case .increment: next = max(0, current - 1)
+                    case .decrement: selection.adjust(older: true, in: days, grid: grid)
+                    case .increment: selection.adjust(older: false, in: days, grid: grid)
                     @unknown default: return
                     }
-                    selection.select(next, in: days, pinned: true, adjusted: true)
                 }
                 .accessibilityActions {
                     if let days, let grid, let day = selection.daysAgo(in: days), selection.pinned,

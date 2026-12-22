@@ -229,24 +229,11 @@ struct StatsActivityBox: View {
         return min(max(day + step, first), last)
     }
 
-    /// Where the callout goes, never over the day (N25.4): beside it, on the side with room
-    /// (its right in the grid's first half, its left in the second, when both have room), level
-    /// with it, kept inside the grid's height; when neither side has room, under the day, or
-    /// over it when the room under it is too short. When neither fits inside the grid, it goes
-    /// under the day all the same, over the figures, rather than on the day.
+    /// N25.8: beside the day within the box's width, with the page's height for room.
     nonisolated static func calloutOrigin(day: CGRect, callout width: CGFloat, _ height: CGFloat, in grid: CGSize) -> CGPoint {
-        let gap = Spacing.xSmall
-        let left = day.minX - gap - width, right = day.maxX + gap
-        let fitsLeft = left >= 0, fitsRight = right + width <= grid.width
-        let preferLeft = day.midX > grid.width / 2
-        func clampedY(_ y: CGFloat) -> CGFloat { min(max(0, y), max(0, grid.height - height)) }
-        if fitsLeft && (preferLeft || !fitsRight) { return CGPoint(x: left, y: clampedY(day.minY - gap)) }
-        if fitsRight { return CGPoint(x: right, y: clampedY(day.minY - gap)) }
-        let x = min(max(0, day.midX - width / 2), max(0, grid.width - width))
-        let below = day.maxY + gap
-        let above = day.minY - gap - height
-        let y = below + height <= grid.height || above < 0 ? below : above
-        return CGPoint(x: x, y: y)
+        ActivityCalloutPlacement.origin(day: day, grid: CGRect(origin: .zero, size: grid),
+                                        callout: CGSize(width: width, height: height), container: grid,
+                                        preferred: .beside, margin: Spacing.xSmall)
     }
 
     private func clear() -> KeyPress.Result {
@@ -356,6 +343,7 @@ private struct StatsActivityGrid: View {
     /// The recent lines the size was measured with: until the new size arrives after Show All
     /// Years or Show Less, the overlays keep the geometry of what is drawn.
     @State private var measuredRecentWeeks: Int?
+    @State private var slide = ActivitySlideSelection()
 
     init(activity: StatsActivity, square: ActivityGrid.Square, recentWeeks: Int?, selection: Binding<StatsChartSelection>,
          showInBrowse: ((Int) -> Void)?, pinned: @escaping () -> Void) {
@@ -397,6 +385,7 @@ private struct StatsActivityGrid: View {
                 }
         }
         .environment(\.layoutDirection, .leftToRight)
+        .anchorPreference(key: StatsActivityCalloutPreference.self, value: .bounds) { callout(at: $0) }
     }
 
     /// The selected day (H1), from the stored absolute day.
@@ -448,32 +437,39 @@ private struct StatsActivityGrid: View {
                 if found != nil { pinned() }
             }
             .gesture(ActivitySlideGesture(changed: { point in
-                select(day(at: point), pinned: false)
+                if let day = slide.changed(day(at: point), current: selectedDay) {
+                    select(day, pinned: false)
+                }
             }, ended: { point in
-                select(day(at: point), pinned: true)
+                select(slide.finish(day(at: point), current: selectedDay), pinned: true)
+                pinned()
+            }, cancelled: {
+                select(slide.finish(current: selectedDay), pinned: true)
                 pinned()
             }))
             #endif
             .accessibilityHidden(true)
     }
 
-    /// The callout's Show in Browse: a pinned day with reviews, when the caller offers it (S8.4).
-    private func browseAction(count: Int, day: Int) -> (() -> Void)? {
-        guard count > 0, selection.pinned, let showInBrowse else { return nil }
-        return { showInBrowse(day) }
-    }
-
-    /// The selected day's outline and its callout beside it, never over it (N25.4), kept
-    /// inside the grid's height.
-    private func selectionMarks(_ day: Int) -> some View {
-        let geometry = geometry
+    /// The page draws the callout above all rows; the grid contributes its anchor and day.
+    private func callout(at bounds: Anchor<CGRect>) -> StatsActivityCalloutPreference.Selection? {
+        guard let day = selectedDay, day >= activity.span.firstDay, day <= 0, size.width > 0,
+              grid.visibleDays(geometry).contains(-day) else { return nil }
         let rect = grid.rect(daysAgo: -day, geometry: geometry, rightToLeft: rightToLeft)
         let count = activity.counts[day] ?? 0
         let split = activity.splits[day] ?? StatsActivityDay(reviews: count)
         let details = ActivityDayDetails(date: activity.days.civilDate(day), daysAgo: -day, total: count,
                                          new: split.new, learning: split.learning, locale: locale)
-        let height = size.height
-        let width = size.width
+        let action: (() -> Void)?
+        if count > 0, selection.pinned, let showInBrowse { action = { showInBrowse(day) } }
+        else { action = nil }
+        return StatsActivityCalloutPreference.Selection(bounds: bounds, day: rect, details: details,
+                                                        pinned: selection.pinned, showInBrowse: action)
+    }
+
+    /// The outline and scroll target stay on the grid, independently of the page's callout.
+    private func selectionMarks(_ day: Int) -> some View {
+        let rect = grid.rect(daysAgo: -day, geometry: geometry, rightToLeft: rightToLeft)
         return ZStack(alignment: .topLeading) {
             // Where the page scrolls to when a key moves the selection.
             Color.clear
@@ -488,18 +484,6 @@ private struct StatsActivityGrid: View {
                 .offset(x: rect.minX - 2, y: rect.minY - 2)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-            ActivityDayCallout(details: details, showInBrowse: browseAction(count: count, day: day),
-                               actionIdentifier: "stats.box.activity.showInBrowse")
-            // Its own text in the app's direction; the grid around it is laid out left to right.
-            .environment(\.layoutDirection, layoutDirection)
-            .fixedSize()
-            .alignmentGuide(.leading) { dimensions in
-                -StatsActivityBox.calloutOrigin(day: rect, callout: dimensions.width, dimensions.height, in: CGSize(width: width, height: height)).x
-            }
-            .alignmentGuide(.top) { dimensions in
-                -StatsActivityBox.calloutOrigin(day: rect, callout: dimensions.width, dimensions.height, in: CGSize(width: width, height: height)).y
-            }
-            .allowsHitTesting(selection.pinned)
         }
     }
 }

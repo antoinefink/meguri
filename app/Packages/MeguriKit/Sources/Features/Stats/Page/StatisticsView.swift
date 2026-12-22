@@ -258,6 +258,7 @@ private struct StatsPageScroll: View {
                 #endif
                 .scrollTargetLayout()
             }
+            .overlayPreferenceValue(StatsActivityCalloutPreference.self) { StatsActivityCalloutOverlay(selection: $0) }
             .modifier(StatsScrollPosition(navigation: navigation))
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport.height = $0 }
             .environment(\.statsScrolling, scrolling)

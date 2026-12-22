@@ -1,26 +1,48 @@
 import CoreGraphics
 
 public nonisolated enum ActivityCalloutPlacement {
-    public enum Side: Sendable { case above, below }
+    public enum Side: Sendable { case above, below, beside }
 
     /// Outside the grid when possible; a short container can overflow rather than cover the day.
     public static func origin(day: CGRect, grid: CGRect, callout: CGSize, container: CGSize,
                               preferred: Side, margin: CGFloat) -> CGPoint {
-        let top = max(0, grid.minY - margin)
-        let bottom = max(0, container.height - grid.maxY - margin)
-        let aboveFits = top >= callout.height
-        let belowFits = bottom >= callout.height
-        let below: Bool
-        if aboveFits && belowFits { below = preferred == .below }
-        else if aboveFits || belowFits { below = belowFits }
-        else { below = bottom == top ? preferred == .below : bottom > top }
-        let x = min(max(margin, day.midX - callout.width / 2), max(margin, container.width - margin - callout.width))
-        let y: CGFloat
-        if below {
-            y = max(day.maxY + margin, min(grid.maxY + margin, container.height - margin - callout.height))
-        } else {
-            y = min(day.minY - margin - callout.height, max(margin, grid.minY - margin - callout.height))
+        // A panel wider than the page starts at its edge; it must still avoid the day.
+        let insetX = min(margin, max(0, (container.width - callout.width) / 2))
+        let x = min(max(insetX, day.midX - callout.width / 2), max(insetX, container.width - insetX - callout.width))
+        let maxY = container.height - margin - callout.height
+        func beside() -> CGPoint? {
+            let left = day.minX - margin - callout.width, right = day.maxX + margin
+            let fitsLeft = left >= insetX, fitsRight = right + callout.width <= container.width - insetX
+            let y = min(max(margin, day.minY - margin), max(margin, maxY))
+            if fitsLeft && (day.midX > container.width / 2 || !fitsRight) { return CGPoint(x: left, y: y) }
+            if fitsRight { return CGPoint(x: right, y: y) }
+            return nil
         }
-        return CGPoint(x: x, y: y)
+        if preferred == .beside, let origin = beside() { return origin }
+
+        // Home prefers to clear the whole grid. A scrolled grid may extend past either
+        // edge of the page, so fall back to the room around the selected day itself.
+        let aboveGrid = grid.minY - margin - callout.height
+        let belowGrid = grid.maxY + margin
+        if preferred != .beside {
+            let aboveFits = aboveGrid >= margin && aboveGrid + callout.height <= day.minY - margin
+            let belowFits = belowGrid <= maxY && belowGrid >= day.maxY + margin
+            if belowFits && (preferred == .below || !aboveFits) { return CGPoint(x: x, y: belowGrid) }
+            if aboveFits { return CGPoint(x: x, y: aboveGrid) }
+        }
+        let aboveDay = day.minY - margin - callout.height
+        let belowDay = day.maxY + margin
+        let aboveFits = aboveDay >= margin, belowFits = belowDay <= maxY
+        if belowFits && (preferred != .above || !aboveFits) {
+            return CGPoint(x: x, y: preferred == .beside ? belowDay : max(belowDay, min(belowGrid, maxY)))
+        }
+        if aboveFits { return CGPoint(x: x, y: preferred == .beside ? aboveDay : min(aboveDay, max(margin, aboveGrid))) }
+        if let origin = beside() { return origin }
+
+        // No side can contain the whole panel. Overflow on the roomier vertical side,
+        // keeping a gap from the day even in a very short page.
+        let top = day.minY - margin, bottom = container.height - day.maxY - margin
+        let below = bottom == top ? preferred != .above : bottom > top
+        return CGPoint(x: x, y: below ? belowDay : aboveDay)
     }
 }

@@ -23,6 +23,32 @@ import Testing
         return reader.sets(for: .allDecks)
     }
 
+    @Test func formatOneIsIgnoredAndTheNextSaveUsesFormatTwo() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let kept = opened()
+        let set = Fixture.set([.activityDays])
+        kept.keep(set)
+        kept.persist(.allDecks)
+        await kept.waitForWrites()
+        let file = directory.appending(path: "all-last12Months.plist")
+        let data = try Data(contentsOf: file)
+        var plist = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        #expect(plist["format"] as? Int == 2)
+        plist["format"] = 1
+        let legacy = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
+        try legacy.write(to: file, options: [.atomic])
+        #expect(await reload().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+
+        let fresh = opened()
+        fresh.keep(set)
+        fresh.persist(.allDecks)
+        await fresh.waitForWrites()
+        let restored = await reload()
+        #expect(restored.count == 1)
+        #expect(restored.first?.value(.activityDays) == set.value(.activityDays))
+    }
+
     @Test func identicalPendingAndSavedSnapshotsDoNoMoreWork() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let kept = opened()

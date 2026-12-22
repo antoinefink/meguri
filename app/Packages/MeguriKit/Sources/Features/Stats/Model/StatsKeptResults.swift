@@ -291,7 +291,7 @@ public final class StatsKeptResults {
 /// memory-state value can be), read back only for the same collection and format.
 actor StatsKeptDisk {
     nonisolated private struct File: Codable {
-        static let format = 1
+        static let format = 2
         let format: Int
         let collection: String
         let sets: [StatsPartSet]

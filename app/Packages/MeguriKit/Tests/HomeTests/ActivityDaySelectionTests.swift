@@ -39,4 +39,46 @@ import Testing
         selection.update(grid: grid, geometry: geometry, days: days)
         #expect(selection.daysAgo(in: days) == 2 && selection.pinned)
     }
+
+    @Test(arguments: [false, true])
+    func theFirstAdjustmentSelectsTodayThenMovesAndStopsAtTheEnds(older: Bool) {
+        let selection = ActivityDaySelection()
+        let days = days(100)
+        let grid = ActivityGrid(counts: days.counts, weeks: 3, todayWeekday: 7, firstWeekday: 2)
+        selection.adjust(older: older, in: days, grid: grid)
+        #expect(selection.daysAgo(in: days) == 0)
+        #expect(selection.pinned && selection.adjusted)
+        selection.adjust(older: true, in: days, grid: grid)
+        #expect(selection.daysAgo(in: days) == 1)
+        selection.adjust(older: false, in: days, grid: grid)
+        selection.adjust(older: false, in: days, grid: grid)
+        #expect(selection.daysAgo(in: days) == 0)
+        for _ in 0...grid.oldestDaysAgo { selection.adjust(older: true, in: days, grid: grid) }
+        #expect(selection.daysAgo(in: days) == grid.oldestDaysAgo)
+    }
+
+    @Test func aHoverDoesNotStartAnAdjustmentButAPinDoes() {
+        let selection = ActivityDaySelection()
+        let days = days(100)
+        let grid = ActivityGrid(counts: days.counts, weeks: 3, todayWeekday: 7, firstWeekday: 2)
+        selection.select(4, in: days, pinned: false)
+        selection.adjust(older: true, in: days, grid: grid)
+        #expect(selection.daysAgo(in: days) == 0 && selection.adjusted && selection.pinned)
+        selection.select(4, in: days, pinned: true)
+        selection.adjust(older: true, in: days, grid: grid)
+        #expect(selection.daysAgo(in: days) == 5 && selection.adjusted && selection.pinned)
+    }
+
+    @Test func returnRequiresAPinnedDayWithReviews() {
+        let selection = ActivityDaySelection()
+        let days = days(100)
+        let grid = ActivityGrid(counts: [0, 3], weeks: 3, todayWeekday: 7, firstWeekday: 2)
+        #expect(selection.browseDay(in: days, grid: grid) == nil)
+        selection.select(1, in: days, pinned: false)
+        #expect(selection.browseDay(in: days, grid: grid) == nil)
+        selection.select(1, in: days, pinned: true)
+        #expect(selection.browseDay(in: days, grid: grid) == 1)
+        selection.select(0, in: days, pinned: true)
+        #expect(selection.browseDay(in: days, grid: grid) == nil)
+    }
 }

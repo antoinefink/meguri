@@ -6,10 +6,13 @@ import UIKit
 public struct ActivitySlideGesture: UIGestureRecognizerRepresentable {
     private let changed: (CGPoint) -> Void
     private let ended: (CGPoint) -> Void
+    private let cancelled: () -> Void
 
-    public init(changed: @escaping (CGPoint) -> Void, ended: @escaping (CGPoint) -> Void) {
+    public init(changed: @escaping (CGPoint) -> Void, ended: @escaping (CGPoint) -> Void,
+                cancelled: @escaping () -> Void) {
         self.changed = changed
         self.ended = ended
+        self.cancelled = cancelled
     }
 
     public func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
@@ -24,8 +27,14 @@ public struct ActivitySlideGesture: UIGestureRecognizerRepresentable {
     public func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
         let point = context.converter.localLocation
         switch recognizer.state {
-        case .began, .changed: changed(point)
+        case .began:
+            // Recognition waits for horizontal movement; include the day where the finger landed.
+            let translation = recognizer.translation(in: recognizer.view)
+            changed(CGPoint(x: point.x - translation.x, y: point.y - translation.y))
+            changed(point)
+        case .changed: changed(point)
         case .ended: ended(point)
+        case .cancelled, .failed: cancelled()
         default: break
         }
     }
