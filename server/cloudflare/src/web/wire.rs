@@ -15,6 +15,12 @@ pub(crate) struct Request {
     pub headers: BTreeMap<String, String>,
 }
 impl Request {
+    pub(crate) fn client(&self) -> &str {
+        self.headers
+            .get("meguri-client")
+            .map(String::as_str)
+            .unwrap_or("unknown")
+    }
     pub(crate) fn new(
         method: String,
         path: String,

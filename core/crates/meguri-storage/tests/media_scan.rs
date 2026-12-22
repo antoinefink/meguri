@@ -617,3 +617,21 @@ fn media_add_during_a_scan_is_not_mistaken_for_a_deleted_file() {
     assert!(entry.live && entry.dirty);
     assert_eq!(fs::read(store.media_dir().join("during.png")).unwrap(), b"during");
 }
+
+#[test]
+fn explicit_marker_hit_persists_a_new_check_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = MediaStore::open(
+        &dir.path().join("collection.anki2"),
+        Arc::new(common::clock()),
+        common::media_random(),
+    ).unwrap();
+    fs::write(store.media_dir().join("sentinel.png"), b"sentinel").unwrap();
+    let listed = store.check_changes_report().unwrap();
+    assert!(listed.listed && listed.completed);
+    assert_eq!(listed.seen, 1);
+    let marker_hit = store.check_changes_report().unwrap();
+    assert!(!marker_hit.listed && marker_hit.completed);
+    assert_ne!(listed, marker_hit);
+    assert_eq!(store.last_check_report().unwrap(), Some(marker_hit));
+}

@@ -3,7 +3,11 @@ use meguri_model::note::Note;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, fs, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    sync::{Arc, atomic::Ordering},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -38,7 +42,14 @@ pub struct StagedOp {
     id: i64,
     finished: bool,
     _live: Arc<()>,
+    // Only this non-Clone handle inserts these rows (in autocommit). Its id is
+    // AUTOINCREMENT; publish/rollback consume it, and recovery excludes _live.
+    // No outer transaction can roll back an INSERT behind this private map.
+    // External SQL edits/reopening are detected separately and reload the rows.
+    own_files: StagedNames,
+    journal_revision: (u64, i64),
 }
+pub(super) type StagedNames = BTreeMap<String, Vec<(i64, String, String)>>;
 enum Source<'a> {
     Bytes(&'a [u8]),
     File(&'a std::path::Path),
@@ -112,7 +123,7 @@ impl StagedOp {
         self.add_source(desired, &Source::File(file), sha1)
     }
     fn add_source(&mut self, desired: &str, source: &Source<'_>, hash: &str) -> Result<(String, bool)> {
-        self.store.check_changes()?;
+        self.store.check_changes_per_file(&mut || Ok(()))?;
         for attempt in 0..3 {
             match self.add_checked(desired, source, hash, attempt == 2) {
                 Err(MediaError::NameTaken) if attempt < 2 => self.store.register_full(|_, _| true)?,
@@ -124,8 +135,20 @@ impl StagedOp {
     fn add_checked(&mut self, desired: &str, source: &Source<'_>, hash: &str, force_hash: bool) -> Result<(String, bool)> {
         let mut db = self.store.db()?;
         require_manifest(&db, self.id)?;
+        let revision = self.store.staging_revision(&db)?;
+        if revision != self.journal_revision {
+            let mut names = StagedNames::new();
+            let mut q = db.prepare_cached("SELECT rowid,name,sha1 FROM staged_files WHERE op_id=?1 ORDER BY name")?;
+            for row in q.query_map([self.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))? {
+                let (rowid, name, hash) = row?;
+                self.store.inner.staged_rows_read.fetch_add(1, Ordering::Relaxed);
+                names.entry(case_key(&name)).or_default().push((rowid, name, hash));
+            }
+            self.own_files = names;
+            self.journal_revision = revision;
+        }
         let hash = hash.to_owned();
-        let (mut name, write) = self.store.choose(&mut db, desired, &hash)?;
+        let (mut name, write) = self.store.choose_with_staged(&mut db, desired, &hash, Some((self.id, &self.own_files)))?;
         if !write {
             let own: bool = db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM staged_files WHERE op_id=?1 AND name=?2)",
@@ -154,7 +177,7 @@ impl StagedOp {
             }
         }
         if name == hash_name {
-            let variants = self.store.candidates(&mut db, &name)?;
+            let variants = self.store.candidates_with_staged(&mut db, &name, Some((self.id, &self.own_files)))?;
             for (candidate, candidate_hash) in variants {
                 if candidate_hash == hash && folder::regular(&self.store.media_dir().join(&candidate))?.is_some() {
                     return Ok((candidate, false));
@@ -205,6 +228,8 @@ impl StagedOp {
                 replace_existing
             ],
         )?;
+        self.own_files.entry(case_key(&name)).or_default()
+            .push((db.last_insert_rowid(), name.clone(), hash));
         Ok((name, true))
     }
     pub fn names(&self) -> Result<Vec<String>> {
@@ -250,9 +275,16 @@ impl Drop for StagedOp {
     }
 }
 impl MediaStore {
+    fn staging_revision(&self, db: &Connection) -> Result<(u64, i64)> {
+        // data_version observes other connections, not our own autocommit writes.
+        // Its values are connection-local, so pair it with the reopen generation.
+        let version = db.prepare_cached("PRAGMA data_version")?.query_row([], |r| r.get(0))?;
+        Ok((self.inner.journal_generation.load(Ordering::Relaxed), version))
+    }
     pub fn begin_staging(&self) -> Result<StagedOp> {
         self.check_changes()?;
         let db = self.db()?;
+        let journal_revision = self.staging_revision(&db)?;
         db.execute("INSERT INTO staged_ops DEFAULT VALUES", [])?;
         let id = db.last_insert_rowid();
         let live = Arc::new(());
@@ -268,6 +300,8 @@ impl MediaStore {
             id,
             finished: false,
             _live: live,
+            own_files: BTreeMap::new(),
+            journal_revision,
         })
     }
     fn abort_stage(&self, id: i64) -> Result<()> {

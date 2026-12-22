@@ -51,7 +51,7 @@ impl Service {
         name: &str,
         password: String,
     ) -> Result<(Identity, String, i64)> {
-        let (identity, token, expiry) = self.login(ip, name, password, "session").await?;
+        let (identity, token, expiry) = self.login(Some(ip), name, password, "session").await?;
         Ok((identity, token, expiry.expect("browser session expiry")))
     }
     /// Separate from browser cookies; U5 maps generic auth failure to native 403.
@@ -61,17 +61,27 @@ impl Service {
         name: &str,
         password: String,
     ) -> Result<(Identity, String)> {
-        let (identity, token, _) = self.login(ip, name, password, "hostkey").await?;
+        let (identity, token, _) = self.login(Some(ip), name, password, "hostkey").await?;
+        Ok((identity, token))
+    }
+    /// HTTP hostKey has already charged the client before collecting its body.
+    pub(crate) async fn native_login_after_client(
+        &self, name: &str, password: String,
+    ) -> Result<(Identity, String)> {
+        let (identity, token, _) = self.login(None, name, password, "hostkey").await?;
         Ok((identity, token))
     }
     async fn login(
         &self,
-        ip: IpAddr,
+        ip: Option<IpAddr>,
         name: &str,
         password: String,
         kind: &'static str,
     ) -> Result<(Identity, String, Option<i64>)> {
-        let name = self.name_attempt(ip, name).map_err(|e| {
+        let name = match ip {
+            Some(ip) => self.name_attempt(ip, name),
+            None => self.login_name_attempt(None, name),
+        }.map_err(|e| {
             if e.code == "validation_failed" {
                 Error::new("authentication_failed")
             } else {
@@ -192,14 +202,11 @@ impl Service {
     }
     pub async fn change_password(
         &self,
-        ip: IpAddr,
+        _ip: IpAddr,
         authority: BrowserAuthority,
         current: String,
         new: String,
     ) -> Result<()> {
-        self.attempts
-            .username(ip, &authority.account.identity.username)?;
-        crypto::new_password(&new).map_err(|_| Error::field("new_password"))?;
         let original = self
             .metadata
             .run({
@@ -210,6 +217,8 @@ impl Service {
                 }
             })
             .await?;
+        self.attempts.account(&original.identity.id)?;
+        crypto::new_password(&new).map_err(|_| Error::field("new_password"))?;
         let phc = original.phc.clone();
         let replacement = self
             .hashes

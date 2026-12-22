@@ -14,6 +14,8 @@ sees the proxy connection; Docker may translate a host proxy's peer address.
 Do not trust a subnet or user-supplied forwarded headers. Keep backend port 8080
 private. TLS/proxy installation is outside this workflow. Secure cookies and
 exact origin/peer checks remain enabled.
+The TLS proxy should buffer request bodies for small and unauthenticated routes
+(for nginx, keep the default `proxy_request_buffering on`).
 
 ```sh
 # Build the pinned server/Dockerfile from an MG-generated narrow context.

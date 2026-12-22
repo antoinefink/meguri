@@ -140,6 +140,10 @@ test('host publication failure cannot leak a dirty generation into the next rout
   assert.equal((await claim(s)).status,201);const a=new Client(s);assert.equal((await a.login()).status,200);
   assert.equal((await a.call('/sync/upload',await fixture())).status,200);
   const control=await s.control();await control.failPublicationOnce();
+  // Admission fails before the body is read. A large body would still be in
+  // flight then, and its connection can drop before the 503 is seen.
+  assert.equal((await a.call('/sync/meta','{"v":11,"cv":"synthetic"}')).status,503);
+  await control.failPublicationAfterBody();
   assert.equal((await a.call('/sync/upload',await fixture('large'))).status,503);
   assert.equal((await a.call('/msync/uploadChanges',uploadZip([['after.txt','after failure']]))).status,200);
   const received=await a.call('/sync/download');assert.equal(received.status,200);
@@ -306,4 +310,63 @@ test('failed native finish rolls back its pre-finish recovery snapshot',async t=
     assert.equal(db.prepare('SELECT count(*) AS n FROM stages').get().n,0);
   });
   assert.equal((await a.call('/sync/meta','{"v":11,"cv":"synthetic"}')).status,200);
+});
+
+
+test('exhausted anonymous budgets preserve signed-in grant listing, revocation and password change',async t=>{
+  const {s,dir}=await isolated(t,{mcp:true,harness:true});assert.equal((await claim(s)).status,201);
+  const a=new Client(s);assert.equal((await a.login()).status,200);
+  const me=await s.fetch('/api/me',{headers:{cookie:a.cookie}}),id=(await me.json()).data.id;
+  const now=Date.now();
+  await metadata(s,dir,db=>{
+    db.prepare('DELETE FROM web_attempts').run();
+    for(let n=0;n<200;n++) db.prepare("INSERT INTO web_attempts(bucket,at) VALUES('installation',?)").run(now);
+    // The installation ceiling also covers a platform-provided loopback client.
+    const unknown=createHash('sha256').update('unknown').digest('base64url');
+    for(let n=0;n<20;n++) db.prepare('INSERT INTO web_attempts(bucket,at) VALUES(?,?)').run(`client:${unknown}`,now);
+    for(const family of ['cf-oauth-preview','cf-oauth-token','cf-oauth-begin']) {
+      db.prepare('INSERT INTO buckets VALUES(?,?,600) ON CONFLICT(name) DO UPDATE SET window=excluded.window,count=excluded.count').run(`${family}:installation`,Math.floor(now/60000));
+    }
+    // Anonymous request allowances and the username pool are full as well. The
+    // later window keeps these counts through a minute boundary.
+    for(const family of ['service','native']) {
+      db.prepare('INSERT INTO buckets VALUES(?,?,3000) ON CONFLICT(name) DO UPDATE SET window=excluded.window,count=excluded.count').run(family,Math.floor(now/60000)+5);
+    }
+    db.prepare("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000) INSERT INTO web_attempts(bucket,at) SELECT 'identity:'||i,? FROM n").run(now);
+    db.prepare('INSERT INTO cf_oauth_grants VALUES(?,?,1,1,?,?,0,?,?,0)').run('synthetic-grant',id,'https://chatgpt.com/oauth/client.json',`${s.origin}/mcp`,now,now+600000);
+  });
+  const list=await s.fetch('/api/me/mcp-grants',{headers:{cookie:a.cookie}});assert.equal(list.status,200);
+  assert.ok((await list.json()).data.grants.some(g=>g.id==='synthetic-grant'));
+  const revoked=await a.browser('/api/me/mcp-grants/synthetic-grant/revoke',{});assert.equal(revoked.status,200);
+  await metadata(s,dir,db=>assert.equal(db.prepare("SELECT revoked FROM cf_oauth_grants WHERE id='synthetic-grant'").get().revoked,1));
+  assert.equal((await a.call('/sync/meta','{"v":11,"cv":"synthetic"}')).status,200);
+  const stranger=new Client(s,randomBytes(32).toString('base64url'));
+  assert.equal((await stranger.call('/sync/meta','{"v":11,"cv":"synthetic"}')).status,429);
+  // Refusals for a full request allowance leave the attempt budgets untouched.
+  await metadata(s,dir,db=>db.prepare("DELETE FROM web_attempts WHERE bucket NOT LIKE 'identity:%'").run());
+  assert.equal((await stranger.call('/sync/hostKey','{"u":"synthetic","p":"wrong"}')).status,429);
+  const refused=await s.fetch('/api/password',{method:'POST',headers:{origin:s.origin,'content-type':'application/json'},body:'{}'});
+  assert.equal(refused.status,429);
+  await metadata(s,dir,db=>{
+    assert.equal(db.prepare("SELECT count(*) AS n FROM web_attempts WHERE bucket NOT LIKE 'identity:%'").get().n,0);
+    for(let n=0;n<200;n++) db.prepare("INSERT INTO web_attempts(bucket,at) VALUES('installation',?)").run(Date.now());
+  });
+  assert.equal((await a.rotate('Replacement synthetic password')).status,200);
+  const anonymous=await s.fetch('/api/password',{method:'POST',headers:{origin:s.origin,'content-type':'application/json'},body:'{}'});
+  assert.equal(anonymous.status,429);
+  await metadata(s,dir,db=>assert.equal(db.prepare("SELECT count(*) AS n FROM web_attempts WHERE bucket='installation'").get().n,200));
+});
+
+test('native small routes reject oversized wire and decoded bodies before protocol execution',async t=>{
+  const {s}=await isolated(t);assert.equal((await claim(s)).status,201);
+  const a=new Client(s);assert.equal((await a.login()).status,200);
+  assert.equal((await a.call('/sync/upload',await fixture())).status,200);
+  for(const name of ['hostKey','meta','download','start','chunk','sanityCheck2','finish','abort']) {
+    const path='/sync/'+name;
+    assert.equal((await a.raw(path,new Uint8Array(16385),{},false)).status,413,path);
+    if(['chunk','sanityCheck2','finish','abort'].includes(name)) {
+      assert.equal((await a.call('/sync/start','{"minUsn":0,"lnewer":true,"graves":null}')).status,200);
+    }
+    assert.equal((await a.raw(path,' '.repeat(16385))).status,413,path);
+  }
 });

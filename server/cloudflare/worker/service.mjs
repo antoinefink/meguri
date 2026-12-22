@@ -43,6 +43,37 @@ function ingress(request) {
   }
   return true;
 }
+// CF-Connecting-IP is supplied by Cloudflare. Do not use URL parsing here:
+// it accepts non-canonical IPv4 spellings, ports and other non-address input.
+export function effectiveClient(value) {
+  const ipv4 = text => {
+    if (!/^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}$/.test(text)) return null;
+    const parts = text.split('.').map(Number);
+    return parts.every(n => n <= 255) ? parts : null;
+  };
+  if (typeof value !== 'string' || value.length > 45) return 'unknown';
+  const v4 = ipv4(value);
+  if (v4) return v4.join('.');
+  if (!value.includes(':') || !/^[0-9a-fA-F:.]+$/.test(value)) return 'unknown';
+  let text = value.toLowerCase();
+  if (text.includes('.')) {
+    const at = text.lastIndexOf(':'), tail = ipv4(text.slice(at + 1));
+    if (!tail) return 'unknown';
+    text = text.slice(0,at + 1) + ((tail[0] << 8) | tail[1]).toString(16) + ':' + ((tail[2] << 8) | tail[3]).toString(16);
+  }
+  const halves = text.split('::');
+  if (halves.length > 2) return 'unknown';
+  const side = part => part === '' ? [] : part.split(':');
+  const left = side(halves[0]), right = halves.length === 2 ? side(halves[1]) : [];
+  if (![...left,...right].every(p => /^[0-9a-f]{1,4}$/.test(p))) return 'unknown';
+  const used = left.length + right.length;
+  if (halves.length === 1 ? used !== 8 : used >= 8) return 'unknown';
+  const words = [...left,...Array(8-used).fill('0'),...right].map(p => parseInt(p,16));
+  if (words.slice(0,5).every(n => n === 0) && words[5] === 0xffff) {
+    return [words[6] >> 8,words[6] & 255,words[7] >> 8,words[7] & 255].join('.');
+  }
+  return words.slice(0,4).map(n => n.toString(16).padStart(4,'0')).join(':') + '::/64';
+}
 export async function edgeFetch(request, env) {
   const url = new URL(request.url), json = service(url.pathname);
   // Binding-version and internal host fields are never accepted from HTTP.
@@ -67,6 +98,7 @@ export async function edgeFetch(request, env) {
   // Forwarded host/proto/IP never select authority or the installation origin.
   for (const k of [...headers.keys()]) if (k === 'forwarded' || k.startsWith('x-forwarded-')) headers.delete(k);
   headers.set('meguri-binding-version', VERSION);
+  headers.set('meguri-client', effectiveClient(request.headers.get('cf-connecting-ip')));
   try { return secured(await env.MEGURI.getByName('installation').fetch(new Request(request,{headers,redirect:'manual'}))); }
   catch { return failure(503,'storage_unavailable',json); }
 }
@@ -200,7 +232,7 @@ function allowed(path) {
 function descriptor(request) {
   const url = new URL(request.url), headers = {};
   for (const key of ['origin','cookie','content-type','authorization','x-meguri-expected-account',
-    'sec-fetch-site','sec-fetch-mode','sec-fetch-dest','mcp-protocol-version','mcp-method','mcp-name']) {
+    'sec-fetch-site','sec-fetch-mode','sec-fetch-dest','mcp-protocol-version','mcp-method','mcp-name','meguri-client']) {
     const value=request.headers.get(key);if(value!==null)headers[key]=value;
   }
   return JSON.stringify({method:request.method,path:url.pathname,query:url.search.slice(1),origin:url.origin,headers});
@@ -214,7 +246,7 @@ export function integrate(Base, wasm) {
   return class extends Base {
     constructor(ctx, env) {
       super(ctx,env);
-      this.serviceInflight=0; this.exports=0; this.uploads=0; this.passwords=0;
+      this.serviceInflight=0; this.anonymousServiceInflight=0; this.exports=0; this.uploads=0; this.passwords=0;
       this.maintenanceAt=null; this.deletionPending=false;
     }
     runtime() {
@@ -287,7 +319,8 @@ export function integrate(Base, wasm) {
       if (upload && this.uploads>=4 || download && this.exports>=2) return failure(429,'rate_limited');
       const password=['/api/setup','/api/login','/api/password','/api/invitations/claim','/api/resets/claim'].includes(path) && request.method==='POST';
       this.serviceInflight++; if (upload) this.uploads++;
-      let stage,reserved=false;
+      let stage,reserved=false,anonymous=false;
+      const bodyMs=path==='/api/mcp/media-upload'?Infinity:10000;
       const bodyState={};
       try {
         const raw=descriptor(request);
@@ -297,12 +330,18 @@ export function integrate(Base, wasm) {
           if (this.closed()) return failure(503,'admission_closed');
           this.store.sweep(Date.now());
           const result=this.run(16,[raw]);
-          if (result.kind===2 && result.status===200) stage=result.file;
+          if (result.kind===2 && result.status===200) {
+            stage=result.file;
+            if (!result.owner) {
+              if ((this.anonymousServiceInflight??0)>=6) return failure(429,'rate_limited');
+              this.anonymousServiceInflight=(this.anonymousServiceInflight??0)+1; anonymous=true;
+            }
+          }
           await this.schedule(); return result;
         });
         if (admitted instanceof Response) return admitted;
         if (!stage) return this.serviceResponse(admitted);
-        const read=await this.readBody(request,stage,limit(path),()=>this.run(17,[raw,stage]),bodyState);
+        const read=await this.readBody(request,stage,limit(path),()=>this.run(17,[raw,stage]),bodyState,false,Date.now()+bodyMs);
         if (read) return failure(read,read===413?'request_too_large':'invalid_request');
         return await this.exclusive(async()=>{
           await this.refresh();
@@ -353,6 +392,7 @@ export function integrate(Base, wasm) {
             this.store.sweep(Date.now()); await this.schedule();
           } catch {if(this.worker?.poisoned)this.discardRuntime();}
         });
+        if (anonymous) this.anonymousServiceInflight--;
         if (reserved) this.exports--;
         if (upload) this.uploads--; this.serviceInflight--;
       }
