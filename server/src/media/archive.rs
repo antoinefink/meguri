@@ -6,7 +6,7 @@ use super::{blobs::{self, Content, Temporary, invalid}, name};
 use crate::{DataRoot, Error, Result, limits::TempBudget};
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
-use std::{collections::{BTreeMap,BTreeSet}, fs::File, io::{Read,Write}, os::unix::fs::FileExt};
+use std::{collections::{BTreeMap,BTreeSet}, fs::File, io::{Read,Write}, os::unix::fs::FileExt, sync::Arc};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 const META:u64=50*1024;
 const ENTRY:u64=104_857_600;
@@ -135,7 +135,9 @@ fn stage(reader:&mut dyn Read, declared:u64, maximum:u64, remaining:u64, mut fil
 /// Bind once before streaming. A reset can unlink this directory, but no later
 /// member of this upload can resolve or write into the recreated account store.
 pub(crate) fn receive_in(reader:Box<dyn Read+Send>,limit:u64,media_directory:File,budget:TempBudget)->Result<Vec<(String,Option<Content>)>> {
-    let mut spool=Temporary::create_in(media_directory.try_clone()?,budget.clone())?;
+    let media_directory=Arc::new(media_directory);
+    // Scratch removal needs no durability; only the final blob names do.
+    let mut spool=Temporary::create_attachment(media_directory.clone(),budget.clone())?;
     crate::protocol::framing::decode(reader,&mut spool,limit)?;
     spool.rewind()?;
     let length=spool.file.metadata()?.len();
@@ -195,7 +197,7 @@ pub(crate) fn receive_in(reader:Box<dyn Read+Send>,limit:u64,media_directory:Fil
             return Err(invalid());
         }
         // The local header has been bounded and compared before any decoding.
-        let file=if key=="_meta" {None} else {Some(Temporary::create_in(media_directory.try_clone()?,budget.clone())?)};
+        let file=if key=="_meta" {None} else {Some(Temporary::create_attachment(media_directory.clone(),budget.clone())?)};
         let mut compressed=entry.reader();
         let (member,metadata)=if method==rawzip::CompressionMethod::STORE {
             stage(&mut entry.verifying_reader(&mut compressed),declared,maximum,limit-expanded,file)?
@@ -245,14 +247,37 @@ pub(crate) fn receive_in(reader:Box<dyn Read+Send>,limit:u64,media_directory:Fil
     }
     if members.len()!=used.len()+1 {return Err(invalid());}
     // No blob is published before every byte, CRC, name and mapping validates.
+    let expected=crate::storage::owned::identity(&media_directory)?;
+    for member in members.values() {
+        if let Some(file)=member.file.as_ref() {
+            if file.directory_identity()?!=expected {return Err(blobs::integrity());}
+        }
+    }
+    let mut synced=BTreeMap::new();
+    if !used.is_empty() {
+        crate::accounts::phase("media_before_blob_durability")?;
+        // Finish every file before starting any rename. On an interrupted
+        // batch, disarmed renamed blobs remain unindexed for startup cleanup.
+        for (key,member) in members.iter_mut() {
+            if let Some(file)=member.file.take() {
+                synced.insert(key.clone(),file.into_synced()?);
+                crate::accounts::phase("media_upload_file_synced")?;
+            }
+        }
+    }
     let mut result=Vec::with_capacity(changes.len());
     for (real,key) in changes {
         let content=if let Some(key)=key {
             let member=members.remove(&key).ok_or_else(invalid)?;
-            let blob=member.file.ok_or_else(invalid)?.publish()?;
+            let blob=synced.remove(&key).ok_or_else(invalid)?.rename()?;
             Some(Content {blob,size:member.size,sha1:member.sha1,sha256:member.sha256})
         } else {None};
         result.push((real,content));
+    }
+    if !used.is_empty() {
+        crate::accounts::phase("media_before_upload_directory_sync")?;
+        crate::storage::owned::sync_directory(&media_directory)?;
+        crate::accounts::phase("media_after_upload_directory_sync")?;
     }
     crate::accounts::phase("media_after_blob_durability")?;
     Ok(result)
@@ -287,4 +312,58 @@ pub(crate) fn download(root:&DataRoot,id:&str,budget:TempBudget,requested:Vec<(S
     }
     output.rewind()?;
     Ok(output)
+}
+
+#[cfg(all(test,feature="test-hooks"))]
+mod tests {
+    use super::*;
+    use std::{io::Cursor, num::NonZeroU64, sync::Mutex};
+
+    #[test]
+    fn upload_batch_syncs_all_files_then_renames_then_syncs_directory_once() {
+        for additions in [true,false] {
+            let temp=tempfile::tempdir().unwrap();
+            let mut archive=ZipWriter::new(Cursor::new(Vec::new()));
+            let options=SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            let mut changes=Vec::new();
+            for n in 0..25 {
+                let key=n.to_string();
+                if additions {
+                    archive.start_file(&key,options).unwrap();
+                    archive.write_all(format!("member {n}").as_bytes()).unwrap();
+                }
+                changes.push((format!("file-{n}"),additions.then_some(key)));
+            }
+            archive.start_file("_meta",options).unwrap();
+            archive.write_all(&serde_json::to_vec(&changes).unwrap()).unwrap();
+            let bytes=archive.finish().unwrap().into_inner();
+            let bytes=zstd::stream::encode_all(bytes.as_slice(),0).unwrap();
+            let events=Arc::new(Mutex::new(Vec::new()));
+            let recorded=events.clone();
+            let budget=TempBudget::new(NonZeroU64::new(1024*1024).unwrap());
+            let result=crate::test_hooks::observe_storage(move |name| {
+                recorded.lock().unwrap().push(name.to_owned());
+            },||receive_in(Box::new(Cursor::new(bytes)),1024*1024,File::open(temp.path()).unwrap(),budget.clone())).unwrap();
+            assert_eq!(result.len(),25);
+            let events=events.lock().unwrap();
+            let count=|name:&str|events.iter().filter(|event|event.as_str()==name).count();
+            assert_eq!(count("media_upload_file_synced"),if additions {25} else {0});
+            assert_eq!(count("owned_after_publish_rename"),if additions {25} else {0});
+            assert_eq!(count("media_after_upload_directory_sync"),usize::from(additions));
+            assert_eq!(count("owned_after_directory_sync"),usize::from(additions));
+            if additions {
+                let last_sync=events.iter().rposition(|e|e=="media_upload_file_synced").unwrap();
+                let first_rename=events.iter().position(|e|e=="owned_after_publish_rename").unwrap();
+                let last_rename=events.iter().rposition(|e|e=="owned_after_publish_rename").unwrap();
+                let directory_sync=events.iter().position(|e|e=="media_after_upload_directory_sync").unwrap();
+                let durable=events.iter().position(|e|e=="media_after_blob_durability").unwrap();
+                assert!(last_sync<first_rename && last_rename<directory_sync && directory_sync<durable);
+                for (n,(_,content)) in result.iter().enumerate() {
+                    assert_eq!(std::fs::read(temp.path().join(&content.as_ref().unwrap().blob)).unwrap(),format!("member {n}").as_bytes());
+                }
+            }
+            assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(),if additions {25} else {0});
+            assert_eq!(budget.used(),0);
+        }
+    }
 }
