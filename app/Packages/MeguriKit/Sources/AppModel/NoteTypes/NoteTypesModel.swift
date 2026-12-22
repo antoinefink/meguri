@@ -284,7 +284,8 @@ public final class NoteTypesModel {
     /// Each returns false when the text was refused (V5), and Save stops.
     public var pendingEdits: [String: @MainActor () async -> Bool] = [:]
     /// A Save is between its first commit and its end: a second one waits.
-    @ObservationIgnored private var saveRunning = false
+    /// Observed: the list's menus are enabled again when it ends.
+    private var saveRunning = false
     /// The newest read per note type after a change to it.
     @ObservationIgnored private var followTokens: [Int64: UInt64] = [:]
     @ObservationIgnored private var followTasks: [Int64: Task<Void, Never>] = [:]

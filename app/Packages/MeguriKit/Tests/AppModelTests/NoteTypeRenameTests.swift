@@ -134,6 +134,21 @@ import Testing
         #expect(!model.changedElsewhere.contains(7) && model.failure == nil)
     }
 
+    /// A menu drawn while the rename is saved draws again once it can be used.
+    @Test func theMenuLearnsThatTheRenameEnded() async {
+        let (model, backend) = await open()
+        backend.readWait = .milliseconds(50)
+        model.startRenamingType(7)
+        model.renameType(7, to: "Words")
+        await confirmation { told in
+            let enabled = withObservationTracking { model.canRename(7) } onChange: { told() }
+            #expect(!enabled)
+            // The list and everything else it reads is still: only the end of the save can tell it.
+            await model.settle()
+        }
+        #expect(model.canRename(7) && model.canDelete(7))
+    }
+
     @Test func deleteSavesTheTypedNameFirst() async {
         let (model, backend) = await open()
         model.startRenamingType(7)
