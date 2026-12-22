@@ -124,6 +124,7 @@ final class NoteTypeRenameUITests: XCTestCase {
     /// The sample collection refuses every rename: the reason shows once the name's alert has closed.
     func testARefusedRenameSaysSo() throws {
         continueAfterFailure = false
+        guard try BuildUnderTest.current().hasHooks else { throw XCTSkip("Requires public view fixtures") }
         let app = XCUIApplication()
         app.launchArguments = MeguriLaunch(locale: "en_US", route: "notetypes/list/typical").arguments
         addTeardownBlock { @MainActor in app.terminate() }

@@ -53,11 +53,30 @@ cause was fixed and covered by a package test.
 - Package tests: 21 in the note type views and 102 in the note type models passed.
 - Mac VM: `ui-test/20261222T145634Z-34633`, 8 passed, before the third round's
   fixes.
-- iPhone and iPad: a refused rename passed on both
-  (`ui-test/20261222T152014Z-96343` is the iPhone run). The other test renamed
-  the note type, then failed because it did not wait for its second alert. The
-  test now waits; its rerun follows in the next pull request.
+- The first iPhone and iPad runs found that Rename and Delete stayed dimmed on
+  a row after its first rename. Fixed, with a package test.
+- Merged code: iPhone `ui-test/20261222T154314Z-53674` and iPad
+  `ui-test/20261222T155035Z-66571`, 2 passed each; Mac
+  `ui-test/20261222T155223Z-75768`, 5 passed.
 - `static-checks/20261222T145619Z-32048` passed.
 - A microphone question from the iOS Simulator's helper covers part of the VM
   screen in that run's captures. It is not Meguri's and blocked no test there.
   It was left in place.
+
+## Follow-up
+
+CodeRabbit's six findings on pull request 389 are fixed:
+
+- the renamed row stays listed under a filter its new name does not match;
+- the row shows the stored name even when the list cannot be read again;
+- a refused rename puts the old name back in the same case;
+- Save reads the renamed version again when that read failed;
+- a draft edited back to its base keeps its undo steps;
+- the refused rename's UI test is skipped in a build without fixtures.
+
+Antigravity then found three defects in that change, fixed before the pull
+request: a list read could take a waiting name off its row, Save could miss
+text typed while it read the renamed version, and a rename whose answer was
+lost left an old name behind.
+
+Package tests: 108 in the note type models and 21 in the note type views passed.

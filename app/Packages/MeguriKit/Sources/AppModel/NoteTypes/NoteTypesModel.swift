@@ -88,7 +88,9 @@ public final class NoteTypesModel {
     public private(set) var phase: Phase = .idle
     public private(set) var items: [Item] = []
     /// W2's filter: a simple case-folded substring of the name.
-    public var filter = ""
+    public var filter = "" { didSet { if filter != oldValue { keptInFilter = [] } } }
+    /// Note types renamed under the filter stay listed until it changes (W12).
+    private var keptInFilter: Set<Int64> = []
     public var selection: Int64? {
         didSet { if selection != oldValue { selectionChanged(); preview.subjectChanged() } }
     }
@@ -289,6 +291,10 @@ public final class NoteTypesModel {
     /// The newest read per note type after a change to it.
     @ObservationIgnored private var followTokens: [Int64: UInt64] = [:]
     @ObservationIgnored private var followTasks: [Int64: Task<Void, Never>] = [:]
+    /// Renamed note types whose renamed version could not be read yet: Save reads it first.
+    @ObservationIgnored private var renameUnread: Set<Int64> = []
+    /// Rows that show a name still being saved, with the name stored so far.
+    @ObservationIgnored private var namesInFlight: [Int64: (shown: String, stored: String)] = [:]
     /// Commits a view started (a rename still being checked after focus
     /// left), awaited by Save whatever field has the focus now.
     @ObservationIgnored private var inflightCommits: [TrackedCommitKey: Task<Bool, Never>] = [:]
@@ -312,7 +318,7 @@ public final class NoteTypesModel {
     public var filteredItems: [Item] {
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return items }
-        return items.filter { $0.name.range(of: query, options: [.caseInsensitive]) != nil }
+        return items.filter { keptInFilter.contains($0.id) || $0.name.range(of: query, options: [.caseInsensitive]) != nil }
     }
 
     /// Reads the list once, when the section first shows; later changes
@@ -334,7 +340,8 @@ public final class NoteTypesModel {
                 let names = try await backend.list()
                 guard token == listToken else { return }
                 let notes = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0.notes) })
-                items = names.map { Item(id: $0.id, name: $0.name, notes: notes[$0.id] ?? nil) }
+                for name in names { namesInFlight[name.id]?.stored = name.name }
+                items = names.map { Item(id: $0.id, name: namesInFlight[$0.id]?.shown ?? $0.name, notes: notes[$0.id] ?? nil) }
                 phase = .ready
                 if selection.map({ id in !items.contains { $0.id == id } }) ?? true { selection = items.first?.id }
                 refreshCounts()
@@ -1031,6 +1038,11 @@ public final class NoteTypesModel {
         saveRunning = true
         saveTask = Task {
             defer { saveRunning = false; saveEnded &+= 1 }
+            if renameUnread.contains(id) {
+                await readAgain(id)
+                guard self.epoch == epoch else { return }
+                guard !renameUnread.contains(id) else { failure = .notSaved; return }
+            }
             // Typed text that is not committed yet goes into the draft first; a refused name stops Save.
             committingForSave = true
             var accepted = true
@@ -1297,7 +1309,7 @@ public final class NoteTypesModel {
                 // A save, or a removal's question being prepared, ends first.
                 await running?.value
                 guard self.epoch == epoch else { return }
-                guard canRename(id) else { typeNotRenamed(.notRenamed); return }
+                guard canRename(id) else { typeNotRenamed(id, typed, .notRenamed); return }
                 saveRunning = true
             }
             _ = await saveTypeName(id, typed)
@@ -1331,6 +1343,8 @@ public final class NoteTypesModel {
         // The core drops every `"` (N4 step 1).
         let name = typed.replacingOccurrences(of: "\"", with: "")
         guard let at = items.firstIndex(where: { $0.id == id }), Self.acceptsTypeName(typed), items[at].name != name else { return false }
+        namesInFlight[id] = (name, namesInFlight[id]?.stored ?? items[at].name)
+        if filteredItems.contains(where: { $0.id == id }) { keptInFilter.insert(id) }
         items[at] = Item(id: id, name: name, notes: items[at].notes)
         return true
     }
@@ -1342,21 +1356,21 @@ public final class NoteTypesModel {
             // screen last read of it.
             let base = try await backend.read(id).base
             guard self.epoch == epoch else { return false }
-            _ = try await backend.rename(id, base: base, to: typed)
+            let stored = try await backend.rename(id, base: base, to: typed)
+            guard self.epoch == epoch else { return false }
+            showStoredName(id, stored, for: typed)
         } catch {
             guard self.epoch == epoch else { return false }
             switch error as? BridgeError {
-            case .commitCompleted?: break
-            case .notetypeRefused(.template)?: typeNotRenamed(.notRenamedTemplates); return false
-            default: typeNotRenamed(.notRenamed); return false
+            case .commitCompleted?: showStoredName(id, typed.replacingOccurrences(of: "\"", with: ""), for: typed)
+            case .notetypeRefused(.template)?: typeNotRenamed(id, typed, .notRenamedTemplates); return false
+            default: typeNotRenamed(id, typed, .notRenamed); return false
             }
         }
         guard self.epoch == epoch else { return false }
         if records[id] != nil, rereading[id] == nil {
-            // The rename's own event can start a newer read: the last one counts.
-            recheck(id)
-            var token: UInt64?
-            while token != followTokens[id] { token = followTokens[id]; await followTasks[id]?.value }
+            renameUnread.insert(id)
+            await readAgain(id)
         } else {
             // A first read still in flight may hold the old version: it is read again.
             detailTasks[id]?.cancel()
@@ -1377,9 +1391,19 @@ public final class NoteTypesModel {
     }
 
     /// Nothing was written: the row takes its stored name back.
-    private func typeNotRenamed(_ reason: Failure) {
+    private func typeNotRenamed(_ id: Int64, _ typed: String, _ reason: Failure) {
         failure = reason
+        if let name = namesInFlight[id]?.stored { showStoredName(id, name, for: typed) }
         reloadList()
+    }
+
+    /// The row takes the stored name at once, unless it shows a newer typed
+    /// one: the list read that follows can fail.
+    private func showStoredName(_ id: Int64, _ stored: String, for typed: String) {
+        guard namesInFlight[id]?.shown == typed.replacingOccurrences(of: "\"", with: "") else { namesInFlight[id]?.stored = stored; return }
+        namesInFlight[id] = nil
+        guard let at = items.firstIndex(where: { $0.id == id }) else { return }
+        items[at] = Item(id: id, name: stored, notes: items[at].notes)
     }
 
     // MARK: Delete Note Type (W12, S12, D4–D8)
@@ -1703,6 +1727,13 @@ public final class NoteTypesModel {
         followTasks[id] = Task { await follow(id, token) }
     }
 
+    /// The same, to its end. A change event can start a newer read meanwhile: the last one counts.
+    private func readAgain(_ id: Int64) async {
+        recheck(id)
+        var token: UInt64?
+        while token != followTokens[id] { token = followTokens[id]; await followTasks[id]?.value }
+    }
+
     /// Reads a loaded note type again after a change to it. The newest read
     /// alone counts: an older one could put back the version from before a rename.
     private func follow(_ id: Int64, _ token: UInt64) async {
@@ -1710,6 +1741,7 @@ public final class NoteTypesModel {
         let read = try? await backend.read(id)
         guard self.epoch == epoch, followTokens[id] == token else { return }
         guard let record = read else { readCounts(id); return }
+        renameUnread.remove(id)
         // Counts are read for the record the rows show, once it is in place.
         guard record.base != records[id]?.base else { readCounts(id); return }
         // Another name alone moves nothing: the counts beside the rows stay
@@ -1721,8 +1753,12 @@ public final class NoteTypesModel {
             fieldCounts[id] = nil
             templateCardCounts[id] = nil
         }
-        if let draft = drafts[id], !draft.isEdited { drafts[id] = nil; draftChanged(id) }
-        if !stale.contains(id), let moved = drafts[id]?.renamed(to: record) { drafts[id] = moved; draftChanged(id) }
+        // A draft edited back to its base still has its undo steps: a rename keeps them.
+        if !stale.contains(id), let moved = drafts[id]?.renamed(to: record) {
+            drafts[id] = moved; draftChanged(id)
+        } else if let draft = drafts[id], !draft.isEdited {
+            drafts[id] = nil; draftChanged(id)
+        }
         if let draft = drafts[id], draft.base.base != record.base, progress?.notetypeId != id {
             // The draft keeps its base: Save meets `Stale` and offers Reload (D1).
             changedElsewhere.insert(id)
@@ -1744,6 +1780,7 @@ public final class NoteTypesModel {
         preview.close()
         listToken &+= 1
         epoch &+= 1
+        renameUnread = []; namesInFlight = [:]; keptInFilter = []
         // MP7 still owns the removal through successor reload and media
         // transfer. Retain its waiter and status, never its collection data.
         if removalJob == nil { saveTask?.cancel() }
