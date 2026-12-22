@@ -73,6 +73,7 @@ public enum SyncButton {
         public mutating func observe(moving: Bool, upToDate: Bool, needsYou: Bool, now: Date) -> Outcome? {
             switch phase {
             case .idle:
+                if moving { endAccent() }
                 return nil
             case .requested(let at):
                 // Expired first: a later round the person did not start must not

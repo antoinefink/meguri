@@ -16,9 +16,11 @@ struct SyncToolbarSymbol: View {
     var body: some View {
         ZStack {
             if !reduceMotion && (turn != nil || turning) {
+                let shown = turn
                 TimelineView(.animation) { context in
                     Image(systemName: SyncSymbol.moving)
-                        .rotationEffect(.degrees(turn?.degrees(at: context.date) ?? 0))
+                        .rotationEffect(.degrees(shown?.degrees(at: context.date) ?? 0))
+                        .transaction { $0.animation = nil }
                 }
                 .transition(Motion.turningSymbol(reduceMotion: reduceMotion))
             } else {

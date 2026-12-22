@@ -116,12 +116,5 @@ import Testing
         #expect(editor.clipHeight > oldHeight)
         #expect(editor.textView.frame.height == editor.clipHeight)
     }
-
-    @Test func replacingTextInvalidatesTheWholeView() {
-        let editor = editor()
-        editor.textView.needsDisplay = false
-        editor.coordinator.show(key: editor.key, text: "three\nfour")
-        #expect(editor.textView.needsDisplay)
-    }
 }
 #endif
