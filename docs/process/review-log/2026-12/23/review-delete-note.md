@@ -31,7 +31,7 @@ Antigravity reviewed the diff. It repeated three of these and added:
 Codex's second pass read the fixes and found five more defects:
 
 - The current card was still read before the deletion's own write. Both are now checked in that write.
-- After the collection's media became unavailable, a confirmed deletion could keep Back to Decks disabled. Fixed.
+- When the number of cards had changed and a refresh came at the same time, the new question never showed. It now comes first, and the refresh waits.
 - A confirmed deletion could hold Back to Decks after the collection's media was lost. Fixed.
 - Undo in Today's Study counted successful steps, so it missed an edit and a step whose commit ended in an error. It now goes by the session each step names.
 - A redo of the deletion is marked as the session's own just before its write, so another writer's deletion of the same card in that moment is not reported. Not changed: the redo then fails and the review reads its cards again, which is all the report asks for.
