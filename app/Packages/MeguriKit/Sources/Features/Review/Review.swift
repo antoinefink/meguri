@@ -43,7 +43,7 @@ public struct ReviewView: View {
             reveal: model.reveal, rate: model.rate,
             redoDescription: redoDescription, status: status,
             actions: moreActions, leech: model.leechNotice, showInBrowse: showInBrowse,
-            editingNote: model.editingNote) {
+            formOpen: model.formOpen) {
             ZStack {
                 if let pair = model.pair {
                     // A walk's next deck brings its own pages: a new host for them, while
@@ -74,6 +74,9 @@ public struct ReviewView: View {
         // window's title bar and holds the window (and its Back to Decks)
         // while it shows. The review's input is held meanwhile (N11.1).
         .modifier(ReviewEditNotePresentation(editNote: editNote))
+        #if os(macOS)
+        .modifier(ReviewDeleteQuestionPresentation(actions: moreActions))
+        #endif
         .onChange(of: model.leechAnnouncement?.id) { _, id in
             guard id != nil, let text = model.leechAnnouncement?.text else { return }
             AccessibilityNotification.Announcement(text).post()
@@ -171,12 +174,15 @@ public struct ReviewView: View {
                                      guard let editTemplate, let item = model.shownItem else { return }
                                      editTemplate(item, model.phase == .answer ? .answer : .question)
                                  },
-                                 cardActionsEnabled: { model.canActOnCard }, act: model.act)
+                                 cardActionsEnabled: { model.canActOnCard }, act: model.act,
+                                 deleteQuestion: { model.deleteQuestion }, confirmDelete: model.confirmDelete,
+                                 cancelDelete: model.cancelDelete)
     }
     static func announcement(_ action: ReviewCardAction) -> String {
         switch action {
         case .bury: String(localized: "Card Buried", bundle: .module)
         case .suspend: String(localized: "Card Suspended", bundle: .module)
+        case .deleteNote: String(localized: "Note Deleted", bundle: .module)
         }
     }
     /// S5: "Redo <step>" by the step's display name.
@@ -315,8 +321,8 @@ struct ReviewLayout<Card: View>: View {
     /// N16.11: the leech notice, as one icon first in the top controls.
     var leech: ReviewLeechNotice? = nil
     var showInBrowse: ((Int64) -> Void)? = nil
-    /// N20.8: an open Edit Note holds Back to Decks (the Mac toolbar's).
-    var editingNote = false
+    /// N20.8: an open Edit Note or Delete Note holds Back to Decks.
+    var formOpen = false
     @State private var noticeContentHeight: CGFloat?
     @State private var answerAreaTop: CGFloat?
     @State private var bottomInset: CGFloat = 0
@@ -343,9 +349,9 @@ struct ReviewLayout<Card: View>: View {
                         .labelStyle(.iconOnly)
                 }
                 .help(Text("Back to Decks", bundle: .module))
-                // N20.8: never ends the review under an open Edit Note; its
-                // sheet holds the window, and this states it as well.
-                .disabled(editingNote)
+                // N20.8: never ends the review under an open Edit Note or
+                // Delete Note, also while the note's cards are counted.
+                .disabled(formOpen)
                 .accessibilityIdentifier("review.session.close")
             }
             ToolbarSpacer()
@@ -399,6 +405,7 @@ struct ReviewLayout<Card: View>: View {
                         Label { Text("Back to Decks", bundle: .module) } icon: { Image(systemName: "xmark") }
                     }
                     .help(Text("Back to Decks", bundle: .module))
+                    .disabled(formOpen)
                     .accessibilityIdentifier("review.session.close")
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
@@ -885,6 +892,10 @@ struct ReviewMoreActions {
     var editTemplate: () -> Void = {}
     var cardActionsEnabled: () -> Bool = { false }
     var act: (ReviewCardAction) -> Void = { _ in }
+    /// A6: Delete Note's question about a note with several cards.
+    var deleteQuestion: () -> ReviewDeleteQuestion? = { nil }
+    var confirmDelete: (ReviewDeleteQuestion) -> Void = { _ in }
+    var cancelDelete: (ReviewDeleteQuestion) -> Void = { _ in }
     var canEditNote: Bool { editNoteEnabled() }
     var canEditTemplate: Bool { editTemplateEnabled() }
     var canActOnCard: Bool { cardActionsEnabled() }
@@ -996,6 +1007,7 @@ struct ReviewMoreMenu: View {
         }
         .help(Text("More", bundle: .module))
         .accessibilityIdentifier("review.session.more")
+        .modifier(ReviewDeleteQuestionPresentation(actions: actions))
     }
 }
 
@@ -1021,8 +1033,45 @@ struct ReviewActionsMenu: View {
 }
 #endif
 
+/// A6: Delete Note's question, in Delete Deck's forms (N20.7): the Mac's alert
+/// on the window, the touch confirmation dialog from the More button.
+struct ReviewDeleteQuestionPresentation: ViewModifier {
+    let actions: ReviewMoreActions
+
+    func body(content: Content) -> some View {
+        let question = actions.deleteQuestion()
+        let title = Text(verbatim: question.map(Self.title) ?? "")
+        let shown = Binding(get: { actions.deleteQuestion() != nil }, set: { if !$0, let question { actions.cancelDelete(question) } })
+        #if os(macOS)
+        content.alert(title, isPresented: shown, presenting: question) { buttons($0) } message: { Text(verbatim: Self.message($0)) }
+        #else
+        content.confirmationDialog(title, isPresented: shown, titleVisibility: .visible, presenting: question) { buttons($0) }
+            message: { Text(verbatim: Self.message($0)) }
+        #endif
+    }
+
+    @ViewBuilder private func buttons(_ question: ReviewDeleteQuestion) -> some View {
+        Button(role: .cancel) { actions.cancelDelete(question) } label: { Text("Cancel", bundle: .module) }
+        Button(role: .destructive) { actions.confirmDelete(question) } label: {
+            #if os(macOS)
+            Text("Delete", bundle: .module)
+            #else
+            Text("Delete Note", bundle: .module)
+            #endif
+        }
+    }
+
+    static func title(_ question: ReviewDeleteQuestion) -> String {
+        guard let name = NoteDeleteName.shown(question.sortField) else { return String(localized: "Delete Note?", bundle: .module) }
+        return String(localized: "Delete “\(name)”?", bundle: .module)
+    }
+    static func message(_ question: ReviewDeleteQuestion) -> String {
+        String(localized: "Its \(Int(clamping: question.cards)) cards will also be deleted.", bundle: .module)
+    }
+}
+
 /// The items of the touch More menu and Mac toolbar menu, in groups:
-/// Edit Note | Bury Card, Suspend Card.
+/// Edit Note | Bury Card, Suspend Card | Delete Note.
 struct ReviewCardActionItems: View {
     let actions: ReviewMoreActions
     var body: some View {
@@ -1034,6 +1083,8 @@ struct ReviewCardActionItems: View {
             editTemplate
             Divider()
             cardActions
+            Divider()
+            deleteNote
         }
         .labelStyle(.titleAndIcon)
         #else
@@ -1042,6 +1093,8 @@ struct ReviewCardActionItems: View {
             editTemplate
         }
         Section { cardActions }
+            .labelStyle(.titleAndIcon)
+        Section { deleteNote }
             .labelStyle(.titleAndIcon)
         #endif
     }
@@ -1073,5 +1126,13 @@ struct ReviewCardActionItems: View {
         }
         .disabled(!actions.canActOnCard)
         .accessibilityIdentifier("review.menu.suspendCard")
+    }
+
+    private var deleteNote: some View {
+        Button(role: .destructive) { actions.act(.deleteNote) } label: {
+            Label { Text("Delete Note", bundle: .module) } icon: { Image(systemName: "trash") }
+        }
+        .disabled(!actions.canActOnCard)
+        .accessibilityIdentifier("review.menu.deleteNote")
     }
 }

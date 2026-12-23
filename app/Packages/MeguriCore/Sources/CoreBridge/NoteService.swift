@@ -178,13 +178,43 @@ public struct FieldCheck: Sendable, Hashable {
 public struct NoteDeletion: Sendable, Hashable {
     public let summary: MutationSummary?
     public let count: UInt64
-    public init(summary: MutationSummary?, count: UInt64) {
+    /// The review's new head, when its session deleted the note (C13.1).
+    public let headDiff: ReviewHeadDiff?
+    public init(summary: MutationSummary?, count: UInt64, headDiff: ReviewHeadDiff? = nil) {
         self.summary = summary
         self.count = count
+        self.headDiff = headDiff
     }
     init(_ value: MeguriCoreBindings.NoteDeletion) {
         summary = value.summary.map(MutationSummary.init)
         count = value.count
+        headDiff = value.headDiff.map(ReviewHeadDiff.init)
+    }
+}
+
+/// The review's Delete Note: its session and the number of cards counted
+/// before. The core refuses with `stale` when either no longer holds.
+public struct ReviewNoteDeletion: Sendable, Hashable {
+    public let sessionID: UInt64
+    public let confirmedCards: UInt64
+    public init(sessionID: UInt64, confirmedCards: UInt64) {
+        self.sessionID = sessionID
+        self.confirmedCards = confirmedCards
+    }
+    var raw: MeguriCoreBindings.ReviewNoteDeletion { .init(sessionId: sessionID, confirmedCards: confirmedCards) }
+}
+
+/// What a delete question states: the cards that go with the note and its
+/// Sort Field text (`browser/workspace` V8.2).
+public struct NoteDeletionFacts: Sendable, Hashable {
+    public let cards: UInt64
+    public let sortField: String
+    public init(cards: UInt64, sortField: String) {
+        self.cards = cards
+        self.sortField = sortField
+    }
+    init(_ value: MeguriCoreBindings.NoteDeletionFacts) {
+        self.init(cards: value.cards, sortField: value.sortField)
     }
 }
 
@@ -232,12 +262,16 @@ public protocol NoteService: Sendable {
     func cardDeck(cardId: Int64) async throws(BridgeError) -> Int64
     func readNote(id: Int64) async throws(BridgeError) -> NoteRecord
     func checkNoteFields(notetypeId: Int64, fields: [String], ownNote: Int64?) async throws(BridgeError) -> FieldCheck
-    func startDeleteNotes(ids: [Int64]) async throws(BridgeError) -> CoreNoteDeletionJob
+    func startDeleteNotes(ids: [Int64], review: ReviewNoteDeletion?) async throws(BridgeError) -> CoreNoteDeletionJob
 }
 extension NoteService {
     /// A patch that names no review session (Browse, the edit flows).
     public func patchNote(_ request: NoteFieldPatch) async throws(BridgeError) -> NoteMutation {
         try await patchNote(request, sessionID: nil)
+    }
+    /// A deletion that names no review session.
+    public func startDeleteNotes(ids: [Int64]) async throws(BridgeError) -> CoreNoteDeletionJob {
+        try await startDeleteNotes(ids: ids, review: nil)
     }
 }
 public actor CoreNoteService: NoteService {
@@ -275,16 +309,24 @@ public actor CoreNoteService: NoteService {
     public func noteCards(noteId: Int64) async throws(BridgeError) -> [NoteCard] {
         try await QueryLane.shared.call(.noteCards) { try MeguriCoreBindings.noteCards(noteId: noteId).map(NoteCard.init) }
     }
+    /// One snapshot's facts for the review's Delete Note (A6). A pure read.
+    public func noteDeletionFacts(noteId: Int64) async throws(BridgeError) -> NoteDeletionFacts {
+        try await QueryLane.shared.call(.noteDeletionFacts) {
+            NoteDeletionFacts(try MeguriCoreBindings.noteDeletionFacts(noteId: noteId))
+        }
+    }
     public func readNote(id: Int64) async throws(BridgeError) -> NoteRecord {
         try await QueryLane.shared.call(.readNote) { NoteRecord(try MeguriCoreBindings.readNote(id: id)) }
     }
     public func checkNoteFields(notetypeId: Int64, fields: [String], ownNote: Int64?) async throws(BridgeError) -> FieldCheck {
         try await InteractiveLane.shared.call(.checkNoteFields) { FieldCheck(try MeguriCoreBindings.checkNoteFields(notetypeId: notetypeId, fields: fields, ownNote: ownNote)) }
     }
-    public func startDeleteNotes(ids: [Int64]) async throws(BridgeError) -> CoreNoteDeletionJob {
+    /// `review`: when the review deletes its card's note (one note), so the step
+    /// is its session's and the result has its head.
+    public func startDeleteNotes(ids: [Int64], review: ReviewNoteDeletion?) async throws(BridgeError) -> CoreNoteDeletionJob {
         try await CoreEventStream.shared.start()
         return try await MaintenanceLane.shared.call(.startDeleteNotes) {
-            let raw = try MeguriCoreBindings.startDeleteNotes(ids: ids)
+            let raw = try MeguriCoreBindings.startDeleteNotes(ids: ids, review: review?.raw)
             return CoreNoteDeletionJob(job: try Jobs.track(raw.handle), raw: raw.result)
         }
     }

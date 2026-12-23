@@ -71,8 +71,7 @@ public enum BrowseCommandText {
     /// "Delete 3 Notes?", "Delete “<sort field>”?" (40 characters, then
     /// "…"), or "Delete Note?" when that text is empty.
     static func deleteTitle(_ question: BrowseDeleteQuestion, locale: Locale = .current) -> String {
-        if question.notes == 1, let field = question.sortField?.trimmingCharacters(in: .whitespacesAndNewlines), !field.isEmpty {
-            let cut = field.count > 40 ? String(field.prefix(40)) + "…" : field
+        if question.notes == 1, let cut = NoteDeleteName.shown(question.sortField) {
             return String(localized: "browse.delete.titleNamed", defaultValue: "\(cut)", bundle: .module, locale: locale)
         }
         let n = Int(clamping: question.notes)
