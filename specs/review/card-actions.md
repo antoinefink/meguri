@@ -63,7 +63,7 @@ What each card action of the review screen does: which card and note it acts on,
 - The number of cards and the Sort Field text are read from one snapshot when the command is chosen, and again when the question's Delete is chosen. When the note then has two or more cards and their number differs from the one shown, Meguri asks again with the new number and deletes nothing. The deletion checks the number once more as it commits, so a card added in between is never deleted unasked. Cancel changes nothing.
 - While the note is counted or the question shows, no other review command acts, a refresh waits, and the answer timer keeps running (A12).
 - The screen moves on as A4 does (`sched/review-session#C13.1`). No toast; VoiceOver announces "Note Deleted" (`review/reviewer-strings#S4`), and Undo Delete Note brings the note and its cards back with this card on its question side.
-- A note that is gone, or a deletion that fails, changes nothing on screen but its error (A1), and the session's head is read again.
+- A deletion that fails changes nothing on screen but its error (A1), and the session's head is read again. A note already deleted elsewhere shows no error, since what was asked is done: the review shows its next card, records no step and announces nothing.
 
 ## A7. Set Due Date… (R237, R384, R385)
 

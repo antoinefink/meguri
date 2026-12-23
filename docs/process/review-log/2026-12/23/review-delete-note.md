@@ -41,3 +41,24 @@ Codex read the complete session record and classified it PUBLIC.
 ```
 b6ef2ce20d36f0da819ef84c457be678d8f65a0dcd31024f43fce90b7ef65a31  docs/process/provenance/sessions/s-20261223T170105Z-533671eb.json
 ```
+
+Codex's third pass had no findings.
+
+CodeRabbit on the pull request: five comments.
+
+- The iPhone suite named its fixtures in a form the job cannot find. Fixed.
+- The bridge call registry's test lacked the new call. Fixed.
+- Undo in Today's Study after a deletion that commits with an error. Already fixed after Codex's second pass.
+- A note already deleted elsewhere shows no error. Kept, and A6 now says so: what was asked is done, and the next card shows.
+- A note that went from two cards to one is deleted without a new question. Kept: a note with one card is never asked about (A6).
+
+One iPhone run found Show Answer missing after a tap outside the question had closed it (20261223T180047Z-97354). The cause is not established: it did not come back in 15 dismissals in one review (20261223T180737Z-12825) and 12 more after fresh launches (20261223T181313Z-25562). One gap that could cause it is closed: a touch that starts while a question or form has the input is no longer judged as a tap on the card. The test now also checks that the answer stays hidden, and keeps a capture.
+
+## Evidence
+
+- Rust in Docker: 20261223T173411Z-58651 (266: deletion, undo, notes, bulk actions) and 20261223T175622Z-89643 (10, after the last change to the core). An earlier wider run of 798 had one failure, in a new test's setup, since fixed. Lint after the last change to the core's sources: pass.
+- Swift packages: 20261223T183037Z-47759 (all 1,542 AppModel tests) and 20261223T175108Z-85719 (review, walk and Browse selections, 203). The bridge and registry tests pass (11).
+- Mac UI tests in the VM: 20261223T175641Z-90021, 3 passed. They cover the menus, the question from ⌘⌫ and from the menu, Esc, Return, Delete and Undo.
+- iPhone UI tests in the VM: 20261223T181729Z-32064, 4 passed; tap zones 20261223T182447Z-40453, 2 passed.
+- Captures of the built app, light appearance: the Mac menu and alert, the iPhone menu and question. They match the approved design.
+- Not run: the iPad and Duo, dark captures, the accessibility suites, and the full gate.
