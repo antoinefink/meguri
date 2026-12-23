@@ -73,12 +73,13 @@ final class ReviewTapZones {
         }
     }
 
-    /// The side on screen when the finger goes down, and whether the card is
-    /// moving under it: a tap that stops a scroll is not a tap on the card.
+    /// The side on screen when the finger goes down, and whether the touch is
+    /// no tap on the card: it stops a scroll, or it began while a question or
+    /// form had the input, which the same touch may dismiss.
     private func touchBegan() -> (CardUpdate?, Bool) {
         touching = true
         pairing.touchDown()
-        guard let pair else { return (nil, true) }
+        guard let pair, state?() != nil else { return (nil, true) }
         let scroll = pair.current.webView.scrollView
         return (pair.current.update, scroll.isDragging || scroll.isDecelerating || scroll.isZooming)
     }

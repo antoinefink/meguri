@@ -221,7 +221,7 @@ final class ReviewActionsTouchUITests: XCTestCase {
     /// A6: a note with two cards asks first; dismissing the question deletes
     /// nothing, Delete Note deletes.
     func testDeleteNoteWithSeveralCardsAsksFirst() throws {
-        let app = try launch(fixture: "typical-1")
+        let app = try launch(fixture: "build/fixtures/recipes/typical-1")
         study(app, "語彙")
         let more = element(app, "review.session.more"), reveal = element(app, "review.session.reveal")
         XCTAssertTrue(reveal.waitForExistence(timeout: 20))
@@ -234,7 +234,9 @@ final class ReviewActionsTouchUITests: XCTestCase {
         captureScreen("review-delete-question")
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
         XCTAssertTrue(message.waitForNonExistence(timeout: 10))
-        XCTAssertTrue(reveal.exists, "Dismissing keeps the card")
+        captureScreen("review-delete-dismissed")
+        XCTAssertFalse(element(app, "review.session.rate.good").exists, "The dismissing tap is not a tap on the card")
+        XCTAssertTrue(reveal.waitForExistence(timeout: 10), "Dismissing keeps the card on its question side")
         XCTAssertNotEqual(undo.label, "Undo Delete Note")
         more.tap()
         app.buttons["Delete Note"].tap()
@@ -266,14 +268,14 @@ final class ReviewActionsTouchUITests: XCTestCase {
         return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
     }
 
-    private func launch(fixture: String = "local-review-1", extra: [String] = []) throws -> XCUIApplication {
+    private func launch(fixture: String = "build/fixtures/recipes/local-review-1", extra: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
         let build = try BuildUnderTest.current()
         guard build.hasHooks, try build.bundleIdentifier.hasSuffix(".dev") else {
             throw XCTSkip("The generated recipe requires an isolated development test container")
         }
         let app = XCUIApplication()
-        app.launchArguments = MeguriLaunch(fixture: build.repositoryRoot.appending(path: "build/fixtures/recipes/\(fixture)"),
+        app.launchArguments = MeguriLaunch(fixture: build.repositoryRoot.appending(path: fixture),
             now: "2030-01-15T10:00:00+01:00", timeZone: "Europe/Paris", locale: "en_US", animations: false,
             extra: ["-MeguriSizeClass", "compact"] + extra).arguments
         app.launch()
