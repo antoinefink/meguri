@@ -35,11 +35,16 @@ public final class StatsPage {
 
     /// The page hears of a change from its view, in the update that shows it, so the intervals end
     /// there (S19). On a busy first launch the view was seen to tell the last one late or never,
-    /// so the page looks for itself a moment after a change.
+    /// so the page looks for itself once the boxes have kept still for a moment.
     private func checkSoon() {
         guard shown, check == nil else { return }
         check = Task { [weak self] in
-            try? await Task.sleep(for: Self.checkDelay)
+            // A whole delay after the last change: never just before the view shows it.
+            var seen: Int?
+            while let version = self?.model.boxesVersion, version != seen {
+                seen = version
+                try? await Task.sleep(for: Self.checkDelay)
+            }
             guard let self else { return }
             check = nil
             if shown, heardVersion != model.boxesVersion { boxesChanged() }
