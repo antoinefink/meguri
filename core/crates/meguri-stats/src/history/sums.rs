@@ -16,8 +16,9 @@ pub(crate) type DayValues = [i64; 6];
 /// Where the started count sits in [`DayValues`].
 pub(crate) const STARTED: usize = 5;
 /// The knowledge of one key at one sample day (H14.1): its cards' summed
-/// recall probabilities in 2^-40 cards, then its studied cards.
-pub(crate) type SampleValues = [i64; 2];
+/// recall probabilities in 2^-40 cards, then its studied cards, then the
+/// part of the first that its long-term cards add.
+pub(crate) type SampleValues = [i64; 3];
 
 /// The sums of a set of cards per key: what the component's tables hold,
 /// or the change one commit makes to them.
@@ -57,10 +58,11 @@ impl Sums {
 
     /// Adds `sign` times what a card of `key` adds to the kept samples.
     pub(crate) fn add_knowledge(&mut self, key: Key, knowledge: &Knowledge, sign: i64) {
-        for (day, recall) in &knowledge.points {
+        for (day, estimate) in &knowledge.points {
             let values = self.knowledge.entry((key, *day)).or_default();
-            values[0] += sign * recall;
+            values[0] += sign * estimate.recall;
             values[1] += sign;
+            values[2] += sign * estimate.long_term_recall();
         }
     }
 
@@ -77,8 +79,9 @@ impl Sums {
         }
         for (at, values) in other.knowledge {
             let sum = self.knowledge.entry(at).or_default();
-            sum[0] += values[0];
-            sum[1] += values[1];
+            for (total, value) in sum.iter_mut().zip(values) {
+                *total += value;
+            }
         }
     }
 
@@ -286,8 +289,8 @@ pub(crate) struct NowInputs {
 pub(crate) struct KnowledgeTotals {
     selection: Selection,
     selected: HashMap<Key, bool>,
-    days: HashMap<i64, [i128; 2]>,
-    now: [i128; 2],
+    days: HashMap<i64, [i128; 3]>,
+    now: [i128; 3],
     failed: u64,
     left_out: i64,
 }
@@ -298,7 +301,7 @@ impl KnowledgeTotals {
             selection,
             selected: HashMap::new(),
             days: HashMap::new(),
-            now: [0; 2],
+            now: [0; 3],
             failed: 0,
             left_out: 0,
         }
@@ -313,8 +316,9 @@ impl KnowledgeTotals {
     pub(crate) fn add_day(&mut self, key: Key, day: i64, values: &SampleValues) {
         if self.selects(key) {
             let sum = self.days.entry(day).or_default();
-            sum[0] += i128::from(values[0]);
-            sum[1] += i128::from(values[1]);
+            for (total, value) in sum.iter_mut().zip(values) {
+                *total += i128::from(*value);
+            }
         }
     }
 
@@ -349,9 +353,10 @@ impl KnowledgeTotals {
             // A state with no kept preset cannot be: never a recall of 1.
             (Memory::Failed, _) | (Memory::State { .. }, None) => self.failed += 1,
             (memory, decay) => {
-                if let Some(recall) = memory.recall_at(now_ms.div_euclid(1_000), decay.unwrap_or(0.0)) {
-                    self.now[0] += i128::from(recall);
+                if let Some(estimate) = memory.estimate_at(now_ms.div_euclid(1_000), decay.unwrap_or(0.0)) {
+                    self.now[0] += i128::from(estimate.recall);
                     self.now[1] += 1;
+                    self.now[2] += i128::from(estimate.long_term_recall());
                 }
             }
         }
@@ -385,6 +390,7 @@ impl KnowledgeTotals {
                     instant_ms: grid.end(day).saturating_mul(1_000),
                     knowledge: in_cards(values[0]),
                     studied: u64::try_from(values[1]).unwrap_or(0),
+                    long_term: in_cards(values[2]),
                 }
             })
             .collect();
@@ -393,6 +399,7 @@ impl KnowledgeTotals {
             instant_ms: now_ms,
             knowledge: in_cards(self.now[0]),
             studied: u64::try_from(self.now[1]).unwrap_or(0),
+            long_term: in_cards(self.now[2]),
         });
         // H3.1's no estimate: no card of the scope gives an item anywhere.
         if samples.iter().all(|sample| sample.studied == 0) {

@@ -32,6 +32,27 @@ use crate::graphs::rows::StatsRow;
 /// 2^40: one card's whole chance of recall.
 pub(crate) const SCALE: f64 = 1_099_511_627_776.0;
 
+/// H3.1's long-term threshold, in days: a card whose memory stability is
+/// three months or more at an instant is long-term there. Stability is the
+/// time the chance of recall takes to fall to 90 %.
+pub(crate) const LONG_TERM_DAYS: f32 = 91.0;
+
+/// One card's estimate at one instant (H3.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Estimate {
+    /// Its quantized chance of recall.
+    pub recall: i64,
+    /// Whether its stability is at least [`LONG_TERM_DAYS`].
+    pub long_term: bool,
+}
+
+impl Estimate {
+    /// What it adds to the long-term knowledge: its chance, or nothing.
+    pub(crate) fn long_term_recall(self) -> i64 {
+        if self.long_term { self.recall } else { 0 }
+    }
+}
+
 /// A chance of recall kept in [0, 1] (below 0 counts 0, above 1 counts 1,
 /// NaN counts 0: H3.1), in 2^-40 cards.
 pub(crate) fn quantize(recall: f64) -> i64 {
@@ -214,13 +235,16 @@ impl Memory {
         }
     }
 
-    /// The card's quantized chance of recall at `instant` (epoch seconds),
-    /// with `decay` (H3.1 step 3), when it has a state.
-    pub(crate) fn recall_at(self, instant: i64, decay: f64) -> Option<i64> {
+    /// The card's estimate at `instant` (epoch seconds), with `decay` (H3.1
+    /// step 3), when it has a state.
+    pub(crate) fn estimate_at(self, instant: i64, decay: f64) -> Option<Estimate> {
         match self {
             Memory::State { stability, last, .. } => {
                 let days = (instant - last) as f64 / 86_400.0;
-                Some(quantize(recall(days, f64::from(stability), decay)))
+                Some(Estimate {
+                    recall: quantize(recall(days, f64::from(stability), decay)),
+                    long_term: stability >= LONG_TERM_DAYS,
+                })
             }
             _ => None,
         }
@@ -233,8 +257,8 @@ impl Memory {
 /// the first instant its replay fails at.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Knowledge {
-    /// Each kept sample day it is studied on, with its quantized chance.
-    pub points: Vec<(i64, i64)>,
+    /// Each kept sample day it is studied on, with its estimate.
+    pub points: Vec<(i64, Estimate)>,
     pub cut: Memory,
     pub free: Memory,
     /// H3.1's crate error: from this whole second on, the card is out of
@@ -446,8 +470,8 @@ impl Replay<'_> {
                 // Out of that sample and every later one.
                 break;
             }
-            if let Some(recall) = memory(self.cut_at(instant)).recall_at(instant, decay) {
-                points.push((*day, recall));
+            if let Some(estimate) = memory(self.cut_at(instant)).estimate_at(instant, decay) {
+                points.push((*day, estimate));
             }
         }
         // Today's point reads every row (H1: "for now, every row").
@@ -469,5 +493,32 @@ impl Replay<'_> {
             free,
             failed_at,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// H3.1: a card is long-term from a stability of exactly 91 days, and
+    /// then all of its chance counts as long-term, else none of it.
+    #[test]
+    fn h3_long_term_starts_at_three_months_of_stability() {
+        let day = 86_400;
+        let at = |stability: f32, days: i64| {
+            Memory::State { stability, difficulty: 5.0, last: 0 }.estimate_at(days * day, 0.5).unwrap()
+        };
+        let below = f32::from_bits(LONG_TERM_DAYS.to_bits() - 1);
+        for (stability, long_term) in [(0.5, false), (below, false), (91.0, true), (4_000.0, true)] {
+            for days in [0, 30, 91, 900] {
+                let estimate = at(stability, days);
+                assert_eq!(estimate.long_term, long_term, "{stability} after {days} days");
+                assert_eq!(estimate.long_term_recall(), if long_term { estimate.recall } else { 0 });
+            }
+        }
+        // Its stability is the time the chance takes to fall to 90%.
+        assert!((in_cards(i128::from(at(91.0, 91).recall)) - 0.9).abs() < 1e-9);
+        assert_eq!(Memory::None.estimate_at(0, 0.5), None);
+        assert_eq!(Memory::Failed.estimate_at(0, 0.5), None);
     }
 }

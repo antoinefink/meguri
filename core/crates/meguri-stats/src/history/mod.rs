@@ -121,6 +121,9 @@ pub struct KnowledgeSample {
     pub knowledge: f64,
     /// The cards that have an estimate there.
     pub studied: u64,
+    /// The part of `knowledge` from the cards whose memory stability is
+    /// three months or more there (H3.1): never more than it.
+    pub long_term: f64,
 }
 
 /// Part `knowledge_over_time` (H3.3): an estimate, replayed with today's
