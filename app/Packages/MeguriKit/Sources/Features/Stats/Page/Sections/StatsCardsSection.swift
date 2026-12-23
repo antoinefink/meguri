@@ -491,9 +491,9 @@ struct StatsCardCountsPie: View {
                     .contentShape(Rectangle())
                     #if os(macOS)
                     .onContinuousHover(coordinateSpace: .local) { phase in
-                        guard !scrolling.active else { return }
                         switch phase {
                         case let .active(location):
+                            guard !scrolling.active else { return }
                             let next = Self.state(at: location, in: geometry.size, counts: counts)
                             if next != hovered { hovered = next }
                         case .ended:

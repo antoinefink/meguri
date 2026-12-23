@@ -228,7 +228,7 @@ struct StatsJumpMenu: View {
 }
 
 /// The page's scroll view: the strip, the filtered deck's line, then the seven sections.
-private struct StatsPageScroll: View {
+struct StatsPageScroll: View {
     let page: StatsPage
     let navigation: AppNavigation?
     /// Set while the page moves, read by the plots' hover (not observed: it redraws nothing).
@@ -239,15 +239,9 @@ private struct StatsPageScroll: View {
     /// What keeps `scrolling` set (not observed).
     @State private var motion = StatsMotion()
     /// How many sections are built, from the top.
-    @State private var built: Int
+    @State private var built = Self.firstBuilt(saved: nil)
     private var model: StatsPageModel { page.model }
     private var narrow: Bool { statsNarrow ?? false }
-
-    init(page: StatsPage, navigation: AppNavigation?) {
-        self.page = page
-        self.navigation = navigation
-        _built = State(initialValue: Self.firstBuilt(saved: navigation?.scrollPosition(for: .section(.stats)).viewID as? String))
-    }
 
     /// The sections of the first frame: the two a window shows, or down to the one after the
     /// section the page returns to, which its scroll needs under it.
@@ -314,6 +308,13 @@ private struct StatsPageScroll: View {
                             .id(section.rawValue)
                             .modifier(StatsInSight(section: section, model: model))
                     }
+                    // While sections are still to come, room for the last one built to be at the
+                    // top: a return to a saved section lands on it in any window height.
+                    if built < StatsSectionID.allCases.count {
+                        Color.clear
+                            .containerRelativeFrame(.vertical)
+                            .accessibilityHidden(true)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding()
@@ -362,6 +363,11 @@ private struct StatsPageScroll: View {
                 scrolling.active = false
                 model.setScrolls(false)
             }
+            // Read here, not in `body` or an initializer: the navigation writes it as the page
+            // scrolls, and nothing should be evaluated again for it.
+            .onAppear {
+                built = max(built, Self.firstBuilt(saved: navigation?.scrollPosition(for: .section(.stats)).viewID as? String))
+            }
             .task { await build() }
             .onChange(of: page.requestedSection) { _, section in
                 guard let section else { return }
@@ -394,13 +400,19 @@ private struct StatsPageScroll: View {
 private struct StatsInSight: ViewModifier {
     let section: StatsSectionID
     let model: StatsPageModel
+    /// The last value, told again when a page kept while hidden comes back.
+    @State private var near = true
 
     func body(content: Content) -> some View {
         content
+            .onAppear { model.setNear(near, section.boxes) }
             .onGeometryChange(for: Bool.self) { proxy in
                 guard let page = proxy.bounds(of: .scrollView) else { return true }
                 return page.insetBy(dx: 0, dy: -page.height / 2).intersects(CGRect(origin: .zero, size: proxy.size))
-            } action: { model.setNear($0, section.boxes) }
+            } action: {
+                near = $0
+                model.setNear($0, section.boxes)
+            }
             .onDisappear { model.setNear(true, section.boxes) }
     }
 }

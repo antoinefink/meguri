@@ -142,7 +142,9 @@ final class StatsPageTimings {
         let logFilled = StatsPage.filled(model, Self.logBoxes)
         end(&log, when: logFilled)
         end(&scope, when: logFilled)
-        // The page's first frame with every box shown, kept results included (R2076, R2077).
+        // Every box has its content, kept results included (R2076, R2077). The page draws those
+        // near its visible part in this frame and builds or redraws the others just after
+        // (`StatsPageScroll.build`, `StatsPageModel.setNear`): no interval counts that.
         end(&open, when: StatsPage.filled(model, settled: false))
         // A re-bin draws in the update it causes (S3.2: no core call).
         if let token = selection {

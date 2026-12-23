@@ -176,8 +176,6 @@ struct StatsChartPlot: View {
     @Environment(\.calendar) private var calendar
     @Environment(\.appClock) private var clock
     @FocusState private var focused: Bool
-    /// The bins of the last ready data, kept across a loading phase.
-    @State private var lastReadyBins: [StatsPeriod] = []
 
     private var format: StatsChartFormat { StatsChartFormat(locale: locale, calendar: calendar, now: clock.now()) }
     private var separated: Bool { separatesSeries ?? differentiateWithoutColor }
@@ -216,16 +214,6 @@ struct StatsChartPlot: View {
         .onKeyPress(.rightArrow) { move(1) }
         .onKeyPress(.escape) { clear() }
         .onKeyPress(.return) { browseSelected() }
-        .onChange(of: data.bins) { _, new in
-            // Compared with the last ready bins, not a loading phase's
-            // empty ones: the selected period is kept where it still
-            // exists and cleared where it does not (S10.2).
-            guard !new.isEmpty else { return }
-            let carried = selection.carried(from: lastReadyBins, to: new)
-            if carried != selection { selection = carried }
-            lastReadyBins = new
-        }
-        .onAppear { if !data.bins.isEmpty { lastReadyBins = data.bins } }
         // Losing the focus never unpins (Tab moves on and the pin stays, 2026-11-24): a click
         // on another chart pins there and unpins this one, a click on the page outside every
         // chart unpins all, Esc clears: this plot's pin here, a pin focus has left from the

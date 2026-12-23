@@ -146,3 +146,17 @@ nonisolated private final class Fired: @unchecked Sendable {
         print("stats.markCounts: " + counts.joined(separator: ", "))
     }
 }
+
+/// What the page builds in its first frame (R2076, R2078).
+@MainActor struct StatsFirstSectionsTests {
+    @Test func thePageOpensOnItsFirstSectionsOrDownToTheSavedOne() {
+        #expect(StatsPageScroll.firstBuilt(saved: nil) == 2)
+        #expect(StatsPageScroll.firstBuilt(saved: "strip") == 2)
+        #expect(StatsPageScroll.firstBuilt(saved: "knowledge") == 2)
+        for (index, section) in StatsSectionID.allCases.enumerated() {
+            let built = StatsPageScroll.firstBuilt(saved: section.rawValue)
+            #expect(built > index && built <= StatsSectionID.allCases.count, "\(section)")
+        }
+        #expect(StatsPageScroll.firstBuilt(saved: "decks") == StatsSectionID.allCases.count)
+    }
+}
