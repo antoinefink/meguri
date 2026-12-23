@@ -765,10 +765,24 @@ private struct NavigationScrollPosition<ID: Hashable & Sendable>: ViewModifier {
             .onDisappear {
                 tracking = false
             }
+            .background {
+                NavigationTopWatcher(navigation: navigation, key: key) { position.scrollTo(edge: .top) }
+            }
+    }
+}
+
+/// Runs `scrollToTop` when the navigation asks for the top. It observes the kept position in a
+/// view of its own: each write while the user scrolls evaluates this and not the scroll view.
+private struct NavigationTopWatcher: View {
+    let navigation: AppNavigation
+    let key: ScrollAnchorKey
+    let scrollToTop: () -> Void
+
+    var body: some View {
+        Color.clear
+            .accessibilityHidden(true)
             .onChange(of: navigation.scrollPosition(for: key).edge) { _, edge in
-                if edge == .top {
-                    position.scrollTo(edge: .top)
-                }
+                if edge == .top { scrollToTop() }
             }
     }
 }
