@@ -214,6 +214,7 @@ nonisolated struct StatsPresenter {
         var byDay: [Int: StatsKnowledgeSample] = [:]
         for sample in value.samples { byDay[sample.day] = sample }
         let known = axis.bins.map { byDay[$0.last]?.knowledge }
+        let longTerm = axis.bins.map { byDay[$0.last]?.longTerm }
         let studied = axis.bins.map { byDay[$0.last].map { Double($0.studied) } }
         let now = byDay[0] ?? value.samples[value.samples.count - 1]
         let knownNow = Int(now.knowledge.rounded())
@@ -221,15 +222,8 @@ nonisolated struct StatsPresenter {
         let beforeDay = axis.firstDay - 1
         let earliest = value.samples.map(\.day).min() ?? 0
         let before = byDay[beforeDay].map { $0.knowledge } ?? (beforeDay < earliest ? 0 : nil)
-        var sentence = text.knowledgeSentence(percent(now.studied > 0 ? now.knowledge / Double(now.studied) : 0),
-                                              now.studied, count(now.studied))
-        var change: Int?
-        if let before {
-            let delta = knownNow - Int(before.rounded())
-            change = delta
-            let date = format.shortDate(days.date(ofDay: beforeDay))
-            sentence = delta < 0 ? text.down(sentence, count(-delta), date) : text.up(sentence, count(delta), date)
-        }
+        let sentence = text.longTermSentence(wholePercent(now.knowledge > 0 ? now.longTerm / now.knowledge : 0))
+        let change = before.map { knownNow - Int($0.rounded()) }
         let forgotten = max(0, now.studied - knownNow)
         // The callout's gap with its share of the studied cards (S7.1: "Likely forgotten <n> (<p>%)").
         let gapTexts = zip(known, studied).map { pair -> String? in
@@ -237,11 +231,11 @@ nonisolated struct StatsPresenter {
             let gap = max(0, s - k.rounded())
             return text.withShare(count(gap), percent(s > 0 ? gap / s : 0))
         }
-        let data = kit.knowledgeData(axis: axis, known: known, studied: studied, gapTexts: gapTexts)
+        let data = kit.knowledgeData(axis: axis, known: known, longTerm: longTerm, studied: studied, gapTexts: gapTexts)
         return content(.ready, figure: StatsBoxFigure(value: cards(knownNow), sentence: sentence), data: data,
                        bins: axis.bins,
                        figures: [
-                           StatsSmallFigure(label: text.figureStudied, value: count(now.studied)),
+                           StatsSmallFigure(label: text.figureLongTerm, value: count(Int(now.longTerm.rounded()))),
                            StatsSmallFigure(label: text.figureLikelyForgotten,
                                             value: text.withShare(count(forgotten),
                                                                   percent(now.studied > 0 ? Double(forgotten) / Double(now.studied) : 0))),
@@ -810,7 +804,17 @@ nonisolated enum StatsQuantile {
 nonisolated struct StatsSeriesKit {
     let text: StatsText
 
-    func knowledgeData(axis: StatsTimeAxis?, known: [Double?], studied: [Double?], gapTexts: [String?]? = nil) -> StatsChartData {
+    func knowledgeData(axis: StatsTimeAxis?, known: [Double?], longTerm: [Double?], studied: [Double?],
+                       gapTexts: [String?]? = nil) -> StatsChartData {
+        let shortTerm = zip(known, longTerm).map { pair -> Double? in
+            guard let k = pair.0, let l = pair.1 else { return nil }
+            return max(0, k - l)
+        }
+        // Written as the rest of the rounded Known, so the two parts add up to it.
+        let shortTermWritten = zip(known, longTerm).map { pair -> Double? in
+            guard let k = pair.0, let l = pair.1 else { return nil }
+            return max(0, k.rounded() - l.rounded())
+        }
         let gap = zip(known, studied).map { pair -> Double? in
             guard let k = pair.0, let s = pair.1 else { return nil }
             return max(0, s - k.rounded())
@@ -818,15 +822,22 @@ nonisolated struct StatsSeriesKit {
         return StatsChartData(
             bins: axis?.periods ?? [],
             series: [
+                StatsSeries(id: "longTerm", name: text.longTerm, color: .longTerm, mark: .stackedArea, values: longTerm),
+                StatsSeries(id: "shortTerm", name: text.shortTerm, color: .shortTerm, mark: .stackedArea, values: shortTerm,
+                            writtenValues: shortTermWritten),
                 StatsSeries(id: "known", name: text.known, color: .remembered, mark: .line(), values: known),
                 StatsSeries(id: "studied", name: text.studied, color: .reference, mark: .line(dashed: true), values: studied),
             ],
-            yScale: .fitted,
+            yScale: .zeroFitted,
             calloutLines: axis == nil ? [] : [StatsCalloutLine(id: "likelyForgotten", name: text.likelyForgotten, values: gap,
                                                                texts: gapTexts, color: .forgotten)],
             // The gap between what was studied and what is known, as a band (Antoine, 2026-11-23).
             bands: [StatsBand(id: "likelyForgotten", name: text.likelyForgotten, color: .forgotten, lower: "known",
-                              upper: "studied", spoken: text.likelyForgottenBand)]
+                              upper: "studied", spoken: text.likelyForgottenBand)],
+            // The bands from the axis up, then Studied; the callout from the top line down
+            // (Antoine, 2026-12-23).
+            legendOrder: ["longTerm", "shortTerm", "likelyForgotten", "studied"],
+            calloutOrder: ["studied", "likelyForgotten", "known", "shortTerm", "longTerm"]
         )
     }
 
@@ -932,7 +943,7 @@ nonisolated struct StatsSeriesKit {
     /// A box's chart with its series and no values (S10.3, S8.5).
     func skeleton(_ id: StatsBoxID, selection: StatsPageSelection) -> StatsChartData {
         switch id {
-        case .knowledgeOverTime: return knowledgeData(axis: nil, known: [], studied: [])
+        case .knowledgeOverTime: return knowledgeData(axis: nil, known: [], longTerm: [], studied: [])
         case .retention:
             return retentionData(axis: nil, values: [], open: [], desired: 0, several: false, remembered: [], forgotten: [])
         case .forgotten: return forgottenData(axis: nil, values: [])
@@ -952,7 +963,7 @@ nonisolated struct StatsSeriesKit {
     /// A box's small figures' labels with no values: they show in every phase (N25.4).
     func skeletonFigures(_ id: StatsBoxID, selection: StatsPageSelection) -> [StatsSmallFigure] {
         let labels: [String] = switch id {
-        case .knowledgeOverTime: [text.figureStudied, text.figureLikelyForgotten, text.figureChangeInPeriod]
+        case .knowledgeOverTime: [text.figureLongTerm, text.figureLikelyForgotten, text.figureChangeInPeriod]
         case .retention: [text.figureRemembered, text.figureForgotten, text.figureYoung, text.figureMature]
         case .forgotten: [text.figureYoung, text.figureMature]
         case .reviewsOverTime:

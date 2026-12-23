@@ -23,7 +23,7 @@ import Testing
         return reader.sets(for: .allDecks)
     }
 
-    @Test func formatOneIsIgnoredAndTheNextSaveUsesFormatTwo() async throws {
+    @Test func anOlderFormatIsIgnoredAndTheNextSaveUsesTheCurrentOne() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let kept = opened()
         let set = Fixture.set([.activityDays])
@@ -33,8 +33,8 @@ import Testing
         let file = directory.appending(path: "all-last12Months.plist")
         let data = try Data(contentsOf: file)
         var plist = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
-        #expect(plist["format"] as? Int == 2)
-        plist["format"] = 1
+        #expect(plist["format"] as? Int == 3)
+        plist["format"] = 2
         let legacy = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
         try legacy.write(to: file, options: [.atomic])
         #expect(await reload().isEmpty)

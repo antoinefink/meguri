@@ -65,15 +65,33 @@ import Testing
         #expect(data([0.62, 0.93]).yDomain == 0.6...1)
     }
 
-    @Test func aFittedAxisStartsNearTheLowestValue() {
+    @Test func aFittedAxisRunsFromZeroToJustAboveTheHighestValue() {
+        func domain(_ values: [Double?]) -> ClosedRange<Double> {
+            StatsChartData(
+                bins: values.indices.map { StatsPeriod.bucket("\($0)") },
+                series: [StatsSeries(id: "k", name: "K", color: .remembered, mark: .line(), values: values)],
+                yScale: .zeroFitted
+            ).yDomain
+        }
+        #expect(domain([3_000, 3_500]) == 0...3_700)
+        #expect(domain([10_100]) == 0...11_000)
+        #expect(domain([nil, 0]) == 0...1)
+    }
+
+    /// An area breaks where its series has no value, rather than running down to zero there.
+    @Test func aStackedAreaBreaksAtAGap() {
         let data = StatsChartData(
-            bins: [.bucket("a"), .bucket("b")],
-            series: [StatsSeries(id: "k", name: "K", color: .remembered, mark: .line(), values: [3_000, 3_500])],
-            yScale: .fitted
+            bins: (0..<5).map { StatsPeriod.bucket("b\($0)") },
+            series: [
+                StatsSeries(id: "a", name: "A", color: .longTerm, mark: .stackedArea, values: [nil, 2, 3, nil, 4]),
+                StatsSeries(id: "b", name: "B", color: .shortTerm, mark: .stackedArea, values: [nil, 1, 0, nil, 1]),
+            ]
         )
-        let domain = data.yDomain
-        #expect(domain.lowerBound > 2_500 && domain.lowerBound < 3_000)
-        #expect(domain.upperBound >= 3_500)
+        let segments = data.stackedSegments()
+        #expect(segments.map { [$0.series, $0.bin, $0.piece] }
+            == [[0, 1, 1], [1, 1, 1], [0, 2, 1], [1, 2, 1], [0, 4, 2], [1, 4, 2]])
+        #expect(segments.map(\.lower) == [0, 2, 0, 3, 0, 4])
+        #expect(segments.map(\.upper) == [2, 3, 3, 3, 4, 5])
     }
 
     // MARK: Lines, sparse, families
@@ -113,6 +131,7 @@ import Testing
         #expect(StatsSeriesColor.keepsOneFamily([.mature, .young, .relearning, .learning, .filtered]))
         #expect(StatsSeriesColor.keepsOneFamily([.again, .hard, .good, .easy]))
         #expect(StatsSeriesColor.keepsOneFamily([.remembered, .reference, .rule]))
+        #expect(StatsSeriesColor.keepsOneFamily([.longTerm, .shortTerm, .remembered, .forgotten, .reference]))
         #expect(!StatsSeriesColor.keepsOneFamily([.mature, .good]))
         let samples = StatsChartSamples(period: .year, calendar: Self.calendar, now: Self.now)
         for data in [samples.knowledge, samples.reviewsByType(browsable: true), samples.reviewsByAnswer, samples.retention,

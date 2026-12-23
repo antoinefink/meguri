@@ -542,26 +542,6 @@
         }
       }
     },
-    "stats.change.down %@ %@ %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@, down %2$@ since %3$@"
-          }
-        }
-      }
-    },
-    "stats.change.up %@ %@ %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@, up %2$@ since %3$@"
-          }
-        }
-      }
-    },
     "stats.chart.copyImage": {
       "localizations": {
         "en": {
@@ -962,6 +942,16 @@
         }
       }
     },
+    "stats.figure.longTerm": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Long-Term"
+          }
+        }
+      }
+    },
     "stats.figure.mature": {
       "localizations": {
         "en": {
@@ -1048,16 +1038,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Started a Day"
-          }
-        }
-      }
-    },
-    "stats.figure.studied": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Studied"
           }
         }
       }
@@ -1285,39 +1265,17 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "An estimate: each day is worked out again from your reviews up to that day, with today’s memory parameters. Suspended cards are not included."
+            "value": "An estimate: each day is worked out again from your reviews up to that day, with today’s memory parameters. Long-term cards should take three months or more to fall to a 90% chance of recall. Suspended cards are not included."
           }
         }
       }
     },
-    "stats.knowledge.sentence %@ %lld %@": {
+    "stats.knowledge.longTermSentence %@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ of the %#@studied@ with an estimate"
-          },
-          "substitutions": {
-            "studied": {
-              "argNum": 2,
-              "formatSpecifier": "lld",
-              "variations": {
-                "plural": {
-                  "one": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "%3$@ card"
-                    }
-                  },
-                  "other": {
-                    "stringUnit": {
-                      "state": "translated",
-                      "value": "%3$@ cards"
-                    }
-                  }
-                }
-              }
-            }
+            "value": "%@ of what you know is long-term: it should last three months or more"
           }
         }
       }
@@ -1926,6 +1884,16 @@
         }
       }
     },
+    "stats.series.longTerm": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Long-term"
+          }
+        }
+      }
+    },
     "stats.series.mature": {
       "localizations": {
         "en": {
@@ -1992,6 +1960,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Reviews"
+          }
+        }
+      }
+    },
+    "stats.series.shortTerm": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Short-term"
           }
         }
       }

@@ -288,30 +288,31 @@ nonisolated public struct StatsChartFormat: Sendable {
 
     /// One line per series that has a value at `bin`, in legend order; a series whose point
     /// there is open says it has too few reviews to trust (S7.2); then the callout lines, then
-    /// the rules (Retention: the period's retention, its counts, then the desired retention):
-    /// `(name, value text, colour)`.
+    /// the rules (Retention: the period's retention, its counts, then the desired retention);
+    /// or in the chart's own `calloutOrder`: `(name, value text, colour)`.
     func calloutRows(_ data: StatsChartData, bin: Int) -> [(name: String, value: String, color: StatsSeriesColor?)] {
-        var rows: [(name: String, value: String, color: StatsSeriesColor?)] = []
+        var rows: [(id: String, name: String, value: String, color: StatsSeriesColor?)] = []
         for series in data.series {
-            guard let value = data.value(series, at: bin) else { continue }
+            guard let value = data.written(series, at: bin) else { continue }
             let written = series.valueTexts.flatMap { $0.indices.contains(bin) ? $0[bin] : nil } ?? self.value(value, unit: data.unit)
-            rows.append((series.name, written, series.color))
+            rows.append((series.id, series.name, written, series.color))
             if series.openPoints.contains(bin) {
-                rows.append((String(localized: "stats.chart.openPoint", bundle: .module), "", nil))
+                rows.append((series.id, String(localized: "stats.chart.openPoint", bundle: .module), "", nil))
             }
         }
         for line in data.calloutLines {
             guard let text = line.text(at: bin, format: self, unit: data.unit) else { continue }
-            rows.append((line.name, text, line.color))
+            rows.append((line.id, line.name, text, line.color))
         }
         for rule in data.rules {
-            rows.append((rule.name, self.value(rule.value, unit: data.unit), rule.color))
+            rows.append((rule.id, rule.name, self.value(rule.value, unit: data.unit), rule.color))
         }
         for marker in data.markers {
             guard marker.position != nil, let text = marker.valueText else { continue }
-            rows.append((marker.name, text, marker.color))
+            rows.append((marker.id, marker.name, text, marker.color))
         }
-        return rows
+        let ordered = data.calloutOrder.map { order in order.flatMap { id in rows.filter { $0.id == id } } } ?? rows
+        return ordered.map { ($0.name, $0.value, $0.color) }
     }
 
     /// The callout's text as one sentence: the accessibility element's label
@@ -343,7 +344,7 @@ nonisolated public struct StatsChartFormat: Sendable {
         let period = String(localized: "stats.chart.period", bundle: .module)
         let header = ([period] + data.series.map(\.name) + data.calloutLines.map(\.name)).joined(separator: "\t")
         let rows = data.bins.indices.map { bin in
-            let values = data.series.map { series in data.value(series, at: bin).map { value($0, unit: data.unit) } ?? "" }
+            let values = data.series.map { series in data.written(series, at: bin).map { value($0, unit: data.unit) } ?? "" }
             let extras = data.calloutLines.map { $0.text(at: bin, format: self, unit: data.unit) ?? "" }
             return ([name(data, bin: bin)] + values + extras).joined(separator: "\t")
         }

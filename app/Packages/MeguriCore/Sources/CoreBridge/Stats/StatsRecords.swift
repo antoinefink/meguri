@@ -337,8 +337,11 @@ public struct StatsKnowledgeSample: Sendable, Hashable, Codable {
     public let knowledge: Double
     /// The cards with an estimate there.
     public let studied: Int
-    public init(day: Int, instantMilliseconds: Int64, knowledge: Double, studied: Int) {
+    /// The part of `knowledge` from cards whose memory lasts three months or more; never above it.
+    public let longTerm: Double
+    public init(day: Int, instantMilliseconds: Int64, knowledge: Double, studied: Int, longTerm: Double) {
         self.day = day; self.instantMilliseconds = instantMilliseconds; self.knowledge = knowledge; self.studied = studied
+        self.longTerm = longTerm
     }
 }
 
@@ -588,7 +591,7 @@ extension StatsKnowledgeOverTime {
     static func decode(_ bytes: inout StatsBytes) throws(StatsBytes.Failure) -> StatsKnowledgeOverTime {
         let samples = try bytes.list { b throws(StatsBytes.Failure) in
             StatsKnowledgeSample(day: try b.integer(), instantMilliseconds: Int64(try b.integer()),
-                                 knowledge: try b.float64(), studied: try b.count())
+                                 knowledge: try b.float64(), studied: try b.count(), longTerm: try b.float64())
         }
         return StatsKnowledgeOverTime(samples: samples, failed: try bytes.count(), leftOut: try bytes.count())
     }

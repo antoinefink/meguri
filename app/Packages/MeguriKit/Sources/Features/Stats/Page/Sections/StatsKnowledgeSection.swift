@@ -26,8 +26,9 @@ enum StatsKnowledgeSection {
     }
 }
 
-/// S7.1: Known (green) and Studied (grey, dashed) on one fitted count axis, the figure "<K>
-/// cards" with its share and change, the three small figures and the footnote of left-out and
+/// S7.1: what is known in two green bands from zero, Long-term under Short-term, with the Known
+/// line on top, the likely forgotten band above it and Studied (grey, dashed) over that; the
+/// figure "<K> cards" with its long-term share, the three small figures and the footnote of
 /// unestimated cards. The header says "Estimated", and its help says how: every sample is
 /// replayed with today's parameters, so the chart is honest about being a reconstruction. No
 /// Show in Browse: a past state cannot be listed (S8.4).

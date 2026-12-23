@@ -20,6 +20,9 @@ nonisolated public enum StatsSeriesColor: String, CaseIterable, Hashable, Sendab
     case forgotten
     /// Retention, Retrievability and Knowledge's Known line: green.
     case remembered
+    /// Knowledge's Long-term and Short-term bands: the stronger and the lighter tint of the
+    /// Known line's green.
+    case longTerm, shortTerm
     /// Knowledge's Studied line: grey, drawn dashed.
     case reference
     /// A reference rule such as the desired retention: the label colour (S7.2), drawn dashed.
@@ -35,7 +38,7 @@ nonisolated public enum StatsSeriesColor: String, CaseIterable, Hashable, Sendab
         switch self {
         case .new, .learning, .relearning, .young, .mature, .suspended, .buried, .filtered: .cardStates
         case .again, .hard, .good, .easy: .answers
-        case .measure, .forgotten, .remembered: .singleMeasure
+        case .measure, .forgotten, .remembered, .longTerm, .shortTerm: .singleMeasure
         case .reference, .rule: .neutral
         }
     }
@@ -43,8 +46,13 @@ nonisolated public enum StatsSeriesColor: String, CaseIterable, Hashable, Sendab
     /// The system colour. Mature, Good and the remembered measure share the
     /// heatmap's system green (N24.6); Young is mint, so the two stay apart in
     /// a stack.
-    public var color: Color {
+    public var color: Color { color(increasedContrast: false) }
+
+    /// The same colour, its tints stronger with Increase Contrast.
+    public func color(increasedContrast: Bool) -> Color {
         switch self {
+        case .longTerm: .green.opacity(increasedContrast ? 0.75 : 0.52)
+        case .shortTerm: .green.opacity(increasedContrast ? 0.35 : 0.22)
         case .new, .easy: .blue
         case .learning, .hard, .forgotten: .orange
         case .relearning, .again: .red
