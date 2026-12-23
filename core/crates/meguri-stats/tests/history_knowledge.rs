@@ -561,10 +561,16 @@ fn h1_deck_scopes_hold_their_subdecks_and_add_up() {
         let alone = by_day(&warm(&f, Scope::Deck(DeckId(solo)), history));
         assert!(all.values().any(|(_, studied)| *studied > 0));
         // The long-term part adds up too.
-        let long_term = |scope: Scope| -> Vec<f64> { warm(&f, scope, history).samples.iter().map(|s| s.long_term).collect() };
-        let total: f64 = long_term(Scope::Collection).iter().sum();
-        let parts: f64 = [LANG, solo].into_iter().flat_map(|deck| long_term(Scope::Deck(DeckId(deck)))).sum();
-        close(parts, total, "the long-term part");
+        let long_term = |scope: Scope| -> BTreeMap<i32, f64> {
+            warm(&f, scope, history).samples.iter().map(|s| (s.day, s.long_term)).collect()
+        };
+        let total = long_term(Scope::Collection);
+        assert!(total.values().any(|value| *value > 0.0));
+        let decks = [LANG, solo].map(|deck| long_term(Scope::Deck(DeckId(deck))));
+        for (day, value) in &total {
+            let parts = decks.iter().map(|deck| deck.get(day).copied().unwrap_or(0.0)).sum();
+            close(parts, *value, &format!("the long-term part of day {day}"));
+        }
         for (day, (knowledge, studied)) in &all {
             let (a, b) = (lang.get(day).copied().unwrap_or_default(), alone.get(day).copied().unwrap_or_default());
             // Every card's home deck is under `Lang` or is `Solo` (G2.1).
