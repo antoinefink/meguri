@@ -810,7 +810,8 @@ nonisolated struct StatsSeriesKit {
             guard let k = pair.0, let l = pair.1 else { return nil }
             return max(0, k - l)
         }
-        // Written as the rest of the rounded Known, so the two parts add up to it.
+        // Whole cards wherever a number is written; Short-term is the rest of the rounded Known, so
+        // the two parts add up to it.
         let shortTermWritten = zip(known, longTerm).map { pair -> Double? in
             guard let k = pair.0, let l = pair.1 else { return nil }
             return max(0, k.rounded() - l.rounded())
@@ -822,10 +823,12 @@ nonisolated struct StatsSeriesKit {
         return StatsChartData(
             bins: axis?.periods ?? [],
             series: [
-                StatsSeries(id: "longTerm", name: text.longTerm, color: .longTerm, mark: .stackedArea, values: longTerm),
+                StatsSeries(id: "longTerm", name: text.longTerm, color: .longTerm, mark: .stackedArea, values: longTerm,
+                            writtenValues: longTerm.map { $0?.rounded() }),
                 StatsSeries(id: "shortTerm", name: text.shortTerm, color: .shortTerm, mark: .stackedArea, values: shortTerm,
                             writtenValues: shortTermWritten),
-                StatsSeries(id: "known", name: text.known, color: .remembered, mark: .line(), values: known),
+                StatsSeries(id: "known", name: text.known, color: .remembered, mark: .line(), values: known,
+                            writtenValues: known.map { $0?.rounded() }),
                 StatsSeries(id: "studied", name: text.studied, color: .reference, mark: .line(dashed: true), values: studied),
             ],
             yScale: .zeroFitted,

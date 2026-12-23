@@ -53,8 +53,7 @@ import Testing
         #expect(p.format.tabSeparatedValues(box.data).hasSuffix("\t51\t26\t77\t86\t9 (10.5%)"))
         // So does the Audio Graph.
         let graph = StatsAudioGraph(data: box.data, format: p.format, summary: "").makeChartDescriptor()
-        let shortTerm = try #require(graph.series.first { $0.name == "Short-term" })
-        #expect(shortTerm.dataPoints.last?.yValue?.__number == 26)
+        #expect(graph.series.map { $0.dataPoints.last?.yValue?.__number } == [51, 26, 77, 86])
     }
 
     @Test func knowledgeEmptyLines() throws {
