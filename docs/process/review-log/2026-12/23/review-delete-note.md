@@ -1,0 +1,35 @@
+# Delete Note in the review
+
+Started 2026-12-23 from `9e0a48ab6`. Follows `review/card-actions` A6, `sched/review-session` C13.1 and [N20.8](../../../../design/native-interface-contract.md). Session `s-20261223T170105Z-533671eb` (implementer). The [inherited integration findings](../../../verification-status.md) remain open.
+
+## Change
+
+The review's menus gain Delete Note, last in its own group: the touch More menu, the Mac toolbar menu and the Mac card's context menu. Note › Delete Note (⌘⌫) acts on the current card too. A note with one card is deleted at once; one with several asks first, with their number. Antoine approved this design, including when to ask, on 2026-12-23.
+
+The deletion is one step of the review session. Undo Delete Note brings the note back with the deleted card first, on its question side.
+
+## Review
+
+Codex reviewed the change, read-only. Six findings, all fixed:
+
+- A card added between the last count and the deletion went with the note unasked. The deletion now names the number of cards it stated and writes nothing when it changed; the review asks again.
+- The session could delete a note that was no longer the current card's. It refuses now.
+- On the Mac the question's alert took the key window, which paused the review and could drop the confirmed Delete. The alert now counts as part of the review, and a Delete chosen while paused runs on resume.
+- Another writer's deletion of the same card could pass for the session's own. The session's is now marked inside its own write.
+- A note already gone was announced as deleted.
+- Back to Decks stayed enabled while the cards were counted.
+
+Antigravity reviewed the diff. It repeated three of these and added:
+
+- In Today's Study, Undo stayed disabled when the deletion came before the deck's first answer. Fixed for every card action.
+- Dismissing one question could cancel the one that replaced it. Fixed: a dismissal names its question.
+- An undo or redo that committed and then failed left the deletion's step out of date. Fixed.
+- The session's own undo could be reported as a change made elsewhere. Fixed.
+- The Mac's context menu does not show the item in red. Not changed: AppKit's menus have no destructive role; the specification now says so.
+- A question asked again at once might not present while the first is still closing. Not changed: Browse asks again in the same way, and it needs another writer to change the note's cards while the question is open.
+
+Codex read the complete session record and classified it PUBLIC.
+
+```
+b6ef2ce20d36f0da819ef84c457be678d8f65a0dcd31024f43fce90b7ef65a31  docs/process/provenance/sessions/s-20261223T170105Z-533671eb.json
+```
