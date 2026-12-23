@@ -246,19 +246,22 @@ import Testing
     }
 
     /// Knowledge Over Time's chart carries the band between Known and Studied in Forgotten's
-    /// orange, its legend entry after the two lines, and the callout's likely forgotten line
-    /// with the same swatch.
+    /// orange, its legend entry between the green bands and Studied, and the callout's likely
+    /// forgotten line with the same swatch. Known is the green bands' top edge, not an entry.
     @Test func knowledgeShadesWhatIsLikelyForgotten() throws {
         let content = try #require(Fixture.content(.knowledgeOverTime, Fixture.presenter(Fixture.set())))
         let band = try #require(content.data.bands.first)
         #expect(band.color == .forgotten && band.lower == "known" && band.upper == "studied")
         #expect(band.spoken?.contains("stats.") == false)
-        #expect(content.data.legendNames == ["Known", "Studied", "Likely forgotten"])
+        #expect(content.data.legendNames == ["Long-term", "Short-term", "Likely forgotten", "Studied"])
+        #expect(content.data.legend.map(\.color) == [.longTerm, .shortTerm, .forgotten, .reference])
+        #expect(content.data.keepsOneFamily)
         #expect(content.data.calloutLines.first?.color == .forgotten)
         let rows = Self.format.calloutRows(content.data, bin: content.data.bins.count - 1)
-        #expect(rows.last?.name == "Likely forgotten" && rows.last?.color == .forgotten)
+        #expect(rows.map(\.name) == ["Studied", "Likely forgotten", "Known", "Short-term", "Long-term"])
+        #expect(rows.map(\.color) == [.reference, .forgotten, .remembered, .shortTerm, .longTerm])
         // The box keeps its legend while loading.
-        #expect(content.data.skeleton().legendNames.last == "Likely forgotten")
+        #expect(content.data.skeleton().legendNames == content.data.legendNames)
     }
 
     // MARK: Time of Day (S7.11)

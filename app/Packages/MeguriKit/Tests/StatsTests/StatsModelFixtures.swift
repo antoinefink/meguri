@@ -129,9 +129,9 @@ nonisolated enum Fixture {
         case .activityDays: return .activityDays(activityMap([-3: 4, -2: 6, -1: 5, -400: 2]))
         case .knowledgeOverTime:
             return .knowledgeOverTime(StatsKnowledgeOverTime(samples: [
-                StatsKnowledgeSample(day: -30, instantMilliseconds: 0, knowledge: 70.4, studied: 80),
-                StatsKnowledgeSample(day: -1, instantMilliseconds: 0, knowledge: 75.2, studied: 85),
-                StatsKnowledgeSample(day: 0, instantMilliseconds: 0, knowledge: 76.6, studied: 86),
+                StatsKnowledgeSample(day: -30, instantMilliseconds: 0, knowledge: 70.4, studied: 80, longTerm: 40.2),
+                StatsKnowledgeSample(day: -1, instantMilliseconds: 0, knowledge: 75.2, studied: 85, longTerm: 50.4),
+                StatsKnowledgeSample(day: 0, instantMilliseconds: 0, knowledge: 76.6, studied: 86, longTerm: 51.4),
             ], failed: 0, leftOut: 5))
         }
     }

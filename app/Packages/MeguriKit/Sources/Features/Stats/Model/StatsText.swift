@@ -42,6 +42,8 @@ nonisolated struct StatsText {
     // MARK: Series and states
 
     var known: String { text("stats.series.known") }
+    var longTerm: String { text("stats.series.longTerm") }
+    var shortTerm: String { text("stats.series.shortTerm") }
     var studied: String { text("stats.series.studied") }
     var retention: String { text("stats.series.retention") }
     var desiredRetention: String { text("stats.series.desiredRetention") }
@@ -73,12 +75,8 @@ nonisolated struct StatsText {
 
     // MARK: Knowledge Over Time (S7.1)
 
-    func knowledgeSentence(_ share: String, _ studied: Int, _ studiedText: String) -> String {
-        text("stats.knowledge.sentence \(share) \(studied) \(studiedText)")
-    }
-    func up(_ sentence: String, _ n: String, _ date: String) -> String { text("stats.change.up \(sentence) \(n) \(date)") }
-    func down(_ sentence: String, _ n: String, _ date: String) -> String { text("stats.change.down \(sentence) \(n) \(date)") }
-    var figureStudied: String { text("stats.figure.studied") }
+    func longTermSentence(_ share: String) -> String { text("stats.knowledge.longTermSentence \(share)") }
+    var figureLongTerm: String { text("stats.figure.longTerm") }
     var figureLikelyForgotten: String { text("stats.figure.likelyForgotten") }
     var figureChangeInPeriod: String { text("stats.figure.changeInPeriod") }
     func suspendedNotIncluded(_ n: Int, _ nText: String) -> String { text("stats.footnote.suspendedNotIncluded \(n) \(nText)") }

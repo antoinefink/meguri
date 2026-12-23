@@ -25,20 +25,35 @@ import Testing
         #expect(box.phase == .ready)
         // Known now 76.6 → 77 of 86 studied; at the end of day −30, 70.4 → 70.
         #expect(box.figure?.value == "77 cards")
-        let since = p.format.shortDate(p.days.date(ofDay: -30))
-        #expect(box.figure?.sentence == "89.1% of the 86 cards with an estimate, up 7 since \(since)")
-        #expect(Self.figures(box) == ["Studied": "86", "Likely Forgotten": "9 (10.5%)", "Change in Period": "+7"])
+        // Long-term now 51.4 of 76.6.
+        #expect(box.figure?.sentence == "67% of what you know is long-term: it should last three months or more")
+        #expect(Self.figures(box) == ["Long-Term": "51", "Likely Forgotten": "9 (10.5%)", "Change in Period": "+7"])
         // The 5 suspended cards left out are not on the box face (the marker's help says it).
         #expect(box.footnote == nil)
         let known = try #require(box.data.series.first { $0.id == "known" })
         #expect(known.values.suffix(2) == [75.2, 76.6])
         #expect(known.values.prefix(28).allSatisfy { $0 == nil })
-        #expect(box.data.yScale == .fitted)
+        #expect(box.data.yDomain.lowerBound == 0)
+        // Long-term and Short-term stack from zero up to Known, with the same gaps.
+        let segments = box.data.stackedSegments()
+        #expect(segments.map { [$0.series, $0.bin] } == [[0, 28], [1, 28], [0, 29], [1, 29]])
+        #expect(segments.first?.lower == 0)
+        for bin in [28, 29] {
+            #expect(abs(box.data.stackTotal(at: bin) - (known.values[bin] ?? 0)) < 1e-9)
+        }
         // Known never exceeds Studied (S20's by-construction check).
         let studied = try #require(box.data.series.first { $0.id == "studied" })
         #expect(zip(known.values, studied.values).allSatisfy { ($0 ?? 0) <= ($1 ?? .infinity) })
-        // The callout names the gap with its share (S7.1): today 86 − 77 = 9, 10.5%.
-        #expect(p.format.calloutText(box.data, bin: 29).hasSuffix("Studied 86, Likely forgotten 9 (10.5%)"))
+        // The callout reads from the top line down and names the gap with its share (S7.1): today
+        // 86 − 77 = 9, 10.5%; Short-term is the rest of the rounded Known, 77 − 51
+        // (76.6 − 51.4 alone would round to 25).
+        #expect(p.format.calloutText(box.data, bin: 29)
+            .hasSuffix("Studied 86, Likely forgotten 9 (10.5%), Known 77, Short-term 26, Long-term 51"))
+        // Copy Values writes the same numbers, in series order.
+        #expect(p.format.tabSeparatedValues(box.data).hasSuffix("\t51\t26\t77\t86\t9 (10.5%)"))
+        // So does the Audio Graph.
+        let graph = StatsAudioGraph(data: box.data, format: p.format, summary: "").makeChartDescriptor()
+        #expect(graph.series.map { $0.dataPoints.last?.yValue?.__number } == [51, 26, 77, 86])
     }
 
     @Test func knowledgeEmptyLines() throws {
@@ -48,7 +63,7 @@ import Testing
         let noEstimate = try Self.box(.knowledgeOverTime, Fixture.presenter(Fixture.set(values: [.knowledgeOverTime: none])))
         #expect(noEstimate.phase == .empty("No cards with a memory estimate", detail: nil))
         // The legend stays.
-        #expect(noEstimate.data.legendNames == ["Known", "Studied", "Likely forgotten"])
+        #expect(noEstimate.data.legendNames == ["Long-term", "Short-term", "Likely forgotten", "Studied"])
     }
 
     @Test func retention() throws {

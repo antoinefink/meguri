@@ -444,7 +444,8 @@ nonisolated struct StatsSampleCollection {
             let age = Double(day - firstDay) / Double(-firstDay)
             let studied = Double(scaled(3_950)) * (0.2 + 0.8 * age)
             let known = studied * (0.84 + 0.05 * age + 0.01 * Self.noise(day, 11))
-            return StatsKnowledgeSample(day: day, instantMilliseconds: 0, knowledge: known, studied: Int(studied))
+            return StatsKnowledgeSample(day: day, instantMilliseconds: 0, knowledge: known, studied: Int(studied),
+                                        longTerm: known * (0.35 + 0.32 * age))
         }
         return StatsKnowledgeOverTime(samples: samples, failed: 0, leftOut: scaled(126))
     }

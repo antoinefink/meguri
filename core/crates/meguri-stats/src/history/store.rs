@@ -7,8 +7,8 @@
 //!   `cards` (one record per readable existing card, with its home preset
 //!   and its memory over every row), `days` (per key and day: the five state
 //!   changes and the started count), `keys` (suspended cards per key),
-//!   `knowledge` (per key and kept sample day: the summed recall probabilities
-//!   and the studied cards), `presets` (the home presets' values the
+//!   `knowledge` (per key and kept sample day: the summed recall probabilities,
+//!   the studied cards and the long-term cards' part of the sum), `presets` (the home presets' values the
 //!   knowledge was replayed with), `bad` (cards a part must fail for, G4).
 //! - Held at each bind until a request calls `request_refresh` (H14.2); no
 //!   catch-up, so a refresh is a rebuild.
@@ -50,7 +50,8 @@ pub const HISTORY_COMPONENT: &str = "stats_history";
 /// request's `request_refresh` releases a build (H14.2).
 pub const HISTORY_WANTED: &str = "statsHistoryWanted";
 /// Its version: a change rebuilds it. 2: the knowledge of H3 (U290).
-const VERSION: u32 = 2;
+/// 3: its long-term part.
+const VERSION: u32 = 3;
 const META: &str = "meta";
 const CARDS: &str = "cards";
 const DAYS: &str = "days";
@@ -901,12 +902,12 @@ fn insert_samples(tables: &ComponentTables<'_>, samples: &[((Key, i64), SampleVa
     let mut statement = tables
         .conn()
         .prepare_cached(&format!(
-            "INSERT INTO \"{table}\" (did, odid, day, recall, studied) VALUES (?1, ?2, ?3, ?4, ?5)"
+            "INSERT INTO \"{table}\" (did, odid, day, recall, studied, long_term) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
         ))
         .map_err(sql)?;
     for ((key, day), values) in samples {
         statement
-            .execute([key.did, key.odid, *day, values[0], values[1]])
+            .execute([key.did, key.odid, *day, values[0], values[1], values[2]])
             .map_err(sql)?;
     }
     Ok(())
@@ -972,16 +973,16 @@ fn add_sums(tables: &ComponentTables<'_>, sums: &Sums) -> Result<(), EngineError
     let samples = tables.table(KNOWLEDGE)?;
     let mut add = conn
         .prepare_cached(&format!(
-            "INSERT INTO \"{samples}\" (did, odid, day, recall, studied) VALUES (?1, ?2, ?3, ?4, ?5) \
+            "INSERT INTO \"{samples}\" (did, odid, day, recall, studied, long_term) VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
              ON CONFLICT (did, odid, day) DO UPDATE SET recall = recall + excluded.recall, \
-             studied = studied + excluded.studied"
+             studied = studied + excluded.studied, long_term = long_term + excluded.long_term"
         ))
         .map_err(sql)?;
     // A sample brought to nothing stays as a zero row, which reads as no
     // row does: an update then costs one statement per sample, and the
     // next build drops them.
     for ((key, day), values) in &sums.knowledge {
-        add.execute([key.did, key.odid, *day, values[0], values[1]]).map_err(sql)?;
+        add.execute([key.did, key.odid, *day, values[0], values[1], values[2]]).map_err(sql)?;
     }
     Ok(())
 }
@@ -1165,7 +1166,7 @@ impl DerivedComponent for StatsHistory {
             .table(TableDef::columns(
                 KNOWLEDGE,
                 "(did INTEGER NOT NULL, odid INTEGER NOT NULL, day INTEGER NOT NULL, recall INTEGER NOT NULL, \
-                 studied INTEGER NOT NULL, PRIMARY KEY (did, odid, day)) WITHOUT ROWID",
+                 studied INTEGER NOT NULL, long_term INTEGER NOT NULL, PRIMARY KEY (did, odid, day)) WITHOUT ROWID",
             ))
             .table(TableDef::columns(
                 PRESETS,
@@ -1421,14 +1422,22 @@ pub(crate) fn visit_kept_samples(
     cancel: &dyn Fn() -> bool,
     each: &mut dyn FnMut(Key, i64, &SampleValues),
 ) -> Result<(), StorageError> {
-    snapshot.visit_derived(HISTORY_COMPONENT, KNOWLEDGE, "did, odid, day, recall, studied", cancel, &mut |cells| {
-        if let (Some(did), Some(odid), Some(day), Some(recall), Some(studied)) =
-            (integer(cells, 0), integer(cells, 1), integer(cells, 2), integer(cells, 3), integer(cells, 4))
-        {
-            each(Key { did, odid }, day, &[recall, studied]);
-        }
-        true
-    })
+    snapshot.visit_derived(
+        HISTORY_COMPONENT,
+        KNOWLEDGE,
+        "did, odid, day, recall, studied, long_term",
+        cancel,
+        &mut |cells| {
+            let mut values: SampleValues = [0; 3];
+            for (at, value) in values.iter_mut().enumerate() {
+                *value = integer(cells, 3 + at).unwrap_or(0);
+            }
+            if let (Some(did), Some(odid), Some(day)) = (integer(cells, 0), integer(cells, 1), integer(cells, 2)) {
+                each(Key { did, odid }, day, &values);
+            }
+            true
+        },
+    )
 }
 
 /// The kept presets, by id.

@@ -273,14 +273,14 @@ private func routed(events: [StatsPageEvent], cancelAfter: Int? = nil) async -> 
             try decoded(.started) { w in w.map([], []); w.list([1, 2]) { w, d in w.integer(d) } }
         }
         let knowledge = try decoded(.knowledgeOverTime) { w in
-            w.list([(-1, 1_894_600_799_000, 1.75, 2), (0, 1_894_701_600_000, 1.5, 2)]) { w, sample in
-                w.integer(sample.0); w.integer(sample.1); w.float64(sample.2); w.integer(sample.3)
+            w.list([(-1, 1_894_600_799_000, 1.75, 2, 0.875), (0, 1_894_701_600_000, 1.5, 2, 0)]) { w, sample in
+                w.integer(sample.0); w.integer(sample.1); w.float64(sample.2); w.integer(sample.3); w.float64(sample.4)
             }
             w.integer(1); w.integer(3)
         }
         #expect(knowledge == .knowledgeOverTime(StatsKnowledgeOverTime(samples: [
-            StatsKnowledgeSample(day: -1, instantMilliseconds: 1_894_600_799_000, knowledge: 1.75, studied: 2),
-            StatsKnowledgeSample(day: 0, instantMilliseconds: 1_894_701_600_000, knowledge: 1.5, studied: 2),
+            StatsKnowledgeSample(day: -1, instantMilliseconds: 1_894_600_799_000, knowledge: 1.75, studied: 2, longTerm: 0.875),
+            StatsKnowledgeSample(day: 0, instantMilliseconds: 1_894_701_600_000, knowledge: 1.5, studied: 2, longTerm: 0),
         ], failed: 1, leftOut: 3)))
 
         #expect(try decoded(.studiedToday) { w in w.integer(12); w.integer(7); w.integer(65_000) }
@@ -531,6 +531,7 @@ extension EventTests {
             // The last day of Cards Over Time is Card Counts without the suspended cards (H2.2).
             if case .data(.knowledgeOverTime(let knowledge)) = outcome(.knowledgeOverTime) {
                 #expect(knowledge.samples.allSatisfy { $0.knowledge <= Double($0.studied) + 1e-9 })
+                #expect(knowledge.samples.allSatisfy { (0...$0.knowledge).contains($0.longTerm) })
                 #expect(knowledge.samples.last.map { $0.day == 0 } ?? true, "today's point last")
             }
             let activityService = CoreActivityService()

@@ -230,6 +230,8 @@ fn h3_states_and_recall_follow_card_info_for_kept_rows() {
     }
     let now = f.clock.now_ms();
     let collection = f.collection();
+    // The samples whose card is short-term and long-term.
+    let mut kinds = [0; 2];
     for (deck, id, _) in &cases {
         let preset = {
             let lease = collection.reader(ReaderRole::Query).unwrap();
@@ -247,9 +249,13 @@ fn h3_states_and_recall_follow_card_info_for_kept_rows() {
             let instant = sample.instant_ms.div_euclid(1_000);
             let last = kept.iter().rev().find(|(t, _)| *t <= instant);
             match last {
-                None => assert_eq!(sample.studied, 0, "deck {deck} day {}", sample.day),
+                None => assert_eq!((sample.studied, sample.long_term), (0, 0.0), "deck {deck} day {}", sample.day),
                 Some((t, state)) => {
                     seen += 1;
+                    // One card: all of its chance is long-term, or none.
+                    let long_term = if state.stability >= 91.0 { sample.knowledge } else { 0.0 };
+                    assert_eq!(sample.long_term, long_term, "deck {deck} day {}", sample.day);
+                    kinds[usize::from(state.stability >= 91.0)] += 1;
                     assert_eq!(sample.studied, 1, "deck {deck} day {}", sample.day);
                     let expected = curve((instant - t) as f64 / 86_400.0, f64::from(state.stability), decay);
                     close(sample.knowledge, expected, &format!("deck {deck} day {}", sample.day));
@@ -279,6 +285,7 @@ fn h3_states_and_recall_follow_card_info_for_kept_rows() {
         );
         assert_eq!(record.preset, Some(preset));
     }
+    assert!(kinds.iter().all(|count| *count > 0), "both sides of three months: {kinds:?}");
 }
 
 #[test]
@@ -553,6 +560,17 @@ fn h1_deck_scopes_hold_their_subdecks_and_add_up() {
         let verbs = by_day(&warm(&f, Scope::Deck(DeckId(VERBS)), history));
         let alone = by_day(&warm(&f, Scope::Deck(DeckId(solo)), history));
         assert!(all.values().any(|(_, studied)| *studied > 0));
+        // The long-term part adds up too.
+        let long_term = |scope: Scope| -> BTreeMap<i32, f64> {
+            warm(&f, scope, history).samples.iter().map(|s| (s.day, s.long_term)).collect()
+        };
+        let total = long_term(Scope::Collection);
+        assert!(total.values().any(|value| *value > 0.0));
+        let decks = [LANG, solo].map(|deck| long_term(Scope::Deck(DeckId(deck))));
+        for (day, value) in &total {
+            let parts = decks.iter().map(|deck| deck.get(day).copied().unwrap_or(0.0)).sum();
+            close(parts, *value, &format!("the long-term part of day {day}"));
+        }
         for (day, (knowledge, studied)) in &all {
             let (a, b) = (lang.get(day).copied().unwrap_or_default(), alone.get(day).copied().unwrap_or_default());
             // Every card's home deck is under `Lang` or is `Solo` (G2.1).
@@ -581,6 +599,7 @@ fn compare(f: &Fixture, scopes: &[Scope], step: &str) {
                     assert_eq!(w.knowledge, c.knowledge, "{step}: {scope:?} {history:?}");
                     for sample in &w.knowledge.samples {
                         assert!(sample.knowledge <= sample.studied as f64 + 1e-9, "{step}: {sample:?}");
+                        assert!((0.0..=sample.knowledge).contains(&sample.long_term), "{step}: {sample:?}");
                     }
                 }
                 (w, c) => assert_eq!(w, c, "{step}: {scope:?} {history:?}"),

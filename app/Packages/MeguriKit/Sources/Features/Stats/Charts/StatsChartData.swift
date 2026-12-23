@@ -35,7 +35,7 @@ nonisolated public enum StatsMark: Hashable, Sendable {
     /// value. A line of fewer than three values always shows its points (S8.5).
     case line(dashed: Bool = false, points: Bool = false)
     /// A band of an area stacked from the baseline, with a thin separating line
-    /// above the band below it (Cards Over Time, S7.6).
+    /// above the band below it (Cards Over Time, S7.6). Bins with no value break it.
     case stackedArea
 }
 
@@ -53,9 +53,9 @@ nonisolated public enum StatsValueUnit: Hashable, Sendable {
 nonisolated public enum StatsYScale: Hashable, Sendable {
     /// From zero (bars, areas, counts).
     case zero
-    /// Near the lowest value, so a slow change is visible; nothing is filled
-    /// (Knowledge Over Time, S7.1).
-    case fitted
+    /// From zero to just above the highest value, so a chart of slowly growing levels keeps
+    /// its height (Knowledge Over Time, S7.1).
+    case zeroFitted
     /// A fraction axis from `lower` to 100%, extended down when a value is
     /// lower (Retention, S7.2: 70% to 100%).
     case fraction(lower: Double)
@@ -69,7 +69,7 @@ nonisolated public struct StatsSeries: Identifiable, Hashable, Sendable {
     public var color: StatsSeriesColor
     public var mark: StatsMark
     /// One value per bin, in bin order; nil where the bin has no value, which
-    /// breaks a line (S7.2) and counts as zero in a stack.
+    /// breaks a line (S7.2) or an area and counts as zero in a stack.
     public var values: [Double?]
     /// Bins whose point is drawn open and left out of the line: a rate from too
     /// few reviews to trust (S7.2's fewer than 20).
@@ -77,12 +77,18 @@ nonisolated public struct StatsSeries: Identifiable, Hashable, Sendable {
     /// The values already written, per bin, where the callout says more than the value in the
     /// chart's unit (Answers' share with its count, "61.2% (9,718)"); nil writes `values`.
     public var valueTexts: [String?]?
+    /// Per bin, the number the callout, Copy Values and the Audio Graph give in place of the
+    /// drawn value, where rounding each value alone would not add up (Knowledge's Short-term is
+    /// the rounded Known less the rounded Long-term, S7.1).
+    public var writtenValues: [Double?]?
 
     public init(
         id: String, name: String, color: StatsSeriesColor, mark: StatsMark,
-        values: [Double?], openPoints: IndexSet = [], valueTexts: [String?]? = nil
+        values: [Double?], openPoints: IndexSet = [], valueTexts: [String?]? = nil,
+        writtenValues: [Double?]? = nil
     ) {
         self.valueTexts = valueTexts
+        self.writtenValues = writtenValues
         self.id = id
         self.name = name
         self.color = color
@@ -236,13 +242,20 @@ nonisolated public struct StatsChartData: Hashable, Sendable {
     public var markers: [StatsMarker]
     /// Bands between two of the line series, under the lines; in the legend after the series.
     public var bands: [StatsBand]
+    /// The ids the legend shows, in order, where that is not every entry in the usual order
+    /// (Knowledge Over Time: its bands from the axis up, then Studied; Known is their top edge).
+    public var legendOrder: [String]?
+    /// The ids of the callout's rows, in order; nil for the usual one.
+    public var calloutOrder: [String]?
 
     public init(
         bins: [StatsPeriod], series: [StatsSeries], rules: [StatsRule] = [],
         unit: StatsValueUnit = .count, yScale: StatsYScale = .zero,
         calloutLines: [StatsCalloutLine] = [], browsable: IndexSet = [], unitName: String? = nil,
-        markers: [StatsMarker] = [], bands: [StatsBand] = []
+        markers: [StatsMarker] = [], bands: [StatsBand] = [], legendOrder: [String]? = nil, calloutOrder: [String]? = nil
     ) {
+        self.legendOrder = legendOrder
+        self.calloutOrder = calloutOrder
         self.markers = markers
         self.bands = bands
         self.bins = bins
@@ -261,7 +274,7 @@ nonisolated public struct StatsChartData: Hashable, Sendable {
         var copy = self
         copy.bins = []
         copy.dateRanges = [:]
-        copy.series = series.map { var s = $0; s.values = []; s.openPoints = []; s.valueTexts = nil; return s }
+        copy.series = series.map { var s = $0; s.values = []; s.openPoints = []; s.valueTexts = nil; s.writtenValues = nil; return s }
         copy.calloutLines = []
         copy.browsable = []
         return copy
@@ -286,9 +299,16 @@ nonisolated public struct StatsChartData: Hashable, Sendable {
         StatsSeriesColor.keepsOneFamily(series.map(\.color) + bands.map(\.color) + rules.map(\.color) + markers.map(\.color))
     }
 
-    /// The names in legend order: the series in stack order, the bands, then the rules and the
-    /// markers.
-    public var legendNames: [String] { series.map(\.name) + bands.map(\.name) + rules.map(\.name) + markers.map(\.name) }
+    /// The legend's entries: `legendOrder`'s, else the series in stack order, the bands, then
+    /// the rules and the markers.
+    public var legend: [(name: String, color: StatsSeriesColor)] {
+        let all = series.map { ($0.id, $0.name, $0.color) } + bands.map { ($0.id, $0.name, $0.color) }
+            + rules.map { ($0.id, $0.name, $0.color) } + markers.map { ($0.id, $0.name, $0.color) }
+        let shown = legendOrder.map { order in order.compactMap { id in all.first { $0.0 == id } } } ?? all
+        return shown.map { (name: $0.1, color: $0.2) }
+    }
+
+    public var legendNames: [String] { legend.map(\.name) }
 
     /// A band's runs of bins where both its edges have a value, each with the pair of values:
     /// a gap in either edge breaks the band, as it breaks the line.
@@ -318,18 +338,33 @@ nonisolated struct StatsSegment: Hashable, Sendable {
     var bin: Int
     var lower: Double
     var upper: Double
+    /// Which run of bins with a value an area's segment belongs to.
+    var piece = 0
 }
 
 nonisolated extension StatsChartData {
+    /// The number written for a series at a bin: its `writtenValues`, else the drawn value; nil
+    /// where nothing is drawn.
+    func written(_ series: StatsSeries, at bin: Int) -> Double? {
+        guard let drawn = value(series, at: bin) else { return nil }
+        return series.writtenValues.flatMap { $0.indices.contains(bin) ? $0[bin] : nil } ?? drawn
+    }
+
     /// The stacked series' segments from the baseline, in series order. A nil
-    /// value stacks as zero and draws nothing.
+    /// value stacks as zero and draws nothing; in an area it breaks the band.
     func stackedSegments() -> [StatsSegment] {
         var segments: [StatsSegment] = []
+        var pieces = Array(repeating: 0, count: series.count)
         for bin in bins.indices {
             var base = 0.0
             for (index, series) in series.enumerated() where series.isStacked {
-                let value = max(0, value(series, at: bin) ?? 0)
-                segments.append(StatsSegment(series: index, bin: bin, lower: base, upper: base + value))
+                let known = value(series, at: bin)
+                if known == nil, series.mark == .stackedArea {
+                    pieces[index] += 1
+                    continue
+                }
+                let value = max(0, known ?? 0)
+                segments.append(StatsSegment(series: index, bin: bin, lower: base, upper: base + value, piece: pieces[index]))
                 base += value
             }
         }
@@ -350,13 +385,8 @@ nonisolated extension StatsChartData {
         switch yScale {
         case .zero:
             return 0...StatsChartData.niceCeiling(all.max() ?? 0)
-        case .fitted:
-            let values = singles + stacks.filter { $0 > 0 } + ruleValues
-            guard let low = values.min(), let high = values.max() else { return 0...1 }
-            let pad = max((high - low) * 0.15, max(high * 0.02, 1))
-            let lower = max(0, StatsChartData.niceFloor(low - pad))
-            let upper = StatsChartData.fineCeiling(high + pad * 0.5)
-            return lower...max(upper, lower + 1)
+        case .zeroFitted:
+            return 0...max(1, StatsChartData.fineCeiling((all.max() ?? 0) * 1.03))
         case let .fraction(lower):
             let lowest = all.min() ?? lower
             let floor = min(lower, (lowest * 20).rounded(.down) / 20)
@@ -376,18 +406,10 @@ nonisolated extension StatsChartData {
     }
 
     /// The smallest multiple of a tenth of `value`'s magnitude at or above it,
-    /// so a fitted axis ends just above its data.
+    /// so an axis ends just above its data.
     static func fineCeiling(_ value: Double) -> Double {
         guard value > 0, value.isFinite else { return 1 }
         let step = pow(10, (log10(value)).rounded(.down)) / 10
         return (value / step).rounded(.up) * step
-    }
-
-    /// The largest nice number at or below `value`, in steps of a tenth of its magnitude.
-    static func niceFloor(_ value: Double) -> Double {
-        guard value > 0, value.isFinite else { return 0 }
-        let magnitude = pow(10, (log10(value)).rounded(.down))
-        let step = magnitude / 10
-        return (value / step).rounded(.down) * step
     }
 }

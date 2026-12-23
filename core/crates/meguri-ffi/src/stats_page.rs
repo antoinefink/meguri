@@ -551,7 +551,7 @@ pub(crate) fn stats_error(error: StatsError) -> CoreError {
 /// | `activity_days` | one sparse map keyed by day (H1) with three integer members: reviews, new, learning |
 /// | `card_states_over_time` | `start`: five integers, New, Learning, Relearning, Young, Mature; `deltas`: one sparse map keyed by day (H1) with five integer members in the same order; `left_out`; `first_day` as an optional integer |
 /// | `started` | one sparse map keyed by day (H1) with one integer member (cards); `first_day` as an optional integer |
-/// | `knowledge_over_time` | `samples`: a list, ascending by instant with today's point last, each item `day` (H1), `instant_ms`, `knowledge` as binary64, `studied`; then `failed`; then `left_out` |
+/// | `knowledge_over_time` | `samples`: a list, ascending by instant with today's point last, each item `day` (H1), `instant_ms`, `knowledge` as binary64, `studied`, `long_term` as binary64; then `failed`; then `left_out` |
 pub(crate) fn encode(value: &PartValue) -> Vec<u8> {
     let mut out = Encoder::new();
     match value {
@@ -657,6 +657,7 @@ fn knowledge_part(out: &mut Encoder, knowledge: &KnowledgeOverTime) {
         out.integer(sample.instant_ms);
         out.f64(sample.knowledge);
         out.integer(sample.studied as i64);
+        out.f64(sample.long_term);
     });
     out.integer(knowledge.failed as i64);
     out.integer(knowledge.left_out as i64);

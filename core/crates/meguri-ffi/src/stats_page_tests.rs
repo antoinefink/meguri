@@ -204,6 +204,7 @@ fn decode_knowledge(bytes: &[u8]) -> KnowledgeOverTime {
                 instant_ms: decoder.integer()?,
                 knowledge: decoder.f64()?,
                 studied: u64::try_from(decoder.integer()?).unwrap(),
+                long_term: decoder.f64()?,
             })
         })
         .unwrap();

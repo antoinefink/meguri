@@ -124,7 +124,7 @@ public struct StatsChartGallery: View {
                     StatsChartBox(
                         box: "knowledgeOverTime", title: "Knowledge Over Time", figure: nil, data: samples.knowledge,
                         phase: .empty(StatsEmptyReason.noReviewsYet.text, detail: "This fills in as you study."),
-                        figures: [.init(label: "Studied", value: nil), .init(label: "Likely Forgotten", value: nil)],
+                        figures: [.init(label: "Long-Term", value: nil), .init(label: "Likely Forgotten", value: nil)],
                         footnoteLines: 2
                     ) { StatsBoxMarker.estimated }
                 },
@@ -179,9 +179,9 @@ public struct StatsChartGallery: View {
     private func knowledge(selection: Binding<StatsChartSelection>? = nil) -> some View {
         StatsChartBox(
             box: "knowledgeOverTime", title: "Knowledge Over Time",
-            figure: StatsBoxFigure(value: "3,512 cards", sentence: "88.9% of the 3,950 cards with an estimate, up 612 since 1 Jan"),
+            figure: StatsBoxFigure(value: "3,512 cards", sentence: "67% of what you know is long-term: it should last three months or more"),
             data: samples.knowledge, size: .lead,
-            figures: [.init(label: "Studied", value: "3,950"), .init(label: "Likely Forgotten", value: "438 (11.1%)"), .init(label: "Change in Period", value: "+612")],
+            figures: [.init(label: "Long-Term", value: "2,353"), .init(label: "Likely Forgotten", value: "438 (11.1%)"), .init(label: "Change in Period", value: "+612")],
             footnote: "12 cards could not be estimated.", selection: selection
         ) { StatsBoxMarker.estimated }
     }
@@ -424,7 +424,7 @@ private struct StatsGallerySelection: View {
                         box: "knowledgeOverTime", title: "Knowledge Over Time",
                         figure: StatsBoxFigure(value: "3,512 cards", sentence: "Hover, not pinned: no Show in Browse"),
                         data: samples.knowledge,
-                        figures: [.init(label: "Studied", value: "3,950"), .init(label: "Likely Forgotten", value: "438")],
+                        figures: [.init(label: "Long-Term", value: "2,353"), .init(label: "Likely Forgotten", value: "438")],
                         selection: $knowledge
                     ) { StatsBoxMarker.estimated }
                 },

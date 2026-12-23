@@ -263,8 +263,7 @@ struct StatsChartPlot: View {
     static func bin(_ id: String) -> Int? { id.hasPrefix("b") ? Int(id.dropFirst()) : nil }
 
     private var legendColors: [Color] {
-        data.series.map(\.color.color) + data.bands.map(\.color.color) + data.rules.map(\.color.color)
-            + data.markers.map(\.color.color)
+        data.legend.map { $0.color.color(increasedContrast: contrast == .increased) }
     }
 
     private var fadedOpacity: Double { contrast == .increased ? 0.5 : 0.3 }
@@ -300,15 +299,15 @@ struct StatsChartPlot: View {
             let series = data.series[segment.series]
             switch series.mark {
             case .stackedArea:
-                // Every bin, zeros included, so a band never joins across a
-                // zero. The bands touch; with Differentiate Without Colour each
+                // Every bin with a value, zeros included, so a band never joins
+                // across a zero or a gap. The bands touch; with Differentiate Without Colour each
                 // band but the top keeps a separator above it.
                 let gap = separated && segment.series != topSeries ? min(segmentGap, (segment.upper - segment.lower) / 2) : 0
                 AreaMark(
                     x: .value("Period", Self.id(segment.bin)),
                     yStart: .value("From", segment.lower),
                     yEnd: .value("To", max(segment.lower, segment.upper - gap)),
-                    series: .value("Series", series.name)
+                    series: .value("Piece", "\(series.id)#\(segment.piece)")
                 )
                 .foregroundStyle(by: .value("Series", series.name))
                 .accessibilityHidden(true)
@@ -389,21 +388,33 @@ struct StatsChartPlot: View {
     /// A line: a nil value breaks it; an open point is drawn as a ring and left out (S7.2).
     @ChartContentBuilder private func lineContent(_ series: StatsSeries, dashed: Bool, points: Bool) -> some ChartContent {
         let pieces = Self.linePieces(series)
+        // A series the legend leaves out (Knowledge's Known, the top edge of its bands) is not in
+        // the legend's colour scale: it takes its own colour.
+        let listed = data.legendNames.contains(series.name)
+        let color = series.color.color(increasedContrast: contrast == .increased)
         ForEach(pieces, id: \.self) { piece in
             ForEach(piece.bins, id: \.self) { bin in
-                LineMark(
+                let line = LineMark(
                     x: .value("Period", Self.id(bin)),
                     y: .value("Value", series.values[bin] ?? 0),
                     series: .value("Piece", "\(series.id)#\(piece.index)")
                 )
-                .foregroundStyle(by: .value("Series", series.name))
                 .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: dashed ? [4, 3] : []))
                 .accessibilityHidden(true)
+                if listed {
+                    line.foregroundStyle(by: .value("Series", series.name))
+                } else {
+                    line.foregroundStyle(color)
+                }
                 if points || piece.bins.count == 1 {
-                    PointMark(x: .value("Period", Self.id(bin)), y: .value("Value", series.values[bin] ?? 0))
-                        .foregroundStyle(by: .value("Series", series.name))
+                    let point = PointMark(x: .value("Period", Self.id(bin)), y: .value("Value", series.values[bin] ?? 0))
                         .symbolSize(30)
                         .accessibilityHidden(true)
+                    if listed {
+                        point.foregroundStyle(by: .value("Series", series.name))
+                    } else {
+                        point.foregroundStyle(color)
+                    }
                 }
             }
         }

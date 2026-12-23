@@ -76,13 +76,23 @@ public struct StatsChartSamples: Sendable {
         let n = bins.count
         let known = (0..<n).map { i -> Double? in (2_900 + 612 * Double(i + 1) / Double(n) + 40 * wave(i, 1)).rounded() }
         let studied = (0..<n).map { i -> Double? in (3_330 + 620 * Double(i + 1) / Double(n)).rounded() }
+        let longTerm = known.enumerated().map { i, value in value.map { ($0 * (0.55 + 0.12 * Double(i + 1) / Double(n))).rounded() } }
         return StatsChartData(
             bins: bins,
             series: [
+                StatsSeries(id: "longTerm", name: "Long-term", color: .longTerm, mark: .stackedArea, values: longTerm),
+                StatsSeries(id: "shortTerm", name: "Short-term", color: .shortTerm, mark: .stackedArea,
+                            values: zip(known, longTerm).map { ($0 ?? 0) - ($1 ?? 0) }),
                 StatsSeries(id: "known", name: "Known", color: .remembered, mark: .line(), values: known),
                 StatsSeries(id: "studied", name: "Studied", color: .reference, mark: .line(dashed: true), values: studied),
             ],
-            yScale: .fitted
+            yScale: .zeroFitted,
+            calloutLines: [StatsCalloutLine(id: "likelyForgotten", name: "Likely forgotten",
+                                            values: zip(studied, known).map { pair in pair.0.flatMap { s in pair.1.map { s - $0 } } },
+                                            color: .forgotten)],
+            bands: [StatsBand(id: "likelyForgotten", name: "Likely forgotten", color: .forgotten, lower: "known", upper: "studied")],
+            legendOrder: ["longTerm", "shortTerm", "likelyForgotten", "studied"],
+            calloutOrder: ["studied", "likelyForgotten", "known", "shortTerm", "longTerm"]
         )
     }
 

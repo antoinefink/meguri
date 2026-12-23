@@ -77,8 +77,8 @@ struct StatsAudioGraph: AXChartDescriptorRepresentable {
             AXDataSeriesDescriptor(
                 name: series.name,
                 isContinuous: series.isLine,
-                dataPoints: zip(names, series.values).compactMap { name, value in
-                    value.map { AXDataPoint(x: name, y: $0) }
+                dataPoints: names.enumerated().compactMap { bin, name in
+                    data.written(series, at: bin).map { AXDataPoint(x: name, y: $0) }
                 }
             )
         }
