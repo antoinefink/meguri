@@ -176,7 +176,7 @@ fn the_last_note_ends_the_session_and_undo_brings_it_back() {
 }
 
 #[test]
-fn a_note_that_is_not_the_current_cards_and_another_session_are_refused() {
+fn a_note_already_gone_records_no_step_and_another_session_is_refused() {
     let Example { h, a, .. } = example();
     let (id, _) = h.start();
     let refused = h
@@ -191,8 +191,9 @@ fn a_note_that_is_not_the_current_cards_and_another_session_are_refused() {
     assert!(note_exists(&h, a));
     delete(&h, a, id);
     let before = h.collection.peek_undo(UndoScope::Session(id)).unwrap();
-    let gone = h.review.delete_note(a, 3, id, CancelToken::new(), ProgressSink::new());
-    assert!(matches!(gone, Err(EngineError::Stale { table: Table::Notes, .. })), "{gone:?}");
+    let (deleted, diff) = delete(&h, a, id);
+    assert_eq!(deleted, None);
+    assert!(diff.removed.is_empty());
     assert_eq!(h.collection.peek_undo(UndoScope::Session(id)).unwrap(), before);
     h.review.end(id).unwrap();
 }
@@ -231,5 +232,25 @@ fn only_a_deletion_made_elsewhere_reports_the_shown_card_removed() {
     meguri_engine::notes::delete(&h.collection, vec![a], OpSource::LocalApi).unwrap();
     h.settle();
     assert_eq!(removed(), [a_cards[0]]);
+    h.review.end(id).unwrap();
+}
+
+/// What the question stated must hold as the deletion commits: the note is
+/// the current card's and has that many cards.
+#[test]
+fn a_deletion_whose_question_no_longer_holds_writes_nothing() {
+    let Example { h, a, a_cards, b_card } = example();
+    let (id, head) = h.start();
+    let b = h.collection.reader(ReaderRole::Query).unwrap().card(b_card).unwrap().unwrap().note_id;
+    for (note, cards, table) in [(a, 1, Table::Cards), (a, 2, Table::Cards), (b, 1, Table::Notes)] {
+        let refused = h.review.delete_note(note, cards, id, CancelToken::new(), ProgressSink::new());
+        assert!(matches!(&refused, Err(EngineError::Stale { table: t, .. }) if *t == table), "{refused:?}");
+        assert!(note_exists(&h, note));
+    }
+    assert_eq!(ids(&h.review.head(id, 3).unwrap()), ids(&head));
+    assert!(matches!(h.collection.peek_undo(UndoScope::Session(id)).unwrap(), UndoStatus::Unavailable(_)));
+    let (deleted, diff) = delete(&h, a, id);
+    assert_eq!(deleted, Some(1));
+    assert_eq!(diff.removed[0], a_cards[0]);
     h.review.end(id).unwrap();
 }

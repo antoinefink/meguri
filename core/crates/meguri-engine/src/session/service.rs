@@ -964,30 +964,27 @@ impl ReviewService {
             Some(session),
             Some(&token),
             |c| {
-                let mut shown = None;
-                self.with_session(session, |s| {
-                    shown = s.last.items.first().filter(|item| item.note_id == note).map(|item| item.card_id);
-                });
-                let shown = shown.ok_or_else(|| stale(Table::Notes))?;
                 let inner = Arc::clone(&self.inner);
                 let admit = move |scope: &meguri_storage::WriteScope<'_>| {
                     let cards = scope.cards_of_note(note)?;
+                    let mut state = inner.state.lock().unwrap();
+                    let s = state.session.as_mut().filter(|s| s.id == session).ok_or_else(no_session)?;
+                    let shown = s.last.items.first().filter(|item| item.note_id == note).map(|item| item.card_id);
+                    let shown = shown
+                        .filter(|shown| cards.iter().any(|card| card.id == *shown))
+                        .ok_or_else(|| stale(Table::Notes))?;
                     if cards.len() > 1 && cards.len() as u64 != confirmed_cards {
                         return Err(stale(Table::Cards));
                     }
                     // Known before the commit, which the observer may see at
                     // once, and only by the writer that removes the card: until
                     // here its removal is a change made elsewhere.
-                    if cards.iter().any(|card| card.id == shown)
-                        && let Some(s) = inner.state.lock().unwrap().session.as_mut().filter(|s| s.id == session)
-                    {
-                        s.deletions.retain(|d| d.step.is_some());
-                        s.deletions.push(Deletion {
-                            card: shown,
-                            step: None,
-                            undone: false,
-                        });
-                    }
+                    s.deletions.retain(|d| d.step.is_some());
+                    s.deletions.push(Deletion {
+                        card: shown,
+                        step: None,
+                        undone: false,
+                    });
                     Ok(())
                 };
                 let result = crate::notes::delete::delete_for(
