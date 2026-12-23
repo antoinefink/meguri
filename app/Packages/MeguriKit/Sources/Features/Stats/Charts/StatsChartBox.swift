@@ -148,11 +148,11 @@ public struct StatsChartBox<Accessory: View>: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("stats.box.\(box)")
-        .onChange(of: data.bins, initial: true) { _, new in
+        .onChange(of: isReady ? data.bins : [], initial: true) { _, new in
             // The box's own selection keeps its period where the new data still has it and is
             // cleared where it does not (S10.2). A caller's selection is the caller's to carry:
             // the page's model does, and twice would move it twice.
-            guard isReady, !new.isEmpty else { return }
+            guard !new.isEmpty else { return }
             if externalSelection == nil {
                 let carried = ownSelection.carried(from: lastReadyBins, to: new)
                 if carried != ownSelection { ownSelection = carried }

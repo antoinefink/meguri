@@ -266,6 +266,7 @@ struct StatsPageScroll: View {
                 try? await Task.sleep(for: StatsMotion.still)
                 if Task.isCancelled { return }
             }
+            if Task.isCancelled { return }
             motion.rest = nil
             scrolling.active = false
             model.setScrolls(false)
@@ -352,7 +353,7 @@ struct StatsPageScroll: View {
                 // A bar the pointer was over when the page started to move is left as it scrolls
                 // away; a pinned bar stays.
                 motion.phase = phase.isScrolling
-                moved()
+                if phase.isScrolling { moved() }
             }
             // A move with no phase of its own (a scroll bar, a key, a program) counts too: a bar
             // that passes under a still pointer is not hovered.
@@ -376,10 +377,11 @@ struct StatsPageScroll: View {
                     withAnimation { proxy.scrollTo(section.rawValue, anchor: .top) }
                     return
                 }
-                // Asked for before the page is whole: the sections first, then the scroll.
+                // Asked for before the page is whole: the sections first, then the scroll once
+                // a frame has laid them out.
                 built = StatsSectionID.allCases.count
                 Task { @MainActor in
-                    await Task.yield()
+                    try? await Task.sleep(for: StatsPageModel.drawPause)
                     withAnimation { proxy.scrollTo(section.rawValue, anchor: .top) }
                 }
             }

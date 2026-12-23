@@ -354,6 +354,7 @@ struct StatsOverviewPieBesideTable: Layout {
         let minimumWidth = stacks ? max(Self.limit, ideal.width) : Self.minimum + Spacing.medium + ideal.width
         let width = width ?? minimumWidth
         guard !stacks, Self.fitsBeside(width: width, tableWidth: ideal.width) else {
+            let width = max(width, Self.limit)
             return (width, Self.limit, subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil)), false)
         }
         let pie = Self.pieSide(width: width, tableWidth: ideal.width)

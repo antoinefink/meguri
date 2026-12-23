@@ -41,7 +41,7 @@ final class StatisticsShellUITests: XCTestCase {
         XCTAssertTrue(all.waitForExistence(timeout: 10))
         // A segment reads as selected, or (the Mac's radio button) with the value 1.
         XCTAssertTrue(all.isSelected || (all.value as? Int) == 1 || (all.value as? String) == "1", "All is the first period")
-        // Lazy sections are constructed as reached. Exercise the native jump
+        // Sections are added after the first frame. Exercise the native jump
         // command as well as the initial section, including below the fold.
         for (section, title) in [("knowledge", "Knowledge"), ("reviews", "Reviews"), ("cards", "Cards"),
                                  ("comingUp", "Coming Up"), ("answering", "Answering"),
@@ -53,6 +53,29 @@ final class StatisticsShellUITests: XCTestCase {
             item.click()
             XCTAssertTrue(element(app, "stats.section.\(section).heading").waitForExistence(timeout: 5), "Section \(section)")
         }
+        // The page comes back to the section it was left at (R5), though it opens on its first
+        // sections and adds the others.
+        let heading = element(app, "stats.section.answering.heading")
+        app.menuBars.menuBarItems["View"].click()
+        app.menuBars.menuItems["Go to Section"].hover()
+        app.menuBars.menuItems["Answering"].firstMatch.click()
+        let content = element(app, "stats.page.content")
+        func atTheTop() -> Bool {
+            heading.exists && content.exists && (0..<120).contains(heading.frame.minY - content.frame.minY)
+        }
+        func waitAtTheTop() -> Bool {
+            let limit = Date().addingTimeInterval(10)
+            while Date() < limit, !atTheTop() { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+            return atTheTop()
+        }
+        XCTAssertTrue(waitAtTheTop(), "Answering at the top: \(heading.frame) in \(content.frame)")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        today.click()
+        XCTAssertTrue(content.waitForNonExistence(timeout: 10))
+        app.typeKey("s", modifierFlags: [.command, .shift])
+        XCTAssertTrue(waitAtTheTop(), "Back at Answering: \(heading.frame) in \(content.frame)")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertTrue(atTheTop(), "Still there once every section is added: \(heading.frame)")
     }
 
     func testByDeckKeepsCardRowsWithoutReviews() throws {
