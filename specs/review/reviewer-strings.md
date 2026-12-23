@@ -40,17 +40,16 @@ No toast follows an accepted answer, except the leech toast. A refused or failed
 | `review.toast.cardsBuried` | `%lld card buried.` / `%lld cards buried.` | cards the op wrote | Bury Note and Auto Advance's Bury Card answer action (not Bury Card, below) |
 | `review.toast.cardSuspended` | Card suspended. | | none in this version (Suspend Card shows no toast, below) |
 | `review.toast.noteSuspended` | Note suspended. | | Suspend Note |
-| `review.toast.noteDeleted` | Note deleted. | | Delete Note, with the action below |
-| `review.toast.undo` | Undo | | the action button of `review.toast.noteDeleted`; it undoes that Delete Note only (rule below, U179) |
+| `review.toast.noteDeleted` | Note deleted. | | withdrawn 2026-12-23 (Delete Note shows no toast, below) |
+| `review.toast.undo` | Undo | | withdrawn 2026-12-23, with that toast |
 | `review.toast.dueDateSet` | `Set due date of %lld card.` / `Set due date of %lld cards.` | cards given to the op | Set Due Date… (U183) |
 | `review.toast.cardsReset` | `Reset %lld card.` / `Reset %lld cards.` | cards given to the op | Forget… (U183) |
 
 - Decided 2026-11-20 (round 7, `docs/design/native-interface-contract.md` N20.8): Bury Card and Suspend Card show no toast. VoiceOver announces `review.announce.cardBuried` "Card Buried" or `review.announce.cardSuspended` "Card Suspended" instead. `review.toast.cardsBuried` and `review.toast.cardSuspended` stay listed for the later Bury Note and Auto Advance, whose units decide again.
 - The bury count is the op's count of cards it wrote (`sched/manual-ops#M2`, M9): Bury Note on a note with 3 cards of which one is suspended says "2 cards buried."; Auto Advance's Bury Card answer action says "1 card buried.".
 - The suspend toasts carry no count: "Note suspended." also for a note whose other cards were already suspended.
-- The delete toast carries no count, whatever the number of cards removed with the note (R387; Anki says "3 cards deleted." for a note with 3 cards). VoiceOver announces it with its Undo action.
-- Decided 2026-10-27: the toast's Undo is offered only while that Delete Note is the session's newest undo step. When the newest step changes while the toast is shown (any step is recorded, such as an answer, an Auto Advance action, a bury, Flag or Mark, or an undo or redo runs, including the back button's), the toast closes at once. A tap on Undo first reads `peek(Session)` (`engine/undo`): it runs one `undo(Session)` (U179) only when the top step is `delete_note` and no step was recorded or undone since the toast appeared; otherwise it does nothing and the toast closes. The toast never runs an undo of another step.
-- Decided 2026-10-27: while VoiceOver runs, this toast does not hide after 2 seconds (S2): it stays until its Undo is used or the newest undo step changes (above), so its action can be reached. The back button (`Undo Delete Note`, S5) is the other way. Toasts without an action keep S2's timing.
+- Decided 2026-12-23 (Antoine; N20.8), replacing the delete toast, its Undo button and its VoiceOver timing: Delete Note shows no toast. VoiceOver announces `review.announce.noteDeleted` "Note Deleted", and the Undo control names the step ("Undo Delete Note", S5).
+- Delete Note's question (`review/card-actions#A6`): the title `Delete “%@”?`, with the note's Sort Field text cut to 40 characters and then "…", or "Delete Note?" when it is empty; the message `Its %lld cards will also be deleted.`, the number being all the note's cards (Browse's words, `browser/workspace` V8.2). Touch: Delete Note (destructive) and Cancel. Mac: Cancel and Delete (destructive, never the default).
 - Flag and Mark Note show no toast; the flag and ★ indicators change in place (R380, R381) and their accessibility values change. (Anki's reviewer shows none either.)
 
 ## S5. Undo and redo (R370)
@@ -170,7 +169,7 @@ U155's finished state (`decks/deck-list#H5.1`, H5.2) shows S8's paragraphs, keys
 - Anki shows the timebox prompt as a modal dialog before the next card; Meguri shows a non-blocking sheet over it (R429, R430).
 - Anki shows the timebox dialog even when the crossing answer leaves nothing to present; Meguri shows no sheet then (S7).
 - Anki shows undo and redo as tooltips; Meguri announces them only (S5).
-- Delete Note says "Note deleted." with Undo (R387); Anki counts the cards and offers no Undo in the toast (S4). Apostrophes are typographic (S1).
+- Delete Note asks before it deletes a note with several cards and shows no toast (S4); Anki asks nothing and counts the cards in a tooltip. Apostrophes are typographic (S1).
 - The unbury choices are in sentence case (R435, R635); Anki writes them in title case (S9).
 - Decided 2026-10-27: the new-card limit notice uses "keep in mind", a small rewording of Anki's sentence (S8).
 - The congratulations facts are C7's native members (S8): studied subtree and daily-limit meanings, where Anki's compatibility members use the full named subtree and "some due review / new / queue-1 card exists", so the notices can differ beyond C7's boundary and imported rows. There is no custom-study line (R436).
@@ -193,7 +192,7 @@ The oracle runs the collection library, not Anki's UI, so the text itself is che
 | Test file (unit) | Covers |
 |---|---|
 | `AnswerPathTests` (U175) | S3: both leech keys from `Accepted.leech` and `Accepted.suspended`, none after a redo, the toast together with the timebox sheet |
-| `CardActionPerformerTests` (U182) | S4's keys, counts and absences; the delete toast closing when another step is recorded or undone before Undo, a late Undo tap doing nothing, and the toast staying while VoiceOver runs |
+| `CardActionPerformerTests` (U182) | S4's keys, counts and absences, Delete Note's question and announcement among them |
 | `ReviewUndoControllerTests` (U179) | S5's labels and announcements, with no toast; S16: every `engine/undo#M3` reason maps to its key and a non-empty text, and the disabled Undo item's hint is the text of `peek(Session)`'s reason |
 | `UndoStoreTests` (U159) | S5's named Edit menu titles for a Global step, the disabled plain titles with no step, and the step name alone as the system action name |
 | `AutoAdvanceControllerTests` (U185) | S6: the toasts, the toggle disabled from the current card's preset (0, negative and NaN times), ⇧A while disabled, a 0/0 card while Auto Advance is on |

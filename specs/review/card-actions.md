@@ -58,8 +58,12 @@ What each card action of the review screen does: which card and note it acts on,
 
 ## A6. Delete Note (R239, R387)
 
-- Deletes the current card's note and all its cards at once, with no confirmation (Anki's reviewer asks nothing), from the ⋯ menu, the context menu or ⌘⌫ alike (`review/commands#K1`).
-- The screen moves on as A4 does (`sched/review-session#C13.1`). The toast and its Undo are `review/reviewer-strings#S4`.
+- Deletes the current card's note and all its cards, from the ⋯ menu, the context menu or ⌘⌫ alike (`review/commands#K1`).
+- Decided 2026-12-23 (Antoine; `docs/design/native-interface-contract.md` N20.8), replacing "at once, with no confirmation": a note with one card is deleted at once. A note with two or more cards asks first, as in Browse (`browser/workspace` V8.2), because cards that are not on screen go with it. (Anki's reviewer asks nothing.)
+- The number of cards and the Sort Field text are read from one snapshot when the command is chosen, and again when the question's Delete is chosen. When the note then has two or more cards and their number differs from the one shown, Meguri asks again with the new number and deletes nothing. Cancel changes nothing.
+- While the note is counted or the question shows, no other review command acts, a refresh waits, and the answer timer keeps running (A12).
+- The screen moves on as A4 does (`sched/review-session#C13.1`). No toast; VoiceOver announces "Note Deleted" (`review/reviewer-strings#S4`), and Undo Delete Note brings the note and its cards back with this card on its question side.
+- A note that is gone, or a deletion that fails, changes nothing on screen but its error (A1), and the session's head is read again.
 
 ## A7. Set Due Date… (R237, R384, R385)
 
@@ -116,7 +120,7 @@ Every item opens over the review, never as a window (R6), in the platform's nati
 ## A13. The ⋯ menu and the card context menu (Meguri, R374, R376, R377, R378, R379)
 
 - Items in R374's order: Edit Note; Redo (iPhone only, when a step can be redone); Flag ▸; Mark Note; Bury Card; Bury Note; Suspend Card; Suspend Note; Set Due Date…; Forget…; Card Info; Previous Card Info; Template Errors… (only when shown, below); Deck Options; Replay Audio; Pause Audio; Audio −5 s; Audio +5 s; Auto Advance; Card Zoom (−, reset, +); Create Copy; Delete Note (destructive, last).
-- This version (decided 2026-11-20, round 7, with the Mac toolbar menu approved 2026-11-24, `docs/design/native-interface-contract.md` N20.8): the touch toolbar's More menu (`ellipsis`, "More"), the Mac toolbar's Review actions menu (`ellipsis`, icon only) and the card's context menu hold only Edit Note, then Bury Card and Suspend Card in their own group, with shared actions and enablement. On the Mac the Note menu holds Edit Note ⌘E; the Card menu holds Bury Card ⌘J and Suspend Card ⇧⌘J (N21.8). The other items of the list above come with their own units; Bury Note and Suspend Note are not offered (A4, A5).
+- This version (decided 2026-11-20, round 7, with the Mac toolbar menu approved 2026-11-24, `docs/design/native-interface-contract.md` N20.8): the touch toolbar's More menu (`ellipsis`, "More"), the Mac toolbar's Review actions menu (`ellipsis`, icon only) and the card's context menu hold Edit Note, then Bury Card and Suspend Card in their own group, and Delete Note (red, `trash`) last in its own (added 2026-12-23), with shared actions and enablement. On the Mac the Note menu holds Edit Note ⌘E; the Card menu holds Bury Card ⌘J and Suspend Card ⇧⌘J, and the Note menu Delete Note ⌘⌫ (N21.8). The other items of the list above come with their own units; Bury Note and Suspend Note are not offered (A4, A5).
 - The ⋯ menu is the toolbar button's menu on iPhone, iPad and Mac (N11.1, N13.3, N20.8). The card's context menu has the same items: on the Mac a secondary click on the card, and on the iPad a pointer secondary click on the card. When text is selected on the Mac, review actions come first, then a separator and WebKit's text actions (such as Look Up, Copy and Translate), as N20.8 specifies. On iPad, the system's Copy, Look Up and Translate come first (R379). `M` opens it as `review/commands#K1.1` says.
 - The Flag submenu shows each flag's name (A2) with a circle symbol in the flag's colour, and checks the current flag (A2). The colour is never the only cue: the name is the row's title and its accessibility label.
 - Mark Note shows a check while the note is marked, and Auto Advance while it is on (R376).
@@ -135,7 +139,7 @@ Every item opens over the review, never as a window (R6), in the platform's nati
 | Deck Options when the card's deck is not the studied deck | asks which deck, studied deck included | opens the card's home-deck preset (R390) |
 | After a Deck Options save, or an added copy that joins the queue | the rebuilt queue's head, on its question side | the current card stays while still presented (C4) |
 | Previous Card Info | the card shown before the current one | the session's last answered card (`stats/card-info#C9`) |
-| Delete Note toast | counts the cards, no Undo | "Note deleted." with Undo (`review/reviewer-strings#S4`) |
+| Delete Note | deletes at once; a tooltip counts the cards | asks first when the note has two or more cards; no toast (A6) |
 | Disabled items | every More menu item enabled | disabled when not applicable (R377) |
 | Dialogs and panels | separate windows | over the review, never a window (R6, R388) |
 | Card Info and Previous Card Info while open | non-blocking windows: reviewing goes on, and both follow each new current and previous card | the view blocks review keys and tap zones, and shows the card it opened with until the Current / Previous switch changes it (A9, A12) |

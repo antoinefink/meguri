@@ -327,13 +327,15 @@ screens:
       The review's native menu (native-interface-contract N20.8; touch: the ellipsis button labelled
       More beside Undo; Mac: a visible icon-only ellipsis toolbar Menu at the upper right, with localized
       Review actions help and accessibility label, user-approved 2026-11-24), in shared
-      groups with system symbols and shared enablement: Edit Note | Bury Card, Suspend Card.
-      The Mac Note menu keeps Edit Note ⌘E; the Card menu keeps Bury Card ⌘J and Suspend Card
-      ⇧⌘J, and the card context menu keeps all three. The toolbar menu shows keys only where supported without duplicate shortcut handlers;
+      groups with system symbols and shared enablement: Edit Note | Bury Card, Suspend Card |
+      Delete Note (destructive, trash, 2026-12-23).
+      The Mac Note menu keeps Edit Note ⌘E and Delete Note ⌘⌫; the Card menu keeps Bury Card ⌘J and Suspend Card
+      ⇧⌘J, and the card context menu keeps all four. The toolbar menu shows keys only where supported without duplicate shortcut handlers;
       SwiftUI currently omits them there to preserve keyboard ownership (N4). Later card actions slot into
       groups. Bury Card and Suspend Card act on the card on screen, the next card appears, no banner
       or toast; VoiceOver announces Card Buried or Card Suspended, and Undo names the step (Undo
-      Bury Card). No way to unsuspend a card yet.
+      Bury Card). Delete Note deletes the card's note: at once when it has one card, after the system's
+      question when it has more (N20.8), then behaves as they do. No way to unsuspend a card yet.
   - id: review.setDueDate
     title: Set Due Date
     units: [U183]

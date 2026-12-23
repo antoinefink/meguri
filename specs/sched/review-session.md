@@ -467,7 +467,7 @@ For every committed change set that is not the session's own answer, undo or red
 
 ### C13.1 Mark and Delete Note from the review screen (R381, R387, R392, R393)
 
-Neither op emits `CurrentCardChanged` for its own commit, and neither shows the changed-elsewhere notice (`review/reviewer-strings#S10`); the result's head diff carries the change. As `sched/manual-ops#M9` does for its ops, each takes an optional review-session id: with one, the step records the session (`engine/undo` M1) and the result carries the head diff; without one, an open session reacts to the change set as to any other change. `tags/flags-and-marked#M2` and `notes/note-records#D1` own the ops and do not list that input and output yet; this section is the contract until they do.
+Neither op emits `CurrentCardChanged` for its own commit, and neither shows the changed-elsewhere notice (`review/reviewer-strings#S10`); the result's head diff carries the change. As `sched/manual-ops#M9` does for its ops, each takes an optional review-session id: with one, the step records the session (`engine/undo` M1) and the result carries the head diff; without one, an open session reacts to the change set as to any other change. `tags/flags-and-marked#M2` and `notes/note-records#D1` own the ops; M2 does not list that input and output yet, and this section is its contract until it does.
 
 **Mark Note** (mark or unmark, `tags/flags-and-marked#M2`, with the session id):
 

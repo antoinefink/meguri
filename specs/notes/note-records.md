@@ -152,7 +152,7 @@ The caller decides what else happens. In Anki 26.09.3, Check Database also adds 
 
 ## D1. Deleting notes (R781)
 
-Input: a list of note ids. Notes that do not exist are skipped; when none exists, nothing changes and `col.mod` stays.
+Input: a list of note ids, and optionally the review session that deletes its current card's note (one note; `sched/review-session#C13.1`): the step then records the session and the result carries its head diff. Notes that do not exist are skipped; when none exists, nothing changes and `col.mod` stays.
 
 For each note that exists, in list order: each of its cards is removed with a card grave, then the note row with a note grave (`storage/graves` G3, which gives the order). Before the rows go, the notes are appended to the deleted-notes log (`notes/deleted-notes-log`). The operation sets `col.mod` to `now_ms` once and is one undo step, "Delete Note". Undo puts the rows back as they were and removes the graves the deletion added (`engine/undo`, `storage/graves` G6); the log keeps its lines.
 
