@@ -40,6 +40,7 @@ public final class StatsPageModel {
             }
             boxesVersion &+= 1
             drawHeld()
+            boxesWritten?()
         }
     }
     public private(set) var strip: [StatsStripID: StatsStripFigure] = [:]
@@ -66,6 +67,8 @@ public final class StatsPageModel {
     /// whole update (its intervals and `filled`), as it heard the dictionary itself, without
     /// reading every box.
     public private(set) var boxesVersion = 0
+    /// Runs after each of those changes (`StatsPage`).
+    @ObservationIgnored var boxesWritten: (@MainActor () -> Void)?
 
     /// The narrow page's Activity grid shows every year (Show All Years) rather than its recent
     /// lines; kept per device, never synced or written to the collection (S17). Observed on its

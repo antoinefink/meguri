@@ -23,8 +23,27 @@ public final class StatsPage {
     /// Runs when `filled` changes.
     @ObservationIgnored public var filledChanged: (@MainActor (Bool) -> Void)?
 
+    /// The boxes the page last heard of, and the check that follows a change of them.
+    @ObservationIgnored private var heardVersion = 0
+    @ObservationIgnored private var check: Task<Void, Never>?
+    static let checkDelay = Duration.milliseconds(100)
+
     public init(model: StatsPageModel) {
         self.model = model
+        model.boxesWritten = { [weak self] in self?.checkSoon() }
+    }
+
+    /// The page hears of a change from its view, in the update that shows it, so the intervals end
+    /// there (S19). On a busy first launch the view was seen to tell the last one late or never,
+    /// so the page looks for itself a moment after a change.
+    private func checkSoon() {
+        guard shown, check == nil else { return }
+        check = Task { [weak self] in
+            try? await Task.sleep(for: Self.checkDelay)
+            guard let self else { return }
+            check = nil
+            if shown, heardVersion != model.boxesVersion { boxesChanged() }
+        }
     }
 
     /// The page's views on screen: SwiftUI can show a new one before the old one goes (a
@@ -86,6 +105,7 @@ public final class StatsPage {
 
     /// The boxes the model shows changed: the intervals whose boxes are all filled end.
     func boxesChanged() {
+        heardVersion = model.boxesVersion
         timings.update(model)
         let now = shown && Self.filled(model)
         if now != filled {
