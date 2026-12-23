@@ -21,12 +21,20 @@ Codex reviewed the change, read-only. Six findings, all fixed:
 
 Antigravity reviewed the diff. It repeated three of these and added:
 
-- In Today's Study, Undo stayed disabled when the deletion came before the deck's first answer. Fixed for every card action.
+- In Today's Study, Undo stayed disabled when the deletion came before the deck's first answer. Fixed for every step of the session.
 - Dismissing one question could cancel the one that replaced it. Fixed: a dismissal names its question.
 - An undo or redo that committed and then failed left the deletion's step out of date. Fixed.
 - The session's own undo could be reported as a change made elsewhere. Fixed.
 - The Mac's context menu does not show the item in red. Not changed: AppKit's menus have no destructive role; the specification now says so.
 - A question asked again at once might not present while the first is still closing. Not changed: Browse asks again in the same way, and it needs another writer to change the note's cards while the question is open.
+
+Codex's second pass read the fixes and found five more defects:
+
+- The current card was still read before the deletion's own write. Both are now checked in that write.
+- After the collection's media became unavailable, a confirmed deletion could keep Back to Decks disabled. Fixed.
+- A confirmed deletion could hold Back to Decks after the collection's media was lost. Fixed.
+- Undo in Today's Study counted successful steps, so it missed an edit and a step whose commit ended in an error. It now goes by the session each step names.
+- A redo of the deletion is marked as the session's own just before its write, so another writer's deletion of the same card in that moment is not reported. Not changed: the redo then fails and the review reads its cards again, which is all the report asks for.
 
 Codex read the complete session record and classified it PUBLIC.
 
