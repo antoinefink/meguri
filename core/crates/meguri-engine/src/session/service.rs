@@ -381,6 +381,17 @@ struct Session {
     rollover_pending: bool,
     restoring: bool,
     undo_view: Option<crate::undo::entry::Entry>,
+    deletions: Vec<Deletion>,
+}
+/// A Delete Note of this session (C13.1): the card that was shown, and the
+/// step that holds it now, once the op committed. An undo or redo moves it to
+/// a step with that op's own id.
+#[derive(Clone, Copy)]
+struct Deletion {
+    card: CardId,
+    step: Option<crate::EntryId>,
+    /// Undone: a later removal of the card is a change made elsewhere.
+    undone: bool,
 }
 /// One owned rollback image for the asynchronous committed-undo presentation.
 #[derive(Clone)]
@@ -841,6 +852,7 @@ impl ReviewService {
                 rollover_pending: false,
                 restoring: false,
                 undo_view: None,
+                deletions: Vec::new(),
             };
             let head = project(&c, &mut session, 3, None)?;
             self.inner.state.lock().unwrap().session = Some(session);
@@ -916,8 +928,109 @@ impl ReviewService {
         options: &crate::tags::RunOptions,
     ) -> Result<crate::OpResult<crate::sched::ops::ResultValue>, EngineError> {
         request.validate()?;
+        let (mut result, head_diff) = self.admitted_step(
+            session,
+            options.cancel.as_ref(),
+            |c| crate::sched::ops::run_admitted(c, request, session, options),
+            |result| Some(result.seq),
+        )?;
+        result.value.head_diff = head_diff;
+        Ok(result)
+    }
+    /// `sched/review-session` C13.1: Delete Note from the review screen, with
+    /// every card of the note (`notes/note-records` D1), as a step of the
+    /// session. The note's shown card is kept with the step, so its undo puts
+    /// that card first. A note already gone writes nothing and records no
+    /// step (None), and the diff is then the head as it is now.
+    ///
+    /// `Stale` and nothing written when the note is no longer the current
+    /// card's (its `Notes` row), or when it has several cards and not the
+    /// `confirmed_cards` its question stated (`review/card-actions` A6; its
+    /// `Cards`), counted in the deleting transaction.
+    pub fn delete_note(
+        &self,
+        note: NoteId,
+        confirmed_cards: u64,
+        session: SessionId,
+        cancel: Arc<crate::CancelToken>,
+        progress: crate::ProgressSink,
+    ) -> Result<(Option<crate::OpResult<usize>>, Option<HeadDiff>), EngineError> {
+        let token = Arc::clone(&cancel);
+        let stale = move |table| EngineError::Stale {
+            table,
+            key: note.0.to_string(),
+        };
+        self.admitted_step(
+            Some(session),
+            Some(&token),
+            |c| {
+                let inner = Arc::clone(&self.inner);
+                let admit = move |scope: &meguri_storage::WriteScope<'_>| {
+                    let cards = scope.cards_of_note(note)?;
+                    let mut state = inner.state.lock().unwrap();
+                    let s = state.session.as_mut().filter(|s| s.id == session).ok_or_else(no_session)?;
+                    let shown = s.last.items.first().filter(|item| item.note_id == note).map(|item| item.card_id);
+                    let shown = shown
+                        .filter(|shown| cards.iter().any(|card| card.id == *shown))
+                        .ok_or_else(|| stale(Table::Notes))?;
+                    if cards.len() > 1 && cards.len() as u64 != confirmed_cards {
+                        return Err(stale(Table::Cards));
+                    }
+                    // Known before the commit, which the observer may see at
+                    // once, and only by the writer that removes the card: until
+                    // here its removal is a change made elsewhere.
+                    s.deletions.retain(|d| d.step.is_some());
+                    s.deletions.push(Deletion {
+                        card: shown,
+                        step: None,
+                        undone: false,
+                    });
+                    Ok(())
+                };
+                let result = crate::notes::delete::delete_for(
+                    c,
+                    vec![note],
+                    OpSource::UserUndoable,
+                    Some(session),
+                    Arc::new(admit),
+                    cancel,
+                    progress,
+                );
+                let seq = match &result {
+                    Ok(done) => done.as_ref().map(|done| done.seq),
+                    Err(EngineError::CommitCompleted { seq, .. }) => Some(*seq),
+                    Err(_) => None,
+                };
+                self.with_session(session, |s| match seq {
+                    Some(seq) => {
+                        if let Some(open) = s.deletions.last_mut().filter(|d| d.step.is_none()) {
+                            open.step = Some(crate::EntryId(seq.0));
+                        }
+                    }
+                    None => s.deletions.retain(|d| d.step.is_some()),
+                });
+                result
+            },
+            |result| result.as_ref().map(|result| result.seq),
+        )
+    }
+    fn with_session(&self, id: SessionId, change: impl FnOnce(&mut Session)) {
+        if let Some(s) = self.inner.state.lock().unwrap().session.as_mut().filter(|s| s.id == id) {
+            change(s);
+        }
+    }
+    /// One operation of the review screen: admitted, run on the bound
+    /// collection, and answered with the head diff its commit made. `seq_of`
+    /// is the commit's seq, None when the operation wrote nothing.
+    fn admitted_step<T>(
+        &self,
+        session: Option<SessionId>,
+        cancel: Option<&Arc<crate::CancelToken>>,
+        run: impl FnOnce(&Collection) -> Result<T, EngineError>,
+        seq_of: impl FnOnce(&T) -> Option<Seq>,
+    ) -> Result<(T, Option<HeadDiff>), EngineError> {
         let _control = self.control.try_acquire()?;
-        if let Some(cancel) = &options.cancel {
+        if let Some(cancel) = cancel {
             cancel.check()?;
         }
         let (c, journal) = self.bound()?;
@@ -946,7 +1059,7 @@ impl ReviewService {
         }
         let _admission = MutationAdmission(&self.inner.state);
         self.drain_until(crate::monotonic::now() + Duration::from_secs(5))?;
-        if let Some(cancel) = &options.cancel {
+        if let Some(cancel) = cancel {
             cancel.check()?;
         }
         let old = session.and_then(|id| {
@@ -959,7 +1072,7 @@ impl ReviewService {
                 .filter(|s| s.id == id)
                 .map(|s| s.last.items.clone())
         });
-        let mut result = match crate::sched::ops::run_admitted(&c, request, session, options) {
+        let result = match run(&c) {
             Ok(result) => result,
             // The op committed and then failed: the session still settles
             // on the committed change before the error goes back.
@@ -972,12 +1085,15 @@ impl ReviewService {
         // run() returns after observers have enqueued Work::Observe. A worker
         // barrier therefore witnesses that exact stream, never a preview or a
         // caller-synthesized replacement queue.
+        let seq = seq_of(&result);
         let projected = (|| {
             let (tx, rx) = mpsc::sync_channel(1);
             self.inner.tx.send(Work::ApplicationBarrier(tx)).map_err(invalid)?;
             rx.recv().map_err(invalid)?;
             let mut state = self.inner.state.lock().unwrap();
-            if let Some(s) = state.session.as_mut() {
+            if seq.is_some()
+                && let Some(s) = state.session.as_mut()
+            {
                 s.redo.clear();
             }
             if let Some(id) = session {
@@ -985,15 +1101,18 @@ impl ReviewService {
                 // Re-read full values after the ordered observer; no rebuild
                 // request is made by this operation API.
                 let head = project(&c, s, 3, None)?;
-                result.value.head_diff = Some(diff(old.as_deref().unwrap_or(&[]), head));
+                return Ok(Some(diff(old.as_deref().unwrap_or(&[]), head)));
             }
-            Ok::<_, EngineError>(())
+            Ok::<_, EngineError>(None)
         })();
-        projected.map_err(|error| EngineError::CommitCompleted {
-            seq: result.seq,
-            message: error.to_string(),
+        let head_diff = projected.map_err(|error| match seq {
+            Some(seq) => EngineError::CommitCompleted {
+                seq,
+                message: error.to_string(),
+            },
+            None => error,
         })?;
-        Ok(result)
+        Ok((result, head_diff))
     }
     /// A Browse bulk action (`browser/workspace` V8.1), admitted as
     /// [`Self::sched_op`] admits an operation with no session:
@@ -1900,7 +2019,20 @@ impl ReviewService {
         self.flush_for_background()?;
         let id = self.active_session().ok_or_else(no_session)?;
         let (cancel, progress) = ports.unwrap_or_else(|| (crate::CancelToken::new(), crate::ProgressSink::new()));
-        let restored = c.undo_controlled(scope, cancel, progress)?;
+        let step = match c.peek_undo(scope)? {
+            UndoStatus::Available(step) => Some(step.id),
+            UndoStatus::Unavailable(_) => None,
+        };
+        let restored = match c.undo_controlled(scope, cancel, progress) {
+            Ok(restored) => restored,
+            Err(error) => {
+                if let EngineError::CommitCompleted { seq, .. } = &error {
+                    self.deletion_restored(id, step, *seq, crate::Direction::Undo);
+                }
+                return Err(error);
+            }
+        };
+        self.deletion_restored(id, Some(restored.value.id), restored.seq, crate::Direction::Undo);
         self.restored_head(&c, id, restored.seq).map(Some)
     }
     pub fn redo(&self, scope: UndoScope) -> Result<Head, EngineError> {
@@ -1971,8 +2103,45 @@ impl ReviewService {
         }
         self.flush_for_background()?;
         let id = self.active_session().ok_or_else(no_session)?;
-        let restored = c.redo_controlled(scope, cancel, progress)?;
+        // The observer must know a Delete Note's redo as the session's own.
+        let step = match c.peek_redo(scope)? {
+            UndoStatus::Available(step) => Some(step.id),
+            UndoStatus::Unavailable(_) => None,
+        };
+        self.deletion_undone(id, step, false);
+        let restored = match c.redo_controlled(scope, cancel, progress) {
+            Ok(restored) => restored,
+            Err(error) => {
+                match &error {
+                    EngineError::CommitCompleted { seq, .. } => self.deletion_restored(id, step, *seq, crate::Direction::Redo),
+                    _ => self.deletion_undone(id, step, true),
+                }
+                return Err(error);
+            }
+        };
+        self.deletion_restored(id, Some(restored.value.id), restored.seq, crate::Direction::Redo);
         self.restored_head(&c, id, restored.seq).map(Some)
+    }
+    fn deletion_undone(&self, id: SessionId, step: Option<crate::EntryId>, undone: bool) {
+        self.with_session(id, |s| {
+            for deletion in s.deletions.iter_mut().filter(|d| d.step.is_some() && d.step == step) {
+                deletion.undone = undone;
+            }
+        });
+    }
+    /// C13.1: the undo or redo of a Delete Note builds afresh, without
+    /// waiting for the observer, and an undo puts the card that was shown first.
+    /// `step` is the step restored, `seq` the commit that restored it.
+    fn deletion_restored(&self, id: SessionId, step: Option<crate::EntryId>, seq: Seq, direction: crate::Direction) {
+        self.with_session(id, |s| {
+            if let Some(deletion) = s.deletions.iter_mut().find(|d| d.step.is_some() && d.step == step) {
+                deletion.step = Some(crate::EntryId(seq.0));
+                deletion.undone = direction == crate::Direction::Undo;
+                let mut p = s.presentation.lock().unwrap();
+                p.rebuild = true;
+                p.force = (direction == crate::Direction::Undo).then_some(deletion.card);
+            }
+        });
     }
     fn restored_head(&self, c: &Collection, id: SessionId, seq: Seq) -> Result<Head, EngineError> {
         #[cfg(feature = "test-hooks")]
@@ -3194,7 +3363,20 @@ fn work_item(inner: &Arc<Inner>, work: Work) -> Result<(), EngineError> {
             let Some(head) = project_background(&c, s, seq)? else {
                 return Ok(());
             };
-            if let Some(card) = current {
+            // C13.1: the session's own Delete Note, its undo and its redo carry
+            // the change in their result; none is a change made elsewhere. A
+            // deleted card comes back under its id by that undo alone.
+            let own_deletion = changes.cards.iter().any(|c| {
+                s.deletions.iter().any(|d| {
+                    d.card == c.id
+                        && match c.kind {
+                            meguri_model::changes::ChangeKind::Removed => !d.undone,
+                            meguri_model::changes::ChangeKind::Added => true,
+                            _ => false,
+                        }
+                })
+            });
+            if let Some(card) = current.filter(|_| !own_deletion) {
                 let prior = old.items.first().unwrap();
                 let item = head.items.iter().find(|h| h.card_id == card);
                 if item.is_none()

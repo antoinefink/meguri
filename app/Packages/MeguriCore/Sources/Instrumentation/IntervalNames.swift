@@ -318,6 +318,7 @@ public struct BridgeCall: Sendable, Hashable, CustomStringConvertible {
     public static let patchNote = BridgeCall("patch_note")
     public static let cardDeck = BridgeCall("card_deck")
     public static let noteCards = BridgeCall("note_cards")
+    public static let noteDeletionFacts = BridgeCall("note_deletion_facts")
     public static let readNote = BridgeCall("read_note")
     public static let checkNoteFields = BridgeCall("check_note_fields")
     public static let addDefaults = BridgeCall("add_defaults")
@@ -592,7 +593,7 @@ public struct BridgeCall: Sendable, Hashable, CustomStringConvertible {
         coreVersion, coreBuildInfo, setEventListener, cancelTokenNew, cancelTokenCancel, cancelTokenIsCancelled, renderCard, compareTypedAnswer, cardExcerpts,
         deckDeletionJobResult, addDeck, startRenameDeck, startMoveDecks, startCollapseDecks,
         selectDeck, deckDeletionSummary, startDeleteDecks, noteDeletionJobResult, addNote,
-        addNoteForScreen, addMinedNote, updateNote, patchNote, cardDeck, noteCards, readNote, checkNoteFields, addDefaults, addNotetypeSelection, notetypeLastDeck, tagComplete, editorFieldHTML, editorPasteImagesAsPNG, startDeleteNotes, notetypeNames,
+        addNoteForScreen, addMinedNote, updateNote, patchNote, cardDeck, noteCards, noteDeletionFacts, readNote, checkNoteFields, addDefaults, addNotetypeSelection, notetypeLastDeck, tagComplete, editorFieldHTML, editorPasteImagesAsPNG, startDeleteNotes, notetypeNames,
         readNotetype, addNotetype, addStockNotetype, cloneNotetype, ensureImageOcclusionNotetype, editorEnsureImageOcclusionNotetype,
         imageOcclusionParse, imageOcclusionReading, imageOcclusionAllocate,
         imageOcclusionWrite, imageOcclusionNumbers, imageOcclusionDetect,

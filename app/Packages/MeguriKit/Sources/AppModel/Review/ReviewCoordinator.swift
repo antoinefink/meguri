@@ -51,14 +51,26 @@ public final class ReviewCoordinator {
     public private(set) var paused = false
     /// The Edit Note form is open over the presented card (`review/edit-current` E2).
     public private(set) var editingNote = false
+    /// Delete Note is counting the note's cards or asking about them (A6).
+    private var deletingNote = false
+    /// Delete Note's question, while it shows (A6).
+    public private(set) var deleteQuestion: ReviewDeleteQuestion?
+    /// The question's Delete, chosen while the review was paused or busy: the
+    /// Mac's alert takes the key window, so its answer can come before the
+    /// review resumed. It runs then.
+    @ObservationIgnored private var answeredQuestion: ReviewDeleteQuestion?
+    /// The card whose note must be counted again: its cards changed as it was deleted.
+    @ObservationIgnored private var recountedCard: Int64?
+    /// A form or question over the presented card owns the input (N11.1).
+    public var formOpen: Bool { editingNote || deletingNote }
     public let surface: any ReviewCardSurface
     public var onPolicyRefusal: (() -> Void)?
     /// Called, synchronously, when the session comes to a terminal state (waiting or
     /// finished) from any other state (a card, its start, an error's retry): Study's walk
     /// (N24.3) moves on from here. A refresh that stays terminal does not call it again.
     public var onTerminal: (() -> Void)?
-    /// N24.3: a walk's later decks reach only their own answers. Undo stays unavailable
-    /// until this session's first answer, Redo until one of its answers is undone.
+    /// N24.3: a walk's later decks reach only their own steps. Undo stays unavailable
+    /// until this session's first step, Redo until one of its steps is undone.
     public var sessionScopedUndo = false
     /// True while Undo and Redo must wait: Study's walk holds them between decks (N24.3).
     public var undoHeld: () -> Bool = { false }
@@ -190,20 +202,20 @@ public final class ReviewCoordinator {
             (phase == .waiting || phase == .finished)
     }
     public var canRefresh: Bool { !busy && !paused && !closingAdmission && sessionID != nil && phase != .ended }
-    public var canReveal: Bool { phase == .question && admitsInput && !paused && !editingNote }
-    public var canRate: Bool { phase == .answer && admitsInput && !paused && !editingNote }
-    public var canUndo: Bool { if case .available = undoStatus { return admitsInput && !paused && !editingNote && phase != .ended && !undoHeld() }; return false }
-    public var canRedo: Bool { if case .available = redoStatus { return admitsInput && !paused && !editingNote && phase != .ended && !undoHeld() }; return false }
+    public var canReveal: Bool { phase == .question && admitsInput && !paused && !formOpen }
+    public var canRate: Bool { phase == .answer && admitsInput && !paused && !formOpen }
+    public var canUndo: Bool { if case .available = undoStatus { return admitsInput && !paused && !formOpen && phase != .ended && !undoHeld() }; return false }
+    public var canRedo: Bool { if case .available = redoStatus { return admitsInput && !paused && !formOpen && phase != .ended && !undoHeld() }; return false }
     /// Idle, or reading under the card on screen, which holds the input until it is done.
     private var admitsInput: Bool { !busy || (underCard && showsCard) }
     /// N20.8: Edit Note acts on a presented card, on either side, and never
     /// while a transition, a pause or another open form owns the screen.
     public var canEditNote: Bool {
         (phase == .question || phase == .answer) && item != nil && sessionID != nil &&
-            !busy && !paused && !editingNote && !closingAdmission && terminalPresentation == nil
+            !busy && !paused && !formOpen && !closingAdmission && terminalPresentation == nil
     }
-    /// N20.8: Bury Card and Suspend Card act on the presented card, on either
-    /// side, as Edit Note does.
+    /// N20.8: Bury Card, Suspend Card and Delete Note act on the presented
+    /// card, on either side, as Edit Note does.
     public var canActOnCard: Bool { canEditNote }
     /// VoiceOver's announcement of the last card action ("Card Buried"); the
     /// screen posts it once per id. No banner or toast (N20.8).
@@ -216,6 +228,17 @@ public final class ReviewCoordinator {
     nonisolated static func coreCardAction(_ action: ReviewCardAction, card: Int64, session: UInt64) async throws -> SchedMutation {
         let operation: SchedOperation = action == .bury ? .bury(.cards([card])) : .suspend(.cards([card]))
         return try await CoreSchedOpsService().start(operation, sessionID: session).value()
+    }
+    // Delete Note's read and its op, also replaced by tests: the op names this
+    // session, so the result carries the head diff (`sched/review-session` C13.1).
+    @ObservationIgnored var noteDeletionFacts: (Int64) async throws -> NoteDeletionFacts = ReviewCoordinator.coreDeletionFacts
+    /// The note, the number of cards stated or counted, and the session.
+    @ObservationIgnored var startNoteDeletion: (Int64, UInt64, UInt64) async throws -> NoteDeletion = ReviewCoordinator.coreNoteDeletion
+    nonisolated static func coreDeletionFacts(_ note: Int64) async throws -> NoteDeletionFacts {
+        try await CoreNoteService().noteDeletionFacts(noteId: note)
+    }
+    nonisolated static func coreNoteDeletion(_ note: Int64, cards: UInt64, session: UInt64) async throws -> NoteDeletion {
+        try await CoreNoteService().startDeleteNotes(ids: [note], review: .init(sessionID: session, confirmedCards: cards)).value()
     }
     public var progress: Double { sessionProgress.fraction }
     /// Answers given and cards left in this session, for the bottom-edge bar (N16.1).
@@ -354,7 +377,7 @@ public final class ReviewCoordinator {
         reveal(inputTime: inputTime)
     }
     private func reveal(inputTime: TimeInterval) {
-        guard phase == .question, !busy, !paused, !editingNote else { return }
+        guard phase == .question, !busy, !paused, !formOpen else { return }
         busy = true; phase = .transition
         operation = Task {
             #if DEBUG
@@ -401,7 +424,7 @@ public final class ReviewCoordinator {
         rate(rating, inputTime: inputTime, instant: instant)
     }
     private func rate(_ rating: ReviewRating, inputTime: TimeInterval, instant: Date) {
-        guard phase == .answer, !busy, !paused, !editingNote, let item, let sessionID else { return }
+        guard phase == .answer, !busy, !paused, !formOpen, let item, let sessionID else { return }
         dismissLeechNotice()
         let answerNoticeRevision = noticeRevision
         // All input paths enter this synchronous gate, before any suspension.
@@ -491,7 +514,96 @@ public final class ReviewCoordinator {
     /// leaves the head and the next card shows on its question side, or the
     /// end of the session. One undo step brings it back.
     public func act(_ action: ReviewCardAction) {
-        guard canActOnCard, let item, let sessionID else { return }
+        guard canActOnCard, let item else { return }
+        switch action {
+        case .bury, .suspend:
+            let start = startCardAction
+            perform(action) { try await start(action, item.cardId, $0).headDiff }
+        case .deleteNote:
+            askToDelete(item.noteId, shown: nil)
+        }
+    }
+
+    /// Delete Note (A6): a note with one card is deleted at once; one with more
+    /// asks first. The count is read when the command is chosen and again when
+    /// the question is answered, so it asks again when that count changed. The
+    /// answer timer keeps running meanwhile, as under any open item (A12).
+    private func askToDelete(_ note: Int64, shown: ReviewDeleteQuestion?) {
+        deletingNote = true; heldInput = nil
+        (surface as? ReviewPages)?.inputActive = false
+        let presentation = presentationRevision
+        busy = true
+        operation = Task {
+            let facts: NoteDeletionFacts
+            do { facts = try await noteDeletionFacts(note) }
+            catch {
+                busy = false
+                notice = String(describing: error)
+                // The note may be gone: show what the session has now.
+                refreshPending = true
+                return endDeleting()
+            }
+            busy = false
+            guard deletingNote, !closingAdmission, sessionID != nil, presentation == presentationRevision else {
+                return endDeleting()
+            }
+            if paused {
+                guard let shown else { return endDeleting() }
+                answeredQuestion = shown
+                return
+            }
+            guard facts.cards <= 1 || facts.cards == shown?.cards else {
+                deleteQuestion = ReviewDeleteQuestion(note: note, cards: facts.cards, sortField: facts.sortField)
+                return
+            }
+            releaseDeleting()
+            guard canActOnCard else { return endDeleting() }
+            let start = startNoteDeletion
+            perform(.deleteNote) { session in
+                let deletion = try await start(note, facts.cards, session)
+                // Already gone: no step was made, so nothing is announced.
+                guard deletion.count > 0 else { throw BridgeError.stale(table: .notes, key: String(note)) }
+                return deletion.headDiff
+            }
+        }
+    }
+    /// The question's Delete.
+    public func confirmDelete(_ question: ReviewDeleteQuestion) {
+        guard deleteQuestion == question else { return }
+        deleteQuestion = nil
+        answeredQuestion = question
+        deleteAnswered()
+    }
+    private func deleteAnswered() {
+        guard !busy, !paused, let question = answeredQuestion else { return }
+        answeredQuestion = nil
+        askToDelete(question.note, shown: question)
+    }
+    /// The question's Cancel: nothing changes, and a refresh held meanwhile runs.
+    /// Only for the question on screen: a dismissed one says nothing about the
+    /// question that replaced it.
+    public func cancelDelete(_ question: ReviewDeleteQuestion) {
+        guard deleteQuestion == question else { return }
+        endDeleting()
+    }
+    private func clearDeleting() {
+        deletingNote = false; deleteQuestion = nil; answeredQuestion = nil; recountedCard = nil
+    }
+    private func releaseDeleting() {
+        clearDeleting()
+        if !paused && phase != .ended { (surface as? ReviewPages)?.inputActive = !formOpen }
+    }
+    private func endDeleting() {
+        releaseDeleting()
+        guard sessionID != nil, phase != .ended, !closingAdmission else { return }
+        if refreshPending {
+            leaveForRefresh()
+            if !busy && !paused { refresh() }
+        } else { retryArrivedMedia() }
+    }
+
+    private func perform(_ action: ReviewCardAction, _ run: @escaping (UInt64) async throws -> ReviewHeadDiff?) {
+        guard canActOnCard, let sessionID, let acting = item?.cardId else { return }
         dismissLeechNotice()
         busy = true; phase = .transition
         let inputTime = uptime()
@@ -499,12 +611,12 @@ public final class ReviewCoordinator {
         operation = Task {
             var acted = false
             do {
-                let mutation = try await startCardAction(action, item.cardId, sessionID)
+                let diff = try await run(sessionID)
                 acted = true
                 let intent = restorationIntent
-                let needsRefresh = refreshPending || mutation.headDiff == nil
+                let needsRefresh = refreshPending || diff == nil
                 refreshPending = false; forceQuestion = false
-                let head = needsRefresh ? try await client.head(sessionID: sessionID) : mutation.headDiff!.head
+                let head = needsRefresh ? try await client.head(sessionID: sessionID) : diff!.head
                 try await apply(head, question: true, inputTime: inputTime, intent: intent)
                 // A new step: what was undone can no longer be redone.
                 record.undone.removeAll()
@@ -514,7 +626,14 @@ public final class ReviewCoordinator {
                 // (A1): the same card keeps its side and its timer goes on. When
                 // the op committed and only showing the next card failed, that
                 // card shows on its question side (A4).
-                notice = String(describing: error)
+                // Delete Note's note or its number of cards changed meanwhile: the
+                // review shows what it has now, and a new count asks again (A6).
+                switch error {
+                case BridgeError.stale(table: .cards, _) where action == .deleteNote: recountedCard = acting
+                case BridgeError.stale(table: .notes, _) where action == .deleteNote: break
+                case BridgeError.commitCompleted: acted = true; notice = String(describing: error)
+                default: notice = String(describing: error)
+                }
                 // A committed action is a new step even when its card could not show.
                 if acted { record.undone.removeAll() }
                 let intent = restorationIntent
@@ -631,7 +750,7 @@ public final class ReviewCoordinator {
         refreshPending = true; forceQuestion = forceQuestion || question
         // E2: the side on screen is not rendered again while the form is
         // open; the read runs once when it closes.
-        if editingNote { return }
+        if formOpen { return }
         leaveForRefresh()
         if !busy && !paused { refresh() }
     }
@@ -643,7 +762,7 @@ public final class ReviewCoordinator {
     private var showsCard: Bool { phase == .question || phase == .answer }
     /// Holds input given while a read runs under the card on screen; the first one wins.
     private func hold(_ input: HeldInput) -> Bool {
-        guard busy, underCard, showsCard, !paused, !editingNote else { return false }
+        guard busy, underCard, showsCard, !paused, !formOpen else { return false }
         if heldInput == nil { heldInput = (input, presentationRevision, uptime()) }
         return true
     }
@@ -651,7 +770,7 @@ public final class ReviewCoordinator {
     private func giveHeldInput() {
         guard !busy, let held = heldInput else { return }
         heldInput = nil
-        guard held.presentation == presentationRevision, showsCard, !paused, !editingNote, !closingAdmission,
+        guard held.presentation == presentationRevision, showsCard, !paused, !formOpen, !closingAdmission,
               uptime() - held.at <= Self.heldInputLimit else { return }
         switch held.input {
         case .reveal(let inputTime): reveal(inputTime: inputTime)
@@ -694,7 +813,7 @@ public final class ReviewCoordinator {
         if case .restoration(let id) = intent, restorationID == id { restorationID = nil }
     }
     private func refresh(intent: PresentationIntent = .automatic) {
-        guard !closingAdmission, let sessionID, !busy, !paused, !editingNote else { return }
+        guard !closingAdmission, let sessionID, !busy, !paused, !formOpen else { return }
         let restoration = restorationIntent
         let presentationIntent = restoration == .automatic ? intent : restoration
         busy = true
@@ -715,7 +834,7 @@ public final class ReviewCoordinator {
     }
     #if os(macOS)
     private func restoreEditedCardFocus() {
-        guard !paused, !editingNote, !closingAdmission, let edited = editedCardToRefocus else { return }
+        guard !paused, !formOpen, !closingAdmission, let edited = editedCardToRefocus else { return }
         editedCardToRefocus = nil
         guard sessionID == edited.session, item?.cardId == edited.card,
               shownItem?.renderKey == item?.renderKey, presentedKey == item?.renderKey,
@@ -727,7 +846,15 @@ public final class ReviewCoordinator {
     #endif
     private func completeOperation() {
         busy = false
-        if refreshPending && !paused && !editingNote { refresh() }
+        if !paused {
+            if answeredQuestion != nil { return deleteAnswered() }
+            // Before a refresh, which then waits for the question.
+            if let card = recountedCard {
+                recountedCard = nil
+                if canActOnCard, let item, item.cardId == card { return askToDelete(item.noteId, shown: nil) }
+            }
+        }
+        if refreshPending && !paused && !formOpen { refresh() }
         else {
             // A media retry keeps the presentation: the held input goes first.
             giveHeldInput()
@@ -746,7 +873,7 @@ public final class ReviewCoordinator {
         retryArrivedMedia()
     }
     private func retryArrivedMedia() {
-        guard !busy, !paused, !editingNote, sessionID != nil, phase == .question || phase == .answer,
+        guard !busy, !paused, !formOpen, sessionID != nil, phase == .question || phase == .answer,
               !mediaArrivals.isEmpty else { return }
         let names = mediaArrivals.take(), revision = pauseRevision, expected = sessionID
         let presentation = mediaPresentationRevision
@@ -850,8 +977,8 @@ public final class ReviewCoordinator {
         var undo = try await client.undoStatus(sessionID: sessionID, redo: false)
         var redo = try await client.undoStatus(sessionID: sessionID, redo: true)
         if sessionScopedUndo {
-            if record.answers.isEmpty { undo = .unavailable(reason: .none) }
-            if record.undone.isEmpty { redo = .unavailable(reason: .none) }
+            if case .available(let step) = undo, step.session != sessionID { undo = .unavailable(reason: .none) }
+            if case .available(let step) = redo, step.session != sessionID { redo = .unavailable(reason: .none) }
         }
         undoStatus = undo; redoStatus = redo
         let deadline = min(Date(timeIntervalSince1970: Double(head.validUntil)), waitingUntil ?? .distantFuture)
@@ -1040,7 +1167,7 @@ public final class ReviewCoordinator {
             guard ready, !closingAdmission, revision == pauseRevision else { busy = false; return }
             startupNeedsPreparation = false
             var resumedDeadline: Date?
-            if editingNote {
+            if formOpen {
                 // E2: the read and any render wait for the form to close.
                 refreshPending = true
             } else {
@@ -1059,11 +1186,12 @@ public final class ReviewCoordinator {
             guard !closingAdmission, revision == pauseRevision else { busy = false; return }
             paused = false
             if let resumedDeadline { arm(at: resumedDeadline) }
-            (surface as? ReviewPages)?.inputActive = !editingNote
+            (surface as? ReviewPages)?.inputActive = !formOpen
             #if os(macOS)
             restoreEditedCardFocus()
             #endif
             if item != nil, phase == .question || phase == .answer {
+                // Under the delete question the timer goes on (A12); under the form it waits.
                 if !editingNote { timer.resume(at: uptime()) }
                 activeTime.resume(at: uptime())
             }
@@ -1160,6 +1288,8 @@ public final class ReviewCoordinator {
     public func mediaUnavailable() {
         mediaArrivals = ReviewMediaArrivals()
         beginPause()
+        // Nothing resumes from here: a deletion chosen before must not hold Back to Decks.
+        clearDeleting()
         notice = "Collection media is unavailable. Return to Home and try again."
         phase = .error
     }
@@ -1189,6 +1319,7 @@ public final class ReviewCoordinator {
         editedCardToRefocus = nil
         #endif
         dismissLeechNotice()
+        clearDeleting()
         restorationID = nil
         startTrace?.cancel()
         beginPause()
@@ -1219,6 +1350,7 @@ public final class ReviewCoordinator {
         editedCardToRefocus = nil
         #endif
         dismissLeechNotice()
+        clearDeleting()
         restorationID = nil
         startTrace?.cancel()
         summaryTask?.cancel()
@@ -1282,6 +1414,7 @@ public final class ReviewCoordinator {
         preload?.cancel()
         surface.invalidatePresentationAudio()
         presentedKey = nil
+        clearDeleting()
         notice = String(describing: error); phase = .error
         // A start that failed before its session opened never shows (N16.8).
         if sessionID != nil { firstPresentation() }
@@ -1343,7 +1476,25 @@ public nonisolated struct ReviewLeechNotice: Equatable, Sendable {
 
 /// The More menu's card actions (N20.8).
 public nonisolated enum ReviewCardAction: Sendable, Hashable {
-    case bury, suspend
+    case bury, suspend, deleteNote
+}
+
+/// Delete Note's question about a note with several cards (A6).
+public nonisolated struct ReviewDeleteQuestion: Identifiable, Equatable, Sendable {
+    public let id = UUID()
+    let note: Int64
+    public let cards: UInt64
+    /// The Sort Field cell's text, whole.
+    public let sortField: String
+}
+
+/// `browser/workspace` V8.2: a note's name in a delete question: its Sort
+/// Field text, 40 characters and then "…"; nil when it is empty.
+public nonisolated enum NoteDeleteName {
+    public static func shown(_ sortField: String?) -> String? {
+        guard let field = sortField?.trimmingCharacters(in: .whitespacesAndNewlines), !field.isEmpty else { return nil }
+        return field.count > 40 ? String(field.prefix(40)) + "…" : field
+    }
 }
 
 /// `review/reviewer-strings` S5's display names: the review's steps in

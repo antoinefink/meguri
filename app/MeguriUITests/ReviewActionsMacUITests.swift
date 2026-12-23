@@ -54,12 +54,12 @@ final class ReviewActionsMacUITests: XCTestCase {
         XCTAssertTrue(edit.waitForExistence(timeout: 10))
         let commands = items.allElementsBoundByIndex
         XCTAssertEqual(commands.map(\.identifier),
-                       ["review.menu.editNote", "review.menu.editTemplate", "", "review.menu.buryCard", "review.menu.suspendCard"])
-        let titles = ["Edit Note", "Edit Template", "", "Bury Card", "Suspend Card"]
+                       ["review.menu.editNote", "review.menu.editTemplate", "", "review.menu.buryCard", "review.menu.suspendCard", "", "review.menu.deleteNote"])
+        let titles = ["Edit Note", "Edit Template", "", "Bury Card", "Suspend Card", "", "Delete Note"]
         XCTAssertEqual(commands.map(\.title), titles,
                        "The complete native menu, in order (including the separator)")
-        XCTAssertEqual(commands.map(\.isEnabled), [true, true, false, true, true],
-                       "The separator is disabled and all four commands are enabled")
+        XCTAssertEqual(commands.map(\.isEnabled), [true, true, false, true, true, false, true],
+                       "The separators are disabled and all five commands are enabled")
 
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(edit.waitForNonExistence(timeout: 10))
@@ -79,6 +79,67 @@ final class ReviewActionsMacUITests: XCTestCase {
         XCTAssertTrue(form.waitForNonExistence(timeout: 10), "Cancel closes the unchanged draft")
         XCTAssertTrue(reveal.exists, "Closing Edit Note returns to the unanswered card")
         XCTAssertFalse(element(app, "review.session.rate.good").exists)
+    }
+
+    /// A6: ⌘⌫ on a note with two cards asks in an alert, Esc and Cancel keep
+    /// the card, Return never deletes, Delete deletes, and ⌘Z brings it back.
+    func testDeleteNoteAsksForANoteWithSeveralCards() throws {
+        continueAfterFailure = false
+        let build = try BuildUnderTest.current()
+        let bundleIdentifier = try build.bundleIdentifier
+        guard build.hasHooks, bundleIdentifier.hasSuffix(".dev") else {
+            throw XCTSkip("The generated recipe requires an isolated development test container")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = MeguriLaunch(
+            fixture: build.repositoryRoot.appending(path: "build/fixtures/recipes/typical-1"),
+            now: "2030-01-15T10:00:00+01:00", timeZone: "Europe/Paris", locale: "en_US",
+            animations: false, appearance: "light").arguments
+        app.launch()
+        addTeardownBlock { @MainActor in app.terminate() }
+        try app.bringToFront(bundleIdentifier: bundleIdentifier)
+
+        let rows = HomeControls.deckRows(app, labelContaining: "語彙")
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 20), "Stage the synthetic typical-1 recipe")
+        (HomeControls.hittable(rows) ?? rows.firstMatch).click()
+        let study = element(app, "home.deck.study")
+        XCTAssertTrue(study.waitForExistence(timeout: 10))
+        study.click()
+        let reveal = element(app, "review.session.reveal")
+        XCTAssertTrue(reveal.waitForExistence(timeout: 20))
+
+        let message = app.staticTexts["Its 2 cards will also be deleted."]
+        app.typeKey(.delete, modifierFlags: .command)
+        XCTAssertTrue(message.waitForExistence(timeout: 10), "⌘⌫ asks about the note")
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = "review-delete-question-mac"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(message.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(reveal.exists, "Esc keeps the card")
+        let undo = app.menuBars.menuItems["Undo Delete Note"]
+        XCTAssertFalse(undo.exists, "Nothing was deleted")
+
+        let menu = app.menuButtons["review.session.actions"]
+        menu.click()
+        let delete = menu.menuItems["review.menu.deleteNote"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 10))
+        delete.click()
+        XCTAssertTrue(message.waitForExistence(timeout: 10))
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertFalse(undo.waitForExistence(timeout: 2), "Return never deletes")
+        if !message.exists {
+            app.typeKey(.delete, modifierFlags: .command)
+            XCTAssertTrue(message.waitForExistence(timeout: 10))
+        }
+        app.sheets.buttons["Delete"].firstMatch.click()
+        XCTAssertTrue(message.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(undo.waitForExistence(timeout: 10), "One undo step, named for the deletion")
+        XCTAssertTrue(reveal.waitForExistence(timeout: 10), "The next card, on its question side")
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 10), "The note is back")
+        XCTAssertTrue(reveal.waitForExistence(timeout: 10))
     }
 
     /// F1 (2026-11-25): Edit Note is its own window over the review. Back to

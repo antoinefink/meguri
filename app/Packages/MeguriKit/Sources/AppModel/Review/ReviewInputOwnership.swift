@@ -71,9 +71,9 @@ public enum ReviewInputOwnership {
     public static func nativeCommandFocusAvailable(_ model: ReviewCoordinator) -> Bool {
         guard let pair = model.pair, let pages = model.surface as? ReviewPages,
               pages.presenter.isAvailable else { return false }
-        // An open Edit Note form owns the keys like a sheet (N11.1).
+        // An open Edit Note form or delete question owns the keys like a sheet (N11.1).
         return admits(cardFocused: cardFocused(in: pair.current.webView), editing: model.surface.editing,
-            paused: model.paused || model.editingNote, repeated: false)
+            paused: model.paused || model.formOpen, repeated: false)
     }
     #else
     /// The iPad menu bar's commands (N20.4) use the card host's admission:
@@ -82,7 +82,7 @@ public enum ReviewInputOwnership {
         guard let pair = model.pair, let pages = model.surface as? ReviewPages,
               pages.presenter.isAvailable else { return false }
         return admits(cardFocused: cardFocused(in: pair.current.webView), editing: model.surface.editing,
-            paused: model.paused, repeated: false)
+            paused: model.paused || model.formOpen, repeated: false)
     }
     #endif
     static func contains(_ view: CardPlatformView, in container: CardPlatformView) -> Bool {

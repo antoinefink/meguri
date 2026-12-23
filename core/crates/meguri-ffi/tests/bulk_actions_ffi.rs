@@ -15,7 +15,7 @@ use meguri_ffi::{
     },
     collection::{self, CollectionLocation, DiskCapacity, DiskSpaceProvider, HostClock},
     decks::add_deck,
-    notes::{AddNoteRequest, NoteCard, add_note, note_cards, read_note},
+    notes::{AddNoteRequest, NoteCard, add_note, note_cards, ReviewNoteDeletion, note_deletion_facts, read_note, start_delete_notes},
     notetypes::{AddNotetypeRequest, NewNotetypeTemplate, add_notetype},
     review_session::ReviewUndoScope,
     undo::start_undo,
@@ -68,6 +68,7 @@ fn finish(rx: &mpsc::Receiver<CoreEvent>, id: u64) -> JobOutcome {
     }
 }
 
+/// Opens a new collection with FSRS on: a review session needs it.
 fn open(dir: &tempfile::TempDir) -> mpsc::Receiver<CoreEvent> {
     let collection = dir.path().join("collection");
     let backups = dir.path().join("backups");
@@ -79,6 +80,13 @@ fn open(dir: &tempfile::TempDir) -> mpsc::Receiver<CoreEvent> {
         &meguri_model::rng::SeededRandom::new(7),
     )
     .unwrap();
+    let db = meguri_storage::raw::PlainDatabase::open(&collection.join("collection.anki2")).unwrap();
+    db.execute(
+        "INSERT OR REPLACE INTO config (KEY, usn, mtime_secs, val) VALUES ('fsrs', 0, 0, ?)",
+        &[meguri_storage::raw::RawValue::Blob(b"true".to_vec())],
+    )
+    .unwrap();
+    db.close().unwrap();
     let (tx, rx) = mpsc::channel();
     meguri_ffi::events::set_event_listener(Arc::new(Listener(tx))).unwrap();
     let handle = collection::start_open(
@@ -347,4 +355,63 @@ fn selection_variants_act_as_the_id_variants_on_the_same_rows() {
         assert!(matches!(start.result.result(), Err(CoreError::InvalidArgument { .. })));
     }
     session.close().unwrap();
+}
+
+/// `sched/review-session` C13.1: with the review's session, Delete Note's
+/// job answers with the session's new head; it takes one note.
+#[test]
+fn the_reviews_delete_note_returns_its_head_diff() {
+    use meguri_ffi::review_session::{ReviewStartResult, session_head, start_session};
+
+    let dir = tempfile::tempdir().unwrap();
+    let rx = open(&dir);
+    let notetype = add_notetype(AddNotetypeRequest {
+        name: "Two".into(),
+        cloze: false,
+        fields: vec!["Front".into(), "Back".into()],
+        templates: vec![template("One", "{{Front}}"), template("Two", "{{Front}} 2")],
+        css: None,
+    })
+    .unwrap()
+    .id;
+    let (first, _) = note(notetype, "one");
+    let (second, _) = note(notetype, "two <b>bold</b>");
+    let facts = note_deletion_facts(second).unwrap();
+    assert_eq!((facts.cards, facts.sort_field.as_str()), (2, "two bold"));
+    let start = start_session(1, None).unwrap();
+    assert_eq!(finish(&rx, start.handle.id), JobOutcome::Succeeded);
+    let Some(ReviewStartResult::Started { session_id, head, .. }) = start.result.result().unwrap() else {
+        panic!("the review starts")
+    };
+    let shown = head.items[0].clone();
+    assert_eq!(shown.note_id, first);
+    let review = |confirmed_cards| Some(ReviewNoteDeletion { session_id, confirmed_cards });
+    assert!(matches!(
+        start_delete_notes(vec![first, second], review(2)),
+        Err(CoreError::InvalidArgument { .. })
+    ));
+    // Another count than the note's cards, and another note than the current card's.
+    for (note, cards, stale) in [(first, 1, meguri_ffi::error_types::CoreTable::Cards), (second, 2, meguri_ffi::error_types::CoreTable::Notes)] {
+        let job = start_delete_notes(vec![note], review(cards)).unwrap();
+        let JobOutcome::Failed { error: CoreError::Stale { table, .. } } = finish(&rx, job.handle.id) else {
+            panic!("{note} is refused")
+        };
+        assert_eq!(table, stale);
+        assert!(read_note(note).is_ok());
+    }
+    let job = start_delete_notes(vec![first], review(2)).unwrap();
+    assert_eq!(finish(&rx, job.handle.id), JobOutcome::Succeeded);
+    let deleted = job.result.result().unwrap().unwrap();
+    assert_eq!(deleted.count, 1);
+    assert_eq!(deleted.summary.unwrap().undo_name.as_deref(), Some("Delete Note"));
+    let diff = deleted.head_diff.unwrap();
+    assert_eq!(diff.removed[0], shown.card_id);
+    assert!(diff.head.items.iter().all(|item| item.note_id == second));
+    assert_eq!(diff.head, session_head(session_id, 3).unwrap());
+    assert!(read_note(first).is_err());
+    assert!(matches!(note_deletion_facts(first), Err(CoreError::NoteNotFound { .. })));
+
+    let undo = start_undo(ReviewUndoScope::Session { session_id }).unwrap();
+    assert_eq!(finish(&rx, undo.handle.id), JobOutcome::Succeeded);
+    assert_eq!(session_head(session_id, 3).unwrap().items[0].card_id, shown.card_id);
 }
