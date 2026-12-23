@@ -239,9 +239,18 @@ struct StatsPageScroll: View {
     /// What keeps `scrolling` set (not observed).
     @State private var motion = StatsMotion()
     /// How many sections are built, from the top.
-    @State private var built = Self.firstBuilt(saved: nil)
+    @State private var built: Int
     private var model: StatsPageModel { page.model }
     private var narrow: Bool { statsNarrow ?? false }
+
+    init(page: StatsPage, navigation: AppNavigation?) {
+        self.page = page
+        self.navigation = navigation
+        // In the first frame, not on appearance: the scroll back to a saved section finds nothing
+        // if the section is not there yet.
+        let saved = navigation?.savedScrollPosition(for: .section(.stats)).viewID as? String
+        _built = State(initialValue: Self.firstBuilt(saved: saved))
+    }
 
     /// The sections of the first frame: the two a window shows, or down to the one after the
     /// section the page returns to, which its scroll needs under it.
@@ -364,11 +373,6 @@ struct StatsPageScroll: View {
                 motion = StatsMotion()
                 scrolling.active = false
                 model.setScrolls(false)
-            }
-            // Read here, not in `body` or an initializer: the navigation writes it as the page
-            // scrolls, and nothing should be evaluated again for it.
-            .onAppear {
-                built = max(built, Self.firstBuilt(saved: navigation?.scrollPosition(for: .section(.stats)).viewID as? String))
             }
             .task { await build() }
             .onChange(of: page.requestedSection) { _, section in

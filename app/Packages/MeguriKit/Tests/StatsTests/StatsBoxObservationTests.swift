@@ -1,6 +1,8 @@
+import AppModel
 import CoreBridge
 import Foundation
 import Observation
+import SwiftUI
 import Testing
 
 @testable import Stats
@@ -159,4 +161,16 @@ nonisolated private final class Fired: @unchecked Sendable {
         }
         #expect(StatsPageScroll.firstBuilt(saved: "decks") == StatsSectionID.allCases.count)
     }
+
+    /// A page that reads where it was left is not evaluated again as it scrolls (R2078).
+    @Test func readingTheSavedPlaceObservesNothing() {
+        let navigation = AppNavigation()
+        let changed = StatsWriteFlag()
+        withObservationTracking { _ = navigation.savedScrollPosition(for: .section(.stats)) } onChange: { changed.set = true }
+        navigation.setScrollPosition(ScrollPosition(id: "answering", anchor: .top), for: .section(.stats))
+        #expect(!changed.set)
+        #expect(navigation.savedScrollPosition(for: .section(.stats)).viewID as? String == "answering")
+    }
 }
+
+private nonisolated final class StatsWriteFlag: @unchecked Sendable { var set = false }

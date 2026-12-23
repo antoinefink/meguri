@@ -577,6 +577,12 @@ public final class AppNavigation {
         scrollPositions[key] ?? ScrollPosition()
     }
 
+    /// The same, not observed: for a view that needs it once, in its first frame, and must not be
+    /// evaluated again for each write while it scrolls.
+    public func savedScrollPosition(for key: ScrollAnchorKey) -> ScrollPosition {
+        _scrollPositions[key] ?? ScrollPosition()
+    }
+
     public func setScrollPosition(_ position: ScrollPosition, for key: ScrollAnchorKey) {
         scrollPositions[key] = position
     }
