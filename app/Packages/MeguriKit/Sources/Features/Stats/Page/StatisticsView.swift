@@ -315,8 +315,9 @@ struct StatsPageScroll: View {
                     .id("strip")
                     ForEach(StatsSectionID.allCases.prefix(built), id: \.self) { section in
                         StatsSectionView(section: section, model: model)
-                            .id(section.rawValue)
                             .modifier(StatsInSight(section: section, model: model))
+                            // Outermost: the scroll view knows a section by it.
+                            .id(section.rawValue)
                     }
                     // While sections are still to come, room for the last one built to be at the
                     // top: a return to a saved section lands on it in any window height.
