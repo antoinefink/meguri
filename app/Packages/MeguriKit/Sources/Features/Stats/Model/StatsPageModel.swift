@@ -35,9 +35,11 @@ public final class StatsPageModel {
         didSet {
             guard boxes != oldValue else { return }
             for id in StatsBoxID.allCases {
-                cells[id]?.set(boxes[id])
+                guard boxes[id] != oldValue[id] else { continue }
+                cells[id]?.set(boxes[id], held: offScreen.contains(id))
             }
             boxesVersion &+= 1
+            drawHeld()
         }
     }
     public private(set) var strip: [StatsStripID: StatsStripFigure] = [:]
@@ -92,6 +94,52 @@ public final class StatsPageModel {
     func drawn(_ id: StatsBoxID) -> StatsBoxContent {
         cells[id]?.drawn ?? skeletonContent(id, phase: .loading(fraction: nil))
     }
+
+    // MARK: Drawing what is off screen
+
+    /// The boxes whose views are built but out of sight. New content reaches a box in sight at
+    /// once; one of these waits for its own turn, a box a frame, or until it comes into sight:
+    /// a period change or a part never redraws the whole page in one frame (R2078, R2079).
+    /// A box with no view is not one of them.
+    @ObservationIgnored private var offScreen: Set<StatsBoxID> = []
+    /// The page moves under a finger or a wheel: the boxes out of sight wait for it to rest.
+    @ObservationIgnored private var scrolls = false
+    @ObservationIgnored private var drawing: Task<Void, Never>?
+
+    /// A view of `boxes` came into sight or left it.
+    func setNear(_ near: Bool, _ boxes: [StatsBoxID]) {
+        if near {
+            offScreen.subtract(boxes)
+            for id in boxes { cells[id]?.drawHeld() }
+        } else {
+            offScreen.formUnion(boxes)
+        }
+    }
+
+    func setScrolls(_ value: Bool) {
+        scrolls = value
+        drawHeld()
+    }
+
+    private func drawHeld() {
+        guard drawing == nil, !scrolls, cells.values.contains(where: \.holds) else { return }
+        drawing = Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: Self.drawPause)
+                guard let self else { return }
+                guard !self.scrolls, let next = StatsBoxID.allCases.first(where: { self.cells[$0]?.holds == true }) else {
+                    self.drawing = nil
+                    return
+                }
+                self.cells[next]?.drawHeld()
+            }
+        }
+    }
+
+    /// Between two charts built or redrawn out of sight: long enough for the frame of the last one
+    /// and an event to get in.
+    static let drawPause = Duration.milliseconds(34)
+
     public func strip(_ id: StatsStripID) -> StatsStripFigure { strip[id] ?? .loading }
     public func selection(for box: StatsBoxID) -> StatsChartSelection { cells[box]?.selection ?? .none }
 
@@ -874,18 +922,38 @@ public final class StatsPageModel {
 /// observable, so the view that reads one box is redrawn only when that box changes.
 @Observable @MainActor
 final class StatsBoxCell {
+    /// nil until the model writes the box.
     private(set) var content: StatsBoxContent?
-    /// `content` without the request's state: what the box's view reads.
+    /// `content` without the request's state, set only when that changes.
     private(set) var drawn: StatsBoxContent?
-    var selection: StatsChartSelection = .none
+    var selection = StatsChartSelection.none
+    /// `drawn` is behind `content` until the box's turn or its coming into sight.
+    @ObservationIgnored private(set) var holds = false
 
-    func set(_ next: StatsBoxContent?) {
-        guard next != content else { return }
-        content = next
-        var shown = next
+    func set(_ new: StatsBoxContent?, held: Bool) {
+        if content != new { content = new }
+        if held, drawn != nil {
+            holds = Self.shown(new) != drawn
+        } else {
+            draw()
+        }
+    }
+
+    func drawHeld() {
+        if holds { draw() }
+    }
+
+    private func draw() {
+        holds = false
+        let shown = Self.shown(content)
+        if shown != drawn { drawn = shown }
+    }
+
+    private static func shown(_ content: StatsBoxContent?) -> StatsBoxContent? {
+        var shown = content
         shown?.updating = false
         shown?.source = nil
-        if shown != drawn { drawn = shown }
+        return shown
     }
 }
 

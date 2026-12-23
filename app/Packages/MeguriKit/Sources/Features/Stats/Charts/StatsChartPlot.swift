@@ -233,15 +233,15 @@ struct StatsChartPlot: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(summary)
         // The pinned period (S8.3), as the callout names it.
-        .accessibilityValue(Text(verbatim: pinnedName))
+        .modifier(StatsPinnedValue(selection: $selection, name: name(ofPinned:)))
         .accessibilityIdentifier("stats.box.\(box).plot")
         .accessibilityChartDescriptor(StatsAudioGraph(data: isReady ? data : data.skeleton(), format: format, summary: summary))
         .accessibilityHidden(!options.accessible)
     }
 
-    /// The pinned bin's name, empty with none (or while the box is not ready).
-    private var pinnedName: String {
-        guard isReady, selection.pinned, let bin = selection.bin, data.bins.indices.contains(bin) else { return "" }
+    /// The pinned bin's name, empty while the box is not ready.
+    private func name(ofPinned bin: Int) -> String {
+        guard isReady, data.bins.indices.contains(bin) else { return "" }
         if box == StatsBoxID.reviewsOverTime.rawValue { return format.calloutText(data, bin: bin) }
         return format.name(data.bins[bin])
     }
@@ -325,6 +325,17 @@ struct StatsHoldGesture: UIGestureRecognizerRepresentable {
     }
 }
 #endif
+
+/// The plot's value for VoiceOver, observed here: the plot's own body, with its Audio Graph, is
+/// not evaluated for a hover (R2079).
+private struct StatsPinnedValue: ViewModifier {
+    @Binding var selection: StatsChartSelection
+    let name: (Int) -> String
+
+    func body(content: Content) -> some View {
+        content.accessibilityValue(Text(verbatim: selection.pinned ? selection.bin.map(name) ?? "" : ""))
+    }
+}
 
 /// An open point (S7.2): a ring in the series' colour on the box's background.
 struct StatsOpenPoint: View {

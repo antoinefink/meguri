@@ -236,15 +236,65 @@ private struct StatsPageScroll: View {
     /// The scroll view's visible height, for `statsKeepInPlace` (not observed: set on a resize).
     @State private var viewport = StatsViewport()
     @Environment(\.statsNarrow) private var statsNarrow
+    /// What keeps `scrolling` set (not observed).
+    @State private var motion = StatsMotion()
+    /// How many sections are built, from the top.
+    @State private var built: Int
     private var model: StatsPageModel { page.model }
     private var narrow: Bool { statsNarrow ?? false }
+
+    init(page: StatsPage, navigation: AppNavigation?) {
+        self.page = page
+        self.navigation = navigation
+        _built = State(initialValue: Self.firstBuilt(saved: navigation?.scrollPosition(for: .section(.stats)).viewID as? String))
+    }
+
+    /// The sections of the first frame: the two a window shows, or down to the one after the
+    /// section the page returns to, which its scroll needs under it.
+    static func firstBuilt(saved: String?) -> Int {
+        let place = saved.flatMap(StatsSectionID.init(rawValue:)).flatMap(StatsSectionID.allCases.firstIndex(of:)) ?? 0
+        return min(place + 2, StatsSectionID.allCases.count)
+    }
+
+    /// The page moved: nothing is hovered, and no box out of sight is drawn, until it has kept
+    /// still for a moment with no scroll phase.
+    private func moved() {
+        motion.last = .now
+        if !scrolling.active {
+            scrolling.active = true
+            model.endHover()
+            model.setScrolls(true)
+        }
+        guard motion.rest == nil else { return }
+        let motion = motion
+        motion.rest = Task { @MainActor in
+            while motion.phase || motion.last.duration(to: .now) < StatsMotion.still {
+                try? await Task.sleep(for: StatsMotion.still)
+                if Task.isCancelled { return }
+            }
+            motion.rest = nil
+            scrolling.active = false
+            model.setScrolls(false)
+        }
+    }
+
+    /// Adds the other sections under the first ones, one at a time, a frame let through between.
+    private func build() async {
+        while built < StatsSectionID.allCases.count {
+            try? await Task.sleep(for: StatsPageModel.drawPause)
+            if Task.isCancelled { return }
+            built = min(built + 1, StatsSectionID.allCases.count)
+        }
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                // Construct and lay out charts for visible sections. The eager stack
-                // rebuilt every plot (including accessibility data) on each warm entry.
-                LazyVStack(alignment: .leading, spacing: Spacing.xLarge) {
+                // Every section is built once and kept. A lazy stack built a whole section, up to
+                // three charts, in the frame that brought it into sight, and again on each pass
+                // (R2078); an eager one built all fifteen boxes before the first frame. The page
+                // opens on its first sections and adds the others one at a time (`build`).
+                VStack(alignment: .leading, spacing: Spacing.xLarge) {
                     VStack(alignment: .leading, spacing: Spacing.small) {
                         if narrow {
                             StatsStripTiles(model: model) { page.go(to: $0) }
@@ -259,11 +309,13 @@ private struct StatsPageScroll: View {
                         }
                     }
                     .id("strip")
-                    ForEach(StatsSectionID.allCases, id: \.self) { section in
+                    ForEach(StatsSectionID.allCases.prefix(built), id: \.self) { section in
                         StatsSectionView(section: section, model: model)
                             .id(section.rawValue)
+                            .modifier(StatsInSight(section: section, model: model))
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding()
                 // A tap outside every chart unpins (S8.3): a plot's own click is its child's
                 // gesture and wins over this one, and buttons and controls keep theirs.
@@ -298,15 +350,58 @@ private struct StatsPageScroll: View {
             .onScrollPhaseChange { _, phase in
                 // A bar the pointer was over when the page started to move is left as it scrolls
                 // away; a pinned bar stays.
-                if phase.isScrolling, !scrolling.active { model.endHover() }
-                scrolling.active = phase.isScrolling
+                motion.phase = phase.isScrolling
+                moved()
             }
+            // A move with no phase of its own (a scroll bar, a key, a program) counts too: a bar
+            // that passes under a still pointer is not hovered.
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, _ in moved() }
+            .onDisappear {
+                motion.rest?.cancel()
+                motion = StatsMotion()
+                scrolling.active = false
+                model.setScrolls(false)
+            }
+            .task { await build() }
             .onChange(of: page.requestedSection) { _, section in
                 guard let section else { return }
-                withAnimation { proxy.scrollTo(section.rawValue, anchor: .top) }
                 page.requestedSection = nil
+                guard built < StatsSectionID.allCases.count else {
+                    withAnimation { proxy.scrollTo(section.rawValue, anchor: .top) }
+                    return
+                }
+                // Asked for before the page is whole: the sections first, then the scroll.
+                built = StatsSectionID.allCases.count
+                Task { @MainActor in
+                    await Task.yield()
+                    withAnimation { proxy.scrollTo(section.rawValue, anchor: .top) }
+                }
             }
         }
+    }
+}
+
+/// The page's motion, for `StatsPageScroll.moved`: its scroll phase, its last move and the wait
+/// for it to rest.
+@MainActor private final class StatsMotion {
+    static let still = Duration.milliseconds(100)
+    var phase = false
+    var last = ContinuousClock.now
+    var rest: Task<Void, Never>?
+}
+
+/// Tells the model whether a section's boxes are in sight or within half a page of it.
+private struct StatsInSight: ViewModifier {
+    let section: StatsSectionID
+    let model: StatsPageModel
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: Bool.self) { proxy in
+                guard let page = proxy.bounds(of: .scrollView) else { return true }
+                return page.insetBy(dx: 0, dy: -page.height / 2).intersects(CGRect(origin: .zero, size: proxy.size))
+            } action: { model.setNear($0, section.boxes) }
+            .onDisappear { model.setNear(true, section.boxes) }
     }
 }
 

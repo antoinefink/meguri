@@ -64,6 +64,32 @@ import Testing
         #expect(model.drawn(.cardCounts).detail == model.box(.cardCounts).detail)
     }
 
+    /// R2079: a period change reaches the boxes in sight at once and the others in their turn,
+    /// or as they come into sight; nothing out of sight is drawn while the page moves.
+    @Test func boxesOutOfSightAreDrawnInTheirTurn() async throws {
+        base.kept.open(collection: "collection-a")
+        base.kept.keep(Fixture.set())
+        let model = base.model(StatsPageSelection(deck: nil, period: .oneMonth))
+        let hidden: [StatsBoxID] = [.cardsOverTime, .addedAndStarted, .retention]
+        model.setNear(false, hidden)
+        model.setScrolls(true)
+        let before = model.drawn(.cardsOverTime)
+        model.selectPeriod(.oneYear)
+        #expect(model.drawn(.reviewsOverTime).data == model.box(.reviewsOverTime).data)
+        #expect(model.box(.cardsOverTime).data != before.data)
+        #expect(model.drawn(.cardsOverTime) == before)
+        try await Task.sleep(for: StatsPageModel.drawPause * 3)
+        #expect(model.drawn(.cardsOverTime) == before, "the page moves")
+        model.setNear(true, [.cardsOverTime])
+        #expect(model.drawn(.cardsOverTime).data == model.box(.cardsOverTime).data, "it came into sight")
+        #expect(model.drawn(.addedAndStarted).data != model.box(.addedAndStarted).data)
+        model.setScrolls(false)
+        for _ in 0..<100 where !hidden.allSatisfy({ model.drawn($0).data == model.box($0).data }) {
+            try await Task.sleep(for: StatsPageModel.drawPause)
+        }
+        #expect(hidden.allSatisfy { model.drawn($0).data == model.box($0).data })
+    }
+
     @Test func aPartRedrawsOnlyTheBoxesThatReadIt() async throws {
         let model = base.model()
         model.appear()
