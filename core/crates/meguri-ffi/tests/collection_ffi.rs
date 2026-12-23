@@ -1285,14 +1285,14 @@ fn typed_surface(
     assert_eq!(added.notes.len(), 1);
     assert_eq!(added.summary.undo_name.as_deref(), Some("Add Note"));
     let transient = &added.notes[0];
-    let remove = notes::start_delete_notes(vec![transient.id]).unwrap();
+    let remove = notes::start_delete_notes(vec![transient.id], None).unwrap();
     let (outcome, more) = finish(rx, remove.handle.id);
     events.extend(more);
     assert_eq!(outcome, JobOutcome::Succeeded);
     let removed = remove.result.result().unwrap().unwrap();
     assert_eq!(removed.count, 1);
     assert!(removed.summary.is_some());
-    let absent = notes::start_delete_notes(vec![transient.id]).unwrap();
+    let absent = notes::start_delete_notes(vec![transient.id], None).unwrap();
     let (outcome, more) = finish(rx, absent.handle.id);
     events.extend(more);
     assert_eq!(outcome, JobOutcome::Succeeded);
@@ -1666,7 +1666,7 @@ fn controlled_job_regressions(rx: &mpsc::Receiver<CoreEvent>, events: &mut Vec<C
     let log = c.path().with_file_name("deleted.txt");
     let deleted = std::fs::read(&log).ok();
     let (release, blocked) = block(&c);
-    let deletion = notes::start_delete_notes(vec![nid]).unwrap();
+    let deletion = notes::start_delete_notes(vec![nid], None).unwrap();
     queued(&c, meguri_engine::undo::names::DELETE_NOTE);
     deletion.handle.cancel.cancel().unwrap();
     drop(release);
@@ -1737,7 +1737,7 @@ fn controlled_job_regressions(rx: &mpsc::Receiver<CoreEvent>, events: &mut Vec<C
     for restoring in [false, true] {
         let (release, blocked) = block(&c);
         let deletion = if !restoring {
-            Some(notes::start_delete_notes(vec![nid; 501]).unwrap())
+            Some(notes::start_delete_notes(vec![nid; 501], None).unwrap())
         } else {
             None
         };

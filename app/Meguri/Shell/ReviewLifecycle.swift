@@ -28,10 +28,13 @@ struct ReviewLifecycle: ViewModifier {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
-                if isReviewWindow(note) { collection?.setReviewWindowActive(false) }
+                // Delete Note's alert takes the key window and stays part of the
+                // review (A12); leaving the alert for another window does not.
+                if isReviewWindow(note), !asksToDelete { collection?.setReviewWindowActive(false) }
+                if isDeleteQuestion(note) { collection?.setReviewWindowActive(false) }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
-                if isReviewWindow(note) { collection?.setReviewWindowActive(true) }
+                if isReviewWindow(note) || isDeleteQuestion(note) { collection?.setReviewWindowActive(true) }
             }
             #else
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in collection?.systemTimeChanged() }
@@ -42,6 +45,12 @@ struct ReviewLifecycle: ViewModifier {
         guard let window = note.object as? NSWindow,
               let reviewWindow = collection?.review?.pair?.container.window else { return false }
         return window === reviewWindow
+    }
+    private var asksToDelete: Bool { collection?.review?.deleteQuestion != nil }
+    private func isDeleteQuestion(_ note: Notification) -> Bool {
+        guard asksToDelete, let window = note.object as? NSWindow,
+              let reviewWindow = collection?.review?.pair?.container.window else { return false }
+        return window.sheetParent === reviewWindow
     }
     #endif
 }

@@ -425,6 +425,95 @@
           }
         }
       }
+    },
+    "Delete Note": {
+      "comment": "A6: More menu, card context menu, the touch question's button.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Note"
+          }
+        }
+      }
+    },
+    "Note Deleted": {
+      "comment": "A6: VoiceOver announcement after Delete Note.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note Deleted"
+          }
+        }
+      }
+    },
+    "Delete Note?": {
+      "comment": "A6: the question's title when the note's sort field is empty.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Note?"
+          }
+        }
+      }
+    },
+    "Delete “%@”?": {
+      "comment": "A6: the question's title; %@ is the note's sort field text, cut to 40 characters.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete “%@”?"
+          }
+        }
+      }
+    },
+    "Its %lld cards will also be deleted.": {
+      "comment": "A6: the question's message, shown for two or more cards.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Its %lld card will also be deleted."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Its %lld cards will also be deleted."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Delete": {
+      "comment": "A6: the Mac alert's destructive button.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete"
+          }
+        }
+      }
+    },
+    "Cancel": {
+      "comment": "A6: the question's cancel button.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -128,6 +128,8 @@ pub mod regenerate;
 pub mod rendering;
 #[path = "resource_jobs.rs"]
 pub mod resource_jobs;
+#[path = "review_delete_note.rs"]
+pub mod review_delete_note;
 #[path = "review_note_patch.rs"]
 pub mod review_note_patch;
 #[path = "rollover.rs"]

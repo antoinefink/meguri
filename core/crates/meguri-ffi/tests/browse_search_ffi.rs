@@ -367,7 +367,7 @@ fn a_search_session_pages_sorts_toggles_and_maps_through_its_exports() {
             count: 6,
         }
     );
-    let deletion = start_delete_notes(vec![notes[2].0]).unwrap();
+    let deletion = start_delete_notes(vec![notes[2].0], None).unwrap();
     assert_eq!(finish(&core, deletion.handle.id), JobOutcome::Succeeded);
     let deleted = deletion.result.result().unwrap().unwrap().summary.unwrap();
     let deleted = SequencedChangeSet {

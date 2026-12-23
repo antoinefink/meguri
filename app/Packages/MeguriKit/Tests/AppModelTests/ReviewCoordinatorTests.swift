@@ -1938,10 +1938,12 @@ extension ReviewCollectionStartupTests {
             return result
         }
         var undoStep = (name: "Answer Card", kind: ReviewStepKind.answer)
+        /// The newest step belongs to another session.
+        var undoStepIsForeign = false
         var undoReads = 0
         func undoStatus(sessionID: UInt64, redo: Bool) async throws -> ReviewUndoStatus {
             undoReads += 1
-            return .available(step: ReviewStepInfo(id: 1, name: undoStep.name, kind: undoStep.kind, session: sessionID, longWrite: nil))
+            return .available(step: ReviewStepInfo(id: 1, name: undoStep.name, kind: undoStep.kind, session: undoStepIsForeign ? nil : sessionID, longWrite: nil))
         }
         func restore(sessionID: UInt64, redo: Bool) async throws -> ReviewHead {
             restores.append(redo)

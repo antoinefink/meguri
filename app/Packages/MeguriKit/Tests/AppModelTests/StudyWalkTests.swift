@@ -323,7 +323,7 @@ extension ReviewCollectionStartupTests {
         try await withWalkOwner(tree: tree, client: client) { owner in
             await owner.startStudyAll()
             let walk = try #require(owner.walk)
-            // The first deck's Undo also reaches only its own answers.
+            // The first deck's Undo also reaches only its own steps.
             let first = try #require(owner.review)
             #expect(first.sessionScopedUndo && !first.canUndo)
             try await answer(owner)
@@ -752,6 +752,7 @@ extension ReviewCollectionStartupTests {
         var onEnd: ((Int64) -> Void)?
         private(set) var stateRequests: [Int64: Int] = [:]
         private var sessions: [UInt64: Int64] = [:]
+        private var answered: Set<UInt64> = []
         private var nextSession: UInt64 = 100
 
         init(_ rounds: [Int64: [[Int64]]]) { self.rounds = rounds }
@@ -783,6 +784,7 @@ extension ReviewCollectionStartupTests {
         func head(sessionID: UInt64) async throws -> ReviewHead { head(deck: sessions[sessionID] ?? 0) }
         func answer(sessionID: UInt64, item: ReviewHeadItem, rating: ReviewRating, at: Int64, elapsed: UInt64) async throws -> ReviewAnswerOutcome {
             let deck = sessions[sessionID] ?? 0
+            answered.insert(sessionID)
             if var deckRounds = rounds[deck], !deckRounds.isEmpty, !deckRounds[0].isEmpty {
                 deckRounds[0].removeFirst()
                 rounds[deck] = deckRounds
@@ -791,7 +793,9 @@ extension ReviewCollectionStartupTests {
                              leech: false, suspended: false, rolledOver: false)
         }
         func undoStatus(sessionID: UInt64, redo: Bool) async throws -> ReviewUndoStatus {
-            .available(step: ReviewStepInfo(id: 1, name: "Answer Card", kind: .answer, session: sessionID, longWrite: nil))
+            // The newest step is the session's own once it answered; nothing is undone here.
+            .available(step: ReviewStepInfo(id: 1, name: "Answer Card", kind: .answer,
+                                            session: !redo && answered.contains(sessionID) ? sessionID : nil, longWrite: nil))
         }
         func restore(sessionID: UInt64, redo: Bool) async throws -> ReviewHead { head(deck: sessions[sessionID] ?? 0) }
         func studyState(deckID: Int64) async throws -> ReviewDeckStudyState {

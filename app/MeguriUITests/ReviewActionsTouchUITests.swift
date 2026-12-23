@@ -4,7 +4,8 @@ import XCTest
 import UIKit
 
 /// N20.8 on touch: Undo and one More menu (Edit Note | Bury Card, Suspend
-/// Card), Bury Card moving on to the next card, and Undo named after it.
+/// Card | Delete Note), Bury Card and Delete Note moving on to the next card,
+/// and Undo named after them.
 @MainActor
 final class ReviewActionsTouchUITests: XCTestCase {
     /// N32: use the same centred controls across the opened display and at
@@ -183,7 +184,7 @@ final class ReviewActionsTouchUITests: XCTestCase {
         XCTAssertTrue(reveal.waitForExistence(timeout: 20))
         more.tap()
         // The menu's items, in their groups (the system shows them as buttons).
-        for title in ["Edit Note", "Bury Card", "Suspend Card"] {
+        for title in ["Edit Note", "Bury Card", "Suspend Card", "Delete Note"] {
             XCTAssertTrue(app.buttons[title].waitForExistence(timeout: 10), title)
         }
         app.buttons["Bury Card"].tap()
@@ -197,19 +198,84 @@ final class ReviewActionsTouchUITests: XCTestCase {
         XCTAssertFalse(waitForLabel(undo, "Undo Bury Card", timeout: 2), "The bury is undone")
     }
 
+    /// A6: a note with one card is deleted at once, and Undo brings it back.
+    func testDeleteNoteWithOneCardAsksNothingAndUndoes() throws {
+        let app = try launch()
+        study(app, "Local Review")
+        let more = element(app, "review.session.more"), reveal = element(app, "review.session.reveal")
+        XCTAssertTrue(reveal.waitForExistence(timeout: 20))
+        more.tap()
+        let delete = app.buttons["Delete Note"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 10))
+        captureScreen("review-delete-menu")
+        delete.tap()
+        let undo = element(app, "review.session.back")
+        XCTAssertTrue(waitForLabel(undo, "Undo Delete Note"), undo.label)
+        XCTAssertFalse(app.buttons["Cancel"].exists, "One card: no question")
+        XCTAssertTrue(reveal.waitForExistence(timeout: 10), "The next card, on its question side")
+        undo.tap()
+        XCTAssertTrue(reveal.waitForExistence(timeout: 10))
+        XCTAssertFalse(waitForLabel(undo, "Undo Delete Note", timeout: 2), "The deletion is undone")
+    }
+
+    /// A6: a note with two cards asks first; dismissing the question deletes
+    /// nothing, Delete Note deletes.
+    func testDeleteNoteWithSeveralCardsAsksFirst() throws {
+        let app = try launch(fixture: "build/fixtures/recipes/typical-1")
+        study(app, "語彙")
+        let more = element(app, "review.session.more"), reveal = element(app, "review.session.reveal")
+        XCTAssertTrue(reveal.waitForExistence(timeout: 20))
+        let undo = element(app, "review.session.back")
+        let message = app.staticTexts["Its 2 cards will also be deleted."]
+        more.tap()
+        app.buttons["Delete Note"].tap()
+        XCTAssertTrue(message.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Delete “")).firstMatch.exists)
+        captureScreen("review-delete-question")
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+        XCTAssertTrue(message.waitForNonExistence(timeout: 10))
+        captureScreen("review-delete-dismissed")
+        XCTAssertFalse(element(app, "review.session.rate.good").exists, "The dismissing tap is not a tap on the card")
+        XCTAssertTrue(reveal.waitForExistence(timeout: 10), "Dismissing keeps the card on its question side")
+        XCTAssertNotEqual(undo.label, "Undo Delete Note")
+        more.tap()
+        app.buttons["Delete Note"].tap()
+        XCTAssertTrue(message.waitForExistence(timeout: 10))
+        app.buttons["Delete Note"].tap()
+        XCTAssertTrue(waitForLabel(undo, "Undo Delete Note"), undo.label)
+        XCTAssertTrue(reveal.waitForExistence(timeout: 10))
+    }
+
+    private func study(_ app: XCUIApplication, _ deck: String) {
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label ENDSWITH %@", "home.deck.row.", deck)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        row.tap()
+        let study = element(app, "home.deck.study")
+        XCTAssertTrue(study.waitForExistence(timeout: 10))
+        study.tap()
+    }
+
+    /// Menus and dialogs draw outside the app's window.
+    private func captureScreen(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     private func waitForLabel(_ element: XCUIElement, _ label: String, timeout: TimeInterval = 10) -> Bool {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: element)
         return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
     }
 
-    private func launch(extra: [String] = []) throws -> XCUIApplication {
+    private func launch(fixture: String = "build/fixtures/recipes/local-review-1", extra: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
         let build = try BuildUnderTest.current()
         guard build.hasHooks, try build.bundleIdentifier.hasSuffix(".dev") else {
             throw XCTSkip("The generated recipe requires an isolated development test container")
         }
         let app = XCUIApplication()
-        app.launchArguments = MeguriLaunch(fixture: build.repositoryRoot.appending(path: "build/fixtures/recipes/local-review-1"),
+        app.launchArguments = MeguriLaunch(fixture: build.repositoryRoot.appending(path: fixture),
             now: "2030-01-15T10:00:00+01:00", timeZone: "Europe/Paris", locale: "en_US", animations: false,
             extra: ["-MeguriSizeClass", "compact"] + extra).arguments
         app.launch()

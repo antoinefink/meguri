@@ -695,11 +695,17 @@ struct AppCommands: Commands {
             browseItem(.editNoteType)
             Divider()
             Button(context?.browseTitle(.delete) ?? BrowseCommandText.title(.delete, .of(.delete, facts: nil, available: false))) {
-                guard context?.canDeleteNotes == true else { return }
-                context?.performBrowse(.delete)
+                // A6 and N21.8: one item and key, the review's note in review, Browse's in Browse.
+                if context?.review != nil {
+                    guard context?.reviewInputAvailable == true else { return }
+                    context?.review?.act(.deleteNote)
+                } else {
+                    guard context?.canDeleteNotes == true else { return }
+                    context?.performBrowse(.delete)
+                }
             }
             .keyboardShortcut(.delete, modifiers: .command)
-            .disabled(context?.canDeleteNotes != true)
+            .disabled(!cardEnabled(context?.reviewAvailability?.act) && context?.canDeleteNotes != true)
         }
         #if os(macOS)
         // N21.8: the Format menu, acting on the inspector's focused rich field

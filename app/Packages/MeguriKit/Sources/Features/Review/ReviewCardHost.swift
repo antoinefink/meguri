@@ -33,8 +33,8 @@ struct ReviewCardHost {
         #endif
         guard let pages = model.surface as? ReviewPages, pages.presenter.isAvailable,
               ReviewInputOwnership.admits(cardFocused: focused,
-                  // An open Edit Note form owns the keys like a sheet (N11.1, E2).
-                  editing: model.surface.editing, paused: model.paused || model.editingNote, repeated: repeated) else { return false }
+                  // An open Edit Note form or delete question owns the keys like a sheet (N11.1, E2, A6).
+                  editing: model.surface.editing, paused: model.paused || model.formOpen, repeated: repeated) else { return false }
         if command {
             if input.lowercased() == "z" { model.restore(redo: shift); return true }
             return false
@@ -140,7 +140,7 @@ extension ReviewCardHost: NSViewControllerRepresentable {
         (model.surface as? ReviewPages)?.establishInitialFocus()
         if pair.obscuredBottom != obscuredBottom { pair.obscuredBottom = obscuredBottom }
         if pair.obscuredTop != obscuredTop { pair.obscuredTop = obscuredTop }
-        // N20.8: the card's context menu starts with Edit Note | Bury Card, Suspend Card.
+        // N20.8: the card's context menu starts with Edit Note | Bury Card, Suspend Card | Delete Note.
         let actions = actions
         for page in pair.pages {
             page.webView.contextActions = { ReviewCardMenuItems.make(actions) }
@@ -169,6 +169,8 @@ extension ReviewCardHost: NSViewControllerRepresentable {
             item(String(localized: "Bury Card", bundle: .module), "moon", "j", .command, enabled: actions.canActOnCard) { actions.act(.bury) },
             item(String(localized: "Suspend Card", bundle: .module), "pause.circle", "j", [.command, .shift],
                  enabled: actions.canActOnCard) { actions.act(.suspend) },
+            .separator(),
+            item(String(localized: "Delete Note", bundle: .module), "trash", "\u{8}", .command, enabled: actions.canActOnCard) { actions.act(.deleteNote) },
         ]
     }
 }
@@ -233,7 +235,7 @@ extension ReviewCardHost: UIViewControllerRepresentable {
         host.handle = { key($0, command: $1, shift: $2) }
         host.canHandle = { _ in
             ReviewInputOwnership.admits(cardFocused: ReviewInputOwnership.cardFocused(in: pair.current.webView),
-                editing: model.surface.editing, paused: model.paused || model.editingNote, repeated: false)
+                editing: model.surface.editing, paused: model.paused || model.formOpen, repeated: false)
         }
         host.focusChanged = {
             (model.surface as? ReviewPages)?.establishInitialFocus()

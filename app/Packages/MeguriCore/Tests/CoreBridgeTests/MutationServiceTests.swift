@@ -358,12 +358,13 @@ extension EventTests {
             #expect(try await notes.readNote(id: note.id).fields == ["persisted", "patched"])
             #expect(try await types.readNotetype(id: nt.id).css == ".card { color: green; }")
             #expect(try await media.addMedia(name: "Attachment.PNG", bytes: [1,2,3]) == safe)
+            #expect(try await notes.noteDeletionFacts(noteId: note.id) == NoteDeletionFacts(cards: UInt64(notes.noteCards(noteId: note.id).count), sortField: "persisted"))
             let deletion = try await notes.startDeleteNotes(ids: [note.id])
             #expect(try await deletion.value().count == 1)
             await #expect(throws: BridgeError.noteNotFound(id: note.id)) { try await notes.readNote(id: note.id) }
             let missing = try await notes.startDeleteNotes(ids: [note.id])
             let noOp = try await missing.value()
-            #expect(noOp.count == 0 && noOp.summary == nil)
+            #expect(noOp.count == 0 && noOp.summary == nil && noOp.headDiff == nil)
             let lastGeneration = try await collectionService.waitAvailable(timeoutMilliseconds: 0)
             try await collectionService.close()
             for await event in CoreEventStream.shared.events {
