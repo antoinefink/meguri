@@ -1,5 +1,5 @@
 use crate::undo::names::DELETE_NOTE;
-use crate::{CancelToken, Collection, EngineError, OpResult, Precondition, ProgressSink};
+use crate::{CancelToken, Collection, EngineError, OpResult, Precondition, ProgressSink, SessionId};
 use meguri_model::{changes::OpSource, ids::NoteId};
 use meguri_storage::{ReadRows, RowKey, StorageError, Table, WriteScope};
 use std::{collections::HashSet, path::Path, sync::Arc};
@@ -17,6 +17,20 @@ pub fn delete_controlled(
     collection: &Collection,
     ids: Vec<NoteId>,
     source: OpSource,
+    cancel: Arc<CancelToken>,
+    progress: ProgressSink,
+) -> Result<Option<OpResult<usize>>, EngineError> {
+    delete_for(collection, ids, source, None, cancel, progress)
+}
+
+/// `sched/review-session` C13.1: the review's Delete Note names its session,
+/// so the step is that session's; the review admits the call
+/// (`ReviewService::delete_note`). Other hosts pass none.
+pub(crate) fn delete_for(
+    collection: &Collection,
+    ids: Vec<NoteId>,
+    source: OpSource,
+    session: Option<SessionId>,
     cancel: Arc<CancelToken>,
     progress: ProgressSink,
 ) -> Result<Option<OpResult<usize>>, EngineError> {
@@ -39,7 +53,7 @@ pub fn delete_controlled(
         let Some((id, digest)) = candidate else { return Ok(None) };
         // A concurrent deletion must not turn this into a committed no-op
         // that clears redo (record-ops W3). Retry before any history effect.
-        let spec = super::op_spec(DELETE_NOTE, source, ids.len())
+        let mut spec = super::op_spec(DELETE_NOTE, source, ids.len())
             .cancel(cancel.clone())
             .progress(progress.clone())
             .precondition(Precondition::RowDigest {
@@ -47,6 +61,9 @@ pub fn delete_controlled(
                 key: RowKey::Id(id.0),
                 digest: Some(digest),
             });
+        if let Some(id) = session {
+            spec = spec.session(id);
+        }
         let path = collection.path().to_owned();
         let requested = ids.clone();
         match collection.run(spec, move |context| delete_in(context.scope(), &path, &requested)) {

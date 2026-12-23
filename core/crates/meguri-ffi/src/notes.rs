@@ -313,6 +313,33 @@ pub fn note_cards(note_id: i64) -> Result<Vec<NoteCard>, CoreError> {
     cards.sort_by_key(|card| (card.ord, card.id));
     Ok(cards)
 }
+/// What a delete question states (`browser/workspace` V8.2): how many cards
+/// go with the note, and its Sort Field cell's text.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct NoteDeletionFacts {
+    pub cards: u64,
+    pub sort_field: String,
+}
+/// The review's Delete Note reads this before it asks and before it deletes
+/// (`review/card-actions` A6). A pure read of one query snapshot; a missing
+/// note gives `NoteNotFound`. A missing note type gives an empty text.
+#[uniffi::export]
+pub fn note_deletion_facts(note_id: i64) -> Result<NoteDeletionFacts, CoreError> {
+    callback::enter("note_deletion_facts");
+    let c = runtime::host()?.collection()?;
+    let r = c.reader(ReaderRole::Query)?;
+    let snapshot = r.snapshot()?;
+    let note = snapshot
+        .note(NoteId(note_id))?
+        .ok_or(meguri_engine::EngineError::NoteNotFound { id: NoteId(note_id) })?;
+    let sort_field = snapshot.notetype(note.notetype_id)?.map_or_else(String::new, |kind| {
+        meguri_search::browser::cells::sort_field(&note, kind.config.sort_field_idx)
+    });
+    Ok(NoteDeletionFacts {
+        cards: snapshot.cards_of_note(NoteId(note_id))?.len() as u64,
+        sort_field,
+    })
+}
 #[uniffi::export]
 pub fn read_note(id: i64) -> Result<NoteRecord, CoreError> {
     callback::enter("read_note");
@@ -360,10 +387,12 @@ pub fn check_note_fields(
 }
 
 use std::sync::{Arc, Mutex};
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct NoteDeletion {
     pub summary: Option<MutationSummary>,
     pub count: u64,
+    /// With a review session (`sched/review-session` C13.1): its new head.
+    pub head_diff: Option<crate::review_session::ReviewHeadDiff>,
 }
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct NoteDeletionJobStart {
@@ -381,30 +410,46 @@ impl NoteDeletionJob {
         Ok(self.result.lock().unwrap().clone())
     }
 }
+/// `session_id`: the open review session when the review's Delete Note asks
+/// (`sched/review-session` C13.1); the step is then that session's, and the
+/// result carries its head diff. It takes one note.
 #[uniffi::export]
-pub fn start_delete_notes(ids: Vec<i64>) -> Result<NoteDeletionJobStart, CoreError> {
+pub fn start_delete_notes(ids: Vec<i64>, session_id: Option<u64>) -> Result<NoteDeletionJobStart, CoreError> {
     callback::enter("start_delete_notes");
-    let c = runtime::host()?.collection()?;
+    let host = runtime::host()?;
+    let c = host.collection()?;
+    let review = match (session_id, ids.as_slice()) {
+        (None, _) => None,
+        (Some(session), &[note]) => Some((meguri_engine::SessionId(session), NoteId(note))),
+        (Some(_), _) => {
+            return Err(CoreError::InvalidArgument {
+                message: "a review deletes one note".into(),
+            });
+        }
+    };
     let result = Arc::new(Mutex::new(None));
     let out = result.clone();
     let handle = runtime::engine()?.start_job(meguri_engine::JobKind::BulkOp, move |j| {
         j.cancel.check()?;
-        let r = meguri_engine::notes::delete_controlled(
-            &c,
-            ids.into_iter().map(NoteId).collect(),
-            meguri_engine::OpSource::UserUndoable,
-            j.cancel.clone(),
-            j.progress.clone(),
-        )?;
-        *out.lock().unwrap() = Some(match r {
-            Some(r) => NoteDeletion {
-                summary: Some(MutationSummary::of(&r)),
-                count: r.value as u64,
-            },
-            None => NoteDeletion {
-                summary: None,
-                count: 0,
-            },
+        let (deleted, head_diff) = match review {
+            Some((session, note)) => host
+                .review()
+                .delete_note(note, session, j.cancel.clone(), j.progress.clone())?,
+            None => {
+                let deleted = meguri_engine::notes::delete_controlled(
+                    &c,
+                    ids.into_iter().map(NoteId).collect(),
+                    meguri_engine::OpSource::UserUndoable,
+                    j.cancel.clone(),
+                    j.progress.clone(),
+                )?;
+                (deleted, None)
+            }
+        };
+        *out.lock().unwrap() = Some(NoteDeletion {
+            count: deleted.as_ref().map_or(0, |r| r.value as u64),
+            summary: deleted.as_ref().map(MutationSummary::of),
+            head_diff: head_diff.map(Into::into),
         });
         Ok(())
     })?;
