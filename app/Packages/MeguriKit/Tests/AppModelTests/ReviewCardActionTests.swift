@@ -99,6 +99,7 @@ extension ReviewCoordinatorTests {
         var deleted: [(note: Int64, cards: UInt64, session: UInt64)] = []
         var count: UInt64 = 1
         var error: BridgeError?
+        var failing: () -> Void = {}
         init(cards: [UInt64], on model: ReviewCoordinator) {
             self.cards = cards
             model.noteDeletionFacts = { [self] note in
@@ -106,7 +107,7 @@ extension ReviewCoordinatorTests {
                 return NoteDeletionFacts(cards: self.cards.count > 1 ? self.cards.removeFirst() : self.cards[0], sortField: " a word ")
             }
             model.startNoteDeletion = { [self] note, cards, session in
-                if let error { self.error = nil; throw error }
+                if let error { self.error = nil; failing(); throw error }
                 deleted.append((note, cards, session))
                 return NoteDeletion(summary: nil, count: count,
                                     headDiff: ReviewHeadDiff(head: ReviewCoordinatorTests.head(2), marks: [], removed: [1]))
@@ -191,12 +192,15 @@ extension ReviewCoordinatorTests {
         let fixture = Fixture()
         fixture.model.sessionScopedUndo = true
         fixture.client.undoStep = (name: "Delete Note", kind: .other)
+        fixture.client.undoStepIsForeign = true
         await fixture.model.start()
         #expect(!fixture.model.canUndo, "The step is another session's")
+        fixture.client.undoStepIsForeign = false
         _ = Deletion(cards: [1], on: fixture.model)
         fixture.model.act(.deleteNote); await fixture.model.settled()
         #expect(fixture.model.canUndo)
         fixture.client.restoredHead = Self.head(1)
+        fixture.client.undoStepIsForeign = true
         fixture.model.restore(); await fixture.model.settled()
         #expect(fixture.model.item?.cardId == 1 && !fixture.model.canUndo)
         _ = await fixture.model.end()
@@ -207,6 +211,8 @@ extension ReviewCoordinatorTests {
         await fixture.model.start()
         let deletion = Deletion(cards: [1, 2], on: fixture.model)
         deletion.error = .stale(table: .cards, key: "1")
+        // The change that added the card asks for a refresh too, which waits.
+        deletion.failing = { fixture.model.requestRefresh() }
         fixture.model.act(.deleteNote); await fixture.model.settled()
         #expect(fixture.model.deleteQuestion?.cards == 2 && deletion.deleted.isEmpty && fixture.model.notice == nil)
         #expect(fixture.model.item?.cardId == 1)
@@ -238,6 +244,21 @@ extension ReviewCoordinatorTests {
         fixture.client.currentHead = Self.head(2)
         try await fixture.model.resume(); await fixture.model.settled()
         #expect(deletion.deleted.count == 1 && fixture.model.item?.cardId == 2 && !fixture.model.formOpen)
+        _ = await fixture.model.end()
+    }
+
+    /// The media error tells the person to leave: nothing may hold Back to Decks.
+    @Test func lostMediaDropsAConfirmedDeletion() async throws {
+        let fixture = Fixture()
+        await fixture.model.start()
+        let deletion = Deletion(cards: [2], on: fixture.model)
+        fixture.model.act(.deleteNote); await fixture.model.settled()
+        let question = try #require(fixture.model.deleteQuestion)
+        fixture.model.confirmDelete(question)
+        fixture.model.mediaUnavailable()
+        #expect(!fixture.model.formOpen)
+        await fixture.model.settled()
+        #expect(!fixture.model.formOpen && deletion.deleted.isEmpty && fixture.model.phase == .error)
         _ = await fixture.model.end()
     }
 
