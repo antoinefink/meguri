@@ -942,30 +942,63 @@ impl ReviewService {
     /// session. The note's shown card is kept with the step, so its undo puts
     /// that card first. A note already gone writes nothing and records no
     /// step (None), and the diff is then the head as it is now.
+    ///
+    /// `Stale` and nothing written when the note is no longer the current
+    /// card's (its `Notes` row), or when it has several cards and not the
+    /// `confirmed_cards` its question stated (`review/card-actions` A6; its
+    /// `Cards`), counted in the deleting transaction.
     pub fn delete_note(
         &self,
         note: NoteId,
+        confirmed_cards: u64,
         session: SessionId,
         cancel: Arc<crate::CancelToken>,
         progress: crate::ProgressSink,
     ) -> Result<(Option<crate::OpResult<usize>>, Option<HeadDiff>), EngineError> {
         let token = Arc::clone(&cancel);
+        let stale = move |table| EngineError::Stale {
+            table,
+            key: note.0.to_string(),
+        };
         self.admitted_step(
             Some(session),
             Some(&token),
             |c| {
-                // Before the commit: the observer must know the card by then.
+                let mut shown = None;
                 self.with_session(session, |s| {
-                    if let Some(shown) = s.last.items.first().filter(|item| item.note_id == note) {
+                    shown = s.last.items.first().filter(|item| item.note_id == note).map(|item| item.card_id);
+                });
+                let shown = shown.ok_or_else(|| stale(Table::Notes))?;
+                let inner = Arc::clone(&self.inner);
+                let admit = move |scope: &meguri_storage::WriteScope<'_>| {
+                    let cards = scope.cards_of_note(note)?;
+                    if cards.len() > 1 && cards.len() as u64 != confirmed_cards {
+                        return Err(stale(Table::Cards));
+                    }
+                    // Known before the commit, which the observer may see at
+                    // once, and only by the writer that removes the card: until
+                    // here its removal is a change made elsewhere.
+                    if cards.iter().any(|card| card.id == shown)
+                        && let Some(s) = inner.state.lock().unwrap().session.as_mut().filter(|s| s.id == session)
+                    {
+                        s.deletions.retain(|d| d.step.is_some());
                         s.deletions.push(Deletion {
-                            card: shown.card_id,
+                            card: shown,
                             step: None,
                             undone: false,
                         });
                     }
-                });
-                let result =
-                    crate::notes::delete::delete_for(c, vec![note], OpSource::UserUndoable, Some(session), cancel, progress);
+                    Ok(())
+                };
+                let result = crate::notes::delete::delete_for(
+                    c,
+                    vec![note],
+                    OpSource::UserUndoable,
+                    Some(session),
+                    Arc::new(admit),
+                    cancel,
+                    progress,
+                );
                 let seq = match &result {
                     Ok(done) => done.as_ref().map(|done| done.seq),
                     Err(EngineError::CommitCompleted { seq, .. }) => Some(*seq),
@@ -1989,8 +2022,20 @@ impl ReviewService {
         self.flush_for_background()?;
         let id = self.active_session().ok_or_else(no_session)?;
         let (cancel, progress) = ports.unwrap_or_else(|| (crate::CancelToken::new(), crate::ProgressSink::new()));
-        let restored = c.undo_controlled(scope, cancel, progress)?;
-        self.deletion_restored(id, &restored, crate::Direction::Undo);
+        let step = match c.peek_undo(scope)? {
+            UndoStatus::Available(step) => Some(step.id),
+            UndoStatus::Unavailable(_) => None,
+        };
+        let restored = match c.undo_controlled(scope, cancel, progress) {
+            Ok(restored) => restored,
+            Err(error) => {
+                if let EngineError::CommitCompleted { seq, .. } = &error {
+                    self.deletion_restored(id, step, *seq, crate::Direction::Undo);
+                }
+                return Err(error);
+            }
+        };
+        self.deletion_restored(id, Some(restored.value.id), restored.seq, crate::Direction::Undo);
         self.restored_head(&c, id, restored.seq).map(Some)
     }
     pub fn redo(&self, scope: UndoScope) -> Result<Head, EngineError> {
@@ -2070,13 +2115,14 @@ impl ReviewService {
         let restored = match c.redo_controlled(scope, cancel, progress) {
             Ok(restored) => restored,
             Err(error) => {
-                if !matches!(error, EngineError::CommitCompleted { .. }) {
-                    self.deletion_undone(id, step, true);
+                match &error {
+                    EngineError::CommitCompleted { seq, .. } => self.deletion_restored(id, step, *seq, crate::Direction::Redo),
+                    _ => self.deletion_undone(id, step, true),
                 }
                 return Err(error);
             }
         };
-        self.deletion_restored(id, &restored, crate::Direction::Redo);
+        self.deletion_restored(id, Some(restored.value.id), restored.seq, crate::Direction::Redo);
         self.restored_head(&c, id, restored.seq).map(Some)
     }
     fn deletion_undone(&self, id: SessionId, step: Option<crate::EntryId>, undone: bool) {
@@ -2088,10 +2134,11 @@ impl ReviewService {
     }
     /// C13.1: the undo or redo of a Delete Note builds afresh, without
     /// waiting for the observer, and an undo puts the card that was shown first.
-    fn deletion_restored(&self, id: SessionId, restored: &crate::OpResult<crate::StepInfo>, direction: crate::Direction) {
+    /// `step` is the step restored, `seq` the commit that restored it.
+    fn deletion_restored(&self, id: SessionId, step: Option<crate::EntryId>, seq: Seq, direction: crate::Direction) {
         self.with_session(id, |s| {
-            if let Some(deletion) = s.deletions.iter_mut().find(|d| d.step == Some(restored.value.id)) {
-                deletion.step = Some(crate::EntryId(restored.seq.0));
+            if let Some(deletion) = s.deletions.iter_mut().find(|d| d.step.is_some() && d.step == step) {
+                deletion.step = Some(crate::EntryId(seq.0));
                 deletion.undone = direction == crate::Direction::Undo;
                 let mut p = s.presentation.lock().unwrap();
                 p.rebuild = true;
@@ -3319,12 +3366,19 @@ fn work_item(inner: &Arc<Inner>, work: Work) -> Result<(), EngineError> {
             let Some(head) = project_background(&c, s, seq)? else {
                 return Ok(());
             };
-            // C13.1: the session's own Delete Note (or its redo) carries the
-            // change in its result; it is no change made elsewhere.
-            let own_deletion = changes
-                .cards
-                .iter()
-                .any(|c| c.kind == meguri_model::changes::ChangeKind::Removed && s.deletions.iter().any(|d| d.card == c.id && !d.undone));
+            // C13.1: the session's own Delete Note, its undo and its redo carry
+            // the change in their result; none is a change made elsewhere. A
+            // deleted card comes back under its id by that undo alone.
+            let own_deletion = changes.cards.iter().any(|c| {
+                s.deletions.iter().any(|d| {
+                    d.card == c.id
+                        && match c.kind {
+                            meguri_model::changes::ChangeKind::Removed => !d.undone,
+                            meguri_model::changes::ChangeKind::Added => true,
+                            _ => false,
+                        }
+                })
+            });
             if let Some(card) = current.filter(|_| !own_deletion) {
                 let prior = old.items.first().unwrap();
                 let item = head.items.iter().find(|h| h.card_id == card);

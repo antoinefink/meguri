@@ -12,7 +12,7 @@ use meguri_model::{
     time::EpochMillis,
 };
 use meguri_sched::answer::Rating;
-use meguri_storage::{ReadRows, ReaderRole};
+use meguri_storage::{ReadRows, ReaderRole, Table};
 use session_support::Harness;
 
 /// The spec's example: note A with three new cards, note B with one.
@@ -85,10 +85,14 @@ fn ids(head: &Head) -> Vec<CardId> {
     head.items.iter().map(|item| item.card_id).collect()
 }
 
+fn cards_of(h: &Harness, note: NoteId) -> u64 {
+    h.collection.reader(ReaderRole::Query).unwrap().cards_of_note(note).unwrap().len() as u64
+}
+
 fn delete(h: &Harness, note: NoteId, session: SessionId) -> (Option<usize>, HeadDiff) {
     let (deleted, diff) = h
         .review
-        .delete_note(note, session, CancelToken::new(), ProgressSink::new())
+        .delete_note(note, cards_of(h, note), session, CancelToken::new(), ProgressSink::new())
         .unwrap();
     (deleted.map(|result| result.value), diff.unwrap())
 }
@@ -172,24 +176,23 @@ fn the_last_note_ends_the_session_and_undo_brings_it_back() {
 }
 
 #[test]
-fn a_note_already_gone_records_no_step_and_another_session_is_refused() {
+fn a_note_that_is_not_the_current_cards_and_another_session_are_refused() {
     let Example { h, a, .. } = example();
     let (id, _) = h.start();
     let refused = h
         .review
-        .delete_note(a, SessionId(id.0 + 100), CancelToken::new(), ProgressSink::new());
+        .delete_note(a, 3, SessionId(id.0 + 100), CancelToken::new(), ProgressSink::new());
     assert!(matches!(refused, Err(EngineError::InvalidArgument { .. })), "{refused:?}");
     assert!(note_exists(&h, a));
     let cancelled = CancelToken::new();
     cancelled.cancel();
-    let stopped = h.review.delete_note(a, id, cancelled, ProgressSink::new());
+    let stopped = h.review.delete_note(a, 3, id, cancelled, ProgressSink::new());
     assert!(matches!(stopped, Err(EngineError::Cancelled)), "{stopped:?}");
     assert!(note_exists(&h, a));
     delete(&h, a, id);
     let before = h.collection.peek_undo(UndoScope::Session(id)).unwrap();
-    let (deleted, diff) = delete(&h, a, id);
-    assert_eq!(deleted, None);
-    assert!(diff.removed.is_empty());
+    let gone = h.review.delete_note(a, 3, id, CancelToken::new(), ProgressSink::new());
+    assert!(matches!(gone, Err(EngineError::Stale { table: Table::Notes, .. })), "{gone:?}");
     assert_eq!(h.collection.peek_undo(UndoScope::Session(id)).unwrap(), before);
     h.review.end(id).unwrap();
 }

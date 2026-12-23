@@ -15,7 +15,7 @@ use meguri_ffi::{
     },
     collection::{self, CollectionLocation, DiskCapacity, DiskSpaceProvider, HostClock},
     decks::add_deck,
-    notes::{AddNoteRequest, NoteCard, add_note, note_cards, note_deletion_facts, read_note, start_delete_notes},
+    notes::{AddNoteRequest, NoteCard, add_note, note_cards, ReviewNoteDeletion, note_deletion_facts, read_note, start_delete_notes},
     notetypes::{AddNotetypeRequest, NewNotetypeTemplate, add_notetype},
     review_session::ReviewUndoScope,
     undo::start_undo,
@@ -385,11 +385,21 @@ fn the_reviews_delete_note_returns_its_head_diff() {
     };
     let shown = head.items[0].clone();
     assert_eq!(shown.note_id, first);
+    let review = |confirmed_cards| Some(ReviewNoteDeletion { session_id, confirmed_cards });
     assert!(matches!(
-        start_delete_notes(vec![first, second], Some(session_id)),
+        start_delete_notes(vec![first, second], review(2)),
         Err(CoreError::InvalidArgument { .. })
     ));
-    let job = start_delete_notes(vec![first], Some(session_id)).unwrap();
+    // Another count than the note's cards, and another note than the current card's.
+    for (note, cards, stale) in [(first, 1, meguri_ffi::error_types::CoreTable::Cards), (second, 2, meguri_ffi::error_types::CoreTable::Notes)] {
+        let job = start_delete_notes(vec![note], review(cards)).unwrap();
+        let JobOutcome::Failed { error: CoreError::Stale { table, .. } } = finish(&rx, job.handle.id) else {
+            panic!("{note} is refused")
+        };
+        assert_eq!(table, stale);
+        assert!(read_note(note).is_ok());
+    }
+    let job = start_delete_notes(vec![first], review(2)).unwrap();
     assert_eq!(finish(&rx, job.handle.id), JobOutcome::Succeeded);
     let deleted = job.result.result().unwrap().unwrap();
     assert_eq!(deleted.count, 1);

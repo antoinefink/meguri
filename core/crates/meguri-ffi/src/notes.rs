@@ -410,17 +410,25 @@ impl NoteDeletionJob {
         Ok(self.result.lock().unwrap().clone())
     }
 }
-/// `session_id`: the open review session when the review's Delete Note asks
-/// (`sched/review-session` C13.1); the step is then that session's, and the
-/// result carries its head diff. It takes one note.
+/// The review's Delete Note: its open session and the number of cards the
+/// person was told of (`review/card-actions` A6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReviewNoteDeletion {
+    pub session_id: u64,
+    pub confirmed_cards: u64,
+}
+/// `review`: when the review's Delete Note asks (`sched/review-session`
+/// C13.1); the step is then its session's, and the result carries the head
+/// diff. It takes one note. `Stale` on `Notes` when that note is no longer the
+/// current card's, on `Cards` when the number of its cards changed.
 #[uniffi::export]
-pub fn start_delete_notes(ids: Vec<i64>, session_id: Option<u64>) -> Result<NoteDeletionJobStart, CoreError> {
+pub fn start_delete_notes(ids: Vec<i64>, review: Option<ReviewNoteDeletion>) -> Result<NoteDeletionJobStart, CoreError> {
     callback::enter("start_delete_notes");
     let host = runtime::host()?;
     let c = host.collection()?;
-    let review = match (session_id, ids.as_slice()) {
+    let review = match (review, ids.as_slice()) {
         (None, _) => None,
-        (Some(session), &[note]) => Some((meguri_engine::SessionId(session), NoteId(note))),
+        (Some(review), &[note]) => Some((review, NoteId(note))),
         (Some(_), _) => {
             return Err(CoreError::InvalidArgument {
                 message: "a review deletes one note".into(),
@@ -432,9 +440,13 @@ pub fn start_delete_notes(ids: Vec<i64>, session_id: Option<u64>) -> Result<Note
     let handle = runtime::engine()?.start_job(meguri_engine::JobKind::BulkOp, move |j| {
         j.cancel.check()?;
         let (deleted, head_diff) = match review {
-            Some((session, note)) => host
-                .review()
-                .delete_note(note, session, j.cancel.clone(), j.progress.clone())?,
+            Some((review, note)) => host.review().delete_note(
+                note,
+                review.confirmed_cards,
+                meguri_engine::SessionId(review.session_id),
+                j.cancel.clone(),
+                j.progress.clone(),
+            )?,
             None => {
                 let deleted = meguri_engine::notes::delete_controlled(
                     &c,
