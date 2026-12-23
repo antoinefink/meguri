@@ -54,7 +54,7 @@ import Testing
         // So does the Audio Graph.
         let graph = StatsAudioGraph(data: box.data, format: p.format, summary: "").makeChartDescriptor()
         let shortTerm = try #require(graph.series.first { $0.name == "Short-term" })
-        #expect(shortTerm.dataPoints.last?.yValue?.number == 26)
+        #expect(shortTerm.dataPoints.last?.yValue?.__number == 26)
     }
 
     @Test func knowledgeEmptyLines() throws {
