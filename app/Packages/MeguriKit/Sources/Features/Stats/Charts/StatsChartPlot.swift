@@ -1,5 +1,4 @@
 import AppModel
-import Charts
 import DesignSystem
 import SwiftUI
 #if os(iOS)
@@ -176,72 +175,68 @@ struct StatsChartPlot: View {
     @Environment(\.locale) private var locale
     @Environment(\.calendar) private var calendar
     @Environment(\.appClock) private var clock
-    @Environment(\.statsScrolling) private var scrolling
     @FocusState private var focused: Bool
     /// The bins of the last ready data, kept across a loading phase.
     @State private var lastReadyBins: [StatsPeriod] = []
-    #if os(iOS)
-    /// A hold under way, and when the last one ended: the tap that the same lift ends, whenever
-    /// SwiftUI delivers it, must not clear what the hold chose.
-    @State private var holding = false
-    @State private var holdEnded: Date?
-    #endif
 
     private var format: StatsChartFormat { StatsChartFormat(locale: locale, calendar: calendar, now: clock.now()) }
     private var separated: Bool { separatesSeries ?? differentiateWithoutColor }
 
-    /// The separator between two stacked segments with Differentiate Without Colour, in data
-    /// units: about 1.5 points of the plot's fixed height (N25.12's separating lines).
-    private var segmentGap: Double { (domain.upperBound - domain.lowerBound) * 1.5 / size.height }
+    /// The bin the bars fade around. A chart with no bars draws its marks the same whatever is
+    /// selected, so a hover over it never rebuilds them (R2078).
+    var fadedAround: Int? {
+        data.series.contains { $0.mark == .bar || $0.mark == .stackedBar } ? selection.bin : nil
+    }
 
     var body: some View {
-        chart
-            .chartPlotStyle { $0.frame(height: size.height) }
-            .chartYScale(domain: domain)
-            .chartXScale(domain: binIDs)
-            .chartForegroundStyleScale(domain: data.legendNames, range: legendColors)
-            .chartLegend(position: .bottom, alignment: .leading)
-            .chartLegend(options.legend ? .automatic : .hidden)
-            .chartXAxis { xAxis }
-            .chartXAxis(options.xAxis ? .automatic : .hidden)
-            .chartYAxis { yAxis }
-            .chartOverlay { proxy in overlay(proxy) }
-            #if os(macOS)
-            // Not `.focusable()`'s click-to-focus (edit) interaction: on the Mac it takes the
-            // mouse-down, so the plot's own click never pinned a bar (seen in the VM: a click
-            // focused the plot and cleared the hover, and no tap gesture fired). The plot is
-            // reached by Tab with keyboard navigation on, as buttons are, and a click focuses
-            // it from its tap handler.
-            .focusable(isReady && options.focusable, interactions: .activate)
-            #else
-            .focusable(isReady && options.focusable)
-            #endif
-            .focused($focused)
-            .onKeyPress(.leftArrow) { move(-1) }
-            .onKeyPress(.rightArrow) { move(1) }
-            .onKeyPress(.escape) { clear() }
-            .onKeyPress(.return) { browseSelected() }
-            .onChange(of: data.bins) { _, new in
-                // Compared with the last ready bins, not a loading phase's
-                // empty ones: the selected period is kept where it still
-                // exists and cleared where it does not (S10.2).
-                guard !new.isEmpty else { return }
-                let carried = selection.carried(from: lastReadyBins, to: new)
-                if carried != selection { selection = carried }
-                lastReadyBins = new
-            }
-            .onAppear { if !data.bins.isEmpty { lastReadyBins = data.bins } }
-            // Losing the focus never unpins (Tab moves on and the pin stays, 2026-11-24): a click
-            // on another chart pins there and unpins this one, a click on the page outside every
-            // chart unpins all, Esc clears: this plot's pin here, a pin focus has left from the
-            // page (S8.3).
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(summary)
-            // The pinned period (S8.3), as the callout names it.
-            .accessibilityValue(Text(verbatim: pinnedName))
-            .accessibilityIdentifier("stats.box.\(box).plot")
-            .accessibilityChartDescriptor(StatsAudioGraph(data: isReady ? data : data.skeleton(), format: format, summary: summary))
-            .accessibilityHidden(!options.accessible)
+        StatsChartMarks(
+            box: box, data: data, phase: phase, isReady: isReady, size: size, options: options, domain: domain, segments: segments,
+            topBarSeries: topBarSeries, topSeries: topSeries, barWidthIsFixed: barWidthIsFixed, separated: separated,
+            increasedContrast: contrast == .increased, largeText: dynamicTypeSize.isAccessibilitySize, format: format,
+            fadedAround: fadedAround, offersBrowse: showInBrowse != nil
+        ) { proxy in
+            StatsChartOverlay(
+                box: box, data: data, phase: phase, isReady: isReady, options: options, format: format, proxy: proxy,
+                selection: $selection, showInBrowse: showInBrowse, focus: { focused = true }
+            )
+        }
+        .equatable()
+        #if os(macOS)
+        // Not `.focusable()`'s click-to-focus (edit) interaction: on the Mac it takes the
+        // mouse-down, so the plot's own click never pinned a bar (seen in the VM: a click
+        // focused the plot and cleared the hover, and no tap gesture fired). The plot is
+        // reached by Tab with keyboard navigation on, as buttons are, and a click focuses
+        // it from its tap handler.
+        .focusable(isReady && options.focusable, interactions: .activate)
+        #else
+        .focusable(isReady && options.focusable)
+        #endif
+        .focused($focused)
+        .onKeyPress(.leftArrow) { move(-1) }
+        .onKeyPress(.rightArrow) { move(1) }
+        .onKeyPress(.escape) { clear() }
+        .onKeyPress(.return) { browseSelected() }
+        .onChange(of: data.bins) { _, new in
+            // Compared with the last ready bins, not a loading phase's
+            // empty ones: the selected period is kept where it still
+            // exists and cleared where it does not (S10.2).
+            guard !new.isEmpty else { return }
+            let carried = selection.carried(from: lastReadyBins, to: new)
+            if carried != selection { selection = carried }
+            lastReadyBins = new
+        }
+        .onAppear { if !data.bins.isEmpty { lastReadyBins = data.bins } }
+        // Losing the focus never unpins (Tab moves on and the pin stays, 2026-11-24): a click
+        // on another chart pins there and unpins this one, a click on the page outside every
+        // chart unpins all, Esc clears: this plot's pin here, a pin focus has left from the
+        // page (S8.3).
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(summary)
+        // The pinned period (S8.3), as the callout names it.
+        .accessibilityValue(Text(verbatim: pinnedName))
+        .accessibilityIdentifier("stats.box.\(box).plot")
+        .accessibilityChartDescriptor(StatsAudioGraph(data: isReady ? data : data.skeleton(), format: format, summary: summary))
+        .accessibilityHidden(!options.accessible)
     }
 
     /// The pinned bin's name, empty with none (or while the box is not ready).
@@ -251,179 +246,11 @@ struct StatsChartPlot: View {
         return format.name(data.bins[bin])
     }
 
-    // MARK: Marks
+    // MARK: Bins
 
-    /// Bin ids: categories, so bars sit in bands and lines join their centres.
-    private var binIDs: [String] {
-        isReady ? data.bins.indices.map(Self.id) : [Self.placeholderID]
-    }
-
-    private static let placeholderID = " "
+    static let placeholderID = " "
     static func id(_ bin: Int) -> String { "b\(bin)" }
     static func bin(_ id: String) -> Int? { id.hasPrefix("b") ? Int(id.dropFirst()) : nil }
-
-    private var legendColors: [Color] {
-        data.legend.map { $0.color.color(increasedContrast: contrast == .increased) }
-    }
-
-    private var fadedOpacity: Double { contrast == .increased ? 0.5 : 0.3 }
-
-    private func opacity(at bin: Int) -> Double {
-        guard let selected = selection.bin else { return 1 }
-        return selected == bin ? 1 : fadedOpacity
-    }
-
-    private var chart: some View {
-        Chart {
-            if isReady {
-                stacked
-                bands
-                singles
-                rules
-                selectionRule
-            } else {
-                // No values yet: one invisible mark per legend entry keeps the
-                // system legend and the axes in place (S10.3).
-                ForEach(data.legendNames, id: \.self) { name in
-                    PointMark(x: .value("Period", Self.placeholderID), y: .value("Value", 0))
-                        .foregroundStyle(by: .value("Series", name))
-                        .opacity(0)
-                        .accessibilityHidden(true)
-                }
-            }
-        }
-    }
-
-    @ChartContentBuilder private var stacked: some ChartContent {
-        ForEach(segments, id: \.self) { segment in
-            let series = data.series[segment.series]
-            switch series.mark {
-            case .stackedArea:
-                // Every bin with a value, zeros included, so a band never joins
-                // across a zero or a gap. The bands touch; with Differentiate Without Colour each
-                // band but the top keeps a separator above it.
-                let gap = separated && segment.series != topSeries ? min(segmentGap, (segment.upper - segment.lower) / 2) : 0
-                AreaMark(
-                    x: .value("Period", Self.id(segment.bin)),
-                    yStart: .value("From", segment.lower),
-                    yEnd: .value("To", max(segment.lower, segment.upper - gap)),
-                    series: .value("Piece", "\(series.id)#\(segment.piece)")
-                )
-                .foregroundStyle(by: .value("Series", series.name))
-                .accessibilityHidden(true)
-            default:
-                if segment.upper > segment.lower {
-                    // The segments of a stack touch with square corners, so the
-                    // stack reads as one bar; only Differentiate Without Colour
-                    // separates them (never more than half a thin segment, so it
-                    // never vanishes).
-                    let gap = separated && topBarSeries[segment.bin] != segment.series ? min(segmentGap, (segment.upper - segment.lower) / 2) : 0
-                    BarMark(
-                        x: .value("Period", Self.id(segment.bin)),
-                        yStart: .value("From", segment.lower),
-                        yEnd: .value("To", max(segment.lower, segment.upper - gap)),
-                        width: barWidth
-                    )
-                    .cornerRadius(0)
-                    .foregroundStyle(by: .value("Series", series.name))
-                    .opacity(opacity(at: segment.bin))
-                    .accessibilityHidden(true)
-                }
-            }
-        }
-        // Reviews Due's Overdue bar is labelled on the plot with its count (S7.9).
-        ForEach(data.bins.indices.filter { data.bins[$0] == .overdue && data.stackTotal(at: $0) > 0 }, id: \.self) { bin in
-            RuleMark(x: .value("Period", Self.id(bin)), yStart: .value("From", 0), yEnd: .value("To", data.stackTotal(at: bin)))
-                // Clear, not transparent: an invisible mark would hide its annotation too.
-                .foregroundStyle(Color.clear)
-                .annotation(position: .top, spacing: Spacing.xxSmall) {
-                    Text(verbatim: format.count(data.stackTotal(at: bin)))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityHidden(true)
-        }
-    }
-
-    /// The bands between two lines, under them: a soft tint of the band's colour, at the faded
-    /// opacity a chart's other bars take (more with Increase Contrast). With Differentiate
-    /// Without Colour it keeps its fill: its edges are the two lines, which differ in more
-    /// than colour (solid and dashed), and the legend and the callout name it.
-    @ChartContentBuilder private var bands: some ChartContent {
-        ForEach(data.bands) { band in
-            ForEach(Array(data.bandPieces(band).enumerated()), id: \.offset) { index, piece in
-                ForEach(piece, id: \.bin) { point in
-                    AreaMark(
-                        x: .value("Period", Self.id(point.bin)),
-                        yStart: .value("From", point.lower),
-                        yEnd: .value("To", point.upper),
-                        series: .value("Piece", "\(band.id)#\(index)")
-                    )
-                    .foregroundStyle(band.color.color.opacity(fadedOpacity))
-                    .accessibilityHidden(true)
-                }
-            }
-        }
-    }
-
-    @ChartContentBuilder private var singles: some ChartContent {
-        ForEach(data.series.filter { $0.mark == .bar }) { series in
-            ForEach(Array(series.values.enumerated()).filter { $0.element != nil }, id: \.offset) { bin, value in
-                // Flat, as the stacked bars are (one bar style on the page).
-                BarMark(x: .value("Period", Self.id(bin)), y: .value("Value", value ?? 0), width: barWidth)
-                    .cornerRadius(0)
-                    .foregroundStyle(by: .value("Series", series.name))
-                    .opacity(opacity(at: bin))
-                    .accessibilityHidden(true)
-            }
-        }
-        ForEach(data.series.filter(\.isLine)) { series in
-            if case let .line(dashed, points) = series.mark {
-                // A line of fewer than three values shows its points (S8.5).
-                lineContent(series, dashed: dashed, points: points || series.values.count(where: { $0 != nil }) < 3)
-            }
-        }
-    }
-
-    /// A line: a nil value breaks it; an open point is drawn as a ring and left out (S7.2).
-    @ChartContentBuilder private func lineContent(_ series: StatsSeries, dashed: Bool, points: Bool) -> some ChartContent {
-        let pieces = Self.linePieces(series)
-        // A series the legend leaves out (Knowledge's Known, the top edge of its bands) is not in
-        // the legend's colour scale: it takes its own colour.
-        let listed = data.legendNames.contains(series.name)
-        let color = series.color.color(increasedContrast: contrast == .increased)
-        ForEach(pieces, id: \.self) { piece in
-            ForEach(piece.bins, id: \.self) { bin in
-                let line = LineMark(
-                    x: .value("Period", Self.id(bin)),
-                    y: .value("Value", series.values[bin] ?? 0),
-                    series: .value("Piece", "\(series.id)#\(piece.index)")
-                )
-                .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: dashed ? [4, 3] : []))
-                .accessibilityHidden(true)
-                if listed {
-                    line.foregroundStyle(by: .value("Series", series.name))
-                } else {
-                    line.foregroundStyle(color)
-                }
-                if points || piece.bins.count == 1 {
-                    let point = PointMark(x: .value("Period", Self.id(bin)), y: .value("Value", series.values[bin] ?? 0))
-                        .symbolSize(30)
-                        .accessibilityHidden(true)
-                    if listed {
-                        point.foregroundStyle(by: .value("Series", series.name))
-                    } else {
-                        point.foregroundStyle(color)
-                    }
-                }
-            }
-        }
-        ForEach(Array(series.openPoints).filter { series.values.indices.contains($0) && series.values[$0] != nil }, id: \.self) { bin in
-            PointMark(x: .value("Period", Self.id(bin)), y: .value("Value", series.values[bin] ?? 0))
-                .symbol { StatsOpenPoint(color: series.color.color) }
-                .accessibilityHidden(true)
-        }
-    }
 
     struct LinePiece: Hashable {
         var index: Int
@@ -445,248 +272,6 @@ struct StatsChartPlot: View {
         }
         if !current.isEmpty { pieces.append(LinePiece(index: pieces.count, bins: current)) }
         return pieces
-    }
-
-    @ChartContentBuilder private var rules: some ChartContent {
-        ForEach(data.rules) { rule in
-            RuleMark(y: .value("Value", rule.value))
-                .foregroundStyle(by: .value("Series", rule.name))
-                .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                .accessibilityHidden(true)
-        }
-    }
-
-    @ChartContentBuilder private var selectionRule: some ChartContent {
-        if let bin = selection.bin, data.bins.indices.contains(bin) {
-            RuleMark(x: .value("Period", Self.id(bin)))
-                .foregroundStyle(Color.secondary)
-                .lineStyle(StrokeStyle(lineWidth: 1))
-                .accessibilityHidden(true)
-        }
-    }
-
-    /// Bars fill their band; with fewer than three bins holding data they keep a
-    /// fixed width instead (S8.5).
-    private var barWidth: MarkDimension {
-        barWidthIsFixed ? .fixed(18) : .ratio(0.8)
-    }
-
-    // MARK: Axes
-
-    @AxisContentBuilder private var xAxis: some AxisContent {
-        if isReady {
-            // Fewer labels at the accessibility sizes, so they never collide.
-            let labels = format.labelledBins(data.bins, maximum: dynamicTypeSize.isAccessibilitySize ? max(2, size.axisLabels / 2 - 1) : size.axisLabels)
-            AxisMarks(values: labels.keys.sorted().map(Self.id)) { value in
-                AxisValueLabel {
-                    if let id = value.as(String.self), let bin = Self.bin(id), let label = labels[bin] {
-                        Text(verbatim: label)
-                    }
-                }
-            }
-        } else {
-            // A blank label keeps the axis row's height (S8.5: the box keeps its size).
-            AxisMarks(values: [Self.placeholderID]) { _ in
-                AxisValueLabel { Text(verbatim: " ") }
-            }
-        }
-    }
-
-    @AxisContentBuilder private var yAxis: some AxisContent {
-        if isReady {
-            AxisMarks(position: .trailing, values: yAxisValues) { value in
-                AxisGridLine()
-                AxisValueLabel {
-                    if let number = value.as(Double.self) {
-                        Text(verbatim: format.axisValue(number, unit: data.unit))
-                            .frame(minWidth: options.yLabelWidth, alignment: .leading)
-                    }
-                }
-            }
-        } else {
-            AxisMarks(position: .trailing, values: [0.0]) { _ in
-                AxisValueLabel { Text(verbatim: " ").frame(minWidth: options.yLabelWidth, alignment: .leading) }
-            }
-        }
-    }
-
-    /// About four values (three in a small box); whole numbers on a small
-    /// count axis, never "0.5 reviews".
-    private var yAxisValues: AxisMarkValues {
-        if data.unit == .count, domain.upperBound <= 10 {
-            let step = domain.upperBound <= 5 ? 1.0 : 2.0
-            return .stride(by: step)
-        }
-        return .automatic(desiredCount: size == .regular ? 3 : 4)
-    }
-
-    // MARK: Selection and the callout
-
-    @ViewBuilder private func overlay(_ proxy: ChartProxy) -> some View {
-        GeometryReader { geometry in
-            if let anchor = proxy.plotFrame {
-                let plot = geometry[anchor]
-                ZStack(alignment: .topLeading) {
-                    if isReady {
-                        markers(proxy, plot: plot)
-                        if options.interactive {
-                            interactionLayer(proxy, plot: plot)
-                        }
-                        if options.accessible {
-                            StatsAccessibilityBins(data: data, format: format, browse: showInBrowse)
-                                .equatable()
-                                .frame(width: plot.width, height: plot.height)
-                                .offset(x: plot.minX, y: plot.minY)
-                        }
-                        if options.callout {
-                            callout(proxy, plot: plot, in: geometry.size)
-                        }
-                    } else {
-                        phaseView
-                            .frame(width: plot.width, height: plot.height)
-                            .offset(x: plot.minX, y: plot.minY)
-                    }
-                }
-            }
-        }
-    }
-
-    /// The markers (Retrievability's desired retention): a dashed vertical rule in the label
-    /// colour across the plot, between bins where the value falls inside one.
-    @ViewBuilder private func markers(_ proxy: ChartProxy, plot: CGRect) -> some View {
-        if !data.markers.isEmpty, let first = proxy.position(forX: Self.id(0)) {
-            let step = data.bins.count > 1 ? (proxy.position(forX: Self.id(1)) ?? first) - first : plot.width
-            ForEach(data.markers) { marker in
-                if let position = marker.position {
-                    let x = plot.minX + CGFloat(StatsMarker.x(position, firstCenter: Double(first), step: Double(step)))
-                    Path { path in
-                        path.move(to: CGPoint(x: x, y: plot.minY))
-                        path.addLine(to: CGPoint(x: x, y: plot.maxY))
-                    }
-                    .stroke(marker.color.color, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var phaseView: some View {
-        switch phase {
-        case let .loading(fraction):
-            Group {
-                if let fraction {
-                    ProgressView(value: min(max(fraction, 0), 1))
-                        .frame(maxWidth: 160)
-                } else {
-                    DelayedProgressView(Text("Loading Statistics", bundle: .module))
-                }
-            }
-            .controlSize(.small)
-        case let .message(text, detail):
-            VStack(spacing: Spacing.xxSmall) {
-                Text(text)
-                    .font(.subheadline)
-                if let detail {
-                    Text(detail)
-                        .font(.footnote)
-                }
-            }
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, Spacing.medium)
-        case .ready:
-            // Ready with no bins: nothing to draw yet.
-            EmptyView()
-        }
-    }
-
-    private func bin(at x: CGFloat, proxy: ChartProxy, plot: CGRect) -> Int? {
-        guard let id: String = proxy.value(atX: min(max(x, plot.minX), plot.maxX - 1) - plot.minX, as: String.self) else { return nil }
-        return Self.bin(id)
-    }
-
-    private func interactionLayer(_ proxy: ChartProxy, plot: CGRect) -> some View {
-        Rectangle()
-            .fill(.clear)
-            .contentShape(Rectangle())
-            .frame(width: plot.width, height: plot.height)
-            .offset(x: plot.minX, y: plot.minY)
-            #if os(macOS)
-            // Mac: the pointer shows the callout; a click pins it; a double-click
-            // runs Show in Browse (S8.3, S8.4).
-            .onContinuousHover(coordinateSpace: .local) { phase in
-                guard !selection.pinned, !scrolling.active else { return }
-                switch phase {
-                case let .active(location):
-                    let hovered = bin(at: location.x + plot.minX, proxy: proxy, plot: plot)
-                    if hovered != selection.bin { selection.bin = hovered }
-                case .ended:
-                    if selection.bin != nil { selection.bin = nil }
-                }
-            }
-            .gesture(SpatialTapGesture(count: 2, coordinateSpace: .local).onEnded { value in
-                guard let bin = bin(at: value.location.x + plot.minX, proxy: proxy, plot: plot) else { return }
-                selection = StatsChartSelection(bin: bin, pinned: true)
-                browse(bin)
-            })
-            .simultaneousGesture(SpatialTapGesture(coordinateSpace: .local).onEnded { value in
-                selection = StatsChartSelection(bin: bin(at: value.location.x + plot.minX, proxy: proxy, plot: plot), pinned: true)
-                focused = true
-            })
-            #else
-            // Touch: hold, then drag along the plot. A UIKit long press, so the
-            // scroll view's pan wins a swipe that moves first and the press
-            // wins a finger held still (S8.3: a plain swipe still scrolls).
-            // The selection stays after the finger lifts, so the callout's
-            // button can be tapped. Reviews Over Time also selects on a short tap.
-            .gesture(StatsHoldGesture { location in
-                holding = true
-                selection = StatsChartSelection(bin: bin(at: location.x + plot.minX, proxy: proxy, plot: plot), pinned: true)
-            } ended: {
-                if holding { holdEnded = Date() }
-                holding = false
-            })
-            .simultaneousGesture(SpatialTapGesture(coordinateSpace: .local).onEnded { value in
-                let afterHold = holding || holdEnded.map { Date().timeIntervalSince($0) < 0.5 } == true
-                guard !afterHold else { return }
-                if box == StatsBoxID.reviewsOverTime.rawValue {
-                    selection = StatsChartSelection(bin: bin(at: value.location.x + plot.minX, proxy: proxy, plot: plot), pinned: true)
-                } else {
-                    selection = .none
-                }
-            })
-            #endif
-            .accessibilityHidden(true)
-    }
-
-    @ViewBuilder private func callout(_ proxy: ChartProxy, plot: CGRect, in size: CGSize) -> some View {
-        if let bin = selection.bin, data.bins.indices.contains(bin), let x = proxy.position(forX: Self.id(bin)) {
-            let ruleX = plot.minX + x
-            let leading = ruleX > plot.midX
-            StatsChartCallout(
-                box: box,
-                title: format.name(data, bin: bin),
-                rows: format.calloutRows(data, bin: bin),
-                showInBrowse: data.browsable.contains(bin) && showInBrowse != nil && selection.pinned ? { browse(bin) } : nil
-            )
-            // Its own size, but never wider than the chart: on a narrow box or at a large text
-            // size its lines wrap rather than run off the screen (N25.6).
-            .fixedSize(horizontal: false, vertical: true)
-            .alignmentGuide(.leading) { dimensions in
-                // Beside the rule, never over it: to its right in the left half,
-                // to its left in the right half, kept inside the chart.
-                let width = dimensions.width
-                let gap = Spacing.xSmall
-                let origin = leading ? ruleX - gap - width : ruleX + gap
-                return -min(max(origin, 0), max(0, size.width - width))
-            }
-            .alignmentGuide(.top) { _ in -plot.minY }
-            // A hovering pointer passes through, so the callout never takes the
-            // hover from the plot under it; a pinned one takes its button's click.
-            .allowsHitTesting(selection.pinned)
-            .accessibilityHidden(true)
-        }
     }
 
     // MARK: Keys

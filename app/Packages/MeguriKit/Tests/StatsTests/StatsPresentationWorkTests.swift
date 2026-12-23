@@ -212,6 +212,35 @@ import Testing
         page.disappear()
     }
 
+    /// R2079: a box's switch writes that box alone, and gives what a model that starts with the
+    /// switch set gives.
+    @Test func aSwitchWritesItsOwnBoxAlone() {
+        let model = keptModel()
+        let original = model.boxes
+        var builds = model.boxBuilds
+        let changes: [(StatsBoxID, () -> Void)] = [
+            (.reviewsOverTime, { model.setReviewsMode(.byAnswer) }),
+            (.reviewsOverTime, { model.setReviewsMeasure(.time) }),
+            (.retention, { model.setRetentionKind(.mature) }),
+        ]
+        for (id, change) in changes {
+            change()
+            #expect(model.boxBuilds == builds + 1, "\(id)")
+            builds = model.boxBuilds
+            for other in StatsBoxID.allCases where other != .reviewsOverTime && other != .retention {
+                #expect(model.boxes[other] == original[other])
+            }
+        }
+        let fresh = base.model(model.selection)
+        #expect(fresh.box(.reviewsOverTime) == model.box(.reviewsOverTime))
+        #expect(fresh.box(.retention) == model.box(.retention))
+        #expect(model.box(.reviewsOverTime).data != original[.reviewsOverTime]?.data)
+        // A period after a switch still writes every box, with the switch kept.
+        model.selectPeriod(.oneYear)
+        #expect(model.boxBuilds == builds + StatsBoxID.allCases.count)
+        #expect(base.model(model.selection).boxes == model.boxes)
+    }
+
     @Test func changedInputsAndCollectionReplacementCannotReuseOldPresentation() async throws {
         let model = keptModel(period: .oneMonth)
         let page = StatsPage(model: model)

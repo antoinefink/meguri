@@ -114,6 +114,11 @@ nonisolated public struct StatsChartFormat: Sendable {
         }
     }
 
+    /// Whether both write every value and date the same: the locale, the calendar and the day.
+    func writesAs(_ other: StatsChartFormat) -> Bool {
+        locale == other.locale && calendar == other.calendar && calendar.isDate(now, inSameDayAs: other.now)
+    }
+
     // MARK: Dates
 
     private func isThisYear(_ date: Date) -> Bool {

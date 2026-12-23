@@ -15,8 +15,7 @@ struct StatsAccessibilityBins: View, Equatable {
     let browse: ((Int) -> Void)?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.data == rhs.data && lhs.format.locale == rhs.format.locale && lhs.format.calendar == rhs.format.calendar
-            && lhs.format.calendar.isDate(lhs.format.now, inSameDayAs: rhs.format.now) && (lhs.browse == nil) == (rhs.browse == nil)
+        lhs.data == rhs.data && lhs.format.writesAs(rhs.format) && (lhs.browse == nil) == (rhs.browse == nil)
     }
 
     var body: some View {

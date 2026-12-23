@@ -42,8 +42,7 @@ public struct StatisticsView: View {
     public var body: some View {
         content
             .navigationTitle(Text("stats.title", bundle: .module))
-            // The narrow page's shorter line never truncates ("· Update…" on the iPhone, N25.6).
-            .navigationSubtitle(Text(verbatim: (narrow ? model.compactSubtitle : model.subtitle) ?? ""))
+            .modifier(StatsSubtitle(model: model, narrow: narrow))
             .toolbar {
                 #if os(macOS)
                 // N25.2: after the title, before the trailing sync button.
@@ -91,8 +90,7 @@ public struct StatisticsView: View {
             .onAppear { page.appear() }
             .onDisappear { page.disappear() }
             .onChange(of: model.selection) { old, new in page.selectionChanged(from: old, to: new) }
-            .onChange(of: model.boxesVersion) { page.boxesChanged() }
-            .onChange(of: model.state) { page.boxesChanged() }
+            .modifier(StatsBoxesObserver(page: page))
     }
 
     @ViewBuilder private var content: some View {
@@ -153,6 +151,30 @@ public struct StatisticsView: View {
         case .content:
             StatsPageScroll(page: page, navigation: navigation)
         }
+    }
+}
+
+/// The subtitle and its status (S3.1, S10.4), observed here: a refresh writes it when it starts
+/// and ends, and the page's body, with its toolbar, is not evaluated for it (R2078).
+private struct StatsSubtitle: ViewModifier {
+    let model: StatsPageModel
+    let narrow: Bool
+
+    func body(content: Content) -> some View {
+        // The narrow page's shorter line never truncates ("· Update…" on the iPhone, N25.6).
+        content.navigationSubtitle(Text(verbatim: (narrow ? model.compactSubtitle : model.subtitle) ?? ""))
+    }
+}
+
+/// Tells the page that its boxes changed, observed here for the same reason: every part that
+/// arrives counts in `boxesVersion`.
+private struct StatsBoxesObserver: ViewModifier {
+    let page: StatsPage
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: page.model.boxesVersion) { page.boxesChanged() }
+            .onChange(of: page.model.state) { page.boxesChanged() }
     }
 }
 

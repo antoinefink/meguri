@@ -29,6 +29,41 @@ import Testing
         #expect(model.selections[.retention] == StatsChartSelection(bin: 2))
     }
 
+    /// A refresh over kept results that reads the same values redraws no box: only the request's
+    /// state (`updating`, the source's time) changes, which no box's view reads (R2078).
+    @Test func aRefreshThatReadsTheSameValuesRedrawsNoBox() async throws {
+        base.kept.open(collection: "collection-a")
+        base.kept.keep(Fixture.set(history: .allHistory))
+        let model = base.model(StatsPageSelection(deck: nil, period: .all))
+        let fired = Fired(), status = Fired()
+        withObservationTracking { for id in StatsBoxID.allCases { _ = model.drawn(id) } } onChange: { fired.value = true }
+        withObservationTracking { _ = model.box(.retention) } onChange: { status.value = true }
+        model.appear()
+        let request = try await base.request(1)
+        #expect(StatsBoxID.allCases.allSatisfy { model.box($0).updating })
+        #expect(status.value, "the request's state is still observable")
+        base.service.answer(request, StatsPart.allCases)
+        await settle { StatsBoxID.allCases.allSatisfy { !model.box($0).updating } }
+        #expect(StatsBoxID.allCases.allSatisfy { !model.box($0).updating })
+        #expect(!fired.value)
+    }
+
+    @Test func aRefreshThatReadsANewValueRedrawsItsBox() async throws {
+        base.kept.open(collection: "collection-a")
+        base.kept.keep(Fixture.set(history: .allHistory))
+        let model = base.model(StatsPageSelection(deck: nil, period: .all))
+        let counts = Fired(), retention = Fired()
+        withObservationTracking { _ = model.drawn(.cardCounts) } onChange: { counts.value = true }
+        withObservationTracking { _ = model.drawn(.retention) } onChange: { retention.value = true }
+        model.appear()
+        let request = try await base.request(1)
+        base.service.answer(request, [.cardCounts], values: [.cardCounts: .cardCounts(Fixture.cardCounts(new: 77_777))])
+        await settle { counts.value }
+        #expect(counts.value)
+        #expect(!retention.value)
+        #expect(model.drawn(.cardCounts).detail == model.box(.cardCounts).detail)
+    }
+
     @Test func aPartRedrawsOnlyTheBoxesThatReadIt() async throws {
         let model = base.model()
         model.appear()

@@ -35,7 +35,7 @@ public final class StatsPageModel {
         didSet {
             guard boxes != oldValue else { return }
             for id in StatsBoxID.allCases {
-                if let cell = cells[id], cell.content != boxes[id] { cell.content = boxes[id] }
+                cells[id]?.set(boxes[id])
             }
             boxesVersion &+= 1
         }
@@ -87,6 +87,11 @@ public final class StatsPageModel {
     public func box(_ id: StatsBoxID) -> StatsBoxContent {
         cells[id]?.content ?? skeletonContent(id, phase: .loading(fraction: nil))
     }
+    /// What the box's view draws: its content without the request's state (`updating`, `source`),
+    /// which no view shows. A refresh that reads the same values again redraws no chart (R2078).
+    func drawn(_ id: StatsBoxID) -> StatsBoxContent {
+        cells[id]?.drawn ?? skeletonContent(id, phase: .loading(fraction: nil))
+    }
     public func strip(_ id: StatsStripID) -> StatsStripFigure { strip[id] ?? .loading }
     public func selection(for box: StatsBoxID) -> StatsChartSelection { cells[box]?.selection ?? .none }
 
@@ -124,11 +129,13 @@ public final class StatsPageModel {
     /// status stays Updating until they show what the request read.
     @ObservationIgnored private var unpublished: Set<StatsBoxID> = []
     /// The presenters of the sets shown, kept while the inputs they were made for hold: a set's
-    /// axis, formatters and streaks are made once, not on every part.
+    /// axis, formatters and streaks are made once, not on every part. For the strip, the subtitle
+    /// and the page's state, which no box's switch changes: a switch keeps them, so nothing that
+    /// reads a switch may come from here (the boxes' presenters are `StatsBoxWriter`'s).
     @ObservationIgnored private var presenters: [StatsRenderKey: StatsPresenter] = [:]
     /// One undecorated presentation per box. A visit's progress and Updating mark can change
     /// without re-binning or formatting the same records (S10.2, S10.5, S19).
-    @ObservationIgnored private var rendered: [StatsBoxID: (key: StatsRenderKey, outcome: StatsPresenter.Outcome)] = [:]
+    @ObservationIgnored private var rendered: [StatsBoxID: (key: StatsBoxKey, outcome: StatsPresenter.Outcome)] = [:]
     /// Cheap characterization of actual box work on the normal model paths, including work
     /// before appearance. Detached jobs run once even if their publication is superseded.
     @ObservationIgnored private(set) var boxBuilds = 0
@@ -394,7 +401,8 @@ public final class StatsPageModel {
 
     private func switched(_ box: StatsBoxID) {
         store.save(selection)
-        inputs &+= 1
+        // Not `inputs`: the switch is part of its own box's key (`StatsBoxKey`), so the other
+        // boxes keep their presentation (S19).
         selections[box] = nil
         rebuild()
     }
@@ -661,7 +669,7 @@ public final class StatsPageModel {
         var unavailable = skeletonContent(id, phase: unfinished(parts))
         unavailable.updating = updating
         let (key, extras) = presentation(set)
-        return .job(StatsBoxJob(id: id, key: key, set: set, extras: extras, period: selection.period, selection: selection, decks: decks,
+        return .job(StatsBoxJob(id: id, key: StatsBoxKey(id, render: key, selection: selection), set: set, extras: extras, period: selection.period, selection: selection, decks: decks,
                                 calendar: calendar, locale: locale, complete: isComplete(set, parts),
                                 unfinished: unfinished(parts), updating: updating, unavailable: unavailable))
     }
@@ -709,6 +717,7 @@ public final class StatsPageModel {
         if note != filteredDeckNote { filteredDeckNote = note }
         var next = boxes
         var jobs: [StatsBoxJob] = []
+        var writer = StatsBoxWriter()
         // Activity while it is not ready: each part's header sizes its grid (S10.3), so a span
         // kept from an earlier header follows the running request's.
         for id in StatsBoxID.allCases where part.map({ id.reads($0, reviewsMode: selection.reviewsMode) }) ?? true
@@ -731,7 +740,7 @@ public final class StatsPageModel {
                 } else {
                     boxBuilds += 1
                     synchronousBoxBuilds += 1
-                    outcome = job.render()
+                    outcome = writer.write(job)
                     rendered[id] = (job.key, outcome)
                 }
                 unpublished.remove(id)
@@ -755,7 +764,9 @@ public final class StatsPageModel {
         let stamps = Dictionary(uniqueKeysWithValues: jobs.map { ($0.id, writes[$0.id, default: 0]) })
         boxBuilds += jobs.count
         Task.detached(priority: .userInitiated) { [weak self] in
-            let written = jobs.map { ($0, $0.render()) }
+            var writer = StatsBoxWriter()
+            var written: [(StatsBoxJob, StatsPresenter.Outcome)] = []
+            for job in jobs { written.append((job, writer.write(job))) }
             await self?.publish(written, stamps: stamps)
         }
     }
@@ -863,8 +874,19 @@ public final class StatsPageModel {
 /// observable, so the view that reads one box is redrawn only when that box changes.
 @Observable @MainActor
 final class StatsBoxCell {
-    var content: StatsBoxContent?
+    private(set) var content: StatsBoxContent?
+    /// `content` without the request's state: what the box's view reads.
+    private(set) var drawn: StatsBoxContent?
     var selection: StatsChartSelection = .none
+
+    func set(_ next: StatsBoxContent?) {
+        guard next != content else { return }
+        content = next
+        var shown = next
+        shown?.updating = false
+        shown?.source = nil
+        if shown != drawn { drawn = shown }
+    }
 }
 
 extension StatsBoxContent {
@@ -878,7 +900,7 @@ extension StatsBoxContent {
 /// about it: Sendable, so the page model can write it off the main actor while the page scrolls.
 nonisolated struct StatsBoxJob: Sendable {
     let id: StatsBoxID
-    let key: StatsRenderKey
+    let key: StatsBoxKey
     let set: StatsPartSet
     let extras: [StatsPartSet]
     let period: StatsPagePeriod
@@ -894,10 +916,9 @@ nonisolated struct StatsBoxJob: Sendable {
     /// What the box shows when the set has no value for the period yet.
     let unavailable: StatsBoxContent
 
-    func render() -> StatsPresenter.Outcome {
-        guard let presenter = StatsPresenter(set: set, period: period, selection: selection, decks: decks, calendar: calendar,
-                                             locale: locale, extras: extras) else { return .unavailable }
-        return presenter.box(id)
+    func presenter() -> StatsPresenter? {
+        StatsPresenter(set: set, period: period, selection: selection, decks: decks, calendar: calendar,
+                       locale: locale, extras: extras)
     }
 
     /// Apply the current request's state even when its values were already presented.
@@ -933,4 +954,34 @@ nonisolated struct StatsRenderKey: Hashable, Sendable {
     let set: StatsSetVersion
     let inputs: UInt64
     let extras: [StatsSetVersion]
+}
+
+/// What one box's values depend on: the set and the model's inputs, and for a box with switches
+/// its own switches alone.
+nonisolated struct StatsBoxKey: Hashable, Sendable {
+    let render: StatsRenderKey
+    let reviewsMode: StatsReviewsMode?
+    let reviewsMeasure: StatsReviewsMeasure?
+    let retentionKind: StatsRetentionKind?
+
+    init(_ id: StatsBoxID, render: StatsRenderKey, selection: StatsPageSelection) {
+        self.render = render
+        reviewsMode = id == .reviewsOverTime ? selection.reviewsMode : nil
+        reviewsMeasure = id == .reviewsOverTime ? selection.reviewsMeasure : nil
+        retentionKind = id == .retention ? selection.retentionKind : nil
+    }
+}
+
+/// Writes the boxes of one rebuild: those of one set share a presenter, so its axis, streaks and
+/// formatters are made once rather than for every box. Every job of a rebuild has the same
+/// selection, so the set's key alone tells their presenters apart.
+nonisolated struct StatsBoxWriter {
+    private var presenters: [StatsRenderKey: StatsPresenter] = [:]
+
+    mutating func write(_ job: StatsBoxJob) -> StatsPresenter.Outcome {
+        if let made = presenters[job.key.render] { return made.box(job.id) }
+        guard let made = job.presenter() else { return .unavailable }
+        presenters[job.key.render] = made
+        return made.box(job.id)
+    }
 }
