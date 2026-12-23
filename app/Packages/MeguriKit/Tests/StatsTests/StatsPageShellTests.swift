@@ -115,6 +115,18 @@ import Testing
         page.disappear()
     }
 
+    /// SwiftUI may not tell the page of the last change (several in one frame): it still learns
+    /// that its boxes are filled.
+    @Test func thePageHearsOfAChangeNoViewTold() async {
+        let page = samplePage(StatsSampleService(tierDelay: .milliseconds(1)))
+        page.appear()
+        await waitFilled(page)
+        for _ in 0..<400 where !page.filled { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(page.filled)
+        page.disappear()
+        #expect(!page.filled)
+    }
+
     @Test func aNewViewShownBeforeTheOldOneGoesKeepsThePageReading() async {
         let page = samplePage(StatsSampleService(tierDelay: .milliseconds(1)))
         page.appear()

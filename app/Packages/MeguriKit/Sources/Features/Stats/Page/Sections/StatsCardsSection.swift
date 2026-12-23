@@ -52,6 +52,11 @@ struct StatsAddedAndStartedBox: View {
     let showInBrowse: ((Int) -> Void)?
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #if os(macOS)
+    /// The box is wide enough for its four figures on one line.
+    @State private var figuresFit = true
+    private nonisolated static let figuresWidth = StatsNarrowLayout.figureMinimum * 4 + Spacing.medium * 5
+    #endif
 
     var body: some View {
         #if os(macOS)
@@ -59,11 +64,11 @@ struct StatsAddedAndStartedBox: View {
             if dynamicTypeSize.isAccessibilitySize {
                 overview(size: .regular)
             } else {
-                ViewThatFits(in: .horizontal) {
-                    overview(size: .overview)
-                        .frame(minWidth: StatsNarrowLayout.figureMinimum * 4 + Spacing.medium * 5)
-                    overview(size: .regular)
-                }
+                // One box: its plot has the regular height where the box is narrow. Never both in a
+                // `ViewThatFits`: it builds every choice's chart again in each layout pass of
+                // the page, a hover over another chart included (R2078, R2079).
+                overview(size: figuresFit ? .overview : .regular)
+                    .onGeometryChange(for: Bool.self) { $0.size.width >= Self.figuresWidth } action: { figuresFit = $0 }
             }
         } else {
             standard
@@ -173,19 +178,11 @@ struct StatsCardCountsBox: View {
     }
 
     private func overview(_ table: StatsCardCountsTable?, phase: StatsBoxPhase, highlighted: Int?, title: String) -> some View {
-        ViewThatFits(in: .horizontal) {
-            if !dynamicTypeSize.isAccessibilitySize {
-                StatsOverviewPieBesideTable {
-                    overviewPie(table, phase: phase, highlighted: highlighted, title: title)
-                    rows(table, highlighted: highlighted)
-                }
-            }
-            VStack(alignment: .leading, spacing: Spacing.medium) {
-                overviewPie(table, phase: phase, highlighted: highlighted, title: title)
-                    .frame(width: StatsOverviewPieBesideTable.limit, height: StatsOverviewPieBesideTable.limit)
-                    .frame(maxWidth: .infinity)
-                rows(table, highlighted: highlighted)
-            }
+        // One pie and one table, whichever way they are placed: a `ViewThatFits` built each
+        // choice's pie again in every layout pass of the page (R2078, R2079).
+        StatsOverviewPieBesideTable(stacks: dynamicTypeSize.isAccessibilitySize) {
+            overviewPie(table, phase: phase, highlighted: highlighted, title: title)
+            rows(table, highlighted: highlighted)
         }
     }
 
@@ -337,7 +334,9 @@ struct StatsCardCountsBox: View {
 
 /// macOS overview only: about a third of the inner width, capped at 160 pt. The pair
 /// measures at its natural height; an equal-height grid row never enlarges either child.
+/// Where the pair does not fit the width, or with `stacks`, the pie is centred over the table.
 struct StatsOverviewPieBesideTable: Layout {
+    var stacks = false
     static let limit: CGFloat = 160
     static var minimum: CGFloat { StatsCardCountsBox.smallSide }
 
@@ -345,24 +344,41 @@ struct StatsOverviewPieBesideTable: Layout {
         min(limit, max(minimum, width / 3), max(0, width - Spacing.medium - tableWidth))
     }
 
-    private func sizes(width: CGFloat?, subviews: Subviews) -> (width: CGFloat, pie: CGFloat, table: CGSize) {
+    /// Whether the pair fits beside each other: the smallest pie, the gap and the table's own width.
+    static func fitsBeside(width: CGFloat, tableWidth: CGFloat) -> Bool {
+        width >= minimum + Spacing.medium + tableWidth
+    }
+
+    private func sizes(width: CGFloat?, subviews: Subviews) -> (width: CGFloat, pie: CGFloat, table: CGSize, beside: Bool) {
         let ideal = subviews[1].sizeThatFits(.unspecified)
-        let minimumWidth = Self.minimum + Spacing.medium + ideal.width
-        let width = max(width ?? minimumWidth, minimumWidth)
+        let minimumWidth = stacks ? max(Self.limit, ideal.width) : Self.minimum + Spacing.medium + ideal.width
+        let width = width ?? minimumWidth
+        guard !stacks, Self.fitsBeside(width: width, tableWidth: ideal.width) else {
+            let width = max(width, Self.limit)
+            return (width, Self.limit, subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil)), false)
+        }
         let pie = Self.pieSide(width: width, tableWidth: ideal.width)
         let table = subviews[1].sizeThatFits(ProposedViewSize(width: width - pie - Spacing.medium, height: nil))
-        return (width, pie, table)
+        return (width, pie, table, true)
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard subviews.count == 2 else { return .zero }
         let sizes = sizes(width: proposal.width, subviews: subviews)
-        return CGSize(width: sizes.width, height: max(sizes.pie, sizes.table.height))
+        let height = sizes.beside ? max(sizes.pie, sizes.table.height) : sizes.pie + Spacing.medium + sizes.table.height
+        return CGSize(width: sizes.width, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard subviews.count == 2 else { return }
         let sizes = sizes(width: bounds.width, subviews: subviews)
+        guard sizes.beside else {
+            subviews[0].place(at: CGPoint(x: bounds.midX, y: bounds.minY), anchor: .top,
+                              proposal: ProposedViewSize(width: sizes.pie, height: sizes.pie))
+            subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.minY + sizes.pie + Spacing.medium), anchor: .topLeading,
+                              proposal: ProposedViewSize(width: sizes.width, height: sizes.table.height))
+            return
+        }
         let height = max(sizes.pie, sizes.table.height)
         subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY + height / 2), anchor: .leading,
                           proposal: ProposedViewSize(width: sizes.pie, height: sizes.pie))
@@ -476,9 +492,9 @@ struct StatsCardCountsPie: View {
                     .contentShape(Rectangle())
                     #if os(macOS)
                     .onContinuousHover(coordinateSpace: .local) { phase in
-                        guard !scrolling.active else { return }
                         switch phase {
                         case let .active(location):
+                            guard !scrolling.active else { return }
                             let next = Self.state(at: location, in: geometry.size, counts: counts)
                             if next != hovered { hovered = next }
                         case .ended:

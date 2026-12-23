@@ -577,6 +577,12 @@ public final class AppNavigation {
         scrollPositions[key] ?? ScrollPosition()
     }
 
+    /// The same, not observed: for a view that needs it once, in its first frame, and must not be
+    /// evaluated again for each write while it scrolls.
+    public func savedScrollPosition(for key: ScrollAnchorKey) -> ScrollPosition {
+        _scrollPositions[key] ?? ScrollPosition()
+    }
+
     public func setScrollPosition(_ position: ScrollPosition, for key: ScrollAnchorKey) {
         scrollPositions[key] = position
     }
@@ -759,10 +765,24 @@ private struct NavigationScrollPosition<ID: Hashable & Sendable>: ViewModifier {
             .onDisappear {
                 tracking = false
             }
+            .background {
+                NavigationTopWatcher(navigation: navigation, key: key) { position.scrollTo(edge: .top) }
+            }
+    }
+}
+
+/// Runs `scrollToTop` when the navigation asks for the top. It observes the kept position in a
+/// view of its own: each write while the user scrolls evaluates this and not the scroll view.
+private struct NavigationTopWatcher: View {
+    let navigation: AppNavigation
+    let key: ScrollAnchorKey
+    let scrollToTop: () -> Void
+
+    var body: some View {
+        Color.clear
+            .accessibilityHidden(true)
             .onChange(of: navigation.scrollPosition(for: key).edge) { _, edge in
-                if edge == .top {
-                    position.scrollTo(edge: .top)
-                }
+                if edge == .top { scrollToTop() }
             }
     }
 }

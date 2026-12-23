@@ -127,6 +127,21 @@ import Testing
         #expect(!plot(sparse, phase: .loading(nil)).barWidthIsFixed, "A placeholder has no bars to size")
     }
 
+    /// R2078: only bars fade around the selection, so a hover over a chart of lines or areas
+    /// leaves its marks as they are.
+    @MainActor @Test func onlyAChartWithBarsRedrawsItsMarksForASelection() {
+        func faded(_ mark: StatsMark) -> Int? {
+            var data = Self.stack([[1, 4, 2]])
+            data.series[0].mark = mark
+            return StatsChartPlot(box: "retention", data: data, phase: .ready, size: .regular, summary: "",
+                                  selection: .constant(StatsChartSelection(bin: 1)), showInBrowse: nil, separatesSeries: nil).fadedAround
+        }
+        #expect(faded(.bar) == 1)
+        #expect(faded(.stackedBar) == 1)
+        #expect(faded(.line(points: true)) == nil)
+        #expect(faded(.stackedArea) == nil)
+    }
+
     @Test func aChartKeepsToOneColourFamily() {
         #expect(StatsSeriesColor.keepsOneFamily([.mature, .young, .relearning, .learning, .filtered]))
         #expect(StatsSeriesColor.keepsOneFamily([.again, .hard, .good, .easy]))

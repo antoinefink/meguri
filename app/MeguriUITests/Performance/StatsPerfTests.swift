@@ -124,7 +124,9 @@ final class StatsPerfTests: PerfTestCase {
         showAndWaitFilled(bundle: bundle, timeout: 300)
         let content = app.descendants(matching: .any)["stats.page.content"]
         XCTAssert(content.waitForExistence(timeout: 30), "the page's scroll view is not on screen")
-        content.hover()
+        // By its middle: `hover()` on the element asks for one hittable point of the scroll view
+        // itself, and its boxes cover it ("Not hittable").
+        content.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
         var pacing: [StatsFramePacingReading] = []
         try measure(app: app) { _ in pacing.append(scroll("statsScrollSettled", bundle: bundle)) }
         StatsFramePacingReading.check(pacing)

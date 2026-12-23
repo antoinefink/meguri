@@ -15,8 +15,8 @@ public struct StatsBoxSlot {
     /// header is then a plain title with no chevron (Antoine, 2026-11-23).
     public let open: (() -> Void)?
 
-    /// The box's content from the model; every box always has one (S8.5).
-    public var content: StatsBoxContent { model.box(id) }
+    /// The box's content from the model, without its request's state; every box always has one (S8.5).
+    public var content: StatsBoxContent { model.drawn(id) }
 
     /// The box's title (S16).
     public func title(locale: Locale) -> String { StatsPageText.title(id, locale: locale) }

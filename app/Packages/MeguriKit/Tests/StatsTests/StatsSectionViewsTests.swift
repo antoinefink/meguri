@@ -1,4 +1,5 @@
 import CoreBridge
+import DesignSystem
 import Foundation
 import Testing
 
@@ -149,6 +150,14 @@ import Testing
         #expect(StatsOverviewPieBesideTable.pieSide(width: 480, tableWidth: 320) == 144)
         #expect(StatsPlotSize.overview.height == 120)
         #expect(StatsPlotSize.regular.height == 150 && StatsPlotSize.page.height == 320)
+    }
+
+    /// One layout places the overview's pie beside its table or above it, where a table of its own
+    /// width leaves no room for the smallest pie.
+    @Test func overviewPieGoesAboveATableThatLeavesItNoRoom() {
+        let least = StatsOverviewPieBesideTable.minimum + Spacing.medium + 220
+        #expect(StatsOverviewPieBesideTable.fitsBeside(width: least, tableWidth: 220))
+        #expect(!StatsOverviewPieBesideTable.fitsBeside(width: least - 1, tableWidth: 220))
     }
 
     @Test func addedOverviewHasFourLocalizedRealValues() throws {
