@@ -61,7 +61,8 @@ final class StatisticsShellUITests: XCTestCase {
         app.menuBars.menuItems["Answering"].firstMatch.click()
         let content = element(app, "stats.page.content")
         func atTheTop() -> Bool {
-            heading.exists && content.exists && (0..<120).contains(heading.frame.minY - content.frame.minY)
+            // Frames are rounded: one point of tolerance.
+            heading.exists && content.exists && (-1..<120).contains(heading.frame.minY - content.frame.minY)
         }
         func waitAtTheTop() -> Bool {
             let limit = Date().addingTimeInterval(10)

@@ -360,6 +360,7 @@ struct StatsPageScroll: View {
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, _ in moved() }
             .onDisappear {
                 motion.rest?.cancel()
+                motion.jump?.cancel()
                 motion = StatsMotion()
                 scrolling.active = false
                 model.setScrolls(false)
@@ -373,15 +374,22 @@ struct StatsPageScroll: View {
             .onChange(of: page.requestedSection) { _, section in
                 guard let section else { return }
                 page.requestedSection = nil
-                guard built < StatsSectionID.allCases.count else {
+                // The newest request wins: one still waiting for its sections is dropped.
+                let waiting = motion.jump != nil
+                motion.jump?.cancel()
+                motion.jump = nil
+                guard waiting || built < StatsSectionID.allCases.count else {
                     withAnimation { proxy.scrollTo(section.rawValue, anchor: .top) }
                     return
                 }
                 // Asked for before the page is whole: the sections first, then the scroll once
                 // a frame has laid them out.
                 built = StatsSectionID.allCases.count
-                Task { @MainActor in
+                let motion = motion
+                motion.jump = Task { @MainActor in
                     try? await Task.sleep(for: StatsPageModel.drawPause)
+                    if Task.isCancelled { return }
+                    motion.jump = nil
                     withAnimation { proxy.scrollTo(section.rawValue, anchor: .top) }
                 }
             }
@@ -396,6 +404,8 @@ struct StatsPageScroll: View {
     var phase = false
     var last = ContinuousClock.now
     var rest: Task<Void, Never>?
+    /// A jump waiting for the sections it asked for.
+    var jump: Task<Void, Never>?
 }
 
 /// Tells the model whether a section's boxes are in sight or within half a page of it.
