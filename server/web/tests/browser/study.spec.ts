@@ -355,7 +355,9 @@ for (const receipt of [false, true]) test(`failed recovery retries only resume (
     await page.goto("/study/deck?id=10"); await page.getByRole("button", { name: "Custom study", exact: true }).click();
     await page.getByLabel("Practice all cards", { exact: false }).check(); await page.getByRole("dialog").getByRole("button", { name: "Study", exact: true }).click();
   } else await page.goto("/study/session");
+  await expect.poll(() => state.requests.filter(item => item.name === "resume").length).toBe(1);
   const retry = page.getByRole("button", { name: "Try again", exact: true }); await expect(retry).toBeVisible();
+  await expect(retry).toBeEnabled();
   const before = state.requests.length;
   state.resumeError = ""; await retry.click(); await expect(question(page)).toBeVisible();
   // Mounting Review also reads its settings and refreshes the recovered head.
@@ -593,7 +595,7 @@ for (const outcome of ["accepted", "changed"] as const) test(`same-account recov
     await expect(page.getByText("A new study day started. Earlier answers can no longer be undone.", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Leech", exact: true }).click();
     await expect(page.getByRole("region", { name: "Leech details" })).toContainText("Question 1"); await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: "Previous card info", exact: true }).click();
+    await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: "Previous card info P", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "Previous card info", exact: true })).toBeVisible();
     expect(state.requests.filter(item => item.name === "card-info").at(-1)!.body.card_id).toBe("1"); await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Decks", exact: true }).click();
@@ -708,7 +710,7 @@ for (const operation of ["start", "custom"] as const) test(`${operation} retains
   if (operation === "custom") {
     await page.getByRole("button", { name: "Custom study", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Study", exact: true }).click();
-  } else await page.getByRole("button", { name: "Study", exact: true }).click();
+  } else await page.locator(".st-row").filter({ has: page.getByRole("button", { name: "Custom study", exact: true }) }).getByRole("button", { name: "Study", exact: true }).click();
   await expect.poll(() => state.requests.filter(item => item.name === "prepare").length).toBe(1);
   state.generation = "replacement-generation"; held.release();
   await expect.poll(() => state.requests.filter(item => item.name === operation).length).toBe(1);
@@ -986,7 +988,7 @@ for (const name of ["card-info", "detail", "refresh"] as const) for (const code 
     return blocked ? route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code } }) }) : route.fallback();
   });
   if (name === "card-info") {
-    await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: "Card info", exact: true }).click();
+    await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: "Card info I", exact: true }).click();
   } else if (name === "detail") await page.getByRole("button", { name: "Edit note", exact: true }).click();
   else await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   const retry = code === "collection_busy" ? busy.getByRole("button", { name: "Try again", exact: true }) : name === "card-info" ? page.getByRole("dialog", { name: "Card info", exact: true }).getByRole("button", { name: "Try again", exact: true }) : page.getByRole("button", { name: "Try again", exact: true });
@@ -1011,7 +1013,7 @@ test("cancelling an ambiguous deletion keeps its original action ID and successf
   await expect(page.getByRole("button", { name: "Try again", exact: true })).toHaveCount(0);
   let blocked = true;
   await page.route("**/api/me/study/card-info", route => blocked ? route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: { code: "collection_busy" } }) }) : route.fallback());
-  await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: "Card info", exact: true }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: "Card info I", exact: true }).click();
   const busy = page.getByRole("dialog", { name: "The collection is busy" }); await expect(busy).toBeVisible(); blocked = false;
   await busy.getByRole("button", { name: "Try again", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Card info", exact: true }).getByText("Basic", { exact: true })).toBeVisible();
@@ -1039,7 +1041,7 @@ for (const kind of ["delete", "due", "forget", "flag", "menu"] as const) for (co
   await page.getByRole("region", { name: "Question", exact: true }).focus();
   if (kind === "delete" || kind === "menu") {
     await page.getByRole("button", { name: "More", exact: true }).click();
-    await page.getByRole("menuitem", { name: kind === "delete" ? "Delete note" : "Mark note", exact: true }).click();
+    await page.getByRole("menuitem", { name: kind === "delete" ? "Delete note" : "Mark note *", exact: true }).click();
     if (kind === "delete") await page.getByRole("dialog", { name: /Delete/ }).getByRole("button", { name: "Delete note", exact: true }).click();
   } else if (kind === "due") {
     await page.keyboard.press("d"); const due = page.getByRole("dialog", { name: "Set due date", exact: true });

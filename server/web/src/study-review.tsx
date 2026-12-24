@@ -170,7 +170,9 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
         // receipt ID can reconcile an ambiguous response.
         if (!pendingRef.current) adopt(next.head);
         else projection.current = { head: next.head, at: performance.now(), wall: Date.now(), offset: minutesWest() };
-        needsRefresh.current = false; operationRetry.current = null;
+        needsRefresh.current = false;
+        // A successful card read does not resolve a failed settings read.
+        if (operationRetry.current !== settingsRetry.current) operationRetry.current = null;
         if (next.day_changed) setMessage("A new study day started. Earlier answers can no longer be undone.");
         if (waiting && next.head.state.kind === "waiting") announce("The next learning card is still waiting.");
       } catch (caught) { if (alive.current) { needsRefresh.current = true; fail(caught, () => refresh(waiting, body)); } }
@@ -506,12 +508,16 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     for (const name of mediaCache.current.keys()) if (!identityAllowed.current || signInRequired.current || !activeMedia.current.has(name)) mediaCache.current.delete(name);
   }, [head]);
   async function loadSettings() {
+    if (!alive.current || lifetime.current.signal.aborted || !identityAllowed.current || signInRequired.current || current.current.layer === "replaced") return;
     if (settingsRequest.current) return settingsRequest.current;
+    const retry = settingsRetry.current;
     const job = (async () => {
       try {
         const value = await studyApi("settings", { changes: {} }, me.id, lifetime.current.signal);
         if (!alive.current || lifetime.current.signal.aborted) return;
-        const retried = !!settingsRetry.current; settingsRetry.current = null; operationRetry.current = null; setSynced(value); if (retried) setMessage("");
+        settingsRetry.current = null; setSynced(value);
+        // Only dismiss the error belonging to this settings recovery.
+        if (retry && operationRetry.current === retry) { operationRetry.current = null; setMessage(""); }
       } catch (caught) {
         if (alive.current && !lifetime.current.signal.aborted) { settingsRetry.current = loadSettings; fail(caught, loadSettings); }
       } finally { settingsRequest.current = null; }
@@ -626,7 +632,11 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     setLayer(signInRequired.current ? "signedout" : null);
     setMessage(actionRetry.current ? "The previous action may already have been saved. Try again to confirm it." : "");
   } };
-  const failedRetry = operationRetry.current;
+  const failedOperation = operationRetry.current;
+  const failedRetry = failedOperation ? async () => {
+    if (operationRetry.current !== failedOperation || !alive.current || lifetime.current.signal.aborted || !identityAllowed.current || signInRequired.current || mutation.current) return;
+    await failedOperation();
+  } : null;
   const retryOperation = failedRetry ?? (cancelledAction.current && actionRetry.current ? async () => { const request = actionRetry.current; if (request) action(request.action); } : null);
   const target = actionTarget.current;
   const pendingStrip = pending && (failed ? <><span>Your last answer was not saved. Check your connection.</span><div className="st-row"><StudyButton secondary disabled={refreshing} onClick={() => { if (needsRefresh.current) { void refresh().then(() => { if (!needsRefresh.current && pendingRef.current) void confirmAnswer(pendingRef.current); }); } else void confirmAnswer(pending); }}>Try again</StudyButton><StudyButton secondary disabled={refreshing} onClick={() => void goBackToPending()}>Go back to that card</StudyButton></div></> : <span role="status">Saving answer…</span>);
