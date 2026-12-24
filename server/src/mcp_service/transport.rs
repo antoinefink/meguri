@@ -27,6 +27,9 @@ impl McpService {
     }
 }
 impl transport::Authorizer<oauth::Authority> for McpService {
+    fn caller(&self, authority: &oauth::Authority) -> Option<transport::Caller> {
+        Some(transport::Caller::new(authority.client_id(), authority.grant_id()))
+    }
     fn authorize<'a>(&'a self, request: AuthorizationRequest<'a>)
         -> BoxFuture<'a, std::result::Result<oauth::Authority, Response>> {
         Box::pin(async move {
@@ -146,6 +149,10 @@ impl transport::Backend<oauth::Authority> for McpService {
                             backend.read_tool(path,a,&name,arguments)).await.map_err(|e|self.dispatch_failure(e,access))?
                     };
                     ToolOutput::Read(value)
+                }
+                ToolCall::SendFeedback(input) => {
+                    self.send_feedback(authority,input).await.map_err(|e|self.dispatch_failure(e,access))?;
+                    ToolOutput::Read(json!({"status":"recorded"}))
                 }
                 ToolCall::DownloadNotes(arguments) => {
                     let csv=arguments["format"]=="csv";

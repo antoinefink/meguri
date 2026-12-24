@@ -6,6 +6,7 @@
 mod transport;
 pub(crate) use transport::bearer;
 pub(crate) mod export;
+mod feedback;
 pub(crate) mod attachments;
 mod management;
 mod preview_media;
@@ -31,6 +32,8 @@ use tokio::sync::OwnedMutexGuard;
 pub(crate) struct McpService {
     service: Arc<Service>,
     backend: Arc<Backend>,
+    /// One feedback writer at a time.
+    feedback: tokio::sync::Mutex<()>,
     #[cfg(any(test, feature = "test-hooks"))]
     probe: Option<Arc<dyn Fn(TestBoundary) + Send + Sync>>,
     #[cfg(test)]
@@ -43,6 +46,7 @@ impl McpService {
     pub(crate) fn new(service: Arc<Service>) -> Self {
         Self {
             backend: Arc::new(Backend::new(service.mcp_key)), service,
+            feedback: Default::default(),
             #[cfg(any(test, feature = "test-hooks"))]
             probe: None,
             #[cfg(test)]

@@ -81,7 +81,7 @@ fn native_media_admission_checks_both_protocols_and_raw_boundaries() {
 
 #[tokio::test]
 async fn native_media_batches_publish_schemas_credentials_and_order_on_both_protocols() {
-    assert_eq!(generated_reads::EXPECTED_TOOLS.len(),32);
+    assert_eq!(generated_reads::EXPECTED_TOOLS.len(),33);
     assert_eq!(descriptors::access("store_media"),Some(Access::Manage));
     let r=Running::start().await;
     for revision in SUPPORTED_REVISIONS {

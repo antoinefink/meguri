@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Fixed metadata only; never format requests, errors, headers or response bodies.
+//! `activity` holds the one exception, text an agent wrote for the operator.
 use super::{inputs::ValidationError, ToolFailure};
 use crate::error::McpDiagnosticDetail;
 use axum::{http::StatusCode, response::Response};
@@ -12,7 +13,8 @@ pub(super) enum Operation { Unknown, Discover, Initialize, Initialized, Ping, Li
     #[cfg(meguri_native_server)] AuditCards,
     #[cfg(meguri_native_server)] SearchCards,
     #[cfg(meguri_native_server)] StoreMedia,
-    #[cfg(meguri_native_server)] DownloadNotes }
+    #[cfg(meguri_native_server)] DownloadNotes,
+    #[cfg(meguri_native_server)] SendFeedback }
 impl Operation {
     pub fn classify(value: &serde_json::Value) -> Self {
         match value.get("method").and_then(serde_json::Value::as_str) {
@@ -39,6 +41,8 @@ impl Operation {
                 Some("search_cards") => Self::SearchCards,
                 #[cfg(meguri_native_server)]
                 Some("download_notes") => Self::DownloadNotes,
+                #[cfg(meguri_native_server)]
+                Some("send_feedback") => Self::SendFeedback,
                 #[cfg(meguri_native_server)]
                 Some(name) if crate::collection::mcp::management::known(name) => Self::Management,
                 Some(name) if super::descriptors::access(name) == Some(super::descriptors::Access::Read) => Self::CollectionRead,
@@ -67,6 +71,8 @@ impl Operation {
             Self::SearchCards => "search_cards",
             #[cfg(meguri_native_server)]
             Self::DownloadNotes => "download_notes",
+            #[cfg(meguri_native_server)]
+            Self::SendFeedback => "send_feedback",
         }
     }
 }
@@ -129,11 +135,9 @@ impl Diagnostic {
         response.extensions_mut().insert(self);
         response
     }
-    pub fn record(self, level: LogLevel, status: StatusCode, elapsed_ms: u128) -> Option<String> {
-        if level == LogLevel::Off || (level == LogLevel::Info && self.outcome == Outcome::Success) { return None; }
-        let stage = match self.stage { Stage::Transport => "transport", Stage::Protocol => "protocol",
-            Stage::Authorization => "authorization", Stage::Dispatch => "dispatch", Stage::Response => "response" };
-        let (outcome, reason) = match self.outcome {
+    /// The fixed outcome and reason labels shared by every record.
+    pub fn labels(self) -> (&'static str, &'static str) {
+        match self.outcome {
             Outcome::Success => ("success", "none"),
             Outcome::Transport(v) => ("rejected", v.reason()),
             Outcome::InvalidParameters(v) => ("invalid_parameters", v.reason()),
@@ -142,7 +146,13 @@ impl Diagnostic {
             Outcome::Challenge => ("challenge", "authorization_required"),
             Outcome::StepUp => ("step_up", "additional_scope_required"),
             Outcome::Internal => ("failure", "internal_error"),
-        };
+        }
+    }
+    pub fn record(self, level: LogLevel, status: StatusCode, elapsed_ms: u128) -> Option<String> {
+        if level == LogLevel::Off || (level == LogLevel::Info && self.outcome == Outcome::Success) { return None; }
+        let stage = match self.stage { Stage::Transport => "transport", Stage::Protocol => "protocol",
+            Stage::Authorization => "authorization", Stage::Dispatch => "dispatch", Stage::Response => "response" };
+        let (outcome, reason) = self.labels();
         let mut record = format!("mcp_response_ready stage={stage} operation={} status={} outcome={outcome} reason={reason}",
             self.operation.label(), status.as_u16());
         let detail = self.detail.map(McpDiagnosticDetail::label).or_else(|| match self.outcome {

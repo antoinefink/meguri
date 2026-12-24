@@ -3,6 +3,7 @@ pub(crate) mod owned;
 pub(crate) mod deletion;
 pub(crate) mod reset;
 pub(crate) mod backups;
+pub(crate) mod feedback;
 mod root;
 mod semantic;
 mod oauth;

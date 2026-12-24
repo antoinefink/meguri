@@ -76,6 +76,7 @@ pub(crate) fn insert(c: &Connection, job: &Pending) -> Result<()> {
 /// Caller retains the account publication barrier for this entire operation.
 pub(crate) fn finish(root: &DataRoot, job: &Pending) -> Result<()> {
     crate::collection::mcp::management::journal::purge_account(&root.state().join("mcp-operations.sqlite"),&job.id)?;
+    super::feedback::purge_account(&super::feedback::path(root), &job.id)?;
     root.remove_account_directory(&job.id, job.binding)?;
     crate::accounts::phase("delete_before_journal_clear")?;
     let mut c = super::open(root.database(), false)?;

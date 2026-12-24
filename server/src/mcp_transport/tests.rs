@@ -8,6 +8,9 @@ mod generated_reads;
 #[cfg(meguri_native_server)]
 #[path = "native_media_tests.rs"]
 mod native_media_tests;
+#[cfg(meguri_native_server)]
+#[path = "activity_tests.rs"]
+mod activity_tests;
 use std::{collections::BTreeMap, sync::Mutex};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +38,10 @@ impl Authorizer<FixtureAuthority> for Fixture {
             }
             Ok(FixtureAuthority(account))
         })
+    }
+    #[cfg(meguri_native_server)]
+    fn caller(&self, authority: &FixtureAuthority) -> Option<Caller> {
+        Some(Caller { client:format!("generated {}", authority.0), connection:"0000000a".into() })
     }
 }
 impl Backend<FixtureAuthority> for Fixture {
@@ -77,6 +84,8 @@ impl Backend<FixtureAuthority> for Fixture {
                 })),
                 ToolCall::EditNote(_) => ("edit_note", Err(ToolFailure::Conflict.into())),
                 #[cfg(meguri_native_server)]
+                ToolCall::SendFeedback(_) => ("send_feedback",Ok(ToolOutput::Read(json!({"status":"recorded"})))),
+                #[cfg(meguri_native_server)]
                 ToolCall::DownloadNotes(_) => ("download_notes",Ok(ToolOutput::Read(json!({"download_url":"https://generated.example.test/api/mcp/collection-download","download_token":"A".repeat(43),"expires_at":"2026-12-20T14:00:00Z","filename":"notes.jsonl","content_type":"application/x-ndjson","collection_revision":"generated"})))),
                 ToolCall::DownloadCollection => ("download_collection", Ok(ToolOutput::Download {
                     download_url:"https://generated.example.test/api/mcp/collection-download".into(), download_token:"A".repeat(43), expires_at:"2026-11-23T14:00:00Z".into(),
@@ -110,10 +119,12 @@ struct Running {
     task: tokio::task::JoinHandle<()>,
 }
 impl Running {
-    async fn start() -> Self {
+    async fn start() -> Self { Self::start_at(crate::config::LogLevel::Off).await }
+    async fn start_at(level: crate::config::LogLevel) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let config = crate::Config::new("https://mcp-fixture.invalid", address).unwrap();
+        let mut config = crate::Config::new("https://mcp-fixture.invalid", address).unwrap();
+        config.log_level = level;
         let fixture = Arc::new(Fixture { calls:Mutex::new(Vec::new()) });
         let (router, control) = router(&config, fixture.clone(), fixture.clone());
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
@@ -275,7 +286,7 @@ async fn both_lifecycles_list_real_descriptors_and_bind_each_call_to_its_bearer(
             "get_review_history","get_card_history","get_collection_stats","get_study_activity","get_due_forecast","get_sync_status","check_collection","validate_note_type",
         ].into_iter().collect();
         #[cfg(meguri_native_server)]
-        expected.extend(["count_cards","simulate_workload","audit_cards","download_notes","store_media"]);
+        expected.extend(["count_cards","simulate_workload","audit_cards","download_notes","store_media","send_feedback"]);
         #[cfg(meguri_native_server)]
         expected.extend(crate::collection::mcp::management::descriptors().into_iter().map(|(name,_,_)|name));
         assert_eq!(tools.iter().map(|t|t["name"].as_str().unwrap()).collect::<std::collections::BTreeSet<_>>(),expected);
@@ -967,14 +978,14 @@ fn search_filter_inputs_and_descriptor_publish_optional_dates_types_and_order() 
     let published:std::collections::BTreeSet<_>=schema["properties"].as_object().unwrap().keys().map(String::as_str).collect();
     let mut covered:std::collections::BTreeSet<_>=members.iter().map(|(member,_)|*member).chain(["note_id"]).collect();
     #[cfg(meguri_native_server)]
-    covered.extend(["search","numeric_fields","include_descendants","template_name","note_id_after","note_id_before","field_regex","field_comparisons","fields","include_html","output"]);
+    covered.extend(["search","numeric_fields","include_descendants","template_name","note_id_after","note_id_before","field_regex","field_comparisons","fields","include_html","output","purpose"]);
     assert_eq!(published,covered);
     #[cfg(meguri_native_server)]
     {
         let cards = descriptors::descriptors().into_iter().find(|t|t["name"]=="search_cards").unwrap();
         let expected = ["note_id","home_deck_id","current_deck_id","note_type_id","template_ordinal","query","tag","state","flag",
             "due_min","due_max","interval_min","interval_max","lapses_min","lapses_max","include_descendants",
-            "search","numeric_fields","fields","numeric_sort_field","descending","deck_id","limit","cursor","output"]
+            "search","numeric_fields","fields","numeric_sort_field","descending","deck_id","limit","cursor","output","purpose"]
             .into_iter().collect::<std::collections::BTreeSet<_>>();
         assert_eq!(cards["inputSchema"]["properties"].as_object().unwrap().keys().map(String::as_str).collect::<std::collections::BTreeSet<_>>(), expected);
         assert_eq!(cards["inputSchema"]["properties"]["output"]["enum"], json!(["table"]));

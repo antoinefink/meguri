@@ -85,6 +85,7 @@ pub(crate) fn finish(root: &DataRoot, mut job: Pending, reservation: super::root
     // Also cover recreate intents left by older/interrupted cleanup. The
     // lifecycle barrier remains held until this purge and provisioning finish.
     crate::collection::mcp::management::journal::purge_account(&root.state().join("mcp-operations.sqlite"),&job.id)?;
+    super::feedback::purge_account(&super::feedback::path(root), &job.id)?;
     if job.phase=="purge" {
         root.remove_account_directory(&job.id,Some(job.binding))?;
         crate::accounts::phase("reset_data_after_purge")?;
