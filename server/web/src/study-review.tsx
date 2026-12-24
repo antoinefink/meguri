@@ -54,6 +54,7 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
   function markShown() {
     const value = { showing: current.current.showing, side: current.current.side };
     shown.current = value; setPresented(value); heartbeat.current = performance.now();
+    focusCard();
   }
 
   function stopAudio() {
@@ -73,7 +74,13 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     pendingRef.current = null; setPending(null); setCard(null); setEditor(null); setLeech(null); setInfo(null); setHead(value => ({ ...value, cards: [], undo: null, redo: null })); actionRetry.current = null; mediaCache.current.clear(); activeMedia.current.clear();
     lifetime.current.abort(); stopAudio(); clearShown(); generation.current = "";
   }
-  function focusCard() { requestAnimationFrame(() => { if (alive.current) region.current?.focus({ preventScroll: true }); }); }
+  function focusCard() { requestAnimationFrame(() => {
+    const state = current.current;
+    // Shell commands stay in the trusted page; frame messages cannot gain
+    // their authority. Typed questions keep their input inside the sandbox.
+    if (alive.current && !state.layer && !state.menu && !state.editor && !state.leechOpen && !state.summary &&
+        !(state.side === "question" && state.card?.typed_answer)) region.current?.focus({ preventScroll: true });
+  }); }
   function adopt(next: Head, mode: "keep" | "question" | "prediction" = "keep") {
     const old = current.current.card, candidate = next.cards[0] ?? null;
     projection.current = { head: next, at: performance.now(), wall: Date.now(), offset: minutesWest() }; needsRefresh.current = false;

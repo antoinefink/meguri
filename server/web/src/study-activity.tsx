@@ -24,11 +24,11 @@ export function StudyActivity({ days, serverNow }: { days: DayActivity[]; server
   return <section className="st-card st-activity st-stack" aria-label="Activity"><h2>Activity</h2>
     <div className="st-heat" role="grid" aria-label="Reviews in the last 26 weeks. Use arrow keys for daily details." tabIndex={0} onKeyDown={key} onBlur={() => select(null)} aria-activedescendant={chosen ? `st-day-${chosen.day}` : undefined}>
       {cells.map(({ day, counts }) => { const n = total(counts), level = n === 0 ? 0 : n < 5 ? 1 : n < 15 ? 2 : n < 30 ? 3 : 4;
-        return day > 0 ? <span key={day} className="future" aria-hidden="true" /> : <span role="gridcell" id={`st-day-${day}`} key={day} aria-label={`${date(day)}, ${n} reviews`} aria-selected={selected === day} className={`l${level} ${day === 0 ? "now" : ""}`}
+        return day > 0 ? <span key={day} className="future" aria-hidden="true" /> : <span role="gridcell" id={`st-day-${day}`} key={day} aria-label={`${date(day)}, ${n} ${n === 1 ? "review" : "reviews"}`} aria-selected={selected === day} className={`l${level} ${day === 0 ? "now" : ""}`}
           onMouseEnter={() => select(day)} onMouseLeave={() => select(null)} onPointerDown={event => { if (event.pointerType !== "mouse") select(selected === day ? null : day); }} />;
       })}
-    </div><p className="muted st-small">{reviews} reviews in the last 26 weeks</p>
-    {chosen && <div className="st-callout" role="status"><strong>{selected === 0 ? "Today so far" : date(selected!)}</strong><p>{count ? `${count} reviews` : "No reviews"}</p>
+    </div><p className="muted st-small">{reviews} {reviews === 1 ? "review" : "reviews"} in the last 26 weeks</p>
+    {chosen && <div className="st-callout" role="status"><strong>{selected === 0 ? "Today so far" : date(selected!)}</strong><p>{count ? `${count} ${count === 1 ? "review" : "reviews"}` : "No reviews"}</p>
       {count > 0 && <div className="st-split3">{(["new", "learning", "review"] as const).map(kind => <i key={kind} className={`b-${kind}`} style={{ flex: chosen.counts[kind] }} />)}</div>}
       {(["new", "learning", "review"] as const).map(kind => <p key={kind}>{kind === "new" ? "New" : kind === "learning" ? "Learning" : "Review"}<span>{chosen.counts[kind]}</span></p>)}
     </div>}

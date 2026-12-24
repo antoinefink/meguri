@@ -284,73 +284,75 @@ fn offered(head:&Value)->Value {
 #[test]
 fn returned_interval_survives_next_answer_refresh_and_failed_publication() {
     for refresh in [false,true] {
-        let mut exercised=false;
-        // Select a deterministic seed sensitive to the lost W8 contribution.
-        // Keep this witness assertion: equal labels in a nonsensitive fixture
-        // would not detect rebuilding the cache before applying the answer.
-        for next_id in 100..228 {
-            let c=fixture();setting(&c,"loadBalancerEnabled",json!(true));
-            let mut fields=DeckConfigMessage::builtin_defaults();fields.learn_steps.clear();preset(&c,fields);
-            let today=day::read(&c,NOW,0).unwrap().today;
-            for (id,position) in [(10,today+2),(next_id,today+50)] {
-                let mut new=card(&c,id,id,1,CardQueue::New);
-                new.due=position as i32;new.interval=0;new.reps=0;new.remaining_steps=0;
-                effects::update(&c,&new).unwrap();
-            }
-            rendering(&c,&[10,next_id]);
-            let dir=tempfile::tempdir().unwrap();let path=dir.path().join("synthetic.anki2");
-            std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&path).unwrap();
-            c.execute("VACUUM INTO ?1",[path.to_str().unwrap()]).unwrap();drop(c);
-            let c=crate::collection::schema::open_mcp(&path,true).unwrap();start(&c,NOW,0).unwrap();
-            let scope=json!({"deck_id":"1"});let mut held=None;
-            let initial=head(&c,NOW,0,&scope,None,&mut held).unwrap();
-            assert_eq!(initial["cards"][0]["card_id"],"10");
-            let build=held.as_ref().unwrap().projection.queues[0].build();
-            let before=exact(&c);let cache=held.as_ref().unwrap().projection.balancer.clone();
-            let mut stale=offered(&initial);stale["state_token"]=json!("stale");
-            assert_eq!(super::answer(&c,NOW,0,&scope,&stale,&mut held).unwrap()["result"],"changed");
-            assert_eq!(exact(&c),before);assert_eq!(held.as_ref().unwrap().projection.balancer,cache);
-            let tx=c.unchecked_transaction().unwrap();let mut staged=held.clone();
-            let first=super::answer(&tx,NOW,0,&scope,&offered(&initial),&mut staged).unwrap();
-            assert_eq!(first["result"],"accepted");tx.commit().unwrap();
-            Retained::published(&mut staged,&c).unwrap();held=staged;drop(c);
-            let c=crate::collection::schema::open_mcp(&path,true).unwrap();register(&c).unwrap();
-            assert_eq!(held.as_ref().unwrap().projection.queues[0].build(),build);
-            let cache=held.as_ref().unwrap().projection.balancer.as_ref().unwrap();
-            assert!(cache.entries(DeckConfigId(1),2).iter().any(|e|e.card==CardId(10)),"W8 retains the original new-position contribution");
-            let next=BorrowedRows(&c).card(CardId(next_id)).unwrap().unwrap();
-            let rebuilt=projection::Projection::read(&c,NOW,0,&scope,None).unwrap();
-            let fresh=states::Prediction::read(&c,&next,NOW,&rebuilt,0).unwrap();
-            let displayed=first["head"]["cards"][0].clone();
-            assert_eq!(displayed["card_id"],next_id.to_string());
-            assert_eq!(displayed["state_token"],fresh.token,"C5 intentionally excludes cache contents");
-            if displayed["labels"]["good"]==fresh.states.good.label.text() {continue;}
-            assert_ne!(displayed["labels"]["good"],fresh.states.good.label.text());
-            let mut next_head=first["head"].clone();
-            if refresh {
-                next_head=head(&c,NOW+1000,0,&scope,Some(&next_id.to_string()),&mut held).unwrap();
-                assert_eq!(next_head["cards"][0]["labels"],displayed["labels"]);
-                assert_eq!(held.as_ref().unwrap().projection.queues[0].build(),build);
-            }
-            drop(c);
-            let c=crate::collection::schema::open_mcp(&path,true).unwrap();register(&c).unwrap();
-            let before=exact(&c);let original_cache=held.as_ref().unwrap().projection.balancer.clone();
-            let request=offered(&next_head);
-            // Mirror the transport: only the tentative session changes until
-            // both the collection and publication checks succeed.
-            let tx=c.unchecked_transaction().unwrap();let mut failed=held.clone();
-            assert_eq!(super::answer(&tx,NOW+1000,0,&scope,&request,&mut failed).unwrap()["result"],"accepted");
-            tx.rollback().unwrap();
-            assert_eq!(exact(&c),before);
-            assert_eq!(held.as_ref().unwrap().projection.balancer,original_cache);
-            let tx=c.unchecked_transaction().unwrap();let mut staged=held.clone();
-            assert_eq!(super::answer(&tx,NOW+1000,0,&scope,&request,&mut staged).unwrap()["result"],"accepted");
-            tx.commit().unwrap();Retained::published(&mut staged,&c).unwrap();held=staged;
-            let written=BorrowedRows(&c).card(next.id).unwrap().unwrap();
-            assert_eq!(displayed["labels"]["good"],meguri_sched::states::labels::format_seconds(written.interval*86400,0).text());
-            assert_eq!(held.as_ref().unwrap().projection.queues[0].build(),build);
-            exercised=true;break;
+        let next_id=2;
+        // Default Good rounds to two days: Z3 gives it no fuzz range, so no
+        // seed can expose a cache difference. Use a three-day initial Good
+        // target (candidates 2..=4). Minimum Easy Days suppress occupied days:
+        // seed 2 picks empty day 2 after a rebuild, while W8 keeps it occupied
+        // in the retained cache, which picks the remaining empty day instead.
+        let c=fixture();setting(&c,"loadBalancerEnabled",json!(true));
+        let mut fields=DeckConfigMessage::builtin_defaults();fields.learn_steps.clear();
+        let mut parameters=vec![0.5;21];parameters[2]=3.0;
+        fields.set_fsrs_params_6(parameters);fields.easy_days_percentages=vec![0.0;7];preset(&c,fields);
+        let today=day::read(&c,NOW,0).unwrap().today;
+        for (id,position) in [(10,today+2),(next_id,today+50)] {
+            let mut new=card(&c,id,id,1,CardQueue::New);
+            new.due=position as i32;new.interval=0;new.reps=0;new.remaining_steps=0;
+            effects::update(&c,&new).unwrap();
         }
+        rendering(&c,&[10,next_id]);
+        let dir=tempfile::tempdir().unwrap();let path=dir.path().join("synthetic.anki2");
+        std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&path).unwrap();
+        c.execute("VACUUM INTO ?1",[path.to_str().unwrap()]).unwrap();drop(c);
+        let c=crate::collection::schema::open_mcp(&path,true).unwrap();start(&c,NOW,0).unwrap();
+        let scope=json!({"deck_id":"1"});let mut held=None;
+        let initial=head(&c,NOW,0,&scope,None,&mut held).unwrap();
+        assert_eq!(initial["cards"][0]["card_id"],"10");
+        let build=held.as_ref().unwrap().projection.queues[0].build();
+        let before=exact(&c);let cache=held.as_ref().unwrap().projection.balancer.clone();
+        let mut stale=offered(&initial);stale["state_token"]=json!("stale");
+        assert_eq!(super::answer(&c,NOW,0,&scope,&stale,&mut held).unwrap()["result"],"changed");
+        assert_eq!(exact(&c),before);assert_eq!(held.as_ref().unwrap().projection.balancer,cache);
+        let tx=c.unchecked_transaction().unwrap();let mut staged=held.clone();
+        let first=super::answer(&tx,NOW,0,&scope,&offered(&initial),&mut staged).unwrap();
+        assert_eq!(first["result"],"accepted");tx.commit().unwrap();
+        Retained::published(&mut staged,&c).unwrap();held=staged;drop(c);
+        let c=crate::collection::schema::open_mcp(&path,true).unwrap();register(&c).unwrap();
+        assert_eq!(held.as_ref().unwrap().projection.queues[0].build(),build);
+        let cache=held.as_ref().unwrap().projection.balancer.as_ref().unwrap();
+        assert!(cache.entries(DeckConfigId(1),2).iter().any(|e|e.card==CardId(10)),"W8 retains the original new-position contribution");
+        let next=BorrowedRows(&c).card(CardId(next_id)).unwrap().unwrap();
+        let rebuilt=projection::Projection::read(&c,NOW,0,&scope,None).unwrap();
+        let fresh=states::Prediction::read(&c,&next,NOW,&rebuilt,0).unwrap();
+        let displayed=first["head"]["cards"][0].clone();
+        assert_eq!(displayed["card_id"],next_id.to_string());
+        assert_eq!(displayed["state_token"],fresh.token,"C5 intentionally excludes cache contents");
+        let exercised=displayed["labels"]["good"]!=fresh.states.good.label.text();
+        assert_eq!(fresh.states.good.label.text(),"2d");
+        assert_ne!(displayed["labels"]["good"],fresh.states.good.label.text());
+        let mut next_head=first["head"].clone();
+        if refresh {
+            next_head=head(&c,NOW+1000,0,&scope,Some(&next_id.to_string()),&mut held).unwrap();
+            assert_eq!(next_head["cards"][0]["labels"],displayed["labels"]);
+            assert_eq!(held.as_ref().unwrap().projection.queues[0].build(),build);
+        }
+        drop(c);
+        let c=crate::collection::schema::open_mcp(&path,true).unwrap();register(&c).unwrap();
+        let before=exact(&c);let original_cache=held.as_ref().unwrap().projection.balancer.clone();
+        let request=offered(&next_head);
+        // Mirror the transport: only the tentative session changes until
+        // both the collection and publication checks succeed.
+        let tx=c.unchecked_transaction().unwrap();let mut failed=held.clone();
+        assert_eq!(super::answer(&tx,NOW+1000,0,&scope,&request,&mut failed).unwrap()["result"],"accepted");
+        tx.rollback().unwrap();
+        assert_eq!(exact(&c),before);
+        assert_eq!(held.as_ref().unwrap().projection.balancer,original_cache);
+        let tx=c.unchecked_transaction().unwrap();let mut staged=held.clone();
+        assert_eq!(super::answer(&tx,NOW+1000,0,&scope,&request,&mut staged).unwrap()["result"],"accepted");
+        tx.commit().unwrap();Retained::published(&mut staged,&c).unwrap();held=staged;
+        let written=BorrowedRows(&c).card(next.id).unwrap().unwrap();
+        assert_eq!(displayed["labels"]["good"],meguri_sched::states::labels::format_seconds(written.interval*86400,0).text());
+        assert_eq!(held.as_ref().unwrap().projection.queues[0].build(),build);
         assert!(exercised,"the fixture must expose differing retained and rebuilt intervals (refresh={refresh})");
     }
 }

@@ -1735,17 +1735,17 @@ PUBLIC_ARTIFACTS = {
     "server/web/tests/study-frame.test.ts":
         "8ac0a8b75f971a4975dd693f6aa6ee29a3a1c5d57ef169f9f5b0a579137e622e",
     "server/web/src/study-activity.tsx":
-        "5a082bd699acb5ff0c2b09b6fd9110e07e115220ba298949fae2005bd604041e",
+        "42d1fdfdaa2a9201b667699f7c9bf8f7109a37fa6261ef1133f286dffa345894",
     "server/web/src/study-review.tsx":
-        "22457124fe607dff7fc05ceabe43ab4aed10026005f0d6cd1a021d808ee50940",
+        "fdab426274458b056c88b13360b0266adcda5bfcd0e0b8a7705c3a2630afbede",
     "server/web/src/study-settings.tsx":
         "3649292b6e7caecc46a10a284d32f54f8a4d66ff38374217f97f57f40882604a",
     "server/web/src/study.css":
-        "2189be157766a70c5cf1b9d6818c99493b8cfb4db1048e707f81d350f4b56227",
+        "1fd9c32b405f35e265cf15345195231d025d4c4f28ecf2e665d273c098555e37",
     "server/web/src/style.css":
-        "be8466dfc91002d24601edf86b833f3dda20316a1244d5502711030064a194d1",
+        "e912442f0240840bce58968b06bc0de3e45fb58c6d14c919649e8c44bd19fb67",
     "server/web/tests/browser/study.spec.ts":
-        "5ffd04abc74ee65c1b87a7d5fbb30548c5552d6eb1be34bd5cbe4a89958e041b",
+        "c39a020feabc2a391605782e024db25a46cd04add21201a2c18867f826dd8d70",
     "server/src/accounts/study.rs":
         "2fd5fee1d538bcb471aa9fb141055bc4b260c3f7cd0e0f723b4e6f6a91582e14",
     "server/src/collection/mcp/study.rs":

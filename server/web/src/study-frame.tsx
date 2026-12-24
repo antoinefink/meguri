@@ -115,7 +115,7 @@ export function StudyFrame(props: StudyFrameProps) {
           if (!rendering || shown) return;
           clearTimer(); shown = true; rendering = false;
           if (!notifyShown) return;
-          frame!.focus();
+          if (p.side === "question" && p.card.typed_answer) frame!.focus();
         } else if (message.m === "typed") text = message.text;
         else if (message.m === "blocked_remote") setRemote(true);
         else if (!shown && message.m !== "script_error") return;

@@ -429,7 +429,7 @@ for (const sameAccount of [true, false]) test(`sign-in expiry ${sameAccount ? "r
   const signIn = page.getByRole("dialog", { name: "Sign in to continue" }); await expect(signIn).toBeVisible(); await page.keyboard.press("Escape"); await expect(signIn).toBeVisible(); await capture(page, info, "state-signed-out");
   if (!sameAccount) state.account = "synthetic-study-b";
   await signIn.getByLabel("Username", { exact: true }).fill("synthetic.study"); await signIn.getByLabel("Password", { exact: true }).fill("Synthetic password only 2026"); await signIn.getByRole("button", { name: "Sign in", exact: true }).click();
-  if (sameAccount) { await expect(question(page, "2")).toBeVisible(); expect(state.answers).toHaveLength(1); expect(state.studied.answers).toBe(1); }
+  if (sameAccount) { await expect(question(page, "2")).toBeVisible(); await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeEnabled(); expect(state.answers).toHaveLength(1); expect(state.studied.answers).toBe(1); }
   else { await expect(page).toHaveURL(/\/study$/); expect(state.studied.answers).toBe(0); await expect(page.locator("iframe")).toHaveCount(0); }
 });
 test("replacement drops the pending grade and locks its dialog", async ({ page, baseURL }, info) => {
@@ -448,7 +448,8 @@ test("filtered operations, custom retry IDs and synced setting replies", async (
   const state = await fixture(page, baseURL!); await page.goto("/study/deck?id=20"); await expect(page.getByRole("button", { name: "Rebuild", exact: true })).toBeVisible(); await capture(page, info, "filtered-deck"); await page.getByRole("button", { name: "Rebuild", exact: true }).click(); await expect.poll(() => state.deckActions.length).toBe(1);
   await page.goto("/study/deck?id=10"); await page.getByRole("button", { name: "Custom study", exact: true }).click(); await capture(page, info, "custom-study"); state.customNone = true;
   await page.getByLabel("Practice all cards", { exact: false }).check(); await page.getByRole("dialog").getByRole("button", { name: "Study", exact: true }).click(); await expect(page.getByText("There are no cards to practice.", { exact: true })).toBeVisible(); await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await page.goto("/study/settings"); await page.getByRole("switch", { name: "Stop audio when answering" }).uncheck(); await expect.poll(() => state.syncedWrites.length).toBe(1); await expect(page.getByRole("switch", { name: "Stop audio when answering" })).not.toBeChecked();
+  await page.goto("/study/settings"); const interrupt = page.getByRole("switch", { name: "Stop audio when answering" });
+  await expect(interrupt).toBeChecked(); await interrupt.click(); await expect.poll(() => state.syncedWrites.length).toBe(1); await expect(interrupt).not.toBeChecked(); await expect(interrupt).toBeEnabled(); expect(state.settings.interrupt_audio).toBe(false);
 });
 test("study availability gates navigation and direct routes", async ({ page, baseURL }) => {
   const state = await fixture(page, baseURL!); state.enabled = false; await page.goto("/study"); await expect(page).toHaveURL(/\/collection$/); await expect(page.getByRole("link", { name: "Study", exact: true })).toHaveCount(0); expect(state.requests.filter(item => item.name === "start")).toHaveLength(0);
@@ -459,11 +460,13 @@ test("system dark appearance applies to the site while the template stays isolat
 
 test("keyboard layouts honor typed actions before digit positions, and single keys can be disabled", async ({ page, baseURL }) => {
   const state = await fixture(page, baseURL!); await start(page); await reveal(page);
+  await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeEnabled(); await expect(page.getByRole("region", { name: "Answer", exact: true })).toBeFocused();
   // AZERTY '-' is on a digit position. The typed bury command must win.
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "-", code: "Digit6", bubbles: true, cancelable: true })));
   await expect.poll(() => state.requests.filter(item => item.name === "action").length).toBe(1);
   expect(state.requests.find(item => item.name === "action")!.body.action).toEqual({ kind: "bury_card", card_id: "1" });
-  await expect(question(page, "2")).toBeVisible(); await page.keyboard.press("u"); await expect(question(page)).toBeVisible();
+  await expect(question(page, "2")).toBeVisible(); await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled(); await expect(page.getByRole("region", { name: "Question", exact: true })).toBeFocused();
+  await page.keyboard.press("u"); await expect(question(page)).toBeVisible(); await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled(); await expect(page.getByRole("region", { name: "Question", exact: true })).toBeFocused();
   // German AltGr Q produces '@' with Ctrl+Alt; it still means suspend.
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "@", code: "KeyQ", ctrlKey: true, altKey: true, bubbles: true, cancelable: true })));
   await expect.poll(() => state.requests.filter(item => item.name === "action").length).toBe(2);
@@ -471,13 +474,16 @@ test("keyboard layouts honor typed actions before digit positions, and single ke
 });
 test("single-key preferences leave Space and Enter available", async ({ page, baseURL }) => {
   const state = await fixture(page, baseURL!); await page.goto("/study/settings"); await page.getByRole("switch", { name: "Single-key shortcuts" }).uncheck(); await start(page);
+  await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled(); await expect(page.getByRole("region", { name: "Question", exact: true })).toBeFocused();
   await page.keyboard.press("e"); await expect(page.getByRole("complementary", { name: "Edit note" })).toHaveCount(0);
-  await page.keyboard.press("Space"); await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeVisible(); await page.keyboard.press("1"); expect(state.answers).toHaveLength(0);
+  await page.keyboard.press("Space"); await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeEnabled();
-  await page.keyboard.press("Enter"); await expect(question(page, "2")).toBeVisible(); expect(state.answers).toHaveLength(1);
+  await expect(page.getByRole("region", { name: "Answer", exact: true })).toBeFocused(); await page.keyboard.press("1"); expect(state.answers).toHaveLength(0);
+  await page.keyboard.press("Enter"); await expect(question(page, "2")).toBeVisible(); await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeEnabled(); expect(state.answers).toHaveLength(1);
 });
 test("action retries retain the action ID, and revision-bound deletion is confirmed", async ({ page, baseURL }) => {
-  const state = await fixture(page, baseURL!); await start(page); state.actionError = true; await page.keyboard.press("-"); await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
+  const state = await fixture(page, baseURL!); await start(page); await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled(); await expect(page.getByRole("region", { name: "Question", exact: true })).toBeFocused();
+  state.actionError = true; await page.keyboard.press("-"); await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
   state.actionError = false; await page.getByRole("button", { name: "Try again", exact: true }).click(); await expect(question(page, "2")).toBeVisible();
   const writes = state.requests.filter(item => item.name === "action"); expect(writes).toHaveLength(2); expect(writes[0]!.body).toEqual(writes[1]!.body);
   await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: "Delete note", exact: true }).click(); await page.getByRole("dialog").getByRole("button", { name: "Delete note", exact: true }).click();
