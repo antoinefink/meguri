@@ -35,7 +35,8 @@ impl Observer {
     fn version(&self,c:&Connection)->Result<u64> {
         if let Some(observer)=&self.0 {
             let observer=observer.lock().map_err(storage)?;
-            observer.pragma_query_value(None,"data_version",|r|r.get(0)).map_err(storage)
+            let version:i64=observer.pragma_query_value(None,"data_version",|r|r.get(0)).map_err(storage)?;
+            u64::try_from(version).map_err(storage)
         }else{Ok(c.total_changes())}
     }
 }
