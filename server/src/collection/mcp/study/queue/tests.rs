@@ -161,7 +161,7 @@ fn selected_rating_publishes_card_history_siblings_and_ancestor_counters() {
     let chosen=meguri_sched::ops::grade_now::select(&prediction.states,Rating::Good);
     let plan=answer::plan(&before,prediction.states.current,&chosen,&prediction.preset,prediction.retention,p.day.today,NOW,90000).unwrap();
     let tx=c.unchecked_transaction().unwrap();
-    let buried=effects::answer(&tx,NOW,p.day.today,&before,&prediction,&chosen,&plan,Rating::Good).unwrap();
+    let buried=effects::answer(&tx,NOW,NOW,p.day.today,&before,&prediction,&chosen,&plan,Rating::Good).unwrap();
     tx.commit().unwrap();p.accept(&before,&plan.card,chosen.state,&buried,NOW).unwrap();
     assert_eq!(buried,vec![CardId(11)]);
     let rows=BorrowedRows(&c);let written=rows.card(before.id).unwrap().unwrap();
@@ -205,7 +205,7 @@ fn filtered_preview_effects_record_type_three_without_changing_home_schedule() {
     let p=projection::Projection::read(&c,NOW,0,&json!({"deck_id":"2"}),None).unwrap();
     let prediction=states::Prediction::read(&c,&before,NOW,&p,0).unwrap();let chosen=meguri_sched::ops::grade_now::select(&prediction.states,Rating::Easy);
     let plan=answer::plan(&before,prediction.states.current,&chosen,&prediction.preset,prediction.retention,p.day.today,NOW,100).unwrap();
-    effects::answer(&c,NOW,p.day.today,&before,&prediction,&chosen,&plan,Rating::Easy).unwrap();
+    effects::answer(&c,NOW,NOW,p.day.today,&before,&prediction,&chosen,&plan,Rating::Easy).unwrap();
     let after=BorrowedRows(&c).card(before.id).unwrap().unwrap();
     assert_eq!((after.deck_id,after.original_deck_id,after.due),(DeckId(1),DeckId(0),before.original_due));
     assert_eq!((after.interval,after.reps,after.lapses),(before.interval,before.reps,before.lapses));
@@ -227,7 +227,7 @@ fn leech_suspension_tag_and_grade_are_one_rollback_unit() {
     let original=exact(&c);
     {
         let tx=c.unchecked_transaction().unwrap();
-        effects::answer(&tx,NOW,p.day.today,&before,&prediction,&chosen,&plan,Rating::Again).unwrap();
+        effects::answer(&tx,NOW,NOW,p.day.today,&before,&prediction,&chosen,&plan,Rating::Again).unwrap();
         let row=BorrowedRows(&tx).card(before.id).unwrap().unwrap();assert_eq!(row.queue,CardQueue::Suspended);
         assert_eq!(c.query_row("SELECT tags FROM notes WHERE id=10",[],|r|r.get::<_,String>(0)).unwrap()," LEECH ");
         // An outer publication failure rolls back every effect together.

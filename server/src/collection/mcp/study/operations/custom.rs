@@ -302,7 +302,7 @@ fn extend(c: &Connection, now: i64, source: &Deck, today: u32, count: u32) -> Re
         if deck.common.last_day_studied != today {
             deck.common.last_day_studied = today;
             deck.common.new_studied = 0; deck.common.review_studied = 0;
-            deck.common.learning_studied = 0; deck.common.milliseconds_studied = 0;
+            deck.common.milliseconds_studied = 0;
         }
         deck.common.new_studied = deck.common.new_studied.checked_sub(count as i32).ok_or_else(invalid)?;
         data.receipts.push(receipt.clone());

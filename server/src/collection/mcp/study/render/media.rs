@@ -30,9 +30,9 @@ pub(super) fn audio(tags: &[AvTag]) -> Vec<Value> {
     }).collect()
 }
 
-pub(super) fn references(question: &str, answer: &str, css: &str) -> Vec<String> {
+pub(super) fn references(question: &str, answer: &str, css: &str, review_extra: &str) -> Vec<String> {
     let mut names = BTreeSet::new();
-    for html in [question, answer] {
+    for html in [question, answer, review_extra] {
         for element in ELEMENT.find_iter(html) {
             for attr in ATTRIBUTE.captures_iter(element.as_str()) {
                 let raw = attr.iter().skip(2).flatten().next().expect("one attribute alternative").as_str();
@@ -186,7 +186,7 @@ mod tests {
         assert_eq!(references(
             r#"<img src = 'a&amp;b.png'><video poster="poster.jpg" src="movie.mp4"></video><img srcset="small.png 1x, large.png 2x">"#,
             r#"<img src="a&amp;b.png"><source src="//example.invalid/no.mp4"><div style="background: url(bg.png)"></div>"#,
-            r#"/* url(ignored.png) */ @font-face{src:URL('my\20 font.woff2')} .a{background:url(\e9.png)}"#),
+            r#"/* url(ignored.png) */ @font-face{src:URL('my\20 font.woff2')} .a{background:url(\e9.png)}"#, ""),
             ["a&b.png", "bg.png", "large.png", "movie.mp4", "my font.woff2", "poster.jpg", "small.png", "é.png"]);
     }
 

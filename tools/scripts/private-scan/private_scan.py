@@ -1715,9 +1715,9 @@ PUBLIC_ARTIFACTS = {
     "server/web/tests/browser/study-real.spec.ts":
         "1036fa71240e739451a012fb025c4301ef82cd0b173704adf9df567a9e59883b",
     "server/src/collection/mcp/study/render/media.rs":
-        "b68aa59ff56af2052f71dced45896a057839f95a8980d8d300b522598ba3a54c",
+        "ac2b4c13fd2af1e7b2f7aee81619606c49a2056c2d88d76d2d106429478b2758",
     "server/src/collection/mcp/study/queue/effects.rs":
-        "17cb7ca26f984a0b66edb3c0397f99b477e0c4259ee8b59320eeba473e7ee476",
+        "46d2f2e7d516f8d3b73c7333cb901a41d1d4b7fa1137656bc3eaa8e64cc232e1",
     "server/cloudflare/API.md":
         "5053cb677f2064991355bac4d48d8c132472cb23e80700f15330d0685e7c0a06",
     "server/cloudflare/tests/service.test.mjs":
@@ -1729,7 +1729,7 @@ PUBLIC_ARTIFACTS = {
     "server/web/src/browse-state.css":
         "4ba9fd86add558ebd0f9f9b3d834e86d048d56f1792edfaeefdbe35fff371b31",
     "server/src/collection/mcp/study/operations/tests.rs":
-        "240e91685ae6870b4a0cae86c8d1ec6d4d7e98baa8b31c5bbe7679c514e2e62a",
+        "cc62dca896fa6e98a134b208aa89c9996b6ac522f4a5d3c9dfb2a33ada70bf21",
     "server/web/tests/browser/study-frame.spec.ts":
         "3c75c930a5a9bb7cb26db856c6b2b5a4eb258c78c76f008b7e7e1295d8401eca",
     "server/web/tests/study-frame.test.ts":

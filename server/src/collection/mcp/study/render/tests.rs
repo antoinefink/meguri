@@ -40,6 +40,10 @@ impl Fixture {
         meguri_storage::paging::BorrowedRows(&self.c).card(30.into()).unwrap().unwrap()
     }
     fn render(&self) -> Value { card(&self.c, &self.stored_card(), 1_700_000_000_000).unwrap() }
+    fn setting(&self, key: &str, value: Value) {
+        self.c.execute("INSERT INTO config VALUES(?1,0,0,?2) ON CONFLICT(key) DO UPDATE SET val=excluded.val",
+            params![key, serde_json::to_vec(&value).unwrap()]).unwrap();
+    }
 }
 
 #[test]
@@ -113,11 +117,81 @@ fn replay_controls_are_web_owned_and_frontside_keeps_question_indexes() {
     assert!(answer.contains("data-side=\"answer\" data-audio-index=\"0\""));
     assert!(!answer.contains("pycmd(")); assert!(!answer.contains("webkit.messageHandlers"));
     assert!(answer.contains("word"));
-    f.c.execute("INSERT INTO config VALUES('hidePlayButtons',0,0,?1)", [b"true".as_slice()]).unwrap();
+    let tx = f.c.unchecked_transaction().unwrap();
+    let settings = super::super::operations::run(&tx, 1_700_000_000_000, 0, "settings",
+        &json!({"changes":{"show_play_buttons":false}})).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(settings["show_play_buttons"], false);
     let hidden = f.render();
     assert!(!hidden["question_html"].as_str().unwrap().contains("replay-button"));
+    assert!(!hidden["answer_html"].as_str().unwrap().contains("replay-button"));
     assert_eq!(hidden["audio"], rendered["audio"]);
     assert_ne!(hidden["render_key"], rendered["render_key"]);
+}
+
+#[test]
+fn play_button_setting_uses_only_the_typed_boolean_and_invalidates_silent_cards() {
+    let f = Fixture::new("[sound:one.mp3]", "answer", "{{Front}}", "{{Back}}", false);
+    let shown = f.render();
+    f.setting("hidePlayButtons", json!(true));
+    assert_eq!(f.render()["render_key"], shown["render_key"]);
+    for value in [json!(false), json!("true"), json!(1), Value::Null] {
+        f.setting("hideAudioPlayButtons", value);
+        assert_eq!(f.render()["render_key"], shown["render_key"]);
+        assert!(f.render()["question_html"].as_str().unwrap().contains("replay-button"));
+    }
+    f.c.execute("UPDATE config SET val='true' WHERE key='hideAudioPlayButtons'", []).unwrap();
+    assert_eq!(f.render()["render_key"], shown["render_key"], "SQL TEXT is not a typed config value");
+    let silent = Fixture::new("question", "answer", "{{Front}}", "{{Back}}", false);
+    let first = silent.render();
+    silent.setting("hideAudioPlayButtons", json!(true));
+    assert_ne!(silent.render()["render_key"], first["render_key"]);
+}
+
+#[test]
+fn review_extra_preserves_frame_markup_scripts_styles_and_discovers_resources() {
+    let f = Fixture::new("question", "answer", "{{Front}}", "{{Back}}", false);
+    let first = f.render();
+    let extra = r#"<div id="rx" style="background:url(extra.png)"><img src="extra-photo.png"></div><style>#rx{color:purple}@font-face{font-family:rx;src:url(extra.woff2)}</style><script>window.__rx=(window.__rx||0)+1;</script>"#;
+    f.setting("reviewExtra", json!(extra));
+    let before = f.c.total_changes();
+    let rendered = f.render();
+    assert_eq!(f.c.total_changes(), before);
+    assert_eq!(rendered["review_extra"], extra, "frame-only content must remain exactly authored");
+    for key in ["question_html", "answer_html", "css"] { assert_eq!(rendered[key], first[key]); }
+    assert_eq!(rendered["media"], json!(["custom.woff2", "extra-photo.png", "extra.png", "extra.woff2"]));
+    assert_ne!(rendered["render_key"], first["render_key"]);
+    let edited = extra.replace("purple", "green");
+    f.setting("reviewExtra", json!(edited));
+    let updated = f.render();
+    assert_eq!(updated["review_extra"], edited);
+    assert_ne!(updated["render_key"], rendered["render_key"]);
+    assert_eq!(f.c.query_row("SELECT mtime_secs FROM config WHERE key='reviewExtra'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+}
+
+#[test]
+fn review_extra_requires_a_typed_string_and_shares_the_inert_fallback_budget() {
+    let f = Fixture::new("question", "answer", "{{Front}}", "{{Back}}", false);
+    let first = f.render();
+    assert_eq!(first["review_extra"], "");
+    for value in [json!(true), json!(42), json!({"html":"<script>run()</script>"}), Value::Null] {
+        f.setting("reviewExtra", value);
+        assert_eq!(f.render()["review_extra"], "");
+        assert_eq!(f.render()["render_key"], first["render_key"]);
+    }
+    f.c.execute("UPDATE config SET val='\"<div>text storage</div>\"' WHERE key='reviewExtra'", []).unwrap();
+    assert_eq!(f.render()["render_key"], first["render_key"]);
+    for (field, extra) in [("question".into(), "x".repeat(MAX_HTML)),
+        ("x".repeat(MAX_HTML / 2), format!("<style>.card{{color:red}}</style><script>run()</script>{}", "x".repeat(MAX_HTML / 2)))] {
+        let f = Fixture::new(&field, "answer", "{{Front}}", "{{Back}}", false);
+        f.setting("reviewExtra", json!(extra));
+        let rendered = f.render();
+        assert!(rendered["question_html"].as_str().unwrap().contains("Its text is shown below."));
+        assert_eq!(rendered["review_extra"], "");
+        assert_eq!(rendered["css"], ""); assert_eq!(rendered["media"], json!([]));
+        f.setting("reviewExtra", json!(format!("{extra}y")));
+        assert_ne!(f.render()["render_key"], rendered["render_key"], "fallbacks still bind the captured setting");
+    }
 }
 
 #[test]

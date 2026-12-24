@@ -85,7 +85,7 @@ pub(super) fn prepare(c: &Connection, now: i64) -> Result<()> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn answer(c: &Connection, now: i64, today: u32, before: &Card,
+pub(super) fn answer(c: &Connection, now: i64, answered_at: i64, today: u32, before: &Card,
     prediction: &states::Prediction, chosen: &AnswerState, plan: &AnswerPlan, rating: Rating) -> Result<Vec<CardId>> {
     let rows = BorrowedRows(c);
     let stamps = Stamps::read(c,now)?;
@@ -94,7 +94,9 @@ pub(super) fn answer(c: &Connection, now: i64, today: u32, before: &Card,
     card.mtime = EpochSecs(stamps.seconds.max(before.mtime.0));
     update(c,&card)?;
     let mut log = answer::revlog::row(card.id,rating,chosen,plan.elapsed_ms);
-    log.id = RevlogId(write::allocate(c,"revlog",now)?);
+    // History identifies the validated effective answer instant. Publication
+    // stamps above still use receipt time for C7 incremental delivery.
+    log.id = RevlogId(write::allocate(c,"revlog",answered_at)?);
     log.usn = Usn(stamps.usn);
     let columns = <meguri_model::revlog::RevlogEntry as Record>::TABLE.columns().join(",");
     c.execute(&format!("INSERT INTO revlog({columns}) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)"),

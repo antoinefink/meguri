@@ -58,6 +58,16 @@ fn apply(c: &mut Connection, name: &str, request: Value) -> Result<Value> {
 fn action(c: &mut Connection, action: Value) -> Result<Value> { apply(c,"action",json!({"action":action})) }
 fn deck_action(c: &mut Connection, id: i64, kind: &str) -> Result<Value> { apply(c,"deck-action",json!({"action":{"kind":kind,"deck_id":id.to_string()}})) }
 fn custom(c: &mut Connection, id: i64, custom: Value) -> Result<Value> { apply(c,"custom",json!({"deck_id":id.to_string(),"custom":custom})) }
+fn answer_offer(c: &mut Connection, now: i64, scope: &Value, offer: &Value, rating: &str, answered_at: i64) -> Value {
+    let tx = c.transaction().unwrap();
+    let result = super::super::queue::answer(&tx, now, 0, scope, &json!({
+        "card_id":offer["card_id"],"state_token":offer["state_token"],"render_key":offer["render_key"],
+        "rating":rating,"answered_at":answered_at,"taken_milliseconds":1234,
+    })).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(result["result"], "accepted");
+    result
+}
 fn scalar(c: &Connection, sql: &str) -> i64 { c.query_row(sql,[],|r|r.get(0)).unwrap() }
 fn text(c: &Connection, sql: &str) -> String { c.query_row(sql,[],|r|r.get(0)).unwrap() }
 fn dump(c: &Connection) -> Vec<(String,Vec<SqlValue>)> {
@@ -267,6 +277,127 @@ fn more_new_records_parent_receipts_without_touching_children_or_selection() {
     custom(&mut c,2,json!({"kind":"more_new","count":3})).unwrap();
     assert_eq!(deck(&c,1).unwrap().common.new_studied,-8);
     let DeckKind::Normal(normal)=deck(&c,2).unwrap().kind.kind.clone() else { panic!() }; assert_eq!(normal.extend_new,3);
+}
+
+#[test]
+fn more_new_rollover_preserves_legacy_learning_counts_and_unrelated_deck_content() {
+    let mut c = fixture(); setting(&c, "applyAllParentLimits", json!(true));
+    add_card(&c, 100, 1000, 2, 0, 0, 1);
+    for id in [1, 2] {
+        let mut d = deck(&c, id).unwrap();
+        d.common.last_day_studied = 19;
+        d.common.new_studied = 17; d.common.review_studied = 23; d.common.milliseconds_studied = 4567;
+        d.common.learning_studied = 700 + id as i32;
+        d.common.study_collapsed = true; d.common.browser_collapsed = true;
+        meguri_model::schema11::deck::set_custom_study_data(&mut d.common,
+            r#"{"future":{"keep":[1,2]},"receipts":[]}"#).unwrap();
+        let DeckKind::Normal(ref mut n) = d.kind.kind else { panic!() };
+        n.extend_new = 11; n.extend_review = 13;
+        let mut common = d.common.to_bytes().into_owned();
+        let mut kind = d.kind.to_bytes().into_owned();
+        // A future protobuf varint field (100) in each blob.
+        common.extend_from_slice(&[0xa0, 0x06, 0x2a]); kind.extend_from_slice(&[0xa0, 0x06, 0x2b]);
+        c.execute("UPDATE decks SET common=?1,kind=?2 WHERE id=?3", params![common, kind, id]).unwrap();
+    }
+    let before = [deck(&c, 1).unwrap(), deck(&c, 2).unwrap()];
+    let untouched = deck(&c, 3).unwrap();
+    custom(&mut c, 2, json!({"kind":"more_new","count":5})).unwrap();
+    for old in before {
+        let d = deck(&c, old.id.0).unwrap();
+        assert_eq!(d.common.learning_studied, old.common.learning_studied);
+        assert_eq!((d.common.last_day_studied, d.common.new_studied, d.common.review_studied, d.common.milliseconds_studied), (20, -5, 0, 0));
+        assert!(d.common.study_collapsed && d.common.browser_collapsed);
+        assert_eq!(d.common.unknown_fields(), old.common.unknown_fields());
+        assert!(!d.common.unknown_fields().is_empty());
+        assert_eq!(d.kind.unknown_fields(), old.kind.unknown_fields());
+        let data: Value = serde_json::from_str(&meguri_model::schema11::deck::custom_study_data(&d.common).unwrap()).unwrap();
+        assert_eq!(data["future"], json!({"keep":[1,2]}));
+        let mut expected = old.kind.clone();
+        if old.id.0 == 2 {
+            let DeckKind::Normal(ref mut n) = expected.kind else { panic!() }; n.extend_new = 5;
+        }
+        assert_eq!(d.kind.to_bytes(), expected.to_bytes());
+    }
+    let other = deck(&c, 3).unwrap();
+    assert_eq!(other.common.to_bytes(), untouched.common.to_bytes());
+    assert_eq!(other.kind.to_bytes(), untouched.kind.to_bytes());
+}
+
+#[test]
+fn graded_custom_again_repeats_survive_returned_head_refresh_and_finish_normally() {
+    for mode in [json!({"kind":"more_new","count":1}), json!({"kind":"ahead","days":3}), json!({"kind":"forgotten","days":1})] {
+        let mut c = fixture();
+        setting(&c, "collapseTime", json!(0)); setting(&c, "loadBalancerEnabled", json!(false));
+        let mut preset = DeckConfigMessage::builtin_defaults();
+        preset.learn_steps = vec![1.0, 10.0]; preset.relearn_steps = vec![1.0];
+        c.execute("UPDATE deck_config SET config=?1 WHERE id=1", [ProtoBlob::new(preset).to_bytes().as_ref()]).unwrap();
+        if mode["kind"] == "more_new" { add_card(&c, 100, 1000, 1, 0, 0, 1); }
+        else { add_card(&c, 100, 1000, 1, 2, 2, 22); }
+        if mode["kind"] == "forgotten" {
+            c.execute("INSERT INTO revlog VALUES(?1,100,0,1,1,1,0,1000,1)", [NOW-1000]).unwrap();
+        }
+        let scope = custom(&mut c, 1, mode.clone()).unwrap();
+        assert_eq!(scope["ids"], json!(["100"]));
+        let initial = super::super::queue::head(&c, NOW, 0, &scope, None).unwrap();
+        assert_eq!(initial["cards"][0]["card_id"], "100");
+        let again = answer_offer(&mut c, NOW, &scope, &initial["cards"][0], "again", NOW);
+        assert_eq!(again["head"]["state"]["kind"], "waiting", "{mode}");
+        let ready = scalar(&c, "SELECT due FROM cards WHERE id=100") * 1000;
+        assert!(ready > NOW);
+        assert_eq!(again["head"]["state"]["ready_at"], ready);
+        let refreshed = super::super::queue::head(&c, NOW, 0, &scope, None).unwrap();
+        assert_eq!(refreshed["state"]["kind"], "waiting", "{mode}");
+        assert_eq!(refreshed["state"]["ready_at"], ready);
+        let mut with_done = scope.clone(); with_done["done"] = json!(["100"]);
+        assert_eq!(super::super::queue::head(&c, NOW, 0, &with_done, None).unwrap()["state"], refreshed["state"],
+            "graded scopes ignore consumed IDs: {mode}");
+        let repeat = super::super::queue::head(&c, ready, 0, &scope, None).unwrap();
+        assert_eq!(repeat["cards"][0]["card_id"], "100");
+        assert_eq!(repeat["counts"]["learning"], 1);
+        let finished = answer_offer(&mut c, ready, &scope, &repeat["cards"][0], "easy", ready);
+        assert_eq!(finished["head"]["state"]["kind"], "finished", "{mode}");
+        assert_eq!(super::super::queue::head(&c, ready, 0, &scope, None).unwrap()["state"]["kind"], "finished");
+        assert_eq!(scalar(&c, "SELECT did FROM cards WHERE id=100"), 1);
+        assert_eq!(scalar(&c, "SELECT odid FROM cards WHERE id=100"), 0);
+        assert_eq!(scalar(&c, "SELECT queue FROM cards WHERE id=100"), 2);
+        assert_eq!(c.query_row("SELECT count(*) FROM revlog WHERE id>=?1", [NOW], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        if mode["kind"] == "forgotten" {
+            assert_eq!(scalar(&c, "SELECT count(*) FROM revlog WHERE type=3"), 2);
+            assert_eq!(scalar(&c, "SELECT reps FROM cards WHERE id=100"), 9);
+        }
+    }
+}
+
+#[test]
+fn delayed_answer_history_and_learning_use_effective_time_but_publication_uses_receipt() {
+    for collision in [false, true] {
+        let mut c = fixture(); add_card(&c, 100, 1000, 1, 0, 0, 1);
+        setting(&c, "collapseTime", json!(0)); setting(&c, "loadBalancerEnabled", json!(false));
+        let mut preset = DeckConfigMessage::builtin_defaults(); preset.learn_steps = vec![1.0, 10.0];
+        c.execute("UPDATE deck_config SET config=?1 WHERE id=1", [ProtoBlob::new(preset).to_bytes().as_ref()]).unwrap();
+        let effective = NOW + 123;
+        let receipt = NOW + 300_000;
+        if collision {
+            c.execute("INSERT INTO revlog VALUES(?1,999,0,3,1,1,0,0,1)", [effective]).unwrap();
+        }
+        let scope = json!({"deck_id":"1"});
+        let offer = super::super::queue::head(&c, NOW, 0, &scope, None).unwrap();
+        answer_offer(&mut c, receipt, &scope, &offer["cards"][0], "again", effective);
+        let log: (i64, i64, i64, i64) = c.query_row("SELECT id,usn,ivl,time FROM revlog WHERE cid=100", [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+        assert_eq!(log, (effective + i64::from(collision), 7, -60, 1234));
+        let stored = card(&c, 100).unwrap();
+        assert_eq!(stored.data.last_review_secs, Some(effective / 1000));
+        let delay = i64::from(stored.due) - effective / 1000;
+        assert!((60..75).contains(&delay), "learning due must use effective time");
+        assert_eq!(stored.mtime.0, receipt / 1000);
+        assert_eq!(stored.usn.0, 7);
+        let d = deck(&c, 1).unwrap();
+        assert_eq!((d.mtime.0, d.usn.0), (receipt / 1000, 7));
+        assert_eq!(d.common.milliseconds_studied, 1234);
+        assert_eq!(scalar(&c, "SELECT mod FROM col"), receipt);
+        assert_eq!(scalar(&c, "SELECT usn FROM col"), 8);
+    }
 }
 
 #[test]

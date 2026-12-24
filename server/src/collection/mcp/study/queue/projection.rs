@@ -76,7 +76,8 @@ impl Projection {
         let Some(ids) = scope.get("ids").and_then(Value::as_array) else {return Ok(());};
         let selected = ids.iter().map(|v|id(v).map(CardId)).collect::<Result<BTreeSet<_>>>()?;
         let done = done(scope);
-        self.retain(|id| selected.contains(&id) && !done.contains(&id));
+        let practice = self.practice;
+        self.retain(|id| selected.contains(&id) && (!practice || !done.contains(&id)));
         Ok(())
     }
 
@@ -92,10 +93,6 @@ impl Projection {
             value.counts.learning += value.learning.iter().filter(|e| e.due <= value.learning_cutoff+i64::from(value.learn_ahead)).count() as u32;
             q.rebuild(value,q.build());
         }
-    }
-
-    pub(super) fn exclude_done(&mut self, scope: &Value) {
-        if scope.get("ids").is_some() { let done = done(scope); self.retain(|id|!done.contains(&id)); }
     }
 
     pub(super) fn entries(&mut self, now: i64) -> Vec<(usize,Entry)> {

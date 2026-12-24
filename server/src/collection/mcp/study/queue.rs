@@ -84,11 +84,11 @@ pub(super) fn answer(c: &Connection, now: i64, west: i32, scope: &Value, request
     {
         return Ok(json!({"result":"changed","head":projection.head(c,now,west)?}));
     }
-    let mut next_scope = scope.clone();
-    if let Some(done) = next_scope.get_mut("done").and_then(Value::as_array_mut) {
-        done.push(Value::String(card_id.0.to_string()));
-    }
     if projection.practice {
+        let mut next_scope = scope.clone();
+        if let Some(done) = next_scope.get_mut("done").and_then(Value::as_array_mut) {
+            done.push(Value::String(card_id.0.to_string()));
+        }
         // Practice is the only entirely ephemeral selection: no history, day
         // marker, counters or publication stamp, for any of the four buttons.
         return Ok(json!({"result":"accepted","head":head(c,now,west,&next_scope,None)?,
@@ -102,11 +102,10 @@ pub(super) fn answer(c: &Connection, now: i64, west: i32, scope: &Value, request
         &prediction.preset, prediction.retention, projection.day.today, answered_at, taken)
         .map_err(|_| invalid())?;
     day::maintain(c, now, west)?;
-    let buried = effects::answer(c, now, projection.day.today, &card, &prediction, &chosen, &plan, rating)?;
+    let buried = effects::answer(c, now, answered_at, projection.day.today, &card, &prediction, &chosen, &plan, rating)?;
     projection.accept(&card, &plan.card, chosen.state, &buried, now)?;
     // The accepted head uses P4/P5, not a fresh gather of its just-written
-    // learning timestamp. Custom selection additionally excludes the accepted id.
-    projection.exclude_done(&next_scope);
+    // learning timestamp. Graded custom study keeps scheduler repetitions.
     let leech = plan.leech.then(|| json!({"card_id":card.id.0.to_string(),
         "question":meguri_text::html::strip_markup(rendered["question_html"].as_str().unwrap_or_default()),
         "lapses":plan.card.lapses,"suspended":plan.suspended}));

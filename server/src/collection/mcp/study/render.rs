@@ -48,25 +48,27 @@ pub(super) fn card(c: &Connection, card: &Card, _now: i64) -> Result<Value> {
     };
     let revision = revision_state(c, card.note_id.0, &nt)?;
     let count: i64 = c.query_row("SELECT count(*) FROM cards WHERE nid=?1", [card.note_id.0], |r| r.get(0))?;
-    let hide = rows.config_value("hidePlayButtons").map_err(storage)?
-        .is_some_and(|v| v.compact() == "true");
+    let hide = rows.config_value("hideAudioPlayButtons").map_err(storage)?
+        .and_then(|v| v.as_bool()).unwrap_or(false);
+    let review_extra = rows.config_value("reviewExtra").map_err(storage)?
+        .and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
     let autoplay = match deck.as_ref().map(|d| &d.kind.kind) {
         Some(DeckKind::Normal(d)) => rows.deck_config(d.config_id.into()).map_err(storage)?
             .map(|p| !p.config.disable_autoplay).unwrap_or(true),
         _ => true,
     };
     let source_bytes = template.config.q_format.len().saturating_add(template.config.a_format.len())
-        .saturating_add(nt.config.css.len());
+        .saturating_add(nt.config.css.len()).saturating_add(review_extra.len());
     let mut rendered = if started.elapsed() > RENDER_TIME || source_bytes > MAX_HTML || note.fields.len() > MAX_HTML {
         fallback(&note.fields)
     } else {
         let fields = FieldMap::new(nt.fields.iter().zip(&values).map(|(f, v)| (f.name.as_str(), *v)), &specials);
         let q = ParsedTemplate::parse(&template.config.q_format);
         let a = ParsedTemplate::parse(&template.config.a_format);
-        if started.elapsed() > RENDER_TIME || input_over_budget(&q, &a, &fields, &nt.config.css) {
+        if started.elapsed() > RENDER_TIME || input_over_budget(&q, &a, &fields, &nt.config.css, review_extra.len()) {
             fallback(&note.fields)
         } else {
-            sides(&q, &a, &fields, &nt, &values, cloze, hide)?
+            sides(&q, &a, &fields, &nt, &values, cloze, hide, &review_extra)?
         }
     };
     if rendered.bytes() > MAX_HTML || started.elapsed() > RENDER_TIME {
@@ -78,6 +80,10 @@ pub(super) fn card(c: &Connection, card: &Card, _now: i64) -> Result<Value> {
         "flag": card.user_flag(), "marked": tags.iter().any(|t| t.eq_ignore_ascii_case("marked")),
         "note_card_count": count, "question_html": rendered.question,
         "answer_html": rendered.answer, "css": rendered.css,
+        // Frame-only HTML, unchanged from the snapshot. The isolated runtime
+        // must parse it once after #qa in each fresh document, never on reveal
+        // or in the trusted account DOM (W14.6, card-runtime C2.3).
+        "review_extra": rendered.review_extra,
         "body_class": format!("card card{}", u32::from(card.ord) + 1),
         "typed_answer": rendered.typed_correct.is_some(), "media": rendered.media,
         "audio": {"question": rendered.question_audio, "answer": rendered.answer_audio, "autoplay": autoplay},
@@ -88,6 +94,8 @@ pub(super) fn card(c: &Connection, card: &Card, _now: i64) -> Result<Value> {
     let mut hash = Sha256::new();
     hash.update(b"meguri-web-card-render-v1\0");
     hash.update(revision);
+    // Effective settings invalidate even an inert fallback or a silent card.
+    hash.update(serde_json::to_vec(&(hide, &review_extra)).map_err(|_| unreadable())?);
     hash.update(serde_json::to_vec(&result).map_err(|_| unreadable())?);
     result["render_key"] = json!(URL_SAFE_NO_PAD.encode(hash.finalize()));
     Ok(result)
@@ -114,15 +122,16 @@ fn revision_state(c: &Connection, nid: i64, nt: &Notetype) -> Result<[u8; 32]> {
 }
 
 struct Sides {
-    question: String, answer: String, css: String, typed_correct: Option<String>,
+    question: String, answer: String, css: String, review_extra: String, typed_correct: Option<String>,
     media: Vec<String>, question_audio: Vec<Value>, answer_audio: Vec<Value>,
 }
 impl Sides {
-    fn bytes(&self) -> usize { self.question.len().saturating_add(self.answer.len()).saturating_add(self.css.len()) }
+    fn bytes(&self) -> usize { self.question.len().saturating_add(self.answer.len()).saturating_add(self.css.len()).saturating_add(self.review_extra.len()) }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sides(q: &ParsedTemplate, a: &ParsedTemplate, fields: &FieldMap, nt: &Notetype,
-    values: &[&str], cloze: bool, hide: bool) -> Result<Sides> {
+    values: &[&str], cloze: bool, hide: bool, review_extra: &str) -> Result<Sides> {
     let comparable = meguri_template::card::render(q, a, fields, cloze, RenderMode::Review);
     let display = display::compose(&comparable, &nt.config.css, fields.ord(), display::RenderHost {
         hide_play_buttons: hide, ..Default::default()
@@ -141,7 +150,7 @@ fn sides(q: &ParsedTemplate, a: &ParsedTemplate, fields: &FieldMap, nt: &Notetyp
         answer = type_answer::answer(&answer, None, "");
     }
     let typed_correct = descriptor.as_ref().map(|d| type_answer::expected_text(&d.expected));
-    let media = media::references(&question, &answer, &nt.config.css);
+    let media = media::references(&question, &answer, &nt.config.css, review_extra);
     // The usual card carries CSS separately. If a display marker in the CSS
     // changed it, retain the composed whole-side form so native transform order
     // remains intact, including type markers authored inside a style block.
@@ -149,7 +158,7 @@ fn sides(q: &ParsedTemplate, a: &ParsedTemplate, fields: &FieldMap, nt: &Notetyp
     let css = if question.starts_with(&prefix) && answer.starts_with(&prefix) {
         question.drain(..prefix.len()); answer.drain(..prefix.len()); nt.config.css.clone()
     } else { String::new() };
-    Ok(Sides { question, answer, css, typed_correct, media,
+    Ok(Sides { question, answer, css, review_extra: review_extra.to_owned(), typed_correct, media,
         question_audio: media::audio(&comparable.question_av), answer_audio: media::audio(&comparable.answer_av) })
 }
 
@@ -180,7 +189,7 @@ fn web_controls(html: &str, owned: &[String]) -> String {
 // Count replacement expansion before rendering, including repeated FrontSide.
 // A deliberately generous filter allowance bounds transient work as well as
 // final output; very large authored cards use the text path.
-fn input_over_budget(q: &ParsedTemplate, a: &ParsedTemplate, fields: &FieldMap, css: &str) -> bool {
+fn input_over_budget(q: &ParsedTemplate, a: &ParsedTemplate, fields: &FieldMap, css: &str, extra_bytes: usize) -> bool {
     fn estimate(t: &ParsedTemplate, f: &FieldMap, front: usize) -> usize {
         t.nodes().iter().fold(t.source().len(), |n, node| match &node.kind {
             NodeKind::Replacement { key, filters } => {
@@ -191,7 +200,7 @@ fn input_over_budget(q: &ParsedTemplate, a: &ParsedTemplate, fields: &FieldMap, 
         })
     }
     let front = estimate(q, fields, 0);
-    front.saturating_add(estimate(a, fields, front)).saturating_add(css.len().saturating_mul(2)) > MAX_HTML
+    front.saturating_add(estimate(a, fields, front)).saturating_add(css.len().saturating_mul(2)).saturating_add(extra_bytes) > MAX_HTML
 }
 
 fn fallback(fields: &str) -> Sides {
@@ -201,6 +210,6 @@ fn fallback(fields: &str) -> Sides {
     while !fields.is_char_boundary(end) { end -= 1; }
     let text = super::super::browse::visible_text(&fields[..end].replace('\u{1f}', "\n"));
     let html = format!("<p>This card is too large or took too long to render. Its text is shown below.</p><pre>{}</pre>", htmlescape::encode_minimal(&text));
-    Sides { question: html.clone(), answer: html, css: String::new(), typed_correct: None,
+    Sides { question: html.clone(), answer: html, css: String::new(), review_extra: String::new(), typed_correct: None,
         media: vec![], question_audio: vec![], answer_audio: vec![] }
 }
