@@ -385,8 +385,14 @@ async fn handle(State(service): State<Arc<Service>>, request: Request) -> Respon
     }
     secure(response)
 }
+#[derive(Clone)]
+struct CardFrameDocument;
+
 fn web_asset(parts: &axum::http::request::Parts) -> Option<Response> {
-    if !matches!(parts.method, Method::GET | Method::HEAD) || (parts.uri.query().is_some() && parts.uri.path() != "/browse") {
+    let deck_query = parts.uri.path() == "/study/deck"
+        && parts.uri.query().is_some_and(|query| query.strip_prefix("id=")
+            .is_some_and(|id| !id.is_empty() && !id.contains('&')));
+    if !matches!(parts.method, Method::GET | Method::HEAD) || (parts.uri.query().is_some() && parts.uri.path() != "/browse" && !deck_query) {
         return None;
     }
     let asset = crate::webassets::lookup(parts.uri.path())?;
@@ -397,6 +403,9 @@ fn web_asset(parts: &axum::http::request::Parts) -> Option<Response> {
     });
     response.headers_mut().insert("content-type", asset.content_type.parse().unwrap());
     response.headers_mut().insert("content-length", asset.bytes.len().into());
+    if asset.path == crate::webassets::CARD_FRAME_PATH {
+        response.extensions_mut().insert(CardFrameDocument);
+    }
     Some(response)
 }
 fn secure(mut response: Response) -> Response {
@@ -405,7 +414,7 @@ fn secure(mut response: Response) -> Response {
         ("referrer-policy", "no-referrer"),
         (
             "content-security-policy",
-            "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+            "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; frame-src 'self'",
         ),
         ("x-frame-options", "DENY"),
         ("x-content-type-options", "nosniff"),
@@ -413,6 +422,10 @@ fn secure(mut response: Response) -> Response {
         response
             .headers_mut()
             .insert(name, value.parse().expect("static header"));
+    }
+    if response.extensions().get::<CardFrameDocument>().is_some() {
+        response.headers_mut().remove("x-frame-options");
+        response.headers_mut().insert("content-security-policy", crate::webassets::CARD_FRAME_CSP.parse().expect("static header"));
     }
     response
 }

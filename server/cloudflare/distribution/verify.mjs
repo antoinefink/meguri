@@ -123,7 +123,7 @@ try {
   assert.deepEqual(api(await get('/api/status')), { data: { deployment: 'cloudflare', setup_required: true, passkeys: false } }); report.setup = true;
   const index = assets.find(asset => asset.path === '/index.html'); assert(index);
   for (const asset of assets) {
-    const response = await get(asset === index ? '/' : asset.path);
+    const response = await get(asset.path === '/card-frame.html' ? '/study/card-frame' : asset === index ? '/' : asset.path);
     assert.equal(response.status, 200, `asset route failed: ${asset.path}`); secure(response);
     assert.equal(response.bytes.length, asset.bytes);
     assert.equal(sha256(response.bytes), asset.sha256, `asset bytes differ: ${asset.path}`);

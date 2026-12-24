@@ -37,6 +37,7 @@ test("actual Rust preparation consumer independently binds the complete copied s
   const notice = "Synthetic consumer-boundary notice.\n";
   await writeFile(notices, notice);
   await mkdir(join(dist, "assets"), { recursive: true });
+  await writeFile(join(dist, "card-frame.html"), await readFile(join(source, "card-frame.html")));
   await writeFile(join(dist, "index.html"), '<script type="module" src="/assets/fixture-12345678.js"></script>\n');
   await writeFile(join(dist, "assets/fixture-12345678.js"), Buffer.concat([
     Buffer.from("/*!\n"), await readFile(join(copied, "THIRD_PARTY_NOTICES.txt")),

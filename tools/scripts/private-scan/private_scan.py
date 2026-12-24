@@ -848,7 +848,7 @@ PUBLIC_ARTIFACTS = {
     "server/tests/native_limits.rs":
         "191926e1d866429f9c449259d2b043cd4c91b585286a6da0310f2569d4b02d16",
     "server/cloudflare/src/service.rs":
-        "ae09f21e20918c5f297b899dbb15c70c54597a95a50bf965b12cfc7d6827b693",
+        "47a8a0bb5d80cf3174c1af482e14fc98582741ee731a2176d41e8e185666352c",
     "server/cloudflare/src/web/auth.rs":
         "acd067cb80776afb19f213bc99dc33b659088ea80ce81b37b0ebe9e53cb9a01e",
     "server/cloudflare/src/tests.rs":
@@ -856,7 +856,7 @@ PUBLIC_ARTIFACTS = {
     "server/cloudflare/src/oauth/tests.rs":
         "dbfa1e197f5deabb7be16b382a25a38153022921c0c60018b758f73630b9ce2d",
     "server/cloudflare/src/web/tests.rs":
-        "3ad3bc71c387b80ac456dd401437f731d31b666c828279681e581998de3ebc1a",
+        "15a7da926d1832181a441bed26608a48cc2433c62b1ff00b44b2120e23914d77",
     "docs/process/review-log/2026-12/21/mcp-template-warning.md":
         "aa40c05e7e0c386d5c99d6e39c954c6d5e4d6c578cbee01f9770f4c37491a277",
     "server/src/mcp_service/management_tests/append_fields.rs":
@@ -1719,17 +1719,21 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/study/queue/effects.rs":
         "17cb7ca26f984a0b66edb3c0397f99b477e0c4259ee8b59320eeba473e7ee476",
     "server/cloudflare/API.md":
-        "98dba5ddc7bb89e02f8670f5088a1ee09b53876e99a7323830d5cddcaea09f72",
+        "d8be9b863af007fafded4cb00835cb0b99a2b5a9cf57b5c73aab40738e8520ee",
     "server/cloudflare/tests/service.test.mjs":
-        "1771b42208642b1b22b26b9901bcb76a847b3e2484c232f83ce93ca5efe4fc50",
+        "4089022e92e62c62e3bebe8e7251f1fb478be3e0e0dda51d886751b1be80fa61",
     "server/cloudflare/worker/service.mjs":
-        "e31ae22a147c820766782696906d03d0ce543da4ca4f4979ec9a1635c7ba84ee",
+        "d8dd6eaa9d11b79c1dc119d696203b191f8a88532482d92430201dccf60e5e6b",
     "server/src/httpapi/mod.rs":
-        "89badb827e8cd95d8e5a807c92c374176d4ae141aa9e5473981380d551eba2ec",
+        "c395365cd9668b04dbe7cccfcb686abfff0e971e880f282aefacfe96437281ae",
     "server/web/src/browse-state.css":
         "4ba9fd86add558ebd0f9f9b3d834e86d048d56f1792edfaeefdbe35fff371b31",
     "server/src/collection/mcp/study/operations/tests.rs":
         "240e91685ae6870b4a0cae86c8d1ec6d4d7e98baa8b31c5bbe7679c514e2e62a",
+    "server/web/tests/browser/study-frame.spec.ts":
+        "c5e3f564bff2f7caa7a06e6918e0c5de0751b0edbdf897b58f07fcc32a6d563d",
+    "server/web/tests/study-frame.test.ts":
+        "2109172edd8a1ed2b1086533e4720f3122b36c796ef063fad031bb93c738404a",
     "docs/plans/2026-11-25-1512-feat-online-browse-plan.md":
         "8638a95c2abc4ff06acd5622d7ffdc25f9a5df501e0f801d4f2caa31ca669671",
     "docs/plans/2026-11-26-0903-feat-browse-two-layouts-plan.md":

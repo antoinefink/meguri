@@ -74,7 +74,7 @@ export async function testWeb(fetchOrigin, secret) {
       headers: { "x-forwarded-host": "worker.test", "x-forwarded-proto": "https" } }, 403, "origin_rejected");
   }
   const owner = (await ok("/api/setup", { method: "POST", body: claim }, 201)).data;
-  assert.deepEqual(Object.keys(owner).sort(), ["id", "role", "username"]);
+  assert.deepEqual(Object.keys(owner).sort(), ["id", "role", "study", "username"]);
   assert.equal(owner.username, "owner");
   assert.equal(owner.role, "admin");
   assert.match(owner.id, /^[A-Za-z0-9_-]{43}$/);
@@ -86,6 +86,15 @@ export async function testWeb(fetchOrigin, secret) {
   const login = await ok("/api/login", { method: "POST", body: { username: "OWNER", password } });
   assert.deepEqual(login.data, owner);
   ownerCookie = cookie(login.response);
+  assert.equal(owner.study, false);
+  for (const name of ['overview','prepare','start','refresh','answer','action','undo','redo','deck-action','custom','card-info','settings','end','media']) {
+    const path = `/api/me/study/${name}`;
+    await fail(path, { method: 'POST', session: ownerCookie, body: {}, headers: { 'x-meguri-expected-account': owner.id } }, 503, 'study_unavailable');
+  }
+  await fail('/api/me/study/overview', { method: 'POST', session: ownerCookie, body: {} }, 400, 'invalid_request');
+  await fail('/api/me/study/overview', { method: 'POST', session: ownerCookie, body: {}, headers: { 'x-meguri-expected-account': 'malformed' } }, 400, 'invalid_request');
+  await fail('/api/me/study/overview', { method: 'POST', session: ownerCookie, body: {}, headers: { 'x-meguri-expected-account': owner.id }, origin: 'https://outside.invalid' }, 403, 'origin_rejected');
+  await fail('/api/me/study/overview', { method: 'POST', body: {}, headers: { 'x-meguri-expected-account': owner.id } }, 401, 'authentication_failed');
   const secondLogin = await ok("/api/login", { method: "POST", body: { username: "owner", password } });
   const secondCookie = cookie(secondLogin.response);
   assert.notEqual(secondCookie, ownerCookie);

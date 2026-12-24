@@ -96,7 +96,7 @@ async function filesUnder(root, prefix = '', depth = 0) {
 function allowed(name) {
   return templateNames.includes(name) || ['assets.json', 'provenance.json', 'SHA256SUMS'].includes(name)
     || /^worker\/[A-Za-z0-9_][A-Za-z0-9_.-]*\.mjs$/.test(name) || name === 'worker/engine.wasm'
-    || name === 'public/index.html'
+    || name === 'public/index.html' || name === 'public/card-frame.html'
     || /^public\/assets\/[A-Za-z0-9_-][A-Za-z0-9_.-]*-[A-Za-z0-9_-]{8,}\.(js|css|png|woff2)$/.test(name)
     || /^licenses\/[A-Za-z0-9_][A-Za-z0-9_.-]*\.txt$/.test(name)
     || /^notices\/(web-runtime|web-dependencies|web-third-party|engine-dependencies)\.txt$/.test(name);

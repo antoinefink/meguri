@@ -16,7 +16,12 @@ if (!shadcnNotice.trim() || !runtimeNotices.trim()) throw new Error("Required li
 const notices = "SPDX-License-Identifier: MIT\n" + shadcnNotice + "\n" + runtimeNotices;
 if (notices.includes("*/")) throw new Error("License notice needs safe banner encoding review");
 export default defineConfig({
-  plugins: [tailwindcss()],
+  plugins: [tailwindcss(), {
+    name: "meguri-card-document",
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: "card-frame.html", source: readFileSync(new URL("./card-frame.html", import.meta.url)) });
+    },
+  }],
   build: { sourcemap: false, assetsInlineLimit: 0, cssCodeSplit: false, manifest: true,
     rolldownOptions: { output: { postBanner: "/*!\n" + notices + "\n*/", entryFileNames: "assets/[name]-[hash].js", chunkFileNames: "assets/[name]-[hash].js", assetFileNames: "assets/[name]-[hash][extname]" } } },
 });

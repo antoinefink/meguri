@@ -39,7 +39,7 @@ async function inventory(directory, prefix = '', depth = 0) {
   return result.sort();
 }
 function assetPath(path) {
-  if (path === '/index.html') return true;
+  if (path === '/index.html' || path === '/card-frame.html') return true;
   if (typeof path !== 'string' || !path.startsWith('/assets/')) return false;
   const name = path.slice(8);
   return name.length <= 200 && !name.startsWith('.')

@@ -52,11 +52,20 @@ test('the unmodified SPA API client and built assets use the Worker contract',as
   const assets=resolve(process.env.MEGURI_CLOUDFLARE_WEB_ASSETS);
   const {s}=await isolated(t,{assets});
   const html=await readFile(join(assets,'index.html'),'utf8');
-  for(const path of ['/','/setup','/login','/collection','/browse','/browse?deck_id=1&state=suspended','/browse?deck_id=1&state=buried','/accounts','/oauth/consent']) {
+  for(const path of ['/','/setup','/login','/collection','/browse','/browse?deck_id=1&state=suspended','/browse?deck_id=1&state=buried','/accounts','/oauth/consent','/study','/study/deck?id=synthetic','/study/session','/study/settings']) {
     const response=await s.fetch(path);assert.equal(response.status,200);assert.equal(await response.text(),html);
     assert.match(response.headers.get('content-security-policy'),/frame-ancestors 'none'/);
   }
-  for(const path of ['/index.html','/accounts/','/unknown','/assets/main.js','/assets/missing-Ab123456.js','/login?x=1']) {
+  const frame=await s.fetch('/study/card-frame');
+  assert.equal(frame.status,200);
+  assert.equal(frame.headers.get('x-frame-options'),null);
+  assert.equal(frame.headers.get('cache-control'),'no-store');
+  assert.equal(frame.headers.get('referrer-policy'),'no-referrer');
+  assert.equal(frame.headers.get('x-content-type-options'),'nosniff');
+  assert.equal(frame.headers.get('content-security-policy'),"sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; media-src blob: data:; font-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'");
+  assert.deepEqual(Buffer.from(await frame.arrayBuffer()),await readFile(join(assets,'card-frame.html')));
+  assert.equal((await s.fetch('/study/card-frame',{method:'HEAD'})).headers.get('x-frame-options'),null);
+  for(const path of ['/study/card-frame/','/study/card-frame?x=1','/card-frame.html','/index.html','/accounts/','/unknown','/assets/main.js','/assets/missing-Ab123456.js','/login?x=1']) {
     assert.notEqual((await s.fetch(path)).status,200,path);
   }
   const paths=[...html.matchAll(/(?:src|href)="(\/assets\/[^"?#]+)"/g)].map(m=>m[1]);

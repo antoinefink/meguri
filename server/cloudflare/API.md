@@ -101,6 +101,19 @@ same account authority. Native errors are plain codes. Browser errors use
 status mapping. No public path dispatches
 host ABI commands or operator recovery.
 
+Study remains unavailable on this deployment. Browser identity envelopes include
+`study: false`. All POST `/api/me/study/<name>` calls require the browser cookie,
+exact Origin and `X-Meguri-Expected-Account` before returning HTTP 503
+`study_unavailable`; a missing expected-account header is HTTP 400
+`invalid_request`. Study SPA routes are `/study`, `/study/deck?id=…`,
+`/study/session` and `/study/settings`.
+
+The account-free GET/HEAD `/study/card-frame` serves the fixed document from
+`server/web/card-frame.html` with W14.6's sandbox CSP and no DENY header.
+The build packages its exact bytes as `card-frame.html`; that asset filename is
+not a public route. Every other response retains DENY, and the shell policy
+permits only same-origin frames with `frame-src 'self'`.
+
 Only exact browser navigation routes receive the built SPA entry asset. Hashed
 asset paths use the local ASSETS binding. Unknown paths, direct `/index.html`,
 extra segments and queries receive no navigation fallback. Security headers

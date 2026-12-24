@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Exact embedded browser assets. The caller owns HTTP, HTTPS/origin policy and
-//! security headers. Only GET/HEAD requests without a query may use this lookup.
+//! security headers. Callers admit GET/HEAD only, with the deck ID query exception.
 //! Generate OUT_DIR/meguri_web_assets.rs with server/web/scripts/embed.mjs,
 //! then copy it and its embedded/ sibling into OUT_DIR in the server build script.
 #[derive(Debug)]
@@ -12,13 +12,24 @@ pub struct Asset {
 
 pub const NAVIGATION: &[&str] = &[
     "/", "/setup", "/login", "/invite", "/reset", "/connection", "/collection", "/browse", "/settings", "/accounts", "/backup-storage", "/oauth/consent",
+    "/study", "/study/deck", "/study/session", "/study/settings",
 ];
+
+pub const CARD_FRAME_PATH: &str = "/study/card-frame";
+pub const CARD_FRAME_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; media-src blob: data:; font-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+static CARD_FRAME: Asset = Asset {
+    path: CARD_FRAME_PATH,
+    content_type: "text/html; charset=utf-8",
+    // Vite emits these exact source bytes as card-frame.html for the Worker.
+    bytes: include_bytes!("../../web/card-frame.html"),
+};
 
 include!(concat!(env!("OUT_DIR"), "/meguri_web_assets.rs"));
 
 /// No URL decoding, filesystem access, path normalization or shell fallback.
 /// Pass the original URI path, not a decoded or normalized path.
 pub fn lookup(path: &str) -> Option<&'static Asset> {
+    if path == CARD_FRAME_PATH { return Some(&CARD_FRAME); }
     select(path, &INDEX, ASSETS)
 }
 

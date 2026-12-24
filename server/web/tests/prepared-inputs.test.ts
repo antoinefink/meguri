@@ -43,6 +43,7 @@ for (const change of [
     const runtimeNotice = "Synthetic dependency notice for the preparation regression.\n";
     await writeFile(notices, runtimeNotice);
     await mkdir(join(dist, "assets"), { recursive: true });
+    await writeFile(join(dist, "card-frame.html"), await readFile(join(source, "card-frame.html")));
     await writeFile(join(dist, "index.html"), '<script type="module" src="/assets/fixture-12345678.js"></script>\n');
     await writeFile(join(dist, "assets/fixture-12345678.js"), Buffer.concat([
       Buffer.from("/*!\n"), await readFile(join(source, "THIRD_PARTY_NOTICES.txt")),

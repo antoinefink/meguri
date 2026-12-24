@@ -4,11 +4,15 @@
 import { BlockRuntime, FileCorruption } from './storage.mjs';
 const VERSION = '2';
 const decoder = new TextDecoder('utf-8', { fatal: true });
-const NAVIGATION = new Set(['/', '/setup', '/login', '/invite', '/reset', '/connection', '/collection', '/browse', '/settings', '/accounts', '/backup-storage', '/oauth/consent']);
+const NAVIGATION = new Set(['/', '/setup', '/login', '/invite', '/reset', '/connection', '/collection', '/browse', '/settings', '/accounts', '/backup-storage', '/oauth/consent', '/study', '/study/deck', '/study/session', '/study/settings']);
 export const security = {
   'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
   'x-frame-options': 'DENY',
-  'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; frame-src 'self'",
+};
+export const cardFrameSecurity = {
+  'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+  'content-security-policy': "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; media-src blob: data:; font-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'",
 };
 function failure(status, code, json = true) {
   return new Response(json ? JSON.stringify({ error: { code } }) : code, {
@@ -79,16 +83,23 @@ export async function edgeFetch(request, env) {
   // Binding-version and internal host fields are never accepted from HTTP.
   if ([...request.headers.keys()].some(k => k.startsWith('meguri-') || k.startsWith('x-meguri-internal-'))) return failure(400,'invalid_request',json);
   if (!ingress(request)) return failure(400,'invalid_request',json);
-  if (NAVIGATION.has(url.pathname) || asset(url.pathname)) {
-    if (url.search && url.pathname !== '/browse') return failure(400,'invalid_request');
+  const frame = url.pathname === '/study/card-frame';
+  if (frame || NAVIGATION.has(url.pathname) || asset(url.pathname)) {
+    const deckQuery = url.pathname === '/study/deck' && [...url.searchParams].length === 1 && Boolean(url.searchParams.get('id'));
+    if (url.search && url.pathname !== '/browse' && !deckQuery) return failure(400,'invalid_request');
     if (!['GET','HEAD'].includes(request.method)) return failure(404,'route_not_found');
     if (!env.ASSETS) return failure(503,'storage_unavailable');
-    const target = new URL(NAVIGATION.has(url.pathname) ? '/index.html' : url.pathname,url.origin);
+    const target = new URL(frame ? '/card-frame.html' : NAVIGATION.has(url.pathname) ? '/index.html' : url.pathname,url.origin);
     // ASSETS is a local binding, never an arbitrary network fetch. Exact paths
     // and html_handling=none prevent implicit SPA or extension fallbacks.
     try {
       const response = await env.ASSETS.fetch(new Request(target,{method:'GET',redirect:'manual'}));
       if (response.status !== 200) return failure(404,'route_not_found');
+      if (frame) {
+        const headers = new Headers(cardFrameSecurity);
+        headers.set('content-type', 'text/html; charset=utf-8');
+        return new Response(request.method === 'HEAD' ? null : response.body, { headers });
+      }
       return secured(response,request.method==='HEAD');
     } catch {return failure(503,'storage_unavailable');}
   }

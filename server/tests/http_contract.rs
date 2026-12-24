@@ -619,3 +619,34 @@ async fn capability_success_objects_have_security_headers_without_automatic_cook
     h.login("test.member", NEW_PASSWORD).await;
     h.stop().await;
 }
+
+#[tokio::test]
+async fn study_frame_is_the_only_frameable_document_and_has_no_account_binding() {
+    let h = Harness::new().await;
+    let r = h.get("/study/card-frame", None).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["content-type"], "text/html; charset=utf-8");
+    assert_eq!(r.headers()["cache-control"], "no-store");
+    assert_eq!(r.headers()["referrer-policy"], "no-referrer");
+    assert_eq!(r.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(r.headers()["content-security-policy"], meguri_sync_server::webassets::CARD_FRAME_CSP);
+    assert!(!r.headers().contains_key("x-frame-options"));
+    assert!(!r.headers().contains_key("set-cookie"));
+    let length = r.headers()["content-length"].clone();
+    assert_eq!(r.bytes().await.unwrap().as_ref(), include_bytes!("../web/card-frame.html"));
+    let head = h.client.head(format!("{}/study/card-frame", h.base)).send().await.unwrap();
+    assert_eq!(head.status(), 200);
+    assert_eq!(head.headers()["content-length"], length);
+    assert!(!head.headers().contains_key("x-frame-options"));
+    assert!(head.bytes().await.unwrap().is_empty());
+    for path in ["/study/card-frame/", "/study/card-frame?x=1", "/card-frame.html", "/study/unknown"] {
+        failure(h.get(path, None).await, 404, "route_not_found").await;
+    }
+    let deck = h.get("/study/deck?id=opaque%20deck", None).await;
+    assert_eq!(deck.status(), 200); headers(&deck);
+    assert!(deck.headers()["content-security-policy"].to_str().unwrap().contains("frame-src 'self'"));
+    for path in ["/study/deck?id=", "/study/deck?other=x", "/study/deck?id=x&id=y", "/study?x=1"] {
+        failure(h.get(path, None).await, 404, "route_not_found").await;
+    }
+    h.stop().await;
+}
