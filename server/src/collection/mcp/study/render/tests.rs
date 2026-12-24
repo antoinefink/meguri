@@ -79,18 +79,27 @@ fn render_identity_ignores_clock_and_scheduling_but_detects_edits_and_siblings()
     assert_ne!(edited["render_key"], first["render_key"]);
     f.c.execute("INSERT INTO cards SELECT 31,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data FROM cards WHERE id=30", []).unwrap();
     assert_ne!(f.render()["render_key"], edited["render_key"]);
+    assert_ne!(f.render()["note_revision"], edited["note_revision"]);
     assert_eq!(f.render()["note_card_count"], 2);
 }
 
 #[test]
-fn signed_revision_matches_browse_byte_for_byte() {
+fn browse_editor_revision_stays_signed_and_separate_from_study_deletion() {
     let f = Fixture::new("question", "answer", "{{Front}}", "{{Back}}", false);
     let backend = super::super::super::Backend::new([7; 32]);
     let context = super::super::super::Context { account:"synthetic".into(), publication:"generation".into() };
     let stored = super::super::super::read::stored_note(&f.c, 20).unwrap().unwrap();
     let nt = super::super::super::read::notetype(&f.c, 10).unwrap();
     let browse = backend.note_result(&context, &stored, &nt).unwrap();
-    assert_eq!(signed_note_revision(&f.c, &f.stored_card(), &backend, &context).unwrap(), browse.revision);
+    let state = super::super::super::read::revision_state(stored.state.clone(), &nt);
+    assert_eq!(backend.revision(&context, &state).unwrap(), browse.revision);
+    assert_ne!(f.render()["note_revision"], browse.revision);
+    for other in [
+        super::super::super::Context { account:"other".into(), publication:context.publication.clone() },
+        super::super::super::Context { account:context.account.clone(), publication:"other".into() },
+    ] {
+        assert_ne!(backend.note_result(&other, &stored, &nt).unwrap().revision, browse.revision);
+    }
 }
 
 #[test]

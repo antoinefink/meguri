@@ -36,7 +36,7 @@ fn deck(c:&Connection,id:i64,name:&str) {
 
 fn fixture()->Connection {
     let c=Connection::open_in_memory().unwrap();
-    meguri_storage::collation::register(&c).unwrap();
+    crate::collection::unicase::register(&c).unwrap();
     for sql in meguri_storage::schema::ddl18_statements() {c.execute_batch(sql).unwrap();}
     c.execute("INSERT INTO col VALUES(1,?1,10,0,18,0,7,0,'','','','','')",[(NOW/1000)-10*86400]).unwrap();
     setting(&c,"creationOffset",json!(0));setting(&c,"fsrs",json!(true));

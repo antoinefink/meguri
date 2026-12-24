@@ -213,7 +213,7 @@ fn lossy_scheduling_inputs_are_refused_without_mutating_any_row() {
 #[test]
 fn delete_binds_exact_sibling_ids_and_count_and_refreshes_existing_graves() {
     let mut c=fixture(); add_card(&c,100,1000,1,2,2,20); add_card(&c,101,1000,1,2,2,20);
-    let revision=note_revision(&c,1000).unwrap();
+    let revision=super::super::render::card(&c,&card(&c,100).unwrap(),NOW).unwrap()["note_revision"].clone();
     let before=dump(&c);
     assert_eq!(action(&mut c,json!({"kind":"delete_note","note_id":"1000","note_revision":revision,"note_card_count":1})).unwrap_err().code,"note_conflict");
     assert_eq!(dump(&c),before);
@@ -222,10 +222,32 @@ fn delete_binds_exact_sibling_ids_and_count_and_refreshes_existing_graves() {
     assert_eq!(dump(&c),before);
     c.execute("INSERT INTO graves VALUES(100,0,1)",[]).unwrap();
     c.execute("INSERT INTO revlog VALUES(?1,100,0,3,1,1,1,0,1)",[NOW-1]).unwrap();
-    let revision=note_revision(&c,1000).unwrap();
+    let revision=super::super::render::card(&c,&card(&c,100).unwrap(),NOW).unwrap()["note_revision"].clone();
     action(&mut c,json!({"kind":"delete_note","note_id":"1000","note_revision":revision,"note_card_count":2})).unwrap();
     assert_eq!(scalar(&c,"SELECT count(*) FROM cards"),0); assert_eq!(scalar(&c,"SELECT count(*) FROM notes"),0);
     assert_eq!(scalar(&c,"SELECT count(*) FROM graves WHERE usn=7"),3); assert_eq!(scalar(&c,"SELECT count(*) FROM revlog"),1);
+}
+
+#[test]
+fn rendered_delete_revision_rejects_note_and_template_changes_without_writes() {
+    for sql in [
+        "UPDATE notes SET flds='changed' WHERE id=1000",
+        "UPDATE notes SET mod=mod+1 WHERE id=1000",
+        "UPDATE notes SET tags=' changed ' WHERE id=1000",
+        "UPDATE fields SET name='Changed field' WHERE ntid=10",
+        "UPDATE templates SET name='Changed template' WHERE ntid=10",
+    ] {
+        let mut c=fixture(); add_card(&c,100,1000,1,2,2,20);
+        let rendered=super::super::render::card(&c,&card(&c,100).unwrap(),NOW).unwrap();
+        c.execute(sql,[]).unwrap(); let before=dump(&c);
+        assert_eq!(action(&mut c,json!({"kind":"delete_note","note_id":rendered["note_id"],"note_revision":rendered["note_revision"],"note_card_count":rendered["note_card_count"]})).unwrap_err().code,"note_conflict");
+        assert_eq!(dump(&c),before);
+    }
+    let mut c=fixture(); add_card(&c,100,1000,1,2,2,20); add_card(&c,101,1001,1,2,2,20);
+    let rendered=super::super::render::card(&c,&card(&c,100).unwrap(),NOW).unwrap();
+    let before=dump(&c);
+    assert_eq!(action(&mut c,json!({"kind":"delete_note","note_id":"1001","note_revision":rendered["note_revision"],"note_card_count":rendered["note_card_count"]})).unwrap_err().code,"note_conflict");
+    assert_eq!(dump(&c),before);
 }
 
 #[test]

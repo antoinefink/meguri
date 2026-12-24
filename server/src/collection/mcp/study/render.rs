@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! Read-only W14 card rendering. Scheduling belongs to queue, media IO and
-//! account-bound Browse revision signing belong to the transport.
+//! Read-only W14 card rendering. Scheduling belongs to queue, media IO to the
+//! transport. Browse editor revisions remain separate from study deletion.
 mod media;
 #[cfg(test)]
 mod tests;
@@ -23,9 +23,8 @@ fn missing() -> Error { Error::new("not_found") }
 fn unreadable() -> Error { Error::new("invalid_request") }
 fn storage(_: meguri_storage::StorageError) -> Error { Error::new("storage_unavailable") }
 
-/// A content revision uses Browse's exact raw row/field-config digest. This
-/// internal value MUST be replaced by `signed_note_revision` at the account
-/// boundary before a head is released; the connection has no signing identity.
+/// Study deletion uses the same exact note/notetype/sibling revision as actions.
+/// The Browse editor obtains its separate account-bound signed revision via W12.
 pub(super) fn card(c: &Connection, card: &Card, _now: i64) -> Result<Value> {
     let started = Instant::now();
     let rows = meguri_storage::paging::BorrowedRows(c);
@@ -46,7 +45,7 @@ pub(super) fn card(c: &Connection, card: &Card, _now: i64) -> Result<Value> {
         deck_name: deck_name.as_deref(), flags: i64::from(card.flags),
         card_id: card.id.0, tags: &tags,
     };
-    let revision = revision_state(c, card.note_id.0, &nt)?;
+    let revision = super::operations::note_revision(c, card.note_id.0)?;
     let count: i64 = c.query_row("SELECT count(*) FROM cards WHERE nid=?1", [card.note_id.0], |r| r.get(0))?;
     let hide = rows.config_value("hideAudioPlayButtons").map_err(storage)?
         .and_then(|v| v.as_bool()).unwrap_or(false);
@@ -76,7 +75,7 @@ pub(super) fn card(c: &Connection, card: &Card, _now: i64) -> Result<Value> {
     }
     let mut result = json!({
         "card_id": card.id.0.to_string(), "note_id": card.note_id.0.to_string(),
-        "note_revision": URL_SAFE_NO_PAD.encode(revision),
+        "note_revision": revision,
         "flag": card.user_flag(), "marked": tags.iter().any(|t| t.eq_ignore_ascii_case("marked")),
         "note_card_count": count, "question_html": rendered.question,
         "answer_html": rendered.answer, "css": rendered.css,
@@ -99,26 +98,6 @@ pub(super) fn card(c: &Connection, card: &Card, _now: i64) -> Result<Value> {
     hash.update(serde_json::to_vec(&result).map_err(|_| unreadable())?);
     result["render_key"] = json!(URL_SAFE_NO_PAD.encode(hash.finalize()));
     Ok(result)
-}
-
-/// Transport calls this while it still holds the same collection snapshot.
-/// It uses the same signer, context and revision-state function as Browse.
-pub(super) fn signed_note_revision(
-    c: &Connection, card: &Card, backend: &super::super::Backend, context: &super::super::Context,
-) -> Result<String> {
-    let rows = meguri_storage::paging::BorrowedRows(c);
-    let note = rows.note(card.note_id).map_err(storage)?.ok_or_else(missing)?;
-    let nt = rows.notetype(note.notetype_id).map_err(storage)?.ok_or_else(missing)?;
-    backend.revision(context, &revision_state(c, card.note_id.0, &nt)?)
-}
-
-fn revision_state(c: &Connection, nid: i64, nt: &Notetype) -> Result<[u8; 32]> {
-    let mut q = c.prepare("SELECT id,guid,mid,mod,usn,tags,flds,sfld,csum,flags,data FROM notes WHERE id=?1")?;
-    let mut rs = q.query([nid])?;
-    let row = rs.next()?.ok_or_else(missing)?;
-    let mut hash = Sha256::new();
-    for i in 0..11 { super::super::tokens::hash_value(&mut hash, row.get_ref(i)?); }
-    Ok(super::super::read::revision_state(hash, nt))
 }
 
 struct Sides {

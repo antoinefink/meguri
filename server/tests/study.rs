@@ -85,6 +85,24 @@ async fn duplicate_answers_restart_replay_and_content_binding() {
     assert_eq!(c.query_row("SELECT count(*) FROM sqlite_schema WHERE name LIKE 'study_%'",[],|r|r.get::<_,i64>(0)).unwrap(),0);drop(c);h.stop().await;
 }
 #[tokio::test]
+async fn unchanged_rendered_note_deletes_through_study_and_can_be_undone() {
+    let h=Harness::new().await;let account=h.setup().await;let id=account["id"].as_str().unwrap();let cookie=h.login("root.admin",PASSWORD).await;seed(&h,id);
+    let started=start(&h,&cookie,id).await;
+    let card=started["head"]["cards"][0].clone();
+    let deleted=data(&h,&cookie,id,"action",json!({"session_id":started["session_id"],"action_id":"generated-delete",
+        "action":{"kind":"delete_note","note_id":card["note_id"],"note_revision":card["note_revision"],"note_card_count":card["note_card_count"]}})).await;
+    let c=schema::open(&path(&h,id),false).unwrap();
+    assert_eq!(c.query_row("SELECT count(*) FROM notes WHERE id=?1",[card["note_id"].as_str().unwrap()],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(c.query_row("SELECT count(*) FROM cards WHERE nid=?1",[card["note_id"].as_str().unwrap()],|r|r.get::<_,i64>(0)).unwrap(),0);
+    drop(c);
+    let undone=data(&h,&cookie,id,"undo",json!({"session_id":started["session_id"],"step_id":deleted["head"]["undo"]["step_id"]})).await;
+    assert_eq!(undone["head"]["cards"][0]["card_id"],card["card_id"]);
+    assert_eq!(undone["head"]["cards"][0]["note_id"],card["note_id"]);
+    assert_eq!(undone["head"]["cards"][0]["note_card_count"],card["note_card_count"]);
+    assert_ne!(undone["head"]["cards"][0]["note_revision"],card["note_revision"],"undo publishes fresh note stamps");
+    h.stop().await;
+}
+#[tokio::test]
 async fn actions_undo_redo_and_history_delivery_fence() {
     let h=Harness::new().await;let account=h.setup().await;let id=account["id"].as_str().unwrap();let cookie=h.login("root.admin",PASSWORD).await;seed(&h,id);
     let started=start(&h,&cookie,id).await;

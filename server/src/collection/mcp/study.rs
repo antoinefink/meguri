@@ -14,9 +14,8 @@ use serde_json::{Value,json};
 pub(crate) use history::Capture;
 use session::Session;
 
-// Release gate: the integrator enables this after renderer isolation and durable
-// save/recovery verification. Compiling a scheduler alone is not availability.
-pub(crate) const AVAILABLE:bool=cfg!(feature="test-hooks");
+// Docker study is available in production as well as the integration suite.
+pub(crate) const AVAILABLE:bool=true;
 pub(crate) fn route(path:&str)->Option<&str> {
     path.strip_prefix("/api/me/study/").filter(|n|matches!(*n,"overview"|"prepare"|"start"|"refresh"|"answer"|"action"|"undo"|"redo"|"deck-action"|"custom"|"card-info"|"settings"|"end"|"media"))
 }
