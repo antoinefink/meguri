@@ -111,8 +111,10 @@ impl Service {
         // transaction here, then return a separate pin without retaining it.
         let budget = self.temp.clone();
 
+        let study_sessions=self.study_sessions.clone();
         let (source, snapshot, context) = bridge.execute(ticket.authority.clone(), false, move |backend, path, a| {
             if first_ticket.expires <= accounts::now() { return Err(invalid()); }
+            if matches!(&first_ticket.kind,ExportKind::Collection) {study_sessions.delivered(a.original.account_id(),None)?;}
             let capacity = capacity.try_acquire_owned().map_err(|_| mcp::busy())?;
             let pin = a.held.root.pin_collection(path)?;
             let c = schema::open_mcp(path, false)?;

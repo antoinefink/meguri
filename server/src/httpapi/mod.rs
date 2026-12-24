@@ -419,9 +419,9 @@ fn secure(mut response: Response) -> Response {
         ("x-frame-options", "DENY"),
         ("x-content-type-options", "nosniff"),
     ] {
-        response
-            .headers_mut()
-            .insert(name, value.parse().expect("static header"));
+        if name != "cache-control" || response.headers().get("cache-control").is_none_or(|v|v!="private, no-store") {
+            response.headers_mut().insert(name, value.parse().expect("static header"));
+        }
     }
     if response.extensions().get::<CardFrameDocument>().is_some() {
         response.headers_mut().remove("x-frame-options");
@@ -531,7 +531,7 @@ fn passkey_action(path: &str) -> Option<(&str, &str)> {
         .filter(|(id, action)| !id.is_empty() && matches!(*action, "rename" | "remove"))
 }
 fn mutation(path: &str) -> bool {
-    browse_route(path).is_some() || backup_restore_id(path).is_some() || passkey_action(path).is_some() || matches!(
+    crate::collection::mcp::study::route(path).is_some() || browse_route(path).is_some() || backup_restore_id(path).is_some() || passkey_action(path).is_some() || matches!(
         path,
         "/api/mcp/media-upload"
             | "/api/setup"
@@ -604,7 +604,7 @@ async fn dispatch(
                 let a = service.browser_authority(&secret).await?;
                 let (identity, expires_at) = service.browser_me(a).await?;
                 let mut response = data(
-                    serde_json::json!({"id":identity.id,"username":identity.username,"role":identity.role,"server_url":service.config.server_url()}),
+                    serde_json::json!({"id":identity.id,"username":identity.username,"role":identity.role,"server_url":service.config.server_url(),"study":crate::collection::mcp::study::AVAILABLE}),
                     false,
                 );
                 set_cookie(&mut response, Some((&secret, expires_at)));
@@ -651,8 +651,33 @@ async fn dispatch(
         .0;
     let (ip, _https) = effective_peer(&parts.headers, socket, service);
     let bytes = bytes.ok_or(Error::new("invalid_request"))?;
+    if let Some(name) = crate::collection::mcp::study::route(path) {
+        let a = authority(service, &parts.headers).await?;
+        let expected = expected_account(&parts.headers)?.ok_or_else(|| Error::new("invalid_request"))?;
+        if expected != a.identity().id { return Err(Error::new("stale_authority")); }
+        if !crate::collection::mcp::study::AVAILABLE { return Err(Error::new("study_unavailable")); }
+        let request = crate::collection::mcp::study::Request::parse(name, bytes)?;
+        return match service.study(a, expected, request).await? {
+            crate::accounts::study::Output::Json(value) => Ok(data(value, false)),
+            crate::accounts::study::Output::Media {bytes,kind,reservation} => {
+                Ok(crate::accounts::study::media_response(bytes,kind,reservation))
+            }
+        };
+    }
     if let Some(action) = browse_route(path) {
         use crate::{accounts::browse::Operation, collection::mcp};
+        if action == "edit" {
+            if let Some(request) = mcp::study::edit_request(bytes)? {
+                let a = authority(service, &parts.headers).await?;
+                let expected = expected_account(&parts.headers)?.ok_or_else(|| Error::new("invalid_request"))?;
+                if expected != a.identity().id { return Err(Error::new("stale_authority")); }
+                if !mcp::study::AVAILABLE { return Err(Error::new("study_unavailable")); }
+                let id = a.identity().id.clone();
+                let crate::accounts::study::Output::Json(mut value) = service.study(a, expected, request).await? else { return Err(Error::new("internal_error")); };
+                value["account_id"] = id.into();
+                return Ok(data(value, false));
+            }
+        }
         let op = match action {
             "catalog" => Operation::Catalog(parse(bytes)?),
             "page" => Operation::Page(parse(bytes)?),

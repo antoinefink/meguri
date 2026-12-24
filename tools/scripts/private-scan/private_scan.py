@@ -1725,7 +1725,7 @@ PUBLIC_ARTIFACTS = {
     "server/cloudflare/worker/service.mjs":
         "d8dd6eaa9d11b79c1dc119d696203b191f8a88532482d92430201dccf60e5e6b",
     "server/src/httpapi/mod.rs":
-        "c395365cd9668b04dbe7cccfcb686abfff0e971e880f282aefacfe96437281ae",
+        "1bea1917134eb6eb467fe8c24ef7080fcc49e24d5a08b7d67c4e8b73e81b6b58",
     "server/web/src/browse-state.css":
         "4ba9fd86add558ebd0f9f9b3d834e86d048d56f1792edfaeefdbe35fff371b31",
     "server/src/collection/mcp/study/operations/tests.rs":
@@ -1746,6 +1746,16 @@ PUBLIC_ARTIFACTS = {
         "be8466dfc91002d24601edf86b833f3dda20316a1244d5502711030064a194d1",
     "server/web/tests/browser/study.spec.ts":
         "1356e784c4081f11cc8bd48d979bf05e44d305fdddcafafb04144cbb0bf30362",
+    "server/src/accounts/study.rs":
+        "a1656de550a2b94c7d6ba9aef172d935164dc3a474631cac532ff9e2fe1f0fd5",
+    "server/src/collection/mcp/study.rs":
+        "e3c71cf0639db59c6f055efd73d53191628633803ca65a1de76ab55dc5550c7b",
+    "server/src/collection/mcp/study/history.rs":
+        "9eeba13767703bc9906cb864e15974ed19ec569f5732d3ffa37ac034a4a10425",
+    "server/src/collection/mcp/study/session.rs":
+        "ed1742581ba221714d682ea58bf88d2d7c513c99e9dc0b3acd58167d2689d13d",
+    "server/src/collection/mcp/study/tests.rs":
+        "167eed5654a51aed9fefff434cedc9894cff9784805b3e82b5dac7b6eeded62c",
     "docs/plans/2026-11-25-1512-feat-online-browse-plan.md":
         "8638a95c2abc4ff06acd5622d7ffdc25f9a5df501e0f801d4f2caa31ca669671",
     "docs/plans/2026-11-26-0903-feat-browse-two-layouts-plan.md":
@@ -1777,7 +1787,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/management/images.rs":
         "8fa6c6d2b449d9dc44a1653fe42f20febc258b87d718c377f6aac43a5c0eb5e6",
     "server/src/collection/mcp/management/journal.rs":
-        "9a1e0d34705f3b389a792b972c7825404f180dc7b726da2fcde8abe0c1a47bfa",
+        "5f6fd1d0c1a0e45168866f83e5692c3a921c129404eba6c0d94c42df0b6f48c0",
     "server/src/collection/mcp/management/tests.rs":
         "71b8839ee5a060dc79cf881276dd4782ed854e8ab87e359c591874d563f2d163",
     "server/src/mcp_service/management_tests.rs":

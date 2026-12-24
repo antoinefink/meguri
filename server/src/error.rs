@@ -89,7 +89,10 @@ impl Error {
             "invalid_request" => StatusCode::BAD_REQUEST,
             "unsupported_content_type" => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "request_too_large" => StatusCode::PAYLOAD_TOO_LARGE,
-            "route_not_found" => StatusCode::NOT_FOUND,
+            "route_not_found" | "not_found" => StatusCode::NOT_FOUND,
+            "study_unavailable" | "fsrs_prepare_failed" => StatusCode::SERVICE_UNAVAILABLE,
+            "collection_busy" | "session_gone" | "generation_changed" | "undo_unavailable"
+                | "note_conflict" | "clock_inconsistent" | "fsrs_policy_pending" | "preset_unsupported" => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
