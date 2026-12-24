@@ -17,9 +17,10 @@ their shared web pages.
 
 ## Reviews
 
-Six independent read-only reviews: native security, Worker parity, web flows,
+Seven independent read-only reviews: native security, Worker parity, web flows,
 a second pass over both servers, a pass over the web fixes with the privacy
-reading below, and one over the fixes to that. None found an authentication bypass. Fixed:
+reading below, one over the fixes to that, and one over the
+fixes to the automated review. None found an authentication bypass. Fixed:
 
 - A session signed in by a passkey survived the passkey's removal once it had
   verified another way. Sessions now keep both passkeys.
@@ -52,6 +53,18 @@ that a "not saved" check is not final while the first request may still run, so
 any unconfirmed answer now keeps the passkey out of that report. This last edit,
 its two test cases and this note have had no further independent review.
 
+CodeRabbit then found six points at 291174c4. Five are fixed: the Worker package
+flow expected passkeys at an IP address; codes and signing out everywhere were
+hidden there although they work; the page counted passkeys of an earlier address
+as a way in; a late list could undo a removal; and a code's age left out the time
+its answer took. The sixth, forgetting a used challenge when a claim's commit
+fails, is declined: the record only grows, and the person can make the passkey
+again. The hosted Worker check failed on the same IP address expectation in
+`verify.mjs`. A seventh independent review of these fixes
+(6e8c75cc) found two outdated examples of the status reply in the Worker's
+deployment documents, now corrected, and no code defect; it classified the content
+PUBLIC.
+
 Left as they were, for the owner: administrator links and MCP consent do not ask
 for a recent verification. W13.4 says so.
 
@@ -61,15 +74,16 @@ for a recent verification. W13.4 says so.
   the new tables and were corrected; their assertions are unchanged. One
   50,000-card test exceeded its own 60-second limit on the loaded machine and
   passed alone in 43 seconds. Afterwards 54 affected tests and then all 19
-  passkey tests passed, and so did lint. The final code has not had a second
-  full local run; the hosted check does that.
+  passkey tests passed, and so did lint. The full hosted server suite then
+  passed at 291174c4; later code relies on its next run.
 - After merging master (1e360a98), 148 affected native tests passed, and the 19
   passkey tests passed again on the final code.
-- Worker, final code: format, check and 393 Rust tests passed
-  (20261224T112742Z-14031). The runtime suite against the real web build
-  (20261224T111307Z-1438) ran before the last fixes.
-- Web, final code: 24 unit tests (20261224T113458Z-28641) and 169 browser tests
-  (20261224T113519Z-31697) passed.
+- Worker, final code: format, 393 Rust tests, build, notices and the runtime
+  suite against the real web build (20261224T120145Z-10642) passed. The package
+  assembly and its browser flow cannot build their image behind the sandbox's
+  proxy; the hosted Worker check runs them.
+- Web, final code: 24 unit tests (20261224T115858Z-2896) and 171 browser tests
+  (20261224T115918Z-5908) passed.
   Chromium with a virtual authenticator only: Safari, Firefox and real devices
   were not tested.
 - Static checks pass before each push. Similarity runs on the hosted
