@@ -16,13 +16,19 @@ use crate::rows::Cell;
 /// SQLite virtual machine steps between two cancel tests.
 const STEPS: std::ffi::c_int = 1_000;
 
-/// Whether storage owns the progress hook for this read. Borrowed connections
-/// never register or clear hooks: SQLite has no API to retrieve the old one.
-#[derive(Clone, Copy)]
-pub(crate) struct VisitConnection<'a> {
-    connection: &'a Connection,
-    caller_owned: bool,
+mod connection {
+    use rusqlite::Connection;
+
+    /// Whether storage owns the progress hook for this read. Borrowed connections
+    /// never register or clear hooks: SQLite has no API to retrieve the old one.
+    #[derive(Clone, Copy)]
+    pub struct VisitConnection<'a> {
+        pub(super) connection: &'a Connection,
+        pub(super) caller_owned: bool,
+    }
 }
+
+pub(crate) use connection::VisitConnection;
 
 impl VisitConnection<'_> {
     pub(crate) fn caller_owned(connection: &Connection) -> VisitConnection<'_> {
