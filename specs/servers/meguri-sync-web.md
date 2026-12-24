@@ -37,9 +37,9 @@ Browser APIs use UTF-8 JSON with `Content-Type: application/json`; reject unsupp
 
 | Method/path | Authority and request | Result |
 |---|---|---|
-| GET `/api/status` | Public; no body | `{setup_required:bool}`; no account existence or capability detail |
-| POST `/api/setup` | Setup token; `{token,username,password}` | Ready account identity `{id,username,role:"admin"}`; no automatic session |
-| POST `/api/invitations/claim` | Invitation; `{token,username,password}` | Ready member identity; no automatic session |
+| GET `/api/status` | Public; no body | `{setup_required:bool,passkeys:bool}`; no account existence or capability detail. `passkeys` follows W13.1 |
+| POST `/api/setup` | Setup token; `{token,username}` with exactly one of `password` or `passkey` (W13.3) | Ready account identity `{id,username,role:"admin"}`; no automatic session |
+| POST `/api/invitations/claim` | Invitation; `{token,username}` with exactly one of `password` or `passkey` (W13.3) | Ready member identity; no automatic session |
 | POST `/api/login` | Public; `{username,password}` | `{id,username,role}` and session cookie |
 | POST `/api/logout` | Current browser session; `{}` | null; clear cookie and revoke this session |
 | GET `/api/me` | Current browser session | `{id,username,role,server_url}` |
@@ -56,7 +56,7 @@ Browser APIs use UTF-8 JSON with `Content-Type: application/json`; reject unsupp
 | POST `/api/admin/accounts/{id}/reset-data` | Current administrator browser session and exact Origin; `{}` | Fresh target account summary in the list shape, with measured empty SQLite storage and zero live media, or null storage if measurement is unavailable; ready members and administrators, including self/sole administrator |
 | POST `/api/admin/accounts/{id}/disable` | Current administrator browser session; `{}` | null; retain all data; sole administrator protected |
 | POST `/api/admin/accounts/{opaque_id}/delete` | Current administrator browser session and exact Origin; `{}` | null after purging the member; administrator targets are 403 permission_denied; absent targets are 404 route_not_found |
-| POST `/api/resets/claim` | Reset capability; `{token,new_password}` | null; revoke old credentials; no automatic session |
+| POST `/api/resets/claim` | Reset capability; `{token}` with exactly one of `new_password` or `passkey` (W13.3) | null; replace every sign-in method and revoke old credentials; no automatic session |
 
 Deletion accepts enabled or disabled ready members and provisioning members. Under the target's per-account publication barrier, revalidate the original administrator's current session, generation, role and enabled/ready state before commit. Persist a narrowly scoped cleanup intent for that opaque account before removing files; remove its identity, credential and relevant capability metadata, collection and media. Interrupted cleanup resumes on restart without restoring access or touching other accounts. Return 200 data null after the local purge completes. Disable remains a separate action retaining data. The Accounts deletion confirmation names the member and states that this permanently deletes server copies. W3 deletion is the explicit remote cleanup exception to W5's preservation of blocked provisioning reservations. A pending exact opaque ID may be retried by a current administrator; a completed absent ID returns 404. Recovery validates the entire pending journal before cleanup and leaves it untouched while restore admission is closed. Deletion covers current server data; already opened transfer snapshots may finish, and client copies or operator backups are outside its scope.
 
@@ -86,7 +86,7 @@ A pending reset or a failed measurement yields null storage. A provisioning row 
 
 The existing Accounts rows show quiet, wrapping Collection / Media / Total values in human-readable SI units (for example 18 MB / 642 MB / 660 MB), including actual zero and accessible labels; unavailable values say Unavailable. Use the Actions disclosure and direct mutation results described above; omit manual account refresh. Keep account viewing/management primary, existing routes/actions, widths and locally hosted IBM Plex Sans type throughout the browser application. Use neutral light grays for surfaces, text, links, navigation states and focus, with restrained pomegranate-red primary actions and a narrow error/destructive distinction. The visible browser product name is Meguri in signed-in and auth lockups, the HTML title/noscript, setup and sign-in copy, loading and errors; preserve server/package/registry names and operational identifiers. Reuse the existing transparent local 64px pomegranate PNG beside visible Meguri text in the sidebar heading and centered auth brand, with empty alt and fixed modest dimensions; retain favicon links, asset bytes and policy. On signed-in pages the brand is a normal link labeled Meguri to /collection, using the existing intercept helper while preserving modifier clicks and keyboard focus. It inherits the brand color, has no resting underline and retains visible focus. Keep the static auth lockup while signing in, setup, invitation or reset. The quiet account footer is one row with an original neutral identity glyph, fully wrapping username with complete DOM/accessibility text and native title, and one trailing sign-out icon button of at least 44×44 CSS pixels with keyboard focus, native title, accurate Sign out / Signing out… accessible name and normal pending disabled behavior. Remove only the Member/Administrator subtitle from signed-in account chrome on both layouts; preserve roles on administrator account records and wherever authorization needs them. Preserve the signed-in account group and logout callback. Each existing sidebar link retains its original decorative line icon and accessible name. No charts, icon library or dependency is added; the approved Actions disclosure and Reset data action above are required.
 
-Use a compact two-row masthead on narrow screens, with the brand and right-aligned identity and sign-out on the white first row. Signed-in navigation on both layouts and for both roles is ordered Collection, Browse, Connection, Password, then Accounts for administrators only; Collection is the signed-in home for successful credential sign-in (preserving the Signed in. notice), authenticated root visits and generic return-to-account actions. Connection remains an explicit tab and route; setup, unauthenticated routes and capability handling stay unchanged. The second row has equal-width text-only links in that order. Retain decorative icons and the existing desktop sidebar presentation at larger widths. Mobile links have targets at least 44 CSS pixels high and a restrained dark active underline. Use .75rem header gutters and .8125rem tab text at 320–360px, retaining .875rem text at 390px, and allow admin navigation to wrap onto another line at 320px when five labels need more room. Allow labels to wrap at 200% text zoom without clipping or horizontal scroll. Long mobile usernames use one line with an ellipsis, preserving the complete username as DOM/accessibility text, a native title and the full copyable Username field on Connection; desktop usernames continue to wrap. After Skip to content, the brand leads keyboard order on both layouts. The displayed account presentation precedes navigation in mobile keyboard order; the desktop account footer follows it.
+Use a compact two-row masthead on narrow screens, with the brand and right-aligned identity and sign-out on the white first row. Signed-in navigation on both layouts and for both roles is ordered Collection, Browse, Connection, Security (named Password before W13), then Accounts for administrators only; Collection is the signed-in home for successful credential sign-in (preserving the Signed in. notice), authenticated root visits and generic return-to-account actions. Connection remains an explicit tab and route; setup, unauthenticated routes and capability handling stay unchanged. The second row has equal-width text-only links in that order. Retain decorative icons and the existing desktop sidebar presentation at larger widths. Mobile links have targets at least 44 CSS pixels high and a restrained dark active underline. Use .75rem header gutters and .8125rem tab text at 320–360px, retaining .875rem text at 390px, and allow admin navigation to wrap onto another line at 320px when five labels need more room. Allow labels to wrap at 200% text zoom without clipping or horizontal scroll. Long mobile usernames use one line with an ellipsis, preserving the complete username as DOM/accessibility text, a native title and the full copyable Username field on Connection; desktop usernames continue to wrap. After Skip to content, the brand leads keyboard order on both layouts. The displayed account presentation precedes navigation in mobile keyboard order; the desktop account footer follows it.
 
 Every signed-in account has a protected /collection page headed Collection and one Storage on server card. Show aligned accessible Collection database, Media and Total labels with actual readable byte values using the Accounts formatter. Null storage says Storage unavailable; loading, errors, session loss and navigation cancellation follow existing request behavior. Add no estimates, charts, filler or unnecessary buttons. Filled shared status/success outcomes have a quiet bordered banner with symmetric horizontal padding; errors have an accessible light error tint. Preserve wording, live announcements, focus and field links, capability handling and selected-text copy fallback, with no automatic disappearance or retries. Review rendered screens for layout changes and verify the resulting browser behavior before committing.
 
@@ -141,7 +141,7 @@ Local operator recovery runs while service is stopped under the stable data-root
 
 ## W9. Connection instructions and evidence
 
-The Connection page for members and administrators shows the configured native server URL, username, and use of the same account password for browser and native login. Omit the password-replacement notice from Connection. Antoine's 2026-11-19 product decision supersedes the on-page client-guidance requirement: remove the entire Client guidance card, including version-specific pending-verification blocks and its general migration paragraph. Follow W3’s Meguri brand link, Collection-first navigation and account chrome without a role subtitle on both layouts. Use Collection as the signed-in home under W3, keeping Connection as an explicit tab and route and preserving username/full-text access and sign-out order. The desktop footer remains anchored with about .5rem bottom inset and a full 44×44 CSS pixel sign-out target. On narrow screens, follow W3: a compact two-row white header with brand and right-aligned account/sign-out above equal-width text-only links, hidden decorative navigation icons and a dark active rule. Preserve visible focus and at least 44×44 CSS pixel targets, complete normal-size tab labels at 320px and wrapping at 200% text zoom. Apply W3’s mobile username ellipsis and full-text access rule; keep desktop navigation and username wrapping unchanged.
+The Connection page for members and administrators shows the configured native server URL, username, and how to sign in a native client: the account password when the account has one, or an app sign-in code (W13.6). Omit the password-replacement notice from Connection. Antoine's 2026-11-19 product decision supersedes the on-page client-guidance requirement: remove the entire Client guidance card, including version-specific pending-verification blocks and its general migration paragraph. Follow W3’s Meguri brand link, Collection-first navigation and account chrome without a role subtitle on both layouts. Use Collection as the signed-in home under W3, keeping Connection as an explicit tab and route and preserving username/full-text access and sign-out order. The desktop footer remains anchored with about .5rem bottom inset and a full 44×44 CSS pixel sign-out target. On narrow screens, follow W3: a compact two-row white header with brand and right-aligned account/sign-out above equal-width text-only links, hidden decorative navigation icons and a dark active rule. Preserve visible focus and at least 44×44 CSS pixel targets, complete normal-size tab labels at 320px and wrapping at 200% text zoom. Apply W3’s mobile username ellipsis and full-text access rule; keep desktop navigation and username wrapping unchanged.
 
 Exact client menu labels, endpoint fields, first transfer/migration and restore actions for Desktop 26.09.4 and AnkiMobile 26.10 still require C4/C8/C10 evidence. Until verified, withhold release acceptance; do not fabricate client steps from memory. Removing on-page guidance does not waive migration safety: initial/full transfer uses the client's explicit confirmation, media may complete after collection transfer, and backups are retained before replacing data. Do not instruct copying a live SQLite file between clients. An account with no cards can still contain valuable metadata/media; migration never infers safety to overwrite from card count. The compiled interface verification covers F1/F2/F4/F6, all W3 endpoints, keyboard and accessible error flows, no demo links, the private HTTPS proxy's cookies/Origin behavior, setup races, invitation conflicts and each revocation publication phase. `sync/server-lifecycle#L5,L6` owns F5's additional stopped-service/client recovery evidence.
 
@@ -228,3 +228,86 @@ Browse opens the member’s published collection using the browser session and t
 An empty query lists all cards within the chosen deck scope. A literal, case-insensitive query matches the text inside any note field. A named field limits matching to that field, and a deck filter limits the cards. A missing field has no match. A result shows the matched field name and an excerpt with the query text marked. Keep collection text inert in the account page. Paging must eventually deliver all matches in an unchanged collection even for sparse filters.
 
 Adding a note selects a normal deck and note type, supplies fields and optional tags, and generates cards through the ordinary collection rules. Editing changes the shared fields or tags and preserves the active search. On a stale edit, explain the conflict and retain the proposed values. Deletion confirms the note and exact affected card count before removing the note and all siblings. A changed note or sibling set invalidates the confirmation. Successful writes propagate through normal incremental sync. A browser session can only read and change its own collection and must still be valid when a mutation commits.
+
+## W13. Passkeys
+
+Antoine asked on 2026-12-24 that a passkey can be used instead of a password; the rules below are Claude's design for it. An account has a password, one or more passkeys, or both. This section extends W2, W3, W5 to W8 and W10; where it is silent they apply unchanged. Both the native server and the Worker implement it. It follows the W3C Web Authentication Level 3 verification procedures.
+
+### W13.1 Ceremony and verification
+
+The relying party ID is the host of the configured public origin, and its name is Meguri. Passkeys are available when that host is a DNS name. When it is an IP address, `/api/status` reports `passkeys:false`, the interface shows no passkey control, and every passkey endpoint returns `route_not_found`.
+
+Registration requests a discoverable credential, required user verification, ES256 (-7) only, and `none` attestation. Attestation is not evaluated. The user handle is the 32-byte value whose unpadded base64url form is the account ID. The user name is the canonical username. Sign-in requests required user verification with an empty allow list, so no response reveals whether a username exists.
+
+A challenge authenticates itself: a random nonce, the issue time and an HMAC-SHA256 over both and a context, under a server secret. The context binds the purpose and, where one exists, the capability digest, username, account ID, credential generation and browser session. It is valid for ten minutes and for one accepted ceremony. Issuing a challenge stores nothing. A server that loses its secret at restart only invalidates open ceremonies.
+
+Accept a response only when all of the following hold:
+
+- The client data is JSON of the expected type, with an authentic, unexpired and unused challenge for this exact context, the exact configured origin, and no `crossOrigin:true`.
+- The authenticator data carries the SHA-256 of the relying party ID, user present and user verified. Backup state never appears without backup eligibility.
+- A registration contains attested credential data with a credential ID of 16 to 1,023 bytes and a canonical ES256 COSE key whose point is on the curve. Trailing bytes are accepted only as flagged extension data.
+- An assertion names a stored credential, its user handle is that credential's account, its ES256 signature verifies, and its backup eligibility matches registration.
+- When either the stored or the received signature counter is nonzero, the received one is greater.
+
+Any failure of an assertion is the same `authentication_failed` (401), whatever the cause. A refused registration is `passkey_invalid` (422).
+
+### W13.2 Stored values
+
+A passkey stores an opaque ID, its account, credential ID, public key, signature counter, backup eligibility, transports, a name of 1 to 64 characters without control characters, the creation time and the last use. Credential IDs are unique on the server. An account has at most 20 passkeys.
+
+An account without a password is explicitly marked so. Its stored hash is of an unknown random secret, never of anything a person holds, and every password check refuses a marked account after spending the ordinary hashing work. Each browser session records when its holder last proved a sign-in method and, for a passkey, which one. Deleting an account removes all of these. Reset data keeps them.
+
+### W13.3 Endpoints
+
+`registration` is `{name,client_data,authenticator_data,transports}`; `assertion` is `{id,client_data,authenticator_data,signature,user_handle}`. Binary members and `challenge` are unpadded base64url. `transports` is a list of at most 8 strings; unknown ones are dropped. `creation` is `{challenge,rp_id,rp_name,user_id,username,exclude}`, where `exclude` lists `{id,transports}`. Unknown members are rejected as in W3.
+
+| Method/path | Authority and request | Result |
+|---|---|---|
+| POST `/api/passkeys/claim/options` | Setup, invitation or reset capability; `{kind:"setup"\|"invite"\|"reset",token,username?}`, with `username` required except for `reset`, which forbids it | `creation` |
+| POST `/api/passkeys/login/options` | Public; `{}` | `{challenge,rp_id}` |
+| POST `/api/passkeys/login` | Public; `assertion` | `{id,username,role}` and session cookie |
+| GET `/api/me/security` | Current browser session | `{account_id,password:bool,passkeys:[{id,name,created_at,last_used_at,synced}],verified_until}`; passkeys oldest first; `last_used_at` and `verified_until` are null when absent or past |
+| POST `/api/me/verify` | Current browser session; `{password}` | `{verified_until}` |
+| POST `/api/me/verify/passkey/options` | Current browser session; `{}` | `{challenge,rp_id,allow:[{id,transports}]}` |
+| POST `/api/me/verify/passkey` | Current browser session; `assertion` of the same account | `{verified_until}` |
+| POST `/api/me/passkeys/options` | Recently verified session; `{}` | `creation` |
+| POST `/api/me/passkeys` | Recently verified session; `registration` | 201 with the new passkey in the list shape |
+| POST `/api/me/passkeys/{id}/rename` | Current browser session; `{name}` | The passkey in the list shape |
+| POST `/api/me/passkeys/{id}/remove` | Recently verified session; `{}` | null |
+| POST `/api/me/password/set` | Recently verified session of an account without a password; `{new_password}` | null |
+| POST `/api/me/password/remove` | Recently verified session of an account with a password and a passkey; `{}` | null; revoke all own credentials and clear cookie |
+| POST `/api/me/app-code` | Recently verified session; `{}` | 201 `{code,expires_at}` |
+
+The `passkey` member of a claim is a `registration`. For setup and invitation it also carries `account_id`, the `user_id` that the options returned; the challenge authenticates it, and it becomes the account ID.
+
+New errors are `verification_required` (403), `passkey_invalid` (422), `passkey_exists`, `passkey_limit`, `last_sign_in_method` and `password_exists` (409). Unknown and foreign passkey IDs are both `route_not_found`.
+
+### W13.4 Recent verification
+
+A session is recently verified for ten minutes after its holder signs in, or proves the password or a passkey of the same account again. Loading pages and renewing the session never extend it. A session from before this section is not recently verified. Adding or removing a sign-in method and creating an app sign-in code need it, so an unattended or stolen browser session cannot turn itself into lasting access. The original session, credential generation and recency are rechecked in the committing transaction.
+
+### W13.5 Lifecycle
+
+Claiming with a passkey follows W5's reservation table. The registration is verified, and its passkey stored, in the reserving transaction. A retry that repeats the same registration for the same capability and username resumes the reservation, even after the challenge has expired. A different registration, or a password, is `claim_in_progress`. Claims issue no session.
+
+Adding a passkey or a first password revokes nothing. Changing or removing a password revokes every session, hostkey, MCP grant and capability as in W2, and keeps the passkeys. Removing a passkey revokes the sessions that were signed in or last verified with it, except the one asking; native clients and MCP connections stay. The only passkey of an account without a password cannot be removed.
+
+A claimed reset link and local operator recovery replace every sign-in method: they remove all existing passkeys, and leave only the new password or the new passkey. A disabled account cannot sign in with a passkey, and a reset still does not enable it.
+
+### W13.6 App sign-in codes
+
+Native and Anki-compatible clients ask for a username and a password. An app sign-in code lets them connect without one. It has 100 random bits, shown as four groups of five characters from the Crockford base32 alphabet. The client accepts it in the password field, ignoring case, spaces and hyphens. It works once, for its own account, for ten minutes. A new code, a password change, a reset or disabling the account ends the previous one. Only its hash is stored.
+
+`hostKey` checks the password first. Otherwise a live code is consumed in the transaction that issues the hostkey. Every outcome does the same hashing work, spends the same budgets and has the same failure answer. A code never signs in a browser.
+
+### W13.7 Attempt budgets
+
+A passkey sign-in spends the client budget of W7 once, before any verification. Claim options spend the capability budget. Verifying a session, by password or passkey, spends the signed-in account's own budget. Sign-in options spend nothing, because the browser asks for them on every visit to the sign-in form.
+
+### W13.8 Interface
+
+The sign-in card, also on MCP consent, offers `Sign in with a passkey` beside the username and password form. Where the browser supports it, passkeys also appear in the username field's autofill. Setup, invitation and reset let the person choose a passkey or a password, with the passkey first when the browser can create one. Closing the browser's passkey dialog is not an error.
+
+The Security page shows whether the account has a password and lists its passkeys with their name, whether they are synced, when they were added and last used. It offers adding, renaming and removing passkeys, and setting, changing or removing the password. It explains a choice that is unavailable instead of failing on it. When an action needs recent verification, ask for the password or a passkey in place and then continue the action.
+
+Connection offers an app sign-in code with its expiry, as the way in for accounts without a password and as an alternative for the others. Name a new passkey after its provider when the browser reports one, and let the person change the name. All of this keeps W1's accessibility rules and the existing visual system, and adds no dependency.
