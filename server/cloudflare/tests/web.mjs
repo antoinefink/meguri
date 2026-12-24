@@ -130,6 +130,7 @@ export async function testWeb(fetchOrigin, secret) {
   const member = (await ok("/api/invitations/claim", { method: "POST",
     body: { token: inviteToken, username: "member", password: memberPassword } }, 201)).data;
   assert.equal(member.role, "member");
+  assert.equal(member.study, false);
   assert.notEqual(member.id, owner.id);
   await fail("/api/invitations/claim", { method: "POST",
     body: { token: inviteToken, username: "another", password: memberPassword } }, 403, "capability_invalid");
@@ -142,7 +143,8 @@ export async function testWeb(fetchOrigin, secret) {
   for (const account of list) {
     assert.equal(account.enabled, true);
     assert.equal(account.provisioning_state, "ready");
-    for (const key of Object.keys(account)) assert.ok(["id", "username", "role", "enabled", "provisioning_state", "storage"].includes(key));
+    assert.equal(account.study, false);
+    for (const key of Object.keys(account)) assert.ok(["id", "username", "role", "enabled", "provisioning_state", "storage", "study"].includes(key));
   }
 
   await fail("/api/password", { method: "POST", session: memberCookie,
@@ -172,6 +174,7 @@ export async function testWeb(fetchOrigin, secret) {
   assert.equal(disabledReset.id, member.id);
   assert.equal(disabledReset.enabled, false);
   assert.equal(disabledReset.role, "member");
+  assert.equal(disabledReset.study, false);
   assert.equal(disabledReset.username, disabledBefore.username);
   assert.equal(disabledReset.provisioning_state, "ready");
   assert.ok(disabledReset.storage.collection_bytes > 0);
