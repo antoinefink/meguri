@@ -12,7 +12,10 @@ mod diagnostics;
 mod native_harness;
 mod oauth;
 mod operator;
+#[path = "../../src/passkey.rs"]
+mod passkey;
 mod service;
+mod signature;
 mod web;
 #[cfg(not(target_arch = "wasm32"))]
 use native_harness::{crypto, error, storage};

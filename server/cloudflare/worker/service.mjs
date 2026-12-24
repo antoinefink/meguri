@@ -226,7 +226,7 @@ function limit(path) {
 }
 function allowed(path) {
   if (path==='/api/admin/backup-storage') return ['GET','POST'];
-  if (['/api/status','/api/me','/api/admin/accounts','/api/me/backups','/api/me/storage','/api/me/mcp-grants','/api/mcp/collection-download','/oauth/authorize','/.well-known/oauth-authorization-server','/.well-known/oauth-protected-resource/mcp'].includes(path)) return ['GET'];
+  if (['/api/status','/api/me','/api/me/security','/api/admin/accounts','/api/me/backups','/api/me/storage','/api/me/mcp-grants','/api/mcp/collection-download','/oauth/authorize','/.well-known/oauth-authorization-server','/.well-known/oauth-protected-resource/mcp'].includes(path)) return ['GET'];
   return ['POST'];
 }
 function descriptor(request) {
@@ -317,7 +317,7 @@ export function integrate(Base, wasm) {
       if (this.serviceInflight>=12) return failure(429,'rate_limited');
       const upload=path==='/api/mcp/media-upload', download=path==='/api/mcp/collection-download';
       if (upload && this.uploads>=4 || download && this.exports>=2) return failure(429,'rate_limited');
-      const password=['/api/setup','/api/login','/api/password','/api/invitations/claim','/api/resets/claim'].includes(path) && request.method==='POST';
+      const password=['/api/setup','/api/login','/api/password','/api/invitations/claim','/api/resets/claim','/api/me/verify','/api/me/password/set','/api/me/password/remove'].includes(path) && request.method==='POST';
       this.serviceInflight++; if (upload) this.uploads++;
       let stage,reserved=false,anonymous=false;
       const bodyMs=path==='/api/mcp/media-upload'?Infinity:10000;

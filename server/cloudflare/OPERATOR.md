@@ -47,7 +47,8 @@ Same-object recovery points are not independent disaster recovery.
    `replayed=false`. Closure requires consumed bootstrap and a ready existing
    administrator (a disabled administrator can be explicitly reenabled during
    recovery). In the same transaction, close globally deletes browser sessions,
-   hostkeys and OAuth sessions/pending requests/codes/tokens, revokes all grants
+   hostkeys, app sign-in codes, open passkey ceremonies and OAuth
+   sessions/pending requests/codes/tokens, revokes all grants
    and invite/reset capabilities, clears the setup digest and retires transfers.
    No other restored account's pre-backup authority can survive reopen.
    Save that digest as the closure ID. Remove the temporary
@@ -62,6 +63,8 @@ Same-object recovery points are not independent disaster recovery.
    Password recovery increments generation and revokes browser sessions, native
    hostkeys, issued/targeted invitation/reset capabilities and OAuth grants,
    pending authorizations, codes, sessions and transfers in one transaction.
+   It also removes all of that account's passkeys and any app sign-in code.
+   Other accounts keep their passkeys, so review those accounts too.
    Collection/media files, pointers, revision, data epoch and cursors are not
    rewritten. Recovery issues no session, token or setup capability.
 5. Separately review restored identities, administrator roles, enabled states and

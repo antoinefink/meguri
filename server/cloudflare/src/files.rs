@@ -47,8 +47,17 @@ mod native {
     pub unsafe fn file_copy(_: *const u8, _: usize, _: *const u8, _: usize) -> i32 {
         1
     }
+    #[cfg(not(test))]
     pub unsafe fn entropy(_: *mut u8, _: usize) {
         panic!("host entropy required")
+    }
+    #[cfg(test)]
+    pub unsafe fn entropy(p: *mut u8, n: usize) {
+        use std::io::Read;
+        let out = unsafe { std::slice::from_raw_parts_mut(p, n) };
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(out))
+            .expect("host entropy required")
     }
     pub unsafe fn now_ms() -> i64 {
         0

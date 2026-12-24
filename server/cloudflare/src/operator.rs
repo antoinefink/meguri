@@ -151,12 +151,14 @@ fn closed(c: &Connection, closure: &str) -> Result<()> {
 fn revoke_all(c: &Connection) -> Result<()> {
     c.execute_batch(
         "DELETE FROM web_sessions; DELETE FROM hostkeys;
+        DELETE FROM web_session_proofs; DELETE FROM web_app_codes;
         UPDATE web_capabilities SET state='revoked';
         UPDATE web_installation SET setup_digest=NULL WHERE id=1;
         DELETE FROM cf_oauth_sessions; DELETE FROM cf_oauth_pending;
         DELETE FROM cf_oauth_codes; DELETE FROM cf_oauth_tokens;
         UPDATE cf_oauth_grants SET revoked=1;",
     )?;
+    web::rotate_challenges(c)?;
     oauth::discard_transfers(c)?;
     Ok(())
 }
@@ -502,6 +504,15 @@ mod tests {
             c.execute("INSERT INTO hostkeys VALUES(?1,?1,1,9999)", [id])
                 .unwrap();
             c.execute(
+                "INSERT INTO web_session_proofs VALUES(?1,1,NULL,NULL)",
+                [id],
+            )
+            .unwrap();
+            c.execute("INSERT INTO web_app_codes VALUES(?1,?1,1,9999)", [id])
+                .unwrap();
+            c.execute("INSERT INTO web_used_challenges VALUES(?1,9999,NULL)", [id])
+                .unwrap();
+            c.execute(
                 "INSERT INTO web_capabilities VALUES(?1,'invite',?1,1,NULL,NULL,9999,'available')",
                 [id],
             )
@@ -536,10 +547,21 @@ mod tests {
             [],
         )
         .unwrap();
+        let challenge_key = || {
+            c.query_row("SELECT key FROM web_challenge_key", [], |r| {
+                r.get::<_, Vec<u8>>(0)
+            })
+            .unwrap()
+        };
+        let before = challenge_key();
         close_installation(&c, "close").unwrap();
+        assert_ne!(challenge_key(), before);
         for table in [
             "web_sessions",
             "hostkeys",
+            "web_session_proofs",
+            "web_app_codes",
+            "web_used_challenges",
             "cf_oauth_sessions",
             "cf_oauth_pending",
             "cf_oauth_codes",

@@ -29,9 +29,12 @@ have separate ten-attempt budgets. The client, username, signed-in account and
 capability pools each hold at most 10,000 distinct entries; expired entries are pruned and
 new entries are refused when their pool is full. Native hostKey spends its
 client/installation budget before body reading, then its username budget before
-hashing, without charging the client twice. Signed-in password changes spend
-only ten attempts per account in five minutes. An unauthenticated password
-change spends the client/installation budget.
+hashing, without charging the client twice. Signed-in password changes, both
+ways to verify a session, and setting or removing the password share ten
+attempts per account in five minutes. Without a live session those routes spend
+the client/installation budget. A passkey sign-in spends the client and
+installation budgets, passkey claim options spend the budgets of a claim, and
+sign-in options spend nothing.
 
 OAuth authorize-begin and token exchange allow 60 and 120 attempts per client
 per minute respectively, each with a 600-per-minute installation ceiling.
@@ -50,8 +53,11 @@ is open, `GET /api/status` returns the browser envelope shown below. After claim
 `setup_required` is false. Closed admission returns `503 admission_closed`.
 
 ```json
-{"data":{"setup_required":true,"deployment":"cloudflare"}}
+{"data":{"setup_required":true,"deployment":"cloudflare","passkeys":true}}
 ```
+
+`passkeys` is false when the origin's host is an IP address, which browsers
+refuse for passkeys. Every passkey route is then `404 route_not_found`.
 
 `POST /api/setup` claims the first administrator using `SETUP_SECRET`, the
 canonical unpadded base64url encoding of 32 random bytes. It returns 201 with
@@ -67,11 +73,30 @@ and JSON content type. Cross-site Fetch Metadata, repeated singleton values,
 invalid framing, forbidden queries and oversized bodies are rejected. Workers
 header normalization prevents retaining original field-line provenance.
 
+Setup, invitation and reset claims accept exactly one new method: a password or
+a `passkey` registered with `POST /api/passkeys/claim/options`. An account that
+has no password keeps the hash of a secret that no password check accepts. A
+reset or operator recovery removes every earlier passkey.
+
+`POST /api/passkeys/login/options` and `/api/passkeys/login` sign in without a
+username. `GET /api/me/security` lists the account's sign-in methods and how
+long the session counts as recently verified: ten minutes after signing in,
+`POST /api/me/verify` or `/api/me/verify/passkey`. A refused proof on those two
+routes is `403 proof_rejected`; `401 authentication_failed` there means that the
+session has ended. Recent verification is required for `/api/me/passkeys` and
+`/api/me/passkeys/options`, `/api/me/passkeys/<id>/remove`,
+`/api/me/password/set`, `/api/me/password/remove`, `/api/me/sign-out-everywhere`
+and `/api/me/app-code`, but not for `/api/me/passkeys/<id>/rename`. Sessions
+from before schema version 4 count as not recently verified. An app sign-in code
+works once within ten minutes as the native hostKey
+password, and nowhere else.
+
 Native v11 collection and media routes use `/sync/*` and `/msync/*`, including
 zstd bodies and exact `anki-original-size` framing. Native hostkeys, browser
 cookies, OAuth tokens and transfer tickets have separate transports over the
 same account authority. Native errors are plain codes. Browser errors use
-`{"error":{"code":"..."}}` and HTTP status mapping. No public path dispatches
+`{"error":{"code":"..."}}`, with `field` for a refused form member, and HTTP
+status mapping. No public path dispatches
 host ABI commands or operator recovery.
 
 Only exact browser navigation routes receive the built SPA entry asset. Hashed
@@ -130,11 +155,17 @@ remote data. No external storage service is provisioned.
 
 ## Persistence and internal interface
 
-Metadata schema version 3 installs authority, browser, data, OAuth and operator
-state atomically on empty storage. Version 2 upgrades atomically to version 3
-through `oauth::upgrade_management`, adding management approval storage without
-expanding existing grants. Version 1, partial and unknown schemas are refused.
+Metadata schema version 4 installs authority, browser, data, OAuth and operator
+state atomically on empty storage. Version 2 first gains management approval
+storage through `oauth::upgrade_management`, without expanding existing grants.
+Versions 2 and 3 then gain passkeys, session proofs, app sign-in codes and the
+challenge secret through `web::upgrade_passkeys`, in the same transaction.
+Existing rows are unchanged. Older Workers refuse version 4. Version 1, partial and unknown schemas are refused.
 Refusal must never trigger automatic setup repair or data reset.
+
+Passkey challenges are authenticated by a stored random secret, because the
+runtime can be evicted between a ceremony's two requests. Accepted challenges
+are remembered until they expire, at most 10,000 at a time.
 
 The host byte ABI carries length-prefixed UTF-8 control fields bounded at
 16 KiB and raw file bodies. Protocol bodies never pass through JavaScript JSON.

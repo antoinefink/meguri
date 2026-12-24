@@ -9,18 +9,26 @@ mod cleanup;
 #[cfg(test)]
 mod cleanup_regressions;
 #[cfg(test)]
+mod passkey_tests;
+mod passkeys;
+#[cfg(test)]
 mod tests;
 mod wire;
 
-use crate::{Error, Result, authority, credential, files, invalid};
+use crate::{Error, Result, authority, credential, files, invalid, passkey::Registration};
 pub(crate) use accounts::{empty_collection, summary};
 pub(crate) use auth::{
     BrowserAuthority, MALFORMED_NAME, administrator, attempt_identity, attempts, attempts_for,
-    authenticate, authorize, identity_key, mirror, recheck, recheck_data, revoke,
+    authenticate, authorize, identity_key, mirror, recheck, recheck_data, revoke, spends_account,
 };
 pub(crate) use cleanup::{
     acknowledge_retirement, deletion_pending, deletions_pending, finish_deletions,
     pending_retirements, reconcile_files, register_file, retirement_batch,
+};
+use passkeys::{ClaimedPasskey, Hashed};
+pub(crate) use passkeys::{
+    account_route, consume_app_code, install as upgrade_passkeys, live_app_code, passwordless,
+    rotate_challenges,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
@@ -36,7 +44,7 @@ const YEAR: i64 = 365 * DAY;
 /// repair an unknown/partially initialized schema on ordinary opens.
 pub(crate) fn install(db: &Connection) -> Result<()> {
     db.execute_batch(include_str!("schema.sql"))?;
-    Ok(())
+    upgrade_passkeys(db)
 }
 
 /// Private host configuration, also called on setup-secret rotation before
@@ -71,8 +79,10 @@ enum Operation {
         site: String,
         kind: &'static str,
         capability: [u8; 32],
+        id: String,
         username: String,
         password: String,
+        passkey: Option<ClaimedPasskey>,
     },
     Login {
         original: Snapshot,
@@ -85,6 +95,11 @@ enum Operation {
     Reset {
         capability: [u8; 32],
         password: String,
+        passkey: Option<ClaimedPasskey>,
+    },
+    Account {
+        actor: BrowserAuthority,
+        work: Hashed,
     },
     Recovery {
         original: Snapshot,
@@ -105,7 +120,8 @@ struct Snapshot {
 struct Claim {
     token: String,
     username: String,
-    password: String,
+    password: Option<String>,
+    passkey: Option<Registration>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -123,7 +139,20 @@ struct Password {
 #[serde(deny_unknown_fields)]
 struct Reset {
     token: String,
-    new_password: String,
+    new_password: Option<String>,
+    passkey: Option<Registration>,
+}
+/// A claim chooses exactly one method.
+enum Method {
+    Password(String),
+    Passkey(Registration),
+}
+fn method(password: Option<String>, passkey: Option<Registration>) -> Result<Method> {
+    match (password, passkey) {
+        (Some(password), None) => Ok(Method::Password(password)),
+        (None, Some(passkey)) => Ok(Method::Passkey(passkey)),
+        _ => Err(invalid()),
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -196,12 +225,37 @@ fn snapshot(db: &Connection, id: &str) -> Result<Snapshot> {
 }
 fn unchanged(db: &Connection, original: &Snapshot, usable: bool) -> Result<()> {
     let valid:bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?1 AND generation=?2 AND epoch=?3 AND password=?4 AND (?5=0 OR (enabled=1 AND current<>'')))",
+        "SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?1 AND generation=?2 AND epoch=?3 AND password=?4 AND (?5=0 OR (enabled=1 AND current<>'' AND NOT EXISTS(SELECT 1 FROM web_passwordless WHERE account=id))))",
         params![original.id,original.generation,original.epoch,original.password,usable], |r|r.get(0))?;
     if !valid {
         return Err(Error::new("authentication_failed"));
     }
     Ok(())
+}
+/// Checks a setup, invitation or reset link. A reset names its account.
+fn open_capability(
+    db: &Connection,
+    kind: &str,
+    token: &str,
+    setup: &str,
+    now: i64,
+) -> Result<([u8; 32], Option<String>)> {
+    let digest = credential::bearer(token).map_err(|_| Error::new("capability_invalid"))?;
+    if kind != "setup" {
+        let capability = accounts::capability(db, &digest, kind, now)?;
+        return Ok((digest, capability.target));
+    }
+    let claimed: bool = db.query_row("SELECT claimed FROM installation WHERE id=1", [], |r| {
+        r.get(0)
+    })?;
+    if claimed {
+        return Err(Error::new("capability_invalid"));
+    }
+    let configured = credential::bearer(setup).map_err(|_| Error::new("admission_closed"))?;
+    if !credential::same_digest(&digest, &configured) {
+        return Err(Error::new("capability_invalid"));
+    }
+    Ok((digest, None))
 }
 fn password_hash(password: &str) -> Result<String> {
     credential::hash_with_salt(password, &files::random::<16>())
@@ -229,7 +283,7 @@ pub(crate) fn admission(db: &Connection, req: &Request, body: &[u8], now: i64) -
     authority::serving(db)?;
     let now = authority::clock(db, now)?;
     if let Some(key) = auth::attempt_key(db, req, body, now)? {
-        if req.path == "/api/password" && !key.is_empty() {
+        if spends_account(&req.path) && !key.is_empty() {
             attempt_identity(db, &key, now)?;
         } else {
             attempts_for(
@@ -264,13 +318,14 @@ fn dispatch(db: &Connection, req: &Request, body: &[u8], setup: &str, now: i64) 
                 r.get(0)
             })?;
         return done(
-            json!({"setup_required":!claimed,"deployment":"cloudflare"}),
+            json!({"setup_required":!claimed,"deployment":"cloudflare","passkeys":passkeys::available(req)}),
             false,
         );
     }
     if req.method == "GET" {
         return match req.path.as_str() {
             "/api/me" => Ok(Step::Done(auth::me(db, req, now)?)),
+            "/api/me/security" => passkeys::get(db, req, now),
             "/api/admin/accounts" => {
                 let a = authenticate(db, req, now)?;
                 administrator(db, &a, now)?;
@@ -282,6 +337,12 @@ fn dispatch(db: &Connection, req: &Request, body: &[u8], setup: &str, now: i64) 
     if req.method != "POST" {
         return Err(Error::new("route_not_found"));
     }
+    if let Some(step) = passkeys::public(db, req, body, setup, now)? {
+        return Ok(step);
+    }
+    if account_route(&req.path) {
+        return passkeys::account(db, req, body, now);
+    }
     match req.path.as_str() {
         "/api/setup" | "/api/invitations/claim" => {
             let request: Claim = parse(body)?;
@@ -290,44 +351,48 @@ fn dispatch(db: &Connection, req: &Request, body: &[u8], setup: &str, now: i64) 
             } else {
                 "invite"
             };
-            let capability =
-                credential::bearer(&request.token).map_err(|_| Error::new("capability_invalid"))?;
-            if kind == "setup" {
-                let claimed: bool =
-                    db.query_row("SELECT claimed FROM installation WHERE id=1", [], |r| {
-                        r.get(0)
-                    })?;
-                if claimed {
-                    return Err(Error::new("capability_invalid"));
-                }
-                let configured =
-                    credential::bearer(setup).map_err(|_| Error::new("admission_closed"))?;
-                if !credential::same_digest(&capability, &configured) {
-                    return Err(Error::new("capability_invalid"));
-                }
-            } else {
-                accounts::capability(db, &capability, "invite", now)?;
-            }
+            let method = method(request.password, request.passkey)?;
+            let (capability, _) = open_capability(db, kind, &request.token, setup, now)?;
             let username = match credential::username(&request.username) {
                 Ok(v) => v,
                 Err(_) => return Ok(Step::Done(Response::field("username"))),
             };
-            if credential::new_password(&request.password).is_err() {
-                return Ok(Step::Done(Response::field("password")));
+            if let Method::Password(password) = &method {
+                if credential::new_password(password).is_err() {
+                    return Ok(Step::Done(Response::field("password")));
+                }
             }
             accounts::available_name(db, &username)?;
+            let (id, secret, passkey) = match method {
+                Method::Password(password) => (files::token(), password, None),
+                Method::Passkey(registration) => {
+                    let id = registration.account_id.clone().ok_or_else(invalid)?;
+                    let passkey = ClaimedPasskey::check(
+                        db,
+                        req,
+                        &registration,
+                        kind,
+                        &capability,
+                        (&id, &username),
+                        now,
+                    )?;
+                    (id, passkey.secret(&request.token), Some(passkey))
+                }
+            };
             if kind == "setup" {
                 configure_setup(db, setup)?;
             }
-            let password = password_hash(&request.password)?;
+            let password = password_hash(&secret)?;
             Ok(pending(
                 now,
                 Operation::Claim {
                     site: req.origin.clone(),
                     kind,
                     capability,
+                    id,
                     username,
                     password,
+                    passkey,
                 },
             ))
         }
@@ -350,7 +415,9 @@ fn dispatch(db: &Connection, req: &Request, body: &[u8], setup: &str, now: i64) 
             let verified =
                 request.password.len() <= 1024 && credential::verify(&request.password, hash);
             let operation = match original {
-                Some(original) if verified => Operation::Login { original },
+                Some(original) if verified && !passwordless(db, &original.id)? => {
+                    Operation::Login { original }
+                }
                 _ => Operation::Rejected,
             };
             Ok(pending(now, operation))
@@ -368,6 +435,7 @@ fn dispatch(db: &Connection, req: &Request, body: &[u8], setup: &str, now: i64) 
             let original = snapshot(db, &actor.id)?;
             if request.current_password.len() > 1024
                 || !credential::verify(&request.current_password, &original.password)
+                || passwordless(db, &actor.id)?
             {
                 return Ok(pending(now, Operation::Rejected));
             }
@@ -383,18 +451,40 @@ fn dispatch(db: &Connection, req: &Request, body: &[u8], setup: &str, now: i64) 
         }
         "/api/resets/claim" => {
             let request: Reset = parse(body)?;
-            let capability =
-                credential::bearer(&request.token).map_err(|_| Error::new("capability_invalid"))?;
-            accounts::capability(db, &capability, "reset", now)?;
-            if credential::new_password(&request.new_password).is_err() {
-                return Ok(Step::Done(Response::field("new_password")));
-            }
-            let password = password_hash(&request.new_password)?;
+            let method = method(request.new_password, request.passkey)?;
+            let (capability, target) = open_capability(db, "reset", &request.token, setup, now)?;
+            let (secret, passkey) = match method {
+                Method::Password(password) => {
+                    if credential::new_password(&password).is_err() {
+                        return Ok(Step::Done(Response::field("new_password")));
+                    }
+                    (password, None)
+                }
+                Method::Passkey(registration) => {
+                    if registration.account_id.is_some() {
+                        return Err(invalid());
+                    }
+                    let id = target.ok_or(Error::new("capability_invalid"))?;
+                    let username = passkeys::username(db, &id)?;
+                    let passkey = ClaimedPasskey::check(
+                        db,
+                        req,
+                        &registration,
+                        "reset",
+                        &capability,
+                        (&id, &username),
+                        now,
+                    )?;
+                    (files::token(), Some(passkey))
+                }
+            };
+            let password = password_hash(&secret)?;
             Ok(pending(
                 now,
                 Operation::Reset {
                     capability,
                     password,
+                    passkey,
                 },
             ))
         }
@@ -457,14 +547,16 @@ pub(crate) fn finish(db: &Connection, proof: Proof, now: i64) -> Result<Response
             Operation::Rejected => Err(Error::new("authentication_failed")),
             Operation::Login { original } => {
                 unchanged(db, &original, true)?;
-                auth::session(db, &original.id, original.generation, now)
+                auth::session(db, &original.id, original.generation, None, now)
             }
             Operation::Claim {
                 site,
                 kind,
                 capability,
+                id,
                 username,
                 password,
+                passkey,
             } => {
                 if kind == "setup" {
                     let (claimed,configured):(bool,Option<Vec<u8>>) = db.query_row(
@@ -487,7 +579,10 @@ pub(crate) fn finish(db: &Connection, proof: Proof, now: i64) -> Result<Response
                     return Err(Error::new("origin_rejected"));
                 }
                 accounts::available_name(db, &username)?;
-                let id = accounts::create(db, &username, &password, kind == "setup", now)?;
+                accounts::create(db, &id, &username, &password, kind == "setup", now)?;
+                if let Some(passkey) = passkey {
+                    passkey.adopt(db, &id, now)?;
+                }
                 if kind == "setup" {
                     db.execute("UPDATE installation SET claimed=1 WHERE id=1", [])?;
                     db.execute(
@@ -510,7 +605,7 @@ pub(crate) fn finish(db: &Connection, proof: Proof, now: i64) -> Result<Response
                 recheck(db, &actor, now)?;
                 // Sign-in survives data-only epoch changes. Credential/hash and
                 // the captured session must still be identical after CPU work.
-                let valid:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?1 AND generation=?2 AND password=?3 AND enabled=1 AND current<>'')",params![original.id,original.generation,original.password],|r|r.get(0))?;
+                let valid:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?1 AND generation=?2 AND password=?3 AND enabled=1 AND current<>'' AND NOT EXISTS(SELECT 1 FROM web_passwordless WHERE account=id))",params![original.id,original.generation,original.password],|r|r.get(0))?;
                 if !valid {
                     return Err(Error::new("stale_authority"));
                 }
@@ -519,9 +614,11 @@ pub(crate) fn finish(db: &Connection, proof: Proof, now: i64) -> Result<Response
                 response.cookie("", 0);
                 Ok(response)
             }
+            Operation::Account { actor, work } => passkeys::finish(db, actor, work, now),
             Operation::Reset {
                 capability,
                 password,
+                passkey,
             } => {
                 let cap = accounts::capability(db, &capability, "reset", now)?;
                 let id = cap.target.ok_or(Error::new("capability_invalid"))?;
@@ -529,6 +626,10 @@ pub(crate) fn finish(db: &Connection, proof: Proof, now: i64) -> Result<Response
                     accounts::another_admin(db, &id)?;
                 }
                 auth::replace_password(db, &id, &password)?;
+                passkeys::clear(db, &id)?;
+                if let Some(passkey) = passkey {
+                    passkey.adopt(db, &id, now)?;
+                }
                 db.execute(
                     "UPDATE web_capabilities SET state='consumed' WHERE digest=?1",
                     [capability.as_slice()],
@@ -550,6 +651,7 @@ pub(crate) fn finish(db: &Connection, proof: Proof, now: i64) -> Result<Response
                     return Err(Error::new("permission_denied"));
                 }
                 auth::replace_password(db, &original.id, &password)?;
+                passkeys::clear(db, &original.id)?;
                 if reenable {
                     db.execute("UPDATE accounts SET enabled=1 WHERE id=?1", [&original.id])?;
                 }

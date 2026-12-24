@@ -4,9 +4,9 @@ use super::*;
 // Synthetic canonical 32-byte bearer values only; no fixture files or host I/O.
 pub(super) const OWNER: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 pub(super) const MEMBER: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
-const SESSION: &str = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI";
-const CAP: &str = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM";
-const SITE: &str = "https://worker.test";
+pub(super) const SESSION: &str = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI";
+pub(super) const CAP: &str = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM";
+pub(super) const SITE: &str = "https://worker.test";
 pub(super) const NOW: i64 = 1_798_000_000_000;
 
 pub(super) fn db() -> Connection {
@@ -61,7 +61,7 @@ pub(super) fn error<T>(result: Result<T>, code: &str) {
         Ok(_) => panic!("expected {code}"),
     }
 }
-fn cap(db: &Connection, kind: &str, target: Option<&str>, expires: i64) -> [u8; 32] {
+pub(super) fn cap(db: &Connection, kind: &str, target: Option<&str>, expires: i64) -> [u8; 32] {
     let digest = credential::bearer(CAP).unwrap();
     db.execute(
         "INSERT INTO web_capabilities VALUES(?1,?2,?3,1,?4,?5,?6,'available')",
@@ -264,6 +264,7 @@ fn expiry_at_finish_and_revoked_issuer_block_reset_without_consuming() {
             operation: Operation::Reset {
                 capability: digest,
                 password: "new-phc".into(),
+                passkey: None,
             },
         };
         if let Some(sql) = mutation {
@@ -313,6 +314,7 @@ fn reset_revokes_hostkeys_sessions_and_issued_capabilities_atomically() {
         operation: Operation::Reset {
             capability: digest,
             password: "new-phc".into(),
+            passkey: None,
         },
     };
     assert_eq!(finish(&db, proof, NOW + 1).unwrap().status, 200);
@@ -561,6 +563,8 @@ fn setup_rotation_invalidates_pending_proof_before_provisioning() {
             capability: credential::bearer(CAP).unwrap(),
             username: "new-owner".into(),
             password: "prepared-phc".into(),
+            passkey: None,
+            id: files::token(),
         },
     };
     configure_setup(&db, SESSION).unwrap();

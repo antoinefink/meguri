@@ -237,7 +237,7 @@ impl Engine {
                 )?;
                 c.execute_batch("SAVEPOINT native_mutation")?;
                 accounted = true;
-                let proof = authority::prepare_login(&c, login)?;
+                let proof = authority::prepare_login(&c, login, now)?;
                 self.pending = Some(Pending {
                     proof,
                     stage: id.into(),

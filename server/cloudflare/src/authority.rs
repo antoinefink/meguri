@@ -6,7 +6,7 @@ use crate::{
     files::{self, File},
 };
 use rusqlite::{Connection, OptionalExtension, config::DbConfig, params};
-pub(crate) const VERSION: i64 = 3;
+pub(crate) const VERSION: i64 = 4;
 #[derive(Clone)]
 pub(crate) struct Authority {
     pub id: String,
@@ -80,15 +80,23 @@ pub(crate) fn open() -> Result<Connection> {
         crate::oauth::install(&db)?;
         crate::operator::install(&db)?;
         db.execute_batch("COMMIT")?;
-    } else if version == 2 {
+    } else if matches!(version, 2 | 3) {
         db.execute_batch("BEGIN IMMEDIATE")?;
-        crate::oauth::upgrade_management(&db)?;
-        db.pragma_update(None, "user_version", VERSION)?;
+        upgrade(&db, version)?;
         db.execute_batch("COMMIT")?;
     } else if version != VERSION {
         return Err(Error::new("storage_version"));
     }
     Ok(db)
+}
+/// Additive only. The caller owns the transaction.
+pub(crate) fn upgrade(db: &Connection, version: i64) -> Result<()> {
+    if version == 2 {
+        crate::oauth::upgrade_management(db)?;
+    }
+    crate::web::upgrade_passkeys(db)?;
+    db.pragma_update(None, "user_version", VERSION)?;
+    Ok(())
 }
 pub(crate) fn persist(db: Connection) -> Result<()> {
     drop(db);
@@ -273,9 +281,15 @@ pub(crate) enum Proof {
         generation: i64,
         epoch: i64,
         hash: String,
+        /// Set when the password itself did not sign in.
+        app_code: Option<[u8; 32]>,
     },
 }
-pub(crate) fn prepare_login(db: &Connection, request: crate::login::Login) -> Result<Proof> {
+pub(crate) fn prepare_login(
+    db: &Connection,
+    request: crate::login::Login,
+    now: i64,
+) -> Result<Proof> {
     let username =
         credential::username(&request.u).map_err(|_| Error::new("authentication_failed"))?;
     if request.p.len() > 1024 {
@@ -293,17 +307,23 @@ pub(crate) fn prepare_login(db: &Connection, request: crate::login::Login) -> Re
         let _ = credential::hash_with_salt(&request.p, &files::random::<16>())?;
         return Err(Error::new("authentication_failed"));
     };
-    if !credential::verify(&request.p, &hash) {
-        return Err(Error::new("authentication_failed"));
-    }
+    let matched = credential::verify(&request.p, &hash);
+    let has_password = !crate::web::passwordless(db, &id)?;
+    let live_code = crate::web::live_app_code(db, &id, generation, &request.p, now)?;
+    let app_code = match live_code {
+        _ if matched && has_password => None,
+        Some(code) => Some(code),
+        None => return Err(Error::new("authentication_failed")),
+    };
     Ok(Proof::Login {
         id,
         generation,
         epoch,
         hash,
+        app_code,
     })
 }
-pub(crate) fn complete(db: &Connection, proof: Proof, _now: i64) -> Result<Vec<u8>> {
+pub(crate) fn complete(db: &Connection, proof: Proof, now: i64) -> Result<Vec<u8>> {
     serving(db)?;
     match proof {
         Proof::Login {
@@ -311,6 +331,7 @@ pub(crate) fn complete(db: &Connection, proof: Proof, _now: i64) -> Result<Vec<u
             generation,
             epoch,
             hash,
+            app_code,
         } => {
             let valid=db.query_row("SELECT 1 FROM accounts WHERE id=?1 AND generation=?2 AND epoch=?3 AND password=?4 AND enabled=1",params![id,generation,epoch,hash],|_|Ok(())).optional()?.is_some();
             if !valid {
@@ -323,6 +344,13 @@ pub(crate) fn complete(db: &Connection, proof: Proof, _now: i64) -> Result<Vec<u
             )?;
             if count >= 64 {
                 return Err(Error::new("rate_limited"));
+            }
+            match app_code {
+                Some(code) => crate::web::consume_app_code(db, &id, generation, &code, now)?,
+                None if crate::web::passwordless(db, &id)? => {
+                    return Err(Error::new("authentication_failed"));
+                }
+                None => (),
             }
             let key = files::token();
             let digest = credential::bearer(&key)?;

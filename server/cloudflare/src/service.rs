@@ -98,7 +98,7 @@ fn browser_oauth(path: &str) -> bool {
     ) || path.starts_with("/api/me/mcp-grants/")
 }
 fn authorize_body(c: &Connection, req: &web::Request, now: i64) -> Result<()> {
-    if req.path == "/api/password" {
+    if web::spends_account(&req.path) {
         match web::authenticate(c, req, now) {
             Ok(_) => (),
             Err(e) if e.code == "authentication_failed" => {
@@ -108,7 +108,11 @@ fn authorize_body(c: &Connection, req: &web::Request, now: i64) -> Result<()> {
             Err(e) => return Err(e),
         }
     }
-    if data_route(&req.path) || browser_oauth(&req.path) || req.path == "/api/password" {
+    if data_route(&req.path)
+        || browser_oauth(&req.path)
+        || req.path == "/api/password"
+        || web::account_route(&req.path)
+    {
         web::authorize(
             c,
             req,
@@ -263,7 +267,8 @@ fn dispatch(
     if matches!(
         req.path.as_str(),
         "/api/me" | "/api/admin/accounts" | "/api/admin/invitations" | "/api/password"
-    ) || req.path.starts_with("/api/admin/accounts/")
+    ) || web::account_route(&req.path)
+        || req.path.starts_with("/api/admin/accounts/")
     {
         web::mirror(c, req, now)?;
     }
