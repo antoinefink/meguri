@@ -4,6 +4,23 @@ use super::*;
 const BROWSER_SESSION_SECONDS: i64 = 365 * 86400;
 const BROWSER_RENEW_INTERVAL_SECONDS: i64 = 86400;
 
+/// Issues a browser session in the transaction that rechecked its account.
+/// Signing in is itself a recent verification.
+pub(super) fn start_session(
+    tx: &Connection,
+    account: &Account,
+    session: &[u8; 32],
+    passkey: Option<&str>,
+) -> Result<i64> {
+    let expires = now() + BROWSER_SESSION_SECONDS;
+    tx.execute(
+        "INSERT INTO credentials(hash,kind,account_id,generation,expires_at) VALUES(?1,'session',?2,?3,?4)",
+        params![session.as_slice(), account.identity.id, account.generation, expires],
+    )?;
+    passkeys::prove(tx, session, passkey)?;
+    Ok(expires)
+}
+
 impl Service {
     pub async fn browser_authority(&self, token: &str) -> Result<BrowserAuthority> {
         let hash = crypto::bearer(token).map_err(|_| Error::new("authentication_failed"))?;
@@ -88,7 +105,9 @@ impl Service {
                 e
             }
         })?;
-        let original = self
+        // Native clients can type a one-time code in place of the password.
+        let code = (kind == "hostkey").then(|| crate::passkey::app_code_digest(&password)).flatten();
+        let (original, has_password, live_code) = self
             .metadata
             .run(move |c| {
                 admission(c)?;
@@ -97,10 +116,17 @@ impl Service {
                         r.get(0)
                     })
                     .optional()?;
-                match id {
-                    Some(id) => Ok(read_account(c, &id)?.filter(Account::usable)),
-                    None => Ok(None),
-                }
+                let account = match id {
+                    Some(id) => read_account(c, &id)?.filter(Account::usable),
+                    None => None,
+                };
+                let Some(account) = account else { return Ok((None, false, false)) };
+                let has_password = !passkeys::passwordless(c, &account.identity.id)?;
+                let live = match &code {
+                    Some(code) => passkeys::live_app_code(c, &account, code)?,
+                    None => false,
+                };
+                Ok((Some(account), has_password, live))
             })
             .await?;
         // Public synthetic PHC with the production cost. Unknown/disabled names
@@ -111,13 +137,16 @@ impl Service {
             .as_ref()
             .map_or(DUMMY_PHC, |a| a.phc.as_str())
             .to_owned();
-        if !self
+        let matches = self
             .hashes
             .run(move || Ok(crypto::verify(&password, &phc)))
-            .await?
-        {
-            return Err(Error::new("authentication_failed"));
-        }
+            .await?;
+        // A code is spent only when the password itself did not sign in.
+        let code = match (matches && has_password, code) {
+            (true, _) => None,
+            (false, Some(code)) if live_code => Some(code),
+            _ => return Err(Error::new("authentication_failed")),
+        };
         let original = original.ok_or(Error::new("authentication_failed"))?;
         self.pause("login_after_proof").await;
         let gate = self.barriers.get(&original.identity.id)?;
@@ -130,8 +159,14 @@ impl Service {
             let _publication=(gate,guard);
             let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?; admission(&tx)?;
             let current=read_account(&tx,&original.identity.id)?.filter(|a|a.usable() && a.revision==original.revision && a.generation==original.generation && a.phc==original.phc).ok_or(Error::new("authentication_failed"))?;
-            let expiry=if kind=="session" {Some(now()+BROWSER_SESSION_SECONDS)} else {None};
-            tx.execute("INSERT INTO credentials(hash,kind,account_id,generation,expires_at) VALUES(?1,?2,?3,?4,?5)",params![hash.as_slice(),kind,current.identity.id,current.generation,expiry])?;
+            if let Some(code)=code {
+                if !passkeys::live_app_code(&tx,&current,&code)? {return Err(Error::new("authentication_failed"));}
+                passkeys::end_app_code(&tx,&current.identity.id)?;
+            }
+            let expiry=if kind=="session" {Some(start_session(&tx,&current,&hash,None)?)} else {
+                tx.execute("INSERT INTO credentials(hash,kind,account_id,generation) VALUES(?1,'hostkey',?2,?3)",params![hash.as_slice(),current.identity.id,current.generation])?;
+                None
+            };
             tx.commit()?; Ok((current.identity,expiry))
         }).await?;
         Ok((identity, token, expiry))
@@ -243,6 +278,7 @@ impl Service {
                 if current.revision != original.revision
                     || current.generation != original.generation
                     || current.phc != original.phc
+                    || passkeys::passwordless(&tx, &current.identity.id)?
                 {
                     return Err(Error::new("authentication_failed"));
                 }
@@ -279,6 +315,7 @@ impl Service {
                     .filter(|a| a.identity.role == "admin" && a.state == "ready")
                     .ok_or(Error::new("permission_denied"))?;
                 replace_password(&tx, &a.identity.id, &phc)?;
+                passkeys::clear(&tx, &a.identity.id)?;
                 if reenable {
                     tx.execute("UPDATE accounts SET enabled=1 WHERE id=?1", [id])?;
                 }

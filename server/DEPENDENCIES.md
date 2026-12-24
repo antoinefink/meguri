@@ -396,3 +396,13 @@ that its SHA-256 matched the lock.
 After the exact-version exception, the integrator ran
 `tools/mg sync-server-deps` (receipt `20261220T065738Z-31303`). The locked graph, cargo-deny
 and notices passed with MPL-2.0 selected for `priority-queue`.
+
+## 2026-12-24 passkeys
+
+The native server verifies passkey signatures with the ECDSA P-256 API of the
+existing `aws-lc-rs =1.19.0`. Its manifest and lockfile are unchanged.
+
+The Cloudflare Worker cannot use AWS-LC in Wasm. Its separate workspace adds
+[p256 0.14.0](https://docs.rs/crate/p256/0.14.0) from RustCrypto with default
+features off and `ecdsa` on, for verification only: the Worker holds no signing
+key. The lock gained that crate's graph and changed no existing version.

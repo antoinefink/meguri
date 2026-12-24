@@ -63,6 +63,16 @@ impl Service {
         name: &str,
         password: String,
     ) -> Result<Identity> {
+        self.claim_with(ip, kind, token, name, NewMethod::Password(password)).await
+    }
+    pub async fn claim_with(
+        &self,
+        ip: IpAddr,
+        kind: &'static str,
+        token: String,
+        name: &str,
+        method: NewMethod,
+    ) -> Result<Identity> {
         if !matches!(kind, "setup" | "invite") {
             return Err(Error::new("capability_invalid"));
         }
@@ -85,9 +95,27 @@ impl Service {
                 e
             }
         })?;
-        if cap.reserved.is_none() {
-            crypto::new_password(&password)?;
-        }
+        let mut id = crypto::random_token()?;
+        let mut passkey = None;
+        let password = match method {
+            NewMethod::Password(password) => {
+                if cap.reserved.is_none() {
+                    crypto::new_password(&password)?;
+                }
+                password
+            }
+            // A resumed reservation is proved by the same registration, whose
+            // challenge may have expired since.
+            NewMethod::Passkey(registration) => {
+                let secret = self.claim_secret(&registration, &token)?;
+                if cap.reserved.is_none() {
+                    id = registration.account_id.clone().ok_or(Error::new("invalid_request"))?;
+                    let identity = Identity { id: id.clone(), username: name.clone(), role: String::new() };
+                    passkey = Some(self.claimed_passkey(&registration, kind, &hash, &identity)?);
+                }
+                secret
+            }
+        };
         let snapshot = self
             .metadata
             .run({
@@ -130,7 +158,7 @@ impl Service {
         };
         #[cfg(feature = "test-hooks")]
         self.pause("claim_before_reservation").await;
-        let id = crypto::random_token()?;
+        let challenges = self.challenges.clone();
         let account=self.metadata.run({let name=name.clone(); move |c| {
             let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?; admission(&tx)?;
             let cap=read_cap(&tx,&hash)?; valid_cap(&tx,&cap,kind)?;
@@ -143,6 +171,7 @@ impl Service {
                 tx.execute("INSERT INTO accounts(id,username,role,provisioning_state,enabled,password_phc,password_revision,generation) VALUES(?1,?2,?3,'provisioning',1,?4,1,1)",params![id,name,role,phc])?;
                 tx.execute("UPDATE capabilities SET state='provisioning',reserved_id=?2 WHERE hash=?1",params![hash.as_slice(),id])?;
                 tx.execute("INSERT INTO provisioning_reservations VALUES(?1,?2,?3,?4,?5)",params![hash.as_slice(),id,name,role,crypto::digest(phc.as_bytes()).as_slice()])?;
+                if let Some(new)=&passkey { new.adopt(&tx,&challenges,&id)?; }
                 read_account(&tx,&id)?.ok_or(Error::new("storage_unavailable"))?
             };
             tx.commit()?; phase("after_reserve")?; Ok(account)

@@ -137,6 +137,12 @@ fn foreign_point_wrong_confirmation_and_unauthenticated_operator_have_no_effects
     assert!(admission(&root));
     assert_eq!(generation(&root,&f.account).unwrap(),before);
     assert_eq!(database(&root,&f.account,false).unwrap().query_row("SELECT count(*) FROM points",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    // The stored hash of an account without a password authenticates nobody.
+    let c = crate::storage::open(root.database(),false).unwrap();
+    c.execute("INSERT INTO passkeys VALUES('id',?1,'sync.example.test',zeroblob(16),zeroblob(65),0,1,'','Synthetic',0,NULL)",[&f.account]).unwrap();
+    c.execute("INSERT INTO passwordless VALUES(?1)",[&f.account]).unwrap();
+    drop(c);
+    assert_eq!(operator(root,f.account.clone(),PASSWORD.into(),OperatorRequest::List {account:f.account.clone()}).unwrap_err().code,"permission_denied");
 }
 
 #[test]

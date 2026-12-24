@@ -25,3 +25,5 @@ pub use error::{Error, Result};
 pub use storage::DataRoot;
 
 mod credential;
+mod passkey;
+mod signature;

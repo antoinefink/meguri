@@ -70,12 +70,16 @@ impl Error {
     pub fn status(&self) -> StatusCode {
         match self.code {
             "authentication_failed" => StatusCode::UNAUTHORIZED,
-            "permission_denied" | "origin_rejected" | "capability_invalid" => StatusCode::FORBIDDEN,
+            "permission_denied" | "origin_rejected" | "capability_invalid" | "verification_required" | "proof_rejected" => StatusCode::FORBIDDEN,
             "username_unavailable"
             | "claim_in_progress"
             | "sole_administrator"
+            | "passkey_exists"
+            | "passkey_limit"
+            | "last_sign_in_method"
+            | "password_exists"
             | "stale_authority" | "backup_storage_permanent" => StatusCode::CONFLICT,
-            "validation_failed" => StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_failed" | "passkey_invalid" => StatusCode::UNPROCESSABLE_ENTITY,
             "rate_limited" | "upload_capacity" => StatusCode::TOO_MANY_REQUESTS,
             "backup_storage_unavailable" | "provision_unavailable" | "storage_unavailable" | "admission_closed" => {
                 StatusCode::SERVICE_UNAVAILABLE

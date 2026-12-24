@@ -42,6 +42,8 @@ pub mod media_recovery;
 pub mod native_limits;
 #[path = "normal.rs"]
 pub mod normal;
+#[path = "passkeys.rs"]
+pub mod passkeys;
 #[path = "perf_server.rs"]
 pub mod perf_server;
 #[path = "provision.rs"]

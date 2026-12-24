@@ -4,7 +4,7 @@ mod oauth;
 #[cfg(test)]
 mod tests;
 
-use crate::{Error, Result, Service, accounts::BrowserAuthority};
+use crate::{Error, Result, Service, accounts::{BrowserAuthority, NewMethod}, passkey::{Assertion, Registration}};
 use axum::{
     Router,
     body::Body,
@@ -25,7 +25,16 @@ use tokio::net::TcpListener;
 struct Claim {
     token: String,
     username: String,
-    password: String,
+    password: Option<String>,
+    passkey: Option<Registration>,
+}
+/// A claim chooses exactly one method.
+fn new_method(password: Option<String>, passkey: Option<Registration>) -> Result<NewMethod> {
+    match (password, passkey) {
+        (Some(password), None) => Ok(NewMethod::Password(password)),
+        (None, Some(passkey)) => Ok(NewMethod::Passkey(passkey)),
+        _ => Err(Error::new("invalid_request")),
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,7 +52,30 @@ struct Password {
 #[serde(deny_unknown_fields)]
 struct Reset {
     token: String,
+    new_password: Option<String>,
+    passkey: Option<Registration>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClaimOptions {
+    kind: String,
+    token: String,
+    username: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Verify {
+    password: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetPassword {
     new_password: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rename {
+    name: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -183,6 +215,15 @@ fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
 }
 async fn authority(service: &Service, headers: &HeaderMap) -> Result<BrowserAuthority> {
     service.browser_authority(&cookie(headers)?).await
+}
+
+/// The session of the account that the page shows, when it says which.
+async fn displayed(service: &Service, headers: &HeaderMap) -> Result<BrowserAuthority> {
+    let authority = authority(service, headers).await?;
+    if expected_account(headers)?.is_some_and(|id| id != authority.identity().id) {
+        return Err(Error::new("stale_authority"));
+    }
+    Ok(authority)
 }
 
 pub fn router(service: Arc<Service>) -> Router {
@@ -472,8 +513,12 @@ fn backup_restore_id(path: &str) -> Option<&str> {
 fn browse_route(path: &str) -> Option<&str> {
     path.strip_prefix("/api/me/browse/").filter(|s| matches!(*s,"catalog"|"page"|"detail"|"create"|"edit"|"delete"))
 }
+fn passkey_action(path: &str) -> Option<(&str, &str)> {
+    path.strip_prefix("/api/me/passkeys/").and_then(|s| s.split_once('/'))
+        .filter(|(id, action)| !id.is_empty() && matches!(*action, "rename" | "remove"))
+}
 fn mutation(path: &str) -> bool {
-    browse_route(path).is_some() || backup_restore_id(path).is_some() || matches!(
+    browse_route(path).is_some() || backup_restore_id(path).is_some() || passkey_action(path).is_some() || matches!(
         path,
         "/api/mcp/media-upload"
             | "/api/setup"
@@ -481,6 +526,18 @@ fn mutation(path: &str) -> bool {
             | "/api/login"
             | "/api/logout"
             | "/api/password"
+            | "/api/passkeys/claim/options"
+            | "/api/passkeys/login/options"
+            | "/api/passkeys/login"
+            | "/api/me/verify"
+            | "/api/me/verify/passkey/options"
+            | "/api/me/verify/passkey"
+            | "/api/me/passkeys/options"
+            | "/api/me/passkeys"
+            | "/api/me/password/set"
+            | "/api/me/password/remove"
+            | "/api/me/app-code"
+            | "/api/me/sign-out-everywhere"
             | "/api/admin/invitations"
             | "/api/admin/backup-storage"
             | "/api/resets/claim"
@@ -526,7 +583,7 @@ async fn dispatch(
                 ))
             }
             "/api/status" => Ok(data(
-                serde_json::json!({"setup_required":service.status().await?}),
+                serde_json::json!({"setup_required":service.status().await?,"passkeys":service.passkeys_available()}),
                 false,
             )),
             "/api/me" => {
@@ -539,6 +596,10 @@ async fn dispatch(
                 );
                 set_cookie(&mut response, Some((&secret, expires_at)));
                 Ok(response)
+            }
+            "/api/me/security" => {
+                let a = displayed(service, &parts.headers).await?;
+                Ok(data(service.security(a).await?, false))
             }
             "/api/me/backups" => {
                 let a = authority(service, &parts.headers).await?;
@@ -615,7 +676,7 @@ async fn dispatch(
             let body: Claim = parse(bytes)?;
             Ok(data(
                 service
-                    .claim(
+                    .claim_with(
                         ip,
                         if path == "/api/setup" {
                             "setup"
@@ -624,7 +685,7 @@ async fn dispatch(
                         },
                         body.token,
                         &body.username,
-                        body.password,
+                        new_method(body.password, body.passkey)?,
                     )
                     .await?,
                 true,
@@ -656,6 +717,73 @@ async fn dispatch(
             set_cookie(&mut response, None);
             Ok(response)
         }
+        "/api/passkeys/claim/options" => {
+            let body: ClaimOptions = parse(bytes)?;
+            Ok(data(service.passkey_claim_options(ip, &body.kind, &body.token, body.username.as_deref()).await?, false))
+        }
+        "/api/passkeys/login/options" => {
+            let _: Empty = parse(bytes)?;
+            Ok(data(service.passkey_login_options()?, false))
+        }
+        "/api/passkeys/login" => {
+            let body: Assertion = parse(bytes)?;
+            let (identity, secret, expires_at) = service.passkey_login(ip, body).await?;
+            let mut response = data(identity, false);
+            set_cookie(&mut response, Some((&secret, expires_at)));
+            Ok(response)
+        }
+        "/api/me/verify" => {
+            let body: Verify = parse(bytes)?;
+            let a = displayed(service, &parts.headers).await?;
+            Ok(data(service.verify_password(a, body.password).await?, false))
+        }
+        "/api/me/verify/passkey/options" => {
+            let _: Empty = parse(bytes)?;
+            let a = displayed(service, &parts.headers).await?;
+            Ok(data(service.verify_passkey_options(a).await?, false))
+        }
+        "/api/me/verify/passkey" => {
+            let body: Assertion = parse(bytes)?;
+            let a = displayed(service, &parts.headers).await?;
+            Ok(data(service.verify_passkey(a, body).await?, false))
+        }
+        "/api/me/passkeys/options" => {
+            let _: Empty = parse(bytes)?;
+            let a = displayed(service, &parts.headers).await?;
+            Ok(data(service.passkey_options(a).await?, false))
+        }
+        "/api/me/passkeys" => {
+            let body: Registration = parse(bytes)?;
+            let a = displayed(service, &parts.headers).await?;
+            Ok(data(service.add_passkey(a, body).await?, true))
+        }
+        "/api/me/password/set" => {
+            let body: SetPassword = parse(bytes)?;
+            let a = displayed(service, &parts.headers).await?;
+            service.set_password(a, body.new_password).await?;
+            Ok(data((), false))
+        }
+        "/api/me/password/remove" => {
+            let _: Empty = parse(bytes)?;
+            let a = displayed(service, &parts.headers).await?;
+            service.remove_password(a).await?;
+            let mut response = data((), false);
+            set_cookie(&mut response, None);
+            Ok(response)
+        }
+        "/api/me/sign-out-everywhere" => {
+            let _: Empty = parse(bytes)?;
+            let a = displayed(service, &parts.headers).await?;
+            service.sign_out_everywhere(a).await?;
+            let mut response = data((), false);
+            set_cookie(&mut response, None);
+            Ok(response)
+        }
+        "/api/me/app-code" => {
+            let _: Empty = parse(bytes)?;
+            let a = displayed(service, &parts.headers).await?;
+            Ok(data(service.app_code(a).await?, true))
+        }
         "/api/admin/backup-storage" => {
             let body: crate::backup_storage::Destination = parse(bytes)?;
             let a = authority(service, &parts.headers).await?;
@@ -669,11 +797,22 @@ async fn dispatch(
         "/api/resets/claim" => {
             let body: Reset = parse(bytes)?;
             service
-                .reset_claim(ip, body.token, body.new_password)
+                .reset_claim_with(ip, body.token, new_method(body.new_password, body.passkey)?)
                 .await?;
             Ok(data((), false))
         }
         _ => {
+            if let Some((id, action)) = passkey_action(path) {
+                if action == "rename" {
+                    let body: Rename = parse(bytes)?;
+                    let a = displayed(service, &parts.headers).await?;
+                    return Ok(data(service.rename_passkey(a, id.into(), &body.name).await?, false));
+                }
+                let _: Empty = parse(bytes)?;
+                let a = displayed(service, &parts.headers).await?;
+                service.remove_passkey(a, id.into()).await?;
+                return Ok(data((), false));
+            }
             if let Some(id) = backup_restore_id(path) {
                 let _: Empty = parse(bytes)?;
                 let a = authority(service, &parts.headers).await?;

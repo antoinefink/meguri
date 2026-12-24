@@ -20,7 +20,7 @@ fn authenticate(root: &DataRoot, admin: &str, password: &str) -> Result<()> {
     let c = crate::storage::inspect(root.database())?;
     let phc: Option<String> = c.query_row("SELECT password_phc FROM accounts WHERE id=?1 AND role='admin' AND enabled=1 AND provisioning_state='ready'",
         [admin],|r|r.get(0)).optional()?;
-    if !phc.is_some_and(|phc|crypto::verify(password,&phc)) { return Err(Error::new("permission_denied")); }
+    if !phc.is_some_and(|phc|crypto::verify(password,&phc)) || crate::accounts::passwordless(&c,admin)? { return Err(Error::new("permission_denied")); }
     Ok(())
 }
 fn intent(db: &Connection) -> Result<Option<Intent>> {
