@@ -1731,9 +1731,9 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/study/operations/tests.rs":
         "240e91685ae6870b4a0cae86c8d1ec6d4d7e98baa8b31c5bbe7679c514e2e62a",
     "server/web/tests/browser/study-frame.spec.ts":
-        "c5e3f564bff2f7caa7a06e6918e0c5de0751b0edbdf897b58f07fcc32a6d563d",
+        "3c75c930a5a9bb7cb26db856c6b2b5a4eb258c78c76f008b7e7e1295d8401eca",
     "server/web/tests/study-frame.test.ts":
-        "2109172edd8a1ed2b1086533e4720f3122b36c796ef063fad031bb93c738404a",
+        "52e3e7be64e83e2112ff3083f759aa364493881efb07b19982648804cc0f5299",
     "server/web/src/study-activity.tsx":
         "5a082bd699acb5ff0c2b09b6fd9110e07e115220ba298949fae2005bd604041e",
     "server/web/src/study-review.tsx":

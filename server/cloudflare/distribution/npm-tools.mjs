@@ -14,7 +14,7 @@ export const templateNames = ['wrangler.toml', 'package.json', '.dev.vars.exampl
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 // Independent reviewed literals: never derive these from package manifests or templates.
 const executionPins = {
-  'prepare-assets.mjs': '486497c8ac2217ffb263420439114ea8b5eae673d6b71e7503bd44e77764e9ef',
+  'prepare-assets.mjs': 'e1ebf60e316640967fc801d0e29590dfa049721877e15c43eb5914e373a9c09b',
   'wrangler.toml': '75d92ee8752a64f31c30b12793f2c4e4b566ba61c067340b73e3eff81be55249',
 };
 const json = async path => JSON.parse(await readFile(path, 'utf8'));

@@ -41,8 +41,8 @@
         "sha256": "793118f2c4b41d07e802a9d465a3eb7424d68add574e1bf7695580e539e15ab9"
       },
       "card-frame.html": {
-        "bytes": 34322,
-        "sha256": "755b4f44573af791a7edff23231947ae3cec79eb5775b5d8f6921112ea309056"
+        "bytes": 36997,
+        "sha256": "8ed5773a51c204b9488a84d25faa5feb5d80a79d4620f321e06c80596377878e"
       },
       "index.html": {
         "bytes": 582,
@@ -222,17 +222,25 @@
         "bytes": 2023,
         "sha256": "00316bdbd61455f92cf2325e0fd277295f863e80c847a47c1d730659b6862469"
       },
+      "src/study-frame-content.ts": {
+        "bytes": 1678,
+        "sha256": "9e50fcec985d15a50dff443ed942cb69c5615ec825faf9ac7520cac862c17974"
+      },
+      "src/study-frame-media.ts": {
+        "bytes": 4412,
+        "sha256": "a6f85a37db925934f33b9200818b9bd31d988944a3efe1775f924556c745efd6"
+      },
       "src/study-frame-protocol.ts": {
-        "bytes": 3858,
-        "sha256": "59e98635da1d3420bf6ca8b7a105634fc806c99a4b9de4d2796bdd5328c44926"
+        "bytes": 3916,
+        "sha256": "1b9e6779e00934f1c67403428c130c4326e8ff5eb72371e9c455badd81efdd20"
       },
       "src/study-frame.css": {
         "bytes": 512,
         "sha256": "89469c96c55ab5b93e885803f849b88dd30275cd192075fb6157ac6c9c493d80"
       },
       "src/study-frame.tsx": {
-        "bytes": 9012,
-        "sha256": "db703e40c785b5b23f9d544582a80d03f3444a857fcf8ab90bc425a50f7cdfe5"
+        "bytes": 7095,
+        "sha256": "ebe559df3322457fb5857400801afe6e5bc1c6d102880cae26526a856e834b79"
       },
       "src/study-preferences.ts": {
         "bytes": 1125,
@@ -327,8 +335,8 @@
         "sha256": "d34b3523d7f852e69e2bd5568fb96ad9a695d242fc3855407cf0f175b735cf32"
       },
       "tests/browser/study-frame.spec.ts": {
-        "bytes": 13455,
-        "sha256": "c5e3f564bff2f7caa7a06e6918e0c5de0751b0edbdf897b58f07fcc32a6d563d"
+        "bytes": 17156,
+        "sha256": "3c75c930a5a9bb7cb26db856c6b2b5a4eb258c78c76f008b7e7e1295d8401eca"
       },
       "tests/browser/study-real.spec.ts": {
         "bytes": 25576,
@@ -355,8 +363,8 @@
         "sha256": "34dd5121506f126219c12dcbd9e6a5157dc3eebec052490f0fc3f3c5b3f664f1"
       },
       "tests/study-frame.test.ts": {
-        "bytes": 4832,
-        "sha256": "2109172edd8a1ed2b1086533e4720f3122b36c796ef063fad031bb93c738404a"
+        "bytes": 8529,
+        "sha256": "52e3e7be64e83e2112ff3083f759aa364493881efb07b19982648804cc0f5299"
       },
       "tsconfig.json": {
         "bytes": 499,

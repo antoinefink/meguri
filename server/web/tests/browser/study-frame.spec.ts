@@ -4,6 +4,7 @@
 import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
 
 declare global {
   interface Window {
@@ -106,16 +107,18 @@ test("hostile network, form, navigation and popup attempts never reach a destina
 });
 test("a reveal keeps script state; a new card destroys it and cannot rebind the old port", async ({ page }) => {
   await open(page);
-  await show(page, `<div id="counter"></div><script>window.syntheticCounter=1;window.syntheticTimer=setInterval(()=>{},100);document.getElementById('counter').textContent='first';</script>`);
-  await show(page, `<div id="counter"></div><script>window.syntheticCounter++;document.getElementById('counter').textContent=String(window.syntheticCounter);</script>`, "answer");
+  await show(page, `<div id="counter"></div><script>window.name='synthetic previous card';window.syntheticCounter=1;window.syntheticTimer=setInterval(()=>{},100);document.getElementById('counter').textContent='first';</script>`);
+  await show(page, `<div id="counter"></div><div id="card-name"></div><script>window.syntheticCounter++;document.getElementById('counter').textContent=String(window.syntheticCounter);document.getElementById('card-name').textContent=window.name;</script>`, "answer");
   await expect(card(page).locator("#counter")).toHaveText("2");
+  await expect(card(page).locator("#card-name")).toHaveText("synthetic previous card");
   await page.evaluate(() => {
     const frame = document.getElementById("synthetic-frame") as HTMLIFrameElement;
     frame.dataset.identity = "same-element"; frame.src = "/study/card-frame";
   });
   await expect.poll(() => page.evaluate(() => window.__studyFrameTest.ready)).toBe(2);
-  await show(page, `<div id="counter"></div><script>document.getElementById('counter').textContent=typeof window.syntheticCounter;</script>`);
+  await show(page, `<div id="counter"></div><div id="card-name"></div><script>document.getElementById('counter').textContent=typeof window.syntheticCounter;document.getElementById('card-name').textContent=JSON.stringify(window.name);</script>`);
   await expect(card(page).locator("#counter")).toHaveText("undefined");
+  await expect(card(page).locator("#card-name")).toHaveText('""');
   expect(await page.locator("#synthetic-frame").getAttribute("data-identity")).toBe("same-element");
   // Card scripts cannot obtain the private port by sending another connect.
   await card(page).locator("#counter").evaluate(() => window.postMessage({ m: "connect" }, "*", [new MessageChannel().port2]));
@@ -133,6 +136,42 @@ test("blob images, CSS URLs and a custom font load without an authenticated fram
   expect(await card(page).locator("#font").evaluate(element => getComputedStyle(element).backgroundImage)).toContain("blob:");
   await expect.poll(() => card(page).locator("#font").evaluate(() => document.fonts.check('16px Synthetic'))).toBe(true);
   await expect(card(page).getByText("missing.png", { exact: true })).toBeVisible();
+});
+test("side selection and blob rewriting agree on entities, CSS escapes and URL suffixes", async ({ page }) => {
+  await open(page);
+  // Run the production selector in a browser DOM. This fixed-document harness
+  // does not exercise React lifecycle/recovery; it covers the actual selector
+  // and bootstrap rewriter together, without a test-only production endpoint.
+  const selector = stripTypeScriptTypes(await readFile(new URL("../../src/study-frame-media.ts", import.meta.url), "utf8")).replace(/^export /gm, "");
+  const html = `<img id="entity" src="./caf&#233;%20a&amp;b.svg?rev=1#part">
+    <img id="percent" src="100%wrong.svg?rev=1"><img id="once" src="/x%2520y.svg#part">
+    <img id="set" srcset="small.svg?rev=1 1x, large.svg#part 2x">
+    <div id="inline" style="background-image:url(&quot;a&amp;b.svg?rev=1&quot;)">Inline</div>
+    <style>#styled{background-image:url(\\e9.svg#part)}</style><p id="styled">Styled</p>
+    <p id="font">Synthetic font</p><p>opposite.svg</p><script>window.syntheticMention='opposite.svg';</script>
+    <img src="denied.svg"><img src="%ff.svg"><img src="nested/path.svg">`;
+  const css = String.raw`/* url(opposite.svg) */ @font-face{font-family:Canonical;src:URL('my\20 font.woff2?rev=1#font')}#font{font-family:Canonical;background-image:url("100%wrong.svg#part")}p::after{content:"url(opposite.svg)"}`;
+  const expected = ["café a&b.svg", "100%wrong.svg", "x%20y.svg", "small.svg", "large.svg", "a&b.svg", "é.svg", "my font.woff2"];
+  const allowed = [...expected, "opposite.svg", "path.svg"];
+  const selected = await card(page).locator("#qa").evaluate((_, { selector, html, css, allowed }) => {
+    const select = new Function("html", "css", "allowed", selector + "\nreturn sideMedia(html, css, allowed);") as (html: string, css: string, allowed: string[]) => string[];
+    return select(html, css, allowed);
+  }, { selector, html, css, allowed });
+  expect(selected).toEqual(expected);
+  const image = [...Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="red"/></svg>')];
+  const font = [...await readFile(new URL("../../src/IBMPlexSans-Variable.woff2", import.meta.url))];
+  await show(page, html, "question", css, selected.map(name => ({ name,
+    type: name.endsWith("woff2") ? "font/woff2" : "image/svg+xml", bytes: name.endsWith("woff2") ? font : image })));
+  for (const id of ["entity", "percent", "once", "set"]) {
+    await expect.poll(() => card(page).locator("#" + id).evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(20);
+  }
+  expect(await card(page).locator("#entity").getAttribute("src")).toMatch(/^blob:.*#part$/);
+  for (const id of ["inline", "styled", "font"]) {
+    expect(await card(page).locator("#" + id).evaluate(element => getComputedStyle(element).backgroundImage)).toContain("blob:");
+  }
+  await expect.poll(() => card(page).locator("#font").evaluate(() => document.fonts.check('16px Canonical'))).toBe(true);
+  await expect(card(page).locator(".meguri-missing").getByText("denied.svg", { exact: true })).toBeVisible();
+  expect(await card(page).locator("img").evaluateAll(images => images.every(image => !image.getAttribute("src") || image.getAttribute("src")!.startsWith("blob:")))).toBe(true);
 });
 test("script errors preserve later scripts and hooks, with no error text leaving the frame", async ({ page }) => {
   await open(page);

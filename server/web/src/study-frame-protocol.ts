@@ -40,7 +40,8 @@ export function frameMessage(value: unknown, key: string, side: "question" | "an
       break;
     }
     case "play":
-      if ((v.side !== "question" && v.side !== "answer") || typeof v.index !== "number" || !Number.isSafeInteger(v.index) ||
+      if ((v.side !== "question" && v.side !== "answer") || (side === "question" && v.side === "answer") ||
+          typeof v.index !== "number" || !Number.isSafeInteger(v.index) ||
           !card.audio[v.side].some(item => item.index === v.index && item.media_name !== null)) return null;
       break;
     case "link": {

@@ -2,7 +2,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FromFrame, StudyCard, ToFrame } from "./study-types";
 import { FrameMessageBudget, frameMediaTypes, frameMessage } from "./study-frame-protocol";
-import { escapeCardText, typedComparison } from "./study-typed";
+import { sideHTML, textOnly } from "./study-frame-content";
+import { sideMedia } from "./study-frame-media";
 import "./study-frame.css";
 
 export interface StudyFrameProps {
@@ -15,32 +16,6 @@ export interface StudyFrameProps {
   onFailure: () => void;
 }
 const route = "/study/card-frame";
-const marker = /\[\[type(?::[^\n]+?)?\]\]/g;
-function textOnly(html: string, lines = true): string {
-  const inert = document.createElement("template");
-  inert.innerHTML = html;
-  inert.content.querySelectorAll("script,style,template,noscript").forEach(element => element.remove());
-  if (lines) inert.content.querySelectorAll("br,hr,div,p,li").forEach(element => element.append(document.createTextNode("\n")));
-  return inert.content.textContent ?? "";
-}
-function correctText(html: string): string {
-  return textOnly(html.replace(/\[sound:[^\]]+\]/g, "").replace(/\[anki:tts(?:\s[^\]]*)?\][\s\S]*?\[\/anki:tts\]/g, "")
-    .replace(/(?:\n|<br\s?\/?>|<\/?div>)+/gi, " "), false).replaceAll("\u00a0", " ").trim();
-}
-function sideHTML(card: StudyCard, side: "question" | "answer", typed: string, plain: boolean): string {
-  const source = side === "question" ? card.question_html : card.answer_html;
-  if (plain) return `<pre class="meguri-text-card">${escapeCardText(textOnly(source))}</pre>`;
-  if (!card.typed_answer) return source;
-  if (side === "question") return source.replace(marker, '<input type="text" id="typeans" aria-label="Type answer" maxlength="4096" autocapitalize="off" autocorrect="off" spellcheck="false">');
-  const correct = (card as StudyCard & { typed_correct?: string }).typed_correct;
-  const comparison = correct === undefined ? `<code id="typeans">${escapeCardText(typed)}</code>`
-    : typedComparison(typed, correctText(correct), /\[\[type:(?:cloze:)?nc:/u.test(card.question_html));
-  if (source.includes("<hr id=answer>")) {
-    const withoutRule = source.replaceAll("<hr id=answer>", "");
-    if (/\[\[type(?::[^\n]+?)?\]\]/u.test(withoutRule)) return withoutRule.replace(marker, () => "<hr id=answer>" + comparison);
-  }
-  return source.replace(marker, () => comparison);
-}
 
 /** One element, a new document and private port for each render identity. Nothing
  * from a previous document can reach the new port, including queued messages. */
@@ -94,9 +69,7 @@ export function StudyFrame(props: StudyFrameProps) {
       clearTimer();
       if (!key || !sameSide) key = crypto.randomUUID();
       const html = sideHTML(p.card, side, text, fallback), css = fallback ? "" : p.card.css;
-      const source = html + css;
-      const names = fallback ? [] : [...new Set(p.card.media)].filter(name =>
-        source.includes(name) || source.includes(encodeURIComponent(name)) || source.includes(encodeURI(name)));
+      const names = fallback ? [] : sideMedia(html, css, p.card.media);
       const media: Extract<ToFrame, { m: "show" }>["media"] = [];
       // Keep at most this card's blobs. Revocation/account changes unmount this
       // component; late async completions are fenced before transfer.

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { runInNewContext } from "node:vm";
 import { FrameMessageBudget, cardLink, frameMessage } from "../src/study-frame-protocol.js";
+import { sideHTML } from "../src/study-frame-content.js";
+import { localName, mapCSSURLs } from "../src/study-frame-media.js";
 import { typedComparison } from "../src/study-typed.js";
 import type { StudyCard } from "../src/study-types.js";
 const card = { audio: { question: [{ index: 0, media_name: "synthetic.mp3" }, { index: 1, media_name: null }], answer: [] } } as unknown as StudyCard;
@@ -26,6 +30,18 @@ test("no claimed activation or script-only action is admitted", () => {
     assert.equal(check(message, false), null);
     assert.notEqual(check(message, true), null);
     assert.equal(check({ ...message, active: true }), null);
+  }
+});
+test("answer audio is withheld until reveal, retaining question replay on the answer", () => {
+  const withAudio = { audio: { ...card.audio, answer: [{ index: 0, media_name: "answer.mp3" }, { index: 1, media_name: null }] } } as StudyCard;
+  for (const shown of ["question", "answer"] as const) {
+    for (const requested of ["question", "answer"] as const) {
+      const message = { m: "play", key: "showing", side: requested, index: 0 };
+      assert.equal(frameMessage(message, "showing", shown, withAudio, false), null);
+      assert.deepEqual(frameMessage(message, "showing", shown, withAudio, true), shown === "question" && requested === "answer" ? null : message);
+      assert.equal(frameMessage({ ...message, key: "old" }, "showing", shown, withAudio, true), null);
+      assert.equal(frameMessage({ ...message, index: 1 }, "showing", shown, withAudio, true), null);
+    }
   }
 });
 test("editing and account navigation cannot be requested through frame keys", () => {
@@ -59,4 +75,38 @@ test("typed comparison escapes executable text, normalizes and preserves expecte
   assert.ok(!typedComparison("x\u08d3y", "xy").includes("\u00a0"));
   const long = typedComparison("abc", "x".repeat(100) + "abc" + "y".repeat(100));
   assert.ok(!long.includes("class=typeGood"));
+});
+test("answer markup compares server text without parsing or entity decoding it again", () => {
+  for (const correct of ["<b>", "&lt;b&gt;", "<script>literal</script>", "[sound:literal.mp3]", "a\u00a0b"]) {
+    const typed = { typed_answer: true, typed_correct: correct, question_html: "[[type:Field]]", answer_html: "<hr id=answer>[[type:Field]]" } as StudyCard;
+    assert.equal(sideHTML(typed, "answer", correct, false), "<hr id=answer>" + typedComparison(correct, correct));
+  }
+});
+
+test("parent selection and fixed-document rewriting use the server's canonical URL semantics", async () => {
+  const document = await readFile(new URL("../../card-frame.html", import.meta.url), "utf8");
+  const helpers = document.split("// BEGIN canonical media helpers (paired with study-frame-media.ts)\n")[1]?.split("// END canonical media helpers")[0];
+  assert.ok(helpers);
+  const frame = runInNewContext(helpers + "\n({ localName, mapCSSURLs })") as { localName: typeof localName; mapCSSURLs: typeof mapCSSURLs };
+  for (const implementation of [{ localName, mapCSSURLs }, frame]) {
+    for (const [raw, expected] of [
+      [" ./café%20a.png?x=1#part ", "café a.png"], ["/x%2520y.jpg", "x%20y.jpg"],
+      ["a+b.png", "a+b.png"], ["a%23b.png", "a#b.png"], ["100%wrong.png", "100%wrong.png"],
+      ["part%2.png", "part%2.png"], ["../x.png", null], ["/a/b.png", null], ["a%2fb.png", null],
+      ["%ff.png", null], ["%00.png", null], ["x%5cy.png", null], ["%C2%85.png", null],
+      ["https://example.invalid/x.png", null], ["//example.invalid/a.png", null],
+      ["data:image/png;base64,abc", null], ["#same-document", null],
+    ] as const) assert.equal(implementation.localName(raw), expected, raw);
+    const references: (string | null)[] = [];
+    const css = String.raw`/* url(ignored.png) */ .a{content:"url(text.png)"} @font-face{src:URL('my\20 font.woff2?rev=1#font')} .b{background:url(\e9.png)} .c{background:url(paren\).png)} .d{background:url("quote\".png")}`;
+    const rewritten = implementation.mapCSSURLs(css, value => {
+      references.push(implementation.localName(value)); return "blob:synthetic";
+    });
+    assert.deepEqual(references, ["my font.woff2", "é.png", "paren).png", 'quote".png']);
+    assert.equal((rewritten.match(/url\("blob:synthetic"\)/g) ?? []).length, 4);
+    assert.ok(rewritten.includes('content:"url(text.png)"'));
+    for (const malformed of ["url(", "url('unclosed", "/*", "url(x\\", "url('x' unexpected)"]) {
+      assert.equal(implementation.mapCSSURLs(malformed, () => { throw new Error("malformed URL admitted"); }), malformed);
+    }
+  }
 });
