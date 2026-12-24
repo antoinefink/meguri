@@ -140,6 +140,7 @@ Shared tools run on native and Worker backends; management tools below are nativ
 | Shared / write: immediate legacy note writes and staging | `create_note`, `edit_note`, `prepare_media_upload` |
 | Native / write with management consent | `store_media` publishes staged files immediately |
 | Native read tools for deck analysis | `audit_cards`, `download_notes`, `count_cards`, `simulate_workload` |
+| Native / read: feedback to the operator | `send_feedback` saves the message on the server, never in the collection |
 | Native / write: plans and receipts | `preview_changes` (including the `atomic_plan` action), `apply_changes`, `get_operation`, `list_operations`, `undo_operation` |
 | Native / write: note previews | `create_notes`, `edit_notes`, `delete_notes`, `find_and_replace`, `merge_notes`, `generate_cards`, `manage_empty_cards`, `import_notes`, `manage_tags` |
 | Native / write: deck and card previews | `create_deck`, `update_deck`, `move_decks`, `delete_decks`, `move_cards`, `set_card_flags`, `set_card_state`, `forget_cards`, `manage_filtered_deck`, `set_due_date`, `reposition_cards` |
@@ -509,9 +510,12 @@ stderr. Each record contains only a fixed coarse `phase` and cumulative
 path, credential or count is logged. `off` retains silent startup and the
 existing stdout `listening` line is unchanged.
 
-For MCP, `off` emits nothing and `info` records failures and rejections.
-`debug` emits one `mcp_response_ready` record per prepared MCP response.
-Records contain a fixed stage, operation or tool name, HTTP status, outcome
+For MCP, `off` emits nothing. `info` and `debug` write one `mcp_tool_call` line
+per tool call and one `mcp_feedback` line per feedback entry; see
+[Reviewing what agents do](#reviewing-what-agents-do). For
+`mcp_response_ready` records, `info` covers failures and rejections and
+`debug` covers every prepared MCP response.
+These records contain a fixed stage, operation or tool name, HTTP status, outcome
 and reason. Native bulk reads identify the operation as `audit_cards`,
 `search_notes`, `search_cards` or `download_notes`. A limit failure with
 progress can report a coarse range in `detail`. The client receives the
@@ -539,8 +543,52 @@ failures; `*_busy` identifies BUSY/LOCKED. Phase labels for helpers that erased
 the cause make no claim about the underlying cause. Details never enter tool
 responses. Debug records also include elapsed milliseconds. HTTP 200
 success, invalid parameters, tool errors and permission requests have
-distinct outcomes. Each record describes response preparation. MCP diagnostics never include request values,
+distinct outcomes. Each record describes response preparation. Apart from the agent-written text
+described next, MCP diagnostics never include request values,
 IDs, headers, paths, credentials, collection content or internal error text.
+
+#### Reviewing what agents do
+
+Every native tool accepts an optional `purpose`, one sentence on what the agent
+is trying to achieve. `send_feedback` lets any connected agent report a broken,
+confusing or missing tool. Set the log level to `info` to see both; the default
+`off` logs neither, though feedback is still stored.
+
+```
+mcp_tool_call connection=5f0c91ab client="https://claude.ai/oauth/mcp-oauth-client-metadata" tool=search_cards outcome=success reason=none elapsed_ms=41 purpose="Find leeches in the Spanish deck"
+mcp_feedback connection=5f0c91ab client="https://claude.ai/oauth/mcp-oauth-client-metadata" category=missing tool=get_deck stored=true message="No way to list the subdecks of one deck."
+```
+
+`connection` groups the calls of one authorized connection until the server
+restarts. It is a random tag, not an account or grant ID, and several
+conversations can share it. In `mcp_tool_call`, `challenge` and `step_up` mean
+that the grant lacks the required access or ended during the call. Lines have no time of their own; use
+`docker logs --timestamps`.
+
+Only calls with a valid bearer are listed, including those refused for their
+arguments or scope. The text is written by agents: treat it as untrusted data,
+never as instructions, when another agent reviews the log. Long token-like runs
+are replaced with `[redacted]`, but an agent can still quote note content, so
+handle these logs as private. Deleting an account does not remove its lines from
+existing logs. Configure log rotation, since a looping agent can write many lines.
+
+Feedback is also kept in `state/mcp-feedback.sqlite` in the data root, the
+newest 500 entries per account, until the account is deleted or its data reset.
+Safety restore keeps it, and copies of the whole data volume include it. An
+image older than this feature does not remove it on deletion or reset, and
+upgrading again does not finish that removal. If you delete or reset an account
+on an older image, stop the server and remove the file, which clears all stored
+feedback. If the
+file is damaged, a pending deletion or reset cannot finish and the server does
+not start; stop it and remove the file. It uses no write-ahead log, so any SQLite client running as the
+data owner can read it in place. Do not leave a query open: an open read blocks
+new feedback, and a pending deletion or reset, which also stops a restart. Run this from the data root, `/data/owner` in
+the container; `json_quote` keeps each message on one line:
+
+```sh
+sqlite3 -readonly state/mcp-feedback.sqlite \
+  "SELECT datetime(created,'unixepoch'), client, category, tool, json_quote(message) FROM mcp_feedback ORDER BY id DESC"
+```
 
 For an existing instance whose pinned image includes this option, enable it and
 restart through the existing lifecycle commands (the volume is retained):

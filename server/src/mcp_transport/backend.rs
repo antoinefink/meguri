@@ -27,6 +27,10 @@ pub struct AuthorizationRequest<'a> {
 pub trait Authorizer<A>: Send + Sync + 'static {
     fn authorize<'a>(&'a self, request: AuthorizationRequest<'a>)
         -> BoxFuture<'a, Result<A, Response>>;
+    /// What the tool-call log may say about a verified authority (M17).
+    /// Calls without it are not logged.
+    #[cfg(meguri_native_server)]
+    fn caller(&self, _authority: &A) -> Option<super::activity::Caller> { None }
 }
 
 /// All operations use the supplied authority, not any collection/tenant selector.

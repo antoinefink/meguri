@@ -170,10 +170,14 @@ pub(super) fn validate(headers: &impl Headers, value: Value, bytes: &[u8]) -> Re
             // Parse original argument bytes before transport map conversion.
             // The bounded JSON preflight has also rejected nested duplicates.
             let raw_validation = backend_arguments(bytes, name);
-            let arguments = match params.get("arguments") {
+            #[cfg_attr(not(meguri_native_server), allow(unused_mut))]
+            let mut arguments = match params.get("arguments") {
                 Some(v) => v.as_object().ok_or_else(params_error)?.clone(),
                 None => Map::new(),
             };
+            #[cfg(meguri_native_server)]
+            super::activity::take_purpose(&mut arguments).map_err(|_|
+                rpc_error(200, id.clone(), -32602, V::Arguments))?;
             let null = arguments.values().any(contains_null);
             let call = inputs::parse(name, arguments).map_err(|reason|
                 rpc_error(200, id.clone(), -32602, reason))?;
@@ -197,6 +201,10 @@ fn backend_arguments(bytes: &[u8], name: &str) -> Result<(), ()> {
     struct Arguments<'a> { #[serde(borrow)] arguments: Option<&'a RawValue> }
     let envelope: Envelope<'_> = serde_json::from_slice(bytes).map_err(|_| ())?;
     let raw = envelope.params.arguments.map_or("{}", RawValue::get).as_bytes();
+    #[cfg(meguri_native_server)]
+    let raw = super::activity::without_purpose(raw);
+    #[cfg(meguri_native_server)]
+    let raw = raw.as_ref();
     #[cfg(meguri_native_server)]
     if mcp::management::known(name) {
         let value=super::json::parse(raw).map_err(|_|())?;
@@ -223,6 +231,8 @@ fn backend_arguments(bytes: &[u8], name: &str) -> Result<(), ()> {
         "prepare_media_upload" => mcp::Backend::parse::<inputs::PrepareMediaUploads>(raw).map(|_| ()),
         #[cfg(meguri_native_server)]
         "store_media" => mcp::Backend::parse::<inputs::StoreMedia>(raw).map(|_| ()),
+        #[cfg(meguri_native_server)]
+        "send_feedback" => mcp::Backend::parse::<inputs::SendFeedback>(raw).map(|_| ()),
         #[cfg(not(meguri_native_server))]
         "prepare_media_upload" => {
             #[derive(Deserialize)]

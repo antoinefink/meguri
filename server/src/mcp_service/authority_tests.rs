@@ -13,17 +13,21 @@ use std::collections::BTreeMap;
 #[path = "search_tests.rs"]
 mod search_tests;
 mod attachment_store_tests;
+mod feedback_tests;
 #[cfg(feature="test-hooks")]
 mod queue_tests;
 
 const ORIGIN: &str = "https://mcp-generated.example.test";
 struct Fixture { _temp: tempfile::TempDir, service: Arc<Service>, token: String, path: PathBuf }
 impl Fixture {
-    async fn new(write: bool) -> Self {
+    async fn new(write: bool) -> Self { Self::at(write,crate::config::LogLevel::Off).await }
+    async fn at(write: bool, level: crate::config::LogLevel) -> Self {
         let temp=tempfile::tempdir().unwrap();
         let mut root=DataRoot::acquire(&temp.path().join("owner"),true).unwrap();root.init().unwrap();
         let setup=std::fs::read_to_string(root.setup_file()).unwrap().trim().to_owned();
-        let service=Service::open(root,crate::Config::new(ORIGIN,"127.0.0.1:0".parse().unwrap()).unwrap()).await.unwrap();
+        let mut config=crate::Config::new(ORIGIN,"127.0.0.1:0".parse().unwrap()).unwrap();
+        config.log_level=level;
+        let service=Service::open(root,config).await.unwrap();
         let ip="127.0.0.1".parse().unwrap();
         service.claim(ip,"setup",setup,"generated.admin","generated MCP password".into()).await.unwrap();
         let (_,session)=service.browser_login(ip,"generated.admin","generated MCP password".into()).await.unwrap();
