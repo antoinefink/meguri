@@ -1230,7 +1230,7 @@ PUBLIC_ARTIFACTS = {
     "server/web/src/browse.tsx":
         "5fc7f9d4240624daf80a72aac8ccfd7160140696cb7c391bd5dcb2c02531aa8a",
     "server/tests/browse.rs":
-        "e32b078f058ac1f30cf617ce9ace6e6b7133ec4e725a217ee66c5fdbec6ad70b",
+        "fd3908cf7967edee11793a5f6bdd3cfa788efc282d20ce5e099684b3fb31789a",
     'app/Packages/MeguriCore/Tests/CoreBridgeTests/MutationServiceTests.swift':
         '942a5279b631f540be37d0031fd3e2032911b21a56a822b9551f6d0e11a295b4',
     'app/Packages/MeguriKit/Sources/Features/Editor/FieldPicturePaste.swift':

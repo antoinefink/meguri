@@ -412,7 +412,8 @@ async fn suspension_uses_selected_card_revision_and_sync_stamps_and_preserves_ev
     let cards=page(&h,&cookie,id,json!({})).await["cards"].as_array().unwrap().clone();let card=&cards[0];
     let cid=card["card_id"].as_str().unwrap().parse::<i64>().unwrap();
     let db=schema::open(&current(&h,id),true).unwrap();
-    db.execute("UPDATE cards SET type=3,queue=3,due=1000000000,ivl=12,factor=2300,reps=9,lapses=4,left=2002,odue=42,odid=2,flags=197,data=?1 WHERE id=?2",params!["{\"future\":true}",cid]).unwrap();
+    // Normal sync supports opaque custom data, but rejects unknown top-level keys.
+    db.execute("UPDATE cards SET type=3,queue=3,due=1000000000,ivl=12,factor=2300,reps=9,lapses=4,left=2002,odue=42,odid=2,flags=197,data=?1 WHERE id=?2",params![r#"{"cd":"{\"future\":true}"}"#,cid]).unwrap();
     let untouched=||->Vec<String> {
         ["SELECT group_concat(quote(id)||':'||quote(mod)||':'||quote(usn)||':'||quote(flds)||':'||quote(tags)) FROM notes",
          "SELECT group_concat(quote(id)||':'||quote(mod)||':'||quote(usn)||':'||quote(queue)) FROM cards WHERE id!=?1",
@@ -446,6 +447,14 @@ async fn suspension_uses_selected_card_revision_and_sync_stamps_and_preserves_ev
     // Schedule changes without a note change invalidate the selected-card token.
     let stale=detail(&h,&cookie,id,card).await;db.execute("UPDATE cards SET reps=reps+1 WHERE id=?1",[cid]).unwrap();
     error(request(&h,&cookie,id,"suspend",json!({"card_id":card["card_id"],"revision":stale["card_revision"],"suspended":true})).await,409,"browse_conflict").await;
+    // Browse also preserves unknown JSON locally, outside the normal-sync round.
+    db.execute("UPDATE cards SET data=?1 WHERE id=?2",params!["{\"future\":true}",cid]).unwrap();
+    let unknown=untouched();
+    for suspended in [true,false] {
+        let fresh=detail(&h,&cookie,id,card).await;
+        data(&h,&cookie,id,"suspend",json!({"card_id":card["card_id"],"revision":fresh["card_revision"],"suspended":suspended})).await;
+        assert_eq!(db.query_row("SELECT queue FROM cards WHERE id=?1",[cid],|r|r.get::<_,i64>(0)).unwrap(),if suspended {-1} else {3});assert_eq!(untouched(),unknown);
+    }
     // A non-text opaque card payload is also preserved by the point write.
     db.execute("UPDATE cards SET data=?1 WHERE id=?2",params![b"opaque bytes".as_slice(),cid]).unwrap();
     for (kind,due,queue) in [(0,1,0),(2,20,2),(1,1000000000,3),(3,1000000001,1)] {
