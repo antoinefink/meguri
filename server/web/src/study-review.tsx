@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
-import { asError, browseApi, errorMessage } from "./api";
+import { api, asError, browseApi, errorMessage } from "./api";
 import type { BrowseDetail, Me } from "./api";
 import { CredentialsForm } from "./forms";
 import { minutesWest, requestId, studyApi, studyMedia } from "./study-api";
 import { readBrowserSettings } from "./study-preferences";
 import { StudyFrame } from "./study-frame";
 import type { StudyProps } from "./study";
-import type { Action, ActionRequest, Answered, AnswerRequest, CardInfo, FromFrame, Head, Leech, Rating, Scope, Started, StudyCard, SyncedSettings } from "./study-types";
+import type { Action, ActionRequest, Answered, AnswerRequest, CardInfo, FromFrame, Head, Leech, Rating, ResumeReply, ResumeRequest, Started, StudyCard, SyncedSettings } from "./study-types";
 import { clockTime, duration, Shortcuts, StudyButton, StudyDialog, StudyIcon, StudyLoading, total } from "./study-ui";
 type Pending = { predicted: boolean; request: AnswerRequest; card: StudyCard; milliseconds: number; before: Started["studied"] };
 type Layer = "due" | "forget" | "delete" | "info" | "keys" | "signedout" | "replaced" | "limit" | "leave" | "discard" | "busy" | "link" | null;
@@ -19,8 +19,8 @@ const actionNames: Record<Action["kind"], string> = { flag: "Flag changed", mark
 // This conversion is used only for the trusted page's plain-text failure view.
 // Card markup is never mounted into the account document.
 function plainText(html: string) { return html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim(); }
-export function StudyReview(props: StudyProps & { started: Started; scope: Scope; onSession: (session: Started) => void; onDone: () => void }) {
-  const { me, started, scope } = props;
+export function StudyReview(props: StudyProps & { started: Started; onSession: (session: Started) => void; onDone: () => void; onLost: (message: string) => void }) {
+  const { me, started } = props;
   const [head, setHead] = useState(started.head), [card, setCard] = useState<StudyCard | null>(started.head.cards[0] ?? null), [side, setSide] = useState<"question" | "answer">("question");
   const [sessionId, setSessionId] = useState(started.session_id), [stats, setStats] = useState(started.studied);
   const [pending, setPending] = useState<Pending | null>(null), [failed, setFailed] = useState(false), [working, setWorking] = useState(false), [refreshing, setRefreshing] = useState(false);
@@ -30,49 +30,76 @@ export function StudyReview(props: StudyProps & { started: Started; scope: Scope
   const [link, setLink] = useState(""), [frameFailed, setFrameFailed] = useState(false), [audioBlocked, setAudioBlocked] = useState(false), [playing, setPlaying] = useState(false);
   const [local] = useState(() => readBrowserSettings(me.id)), [synced, setSynced] = useState<SyncedSettings | null>(null), [dark, setDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
   const [announcementSerial, setAnnouncementSerial] = useState(0);
+  const [showing, setShowing] = useState(0), [presented, setPresented] = useState<{ showing: number; side: "question" | "answer" } | null>(null);
   function announce(text: string) { setAnnouncement(text); setAnnouncementSerial(value => value + 1); }
-  const current = useRef({ head, card, side, pending, layer, menu, editor, leechOpen, summary, working, refreshing, sessionId, stats });
-  current.current = { head, card, side, pending, layer, menu, editor, leechOpen, summary, working, refreshing, sessionId, stats };
+  const current = useRef({ head, card, side, showing, pending, layer, menu, editor, leechOpen, summary, working, refreshing, sessionId, stats });
+  current.current = { head, card, side, showing, pending, layer, menu, editor, leechOpen, summary, working, refreshing, sessionId, stats };
   const alive = useRef(true), lifetime = useRef(new AbortController()), mutation = useRef(false), refreshRequest = useRef<Promise<void> | null>(null);
-  const pendingRef = useRef<Pending | null>(null), sent = useRef(0), lastRated = useRef(-Infinity), revealedAt = useRef(-Infinity), shown = useRef(false), elapsed = useRef(0), heartbeat = useRef(performance.now());
+  const pendingRef = useRef<Pending | null>(null), sent = useRef(0), lastRated = useRef(-Infinity), revealedAt = useRef(-Infinity), shown = useRef<typeof presented>(null), elapsed = useRef(0), heartbeat = useRef(performance.now());
   const wallHeartbeat = useRef(Date.now());
   const projection = useRef({ at: performance.now(), wall: Date.now(), offset: minutesWest(), head: started.head }), needsRefresh = useRef(true), generation = useRef(started.generation);
   const lastFlag = useRef(false), region = useRef<HTMLDivElement>(null), menuButton = useRef<HTMLButtonElement>(null), menuRef = useRef<HTMLDivElement>(null), leechButton = useRef<HTMLButtonElement>(null);
-  const autoplayed = useRef(new Set<string>()), queuedAudio = useRef<{ key: string; side: "question" | "answer" } | null>(null);
+  const autoplayed = useRef(new Set<string>()), queuedAudio = useRef<{ showing: number; side: "question" | "answer" } | null>(null), audioList = useRef(0);
   const cardSeen = useRef(new Set<string>()), audio = useRef<HTMLAudioElement | null>(null), audioUrls = useRef(new Set<string>()), audioEpoch = useRef(0);
   const mediaCache = useRef(new Map<string, Promise<Blob>>()), activeMedia = useRef(new Set<string>()), actionRetry = useRef<ActionRequest | null>(null), operationRetry = useRef<(() => Promise<void>) | null>(null);
   const endRequested = useRef(false), bypassGuard = useRef(false), retryingAnswer = useRef(false);
+  const settingsRetry = useRef<(() => Promise<void>) | null>(null), settingsRequest = useRef<Promise<void> | null>(null);
   const dueValid = /^(0|[1-9]\d*)(-(0|[1-9]\d*))?!?$/.test(due) && (() => { const parts = due.replace(/!$/, "").split("-").map(Number); return parts.every(n => Number.isSafeInteger(n) && n <= 2147483647) && (parts.length === 1 || parts[0]! <= parts[1]!); })();
   const dirty = !!editor && (Object.entries(editor.fields).some(([name, value]) => value !== editor.detail.note.fields[name]) || editor.tags.trim() !== editor.detail.note.tags.join(" "));
   const layersOpen = !!layer || menu || !!editor || editorOpening || leechOpen;
-  const disabled = working || refreshing || !!actionRetry.current || !!pending || !!editor || editorOpening || !!layer || menu || leechOpen || !synced;
+  const disabled = working || refreshing || !!actionRetry.current || !!pending || !!editor || editorOpening || !!layer || menu || leechOpen || !synced || presented?.showing !== showing || presented?.side !== "answer";
+
+  function isShown() { return shown.current?.showing === current.current.showing && shown.current?.side === current.current.side; }
+  function clearShown() { shown.current = null; setPresented(null); }
+  function markShown() {
+    const value = { showing: current.current.showing, side: current.current.side };
+    shown.current = value; setPresented(value); heartbeat.current = performance.now();
+  }
 
   function stopAudio() {
-    queuedAudio.current = null; audioEpoch.current++; if (audio.current) { audio.current.pause(); audio.current.src = ""; audio.current = null; }
+    queuedAudio.current = null; audioList.current++; audioEpoch.current++; if (audio.current) { audio.current.pause(); audio.current.src = ""; audio.current = null; }
     for (const url of audioUrls.current) URL.revokeObjectURL(url); audioUrls.current.clear(); if (alive.current) setPlaying(false);
+  }
+  function transitionAudio() {
+    queuedAudio.current = null; audioList.current++;
+    if (synced?.interrupt_audio || !audio.current || audio.current.paused) stopAudio();
+  }
+  function beginShowing() {
+    const next = current.current.showing + 1; current.current.showing = next; setShowing(next);
+    transitionAudio(); clearShown(); elapsed.current = 0; heartbeat.current = performance.now(); wallHeartbeat.current = Date.now();
+    setFrameFailed(false); setAudioBlocked(false); autoplayed.current.clear(); lastFlag.current = false; setAnnouncement("");
   }
   function clearPrivate() {
     pendingRef.current = null; setPending(null); setCard(null); setEditor(null); setLeech(null); setInfo(null); setHead(value => ({ ...value, cards: [], undo: null, redo: null })); actionRetry.current = null; mediaCache.current.clear(); activeMedia.current.clear();
-    lifetime.current.abort(); stopAudio(); shown.current = false; generation.current = "";
+    lifetime.current.abort(); stopAudio(); clearShown(); generation.current = "";
   }
   function focusCard() { requestAnimationFrame(() => { if (alive.current) region.current?.focus({ preventScroll: true }); }); }
   function adopt(next: Head, mode: "keep" | "question" | "prediction" = "keep") {
-    const old = current.current.card, oldSide = current.current.side, candidate = next.cards[0] ?? null;
-    const sameQuestion = shown.current && oldSide === "question" && candidate?.card_id === old?.card_id && candidate?.render_key === old?.render_key;
+    const old = current.current.card, candidate = next.cards[0] ?? null;
     projection.current = { head: next, at: performance.now(), wall: Date.now(), offset: minutesWest() }; needsRefresh.current = false;
     setHead(next); current.current.head = next;
     setCard(candidate); current.current.card = candidate;
     if (mode === "question" || !old || candidate?.card_id !== old.card_id) { setSide("question"); current.current.side = "question"; }
     if (mode === "question" || candidate?.render_key !== old?.render_key || candidate?.card_id !== old?.card_id) {
-      elapsed.current = 0; shown.current = mode === "question" && sameQuestion; heartbeat.current = performance.now(); wallHeartbeat.current = Date.now(); setFrameFailed(false); setAudioBlocked(false); autoplayed.current.clear(); lastFlag.current = false; setAnnouncement("");
+      beginShowing();
     }
     if (mode === "question") focusCard();
     if (next.state.kind === "finished" && !pendingRef.current) setSummary(true);
     if (next.state.kind !== "finished" && mode === "question") setSummary(false);
   }
+  async function readSession(signal = lifetime.current.signal) {
+    const body: ResumeRequest = { session_id: current.current.sessionId, generation: generation.current, recovery: started.recovery ?? null, minutes_west: minutesWest() };
+    const result = await api<ResumeReply>("/api/me/study/resume", body, signal, me.id);
+    if (!alive.current || signal.aborted || lifetime.current.signal.aborted) return null;
+    if (result.result !== "resumed") {
+      clearPrivate(); bypassGuard.current = true;
+      props.onLost(result.result === "displaced" ? "Another tab took over this study session." : "This study session is no longer available. Choose what to study."); return null;
+    }
+    return result.started;
+  }
   async function restart() {
-    const next = await studyApi("start", { scope, minutes_west: minutesWest() }, me.id, lifetime.current.signal);
-    if (!alive.current || lifetime.current.signal.aborted) return;
+    const next = await readSession();
+    if (!next) return;
     if (next.generation !== generation.current) { clearPrivate(); setLayer("replaced"); return; }
     setSessionId(next.session_id); current.current.sessionId = next.session_id;
     setStats(next.studied); current.current.stats = next.studied; props.onSession(next); adopt(next.head, "question");
@@ -96,7 +123,7 @@ export function StudyReview(props: StudyProps & { started: Started; scope: Scope
   async function recoverSession() {
     if (pendingRef.current) { setFailed(true); setMessage("Your last answer was not saved. Check your connection."); return; }
     try { await restart(); }
-    catch (caught) { if (alive.current) { if (asError(caught).code === "session_gone" || asError(caught).code === "collection_busy") { clearPrivate(); bypassGuard.current = true; props.go("/study", "Another tab took over this study session.", true); } else fail(caught); } }
+    catch (caught) { if (alive.current) fail(caught); }
   }
   async function refresh(waiting = false) {
     if (!alive.current || lifetime.current.signal.aborted || layer === "replaced" || layer === "signedout") return;
@@ -104,6 +131,7 @@ export function StudyReview(props: StudyProps & { started: Started; scope: Scope
     setRefreshing(true); current.current.refreshing = true;
     const job = (async () => {
       try {
+        if (settingsRetry.current) { await settingsRetry.current(); if (settingsRetry.current) return; }
         const state = current.current;
         const next = await studyApi("refresh", { session_id: state.sessionId, minutes_west: minutesWest(), shown_card_id: state.card?.card_id ?? null }, me.id, lifetime.current.signal);
         if (!alive.current || lifetime.current.signal.aborted) return;
@@ -144,7 +172,10 @@ export function StudyReview(props: StudyProps & { started: Started; scope: Scope
   }
   function finishAnswer(waiting: Pending, result: Answered) {
     pendingRef.current = null; setPending(null); current.current.pending = null; setFailed(false); retryingAnswer.current = false;
-    if (result.session_id) { setSessionId(result.session_id); current.current.sessionId = result.session_id; }
+    if (result.session_id) {
+      setSessionId(result.session_id); current.current.sessionId = result.session_id;
+      props.onSession({ ...started, session_id: result.session_id, head: result.head ?? current.current.head, studied: current.current.stats });
+    }
     if (result.result === "accepted") {
       setPrevious(waiting.card.card_id);
       const distinct = !cardSeen.current.has(waiting.card.card_id); cardSeen.current.add(waiting.card.card_id);
@@ -160,7 +191,10 @@ export function StudyReview(props: StudyProps & { started: Started; scope: Scope
       setLeech(null); openLeech(false);
       if (result.head) {
         adopt(result.head, result.result === "not_current" ? "question" : "keep");
-        if (result.result === "changed") { setSide("answer"); current.current.side = "answer"; elapsed.current = 0; heartbeat.current = performance.now(); }
+        if (result.result === "changed") {
+          if (current.current.side !== "answer") { clearShown(); transitionAudio(); }
+          setSide("answer"); current.current.side = "answer"; elapsed.current = 0; heartbeat.current = performance.now();
+        }
       } else void recoverAfterReceipt();
       setMessage(result.result === "changed" ? "This card changed on another device. Please answer again." : "You already answered this card on another device. This answer was not saved.");
     }
@@ -169,13 +203,13 @@ export function StudyReview(props: StudyProps & { started: Started; scope: Scope
   async function recoverAfterReceipt() { try { await restart(); } catch (caught) { if (alive.current) fail(caught); } }
   function reveal() {
     const state = current.current;
-    if (!state.card || state.side !== "question" || state.layer || state.menu || state.editor || state.working || state.summary || !shown.current) return;
-    setSide("answer"); current.current.side = "answer"; revealedAt.current = performance.now(); announce("Answer shown"); focusCard();
+    if (!state.card || state.side !== "question" || state.layer || state.menu || state.editor || state.working || state.summary || !isShown()) return;
+    clearShown(); transitionAudio(); setSide("answer"); current.current.side = "answer"; revealedAt.current = performance.now(); announce("Answer shown"); focusCard();
   }
   function rate(rating: Rating) {
     const state = current.current, now = performance.now();
     if (actionRetry.current) return;
-    if (!state.card || state.side !== "answer" || pendingRef.current || mutation.current || state.refreshing || state.layer || state.menu || state.editor || state.leechOpen || state.summary || !synced || !shown.current || now - lastRated.current < 120) return;
+    if (!state.card || state.side !== "answer" || pendingRef.current || mutation.current || state.refreshing || state.layer || state.menu || state.editor || state.leechOpen || state.summary || !synced || !isShown() || now - lastRated.current < 120) return;
     if (!fresh()) { void refresh(); return; }
     lastRated.current = now;
     const tail = now - heartbeat.current;
@@ -189,7 +223,7 @@ export function StudyReview(props: StudyProps & { started: Started; scope: Scope
     pendingRef.current = waiting; setPending(waiting); current.current.pending = waiting; setLeech(null); openLeech(false);
     if (synced.interrupt_audio) stopAudio();
     const prediction = state.card.predicted_next[rating], next = state.head.cards.find(item => item.card_id === prediction);
-    if (next) { waiting.predicted = true; setCard(next); current.current.card = next; setSide("question"); current.current.side = "question"; elapsed.current = 0; shown.current = false; setFrameFailed(false); }
+    if (next) { waiting.predicted = true; setCard(next); current.current.card = next; setSide("question"); current.current.side = "question"; beginShowing(); }
     // Keep the last card visible, with its ratings disabled, until confirmed.
     void confirmAnswer(waiting); focusCard();
   }
@@ -203,7 +237,8 @@ export function StudyReview(props: StudyProps & { started: Started; scope: Scope
         // Re-request the exact receipt to learn all committed effects and totals.
         retryingAnswer.current = false; void confirmAnswer(waiting);
       } else {
-        setCard(result.head.cards.find(item => item.card_id === waiting.card.card_id) ?? waiting.card); setSide("answer");
+        const restored = result.head.cards.find(item => item.card_id === waiting.card.card_id) ?? waiting.card;
+        setCard(restored); current.current.card = restored; setSide("answer"); current.current.side = "answer"; beginShowing();
         setMessage("Your last answer was not saved. Check your connection."); setFailed(true);
         // Still ambiguous: keep the original request and block competing writes.
       }
@@ -241,10 +276,8 @@ export function StudyReview(props: StudyProps & { started: Started; scope: Scope
     void mutationJob(async () => {
       const result = await studyApi(direction, { session_id: current.current.sessionId, step_id: step.step_id }, me.id, lifetime.current.signal); if (!alive.current || lifetime.current.signal.aborted) return;
       cardSeen.current.clear(); setLeech(null); openLeech(false); if (result.head) adopt(result.head, "question");
-      // start on the same live scope is a read of authoritative session totals.
-      const resumed = await studyApi("start", { scope, minutes_west: minutesWest() }, me.id, lifetime.current.signal); if (!alive.current || lifetime.current.signal.aborted) return;
-      setStats(resumed.studied); current.current.stats = resumed.studied; setSessionId(resumed.session_id); current.current.sessionId = resumed.session_id;
-      props.onSession(resumed); adopt(resumed.head, "question"); announce(`${direction === "undo" ? "Undid" : "Redid"} ${step.name}`);
+      await restart();
+      if (alive.current && !lifetime.current.signal.aborted) announce(`${direction === "undo" ? "Undid" : "Redid"} ${step.name}`);
     });
   }
   async function openInfo(id: string | null) {
@@ -297,22 +330,23 @@ export function StudyReview(props: StudyProps & { started: Started; scope: Scope
   }, [me.id]);
   async function playAudio(which: "question" | "answer" = current.current.side, only?: number, automatic = false) {
     const shownCard = current.current.card; if (!shownCard) return;
-    if (automatic && !synced?.interrupt_audio && audio.current && !audio.current.paused) { queuedAudio.current = { key: shownCard.render_key, side: which }; return; }
+    if (automatic && !synced?.interrupt_audio && audio.current && !audio.current.paused) { audioList.current++; queuedAudio.current = { showing: current.current.showing, side: which }; return; }
     const items = shownCard.audio[which].filter(item => only === undefined || item.index === only);
-    stopAudio(); const epoch = audioEpoch.current; setAudioBlocked(false);
+    stopAudio(); const epoch = audioEpoch.current, list = audioList.current; setAudioBlocked(false);
     for (const item of items) {
+      if (list !== audioList.current) break;
       if (item.media_name === null) continue;
       try {
-        const blob = await media(item.media_name); if (!alive.current || epoch !== audioEpoch.current) return;
+        const blob = await media(item.media_name); if (!alive.current || epoch !== audioEpoch.current || list !== audioList.current) return;
         const url = URL.createObjectURL(blob); audioUrls.current.add(url); const player = new Audio(url); audio.current = player;
         const ended = new Promise<void>(resolve => { player.onended = () => resolve(); player.onerror = () => resolve(); player.onpause = () => { if (epoch !== audioEpoch.current) resolve(); }; });
         await player.play(); setPlaying(true); await ended;
-        if (epoch !== audioEpoch.current || !alive.current) return; URL.revokeObjectURL(url); audioUrls.current.delete(url);
+        if (epoch !== audioEpoch.current || !alive.current) return; audio.current = null; URL.revokeObjectURL(url); audioUrls.current.delete(url);
       } catch { if (alive.current && epoch === audioEpoch.current) { setAudioBlocked(true); setPlaying(false); } return; }
     }
     if (alive.current && epoch === audioEpoch.current) {
       setPlaying(false); const queued = queuedAudio.current; queuedAudio.current = null;
-      if (queued && current.current.card?.render_key === queued.key) void playAudio(queued.side, undefined, true);
+      if (queued && current.current.showing === queued.showing && current.current.side === queued.side) void playAudio(queued.side, undefined, true);
     }
   }
   function finish() {
@@ -343,12 +377,12 @@ export function StudyReview(props: StudyProps & { started: Started; scope: Scope
     try { const url = new URL(href); if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return; setLink(url.href); setLayer("link"); }
     catch { /* Invalid untrusted destinations have no effect. */ }
   }
-  function frameMessage(message: FromFrame, renderKey: string) {
-    if (current.current.card?.render_key !== renderKey || !alive.current) return;
+  function frameMessage(message: FromFrame, renderKey: string, showingId: number) {
+    if (current.current.showing !== showingId || current.current.card?.render_key !== renderKey || !alive.current) return;
     if (message.m === "shown") {
       if (message.side !== current.current.side) return;
-      shown.current = true; heartbeat.current = performance.now();
-      const autoplayKey = `${renderKey}:${message.side}`;
+      markShown();
+      const autoplayKey = `${showingId}:${message.side}`;
       if (local.autoplay && current.current.card.audio.autoplay && !autoplayed.current.has(autoplayKey)) { autoplayed.current.add(autoplayKey); void playAudio(message.side, undefined, true); }
     } else if (message.m === "tap" && local.tap && !layersOpen) {
       if (current.current.side === "question") reveal(); else if (performance.now() - revealedAt.current >= 250) rate(message.x < .5 ? "again" : "good");
@@ -405,9 +439,22 @@ export function StudyReview(props: StudyProps & { started: Started; scope: Scope
   useEffect(() => {
     for (const name of mediaCache.current.keys()) if (!activeMedia.current.has(name)) mediaCache.current.delete(name);
   }, [head]);
+  async function loadSettings() {
+    if (settingsRequest.current) return settingsRequest.current;
+    const job = (async () => {
+      try {
+        const value = await studyApi("settings", { changes: {} }, me.id, lifetime.current.signal);
+        if (!alive.current || lifetime.current.signal.aborted) return;
+        const retried = !!settingsRetry.current; settingsRetry.current = null; setSynced(value); if (retried) setMessage("");
+      } catch (caught) {
+        if (alive.current && !lifetime.current.signal.aborted) { settingsRetry.current = loadSettings; fail(caught); }
+      } finally { settingsRequest.current = null; }
+    })();
+    settingsRequest.current = job; return job;
+  }
   useEffect(() => {
     const controller = lifetime.current;
-    void studyApi("settings", { changes: {} }, me.id, controller.signal).then(value => { if (alive.current && !controller.signal.aborted) setSynced(value); }).catch(caught => { if (alive.current) fail(caught); });
+    void loadSettings();
     const appearance = matchMedia("(prefers-color-scheme: dark)"), changed = () => setDark(appearance.matches);
     appearance.addEventListener("change", changed);
     const expired = () => { if (alive.current) { stopAudio(); setLayer("signedout"); } };
@@ -421,7 +468,7 @@ export function StudyReview(props: StudyProps & { started: Started; scope: Scope
       const value: unknown = event.data;
       if (!value || typeof value !== "object" || !("session" in value) || typeof value.session !== "string") return;
       if (value.session !== current.current.sessionId && alive.current) {
-        clearPrivate(); bypassGuard.current = true; props.go("/study", "Another tab took over this study session.", true);
+        clearPrivate(); bypassGuard.current = true; props.onLost("Another tab took over this study session.");
       }
     };
     channel.postMessage({ session: sessionId }); return () => channel.close();
@@ -448,7 +495,7 @@ export function StudyReview(props: StudyProps & { started: Started; scope: Scope
       const now = performance.now(), delta = now - heartbeat.current, wallDelta = Date.now() - wallHeartbeat.current; heartbeat.current = now; wallHeartbeat.current = Date.now();
       const state = current.current;
       if (delta > 2000 || wallDelta > 2000 || Math.abs(wallDelta - delta) > 2000) { needsRefresh.current = true; if (!state.layer && !pendingRef.current) void refresh(); return; }
-      if (shown.current && document.visibilityState === "visible" && !state.layer && !state.editor && !state.leechOpen && !state.summary) elapsed.current += Math.max(0, delta);
+      if (isShown() && document.visibilityState === "visible" && !state.layer && !state.editor && !state.leechOpen && !state.summary) elapsed.current += Math.max(0, delta);
       if (minutesWest() !== projection.current.offset) { needsRefresh.current = true; if (!state.layer && !pendingRef.current) void refresh(); }
     }, 250);
     const visible = () => { heartbeat.current = performance.now(); wallHeartbeat.current = Date.now(); needsRefresh.current = true; if (document.visibilityState === "visible" && !pendingRef.current) void refresh(); };
@@ -466,16 +513,22 @@ export function StudyReview(props: StudyProps & { started: Started; scope: Scope
   useEffect(() => {
     if (!summary || pendingRef.current || layer === "replaced" || layer === "signedout") return;
     const controller = new AbortController();
-    void studyApi("start", { scope, minutes_west: minutesWest() }, me.id, controller.signal).then(result => {
+    void readSession(controller.signal).then(result => {
+      if (!result) return;
       if (!alive.current || controller.signal.aborted || lifetime.current.signal.aborted) return;
-      if (result.session_id !== current.current.sessionId || result.generation !== generation.current) return;
+      if (result.generation !== generation.current) return;
+      const rebuilt = result.session_id !== current.current.sessionId;
+      setSessionId(result.session_id); current.current.sessionId = result.session_id;
       setStats(result.studied); current.current.stats = result.studied; props.onSession(result);
+      if (rebuilt) adopt(result.head, "question");
     }).catch(caught => { if (alive.current && !controller.signal.aborted && !lifetime.current.signal.aborted) fail(caught); });
     return () => controller.abort();
   }, [summary, pending]);
   useLayoutEffect(() => {
     if (menu) { menuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(); }
   }, [menu]);
+  // The trusted text fallback acknowledges only after that side is committed.
+  useLayoutEffect(() => { if (frameFailed) markShown(); }, [frameFailed, showing, side]);
   useEffect(() => {
     if (!menu && !leechOpen) return;
     const outside = (event: PointerEvent) => {
@@ -501,7 +554,7 @@ export function StudyReview(props: StudyProps & { started: Started; scope: Scope
   if (summary && !pending) body = <section className="st-done" tabIndex={-1} aria-label="Session finished"><div className="st-hero">{stats.cards > 0 ? <><h1>{stats.cards}</h1><p>cards in {elapsedSummary}</p></> : <><h1 className="st-finished-title">Finished for now</h1><p>Nothing is left to study here.</p></>}</div>
     <div className="st-row">{(head.state.kind !== "finished" || head.state.more_ready) && <StudyButton secondary disabled={working || refreshing} onClick={() => { setSummary(false); void refresh(); focusCard(); }}>Keep going</StudyButton>}<StudyButton disabled={working} onClick={() => void done()}>{stats.answers === 0 ? "Back to decks" : "Done"}</StudyButton></div>
     {head.undo && <StudyButton plain disabled={working || refreshing} title={`Undo ${head.undo.name}`} onClick={() => history("undo")}>{/answer/i.test(head.undo.name) ? "Undo last answer" : `Undo ${head.undo.name}`}</StudyButton>}
-    {message && <p className="outcome" role="status">{message} <StudyButton plain onClick={() => void operationRetry.current?.()}>Try again</StudyButton></p>}
+    {message && <p className="outcome" role="status">{message} <StudyButton plain onClick={() => void (settingsRetry.current ?? operationRetry.current)?.()}>Try again</StudyButton></p>}
   </section>;
   else body = <div className="st-rv">
     <header className="st-rbar"><StudyButton plain title="Decks" aria-label="Decks" onClick={finish}><StudyIcon name="back" /><span className="st-label">Decks</span></StudyButton><StudyButton plain disabled={!head.undo || !!pending || working || refreshing || !!editor || !!layer} title={head.undo ? `Undo ${head.undo.name}` : "Nothing to undo"} aria-label="Undo" onClick={() => history("undo")}><StudyIcon name="undo" /><span className="st-label">Undo</span></StudyButton><span className="st-spacer" />
@@ -514,7 +567,7 @@ export function StudyReview(props: StudyProps & { started: Started; scope: Scope
         {card ? <>
           <div className="st-marks" aria-label={[card.flag ? `Flag ${card.flag}` : "", card.marked ? "Marked" : ""].filter(Boolean).join(", ") || undefined}>{card.flag > 0 && <span className={`st-f${card.flag}`}><StudyIcon name="flag" /></span>}{card.marked && <StudyIcon name="mark" />}</div>
           {frameFailed ? <div className="st-card-fallback"><p className="muted">This card could not be displayed. Its text is shown below.</p><p>{plainText(side === "question" ? card.question_html : card.answer_html)}</p></div>
-            : <StudyFrame card={card} side={side} zoom={local.zoom / 100} dark={dark} media={media} onMessage={event => frameMessage(event, card.render_key)} onFailure={() => { setFrameFailed(true); shown.current = true; heartbeat.current = performance.now(); }} />}
+            : <StudyFrame card={card} showing={showing} side={side} zoom={local.zoom / 100} dark={dark} media={media} onMessage={event => frameMessage(event, card.render_key, showing)} onFailure={() => { if (current.current.showing === showing) setFrameFailed(true); }} />}
           {((audioBlocked || synced?.show_play_buttons) && card.audio[side].length > 0) && <div className="st-audio"><StudyButton secondary aria-label="Play audio" title="Play audio" disabled={card.audio[side].every(item => item.media_name === null)} onClick={() => void playAudio()}><StudyIcon name="play" />Play audio</StudyButton>{playing && <StudyButton plain onClick={() => { audio.current?.pause(); setPlaying(false); }}>Pause audio</StudyButton>}{card.audio[side].filter(item => item.media_name === null).map(item => <span className="muted" key={item.index}>Sound not found</span>)}</div>}
         </> : head.state.kind === "waiting" ? <section className="st-wait"><h1>Waiting for learning</h1><p>Your next learning card is ready at {clockTime(head.state.ready_at)}.</p><p className="muted">It appears here on its own. You can also stop now and come back later.</p><div className="st-row"><StudyButton secondary disabled={!!pending || working} onClick={finish}>Finish for now</StudyButton><StudyButton disabled={!!pending || refreshing || working} onClick={() => void refresh(true)}>Study it now</StudyButton></div></section> : <StudyLoading />}
       </div>
@@ -525,9 +578,9 @@ export function StudyReview(props: StudyProps & { started: Started; scope: Scope
         <p className="muted st-small">{editor.detail.sibling_ids.length} cards use this note. Field markup is kept as written.</p>
         {message && <p role="alert">{message}</p>}<div className="st-row"><StudyButton type="submit" disabled={working || !dirty || editor.conflict}>Save changes</StudyButton><StudyButton secondary disabled={working} onClick={closeEditor}>Cancel</StudyButton></div>
       </form>}</aside>}
-      {(pendingStrip || message) && <div className={`st-strip outcome ${failed ? "error" : ""}`} role="status">{pendingStrip || <><span>{message}</span>{actionRetry.current && <StudyButton secondary disabled={working || refreshing} onClick={() => void operationRetry.current?.()}>Try again</StudyButton>}<StudyButton plain onClick={() => setMessage("")}>Dismiss</StudyButton>{needsRefresh.current && <StudyButton secondary disabled={refreshing} onClick={() => void refresh()}>Refresh</StudyButton>}</>}</div>}
+      {(pendingStrip || message) && <div className={`st-strip outcome ${failed ? "error" : ""}`} role="status">{pendingStrip || <><span>{message}</span>{(actionRetry.current || settingsRetry.current) && <StudyButton secondary disabled={working || refreshing} onClick={() => void (settingsRetry.current ?? operationRetry.current)?.()}>Try again</StudyButton>}<StudyButton plain onClick={() => setMessage("")}>Dismiss</StudyButton>{(needsRefresh.current || settingsRetry.current) && <StudyButton secondary disabled={refreshing} onClick={() => void refresh()}>Refresh</StudyButton>}</>}</div>}
     </div>
-    <footer className="st-answer">{card && (side === "question" ? <StudyButton className="st-show" disabled={working || !!layer || menu || !!editor || editorOpening || leechOpen} onClick={reveal}>Show answer</StudyButton> : <div className="st-rate" role="group" aria-label="Rate your answer">{ratings.map((rating, index) => <button key={rating} className={`a${index + 1}`} disabled={disabled} aria-label={`${ratingNames[rating]}${card.practice ? "" : `, ${card.labels[rating]}`}`} onClick={() => rate(rating)}><span>{ratingNames[rating]}</span>{!card.practice && <small>{card.labels[rating]}</small>}</button>)}</div>)}</footer>
+    <footer className="st-answer">{card && (side === "question" ? <StudyButton className="st-show" disabled={working || !!layer || menu || !!editor || editorOpening || leechOpen || presented?.showing !== showing || presented?.side !== "question"} onClick={reveal}>Show answer</StudyButton> : <div className="st-rate" role="group" aria-label="Rate your answer">{ratings.map((rating, index) => <button key={rating} className={`a${index + 1}`} disabled={disabled} aria-label={`${ratingNames[rating]}${card.practice ? "" : `, ${card.labels[rating]}`}`} onClick={() => rate(rating)}><span>{ratingNames[rating]}</span>{!card.practice && <small>{card.labels[rating]}</small>}</button>)}</div>)}</footer>
     {local.progress && <div className="st-progress" role="progressbar" aria-label="Session progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}><i style={{ width: `${progress * 100}%` }} /></div>}
   </div>;
   return <div className="st-review-root">{body}<p key={announcementSerial} className="sr-only" role="status" aria-live="polite">{announcement}</p>
@@ -550,7 +603,7 @@ export function StudyReview(props: StudyProps & { started: Started; scope: Scope
     {layer === "limit" && <StudyDialog title={`${Math.max(1, Math.floor((started.time_limit_seconds ?? stats.milliseconds / 1000) / 60))} minutes`} close={closeLayer}><p>You studied {stats.cards} cards in {Math.max(1, Math.floor(stats.milliseconds / 60000))} minutes.</p><div className="st-actions"><StudyButton secondary onClick={() => { setLayer(null); setSummary(true); stopAudio(); }}>Finish</StudyButton><StudyButton onClick={() => { setLayer(null); focusCard(); }}>Continue</StudyButton></div></StudyDialog>}
     {layer === "leave" && <StudyDialog title="Leave without confirming your answer?" close={() => setLayer(null)}><p>Your last answer may already have been saved. Leaving discards the waiting answer on this page. You can check the current queue when you return.</p><div className="st-actions"><StudyButton secondary onClick={() => setLayer(null)}>Stay here</StudyButton><StudyButton danger onClick={() => { clearPrivate(); bypassGuard.current = true; props.onDone(); }}>Leave without saving</StudyButton></div></StudyDialog>}
     {layer === "discard" && <StudyDialog title="Discard your changes?" close={closeLayer}><p>The note keeps its saved text.</p><div className="st-actions"><StudyButton secondary onClick={closeLayer}>Keep editing</StudyButton><StudyButton danger onClick={() => { setEditor(null); setLayer(null); focusCard(); }}>Discard</StudyButton></div></StudyDialog>}
-    {layer === "busy" && <StudyDialog title="The collection is busy" close={closeLayer}><p>A device is syncing. Wait for it to finish, then start again.</p><div className="st-actions"><StudyButton secondary onClick={closeLayer}>Cancel</StudyButton><StudyButton onClick={() => { setLayer(null); if (pendingRef.current) { retryingAnswer.current = false; void confirmAnswer(pendingRef.current); } else void operationRetry.current?.(); }}>Try again</StudyButton></div></StudyDialog>}
+    {layer === "busy" && <StudyDialog title="The collection is busy" close={closeLayer}><p>A device is syncing. Wait for it to finish, then start again.</p><div className="st-actions"><StudyButton secondary onClick={closeLayer}>Cancel</StudyButton><StudyButton onClick={() => { setLayer(null); if (pendingRef.current) { retryingAnswer.current = false; void confirmAnswer(pendingRef.current); } else void (settingsRetry.current ?? operationRetry.current)?.(); }}>Try again</StudyButton></div></StudyDialog>}
     {layer === "link" && <StudyDialog title="Open this link?" close={closeLayer}><p>The card asks to open this address in a new tab.</p><p className="st-link-destination">{link}</p><div className="st-actions"><StudyButton secondary onClick={closeLayer}>Cancel</StudyButton><StudyButton onClick={() => { window.open(link, "_blank", "noopener,noreferrer"); setLayer(null); }}>Open link</StudyButton></div></StudyDialog>}
   </div>;
 }

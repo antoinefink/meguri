@@ -87,7 +87,9 @@ test("real Browse field examples, compact editing, siblings, conflict and native
     }
     await page.goto("/browse"); await expect(page).toHaveURL(/\/login$/);
     await page.getByLabel("Username", { exact: true }).fill(username); await page.getByLabel("Password", { exact: true }).fill(memberPassword);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click(); await expect(page).toHaveURL(/\/collection$/);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page).toHaveURL(new URL("/study", origin).href);
+    await page.getByRole("link", { name: "Collection", exact: true }).click(); await expect(page).toHaveURL(/\/collection$/);
     // Observe the normal entry requests before navigation. Fail on either
     // answer without waiting for a disabled Add note to exhaust the test timeout.
     const entryChecks = ["catalog", "page"].map(async kind => {

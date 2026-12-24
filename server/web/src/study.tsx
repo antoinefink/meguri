@@ -2,32 +2,47 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { Me } from "./api";
-import { asError, errorMessage } from "./api";
+import { api, asError, errorMessage } from "./api";
 import type { PasskeySupport } from "./passkeys";
 import { CredentialsForm } from "./forms";
 import { minutesWest, requestId, studyApi } from "./study-api";
 import { StudyActivity } from "./study-activity";
 import { StudySettings } from "./study-settings";
 import { StudyReview } from "./study-review";
-import type { CustomRequest, CustomStudy, DeckActionRequest, DeckNode, Overview, Scope, Started } from "./study-types";
+import type { CustomRequest, CustomStudy, DeckActionRequest, DeckNode, Overview, ReceiptStarted, ResumeMetadata, ResumeReply, ResumeRequest, Scope, Started } from "./study-types";
 import { clockTime, Count, CountSplit, duration, StudyButton, StudyDialog, StudyIcon, StudyLoading, total } from "./study-ui";
 import "./study.css";
 export interface StudyProps { me: Me; path: string; visit: number; go: (path: string, message?: string, replace?: boolean) => void; guardNavigation: (guard: (() => boolean) | null) => void; onIdentity: (me: Me | null) => void; support: PasskeySupport }
 const flatten = (decks: DeckNode[]): DeckNode[] => decks.flatMap(deck => [deck, ...flatten(deck.children)]);
 export function Study(props: StudyProps) {
   const { me, path, visit, go } = props;
-  const [overview, setOverview] = useState<Overview | null>(null), [session, setSession] = useState<{ started: Started; scope: Scope } | null>(null);
+  const [overview, setOverview] = useState<Overview | null>(null), [session, setSession] = useState<Started | null>(null);
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState(""), [error, setError] = useState(""), [dialog, setDialog] = useState<"busy" | "unsupported" | "prepare" | "signedout" | null>(null);
   const [customDeck, setCustomDeck] = useState<string | null>(null), [customKind, setCustomKind] = useState<CustomStudy["kind"]>("more_new"), [number, setNumber] = useState("10"), [customMessage, setCustomMessage] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => { try { const stored: unknown = JSON.parse(localStorage.getItem(`meguri.study.decks.${me.id}`) ?? "{}"); return stored && typeof stored === "object" && !Array.isArray(stored) ? Object.fromEntries(Object.entries(stored).filter((entry): entry is [string, boolean] => typeof entry[1] === "boolean")) : {}; } catch { return {}; } });
   const activePath = useRef(path); activePath.current = path;
   const alive = useRef(true), writing = useRef(false), retry = useRef<(() => Promise<void>) | null>(null), read = useRef<AbortController | null>(null);
   const customRequest = useRef<CustomRequest | null>(null), deckRequest = useRef<DeckActionRequest | null>(null), projectedAt = useRef(performance.now());
+  const resumeKey = `meguri.study.resume.${me.id}`;
+  function remember(started: Started) {
+    setSession(started);
+    const metadata: ResumeMetadata = { session_id: started.session_id, generation: started.generation, recovery: started.recovery ?? null };
+    try { sessionStorage.setItem(resumeKey, JSON.stringify(metadata)); } catch { /* Server discovery still permits recovery without browser storage. */ }
+  }
+  function forgetSession() { setSession(null); try { sessionStorage.removeItem(resumeKey); } catch { /* Browser storage is optional. */ } }
+  async function recover(metadata: ResumeMetadata | null, signal?: AbortSignal) {
+    const body: ResumeRequest = { session_id: metadata?.session_id ?? null, generation: metadata?.generation ?? null, recovery: metadata?.recovery ?? null, minutes_west: minutesWest() };
+    const result = await api<ResumeReply>("/api/me/study/resume", body, signal, me.id);
+    if (!alive.current || signal?.aborted) return;
+    if (result.result === "resumed") { remember(result.started); go("/study/session", undefined, true); }
+    else { forgetSession(); go("/study", result.result === "displaced" ? "Another tab took over this study session." : "This study session is no longer available. Choose what to study.", true); }
+  }
   function fail(caught: unknown) {
     const problem = asError(caught);
     if (problem.status === 401) setDialog("signedout");
     else if (problem.code === "stale_authority") { setSession(null); setOverview(null); props.onIdentity(null); go("/login", "Your account changed. Sign in again.", true); }
     else if (problem.code === "study_unavailable") { setSession(null); go("/collection", undefined, true); }
+    else if (problem.code === "generation_changed") { forgetSession(); go("/study", "The collection changed. Choose what to study.", true); }
     else if (problem.code === "collection_busy") setDialog("busy");
     else if (problem.code === "preset_unsupported" || problem.code === "fsrs_policy_pending") setDialog("unsupported");
     else if (problem.code === "fsrs_prepare_failed") setDialog("prepare");
@@ -44,7 +59,18 @@ export function Study(props: StudyProps) {
     const expired = () => { if (activePath.current !== "/study/session") setDialog("signedout"); }; window.addEventListener("meguri-study-signout", expired);
     return () => { alive.current = false; read.current?.abort(); window.removeEventListener("meguri-study-signout", expired); };
   }, []);
-  useEffect(() => { if (path === "/study/session" && !session) go("/study", undefined, true); }, [path, session]);
+  useEffect(() => {
+    if (path !== "/study/session" || session) return;
+    const controller = new AbortController();
+    let metadata: ResumeMetadata | null = null;
+    try {
+      const stored = JSON.parse(sessionStorage.getItem(resumeKey) ?? "null") as ResumeMetadata | null;
+      if (stored && typeof stored.session_id === "string" && typeof stored.generation === "string") metadata = stored;
+    } catch { /* Discover the server's current session when metadata is unavailable. */ }
+    const operation = async () => { try { await recover(metadata, controller.signal); } catch (caught) { if (!controller.signal.aborted && alive.current) fail(caught); } };
+    retry.current = operation; void operation();
+    return () => controller.abort();
+  }, [path, session]);
   useEffect(() => {
     if (!overview || path === "/study/session" || path === "/study/settings") return;
     const deadline = Math.min(overview.next_day_at, overview.next_learning_at ?? Infinity);
@@ -66,7 +92,7 @@ export function Study(props: StudyProps) {
       await studyApi("prepare", { generation }, me.id);
       if (!alive.current) return;
       const started = await studyApi("start", { scope, minutes_west: minutesWest() }, me.id);
-      if (alive.current) { setDialog(null); setSession({ started, scope }); go("/study/session"); }
+      if (alive.current) { setDialog(null); remember(started); go("/study/session"); }
     });
   }
   function deckAction(deck: DeckNode, kind: DeckActionRequest["action"]["kind"]) {
@@ -85,7 +111,17 @@ export function Study(props: StudyProps) {
       await studyApi("prepare", { generation }, me.id); if (!alive.current) return;
       const result = await studyApi("custom", request, me.id); if (!alive.current) return;
       customRequest.current = null;
-      if (result.result === "started") { setCustomDeck(null); setSession({ started: result.started, scope: { deck_id: request.deck_id } }); go("/study/session"); }
+      if (result.result === "started") {
+        setCustomDeck(null);
+        const committed: Started | ReceiptStarted = result.started;
+        if (committed.head) { remember({ ...committed, head: committed.head }); go("/study/session"); }
+        else {
+          setNotice("Custom study was saved.");
+          // Retry recovery alone after this acknowledged receipt, never custom.
+          const operation = () => recover({ session_id: committed.session_id, generation: committed.generation, recovery: committed.recovery ?? null });
+          retry.current = () => transact(operation); await operation();
+        }
+      }
       else setCustomMessage(customKind === "ahead" ? "No cards come up in that many days." : customKind === "forgotten" ? "You have not answered Again to any card today." : customKind === "practice" ? "There are no cards to practice." : "There are no more new cards in this deck.");
     });
   }
@@ -109,7 +145,7 @@ export function Study(props: StudyProps) {
   }
   const allDecks = flatten(overview?.decks ?? []), deck = allDecks.find(item => item.deck_id === new URLSearchParams(location.search).get("id"));
   const openCustom = (id: string) => { setCustomDeck(id); setCustomMessage(""); customRequest.current = null; };
-  if (path === "/study/session" && session) return <StudyReview key={session.started.session_id} {...props} started={session.started} scope={session.scope} onSession={started => setSession(current => current ? { ...current, started } : null)} onDone={() => { setSession(null); go("/study"); }} />;
+  if (path === "/study/session" && session) return <StudyReview key={session.session_id} {...props} started={session} onSession={remember} onDone={() => { forgetSession(); go("/study"); }} onLost={message => { forgetSession(); go("/study", message, true); }} />;
   if (path === "/study/settings") return <StudySettings key={visit} account={me.id} go={go} fail={caught => {
     const problem = asError(caught);
     if (problem.status === 401 || problem.code === "stale_authority") { props.onIdentity(null); go("/login", "Sign in to continue.", true); }

@@ -34,22 +34,146 @@ async function open(page: Page) {
     const before = document.createElement("button"), after = document.createElement("button");
     before.id = "before-synthetic-frame"; before.textContent = "Before synthetic card";
     after.id = "after-synthetic-frame"; after.textContent = "After synthetic card";
-    document.body.append(before, frame, after);
+    // Keep the sandbox in view even while the full-height login shell exists.
+    const harness = document.createElement("div");
+    harness.style.cssText = "position:fixed;inset:0;z-index:2147483647;background:white;display:flex;flex-direction:column;align-items:flex-start";
+    harness.append(before, frame, after);
+    document.body.append(harness);
   });
   await expect.poll(() => page.evaluate(() => window.__studyFrameTest.ready)).toBe(1);
 }
 type Media = { name: string; type: string; bytes: number[] };
-async function show(page: Page, html: string, side: "question" | "answer" = "question", css = "", media: Media[] = []) {
-  const key = await page.evaluate(({ html, side, css, media }) => {
+async function show(page: Page, html: string, side: "question" | "answer" = "question", css = "", media: Media[] = [], review_extra?: string) {
+  const key = await page.evaluate(({ html, side, css, media, review_extra }) => {
     const state = window.__studyFrameTest, key = crypto.randomUUID(); state.key = key;
     const files = media.map(file => ({ ...file, bytes: new Uint8Array(file.bytes).buffer }));
-    state.port!.postMessage({ m: "show", key, side, html, css, media: files, body_class: "card card1", dark: false, zoom: 1 }, files.map(file => file.bytes));
+    state.port!.postMessage({ m: "show", key, side, html, css, review_extra, media: files, body_class: "card card1", dark: false, zoom: 1 }, files.map(file => file.bytes));
     return key;
-  }, { html, side, css, media });
+  }, { html, side, css, media, review_extra });
   await expect.poll(() => page.evaluate(key => window.__studyFrameTest.events.some(event => event.data.m === "shown" && event.data.key === key), key)).toBe(true);
   return key;
 }
 const card = (page: Page) => page.frameLocator("#synthetic-frame");
+
+for (const framesBeforePause of [0, 1]) {
+  test(`shown waits for hooks but survives rAF paused after ${framesBeforePause} frames`, async ({ page }) => {
+    await open(page);
+    await card(page).locator("#qa").evaluate((_, frames) => {
+      const original = window.requestAnimationFrame;
+      const pending: FrameRequestCallback[] = [];
+      window.requestAnimationFrame = callback => {
+        if (frames-- > 0) queueMicrotask(() => callback(performance.now()));
+        else pending.push(callback);
+        return pending.length;
+      };
+      (window as unknown as { syntheticResumePaint: () => void }).syntheticResumePaint = () => {
+        window.requestAnimationFrame = original;
+        for (const callback of pending.splice(0)) callback(performance.now());
+      };
+    }, framesBeforePause);
+    const showing = show(page, `<p id="state">pending</p><script>
+      onShownHook.push(() => new Promise(resolve => {
+        window.syntheticReleaseShown = () => { $('#state').text('settled'); resolve(); };
+        setTimeout(() => $('#state').attr('data-waited','yes'), 120);
+      }));
+    </script>`);
+    // The paint deadline must not acknowledge a still-pending shown hook.
+    await expect(card(page).locator("#state")).toHaveAttribute("data-waited", "yes");
+    expect(await page.evaluate(() => window.__studyFrameTest.events.filter(event => event.data.m === "shown"))).toHaveLength(0);
+    await card(page).locator("#state").evaluate(() => {
+      (window as unknown as { syntheticReleaseShown: () => void }).syntheticReleaseShown();
+    });
+    const key = await showing;
+    await expect(card(page).locator("#state")).toHaveText("settled");
+    // A late paint completion must not send a second notification.
+    await card(page).locator("#state").evaluate(async () => {
+      (window as unknown as { syntheticResumePaint: () => void }).syntheticResumePaint();
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    expect(await page.evaluate(key => window.__studyFrameTest.events.filter(event => event.data.m === "shown" && event.data.key === key).map(event => event.data), key))
+      .toEqual([{ m: "shown", key, side: "question" }]);
+  });
+}
+
+test("reviewExtra runs in authored order before the question, stays after qa through reveal, and leaves with the card", async ({ page }) => {
+  await open(page);
+  const extra = `<div id="rx"></div><style>#styled{color:rgb(7,8,9)}</style>
+    <script>
+      window.syntheticExtraRuns=(window.syntheticExtraRuns||0)+1;
+      window.syntheticOrder=window.syntheticOrder||[]; window.syntheticOrder.push('extra first');
+      $('#rx').attr('data-empty',String(document.getElementById('qa').childNodes.length===0));
+      $('#rx').attr('data-libraries',String($===jQuery && typeof MathJax.typesetPromise==='function' && typeof require==='function'));
+    </script><script>throw new Error('synthetic extra secret');</script>
+    <script>window.syntheticOrder.push('extra last');</script>`;
+  const html = `<style>#styled{color:rgb(1,2,3)}</style><p id="styled">Question</p><p id="order"></p>
+    <script>window.syntheticOrder.push('question');$('#order').text(JSON.stringify(window.syntheticOrder));</script>`;
+  await show(page, html, "question", "#styled{color:rgb(4,5,6)}", [], extra);
+  await expect(card(page).locator("#rx")).toHaveCount(1);
+  await expect(card(page).locator("#rx")).toHaveAttribute("data-empty", "true");
+  await expect(card(page).locator("#rx")).toHaveAttribute("data-libraries", "true");
+  await expect(card(page).locator("#order")).toHaveText('["extra first","extra last","question"]');
+  expect(await card(page).locator("#rx").evaluate(() => (window as unknown as { syntheticExtraRuns: number }).syntheticExtraRuns)).toBe(1);
+  await expect(card(page).locator("#styled")).toHaveCSS("color", "rgb(7, 8, 9)");
+  expect(await card(page).locator("#qa").evaluate(element => element.nextElementSibling?.id)).toBe("rx");
+  const errors = await page.evaluate(() => window.__studyFrameTest.events.filter(event => event.data.m === "script_error"));
+  expect(errors).toHaveLength(1); expect(Object.keys(errors[0]!.data).sort()).toEqual(["key", "m"]);
+  await card(page).locator("#rx").evaluate(element => { element.setAttribute("data-retained", "yes"); });
+  await show(page, `<p id="order"></p><script>window.syntheticOrder.push('answer');$('#order').text(JSON.stringify(window.syntheticOrder));</script>`,
+    "answer", "", [], '<div id="replacement"></div><script>window.syntheticExtraRuns++;</script>');
+  await expect(card(page).locator("#order")).toHaveText('["extra first","extra last","question","answer"]');
+  await expect(card(page).locator("#rx")).toHaveAttribute("data-retained", "yes");
+  await expect(card(page).locator("#replacement")).toHaveCount(0);
+  expect(await card(page).locator("#rx").evaluate(() => (window as unknown as { syntheticExtraRuns: number }).syntheticExtraRuns)).toBe(1);
+  // An appearance update uses the same showing and must not run either script again.
+  await page.evaluate(() => {
+    const state = window.__studyFrameTest;
+    state.port!.postMessage({ m: "show", key: state.key, side: "answer", html: "", css: "", review_extra: '<div id="duplicate"></div>',
+      body_class: "", dark: true, zoom: 1.25, media: [] });
+  });
+  await expect(card(page).locator("html")).toHaveAttribute("data-bs-theme", "dark");
+  await expect(card(page).locator("#duplicate")).toHaveCount(0);
+  await expect(card(page).locator("#rx")).toHaveCount(1);
+  await page.evaluate(() => { (document.getElementById("synthetic-frame") as HTMLIFrameElement).src = "/study/card-frame"; });
+  await expect.poll(() => page.evaluate(() => window.__studyFrameTest.ready)).toBe(2);
+  await show(page, '<p id="new-card"></p><script>$("#new-card").text(typeof window.syntheticExtraRuns);</script>');
+  await expect(card(page).locator("#rx")).toHaveCount(0);
+  await expect(card(page).locator("#new-card")).toHaveText("undefined");
+  expect(await page.locator("#rx").count()).toBe(0);
+});
+
+test("reviewExtra uses the same isolated authority and rejects a non-string wire value", async ({ page }) => {
+  const escaped: string[] = [];
+  await page.route("https://outside.invalid/**", route => { escaped.push(route.request().url()); return route.abort(); });
+  let apiCalls = 0;
+  await page.route("**/api/me?extra=1", route => { apiCalls++; return route.fulfill({ json: { data: null } }); });
+  await open(page);
+  await page.evaluate(() => window.__studyFrameTest.port!.postMessage({ m: "show", key: "invalid-extra", side: "question",
+    html: '<script>window.syntheticInvalidExtra=true;</script>', css: "", review_extra: {}, body_class: "", dark: false, zoom: 1, media: [] }));
+  const extra = `<div id="extra-isolation"></div><img src="https://outside.invalid/extra-image">
+    <script>
+      var result={};
+      for (var pair of [['cookie',()=>document.cookie],['storage',()=>localStorage.length],['parent',()=>parent.document.body.textContent]]) {
+        try { result[pair[0]]=pair[1](); } catch { result[pair[0]]='blocked'; }
+      }
+      result.rtc=typeof RTCPeerConnection; result.invalid=typeof window.syntheticInvalidExtra;
+      document.getElementById('extra-isolation').textContent=JSON.stringify(result);
+      fetch('/api/me?extra=1').catch(()=>{}); fetch('https://outside.invalid/extra-fetch').catch(()=>{});
+      try { window.open('https://outside.invalid/extra-popup'); } catch {}
+      try { top.location='https://outside.invalid/extra-top'; } catch {}
+      window.postMessage({m:'connect'},'*',[new MessageChannel().port2]);
+      bridgeCommand('delete'); bridgeCommand('edit');
+    </script>`;
+  const url = page.url(), pages = page.context().pages().length;
+  await show(page, '<p>Usable question</p>', "question", "", [], extra);
+  expect(JSON.parse(await card(page).locator("#extra-isolation").innerText())).toEqual({ cookie: "blocked", storage: "blocked", parent: "blocked", rtc: "undefined", invalid: "undefined" });
+  await expect(card(page).getByText("Usable question")).toBeVisible();
+  expect(escaped).toEqual([]); expect(apiCalls).toBe(0); expect(page.url()).toBe(url); expect(page.context().pages()).toHaveLength(pages);
+  expect(await page.evaluate(() => window.__studyFrameTest.ready)).toBe(1);
+  expect(await page.evaluate(() => localStorage.getItem("frame-isolation-sentinel"))).toBe("synthetic-parent-value");
+  const events = await page.evaluate(() => window.__studyFrameTest.events.map(event => event.data.m));
+  expect(events).toContain("blocked_remote");
+  expect(events.every(kind => ["ready", "blocked_remote", "shown"].includes(String(kind)))).toBe(true);
+});
 
 test("jQuery and the lazy MathJax API exist before the first template, without loading components for ordinary text", async ({ page }) => {
   await open(page);
@@ -213,17 +337,21 @@ test("side selection and blob rewriting agree on entities, CSS escapes and URL s
     <p id="font">Synthetic font</p><p>opposite.svg</p><script>window.syntheticMention='opposite.svg';</script>
     <img src="denied.svg"><img src="%ff.svg"><img src="nested/path.svg">`;
   const css = String.raw`/* url(opposite.svg) */ @font-face{font-family:Canonical;src:URL('my\20 font.woff2?rev=1#font')}#font{font-family:Canonical;background-image:url("100%wrong.svg#part")}p::after{content:"url(opposite.svg)"}`;
-  const expected = ["café a&b.svg", "100%wrong.svg", "x%20y.svg", "small.svg", "large.svg", "a&b.svg", "é.svg", "my font.woff2"];
+  const extra = `<img id="extra-image" src="extra.svg"><style>
+    @font-face{font-family:Extra;src:url(extra.woff2)}#extra-font{font-family:Extra;background-image:url(extra.svg)}</style>
+    <p id="extra-font">Extra font</p><img src="extra-denied.svg"><script src="opposite.svg"></script>
+    <script>window.syntheticExtraMention='opposite.svg';</script>`;
+  const expected = ["café a&b.svg", "100%wrong.svg", "x%20y.svg", "small.svg", "large.svg", "a&b.svg", "é.svg", "my font.woff2", "extra.svg", "extra.woff2"];
   const allowed = [...expected, "opposite.svg", "path.svg"];
-  const selected = await card(page).locator("#qa").evaluate((_, { selector, html, css, allowed }) => {
-    const select = new Function("html", "css", "allowed", selector + "\nreturn sideMedia(html, css, allowed);") as (html: string, css: string, allowed: string[]) => string[];
-    return select(html, css, allowed);
-  }, { selector, html, css, allowed });
+  const selected = await card(page).locator("#qa").evaluate((_, { selector, html, css, allowed, extra }) => {
+    const select = new Function("html", "css", "allowed", "extra", selector + "\nreturn sideMedia(html, css, allowed, extra);") as (html: string, css: string, allowed: string[], extra: string) => string[];
+    return select(html, css, allowed, extra);
+  }, { selector, html, css, allowed, extra });
   expect(selected).toEqual(expected);
   const image = [...Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="red"/></svg>')];
   const font = [...await readFile(new URL("../../src/IBMPlexSans-Variable.woff2", import.meta.url))];
   await show(page, html, "question", css, selected.map(name => ({ name,
-    type: name.endsWith("woff2") ? "font/woff2" : "image/svg+xml", bytes: name.endsWith("woff2") ? font : image })));
+    type: name.endsWith("woff2") ? "font/woff2" : "image/svg+xml", bytes: name.endsWith("woff2") ? font : image })), extra);
   for (const id of ["entity", "percent", "once", "set"]) {
     await expect.poll(() => card(page).locator("#" + id).evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(20);
   }
@@ -232,8 +360,22 @@ test("side selection and blob rewriting agree on entities, CSS escapes and URL s
     expect(await card(page).locator("#" + id).evaluate(element => getComputedStyle(element).backgroundImage)).toContain("blob:");
   }
   await expect.poll(() => card(page).locator("#font").evaluate(() => document.fonts.check('16px Canonical'))).toBe(true);
+  await expect.poll(() => card(page).locator("#extra-font").evaluate(() => document.fonts.check('16px Extra'))).toBe(true);
+  await expect.poll(() => card(page).locator("#extra-image").evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(20);
+  const extraURL = await card(page).locator("#extra-image").getAttribute("src");
+  expect(extraURL).toMatch(/^blob:/);
+  expect(await card(page).locator("#extra-font").evaluate(element => getComputedStyle(element).backgroundImage)).toContain(extraURL!);
   await expect(card(page).locator(".meguri-missing").getByText("denied.svg", { exact: true })).toBeVisible();
+  await expect(card(page).locator(".meguri-missing").getByText("extra-denied.svg", { exact: true })).toBeVisible();
   expect(await card(page).locator("img").evaluateAll(images => images.every(image => !image.getAttribute("src") || image.getAttribute("src")!.startsWith("blob:")))).toBe(true);
+  await show(page, '<p>Answer</p>', "answer");
+  await expect(card(page).locator("#extra-image")).toHaveAttribute("src", extraURL!);
+  // Loading a new element from the retained URL proves reveal did not revoke it.
+  await card(page).locator("#extra-image").evaluate(element => {
+    const image = new Image(); image.id = "extra-reloaded"; image.src = (element as HTMLImageElement).src; document.body.append(image);
+  });
+  await expect.poll(() => card(page).locator("#extra-reloaded").evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(20);
+  await expect(card(page).locator(".meguri-missing").getByText("extra-denied.svg", { exact: true })).toBeVisible();
 });
 test("script errors preserve later scripts and hooks, with no error text leaving the frame", async ({ page }) => {
   await open(page);

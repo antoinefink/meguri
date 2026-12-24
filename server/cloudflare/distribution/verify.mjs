@@ -60,9 +60,15 @@ function get(path) {
     req.on('error', reject); req.end();
   });
 }
-function secure(response) {
+function secure(response, frame = false) {
   assert.equal(response.headers['x-content-type-options'], 'nosniff');
   assert.equal(response.headers['referrer-policy'], 'no-referrer');
+  assert.equal(response.headers['cache-control'], 'no-store');
+  assert.equal(response.headers['x-frame-options'], frame ? undefined : 'DENY');
+  assert.equal(response.headers['content-security-policy'], frame
+    ? "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; media-src blob: data:; font-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+    : "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; frame-src 'self'");
+  if (frame) assert.equal(response.headers['content-type'], 'text/html; charset=utf-8');
 }
 function api(response) {
   assert.equal(response.status, 200); secure(response);
@@ -123,8 +129,9 @@ try {
   assert.deepEqual(api(await get('/api/status')), { data: { deployment: 'cloudflare', setup_required: true, passkeys: false } }); report.setup = true;
   const index = assets.find(asset => asset.path === '/index.html'); assert(index);
   for (const asset of assets) {
-    const response = await get(asset.path === '/card-frame.html' ? '/study/card-frame' : asset === index ? '/' : asset.path);
-    assert.equal(response.status, 200, `asset route failed: ${asset.path}`); secure(response);
+    const frame = asset.path === '/card-frame.html';
+    const response = await get(frame ? '/study/card-frame' : asset === index ? '/' : asset.path);
+    assert.equal(response.status, 200, `asset route failed: ${asset.path}`); secure(response, frame);
     assert.equal(response.bytes.length, asset.bytes);
     assert.equal(sha256(response.bytes), asset.sha256, `asset bytes differ: ${asset.path}`);
     report.assets++;

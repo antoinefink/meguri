@@ -24,4 +24,3 @@ export function sideHTML(card: StudyCard, side: "question" | "answer", typed: st
   }
   return source.replace(marker, () => comparison);
 }
-

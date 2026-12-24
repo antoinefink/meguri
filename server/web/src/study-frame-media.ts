@@ -65,9 +65,9 @@ export function mapCSSURLs(css: string, replace: (value: string) => string): str
   return output + css.slice(copied);
 }
 
-/** Parse inert markup, then intersect this side's canonical references with the
+/** Parse inert markup, then intersect this side's and reviewExtra's references with the
  * server inventory. Text, scripts and the opposite side cannot select files. */
-export function sideMedia(html: string, css: string, allowed: readonly string[]): string[] {
+export function sideMedia(html: string, css: string, allowed: readonly string[], reviewExtra = ""): string[] {
   const names = new Set<string>();
   const reference = (value: string) => {
     const name = localName(value);
@@ -75,22 +75,24 @@ export function sideMedia(html: string, css: string, allowed: readonly string[])
     return value;
   };
   const styles = (value: string) => { mapCSSURLs(value, reference); };
-  const fragment = document.createElement("template");
-  fragment.innerHTML = html;
-  for (const element of fragment.content.querySelectorAll("*")) {
-    const tag = element.localName;
-    if (["base", "meta", "iframe", "object", "embed"].includes(tag)) continue;
-    if (element.hasAttribute("style")) styles(element.getAttribute("style")!);
-    if (tag === "style") styles(element.textContent ?? "");
-    if (tag === "script" || tag === "link") continue;
-    for (const attribute of ["src", "poster", ...(tag === "image" ? ["href", "xlink:href"] : [])]) {
-      if (element.hasAttribute(attribute)) reference(element.getAttribute(attribute)!);
-    }
-    const srcset = element.getAttribute("srcset");
-    if (srcset && !srcset.trimStart().toLowerCase().startsWith("data:")) {
-      for (const candidate of srcset.split(",")) {
-        const url = candidate.trim().match(/^(\S+)/)?.[0];
-        if (url) reference(url);
+  for (const source of [html, reviewExtra]) {
+    const fragment = document.createElement("template");
+    fragment.innerHTML = source;
+    for (const element of fragment.content.querySelectorAll("*")) {
+      const tag = element.localName;
+      if (["base", "meta", "iframe", "object", "embed"].includes(tag)) continue;
+      if (element.hasAttribute("style")) styles(element.getAttribute("style")!);
+      if (tag === "style") styles(element.textContent ?? "");
+      if (tag === "script" || tag === "link") continue;
+      for (const attribute of ["src", "poster", ...(tag === "image" ? ["href", "xlink:href"] : [])]) {
+        if (element.hasAttribute(attribute)) reference(element.getAttribute(attribute)!);
+      }
+      const srcset = element.getAttribute("srcset");
+      if (srcset && !srcset.trimStart().toLowerCase().startsWith("data:")) {
+        for (const candidate of srcset.split(",")) {
+          const url = candidate.trim().match(/^(\S+)/)?.[0];
+          if (url) reference(url);
+        }
       }
     }
   }

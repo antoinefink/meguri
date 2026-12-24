@@ -302,9 +302,19 @@ try {
     const assets = JSON.parse(await readFile('/package/assets.json', 'utf8'));
     assert(assets.some(asset => asset.path.endsWith('.js')));
     for (const asset of assets) {
-      const response = await request(asset.path === '/index.html' ? '/login' : asset.path);
+      const frame = asset.path === '/card-frame.html';
+      assert(frame || /^\/(index\.html|assets\/[A-Za-z0-9_.-]+)$/.test(asset.path), 'Invalid asset path');
+      const response = await request(frame ? '/study/card-frame' : asset.path === '/index.html' ? '/login' : asset.path);
       assert.equal(response.status, 200); assert.equal(response.bytes.length, asset.bytes);
       assert.equal(createHash('sha256').update(response.bytes).digest('hex'), asset.sha256);
+      assert.equal(response.headers['cache-control'], 'no-store');
+      assert.equal(response.headers['referrer-policy'], 'no-referrer');
+      assert.equal(response.headers['x-content-type-options'], 'nosniff');
+      assert.equal(response.headers['x-frame-options'], frame ? undefined : 'DENY');
+      assert.equal(response.headers['content-security-policy'], frame
+        ? "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; media-src blob: data:; font-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+        : "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; frame-src 'self'");
+      if (frame) assert.equal(response.headers['content-type'], 'text/html; charset=utf-8');
     }
     execFileSync('/smoke/native', [phase], { stdio: ['ignore', 'inherit', 'inherit'] });
     const logout = await request('/api/logout', {}, cookie); assert.equal(logout.status, 200);

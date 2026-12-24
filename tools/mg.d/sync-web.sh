@@ -356,6 +356,7 @@ mg_sync_web__verify_body() {
   # Identity probe only: require bytes from the running binary, not just the
   # copied inventory. This contributes artifacts, never test credits.
   docker exec "$cid" node --input-type=module -e '
+    import assert from "node:assert/strict";
     import { readFile, writeFile } from "node:fs/promises";
     import { createHash } from "node:crypto";
     import { get } from "node:https";
@@ -363,19 +364,29 @@ mg_sync_web__verify_body() {
     if (!Array.isArray(assets) || !assets.length) throw new Error("Missing asset inventory");
     const observed = [];
     for (const asset of assets) {
-      if (!/^\/(index\.html|assets\/[A-Za-z0-9_.-]+)$/.test(asset.path)) throw new Error("Invalid asset path");
-      const bytes = await new Promise((resolve, reject) => {
-        const request = get("https://localhost:18447" + (asset.path === "/index.html" ? "/" : asset.path),
+      const frame = asset.path === "/card-frame.html";
+      if (!frame && !/^\/(index\.html|assets\/[A-Za-z0-9_.-]+)$/.test(asset.path)) throw new Error("Invalid asset path");
+      const path = frame ? "/study/card-frame" : asset.path === "/index.html" ? "/" : asset.path;
+      const { bytes, headers } = await new Promise((resolve, reject) => {
+        const request = get("https://localhost:18447" + path,
           { rejectUnauthorized: false, headers: { Origin: "https://localhost:18447" } }, response => {
             if (response.statusCode !== 200) { response.resume(); reject(new Error("Asset unavailable")); return; }
             const chunks = [];
             response.on("data", chunk => chunks.push(chunk));
             response.on("error", reject);
-            response.on("end", () => resolve(Buffer.concat(chunks)));
+            response.on("end", () => resolve({ bytes: Buffer.concat(chunks), headers: response.headers }));
           });
         request.on("error", reject);
         request.setTimeout(15000, () => request.destroy(new Error("Asset identity timeout")));
       });
+      assert.equal(headers["cache-control"], "no-store");
+      assert.equal(headers["referrer-policy"], "no-referrer");
+      assert.equal(headers["x-content-type-options"], "nosniff");
+      assert.equal(headers["x-frame-options"], frame ? undefined : "DENY");
+      assert.equal(headers["content-security-policy"], frame
+        ? "sandbox allow-scripts; default-src \u0027none\u0027; script-src \u0027unsafe-inline\u0027 \u0027unsafe-eval\u0027; style-src \u0027unsafe-inline\u0027; img-src blob: data:; media-src blob: data:; font-src blob: data:; connect-src \u0027none\u0027; form-action \u0027none\u0027; base-uri \u0027none\u0027; frame-ancestors \u0027self\u0027"
+        : "default-src \u0027self\u0027; script-src \u0027self\u0027; style-src \u0027self\u0027; object-src \u0027none\u0027; base-uri \u0027none\u0027; frame-ancestors \u0027none\u0027; form-action \u0027self\u0027; frame-src \u0027self\u0027");
+      if (frame) assert.equal(headers["content-type"], "text/html; charset=utf-8");
       const sha256 = createHash("sha256").update(bytes).digest("hex");
       if (bytes.length !== asset.bytes || sha256 !== asset.sha256) throw new Error("Served asset identity differs");
       observed.push({ path: asset.path, bytes: bytes.length, sha256 });

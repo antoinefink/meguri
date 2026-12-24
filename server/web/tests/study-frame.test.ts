@@ -32,6 +32,19 @@ test("no claimed activation or script-only action is admitted", () => {
     assert.equal(check({ ...message, active: true }), null);
   }
 });
+test("reviewExtra cannot grant new commands, media indexes or claimed input authority", () => {
+  const withExtra = { ...card, review_extra: '<script>bridgeCommand("edit");</script><img src="unlisted.png">' };
+  for (const active of [false, true]) {
+    for (const message of [
+      { m: "delete", key: "showing" }, { m: "edit", key: "showing" }, { m: "settings", key: "showing" },
+      { m: "media", key: "showing", name: "unlisted.png" },
+      { m: "play", key: "showing", side: "question", index: 1 },
+      { m: "play", key: "showing", side: "answer", index: 0 },
+      { m: "tap", key: "showing", x: .5, active: true },
+    ]) assert.equal(frameMessage(message, "showing", "question", withExtra, active), null);
+  }
+  assert.equal(frameMessage({ m: "play", key: "showing", side: "question", index: 0 }, "showing", "question", withExtra, false), null);
+});
 test("answer audio is withheld until reveal, retaining question replay on the answer", () => {
   const withAudio = { audio: { ...card.audio, answer: [{ index: 0, media_name: "answer.mp3" }, { index: 1, media_name: null }] } } as StudyCard;
   for (const shown of ["question", "answer"] as const) {

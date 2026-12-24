@@ -45,8 +45,8 @@
         "sha256": "793118f2c4b41d07e802a9d465a3eb7424d68add574e1bf7695580e539e15ab9"
       },
       "card-frame.html": {
-        "bytes": 36832,
-        "sha256": "d1b5a4fec11193b52e011def808223bdf84cf9a1d56b79316adddb2931208d1f"
+        "bytes": 37827,
+        "sha256": "898b73214bf7f92dcc11bbbe79c9e670114a0c9ceaf8fbd57ffce652748dbd26"
       },
       "index.html": {
         "bytes": 582,
@@ -159,8 +159,8 @@
         "sha256": "306515a55b7f4601d266c40167b2e7b72413ced3d074bac7551b4c47498559ec"
       },
       "src/app.tsx": {
-        "bytes": 17655,
-        "sha256": "192050a0959a5ebb9442bfccffd6edcf95ae1e132f5d9dc3d886d645741717f9"
+        "bytes": 17703,
+        "sha256": "0add2a68a87be3a8529e61e42e412c86d75bbb609ccc09b5f11fa09b9a00ea20"
       },
       "src/apple-touch-icon.png": {
         "bytes": 50588,
@@ -239,12 +239,12 @@
         "sha256": "00316bdbd61455f92cf2325e0fd277295f863e80c847a47c1d730659b6862469"
       },
       "src/study-frame-content.ts": {
-        "bytes": 1678,
-        "sha256": "9e50fcec985d15a50dff443ed942cb69c5615ec825faf9ac7520cac862c17974"
+        "bytes": 1677,
+        "sha256": "ca190dd08d39b7e16ea3f194071069c54c77d5fd119f2dc1d9d67ead1b8f96b3"
       },
       "src/study-frame-media.ts": {
-        "bytes": 4412,
-        "sha256": "a6f85a37db925934f33b9200818b9bd31d988944a3efe1775f924556c745efd6"
+        "bytes": 4528,
+        "sha256": "24d45b31867857eb9cc672a2fb16016c3ba62eb89e56640fa799fff10e379955"
       },
       "src/study-frame-protocol.ts": {
         "bytes": 3916,
@@ -255,16 +255,16 @@
         "sha256": "89469c96c55ab5b93e885803f849b88dd30275cd192075fb6157ac6c9c493d80"
       },
       "src/study-frame.tsx": {
-        "bytes": 7095,
-        "sha256": "ebe559df3322457fb5857400801afe6e5bc1c6d102880cae26526a856e834b79"
+        "bytes": 7297,
+        "sha256": "e102f0fcac191a785d17e7ba4c57e437642cd6d80faf3cee0aaa2891022cb838"
       },
       "src/study-preferences.ts": {
         "bytes": 1125,
         "sha256": "ace32a53e4012850205de29ce24ddfe23fdf64c2ef77a5d13797071e0c833e33"
       },
       "src/study-review.tsx": {
-        "bytes": 58956,
-        "sha256": "5c05e3f0ef0fe05cd6c99a9166832f4a9bcd2db9809aa62df78bde88ec3f2e46"
+        "bytes": 61567,
+        "sha256": "ea789235ffe01e95c70b4ea3cf19d8d07c558305629583e8ed0ee1701351d25c"
       },
       "src/study-settings.tsx": {
         "bytes": 5903,
@@ -279,8 +279,8 @@
         "sha256": "00958bd9e417f7e7d437afaeab2b67632e7657e47b18927ed7fb67a4799af105"
       },
       "src/study-types.ts": {
-        "bytes": 6028,
-        "sha256": "e003e90009e4b108ff697f6afedec29d9945bbce7beb6c06ad10fc9bc51ec4c4"
+        "bytes": 6579,
+        "sha256": "8336f58e4e120b8450d425b8520443d0ad1432701764fe2cd0333e5380e696eb"
       },
       "src/study-ui.tsx": {
         "bytes": 5101,
@@ -291,8 +291,8 @@
         "sha256": "2189be157766a70c5cf1b9d6818c99493b8cfb4db1048e707f81d350f4b56227"
       },
       "src/study.tsx": {
-        "bytes": 18857,
-        "sha256": "ffd906b424aeb58aaeb4cd6fb6b7130398c43465cf329d184b335c2bae490edc"
+        "bytes": 21381,
+        "sha256": "1529bb7a1e62e9c8a8033ced0e2991e67ba3f96cbef9ba366b7c97f5ffd1b1ec"
       },
       "src/style.css": {
         "bytes": 25273,
@@ -315,8 +315,8 @@
         "sha256": "3845ec64412198ca04dee9cd87e9887a5c0669a294ecb1c76e10974f579f4abd"
       },
       "tests/browser/accounts.spec.ts": {
-        "bytes": 50152,
-        "sha256": "8c14d462ae4a467fb13d13b475ce48239ebd1bf8646c593ce4b8717126fbe4b1"
+        "bytes": 51246,
+        "sha256": "82cb9d16ef5023480e9d38aafa16c4bbee3c7761b0fb301f5f43b762409c345e"
       },
       "tests/browser/backup-storage.spec.ts": {
         "bytes": 5210,
@@ -327,8 +327,8 @@
         "sha256": "81b6597e90cbe6bf174e851a33cc4676d760ac4bd2801a4153ea4d5eb9239b9a"
       },
       "tests/browser/browse-real.spec.ts": {
-        "bytes": 15324,
-        "sha256": "3ff13664df064adc095a2558404f0a7113a0a98725481dfe31033ccc68cc44ad"
+        "bytes": 15469,
+        "sha256": "188ee4e44d8d2947da9e3e829b0343941d71f69db9647013cd46a5638241b555"
       },
       "tests/browser/browse.spec.ts": {
         "bytes": 55861,
@@ -351,16 +351,16 @@
         "sha256": "d34b3523d7f852e69e2bd5568fb96ad9a695d242fc3855407cf0f175b735cf32"
       },
       "tests/browser/study-frame.spec.ts": {
-        "bytes": 20979,
-        "sha256": "49ca6476b14ba56c071edbd57a4f477751acbd8318695337a444e8879a9bf354"
+        "bytes": 31763,
+        "sha256": "09117035f196d015dc669ca6522f948861869cefefd9dbdaff18e71082c81a39"
       },
       "tests/browser/study-real.spec.ts": {
-        "bytes": 25576,
-        "sha256": "1036fa71240e739451a012fb025c4301ef82cd0b173704adf9df567a9e59883b"
+        "bytes": 26101,
+        "sha256": "4114ccb5f4fa722e1a145ffc1e8de6a0f131892c6f55878e9a8f34a697ec9526"
       },
       "tests/browser/study.spec.ts": {
-        "bytes": 34418,
-        "sha256": "1356e784c4081f11cc8bd48d979bf05e44d305fdddcafafb04144cbb0bf30362"
+        "bytes": 54586,
+        "sha256": "d6fd8ab95dc206cf1335ffa1d7c958ba03326e1e9eb60ec98d7bafdfb6224d4b"
       },
       "tests/card-libraries.test.ts": {
         "bytes": 4029,
@@ -383,8 +383,8 @@
         "sha256": "643e6aae06d8b547206c1274ea6620838c578fd0ff68adbc4124425a045413ec"
       },
       "tests/study-frame.test.ts": {
-        "bytes": 8529,
-        "sha256": "52e3e7be64e83e2112ff3083f759aa364493881efb07b19982648804cc0f5299"
+        "bytes": 9393,
+        "sha256": "8ac0a8b75f971a4975dd693f6aa6ee29a3a1c5d57ef169f9f5b0a579137e622e"
       },
       "tsconfig.json": {
         "bytes": 499,
@@ -396,7 +396,7 @@
       },
       "upstream-records.json": {
         "bytes": 7382,
-        "sha256": "da887629cc87536829edd50afe0e478a9efd8471158e00fa1010341239cfcd2f"
+        "sha256": "f39bb4b5924508c0b9656444c96d32c70359867639fb925fdef3a6a827f18f31"
       },
       "vite.config.ts": {
         "bytes": 1812,
@@ -470,8 +470,8 @@
         "sha256": "705205ad356ca78cfd4f7c8432402aae87fb2241b4d8e17a89c642e0b694682c"
       },
       "tools/mg.d/sync-web.sh": {
-        "bytes": 35079,
-        "sha256": "fbddab242b2ce8fe3e9a60368d9187679933848dcd4b09de1552e62f68b2d83b"
+        "bytes": 36299,
+        "sha256": "2b9665e23367d4b5dd213b1bb6dab5f41b4ad261d557ad72acbaeb4399784d61"
       }
     }
   },

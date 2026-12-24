@@ -6,12 +6,13 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 
 test.use({ timezoneId: "UTC" });
 const rootPassword = " Synthetic initial password ";
 const memberPassword = "Synthetic study password 2026";
+const username = "maya.rivera";
 const decks = ["Spanish vocabulary", "Everyday Spanish", "World geography"] as const;
 const samples = [
   ["el viaje", "the trip", "El viaje en tren dura dos horas."],
@@ -180,7 +181,6 @@ test("real Study overview, deck, card, Good, history and incremental persistence
     const invitation = await inviteResponse.json() as { data: { url: string } };
     const token = new URL(invitation.data.url).hash.slice(7);
     secrets.push(invitation.data.url, token);
-    const username = `study.${randomUUID().slice(0, 12)}`;
     expect((await admin.request.post(`${origin}/api/invitations/claim`, { headers, data: { token, username, password: memberPassword } })).status()).toBe(201);
     const host = await native<{ key: string }>(admin.request, origin, "", "hostKey", { u: username, p: memberPassword });
     secrets.push(host.key);
@@ -221,25 +221,33 @@ test("real Study overview, deck, card, Good, history and incremental persistence
     expect(overview.decks.length).toBe(decks.length);
     const deck = overview.decks.find(item => item.name === decks[0]);
     expect(Boolean(deck && typeof deck.deck_id === "string" && deck.total_cards === 3 && deck.counts.new === 3), "Target deck has three available cards").toBe(true);
-    const deckLink = (name: string) => page.getByRole("link", { name: new RegExp(`^${name}(?:$|\\s)`) });
-    const verifyOverview = async () => {
+    const deckButton = (item: Overview["decks"][number]) => page.getByRole("button", {
+      name: page.viewportSize()!.width <= 768
+        ? `Open ${item.name}, ${item.counts.new + item.counts.learning + item.counts.review} cards`
+        : item.name,
+      exact: true,
+    });
+    const verifyOverview = async (value: Overview) => {
       await expect(page).toHaveURL(/\/study$/);
       await expect(page.getByRole("heading", { name: "Study", exact: true })).toBeVisible();
-      for (const name of decks) await expect(deckLink(name)).toBeVisible();
+      for (const name of decks) await expect(deckButton(value.decks.find(item => item.name === name)!)).toBeVisible();
       await expect(page.getByText("Reviews from your other devices appear here after those devices sync.", { exact: true })).toBeVisible();
     };
-    await captureMatrix(page, testInfo, "overview", secrets, verifyOverview);
-    await deckLink(decks[0]).click();
+    await captureMatrix(page, testInfo, "overview", secrets, () => verifyOverview(overview));
+    await deckButton(deck!).click();
+    // The breadcrumb is also named Study; start from the deck's study section.
+    const deckStudy = page.locator("section").filter({ has: page.getByRole("button", { name: "Custom study", exact: true }) })
+      .getByRole("button", { name: "Study", exact: true });
     await captureMatrix(page, testInfo, "deck", secrets, async () => {
       await expect(page).toHaveURL(url => url.pathname === "/study/deck" && url.searchParams.get("id") === deck!.deck_id);
       await expect(page.getByRole("heading", { name: decks[0], exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Study", exact: true })).toBeEnabled();
+      await expect(deckStudy).toBeEnabled();
       await expect(page.getByRole("button", { name: "Custom study", exact: true })).toBeVisible();
-      await expect(page.getByRole("link", { name: /^All cards(?:$|\s)/ })).toBeVisible();
+      await expect(page.getByRole("button", { name: /^All cards(?:$|\s)/ })).toBeVisible();
     });
 
     const prepareResponse = responseFor("prepare"), startResponse = responseFor("start");
-    await page.getByRole("button", { name: "Study", exact: true }).click();
+    await deckStudy.click();
     const prepared = await prepareResponse;
     expect(prepared.request().postDataJSON().generation === overview.generation, "Prepare uses the displayed generation").toBe(true);
     expect(await data<null>(prepared)).toBeNull();
@@ -305,7 +313,8 @@ test("real Study overview, deck, card, Good, history and incremental persistence
     await verifyCard("Question");
     if (undone.head.redo) {
       const redoResponse = responseFor("redo");
-      await page.keyboard.press("Shift+U");
+      // History shortcuts belong to the trusted shell, outside the card sandbox.
+      await page.getByRole("region", { name: "Question", exact: true }).press("Shift+U");
       const redoneResponse = await redoResponse, redone = await data<{ head: Head }>(redoneResponse);
       expect(redoneResponse.request().postDataJSON().step_id === undone.head.redo.step_id, "Redo consumes the advertised inverse step").toBe(true);
       expect(redone.head.counts).toEqual({ new: 2, learning: 0, review: 0 });
@@ -348,7 +357,7 @@ test("real Study overview, deck, card, Good, history and incremental persistence
     // session summary, whose exit controls are outside this test's scope.
     await page.goto("/study");
     const finalOverview = await data<Overview>(await finalOverviewResponse);
-    await verifyOverview();
+    await verifyOverview(finalOverview);
     expect(finalOverview.waiting).toEqual({ new: samples.length - 1, learning: 0, review: 0 });
     expect(finalOverview.studied_today.cards).toBe(1);
     expect(testInfo.attachments.filter(item => item.name.startsWith("study-real-")).length).toBe(16);

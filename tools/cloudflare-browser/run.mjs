@@ -151,10 +151,17 @@ try {
   assert.equal(health?.status, 200);
   report.phase = 'production-assets';
   for (const asset of assets) {
-    const response = await get(asset.path === '/index.html' ? '/' : asset.path);
+    const frame = asset.path === '/card-frame.html';
+    const response = await get(frame ? '/study/card-frame' : asset.path === '/index.html' ? '/' : asset.path);
     assert.equal(response.status, 200);
     assert.equal(response.headers['x-content-type-options'], 'nosniff');
     assert.equal(response.headers['referrer-policy'], 'no-referrer');
+    assert.equal(response.headers['cache-control'], 'no-store');
+    assert.equal(response.headers['x-frame-options'], frame ? undefined : 'DENY');
+    assert.equal(response.headers['content-security-policy'], frame
+      ? "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; media-src blob: data:; font-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+      : "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; frame-src 'self'");
+    if (frame) assert.equal(response.headers['content-type'], 'text/html; charset=utf-8');
     assert.equal(response.bytes.length, asset.bytes);
     assert.equal(sha256(response.bytes), asset.sha256);
   }

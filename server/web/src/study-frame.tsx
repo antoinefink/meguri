@@ -8,6 +8,7 @@ import "./study-frame.css";
 
 export interface StudyFrameProps {
   card: StudyCard;
+  showing: number;
   side: "question" | "answer";
   zoom: number;
   dark: boolean;
@@ -17,7 +18,7 @@ export interface StudyFrameProps {
 }
 const route = "/study/card-frame";
 
-/** One element, a new document and private port for each render identity. Nothing
+/** One element, a new document and private port for each showing. Nothing
  * from a previous document can reach the new port, including queued messages. */
 export function StudyFrame(props: StudyFrameProps) {
   const iframe = useRef<HTMLIFrameElement>(null);
@@ -36,11 +37,11 @@ export function StudyFrame(props: StudyFrameProps) {
     let appearance = "", rendering = false, notifyShown = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const cache = new Map<string, Blob>();
-    const bytes = new TextEncoder().encode(props.card.question_html + props.card.answer_html + props.card.css).length;
+    const bytes = new TextEncoder().encode(props.card.question_html + props.card.answer_html + props.card.css + (props.card.review_extra ?? "")).length;
     let fallback = bytes > 1024 * 1024;
     setPlain(fallback); setUnreadable(false); setRemote(false);
     if (fallback) latest.current.onFailure();
-    function current() { return !stopped && latest.current.card.card_id === props.card.card_id && latest.current.card.render_key === props.card.render_key; }
+    function current() { return !stopped && latest.current.showing === props.showing && latest.current.card.card_id === props.card.card_id && latest.current.card.render_key === props.card.render_key; }
     function clearTimer() { if (timer !== undefined) clearTimeout(timer); timer = undefined; }
     function discard() { revision++; clearTimer(); ready = false; shown = false; port?.close(); port = null; }
     function fail() {
@@ -69,7 +70,8 @@ export function StudyFrame(props: StudyFrameProps) {
       clearTimer();
       if (!key || !sameSide) key = crypto.randomUUID();
       const html = sideHTML(p.card, side, text, fallback), css = fallback ? "" : p.card.css;
-      const names = fallback ? [] : sideMedia(html, css, p.card.media);
+      const review_extra = fallback ? "" : p.card.review_extra ?? "";
+      const names = fallback ? [] : sideMedia(html, css, p.card.media, review_extra);
       const media: Extract<ToFrame, { m: "show" }>["media"] = [];
       // Keep at most this card's blobs. Revocation/account changes unmount this
       // component; late async completions are fenced before transfer.
@@ -83,7 +85,7 @@ export function StudyFrame(props: StudyFrameProps) {
         if (!current() || version !== revision) return;
       }
       if (!current() || version !== revision || !port) return;
-      const message: ToFrame = { m: "show", key, side, html, css, body_class: fallback ? "" : p.card.body_class,
+      const message: ToFrame = { m: "show", key, side, html, css, review_extra, body_class: fallback ? "" : p.card.body_class,
         zoom: Number.isFinite(p.zoom) ? Math.min(2, Math.max(0.8, p.zoom)) : 1, dark: p.dark, media };
       timer = setTimeout(fail, 250);
       port.postMessage(message, media.map(item => item.bytes));
@@ -130,7 +132,7 @@ export function StudyFrame(props: StudyFrameProps) {
       stopped = true; discard(); cache.clear();
       frame.removeEventListener("load", loaded); update.current = null;
     };
-  }, [props.card.card_id, props.card.render_key]);
+  }, [props.showing, props.card.card_id, props.card.render_key]);
 
   useEffect(() => { update.current?.(); }, [props.side, props.zoom, props.dark]);
   return <div className="study-frame-region">

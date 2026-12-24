@@ -124,7 +124,7 @@ def asset_rows(data):
         require(isinstance(row, dict) and set(row) == {"path", "sha256", "bytes"},
                 "invalid frontend asset row")
         path = row["path"]
-        require(isinstance(path, str) and (path == "/index.html" or re.fullmatch(
+        require(isinstance(path, str) and (path in ("/index.html", "/card-frame.html") or re.fullmatch(
             r"/assets/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.(js|css|png|woff2)", path)),
             "invalid original frontend asset path")
         name = path[1:].replace("/", "_")
@@ -134,7 +134,10 @@ def asset_rows(data):
                 "invalid frontend asset identity or length")
         mapped[name] = row
         paths.append(path)
-    require(paths[0] == "/index.html" and paths[1:] == sorted(paths[1:])
+    # embed.mjs appends the fixed offline frame after the sorted shell bundles.
+    bundles = paths[1:-1] if paths[-1] == "/card-frame.html" else paths[1:]
+    require(paths[0] == "/index.html" and bundles == sorted(bundles)
+            and all(path.startswith("/assets/") for path in bundles)
             and any(path.endswith(".js") for path in paths),
             "incomplete or unordered compiled frontend manifest")
     return mapped

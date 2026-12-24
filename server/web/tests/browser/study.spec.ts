@@ -3,7 +3,8 @@
 // scheduler parity and hostile-frame isolation are separate integration checks.
 import { test, expect } from "@playwright/test";
 import type { Page, TestInfo } from "@playwright/test";
-import type { Action, AnswerRequest, Head, Overview, Started, StudyCard, SyncedSettings } from "../../src/study-types";
+import type { Action, AnswerRequest, Head, Overview, Recovery, Started, StudyCard, SyncedSettings } from "../../src/study-types";
+import type { BrowseDetail } from "../../src/api";
 const now = Date.UTC(2026, 11, 24, 12);
 const settings: SyncedSettings = { show_play_buttons: true, interrupt_audio: true, learn_ahead_minutes: 20, rollover_hour: 4 };
 function card(id: string): StudyCard {
@@ -14,21 +15,77 @@ function card(id: string): StudyCard {
 }
 function head(cards: StudyCard[]): Head { return { cards, server_now: now, valid_until: now + 600000, counts: { new: 0, learning: 0, review: cards.length }, state: cards.length ? { kind: "active" } : { kind: "finished", more_ready: false }, undo: null, redo: null }; }
 function gate() { let release!: () => void; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; }
+declare global {
+  interface Window {
+    __holdAnswerShown: boolean;
+    __releaseAnswerShown?: () => void;
+    __studyAudio: { played: string[]; players: { paused: boolean; end: () => void }[] };
+  }
+}
+async function holdAnswerShown(page: Page) {
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    window.__holdAnswerShown = true;
+    // This test holds a valid acknowledgement; keep the presentation watchdog
+    // from replacing the iframe while grading gates are inspected.
+    const timer = window.setTimeout.bind(window);
+    window.setTimeout = ((handler, delay, ...args) => timer(handler, delay === 250 && window.__holdAnswerShown ? 30000 : delay, ...args)) as typeof window.setTimeout;
+    const Channel = window.MessageChannel;
+    window.MessageChannel = class extends Channel {
+      constructor() {
+        super(); const port = this.port1;
+        port.addEventListener("message", event => {
+          if (window.__holdAnswerShown && event.data?.m === "shown" && event.data.side === "answer") {
+            event.stopImmediatePropagation();
+            window.__releaseAnswerShown = () => { window.__holdAnswerShown = false; port.dispatchEvent(new MessageEvent("message", { data: event.data })); };
+          }
+        });
+      }
+    };
+  });
+}
+// Deliberately no audio bytes or playback: record the production playlist's
+// requests and drive clip completion independently of browser media timing.
+async function mockAudio(page: Page) {
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const state = window.__studyAudio = { played: [] as string[], players: [] as { paused: boolean; end: () => void }[] };
+    const blobs = new Map<string, Blob>(), create = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = blob => { const url = create(blob); if (blob instanceof Blob) blobs.set(url, blob); return url; };
+    URL.revokeObjectURL = url => { blobs.delete(url); revoke(url); };
+    class Clip {
+      paused = true; currentTime = 0; duration = 10;
+      onended: (() => void) | null = null; onerror: (() => void) | null = null; onpause: (() => void) | null = null;
+      constructor(public src = "") {}
+      async play() { this.paused = false; state.played.push(await blobs.get(this.src)!.text()); state.players.push(this); }
+      pause() { this.paused = true; this.onpause?.(); }
+      end() { this.paused = true; this.onended?.(); }
+    }
+    window.Audio = Clip as unknown as typeof Audio;
+  });
+  await page.route("**/api/me/study/media", route => route.fulfill({ contentType: "application/octet-stream", body: String(route.request().postDataJSON().name) }));
+}
+function audible(id: string) {
+  const value = card(id);
+  value.audio = { autoplay: true, question: [{ index: 0, media_name: `q${id}-first` }, { index: 1, media_name: `q${id}-waiting` }], answer: [{ index: 0, media_name: `a${id}-first` }, { index: 1, media_name: `a${id}-waiting` }] };
+  return value;
+}
 async function fixture(page: Page, origin: string) {
   const state = {
     account: "synthetic-study-a", enabled: true, signedIn: true, session: "session-one", generation: "generation-one", head: head([card("1"), card("2"), card("3")]),
     studied: { cards: 0, answers: 0, milliseconds: 0 }, settings: { ...settings }, requests: [] as { name: string; body: Record<string, unknown> }[], answers: [] as AnswerRequest[],
     answerGate: null as Promise<void> | null, answerError: false, responseLost: false, changed: false, notCurrent: false, leech: false, limit: false, empty: false, nothing: false,
-    startError: "", prepareError: "", refreshError: "", editConflict: false, actionError: false, customNone: false, revision: "revision-one", title: "Synthetic front", fields: { Front: "Synthetic front", Back: "Synthetic back" },
+    startError: "", prepareError: "", refreshError: "", resumeResult: "resumed" as "resumed" | "expired" | "displaced", customReceiptOnly: false, recovery: { scope: { all: true } } as Recovery,
+    settingsError: "", repeat: false, editConflict: false, actionError: false, customNone: false, revision: "revision-one", title: "Synthetic front", fields: { Front: "Synthetic front", Back: "Synthetic back" },
     history: [] as Head[], receipts: new Map<string, object>(), actionReceipts: new Map<string, Head>(), syncedWrites: [] as object[], deckActions: [] as object[],
   };
   const overview = (): Overview => ({ generation: state.generation, server_now: now,
     decks: state.empty ? [] : [{ deck_id: "10", name: "Languages", filtered: false, counts: state.nothing ? { new: 0, learning: 0, review: 0 } : { new: 2, learning: 1, review: 3 }, total_cards: 24, suspended: 2, buried: 3,
-      children: [{ deck_id: "11", name: "Languages::Words", filtered: false, counts: { new: 1, learning: 0, review: 2 }, total_cards: 12, suspended: 1, buried: 1, children: [] }] },
+      children: [{ deck_id: "11", name: "Languages::Words", filtered: false, counts: state.nothing ? { new: 0, learning: 0, review: 0 } : { new: 1, learning: 0, review: 2 }, total_cards: 12, suspended: 1, buried: 1, children: [] }] },
       { deck_id: "20", name: "Temporary", filtered: true, counts: { new: 0, learning: 0, review: 0 }, total_cards: 0, suspended: 0, buried: 0, children: [] }],
     waiting: state.nothing ? { new: 0, learning: 0, review: 0 } : { new: 2, learning: 1, review: 3 }, estimated_seconds: 180, next_learning_at: null, next_day_at: now + 57600000,
     studied_today: { cards: 12, milliseconds: 240000 }, activity: [{ day: 0, new: 2, learning: 4, review: 6 }, { day: -1, new: 1, learning: 0, review: 17 }] });
-  const started = (): Started => ({ session_id: state.session, generation: state.generation, head: structuredClone(state.head), resumed: true, studied: { ...state.studied }, time_limit_seconds: 1200 });
+  const started = (): Started => ({ session_id: state.session, generation: state.generation, head: structuredClone(state.head), resumed: true, studied: { ...state.studied }, time_limit_seconds: 1200, recovery: state.recovery });
   await page.context().addCookies([{ name: "__Host-meguri-session", value: "synthetic-study-cookie", url: origin, secure: true, httpOnly: true, sameSite: "Strict" }]);
   await page.route("**/api/**", async route => {
     const request = route.request(), path = new URL(request.url()).pathname;
@@ -48,13 +105,21 @@ async function fixture(page: Page, origin: string) {
     const name = path.split("/").at(-1)!, body = request.postDataJSON() as Record<string, unknown>;
     state.requests.push({ name, body });
     if (path.includes("/browse/")) {
-      if (name === "detail") return reply({ account_id: state.account, card: { card_id: "1", note_id: "101", title: state.title, field: null, excerpt: [], deck: "Languages", template: "Forward" }, note: { note_id: "101", note_type_id: "1000", fields: state.fields, tags: ["synthetic"], revision: state.revision }, field_names: ["Front", "Back"], sibling_ids: ["1", "4"], confirmation: "delete-one" });
+      if (name === "catalog") return reply({ account_id: state.account, generation: state.generation, decks: [{ deck_id: "10", name: "Languages", filtered: false }], note_types: [], next_cursor: null });
+      if (name === "page") return reply({ account_id: state.account, cards: [], next_cursor: null, examined_through: null });
+      if (name === "detail") return reply({ account_id: state.account, card: { card_id: "1", note_id: "101", title: state.title, field: null, excerpt: [], deck: "Languages", template: "Forward", state: "review" }, note: { note_id: "101", note_type_id: "1000", fields: state.fields, tags: ["synthetic"], revision: state.revision }, field_names: ["Front", "Back"], sibling_ids: ["1", "4"], confirmation: "delete-one", card_revision: "card-revision-one", lapses: 2 } satisfies BrowseDetail);
       if (name === "edit") { if (state.editConflict) return error("note_conflict"); expect(body.session_id).toBe(state.session); expect(body.revision).toBe(state.revision); Object.assign(state.fields, body.fields); state.revision = "revision-two"; state.head.cards[0] = { ...state.head.cards[0]!, note_revision: state.revision, render_key: "edited-render", question_html: `<p>${state.fields.Front}</p>` }; return reply({ account_id: state.account, note_id: "101", revision: state.revision }); }
     }
     if (name === "overview") return reply(overview());
     if (name === "prepare") { expect(body).toEqual({ generation: state.generation }); return state.prepareError ? error(state.prepareError, 503) : reply(null); }
     if (name === "start") return state.startError ? error(state.startError) : reply(started());
-    if (name === "settings") { Object.assign(state.settings, body.changes); if (Object.keys(body.changes as object).length) state.syncedWrites.push(body); return reply(state.settings); }
+    if (name === "resume") {
+      expect(body.minutes_west).toEqual(expect.any(Number));
+      if (state.resumeResult !== "resumed") return reply({ result: state.resumeResult });
+      if (body.session_id !== null && body.session_id !== state.session) return reply({ result: "displaced" });
+      return reply({ result: "resumed", started: started() });
+    }
+    if (name === "settings") { if (state.settingsError) return error(state.settingsError, 503); Object.assign(state.settings, body.changes); if (Object.keys(body.changes as object).length) state.syncedWrites.push(body); return reply(state.settings); }
     if (name === "refresh") { expect(body.minutes_west).toEqual(expect.any(Number)); return state.refreshError ? error(state.refreshError) : reply({ head: state.head, shown: "unchanged", day_changed: false, last_answer_id: state.answers.at(-1)?.answer_id ?? null }); }
     if (name === "answer") {
       const answer = body as unknown as AnswerRequest; state.answers.push(structuredClone(answer));
@@ -66,6 +131,7 @@ async function fixture(page: Page, origin: string) {
       const before = structuredClone(state.head); state.history.push(before);
       if (state.changed) { state.head.cards[0] = { ...state.head.cards[0]!, state_token: "changed-token", labels: { again: "2m", hard: "7d", good: "20d", easy: "30d" } }; return reply({ result: "changed", head: state.head }); }
       state.head = head(state.head.cards.filter(item => item.card_id !== answer.card_id));
+      if (state.repeat) state.head.cards.unshift({ ...before.cards[0]!, state_token: "repeat-state" });
       if (state.notCurrent) return reply({ result: "not_current", head: state.head });
       state.studied = { cards: state.studied.cards + 1, answers: state.studied.answers + 1, milliseconds: state.studied.milliseconds + answer.taken_milliseconds };
       state.head.undo = { step_id: `undo-${state.studied.answers}`, name: `answer (${answer.rating === "good" ? "Good" : answer.rating})` };
@@ -85,10 +151,16 @@ async function fixture(page: Page, origin: string) {
       state.head.undo = { step_id: "undo-action", name: action.kind.replaceAll("_", " ") }; state.actionReceipts.set(String(body.action_id), structuredClone(state.head)); return reply({ head: state.head });
     }
     if (name === "undo") { const previous = state.history.pop(); if (previous) state.head = previous; state.head.redo = { step_id: "redo-one", name: "answer" }; state.studied = { cards: 0, answers: 0, milliseconds: 0 }; return reply({ head: state.head }); }
-    if (name === "redo") { state.head = head([card("2"), card("3")]); state.head.undo = { step_id: "undo-again", name: "answer" }; return reply({ head: state.head }); }
+    if (name === "redo") { state.head = head([card("2"), card("3")].map(item => ({ ...item, practice: "practice_deck_id" in state.recovery }))); state.head.undo = { step_id: "undo-again", name: "answer" }; state.studied = { cards: 1, answers: 1, milliseconds: 3000 }; return reply({ head: state.head }); }
     if (name === "card-info") return reply({ deck: "Languages", note_type: "Basic", card_type: "Forward", state: "review", added_at: now - 86400000, due: "Today", interval: "15d", reviews: 9, lapses: 2, history: [{ at: now - 100000, rating: "good", interval: "15d", milliseconds: 5000 }] });
     if (name === "deck-action") { state.deckActions.push(body); return reply(null); }
-    if (name === "custom") { expect(body.action_id).toEqual(expect.any(String)); return reply(state.customNone ? { result: "no_cards" } : { result: "started", started: started() }); }
+    if (name === "custom") {
+      expect(body.action_id).toEqual(expect.any(String));
+      if (state.customNone) return reply({ result: "no_cards" });
+      state.recovery = { practice_deck_id: String(body.deck_id) };
+      state.head.cards = state.head.cards.map(item => ({ ...item, practice: true }));
+      return reply({ result: "started", started: { ...started(), head: state.customReceiptOnly ? null : state.head } });
+    }
     if (name === "end") return reply(null);
     return error("invalid_request", 400);
   });
@@ -101,7 +173,191 @@ async function capture(page: Page, info: TestInfo, name: string) {
 }
 const question = (page: Page, id = "1") => page.frameLocator("iframe").getByText(`Question ${id}`, { exact: true });
 async function start(page: Page) { await page.goto("/study"); await page.getByRole("button", { name: "Study", exact: true }).click(); await expect(question(page)).toBeVisible(); }
-async function reveal(page: Page) { await page.getByRole("button", { name: "Show answer", exact: true }).click(); await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeVisible(); }
+async function reveal(page: Page, practice = false) { await page.getByRole("button", { name: "Show answer", exact: true }).click(); await expect(page.getByRole("button", { name: practice ? "Good" : "Good, 15d", exact: true })).toBeVisible(); }
+async function practice(page: Page) {
+  await page.goto("/study/deck?id=10"); await page.getByRole("button", { name: "Custom study", exact: true }).click();
+  await page.getByLabel("Practice all cards", { exact: false }).check(); await page.getByRole("dialog").getByRole("button", { name: "Study", exact: true }).click();
+  await expect(question(page)).toBeVisible();
+}
+
+test("query-bearing deck and Browse navigation retains the query and matches the pathname", async ({ page, baseURL }) => {
+  await fixture(page, baseURL!); await page.goto("/study");
+  await page.getByRole("button", { name: "Languages", exact: true }).click();
+  await expect(page).toHaveURL(/\/study\/deck\?id=10$/); await expect(page.getByRole("heading", { name: "Languages", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Suspended", exact: false }).click();
+  await expect(page).toHaveURL(/\/browse\?deck_id=10&state=suspended$/); await expect(page.getByRole("heading", { name: "Browse", exact: true })).toBeVisible();
+  await expect(page.getByText("Page not found", { exact: true })).toHaveCount(0);
+  await page.goBack(); await expect(page.getByRole("heading", { name: "Languages", exact: true })).toBeVisible();
+});
+
+test("practice totals after undo, redo and summary are read from the bound session", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await practice(page); await reveal(page, true);
+  await page.getByRole("button", { name: "Good", exact: true }).click(); await expect(question(page, "2")).toBeVisible();
+  await page.getByRole("button", { name: "Undo", exact: true }).click(); await expect(question(page)).toBeVisible();
+  await expect.poll(() => state.requests.filter(item => item.name === "resume").length).toBe(1);
+  await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled(); await page.keyboard.press("Shift+U");
+  await expect(question(page, "2")).toBeVisible(); await expect.poll(() => state.requests.filter(item => item.name === "resume").length).toBe(2);
+  await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled(); await page.getByRole("button", { name: "Decks", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Session finished" })).toBeVisible(); await expect.poll(() => state.requests.filter(item => item.name === "resume").length).toBe(3);
+  expect(state.requests.filter(item => item.name === "start")).toHaveLength(0);
+  for (const read of state.requests.filter(item => item.name === "resume")) expect(read.body.session_id).toBe("session-one");
+  expect(state.head.cards.every(item => item.practice)).toBe(true);
+});
+
+test("reload restores the question and authoritative totals using only non-card metadata", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await practice(page); await reveal(page, true);
+  state.studied = { cards: 7, answers: 9, milliseconds: 120000 };
+  await page.reload(); await expect(question(page)).toBeVisible(); await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeVisible();
+  expect(state.requests.filter(item => item.name === "start")).toHaveLength(0);
+  const stored = await page.evaluate(account => JSON.parse(sessionStorage.getItem(`meguri.study.resume.${account}`)!), state.account);
+  expect(stored).toEqual({ session_id: state.session, generation: state.generation, recovery: { practice_deck_id: "10" } });
+  await page.getByRole("button", { name: "Decks", exact: true }).click(); await expect(page.getByRole("region", { name: "Session finished" }).getByRole("heading", { name: "7", exact: true })).toBeVisible();
+});
+
+test("a fresh session route discovers a live session and returns to Study when unavailable", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await page.goto("/study/session"); await expect(question(page)).toBeVisible();
+  expect(state.requests.find(item => item.name === "resume")?.body).toMatchObject({ session_id: null, generation: null, recovery: null });
+  state.resumeResult = "expired"; await page.reload(); await expect(page).toHaveURL(/\/study$/);
+  await expect(page.getByText("This study session is no longer available. Choose what to study.", { exact: true })).toBeVisible();
+  expect(state.requests.filter(item => item.name === "start")).toHaveLength(0);
+});
+
+for (const reload of [false, true]) test(`a displaced client returns to Study without starting or ending the newer session (reload=${reload})`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await start(page);
+  const starts = state.requests.filter(item => item.name === "start").length;
+  state.session = "newer-context-session"; state.refreshError = "session_gone";
+  if (reload) await page.reload(); else await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page).toHaveURL(/\/study$/); await expect(page.getByText("Another tab took over this study session.", { exact: true })).toBeVisible();
+  expect(state.session).toBe("newer-context-session"); expect(state.requests.filter(item => item.name === "start")).toHaveLength(starts);
+  expect(state.requests.filter(item => item.name === "end")).toHaveLength(0);
+});
+
+test("a receipt-only custom result recovers practice before mounting Review", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.customReceiptOnly = true; await practice(page);
+  expect(state.requests.filter(item => item.name === "custom")).toHaveLength(1); expect(state.requests.filter(item => item.name === "start")).toHaveLength(0);
+  expect(state.requests.find(item => item.name === "resume")?.body).toMatchObject({ session_id: state.session, generation: state.generation, recovery: { practice_deck_id: "10" } });
+  await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeVisible();
+});
+
+test("receipt recovery cannot replace a newer session", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.customReceiptOnly = true; state.resumeResult = "displaced";
+  await page.goto("/study/deck?id=10"); await page.getByRole("button", { name: "Custom study", exact: true }).click();
+  await page.getByLabel("Practice all cards", { exact: false }).check(); await page.getByRole("dialog").getByRole("button", { name: "Study", exact: true }).click();
+  await expect(page).toHaveURL(/\/study$/); await expect(page.getByText("Another tab took over this study session.", { exact: true })).toBeVisible();
+  await expect(page.locator("iframe")).toHaveCount(0); expect(state.requests.filter(item => item.name === "start")).toHaveLength(0);
+});
+
+test("answer media and the current answer acknowledgement both gate every grading route", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!), held = gate();
+  state.head.cards[0]!.answer_html += '<img src="answer-only.svg" alt="Synthetic answer image">'; state.head.cards[0]!.media = ["answer-only.svg"];
+  await page.route("**/api/me/study/media", async route => { await held.promise; await route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>' }); });
+  await holdAnswerShown(page); await start(page); await reveal(page);
+  const good = page.getByRole("button", { name: "Good, 15d", exact: true });
+  await expect(good).toBeDisabled();
+  const tryGrading = async () => {
+    await page.getByRole("region", { name: "Answer", exact: true }).focus();
+    for (const key of ["Space", "Enter", "1"]) await page.keyboard.press(key);
+    await good.evaluate(button => (button as HTMLButtonElement).click());
+    expect(state.answers).toHaveLength(0);
+  };
+  await tryGrading(); held.release();
+  await expect(page.frameLocator("iframe").getByText("Answer 1", { exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => typeof window.__releaseAnswerShown)).toBe("function");
+  await expect(good).toBeDisabled(); await tryGrading();
+  await page.evaluate(() => window.__releaseAnswerShown!()); await expect(good).toBeEnabled(); await good.click();
+  await expect.poll(() => state.answers.length).toBe(1);
+});
+
+for (const recovery of ["retry", "refresh", "busy"] as const) test(`a failed settings read recovers through ${recovery}`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.settingsError = recovery === "busy" ? "collection_busy" : "service_unavailable";
+  await start(page);
+  const reads = () => state.requests.filter(item => item.name === "settings");
+  await expect.poll(() => reads().length).toBe(1);
+  if (recovery === "busy") await expect(page.getByRole("dialog", { name: "The collection is busy" })).toBeVisible();
+  else { await reveal(page); await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeDisabled(); }
+  expect(state.answers).toHaveLength(0); state.settingsError = "";
+  if (recovery === "busy") await page.getByRole("dialog", { name: "The collection is busy" }).getByRole("button", { name: "Try again", exact: true }).click();
+  else await page.getByRole("button", { name: recovery === "refresh" ? "Refresh" : "Try again", exact: true }).click();
+  await expect.poll(() => reads().length).toBe(2); expect(reads().map(item => item.body)).toEqual([{ changes: {} }, { changes: {} }]);
+  if (recovery === "busy") await reveal(page);
+  const good = page.getByRole("button", { name: "Good, 15d", exact: true }); await expect(good).toBeEnabled(); await good.click();
+  await expect.poll(() => state.answers.length).toBe(1);
+});
+
+for (const predicted of [false, true]) test(`same-render repetition resets runtime, typed input and autoplay (${predicted ? "predicted" : "confirmed"})`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await mockAudio(page);
+  const repeated = audible("1"); repeated.typed_answer = true;
+  repeated.predicted_next = { again: predicted ? "1" : null, hard: null, good: predicted ? "1" : null, easy: null };
+  const script = '<div id="presentation-count"></div><script>window.syntheticCount=(window.syntheticCount||0)+1;document.getElementById("presentation-count").textContent=String(window.syntheticCount);</script>';
+  repeated.question_html += '[[type:Front]]' + script; repeated.answer_html += '[[type:Front]]' + script;
+  state.head = head([repeated]); state.repeat = true;
+  const held = gate(); state.answerGate = held.promise;
+  await start(page); await expect(page.frameLocator("iframe").locator("#presentation-count")).toHaveText("1");
+  await page.locator("iframe").evaluate(frame => { frame.dataset.sameElement = "retained"; });
+  await page.frameLocator("iframe").getByRole("textbox", { name: "Type answer" }).fill("Synthetic typed answer");
+  await expect.poll(() => page.evaluate(() => window.__studyAudio.played)).toEqual(["q1-first"]);
+  await reveal(page); await expect(page.frameLocator("iframe").locator("#presentation-count")).toHaveText("2");
+  await expect(page.frameLocator("iframe").locator("#typeans")).toHaveText("Synthetic typed answer");
+  await page.getByRole("button", { name: "Good, 15d", exact: true }).click();
+  if (predicted) {
+    await expect(page.frameLocator("iframe").locator("#presentation-count")).toHaveText("1");
+    await reveal(page); await expect(page.frameLocator("iframe").locator("#presentation-count")).toHaveText("2");
+    await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeDisabled();
+  }
+  held.release(); await expect.poll(() => state.studied.answers).toBe(1);
+  if (predicted) {
+    // Confirmation keeps the speculative showing and its revealed side.
+    await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeEnabled();
+    await expect(page.frameLocator("iframe").locator("#presentation-count")).toHaveText("2");
+  } else {
+    await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled();
+    await expect(page.frameLocator("iframe").locator("#presentation-count")).toHaveText("1");
+    await expect(page.frameLocator("iframe").getByRole("textbox", { name: "Type answer" })).toHaveValue("");
+  }
+  await expect.poll(() => page.evaluate(() => window.__studyAudio.played.filter(name => name === "q1-first").length)).toBe(2);
+  await expect(page.locator("iframe")).toHaveAttribute("data-same-element", "retained");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled();
+  await expect(page.frameLocator("iframe").locator("#presentation-count")).toHaveText("1");
+  await expect(page.frameLocator("iframe").getByRole("textbox", { name: "Type answer" })).toHaveValue("");
+  await expect(page.locator("iframe")).toHaveAttribute("data-same-element", "retained");
+});
+
+for (const interrupt of [false, true]) test(`side and card transitions replace waiting audio (interrupt ${interrupt})`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.settings.interrupt_audio = interrupt; state.head = head([audible("1"), audible("2"), audible("3")]);
+  await mockAudio(page); await start(page);
+  const played = () => page.evaluate(() => window.__studyAudio.played);
+  await expect.poll(played).toEqual(["q1-first"]); await reveal(page);
+  if (interrupt) await expect.poll(played).toEqual(["q1-first", "a1-first"]);
+  else {
+    await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeEnabled();
+    expect(await played()).toEqual(["q1-first"]);
+    expect(await page.evaluate(() => window.__studyAudio.players[0]!.paused)).toBe(false);
+    await page.evaluate(() => window.__studyAudio.players[0]!.end());
+    await expect.poll(played).toEqual(["q1-first", "a1-first"]);
+  }
+  await page.getByRole("button", { name: "Good, 15d", exact: true }).click();
+  await expect(question(page, "2")).toBeVisible();
+  if (!interrupt) {
+    await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled();
+    expect(await played()).toEqual(["q1-first", "a1-first"]);
+    expect(await page.evaluate(() => window.__studyAudio.players[1]!.paused)).toBe(false);
+    await page.evaluate(() => window.__studyAudio.players[1]!.end());
+  }
+  await expect.poll(played).toEqual(["q1-first", "a1-first", "q2-first"]);
+  await page.evaluate(() => window.__studyAudio.players[2]!.end());
+  await expect.poll(played).toEqual(["q1-first", "a1-first", "q2-first", "q2-waiting"]);
+  expect(await page.evaluate(() => window.__studyAudio.players[0]!.paused)).toBe(true);
+});
+
+test("a later card replaces queued answer audio before the preserved clip ends", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.settings.interrupt_audio = false; state.head = head([audible("1"), audible("2")]);
+  await mockAudio(page); await start(page); await expect.poll(() => page.evaluate(() => window.__studyAudio.played)).toEqual(["q1-first"]);
+  await reveal(page); await page.getByRole("button", { name: "Good, 15d", exact: true }).click();
+  await expect(question(page, "2")).toBeVisible(); await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled();
+  await page.evaluate(() => window.__studyAudio.players[0]!.end());
+  await expect.poll(() => page.evaluate(() => window.__studyAudio.played)).toEqual(["q1-first", "q2-first"]);
+});
 for (const width of [1280, 390, 320]) {
   test(`study, deck, activity and settings at ${width}px`, async ({ page, baseURL }, info) => {
     await page.setViewportSize({ width, height: 900 }); await fixture(page, baseURL!); await page.goto("/");
@@ -217,6 +473,7 @@ test("single-key preferences leave Space and Enter available", async ({ page, ba
   const state = await fixture(page, baseURL!); await page.goto("/study/settings"); await page.getByRole("switch", { name: "Single-key shortcuts" }).uncheck(); await start(page);
   await page.keyboard.press("e"); await expect(page.getByRole("complementary", { name: "Edit note" })).toHaveCount(0);
   await page.keyboard.press("Space"); await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeVisible(); await page.keyboard.press("1"); expect(state.answers).toHaveLength(0);
+  await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeEnabled();
   await page.keyboard.press("Enter"); await expect(question(page, "2")).toBeVisible(); expect(state.answers).toHaveLength(1);
 });
 test("action retries retain the action ID, and revision-bound deletion is confirmed", async ({ page, baseURL }) => {

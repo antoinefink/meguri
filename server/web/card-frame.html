@@ -156,6 +156,7 @@ code#typeans { font-variant-ligatures: none; white-space: pre-wrap; }
   const allowedTypes = new Set(['image/png','image/jpeg','image/gif','image/webp','image/avif','image/svg+xml','image/bmp','image/x-icon','audio/mpeg','audio/mp4','audio/ogg','audio/wav','audio/x-wav','audio/webm','audio/flac','audio/aac','video/mp4','video/webm','video/ogg','font/woff','font/woff2','font/ttf','font/otf','application/vnd.ms-fontobject']);
   let port, send, loaded = false, bound = false, key = '', side = 'question', typedInput = null;
   let queue = Promise.resolve(), urls = new Map(), blocked = false, scriptFailed = false;
+  let extraInstalled = false;
   let composing = false, composingKey = false, endedComposition = false, gesture = null;
   function post(message) { if (send) send(message); }
   function report(kind) {
@@ -343,10 +344,23 @@ code#typeans { font-variant-ligatures: none; white-space: pre-wrap; }
         appearance(message.dark, message.zoom);
         post({ m: 'shown', key, side }); return;
       }
-      disposeMedia(); key = message.key; side = message.side; blocked = false; scriptFailed = false;
+      key = message.key; side = message.side; blocked = false; scriptFailed = false;
+      // URLs belong to this card document, including the persistent reviewExtra.
+      // Navigation to the next card revokes them through pagehide.
       for (const item of message.media) {
         if (!allowedTypes.has(item.type) || !(item.bytes instanceof ArrayBuffer) || item.bytes.byteLength > 8 * 1024 * 1024 || urls.has(item.name)) continue;
         urls.set(item.name, makeURL(new Blob([item.bytes], { type: item.type })));
+      }
+      if (!extraInstalled) {
+        extraInstalled = true;
+        appearance(message.dark, message.zoom);
+        // Element innerHTML keeps scripts inert until the explicit walk below.
+        const extra = document.createElement('div');
+        extra.innerHTML = rewrite(message.review_extra ?? '');
+        document.body.append(...extra.childNodes);
+        // The bootstrap and libraries already exist; #qa is still empty.
+        // Keep authored nodes as direct body children, after #qa.
+        await scripts(document.body);
       }
       const css = document.getElementById('card-style');
       css.textContent = cssURLs(message.css);
@@ -356,13 +370,19 @@ code#typeans { font-variant-ligatures: none; white-space: pre-wrap; }
         const input = side === 'question' ? typedInput : null;
         if (input) input.focus(); else { const qa = document.getElementById('qa'); qa.tabIndex = -1; qa.focus(); }
       });
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      // Rendering and all hooks have settled. Hidden tabs and offscreen frames
+      // can suspend rAF, so bound only this final paint wait, never render().
+      await Promise.race([
+        new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        delay(50),
+      ]);
       post({ m: 'shown', key, side });
     }).catch(() => report('script_error'));
   }
   function isShow(v) {
     return v && v.m === 'show' && typeof v.key === 'string' && v.key.length <= 128 &&
       ['question', 'answer'].includes(v.side) && typeof v.html === 'string' && typeof v.css === 'string' &&
+      (v.review_extra === undefined || typeof v.review_extra === 'string') &&
       typeof v.body_class === 'string' && typeof v.dark === 'boolean' && Number.isFinite(v.zoom) && v.zoom >= .8 && v.zoom <= 2 &&
       Array.isArray(v.media) && v.media.length <= 1024;
   }
