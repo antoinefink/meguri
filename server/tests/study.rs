@@ -141,7 +141,7 @@ async fn media_is_head_allowlisted_private_and_account_bound() {
     let blob=format!("blob-{}",meguri_sync_server::crypto::random_token().unwrap());let file=h.path().join("state/accounts").join(id).join("media").join(&blob);
     std::fs::write(&file,bytes).unwrap();std::fs::set_permissions(&file,std::fs::Permissions::from_mode(0o600)).unwrap();
     let c=rusqlite::Connection::open(h.database()).unwrap();
-    c.execute("INSERT INTO media_blobs(account_id,blob,size,sha1,sha256) VALUES(?1,?2,?3,?4,?5)",params![id,blob,bytes.len() as i64,format!("{:x}",Sha1::digest(bytes)),Sha256::digest(bytes).to_vec()]).unwrap();
+    c.execute("INSERT INTO media_blobs(account_id,blob,size,sha1,sha256) VALUES(?1,?2,?3,?4,?5)",params![id,blob,bytes.len() as i64,Sha1::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>(),Sha256::digest(bytes).to_vec()]).unwrap();
     c.execute("INSERT INTO media_names(account_id,name,usn,blob) VALUES(?1,'diagram.svg',1,?2)",params![id,blob]).unwrap();c.execute("UPDATE accounts SET media_usn=1 WHERE id=?1",[id]).unwrap();drop(c);
     let started=start(&h,&cookie,id).await;
     let r=request(&h,&cookie,id,"media",json!({"session_id":started["session_id"],"name":"diagram.svg"})).await;
