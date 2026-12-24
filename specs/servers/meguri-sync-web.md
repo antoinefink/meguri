@@ -231,7 +231,7 @@ Adding a note selects a normal deck and note type, supplies fields and optional 
 
 ## W13. Passkeys
 
-Antoine asked on 2026-12-24 that a passkey can be used instead of a password; the rules below are Claude's design for it. An account has a password, one or more passkeys, or both. This section extends W2, W3, W5 to W8 and W10; where it is silent they apply unchanged. Both the native server and the Worker implement it. It follows the W3C Web Authentication Level 3 verification procedures.
+Antoine asked on 2026-12-24 that a passkey can be used instead of a password; the rules below are Claude's design for it. An account has a password, one or more passkeys, or both. This section extends W2, W3, W5 to W8, W10 and W11; where it is silent they apply unchanged. Both the native server and the Worker implement it. It follows the W3C Web Authentication Level 3 verification procedures.
 
 ### W13.1 Ceremony and verification
 
@@ -249,13 +249,13 @@ Accept a response only when all of the following hold:
 - An assertion names a stored credential, its user handle is that credential's account, its ES256 signature verifies, and its backup eligibility matches registration.
 - When either the stored or the received signature counter is nonzero, the received one is greater.
 
-Any failure of an assertion is the same `authentication_failed` (401), whatever the cause. A refused registration is `passkey_invalid` (422).
+Any failure of an assertion is the same `authentication_failed` (401), whatever the cause, or `proof_rejected` (403) when it verifies a live session. A refused registration is `passkey_invalid` (422).
 
 ### W13.2 Stored values
 
-A passkey stores an opaque ID, its account, credential ID, public key, signature counter, backup eligibility, transports, a name of 1 to 64 characters without control characters, the creation time and the last use. Credential IDs are unique on the server. An account has at most 20 passkeys.
+A passkey stores an opaque ID, its account, the host name it was made for, credential ID, public key, signature counter, backup eligibility, transports, a name of 1 to 64 characters without control characters, the creation time and the last use. Credential IDs are unique on the server. An account has at most 20 passkeys. A passkey made for a former host name no longer works, stays listed so that it can be removed, and never counts as a way to sign in.
 
-An account without a password is explicitly marked so. Its stored hash is of an unknown random secret, never of anything a person holds, and every password check refuses a marked account after spending the ordinary hashing work. Each browser session records when its holder last proved a sign-in method and, for a passkey, which one. Deleting an account removes all of these. Reset data keeps them.
+An account without a password is explicitly marked so. Its stored hash is of a secret that no one can sign in with: every password check refuses a marked account after spending the ordinary hashing work. Each browser session records when its holder last proved a sign-in method, and the passkeys that signed it in and last proved it, if any. Deleting an account removes all of these. Reset data keeps them.
 
 ### W13.3 Endpoints
 
@@ -276,38 +276,41 @@ An account without a password is explicitly marked so. Its stored hash is of an 
 | POST `/api/me/passkeys/{id}/remove` | Recently verified session; `{}` | null |
 | POST `/api/me/password/set` | Recently verified session of an account without a password; `{new_password}` | null |
 | POST `/api/me/password/remove` | Recently verified session of an account with a password and a passkey; `{}` | null; revoke all own credentials and clear cookie |
+| POST `/api/me/sign-out-everywhere` | Recently verified session; `{}` | null; revoke all own credentials and clear cookie |
 | POST `/api/me/app-code` | Recently verified session; `{}` | 201 `{code,expires_at}` |
 
 The `passkey` member of a claim is a `registration`. For setup and invitation it also carries `account_id`, the `user_id` that the options returned; the challenge authenticates it, and it becomes the account ID.
 
-New errors are `verification_required` (403), `passkey_invalid` (422), `passkey_exists`, `passkey_limit`, `last_sign_in_method` and `password_exists` (409). Unknown and foreign passkey IDs are both `route_not_found`.
+The page sends W11's `X-Meguri-Expected-Account` on every `/api/me` route above, so that a tab whose session was replaced by another account's cannot act on that account. It stays optional for other callers.
+
+New errors are `verification_required` and `proof_rejected` (403), `passkey_invalid` (422), `passkey_exists`, `passkey_limit`, `last_sign_in_method` and `password_exists` (409). Unknown and foreign passkey IDs are both `route_not_found`. `proof_rejected` is a wrong password or passkey while verifying a session; unlike `authentication_failed`, the session is still good.
 
 ### W13.4 Recent verification
 
-A session is recently verified for ten minutes after its holder signs in, or proves the password or a passkey of the same account again. Loading pages and renewing the session never extend it. A session from before this section is not recently verified. Adding or removing a sign-in method and creating an app sign-in code need it, so an unattended or stolen browser session cannot turn itself into lasting access. The original session, credential generation and recency are rechecked in the committing transaction.
+A session is recently verified for ten minutes after its holder signs in, or proves the password or a passkey of the same account again. Loading pages and renewing the session never extend it. A session from before this section is not recently verified. Adding or removing a sign-in method, signing out everywhere and creating an app sign-in code need it, so an unattended or stolen browser session cannot use them to give itself another way in. Administrator links and MCP consent keep their own rules and do not ask for it. The original session, credential generation and recency are rechecked in the committing transaction.
 
 ### W13.5 Lifecycle
 
-Claiming with a passkey follows W5's reservation table. The registration is verified, and its passkey stored, in the reserving transaction. A retry that repeats the same registration for the same capability and username resumes the reservation, even after the challenge has expired. A different registration, or a password, is `claim_in_progress`. Claims issue no session.
+Claiming with a passkey follows W5's reservation table. The Worker claims in one transaction, so it has no reservation to resume. The registration is verified, and its passkey stored, in the reserving transaction. A retry that repeats the same registration for the same capability and username resumes the reservation, even after the challenge has expired. A different registration, or a password, is `claim_in_progress`. Claims issue no session.
 
-Adding a passkey or a first password revokes nothing. Changing or removing a password revokes every session, hostkey, MCP grant and capability as in W2, and keeps the passkeys. Removing a passkey revokes the sessions that were signed in or last verified with it, except the one asking; native clients and MCP connections stay. The only passkey of an account without a password cannot be removed.
+Adding a passkey or a first password revokes nothing. Changing or removing a password revokes every session, hostkey, MCP grant and capability as in W2, and keeps the passkeys. Removing a passkey revokes the sessions that were signed in or last verified with it, except the one asking; native clients and MCP connections stay. Signing out everywhere revokes the same credentials as a password change and keeps every sign-in method; it is how an account without a password cuts off an app. The only passkey of an account without a password cannot be removed.
 
 A claimed reset link and local operator recovery replace every sign-in method: they remove all existing passkeys, and leave only the new password or the new passkey. A disabled account cannot sign in with a passkey, and a reset still does not enable it.
 
 ### W13.6 App sign-in codes
 
-Native and Anki-compatible clients ask for a username and a password. An app sign-in code lets them connect without one. It has 100 random bits, shown as four groups of five characters from the Crockford base32 alphabet. The client accepts it in the password field, ignoring case, spaces and hyphens. It works once, for its own account, for ten minutes. A new code, a password change, a reset or disabling the account ends the previous one. Only its hash is stored.
+Native and Anki-compatible clients ask for a username and a password. An app sign-in code lets them connect without one. It has 100 random bits, shown as four groups of five characters from the Crockford base32 alphabet. The client accepts it in the password field, ignoring case, spaces and hyphens. It works once, for its own account, for ten minutes. A new code, a password change or removal, removing a passkey, a reset or disabling the account ends the previous one. Only its hash is stored.
 
 `hostKey` checks the password first. Otherwise a live code is consumed in the transaction that issues the hostkey. Every outcome does the same hashing work, spends the same budgets and has the same failure answer. A code never signs in a browser.
 
 ### W13.7 Attempt budgets
 
-A passkey sign-in spends the client budget of W7 once, before any verification. Claim options spend the capability budget. Verifying a session, by password or passkey, spends the signed-in account's own budget. Sign-in options spend nothing, because the browser asks for them on every visit to the sign-in form.
+A passkey sign-in spends the client budget of W7 once, before any verification. Claim options spend the capability budget. Verifying a session, by password or passkey, spends the signed-in account's own budget. An account can add at most 50 passkeys within the ten minutes a challenge lives, removed ones included; more is `rate_limited`. Sign-in options spend nothing, because the browser asks for them on every visit to the sign-in form.
 
 ### W13.8 Interface
 
 The sign-in card, also on MCP consent, offers `Sign in with a passkey` beside the username and password form. Where the browser supports it, passkeys also appear in the username field's autofill. Setup, invitation and reset let the person choose a passkey or a password, with the passkey first when the browser can create one. Closing the browser's passkey dialog is not an error.
 
-The Security page shows whether the account has a password and lists its passkeys with their name, whether they are synced, when they were added and last used. It offers adding, renaming and removing passkeys, and setting, changing or removing the password. It explains a choice that is unavailable instead of failing on it. When an action needs recent verification, ask for the password or a passkey in place and then continue the action.
+The Security page shows whether the account has a password and lists its passkeys with their name, whether they are synced, when they were added and last used. It offers adding, renaming and removing passkeys, and setting, changing or removing the password. It explains a choice that is unavailable instead of failing on it. It also offers signing out everywhere, after a confirmation that names what ends. When an action needs recent verification, ask for the password or a passkey in place and then continue the action.
 
 Connection offers an app sign-in code with its expiry, as the way in for accounts without a password and as an alternative for the others. Name a new passkey after its provider when the browser reports one, and let the person change the name. All of this keeps W1's accessibility rules and the existing visual system, and adds no dependency.
