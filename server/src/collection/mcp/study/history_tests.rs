@@ -129,7 +129,7 @@ impl Fixture {
     }
     fn custom(&mut self, mode: Value) -> Result<Value> {
         self.call("custom", json!({
-            "action_id":"generated-custom", "deck_id":"1", "custom":mode, "minutes_west":0
+            "generation":"generated-generation", "action_id":"generated-custom", "deck_id":"1", "custom":mode, "minutes_west":0
         }))
     }
     fn travel(&mut self, direction: &str) -> Value {
@@ -193,7 +193,7 @@ fn first_custom_creation_undo_returns_to_source_and_redo_restores_filtered_scope
             let session_id = s.id.clone();
             let undo_id = s.undo[0].id.clone();
             let before_no_match = f.snapshot();
-            let no_match = f.call("custom", json!({"action_id":"no-match", "deck_id":"3",
+            let no_match = f.call("custom", json!({"generation":"generated-generation", "action_id":"no-match", "deck_id":"3",
                 "custom":{"kind":"ahead","days":1},"minutes_west":0})).unwrap();
             assert_eq!(no_match["result"], "no_cards");
             let s = f.slot.as_ref().unwrap();
@@ -242,7 +242,7 @@ fn first_custom_creation_undo_returns_to_source_and_redo_restores_filtered_scope
 fn repeated_flags_retain_virtual_preimages_through_every_undo_and_redo() {
     let mut f = Fixture::new();
     f.card(100, 1, 2);
-    f.call("start", json!({"scope":{"deck_id":"1"},"minutes_west":0})).unwrap();
+    f.call("start", json!({"generation":"generated-generation","scope":{"deck_id":"1"},"minutes_west":0})).unwrap();
     for (index, flag) in [1, 2, 1, 2, 1].into_iter().enumerate() {
         let session = f.slot.as_ref().unwrap().id.clone();
         f.call("action", json!({"session_id":session,"action_id":format!("flag-{index}"),

@@ -124,14 +124,17 @@ def asset_rows(data):
         require(isinstance(row, dict) and set(row) == {"path", "sha256", "bytes"},
                 "invalid frontend asset row")
         path = row["path"]
+        math_asset = re.fullmatch(r"/assets/card-math-([0-9a-f]{64})\.json", path) if isinstance(path, str) else None
         require(isinstance(path, str) and (path in ("/index.html", "/card-frame.html") or re.fullmatch(
-            r"/assets/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.(js|css|png|woff2)", path)),
+            r"/assets/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.(js|css|png|woff2)", path) or math_asset),
             "invalid original frontend asset path")
         name = path[1:].replace("/", "_")
         require(name not in mapped, "duplicate or ambiguous frontend asset mapping")
         require(isinstance(row["sha256"], str) and SHA256.fullmatch(row["sha256"])
                 and type(row["bytes"]) is int and row["bytes"] > 0,
                 "invalid frontend asset identity or length")
+        require(math_asset is None or math_asset[1] == row["sha256"],
+                "frontend math asset filename digest mismatch")
         mapped[name] = row
         paths.append(path)
     # embed.mjs appends the fixed offline frame after the sorted shell bundles.

@@ -271,8 +271,13 @@ class FinalPackageProof(unittest.TestCase):
                           dict(path=name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
                           for name, data in source.items()])
         inputs_hash = self.store(inputs)
+        math_bytes = b'{"notices":"Synthetic public notice","components":{}}\n'
+        math_hash = self.store(math_bytes)
+        self.math_path = '/assets/card-math-' + math_hash + '.json'
+        math_name = self.math_path[1:].replace('/', '_')
         self.payloads = {
             'index.html': b'<!doctype html><script src="/assets/study-abcdefgh.js"></script>\n',
+            math_name: math_bytes,
             'assets_font-abcdefgh.woff2': b'synthetic WOFF2 payload, not a usable font\n',
             'assets_icon-abcdefgh.png': b'synthetic PNG payload, not a usable image\n',
             'assets_study-abcdefgh.js': b'document.title = "Synthetic public study fixture";\n',
@@ -280,6 +285,7 @@ class FinalPackageProof(unittest.TestCase):
         self.asset_manifest = [dict(path=path, sha256=self.store(self.payloads[name]),
                                     bytes=len(self.payloads[name])) for path, name in
                                [('/index.html', 'index.html'),
+                                (self.math_path, math_name),
                                 ('/assets/font-abcdefgh.woff2', 'assets_font-abcdefgh.woff2'),
                                 ('/assets/icon-abcdefgh.png', 'assets_icon-abcdefgh.png'),
                                 ('/assets/study-abcdefgh.js', 'assets_study-abcdefgh.js')]]
@@ -473,6 +479,44 @@ class FinalPackageProof(unittest.TestCase):
             rows[1]['path'] = path
             with self.subTest(path=path), self.assertRaises(ValueError):
                 self.helper.asset_rows(json.dumps(rows).encode())
+
+    def test_math_asset_manifest_accepts_exact_hash_and_optional_trailing_frame(self):
+        frame = dict(path='/card-frame.html', sha256=self.store(b'synthetic frame'), bytes=15)
+        for manifest in [self.asset_manifest, self.asset_manifest + [frame]]:
+            with self.subTest(frame=manifest[-1]['path'] == frame['path']):
+                rows = self.helper.asset_rows(json.dumps(manifest).encode())
+                name = self.math_path[1:].replace('/', '_')
+                self.assertEqual(rows[name]['path'], self.math_path)
+                self.assertEqual(rows[name]['sha256'], hashlib.sha256(self.payloads[name]).hexdigest())
+                self.helper.asset_payload(rows[name], self.payloads[name])
+
+    def test_math_asset_manifest_rejects_other_json_and_nonexact_paths(self):
+        sha = self.asset_manifest[1]['sha256']
+        for path in ['/assets/other-' + sha + '.json', '/assets/card-math-abcdefgh.json',
+                     '/assets/card-math-' + sha.upper() + '.json',
+                     '/assets/card-math-' + sha[:-1] + '.json',
+                     '/assets/card-math-' + sha + '0.json',
+                     '/assets/card-math-' + 'g' * 64 + '.json',
+                     '/assets/nested/card-math-' + sha + '.json',
+                     self.math_path + '.map', self.math_path + '?x',
+                     self.math_path + '\n']:
+            rows = copy.deepcopy(self.asset_manifest)
+            rows[1]['path'] = path
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'asset path'):
+                self.helper.asset_rows(json.dumps(rows).encode())
+
+    def test_math_asset_manifest_preserves_digest_order_and_duplicate_checks(self):
+        rows = copy.deepcopy(self.asset_manifest)
+        rows[1]['path'] = '/assets/card-math-' + '0' * 64 + '.json'
+        with self.assertRaisesRegex(ValueError, 'filename digest mismatch'):
+            self.helper.asset_rows(json.dumps(rows).encode())
+        rows = copy.deepcopy(self.asset_manifest)
+        rows[1], rows[2] = rows[2], rows[1]
+        with self.assertRaisesRegex(ValueError, 'unordered'):
+            self.helper.asset_rows(json.dumps(rows).encode())
+        rows = self.asset_manifest[:2] + [self.asset_manifest[1]] + self.asset_manifest[2:]
+        with self.assertRaisesRegex(ValueError, 'duplicate or ambiguous'):
+            self.helper.asset_rows(json.dumps(rows).encode())
 
     def test_final_rejects_source_image_and_executable_mismatch(self):
         for field in ('source_sha256', 'lock_sha256', 'executable_sha256'):
