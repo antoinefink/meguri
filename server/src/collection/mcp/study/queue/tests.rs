@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: MIT
+//! Synthetic schema-18 rows only; no reference or private collection input.
+use super::*;
+use meguri_model::{card::{CardQueue,CardType},card_data::CardData,deck::Deck,deck_config::DeckConfig,
+    ids::{DeckConfigId,NoteId},proto::{ProtoBlob,deck::{DeckCommon,DeckKind,DeckKindMessage,NormalDeck,FilteredDeck},deck_config::DeckConfigMessage},
+    time::EpochSecs,usn::Usn};
+use meguri_sched::{answer,model::preset::PresetView,states::fsrs_glue::FsrsCache};
+use meguri_storage::Record;
+use rusqlite::params;
+
+const NOW:i64=1_894_701_600_000;
+
+fn insert<R:Record>(c:&Connection,row:&R) {
+    let columns=R::TABLE.columns();
+    let marks=(1..=columns.len()).map(|i|format!("?{i}")).collect::<Vec<_>>().join(",");
+    c.execute(&format!("INSERT INTO {}({}) VALUES({marks})",R::TABLE.name(),columns.join(",")),
+        rusqlite::params_from_iter(row.to_cells())).unwrap();
+}
+
+fn setting(c:&Connection,key:&str,value:Value) {
+    c.execute("INSERT INTO config VALUES(?1,0,0,?2) ON CONFLICT(key) DO UPDATE SET val=excluded.val",
+        params![key,serde_json::to_vec(&value).unwrap()]).unwrap();
+}
+
+fn preset(c:&Connection,mut fields:DeckConfigMessage) {
+    fields.reviews_per_day=100;
+    let row=DeckConfig {id:DeckConfigId(1),name:"Synthetic preset".into(),mtime:EpochSecs(0),usn:Usn(0),config:ProtoBlob::new(fields)};
+    c.execute("DELETE FROM deck_config WHERE id=1",[]).unwrap();insert(c,&row);
+}
+
+fn deck(c:&Connection,id:i64,name:&str) {
+    let mut normal=NormalDeck::default();normal.config_id=1;
+    insert(c,&Deck {id:DeckId(id),name:name.into(),mtime:EpochSecs(0),usn:Usn(0),
+        common:ProtoBlob::new(DeckCommon::default()),kind:ProtoBlob::new(DeckKindMessage::new(DeckKind::Normal(normal)))});
+}
+
+fn fixture()->Connection {
+    let c=Connection::open_in_memory().unwrap();
+    meguri_storage::collation::register(&c).unwrap();
+    for sql in meguri_storage::schema::ddl18_statements() {c.execute_batch(sql).unwrap();}
+    c.execute("INSERT INTO col VALUES(1,?1,10,0,18,0,7,0,'','','','','')",[(NOW/1000)-10*86400]).unwrap();
+    setting(&c,"creationOffset",json!(0));setting(&c,"fsrs",json!(true));
+    setting(&c,"loadBalancerEnabled",json!(false));setting(&c,"collapseTime",json!(0));
+    preset(&c,DeckConfigMessage::builtin_defaults());
+    deck(&c,1,"Synthetic");register(&c).unwrap();c
+}
+
+fn card(c:&Connection,id:i64,note:i64,deck:i64,queue:CardQueue)->Card {
+    let today=day::read(c,NOW,0).unwrap().today;
+    let card=Card {id:CardId(id),note_id:NoteId(note),deck_id:DeckId(deck),ord:0,mtime:EpochSecs(1),usn:Usn(2),
+        card_type:match queue {CardQueue::New=>CardType::New,CardQueue::Learning|CardQueue::InterdayLearning=>CardType::Learning,_=>CardType::Review},
+        queue,due:if queue==CardQueue::Learning {(NOW/1000) as i32}else{today as i32},interval:10,ease_factor:2500,reps:2,lapses:0,
+        remaining_steps:1,original_due:0,original_deck_id:DeckId(0),flags:0,data:CardData::default()};
+    insert(c,&card);card
+}
+
+fn exact(c:&Connection)->Vec<Vec<Vec<rusqlite::types::Value>>> {
+    ["col","config","cards","revlog","decks","notes","tags"].into_iter().map(|table| {
+        let mut q=c.prepare(&format!("SELECT * FROM {table} ORDER BY 1")).unwrap();let columns=q.column_count();
+        q.query_map([],|r|(0..columns).map(|i|r.get(i)).collect::<rusqlite::Result<Vec<_>>>()).unwrap().map(|v|v.unwrap()).collect()
+    }).collect()
+}
+
+#[test]
+fn browser_offset_uses_west_sign_without_persisting_or_repairing_config() {
+    let c=fixture();let before=exact(&c);
+    assert_eq!(day::offset(-60).unwrap().seconds(),3600);
+    assert_eq!(day::offset(345).unwrap().seconds(),-20700);
+    for west in [-1440,1440,i32::MIN,i32::MAX] {assert_eq!(day::read(&c,NOW,west).unwrap_err().code,"invalid_request");}
+    for west in [-1439,-60,0,1439] {day::read(&c,NOW,west).unwrap();}
+    start(&c,NOW,-60).unwrap();
+    assert_eq!(exact(&c),before);
+}
+
+#[test]
+fn fsrs_off_start_refuses_without_even_unburying() {
+    let c=fixture();setting(&c,"fsrs",json!(false));
+    card(&c,10,10,1,CardQueue::BuriedByUser);
+    let before=exact(&c);
+    assert_eq!(start(&c,NOW,0).unwrap_err().code,"fsrs_policy_pending");
+    assert_eq!(exact(&c),before);
+}
+
+#[test]
+fn overview_projects_day_unbury_but_start_preserves_card_stamps() {
+    let c=fixture();card(&c,10,10,1,CardQueue::BuriedByUser);
+    let before=exact(&c);
+    let overview=overview(&c,NOW,0,"synthetic-generation").unwrap();
+    assert_eq!(overview["server_now"],NOW);
+    assert_eq!(overview["decks"][0]["counts"]["review"],1);
+    assert_eq!(overview["decks"][0]["buried"],0);
+    assert_eq!(exact(&c),before);
+    start(&c,NOW,0).unwrap();
+    let row=BorrowedRows(&c).card(CardId(10)).unwrap().unwrap();
+    assert_eq!((row.queue,row.mtime.0,row.usn.0),(CardQueue::Review,1,2));
+    let after=exact(&c);start(&c,NOW,0).unwrap();assert_eq!(exact(&c),after);
+    assert!(BorrowedRows(&c).config_value("localOffset").unwrap().is_none());
+}
+
+#[test]
+fn empty_maintenance_and_already_enabled_preparation_are_byte_preserving() {
+    let c=fixture();let before=exact(&c);
+    prepare(&c,NOW).unwrap();start(&c,NOW,0).unwrap();
+    assert_eq!(exact(&c),before);
+}
+
+#[test]
+fn all_walk_skips_waiting_roots_and_keeps_a_still_eligible_shown_card() {
+    let c=fixture();deck(&c,2,"Earlier");deck(&c,3,"Later");
+    let mut waiting=card(&c,10,10,2,CardQueue::Learning);
+    waiting.due=(NOW/1000+3600) as i32;effects::update(&c,&waiting).unwrap();
+    card(&c,11,11,3,CardQueue::New);card(&c,12,12,1,CardQueue::New);
+    let mut p=projection::Projection::read(&c,NOW,0,&json!({"all":true}),None).unwrap();
+    assert_eq!(p.entries(NOW).iter().map(|(_,e)|e.id.0).collect::<Vec<_>>(),vec![11,12]);
+    let mut p=projection::Projection::read(&c,NOW,0,&json!({"all":true}),Some("12")).unwrap();
+    assert_eq!(p.entries(NOW)[0].1.id,CardId(12));
+    c.execute("UPDATE cards SET queue=-1 WHERE id=12",[]).unwrap();
+    let mut p=projection::Projection::read(&c,NOW,0,&json!({"all":true}),Some("12")).unwrap();
+    assert_eq!(p.entries(NOW)[0].1.id,CardId(11));
+}
+
+#[test]
+fn unsupported_easy_days_refuse_without_writes_and_missing_presets_use_defaults() {
+    let c=fixture();card(&c,10,10,1,CardQueue::Suspended);
+    let mut fields=DeckConfigMessage::builtin_defaults();fields.easy_days_percentages=vec![1.0;3];preset(&c,fields);
+    setting(&c,"loadBalancerEnabled",json!(true));let before=exact(&c);
+    assert_eq!(start(&c,NOW,0).unwrap_err().code,"preset_unsupported");assert_eq!(exact(&c),before);
+    setting(&c,"loadBalancerEnabled",json!(false));
+    // A supported missing preset falls back to factory values, independently
+    // of what preset 1 contains.
+    let rows=BorrowedRows(&c);
+    assert!(FsrsCache::default().model(&PresetView::for_config(&rows,DeckConfigId(999)).unwrap()).is_ok());
+}
+
+#[test]
+fn prepare_uses_history_only_and_never_reschedules_or_touches_new_cards() {
+    let c=fixture();setting(&c,"fsrs",json!(false));
+    let before=card(&c,10,10,1,CardQueue::Review);
+    let new=card(&c,11,11,1,CardQueue::New);
+    c.execute("INSERT INTO revlog VALUES(?1,10,0,3,10,5,2500,1000,1)",[NOW-86400_000]).unwrap();
+    c.execute("INSERT INTO revlog VALUES(?1,11,0,3,10,5,2500,1000,1)",[NOW-86400_000+1]).unwrap();
+    prepare(&c,NOW).unwrap();
+    let rows=BorrowedRows(&c);let changed=rows.card(CardId(10)).unwrap().unwrap();
+    let old=before.to_cells();let after=changed.to_cells();
+    for index in 0..old.len() {if ![4,5,17].contains(&index) {assert_eq!(old[index],after[index],"column {index}");}}
+    assert!(changed.data.memory_state.is_some());
+    assert_eq!(changed.usn,Usn(7));
+    assert_eq!(rows.card(new.id).unwrap().unwrap().to_cells(),new.to_cells());
+    assert!(SchedConfig::new(&rows).fsrs().unwrap());
+    let after=exact(&c);prepare(&c,NOW+1000).unwrap();assert_eq!(exact(&c),after);
+}
+
+#[test]
+fn selected_rating_publishes_card_history_siblings_and_ancestor_counters() {
+    let c=fixture();deck(&c,2,"Synthetic\u{1f}Child");deck(&c,3,"Other");
+    let mut fields=DeckConfigMessage::builtin_defaults();fields.bury_new=true;fields.bury_reviews=true;preset(&c,fields);
+    let before=card(&c,10,10,2,CardQueue::Review);card(&c,11,10,3,CardQueue::New);
+    let scope=json!({"deck_id":"1"});
+    let mut p=projection::Projection::read(&c,NOW,0,&scope,Some("10")).unwrap();
+    let prediction=states::Prediction::read(&c,&before,NOW,&p,0).unwrap();
+    let chosen=meguri_sched::ops::grade_now::select(&prediction.states,Rating::Good);
+    let plan=answer::plan(&before,prediction.states.current,&chosen,&prediction.preset,prediction.retention,p.day.today,NOW,90000).unwrap();
+    let tx=c.unchecked_transaction().unwrap();
+    let buried=effects::answer(&tx,NOW,p.day.today,&before,&prediction,&chosen,&plan,Rating::Good).unwrap();
+    tx.commit().unwrap();p.accept(&before,&plan.card,chosen.state,&buried,NOW).unwrap();
+    assert_eq!(buried,vec![CardId(11)]);
+    let rows=BorrowedRows(&c);let written=rows.card(before.id).unwrap().unwrap();
+    assert_eq!((written.reps,written.usn),(before.reps+1,Usn(7)));
+    assert_eq!(rows.card(CardId(11)).unwrap().unwrap().queue,CardQueue::BuriedByScheduler);
+    for id in [1,2] {let d=rows.deck(DeckId(id)).unwrap().unwrap();assert_eq!(d.common.review_studied,1);assert_eq!(d.common.milliseconds_studied,60000);assert_eq!(d.usn,Usn(7));}
+    assert_eq!(rows.deck(DeckId(3)).unwrap().unwrap().common.review_studied,0);
+    let log:(i64,i64,i64)=c.query_row("SELECT usn,ease,time FROM revlog",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+    assert_eq!(log,(7,3,60000));
+    assert_eq!(c.query_row("SELECT usn FROM col",[],|r|r.get::<_,i64>(0)).unwrap(),8);
+}
+
+#[test]
+fn stale_inputs_cover_history_and_home_options_but_ignore_usn_and_flag() {
+    let c=fixture();let before=card(&c,10,10,1,CardQueue::Review);
+    let token=|c:&Connection| {let p=projection::Projection::read(c,NOW,0,&json!({"deck_id":"1"}),Some("10")).unwrap();let card=BorrowedRows(c).card(CardId(10)).unwrap().unwrap();states::Prediction::read(c,&card,NOW,&p,0).unwrap().token};
+    let first=token(&c);
+    c.execute("UPDATE cards SET usn=99,flags=7 WHERE id=10",[]).unwrap();assert_eq!(token(&c),first);
+    c.execute("INSERT INTO revlog VALUES(?1,10,0,3,10,5,2500,1000,1)",[NOW-1000]).unwrap();assert_ne!(token(&c),first);
+    let with_history=token(&c);let mut fields=DeckConfigMessage::builtin_defaults();fields.cap_answer_time_to_secs=20;preset(&c,fields);
+    assert_ne!(token(&c),with_history);assert_eq!(BorrowedRows(&c).card(before.id).unwrap().unwrap().mtime,before.mtime);
+}
+
+#[test]
+fn ephemeral_practice_respects_selection_done_and_current_database_eligibility() {
+    let c=fixture();card(&c,10,10,1,CardQueue::Review);card(&c,11,11,1,CardQueue::Suspended);card(&c,12,12,1,CardQueue::New);
+    let before=exact(&c);let scope=json!({"deck_id":"1","custom":{"kind":"practice"},"ids":["12","11","10"],"done":["12"]});
+    let mut p=projection::Projection::read(&c,NOW,0,&scope,None).unwrap();
+    assert!(p.practice);assert_eq!(p.entries(NOW).iter().map(|(_,e)|e.id.0).collect::<Vec<_>>(),vec![10]);
+    assert_eq!(exact(&c),before);
+}
+
+#[test]
+fn filtered_preview_effects_record_type_three_without_changing_home_schedule() {
+    let c=fixture();
+    let mut definition=FilteredDeck::default();definition.preview_again_secs=60;definition.preview_hard_secs=600;
+    insert(&c,&Deck{id:DeckId(2),name:"Preview".into(),mtime:EpochSecs(0),usn:Usn(0),common:ProtoBlob::new(DeckCommon::default()),
+        kind:ProtoBlob::new(DeckKindMessage::new(DeckKind::Filtered(definition)))});
+    let mut before=card(&c,10,10,2,CardQueue::Review);before.original_deck_id=DeckId(1);before.original_due=before.due;before.due=-100000;
+    effects::update(&c,&before).unwrap();
+    let p=projection::Projection::read(&c,NOW,0,&json!({"deck_id":"2"}),None).unwrap();
+    let prediction=states::Prediction::read(&c,&before,NOW,&p,0).unwrap();let chosen=meguri_sched::ops::grade_now::select(&prediction.states,Rating::Easy);
+    let plan=answer::plan(&before,prediction.states.current,&chosen,&prediction.preset,prediction.retention,p.day.today,NOW,100).unwrap();
+    effects::answer(&c,NOW,p.day.today,&before,&prediction,&chosen,&plan,Rating::Easy).unwrap();
+    let after=BorrowedRows(&c).card(before.id).unwrap().unwrap();
+    assert_eq!((after.deck_id,after.original_deck_id,after.due),(DeckId(1),DeckId(0),before.original_due));
+    assert_eq!((after.interval,after.reps,after.lapses),(before.interval,before.reps,before.lapses));
+    assert_eq!(c.query_row("SELECT type FROM revlog",[],|r|r.get::<_,i64>(0)).unwrap(),3);
+}
+
+#[test]
+fn leech_suspension_tag_and_grade_are_one_rollback_unit() {
+    let c=fixture();
+    let mut fields=DeckConfigMessage::builtin_defaults();fields.leech_action=0;preset(&c,fields);
+    let mut before=card(&c,10,10,1,CardQueue::Review);before.lapses=7;effects::update(&c,&before).unwrap();
+    c.execute("INSERT INTO notes VALUES(10,'synthetic',1,0,0,'','front','front',0,0,'')",[]).unwrap();
+    c.execute("INSERT INTO tags VALUES('LEECH',0,1,NULL)",[]).unwrap();
+    let p=projection::Projection::read(&c,NOW,0,&json!({"deck_id":"1"}),None).unwrap();
+    let prediction=states::Prediction::read(&c,&before,NOW,&p,0).unwrap();
+    let chosen=meguri_sched::ops::grade_now::select(&prediction.states,Rating::Again);
+    let plan=answer::plan(&before,prediction.states.current,&chosen,&prediction.preset,prediction.retention,p.day.today,NOW,100).unwrap();
+    assert!(plan.leech && plan.suspended);
+    let original=exact(&c);
+    {
+        let tx=c.unchecked_transaction().unwrap();
+        effects::answer(&tx,NOW,p.day.today,&before,&prediction,&chosen,&plan,Rating::Again).unwrap();
+        let row=BorrowedRows(&tx).card(before.id).unwrap().unwrap();assert_eq!(row.queue,CardQueue::Suspended);
+        assert_eq!(c.query_row("SELECT tags FROM notes WHERE id=10",[],|r|r.get::<_,String>(0)).unwrap()," LEECH ");
+        // An outer publication failure rolls back every effect together.
+        tx.rollback().unwrap();
+    }
+    assert_eq!(exact(&c),original);
+}
+
+#[test]
+fn overview_activity_and_today_keep_the_shared_boundary_and_distinct_card_rules() {
+    let c=fixture();let boundary=day::read(&c,NOW,0).unwrap().next_day_at;
+    let start=(boundary-86400)*1000;
+    for (time,card,kind,rating) in [(start,10,0,3),(start+1000,10,0,3),(start+2000,11,1,3),(start+3000,12,4,0)] {
+        c.execute("INSERT INTO revlog VALUES(?1,?2,0,?3,1,1,2500,1000,?4)",params![time,card,rating,kind]).unwrap();
+    }
+    let before=exact(&c);let v=overview(&c,NOW,0,"g").unwrap();
+    assert_eq!(v["studied_today"],json!({"cards":2,"milliseconds":2000}));
+    assert_eq!(v["activity"],json!([
+        {"day":0,"new":1,"learning":1,"review":0},
+        {"day":-1,"new":1,"learning":0,"review":0}
+    ]));
+    assert_eq!(exact(&c),before);
+}
+
+#[test]
+fn parent_limits_apply_to_tree_counts_and_the_actual_queue() {
+    let c=fixture();deck(&c,2,"Synthetic\u{1f}Child");
+    let mut fields=DeckConfigMessage::builtin_defaults();fields.new_per_day=1;preset(&c,fields);
+    card(&c,10,10,1,CardQueue::New);card(&c,11,11,2,CardQueue::New);card(&c,12,12,2,CardQueue::New);
+    let before=exact(&c);let v=overview(&c,NOW,0,"g").unwrap();
+    assert_eq!(v["waiting"]["new"],1);
+    assert_eq!(v["decks"][0]["counts"]["new"],1);
+    let p=projection::Projection::read(&c,NOW,0,&json!({"deck_id":"1"}),None).unwrap();
+    assert_eq!(p.queues[0].value().counts.new,1);assert!(p.queues[0].value().new_limit_reached);
+    assert_eq!(exact(&c),before);
+}
