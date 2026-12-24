@@ -1728,6 +1728,8 @@ PUBLIC_ARTIFACTS = {
         "89badb827e8cd95d8e5a807c92c374176d4ae141aa9e5473981380d551eba2ec",
     "server/web/src/browse-state.css":
         "4ba9fd86add558ebd0f9f9b3d834e86d048d56f1792edfaeefdbe35fff371b31",
+    "server/src/collection/mcp/study/operations/tests.rs":
+        "240e91685ae6870b4a0cae86c8d1ec6d4d7e98baa8b31c5bbe7679c514e2e62a",
     "docs/plans/2026-11-25-1512-feat-online-browse-plan.md":
         "8638a95c2abc4ff06acd5622d7ffdc25f9a5df501e0f801d4f2caa31ca669671",
     "docs/plans/2026-11-26-0903-feat-browse-two-layouts-plan.md":
