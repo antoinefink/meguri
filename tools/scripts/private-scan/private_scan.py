@@ -1712,6 +1712,10 @@ PUBLIC_ARTIFACTS = {
         "fa85a9f7f216ffefea09aa18d35fcf818f9be7f9db7a94b010ef24443e39388d",
     "docs/process/review-log/2026-12/24/web-study-trial.md":
         "f6b6a83150c1e4fdd68a3462f693c61f0a287a3860674a883d6cd0e2ee2e20ed",
+    "server/web/tests/browser/study-real.spec.ts":
+        "1036fa71240e739451a012fb025c4301ef82cd0b173704adf9df567a9e59883b",
+    "server/src/collection/mcp/study/render/media.rs":
+        "b68aa59ff56af2052f71dced45896a057839f95a8980d8d300b522598ba3a54c",
     "docs/plans/2026-11-25-1512-feat-online-browse-plan.md":
         "8638a95c2abc4ff06acd5622d7ffdc25f9a5df501e0f801d4f2caa31ca669671",
     "docs/plans/2026-11-26-0903-feat-browse-two-layouts-plan.md":
