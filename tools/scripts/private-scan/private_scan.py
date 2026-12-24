@@ -1708,8 +1708,10 @@ PUBLIC_ARTIFACTS = {
         "c66f06426d7aa4d8f44c11ce01768f0e01982c24041e9074d76a6b2eb79d37b0",
     "specs/sync/server-media.md":
         "32f9eff487e305d1d17bad276c3797de4e7664dae22662e4b72a61bd2c3166cb",
+    "docs/plans/2026-12-24-1429-feat-web-study-plan.md":
+        "fa85a9f7f216ffefea09aa18d35fcf818f9be7f9db7a94b010ef24443e39388d",
     "docs/plans/2026-11-25-1512-feat-online-browse-plan.md":
-        "42ece08d046176f26f02f6e6f6e2d68f26f5029d9ddca6f5b7ff77f38b81d798",
+        "8638a95c2abc4ff06acd5622d7ffdc25f9a5df501e0f801d4f2caa31ca669671",
     "docs/plans/2026-11-26-0903-feat-browse-two-layouts-plan.md":
         "b57b679c7c2ad0b0a60fbbb7f849125fe8f1f52b24e0ace28c9391bd8234a9f2",
     "docs/process/review-log/2026-11/26/browse-two-layouts-20261126.md":
@@ -1769,10 +1771,10 @@ PUBLIC_ARTIFACTS = {
     "docs/process/review-log/2026-12/18/mcp-empty-cards.md":
         "215d05c5865eec5963305f0fb9a7b51daec19d7230350ff555959ad9f06b9f46",
     "specs/servers/meguri-sync-web.md":
-        "27b4001925551a89a93782a6343364fd88be6289827f3f01a3aa1c8f6c981d0a",
+        "73cf4342c15dee78f5c733463946efbb5c52eb6d160003304d421c40f1631791",
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     "specs/servers/meguri-collection-mcp.md":
-        "cbd044280d8f54a0dcf66cff53fc179175f4f69a4e39315eef172e4ad5a2f57b",
+        "9cf45659cfb221cdcc0b62bc5eda0b29ee45dfc6e5ac518ca040a09ddf5e5b4b",
     "docs/plans/2026-11-22-1323-feat-mcp-note-attachments-plan.md":
         "81191321d7af0a18c682b5bff490ea26beea3ccfa4ce1ad28b53f38dcc5f1adb",
     "specs/conformance/meguri-sync-server.md":
