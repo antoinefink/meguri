@@ -486,19 +486,20 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     const key = (event: KeyboardEvent) => { if (!event.defaultPrevented) handleKey(event); };
     window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
   });
-  useEffect(() => {
+  const navigationState = useRef({ dirty, finish });
+  useLayoutEffect(() => { navigationState.current = { dirty, finish }; });
+  useLayoutEffect(() => {
     props.guardNavigation(() => {
       if (bypassGuard.current) return true;
       if (pendingRef.current) { setLayer("leave"); return false; }
-      if (dirty) { setLayer("discard"); return false; }
+      if (navigationState.current.dirty) { setLayer("discard"); return false; }
       if (mutation.current) return false;
-      if (!current.current.summary && current.current.stats.answers > 0) { finish(); return false; }
-      return true;
+      navigationState.current.finish(); return false;
     });
-    const unload = (event: BeforeUnloadEvent) => { if (pendingRef.current || dirty || mutation.current) { event.preventDefault(); event.returnValue = ""; } };
+    const unload = (event: BeforeUnloadEvent) => { if (pendingRef.current || navigationState.current.dirty || mutation.current) { event.preventDefault(); event.returnValue = ""; } };
     window.addEventListener("beforeunload", unload);
     return () => { props.guardNavigation(null); window.removeEventListener("beforeunload", unload); };
-  });
+  }, [props.guardNavigation]);
   useEffect(() => {
     const beat = setInterval(() => {
       const now = performance.now(), delta = now - heartbeat.current, wallDelta = Date.now() - wallHeartbeat.current; heartbeat.current = now; wallHeartbeat.current = Date.now();

@@ -54,8 +54,8 @@ export function StudyFrame(props: StudyFrameProps) {
     }
     function navigate() {
       discard(); expectingLoad = true; appearance = "";
-      // Setting the same src starts a new document without replacing the element.
-      frame!.src = route;
+      // Reload the document without adding a joint browser history entry.
+      frame!.contentWindow?.location.replace(new URL(route, location.href).href);
       timer = setTimeout(fail, 5000);
     }
     async function sendSide() {

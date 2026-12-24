@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // sidebar-01 composition adapted from pinned shadcn/ui. See upstream-records.json.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import { consumeInitialToken, takeFragment } from "./bootstrap";
 import { api, asError, errorMessage } from "./api";
@@ -71,6 +71,7 @@ export function App() {
   const identityRequest = useRef<AbortController | null>(null);
   const main = useRef<HTMLElement>(null), startup = useRef(false), alive = useRef(true);
   const navigationGuard = useRef<(() => boolean) | null>(null);
+  const guardNavigation = useCallback((guard: (() => boolean) | null) => { navigationGuard.current = guard; }, []);
   const go = (path: string, message?: string, replace = false) => {
     if (replace) history.replaceState(null, "", path); else history.pushState(null, "", path);
     currentUrl.current = location.pathname + location.search;
@@ -185,7 +186,7 @@ export function App() {
   else if (["/accounts", "/backup-storage"].includes(page.path) && me?.role !== "admin") content = <Card><CardHeader><CardTitle>Administrator access required</CardTitle><CardDescription>Your member account does not have permission to manage accounts.</CardDescription></CardHeader><CardContent>{link("/collection", "Return to Collection")}</CardContent></Card>;
   else if (page.path === "/backup-storage" && me) content = <BackupStorage key={`${page.visit}:${me.id}`} sessionLoss={sessionLoss} />;
   else if (page.path === "/accounts" && me) content = <Accounts me={me} sessionLoss={sessionLoss} />;
-  else if (page.path.startsWith("/study") && me?.study === true) content = <Study key={me.id} me={me} path={page.path} visit={page.visit} go={go} guardNavigation={guard => { navigationGuard.current = guard; }} onIdentity={setMe} support={support} />;
+  else if (page.path.startsWith("/study") && me?.study === true) content = <Study key={me.id} me={me} path={page.path} visit={page.visit} go={go} guardNavigation={guardNavigation} onIdentity={setMe} support={support} />;
   else if (page.path.startsWith("/study") && me) content = null;
   else if (page.path === "/collection" && me) content = <Collection key={`${page.visit}:${me.id}`} accountId={me.id} sessionLoss={sessionLoss} />;
   else if (page.path === "/browse" && me) content = <Browse key={`${page.visit}:${me.id}`} accountId={me.id} sessionLoss={sessionLoss} refreshIdentity={() => setIdentityVisit(value => value + 1)} guardNavigation={guard => { navigationGuard.current = guard; }} />;

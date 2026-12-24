@@ -3,12 +3,14 @@
 // This harness is test-only; the shell protocol's admission has focused unit tests.
 import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import type { Started, StudyCard } from "../../src/study-types";
 import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 
 declare global {
   interface Window {
     __studyFrameTest: { port: MessagePort | null; events: { data: Record<string, unknown>; active: boolean }[]; ready: number; loads: number; key: string };
+    __studyFrameNavigation: { shown: { key: string; side: string }[]; violations: { directive: string; uri: string }[] };
   }
 }
 async function open(page: Page) {
@@ -201,8 +203,21 @@ test("real AMS, chemistry, dynamic SVG glyphs and assistive MathML render offlin
     <div id="chem">\(\ce{H2O + CO2 -> H2CO3}\)</div>
     <div id="glyph">\(\mathfrak{ABC}\)</div><p id="dollars">$x$</p>`);
   for (const id of ["math", "ams", "cases", "chem", "glyph"]) {
-    await expect(card(page).locator(`#${id} mjx-container svg`)).toHaveCount(1);
+    const expression = card(page).locator(`#${id}`);
+    // MathJax 4 can split one expression into sibling SVGs at this width.
+    await expect(expression.locator("mjx-container")).toHaveCount(1);
+    const output = expression.locator("mjx-container svg");
+    expect(await output.count()).toBeGreaterThan(0);
+    for (const svg of await output.all()) {
+      await expect(svg).toBeVisible();
+      expect(await svg.evaluate(element => {
+        const bounds = element.getBoundingClientRect();
+        return bounds.width > 0 && bounds.height > 0;
+      })).toBe(true);
+    }
     await expect(card(page).locator(`#${id} mjx-assistive-mml math`)).toHaveCount(1);
+    await expect(expression.getByRole("math")).toHaveCount(1);
+    await expect(expression.getByRole("img")).toHaveCount(0);
     await expect(card(page).locator(`#${id} [data-meguri-math-error]`)).toHaveCount(0);
   }
   await expect(card(page).locator("#dollars")).toHaveText("$x$");
@@ -267,7 +282,7 @@ test("scripts work but cookies, storage, parent access and WebRTC do not", async
   expect(JSON.parse(await card(page).locator("#results").innerText())).toEqual({ cookie: "blocked", local: "blocked", session: "blocked", parent: "blocked", rtc: "undefined", webkitRtc: "undefined", eval: 5, ready: "complete" });
   expect(await page.evaluate(() => localStorage.getItem("frame-isolation-sentinel"))).toBe("synthetic-parent-value");
 });
-test("hostile network, form, navigation and popup attempts never reach a destination", async ({ page }) => {
+test("hostile network, form, top navigation and popup attempts never reach a destination", async ({ page }) => {
   const escaped: string[] = [];
   await page.route("https://outside.invalid/**", route => { escaped.push(route.request().url()); return route.abort(); });
   let apiCalls = 0;
@@ -284,12 +299,77 @@ test("hostile network, form, navigation and popup attempts never reach a destina
       try { document.querySelector('form').submit(); } catch {}
       try { window.open('https://outside.invalid/popup'); } catch {}
       try { top.location = 'https://outside.invalid/top'; } catch {}
-      setTimeout(() => { try { location.href = 'https://outside.invalid/frame'; } catch {} }, 0);
     </script>`);
   await expect(card(page).getByText("Network attempts")).toBeVisible();
   expect(escaped).toEqual([]); expect(apiCalls).toBe(0); expect(page.url()).toBe(url); expect(page.context().pages()).toHaveLength(pages);
   expect(await page.evaluate(() => window.__studyFrameTest.loads)).toBe(1);
   await expect.poll(() => page.evaluate(() => window.__studyFrameTest.events.some(event => event.data.m === "blocked_remote"))).toBe(true);
+});
+test("explicit frame navigation is CSP-blocked without traffic and the product recovers for review", async ({ page, baseURL }) => {
+  const escaped: string[] = [], unexpected: string[] = [];
+  // Context routing also catches a popup's first request if isolation regresses.
+  await page.context().route("https://outside.invalid/**", route => { escaped.push(route.request().url()); return route.abort(); });
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const state = window.__studyFrameNavigation = { shown: [] as { key: string; side: string }[], violations: [] as { directive: string; uri: string }[] };
+    document.addEventListener("securitypolicyviolation", event => {
+      state.violations.push({ directive: event.effectiveDirective, uri: event.blockedURI });
+    });
+    const Channel = window.MessageChannel;
+    window.MessageChannel = class extends Channel {
+      constructor() {
+        super();
+        this.port1.addEventListener("message", event => {
+          if (event.data?.m === "shown") state.shown.push({ key: event.data.key, side: event.data.side });
+        });
+      }
+    };
+  });
+  const now = Date.now();
+  const value: StudyCard = {
+    card_id: "1", note_id: "101", note_revision: "synthetic-revision", kind: "review", state_token: "synthetic-state", render_key: "synthetic-render",
+    practice: false, labels: { again: "1m", hard: "6d", good: "15d", easy: "24d" }, predicted_next: { again: null, hard: null, good: null, easy: null },
+    flag: 0, marked: false, note_card_count: 1, css: "", body_class: "card", typed_answer: false, media: [],
+    audio: { question: [], answer: [], autoplay: false }, max_answer_milliseconds: 60000,
+    question_html: `<p>Navigation question</p><button id="navigate">Attempt frame navigation</button><script>
+      document.getElementById('navigate').onclick = () => {
+        try { window.open('https://outside.invalid/popup'); } catch {}
+        try { top.location = 'https://outside.invalid/top'; } catch {}
+        try { location.href = 'https://outside.invalid/frame'; } catch {}
+      };
+    </script>`,
+    answer_html: "<p>Navigation question</p><hr id=answer><p>Recovered answer</p>",
+  };
+  const started: Started = { session_id: "synthetic-session", generation: "synthetic-generation", resumed: true,
+    studied: { cards: 0, answers: 0, milliseconds: 0 }, time_limit_seconds: null, recovery: { scope: { all: true } },
+    head: { cards: [value], server_now: now, valid_until: now + 600000, counts: { new: 0, learning: 0, review: 1 }, state: { kind: "active" }, undo: null, redo: null } };
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    const reply = (data: unknown) => route.fulfill({ json: { data } });
+    if (path === "/api/status") return reply({ setup_required: false, passkeys: false });
+    if (path === "/api/me") return reply({ id: "synthetic-frame-account", username: "synthetic.frame", role: "member", server_url: baseURL, study: true });
+    if (path === "/api/me/study/resume") return reply({ result: "resumed", started });
+    if (path === "/api/me/study/settings") return reply({ show_play_buttons: true, interrupt_audio: true, learn_ahead_minutes: 20, rollover_hour: 4 });
+    if (path === "/api/me/study/refresh") return reply({ head: started.head, shown: "unchanged", day_changed: false, last_answer_id: null });
+    unexpected.push(route.request().url()); return route.abort();
+  });
+  await page.goto("/study/session");
+  const url = page.url(), pages = page.context().pages().length;
+  await expect.poll(() => page.evaluate(() => window.__studyFrameNavigation.shown)).toEqual([{ key: expect.any(String), side: "question" }]);
+  await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled();
+  await page.frameLocator("iframe").getByRole("button", { name: "Attempt frame navigation" }).click();
+  await expect.poll(() => page.evaluate(() => window.__studyFrameNavigation.violations.filter(event => event.directive === "frame-src")))
+    .toEqual([{ directive: "frame-src", uri: expect.stringMatching(/^https:\/\/outside\.invalid(?:\/|$)/) }]);
+  // Exercise StudyReview/StudyFrame recovery, not the fixed-document harness.
+  await expect(page.getByText("This card could not be displayed. Its text is shown below.", { exact: true })).toBeVisible();
+  await expect(page.locator("iframe")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Question", exact: true })).toContainText("Navigation question");
+  await page.getByRole("button", { name: "Show answer", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Answer", exact: true })).toContainText("Recovered answer");
+  for (const name of ["Again, 1m", "Hard, 6d", "Good, 15d", "Easy, 24d"]) await expect(page.getByRole("button", { name, exact: true })).toBeEnabled();
+  expect(escaped).toEqual([]); expect(unexpected).toEqual([]);
+  expect(page.url()).toBe(url); expect(page.context().pages()).toHaveLength(pages);
+  expect(await page.evaluate(() => window.__studyFrameNavigation.shown)).toHaveLength(1);
 });
 test("a reveal keeps script state; a new card destroys it and cannot rebind the old port", async ({ page }) => {
   await open(page);
@@ -388,15 +468,26 @@ test("script errors preserve later scripts and hooks, with no error text leaving
 test("links only request shell confirmation and real frame input activates the parent", async ({ page }) => {
   await open(page);
   await show(page, '<a href="https://outside.invalid/complete?q=value#fragment">External link</a><button data-audio-index="0" data-side="question">Play synthetic audio</button>');
-  expect(await page.evaluate(() => navigator.userActivation.isActive)).toBe(false);
+  const cdp = await page.context().newCDPSession(page);
+  async function observe<T>(expression: string): Promise<T> {
+    const { result } = await cdp.send("Runtime.evaluate", { expression, userGesture: false, returnByValue: true });
+    return result.value as T;
+  }
+  // Setup evaluations grant transient activation. Let it expire, observing
+  // without Playwright granting a fresh gesture before the trusted input.
+  await expect.poll(() => observe<boolean>("navigator.userActivation.isActive")).toBe(false);
+  expect(await observe<boolean>("navigator.userActivation.isActive")).toBe(false);
   const pages = page.context().pages().length;
   await card(page).getByRole("link", { name: "External link" }).click();
-  const links = await page.evaluate(() => window.__studyFrameTest.events.filter(event => event.data.m === "link"));
+  await expect.poll(() => observe<number>("window.__studyFrameTest.events.filter(event => event.data.m === 'link').length")).toBe(1);
+  const links = await observe<Window["__studyFrameTest"]["events"]>("window.__studyFrameTest.events.filter(event => event.data.m === 'link')");
   expect(links).toHaveLength(1); expect(links[0]!.active).toBe(true); expect(links[0]!.data.href).toBe("https://outside.invalid/complete?q=value#fragment");
   expect(page.context().pages()).toHaveLength(pages);
   await card(page).getByRole("button", { name: "Play synthetic audio" }).click();
-  const play = await page.evaluate(() => window.__studyFrameTest.events.filter(event => event.data.m === "play"));
+  await expect.poll(() => observe<number>("window.__studyFrameTest.events.filter(event => event.data.m === 'play').length")).toBe(1);
+  const play = await observe<Window["__studyFrameTest"]["events"]>("window.__studyFrameTest.events.filter(event => event.data.m === 'play')");
   expect(play).toHaveLength(1); expect(play[0]!.active).toBe(true);
+  await cdp.detach();
 });
 test("fields and composition never turn letters into shortcuts, and Tab leaves the frame", async ({ page }) => {
   await open(page);

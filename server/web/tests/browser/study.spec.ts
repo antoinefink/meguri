@@ -130,8 +130,9 @@ async function fixture(page: Page, origin: string) {
       expect(answer.render_key).toBe(`render-${answer.card_id}`); expect(answer.state_token).toBe(`state-${answer.card_id}`); expect(answer.minutes_west).toEqual(expect.any(Number));
       const before = structuredClone(state.head); state.history.push(before);
       if (state.changed) { state.head.cards[0] = { ...state.head.cards[0]!, state_token: "changed-token", labels: { again: "2m", hard: "7d", good: "20d", easy: "30d" } }; return reply({ result: "changed", head: state.head }); }
-      state.head = head(state.head.cards.filter(item => item.card_id !== answer.card_id));
-      if (state.repeat) state.head.cards.unshift({ ...before.cards[0]!, state_token: "repeat-state" });
+      const remaining = state.head.cards.filter(item => item.card_id !== answer.card_id);
+      if (state.repeat) remaining.unshift({ ...before.cards[0]!, state_token: "repeat-state" });
+      state.head = head(remaining);
       if (state.notCurrent) return reply({ result: "not_current", head: state.head });
       state.studied = { cards: state.studied.cards + 1, answers: state.studied.answers + 1, milliseconds: state.studied.milliseconds + answer.taken_milliseconds };
       state.head.undo = { step_id: `undo-${state.studied.answers}`, name: `answer (${answer.rating === "good" ? "Good" : answer.rating})` };
@@ -195,10 +196,15 @@ test("practice totals after undo, redo and summary are read from the bound sessi
   await page.getByRole("button", { name: "Good", exact: true }).click(); await expect(question(page, "2")).toBeVisible();
   await page.getByRole("button", { name: "Undo", exact: true }).click(); await expect(question(page)).toBeVisible();
   await expect.poll(() => state.requests.filter(item => item.name === "resume").length).toBe(1);
-  await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled(); await page.keyboard.press("Shift+U");
+  expect(state.studied).toEqual({ cards: 0, answers: 0, milliseconds: 0 });
+  await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled();
+  await page.getByRole("region", { name: "Question", exact: true }).focus(); await page.keyboard.press("Shift+U");
   await expect(question(page, "2")).toBeVisible(); await expect.poll(() => state.requests.filter(item => item.name === "resume").length).toBe(2);
+  expect(state.studied).toEqual({ cards: 1, answers: 1, milliseconds: 3000 });
   await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled(); await page.getByRole("button", { name: "Decks", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Session finished" })).toBeVisible(); await expect.poll(() => state.requests.filter(item => item.name === "resume").length).toBe(3);
+  const summary = page.getByRole("region", { name: "Session finished" });
+  await expect(summary).toBeVisible(); await expect.poll(() => state.requests.filter(item => item.name === "resume").length).toBe(3);
+  await expect(summary.getByRole("heading", { name: "1", exact: true })).toBeVisible(); await expect(summary.getByText("cards in 3 seconds", { exact: true })).toBeVisible();
   expect(state.requests.filter(item => item.name === "start")).toHaveLength(0);
   for (const read of state.requests.filter(item => item.name === "resume")) expect(read.body.session_id).toBe("session-one");
   expect(state.head.cards.every(item => item.practice)).toBe(true);
@@ -377,8 +383,8 @@ for (const width of [1280, 390, 320]) {
     await page.setViewportSize({ width, height: 900 }); const state = await fixture(page, baseURL!); await start(page);
     await expect(page.getByRole("complementary")).toHaveCount(0); await capture(page, info, `review-question-${width}`); await reveal(page); await capture(page, info, `review-answer-${width}`);
     await page.getByRole("button", { name: "More", exact: true }).click(); await capture(page, info, `review-menu-${width}`); await page.keyboard.press("End"); await expect(page.getByRole("menuitem", { name: "Delete note" })).toBeFocused(); await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Edit note", exact: true }).click(); await expect(page.getByLabel("Front", { exact: true })).toBeVisible(); await capture(page, info, `review-edit-${width}`);
-    await page.getByLabel("Front", { exact: true }).fill("Unsaved synthetic text"); await page.getByRole("button", { name: "Cancel", exact: true }).click(); await expect(page.getByRole("dialog", { name: "Discard your changes?" })).toBeVisible(); await capture(page, info, `discard-${width}`); await page.getByRole("button", { name: "Discard", exact: true }).click();
+    await page.getByRole("button", { name: "Edit note", exact: true }).click(); await expect(page.getByRole("textbox", { name: "Front", exact: true })).toBeVisible(); await capture(page, info, `review-edit-${width}`);
+    await page.getByRole("textbox", { name: "Front", exact: true }).fill("Unsaved synthetic text"); await page.getByRole("button", { name: "Cancel", exact: true }).click(); await expect(page.getByRole("dialog", { name: "Discard your changes?" })).toBeVisible(); await capture(page, info, `discard-${width}`); await page.getByRole("button", { name: "Discard", exact: true }).click();
     await page.keyboard.press("d"); const due = page.getByRole("dialog", { name: "Set due date" }); await expect(due).toBeVisible(); await expect(due.getByRole("button", { name: "Set due date", exact: true })).toBeDisabled(); await due.getByLabel("Days from today").fill("3-7!"); await expect(due.getByRole("button", { name: "Set due date", exact: true })).toBeEnabled(); await capture(page, info, `set-due-date-${width}`); await page.keyboard.press("Escape");
     await page.keyboard.press("g"); await expect(page.getByRole("dialog", { name: "Forget this card?" })).toBeVisible(); await capture(page, info, `forget-card-${width}`); await page.keyboard.press("Escape");
     await page.keyboard.press("i"); await expect(page.getByRole("dialog", { name: "Card info", exact: true }).getByText("Basic", { exact: true })).toBeVisible(); await capture(page, info, `card-info-${width}`); await page.keyboard.press("Escape");
@@ -421,8 +427,8 @@ test("leech and time limit are nonblocking until opened", async ({ page, baseURL
   state.limit = true; await reveal(page); await page.getByRole("button", { name: "Good, 15d", exact: true }).click(); await expect(page.getByRole("dialog", { name: "20 minutes" })).toBeVisible(); await capture(page, info, "state-time-limit"); await page.getByRole("button", { name: "Continue", exact: true }).click(); await expect(page.getByRole("button", { name: "Leech", exact: true })).toBeVisible();
 });
 test("review edit binds the revision and session, keeps a conflict draft and preserves answer side", async ({ page, baseURL }) => {
-  const state = await fixture(page, baseURL!); await start(page); await reveal(page); await page.getByRole("button", { name: "Edit note", exact: true }).click(); await page.getByLabel("Front", { exact: true }).fill("New synthetic front"); state.editConflict = true;
-  await page.getByRole("button", { name: "Save changes", exact: true }).click(); await expect(page.getByRole("alert").filter({ hasText: "Your draft is still here" })).toBeVisible(); await expect(page.getByLabel("Front", { exact: true })).toHaveValue("New synthetic front"); await expect(page.getByRole("button", { name: "Save changes", exact: true })).toBeDisabled();
+  const state = await fixture(page, baseURL!); await start(page); await reveal(page); await page.getByRole("button", { name: "Edit note", exact: true }).click(); await page.getByRole("textbox", { name: "Front", exact: true }).fill("New synthetic front"); state.editConflict = true;
+  await page.getByRole("button", { name: "Save changes", exact: true }).click(); await expect(page.getByRole("alert").filter({ hasText: "Your draft is still here" })).toBeVisible(); await expect(page.getByRole("textbox", { name: "Front", exact: true })).toHaveValue("New synthetic front"); await expect(page.getByRole("button", { name: "Save changes", exact: true })).toBeDisabled();
 });
 for (const sameAccount of [true, false]) test(`sign-in expiry ${sameAccount ? "retains" : "discards"} the pending grade`, async ({ page, baseURL }, info) => {
   const state = await fixture(page, baseURL!); await start(page); await reveal(page); state.signedIn = false; await page.getByRole("button", { name: "Good, 15d", exact: true }).click();
@@ -490,9 +496,9 @@ test("action retries retain the action ID, and revision-bound deletion is confir
   await expect(question(page, "3")).toBeVisible(); expect(state.requests.filter(item => item.name === "action").at(-1)!.body.action).toEqual({ kind: "delete_note", note_id: "102", note_revision: "revision-one", note_card_count: 2 });
 });
 test("a saved edit redraws on the same side and uses the returned revision", async ({ page, baseURL }) => {
-  const state = await fixture(page, baseURL!); await start(page); await reveal(page); await page.getByRole("button", { name: "Edit note", exact: true }).click(); await page.getByLabel("Front", { exact: true }).fill("Edited synthetic question"); await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  const state = await fixture(page, baseURL!); await start(page); await reveal(page); await page.getByRole("button", { name: "Edit note", exact: true }).click(); await page.getByRole("textbox", { name: "Front", exact: true }).fill("Edited synthetic question"); await page.getByRole("button", { name: "Save changes", exact: true }).click();
   await expect(page.getByRole("complementary", { name: "Edit note" })).toHaveCount(0); await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeEnabled(); expect(state.revision).toBe("revision-two");
-  await page.getByRole("button", { name: "Edit note", exact: true }).click(); await expect(page.getByLabel("Front", { exact: true })).toHaveValue("Edited synthetic question");
+  await page.getByRole("button", { name: "Edit note", exact: true }).click(); await expect(page.getByRole("textbox", { name: "Front", exact: true })).toHaveValue("Edited synthetic question");
 });
 
 test("card links require a trusted confirmation before opening the exact destination", async ({ page, context, baseURL }, info) => {
@@ -504,9 +510,15 @@ test("card links require a trusted confirmation before opening the exact destina
   const opening = context.waitForEvent("page"); await dialog.getByRole("button", { name: "Open link", exact: true }).click(); const opened = await opening; await expect(opened).toHaveURL("https://example.test/lesson?unit=1"); expect(await opened.evaluate(() => window.opener)).toBeNull(); await opened.close();
 });
 test("eight seconds without confirmation offers recovery without sending another request", async ({ page, baseURL }) => {
-  const state = await fixture(page, baseURL!), held = gate(); state.answerGate = held.promise; await page.clock.install(); await start(page); await reveal(page);
-  await page.getByRole("button", { name: "Good, 15d", exact: true }).click(); await expect.poll(() => state.answers.length).toBe(1); await page.clock.runFor(8001);
-  await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeVisible(); expect(state.answers).toHaveLength(1); held.release(); await expect(question(page, "2")).toBeVisible();
+  const state = await fixture(page, baseURL!), held = gate(); state.answerGate = held.promise;
+  await page.clock.install(); await start(page); await reveal(page);
+  await page.getByRole("button", { name: "Good, 15d", exact: true }).click(); await expect.poll(() => state.answers.length).toBe(1);
+  // Let the speculative presentation acknowledge and clear its watchdog before
+  // advancing timers; iframe messages are not driven by the fake clock.
+  await expect(question(page, "2")).toBeVisible(); await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled();
+  const retry = page.getByRole("button", { name: "Try again", exact: true });
+  await page.clock.runFor(8001); await expect(retry).toBeVisible(); expect(state.answers).toHaveLength(1);
+  held.release(); await expect(question(page, "2")).toBeVisible(); await expect(retry).toHaveCount(0); expect(state.answers).toHaveLength(1);
 });
 
 test.describe("touch review", () => {
