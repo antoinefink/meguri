@@ -32,7 +32,7 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
   const [announcementSerial, setAnnouncementSerial] = useState(0);
   const [identityReady, setIdentityReady] = useState(true), [identityError, setIdentityError] = useState("");
   const identityAllowed = useRef(true), identityCheck = useRef<AbortController | null>(null), signInRequired = useRef(false);
-  const actionTarget = useRef<StudyCard | null>(null), cancelledAction = useRef(false), infoTarget = useRef<string | null>(null);
+  const actionTarget = useRef<StudyCard | null>(null), infoTarget = useRef<string | null>(null);
   const [showing, setShowing] = useState(0), [presented, setPresented] = useState<{ showing: number; side: "question" | "answer" } | null>(null);
   function announce(text: string) { setAnnouncement(text); setAnnouncementSerial(value => value + 1); }
   const current = useRef({ head, card, side, showing, pending, layer, menu, editor, leechOpen, summary, working, refreshing, sessionId, stats });
@@ -75,7 +75,7 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     setFrameFailed(false); setAudioBlocked(false); autoplayed.current.clear(); lastFlag.current = false; setAnnouncement("");
   }
   function clearPrivate() {
-    identityAllowed.current = false; setIdentityReady(false); setIdentityError(""); setMessage(""); setAnnouncement(""); setLink(""); setPrevious(null); setInfoId(null); infoTarget.current = null; cancelledAction.current = false;
+    identityAllowed.current = false; setIdentityReady(false); setIdentityError(""); setMessage(""); setAnnouncement(""); setLink(""); setPrevious(null); setInfoId(null); infoTarget.current = null;
     pendingRef.current = null; setPending(null); setCard(null); setEditor(null); setLeech(null); setInfo(null); setHead(value => ({ ...value, cards: [], undo: null, redo: null })); actionRetry.current = null; operationRetry.current = null; settingsRetry.current = null; actionTarget.current = null; mediaCache.current.clear(); activeMedia.current.clear();
     lifetime.current.abort(); stopAudio(); clearShown(); generation.current = "";
   }
@@ -134,7 +134,7 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
   }
   function fail(caught: unknown, retry: (() => Promise<void>) | null = null) {
     if (!alive.current || lifetime.current.signal.aborted) return;
-    cancelledAction.current = false; operationRetry.current = retry;
+    operationRetry.current = retry;
     const error = asError(caught);
     if (error.status === 401) { signInRequired.current = true; stopAudio(); setLayer("signedout"); return; }
     if (error.code === "stale_authority") { clearPrivate(); props.onIdentity(null); bypassGuard.current = true; props.go("/login", "Your account changed. Sign in again.", true); return; }
@@ -279,7 +279,7 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
   }
   async function mutationJob(job: () => Promise<void>) {
     if (!identityAllowed.current || signInRequired.current || mutation.current || pendingRef.current) return;
-    mutation.current = true; setWorking(true); current.current.working = true; setMessage(""); operationRetry.current = null; cancelledAction.current = false;
+    mutation.current = true; setWorking(true); current.current.working = true; setMessage(""); operationRetry.current = null;
     try { await job(); }
     catch (caught) { if (alive.current) {
       const code = asError(caught).code;
@@ -628,7 +628,7 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
   }
   const menuItem = (label: string, key: string, run: () => void, off = false, danger = false) => <button role="menuitem" key={label} disabled={off || !!pending || working} className={danger ? "red" : ""} onClick={() => { setMenu(false); menuButton.current?.focus(); run(); }}><span>{label}</span>{key && <kbd className="st-hint">{key}</kbd>}</button>;
   const closeLayer = () => { if (!working) {
-    operationRetry.current = null; actionTarget.current = null; infoTarget.current = null; lastFlag.current = false; cancelledAction.current = !!actionRetry.current;
+    operationRetry.current = null; actionTarget.current = null; infoTarget.current = null; lastFlag.current = false;
     setLayer(signInRequired.current ? "signedout" : null);
     setMessage(actionRetry.current ? "The previous action may already have been saved. Try again to confirm it." : "");
   } };
@@ -637,16 +637,24 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     if (operationRetry.current !== failedOperation || !alive.current || lifetime.current.signal.aborted || !identityAllowed.current || signInRequired.current || mutation.current) return;
     await failedOperation();
   } : null;
-  const retryOperation = failedRetry ?? (cancelledAction.current && actionRetry.current ? async () => { const request = actionRetry.current; if (request) action(request.action); } : null);
+  // Read retries keep their own callback; the locked action remains available
+  // after a read succeeds or its message is dismissed.
+  const previousAction = working ? null : actionRetry.current;
+  const retryOperation = failedRetry ?? (previousAction ? async () => {
+    if (!alive.current || lifetime.current.signal.aborted || actionRetry.current !== previousAction) return;
+    action(previousAction.action);
+  } : null);
+  const settingsRecovery = !synced && !!settingsRetry.current;
+  const recoveryMessage = message || (previousAction ? "The previous action may already have been saved. Try again to confirm it." : settingsRecovery ? "Study settings could not be loaded. Refresh before grading." : "");
   const target = actionTarget.current;
-  const pendingStrip = pending && (failed ? <><span>Your last answer was not saved. Check your connection.</span><div className="st-row"><StudyButton secondary disabled={refreshing} onClick={() => { if (needsRefresh.current) { void refresh().then(() => { if (!needsRefresh.current && pendingRef.current) void confirmAnswer(pendingRef.current); }); } else void confirmAnswer(pending); }}>Try again</StudyButton><StudyButton secondary disabled={refreshing} onClick={() => void goBackToPending()}>Go back to that card</StudyButton></div></> : <span role="status">Saving answer…</span>);
+  const pendingStrip = pending && (failed ? <><span>Your last answer was not saved. Check your connection.</span><div className="st-row"><StudyButton secondary disabled={refreshing} onClick={() => void confirmAnswer(pending)}>Try again</StudyButton><StudyButton secondary disabled={refreshing} onClick={() => void goBackToPending()}>Go back to that card</StudyButton></div></> : <span role="status">Saving answer…</span>);
   const elapsedSummary = duration(stats.milliseconds);
   const progress = stats.answers / Math.max(1, stats.answers + total(head.counts));
   let body: ReactNode;
   if (summary && !pending) body = <section className="st-done" tabIndex={-1} aria-label="Session finished"><div className="st-hero">{stats.cards > 0 ? <><h1>{stats.cards}</h1><p>cards in {elapsedSummary}</p></> : <><h1 className="st-finished-title">Finished for now</h1><p>Nothing is left to study here.</p></>}</div>
     <div className="st-row">{(head.state.kind !== "finished" || head.state.more_ready) && <StudyButton secondary disabled={working || refreshing} onClick={() => { setSummary(false); void refresh(); focusCard(); }}>Keep going</StudyButton>}<StudyButton disabled={working} onClick={() => void done()}>{stats.answers === 0 ? "Back to decks" : "Done"}</StudyButton></div>
     {head.undo && <StudyButton plain disabled={working || refreshing} title={`Undo ${head.undo.name}`} onClick={() => history("undo")}>{/answer/i.test(head.undo.name) ? "Undo last answer" : `Undo ${head.undo.name}`}</StudyButton>}
-    {message && <p className="outcome" role="status">{message} {retryOperation && <StudyButton plain onClick={() => void retryOperation()}>Try again</StudyButton>}</p>}
+    {recoveryMessage && <p className="outcome" role="status">{recoveryMessage} {(message || previousAction) && retryOperation && <StudyButton plain onClick={() => void retryOperation()}>Try again</StudyButton>}{settingsRecovery && <StudyButton secondary disabled={refreshing} onClick={() => void refresh()}>Refresh</StudyButton>}</p>}
   </section>;
   else body = <div className="st-rv">
     <header className="st-rbar"><StudyButton plain title="Decks" aria-label="Decks" onClick={finish}><StudyIcon name="back" /><span className="st-label">Decks</span></StudyButton><StudyButton plain disabled={!head.undo || !!pending || working || refreshing || !!editor || !!layer} title={head.undo ? `Undo ${head.undo.name}` : "Nothing to undo"} aria-label="Undo" onClick={() => history("undo")}><StudyIcon name="undo" /><span className="st-label">Undo</span></StudyButton><span className="st-spacer" />
@@ -670,7 +678,7 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
         <p className="muted st-small">{editor.detail.sibling_ids.length} cards use this note. Field markup is kept as written.</p>
         {message && <p role="alert">{message}</p>}<div className="st-row"><StudyButton type="submit" disabled={working || !dirty || editor.conflict}>Save changes</StudyButton><StudyButton secondary disabled={working} onClick={closeEditor}>Cancel</StudyButton></div>
       </form>}</aside>}
-      {(pendingStrip || message) && <div className={`st-strip outcome ${failed ? "error" : ""}`} role="status">{pendingStrip || <><span>{message}</span>{retryOperation && <StudyButton secondary disabled={working || refreshing} onClick={() => void retryOperation?.()}>Try again</StudyButton>}<StudyButton plain onClick={() => setMessage("")}>Dismiss</StudyButton>{(needsRefresh.current || settingsRetry.current) && <StudyButton secondary disabled={refreshing} onClick={() => void refresh()}>Refresh</StudyButton>}</>}</div>}
+      {(pendingStrip || recoveryMessage) && <div className={`st-strip outcome ${failed ? "error" : ""}`} role="status">{pendingStrip || <><span>{recoveryMessage}</span>{(message || previousAction) && retryOperation && <StudyButton secondary disabled={working || refreshing} onClick={() => void retryOperation?.()}>Try again</StudyButton>}{message && <StudyButton plain onClick={() => setMessage("")}>Dismiss</StudyButton>}{(needsRefresh.current || settingsRecovery) && <StudyButton secondary disabled={refreshing} onClick={() => void refresh()}>Refresh</StudyButton>}</>}</div>}
     </div>
     <footer className="st-answer">{card && (side === "question" ? <StudyButton className="st-show" disabled={working || !!layer || menu || !!editor || editorOpening || leechOpen || presented?.showing !== showing || presented?.side !== "question"} onClick={reveal}>Show answer</StudyButton> : <div className="st-rate" role="group" aria-label="Rate your answer">{ratings.map((rating, index) => <button key={rating} className={`a${index + 1}`} disabled={disabled} aria-label={`${ratingNames[rating]}${card.practice ? "" : `, ${card.labels[rating]}`}`} onClick={() => rate(rating)}><span>{ratingNames[rating]}</span>{!card.practice && <small>{card.labels[rating]}</small>}</button>)}</div>)}</footer>
     {local.progress && <div className="st-progress" role="progressbar" aria-label="Session progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}><i style={{ width: `${progress * 100}%` }} /></div>}

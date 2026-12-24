@@ -410,6 +410,41 @@ for (const recovery of ["retry", "refresh", "busy"] as const) test(`a failed set
   await expect.poll(() => state.answers.length).toBe(1);
 });
 
+for (const recovery of ["dismiss", "busy cancel", "close layer"] as const) test(`settings recovery stays available after ${recovery}`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.settingsError = recovery === "busy cancel" ? "collection_busy" : "service_unavailable";
+  await start(page);
+  if (recovery === "busy cancel") {
+    const busy = page.getByRole("dialog", { name: "The collection is busy" }); await expect(busy).toBeVisible();
+    await busy.getByRole("button", { name: "Cancel", exact: true }).click(); await expect(busy).toHaveCount(0);
+  } else {
+    await expect(page.getByRole("button", { name: "Dismiss", exact: true })).toBeVisible();
+    if (recovery === "dismiss") await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+    else {
+      await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: "Card info I", exact: true }).click();
+      const info = page.getByRole("dialog", { name: "Card info", exact: true }); await expect(info.getByText("Basic", { exact: true })).toBeVisible();
+      await info.getByRole("button", { name: "Close", exact: true }).click(); await expect(info).toHaveCount(0);
+    }
+  }
+  await reveal(page);
+  const grades = page.getByRole("group", { name: "Rate your answer", exact: true }).getByRole("button");
+  await expect(grades).toHaveCount(4); for (const grade of await grades.all()) await expect(grade).toBeDisabled();
+  const reads = () => state.requests.filter(item => item.name === "settings"); expect(reads()).toHaveLength(1);
+  await expect(page.getByText("Study settings could not be loaded. Refresh before grading.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Dismiss", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toHaveCount(0);
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true }); await expect(refresh).toHaveCount(1); await expect(refresh).toBeVisible();
+  const held = gate(); let attempts = 0;
+  await page.route("**/api/me/study/settings", async route => { attempts++; await held.promise; await route.fallback(); });
+  state.settingsError = ""; const before = state.requests.length; await refresh.click();
+  await expect.poll(() => attempts).toBe(1); for (const grade of await grades.all()) await expect(grade).toBeDisabled();
+  expect(state.answers).toHaveLength(0); held.release();
+  for (const grade of await grades.all()) await expect(grade).toBeEnabled();
+  expect(reads().map(item => item.body)).toEqual([{ changes: {} }, { changes: {} }]);
+  expect(state.requests.slice(before).map(item => item.name)).toEqual(["settings", "refresh"]);
+  await expect(refresh).toHaveCount(0); await expect(page.getByText("Study settings could not be loaded. Refresh before grading.", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Good, 15d", exact: true }).click(); await expect.poll(() => state.answers.length).toBe(1);
+});
+
 for (const predicted of [false, true]) test(`same-render repetition resets runtime, typed input and autoplay (${predicted ? "predicted" : "confirmed"})`, async ({ page, baseURL }) => {
   const state = await fixture(page, baseURL!); await mockAudio(page);
   const repeated = audible("1"); repeated.typed_answer = true;
@@ -489,6 +524,12 @@ for (const width of [1280, 390, 320]) {
     await page.setViewportSize({ width, height: 900 }); await fixture(page, baseURL!); await page.goto("/");
     await expect(page).toHaveURL(/\/study$/); await expect(page.getByText("6 cards", { exact: true })).toBeVisible();
     const nav = page.getByRole("navigation", { name: "Account", exact: true }); await expect(nav.getByRole("link").first()).toHaveText("Study");
+    if (width === 390) {
+      await expect(nav.getByRole("link")).toHaveText(["Study", "Collection", "Browse", "Connection", "Security"]);
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      const tops = await nav.getByRole("link").evaluateAll(links => links.map(link => link.getBoundingClientRect().top));
+      expect(tops).toEqual(Array(5).fill(tops[0]));
+    }
     await capture(page, info, `study-${width}`);
     const grid = page.getByRole("grid"); await grid.focus(); await page.keyboard.press("ArrowLeft"); await expect(page.getByRole("status").filter({ hasText: "reviews" })).toBeVisible(); await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Languages", exact: true }).click(); await expect(page.getByRole("heading", { name: "Languages", exact: true })).toBeVisible();
@@ -754,6 +795,100 @@ test("reopening unresolved custom study retries the same increase once", async (
   expect(writes[0]!.body).toMatchObject({ generation: state.generation, deck_id: "10", custom: { kind: "more_new", count: 7 } });
   expect(state.requests.filter(item => item.name === "prepare")).toHaveLength(1);
   expect(state.customIncreases).toBe(7);
+});
+
+for (const exit of ["sidebar", "cards", "back", "study", "unbury", "signout"] as const) test(`an unresolved custom request guards ${exit} without submitting again`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.customResponseLost = true;
+  await page.goto("/study"); await page.getByRole("button", { name: "Languages", exact: true }).click();
+  await page.getByRole("button", { name: "Custom study", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Custom study" });
+  await dialog.getByLabel("Number of cards", { exact: true }).fill("7"); await dialog.getByRole("button", { name: "Study", exact: true }).click();
+  await expect(dialog.getByText(/This request is unresolved/)).toBeVisible();
+  const original = structuredClone(state.requests.find(item => item.name === "custom")!.body);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  if (exit === "sidebar") await page.getByRole("link", { name: "Browse", exact: true }).click();
+  else if (exit === "cards") await page.getByRole("button", { name: /^All cards/ }).click();
+  else if (exit === "back") await page.goBack();
+  else if (exit === "study") await page.getByRole("button", { name: "Study", exact: true }).last().click();
+  else if (exit === "unbury") await page.getByRole("button", { name: "Unbury", exact: true }).click();
+  else await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page).toHaveURL(/\/study\/deck\?id=10$/);
+  await expect(dialog.getByText(/This request is unresolved/)).toBeVisible();
+  await expect(dialog.getByLabel("Number of cards", { exact: true })).toHaveValue("7");
+  await expect(dialog.getByLabel("Number of cards", { exact: true })).toBeDisabled();
+  expect(state.signedIn).toBe(true); expect(state.customIncreases).toBe(7);
+  expect(state.requests.filter(item => item.name === "custom").map(item => item.body)).toEqual([original]);
+  expect(state.requests.filter(item => ["start", "deck-action"].includes(item.name))).toHaveLength(0);
+  await dialog.getByRole("button", { name: "Try again", exact: true }).click(); await expect(question(page)).toBeVisible();
+  expect(state.requests.filter(item => item.name === "custom").map(item => item.body)).toEqual([original, original]);
+  expect(state.requests.filter(item => item.name === "prepare")).toHaveLength(1); expect(state.customIncreases).toBe(7);
+});
+
+test("an unresolved custom request warns on unload without persisting it and confirmed abandonment releases navigation", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.customResponseLost = true;
+  await page.addInitScript(account => {
+    if (window !== window.top) return;
+    localStorage.setItem(`meguri.study.decks.${account}`, "{malformed");
+    sessionStorage.setItem(`meguri.study.resume.${account}`, JSON.stringify({ session_id: [], generation: 1 }));
+  }, state.account);
+  await page.goto("/study/deck?id=10");
+  const storage = () => page.evaluate(() => ({ local: { ...localStorage }, session: { ...sessionStorage } }));
+  const before = await storage();
+  const warns = () => page.evaluate(() => {
+    const event = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented;
+  });
+  expect(await warns()).toBe(false);
+  await page.getByRole("button", { name: "Custom study", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Custom study" });
+  await dialog.getByRole("button", { name: "Study", exact: true }).click();
+  await expect(dialog.getByText(/This request is unresolved/)).toBeVisible();
+  const original = structuredClone(state.requests.find(item => item.name === "custom")!.body);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(await warns()).toBe(true); expect(await storage()).toEqual(before);
+  expect(state.requests.filter(item => item.name === "custom").map(item => item.body)).toEqual([original]);
+  await page.getByRole("link", { name: "Browse", exact: true }).click();
+  await dialog.getByRole("button", { name: "Abandon request", exact: true }).click();
+  await expect(dialog.getByRole("alert").filter({ hasText: "Starting another request may increase today’s limit again." })).toBeVisible();
+  await dialog.getByRole("button", { name: "Keep request", exact: true }).click(); expect(await warns()).toBe(true);
+  await dialog.getByRole("button", { name: "Abandon request", exact: true }).click();
+  await dialog.getByRole("button", { name: "Confirm abandonment", exact: true }).click();
+  await expect(dialog.getByLabel("Number of cards", { exact: true })).toBeEnabled(); expect(await warns()).toBe(false);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("link", { name: "Browse", exact: true }).click(); await expect(page).toHaveURL(/\/browse$/);
+  await page.getByRole("link", { name: "Study", exact: true }).click();
+  await page.getByRole("button", { name: "Languages", exact: true }).click();
+  await page.getByRole("button", { name: "Custom study", exact: true }).click();
+  await dialog.getByLabel("Number of cards", { exact: true }).fill("3");
+  await dialog.getByRole("button", { name: "Study", exact: true }).click(); await expect(question(page)).toBeVisible();
+  const writes = state.requests.filter(item => item.name === "custom"); expect(writes).toHaveLength(2);
+  expect(writes[1]!.body.action_id).not.toBe(original.action_id); expect(writes[1]!.body.custom).toEqual({ kind: "more_new", count: 3 });
+  expect(state.customIncreases).toBe(13);
+});
+
+test("a different account discards the unresolved custom request and its exit guard without auto-submission", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.customResponseLost = true;
+  await page.goto("/study/deck?id=10"); await page.getByRole("button", { name: "Custom study", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Custom study" });
+  await dialog.getByLabel("Number of cards", { exact: true }).fill("7"); await dialog.getByRole("button", { name: "Study", exact: true }).click();
+  await expect(dialog.getByText(/This request is unresolved/)).toBeVisible();
+  const original = structuredClone(state.requests.find(item => item.name === "custom")!.body);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("meguri-study-signout")));
+  const signIn = page.getByRole("dialog", { name: "Sign in to continue" }); await expect(signIn).toBeVisible();
+  state.account = "synthetic-study-b"; state.generation = "generation-two";
+  await signIn.getByLabel("Username", { exact: true }).fill("synthetic.study"); await signIn.getByLabel("Password", { exact: true }).fill("Synthetic password only 2026");
+  await signIn.getByRole("button", { name: "Sign in", exact: true }).click(); await expect(signIn).toHaveCount(0);
+  await page.getByRole("button", { name: "Custom study", exact: true }).click();
+  await expect(dialog.getByLabel("Number of cards", { exact: true })).toBeEnabled();
+  await expect(dialog.getByLabel("Number of cards", { exact: true })).toHaveValue("10");
+  expect(state.requests.filter(item => item.name === "custom").map(item => item.body)).toEqual([original]);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("link", { name: "Browse", exact: true }).click(); await expect(page).toHaveURL(/\/browse$/);
+  await page.getByRole("link", { name: "Study", exact: true }).click(); await page.getByRole("button", { name: "Languages", exact: true }).click();
+  await page.getByRole("button", { name: "Custom study", exact: true }).click();
+  await dialog.getByRole("button", { name: "Study", exact: true }).click(); await expect(question(page)).toBeVisible();
+  const writes = state.requests.filter(item => item.name === "custom"); expect(writes).toHaveLength(2);
+  expect(writes[1]!.body.action_id).not.toBe(original.action_id); expect(writes[1]!.body.generation).toBe(state.generation);
 });
 
 test("an unresolved custom request needs confirmed abandonment before another increase", async ({ page, baseURL }) => {
@@ -1110,7 +1245,7 @@ test("a busy resume after a committed action retries only that resume", async ({
   expect(reads).toHaveLength(2); expect(reads[1]).toEqual(reads[0]);
 });
 
-for (const committed of [false, true]) test(`visibility refresh preserves a pending grade's original offer (committed=${committed})`, async ({ page, baseURL }) => {
+for (const committed of [false, true]) for (const recovery of ["Try again", "Go back to that card"] as const) test(`visibility refresh preserves a pending grade's original offer (committed=${committed}, recovery=${recovery})`, async ({ page, baseURL }) => {
   const state = await fixture(page, baseURL!); await start(page); await reveal(page);
   state.answerError = !committed; state.responseLost = committed;
   await page.getByRole("button", { name: "Good, 15d", exact: true }).click();
@@ -1118,10 +1253,13 @@ for (const committed of [false, true]) test(`visibility refresh preserves a pend
   const retry = page.getByRole("button", { name: "Try again", exact: true }); await expect(retry).toBeVisible();
   expect(state.answers).toHaveLength(1); const original = structuredClone(state.answers[0]!);
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(retry).toBeVisible();
   const before = state.requests.length;
-  state.answerError = false; await retry.click(); await expect(retry).toHaveCount(0);
-  expect(state.requests.slice(before).map(item => item.name)).toEqual(["refresh", "answer"]);
-  expect(state.requests[before]!.body.shown_card_id).toBe(original.card_id);
+  state.answerError = false; await page.getByRole("button", { name: recovery, exact: true }).click(); await expect(retry).toHaveCount(0);
+  expect(state.requests.slice(before).map(item => item.name)).toEqual(recovery === "Try again" ? ["answer"] : ["refresh", "answer"]);
+  if (recovery === "Go back to that card") expect(state.requests[before]!.body.shown_card_id).toBe(original.card_id);
+  expect(state.requests.at(-1)!.body).toEqual(original);
+  expect(state.requests.at(-1)!.body.card_id).toBe(original.card_id);
   expect(state.answers).toEqual([original, original]); expect(state.studied.answers).toBe(1);
   await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeEnabled();
 });
@@ -1141,4 +1279,91 @@ test("a committed answer with a vanished scope returns to Study after receipt re
   expect(state.requests.filter(item => item.name === "start")).toHaveLength(1);
   expect(state.requests.filter(item => item.name === "end")).toHaveLength(0);
   expect(state.requests.filter(item => item.name === "resume")).toHaveLength(1);
+});
+
+for (const committed of [false, true]) for (const refreshError of ["session_gone", "not_found", "service_unavailable"]) test(`explicit pending grade retry bypasses ${refreshError} reads after identity verification (committed=${committed})`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await start(page); await reveal(page);
+  state.answerError = !committed; state.responseLost = committed;
+  await page.getByRole("button", { name: "Good, 15d", exact: true }).click();
+  const retry = page.getByRole("button", { name: "Try again", exact: true }); await expect(retry).toBeVisible();
+  const original = structuredClone(state.answers[0]!), before = state.requests.length;
+  state.refreshError = refreshError; state.resumeError = refreshError;
+  const held = gate(); let checks = 0;
+  await page.route("**/api/me", async route => { checks++; await held.promise; await route.fallback(); });
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("region", { name: "Checking account" })).toBeVisible();
+  await expect.poll(() => checks).toBe(1); await expect(retry).toHaveCount(0);
+  expect(state.answers).toEqual([original]); expect(state.requests.slice(before)).toEqual([]);
+  held.release(); await expect(retry).toBeVisible();
+  expect(state.answers).toEqual([original]); expect(state.requests.slice(before)).toEqual([]);
+  state.answerError = false; await retry.click();
+  await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeEnabled(); await expect(retry).toHaveCount(0);
+  expect(state.requests.slice(before).map(item => item.name)).toEqual(["answer"]);
+  expect(state.answers).toEqual([original, original]); expect(state.studied.answers).toBe(1);
+});
+
+test("a pending receipt is reconciled before a vanished scope is read after tab return", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await start(page); await reveal(page); state.responseLost = true;
+  await page.getByRole("button", { name: "Good, 15d", exact: true }).click();
+  const retry = page.getByRole("button", { name: "Try again", exact: true }); await expect(retry).toBeVisible();
+  const original = structuredClone(state.answers[0]!);
+  state.receipts.set(original.answer_id, { ...state.receipts.get(original.answer_id), head: null });
+  state.refreshError = "session_gone"; state.resumeError = "not_found";
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(retry).toBeVisible(); expect(state.answers).toEqual([original]);
+  const before = state.requests.length; await retry.click();
+  await expect(page).toHaveURL(/\/study$/);
+  await expect(page.getByText("This study session is no longer available. Choose what to study.", { exact: true })).toBeVisible();
+  expect(state.requests.slice(before).filter(item => ["answer", "refresh", "resume"].includes(item.name)).map(item => item.name)).toEqual(["answer", "resume"]);
+  expect(state.answers).toEqual([original, original]); expect(state.studied.answers).toBe(1);
+  expect(state.requests.filter(item => item.name === "start")).toHaveLength(1);
+});
+
+for (const recovery of ["Refresh", "Dismiss", "Refresh then Dismiss"]) test(`an ambiguous action retains one explicit retry after ${recovery}`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await start(page);
+  const actions: Record<string, unknown>[] = [];
+  await page.route("**/api/me/study/action", route => {
+    actions.push(route.request().postDataJSON());
+    if (actions.length === 1) { state.head = head([card("2"), card("3")]); return route.abort("failed"); }
+    return route.fulfill({ contentType: "application/json", body: JSON.stringify({ data: { head: state.head } }) });
+  });
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Suspend card @", exact: true }).click();
+  const retry = page.getByRole("button", { name: "Try again", exact: true }); await expect(retry).toBeVisible();
+  const original = structuredClone(actions[0]!); expect(original.action).toEqual({ kind: "suspend_card", card_id: "1" });
+  if (recovery.includes("Refresh")) {
+    await page.getByRole("button", { name: "Refresh", exact: true }).click(); await expect(question(page, "2")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
+  }
+  if (recovery.includes("Dismiss")) await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await expect(retry).toHaveCount(1); await expect(retry).toBeVisible(); expect(actions).toEqual([original]);
+  await page.getByRole("button", { name: "Show answer", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeDisabled(); expect(state.answers).toHaveLength(0);
+  await retry.click(); await expect(retry).toHaveCount(0); await expect(question(page, "2")).toBeVisible();
+  expect(actions).toEqual([original, original]);
+  await reveal(page); await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeEnabled();
+});
+
+for (const code of ["collection_busy", "service_unavailable"]) test(`a ${code} read retry stays separate from a cancelled ambiguous deletion`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.actionError = true; await start(page);
+  await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: "Delete note", exact: true }).click();
+  const deletion = page.getByRole("dialog", { name: /Delete/ }); await deletion.getByRole("button", { name: "Delete note", exact: true }).click();
+  await expect(deletion.getByRole("alert")).toBeVisible(); await deletion.getByRole("button", { name: "Cancel", exact: true }).click();
+  const original = structuredClone(state.requests.find(item => item.name === "action")!.body);
+  const reads: object[] = []; let blocked = true;
+  await page.route("**/api/me/study/card-info", route => {
+    reads.push(route.request().postDataJSON());
+    return blocked ? route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code } }) }) : route.fallback();
+  });
+  await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: "Card info I", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: code === "collection_busy" ? "The collection is busy" : "Card info", exact: true });
+  await expect(dialog.getByRole("button", { name: "Try again", exact: true })).toBeVisible(); blocked = false;
+  await dialog.getByRole("button", { name: "Try again", exact: true }).click();
+  const info = page.getByRole("dialog", { name: "Card info", exact: true }); await expect(info.getByText("Basic", { exact: true })).toBeVisible();
+  expect(reads).toHaveLength(2); expect(reads[1]).toEqual(reads[0]);
+  expect(state.requests.filter(item => item.name === "action").map(item => item.body)).toEqual([original]);
+  await info.getByRole("button", { name: "Close", exact: true }).click();
+  const retry = page.getByRole("button", { name: "Try again", exact: true }); await expect(retry).toHaveCount(1);
+  state.actionError = false; await retry.click(); await expect(question(page, "2")).toBeVisible(); await expect(retry).toHaveCount(0);
+  expect(state.requests.filter(item => item.name === "action").map(item => item.body)).toEqual([original, original]);
 });

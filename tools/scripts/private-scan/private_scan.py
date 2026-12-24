@@ -1725,15 +1725,15 @@ PUBLIC_ARTIFACTS = {
     "server/web/src/study-activity.tsx":
         "42d1fdfdaa2a9201b667699f7c9bf8f7109a37fa6261ef1133f286dffa345894",
     "server/web/src/study-review.tsx":
-        "8fb97a5e45f795ab8561b28ffedc94c96ddf9f52a8516fc15983fab570c81e36",
+        "8b1470e2dfd6d54f35c47b927498d5694e9dde2f6dd150e911e6114b56f244fd",
     "server/web/src/study-settings.tsx":
         "39d5da3ced4efe6c61b7435663a42d6856cd21ef600c169d4669bc745e893743",
     "server/web/src/study.css":
         "1fd9c32b405f35e265cf15345195231d025d4c4f28ecf2e665d273c098555e37",
     "server/web/src/style.css":
-        "14dfe348e8592dffe5cfcdf478aedf1043297f455d5078d4cc4888583c582584",
+        "12754918451198425dbf775111cac3a9e3f8598fc7ed387aadad36f00c1265d0",
     "server/web/tests/browser/study.spec.ts":
-        "ebe8e3b15d5d42b081bf48d1e7e775d84f45edafe2f738fae51fc5ba4c0f8889",
+        "6f62748fb7134bf48bc9bf98e2b69dc2a3ff2e96c51cac2ba898e950d070b155",
     "server/src/accounts/study.rs":
         "ebed12d961d6d3d5bc65a18bf26e4de510373f6f1c8ae5076882fac6da519a71",
     "server/src/collection/mcp/study.rs":
@@ -1759,11 +1759,11 @@ PUBLIC_ARTIFACTS = {
     "server/tests/study.rs":
         "e72bb6d353eb253a29742ac572a78aa72e2a84890750fea49547a9e0be13914f",
     "server/web/src/study.tsx":
-        "22de996e18a7f73431bc0a9f9256db142146da628f16cc7991c02a319db24a41",
+        "4026ecb2eabf78729d8c92c06e2ad349de2b96ce6955857782118734fd759833",
     "server/web/tests/study-frame-math.test.ts":
         "d0877b5af7ada9f6fb1b67a4e6373783243488b0fe5d8d4a46b067e61a20b305",
     "server/web/scripts/audit-assessment.json":
-        "af19a54092e3f74ab19dcb365397a53ef0df2261b5a39badcac57387cf1b5e2f",
+        "a65e99bcf677652373f4868efd707983684a60c9282df67ec6b3f8212db8166c",
     "docs/plans/2026-11-25-1512-feat-online-browse-plan.md":
         "8638a95c2abc4ff06acd5622d7ffdc25f9a5df501e0f801d4f2caa31ca669671",
     "docs/plans/2026-11-26-0903-feat-browse-two-layouts-plan.md":
