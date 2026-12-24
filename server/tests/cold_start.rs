@@ -57,7 +57,7 @@ impl Fixture {
         // reused statements avoid thousands of HTTP requests / fsync commits.
         let mut c=Connection::open(fixture.database()).unwrap();
         c.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;").unwrap();
-        assert_eq!(c.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0)).unwrap(),8);
+        assert_eq!(c.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0)).unwrap(),9);
         let tx=c.transaction().unwrap();
         {
             let mut blobs=tx.prepare("INSERT INTO media_blobs(account_id,blob,size,sha1,sha256) VALUES(?1,?2,?3,?4,?5)").unwrap();
@@ -185,7 +185,7 @@ async fn v8_media_cannot_use_another_accounts_local_file() {
 }
 
 #[tokio::test]
-async fn current_v8_creates_oauth_extensions_with_admission_closed() {
+async fn current_v9_creates_oauth_extensions_with_admission_closed() {
     let fixture=Fixture::new(1).await;
     let stage=fixture.media(&fixture.accounts[0]).join(format!("stage-{}",crypto::random_token().unwrap()));
     private_file(&stage,b"closed admission preserves pending cleanup");
@@ -200,7 +200,7 @@ async fn current_v8_creates_oauth_extensions_with_admission_closed() {
         for table in ["oauth_management","oauth_preview_media","oauth_permissions_v2"] {
             assert!(c.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1").unwrap().exists([table]).unwrap());
         }
-        assert_eq!(c.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0)).unwrap(),8);
+        assert_eq!(c.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0)).unwrap(),9);
         fixture.assert_media();
         drop(c);
         drop(service);

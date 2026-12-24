@@ -122,6 +122,12 @@ fn revoke_grant(c: &Connection, grant: &str, id: &str) -> Result<()> {
     }
     Ok(())
 }
+/// Drops an account's mirrored browser sessions after some of them ended. Each
+/// live one is mirrored again by its next validated request.
+pub(crate) fn forget_sessions(c: &Connection, id: &str) -> Result<()> {
+    c.execute("DELETE FROM cf_oauth_sessions WHERE account=?1", [id])?;
+    Ok(())
+}
 /// Call at credential reset/disable/delete/recovery/restore in the same transaction.
 /// Do not call on data-only reset: that preserves grants and browser sessions.
 /// Generation+epoch checks independently reject stale records before sweeping.

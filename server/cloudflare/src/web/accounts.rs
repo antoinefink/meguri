@@ -68,21 +68,20 @@ pub(crate) fn empty_collection(now: i64) -> Result<files::File> {
 
 pub(super) fn create(
     db: &Connection,
+    id: &str,
     username: &str,
     password: &str,
     admin: bool,
     now: i64,
-) -> Result<String> {
+) -> Result<()> {
     let count: i64 = db.query_row("SELECT count(*) FROM accounts", [], |r| r.get(0))?;
     if count >= 32 {
         return Err(Error::new("rate_limited"));
     }
-    let id = files::token();
     let file = empty_collection(now)?;
     db.execute("INSERT INTO accounts(id,username,password,generation,epoch,enabled,administrator,current,revision,media_usn) VALUES(?1,?2,?3,1,1,1,?4,?5,0,0)",
         params![id,username,password,admin,file.name])?;
-    register_file(db, &id, &file.name)?;
-    Ok(id)
+    register_file(db, id, &file.name)
 }
 
 pub(super) fn another_admin(db: &Connection, id: &str) -> Result<()> {

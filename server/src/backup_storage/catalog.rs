@@ -167,7 +167,7 @@ impl DataRoot {
     pub(crate) fn upgrade_backup_storage(&self) -> Result<()> {
         let mut c=crate::storage::open(self.database(),false)?;
         let version:i64=c.pragma_query_value(None,"user_version",|r|r.get(0))?;
-        if version==8 {return Ok(());}
+        if matches!(version,8|9) {return Ok(());}
         if version!=7 {return Err(Error::new("storage_unavailable"));}
         let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute_batch(MIGRATION)?;tx.commit()?;self.check_initialized()
@@ -260,7 +260,7 @@ mod tests {
     }
     #[tokio::test]
     async fn all_existing_root_versions_open_and_upgrade_without_network() {
-        for version in 1..=8 {
+        for version in 1..=9 {
             let temp=tempfile::tempdir().unwrap();
             let mut root=DataRoot::acquire(&temp.path().join("owner"),true).unwrap();root.init().unwrap();
             if version>=2 {root.upgrade_media().unwrap();}
@@ -270,9 +270,10 @@ mod tests {
             if version>=6 {root.upgrade_backups().unwrap();}
             if version>=7 {root.upgrade_media_retention().unwrap();}
             if version>=8 {root.upgrade_backup_storage().unwrap();}
+            if version>=9 {root.upgrade_passkeys().unwrap();}
             let service=crate::Service::open(root,crate::Config::new("https://example.test","127.0.0.1:0".parse().unwrap()).unwrap()).await.unwrap();
             let current=service.metadata.run(|c|Ok(c.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0))?)).await.unwrap();
-            assert_eq!(current,8);
+            assert_eq!(current,9);
         }
     }
 }

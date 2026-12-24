@@ -4,12 +4,15 @@ mod administration;
 mod barrier;
 mod credentials;
 mod deletion;
+mod passkeys;
 mod reset;
 mod backups;
 mod backup_remote;
 pub use backups::Backup;
 pub(crate) use backups::RestoreCaller;
 pub(crate) use backups::BackupStop;
+pub use passkeys::NewMethod;
+pub(crate) use passkeys::passwordless;
 mod provision;
 pub(crate) mod oauth;
 use crate::{
@@ -94,6 +97,7 @@ pub struct Service {
     pub(crate) native_ingress: Arc<crate::protocol::framing::Ingress>,
     pub(crate) normal_sessions: Arc<crate::collection::session::Sessions>,
     pub(crate) mcp_key: [u8; 32],
+    pub(crate) challenges: Arc<passkeys::Challenges>,
     pub(crate) mcp_search_cache: Arc<crate::collection::mcp::SearchCache>,
     pub(crate) mcp_exports: Arc<crate::mcp_service::export::Exports>,
     pub(crate) mcp_uploads: Arc<crate::mcp_service::attachments::Uploads>,
@@ -143,6 +147,7 @@ impl Service {
             native_ingress: Arc::new(crate::protocol::framing::Ingress::default()),
             normal_sessions: crate::collection::session::Sessions::new(),
             mcp_key: crypto::bearer(&crypto::random_token()?)?,
+            challenges: Arc::new(passkeys::Challenges::new()?),
             mcp_search_cache: Arc::new(crate::collection::mcp::SearchCache::default()),
             mcp_exports: Arc::new(crate::mcp_service::export::Exports::default()),
             mcp_uploads: Arc::new(crate::mcp_service::attachments::Uploads::default()),
@@ -165,7 +170,7 @@ impl Service {
         }
         // Provisioning must obtain its staging budget before any schema write.
         // The exclusive root owner still prevents serving until both complete;
-        // Current v8 stores retain full checks around the OAuth extension;
+        // Current stores retain full checks around the OAuth extension;
         // older stores retain the complete ordered migration path.
         progress("upgrades");
         service.metadata.files(DataRoot::upgrade_startup).await?;
@@ -254,6 +259,12 @@ impl Service {
 pub(crate) fn now() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
 }
+pub(crate) fn rfc3339(seconds: i64) -> Result<String> {
+    time::OffsetDateTime::from_unix_timestamp(seconds)
+        .map_err(|_| Error::new("internal_error"))?
+        .format(&time::format_description::well_known::Rfc3339)
+        .map_err(|_| Error::new("internal_error"))
+}
 pub(crate) fn admission(c: &Connection) -> Result<()> {
     if !c.query_row(
         "SELECT admission_open FROM service_state WHERE singleton=1",
@@ -308,7 +319,7 @@ pub(crate) fn revoke(c: &Connection, id: &str) -> Result<()> {
     c.execute("UPDATE credentials SET revoked=1 WHERE account_id=?1", [id])?;
     c.execute("UPDATE capabilities SET state='revoked' WHERE state IN ('available','provisioning') AND (issuer=?1 OR target=?1)",[id])?;
     oauth::revoke_account(c, id)?;
-    Ok(())
+    passkeys::end_app_code(c, id)
 }
 pub(crate) fn replace_password(c: &Connection, id: &str, phc: &str) -> Result<()> {
     c.execute("UPDATE accounts SET password_phc=?2,password_revision=password_revision+1,generation=generation+1 WHERE id=?1",params![id,phc])?;

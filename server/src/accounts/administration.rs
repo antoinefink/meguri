@@ -102,38 +102,53 @@ impl Service {
         // Test-only response checkpoint after the writer has been released.
         #[cfg(feature = "test-hooks")]
         self.pause("admin_after_commit").await;
-        let expires_at = time::OffsetDateTime::from_unix_timestamp(expires)
-            .map_err(|_| Error::new("internal_error"))?
-            .format(&time::format_description::well_known::Rfc3339)
-            .map_err(|_| Error::new("internal_error"))?;
         Ok(CapabilityLink {
             url: format!(
                 "{}/{}#token={secret}",
                 self.config.origin(),
                 if reset { "reset" } else { "invite" }
             ),
-            expires_at,
+            expires_at: rfc3339(expires)?,
         })
     }
     pub async fn reset_claim(&self, ip: IpAddr, token: String, password: String) -> Result<()> {
+        self.reset_claim_with(ip, token, NewMethod::Password(password)).await
+    }
+    /// The new method replaces every existing one, passkeys included.
+    pub async fn reset_claim_with(&self, ip: IpAddr, token: String, method: NewMethod) -> Result<()> {
         self.attempts.capability(ip, &token)?;
         let hash = crypto::bearer(&token)?;
-        let cap = self
+        let (cap, target) = self
             .metadata
             .run(move |c| {
                 admission(c)?;
                 let cap = read_cap(c, &hash)?;
                 valid_cap(c, &cap, "reset")?;
-                Ok(cap)
+                let target = cap.target.as_deref().ok_or(Error::new("capability_invalid"))?;
+                let target = read_account(c, target)?.ok_or(Error::new("capability_invalid"))?;
+                Ok((cap, target.identity))
             })
             .await?;
-        crypto::new_password(&password).map_err(|_| Error::field("new_password"))?;
+        let (password, passkey) = match method {
+            NewMethod::Password(password) => {
+                crypto::new_password(&password).map_err(|_| Error::field("new_password"))?;
+                (password, None)
+            }
+            NewMethod::Passkey(registration) => {
+                if registration.account_id.is_some() {
+                    return Err(Error::new("invalid_request"));
+                }
+                let new = self.claimed_passkey(&registration, "reset", &hash, &target)?;
+                (crypto::random_token()?, Some(new))
+            }
+        };
         let phc = self.hashes.run(move || crypto::hash(&password)).await?;
         self.pause("reset_after_hash").await;
         let id = cap.target.ok_or(Error::new("capability_invalid"))?;
         let gate = self.barriers.get(&id)?;
         let guard = gate.enter().await;
         self.pause("reset_with_barrier").await;
+        let challenges = self.challenges.clone();
         self.metadata
             .run(move |c| {
                 let _guard = guard;
@@ -147,6 +162,10 @@ impl Service {
                 }
                 gate.retire()?;
                 replace_password(&tx, &id, &phc)?;
+                passkeys::clear(&tx, &id)?;
+                if let Some(new) = &passkey {
+                    new.adopt(&tx, &challenges, &id)?;
+                }
                 // replace_password invalidates this and all other target resets;
                 // record this particular redemption as consumed atomically.
                 tx.execute(

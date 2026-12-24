@@ -144,6 +144,11 @@ pub(super) fn delete(db: &Connection, actor: &BrowserAuthority, id: &str, now: i
     }
     revoke(db, id)?;
     db.execute("DELETE FROM web_capabilities WHERE target=?1", [id])?;
+    passkeys::clear(db, id)?;
+    db.execute(
+        "DELETE FROM web_session_proofs WHERE session IN (SELECT digest FROM web_sessions WHERE account=?1)",
+        [id],
+    )?;
     db.execute("DELETE FROM web_sessions WHERE account=?1", [id])?;
     db.execute("DELETE FROM media_names WHERE account=?1", [id])?;
     db.execute("DELETE FROM media_blobs WHERE account=?1", [id])?;

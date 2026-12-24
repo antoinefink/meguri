@@ -108,6 +108,7 @@ async function synthetic(page: Page, origin: string, signedIn = true) {
       if (boundAccount !== state.account.id) return error(403, "capability_invalid");
       return data({ redirect_to: `https://${callbackHost}/complete?${body.decision === "deny" ? "error=access_denied" : "code=synthetic-code"}&state=synthetic-state` });
     }
+    if (path === "/api/me/security") return data({ account_id: state.account.id, password: true, passkeys: [], verified_until: null });
     if (path === "/api/me/mcp-grants") {
       state.lists++;
       const result = { account_id: state.listAccount ?? state.account.id, grants: [...state.grants] };

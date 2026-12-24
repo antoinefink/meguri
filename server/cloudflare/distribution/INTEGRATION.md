@@ -87,7 +87,7 @@ Assembly records package bytes in provenance and checksums. Verification uses a
 standalone scratch copy without checkout, credentials, host ports or outbound
 network. Check Wrangler dry-run and local HTTPS behavior with fresh storage.
 Require health JSON, `/api/status` with
-`{"data":{"setup_required":true,"deployment":"cloudflare"}}`, exact browser
+`{"data":{"setup_required":true,"deployment":"cloudflare","passkeys":false}}`, exact browser
 asset bytes, security headers and missing-route refusal. Unit fixtures cannot
 replace this integration check. Inspect `verification/smoke.json` and logs.
 Only the run's `product/` is a public package candidate. A failed run is not a

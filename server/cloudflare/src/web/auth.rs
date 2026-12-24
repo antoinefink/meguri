@@ -9,7 +9,7 @@ pub(crate) struct BrowserAuthority {
     pub id: String,
     pub generation: i64,
     pub epoch: i64,
-    digest: [u8; 32],
+    pub(super) digest: [u8; 32],
 }
 
 fn checked_time(db: &Connection, now: i64) -> Result<i64> {
@@ -106,8 +106,19 @@ pub(crate) fn authorize(
     Ok(a)
 }
 
-pub(super) fn session(db: &Connection, id: &str, generation: i64, now: i64) -> Result<Response> {
+/// Signing in is itself a recent verification, by password or this passkey.
+pub(super) fn session(
+    db: &Connection,
+    id: &str,
+    generation: i64,
+    passkey: Option<&str>,
+    now: i64,
+) -> Result<Response> {
     db.execute("DELETE FROM web_sessions WHERE expires<=?1 OR (account=?2 AND (generation<>?3 OR revoked=1))", params![now,id,generation])?;
+    db.execute(
+        "DELETE FROM web_session_proofs WHERE session NOT IN (SELECT digest FROM web_sessions)",
+        [],
+    )?;
     let count: i64 = db.query_row(
         "SELECT count(*) FROM web_sessions WHERE account=?1 AND generation=?2 AND revoked=0",
         params![id, generation],
@@ -123,6 +134,7 @@ pub(super) fn session(db: &Connection, id: &str, generation: i64, now: i64) -> R
         "INSERT INTO web_sessions VALUES(?1,?2,?3,?4,?5,0)",
         params![digest.as_slice(), id, generation, expires, now],
     )?;
+    passkeys::prove(db, &digest, passkey, now)?;
     let mut response = Response::data(identity(db, id)?, false)?;
     response.cookie(&token, YEAR / 1000);
     Ok(response)
@@ -176,10 +188,18 @@ pub(crate) fn revoke(db: &Connection, id: &str) -> Result<()> {
         [id],
     )?;
     crate::oauth::revoke_account(db, id)?;
-    Ok(())
+    passkeys::end_app_code(db, id)
 }
 
 pub(super) fn replace_password(db: &Connection, id: &str, password: &str) -> Result<()> {
+    db.execute(
+        "UPDATE accounts SET password=?1 WHERE id=?2",
+        params![password, id],
+    )?;
+    revoke_everything(db, id)
+}
+/// Starts a new credential generation, so that work in flight ends as well.
+pub(super) fn revoke_everything(db: &Connection, id: &str) -> Result<()> {
     let generation: i64 =
         db.query_row("SELECT generation FROM accounts WHERE id=?1", [id], |r| {
             r.get(0)
@@ -188,8 +208,8 @@ pub(super) fn replace_password(db: &Connection, id: &str, password: &str) -> Res
         .checked_add(1)
         .ok_or(Error::new("storage_unavailable"))?;
     db.execute(
-        "UPDATE accounts SET password=?1,generation=?2 WHERE id=?3",
-        params![password, next, id],
+        "UPDATE accounts SET generation=?1 WHERE id=?2",
+        params![next, id],
     )?;
     revoke(db, id)
 }
@@ -270,6 +290,17 @@ pub(crate) fn attempts_for(db: &Connection, peer: &str, key: Option<&str>, now: 
 pub(crate) fn attempts(db: &Connection, key: &str, now: i64) -> Result<()> {
     attempts_for(db, "unknown", Some(key), now)
 }
+/// Routes whose attempts a live session spends from its own account's budget.
+pub(crate) fn spends_account(path: &str) -> bool {
+    matches!(
+        path,
+        "/api/password"
+            | "/api/me/verify"
+            | "/api/me/verify/passkey"
+            | "/api/me/password/set"
+            | "/api/me/password/remove"
+    )
+}
 pub(super) fn attempt_key(
     db: &Connection,
     req: &Request,
@@ -277,20 +308,27 @@ pub(super) fn attempt_key(
     now: i64,
 ) -> Result<Option<String>> {
     if req.method != "POST"
-        || !matches!(
-            req.path.as_str(),
-            "/api/setup"
-                | "/api/invitations/claim"
-                | "/api/login"
-                | "/api/password"
-                | "/api/resets/claim"
-        )
+        || !(spends_account(&req.path)
+            || matches!(
+                req.path.as_str(),
+                "/api/setup"
+                    | "/api/invitations/claim"
+                    | "/api/login"
+                    | "/api/resets/claim"
+                    | "/api/passkeys/claim/options"
+                    | "/api/passkeys/login"
+            ))
+        || req.path.contains("/passkey") && !passkeys::available(req)
     {
         return Ok(None);
     }
+    if req.path == "/api/passkeys/login" {
+        // The credential names no account until its signature is checked.
+        return Ok(Some(String::new()));
+    }
     let value = serde_json::from_slice::<Value>(body).ok();
     let value = value.as_ref();
-    if req.path == "/api/password" {
+    if spends_account(&req.path) {
         // Only a live session can select the independent signed-in budget.
         return Ok(Some(match authenticate(db, req, now) {
             Ok(a) => identity_key("account", &a.id),

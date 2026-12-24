@@ -63,7 +63,7 @@ Before claim, `GET /api/status` returns the following response. After claim,
 claim proofs. Changing it afterward never reopens setup.
 
 ```json
-{"data":{"setup_required":true,"deployment":"cloudflare"}}
+{"data":{"setup_required":true,"deployment":"cloudflare","passkeys":true}}
 ```
 
 `GET /health` alone does not establish successful setup or recovery. HTTPS is

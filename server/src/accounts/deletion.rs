@@ -53,6 +53,8 @@ impl Service {
                     crate::storage::backups::clear(&tx,&id)?;
                     tx.execute("DELETE FROM media_names WHERE account_id=?1", [&id])?;
                     tx.execute("DELETE FROM media_blobs WHERE account_id=?1", [&id])?;
+                    passkeys::clear(&tx, &id)?;
+                    passkeys::end_app_code(&tx, &id)?;
                     tx.execute("DELETE FROM credentials WHERE account_id=?1", [&id])?;
                     tx.execute("DELETE FROM provisioning_reservations WHERE account_id=?1", [&id])?;
                     tx.execute("DELETE FROM capabilities WHERE kind='invite' AND reserved_id=?1", [&id])?;

@@ -7,6 +7,10 @@ export type BackupHistory = { account_id: string; backups: CollectionBackup[] };
 export type BackupRestore = { account_id: string };
 export type Account = Identity & { enabled: boolean; provisioning_state: "provisioning" | "ready"; storage?: AccountStorage | null };
 export type GeneratedLink = { url: string; expires_at: string };
+export type Passkey = { id: string; name: string; created_at: string; last_used_at: string | null; synced: boolean; usable: boolean };
+export type Security = { account_id: string; password: boolean; passkeys: Passkey[]; verified_until: string | null };
+export type Verification = { verified_until: string };
+export type AppCode = { code: string; expires_at: string };
 export type MCPAccess = "read" | "read_write" | "manage";
 export type MCPGrant = { id: string; client_name: string; access: MCPAccess; created_at: string; permission_version?: number; allow_media?: boolean };
 export type MCPGrants = { account_id: string; grants: MCPGrant[] };
@@ -22,7 +26,7 @@ export const legacyMCPDescriptions: Record<MCPAccess, string> = {
   read_write: "Read and download your collection database, add and edit notes, and attach images, audio and PDFs. Bulk changes, deletion and collection management are not included.",
   manage: "Read and download your collection database, add and edit notes, attach images, audio and PDFs, make bulk changes, delete notes, and change decks, templates and scheduling.",
 };
-export type ErrorField = "username" | "password" | "token" | "current_password" | "new_password" | "confirmation";
+export type ErrorField = "username" | "password" | "token" | "current_password" | "new_password" | "confirmation" | "name";
 export class ApiError extends Error {
   constructor(public code: string, public status = 0, public field: ErrorField | undefined = undefined) { super("Account request failed"); }
 }
@@ -41,7 +45,19 @@ export function parseBackupHistory(value: unknown, expectedAccount: string): Col
   })) throw new ApiError("invalid_response");
   return value;
 }
-const fields: readonly string[] = ["username", "password", "token", "current_password", "new_password"];
+const time = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value));
+export function isPasskey(value: unknown): value is Passkey {
+  return record(value) && typeof value.id === "string" && value.id.length > 0 && typeof value.name === "string" && time(value.created_at)
+    && (value.last_used_at === null || time(value.last_used_at)) && typeof value.synced === "boolean" && typeof value.usable === "boolean";
+}
+export function parseSecurity(value: unknown): Security {
+  if (!record(value) || typeof value.account_id !== "string" || !value.account_id || typeof value.password !== "boolean"
+    || !Array.isArray(value.passkeys) || !value.passkeys.every(isPasskey)
+    || new Set(value.passkeys.map(passkey => passkey.id)).size !== value.passkeys.length
+    || (value.verified_until !== null && !time(value.verified_until))) throw new ApiError("invalid_response");
+  return value as Security;
+}
+const fields: readonly string[] = ["username", "password", "token", "current_password", "new_password", "name"];
 export async function api<T>(path: string, body?: object, signal?: AbortSignal, expectedAccount?: string): Promise<T> {
   let response: Response;
   try {
@@ -74,7 +90,14 @@ export function errorMessage(error: ApiError, claim = false): string {
     origin_rejected: "This server rejected the page origin. Open its configured HTTPS address and try again.",
     capability_invalid: "This link or setup token is unavailable. It may have expired or already been used. Try signing in, or ask the operator for a new link.",
     username_unavailable: "That username is unavailable. Choose another username and submit again.",
-    claim_in_progress: "This claim is reserved with earlier credentials. Submit the original username and password, or ask the operator for help.",
+    claim_in_progress: "This claim is reserved with earlier credentials. Submit the original username with the same password or passkey, or ask the operator for help.",
+    verification_required: "Confirm it’s you, then try again.",
+    proof_rejected: "That could not be confirmed. Try again.",
+    passkey_invalid: "The passkey could not be saved. Create it again.",
+    passkey_exists: "This passkey is already in use on this server. Create a different one.",
+    passkey_limit: "This account already has 20 passkeys. Remove one before adding another.",
+    last_sign_in_method: "This is your only way to sign in. Add another one first.",
+    password_exists: "This account already has a password. Reload the page to change it.",
     sole_administrator: "The sole enabled, ready administrator cannot be disabled or reset this way. Use password settings or local operator recovery.",
     stale_authority: "Your permission changed while this request was running. Sign in again before continuing.",
     validation_failed: "Check the marked field and submit again.",

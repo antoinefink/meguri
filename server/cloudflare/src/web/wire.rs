@@ -67,18 +67,34 @@ impl Response {
     }
     /// Browser errors deliberately do not use U1's native status mapping.
     pub(crate) fn error(error: Error) -> Self {
+        if let Error {
+            code: "validation_failed",
+            field: Some(field),
+            ..
+        } = error
+        {
+            return Self::field(field);
+        }
         let status = match error.code {
             "authentication_failed" => 401,
-            "permission_denied" | "origin_rejected" | "capability_invalid" => 403,
+            "permission_denied"
+            | "origin_rejected"
+            | "capability_invalid"
+            | "verification_required"
+            | "proof_rejected" => 403,
             "username_unavailable"
             | "claim_in_progress"
             | "sole_administrator"
+            | "passkey_exists"
+            | "passkey_limit"
+            | "last_sign_in_method"
+            | "password_exists"
             | "stale_authority"
             | "browse_conflict"
             | "conflict"
             | "attachment_conflict"
             | "busy" => 409,
-            "validation_failed" => 422,
+            "validation_failed" | "passkey_invalid" => 422,
             "unsupported_content_type" => 415,
             "request_too_large" => 413,
             "rate_limited" => 429,

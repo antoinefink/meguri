@@ -3,6 +3,7 @@ pub(crate) mod owned;
 pub(crate) mod deletion;
 pub(crate) mod reset;
 pub(crate) mod backups;
+pub(crate) mod passkeys;
 pub(crate) mod feedback;
 mod root;
 mod semantic;
@@ -180,7 +181,7 @@ impl DataRoot {
             let c = inspect(self.database())?;
             c.pragma_query_value(None, "user_version", |r| r.get(0))?
         };
-        if version == 8 {
+        if version == 9 {
             // Recovery may have changed state since Metadata::open. Validate it
             // completely before even the idempotent OAuth extension DDL.
             self.upgrade_oauth()?;
@@ -192,7 +193,8 @@ impl DataRoot {
         self.upgrade_resets()?;
         self.upgrade_backups()?;
         self.upgrade_media_retention()?;
-        self.upgrade_backup_storage()
+        self.upgrade_backup_storage()?;
+        self.upgrade_passkeys()
     }
 }
 

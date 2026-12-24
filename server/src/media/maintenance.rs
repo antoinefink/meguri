@@ -170,7 +170,7 @@ impl DataRoot {
         self.check_initialized()?;
         let mut c=storage::open(self.database(),false)?;
         let version:i64=c.pragma_query_value(None,"user_version",|r|r.get(0))?;
-        if matches!(version,7|8) {return Ok(());}
+        if matches!(version,7|8|9) {return Ok(());}
         if version!=6 {return Err(integrity());}
         let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute_batch("ALTER TABLE media_blobs ADD COLUMN retired_at INTEGER CHECK(retired_at IS NULL OR (typeof(retired_at)='integer' AND retired_at>=0));

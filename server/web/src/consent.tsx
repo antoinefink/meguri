@@ -4,14 +4,15 @@ import type { ReactNode } from "react";
 import { accessLabel, api, ApiError, asError, errorMessage, legacyMCPDescriptions, mcpDescriptions } from "./api";
 import type { MCPAccess, MCPAuthorization, Me } from "./api";
 import { CredentialsForm } from "./forms";
+import type { PasskeySupport } from "./passkeys";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Field, FieldDescription, FieldGroup, FieldLabel, Outcome } from "./ui";
 import type { OutcomeValue } from "./ui";
 
 const restartMessage = "Return to your client and start connecting again. This request is unavailable: it may have expired, already been used, or lost its original session. Reloading this page cannot restore it.";
 
-export function Consent({ request, clearRequest, me, onLogin, onSessionLoss, link }: {
+export function Consent({ request, clearRequest, me, onLogin, onSessionLoss, support, link }: {
   request: string; clearRequest: () => void; me: Me | null; onLogin: (me: Me) => void;
-  onSessionLoss: () => void; link: (path: string, label: string) => ReactNode;
+  onSessionLoss: () => void; support: PasskeySupport; link: (path: string, label: string) => ReactNode;
 }) {
   const prefix = useId();
   const [previewName, setPreviewName] = useState<string | null>(null);
@@ -83,7 +84,7 @@ export function Consent({ request, clearRequest, me, onLogin, onSessionLoss, lin
       setOutcome({ error: true, text: `${errorMessage(error)} The decision could not be confirmed. Check your client before starting a new connection request.` });
     } finally { submitting.current = false; if (alive.current) setPending(false); }
   }
-  if (!me && phase !== "unavailable" && phase !== "redirecting") return <CredentialsForm mode="login" token="" clearToken={() => {}} onLogin={onLogin} onSuccess={() => {}} onSessionLoss={() => unavailable(true)} link={link}
+  if (!me && phase !== "unavailable" && phase !== "redirecting") return <CredentialsForm mode="login" token="" clearToken={() => {}} onLogin={onLogin} onSuccess={() => {}} support={support} link={link}
     compactLoginCopy={{ description: previewName ? <>Continue connecting <strong>{previewName}</strong> to Meguri.</> : "Sign in to continue connecting your client." }} />;
   return <Card className="auth-card consent-card"><CardHeader><CardTitle ref={heading} tabIndex={-1}>Connect a client</CardTitle>
       {authorization && phase === "ready" && <CardDescription><strong>{authorization.client_name}</strong> wants access to your collection.</CardDescription>}

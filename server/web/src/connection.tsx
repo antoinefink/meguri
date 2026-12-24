@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { accessLabel, api, ApiError, asError, errorMessage, legacyMCPDescriptions, mcpDescriptions } from "./api";
-import type { MCPGrant, MCPGrants, MCPRevocation, Me } from "./api";
+import { accessLabel, api, ApiError, asError, errorMessage, legacyMCPDescriptions, mcpDescriptions, parseSecurity } from "./api";
+import type { AppCode, MCPGrant, MCPGrants, MCPRevocation, Me, Security } from "./api";
+import { ConfirmIdentity, useAccountAction } from "./passkey-ui";
+import type { PasskeySupport } from "./passkeys";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, CopyValue, Outcome } from "./ui";
 import type { OutcomeValue } from "./ui";
 
@@ -34,8 +36,59 @@ function GrantRow({ grant, pending, revoke }: { grant: MCPGrant; pending: boolea
   </li>;
 }
 
+const codeLifetime = 10 * 60_000;
+const codeExpired: OutcomeValue = { text: "The code has expired. Create a new one if you still need it." };
+// W13.6: a one-time code stands in for the password in clients that only know passwords.
+function ConnectionDetails({ me, support, sessionLoss }: { me: Me; support: PasskeySupport; sessionLoss: () => void }) {
+  const [methods, setMethods] = useState<Security | null>(null), [code, setCode] = useState<(AppCode & { at: number }) | null>(null);
+  const { attempt, pending, asking, stopAsking, outcome, setOutcome, alive, acting } = useAccountAction(methods?.verified_until ?? null, sessionLoss);
+  const area = useRef<HTMLDivElement>(null), focusTrigger = useRef(false);
+  const load = (signal?: AbortSignal) => attempt({ name: "load", run: async () => {
+    const result = parseSecurity(await api<unknown>("/api/me/security", undefined, signal, me.id));
+    if (result.account_id !== me.id) throw new ApiError("stale_authority");
+    if (alive.current) setMethods(result);
+  } });
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, []);
+  useEffect(() => {
+    if (!code) return;
+    // Counted here from the request, because this device's clock may be wrong.
+    const { at } = code, expire = () => { setCode(null); setOutcome(codeExpired); }, timer = setTimeout(expire, at + codeLifetime - Date.now());
+    // Timers pause while the computer sleeps, so check the age again when the person comes back.
+    const back = () => { if (document.visibilityState === "visible" && Date.now() - at >= codeLifetime) expire(); };
+    addEventListener("focus", back); document.addEventListener("visibilitychange", back);
+    return () => { clearTimeout(timer); removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
+  }, [code]);
+  useLayoutEffect(() => { if (code) area.current?.querySelector<HTMLInputElement>("input")?.focus(); }, [code]);
+  useLayoutEffect(() => { if (focusTrigger.current && !asking) { focusTrigger.current = false; acting.current?.focus(); } });
+  const create = () => attempt({ name: "code", proof: true, run: async () => {
+    setCode(null);
+    const at = Date.now(), result = await api<AppCode>("/api/me/app-code", {}, undefined, me.id);
+    if (!alive.current) return;
+    if (typeof result?.code !== "string" || !result.code || !Number.isFinite(Date.parse(result.expires_at))) throw new ApiError("invalid_response");
+    if (Date.now() - at >= codeLifetime) { setOutcome(codeExpired); return; }
+    setCode({ ...result, at });
+  } });
+  return <Card><CardHeader><CardTitle level={2}>Connection details</CardTitle><CardDescription>{methods?.password === false ? "Sign in to a compatible client with your username and a one-time sign-in code." : "Sign in to a compatible client with your username and account password."}</CardDescription></CardHeader>
+    <CardContent className="stack"><CopyValue label="Server URL" value={me.server_url} /><CopyValue label="Username" value={me.username} />
+      <Outcome value={outcome} />
+      {!methods && outcome && <div><Button variant="outline" onClick={() => void load()}>Try again</Button></div>}
+      {methods && <div ref={area} className="card-section">
+        {code && <CopyValue label="Sign-in code" value={code.code}><p className="muted">Works once, until <time dateTime={code.expires_at}>{new Date(code.expires_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</time>. Type it into the password field of the app.</p></CopyValue>}
+        {!code && <div className="grant-info"><h3>Sign-in code</h3><p id="sign-in-code">{methods.password ? "To avoid typing your password in an app, use a one-time code instead." : "Your account has no password. Create a code and type it into the password field of the app."}</p></div>}
+        {asking ? <ConfirmIdentity reason="Meguri asks for this before creating a sign-in code." me={me} password={methods.password} passkeys={methods.passkeys.some(item => item.usable)} support={support} sessionLoss={sessionLoss}
+          onProved={until => { setMethods(value => value && { ...value, verified_until: until }); void attempt(asking, true); }} onCancel={() => { focusTrigger.current = true; stopAsking(); }} />
+          : <Button ref={acting} variant="outline" aria-disabled={pending !== null} onClick={() => void create()}>{pending ? "Creating code…" : code ? "Create a new code" : "Create sign-in code"}</Button>}
+      </div>}
+    </CardContent>
+  </Card>;
+}
+
 // App keys this screen by account ID and visit, so identity changes discard its state.
-export function Connection({ me, sessionLoss, refreshIdentity }: { me: Me; sessionLoss: () => void; refreshIdentity: () => void }) {
+export function Connection({ me, support, sessionLoss, refreshIdentity }: { me: Me; support: PasskeySupport; sessionLoss: () => void; refreshIdentity: () => void }) {
   const [grants, setGrants] = useState<MCPGrant[] | null>(null), [loading, setLoading] = useState(true), [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<OutcomeValue | null>(null);
   const section = useRef<HTMLElement>(null), busy = useRef(false), alive = useRef(true), focusIndex = useRef<number | null>(null);
@@ -94,7 +147,7 @@ export function Connection({ me, sessionLoss, refreshIdentity }: { me: Me; sessi
     } finally { busy.current = false; if (alive.current) setPending(false); }
   }
   return <div className="stack"><header className="page-heading"><p className="eyebrow">Your account</p><h1>Connect your devices</h1><p>Use the same account in your browser and native clients.</p></header>
-    <Card><CardHeader><CardTitle level={2}>Connection details</CardTitle><CardDescription>Sign in to a compatible client with your username and account password.</CardDescription></CardHeader><CardContent className="stack"><CopyValue label="Server URL" value={me.server_url} /><CopyValue label="Username" value={me.username} /></CardContent></Card>
+    <ConnectionDetails me={me} support={support} sessionLoss={sessionLoss} />
     <Card ref={section} tabIndex={-1} aria-labelledby="mcp-connections"><CardHeader><CardTitle level={2} id="mcp-connections">MCP connections</CardTitle><CardDescription>See what each client can access in your synced collection, or revoke its access.</CardDescription></CardHeader>
       <CardContent className="stack"><CopyValue label="MCP URL" value={new URL("/mcp", me.server_url).href} />
         <Outcome value={outcome} />

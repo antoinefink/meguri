@@ -67,7 +67,7 @@ export async function testWeb(fetchOrigin, secret) {
   }
 
   assert.match(secret, /^[A-Za-z0-9_-]{43}$/);
-  assert.deepEqual((await ok("/api/status")).data, { setup_required: true, deployment: "cloudflare" });
+  assert.deepEqual((await ok("/api/status")).data, { setup_required: true, deployment: "cloudflare", passkeys: true });
   const claim = { token: secret, username: "  OWNER  ", password };
   for (const origin of [null, "null", "https://evil.test", `${site}, ${site}`]) {
     await fail("/api/setup", { method: "POST", body: claim, origin,
@@ -78,7 +78,7 @@ export async function testWeb(fetchOrigin, secret) {
   assert.equal(owner.username, "owner");
   assert.equal(owner.role, "admin");
   assert.match(owner.id, /^[A-Za-z0-9_-]{43}$/);
-  assert.deepEqual((await ok("/api/status")).data, { setup_required: false, deployment: "cloudflare" });
+  assert.deepEqual((await ok("/api/status")).data, { setup_required: false, deployment: "cloudflare", passkeys: true });
   await fail("/api/me", {}, 401, "authentication_failed");
   await fail("/api/setup", { method: "POST", body: claim }, 403, "capability_invalid");
   await fail("/api/v1/login", { method: "POST", body: { username: "owner", password } }, 404, "route_not_found");

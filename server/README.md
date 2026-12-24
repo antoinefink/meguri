@@ -123,8 +123,30 @@ MEGURI_SYNC_RECOVERY_FILE=/absolute/private/password.txt \
 tools/mg sync-server-local start
 ```
 
+Recovery replaces every way to sign in: it removes the administrator's passkeys
+and leaves only the new password. Add passkeys again under Security.
+
 Remove the private password file after recovery. Keep failed MG evidence. This
 workflow does not publish, deploy, upgrade, back up or restore a service.
+
+### Passkeys
+
+An account can sign in to the browser pages with a password, one or more
+passkeys, or both. Setup, invitation and reset links offer the choice, and the
+Security page adds, renames and removes passkeys and sets, changes or removes the
+password. An account always keeps at least one way to sign in. The rules are in
+`specs/servers/meguri-sync-web.md` W13.
+
+- Passkeys belong to the host name of the configured public origin. Changing that
+  host makes every existing passkey unusable: set a password first, or send
+  members a reset link afterwards. Changing only the port keeps them.
+- An origin that is an IP address offers passwords only, because browsers accept
+  passkeys only for names. `https://localhost` works.
+- Apps ask for a username and a password. An account without a password makes a
+  one-time sign-in code on the Connection page and types it into the password
+  field.
+- The first start upgrades the metadata database to version 9. An older server
+  refuses to open it afterwards, so back up the volume before upgrading.
 
 ### Collection MCP: shipped tools and recovery
 
@@ -339,7 +361,7 @@ Each named write above returns a preview. Inspect it, then call `apply_changes` 
 
 Filtered create requires name/search; limit defaults to 100 (maximum 5,000 for create/rebuild), order to random (1), reschedule to true. Orders 0–10 follow filtered-study F2. Rebuild releases current members first, excludes suspended/buried cards and cards in other filtered decks, and preserves home schedules and memory. A create or definition edit with no eligible cards refuses with `no_matching_cards` and rolls back unless `allow_empty:true`; a standalone rebuild can empty. Empty retains the definition and the day-zero preview restoration rule. Existing two-term definitions rebuild as stored; editing search/limit/order on them is refused. Structural actions, graded study and management extensions remain subject to their existing native gates; these additions are not advertised on Worker.
 
-Offline native recovery uses the shipped `meguri-sync-server` executable directly; there is no MCP restore or MG local-wrapper safety command. Stop the service and all other volume users first. Run as the existing owner with exclusive root ownership; keep the root and stable lock inode in place. Authenticate with an enabled, ready administrator's opaque account ID and current password; the target account ID is also opaque.
+Offline native recovery uses the shipped `meguri-sync-server` executable directly; there is no MCP restore or MG local-wrapper safety command. Stop the service and all other volume users first. Run as the existing owner with exclusive root ownership; keep the root and stable lock inode in place. Authenticate with an enabled, ready administrator's opaque account ID and current password; the target account ID is also opaque. An administrator who signs in only with a passkey must first set a password under Security, or use `recover-admin`.
 Prepare an owned private mode-0600 file locally containing that administrator password, never a command-line value. Stdin accepts protected pipes or a terminal with echo explicitly disabled; regular files must belong to the effective UID and have no group/other permissions. Input must be UTF-8; one final LF/CRLF is stripped, other password bytes are preserved. No password is printed. Set the nonsecret placeholders below from the existing instance:
 
 ```sh
