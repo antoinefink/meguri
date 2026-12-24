@@ -263,8 +263,8 @@
         "sha256": "ace32a53e4012850205de29ce24ddfe23fdf64c2ef77a5d13797071e0c833e33"
       },
       "src/study-review.tsx": {
-        "bytes": 61567,
-        "sha256": "ea789235ffe01e95c70b4ea3cf19d8d07c558305629583e8ed0ee1701351d25c"
+        "bytes": 61660,
+        "sha256": "22457124fe607dff7fc05ceabe43ab4aed10026005f0d6cd1a021d808ee50940"
       },
       "src/study-settings.tsx": {
         "bytes": 5903,
@@ -359,8 +359,8 @@
         "sha256": "4114ccb5f4fa722e1a145ffc1e8de6a0f131892c6f55878e9a8f34a697ec9526"
       },
       "tests/browser/study.spec.ts": {
-        "bytes": 54586,
-        "sha256": "d6fd8ab95dc206cf1335ffa1d7c958ba03326e1e9eb60ec98d7bafdfb6224d4b"
+        "bytes": 54715,
+        "sha256": "5ffd04abc74ee65c1b87a7d5fbb30548c5552d6eb1be34bd5cbe4a89958e041b"
       },
       "tests/card-libraries.test.ts": {
         "bytes": 4029,
@@ -426,8 +426,8 @@
         "sha256": "b77e146b870049a542f1abb6bef8aaf0ea2cb7a6dc3590f370d2171fb31b5b5f"
       },
       "docker/sync-web.Dockerfile.dockerignore": {
-        "bytes": 297,
-        "sha256": "d0f1710720bc5b9d16c22f715f1094909a5978401fd22c65ecefcb07e66c60c6"
+        "bytes": 383,
+        "sha256": "dc727770856d69653278a861007ce1c67a3decc52d08fc52d6c5594a7aa1150c"
       },
       "server/Dockerfile": {
         "bytes": 7434,

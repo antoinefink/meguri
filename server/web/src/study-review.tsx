@@ -131,7 +131,9 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     setRefreshing(true); current.current.refreshing = true;
     const job = (async () => {
       try {
-        if (settingsRetry.current) { await settingsRetry.current(); if (settingsRetry.current) return; }
+        const getSettingsRetry = () => settingsRetry.current;
+        const retrySettings = getSettingsRetry();
+        if (retrySettings) { await retrySettings(); if (getSettingsRetry()) return; }
         const state = current.current;
         const next = await studyApi("refresh", { session_id: state.sessionId, minutes_west: minutesWest(), shown_card_id: state.card?.card_id ?? null }, me.id, lifetime.current.signal);
         if (!alive.current || lifetime.current.signal.aborted) return;

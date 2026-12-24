@@ -1737,7 +1737,7 @@ PUBLIC_ARTIFACTS = {
     "server/web/src/study-activity.tsx":
         "5a082bd699acb5ff0c2b09b6fd9110e07e115220ba298949fae2005bd604041e",
     "server/web/src/study-review.tsx":
-        "ea789235ffe01e95c70b4ea3cf19d8d07c558305629583e8ed0ee1701351d25c",
+        "22457124fe607dff7fc05ceabe43ab4aed10026005f0d6cd1a021d808ee50940",
     "server/web/src/study-settings.tsx":
         "3649292b6e7caecc46a10a284d32f54f8a4d66ff38374217f97f57f40882604a",
     "server/web/src/study.css":
@@ -1745,7 +1745,7 @@ PUBLIC_ARTIFACTS = {
     "server/web/src/style.css":
         "be8466dfc91002d24601edf86b833f3dda20316a1244d5502711030064a194d1",
     "server/web/tests/browser/study.spec.ts":
-        "d6fd8ab95dc206cf1335ffa1d7c958ba03326e1e9eb60ec98d7bafdfb6224d4b",
+        "5ffd04abc74ee65c1b87a7d5fbb30548c5552d6eb1be34bd5cbe4a89958e041b",
     "server/src/accounts/study.rs":
         "2fd5fee1d538bcb471aa9fb141055bc4b260c3f7cd0e0f723b4e6f6a91582e14",
     "server/src/collection/mcp/study.rs":

@@ -29,7 +29,7 @@ async function holdAnswerShown(page: Page) {
     // This test holds a valid acknowledgement; keep the presentation watchdog
     // from replacing the iframe while grading gates are inspected.
     const timer = window.setTimeout.bind(window);
-    window.setTimeout = ((handler, delay, ...args) => timer(handler, delay === 250 && window.__holdAnswerShown ? 30000 : delay, ...args)) as typeof window.setTimeout;
+    window.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => timer(handler, delay === 250 && window.__holdAnswerShown ? 30000 : delay, ...args)) as typeof window.setTimeout;
     const Channel = window.MessageChannel;
     window.MessageChannel = class extends Channel {
       constructor() {
@@ -394,7 +394,7 @@ for (const width of [1280, 390, 320]) {
 test("one pending grade, lost response retry and guarded Back keep the original offer", async ({ page, baseURL }, info) => {
   const state = await fixture(page, baseURL!), held = gate(); state.answerGate = held.promise; await start(page); await reveal(page);
   await page.getByRole("button", { name: "Good, 15d", exact: true }).click(); await expect(question(page, "2")).toBeVisible(); await reveal(page); await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeDisabled();
-  await page.goBack(); await expect(page.getByRole("dialog", { name: "Leave without confirming your answer?" })).toBeVisible(); await page.getByRole("button", { name: "Stay here" }).click();
+  const sessionURL = page.url(); await page.evaluate(() => history.back()); await expect(page.getByRole("dialog", { name: "Leave without confirming your answer?" })).toBeVisible(); await expect(page).toHaveURL(sessionURL); await page.getByRole("button", { name: "Stay here" }).click();
   state.responseLost = true; held.release(); await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeVisible(); await capture(page, info, "pending-answer");
   await page.getByRole("button", { name: "Try again", exact: true }).click(); await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeEnabled(); expect(state.answers).toHaveLength(2); expect(state.answers[0]).toEqual(state.answers[1]); expect(state.studied.answers).toBe(1);
 });
