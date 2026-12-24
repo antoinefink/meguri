@@ -37,7 +37,8 @@ export function StudyFrame(props: StudyFrameProps) {
     let appearance = "", rendering = false, notifyShown = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const cache = new Map<string, Blob>();
-    const bytes = new TextEncoder().encode(props.card.question_html + props.card.answer_html + props.card.css + (props.card.review_extra ?? "")).length;
+    const bytes = new TextEncoder().encode(props.card.question_html + props.card.answer_html + props.card.css
+      + (props.card.review_extra ?? "") + (props.card.typed_correct ?? "") + (props.card.typed_font ?? "")).length;
     let fallback = bytes > 1024 * 1024;
     setPlain(fallback); setUnreadable(false); setRemote(false);
     if (fallback) latest.current.onFailure();

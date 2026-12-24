@@ -57,6 +57,26 @@ pub(super) fn validate_homes(rows: &impl ReadRows, decks: &[DeckId]) -> Result<(
     validate_easy_days(rows)
 }
 
+// Match the outer retained-queue ceiling. Refuse before constructing a large
+// cache or copying a growing bucket; Retained also charges the queue and scope.
+pub(super) const BALANCER_LIMIT: usize = 8 * 1024 * 1024;
+
+/// Upper bound for a shared DayBucket's heap. Vec push doubles capacity (with
+/// a four-entry minimum), including after a clone with capacity equal to len.
+/// The note BTree has at least five keys per non-root node. 64 bytes per entry
+/// plus a root allocation covers distinct notes, edges and allocator overhead.
+pub(super) fn bucket_bytes(entries: usize) -> usize {
+    if entries == 0 {
+        return 0;
+    }
+    entries
+        .saturating_mul(2)
+        .max(4)
+        .saturating_mul(std::mem::size_of::<Entry>())
+        .saturating_add(entries.saturating_mul(64))
+        .saturating_add(512)
+}
+
 pub(super) fn balancing(
     rows: &impl ReadRows,
     now: i64,
@@ -101,15 +121,30 @@ pub(super) fn balancing(
             })
         })
         .collect::<Vec<_>>();
-    // Bound the retained cache conservatively: 99 buckets and Easy Days per
-    // preset, plus vector capacity and BTree note-index allocation per entry.
-    let bytes = (presets.len()
-        + homes
-            .values()
-            .collect::<std::collections::BTreeSet<_>>()
-            .len())
-    .saturating_mul(16 * 1024)
-    .saturating_add(counted.len().saturating_mul(512));
+    // Easy Days has one 99-element array per stored preset. Only presets with
+    // counted rows allocate the 99 Arc<DayBucket>s and the day-map entry. The
+    // allowances include BTree nodes/edges and Arc headers, not unused homes.
+    let mut bytes = presets.len().saturating_mul(384);
+    let mut buckets = BTreeMap::<DeckConfigId, [usize; 99]>::new();
+    for (preset, day, _) in &counted {
+        if *day >= 99 {
+            continue;
+        }
+        let days = buckets.entry(*preset).or_insert_with(|| {
+            bytes = bytes.saturating_add(12 * 1024);
+            [0; 99]
+        });
+        let count = &mut days[*day as usize];
+        let next = count.saturating_add(1);
+        bytes = bytes.saturating_add(bucket_bytes(next).saturating_sub(bucket_bytes(*count)));
+        *count = next;
+        if bytes > BALANCER_LIMIT {
+            return Err(storage("retained balancer limit"));
+        }
+    }
+    if bytes > BALANCER_LIMIT {
+        return Err(storage("retained balancer limit"));
+    }
     Ok((
         Some(
             LoadBalancer::new(

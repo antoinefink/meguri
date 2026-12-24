@@ -643,6 +643,192 @@ fn offered(head: &Value) -> Value {
 }
 
 #[test]
+fn small_deck_in_large_collection_keeps_balancing_and_session_after_answer() {
+    // Both a distributed cache and a large copy-on-write bucket must fit.
+    for spread in [false, true] {
+        let c = fixture();
+        setting(&c, "loadBalancerEnabled", json!(true));
+        let mut fields = DeckConfigMessage::builtin_defaults();
+        fields.learn_steps.clear();
+        let mut parameters = vec![0.5; 21];
+        parameters[2] = 2.0;
+        fields.set_fsrs_params_6(parameters);
+        preset(&c, fields);
+        deck(&c, 2, "Unrelated reviews");
+        let today = day::read(&c, NOW, 0).unwrap().today;
+        card(&c, 1000, 1000, 2, CardQueue::Review);
+        c.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1001 UNION ALL SELECT i+1 FROM n WHERE i<26000)
+             INSERT INTO cards
+             SELECT n.i,n.i,did,ord,mod,usn,type,queue,?1+CASE WHEN ?2 THEN n.i%99 ELSE 2 END,
+                    ivl,factor,reps,lapses,\"left\",odue,odid,flags,data
+             FROM n CROSS JOIN cards WHERE cards.id=1000",
+            params![today, spread],
+        )
+        .unwrap();
+        for id in [10, 11] {
+            let mut new = card(&c, id, id, 1, CardQueue::New);
+            new.due = (today + 50) as i32;
+            new.interval = 0;
+            new.reps = 0;
+            new.remaining_steps = 0;
+            effects::update(&c, &new).unwrap();
+        }
+        rendering(&c, &[10, 11]);
+        c.execute(
+            "INSERT INTO notes
+             SELECT id,'synthetic-review-'||id,1,0,0,'','Synthetic review','',0,0,''
+             FROM cards WHERE did=2",
+            [],
+        )
+        .unwrap();
+        let scope = json!({"deck_id":"1"});
+        let mut slot = None;
+        let started = run_request(
+            &c,
+            NOW,
+            &mut slot,
+            "start",
+            json!({"scope":scope,"minutes_west":0}),
+        );
+        assert_eq!(started["head"]["cards"][0]["card_id"], "10");
+        assert_eq!(started["head"]["counts"]["review"], 0);
+        assert_eq!(started["head"]["counts"]["new"], 2);
+        let state = slot.as_ref().unwrap().queue.as_ref().unwrap();
+        let build = state.projection.queues[0].build();
+        assert!(state.bytes() < 4 * 1024 * 1024);
+        let cache = state.projection.balancer.as_ref().unwrap();
+        assert_eq!(
+            (0..99)
+                .map(|d| cache.entries(DeckConfigId(1), d).len())
+                .sum::<usize>(),
+            25_003,
+            "the unrelated root still contributes to collection-wide balancing"
+        );
+        // Selecting a root must not narrow the balancer's scheduling inputs.
+        let all = projection::Projection::read(&c, NOW, 0, &json!({"all":true}), None).unwrap();
+        assert_eq!(all.balancer, state.projection.balancer);
+        let first = BorrowedRows(&c).card(CardId(10)).unwrap().unwrap();
+        let expected = states::Prediction::read(&c, &first, NOW, &all, 0).unwrap();
+        for (rating, answer) in ["again", "hard", "good", "easy"]
+            .into_iter()
+            .zip(expected.answers())
+        {
+            assert_eq!(
+                started["head"]["cards"][0]["labels"][rating],
+                answer.label.text()
+            );
+        }
+
+        // Mirror transport staging: the stored session and old offer survive a
+        // failed publication, including a copy-on-write append to a large day.
+        let mut sessions = std::collections::BTreeMap::new();
+        super::super::session::Sessions::insert(&mut sessions, "large", slot.take().unwrap());
+        let old = sessions["large"].clone();
+        let mut request = offered(&old.head);
+        request["session_id"] = json!(old.id);
+        request["answer_id"] = json!("synthetic-large-answer");
+        let tx = c.unchecked_transaction().unwrap();
+        let mut failed = Some(old.clone());
+        assert_eq!(
+            run_request(&tx, NOW, &mut failed, "answer", request.clone())["result"],
+            "accepted"
+        );
+        tx.rollback().unwrap();
+        assert_eq!(BorrowedRows(&c).card(CardId(10)).unwrap().unwrap().reps, 0);
+        assert_eq!(
+            sessions["large"].queue.as_ref().unwrap().projection.balancer,
+            old.queue.as_ref().unwrap().projection.balancer
+        );
+        drop(failed);
+
+        let tx = c.unchecked_transaction().unwrap();
+        let before_changes = tx.total_changes();
+        slot = Some(old.clone());
+        let accepted = run_request(&tx, NOW, &mut slot, "answer", request);
+        assert_eq!(accepted["result"], "accepted");
+        tx.commit().unwrap();
+        crate::accounts::study::published(&c, before_changes, &mut slot).unwrap();
+        super::super::session::Sessions::insert(&mut sessions, "large", slot.take().unwrap());
+        let session = &sessions["large"];
+        assert_eq!(session.id, old.id);
+        assert_eq!(session.totals.answers, 1);
+        assert_eq!(session.head["cards"][0]["card_id"], "11");
+        let state = session.queue.as_ref().unwrap();
+        assert_eq!(state.projection.queues[0].build(), build);
+        assert!(state.bytes() < 4 * 1024 * 1024);
+        let written = BorrowedRows(&c).card(CardId(10)).unwrap().unwrap();
+        assert_eq!(
+            written.interval, 2,
+            "the large day-2 bucket is copied on write"
+        );
+        assert_eq!(
+            started["head"]["cards"][0]["labels"]["good"],
+            meguri_sched::states::labels::format_seconds(written.interval * 86400, 0).text()
+        );
+        assert_eq!(
+            (0..99)
+                .map(|d| {
+                    state.projection.balancer.as_ref().unwrap().entries(DeckConfigId(1), d).len()
+                })
+                .sum::<usize>(),
+            25_004,
+            "W8 appends without removing the original contribution"
+        );
+    }
+}
+
+#[test]
+fn unused_home_presets_do_not_reserve_day_buckets() {
+    let c = fixture();
+    setting(&c, "loadBalancerEnabled", json!(true));
+    for id in 2..602 {
+        let mut normal = NormalDeck::default();
+        normal.config_id = id;
+        insert(
+            &c,
+            &Deck {
+                id: DeckId(id),
+                name: format!("Empty root {id}"),
+                mtime: EpochSecs(0),
+                usn: Usn(0),
+                common: ProtoBlob::new(DeckCommon::default()),
+                kind: ProtoBlob::new(DeckKindMessage::new(DeckKind::Normal(normal))),
+            },
+        );
+    }
+    let mut held = None;
+    let scope = json!({"deck_id":"1"});
+    let state = retained(&c, NOW, 0, &scope, None, &mut held).unwrap();
+    assert!(state.bytes() < 256 * 1024);
+    let cache = state.projection.balancer.as_ref().unwrap();
+    assert!(cache.entries(DeckConfigId(1), 0).is_empty());
+}
+
+#[test]
+fn large_balancer_refuses_capacity_without_changing_the_retained_queue() {
+    let c = fixture();
+    setting(&c, "loadBalancerEnabled", json!(true));
+    card(&c, 10, 10, 1, CardQueue::Review);
+    let scope = json!({"deck_id":"1"});
+    let mut held = None;
+    retained(&c, NOW, 0, &scope, None, &mut held).unwrap();
+    let original = held.as_ref().unwrap().projection.balancer.clone();
+    c.execute_batch(
+        "WITH RECURSIVE n(i) AS (SELECT 1000 UNION ALL SELECT i+1 FROM n WHERE i<100000)
+         INSERT INTO cards
+         SELECT n.i,n.i,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,\"left\",odue,odid,flags,data
+         FROM n CROSS JOIN cards WHERE cards.id=10",
+    )
+    .unwrap();
+    assert!(matches!(
+        retained(&c, NOW, 0, &scope, None, &mut held),
+        Err(error) if error.code == "storage_unavailable"
+    ));
+    assert_eq!(held.as_ref().unwrap().projection.balancer, original);
+}
+
+#[test]
 fn returned_interval_survives_next_answer_refresh_and_failed_publication() {
     for (refresh, read) in [
         (false, None),

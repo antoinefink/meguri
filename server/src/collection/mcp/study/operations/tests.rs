@@ -301,7 +301,8 @@ fn note_bury_skips_suspended_cards_and_establishes_browser_day_marker() {
     for (id, queue) in [(100, 0), (101, -1), (102, -2), (103, -3)] {
         add_card(&c, id, 1000, 1, 0, queue, 1);
     }
-    setting(&c, "lastUnburied", json!(19));
+    // D7 leaves burials intact through today + 7.
+    setting(&c, "lastUnburied", json!(27));
     let tx = c.transaction().unwrap();
     run(
         &tx,
@@ -319,6 +320,109 @@ fn note_bury_skips_suspended_cards_and_establishes_browser_day_marker() {
     assert_eq!(config(&c, "localOffset").unwrap(), None);
     action(&mut c, json!({"kind":"suspend_note","note_id":"1000"})).unwrap();
     assert_eq!(scalar(&c, "SELECT count(*) FROM cards WHERE queue=-1"), 4);
+}
+
+#[test]
+fn manual_bury_restores_previous_day_burials_and_undo_keeps_maintenance() {
+    use super::super::{history, record, session::Session};
+
+    for bury_note in [false, true] {
+        for last_unburied in [19, 28] {
+            let mut c = fixture();
+            add_card(&c, 100, 1000, 1, 2, 2, 20);
+            add_card(&c, 101, 1000, 1, 0, -3, 1);
+            add_card(&c, 102, 1002, 3, 2, -2, 20);
+            add_card(&c, 103, 1003, 3, 1, -3, 1_000_000_001);
+            add_card(&c, 104, 1004, 3, 1, -2, 1_000_000_000);
+            add_card(&c, 105, 1005, 3, 3, -3, 1_000_000_001);
+            add_card(&c, 106, 1006, 3, 3, -2, 20);
+            add_card(&c, 107, 1000, 1, 2, -1, 20);
+            setting(&c, "lastUnburied", json!(last_unburied));
+            let before = dump(&c);
+            let capture = history::Capture::install(&c).unwrap();
+            let old = Some(
+                Session::new("generation", 0, [1; 32], json!({"deck_id":"1"}), 0, 20)
+                    .unwrap(),
+            );
+            let mut slot = old.clone();
+            let tx = c.transaction().unwrap();
+            let request = if bury_note {
+                json!({"action":{"kind":"bury_note","note_id":"1000"}})
+            } else {
+                json!({"action":{"kind":"bury_card","card_id":"100"}})
+            };
+            run(&tx, NOW, 0, "action", &request).unwrap();
+            let changes = capture.changes(&tx).unwrap();
+            record(&mut slot, &old, "action", changes).unwrap();
+            tx.commit().unwrap();
+
+            assert_eq!(scalar(&c, "SELECT queue FROM cards WHERE id=100"), -3);
+            assert_eq!(
+                scalar(&c, "SELECT queue FROM cards WHERE id=101"),
+                if bury_note { -3 } else { 0 }
+            );
+            for (id, queue) in [(102, 2), (103, 1), (104, 3), (105, 1), (106, 3), (107, -1)] {
+                assert_eq!(
+                    scalar(&c, &format!("SELECT queue FROM cards WHERE id={id}")),
+                    queue
+                );
+            }
+            for id in if bury_note { vec![100, 101] } else { vec![100] } {
+                assert_eq!(
+                    scalar(&c, &format!("SELECT mod FROM cards WHERE id={id}")),
+                    NOW / 1000
+                );
+                assert_eq!(scalar(&c, &format!("SELECT usn FROM cards WHERE id={id}")), 8);
+            }
+            assert_eq!(config(&c, "lastUnburied").unwrap(), Some(json!(20)));
+            let marker = dump(&c)
+                .into_iter()
+                .find(|(table, row)| {
+                    table == "config" && row[0] == SqlValue::Text("lastUnburied".into())
+                })
+                .unwrap();
+            assert_eq!(marker.1[1], SqlValue::Integer(7));
+            assert_eq!(marker.1[2], SqlValue::Integer(NOW / 1000));
+            assert_eq!(config(&c, "localOffset").unwrap(), None);
+
+            let s = slot.as_ref().unwrap();
+            assert_eq!(s.undo.len(), 1);
+            assert_eq!(s.undo[0].changes.len(), if bury_note { 2 } else { 1 });
+            assert!(s.undo[0].changes.iter().all(|ch| ch.layout.table == "cards"));
+            let tx = c.transaction().unwrap();
+            history::compensate(&tx, &s.undo[0], NOW + 1000).unwrap();
+            tx.commit().unwrap();
+            assert_eq!(scalar(&c, "SELECT queue FROM cards WHERE id=100"), 2);
+            assert_eq!(scalar(&c, "SELECT queue FROM cards WHERE id=101"), 0);
+            assert!(dump(&c).contains(&marker));
+            // Prior-day maintenance changes only queue, even after undo. Other
+            // rows and opaque values stay exact; operation targets get fresh stamps.
+            let after = dump(&c);
+            for (table, mut row) in before {
+                if table == "col" || (table == "config" && row[0] == marker.1[0]) {
+                    continue;
+                }
+                if table == "cards" {
+                    let SqlValue::Integer(id) = row[0] else {
+                        panic!()
+                    };
+                    if id == 100 || (bury_note && id == 101) {
+                        continue;
+                    }
+                    let queue = match id {
+                        101 => 0,
+                        102 => 2,
+                        103 | 105 => 1,
+                        104 | 106 => 3,
+                        107 => -1,
+                        _ => unreachable!(),
+                    };
+                    row[7] = SqlValue::Integer(queue);
+                }
+                assert!(after.contains(&(table, row)));
+            }
+        }
+    }
 }
 
 #[test]

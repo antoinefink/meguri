@@ -96,6 +96,47 @@ test("answer markup compares server text without parsing or entity decoding it a
   }
 });
 
+test("case-insensitive comparison uses simple folding and preserves unfolded tokens", () => {
+  for (const [typed, expected] of [["σς", "ΣΣ"], ["ks", "Kſ"], ["ǆ", "ǅ"], ["ß", "ẞ"], ["ﬆ", "ﬅ"]]) {
+    assert.equal(typedComparison(typed!, expected!, false, true), `<code id=typeans><span class=typeGood>${expected!.normalize("NFC")}</span></code>`);
+  }
+  for (const [typed, expected] of [["Strasse", "Straße"], ["i", "İ"], ["i", "ı"]]) {
+    assert.ok(typedComparison(typed!, expected!, false, true).includes("class=typeBad"));
+  }
+  assert.equal(typedComparison("qevux", "Qëvax", true, true), "<code id=typeans><span class=typeGood>qev</span><span class=typeBad>u</span><span class=typeGood>x</span><br><span id=typearrow>&darr;</span><br><span class=typeGood>Qëv</span><span class=typeMissed>a</span><span class=typeGood>x</span></code>");
+});
+
+test("server descriptor drives combined nc/ci comparison and font on both sides", () => {
+  const typed = { typed_answer: true, typed_correct: "Qëvax", typed_mode: "nc", typed_case_insensitive: true,
+    typed_font: "Qav Serif", typed_size: 28, question_html: "[[type:Back]]", answer_html: "<hr id=answer>[[type:Back]]" } as StudyCard;
+  const style = ' style="font-family: \'Qav Serif\'; font-size: 28px"';
+  assert.equal(sideHTML(typed, "question", "", false), `<input type="text" id="typeans" aria-label="Type answer" maxlength="4096" autocapitalize="off" autocorrect="off" spellcheck="false"${style}>`);
+  for (const input of ["qevax", "QEVAX"]) {
+    assert.equal(sideHTML(typed, "answer", input, false), `<hr id=answer><code id=typeans${style}><span class=typeGood>Qëvax</span></code>`);
+  }
+  assert.equal(sideHTML(typed, "answer", "", false), `<hr id=answer><code id=typeans${style}>Qëvax</code>`);
+  assert.ok(sideHTML({ ...typed, typed_mode: "plain" }, "answer", "qevax", false).includes("class=typeBad"));
+  assert.ok(sideHTML({ ...typed, typed_case_insensitive: false }, "answer", "QEVAX", false).includes("class=typeBad"));
+});
+
+test("stored fonts cannot inject declarations, markup or remote CSS on either side", () => {
+  const typed = { typed_answer: true, typed_correct: "answer", typed_mode: "plain", typed_case_insensitive: false,
+    typed_font: "Qav'\";color:red;src:url(https://example.invalid/font)</style><script>run()</script>\\\n", typed_size: 28,
+    question_html: "[[type:Back]]", answer_html: "[[type:Back]]" } as StudyCard;
+  for (const side of ["question", "answer"] as const) {
+    const html = sideHTML(typed, side, "answer", false);
+    const style = html.match(/ style="([^"]*)"/)?.[1];
+    assert.ok(style);
+    assert.equal((style.match(/;/g) ?? []).length, 1, "only the generated property separator is literal");
+    assert.ok(style.startsWith("font-family: 'Qav\\27 \\22 \\3b color\\3a red"));
+    assert.ok(style.endsWith("'; font-size: 28px"));
+    assert.ok(!html.includes("</style>") && !html.includes("<script>") && !html.includes("url("));
+    for (const size of [-1, NaN, Infinity, 28.5, 0x100000000]) {
+      assert.ok(!sideHTML({ ...typed, typed_size: size }, side, "answer", false).includes(" style="));
+    }
+  }
+});
+
 test("parent selection and fixed-document rewriting use the server's canonical URL semantics", async () => {
   const document = await readFile(new URL("../../card-frame.html", import.meta.url), "utf8");
   const helpers = document.split("// BEGIN canonical media helpers (paired with study-frame-media.ts)\n")[1]?.split("// END canonical media helpers")[0];

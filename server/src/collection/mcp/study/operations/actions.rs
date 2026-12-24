@@ -126,8 +126,21 @@ fn mark(c: &Connection, now: i64, id: i64, marked: bool) -> Result<()> {
     stamps.save(c)
 }
 fn queues(c: &Connection, now: i64, west: i32, cards: Vec<Card>, bury: bool) -> Result<()> {
+    let today = if bury {
+        let today = day(c, now, west)?.today;
+        maintain_day(c, now, today)?;
+        Some(today)
+    } else {
+        None
+    };
     let mut changed = Vec::new();
-    for mut card in cards {
+    for card in cards {
+        // Maintenance may have restored a target buried on an earlier day.
+        let mut card = if bury {
+            super::card(c, card.id.0)?
+        } else {
+            card
+        };
         if if bury {
             ops::bury::apply(&mut card)
         } else {
@@ -139,11 +152,6 @@ fn queues(c: &Connection, now: i64, west: i32, cards: Vec<Card>, bury: bool) -> 
     if changed.is_empty() {
         return Ok(());
     }
-    let today = if bury {
-        Some(day(c, now, west)?.today)
-    } else {
-        None
-    };
     let stamps = write::Stamps::read(c, now)?;
     if let Some(today) = today {
         put_config(c, &stamps, "lastUnburied", &json!(today))?;

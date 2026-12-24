@@ -81,6 +81,25 @@ impl Session {
             queue: None,
         })
     }
+    /// Carry only the server-bound pending offer into a new authority. Queue,
+    /// totals and undo/redo are rebuilt; no credential is retained here.
+    pub fn pending(&self, sign_in: [u8; 32]) -> Result<Self> {
+        let mut fresh = Self::new(
+            &self.generation,
+            self.epoch,
+            sign_in,
+            self.scope.clone(),
+            self.west,
+            self.day,
+        )?;
+        fresh.head = self.head.clone();
+        fresh.head["undo"] = Value::Null;
+        fresh.head["redo"] = Value::Null;
+        fresh.issued = self.issued;
+        fresh.day_boundary = self.day_boundary;
+        fresh.last_answer_at = self.last_answer_at;
+        Ok(fresh)
+    }
     fn measure(&self) -> usize {
         serde_json::to_vec(&json!([
             self.scope,
@@ -144,6 +163,11 @@ impl Session {
 }
 #[derive(Default)]
 pub(crate) struct Sessions(pub Mutex<BTreeMap<String, Session>>);
+// Admission reserves the request's map/old/tentative/replay copies within the
+// existing 128 MiB ceiling. LoadBalancer clones share Arc day buckets; charging
+// four complete values also covers copy-on-write of any answered bucket and a
+// replacement cache on rebuild. Keep the 16 MiB logical history budget above.
+const SESSION_COPIES: usize = 4;
 impl Sessions {
     pub fn lock(&self) -> Result<std::sync::MutexGuard<'_, BTreeMap<String, Session>>> {
         let mut m = self
@@ -161,9 +185,9 @@ impl Sessions {
         m.remove(account);
         while m.len() >= 256
             || m.values()
-                .map(|s| s.bytes)
-                .sum::<usize>()
+                .fold(0usize, |bytes, s| bytes.saturating_add(s.bytes))
                 .saturating_add(s.bytes)
+                .saturating_mul(SESSION_COPIES)
                 > 128 * 1024 * 1024
         {
             let Some(id) = m
@@ -185,5 +209,34 @@ impl Sessions {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn global_budget_reserves_copies_and_keeps_the_replacement_session() {
+        let mut sessions = BTreeMap::new();
+        for index in 0..7 {
+            let mut session = Session::new("g", 0, [0; 32], Value::Null, 0, 0).unwrap();
+            session.head = json!({"cards":[],"padding":"x".repeat(5 * 1024 * 1024)});
+            Sessions::insert(&mut sessions, &index.to_string(), session);
+        }
+        assert_eq!(sessions.len(), 6);
+        assert!(!sessions.contains_key("0"));
+        let mut replacement = sessions["6"].clone();
+        let id = replacement.id.clone();
+        replacement.totals.answers = 1;
+        replacement.head["padding"] = json!("x".repeat(6 * 1024 * 1024));
+        Sessions::insert(&mut sessions, "6", replacement);
+        assert_eq!(sessions.len(), 6);
+        assert_eq!(sessions["6"].id, id);
+        assert_eq!(sessions["6"].totals.answers, 1);
+        assert!(
+            sessions.values().map(|s| s.bytes).sum::<usize>() * SESSION_COPIES
+                <= 128 * 1024 * 1024
+        );
     }
 }

@@ -114,7 +114,6 @@ impl Service {
         let study_sessions=self.study_sessions.clone();
         let (source, snapshot, context) = bridge.execute(ticket.authority.clone(), false, move |backend, path, a| {
             if first_ticket.expires <= accounts::now() { return Err(invalid()); }
-            if matches!(&first_ticket.kind,ExportKind::Collection) {study_sessions.delivered(a.original.account_id(),None)?;}
             let capacity = capacity.try_acquire_owned().map_err(|_| mcp::busy())?;
             let pin = a.held.root.pin_collection(path)?;
             let c = schema::open_mcp(path, false)?;
@@ -137,6 +136,7 @@ impl Service {
             let stage = root.stage_collection(a.original.account_id())?;
             let snapshot = Snapshot { file: stage.writer()?, bytes: 0, kind:first_ticket.kind.clone(), _stage: stage,
                 _reservations: vec![metadata, reservation], _capacity: capacity, _root: root.clone() };
+            if matches!(&first_ticket.kind,ExportKind::Collection) {study_sessions.delivered(a.original.account_id(),None)?;}
             Ok((Source { connection: c, _pin: pin, path: path.to_owned(), _root: root }, snapshot, mcp::Authority::context(a).clone()))
         }).await?;
         self.pause("collection_export_pinned").await;

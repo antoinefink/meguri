@@ -137,11 +137,18 @@ pub(super) fn card(c: &Connection, card: &Card, _now: i64) -> Result<Value> {
         // or in the trusted account DOM (W14.6, card-runtime C2.3).
         "review_extra": rendered.review_extra,
         "body_class": format!("card card{}", u32::from(card.ord) + 1),
-        "typed_answer": rendered.typed_correct.is_some(), "media": rendered.media,
+        "typed_answer": rendered.type_in.is_some(), "media": rendered.media,
         "audio": {"question": rendered.question_audio, "answer": rendered.answer_audio, "autoplay": autoplay},
     });
-    if let Some(expected) = rendered.typed_correct {
-        result["typed_correct"] = json!(expected);
+    if let Some(descriptor) = rendered.type_in {
+        result["typed_correct"] = json!(type_answer::expected_text(&descriptor.expected));
+        result["typed_mode"] = json!(match descriptor.mode {
+            type_answer::Mode::Plain => "plain",
+            type_answer::Mode::Nc => "nc",
+        });
+        result["typed_case_insensitive"] = json!(descriptor.case_insensitive);
+        result["typed_font"] = json!(descriptor.font);
+        result["typed_size"] = json!(descriptor.size);
     }
     // Hash only display identity, not scheduler state, collection stamps, time,
     // or an account's MAC. Note stamps catch edits changed back to old content.
@@ -160,7 +167,7 @@ struct Sides {
     answer: String,
     css: String,
     review_extra: String,
-    typed_correct: Option<String>,
+    type_in: Option<type_answer::Descriptor>,
     media: Vec<String>,
     question_audio: Vec<Value>,
     answer_audio: Vec<Value>,
@@ -172,6 +179,11 @@ impl Sides {
             .saturating_add(self.answer.len())
             .saturating_add(self.css.len())
             .saturating_add(self.review_extra.len())
+            .saturating_add(
+                self.type_in
+                    .as_ref()
+                    .map_or(0, |d| d.expected.len().saturating_add(d.font.len())),
+            )
     }
 }
 
@@ -224,9 +236,6 @@ fn sides(
         question = typed_question;
         answer = type_answer::answer(&answer, None, "");
     }
-    let typed_correct = descriptor
-        .as_ref()
-        .map(|d| type_answer::expected_text(&d.expected));
     let media = media::references(&question, &answer, &nt.config.css, review_extra);
     // The usual card carries CSS separately. If a display marker in the CSS
     // changed it, retain the composed whole-side form so native transform order
@@ -244,7 +253,7 @@ fn sides(
         answer,
         css,
         review_extra: review_extra.to_owned(),
-        typed_correct,
+        type_in: descriptor,
         media,
         question_audio: media::audio(&comparable.question_av),
         answer_audio: media::audio(&comparable.answer_av),
@@ -347,7 +356,7 @@ fn fallback(fields: &str) -> Sides {
         answer: html,
         css: String::new(),
         review_extra: String::new(),
-        typed_correct: None,
+        type_in: None,
         media: vec![],
         question_audio: vec![],
         answer_audio: vec![],

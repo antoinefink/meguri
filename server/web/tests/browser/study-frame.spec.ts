@@ -449,8 +449,8 @@ test("CSS fragment references keep inline SVG paint in stylesheets, style tags a
       <rect id="from-style-tag" x="20" width="20" height="20"/>
       <rect id="from-inline-style" x="40" width="20" height="20" style="fill:url(#svg-gradient)"/>
     </svg>`, "question", String.raw`#from-stylesheet{fill:url(\23 svg-gradient)}`);
-  await expect(card(page).locator("#card-style")).toHaveText('#from-stylesheet{fill:url("#svg-gradient")}');
-  await expect(card(page).locator("#qa style")).toHaveText('#from-style-tag{fill:url("#svg-gradient")}');
+  expect(await card(page).locator("#card-style").textContent()).toBe('#from-stylesheet{fill:url("#svg-gradient")}');
+  expect(await card(page).locator("#qa style").textContent()).toBe('#from-style-tag{fill:url("#svg-gradient")}');
   await expect(card(page).locator("#from-inline-style")).toHaveAttribute("style", 'fill:url("#svg-gradient")');
   for (const id of ["from-stylesheet", "from-style-tag", "from-inline-style"]) {
     await expect(card(page).locator("#" + id)).toBeVisible();

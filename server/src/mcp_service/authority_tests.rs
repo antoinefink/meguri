@@ -587,16 +587,43 @@ async fn export_completion_rechecks_authority_and_publication_after_copy() {
 
 #[tokio::test]
 async fn export_capacity_and_private_stage_survive_buffering_until_response_drop() {
+    use crate::collection::mcp::study::{self, session::{Session, Sessions}};
     let f=Fixture::new(false).await;
     let first=export_ticket(&f).await;let second=export_ticket(&f).await;let third=export_ticket(&f).await;
     let first=f.service.redeem_collection(&first).await.unwrap();
     let second=f.service.redeem_collection(&second).await.unwrap();
     assert!(f.service.temp.used()>0);
+    let authority=f.service.mcp_authority(&f.token,false).await.unwrap();
+    let account=authority.account_id();
+    // Capture a real outgoing review row and record it through the study helpers.
+    {
+        let mut c=crate::collection::schema::open_mcp(&f.path,true).unwrap();
+        let capture=study::Capture::install(&c).unwrap();
+        let tx=c.transaction().unwrap();
+        tx.execute("INSERT INTO revlog VALUES(1,1,0,3,1,0,2500,1000,0)",[]).unwrap();
+        let mut slot=Some(Session::new("generated-export-generation",0,[0;32],json!({"all":true}),0,0).unwrap());
+        let old=slot.clone();
+        study::record(&mut slot,&old,"answer",capture.changes(&tx).unwrap()).unwrap();
+        tx.commit().unwrap();
+        let session=slot.unwrap();assert_eq!(session.undo.len(),1);
+        Sessions::insert(&mut *f.service.study_sessions.lock().unwrap(),account,session);
+    }
     assert_eq!(f.service.redeem_collection(&third).await.err().unwrap().code,"busy");
+    assert_eq!(f.service.study_sessions.lock().unwrap()[account].undo.len(),1,"capacity refusal preserves study history");
     drop(first);drop(second);
     tokio::time::timeout(Duration::from_secs(5),f.service.mcp_exports.idle_fixture()).await.unwrap();
     assert_eq!(f.service.temp.used(),0);
+    let full=f.service.temp.reserve(f.service.config.temp_bytes.get()).unwrap();
+    assert_eq!(f.service.redeem_collection(&third).await.err().unwrap().code,"storage_unavailable");
+    assert_eq!(f.service.study_sessions.lock().unwrap()[account].undo.len(),1,"staging admission refusal preserves study history");
+    drop(full);
+    let bridge=McpService::new(f.service.clone());
+    let (_,notes,_,_)=bridge.download_notes(authority.clone(),json!({"format":"csv","fields":["Front"]})).await.unwrap();
+    let notes=f.service.redeem_collection(&notes).await.unwrap();
+    axum::body::to_bytes(notes.into_body(),1024*1024).await.unwrap();
+    assert_eq!(f.service.study_sessions.lock().unwrap()[account].undo.len(),1,"notes export preserves study history");
     let response=f.service.redeem_collection(&third).await.unwrap();
+    assert!(f.service.study_sessions.lock().unwrap()[account].undo.is_empty(),"admitted collection snapshot invalidates outgoing study history");
     axum::body::to_bytes(response.into_body(),1024*1024).await.unwrap();
     assert_eq!(f.service.temp.used(),0);
     assert_eq!(std::fs::read_dir(f.path.parent().unwrap().parent().unwrap()).unwrap().count(),1,"all unpublished export stages removed");

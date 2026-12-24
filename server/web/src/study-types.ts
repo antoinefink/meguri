@@ -16,6 +16,7 @@ export interface StudyCard {
   state_token: Id; render_key: Id; practice: boolean; labels: Record<Rating, string>; predicted_next: Record<Rating, Id | null>;
   flag: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7; marked: boolean; note_card_count: number;
   question_html: string; answer_html: string; css: string; body_class: string; typed_answer: boolean; typed_correct?: string;
+  typed_mode?: "plain" | "nc"; typed_case_insensitive?: boolean; typed_font?: string; typed_size?: number;
   review_extra?: string;
   media: string[]; audio: { question: AudioItem[]; answer: AudioItem[]; autoplay: boolean }; max_answer_milliseconds: number;
 }

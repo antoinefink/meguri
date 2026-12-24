@@ -339,7 +339,11 @@ pub(crate) fn run(
             Ok(json!({"result":"resumed","started":value}))
         }
         "custom" => {
-            queue::start(c, now, west)?;
+            // Practice admission is checked by the custom operation and first
+            // projection; its ephemeral selection must not run day maintenance.
+            if r["custom"]["kind"] != "practice" {
+                queue::start(c, now, west)?;
+            }
             let scope = operations::run(c, now, west, name, r)?;
             if scope.is_null() {
                 return Ok(json!({"result":"no_cards"}));
@@ -390,11 +394,10 @@ pub(crate) fn run(
             )
         }
         "answer" => {
-            let s = active(slot, generation, epoch, &sign_in, request, true)?;
+            let s = active(slot, generation, epoch, &sign_in, request, false)?;
             if now < s.issued || now < s.last_answer_at {
                 return Err(Error::new("clock_inconsistent"));
             }
-            let reauth = s.sign_in != sign_in;
             let original_issued = s.issued;
             let offered = s.head["cards"][0].clone();
             let boundary = s.day_boundary;
@@ -410,15 +413,12 @@ pub(crate) fn run(
                 || offered["render_key"] != r["render_key"]
                 || current["state_token"] != r["state_token"]
                 || current["render_key"] != r["render_key"]
+                || current["labels"] != offered["labels"]
             {
                 Some("changed")
             } else {
                 None
             };
-            if reauth {
-                s.sign_in = sign_in;
-                s.id = crate::crypto::random_token()?;
-            }
             if let Some(result) = outcome {
                 return Ok(json!({"result":result,"head":s.head,"session_id":s.id}));
             }
@@ -600,7 +600,20 @@ pub(crate) fn record(
         }
         return Ok(());
     }
-    let fresh = (name == "custom").then(|| s.clone());
+    if name == "custom" && old.as_ref().is_some_and(|before| before.id == s.id) {
+        // A no-match custom request keeps the existing session and its history.
+        return Ok(());
+    }
+    let fresh = (name == "custom").then(|| {
+        let mut before = s.clone();
+        if let Some(source) = s.scope.get("source_deck_id") {
+            // The new filtered deck can disappear on undo. Return to the
+            // original normal tree; the inverse records the filtered scope.
+            before.scope = json!({"deck_id":source});
+            before.head = Value::Null;
+        }
+        before
+    });
     let before = if let Some(fresh) = &fresh {
         fresh
     } else {
@@ -642,7 +655,7 @@ pub(crate) fn record(
         "answer" | "action" | "edit" | "custom" | "deck-action"
     ) {
         let mut changes = changes;
-        let maintenance = matches!(name, "answer" | "custom") && changes.iter().any(|ch| {
+        let maintenance = matches!(name, "answer" | "custom" | "action") && changes.iter().any(|ch| {
             if ch.layout.table != "config"
                 || !matches!(ch.key.as_slice(),[history::Atom::Text(key)] if key==b"lastUnburied")
             {
@@ -695,7 +708,7 @@ pub(crate) fn record(
             }
         }
         changes.retain(|ch| {
-            if matches!(name,"answer"|"custom") && ch.layout.table=="config" {
+            if matches!(name,"answer"|"custom"|"action") && ch.layout.table=="config" {
                 if matches!(ch.key.as_slice(),[history::Atom::Text(key)] if key==b"rollover") {return false;}
                 if maintenance && matches!(ch.key.as_slice(),[history::Atom::Text(key)] if key==b"lastUnburied") {return false;}
             }

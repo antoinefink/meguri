@@ -338,7 +338,9 @@ pub(super) fn run(c: &Connection, now: i64, west: i32, request: &Value) -> Resul
         Ok(Some(id)) => {
             let ids = members(c, id)?;
             c.execute_batch("RELEASE meguri_web_custom_selection")?;
-            Ok(scope(id, &input, ids))
+            let mut selected = scope(id, &input, ids);
+            selected["source_deck_id"] = json!(source.id.0.to_string());
+            Ok(selected)
         }
         Ok(None) => {
             c.execute_batch(
@@ -379,6 +381,19 @@ fn supported(c: &Connection, source: &Deck) -> Result<()> {
         if cache.model(&preset).is_err() {
             return Err(Error::new("preset_unsupported"));
         }
+    }
+    // Practice skips queue::start's maintenance, but admission still includes
+    // Easy Days even when the selection is empty and no head will be built.
+    if meguri_sched::model::sched_config::SchedConfig::new(&rows)
+        .load_balancer_enabled()
+        .map_err(storage)?
+        && rows
+            .deck_config_rows()
+            .map_err(storage)?
+            .iter()
+            .any(|p| !matches!(p.config.easy_days_percentages.len(), 0 | 7))
+    {
+        return Err(Error::new("preset_unsupported"));
     }
     Ok(())
 }

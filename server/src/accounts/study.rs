@@ -41,6 +41,22 @@ fn check(root: &DataRoot, actor: &BrowserAuthority, epoch: i64, generation: &str
     tx.commit()?;
     Ok(())
 }
+/// A second live sign-in is a competitor, not proof of expiry. Revocation and
+/// generation changes also cannot authorize recovery of an old offer.
+fn pending_expiry(root: &DataRoot, actor: &BrowserAuthority, prior: &[u8; 32]) -> Result<()> {
+    let c = crate::storage::inspect(root.database())?;
+    c.busy_timeout(Duration::ZERO)?;
+    let account = check_browser(&c, actor, "authentication_failed")?;
+    let expired = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM credentials WHERE hash=?1 AND account_id=?2 AND kind='session' AND revoked=0 AND generation=?3 AND expires_at<=?4)",
+        params![prior.as_slice(), account.identity.id, account.generation, now()],
+        |r| r.get::<_, bool>(0),
+    )?;
+    if !expired {
+        return Err(Error::new("session_gone"));
+    }
+    Ok(())
+}
 impl Service {
     pub(crate) async fn study(
         &self,
@@ -125,13 +141,7 @@ impl Service {
                 } else {
                     None
                 };
-                let old = {
-                    let mut map = sessions.lock()?;
-                    map.get_mut(&id).map(|s| {
-                        s.touched = std::time::Instant::now();
-                        s.clone()
-                    })
-                };
+                let old = sessions.lock()?.get(&id).cloned();
                 let mut slot = old.clone();
                 if let Some(s) = slot.as_ref() {
                     if s.generation != generation || s.epoch != epoch {
@@ -217,7 +227,27 @@ impl Service {
                         rusqlite::TransactionBehavior::Deferred
                     })
                     .map_err(study::sql_error)?;
-                let request = request;
+                let mut execution = request.clone();
+                let mut before = old.clone();
+                let reauth = request.name == "answer"
+                    && slot.as_ref().is_some_and(|s| s.sign_in != original.hash);
+                if reauth {
+                    let prior = study::active(
+                        &mut slot,
+                        &generation,
+                        epoch,
+                        &original.hash,
+                        &request,
+                        true,
+                    )?;
+                    pending_expiry(&root, &original, &prior.sign_in)?;
+                    let fresh = prior.pending(original.hash)?;
+                    // Receipt identity always uses the original request. Only
+                    // execution is bound to the newly reconstructed session.
+                    execution.value["session_id"] = json!(fresh.id);
+                    before = Some(fresh.clone());
+                    slot = Some(fresh);
+                }
                 // No session-dependent maintenance may run before authority for the
                 // named session has been established. Same-account reauthentication
                 // is allowed only for a still-retained pending answer offer.
@@ -230,8 +260,8 @@ impl Service {
                         &generation,
                         epoch,
                         &original.hash,
-                        &request,
-                        request.name == "answer",
+                        &execution,
+                        false,
                     )?;
                 }
                 let before_changes = tx.total_changes();
@@ -241,12 +271,20 @@ impl Service {
                     &generation,
                     epoch,
                     original.hash,
-                    &request,
+                    &execution,
                     &mut slot,
                     &backend,
                     &context,
                 )
                 .map_err(study::error)?;
+                if reauth && value["result"] != "accepted" {
+                    // Rejection preserves the old binding and exposes none of
+                    // its head or history to the new sign-in.
+                    slot = old.clone();
+                    before = old.clone();
+                    value["head"] = Value::Null;
+                    value["session_id"] = Value::Null;
+                }
                 if request.name == "media" {
                     let name = request.value["name"]
                         .as_str()
@@ -284,8 +322,10 @@ impl Service {
                     Some(capture) => capture.changes(&tx)?,
                     None => vec![],
                 };
-                study::record(&mut slot, &old, &request.name, changes.clone())?;
-                study::decorate(&tx, &mut slot, now, &mut value)?;
+                study::record(&mut slot, &before, &request.name, changes.clone())?;
+                if slot.as_ref().is_some_and(|s| s.sign_in == original.hash) {
+                    study::decorate(&tx, &mut slot, now, &mut value)?;
+                }
                 check(&root, &original, epoch, &generation)?;
                 if let Some((receipt, digest)) = &receipt {
                     journal.prepare(

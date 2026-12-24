@@ -203,6 +203,10 @@ fn typed_answers_use_shared_cloze_extraction_and_keep_runtime_markers() {
     let rendered = f.render();
     assert_eq!(rendered["typed_answer"], true);
     assert_eq!(rendered["typed_correct"], "a & b");
+    assert_eq!(rendered["typed_mode"], "plain");
+    assert_eq!(rendered["typed_case_insensitive"], false);
+    assert_eq!(rendered["typed_font"], "Arial");
+    assert_eq!(rendered["typed_size"], 20);
     assert!(
         rendered["question_html"]
             .as_str()
@@ -221,6 +225,47 @@ fn typed_answers_use_shared_cloze_extraction_and_keep_runtime_markers() {
             .unwrap()
             .contains("a &amp; b")
     );
+}
+
+#[test]
+fn typed_answer_descriptor_retains_combined_modifiers_and_custom_font() {
+    for question in ["{{type:nc:ci:Back}}", "{{type:ci:nc:Back}}"] {
+        let f = Fixture::new(
+            "prompt",
+            "<b>Qëvax</b>",
+            question,
+            "{{FrontSide}}<hr id=answer>{{type:Back}}",
+            false,
+        );
+        let mut field = FieldConfig::default();
+        field.font_name = "Qav Serif".into();
+        field.font_size = 28;
+        f.c.execute(
+            "UPDATE fields SET config=?1 WHERE ntid=10 AND ord=1",
+            [ProtoBlob::new(field).to_bytes().into_owned()],
+        )
+        .unwrap();
+        let rendered = f.render();
+        assert_eq!(rendered["typed_answer"], true);
+        assert_eq!(rendered["typed_correct"], "Qëvax");
+        assert_eq!(rendered["typed_mode"], "nc");
+        assert_eq!(rendered["typed_case_insensitive"], true);
+        assert_eq!(rendered["typed_font"], "Qav Serif");
+        assert_eq!(rendered["typed_size"], 28);
+        assert!(
+            rendered["question_html"]
+                .as_str()
+                .unwrap()
+                .contains("[[type:Back]]")
+        );
+        let first_key = rendered["render_key"].clone();
+        f.c.execute(
+            "UPDATE fields SET config=?1 WHERE ntid=10 AND ord=1",
+            [ProtoBlob::new(FieldConfig::default()).to_bytes().into_owned()],
+        )
+        .unwrap();
+        assert_ne!(f.render()["render_key"], first_key);
+    }
 }
 
 #[test]

@@ -290,6 +290,17 @@ impl Projection {
             };
             if let Some(&preset) = self.homes.get(&home) {
                 let before_len = cache.entries(preset, after.interval).len();
+                let growth = states::bucket_bytes(before_len.saturating_add(1))
+                    .saturating_sub(states::bucket_bytes(before_len));
+                // append is a no-op for a missing preset or an interval outside
+                // the 99-day window. Do not charge a fictitious bucket there.
+                let has_days = (0..99).any(|day| !cache.entries(preset, day).is_empty());
+                if after.interval < 99
+                    && has_days
+                    && self.balancer_bytes.saturating_add(growth) > states::BALANCER_LIMIT
+                {
+                    return Err(storage("retained balancer limit"));
+                }
                 cache.append(
                     preset,
                     after.interval,
@@ -299,8 +310,7 @@ impl Projection {
                     },
                 );
                 if cache.entries(preset, after.interval).len() > before_len {
-                    // Conservative allowance for vector growth and the note index.
-                    self.balancer_bytes = self.balancer_bytes.saturating_add(512);
+                    self.balancer_bytes = self.balancer_bytes.saturating_add(growth);
                 }
             }
         }

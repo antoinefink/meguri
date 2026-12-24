@@ -43,10 +43,22 @@ function blocks(typed: string[], expected: string[]): Block[] {
   merged.push({ t: typed.length, x: expected.length, size: 0 });
   return merged;
 }
-export function typedComparison(typed: string, correct: string, ignoreMarks = false): string {
+// Unicode /iu uses simple folding: equivalence classes contain single scalars,
+// unlike lowercasing or full folding. Keep keys separate from displayed text.
+function comparisonKeys(t: string[], x: string[]): [string[], string[]] {
+  const alphabet = [...new Set([...t, ...x])].join(""), keys = new Map<string, string>();
+  for (const c of alphabet) {
+    if (keys.has(c)) continue;
+    const equivalents = new RegExp(`\\u{${c.codePointAt(0)!.toString(16)}}`, "giu");
+    for (const match of alphabet.matchAll(equivalents)) keys.set(match[0], c);
+  }
+  return [t.map(c => keys.get(c)!), x.map(c => keys.get(c)!)];
+}
+export function typedComparison(typed: string, correct: string, ignoreMarks = false, caseInsensitive = false, style = ""): string {
   typed = typed.slice(0, 4096);
+  const wrap = (html: string) => `<code id=typeans${style}>${html}</code>`;
   const span = (cls: string, text: string) => `<span class=${cls}>${escapeCardText(text)}</span>`;
-  if (!typed) return `<code id=typeans>${escapeCardText(correct)}</code>`;
+  if (!typed) return wrap(escapeCardText(correct));
   const t = Array.from(typed.normalize(ignoreMarks ? "NFKD" : "NFC")).filter(c => !ignoreMarks || !/\p{M}/u.test(c));
   const display: string[] = [];
   for (const c of correct.normalize(ignoreMarks ? "NFKD" : "NFC")) {
@@ -54,13 +66,15 @@ export function typedComparison(typed: string, correct: string, ignoreMarks = fa
     else display.push(c);
   }
   const x = display.map(c => Array.from(c)[0]!);
-  if (t.join("") === x.join("")) return `<code id=typeans>${span("typeGood", ignoreMarks ? correct : correct.normalize("NFC"))}</code>`;
+  if (t.join("") === x.join("")) return wrap(span("typeGood", ignoreMarks ? correct : correct.normalize("NFC")));
   // Avoid quadratic comparison of an oversized expected field; retain all text.
-  if (x.length > 4096) return `<code id=typeans>${span("typeBad", typed)}<br><span id=typearrow>&darr;</span><br>${span("typeMissed", correct)}</code>`;
+  if (x.length > 4096) return wrap(`${span("typeBad", typed)}<br><span id=typearrow>&darr;</span><br>${span("typeMissed", correct)}`);
+  const [tf, xf] = caseInsensitive ? comparisonKeys(t, x) : [t, x];
+  if (tf.join("") === xf.join("")) return wrap(span("typeGood", ignoreMarks ? correct : correct.normalize("NFC")));
   const token = (cls: string, value: string, expected = false) => span(cls,
     (!(expected && ignoreMarks) && unicode10Mark(value) ? "\u00a0" : "") + value);
   let ti = 0, xi = 0, top = "", bottom = "";
-  for (const b of blocks(t, x)) {
+  for (const b of blocks(tf, xf)) {
     if (ti < b.t) top += token("typeBad", t.slice(ti, b.t).join(""));
     if (xi < b.x) {
       if (ti === b.t) top += span("typeMissed", "-".repeat(b.x - xi));
@@ -72,5 +86,5 @@ export function typedComparison(typed: string, correct: string, ignoreMarks = fa
     }
     ti = b.t + b.size; xi = b.x + b.size;
   }
-  return `<code id=typeans>${top}<br><span id=typearrow>&darr;</span><br>${bottom}</code>`;
+  return wrap(`${top}<br><span id=typearrow>&darr;</span><br>${bottom}`);
 }

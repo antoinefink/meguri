@@ -279,9 +279,15 @@ pub(super) fn compensate(c: &Connection, step: &Step, now: i64) -> Result<()> {
             rusqlite::params_from_iter(ch.key.iter()),
         )?;
         if let Some(mut row) = ch.before.clone() {
-            if ch.after.is_none() && matches!(l.table.as_str(), "cards" | "notes") {
-                if let [Atom::Integer(id)] = ch.key.as_slice() {
-                    restored.push((*id, if l.table == "cards" { 0 } else { 1 }));
+            if ch.after.is_none() {
+                let kind = match l.table.as_str() {
+                    "cards" => Some(0),
+                    "notes" => Some(1),
+                    "decks" => Some(2),
+                    _ => None,
+                };
+                if let (Some(kind), [Atom::Integer(id)]) = (kind, ch.key.as_slice()) {
+                    restored.push((*id, kind));
                 }
             }
             for (i, column) in l.columns.iter().enumerate() {
@@ -333,11 +339,12 @@ pub(super) fn compensate(c: &Connection, step: &Step, now: i64) -> Result<()> {
                 ),
                 rusqlite::params_from_iter(row.iter()),
             )?;
-        } else if l.table == "cards" {
+        } else if matches!(l.table.as_str(), "cards" | "decks") {
             let [Atom::Integer(id)] = ch.key.as_slice() else {
                 return Err(Error::new("undo_unavailable"));
             };
-            c.execute("INSERT INTO graves(oid,type,usn) VALUES(?1,0,?2) ON CONFLICT(oid,type) DO UPDATE SET usn=excluded.usn",rusqlite::params![id,stamps.usn])?;
+            let kind = if l.table == "cards" { 0 } else { 2 };
+            c.execute("INSERT INTO graves(oid,type,usn) VALUES(?1,?2,?3) ON CONFLICT(oid,type) DO UPDATE SET usn=excluded.usn",rusqlite::params![id,kind,stamps.usn])?;
         }
     }
     // A reused identity may already have had a grave before deletion. Clear it
@@ -350,31 +357,38 @@ pub(super) fn compensate(c: &Connection, step: &Step, now: i64) -> Result<()> {
     }
     stamps.save(c)
 }
-/// A compensation changes publication columns. Only those columns may update a
-/// neighboring step's postcondition; external content never earns a rebase.
+/// A compensation changes publication columns. Only the nearest overlapping
+/// postcondition on each stack follows those stamps; older virtual preimages
+/// still describe the rows reached through intervening steps.
 pub(super) fn rebase(stack: &mut [Step], changes: &[Change]) {
-    for step in stack {
-        for prior in &mut step.changes {
-            for ch in changes {
-                if prior.layout == ch.layout && prior.key == ch.key {
-                    if let (Some(a), Some(post)) = (&mut prior.after, &ch.after) {
-                        let stamp = |i: usize| {
-                            matches!(ch.layout.columns[i].as_str(), "usn" | "mod" | "mtime_secs")
-                        };
-                        if a.iter()
-                            .zip(post)
-                            .enumerate()
-                            .all(|(i, (a, b))| stamp(i) || a == b)
-                        {
-                            for i in 0..a.len() {
-                                if stamp(i) {
-                                    a[i] = post[i].clone();
-                                }
-                            }
-                        }
+    for ch in changes {
+        let prior = stack.iter_mut().rev().find_map(|step| {
+            step.changes
+                .iter_mut()
+                .find(|prior| prior.layout == ch.layout && prior.key == ch.key)
+        });
+        let Some(prior) = prior else {
+            continue;
+        };
+        if let (Some(a), Some(post)) = (&mut prior.after, &ch.after) {
+            let stamp = |i: usize| {
+                matches!(ch.layout.columns[i].as_str(), "usn" | "mod" | "mtime_secs")
+            };
+            if a.iter()
+                .zip(post)
+                .enumerate()
+                .all(|(i, (a, b))| stamp(i) || a == b)
+            {
+                for i in 0..a.len() {
+                    if stamp(i) {
+                        a[i] = post[i].clone();
                     }
                 }
             }
         }
     }
 }
+
+#[cfg(test)]
+#[path = "history_tests.rs"]
+mod tests;
