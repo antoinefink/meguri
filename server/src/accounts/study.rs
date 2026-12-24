@@ -68,7 +68,7 @@ impl Service {
                     study::prune(&replay_tx,s);
                     if outcome.is_object() {outcome["head"]=s.head.clone();outcome["session_id"]=json!(s.id);}
                     if outcome.get("started").is_some() {outcome["started"]["head"]=s.head.clone();}
-                    Sessions::insert(&mut sessions.lock()?,&id,s.clone());
+                    Sessions::insert(&mut *sessions.lock()?,&id,s.clone());
                 }else if outcome.is_object() {outcome["head"]=Value::Null;}
                 check(&root,&original,epoch,&generation)?;replay_tx.commit()?;return Ok(Work::Json(outcome));
             }
@@ -94,7 +94,7 @@ impl Service {
                 let file=root.media_blob(&id,&content.blob)?;
                 let work=media_work.ok_or_else(||Error::new("internal_error"))?;
                 check(&root,&original,epoch,&generation)?;tx.commit()?;
-                if let Some(s)=slot {Sessions::insert(&mut sessions.lock()?,&id,s);}
+                if let Some(s)=slot {Sessions::insert(&mut *sessions.lock()?,&id,s);}
                 return Ok(Work::Media(Media {session_id:request.value["session_id"].as_str().ok_or_else(||Error::new("invalid_request"))?.into(),generation,file,content,name,_work:work}));
             }
             if request.name=="settings" && tx.total_changes()!=before_changes {if let Some(s)=slot.as_mut() {s.redo.clear();}}

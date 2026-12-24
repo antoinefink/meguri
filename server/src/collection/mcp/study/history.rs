@@ -20,7 +20,7 @@ fn atom(v:ValueRef<'_>,bytes:&mut usize)->Result<Atom> {
 }
 fn layout(c:&Connection,name:&str)->Result<Layout> {
     let mut q=c.prepare(&format!("PRAGMA main.table_info({})",quote(name)))?;
-    let data=q.query_map([],|r|Ok((r.get::<_,String>(1)?,r.get::<_,usize>(5)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let data=q.query_map([],|r|Ok((r.get::<_,String>(1)?,r.get::<_,i64>(5)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let columns=data.iter().map(|(n,_)|n.clone()).collect::<Vec<_>>();
     let mut keys=data.iter().enumerate().filter(|(_,(_,pk))|*pk>0).map(|(i,(_,pk))|(*pk,i)).collect::<Vec<_>>();keys.sort();
     if columns.is_empty() || columns.len()>256 || keys.is_empty() {return Err(Error::new("storage_unavailable"));}
