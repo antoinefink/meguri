@@ -3,7 +3,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiError, asError, isPasskey, parseSecurity } from "./api";
 import type { Me, Passkey, Security as SignInMethods } from "./api";
-import { createPasskey, challengeLifetime, forgetPasskey, keepOnlyPasskeys, PasskeyError, passkeyNameError, refused } from "./passkeys";
+import { createPasskey, challengeLifetime, forgetPasskey, keepOnlyPasskeys, PasskeyError, nextPasskeyName, passkeyNameError, refused } from "./passkeys";
 import type { PasskeyCreation, PasskeyRequest, PasskeySupport } from "./passkeys";
 import { AccountName, ConfirmIdentity, failure, PasskeyIcon, useAccountAction } from "./passkey-ui";
 import { passwordError } from "./policy";
@@ -100,7 +100,7 @@ function PasskeysCard(shared: Shared) {
   const { attempt, pending, asking, confirm, outcome, setOutcome, alive, acting: addButton } = useConfirm(shared, "Meguri asks for this before adding a way to sign in.", () => { focusAdd.current = true; });
   // `created` waits for a fresh click; `unsaved` was made but its answer from the server was lost.
   const [created, setCreated] = useState<{ creation: PasskeyCreation; at: number } | null>(null);
-  const unsaved = useRef<(Awaited<ReturnType<typeof createPasskey>> & { rpId: string }) | null>(null), life = useRef(new AbortController()), proceed = useRef<HTMLButtonElement>(null);
+  const unsaved = useRef<(Awaited<ReturnType<typeof createPasskey>> & { rpId: string; uncertain: boolean }) | null>(null), life = useRef(new AbortController()), proceed = useRef<HTMLButtonElement>(null);
   useEffect(() => { life.current = new AbortController(); return () => life.current.abort(); }, []);
   useLayoutEffect(() => { if (created) proceed.current?.focus(); }, [created]);
   useLayoutEffect(() => {
@@ -116,7 +116,7 @@ function PasskeysCard(shared: Shared) {
       const creation = ready ?? await api<PasskeyCreation>("/api/me/passkeys/options", {}, life.current.signal, me.id);
       if (!alive.current) return;
       if (creation.user_id !== me.id) throw new ApiError("stale_authority");
-      try { unsaved.current = { ...await createPasskey(creation, life.current.signal), rpId: creation.rp_id }; }
+      try { unsaved.current = { ...await createPasskey(creation, life.current.signal, nextPasskeyName(passkeys.map(item => item.name))), rpId: creation.rp_id, uncertain: false }; }
       catch (caught) {
         focusAdd.current = true; setCreated(null);
         // After a verification step the browser may want one more click before its dialog.
@@ -136,12 +136,15 @@ function PasskeysCard(shared: Shared) {
       let saved: boolean | null = false;
       if (lost || (again && ["passkey_exists", "passkey_invalid"].includes(error.code))) saved = await isSaved(made.id);
       if (!alive.current) return;
+      // Even a "not saved" is not final then: the first request may still be running.
+      if (lost || error.status >= 500) made.uncertain = true;
       if (!saved) {
         const open = lost || saved === null || [429, 500, 503].includes(error.status) || error.code === "verification_required";
         if (!open) {
           unsaved.current = null;
           // Refused for good: this passkey can never sign anyone in, so the password manager may drop it.
-          if (error.code !== "passkey_exists") void forgetPasskey(made.rpId, made.id);
+          // Not after an unconfirmed answer: the server may hold it.
+          if (error.code !== "passkey_exists" && !made.uncertain) void forgetPasskey(made.rpId, made.id);
         }
         throw caught;
       }
@@ -205,7 +208,7 @@ function PasswordCard({ onSignedOut, ...shared }: Shared & { onSignedOut: (messa
     if (password !== confirmation) fields.confirmation = "The passwords must match exactly.";
     if (Object.keys(fields).length) { setOutcome({ error: true, text: "Please check the form.", fields }); return; }
     void attempt(methods.password ? { name: "save", run: async () => {
-      try { await api("/api/password", { current_password: current, new_password: password }); }
+      try { await api("/api/password", { current_password: current, new_password: password }, undefined, me.id); }
       catch (caught) {
         if (asError(caught).status !== 401) throw caught;
         // A wrong password and an ended session get the same answer here. Only the session check tells them apart.

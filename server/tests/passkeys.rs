@@ -459,6 +459,8 @@ async fn a_page_that_shows_another_account_cannot_act() {
         let post = h.client.post(format!("{}/api/me/{path}", h.base)).json(&body);
         error(shown(post, &other).await.unwrap(), 409, "stale_authority").await;
     }
+    let replace = h.client.post(format!("{}/api/password", h.base)).json(&json!({"current_password":PASSWORD,"new_password":NEW_PASSWORD}));
+    error(shown(replace, &other).await.unwrap(), 409, "stale_authority").await;
     let get = || h.client.get(format!("{}/api/me/security", h.base));
     error(shown(get(), &other).await.unwrap(), 409, "stale_authority").await;
     error(shown(get(), "short").await.unwrap(), 400, "invalid_request").await;

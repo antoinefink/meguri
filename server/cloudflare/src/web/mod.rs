@@ -429,6 +429,7 @@ fn dispatch(db: &Connection, req: &Request, body: &[u8], setup: &str, now: i64) 
         "/api/password" => {
             let request: Password = parse(body)?;
             let actor = authenticate(db, req, now)?;
+            auth::expected_account(req, &actor, false)?;
             if credential::new_password(&request.new_password).is_err() {
                 return Ok(Step::Done(Response::field("new_password")));
             }

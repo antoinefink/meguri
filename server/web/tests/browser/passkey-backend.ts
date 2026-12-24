@@ -76,7 +76,7 @@ export class Backend {
       const request = route.request(), path = new URL(request.url()).pathname;
       const body = request.method() === "POST" ? request.postDataJSON() as Body : undefined;
       this.calls.push({ path, body });
-      if (/^\/api\/me\/(security|verify|passkeys|password|app-code|sign-out-everywhere)(\/|$)/.test(path)) {
+      if (path === "/api/password" || /^\/api\/me\/(security|verify|passkeys|password|app-code|sign-out-everywhere)(\/|$)/.test(path)) {
         // The page always names its account, and the server refuses to act on another one.
         const expected = request.headers()["x-meguri-expected-account"]; expect(expected, path).toBeTruthy();
         if (this.session && expected !== this.account.id) { this.refused.push(path); return this.send(route, 409, { error: { code: "stale_authority" } }); }

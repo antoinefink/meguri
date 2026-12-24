@@ -1002,6 +1002,10 @@ fn a_page_that_shows_another_account_cannot_act() {
         ("/api/me/password/remove", "{}"),
         ("/api/me/app-code", "{}"),
         ("/api/me/sign-out-everywhere", "{}"),
+        (
+            "/api/password",
+            r#"{"current_password":"any","new_password":"Synthetic replacement 2026"}"#,
+        ),
     ] {
         let mut request = request(path, SESSION);
         let name = "x-meguri-expected-account";

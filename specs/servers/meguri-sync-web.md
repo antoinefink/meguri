@@ -281,7 +281,7 @@ An account without a password is explicitly marked so. Its stored hash is of a s
 
 The `passkey` member of a claim is a `registration`. For setup and invitation it also carries `account_id`, the `user_id` that the options returned; the challenge authenticates it, and it becomes the account ID.
 
-The page sends W11's `X-Meguri-Expected-Account` on every `/api/me` route above, so that a tab whose session was replaced by another account's cannot act on that account. It stays optional for other callers.
+The page sends W11's `X-Meguri-Expected-Account` on every `/api/me` route above and on `/api/password`, so that a tab whose session was replaced by another account's cannot act on that account. It stays optional for other callers.
 
 New errors are `verification_required` and `proof_rejected` (403), `passkey_invalid` (422), `passkey_exists`, `passkey_limit`, `last_sign_in_method` and `password_exists` (409). Unknown and foreign passkey IDs are both `route_not_found`. `proof_rejected` is a wrong password or passkey while verifying a session; unlike `authentication_failed`, the session is still good.
 
@@ -313,4 +313,4 @@ The sign-in card, also on MCP consent, offers `Sign in with a passkey` beside th
 
 The Security page shows whether the account has a password and lists its passkeys with their name, whether they are synced, when they were added and last used. It offers adding, renaming and removing passkeys, and setting, changing or removing the password. It explains a choice that is unavailable instead of failing on it. It also offers signing out everywhere, after a confirmation that names what ends. When an action needs recent verification, ask for the password or a passkey in place and then continue the action.
 
-Connection offers an app sign-in code with its expiry, as the way in for accounts without a password and as an alternative for the others. Name a new passkey after its provider when the browser reports one, and let the person change the name. All of this keeps W1's accessibility rules and the existing visual system, and adds no dependency.
+Connection offers an app sign-in code with its expiry, as the way in for accounts without a password and as an alternative for the others. A new passkey takes the first free name of `Passkey`, `Passkey 2` and so on, and the person can change it. Meguri keeps no list of authenticator models: the public one has no licence and is being withdrawn (read 2026-12-24). All of this keeps W1's accessibility rules and the existing visual system, and adds no dependency.

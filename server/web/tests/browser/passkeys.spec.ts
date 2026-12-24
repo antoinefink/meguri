@@ -329,14 +329,29 @@ test("a refused passkey is reported to the password manager, and a removed one t
   const rpId = new URL(baseURL!).hostname;
   await backend.signIn(page.context()); await page.goto("/settings");
   // An answer that settles nothing keeps the passkey for the next try.
-  backend.fail("/api/me/passkeys", { status: 503, code: "storage_unavailable" }, { status: 409, code: "passkey_limit" });
-  await button(page, "Add a passkey").click(); await expect(page.getByRole("alert")).toContainText("Storage is unavailable.");
+  backend.fail("/api/me/passkeys", { status: 429, code: "rate_limited" }, { status: 409, code: "passkey_limit" });
+  await button(page, "Add a passkey").click(); await expect(page.getByRole("alert")).toBeVisible();
   expect(await signals()).toEqual([]);
   await button(page, "Add a passkey").click(); await expect(page.getByRole("alert")).toContainText("already has 20 passkeys");
   await expect.poll(signals).toEqual([{ name: "signalUnknownCredential", rpId, credentialId: expect.any(String) }]);
   await button(page, "Add a passkey").click(); await expect(row(page, "Passkey")).toBeVisible();
   await button(page, "Remove Passkey").click(); await button(page, "Confirm remove Passkey").click();
   await expect.poll(async () => (await signals())[1]).toEqual({ name: "signalAllAcceptedCredentials", rpId, userId: backend.account.id, allAcceptedCredentialIds: [] });
+});
+
+for (const [answer, first, check] of [["lost", "lost-after", "lost"], ["late", "lost", null], ["unconfirmed", { status: 503, code: "storage_unavailable" }, null]] as const) test(`a passkey whose answer was ${answer} is never reported as unknown`, async ({ page, baseURL }) => {
+  await page.addInitScript(() => {
+    const log: object[] = []; (window as unknown as { signals: object[] }).signals = log;
+    Object.defineProperty(PublicKeyCredential, "signalUnknownCredential", { value: async (value: object) => { log.push(value); } });
+  });
+  const { backend } = await start(page, baseURL!);
+  await backend.signIn(page.context()); await page.goto("/settings");
+  // The server may hold the passkey, now or when the first request ends, whatever a check says meanwhile.
+  backend.fail("/api/me/passkeys", first, { status: 409, code: "passkey_limit" });
+  if (check) backend.fail("/api/me/verify/passkey/options", check);
+  await button(page, "Add a passkey").click(); await expect(page.getByRole("alert")).toContainText(answer === "unconfirmed" ? "Storage is unavailable." : "The response was lost.");
+  await button(page, "Add a passkey").click(); await expect(page.getByRole("alert")).toContainText("already has 20 passkeys");
+  expect(await page.evaluate(() => (window as unknown as { signals: object[] }).signals)).toEqual([]);
 });
 
 test("a removal or new name whose answer was lost is settled by the list", async ({ page, baseURL }) => {
@@ -494,6 +509,11 @@ test("another tab's account is never changed from this page", async ({ page, bas
   const cases: { path: string; refused: string; prepare?: () => void; act: () => Promise<void> }[] = [
     { path: "/settings", refused: "/api/me/password/remove", act: async () => { await button(page, "Remove password").click(); await button(page, "Confirm remove password").click(); } },
     { path: "/settings", refused: "/api/me/sign-out-everywhere", act: async () => { await button(page, "Sign out everywhere").click(); await button(page, "Confirm sign out everywhere").click(); } },
+    { path: "/settings", refused: "/api/password", act: async () => {
+      await page.getByLabel("Current password", { exact: true }).fill(accountPassword);
+      for (const label of ["New password", "Confirm new password"]) await page.getByLabel(label, { exact: true }).fill("Synthetic replacement 2026");
+      await button(page, "Replace password and sign out").click();
+    } },
     { path: "/settings", refused: "/api/me/passkeys/options", act: () => button(page, "Add a passkey").click() },
     { path: "/connection", refused: "/api/me/app-code", act: () => button(page, "Create sign-in code").click() },
     { path: "/settings", refused: "/api/me/verify", prepare: () => { backend.verifiedUntil = 0; }, act: async () => {
@@ -565,6 +585,11 @@ test("a sign-in code is shown once, expires and never outlives the page", async 
   await page.clock.fastForward("09:30"); await expect(code).toBeVisible();
   await page.clock.fastForward("00:30");
   await expect(page.getByText("The code has expired.", { exact: false })).toBeVisible();
+  await expect(code).toHaveCount(0);
+  // A computer that slept through the ten minutes hides the code as soon as the person is back.
+  backend.verifiedUntil = Date.now() + 3_600_000; await page.reload();
+  await button(page, "Create sign-in code").click(); await expect(code).toHaveValue("7K3QM-9TZXA-4H2PC-00003");
+  await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 11 * 60_000; dispatchEvent(new Event("focus")); });
   await expect(code).toHaveCount(0);
   backend.password = accountPassword; await page.reload();
   await expect(page.getByText("To avoid typing your password in an app, use a one-time code instead.", { exact: true })).toBeVisible();

@@ -56,8 +56,11 @@ function ConnectionDetails({ me, support, sessionLoss }: { me: Me; support: Pass
   useEffect(() => {
     if (!code) return;
     // Counted here, because this device's clock may be wrong.
-    const timer = setTimeout(() => { setCode(null); setOutcome({ text: "The code has expired. Create a new one if you still need it." }); }, codeLifetime);
-    return () => clearTimeout(timer);
+    const at = Date.now(), expire = () => { setCode(null); setOutcome({ text: "The code has expired. Create a new one if you still need it." }); }, timer = setTimeout(expire, codeLifetime);
+    // Timers pause while the computer sleeps, so check the age again when the person comes back.
+    const back = () => { if (document.visibilityState === "visible" && Date.now() - at >= codeLifetime) expire(); };
+    addEventListener("focus", back); document.addEventListener("visibilitychange", back);
+    return () => { clearTimeout(timer); removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
   }, [code]);
   useLayoutEffect(() => { if (code) area.current?.querySelector<HTMLInputElement>("input")?.focus(); }, [code]);
   useLayoutEffect(() => { if (focusTrigger.current && !asking) { focusTrigger.current = false; acting.current?.focus(); } });

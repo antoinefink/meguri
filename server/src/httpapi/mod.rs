@@ -709,7 +709,7 @@ async fn dispatch(
         }
         "/api/password" => {
             let body: Password = parse(bytes)?;
-            let a = authority(service, &parts.headers).await?;
+            let a = displayed(service, &parts.headers).await?;
             service
                 .change_password(ip, a, body.current_password, body.new_password)
                 .await?;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decode, encode, passkeyError, PasskeyError, passkeyName, passkeyNameError, passkeySupport } from "../src/passkeys.js";
+import { decode, encode, passkeyError, PasskeyError, nextPasskeyName, passkeyNameError, passkeySupport } from "../src/passkeys.js";
 import { api, ApiError, errorMessage, parseSecurity } from "../src/api.js";
 
 test("binary ceremony values are unpadded base64url", () => {
@@ -15,14 +15,10 @@ test("binary ceremony values are unpadded base64url", () => {
   }
 });
 
-test("a new passkey is named after the password manager that made it", () => {
-  const data = (model: string) => Uint8Array.from([...new Uint8Array(37), ...Buffer.from(model.replaceAll("-", ""), "hex"), 9, 9]);
-  assert.equal(passkeyName(data("fbfc3007-154e-4ecc-8c0b-6e020557d7bd")), "Apple Passwords");
-  assert.equal(passkeyName(data("ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4")), "Google Password Manager");
-  assert.equal(passkeyName(data("bada5566-a7aa-401f-bd96-45619a55120d")), "1Password");
-  // Some browsers withhold the model.
-  assert.equal(passkeyName(data("00000000-0000-0000-0000-000000000000")), "Passkey");
-  assert.equal(passkeyName(new Uint8Array(37)), "Passkey");
+test("a new passkey takes the first free name", () => {
+  assert.equal(nextPasskeyName([]), "Passkey");
+  assert.equal(nextPasskeyName(["Passkey", "Laptop"]), "Passkey 2");
+  assert.equal(nextPasskeyName(["Passkey 2", "Passkey", "Passkey 4"]), "Passkey 3");
 });
 
 test("passkey names follow the server's limits", () => {
