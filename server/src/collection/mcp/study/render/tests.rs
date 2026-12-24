@@ -3,13 +3,14 @@ use super::*;
 use meguri_model::proto::{ProtoBlob, deck::{DeckCommon, DeckKindMessage, NormalDeck},
     deck_config::DeckConfigMessage, notetype::{FieldConfig, NotetypeConfig, TemplateConfig}};
 use rusqlite::params;
+use std::os::unix::fs::OpenOptionsExt;
 
 struct Fixture { _dir: tempfile::TempDir, c: Connection }
 impl Fixture {
     fn new(front: &str, back: &str, question: &str, answer: &str, cloze: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("synthetic.anki2");
-        std::fs::File::create_new(&path).unwrap();
+        std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&path).unwrap();
         crate::collection::schema::create_blank(&path, 1_700_000_000, 1_700_000_000_000).unwrap();
         let c = crate::collection::schema::open(&path, true).unwrap();
         c.pragma_update(None, "max_page_count", 10000).unwrap();

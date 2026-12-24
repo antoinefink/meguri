@@ -7,6 +7,7 @@ use meguri_model::{card::{CardQueue,CardType},card_data::CardData,deck::Deck,dec
 use meguri_sched::{answer,model::preset::PresetView,states::fsrs_glue::FsrsCache};
 use meguri_storage::Record;
 use rusqlite::params;
+use std::os::unix::fs::OpenOptionsExt;
 
 const NOW:i64=1_894_701_600_000;
 
@@ -298,6 +299,7 @@ fn returned_interval_survives_next_answer_refresh_and_failed_publication() {
             }
             rendering(&c,&[10,next_id]);
             let dir=tempfile::tempdir().unwrap();let path=dir.path().join("synthetic.anki2");
+            std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&path).unwrap();
             c.execute("VACUUM INTO ?1",[path.to_str().unwrap()]).unwrap();drop(c);
             let c=crate::collection::schema::open_mcp(&path,true).unwrap();start(&c,NOW,0).unwrap();
             let scope=json!({"deck_id":"1"});let mut held=None;
@@ -377,6 +379,7 @@ fn retained_queue_reuses_cutoff_and_invalidates_on_external_write_day_and_scope(
 fn retained_identity_survives_request_connections_but_detects_unstamped_external_writes() {
     let dir=tempfile::tempdir().unwrap();let path=dir.path().join("synthetic.anki2");
     let c=fixture();card(&c,10,10,1,CardQueue::New);
+    std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&path).unwrap();
     c.execute("VACUUM INTO ?1",[path.to_str().unwrap()]).unwrap();drop(c);
     let scope=json!({"deck_id":"1"});let mut held=None;
     let c=crate::collection::schema::open_mcp(&path,true).unwrap();register(&c).unwrap();

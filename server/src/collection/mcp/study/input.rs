@@ -19,6 +19,12 @@ enum Scope {All(All), Deck(Deck)}
 #[derive(Deserialize)] #[serde(deny_unknown_fields)]
 struct Start {scope:Scope,minutes_west:i32}
 #[derive(Deserialize)] #[serde(deny_unknown_fields)]
+struct Resume {session_id:Option<String>,generation:Option<String>,recovery:Option<Recovery>,minutes_west:i32}
+#[derive(Deserialize)] #[serde(untagged)]
+enum Recovery {Scheduled(Scheduled),Practice(Practice)}
+#[derive(Deserialize)] #[serde(deny_unknown_fields)] struct Scheduled {scope:Scope}
+#[derive(Deserialize)] #[serde(deny_unknown_fields)] struct Practice {practice_deck_id:String}
+#[derive(Deserialize)] #[serde(deny_unknown_fields)]
 struct Refresh {session_id:String,minutes_west:i32,shown_card_id:Option<String>}
 #[derive(Deserialize)] #[serde(deny_unknown_fields)]
 struct Answer {session_id:String,minutes_west:i32,answer_id:String,card_id:String,state_token:String,render_key:String,rating:Rating,answered_at:i64,taken_milliseconds:u32}
@@ -42,7 +48,7 @@ enum DeckAction {Unbury {deck_id:String},Rebuild {deck_id:String},ReturnCards {d
 #[derive(Deserialize)] #[serde(deny_unknown_fields)]
 struct CustomRequest {action_id:String,deck_id:String,custom:Custom,minutes_west:i32}
 #[derive(Deserialize)] #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
-enum Custom {MoreNew {count:u32},Ahead {days:u32},Forgotten {days:u32},Practice}
+enum Custom {MoreNew {count:u32},Ahead {days:u32},Forgotten {days:u32},Practice {}}
 #[derive(Deserialize)] #[serde(deny_unknown_fields)] struct CardInfo {card_id:String}
 #[derive(Deserialize)] #[serde(deny_unknown_fields)] struct Settings {changes:Changes}
 #[derive(Deserialize)] #[serde(deny_unknown_fields)]
@@ -57,7 +63,7 @@ pub(super) fn parse(name:&str,bytes:&[u8])->Result<Value> {
     if bytes.len()>16*1024 {return Err(Error::new("request_too_large"));}
     match name {
         "overview"=>typed::<Offset>(bytes)?,"prepare"=>typed::<Prepare>(bytes)?,
-        "start"=>typed::<Start>(bytes)?,"refresh"=>typed::<Refresh>(bytes)?,
+        "start"=>typed::<Start>(bytes)?,"resume"=>typed::<Resume>(bytes)?,"refresh"=>typed::<Refresh>(bytes)?,
         "answer"=>typed::<Answer>(bytes)?,"action"=>typed::<ActionRequest>(bytes)?,
         "undo"|"redo"=>typed::<History>(bytes)?,"deck-action"=>typed::<DeckRequest>(bytes)?,
         "custom"=>typed::<CustomRequest>(bytes)?,"card-info"=>typed::<CardInfo>(bytes)?,
@@ -68,6 +74,11 @@ pub(super) fn parse(name:&str,bytes:&[u8])->Result<Value> {
     if let Some(w)=v.get("minutes_west") {if !w.as_i64().is_some_and(|n|(-1439..=1439).contains(&n)) {return Err(invalid());}}
     if name=="refresh" && v.get("shown_card_id").is_none() {return Err(invalid());}
     if name=="start" && v["scope"].get("all").is_some_and(|a|a!=true) {return Err(invalid());}
+    if name=="resume" {
+        for key in ["session_id","generation","recovery"] {if v.get(key).is_none() {return Err(invalid());}}
+        if v["recovery"]["scope"].get("all").is_some_and(|a|a!=true) {return Err(invalid());}
+        if !v["recovery"].is_null() && (v["session_id"].is_null() || v["generation"].is_null()) {return Err(invalid());}
+    }
     if name=="action" && v["action"]["kind"]=="flag" && v["action"]["flag"].as_u64().is_none_or(|n|n>7) {return Err(invalid());}
     fn bounds(v:&Value)->Result<()> {
         match v {

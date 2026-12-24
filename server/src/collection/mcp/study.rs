@@ -17,7 +17,7 @@ use session::Session;
 // Docker study is available in production as well as the integration suite.
 pub(crate) const AVAILABLE:bool=true;
 pub(crate) fn route(path:&str)->Option<&str> {
-    path.strip_prefix("/api/me/study/").filter(|n|matches!(*n,"overview"|"prepare"|"start"|"refresh"|"answer"|"action"|"undo"|"redo"|"deck-action"|"custom"|"card-info"|"settings"|"end"|"media"))
+    path.strip_prefix("/api/me/study/").filter(|n|matches!(*n,"overview"|"prepare"|"start"|"resume"|"refresh"|"answer"|"action"|"undo"|"redo"|"deck-action"|"custom"|"card-info"|"settings"|"end"|"media"))
 }
 #[derive(Clone)]
 pub(crate) struct Request {pub name:String,pub value:Value,pub received:i64}
@@ -84,6 +84,15 @@ fn issue(c:&Connection,s:&mut Session,now:i64,west:i32,mut head:Value)->Result<(
     s.head=head;s.issued=now;s.touched=std::time::Instant::now();Ok(())
 }
 fn keep(s:&Session)->Option<String> {s.head["cards"][0]["card_id"].as_str().map(str::to_owned)}
+// Non-card queue metadata survives a reload or compact receipt. Live sessions
+// always retain their full server-owned selection, practice mode and totals.
+fn started(s:&Session,resumed:bool)->Value {
+    let mut value=s.started(resumed);
+    value["recovery"]=if s.scope["custom"]["kind"]=="practice" {json!({"practice_deck_id":s.scope["deck_id"]})}
+        else if let Some(deck)=s.scope.get("deck_id") {json!({"scope":{"deck_id":deck}})}
+        else {json!({"scope":{"all":true}})};
+    value
+}
 /// Executed under the publication guard and one transaction. Session changes
 /// remain a clone until collection COMMIT and external receipt completion.
 pub(crate) fn run(c:&Connection,now:i64,generation:&str,epoch:i64,sign_in:[u8;32],request:&Request,slot:&mut Option<Session>,backend:&super::Backend,context:&super::Context)->Result<Value> {
@@ -102,14 +111,36 @@ pub(crate) fn run(c:&Connection,now:i64,generation:&str,epoch:i64,sign_in:[u8;32
             if !resumed {queue::start(c,now,west)?;}
             if !resumed {*slot=Some(Session::new(generation,epoch,sign_in,r["scope"].clone(),west,day(c,now,west)?.today)?);}
             let s=slot.as_mut().ok_or_else(||Error::new("session_gone"))?;let keep=keep(s);
-            project(c,s,now,west,keep.as_deref())?;Ok(s.started(resumed))
+            project(c,s,now,west,keep.as_deref())?;Ok(started(s,resumed))
+        },
+        "resume"=>{
+            if !r["generation"].is_null() && r["generation"]!=generation {return Err(Error::new("generation_changed"));}
+            if let Some(s)=slot.as_mut() {
+                if s.sign_in!=sign_in || (!r["session_id"].is_null() && r["session_id"]!=s.id) {
+                    return Ok(json!({"result":"displaced"}));
+                }
+                let keep=keep(s);project(c,s,now,west,keep.as_deref())?;
+                return Ok(json!({"result":"resumed","started":started(s,true)}));
+            }
+            // No competing session exists under the account's serialized guard.
+            // Rebuild only the current queue; never replay a custom adjustment.
+            let recovery=&r["recovery"];
+            if recovery.is_null() {return Ok(json!({"result":"expired"}));}
+            if super::write::config(c,"fsrs")?!=Some(json!(true)) {return Err(Error::new("fsrs_policy_pending"));}
+            let scope=if let Some(deck)=recovery.get("practice_deck_id") {
+                operations::run(c,now,west,"custom",&json!({"deck_id":deck,"custom":{"kind":"practice"}}))?
+            }else {recovery["scope"].clone()};
+            if scope.is_null() {return Ok(json!({"result":"expired"}));}
+            let mut s=Session::new(generation,epoch,sign_in,scope,west,day(c,now,west)?.today)?;
+            project(c,&mut s,now,west,None)?;let value=started(&s,false);*slot=Some(s);
+            Ok(json!({"result":"resumed","started":value}))
         },
         "custom"=>{
             queue::start(c,now,west)?;
             let scope=operations::run(c,now,west,name,r)?;
             if scope.is_null() {return Ok(json!({"result":"no_cards"}));}
             let mut s=Session::new(generation,epoch,sign_in,scope,west,day(c,now,west)?.today)?;
-            project(c,&mut s,now,west,None)?;let started=s.started(false);*slot=Some(s);
+            project(c,&mut s,now,west,None)?;let started=started(&s,false);*slot=Some(s);
             Ok(json!({"result":"started","started":started}))
         },
         "deck-action"=>{operations::run(c,now,west,name,r)?;Ok(Value::Null)},

@@ -54,7 +54,7 @@ fn answer(started:&Value,id:&str)->Value {
 async fn strict_browser_admission_shapes_and_offsets() {
     let h=Harness::new().await;let account=h.setup().await;let id=account["id"].as_str().unwrap();let cookie=h.login("root.admin",PASSWORD).await;seed(&h,id);
     assert_eq!(h.get("/api/me",Some(&cookie)).await.json::<Value>().await.unwrap()["data"]["study"],true);
-    for name in ["overview","prepare","start","refresh","answer","action","undo","redo","deck-action","custom","card-info","settings","end","media"] {
+    for name in ["overview","prepare","start","resume","refresh","answer","action","undo","redo","deck-action","custom","card-info","settings","end","media"] {
         error(h.post(&format!("/api/me/study/{name}"),json!({}),None).await,401,"authentication_failed").await;
         error(h.post(&format!("/api/me/study/{name}"),json!({}),Some(&cookie)).await,400,"invalid_request").await;
     }
@@ -75,11 +75,18 @@ async fn duplicate_answers_restart_replay_and_content_binding() {
     let started=start(&h,&cookie,&id).await;assert_eq!(started["head"]["cards"].as_array().unwrap().len(),2);
     let body=answer(&started,"generated-answer");
     let (a,b)=tokio::join!(request(&h,&cookie,&id,"answer",body.clone()),request(&h,&cookie,&id,"answer",body.clone()));
-    for r in [a,b] {assert_eq!(r.status(),200);assert_eq!(r.json::<Value>().await.unwrap()["data"]["result"],"accepted");}
+    let mut outcomes=Vec::new();
+    for r in [a,b] {
+        assert_eq!(r.status(),200);let mut outcome=r.json::<Value>().await.unwrap()["data"].clone();assert_eq!(outcome["result"],"accepted");
+        // W14.4 refreshes the live head separately from the durable outcome.
+        outcome.as_object_mut().unwrap().remove("head");outcomes.push(outcome);
+    }
+    assert_eq!(outcomes[0],outcomes[1]);
     let c=schema::open(&path(&h,&id),false).unwrap();assert_eq!(c.query_row("SELECT count(*) FROM revlog",[],|r|r.get::<_,i64>(0)).unwrap(),1);drop(c);
     // Receipt is outside the collection and remains valid after service-key rotation.
     let h=Harness::reopen(h.stop().await).await;
-    let replay=data(&h,&cookie,&id,"answer",body.clone()).await;assert_eq!(replay["result"],"accepted");assert!(replay["head"].is_null());
+    let mut replay=data(&h,&cookie,&id,"answer",body.clone()).await;assert_eq!(replay["result"],"accepted");assert!(replay["head"].is_null());
+    replay.as_object_mut().unwrap().remove("head");assert_eq!(replay,outcomes[0]);
     let mut changed=body;changed["rating"]=json!("easy");error(request(&h,&cookie,&id,"answer",changed).await,400,"invalid_request").await;
     let c=schema::open(&path(&h,&id),false).unwrap();assert_eq!(c.query_row("SELECT count(*) FROM revlog",[],|r|r.get::<_,i64>(0)).unwrap(),1);
     assert_eq!(c.query_row("SELECT count(*) FROM sqlite_schema WHERE name LIKE 'study_%'",[],|r|r.get::<_,i64>(0)).unwrap(),0);drop(c);h.stop().await;
@@ -222,5 +229,63 @@ async fn practice_is_ephemeral_custom_is_idempotent_and_settings_return_synced_v
     assert_eq!(c.query_row("SELECT count(*) FROM revlog",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     assert_eq!(c.query_row("SELECT usn,mod FROM col",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).unwrap(),before);
     let undone=data(&h,&cookie,id,"undo",json!({"session_id":practice["started"]["session_id"],"step_id":graded["head"]["undo"]["step_id"]})).await;assert_eq!(undone["head"]["cards"][0]["card_id"],practice["started"]["head"]["cards"][0]["card_id"]);
+    let resume=json!({"session_id":practice["started"]["session_id"],"generation":practice["started"]["generation"],"recovery":practice["started"]["recovery"],"minutes_west":-60});
+    let totals=data(&h,&cookie,id,"resume",resume.clone()).await;
+    assert_eq!(totals["result"],"resumed");assert_eq!(totals["started"]["session_id"],practice["started"]["session_id"]);
+    assert_eq!(totals["started"]["studied"]["answers"],0);assert_eq!(totals["started"]["head"]["cards"][0]["practice"],true);
+    let redone=data(&h,&cookie,id,"redo",json!({"session_id":practice["started"]["session_id"],"step_id":undone["head"]["redo"]["step_id"]})).await;
+    assert_eq!(redone["head"]["cards"][0]["practice"],true);
+    let totals=data(&h,&cookie,id,"resume",resume).await;
+    assert_eq!(totals["started"]["studied"]["answers"],1);assert_eq!(totals["started"]["studied"]["cards"],1);
+    assert_eq!(totals["started"]["studied"]["milliseconds"],3000);
+    assert_eq!(data(&h,&cookie,id,"answer",answer(&totals["started"],"generated-practice-after-redo")).await["result"],"accepted");
+    assert_eq!(c.query_row("SELECT count(*) FROM revlog",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(c.query_row("SELECT usn,mod FROM col",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).unwrap(),before);
     assert_eq!(data(&h,&cookie,id,"deck-action",json!({"action_id":"generated-empty-unbury","action":{"kind":"unbury","deck_id":"1"},"minutes_west":-60})).await,Value::Null);drop(c);h.stop().await;
+}
+
+#[tokio::test]
+async fn resume_discovers_current_session_and_never_displaces_a_newer_scope_or_sign_in() {
+    let h=Harness::new().await;let account=h.setup().await;let id=account["id"].as_str().unwrap();let cookie=h.login("root.admin",PASSWORD).await;seed(&h,id);
+    let old=start(&h,&cookie,id).await;
+    let recovery=json!({"session_id":old["session_id"],"generation":old["generation"],"recovery":old["recovery"],"minutes_west":-60});
+    let discovered=data(&h,&cookie,id,"resume",json!({"session_id":null,"generation":null,"recovery":null,"minutes_west":-60})).await;
+    assert_eq!(discovered["started"]["session_id"],old["session_id"]);
+    let newer=data(&h,&cookie,id,"start",json!({"scope":{"all":true},"minutes_west":-60})).await;
+    assert_ne!(newer["session_id"],old["session_id"]);
+    assert_eq!(data(&h,&cookie,id,"resume",recovery.clone()).await,json!({"result":"displaced"}));
+    let other_cookie=h.login("root.admin",PASSWORD).await;
+    assert_eq!(data(&h,&other_cookie,id,"resume",json!({"session_id":null,"generation":null,"recovery":null,"minutes_west":-60})).await,json!({"result":"displaced"}));
+    // The newer offer and totals still belong to its original client.
+    let current=data(&h,&cookie,id,"resume",json!({"session_id":newer["session_id"],"generation":newer["generation"],"recovery":null,"minutes_west":-60})).await;
+    assert_eq!(current["started"]["session_id"],newer["session_id"]);assert_eq!(current["started"]["studied"],newer["studied"]);
+    assert_eq!(current["started"]["head"]["cards"][0]["card_id"],newer["head"]["cards"][0]["card_id"]);
+    data(&h,&cookie,id,"end",json!({"session_id":newer["session_id"]})).await;
+    assert_eq!(data(&h,&cookie,id,"resume",json!({"session_id":old["session_id"],"generation":old["generation"],"recovery":null,"minutes_west":-60})).await,json!({"result":"expired"}));
+    let rebuilt=data(&h,&cookie,id,"resume",recovery).await;
+    assert_eq!(rebuilt["result"],"resumed");assert_eq!(rebuilt["started"]["resumed"],false);assert_ne!(rebuilt["started"]["session_id"],old["session_id"]);
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn custom_receipt_after_restart_recovers_practice_without_replaying_or_replacing() {
+    let h=Harness::new().await;let account=h.setup().await;let id=account["id"].as_str().unwrap().to_owned();let cookie=h.login("root.admin",PASSWORD).await;seed(&h,&id);
+    start(&h,&cookie,&id).await;
+    let custom=json!({"action_id":"generated-lost-custom-reply","deck_id":"1","custom":{"kind":"practice"},"minutes_west":-60});
+    let original=data(&h,&cookie,&id,"custom",custom.clone()).await;
+    assert_eq!(original["started"]["recovery"],json!({"practice_deck_id":"1"}));
+    let h=Harness::reopen(h.stop().await).await;
+    let receipt=data(&h,&cookie,&id,"custom",custom).await;
+    assert_eq!(receipt["result"],"started");assert!(receipt["started"]["head"].is_null());
+    assert_eq!(receipt["started"]["session_id"],original["started"]["session_id"]);
+    let resume=json!({"session_id":receipt["started"]["session_id"],"generation":receipt["started"]["generation"],"recovery":receipt["started"]["recovery"],"minutes_west":-60});
+    let recovered=data(&h,&cookie,&id,"resume",resume.clone()).await;
+    assert_eq!(recovered["result"],"resumed");assert_eq!(recovered["started"]["head"]["cards"][0]["practice"],true);
+    assert_eq!(data(&h,&cookie,&id,"answer",answer(&recovered["started"],"generated-recovered-practice-answer")).await["result"],"accepted");
+    let newer=data(&h,&cookie,&id,"start",json!({"scope":{"all":true},"minutes_west":-60})).await;
+    assert_eq!(data(&h,&cookie,&id,"resume",resume).await,json!({"result":"displaced"}));
+    let current=data(&h,&cookie,&id,"resume",json!({"session_id":newer["session_id"],"generation":newer["generation"],"recovery":null,"minutes_west":-60})).await;
+    assert_eq!(current["started"]["session_id"],newer["session_id"]);
+    let c=schema::open(&path(&h,&id),false).unwrap();assert_eq!(c.query_row("SELECT count(*) FROM revlog",[],|r|r.get::<_,i64>(0)).unwrap(),0);drop(c);
+    h.stop().await;
 }

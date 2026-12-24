@@ -120,6 +120,8 @@ fn raw_schemas_refuse_duplicate_nested_members_and_wire_drift() {
         ("answer",br#"{"session_id":"s","minutes_west":0,"answer_id":"a","card_id":"c","state_token":"t","render_key":"r","rating":"good","rating":"easy","answered_at":1,"taken_milliseconds":1}"#.as_slice()),
         ("action",br#"{"session_id":"s","action_id":"a","action":{"kind":"flag","card_id":"c","flag":1,"flag":2}}"#.as_slice()),
         ("custom",br#"{"deck_id":"1","custom":{"kind":"practice"},"minutes_west":0}"#.as_slice()),
+        ("custom",br#"{"action_id":"a","deck_id":"1","custom":{"kind":"practice","extra":true},"minutes_west":0}"#.as_slice()),
+        ("custom",br#"{"action_id":"a","deck_id":"1","custom":{"kind":"practice","kind":"practice"},"minutes_west":0}"#.as_slice()),
         ("refresh",br#"{"session_id":"s","shown_card_id":null}"#.as_slice()),
         ("settings",br#"{"changes":{"show_play_buttons":null}}"#.as_slice()),
     ] {assert_eq!(Request::parse(name,bytes).err().unwrap().code,"invalid_request");}

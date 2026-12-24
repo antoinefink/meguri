@@ -467,8 +467,8 @@ fn forgotten_uses_recent_again_answers_and_preview_membership() {
 #[test]
 fn custom_refusals_do_not_enable_fsrs_or_repair_clock_keys() {
     let mut c=fixture(); add_card(&c,100,1000,1,2,-3,20); setting(&c,"lastUnburied",json!(19));
-    for value in [json!({"kind":"more_new","count":0}),json!({"kind":"forgotten","days":31}),json!({"kind":"ahead","days":0}),json!({"kind":"practice","extra":true})] {
-        let before=dump(&c); assert_eq!(custom(&mut c,1,value).unwrap_err().code,"invalid_request"); assert_eq!(dump(&c),before);
+    for value in [json!({"kind":"more_new","count":0}),json!({"kind":"more_new","count":100_000}),json!({"kind":"forgotten","days":0}),json!({"kind":"forgotten","days":31}),json!({"kind":"ahead","days":0}),json!({"kind":"ahead","days":100_000}),json!({"kind":"practice","extra":true}),json!({"kind":"practice","count":1})] {
+        let before=dump(&c); assert_eq!(custom(&mut c,1,value.clone()).unwrap_err().code,"invalid_request","{value}"); assert_eq!(dump(&c),before);
     }
     setting(&c,"fsrs",json!(false)); let before=dump(&c);
     assert_eq!(custom(&mut c,1,json!({"kind":"more_new","count":1})).unwrap_err().code,"fsrs_policy_pending"); assert_eq!(dump(&c),before);

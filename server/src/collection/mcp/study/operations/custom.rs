@@ -14,7 +14,7 @@ enum Custom {
     MoreNew { count: u32 },
     Ahead { days: u32 },
     Forgotten { days: u32 },
-    Practice,
+    Practice {},
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -171,7 +171,7 @@ pub(super) fn run(c: &Connection, now: i64, west: i32, request: &Value) -> Resul
     if !boolean(c, "fsrs", false)? { return Err(Error::new("fsrs_policy_pending")); }
     supported(c, &source)?;
     let ctx = context(c, now, west)?;
-    if !matches!(input, Custom::Practice) { maintain_day(c, now, ctx.today)?; }
+    if !matches!(input, Custom::Practice {}) { maintain_day(c, now, ctx.today)?; }
     if let Custom::MoreNew { count } = input {
         extend(c, now, &source, ctx.today, count)?;
         let rows = meguri_storage::paging::BorrowedRows(c);
@@ -188,12 +188,12 @@ pub(super) fn run(c: &Connection, now: i64, west: i32, request: &Value) -> Resul
     let (search,order,reschedule,amount,mode) = match input {
         Custom::Ahead { days } => (format!("{literal} (prop:due<={days})"),6,true,days,"Ahead"),
         Custom::Forgotten { days } => (format!("{literal} (rated:{days}:1)"),1,false,days,"Forgotten"),
-        Custom::Practice => (literal,1,false,99_999,"ByState"),
+        Custom::Practice {} => (literal,1,false,99_999,"ByState"),
         Custom::MoreNew { .. } => unreachable!(),
     };
     let plan = plan(c, &search, &ctx)?;
     let salt = random()?;
-    if matches!(input, Custom::Practice) {
+    if matches!(input, Custom::Practice {}) {
         let ids = gather(c, &ctx, &plan, order, u32::MAX, salt as i64)?;
         return Ok(scope(source.id, &input, ids));
     }

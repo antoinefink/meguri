@@ -240,10 +240,50 @@ fn excerpt(text: &str, query: Option<&Regex>) -> Vec<Fragment> {
     if end<boundaries.len()-1 {out.push(Fragment {text:"…".into(),matched:false});} out
 }
 struct Card { id:i64, nid:i64, did:i64, ord:i64, state:CardState }
+struct CardProjection {
+    id: i64,
+    note_id: i64,
+    deck_id: i64,
+    ordinal: i64,
+    kind: i64,
+    queue: i64,
+}
+impl CardProjection {
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get("id")?,
+            note_id: row.get("nid")?,
+            deck_id: row.get("did")?,
+            ordinal: row.get("ord")?,
+            kind: row.get("type")?,
+            queue: row.get("queue")?,
+        })
+    }
+    fn card(self) -> Result<Card> {
+        Ok(Card {
+            id: self.id, nid: self.note_id, did: self.deck_id, ord: self.ordinal,
+            state: CardState::stored(self.kind, self.queue)?,
+        })
+    }
+}
+struct Candidate {
+    stored: CardProjection,
+    original_deck: i64,
+    flags: i64,
+}
+impl Candidate {
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            stored: CardProjection::read(row)?,
+            original_deck: row.get("odid")?,
+            flags: row.get("flags")?,
+        })
+    }
+}
 fn card(c:&Connection, id:i64) -> Result<Card> {
-    let stored=c.query_row("SELECT id,nid,did,ord,type,queue FROM cards WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?)))
+    let stored=c.query_row("SELECT id,nid,did,ord,type,queue FROM cards WHERE id=?1",[id],CardProjection::read)
         .optional().map_err(sql_error)?.ok_or_else(||Error::new("not_found"))?;
-    Ok(Card {id:stored.0,nid:stored.1,did:stored.2,ord:stored.3,state:CardState::stored(stored.4,stored.5)?})
+    stored.card()
 }
 pub(super) fn siblings(c:&Connection, id:i64) -> Result<Vec<String>> {
     // Qualify the index before using it, as in the shared note transactions.
@@ -258,16 +298,15 @@ fn unavailable_row(card: &Card, message: &str) -> Row {
         field:None, excerpt:vec![], deck:format!("Deck {}",card.did), template:format!("Template {}",card.ord),
         state:card.state, unavailable:Some(format!("Card {} · Note {}. {message}",card.id,card.nid)) }
 }
-fn row(c:&Connection, card:&Card, nt:&projection::NoteType, values:&[String], query:Option<&Regex>, field:Option<&str>) -> Result<Row> {
+fn row(card:&Card, deck:&projection::Deck, nt:&projection::NoteType, values:&[String], query:Option<&Regex>, field:Option<&str>) -> Result<Row> {
     if values.len()!=nt.fields.len() {return Err(projection::unavailable());}
     let matched = nt.fields.iter().zip(values).find(|(f,v)|field.is_none_or(|name|f.as_str()==name) && query.is_some_and(|q|q.is_match(v)));
     let selected = matched.or_else(||if query.is_none() {nt.fields.iter().zip(values).find(|(f,_)|field.is_none_or(|name|f.as_str()==name))} else {None});
-    let deck=projection::deck(c,card.did)?;
     let template=if nt.kind==1 {nt.templates.first()} else {nt.templates.iter().find(|(ord,_)|i64::from(*ord)==card.ord)}.ok_or_else(projection::unavailable)?;
     Ok(Row {card_id:card.id.to_string(), note_id:card.nid.to_string(),
         title:short(values.get(nt.sort).ok_or_else(projection::unavailable)?,120),
         field:selected.map(|(f,_)|f.clone()), excerpt:selected.map_or_else(Vec::new,|(_,v)|excerpt(v,query)),
-        deck:deck.name,template:projection::short(&template.1),state:card.state,unavailable:None})
+        deck:deck.name.clone(),template:projection::short(&template.1),state:card.state,unavailable:None})
 }
 enum CandidateProjection {
     BudgetReached,
@@ -290,7 +329,8 @@ fn project_candidate(c: &Connection, card: &Card, input: &PageInput, query: Opti
         // Include unchecked cards during search too. An unavailable projection
         // is explicit uncertainty, never evidence of an exhausted search.
         let placeholders = vec![String::new(); nt.fields.len()];
-        let mut unavailable = row(c, card, &nt, &placeholders, None, None)?;
+        let deck = projection::deck(c,card.did)?;
+        let mut unavailable = row(card, &deck, &nt, &placeholders, None, None)?;
         unavailable.title = "Content unavailable".into();
         unavailable.field = None;
         unavailable.excerpt.clear();
@@ -305,7 +345,8 @@ fn project_candidate(c: &Connection, card: &Card, input: &PageInput, query: Opti
         input.field.as_ref().is_none_or(|name| field.as_str() == name)
         && query.is_none_or(|q| q.is_match(value)));
     if !matches { return Ok(CandidateProjection::NoMatch); }
-    Ok(CandidateProjection::Matched(row(c, card, &nt, &values, query, input.field.as_deref())?))
+    let deck = projection::deck(c,card.did)?;
+    Ok(CandidateProjection::Matched(row(card, &deck, &nt, &values, query, input.field.as_deref())?))
 }
 
 #[derive(Serialize)]
@@ -390,12 +431,12 @@ impl Backend {
                 // OFFSET, result-wide join/sort, or query-language expansion.
                 let candidate = c.query_row(
                     "SELECT id,nid,did,ord,odid,type,queue,flags FROM cards WHERE id>?1 ORDER BY id LIMIT 1", [after],
-                    |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?,r.get::<_,i64>(6)?,r.get::<_,i64>(7)?)),
+                    Candidate::read,
                 ).optional().map_err(sql_error)?;
-                let Some((id,nid,did,ord,odid,kind,queue,flags))=candidate else {return Ok(result);};
-                let card=Card {id,nid,did,ord,state:CardState::stored(kind,queue)?};
-                if deck.is_none_or(|d|d==if odid!=0 {odid}else{card.did})
-                    && input.state.is_none_or(|state|state==card.state) && (!input.flagged || flags&7!=0) {
+                let Some(candidate)=candidate else {return Ok(result);};
+                let card=candidate.stored.card()?;
+                if deck.is_none_or(|d|d==if candidate.original_deck!=0 {candidate.original_deck}else{card.did})
+                    && input.state.is_none_or(|state|state==card.state) && (!input.flagged || candidate.flags&7!=0) {
                     let projected = match project_candidate(c,&card,&input,query.as_ref(),&mut work) {
                         Err(e) if projection::is_content_error(&e) => CandidateProjection::Matched(unavailable_row(&card,"Its content could not be inspected and was not searched. Open it in a synced app.")),
                         other => other?,
@@ -413,8 +454,8 @@ impl Backend {
                         },
                     }
                 }
-                after=id;
-                result.examined_through=Some(id.to_string());
+                after=card.id;
+                result.examined_through=Some(card.id.to_string());
                 if result.cards.len()==limit {break;}
             }
             let more=c.query_row("SELECT id FROM cards WHERE id>?1 ORDER BY id LIMIT 1",[after],|r|r.get::<_,i64>(0)).optional().map_err(sql_error)?.is_some();
@@ -430,7 +471,7 @@ impl Backend {
                 let (mid,bytes)=projection::note_head(c,card.nid)?;
                 if bytes>MAX_RECORD_BYTES {return Err(too_large());}
                 let labels=projection::notetype(c,mid)?;
-                projection::deck(c,card.did)?;
+                let deck=projection::deck(c,card.did)?;
                 let _=projection::note_fields(c,card.nid)?;
                 let stored=read::stored_note(c,card.nid)?.ok_or_else(projection::unavailable)?;
                 let nt=read::notetype(c,stored.mid)?;
@@ -440,7 +481,7 @@ impl Backend {
                 let values:Vec<_>=stored.fields.split('\u{1f}').map(visible_text).collect();
                 let card_revision=self.browse_card_revision(c,a.context(),id)?;
                 let lapses=c.query_row("SELECT lapses FROM cards WHERE id=?1",[id],|r|r.get(0)).map_err(sql_error)?;
-                let result=Detail {card_revision,lapses,card:row(c,&card,&labels,&values,None,None)?,note,field_names:nt.fields.iter().map(|f|f.name.clone()).collect(),sibling_ids,confirmation};
+                let result=Detail {card_revision,lapses,card:row(&card,&deck,&labels,&values,None,None)?,note,field_names:nt.fields.iter().map(|f|f.name.clone()).collect(),sibling_ids,confirmation};
                 Self::result_json(&result)?; Ok(result)
             })();
             match detail {

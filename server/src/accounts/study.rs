@@ -34,7 +34,9 @@ impl Service {
         let capacity=self.collections.acquire()?;let key=self.mcp_key;
         let reply_actor=original.clone();let reply_root=root.clone();let reply_sessions=self.study_sessions.clone();let budget=self.temp.clone();
         let work=self.metadata.files_try(move |_| {
-            let _held=(gate,queue,guard,browser_commit,capacity);
+            // Tuple fields drop in order: release publication and worker
+            // capacity before admitting the next queued request's replay.
+            let _held=(browser_commit,guard,capacity,queue,gate);
             let path=root.collection_path(&id)?;let _pin=root.pin_collection(&path)?;
             let generation=study::recovery::generation(&root,&id,epoch)?;
             check(&root,&original,epoch,&generation)?;
