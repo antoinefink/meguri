@@ -17,6 +17,7 @@ use meguri_sched::{
     },
 };
 use meguri_storage::queries::revlog_fsrs::HistorySelection;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub(super) fn validate_easy_days(rows: &impl ReadRows) -> Result<()> {
@@ -169,6 +170,29 @@ pub(super) struct Prediction {
 }
 
 impl Prediction {
+    pub(super) fn labels(&self, practice: bool) -> [String; 4] {
+        self.answers().map(|chosen| {
+            if practice {
+                String::new()
+            } else {
+                chosen.label.text()
+            }
+        })
+    }
+
+    /// W14 binds the exact displayed intervals as well as native C5, which
+    /// deliberately excludes load-balancer cache contents. Keep C5 unchanged.
+    pub(super) fn wire_token(&self, practice: bool) -> String {
+        let mut hash = Sha256::new();
+        hash.update(b"meguri-web-study-state-v1\0");
+        let labels = self.labels(practice);
+        for value in std::iter::once(self.token.as_str()).chain(labels.iter().map(String::as_str)) {
+            hash.update((value.len() as u64).to_be_bytes());
+            hash.update(value.as_bytes());
+        }
+        hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
     pub(super) fn read(
         c: &Connection,
         card: &Card,

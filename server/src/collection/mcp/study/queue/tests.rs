@@ -928,17 +928,26 @@ fn returned_interval_survives_next_answer_refresh_and_failed_publication() {
             "W8 retains the original new-position contribution"
         );
         let next = BorrowedRows(&c).card(CardId(next_id)).unwrap().unwrap();
+        let original =
+            states::Prediction::read(&c, &next, NOW, &held.as_ref().unwrap().projection, 0).unwrap();
         let rebuilt = projection::Projection::read(&c, NOW, 0, &scope, None).unwrap();
         let fresh = states::Prediction::read(&c, &next, NOW, &rebuilt, 0).unwrap();
         let displayed = first["head"]["cards"][0].clone();
         assert_eq!(displayed["card_id"], next_id.to_string());
         assert_eq!(
-            displayed["state_token"], fresh.token,
+            original.token, fresh.token,
             "C5 intentionally excludes cache contents"
+        );
+        assert_eq!(displayed["state_token"], original.wire_token(false));
+        assert_ne!(
+            displayed["state_token"],
+            fresh.wire_token(false),
+            "W14 binds different labels even when raw C5 is equal"
         );
         let exercised = displayed["labels"]["good"] != fresh.states.good.label.text();
         assert_eq!(fresh.states.good.label.text(), "2d");
         assert_ne!(displayed["labels"]["good"], fresh.states.good.label.text());
+        reject_original_offer_after_rebuild(&c, &scope, &first["head"]);
         let mut next_head = first["head"].clone();
         if refresh {
             next_head = head(
@@ -989,6 +998,87 @@ fn returned_interval_survives_next_answer_refresh_and_failed_publication() {
             exercised,
             "the fixture must expose differing retained and rebuilt intervals (refresh={refresh})"
         );
+    }
+}
+
+fn reject_original_offer_after_rebuild(c: &Connection, scope: &Value, original_head: &Value) {
+    use super::super::{Request, Session, issue, run};
+
+    let before = exact(c);
+    let changes = c.total_changes();
+    let original = &original_head["cards"][0];
+    // Direct queue callers, including recovery with a rebuilt cache, must
+    // enforce the same wire token as the transport before any scheduler write.
+    let direct = super::answer(c, NOW, 0, scope, &offered(original_head), &mut None).unwrap();
+    assert_eq!(direct["result"], "changed");
+    assert_eq!(exact(c), before);
+    assert_eq!(c.total_changes(), changes);
+
+    let backend = super::super::super::Backend::new([0; 32]);
+    let context = super::super::super::Context {
+        account: "generated-account".into(),
+        publication: "generated-publication".into(),
+    };
+    for refresh_first in [false, true] {
+        let mut session = Session::new(
+            "generated-generation",
+            1,
+            [0; 32],
+            scope.clone(),
+            0,
+            day::read(c, NOW, 0).unwrap().today,
+        )
+        .unwrap();
+        issue(c, &mut session, NOW, 0, original_head.clone()).unwrap();
+        let mut answer = offered(original_head);
+        answer["session_id"] = json!(session.id);
+        answer["answer_id"] = json!("original-offer");
+        answer["minutes_west"] = json!(0);
+        let refresh = json!({"session_id":session.id,"minutes_west":0,
+            "shown_card_id":original["card_id"]});
+        let mut slot = Some(session);
+        // A missing retained cache rebuilds labels without changing raw C5 or
+        // rendering. Refresh/Go back can replace the server's offered head.
+        if refresh_first {
+            let request = Request::parse("refresh", &serde_json::to_vec(&refresh).unwrap()).unwrap();
+            let refreshed = run(
+                c,
+                NOW,
+                "generated-generation",
+                1,
+                [0; 32],
+                &request,
+                &mut slot,
+                &backend,
+                &context,
+            )
+            .unwrap();
+            assert_eq!(refreshed["shown"], "relabelled");
+            assert_eq!(slot.as_ref().unwrap().head, refreshed["head"]);
+        }
+        let request = Request::parse("answer", &serde_json::to_vec(&answer).unwrap()).unwrap();
+        let rejected = run(
+            c,
+            NOW,
+            "generated-generation",
+            1,
+            [0; 32],
+            &request,
+            &mut slot,
+            &backend,
+            &context,
+        )
+        .unwrap();
+        assert_eq!(rejected["result"], "changed");
+        let current = &rejected["head"]["cards"][0];
+        assert_eq!(current["card_id"], original["card_id"]);
+        assert_eq!(current["render_key"], original["render_key"]);
+        assert_ne!(current["labels"], original["labels"]);
+        assert_ne!(current["state_token"], original["state_token"]);
+        assert_eq!(slot.as_ref().unwrap().totals.answers, 0);
+        assert!(slot.as_ref().unwrap().last_answer_id.is_none());
+        assert_eq!(exact(c), before);
+        assert_eq!(c.total_changes(), changes);
     }
 }
 

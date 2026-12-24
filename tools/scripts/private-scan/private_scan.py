@@ -1737,7 +1737,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/accounts/study.rs":
         "ebed12d961d6d3d5bc65a18bf26e4de510373f6f1c8ae5076882fac6da519a71",
     "server/src/collection/mcp/study.rs":
-        "e2ff8155ef666d07e4d8e611235cb4bd7090e1189539393c6392330f7164ecb6",
+        "dbaa0bb16bf07061f3b920a0b920d143eca3fcec5c6bd33d5d458d184470a3ec",
     "server/src/collection/mcp/study/history.rs":
         "bd9a0dd6aa6641a37780449a33a472571b127093af0e7c8fc9e9f9cecf5570fa",
     "server/src/collection/mcp/study/session.rs":
@@ -1751,11 +1751,11 @@ PUBLIC_ARTIFACTS = {
     "server/web/src/study-frame.tsx":
         "f136ed92b43cd77702c9557d605f2fb5636d03d0dd376715355c7a582093ac4e",
     "server/src/collection/mcp/study/queue/tests.rs":
-        "f6d9149dcd470246b474fdd8a497a5adfa5fdb0dcbaa8bd7fbf991a7fc686b30",
+        "43b26932558878fa8b8006cd036c4cc9443fdac3b0d805735285f7dfec424993",
     "server/tools/package-smoke.mjs":
         "a8fd0ca5840d9821207b937cf5807986d30c16460d1132d8de0d02c56d24781a",
     "server/src/collection/mcp/study/queue/states.rs":
-        "929a3fd4ecb3dbc2c86827ff8e7e155287bab7447570a02d626770f1f8457951",
+        "e594b09c732aafbf7f2161505e74fce2a95319cee608fe25ccbb7ad9d724dded",
     "server/tests/study.rs":
         "e72bb6d353eb253a29742ac572a78aa72e2a84890750fea49547a9e0be13914f",
     "server/web/src/study.tsx":
@@ -1825,7 +1825,7 @@ PUBLIC_ARTIFACTS = {
     "docs/process/review-log/2026-12/18/mcp-empty-cards.md":
         "215d05c5865eec5963305f0fb9a7b51daec19d7230350ff555959ad9f06b9f46",
     "specs/servers/meguri-sync-web.md":
-        "0ecdef7288e7f73549789d3f80e341c039fe8293701cd0447eeec019e54dff6d",
+        "8bf52ad3a0bd6ad5303d9f7c71fb17726318cb74cc55c1442a46e3db04e028d8",
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     "specs/servers/meguri-collection-mcp.md":
         "9cf45659cfb221cdcc0b62bc5eda0b29ee45dfc6e5ac518ca040a09ddf5e5b4b",

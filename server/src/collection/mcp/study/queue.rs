@@ -251,7 +251,8 @@ pub(super) fn answer(
     let card = rows.card(card_id).map_err(storage)?.ok_or_else(missing)?;
     let prediction = states::Prediction::read(c, &card, now, &projection, west)?;
     let rendered = super::render::card(c, &card, now)?;
-    if request["state_token"].as_str() != Some(prediction.token.as_str())
+    let state_token = prediction.wire_token(projection.practice);
+    if request["state_token"].as_str() != Some(state_token.as_str())
         || request["render_key"].as_str() != rendered["render_key"].as_str()
     {
         return Ok(json!({"result":"changed","head":projection.head(c,now,west)?}));

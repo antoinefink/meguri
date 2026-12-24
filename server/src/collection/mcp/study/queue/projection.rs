@@ -388,19 +388,12 @@ impl Projection {
                 .map_err(|_| invalid())?;
             // Every rating shares this cross-root fallback, including no match.
             let mut fallback = None;
-            for ((name, chosen), next) in ["again", "hard", "good", "easy"]
+            for ((name, label), next) in ["again", "hard", "good", "easy"]
                 .into_iter()
-                .zip(prediction.answers())
+                .zip(prediction.labels(self.practice))
                 .zip(next)
             {
-                labels.insert(
-                    name.into(),
-                    Value::String(if self.practice {
-                        String::new()
-                    } else {
-                        chosen.label.text()
-                    }),
-                );
+                labels.insert(name.into(), Value::String(label));
                 let next = next.or_else(|| {
                     *fallback.get_or_insert_with(|| {
                         self.queues
@@ -425,7 +418,10 @@ impl Projection {
             }
             let object = value.as_object_mut().ok_or_else(invalid)?;
             object.insert("kind".into(), json!(entry.kind.name()));
-            object.insert("state_token".into(), json!(prediction.token));
+            object.insert(
+                "state_token".into(),
+                json!(prediction.wire_token(self.practice)),
+            );
             object.insert("practice".into(), json!(self.practice));
             object.insert("labels".into(), Value::Object(labels));
             object.insert("predicted_next".into(), Value::Object(predicted));

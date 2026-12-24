@@ -409,6 +409,8 @@ pub(crate) fn run(
             let shown = keep(s);
             let day_changed = project(c, s, now, west, shown.as_deref())?;
             let current = s.head["cards"][0].clone();
+            // The W14 wire token binds C5 and the original displayed intervals,
+            // even if refresh or Go back has already replaced the offered head.
             let outcome = if current["card_id"] != r["card_id"] {
                 Some("not_current")
             } else if day_changed
