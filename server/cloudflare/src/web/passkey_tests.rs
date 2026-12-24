@@ -981,6 +981,10 @@ fn signing_out_everywhere_keeps_only_the_sign_in_methods() {
         "authentication_failed",
     );
     assert_eq!(number(&db, "SELECT count(*) FROM web_app_codes"), 0);
+    assert_eq!(
+        number(&db, "SELECT count(*) FROM cf_oauth_grants WHERE revoked=0"),
+        0
+    );
     let live = format!(
         "SELECT count(*) FROM hostkeys h JOIN accounts a ON a.id=h.account WHERE a.id='{OWNER}' AND h.generation=a.generation"
     );

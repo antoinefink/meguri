@@ -209,7 +209,7 @@ fn transports(values: &[String]) -> Result<String> {
         .into_iter().filter(|known| values.iter().any(|value| value == known)).collect();
     Ok(known.join(","))
 }
-/// Unpadded base64url of a stored credential's transports, for browser hints.
+/// A stored credential's transports as a list, for browser hints.
 pub(crate) fn transport_list(stored: &str) -> Vec<&str> {
     stored.split(',').filter(|value| !value.is_empty()).collect()
 }

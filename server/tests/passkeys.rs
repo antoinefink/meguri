@@ -183,6 +183,8 @@ async fn signing_out_everywhere_keeps_only_the_sign_in_methods() {
     let (cookie, peer) = (login(&h, &key, &id).await, login(&h, &key, &id).await);
     let code = ok(&h, "/api/me/app-code", json!({}), Some(&cookie)).await["code"].as_str().unwrap().to_owned();
     let host_key = native(&h, "root.admin", &code).await.unwrap();
+    let grant = "INSERT INTO oauth_grants(id,account_id,generation,client,resource,write_scope,created_at,expires_at) SELECT 'grant',id,generation,'client','resource',1,1,2 FROM accounts";
+    rusqlite::Connection::open(h.database()).unwrap().execute(grant, []).unwrap();
     let code = ok(&h, "/api/me/app-code", json!({}), Some(&cookie)).await["code"].as_str().unwrap().to_owned();
     age(&h);
     refused(&h, "/api/me/sign-out-everywhere", json!({}), Some(&cookie), 403, "verification_required").await;
@@ -195,6 +197,7 @@ async fn signing_out_everywhere_keeps_only_the_sign_in_methods() {
         error(h.get("/api/me", Some(ended)).await, 401, "authentication_failed").await;
     }
     assert!(h.service.validate_hostkey(&host_key).await.is_err());
+    assert_eq!(rows(&h, "SELECT count(*) FROM oauth_grants WHERE revoked=0"), 0);
     assert_eq!(native(&h, "root.admin", &code).await, Err("authentication_failed"));
     login(&h, &key, &id).await;
     h.stop().await;
@@ -443,6 +446,19 @@ async fn a_page_that_shows_another_account_cannot_act() {
         let post = h.client.post(format!("{}/api/me/{path}", h.base)).json(&json!({}));
         error(shown(post, &other).await.unwrap(), 409, "stale_authority").await;
     }
+    // These read their body first, so it has to be well formed.
+    let key = Key::new();
+    let options = json!({"rp_id":"sync.example.test","challenge":b64(&[7; 64])});
+    for (path, body) in [
+        ("verify", json!({"password":PASSWORD})),
+        ("verify/passkey", key.get(&options, &id)),
+        ("passkeys", key.create(&options)),
+        ("password/set", json!({"new_password":NEW_PASSWORD})),
+        ("passkeys/unknown/rename", json!({"name":"Name"})),
+    ] {
+        let post = h.client.post(format!("{}/api/me/{path}", h.base)).json(&body);
+        error(shown(post, &other).await.unwrap(), 409, "stale_authority").await;
+    }
     let get = || h.client.get(format!("{}/api/me/security", h.base));
     error(shown(get(), &other).await.unwrap(), 409, "stale_authority").await;
     error(shown(get(), "short").await.unwrap(), 400, "invalid_request").await;
@@ -527,5 +543,117 @@ async fn work_in_flight_ends_with_the_passkey_or_session_that_started_it() {
         error(r, 401, "authentication_failed").await;
         assert_eq!(rows(&h, "SELECT count(*) FROM passkeys"), 1, "{at}");
     }
+    // Removing the password holds the barrier that signing out everywhere waits for.
+    let first = login(&h, &kept, &id).await;
+    let r = overtaken(&h, "password_remove_with_barrier", ("/api/me/password/remove", json!({}), Some(&first)), ("/api/logout", json!({}), &first)).await;
+    error(r, 401, "authentication_failed").await;
+    assert_eq!(rows(&h, "SELECT count(*) FROM passwordless"), 0);
+    let first = login(&h, &kept, &id).await;
+    ok(&h, "/api/me/password/remove", json!({}), Some(&first)).await;
+    let (first, second) = (login(&h, &kept, &id).await, login(&h, &kept, &id).await);
+    let r = overtaken(&h, "password_set_before_commit", ("/api/me/password/set", json!({"new_password":NEW_PASSWORD}), Some(&first)), (out().0, out().1, &second)).await;
+    error(r, 401, "authentication_failed").await;
+    assert_eq!(rows(&h, "SELECT count(*) FROM passwordless"), 1);
+    h.stop().await;
+}
+
+#[cfg(feature = "test-hooks")]
+#[tokio::test]
+async fn an_interrupted_claim_resumes_only_with_the_same_passkey() {
+    let h = Harness::new().await;
+    let (key, other) = (Key::new(), Key::new());
+    let ask = json!({"kind":"setup","token":h.setup_token,"username":"admin"});
+    let options = ok(&h, "/api/passkeys/claim/options", ask, NONE).await;
+    let claim = |passkey: Value| json!({"token":h.setup_token,"username":"admin","passkey":passkey});
+    let (body, another) = (claim(key.claim(&options)), claim(other.claim(&options)));
+    let by_password = json!({"token":h.setup_token,"username":"admin","password":PASSWORD});
+    let pause = h.service.hooks.arm("claim_after_reserve");
+    let first = tokio::spawn(h.client.post(format!("{}/api/setup", h.base)).header("origin", ORIGIN).json(&body).send());
+    within(pause.arrived()).await;
+    let account = h.path().join("state/accounts").join(options["user_id"].as_str().unwrap());
+    let blocker = account.join("media");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir(&account).unwrap();
+    std::fs::set_permissions(&account, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(&blocker, b"not a directory").unwrap();
+    pause.resume();
+    error(within(first).await.unwrap().unwrap(), 503, "provision_unavailable").await;
+    std::fs::remove_file(blocker).unwrap();
+    for refused_body in [another, by_password] {
+        refused(&h, "/api/setup", refused_body, NONE, 409, "claim_in_progress").await;
+    }
+    // Its challenge is already used; only the reservation counts now.
+    let made = ok(&h, "/api/setup", body, NONE).await;
+    assert_eq!(made["id"], options["user_id"]);
+    login(&h, &key, made["id"].as_str().unwrap()).await;
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn attempts_spend_the_client_and_account_budgets() {
+    let h = Harness::new().await;
+    let key = Key::new();
+    let nobody = b64(&[7; 32]);
+    let options = ok(&h, "/api/passkeys/login/options", json!({}), NONE).await;
+    for _ in 0..20 {
+        refused(&h, "/api/passkeys/login", key.get(&options, &nobody), NONE, 401, "authentication_failed").await;
+    }
+    refused(&h, "/api/passkeys/login", key.get(&options, &nobody), NONE, 429, "rate_limited").await;
+    h.stop().await;
+    let h = Harness::new().await;
+    h.setup().await;
+    let cookie = h.login("root.admin", PASSWORD).await;
+    for n in 0..10 {
+        let (path, body) = if n % 2 == 0 { ("verify", json!({"password":NEW_PASSWORD})) } else { ("verify/passkey", key.get(&options, &nobody)) };
+        refused(&h, &format!("/api/me/{path}"), body, Some(&cookie), 403, "proof_rejected").await;
+    }
+    for (path, body) in [("verify", json!({"password":PASSWORD})), ("password/set", json!({"new_password":NEW_PASSWORD})), ("password/remove", json!({}))] {
+        refused(&h, &format!("/api/me/{path}"), body, Some(&cookie), 429, "rate_limited").await;
+    }
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn startup_refuses_accounts_without_a_way_in_and_impossible_codes() {
+    for damage in [
+        "INSERT INTO passwordless SELECT id FROM accounts",
+        "INSERT INTO app_codes(account_id,hash,generation,expires_at) SELECT id,zeroblob(32),generation+1,9 FROM accounts",
+    ] {
+        let h = Harness::new().await;
+        h.setup().await;
+        let database = h.database();
+        let temp = h.stop().await;
+        let root = meguri_sync_server::DataRoot::acquire(&temp.path().join("owner"), false).unwrap();
+        root.check_initialized().unwrap();
+        rusqlite::Connection::open(database).unwrap().execute(damage, []).unwrap();
+        assert!(root.check_initialized().is_err(), "{damage}");
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+#[tokio::test]
+async fn an_upgrade_killed_before_its_commit_starts_over() {
+    use std::process::{Command, Stdio};
+    let h = Harness::new().await;
+    h.setup().await;
+    let database = h.database();
+    let temp = h.stop().await;
+    let (path, signal) = (temp.path().join("owner"), temp.path().join("signal"));
+    let db = rusqlite::Connection::open(&database).unwrap();
+    db.execute_batch("DROP TABLE session_proofs; DROP TABLE app_codes; DROP TABLE passwordless; DROP TABLE passkeys; PRAGMA user_version=8;").unwrap();
+    drop(db);
+    let mut child = Child(Command::new(binary()).args(["serve", path.to_str().unwrap(), ORIGIN, "127.0.0.1:0"])
+        .env("MEGURI_TEST_KILL_PHASE", "passkey_migration_before_commit").env("MEGURI_TEST_SIGNAL_FILE", &signal)
+        .stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    wait_file(&signal, &mut child).await;
+    child.0.kill().unwrap();
+    child.0.wait().unwrap();
+    let state = || rusqlite::Connection::open(&database).unwrap()
+        .query_row("SELECT (SELECT user_version FROM pragma_user_version),count(*) FROM sqlite_schema WHERE name IN ('passkeys','passwordless','session_proofs','app_codes')", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap();
+    assert_eq!(state(), (8, 0));
+    let h = Harness::reopen(temp).await;
+    assert_eq!(state(), (9, 4));
+    let cookie = h.login("root.admin", PASSWORD).await;
+    add(&h, &Key::new(), &cookie).await;
     h.stop().await;
 }
