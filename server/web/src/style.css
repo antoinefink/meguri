@@ -180,7 +180,7 @@ main:focus { outline: none; }
   .mobile-account .sign-out { width: 44px; height: 44px; min-height: 44px; }
   [data-slot="sidebar-content"] { min-width: 0; }
   [data-slot="sidebar-menu"] { display: flex; flex-direction: row; flex-wrap: wrap; gap: .05rem; }
-  [data-slot="sidebar-menu-item"] { flex: 1 0 auto; min-width: 44px; }
+  [data-slot="sidebar-menu-item"] { flex: 1 0 max(44px, 5.5rem); min-width: 44px; }
   [data-slot="sidebar-menu-button"] { justify-content: center; text-align: center; min-width: 44px; min-height: max(44px, 2.75rem); padding: .4rem .2rem; font-size: .9rem; gap: 0; border-radius: 0; border-bottom: 2px solid transparent; white-space: nowrap; }
   [data-slot="sidebar-menu-button"] span { flex-shrink: 0; }
   [data-slot="sidebar-menu-button"] .navigation-icon { display: none; }
@@ -189,6 +189,12 @@ main:focus { outline: none; }
   .account-layout [data-slot="sidebar-inset"] { margin-left: 0; padding: 1.5rem 1rem 2.5rem; }
   .auth-layout { padding: 1.5rem 1rem; }
   [data-slot="card-header"], [data-slot="card-content"] { padding-inline: 1.25rem; }
+}
+@media (min-width: 24rem) and (max-width: 48rem) {
+  /* Give the five-link member menu room without changing wrapped admin rows. */
+  [data-slot="sidebar-menu"]:has(> [data-slot="sidebar-menu-item"]:nth-child(5):last-child) { margin-inline: -.75rem; }
+  [data-slot="sidebar-menu"]:has(> [data-slot="sidebar-menu-item"]:nth-child(5):last-child) > [data-slot="sidebar-menu-item"] { flex-basis: max(44px, 4.5rem); }
+  [data-slot="sidebar-menu"]:has(> [data-slot="sidebar-menu-item"]:nth-child(5):last-child) [data-slot="sidebar-menu-button"] { padding-inline: .1rem; font-size: .875rem; }
 }
 @media (max-width: 26rem) {
   .card-section .copy-line [data-slot="input"] { flex-basis: 14.5rem; font-size: .85rem; }

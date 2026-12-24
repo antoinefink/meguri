@@ -1731,7 +1731,7 @@ PUBLIC_ARTIFACTS = {
     "server/web/src/study.css":
         "1fd9c32b405f35e265cf15345195231d025d4c4f28ecf2e665d273c098555e37",
     "server/web/src/style.css":
-        "12754918451198425dbf775111cac3a9e3f8598fc7ed387aadad36f00c1265d0",
+        "3d11c338eda5e6d4e09d90df37538fe049f51a768143439c72a3c9296ad05c77",
     "server/web/tests/browser/study.spec.ts":
         "4322d79a5bada12868225c1785e1121cd395a1f937be3855415c0e06f5548ff9",
     "server/src/accounts/study.rs":
@@ -1763,7 +1763,7 @@ PUBLIC_ARTIFACTS = {
     "server/web/tests/study-frame-math.test.ts":
         "d0877b5af7ada9f6fb1b67a4e6373783243488b0fe5d8d4a46b067e61a20b305",
     "server/web/scripts/audit-assessment.json":
-        "7e290a7229bd2bdf84912432141118d09ecb7fdd69b3b88506d62c736f865b2c",
+        "94bd5763799131bae4ea3bb4b6faf4f76c657a42025db5158b777f59fd2ade21",
     "docs/process/review-log/2026-12/24/web-study.md":
         "659541771e93711a2ece0757e4b0e02a9c4f14fa66e789035dc41703bfa48ab1",
     "docs/plans/2026-11-25-1512-feat-online-browse-plan.md":
