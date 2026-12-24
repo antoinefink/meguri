@@ -1764,6 +1764,8 @@ PUBLIC_ARTIFACTS = {
         "d0877b5af7ada9f6fb1b67a4e6373783243488b0fe5d8d4a46b067e61a20b305",
     "server/web/scripts/audit-assessment.json":
         "7e290a7229bd2bdf84912432141118d09ecb7fdd69b3b88506d62c736f865b2c",
+    "docs/process/review-log/2026-12/24/web-study.md":
+        "659541771e93711a2ece0757e4b0e02a9c4f14fa66e789035dc41703bfa48ab1",
     "docs/plans/2026-11-25-1512-feat-online-browse-plan.md":
         "8638a95c2abc4ff06acd5622d7ffdc25f9a5df501e0f801d4f2caa31ca669671",
     "docs/plans/2026-11-26-0903-feat-browse-two-layouts-plan.md":
