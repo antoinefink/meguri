@@ -1710,6 +1710,8 @@ PUBLIC_ARTIFACTS = {
         "32f9eff487e305d1d17bad276c3797de4e7664dae22662e4b72a61bd2c3166cb",
     "docs/plans/2026-12-24-1429-feat-web-study-plan.md":
         "fa85a9f7f216ffefea09aa18d35fcf818f9be7f9db7a94b010ef24443e39388d",
+    "docs/process/review-log/2026-12/24/web-study-trial.md":
+        "f6b6a83150c1e4fdd68a3462f693c61f0a287a3860674a883d6cd0e2ee2e20ed",
     "docs/plans/2026-11-25-1512-feat-online-browse-plan.md":
         "8638a95c2abc4ff06acd5622d7ffdc25f9a5df501e0f801d4f2caa31ca669671",
     "docs/plans/2026-11-26-0903-feat-browse-two-layouts-plan.md":
