@@ -235,7 +235,7 @@ Antoine asked on 2026-12-24 that a passkey can be used instead of a password; th
 
 ### W13.1 Ceremony and verification
 
-The relying party ID is the host of the configured public origin, and its name is Meguri. Passkeys are available when that host is a DNS name. When it is an IP address, `/api/status` reports `passkeys:false`, the interface shows no passkey control, and every passkey endpoint returns `route_not_found`.
+The relying party ID is the host of the configured public origin, and its name is Meguri. Passkeys are available when that host is a DNS name. When it is an IP address, `/api/status` reports `passkeys:false`, the interface shows no passkey control, and every endpoint for a passkey ceremony or a stored passkey returns `route_not_found`. The other account actions of W13.3 work and stay on offer there: reading the methods, verifying by password, app codes and signing out everywhere.
 
 Registration requests a discoverable credential, required user verification, ES256 (-7) only, and `none` attestation. Attestation is not evaluated. The user handle is the 32-byte value whose unpadded base64url form is the account ID. The user name is the canonical username. Sign-in requests required user verification with an empty allow list, so no response reveals whether a username exists.
 
@@ -266,7 +266,7 @@ An account without a password is explicitly marked so. Its stored hash is of a s
 | POST `/api/passkeys/claim/options` | Setup, invitation or reset capability; `{kind:"setup"\|"invite"\|"reset",token,username?}`, with `username` required except for `reset`, which forbids it | `creation` |
 | POST `/api/passkeys/login/options` | Public; `{}` | `{challenge,rp_id}` |
 | POST `/api/passkeys/login` | Public; `assertion` | `{id,username,role}` and session cookie |
-| GET `/api/me/security` | Current browser session | `{account_id,password:bool,passkeys:[{id,name,created_at,last_used_at,synced}],verified_until}`; passkeys oldest first; `last_used_at` and `verified_until` are null when absent or past |
+| GET `/api/me/security` | Current browser session | `{account_id,password:bool,passkeys:[{id,name,created_at,last_used_at,synced,usable}],verified_until}`; `usable` is false for a passkey made for a former host name; passkeys oldest first; `last_used_at` and `verified_until` are null when absent or past |
 | POST `/api/me/verify` | Current browser session; `{password}` | `{verified_until}` |
 | POST `/api/me/verify/passkey/options` | Current browser session; `{}` | `{challenge,rp_id,allow:[{id,transports}]}` |
 | POST `/api/me/verify/passkey` | Current browser session; `assertion` of the same account | `{verified_until}` |

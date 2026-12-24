@@ -136,7 +136,8 @@ export async function flows({ origin, setupSecret, report, browserRoot, signal }
     let member;
     await step('setup', async () => {
       const status = await answer(admin, 'GET', '/api/status', () => admin.goto('/setup#token=' + setupSecret));
-      assert.deepEqual(status, { setup_required: true, deployment: 'cloudflare', passkeys: true });
+      // The runner's origin is an IP address, where passkeys do not exist.
+      assert.deepEqual(status, { setup_required: true, deployment: 'cloudflare', passkeys: false });
       await expect(role(admin, 'heading', 'Set up Meguri')).toBeVisible();
       await expect(label(admin, 'One-time setup code')).toHaveAttribute('autocomplete', 'off');
       await expect(admin.getByText('Enter the SETUP_SECRET you saved when deploying this Worker to Cloudflare.', { exact: true })).toBeVisible();

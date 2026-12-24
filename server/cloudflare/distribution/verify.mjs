@@ -119,7 +119,8 @@ try {
   const health = api(await ready());
   assert(health && typeof health === 'object' && !Array.isArray(health) && Object.keys(health).length > 0);
   report.https = true; report.health = true;
-  assert.deepEqual(api(await get('/api/status')), { data: { deployment: 'cloudflare', setup_required: true } }); report.setup = true;
+  // Passkeys need a host name, and this origin is an IP address.
+  assert.deepEqual(api(await get('/api/status')), { data: { deployment: 'cloudflare', setup_required: true, passkeys: false } }); report.setup = true;
   const index = assets.find(asset => asset.path === '/index.html'); assert(index);
   for (const asset of assets) {
     const response = await get(asset === index ? '/' : asset.path);

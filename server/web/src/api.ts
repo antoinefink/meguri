@@ -7,7 +7,7 @@ export type BackupHistory = { account_id: string; backups: CollectionBackup[] };
 export type BackupRestore = { account_id: string };
 export type Account = Identity & { enabled: boolean; provisioning_state: "provisioning" | "ready"; storage?: AccountStorage | null };
 export type GeneratedLink = { url: string; expires_at: string };
-export type Passkey = { id: string; name: string; created_at: string; last_used_at: string | null; synced: boolean };
+export type Passkey = { id: string; name: string; created_at: string; last_used_at: string | null; synced: boolean; usable: boolean };
 export type Security = { account_id: string; password: boolean; passkeys: Passkey[]; verified_until: string | null };
 export type Verification = { verified_until: string };
 export type AppCode = { code: string; expires_at: string };
@@ -48,7 +48,7 @@ export function parseBackupHistory(value: unknown, expectedAccount: string): Col
 const time = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value));
 export function isPasskey(value: unknown): value is Passkey {
   return record(value) && typeof value.id === "string" && value.id.length > 0 && typeof value.name === "string" && time(value.created_at)
-    && (value.last_used_at === null || time(value.last_used_at)) && typeof value.synced === "boolean";
+    && (value.last_used_at === null || time(value.last_used_at)) && typeof value.synced === "boolean" && typeof value.usable === "boolean";
 }
 export function parseSecurity(value: unknown): Security {
   if (!record(value) || typeof value.account_id !== "string" || !value.account_id || typeof value.password !== "boolean"

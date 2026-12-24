@@ -20,7 +20,7 @@ function PasskeyDate({ value }: { value: string }) {
 }
 function useConfirm({ me, methods, support, update, sessionLoss }: Shared, reason: string, onCancel?: () => void) {
   const action = useAccountAction(methods.verified_until, sessionLoss), { asking } = action;
-  return { ...action, confirm: asking && <ConfirmIdentity reason={reason} me={me} password={methods.password} passkeys={methods.passkeys.length > 0} support={support} sessionLoss={sessionLoss}
+  return { ...action, confirm: asking && <ConfirmIdentity reason={reason} me={me} password={methods.password} passkeys={methods.passkeys.some(item => item.usable)} support={support} sessionLoss={sessionLoss}
     onProved={until => { update(() => ({ verified_until: until })); void action.attempt(asking, true); }} onCancel={() => { action.stopAsking(); onCancel?.(); }} /> };
 }
 
@@ -29,7 +29,7 @@ function PasskeyRow({ passkey, removed, ...shared }: Shared & { passkey: Passkey
   const [mode, setMode] = useState<"rename" | "remove" | null>(null), [name, setName] = useState(passkey.name);
   const { attempt, pending, asking, confirm, outcome, setOutcome, alive, acting } = useConfirm(shared, `Meguri asks for this before removing ${passkey.name}.`, () => close());
   const row = useRef<HTMLLIElement>(null), focusNext = useRef("");
-  const only = methods.passkeys.length === 1 && !methods.password;
+  const only = !methods.password && !methods.passkeys.some(item => item.usable && item.id !== passkey.id);
   useLayoutEffect(() => {
     if (mode) row.current?.querySelector<HTMLElement>("[data-first]")?.focus();
     else if (focusNext.current) { row.current?.querySelector<HTMLElement>(focusNext.current)?.focus(); focusNext.current = ""; }
@@ -77,7 +77,8 @@ function PasskeyRow({ passkey, removed, ...shared }: Shared & { passkey: Passkey
       <Button variant="outline" data-action="rename" onClick={() => open("rename")}>Rename<span className="sr-only"> {passkey.name}</span></Button>
       <Button variant="outline" data-action="remove" disabled={only} aria-describedby={only ? `${id}-only` : undefined} onClick={() => open("remove")}>Remove<span className="sr-only"> {passkey.name}</span></Button>
     </div>}
-    {only && <p id={`${id}-only`} className="row-note muted">This is your only way to sign in. Set a password or add another passkey before you remove it.</p>}
+    {!passkey.usable && <p className="row-note muted">It was made for an earlier address of this server and no longer signs you in.</p>}
+    {only && <p id={`${id}-only`} className="row-note muted">{passkey.usable && "This is your only way to sign in. "}Set a password or add another passkey before you remove it.</p>}
     {mode !== "remove" && <div className="row-note"><Outcome value={outcome} prefix={id} /></div>}
     {mode === "rename" && <form className="confirmation confirmation-form" noValidate aria-label={`Rename ${passkey.name}`} aria-busy={pending !== null} onSubmit={rename} onKeyDown={event => { if (event.key === "Escape" && !pending) close(); }}>
       <TextField id={`${id}-name`} data-first="" label="Passkey name" autoComplete="off" readOnly={pending !== null} value={name} error={outcome?.fields?.name} onChange={event => setName(event.target.value)} />
@@ -192,7 +193,7 @@ function PasswordCard({ onSignedOut, ...shared }: Shared & { onSignedOut: (messa
   const [removing, setRemoving] = useState(false);
   const { attempt, pending, asking, stopAsking, confirm, outcome, setOutcome, alive, acting } = useConfirm(shared, removing ? "Meguri asks for this before removing your password." : "Meguri asks for this before adding a way to sign in.", () => { focusNext.current = removing ? "remove" : "submit"; setRemoving(false); });
   const card = useRef<HTMLElement>(null), focusNext = useRef("");
-  const errors = outcome?.fields ?? {}, busy = pending !== null, fallback = methods.passkeys.length > 0;
+  const errors = outcome?.fields ?? {}, busy = pending !== null, fallback = methods.passkeys.some(item => item.usable);
   useLayoutEffect(() => {
     if (!focusNext.current || asking) return;
     (focusNext.current === "card" ? card.current : card.current?.querySelector<HTMLElement>(`[data-control="${focusNext.current}"]`))?.focus(); focusNext.current = "";
@@ -290,11 +291,14 @@ function SignOutCard({ onSignedOut, ...shared }: Shared & { onSignedOut: (messag
 
 // App keys this screen by account ID and visit, so identity changes discard its state.
 export function Security({ me, support, sessionLoss, onSignedOut }: { me: Me; support: PasskeySupport; sessionLoss: () => void; onSignedOut: (message: string) => void }) {
-  const [methods, setMethods] = useState<SignInMethods | null>(support.server ? null : { account_id: me.id, password: true, passkeys: [], verified_until: null });
-  const [outcome, setOutcome] = useState<OutcomeValue | null>(null), alive = useRef(true);
+  const [methods, setMethods] = useState<SignInMethods | null>(null);
+  const [outcome, setOutcome] = useState<OutcomeValue | null>(null), alive = useRef(true), changes = useRef(0);
   async function load(signal?: AbortSignal): Promise<SignInMethods> {
+    const seen = changes.current;
     const result = parseSecurity(await api<unknown>("/api/me/security", undefined, signal, me.id));
     if (result.account_id !== me.id) throw new ApiError("stale_authority");
+    // Something changed here meanwhile, so this answer may be older than the page.
+    if (alive.current && seen !== changes.current) return load(signal);
     if (alive.current && !signal?.aborted) setMethods(result);
     return result;
   }
@@ -309,13 +313,13 @@ export function Security({ me, support, sessionLoss, onSignedOut }: { me: Me; su
   useEffect(() => {
     alive.current = true;
     const controller = new AbortController();
-    if (support.server) open(controller.signal);
+    open(controller.signal);
     return () => { alive.current = false; controller.abort(); };
   }, []);
-  const shared = { me, support, sessionLoss, reload: () => load(), update: (change => setMethods(value => value && { ...value, ...change(value) })) satisfies Update };
-  return <div className="stack settings-page"><header className="page-heading"><p className="eyebrow">Your account</p><h1>Security</h1><p>{support.server ? "Choose how you sign in to Meguri." : "Change the password you sign in with."}</p></header>
+  const shared = { me, support, sessionLoss, reload: () => load(), update: (change => { changes.current += 1; setMethods(value => value && { ...value, ...change(value) }); }) satisfies Update };
+  return <div className="stack settings-page"><header className="page-heading"><p className="eyebrow">Your account</p><h1>Security</h1><p>{support.server ? "Choose how you sign in to Meguri." : "Change your password, or sign out everywhere."}</p></header>
     {methods ? <>{support.server && <PasskeysCard {...shared} methods={methods} />}<PasswordCard {...shared} methods={methods} onSignedOut={onSignedOut} />
-      {support.server && <SignOutCard {...shared} methods={methods} onSignedOut={onSignedOut} />}</>
+      <SignOutCard {...shared} methods={methods} onSignedOut={onSignedOut} /></>
       : outcome ? <div className="stack"><Outcome value={outcome} /><div><Button variant="outline" onClick={() => open()}>Try again</Button></div></div> : <p role="status">Loading your sign-in methods…</p>}
   </div>;
 }

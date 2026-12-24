@@ -213,6 +213,8 @@ async fn passkeys_of_a_former_host_name_are_no_way_in() {
     db.execute("UPDATE passkeys SET rp_id='former.example.test'", []).unwrap();
     refused(&h, "/api/me/password/remove", json!({}), Some(&cookie), 409, "last_sign_in_method").await;
     let new = add(&h, &Key::new(), &cookie).await;
+    let state = h.get("/api/me/security", Some(&cookie)).await.json::<Value>().await.unwrap()["data"].clone();
+    assert_eq!((&state["passkeys"][0]["usable"], &state["passkeys"][1]["usable"]), (&json!(false), &json!(true)));
     db.execute("INSERT INTO passwordless SELECT id FROM accounts", []).unwrap();
     refused(&h, &format!("/api/me/passkeys/{new}/remove"), json!({}), Some(&cookie), 409, "last_sign_in_method").await;
     ok(&h, &format!("/api/me/passkeys/{old}/remove"), json!({}), Some(&cookie)).await;

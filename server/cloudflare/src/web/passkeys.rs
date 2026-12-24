@@ -236,11 +236,16 @@ fn insert(
     )?;
     Ok(id)
 }
-fn list(db: &Connection, account: &str, id: Option<&str>) -> Result<Vec<Value>> {
+fn list(
+    db: &Connection,
+    account: &str,
+    rp_id: Option<&str>,
+    id: Option<&str>,
+) -> Result<Vec<Value>> {
     let mut q = db.prepare(
-        "SELECT id,name,created,used,eligible FROM web_passkeys WHERE account=?1 AND (?2 IS NULL OR id=?2) ORDER BY created,rowid",
+        "SELECT id,name,created,used,eligible,rp_id IS ?3 FROM web_passkeys WHERE account=?1 AND (?2 IS NULL OR id=?2) ORDER BY created,rowid",
     )?;
-    let mut rows = q.query(params![account, id])?;
+    let mut rows = q.query(params![account, id, rp_id])?;
     let mut found = Vec::new();
     while let Some(r) = rows.next()? {
         let used: Option<i64> = r.get(3)?;
@@ -250,13 +255,15 @@ fn list(db: &Connection, account: &str, id: Option<&str>) -> Result<Vec<Value>> 
             "created_at": timestamp(r.get(2)?)?,
             "last_used_at": used.map(timestamp).transpose()?,
             "synced": r.get::<_, bool>(4)?,
+            // False when it was made for a former host name.
+            "usable": r.get::<_, bool>(5)?,
         }));
     }
     Ok(found)
 }
 /// Unknown and foreign IDs are the same.
-fn one(db: &Connection, account: &str, id: &str) -> Result<Value> {
-    list(db, account, Some(id))?
+fn one(db: &Connection, account: &str, rp_id: &str, id: &str) -> Result<Value> {
+    list(db, account, Some(rp_id), Some(id))?
         .pop()
         .ok_or(Error::new("route_not_found"))
 }
@@ -446,7 +453,7 @@ pub(super) fn get(db: &Connection, req: &Request, now: i64) -> Result<Step> {
         json!({
             "account_id": actor.id,
             "password": !passwordless(db, &actor.id)?,
-            "passkeys": list(db, &actor.id, None)?,
+            "passkeys": list(db, &actor.id, passkey::rp_id(&req.origin), None)?,
             "verified_until": verified_until(db, &actor.digest, now)?.map(timestamp).transpose()?,
         }),
         false,
@@ -638,7 +645,7 @@ pub(super) fn account(db: &Connection, req: &Request, body: &[u8], now: i64) -> 
             verified(db, &actor, now)?;
             let id = insert(db, &actor.id, rp_id, &new, now)?;
             accept(db, &challenge, Some(&actor.id), "passkey_invalid", now)?;
-            done(one(db, &actor.id, &id)?, true)
+            done(one(db, &actor.id, rp_id, &id)?, true)
         }
         "/api/me/password/set" => {
             let request: SetPassword = parse(body)?;
@@ -685,19 +692,19 @@ pub(super) fn account(db: &Connection, req: &Request, body: &[u8], now: i64) -> 
 }
 fn rename(db: &Connection, req: &Request, id: &str, name: &str, now: i64) -> Result<Step> {
     let actor = displayed(db, req, now)?;
-    rp_id(req)?;
+    let rp_id = rp_id(req)?;
     let name = passkey::passkey_name(name)?;
     db.execute(
         "UPDATE web_passkeys SET name=?3 WHERE id=?1 AND account=?2",
         params![id, actor.id, name],
     )?;
-    done(one(db, &actor.id, id)?, false)
+    done(one(db, &actor.id, rp_id, id)?, false)
 }
 fn remove(db: &Connection, req: &Request, id: &str, now: i64) -> Result<Step> {
     let actor = displayed(db, req, now)?;
     let rp_id = rp_id(req)?;
     verified(db, &actor, now)?;
-    one(db, &actor.id, id)?;
+    one(db, &actor.id, rp_id, id)?;
     if passwordless(db, &actor.id)? && !usable(db, &actor.id, Some(rp_id), Some(id))? {
         return Err(Error::new("last_sign_in_method"));
     }

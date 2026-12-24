@@ -81,6 +81,8 @@ pub struct Passkey {
     created_at: String,
     last_used_at: Option<String>,
     synced: bool,
+    /// False when it was made for a former host name.
+    usable: bool,
 }
 #[derive(Serialize)]
 pub struct Security {
@@ -181,20 +183,20 @@ fn check_verified(c: &Connection, authority: &BrowserAuthority) -> Result<Accoun
     verified_until(c, &authority.hash)?.ok_or(Error::new("verification_required"))?;
     Ok(account)
 }
-fn passkeys(c: &Connection, account: &str, id: Option<&str>) -> Result<Vec<Passkey>> {
-    let mut query = c.prepare("SELECT id,name,created_at,last_used_at,eligible FROM passkeys WHERE account_id=?1 AND (?2 IS NULL OR id=?2) ORDER BY created_at,rowid")?;
-    let mut rows = query.query(params![account, id])?;
+fn passkeys(c: &Connection, account: &str, rp_id: Option<&str>, id: Option<&str>) -> Result<Vec<Passkey>> {
+    let mut query = c.prepare("SELECT id,name,created_at,last_used_at,eligible,rp_id IS ?3 FROM passkeys WHERE account_id=?1 AND (?2 IS NULL OR id=?2) ORDER BY created_at,rowid")?;
+    let mut rows = query.query(params![account, id, rp_id])?;
     let mut found = Vec::new();
     while let Some(r) = rows.next()? {
         found.push(Passkey {
             id: r.get(0)?, name: r.get(1)?, created_at: rfc3339(r.get(2)?)?,
-            last_used_at: r.get::<_, Option<i64>>(3)?.map(rfc3339).transpose()?, synced: r.get(4)?,
+            last_used_at: r.get::<_, Option<i64>>(3)?.map(rfc3339).transpose()?, synced: r.get(4)?, usable: r.get(5)?,
         });
     }
     Ok(found)
 }
-fn one_passkey(c: &Connection, account: &str, id: &str) -> Result<Passkey> {
-    passkeys(c, account, Some(id))?.pop().ok_or(Error::new("route_not_found"))
+fn one_passkey(c: &Connection, account: &str, rp_id: &str, id: &str) -> Result<Passkey> {
+    passkeys(c, account, Some(rp_id), Some(id))?.pop().ok_or(Error::new("route_not_found"))
 }
 fn hints(c: &Connection, account: &str) -> Result<Vec<Hint>> {
     let mut query = c.prepare("SELECT credential,transports FROM passkeys WHERE account_id=?1 ORDER BY created_at,rowid")?;
@@ -315,12 +317,13 @@ impl Service {
     }
 
     pub async fn security(&self, authority: BrowserAuthority) -> Result<Security> {
+        let rp_id = passkey::rp_id(self.config.origin()).map(str::to_owned);
         self.metadata.run(move |c| {
             let tx = c.transaction()?;
             admission(&tx)?;
             let id = check_browser(&tx, &authority, "authentication_failed")?.identity.id;
             Ok(Security {
-                password: !passwordless(&tx, &id)?, passkeys: passkeys(&tx, &id, None)?,
+                password: !passwordless(&tx, &id)?, passkeys: passkeys(&tx, &id, rp_id.as_deref(), None)?,
                 verified_until: verified_until(&tx, &authority.hash)?.map(rfc3339).transpose()?, account_id: id,
             })
         }).await
@@ -394,21 +397,21 @@ impl Service {
             admission(&tx)?;
             let account = check_verified(&tx, &authority)?.identity.id;
             let id = insert(&tx, &account, &rp_id, &new)?;
-            let added = one_passkey(&tx, &account, &id)?;
+            let added = one_passkey(&tx, &account, &rp_id, &id)?;
             challenges.accept(&challenge, Some(&account), "passkey_invalid")?;
             tx.commit()?;
             Ok(added)
         }).await
     }
     pub async fn rename_passkey(&self, authority: BrowserAuthority, id: String, name: &str) -> Result<Passkey> {
-        self.rp_id()?;
+        let rp_id = self.rp_id()?;
         let name = passkey::passkey_name(name)?;
         self.metadata.run(move |c| {
             let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             admission(&tx)?;
             let account = check_browser(&tx, &authority, "authentication_failed")?.identity.id;
             tx.execute("UPDATE passkeys SET name=?3 WHERE id=?1 AND account_id=?2", params![id, account, name])?;
-            let renamed = one_passkey(&tx, &account, &id)?;
+            let renamed = one_passkey(&tx, &account, &rp_id, &id)?;
             tx.commit()?;
             Ok(renamed)
         }).await
@@ -424,7 +427,7 @@ impl Service {
             let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             admission(&tx)?;
             let account = check_verified(&tx, &authority)?.identity.id;
-            one_passkey(&tx, &account, &id)?;
+            one_passkey(&tx, &account, &rp_id, &id)?;
             if passwordless(&tx, &account)? && !usable(&tx, &account, Some(&rp_id), Some(&id))? {
                 return Err(Error::new("last_sign_in_method"));
             }

@@ -39,7 +39,7 @@ function GrantRow({ grant, pending, revoke }: { grant: MCPGrant; pending: boolea
 const codeLifetime = 10 * 60_000;
 // W13.6: a one-time code stands in for the password in clients that only know passwords.
 function ConnectionDetails({ me, support, sessionLoss }: { me: Me; support: PasskeySupport; sessionLoss: () => void }) {
-  const [methods, setMethods] = useState<Security | null>(null), [code, setCode] = useState<AppCode | null>(null);
+  const [methods, setMethods] = useState<Security | null>(null), [code, setCode] = useState<(AppCode & { at: number }) | null>(null);
   const { attempt, pending, asking, stopAsking, outcome, setOutcome, alive, acting } = useAccountAction(methods?.verified_until ?? null, sessionLoss);
   const area = useRef<HTMLDivElement>(null), focusTrigger = useRef(false);
   const load = (signal?: AbortSignal) => attempt({ name: "load", run: async () => {
@@ -48,15 +48,14 @@ function ConnectionDetails({ me, support, sessionLoss }: { me: Me; support: Pass
     if (alive.current) setMethods(result);
   } });
   useEffect(() => {
-    if (!support.server) return;
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
   }, []);
   useEffect(() => {
     if (!code) return;
-    // Counted here, because this device's clock may be wrong.
-    const at = Date.now(), expire = () => { setCode(null); setOutcome({ text: "The code has expired. Create a new one if you still need it." }); }, timer = setTimeout(expire, codeLifetime);
+    // Counted here from the request, because this device's clock may be wrong.
+    const { at } = code, expire = () => { setCode(null); setOutcome({ text: "The code has expired. Create a new one if you still need it." }); }, timer = setTimeout(expire, at + codeLifetime - Date.now());
     // Timers pause while the computer sleeps, so check the age again when the person comes back.
     const back = () => { if (document.visibilityState === "visible" && Date.now() - at >= codeLifetime) expire(); };
     addEventListener("focus", back); document.addEventListener("visibilitychange", back);
@@ -66,10 +65,10 @@ function ConnectionDetails({ me, support, sessionLoss }: { me: Me; support: Pass
   useLayoutEffect(() => { if (focusTrigger.current && !asking) { focusTrigger.current = false; acting.current?.focus(); } });
   const create = () => attempt({ name: "code", proof: true, run: async () => {
     setCode(null);
-    const result = await api<AppCode>("/api/me/app-code", {}, undefined, me.id);
+    const at = Date.now(), result = await api<AppCode>("/api/me/app-code", {}, undefined, me.id);
     if (!alive.current) return;
     if (typeof result?.code !== "string" || !result.code || !Number.isFinite(Date.parse(result.expires_at))) throw new ApiError("invalid_response");
-    setCode(result);
+    setCode({ ...result, at });
   } });
   return <Card><CardHeader><CardTitle level={2}>Connection details</CardTitle><CardDescription>{methods?.password === false ? "Sign in to a compatible client with your username and a one-time sign-in code." : "Sign in to a compatible client with your username and account password."}</CardDescription></CardHeader>
     <CardContent className="stack"><CopyValue label="Server URL" value={me.server_url} /><CopyValue label="Username" value={me.username} />
@@ -78,7 +77,7 @@ function ConnectionDetails({ me, support, sessionLoss }: { me: Me; support: Pass
       {methods && <div ref={area} className="card-section">
         {code && <CopyValue label="Sign-in code" value={code.code}><p className="muted">Works once, until <time dateTime={code.expires_at}>{new Date(code.expires_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</time>. Type it into the password field of the app.</p></CopyValue>}
         {!code && <div className="grant-info"><h3>Sign-in code</h3><p id="sign-in-code">{methods.password ? "To avoid typing your password in an app, use a one-time code instead." : "Your account has no password. Create a code and type it into the password field of the app."}</p></div>}
-        {asking ? <ConfirmIdentity reason="Meguri asks for this before creating a sign-in code." me={me} password={methods.password} passkeys={methods.passkeys.length > 0} support={support} sessionLoss={sessionLoss}
+        {asking ? <ConfirmIdentity reason="Meguri asks for this before creating a sign-in code." me={me} password={methods.password} passkeys={methods.passkeys.some(item => item.usable)} support={support} sessionLoss={sessionLoss}
           onProved={until => { setMethods(value => value && { ...value, verified_until: until }); void attempt(asking, true); }} onCancel={() => { focusTrigger.current = true; stopAsking(); }} />
           : <Button ref={acting} variant="outline" aria-disabled={pending !== null} onClick={() => void create()}>{pending ? "Creating code…" : code ? "Create a new code" : "Create sign-in code"}</Button>}
       </div>}

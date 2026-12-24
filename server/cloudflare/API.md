@@ -57,7 +57,9 @@ is open, `GET /api/status` returns the browser envelope shown below. After claim
 ```
 
 `passkeys` is false when the origin's host is an IP address, which browsers
-refuse for passkeys. Every passkey route is then `404 route_not_found`.
+refuse for passkeys. Passkey ceremonies and
+stored passkeys are then `404 route_not_found`; the other `/api/me` account
+actions still work.
 
 `POST /api/setup` claims the first administrator using `SETUP_SECRET`, the
 canonical unpadded base64url encoding of 32 random bytes. It returns 201 with

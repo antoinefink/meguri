@@ -9,7 +9,7 @@ import type { BrowserContext, Page, Route } from "@playwright/test";
 export const claimToken = "c".repeat(43), consentRequest = "r".repeat(43);
 export const accountPassword = " Synthetic passkey password ";
 const cookie = "__Host-meguri-session", bytes = (value: string) => Buffer.from(value, "base64url");
-type Stored = { id: string; credential: string; key: KeyObject; name: string; created_at: string; last_used_at: string | null; synced: boolean; transports: string[] };
+type Stored = { id: string; credential: string; key: KeyObject; name: string; created_at: string; last_used_at: string | null; synced: boolean; usable: boolean; transports: string[] };
 type Failure = { status: number; code: string; field?: string } | "lost" | "lost-after";
 type Body = Record<string, unknown>;
 
@@ -55,7 +55,7 @@ export class Backend {
     this.challenges.delete(challenge);
     const id = randomBytes(8).toString("hex");
     return { id, credential: data.subarray(55, 55 + length).toString("base64url"), name: body.name as string, created_at: new Date().toISOString(), last_used_at: null,
-      synced: Boolean(flags & 8), transports: body.transports as string[],
+      synced: Boolean(flags & 8), usable: true, transports: body.transports as string[],
       key: createPublicKey({ format: "jwk", key: { kty: "EC", crv: "P-256", x: key.subarray(10, 42).toString("base64url"), y: key.subarray(45, 77).toString("base64url") } }) };
   }
   private assertion(body: Body, purpose: string): boolean {
@@ -67,7 +67,7 @@ export class Backend {
     this.challenges.delete(challenge); stored.last_used_at = new Date().toISOString();
     return true;
   }
-  private listed({ id, name, created_at, last_used_at, synced }: Stored) { return { id, name, created_at, last_used_at, synced }; }
+  private listed({ id, name, created_at, last_used_at, synced, usable }: Stored) { return { id, name, created_at, last_used_at, synced, usable }; }
   private hints() { return this.passkeys.map(({ credential, transports }) => ({ id: credential, transports })); }
 
   async attach(page: Page) {
@@ -98,7 +98,7 @@ export class Backend {
   }
   private answer(path: string, body: Body): [number, unknown] {
     if (path === "/api/status") return [200, { setup_required: this.setupRequired, passkeys: this.available }];
-    if (!this.available && /passkey|security|verify|app-code|password\/|sign-out-everywhere/.test(path)) return [404, "route_not_found"];
+    if (!this.available && /passkey/.test(path)) return [404, "route_not_found"];
     const rp_id = new URL(this.origin).hostname, start = () => { this.session = true; this.verifiedUntil = Date.now() + 600_000; };
     switch (path) {
       case "/api/login":
@@ -134,14 +134,14 @@ export class Backend {
     }
     if (path === "/api/mcp/authorization/preview") return [200, { client_name: "Synthetic client" }];
     if (!this.session) return [401, "authentication_failed"];
-    const verified = this.verifiedUntil > Date.now(), only = this.passkeys.length + (this.password === null ? 0 : 1) === 1;
+    const verified = this.verifiedUntil > Date.now();
     const action = /^\/api\/me\/passkeys\/([^/]+)\/(rename|remove)$/.exec(path);
     if (action) {
       const stored = this.passkeys.find(item => item.id === action[1]);
       if (action[2] === "remove" && !verified) return [403, "verification_required"];
       if (!stored) return [404, "route_not_found"];
       if (action[2] === "rename") { stored.name = body.name as string; return [200, this.listed(stored)]; }
-      if (only) return [409, "last_sign_in_method"];
+      if (this.password === null && !this.passkeys.some(item => item.usable && item !== stored)) return [409, "last_sign_in_method"];
       this.passkeys = this.passkeys.filter(item => item !== stored); return [200, null];
     }
     switch (path) {
@@ -169,7 +169,7 @@ export class Backend {
         this.passkeys.push(stored); return [201, this.listed(stored)];
       }
       case "/api/me/password/set": if (this.password !== null) return [409, "password_exists"]; this.password = body.new_password as string; return [200, null];
-      case "/api/me/password/remove": if (this.password === null || !this.passkeys.length) return [409, "last_sign_in_method"]; this.password = null; this.session = false; return [200, null];
+      case "/api/me/password/remove": if (this.password === null || !this.passkeys.some(item => item.usable)) return [409, "last_sign_in_method"]; this.password = null; this.session = false; return [200, null];
       case "/api/me/sign-out-everywhere": expect(body).toEqual({}); this.session = false; return [200, null];
       case "/api/me/app-code": return [201, { code: `7K3QM-9TZXA-4H2PC-0000${++this.codes}`, expires_at: new Date(Date.now() + this.codeLifetime).toISOString() }];
     }

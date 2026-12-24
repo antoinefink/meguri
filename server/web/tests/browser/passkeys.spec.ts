@@ -354,6 +354,35 @@ for (const [answer, first, check] of [["lost", "lost-after", "lost"], ["late", "
   expect(await page.evaluate(() => (window as unknown as { signals: object[] }).signals)).toEqual([]);
 });
 
+test("a passkey of an earlier address is explained and is no way in", async ({ page, baseURL }) => {
+  const { backend } = await owner(page, baseURL!), first = backend.passkeys[0]!;
+  first.usable = false; await page.reload();
+  await expect(row(page, "Passkey")).toContainText("It was made for an earlier address of this server and no longer signs you in.");
+  await expect(button(page, "Remove password")).toBeDisabled();
+  await expect(page.getByText("Add a passkey first, so that you keep a way to sign in.", { exact: true })).toBeVisible();
+  backend.password = null; backend.passkeys.push({ ...first, id: "second", name: "Second", usable: true }); await page.reload();
+  await expect(button(page, "Remove Second")).toBeDisabled();
+  await button(page, "Remove Passkey").click(); await button(page, "Confirm remove Passkey").click();
+  await expect(page.getByText("Removed Passkey.", { exact: true })).toBeVisible(); expect(backend.passkeys).toHaveLength(1);
+});
+
+test("a late list never brings back what was removed since", async ({ page, baseURL }) => {
+  const { backend } = await owner(page, baseURL!), first = backend.passkeys[0]!;
+  backend.passkeys.push({ ...first, id: "second", name: "Second" }); await page.reload(); await expect(row(page, "Second")).toBeVisible();
+  // Hold the answer that a lost rename asks for, taken before the removal.
+  let release!: () => void, held!: () => void; const gate = new Promise<void>(resolve => { release = resolve; }), taken = new Promise<void>(resolve => { held = resolve; });
+  const stale = { account_id: backend.account.id, password: true, verified_until: null,
+    passkeys: backend.passkeys.map(({ id, name, created_at, last_used_at, synced, usable }) => ({ id, name, created_at, last_used_at, synced, usable })) };
+  await page.route("**/api/me/security", async route => { held(); await gate; await route.fulfill({ json: { data: stale } }); }, { times: 1 });
+  backend.fail(`/api/me/passkeys/${first.id}/rename`, "lost-after");
+  await button(page, "Rename Passkey").click(); await page.getByLabel("Passkey name", { exact: true }).fill("Laptop"); await page.keyboard.press("Enter");
+  await taken;
+  await button(page, "Remove Second").click(); await button(page, "Confirm remove Second").click();
+  await expect(page.getByText("Removed Second.", { exact: true })).toBeVisible();
+  release();
+  await expect(page.getByText("Renamed to Laptop.", { exact: true })).toBeVisible(); await expect(row(page, "Second")).toHaveCount(0);
+});
+
 test("a removal or new name whose answer was lost is settled by the list", async ({ page, baseURL }) => {
   const { backend } = await owner(page, baseURL!), first = backend.passkeys[0]!;
   const remove = async (name: string) => { await button(page, `Remove ${name}`).click(); await button(page, `Confirm remove ${name}`).click(); };
@@ -591,6 +620,11 @@ test("a sign-in code is shown once, expires and never outlives the page", async 
   await button(page, "Create sign-in code").click(); await expect(code).toHaveValue("7K3QM-9TZXA-4H2PC-00003");
   await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 11 * 60_000; dispatchEvent(new Event("focus")); });
   await expect(code).toHaveCount(0);
+  // A code whose answer took ten minutes to arrive is not offered.
+  await page.reload(); await expect(button(page, "Create sign-in code")).toBeVisible();
+  await page.evaluate(() => { const now = Date.now, send = window.fetch; window.fetch = async (...request) => { const answer = await send(...request); if (String(request[0]).endsWith("/app-code")) Date.now = () => now() + 11 * 60_000; return answer; }; });
+  await button(page, "Create sign-in code").click();
+  await expect(page.getByText("The code has expired.", { exact: false })).toBeVisible(); await expect(code).toHaveCount(0);
   backend.password = accountPassword; await page.reload();
   await expect(page.getByText("To avoid typing your password in an app, use a one-time code instead.", { exact: true })).toBeVisible();
 });
@@ -618,10 +652,17 @@ test("a server without passkeys shows no trace of them", async ({ page, baseURL 
   await backend.signIn(page.context());
   for (const path of ["/connection", "/settings"]) {
     await page.goto(path); await expect(page.locator("main h1")).toBeVisible();
-    await expect(page.locator("main")).not.toContainText(/passkey|sign-in code|sign out everywhere/i);
+    await expect(button(page, path === "/connection" ? "Create sign-in code" : "Sign out everywhere")).toBeVisible();
+    await expect(page.locator("main")).not.toContainText(/passkey/i);
   }
   await expect(page.getByLabel("Current password", { exact: true })).toBeVisible();
-  expect(backend.calls.filter(call => /passkey|security|app-code/.test(call.path))).toEqual([]);
+  expect(backend.calls.filter(call => /passkey/.test(call.path))).toEqual([]);
+  // What needs no passkey still works, after checking the password when that was long ago.
+  backend.verifiedUntil = 0; await page.goto("/connection"); await button(page, "Create sign-in code").click();
+  await page.getByLabel("Your password", { exact: true }).fill(accountPassword); await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Sign-in code", { exact: true })).toBeVisible();
+  await page.goto("/settings"); await button(page, "Sign out everywhere").click(); await button(page, "Confirm sign out everywhere").click();
+  await expect(page).toHaveURL(/\/login$/); expect(backend.session).toBe(false);
 });
 
 test("a browser without passkeys keeps the password forms and explains the rest", async ({ page, baseURL }) => {

@@ -135,8 +135,8 @@
         "sha256": "45c164d50eb4e334827fa389feaaf23c52af4359e30ef37cd0943bff0e3fb5c6"
       },
       "src/api.ts": {
-        "bytes": 15070,
-        "sha256": "c67bd92dcce6bea09fd374d250359b964d914d5abdcd0c001441f89a67c9df4b"
+        "bytes": 15124,
+        "sha256": "07d10b2ad9e151487a92fb5a26296e63c06cfa06e28f3ebcb338702ecd9bd928"
       },
       "src/app.tsx": {
         "bytes": 16144,
@@ -163,8 +163,8 @@
         "sha256": "6f2783e0b015cd92e63a8b5e30a444aa1d9d54651d54b586179fc5b5314f4dc3"
       },
       "src/connection.tsx": {
-        "bytes": 12330,
-        "sha256": "89a95175aba1c73d4cf5bed5d4105c48314b24aae649a5fb19a6b4ab06109ce3"
+        "bytes": 12392,
+        "sha256": "28295713bd1e5298763e07bf79525f51180ff574a84e025b9ff37a2abac5ef3d"
       },
       "src/consent.tsx": {
         "bytes": 9476,
@@ -199,8 +199,8 @@
         "sha256": "1710356f4ba544559ca2489c563cfe9c262d09eadb62916a67dd06d8a15b0073"
       },
       "src/security.tsx": {
-        "bytes": 25781,
-        "sha256": "c30b6b192ca2eb39d657ab4856d03e1d057385a655363d88771e1c0a32e4cfc4"
+        "bytes": 26123,
+        "sha256": "083a09115621a0185ffe36218d48bba740f9aae57ba22410eab82ea53e885063"
       },
       "src/storage.ts": {
         "bytes": 346,
@@ -235,8 +235,8 @@
         "sha256": "186c522b25179f50813c47095f88b2f94cd8fb823fe7a8ed22da707fa0f44617"
       },
       "tests/browser/backups.spec.ts": {
-        "bytes": 31307,
-        "sha256": "a42adb12e97c8baf0f4ebbca4cfd9a5e6467520e15725ec2ce420030d5373984"
+        "bytes": 31442,
+        "sha256": "81b6597e90cbe6bf174e851a33cc4676d760ac4bd2801a4153ea4d5eb9239b9a"
       },
       "tests/browser/browse-real.spec.ts": {
         "bytes": 15324,
@@ -251,20 +251,20 @@
         "sha256": "1f129420b3144cbcad3253b1291e67ac8566f2a3f83d40bd4fe1cb50184df9eb"
       },
       "tests/browser/mcp.spec.ts": {
-        "bytes": 52073,
-        "sha256": "c742fefef3790c81229d983931a926b25acbcb795c8810e2f26db87199eb8918"
+        "bytes": 52209,
+        "sha256": "a2aea0c5439d6d8495ae6078b119b6a3e49b47886cc6d7422f0f60efd090ca65"
       },
       "tests/browser/passkey-backend.ts": {
-        "bytes": 14469,
-        "sha256": "44e2e75881da1f6ce3518dc04406d6514b111f0cd09b156ffcb06818fa712ff5"
+        "bytes": 14490,
+        "sha256": "1acf0d507135c89bd952f3b94dad2d31f80190b7f5449fdccafbc90d9c0fd75b"
       },
       "tests/browser/passkeys.spec.ts": {
-        "bytes": 45963,
-        "sha256": "d518d747d459836c7c2c325f43eb4acc3bc2841332f301a66191a345355b28b9"
+        "bytes": 49736,
+        "sha256": "5e6d366d4c1420a7b16f332ddbb5fbcb59b62c4443ff3cc59da663ef8546ffd1"
       },
       "tests/passkeys.test.ts": {
-        "bytes": 3892,
-        "sha256": "7c44c188a6da6f33686b969de0d7d8ec88dba1e1b53c6a174f7a311f420e9d94"
+        "bytes": 3967,
+        "sha256": "b1307eb4fb4a428c2a8199063cf48e1072fbfc478d813297befa8078da46df9b"
       },
       "tests/policy.test.ts": {
         "bytes": 1642,

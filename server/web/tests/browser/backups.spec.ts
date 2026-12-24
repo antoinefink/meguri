@@ -85,6 +85,7 @@ async function fixture(page: Page, origin: string, holdIdentity = false, holdSto
     if (path === "/api/me") return data({ id: state.accountId, username: "demo.study", role: "member", server_url: origin });
     if (path === "/api/logout") return data(null);
     if (path === "/api/me/mcp-grants") return data({ account_id: "demo-account", grants: [] });
+    if (path === "/api/me/security") return data({ account_id: state.accountId, password: true, passkeys: [], verified_until: null });
     if (path === "/api/me/storage") {
       expect(req.method()).toBe("GET");
       state.storageReads++; const error = state.storageError, value = state.storage;

@@ -46,11 +46,11 @@ test("passkeys stay off without server support or a capable browser", async () =
 });
 
 test("sign-in methods are read strictly", () => {
-  const passkey = { id: "one", name: "Mac", created_at: "2026-12-01T00:00:00Z", last_used_at: null, synced: true };
+  const passkey = { id: "one", name: "Mac", created_at: "2026-12-01T00:00:00Z", last_used_at: null, synced: true, usable: true };
   const value = { account_id: "a", password: true, passkeys: [passkey], verified_until: null };
   assert.deepEqual(parseSecurity(value), value);
   for (const wrong of [null, [], { ...value, account_id: "" }, { ...value, password: 1 }, { ...value, verified_until: "soon" }, { ...value, passkeys: [passkey, passkey] },
-    { ...value, passkeys: [{ ...passkey, synced: undefined }] }, { ...value, passkeys: [{ ...passkey, created_at: "" }] }]) assert.throws(() => parseSecurity(wrong), ApiError);
+    { ...value, passkeys: [{ ...passkey, synced: undefined }] }, { ...value, passkeys: [{ ...passkey, usable: undefined }] }, { ...value, passkeys: [{ ...passkey, created_at: "" }] }]) assert.throws(() => parseSecurity(wrong), ApiError);
 });
 
 test("passkey failures have their own words and name field", async () => {

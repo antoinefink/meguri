@@ -266,7 +266,7 @@ fn a_verified_session_manages_passkeys_that_then_sign_in() {
     assert_eq!(
         security["passkeys"],
         json!([{"id":id,"name":"Work","created_at":crate::timestamp(NOW).unwrap(),
-            "last_used_at":crate::timestamp(later).unwrap(),"synced":true}])
+            "last_used_at":crate::timestamp(later).unwrap(),"synced":true,"usable":true}])
     );
     // Signing in is a verification; reading and renewing never extend it.
     let until = crate::timestamp(later + 10 * MINUTE).unwrap();
@@ -1031,6 +1031,9 @@ fn passkeys_of_a_former_host_name_are_no_way_in() {
     let (_, new) = add_passkey(&db, SESSION, "New", NOW);
     db.execute("INSERT INTO web_passwordless VALUES(?1)", [OWNER])
         .unwrap();
+    let security = ok(&db, SESSION, "/api/me/security", &json!({}), NOW);
+    let usable = |at: usize| security["passkeys"][at]["usable"].clone();
+    assert_eq!((usable(0), usable(1)), (json!(false), json!(true)));
     error(
         remove(&format!("/api/me/passkeys/{new}/remove")),
         "last_sign_in_method",
