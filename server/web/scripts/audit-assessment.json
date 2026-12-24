@@ -262,6 +262,10 @@
         "bytes": 49836,
         "sha256": "d34b3523d7f852e69e2bd5568fb96ad9a695d242fc3855407cf0f175b735cf32"
       },
+      "tests/browser/study-real.spec.ts": {
+        "bytes": 25576,
+        "sha256": "1036fa71240e739451a012fb025c4301ef82cd0b173704adf9df567a9e59883b"
+      },
       "tests/passkeys.test.ts": {
         "bytes": 3967,
         "sha256": "b1307eb4fb4a428c2a8199063cf48e1072fbfc478d813297befa8078da46df9b"
