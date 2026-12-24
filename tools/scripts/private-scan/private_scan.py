@@ -1733,7 +1733,7 @@ PUBLIC_ARTIFACTS = {
     "server/web/src/style.css":
         "12754918451198425dbf775111cac3a9e3f8598fc7ed387aadad36f00c1265d0",
     "server/web/tests/browser/study.spec.ts":
-        "6f62748fb7134bf48bc9bf98e2b69dc2a3ff2e96c51cac2ba898e950d070b155",
+        "4322d79a5bada12868225c1785e1121cd395a1f937be3855415c0e06f5548ff9",
     "server/src/accounts/study.rs":
         "ebed12d961d6d3d5bc65a18bf26e4de510373f6f1c8ae5076882fac6da519a71",
     "server/src/collection/mcp/study.rs":
@@ -1763,7 +1763,7 @@ PUBLIC_ARTIFACTS = {
     "server/web/tests/study-frame-math.test.ts":
         "d0877b5af7ada9f6fb1b67a4e6373783243488b0fe5d8d4a46b067e61a20b305",
     "server/web/scripts/audit-assessment.json":
-        "a65e99bcf677652373f4868efd707983684a60c9282df67ec6b3f8212db8166c",
+        "7e290a7229bd2bdf84912432141118d09ecb7fdd69b3b88506d62c736f865b2c",
     "docs/plans/2026-11-25-1512-feat-online-browse-plan.md":
         "8638a95c2abc4ff06acd5622d7ffdc25f9a5df501e0f801d4f2caa31ca669671",
     "docs/plans/2026-11-26-0903-feat-browse-two-layouts-plan.md":

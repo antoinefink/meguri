@@ -135,7 +135,7 @@ async function fixture(page: Page, origin: string) {
       if (state.settingsError) return error(state.settingsError, 503);
       Object.assign(state.settings, body.changes); if (writing) state.syncedWrites.push(body); return reply(state.settings);
     }
-    if (name === "refresh") { expect(body.minutes_west).toEqual(expect.any(Number)); return state.refreshError ? error(state.refreshError) : reply({ head: state.head, shown: "unchanged", day_changed: false, last_answer_id: state.answers.at(-1)?.answer_id ?? null }); }
+    if (name === "refresh") { expect(body.minutes_west).toEqual(expect.any(Number)); return state.refreshError ? error(state.refreshError) : reply({ head: state.head, shown: "unchanged", day_changed: false, last_answer_id: [...state.receipts.keys()].at(-1) ?? null }); }
     if (name === "answer") {
       const answer = body as unknown as AnswerRequest; state.answers.push(structuredClone(answer));
       await state.answerGate;
@@ -1255,7 +1255,18 @@ for (const committed of [false, true]) for (const recovery of ["Try again", "Go 
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(retry).toBeVisible();
   const before = state.requests.length;
-  state.answerError = false; await page.getByRole("button", { name: recovery, exact: true }).click(); await expect(retry).toHaveCount(0);
+  state.answerError = false; await page.getByRole("button", { name: recovery, exact: true }).click();
+  if (!committed && recovery === "Go back to that card") {
+    await expect(question(page, original.card_id)).toBeVisible();
+    await expect(page.frameLocator("iframe").getByText(`Answer ${original.card_id}`, { exact: true })).toBeVisible();
+    await expect(retry).toBeVisible();
+    await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeDisabled();
+    expect(state.requests.slice(before).map(item => item.name)).toEqual(["refresh"]);
+    expect(state.requests[before]!.body.shown_card_id).toBe(original.card_id);
+    expect(state.answers).toEqual([original]); expect(state.studied.answers).toBe(0);
+    await retry.click();
+  }
+  await expect(retry).toHaveCount(0);
   expect(state.requests.slice(before).map(item => item.name)).toEqual(recovery === "Try again" ? ["answer"] : ["refresh", "answer"]);
   if (recovery === "Go back to that card") expect(state.requests[before]!.body.shown_card_id).toBe(original.card_id);
   expect(state.requests.at(-1)!.body).toEqual(original);
