@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 export type Identity = { id: string; username: string; role: "admin" | "member" };
-export type Me = Identity & { server_url: string };
+export type Me = Identity & { server_url: string; study?: boolean };
 export type AccountStorage = { collection_bytes: number; media_bytes: number; total_bytes: number };
 export type CollectionBackup = { id: string; created_at: number; kind: "daily" | "weekly" | "monthly" | "before_restore"; size_bytes: number };
 export type BackupHistory = { account_id: string; backups: CollectionBackup[] };
@@ -120,24 +120,27 @@ export function errorMessage(error: ApiError, claim = false): string {
 }
 
 // W12: string identities and account-bound browser collection operations.
+export type BrowseState = "new" | "learning" | "review" | "suspended" | "buried";
 export type BrowseFragment = { text: string; matched: boolean };
-export type BrowseCard = { card_id: string; note_id: string; title: string; field: string | null; excerpt: BrowseFragment[]; deck: string; template: string; unavailable?: string };
+export type BrowseCard = { card_id: string; note_id: string; title: string; field: string | null; excerpt: BrowseFragment[]; deck: string; template: string; state: BrowseState; unavailable?: string };
 export type BrowseNote = { note_id: string; note_type_id: string; fields: Record<string, string>; tags: string[]; revision: string };
-export type BrowseDetail = { account_id: string; card: BrowseCard; note: BrowseNote; field_names: string[]; sibling_ids: string[]; confirmation: string };
+export type BrowseDetail = { account_id: string; card: BrowseCard; note: BrowseNote; field_names: string[]; sibling_ids: string[]; confirmation: string; card_revision: string; lapses: number };
 export type BrowsePage = { account_id: string; cards: BrowseCard[]; next_cursor: string | null; examined_through: string | null };
 export type BrowseDeck = { deck_id: string; name: string; filtered: boolean; unavailable?: string };
 export type BrowseNoteType = { note_type_id: string; name: string; field_names: string[]; unavailable?: string };
 export type BrowseCatalog = { account_id: string; generation: string; decks: BrowseDeck[]; note_types: BrowseNoteType[]; next_cursor: string | null };
 export type BrowseWrite = { account_id: string; note_id: string; revision: string };
-export type BrowseScope = { query: string; field: string | null; deck_id: string | null };
-type BrowseResponses = { catalog: BrowseCatalog; page: BrowsePage; detail: BrowseDetail | { account_id: string; card: BrowseCard & { unavailable: string } }; create: BrowseWrite; edit: BrowseWrite; delete: { account_id: string } };
+export type BrowseScope = { query: string; field: string | null; deck_id: string | null; study_deck_id?: string; state?: BrowseState; flagged?: boolean };
+export type BrowseSuspended = { account_id: string; card_id: string; revision: string; state: BrowseState };
+type BrowseResponses = { catalog: BrowseCatalog; page: BrowsePage; detail: BrowseDetail | { account_id: string; card: BrowseCard & { unavailable: string } }; create: BrowseWrite; edit: BrowseWrite; delete: { account_id: string }; suspend: BrowseSuspended };
 function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === "object" && !Array.isArray(value); }
 function strings(value: unknown): value is string[] { return Array.isArray(value) && value.every(item => typeof item === "string"); }
 const exactId = (value: unknown): value is string => typeof value === "string" && /^[1-9][0-9]{0,18}$/.test(value);
+const browseState = (value: unknown): value is BrowseState => typeof value === "string" && ["new", "learning", "review", "suspended", "buried"].includes(value);
 function browseCard(value: unknown): value is BrowseCard {
   return record(value) && exactId(value.card_id) && exactId(value.note_id) && typeof value.title === "string"
     && (value.field === null || typeof value.field === "string") && typeof value.deck === "string" && typeof value.template === "string"
-    && (value.unavailable === undefined || typeof value.unavailable === "string")
+    && browseState(value.state) && (value.unavailable === undefined || typeof value.unavailable === "string")
     && Array.isArray(value.excerpt) && value.excerpt.every(part => record(part) && typeof part.text === "string" && typeof part.matched === "boolean");
 }
 export function parseBrowse<K extends keyof BrowseResponses>(kind: K, value: unknown, accountId: string): BrowseResponses[K] {
@@ -154,9 +157,11 @@ export function parseBrowse<K extends keyof BrowseResponses>(kind: K, value: unk
     && strings(value.note.tags) && record(value.note.fields) && Object.values(value.note.fields).every(field => typeof field === "string")
     && strings(value.field_names) && value.field_names.every(name => Object.hasOwn((value.note as BrowseNote).fields, name))
     && strings(value.sibling_ids) && value.sibling_ids.every(exactId) && value.sibling_ids.includes(value.card.card_id)
-    && typeof value.confirmation === "string";
+    && typeof value.confirmation === "string" && typeof value.card_revision === "string" && !!value.card_revision
+    && Number.isSafeInteger(value.lapses) && typeof value.lapses === "number" && value.lapses >= 0;
   if (kind === "edit" || kind === "create") valid = exactId(value.note_id) && typeof value.revision === "string";
   if (kind === "delete") valid = true;
+  if (kind === "suspend") valid = exactId(value.card_id) && typeof value.revision === "string" && !!value.revision && browseState(value.state);
   if (!valid) throw new ApiError("invalid_response");
   return value as unknown as BrowseResponses[K];
 }

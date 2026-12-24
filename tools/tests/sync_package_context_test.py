@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Exercise the context assembler with public, wholly synthetic tar inputs."""
+"""Exercise packaging with public inputs and synthetic runtime archives."""
 import hashlib
 import io
 import copy
@@ -15,22 +15,38 @@ import tempfile
 import unittest
 
 ASSEMBLER = sys.argv.pop()
+CORE_CRATES = ('meguri-model', 'meguri-sched', 'meguri-storage', 'meguri-search',
+               'meguri-template', 'meguri-text')
+CARD_PIN_PATH = 'server/web/scripts/card-runtime-inputs.json'
+CARD_PATHS = [pin['path'] for pin in json.loads(
+    (Path(ASSEMBLER).resolve().parents[2] / CARD_PIN_PATH).read_text())['inputs']]
 FIXED = '''server/Dockerfile server/Dockerfile.dockerignore server/Cargo.toml
 server/Cargo.lock server/rust-toolchain.toml server/build.rs server/LICENSE
 server/NOTICE server/about.toml server/examples/package-native-smoke.rs
-server/tools/package-smoke.mjs core/Cargo.toml core/rust-toolchain.toml'''.split()
+server/tools/package-smoke.mjs server/web/card-frame.html
+core/Cargo.toml core/rust-toolchain.toml specs/render/unicode-data-LICENSE.txt'''.split()
+FIXED += ['core/crates/' + name + '/Cargo.toml' for name in CORE_CRATES]
+UNICODE_NOTICE = 'specs/render/unicode-data-LICENSE.txt'
+UNICODE_BYTES = (Path(ASSEMBLER).resolve().parents[2] / UNICODE_NOTICE).read_bytes()
+FIXED += [CARD_PIN_PATH] + CARD_PATHS
 
 
 class ContextProof(unittest.TestCase):
-    def assemble(self, extra, rejected=None, licenses=None, license_error=None):
+    def assemble(self, extra, rejected=None, licenses=None, license_error=None, missing=None):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
             inputs = dict.fromkeys(FIXED, b'synthetic public input\n')
             inputs.update({'server/about.toml': b'accepted = ["MIT"]\n',
+                           UNICODE_NOTICE: UNICODE_BYTES,
                            'core/rust-toolchain.toml': b'channel = "1.99.0"\n',
                            'server/rust-toolchain.toml': b'channel = "1.99.0"\n',
                            'server/web/.gitignore': b'node_modules\ndist\n'})
+            inputs[CARD_PIN_PATH] = json.dumps({'inputs': [
+                dict(path=path, bytes=len(inputs[path]), sha256=hashlib.sha256(inputs[path]).hexdigest())
+                for path in CARD_PATHS]}).encode()
             inputs.update(extra)
+            if missing:
+                del inputs[missing]
             with tarfile.open(root / 'source.tar', 'w') as archive:
                 for name, data in inputs.items():
                     item = tarfile.TarInfo(name)
@@ -52,11 +68,16 @@ class ContextProof(unittest.TestCase):
                 self.assertIn(license_error, result.stderr)
                 for output in ('rust-notices.json', 'covered-source.tar', 'package-inputs.json'):
                     self.assertFalse((root / 'context' / output).exists())
+            elif missing:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Missing fixed build inputs', result.stderr)
+                self.assertFalse((root / 'context/package-inputs.json').exists())
             else:
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual((root / 'context/server/web/.gitignore').read_bytes(),
                                  inputs['server/web/.gitignore'])
                 self.assertEqual((root / 'context/rust-notices.json').read_bytes(), notice_bytes)
+                self.assertEqual((root / 'context' / UNICODE_NOTICE).read_bytes(), UNICODE_BYTES)
                 manifest = json.loads((root / 'context/package-inputs.json').read_text())
                 for field, path in [('source_archive_sha256', root / 'source.tar'),
                                     ('rust_notices_sha256', root / 'notices.json'),
@@ -66,18 +87,43 @@ class ContextProof(unittest.TestCase):
                     dict(path=name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
                     for name, data in sorted(inputs.items())])
                 with tarfile.open(root / 'context/covered-source.tar') as source:
-                    model_inputs = {name: data for name, data in inputs.items()
-                                    if name.startswith('core/crates/meguri-model/')
-                                    or name in {'core/Cargo.toml', 'core/rust-toolchain.toml'}}
-                    self.assertEqual(source.getnames(), list(model_inputs))
-                    for name, data in model_inputs.items():
+                    core_inputs = {name: data for name, data in inputs.items()
+                                    if name.startswith(tuple('core/crates/' + crate + '/' for crate in CORE_CRATES))
+                                    or name in {'core/Cargo.toml', 'core/rust-toolchain.toml', UNICODE_NOTICE}}
+                    self.assertEqual(source.getnames(), list(core_inputs))
+                    for name, data in core_inputs.items():
                         self.assertEqual(source.extractfile(name).read(), data)
 
     def test_public_gitignore(self):
         self.assemble({})
 
-    def test_mit_only_context(self):
-        self.assemble({'core/crates/meguri-model/src/synthetic.rs': b'// Synthetic public model input\n'})
+    def test_study_core_sources_and_frame_are_frozen_in_the_context(self):
+        self.assemble({**{'core/crates/' + name + '/src/synthetic.rs':
+                         b'// Synthetic public core input\n' for name in CORE_CRATES},
+                       'server/web/card-frame.html': b'<!doctype html><title>Synthetic frame</title>\n'})
+
+    def test_study_inputs_cannot_be_omitted(self):
+        for path in ['server/web/card-frame.html', UNICODE_NOTICE] + CARD_PATHS + [
+                'core/crates/' + name + '/Cargo.toml' for name in CORE_CRATES]:
+            with self.subTest(path=path):
+                self.assemble({}, missing=path)
+
+    def test_unpinned_app_sources_are_not_admitted(self):
+        for path in ['app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/extra.js',
+                     'app/Packages/MeguriKit/Sources/CardRendering/CardRuntime.swift']:
+            with self.subTest(path=path):
+                self.assemble({path: b'// Synthetic excluded input\n'}, rejected=path)
+
+    def test_changed_card_input_fails_its_pin(self):
+        self.assemble({CARD_PATHS[0]: b'changed synthetic runtime\n'},
+                      license_error='Card input differs from pin')
+
+    def test_other_core_crates_are_not_admitted(self):
+        for name in ['meguri-engine', 'meguri-host', 'meguri-sync', 'meguri-testkit',
+                     'meguri-storage-extra']:
+            with self.subTest(name=name):
+                path = 'core/crates/' + name + '/src/synthetic.rs'
+                self.assemble({path: b'// Synthetic excluded crate\n'}, rejected=path)
 
     def test_empty_license_inventory(self):
         self.assemble({}, licenses=[], license_error='Missing Cargo license inventory')
@@ -112,6 +158,90 @@ class ContextProof(unittest.TestCase):
         self.assemble({path: b'-----BEGIN PRIVATE KEY-----\nSYNTHETIC-NOT-A-KEY\n'}, path)
 
 
+class RuntimeUnicodeNoticeProof(unittest.TestCase):
+    def inventory(self, notice=UNICODE_BYTES):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name)
+        context = root / 'context'
+        context.mkdir()
+        sources = {
+            'server/LICENSE': 'licenses/server-MIT.txt',
+            'server/web/LICENSE': 'licenses/web-MIT.txt',
+            'server/web/THIRD_PARTY_NOTICES.txt': 'licenses/imported-components.txt',
+            UNICODE_NOTICE: 'licenses/unicode-data-LICENSE.txt',
+            'server/web/upstream-records.json': 'upstream-records.json',
+            'server/NOTICE': 'NOTICE',
+        }
+        runtime = {}
+        for source, target in sources.items():
+            data = UNICODE_BYTES if source == UNICODE_NOTICE else b'synthetic public notice\n'
+            path = context / source
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            runtime[target] = data
+        for name in ['package-inputs.json', 'rust-notices.json', 'covered-source.tar']:
+            runtime[name] = b'synthetic public evidence\n'
+            (context / name).write_bytes(runtime[name])
+        for name in '''licenses/musl.txt licenses/compiler-runtime.txt licenses/GPL-3
+            licenses/rust/COPYRIGHT.html licenses/rust/COPYRIGHT-library.html
+            web/runtime-notices.txt web/dependency-notices.txt web/dependency-inventory.json
+            assets.json target.txt production-features.txt static-packages.txt
+            static-compiler.txt static-inputs.sha256 trust/ca-certificates.crt
+            licenses/ca-certificates.txt elf.txt'''.split():
+            runtime[name] = b'synthetic public runtime input\n'
+        runtime['rustc.txt'] = (
+            b'release: 1.99.0\ncommit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4\n'
+            b'host: x86_64-unknown-linux-gnu\n')
+        for target, mappings in [
+                ('rust-notice-inputs.sha256', {
+                    '/usr/local/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/share/doc/rust/' + name:
+                    'licenses/rust/' + name for name in ['COPYRIGHT.html', 'COPYRIGHT-library.html']}),
+                ('trust-inputs.sha256', {
+                    '/etc/ssl/certs/ca-certificates.crt': 'trust/ca-certificates.crt',
+                    '/usr/share/doc/ca-certificates/copyright': 'licenses/ca-certificates.txt'})]:
+            runtime[target] = ''.join(hashlib.sha256(runtime[name]).hexdigest() + '  ' + source + '\n'
+                                      for source, name in mappings.items()).encode()
+        executable = b'synthetic executable, never executed\n'
+        runtime['executable.sha256'] = hashlib.sha256(executable).hexdigest().encode()
+        runtime['release.jsonl'] = json.dumps(dict(
+            reason='compiler-artifact', target=dict(name='meguri-sync-server'),
+            executable='synthetic', features=[],
+            profile=dict(test=False, opt_level='3', debug_assertions=False))).encode()
+        if notice is None:
+            del runtime['licenses/unicode-data-LICENSE.txt']
+        else:
+            runtime['licenses/unicode-data-LICENSE.txt'] = notice
+        files = {'usr/share/meguri-sync/' + name: data for name, data in runtime.items()}
+        files['usr/local/bin/meguri-sync-server'] = executable
+        with tarfile.open(root / 'runtime.tar', 'w') as archive:
+            for name, data in files.items():
+                item = tarfile.TarInfo(name)
+                item.size = len(data)
+                archive.addfile(item, io.BytesIO(data))
+        result = subprocess.run([
+            sys.executable, str(Path(ASSEMBLER).with_name('package-inventory.py')),
+            str(root / 'runtime.tar'), str(context), str(root / 'output')],
+            capture_output=True, text=True)
+        return result, root / 'output'
+
+    def test_inventory_requires_the_complete_frozen_unicode_notice(self):
+        result, output = self.inventory()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((output / 'licenses/unicode-data-LICENSE.txt').read_bytes(), UNICODE_BYTES)
+        inventory = json.loads((output / 'runtime-inventory.json').read_text())
+        self.assertEqual(inventory['usr/share/meguri-sync/licenses/unicode-data-LICENSE.txt'],
+                         dict(bytes=len(UNICODE_BYTES), sha256=hashlib.sha256(UNICODE_BYTES).hexdigest()))
+
+    def test_missing_empty_or_changed_unicode_notice_is_rejected(self):
+        for notice in [None, b'', UNICODE_BYTES[:-1], UNICODE_BYTES + b'changed\n']:
+            with self.subTest(notice=notice is None or len(notice)):
+                result, output = self.inventory(notice)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('unicode-data-LICENSE.txt', result.stderr)
+                self.assertFalse((output / 'runtime-inventory.json').exists())
+
+
 class FinalPackageProof(unittest.TestCase):
     """Public synthetic bytes exercise final admission, without image credit."""
     def setUp(self):
@@ -141,8 +271,13 @@ class FinalPackageProof(unittest.TestCase):
                           dict(path=name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
                           for name, data in source.items()])
         inputs_hash = self.store(inputs)
+        math_bytes = b'{"notices":"Synthetic public notice","components":{}}\n'
+        math_hash = self.store(math_bytes)
+        self.math_path = '/assets/card-math-' + math_hash + '.json'
+        math_name = self.math_path[1:].replace('/', '_')
         self.payloads = {
             'index.html': b'<!doctype html><script src="/assets/study-abcdefgh.js"></script>\n',
+            math_name: math_bytes,
             'assets_font-abcdefgh.woff2': b'synthetic WOFF2 payload, not a usable font\n',
             'assets_icon-abcdefgh.png': b'synthetic PNG payload, not a usable image\n',
             'assets_study-abcdefgh.js': b'document.title = "Synthetic public study fixture";\n',
@@ -150,6 +285,7 @@ class FinalPackageProof(unittest.TestCase):
         self.asset_manifest = [dict(path=path, sha256=self.store(self.payloads[name]),
                                     bytes=len(self.payloads[name])) for path, name in
                                [('/index.html', 'index.html'),
+                                (self.math_path, math_name),
                                 ('/assets/font-abcdefgh.woff2', 'assets_font-abcdefgh.woff2'),
                                 ('/assets/icon-abcdefgh.png', 'assets_icon-abcdefgh.png'),
                                 ('/assets/study-abcdefgh.js', 'assets_study-abcdefgh.js')]]
@@ -343,6 +479,44 @@ class FinalPackageProof(unittest.TestCase):
             rows[1]['path'] = path
             with self.subTest(path=path), self.assertRaises(ValueError):
                 self.helper.asset_rows(json.dumps(rows).encode())
+
+    def test_math_asset_manifest_accepts_exact_hash_and_optional_trailing_frame(self):
+        frame = dict(path='/card-frame.html', sha256=self.store(b'synthetic frame'), bytes=15)
+        for manifest in [self.asset_manifest, self.asset_manifest + [frame]]:
+            with self.subTest(frame=manifest[-1]['path'] == frame['path']):
+                rows = self.helper.asset_rows(json.dumps(manifest).encode())
+                name = self.math_path[1:].replace('/', '_')
+                self.assertEqual(rows[name]['path'], self.math_path)
+                self.assertEqual(rows[name]['sha256'], hashlib.sha256(self.payloads[name]).hexdigest())
+                self.helper.asset_payload(rows[name], self.payloads[name])
+
+    def test_math_asset_manifest_rejects_other_json_and_nonexact_paths(self):
+        sha = self.asset_manifest[1]['sha256']
+        for path in ['/assets/other-' + sha + '.json', '/assets/card-math-abcdefgh.json',
+                     '/assets/card-math-' + sha.upper() + '.json',
+                     '/assets/card-math-' + sha[:-1] + '.json',
+                     '/assets/card-math-' + sha + '0.json',
+                     '/assets/card-math-' + 'g' * 64 + '.json',
+                     '/assets/nested/card-math-' + sha + '.json',
+                     self.math_path + '.map', self.math_path + '?x',
+                     self.math_path + '\n']:
+            rows = copy.deepcopy(self.asset_manifest)
+            rows[1]['path'] = path
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'asset path'):
+                self.helper.asset_rows(json.dumps(rows).encode())
+
+    def test_math_asset_manifest_preserves_digest_order_and_duplicate_checks(self):
+        rows = copy.deepcopy(self.asset_manifest)
+        rows[1]['path'] = '/assets/card-math-' + '0' * 64 + '.json'
+        with self.assertRaisesRegex(ValueError, 'filename digest mismatch'):
+            self.helper.asset_rows(json.dumps(rows).encode())
+        rows = copy.deepcopy(self.asset_manifest)
+        rows[1], rows[2] = rows[2], rows[1]
+        with self.assertRaisesRegex(ValueError, 'unordered'):
+            self.helper.asset_rows(json.dumps(rows).encode())
+        rows = self.asset_manifest[:2] + [self.asset_manifest[1]] + self.asset_manifest[2:]
+        with self.assertRaisesRegex(ValueError, 'duplicate or ambiguous'):
+            self.helper.asset_rows(json.dumps(rows).encode())
 
     def test_final_rejects_source_image_and_executable_mismatch(self):
         for field in ('source_sha256', 'lock_sha256', 'executable_sha256'):

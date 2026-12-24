@@ -1,0 +1,661 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<html dir="ltr" data-bs-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root { color-scheme: light;
+  --accent-card: #60a5fa;
+  --accent-danger: #ef4444;
+  --accent-note: #22c55e;
+  --blur: 20px;
+  --border: #c4c4c4;
+  --border-focus: #3b82f6;
+  --border-radius: 5px;
+  --border-radius-large: 15px;
+  --border-radius-medium: 12px;
+  --border-strong: #858585;
+  --border-subtle: #e4e4e4;
+  --button-bg: #fcfcfc;
+  --button-disabled: rgba(214, 214, 214, 0.5);
+  --button-gradient-end: #fcfcfc;
+  --button-gradient-start: white;
+  --button-hover-border: #999999;
+  --button-primary-bg: rgb(18.7843137255%, 41.8823529412%, 92.5490196078%);
+  --button-primary-disabled: #93c5fd;
+  --button-primary-gradient-end: rgb(18.7843137255%, 41.8823529412%, 92.5490196078%);
+  --button-primary-gradient-start: #3b82f6;
+  --canvas: #f5f5f5;
+  --canvas-code: white;
+  --canvas-elevated: white;
+  --canvas-glass: rgba(255, 255, 255, 0.4);
+  --canvas-inset: white;
+  --canvas-overlay: #fcfcfc;
+  --fg: #020202;
+  --fg-disabled: #858585;
+  --fg-faint: #afafaf;
+  --fg-link: #1d4ed8;
+  --fg-subtle: #737373;
+  --flag-1: #ef4444;
+  --flag-2: #fb923c;
+  --flag-3: #4ade80;
+  --flag-4: #3b82f6;
+  --flag-5: #e879f9;
+  --flag-6: #2dd4bf;
+  --flag-7: #a855f7;
+  --focus-color: #6366f1;
+  --font-size: 15px;
+  --highlight-bg: rgba(37, 99, 235, 0.5);
+  --highlight-fg: black;
+  --scrollbar-bg: #d6d6d6;
+  --scrollbar-bg-active: #afafaf;
+  --scrollbar-bg-hover: #c4c4c4;
+  --selected-bg: rgba(214, 214, 214, 0.5);
+  --selected-fg: black;
+  --shadow: #c4c4c4;
+  --shadow-focus: #6366f1;
+  --shadow-inset: #454545;
+  --shadow-subtle: #737373;
+  --state-buried: #f59e0b;
+  --state-learn: #dc2626;
+  --state-marked: #6366f1;
+  --state-new: #3b82f6;
+  --state-review: #16a34a;
+  --state-suspended: #facc15;
+  --transition: 180ms;
+  --transition-medium: 500ms;
+  --transition-slow: 1000ms;
+}
+:root.night-mode { color-scheme: dark;
+  --accent-card: #93c5fd;
+  --accent-danger: #f87171;
+  --accent-note: #4ade80;
+  --border: #202020;
+  --border-focus: #3b82f6;
+  --border-strong: #020202;
+  --border-subtle: #252525;
+  --button-bg: rgb(25.1176470588%, 25.1176470588%, 25.1176470588%);
+  --button-disabled: rgba(69, 69, 69, 0.5);
+  --button-gradient-end: rgb(25.1176470588%, 25.1176470588%, 25.1176470588%);
+  --button-gradient-start: rgb(29.0588235294%, 29.0588235294%, 29.0588235294%);
+  --button-hover-border: #141414;
+  --button-primary-bg: rgb(15.0392156863%, 32.3333333333%, 81.0392156863%);
+  --button-primary-disabled: rgb(26.8039215686%, 51.862745098%, 92.8039215686%);
+  --button-primary-gradient-end: rgb(15.0392156863%, 32.3333333333%, 81.0392156863%);
+  --button-primary-gradient-start: rgb(18.3921568627%, 40.2745098039%, 88.2745098039%);
+  --canvas: #2c2c2c;
+  --canvas-code: #252525;
+  --canvas-elevated: #363636;
+  --canvas-glass: rgba(54, 54, 54, 0.4);
+  --canvas-inset: #2c2c2c;
+  --canvas-overlay: #2c2c2c;
+  --fg: #fcfcfc;
+  --fg-disabled: #737373;
+  --fg-faint: #545454;
+  --fg-link: #bfdbfe;
+  --fg-subtle: #858585;
+  --flag-1: #f87171;
+  --flag-2: #fdba74;
+  --flag-3: #86efac;
+  --flag-4: #60a5fa;
+  --flag-5: #f0abfc;
+  --flag-6: #5eead4;
+  --flag-7: #c084fc;
+  --highlight-bg: rgba(147, 197, 253, 0.5);
+  --highlight-fg: white;
+  --scrollbar-bg: #454545;
+  --scrollbar-bg-active: #636363;
+  --scrollbar-bg-hover: #545454;
+  --selected-bg: rgba(147, 197, 253, 0.5);
+  --selected-fg: white;
+  --shadow: #141414;
+  --shadow-focus: #6366f1;
+  --shadow-inset: #202020;
+  --shadow-subtle: #363636;
+  --state-buried: #92400e;
+  --state-learn: #f87171;
+  --state-marked: #a855f7;
+  --state-new: #93c5fd;
+  --state-review: #22c55e;
+  --state-suspended: #fef9c3;
+}
+.isMac:not(:root) { --focus-color: rgba(0 103 244 / 0.247); }
+* { box-sizing: content-box; }
+html { -webkit-text-size-adjust: 100%; font-family: system-ui, -apple-system, sans-serif; }
+body { margin: 20px; overflow-wrap: break-word; overscroll-behavior: none; background: white; color: var(--fg); background-size: cover; background-attachment: fixed; background-position: top; background-repeat: no-repeat; }
+body.nightMode { color: var(--fg); background-color: var(--canvas); }
+a { text-decoration: none; color: var(--fg-link); }
+h1 { margin-bottom: .2em; } hr { height: 1px; border: none; margin: 1em 0; background-color: #737373; }
+img { max-height: 95vh; max-width: 100%; } li { text-align: start; } pre { text-align: left; } button { margin: 1em .5em; }
+#typeans { line-height: 1.75; box-sizing: border-box; width: 100%; }
+code#typeans { font-variant-ligatures: none; white-space: pre-wrap; }
+.typeGood { color: #000; background: #afa; } .typeBad { color: #000; background: #faa; } .typeMissed { color: #000; background: #ccc; }
+#_flag, #_mark { top: 0; position: fixed; font-size: 30px; -webkit-text-stroke-color: #000; -webkit-text-stroke-width: 1px; }
+[dir=ltr] #_flag { right: 10px; } [dir=rtl] #_flag { left: 10px; }
+#_mark { color: #ff0; } [dir=ltr] #_mark { left: 10px; } [dir=rtl] #_mark { right: 10px; }
+.replay-button { margin: 3px; vertical-align: middle; display: inline-flex; text-decoration: none; }
+.replay-button svg { height: 40px; width: 40px; } .replay-button svg rect { stroke: currentColor; fill: none; } .replay-button svg path { fill: currentColor; }
+.nightMode .latex { filter: invert(100%); } .drawing { zoom: 50%; } .nightMode img.drawing { filter: invert(1) hue-rotate(180deg); }
+#image-occlusion-container { max-height: calc(95vh - 40px); position: relative; margin: 0 auto; }
+#image-occlusion-container img { max-height: unset; max-width: unset; }
+#image-occlusion-container img, #image-occlusion-canvas { position: absolute; left: 0; top: 0; height: 100%; width: 100%; }
+.meguri-missing { border: 1px dashed currentColor; display: inline-block; padding: .3em; }
+.meguri-text-card { white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+<script>
+(function () {
+  // This bootstrap precedes every template. The document has an opaque origin
+  // even when opened directly: isolation is also in the response's sandbox CSP.
+  window.name = '';
+  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection', 'RTCDataChannel', 'RTCIceGatherer', 'RTCIceTransport', 'RTCDtlsTransport']) {
+    Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
+  }
+  const listen = EventTarget.prototype.addEventListener;
+  const add = (target, type, fn, options) => listen.call(target, type, fn, options);
+  const makeURL = URL.createObjectURL.bind(URL), revokeURL = URL.revokeObjectURL.bind(URL);
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const updateHooks = [], shownHooks = [];
+  const allowedTypes = new Set(['image/png','image/jpeg','image/gif','image/webp','image/avif','image/svg+xml','image/bmp','image/x-icon','audio/mpeg','audio/mp4','audio/ogg','audio/wav','audio/x-wav','audio/webm','audio/flac','audio/aac','video/mp4','video/webm','video/ogg','font/woff','font/woff2','font/ttf','font/otf','application/vnd.ms-fontobject']);
+  let port, send, loaded = false, bound = false, key = '', side = 'question', typedInput = null;
+  let queue = Promise.resolve(), urls = new Map(), blocked = false, scriptFailed = false;
+  let extraInstalled = false;
+  let composing = false, composingKey = false, endedComposition = false, gesture = null;
+  function post(message) { if (send) send(message); }
+  function report(kind) {
+    if (!key || (kind === 'blocked_remote' ? blocked : scriptFailed)) return;
+    if (kind === 'blocked_remote') blocked = true; else scriptFailed = true;
+    post({ m: kind, key });
+  }
+  /* MEGURI_OFFLINE_MATH */
+  function disposeMedia() {
+    for (const url of urls.values()) revokeURL(url);
+    urls.clear();
+  }
+  // BEGIN canonical media helpers (paired with study-frame-media.ts)
+  function localName(value) {
+    let path = value.trim();
+    if (path.startsWith("//") || path.includes(":") || path.startsWith("#")) return null;
+    path = path.split(/[?#]/, 1)[0];
+    if (path.startsWith("./")) path = path.slice(2);
+    if (path.startsWith("/")) path = path.slice(1);
+    try {
+      // Preserve literal malformed percent sequences, but reject invalid UTF-8.
+      path = decodeURIComponent(path.replace(/%(?![0-9a-f]{2})/gi, "%25"));
+    } catch { return null; }
+    return !path || path === "." || path === ".." || /[/\\\u0000-\u001f\u007f-\u009f]/u.test(path) ? null : path;
+  }
+
+  function mapCSSURLs(css, replace) {
+    let at = 0, copied = 0, output = "";
+    const space = (ch) => /[\t\n\f\r ]/.test(ch);
+    function character() {
+      const ch = css[at++];
+      if (ch !== "\\" || at === css.length) return ch === "\\" ? "" : ch;
+      const hex = css.slice(at).match(/^[0-9a-f]{1,6}/i)?.[0];
+      if (hex) {
+        at += hex.length;
+        if (space(css[at] ?? "")) { if (css[at++] === "\r" && css[at] === "\n") at++; }
+        const scalar = Number.parseInt(hex, 16);
+        return String.fromCodePoint(scalar === 0 || scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff) ? 0xfffd : scalar);
+      }
+      const escaped = css[at++];
+      if (escaped === "\r" && css[at] === "\n") at++;
+      return /[\r\n\f]/.test(escaped) ? "" : escaped;
+    }
+    function string(quote) {
+      let value = "";
+      while (at < css.length && css[at] !== quote) value += character();
+      if (at < css.length) at++;
+      return value;
+    }
+    while (at < css.length) {
+      if (css.startsWith("/*", at)) {
+        const end = css.indexOf("*/", at + 2); at = end < 0 ? css.length : end + 2; continue;
+      }
+      if (css[at] === '"' || css[at] === "'") { const quote = css[at++]; string(quote); continue; }
+      const start = at;
+      if ((at > 0 && /[a-z0-9_-]/i.test(css[at - 1])) || css.slice(at, at + 3).toLowerCase() !== "url") { at++; continue; }
+      at += 3;
+      while (space(css[at] ?? "")) at++;
+      if (css[at] !== "(") continue;
+      at++;
+      while (space(css[at] ?? "")) at++;
+      let value = "";
+      if (css[at] === '"' || css[at] === "'") {
+        const quote = css[at++]; value = string(quote);
+        while (space(css[at] ?? "")) at++;
+      } else {
+        while (at < css.length && css[at] !== ")") value += character();
+        value = value.trim();
+      }
+      if (css[at] !== ")") continue;
+      at++;
+      const url = replace(value).replace(/["\\\r\n\f]/g, ch => encodeURIComponent(ch));
+      output += css.slice(copied, start) + 'url("' + url + '")'; copied = at;
+    }
+    return output + css.slice(copied);
+  }
+  // END canonical media helpers
+  function resource(value) {
+    value = value.trim();
+    if (/^(?:blob:|data:)/i.test(value)) return value;
+    const name = localName(value);
+    if (name !== null && urls.has(name)) {
+      const fragment = value.indexOf('#');
+      return urls.get(name) + (fragment < 0 ? '' : value.slice(fragment));
+    }
+    if (name === null) report('blocked_remote');
+    return '';
+  }
+  function cssURLs(css) { return mapCSSURLs(css, value => value.trim().startsWith('#') ? value.trim() : resource(value)); }
+  function rewrite(html) {
+    const fragment = document.createElement('template');
+    fragment.innerHTML = html;
+    // Parsing in a template is inert. All loads begin only after rewriting.
+    for (const element of fragment.content.querySelectorAll('*')) {
+      const tag = element.localName;
+      if (['base', 'meta', 'iframe', 'object', 'embed'].includes(tag)) { element.remove(); continue; }
+      if (element.hasAttribute('style')) element.setAttribute('style', cssURLs(element.getAttribute('style')));
+      if (tag === 'style') element.textContent = cssURLs(element.textContent);
+      if (element.hasAttribute('srcset') && !element.getAttribute('srcset').trimStart().toLowerCase().startsWith('data:')) {
+        element.setAttribute('srcset', element.getAttribute('srcset').split(',').map(part => {
+          const item = part.trim().match(/^(\S+)(\s+.*)?$/);
+          return item ? resource(item[1]) + (item[2] || '') : '';
+        }).join(','));
+      }
+      for (const attribute of ['src', 'poster', ...(tag === 'image' ? ['href', 'xlink:href'] : [])]) {
+        if (!element.hasAttribute(attribute) || tag === 'script') continue;
+        const original = element.getAttribute(attribute), rewritten = resource(original);
+        if (rewritten) element.setAttribute(attribute, rewritten);
+        else {
+          element.removeAttribute(attribute);
+          if (tag === 'img' || tag === 'image') {
+            const missing = document.createElement('span');
+            missing.className = 'meguri-missing'; missing.textContent = localName(original) ?? original;
+            element.replaceWith(missing);
+          }
+        }
+      }
+      // Stylesheets and external scripts cannot be admitted as media. The CSP
+      // remains the authority for dynamically generated URLs and escaped CSS.
+      if (tag === 'link') { report('blocked_remote'); element.remove(); }
+      if (tag === 'audio') { element.removeAttribute('autoplay'); element.removeAttribute('loop'); }
+    }
+    return fragment.innerHTML;
+  }
+  function appearance(dark, zoom) {
+    document.documentElement.classList.toggle('night-mode', dark);
+    document.documentElement.dataset.bsTheme = dark ? 'dark' : 'light';
+    document.body.classList.toggle('nightMode', dark);
+    document.body.classList.toggle('night_mode', dark);
+    document.body.style.zoom = String(zoom);
+  }
+  async function hooks(list) {
+    const waiting = [];
+    for (let i = 0; i < list.length; i++) {
+      try { waiting.push(Promise.resolve(list[i]()).catch(() => report('script_error'))); }
+      catch { report('script_error'); }
+    }
+    await Promise.all(waiting);
+  }
+  async function scripts(qa) {
+    // Read the live list each time: earlier scripts can add/remove later ones.
+    for (let i = 0; i < qa.querySelectorAll('script').length; i++) {
+      const old = qa.querySelectorAll('script')[i], fresh = document.createElement('script');
+      for (const attribute of old.attributes) fresh.attributes.setNamedItem(attribute.cloneNode());
+      fresh.textContent = old.textContent;
+      let complete;
+      const pending = new Promise(resolve => { complete = resolve; });
+      if (fresh.hasAttribute('src')) {
+        add(fresh, 'load', complete, { once: true }); add(fresh, 'error', complete, { once: true });
+      }
+      old.replaceWith(fresh);
+      if (fresh.hasAttribute('src')) await Promise.race([pending, delay(120)]);
+      else await Promise.resolve();
+    }
+  }
+  async function render(html, bodyClass, onupdate, onshown) {
+    const qa = document.getElementById('qa');
+    if (!qa) throw new Error('Card container removed');
+    bundledMath.begin();
+    updateHooks.length = 0; shownHooks.length = 0;
+    updateHooks.push(() => { if (bodyClass) document.body.className = bodyClass; if (onupdate) return onupdate(); });
+    shownHooks.push(() => { if (onshown) return onshown(); });
+    qa.style.opacity = '0';
+    for (const media of qa.querySelectorAll('video,audio')) {
+      media.pause(); media.removeAttribute('src'); media.srcObject = null; media.replaceChildren(); media.load();
+    }
+    qa.innerHTML = rewrite(html);
+    await scripts(qa);
+    await hooks(updateHooks);
+    await bundledMath.render(qa);
+    const images = [...qa.querySelectorAll('img:not([loading="lazy"])')].map(image =>
+      image.complete ? image.decode().catch(() => {}) : new Promise(resolve => {
+        add(image, 'load', () => { image.decode().catch(() => {}).then(resolve); }, { once: true });
+        add(image, 'error', resolve, { once: true });
+      }));
+    await Promise.race([Promise.all([document.fonts.ready, ...images]), delay(160)]);
+    qa.style.opacity = '1';
+    window.scrollTo(0, 0);
+    await hooks(shownHooks);
+    bundledMath.shown();
+  }
+  function show(message) {
+    queue = queue.then(async () => {
+      if (message.key === key && message.side === side) {
+        appearance(message.dark, message.zoom);
+        post({ m: 'shown', key, side }); return;
+      }
+      key = message.key; side = message.side; blocked = false; scriptFailed = false;
+      // URLs belong to this card document, including the persistent reviewExtra.
+      // Navigation to the next card revokes them through pagehide.
+      for (const item of message.media) {
+        if (!allowedTypes.has(item.type) || !(item.bytes instanceof ArrayBuffer) || item.bytes.byteLength > 8 * 1024 * 1024 || urls.has(item.name)) continue;
+        urls.set(item.name, makeURL(new Blob([item.bytes], { type: item.type })));
+      }
+      const firstRender = !extraInstalled;
+      if (firstRender) {
+        extraInstalled = true;
+        appearance(message.dark, message.zoom);
+        // Element innerHTML keeps scripts inert until the explicit walk below.
+        const extra = document.createElement('div');
+        extra.innerHTML = rewrite(message.review_extra ?? '');
+        document.body.append(...extra.childNodes);
+        // The bootstrap and libraries already exist; #qa is still empty.
+        // Keep authored nodes as direct body children, after #qa.
+        await scripts(document.body);
+      }
+      const css = document.getElementById('card-style');
+      css.textContent = cssURLs(message.css);
+      await render(message.html, side === 'question' || firstRender ? message.body_class : '', null, () => {
+        appearance(message.dark, message.zoom);
+        if (side === 'question') typedInput = document.querySelector('input#typeans');
+        const input = side === 'question' ? typedInput : null;
+        if (input) input.focus(); else { const qa = document.getElementById('qa'); qa.tabIndex = -1; qa.focus(); }
+      });
+      // Rendering and all hooks have settled. Hidden tabs and offscreen frames
+      // can suspend rAF, so bound only this final paint wait, never render().
+      await Promise.race([
+        new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        delay(50),
+      ]);
+      post({ m: 'shown', key, side });
+    }).catch(() => report('script_error'));
+  }
+  function isShow(v) {
+    return v && v.m === 'show' && typeof v.key === 'string' && v.key.length <= 128 &&
+      ['question', 'answer'].includes(v.side) && typeof v.html === 'string' && typeof v.css === 'string' &&
+      (v.review_extra === undefined || typeof v.review_extra === 'string') &&
+      typeof v.body_class === 'string' && typeof v.dark === 'boolean' && Number.isFinite(v.zoom) && v.zoom >= .8 && v.zoom <= 2 &&
+      Array.isArray(v.media) && v.media.length <= 1024;
+  }
+  add(window, 'message', event => {
+    // Only the actual embedding window can bind the single private transport.
+    // Closing it and navigating is the only way to bind another one.
+    if (bound || window.parent === window || event.source !== window.parent || event.origin !== new URL(location.href).origin ||
+        event.data?.m !== 'connect' || event.ports.length !== 1) return;
+    bound = true; port = event.ports[0]; send = port.postMessage.bind(port);
+    port.onmessage = event => {
+      if (event.data?.m === 'math_component') bundledMath.receive(event.data);
+      else if (isShow(event.data)) show(event.data);
+      else if (event.data?.m === 'audio_state') {
+        for (const control of document.querySelectorAll('[data-audio-index]')) control.setAttribute('aria-pressed', String(Number(control.dataset.audioIndex) === event.data.playing));
+      }
+    };
+    port.start(); if (loaded) post({ m: 'ready' });
+  });
+  add(window, 'load', () => { loaded = true; if (port) post({ m: 'ready' }); }, { once: true });
+  add(window, 'pagehide', () => { disposeMedia(); port?.close(); }, { once: true });
+  add(window, 'error', () => report('script_error'));
+  add(window, 'unhandledrejection', () => report('script_error'));
+  add(document, 'securitypolicyviolation', event => {
+    if (event.blockedURI !== 'inline' && event.blockedURI !== 'eval') report('blocked_remote');
+  });
+  add(document, 'submit', event => event.preventDefault(), true);
+  function typed() {
+    const value = typeof typedInput?.value === 'string' ? typedInput.value.slice(0, 4096) : '';
+    post({ m: 'typed', key, text: value });
+  }
+  add(document, 'input', event => { if (event.target === typedInput) typed(); }, true);
+  const edit = target => target instanceof Element && target.closest('input,textarea,select,button,[contenteditable]:not([contenteditable="false"]),[role="textbox"]');
+  const control = target => target instanceof Element && target.closest('a,button,input,textarea,select,summary,audio,video,[contenteditable],[role="button"],[onclick],[data-audio-index]');
+  function shortcut(event) {
+    const undo = (event.ctrlKey || event.metaKey) && !event.altKey && /^[zZ]$/.test(event.key);
+    return undo || ((!event.metaKey && (!event.ctrlKey || event.altKey)) &&
+      ([' ', 'Enter', '1','2','3','4','u','U','f','F','*','-','=','@','!','d','D','g','G','i','I','p','P','r','R','5','6','7','m','M','?','0'].includes(event.key) || /^Digit[1-4]$/.test(event.code)) && !['e','E','Escape'].includes(event.key));
+  }
+  function keyMessage(event) {
+    if (!key) return;
+    post({ m: 'key', key, typed: event.key, code: event.code, shift: event.shiftKey, alt: event.altKey, ctrl: event.ctrlKey, meta: event.metaKey });
+  }
+  add(window, 'compositionstart', () => { composing = true; }, true);
+  add(window, 'compositionend', () => { composing = false; endedComposition = true; }, true);
+  add(window, 'keyup', () => { composingKey = false; endedComposition = false; }, true);
+  add(window, 'keydown', event => {
+    composingKey = event.isComposing || event.keyCode === 229;
+    if (!composingKey) endedComposition = false;
+    if (event.repeat || composing || composingKey || endedComposition || !event.isTrusted) return;
+    if (event.key === 'Tab') return; // Native tab order enters and leaves the frame.
+    if (edit(event.target)) {
+      if (event.target === typedInput && event.key === 'Escape') { event.preventDefault(); typedInput.blur(); }
+      else if (event.target === typedInput && event.key === 'Enter' && side === 'question') { event.preventDefault(); typed(); keyMessage(event); }
+      return;
+    }
+    if (shortcut(event)) { event.preventDefault(); keyMessage(event); }
+  }, true);
+  add(document, 'click', event => {
+    const button = event.target instanceof Element && event.target.closest('[data-audio-index]');
+    if (button) {
+      event.preventDefault();
+      const index = Number(button.getAttribute('data-audio-index')), audioSide = button.getAttribute('data-side');
+      if (Number.isSafeInteger(index) && index >= 0 && ['question','answer'].includes(audioSide)) post({ m: 'play', key, side: audioSide, index });
+      return;
+    }
+    const anchor = event.target instanceof Element && event.target.closest('a[href]');
+    if (anchor) {
+      event.preventDefault();
+      try { const destination = new URL(anchor.getAttribute('href')); if (['https:', 'http:'].includes(destination.protocol)) post({ m: 'link', key, href: destination.href }); }
+      catch { /* Relative card links cannot select an account route. */ }
+    }
+  }, true);
+  add(document, 'pointerdown', event => {
+    gesture = ['touch','pen'].includes(event.pointerType) && !control(event.target)
+      ? { id: event.pointerId, x: event.clientX, y: event.clientY, scroll: window.scrollY } : null;
+  }, true);
+  add(document, 'pointercancel', () => { gesture = null; }, true);
+  add(document, 'scroll', () => { gesture = null; }, true);
+  add(document, 'pointerup', event => {
+    const start = gesture; gesture = null;
+    if (!start || !event.isTrusted || event.defaultPrevented || event.pointerId !== start.id || control(event.target) ||
+        Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8 || window.scrollY !== start.scroll || window.getSelection()?.toString()) return;
+    post({ m: 'tap', key, x: Math.max(0, Math.min(1, event.clientX / window.innerWidth)) });
+  });
+  function bridge(command, callback) {
+    command = String(command);
+    if (command === 'ans' && side === 'question') { typed(); post({ m: 'key', key, typed: 'Enter', code: 'Enter', shift: false, alt: false, ctrl: false, meta: false }); }
+    const audio = /^play:([qa]):([0-9]+)$/.exec(command);
+    if (audio) post({ m: 'play', key, side: audio[1] === 'q' ? 'question' : 'answer', index: Number(audio[2]) });
+    if (typeof callback === 'function') setTimeout(() => callback(null), 0);
+    return false;
+  }
+  window.onUpdateHook = updateHooks; window.onShownHook = shownHooks;
+  window.getTypedAnswer = () => typedInput?.value ?? null;
+  window._typeAnsPress = () => {
+    const event = window.event;
+    if (!event) throw new TypeError('No key event');
+    if (event.key === 'Enter' && side === 'question' && !composing && !composingKey && !endedComposition) { typed(); keyMessage(event); }
+  };
+  window._drawFlag = flag => { const element = document.getElementById('_flag'); element.hidden = flag === 0; element.style.color = 'var(--flag-' + flag + ')'; };
+  window._drawMark = mark => { document.getElementById('_mark').hidden = !mark; };
+  window._updateQA = (html, unused, onupdate, onshown) => render(html, '', onupdate, onshown);
+  window._showQuestion = (question, answer, bodyClass) => { queue = queue.then(() => render(question, bodyClass)).catch(() => report('script_error')); };
+  window._showAnswer = (answer, bodyClass) => { queue = queue.then(() => render(answer, bodyClass)).catch(() => report('script_error')); };
+  window.anki = { mutateNextCardStates: () => Promise.resolve() };
+  // Spec: render/image-occlusion-review. Canvas-only; no editor dependency.
+  class Shape {
+    constructor(options = {}) {
+      this.left = options.left === undefined ? 0 : options.left; this.top = options.top === undefined ? 0 : options.top; this.angle = options.angle === undefined ? 0 : options.angle;
+      this.fill = options.fill === undefined ? '#ffeba2' : options.fill;
+      this.occludeInactive = options.occludeInactive; this.ordinal = options.ordinal; this.id = undefined;
+    }
+    absolutePosition(size) { return { left: Math.round(this.left * size.width), top: Math.round(this.top * size.height) }; }
+    normalPosition(size) { return { left: this.left / size.width, top: this.top / size.height }; }
+    convert(size, absolute) {
+      const value = new this.constructor(this), scale = (value, extent) => absolute ? Math.round(value * extent) : value / extent;
+      Object.assign(value, absolute ? this.absolutePosition(size) : this.normalPosition(size));
+      if (this instanceof Rectangle) { value.width = scale(this.width, size.width); value.height = scale(this.height, size.height); }
+      if (this instanceof Ellipse) { value.rx = scale(this.rx, size.width); value.ry = scale(this.ry, size.height); }
+      if (this instanceof Polygon) value.points = this.points.map(point => ({ x: scale(point.x, size.width), y: scale(point.y, size.height) }));
+      if (this instanceof Text) value.fontSize = absolute ? (this.fontSize ? this.fontSize * size.height : 40) : (this.fontSize || 40) / size.height;
+      return value;
+    }
+    toAbsolute(size) { return this.convert(size, true); }
+    toNormal(size) { return this.convert(size, false); }
+  }
+  class Rectangle extends Shape {
+    constructor(options = {}) { super(options); this.id = 'rect-' + Date.now(); this.width = options.width === undefined ? 0 : options.width; this.height = options.height === undefined ? 0 : options.height; }
+  }
+  class Ellipse extends Shape {
+    constructor(options = {}) { super(options); this.id = 'ellipse-' + Date.now(); this.rx = options.rx === undefined ? 0 : options.rx; this.ry = options.ry === undefined ? 0 : options.ry; }
+  }
+  class Polygon extends Shape {
+    constructor(options = {}) { super(options); this.id = 'polygon-' + Date.now(); this.points = options.points === undefined ? [] : options.points; }
+  }
+  class Text extends Shape {
+    constructor(options = {}) {
+      super(options); this.fill = options.fill === undefined ? '#000000' : options.fill; this.id = 'text-' + Date.now();
+      this.text = options.text === undefined ? '' : options.text; this.scaleX = options.scaleX === undefined ? 1 : options.scaleX;
+      this.scaleY = options.scaleY === undefined ? 1 : options.scaleY; this.fontSize = options.fontSize;
+    }
+  }
+  function readShapes(cls) {
+    return [...document.querySelectorAll('div.' + cls + '[data-shape]')].flatMap(element => {
+      const raw = name => element.getAttribute('data-' + name), number = name => parseFloat(raw(name));
+      const kind = raw('shape'), Constructor = { rect: Rectangle, ellipse: Ellipse, polygon: Polygon, text: Text }[kind];
+      if (!['rect', 'ellipse', 'polygon', 'text'].includes(kind)) return [];
+      const position = name => raw(name) === null || Number.isNaN(Number(raw(name))) ? 0 : number(name);
+      const angle = ((Number(raw('angle')) % 10000) / 10000) * 360;
+      const options = { left: position('left'), top: position('top'), angle: Number.isNaN(angle) ? 0 : angle,
+        ordinal: parseInt(raw('ordinal')), occludeInactive: raw('occludeinactive') === '1' };
+      if (raw('fill') !== null) options.fill = raw('fill');
+      if (kind === 'rect') Object.assign(options, { width: number('width'), height: number('height') });
+      if (kind === 'ellipse') Object.assign(options, { rx: number('rx'), ry: number('ry') });
+      if (kind === 'polygon') options.points = raw('points').split(' ').map(item => { const [x, y = 0] = item.split(','); return { x, y }; });
+      if (kind === 'text') Object.assign(options, { text: raw('text') ?? '', scaleX: number('scale'), scaleY: number('scale'), fontSize: raw('font-size') ? number('font-size') : undefined });
+      return [new Constructor(options)];
+    });
+  }
+  function drawShape({ context: c, size, shape, fill, stroke, strokeWidth }) {
+    const s = shape.toAbsolute(size);
+    c.fillStyle = fill; c.strokeStyle = stroke; c.lineWidth = strokeWidth;
+    c.save();
+    try {
+      if (s instanceof Text) {
+        if (!Number.isFinite(s.scaleX) || !Number.isFinite(s.scaleY) || !s.scaleX || !s.scaleY) return;
+        c.scale(s.scaleX, s.scaleY); c.font = s.fontSize + 'px Arial';
+        const x = s.left / s.scaleX, y = s.top / s.scaleY, lines = s.text.split('\n'), metrics = c.measureText('M');
+        const height = 1.5 * (metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent);
+        c.translate(x, y); if (s.angle && !Number.isNaN(s.angle)) c.rotate(s.angle * Math.PI / 180);
+        c.fillStyle = '#ffffff'; c.fillRect(0, 0, Math.max(0, ...lines.map(line => c.measureText(line).width)) + 5, lines.length * height + 5);
+        c.textBaseline = 'top'; c.fillStyle = s.fill ?? '#000'; lines.forEach((line, i) => c.fillText(line, 0, i * height));
+      } else if (s instanceof Polygon) {
+        const first = s.points[0]; let minX = first.x, minY = first.y;
+        for (const point of s.points) { if (point.x < minX) minX = point.x; if (point.y < minY) minY = point.y; }
+        c.beginPath(); s.points.forEach((point, i) => c[i ? 'lineTo' : 'moveTo'](point.x + s.left - minX, point.y + s.top - minY));
+        c.closePath(); c.fill(); if (strokeWidth) c.stroke();
+      } else {
+        c.translate(s.left, s.top); if (s.angle && !Number.isNaN(s.angle)) c.rotate(s.angle * Math.PI / 180);
+        if (s instanceof Rectangle) { c.fillRect(0, 0, s.width, s.height); if (strokeWidth) c.strokeRect(0, 0, s.width, s.height); }
+        else if (s instanceof Ellipse) { c.beginPath(); if (!Number.isNaN(s.rx) && !Number.isNaN(s.ry)) c.ellipse(s.rx, s.ry, s.rx, s.ry, 0, 0, Math.PI * 2); c.closePath(); c.fill(); if (strokeWidth) c.stroke(); }
+      }
+    } finally { c.restore(); }
+  }
+  let labelsOnly = false, ioOptions, ioWatch, ioKey = false, ioFrame = false, lastSize = '';
+  const ioCanvas = () => document.getElementById('image-occlusion-canvas');
+  const ioImage = () => document.querySelector('#image-occlusion-container img');
+  function drawMasks(options) {
+    const canvas = ioCanvas(), c = canvas.getContext('2d'), style = getComputedStyle(canvas);
+    const read = cls => readShapes(cls).filter(shape => !labelsOnly || shape instanceof Text);
+    const color = (name, fallback) => style.getPropertyValue(name) || fallback;
+    const border = (name, fallback) => {
+      const [width, value] = style.getPropertyValue(name).split(' ').filter(Boolean);
+      return { width: Number.isNaN(parseFloat(width)) ? 1 : parseFloat(width), color: value ?? fallback };
+    };
+    let data = { activeShapes: read('cloze'), inactiveShapes: read('cloze-inactive'), highlightShapes: read('cloze-highlight'), properties: {
+      activeShapeColor: color('--active-shape-color', '#ff8e8e'), inActiveShapeColor: color('--inactive-shape-color', '#ffeba2'), highlightShapeColor: color('--highlight-shape-color', '#ff8e8e00'),
+      activeBorder: border('--active-shape-border', '#212121'), inActiveBorder: border('--inactive-shape-border', '#212121'), highlightShapeBorder: border('--highlight-shape-border', '#ff8e8e') } };
+    const before = options?.onWillDrawShapes, after = options?.onDidDrawShapes;
+    if (before !== null && before !== undefined) data = before(data, c) || data;
+    const p = data.properties, size = { width: canvas.width, height: canvas.height };
+    for (const [shapes, fill, edge] of [[data.activeShapes, p.activeShapeColor, p.activeBorder], [data.inactiveShapes.filter(s => s.occludeInactive), null, p.inActiveBorder], [data.highlightShapes, p.highlightShapeColor, p.highlightShapeBorder]]) {
+      for (const shape of shapes) drawShape({ context: c, size, shape, fill: fill ?? (shape.fill === '#ffeba2' ? p.inActiveShapeColor : shape.fill), stroke: edge.color, strokeWidth: edge.width });
+    }
+    if (after !== null && after !== undefined) after(data, c);
+  }
+  function sizeMasks() {
+    const canvas = ioCanvas(), image = ioImage();
+    const signature = [canvas.clientWidth, canvas.clientHeight, devicePixelRatio].join(':');
+    const scale = Math.min(canvas.clientWidth * devicePixelRatio / image.naturalWidth, canvas.clientHeight * devicePixelRatio / image.naturalHeight);
+    let width = image.naturalWidth * scale, height = image.naturalHeight * scale;
+    if (Math.max(width, height) > 4096) { const factor = 4096 / Math.max(width, height); width *= factor; height *= factor; }
+    canvas.width = Math.floor(width); canvas.height = Math.floor(height); lastSize = signature;
+  }
+  function redrawMasks() {
+    if (ioFrame) return; ioFrame = true;
+    requestAnimationFrame(() => {
+      ioFrame = false;
+      if (!ioCanvas() || !ioImage() || !ioWatch?.isConnected) return;
+      if ([ioCanvas().clientWidth, ioCanvas().clientHeight, devicePixelRatio].join(':') === lastSize) return;
+      sizeMasks(); drawMasks(ioOptions);
+    });
+  }
+  function toggleMasks(options) {
+    labelsOnly = !labelsOnly;
+    const canvas = ioCanvas(); canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height); drawMasks(options);
+  }
+  const sizeObserver = new ResizeObserver(redrawMasks);
+  function watchResolution() {
+    const resolution = matchMedia('(resolution: ' + devicePixelRatio + 'dppx)');
+    add(resolution, 'change', () => { redrawMasks(); watchResolution(); }, { once: true });
+  }
+  watchResolution();
+  function setupMasks(options) {
+    ioOptions = options;
+    const image = ioImage();
+    const wait = image && !image.complete ? new Promise(resolve => { add(image, 'load', resolve, { once: true }); add(image, 'error', resolve, { once: true }); }) : Promise.resolve();
+    return wait.then(() => {
+      requestAnimationFrame(() => {
+        // Failures remain page errors rather than breaking review or setup's promise.
+        if (!ioCanvas()) return;
+        const image = ioImage(), container = document.getElementById('image-occlusion-container');
+        if (!image) { container.innerText = 'No image to show.'; return; }
+        container.style.aspectRatio = String(image.naturalWidth / image.naturalHeight); sizeMasks();
+        if (!ioKey) {
+          ioKey = true;
+          add(window, 'keydown', event => { const button = document.getElementById('toggle'); if (event.key === 'M' && button && button.style.display !== 'none') toggleMasks(ioOptions); });
+          add(window, 'resize', redrawMasks);
+        }
+        const button = document.getElementById('toggle');
+        if (button) {
+          if (document.querySelector('[data-occludeinactive="1"]')) add(button, 'click', () => toggleMasks(options));
+          else button.style.display = 'none';
+        }
+        labelsOnly = false; drawMasks(options);
+        sizeObserver.disconnect(); ioWatch = container; sizeObserver.observe(container);
+        add(image, 'load', () => {
+          if (image !== ioImage()) return;
+          container.style.aspectRatio = String(image.naturalWidth / image.naturalHeight); sizeMasks(); drawMasks(ioOptions);
+        });
+      });
+    });
+  }
+  window.anki.imageOcclusion = { setup: setupMasks, drawShape, Ellipse, Polygon, Rectangle, Shape, Text };
+  window.anki.setupImageCloze = setupMasks;
+  window.ankiPlatform = 'desktop';
+  window.pycmd = bridge; window.bridgeCommand = bridge;
+  const packages = new Map();
+  const require = name => { if (!packages.has(name)) throw new Error('Cannot require "' + name + '" at runtime.'); return packages.get(name); };
+  packages.set('anki/packages', { require, listPackages: () => [...packages.keys()], hasPackages: (...names) => names.every(name => packages.has(name)) });
+  packages.set('anki/bridgecommand', { bridgeCommand: (command, callback) => { window.bridgeCommand(command, callback); } });
+  packages.set('anki/reviewer', { onUpdateHook: updateHooks, onShownHook: shownHooks });
+  window.require = require;
+})();
+</script><!-- MEGURI_OFFLINE_JQUERY --><style id="card-style"></style></head><body><div id="_mark" hidden>&#x2605;</div><div id="_flag" hidden>&#x2691;</div><div id="qa" dir="auto"></div></body></html>

@@ -30,8 +30,43 @@ pub(crate) mod sealed {
     /// The connection a [`super::ReadRows`] implementor reads with.
     pub trait Connected {
         fn connection(&self) -> &rusqlite::Connection;
+
+        fn visitor_connection(&self) -> crate::search_rows::VisitConnection<'_> {
+            self.connection().into()
+        }
     }
 }
+
+/// Typed reads on an already validated, caller-owned collection connection.
+///
+/// The server uses this adapter inside its own request or transaction scope
+/// (`servers/meguri-sync-web` W14). The caller must validate the collection
+/// schema, harden SQLite against untrusted schema objects, and register the
+/// collations and SQL functions needed by the selected reads before borrowing.
+/// This adapter does not perform those checks or grant account authority.
+///
+/// It borrows only: it opens no file, changes no connection settings, starts
+/// or ends no transaction, and runs no device lifecycle or journal operations.
+/// Each read releases its statements before returning. Transaction, connection
+/// and publication lifetimes remain entirely with the caller.
+///
+/// Visitors preserve the caller's progress handler too. Their `cancel`
+/// callback is checked before work and between rows; the caller must install
+/// its own progress handler to enforce cancellation or a budget within a
+/// SQLite step. No visitor installs, replaces or clears that handler here.
+pub struct BorrowedRows<'a>(pub &'a Connection);
+
+impl sealed::Connected for BorrowedRows<'_> {
+    fn connection(&self) -> &Connection {
+        self.0
+    }
+
+    fn visitor_connection(&self) -> crate::search_rows::VisitConnection<'_> {
+        crate::search_rows::VisitConnection::caller_owned(self.0)
+    }
+}
+
+impl ReadRows for BorrowedRows<'_> {}
 
 impl sealed::Connected for Reader {
     fn connection(&self) -> &Connection {
@@ -293,7 +328,7 @@ pub trait ReadRows: sealed::Connected {
         visit: &mut dyn FnMut(&[Cell]) -> bool,
     ) -> Result<(), StorageError> {
         crate::search_rows::visit_cells(
-            self.connection(),
+            self.visitor_connection(),
             "SELECT id, nid, did, odid, type, queue, due, odue, ivl, data FROM cards ORDER BY id",
             &[],
             cancel,
@@ -315,14 +350,14 @@ pub trait ReadRows: sealed::Connected {
         const COLUMNS: &str = "SELECT id, cid, usn, ease, ivl, lastIvl, factor, time, type FROM revlog";
         match below {
             None => crate::search_rows::visit_cells(
-                self.connection(),
+                self.visitor_connection(),
                 &format!("{COLUMNS} WHERE id >= ?1 ORDER BY id"),
                 &[Cell::Integer(from)],
                 cancel,
                 visit,
             ),
             Some(below) => crate::search_rows::visit_cells(
-                self.connection(),
+                self.visitor_connection(),
                 &format!("{COLUMNS} WHERE id >= ?1 AND id < ?2 ORDER BY id"),
                 &[Cell::Integer(from), Cell::Integer(below)],
                 cancel,
@@ -345,7 +380,7 @@ pub trait ReadRows: sealed::Connected {
         visit: &mut dyn FnMut(&[Cell]) -> bool,
     ) -> Result<(), StorageError> {
         crate::search_rows::visit_cells(
-            self.connection(),
+            self.visitor_connection(),
             "SELECT c.id, c.nid, c.did, c.odid, c.type, c.queue, c.due, c.odue, c.ivl, \
              r.id, r.cid, r.usn, r.ease, r.ivl, r.lastIvl, r.factor, r.time, r.type \
              FROM cards AS c LEFT JOIN revlog AS r ON r.cid = c.id AND r.id >= 0 ORDER BY c.id",
@@ -425,6 +460,8 @@ pub trait ReadRows: sealed::Connected {
     /// `cancel` is polled while SQLite works: once it returns true the
     /// statement stops with SQLite's interrupt (code 9). `visit` returns
     /// false to stop reading early.
+    /// [`BorrowedRows`] checks `cancel` between rows and leaves in-step
+    /// cancellation to the caller's progress handler instead.
     fn visit_id_rows(
         &self,
         sql: &str,
@@ -432,7 +469,7 @@ pub trait ReadRows: sealed::Connected {
         cancel: &dyn Fn() -> bool,
         visit: &mut dyn FnMut(&[i64]) -> bool,
     ) -> Result<(), StorageError> {
-        crate::search_rows::visit(self.connection(), sql, params, cancel, visit)
+        crate::search_rows::visit(self.visitor_connection(), sql, params, cancel, visit)
     }
 
     /// Runs one read-only statement of Browse's filter counts compiled by
@@ -446,7 +483,7 @@ pub trait ReadRows: sealed::Connected {
         cancel: &dyn Fn() -> bool,
         visit: &mut dyn FnMut(&[i64]) -> bool,
     ) -> Result<(), StorageError> {
-        crate::search_rows::visit_counts(self.connection(), sql, params, cancel, visit)
+        crate::search_rows::visit_counts(self.visitor_connection(), sql, params, cancel, visit)
     }
 
     /// Every note's id, its `mid`, and its `tags` read as a tag term reads
@@ -457,7 +494,7 @@ pub trait ReadRows: sealed::Connected {
         cancel: &dyn Fn() -> bool,
         visit: &mut crate::search_rows::NoteVisit<'_>,
     ) -> Result<(), StorageError> {
-        crate::search_rows::visit_note_tags(self.connection(), cancel, visit)
+        crate::search_rows::visit_note_tags(self.visitor_connection(), cancel, visit)
     }
 
     /// The `tags` of each listed note that exists, by ascending id
@@ -469,7 +506,7 @@ pub trait ReadRows: sealed::Connected {
         cancel: &dyn Fn() -> bool,
         visit: &mut dyn FnMut(i64, Option<&str>) -> bool,
     ) -> Result<(), StorageError> {
-        crate::search_rows::visit_tags_of_notes(self.connection(), notes, cancel, visit)
+        crate::search_rows::visit_tags_of_notes(self.visitor_connection(), notes, cancel, visit)
     }
 
     /// Find Duplicates' read (`browser/workspace` V10): the id, `mid` and
@@ -485,7 +522,7 @@ pub trait ReadRows: sealed::Connected {
     ) -> Result<(), StorageError> {
         let kinds: Vec<i64> = notetypes.iter().map(|id| id.0).collect();
         let notes: Option<Vec<i64>> = notes.map(|notes| notes.iter().map(|id| id.0).collect());
-        crate::search_rows::visit_note_fields(self.connection(), &kinds, notes.as_deref(), cancel, visit)
+        crate::search_rows::visit_note_fields(self.visitor_connection(), &kinds, notes.as_deref(), cancel, visit)
     }
 
     /// Every deck's id and its `name` read as a deck term reads it (T12.4's

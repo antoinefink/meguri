@@ -58,3 +58,5 @@ pub mod recovery;
 pub mod session;
 #[path = "transport.rs"]
 pub mod transport;
+#[path = "study.rs"]
+pub mod study;

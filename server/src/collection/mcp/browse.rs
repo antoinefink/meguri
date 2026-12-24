@@ -5,14 +5,49 @@ use regex::{Regex, RegexBuilder};
 use super::browse_projection as projection;
 use rusqlite::{OptionalExtension, params};
 use sha2::{Digest, Sha256};
+use std::collections::btree_map::Entry;
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PageInput {
     #[serde(default)] pub query: String,
     pub field: Option<String>, pub deck_id: Option<String>,
+    pub study_deck_id: Option<String>,
+    pub state: Option<CardState>,
+    #[serde(default)] pub flagged: bool,
     pub cursor: Option<String>, pub limit: Option<usize>,
 }
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all="snake_case")]
+pub(crate) enum CardState { New, Learning, Review, Suspended, Buried }
+impl CardState {
+    fn stored(kind: i64, queue: i64) -> Result<Self> {
+        use meguri_model::card::{CardQueue, CardType};
+        let kind=CardType::from_stored(kind).ok_or_else(unsupported)?;
+        let queue = CardQueue::from_stored(queue).ok_or_else(unsupported)?;
+        Ok(Self::from_parts(kind, queue))
+    }
+    pub(crate) fn from_parts(
+        kind: meguri_model::card::CardType,
+        queue: meguri_model::card::CardQueue,
+    ) -> Self {
+        use meguri_model::card::{CardQueue, CardType};
+        match queue {
+            CardQueue::Suspended => Self::Suspended,
+            CardQueue::BuriedByScheduler | CardQueue::BuriedByUser => Self::Buried,
+            _ => match kind {
+                CardType::New => Self::New,
+                CardType::Review => Self::Review,
+                _ => Self::Learning,
+            },
+        }
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Suspension { pub card_id: String, pub revision: String, pub suspended: bool }
+#[derive(Serialize)]
+pub(crate) struct Suspended { pub card_id: String, pub revision: String, pub state: CardState }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DetailInput { pub card_id: String }
@@ -31,7 +66,7 @@ pub(crate) struct Fragment { pub text: String, pub matched: bool }
 pub(crate) struct Row {
     pub card_id: String, pub note_id: String, pub title: String,
     pub field: Option<String>, pub excerpt: Vec<Fragment>,
-    pub deck: String, pub template: String,
+    pub deck: String, pub template: String, pub state: CardState,
     #[serde(skip_serializing_if="Option::is_none")]
     pub unavailable: Option<String>,
 }
@@ -44,6 +79,7 @@ pub(crate) struct CardPage {
 pub(crate) struct Detail {
     pub card: Row, pub note: NoteResult, pub field_names: Vec<String>,
     pub sibling_ids: Vec<String>, pub confirmation: String,
+    pub card_revision: String, pub lapses: u32,
 }
 
 fn hidden_attribute(tag: &str, name: &str) -> bool {
@@ -217,10 +253,51 @@ fn excerpt(text: &str, query: Option<&Regex>) -> Vec<Fragment> {
     if at<slice.len() {out.push(Fragment {text:slice[at..].into(), matched:false});}
     if end<boundaries.len()-1 {out.push(Fragment {text:"…".into(),matched:false});} out
 }
-struct Card { id:i64, nid:i64, did:i64, ord:i64 }
+struct Card { id:i64, nid:i64, did:i64, ord:i64, state:CardState }
+struct CardProjection {
+    id: i64,
+    note_id: i64,
+    deck_id: i64,
+    ordinal: i64,
+    kind: i64,
+    queue: i64,
+}
+impl CardProjection {
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get("id")?,
+            note_id: row.get("nid")?,
+            deck_id: row.get("did")?,
+            ordinal: row.get("ord")?,
+            kind: row.get("type")?,
+            queue: row.get("queue")?,
+        })
+    }
+    fn card(self) -> Result<Card> {
+        Ok(Card {
+            id: self.id, nid: self.note_id, did: self.deck_id, ord: self.ordinal,
+            state: CardState::stored(self.kind, self.queue)?,
+        })
+    }
+}
+struct Candidate {
+    stored: CardProjection,
+    original_deck: i64,
+    flags: i64,
+}
+impl Candidate {
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            stored: CardProjection::read(row)?,
+            original_deck: row.get("odid")?,
+            flags: row.get("flags")?,
+        })
+    }
+}
 fn card(c:&Connection, id:i64) -> Result<Card> {
-    c.query_row("SELECT id,nid,did,ord FROM cards WHERE id=?1",[id],|r|Ok(Card {id:r.get(0)?,nid:r.get(1)?,did:r.get(2)?,ord:r.get(3)?}))
-        .optional().map_err(sql_error)?.ok_or_else(||Error::new("not_found"))
+    let stored=c.query_row("SELECT id,nid,did,ord,type,queue FROM cards WHERE id=?1",[id],CardProjection::read)
+        .optional().map_err(sql_error)?.ok_or_else(||Error::new("not_found"))?;
+    stored.card()
 }
 pub(super) fn siblings(c:&Connection, id:i64) -> Result<Vec<String>> {
     // Qualify the index before using it, as in the shared note transactions.
@@ -233,23 +310,34 @@ pub(super) fn siblings(c:&Connection, id:i64) -> Result<Vec<String>> {
 fn unavailable_row(card: &Card, message: &str) -> Row {
     Row { card_id:card.id.to_string(), note_id:card.nid.to_string(), title:"Content unavailable".into(),
         field:None, excerpt:vec![], deck:format!("Deck {}",card.did), template:format!("Template {}",card.ord),
-        unavailable:Some(format!("Card {} · Note {}. {message}",card.id,card.nid)) }
+        state:card.state, unavailable:Some(format!("Card {} · Note {}. {message}",card.id,card.nid)) }
 }
-fn row(c:&Connection, card:&Card, nt:&projection::NoteType, values:&[String], query:Option<&Regex>, field:Option<&str>) -> Result<Row> {
+fn row(card:&Card, deck:&projection::Deck, nt:&projection::NoteType, values:&[String], query:Option<&Regex>, field:Option<&str>) -> Result<Row> {
     if values.len()!=nt.fields.len() {return Err(projection::unavailable());}
     let matched = nt.fields.iter().zip(values).find(|(f,v)|field.is_none_or(|name|f.as_str()==name) && query.is_some_and(|q|q.is_match(v)));
     let selected = matched.or_else(||if query.is_none() {nt.fields.iter().zip(values).find(|(f,_)|field.is_none_or(|name|f.as_str()==name))} else {None});
-    let deck=projection::deck(c,card.did)?;
     let template=if nt.kind==1 {nt.templates.first()} else {nt.templates.iter().find(|(ord,_)|i64::from(*ord)==card.ord)}.ok_or_else(projection::unavailable)?;
     Ok(Row {card_id:card.id.to_string(), note_id:card.nid.to_string(),
         title:short(values.get(nt.sort).ok_or_else(projection::unavailable)?,120),
         field:selected.map(|(f,_)|f.clone()), excerpt:selected.map_or_else(Vec::new,|(_,v)|excerpt(v,query)),
-        deck:deck.name,template:projection::short(&template.1),unavailable:None})
+        deck:deck.name.clone(),template:projection::short(&template.1),state:card.state,unavailable:None})
 }
 enum CandidateProjection {
     BudgetReached,
     NoMatch,
     Matched(Row),
+}
+
+fn in_study_deck(c: &Connection, current_deck: i64, study_deck: i64) -> Result<bool> {
+    // Study inventory uses current membership, including cards temporarily in
+    // a filtered deck. Compare native name components, never display labels or
+    // LIKE patterns. Both deck reads are primary-key lookups.
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM decks AS scope JOIN decks AS current ON current.id=?2
+         WHERE scope.id=?1 AND (current.id=scope.id OR
+         substr(current.name,1,length(scope.name)+1)=(scope.name||char(31)) COLLATE unicase))",
+        params![study_deck,current_deck], |r|r.get(0),
+    ).map_err(sql_error)
 }
 
 fn project_candidate(c: &Connection, card: &Card, input: &PageInput, query: Option<&Regex>, work: &mut usize) -> Result<CandidateProjection> {
@@ -267,7 +355,8 @@ fn project_candidate(c: &Connection, card: &Card, input: &PageInput, query: Opti
         // Include unchecked cards during search too. An unavailable projection
         // is explicit uncertainty, never evidence of an exhausted search.
         let placeholders = vec![String::new(); nt.fields.len()];
-        let mut unavailable = row(c, card, &nt, &placeholders, None, None)?;
+        let deck = projection::deck(c,card.did)?;
+        let mut unavailable = row(card, &deck, &nt, &placeholders, None, None)?;
         unavailable.title = "Content unavailable".into();
         unavailable.field = None;
         unavailable.excerpt.clear();
@@ -282,7 +371,8 @@ fn project_candidate(c: &Connection, card: &Card, input: &PageInput, query: Opti
         input.field.as_ref().is_none_or(|name| field.as_str() == name)
         && query.is_none_or(|q| q.is_match(value)));
     if !matches { return Ok(CandidateProjection::NoMatch); }
-    Ok(CandidateProjection::Matched(row(c, card, &nt, &values, query, input.field.as_deref())?))
+    let deck = projection::deck(c,card.did)?;
+    Ok(CandidateProjection::Matched(row(card, &deck, &nt, &values, query, input.field.as_deref())?))
 }
 
 #[derive(Serialize)]
@@ -353,25 +443,35 @@ impl Backend {
         if input.query.len()>1024 || input.field.as_ref().is_some_and(|f|f.is_empty()||f.len()>1024) {return Err(invalid());}
         let limit=input::limit(input.limit)?;
         let deck=input.deck_id.as_deref().map(input::id).transpose()?;
+        let study_deck=input.study_deck_id.as_deref().map(input::id).transpose()?;
         let query=if input.query.is_empty() {None} else {Some(RegexBuilder::new(&regex::escape(&input.query)).case_insensitive(true).build().map_err(|_|invalid())?)};
         self.transaction(path,a,false,|c| {
             let stamp:(i64,i64)=c.query_row("SELECT mod,usn FROM col WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?))).map_err(sql_error)?;
-            let shape=tokens::shape(&(stamp,&input.query,&input.field,&input.deck_id,limit))?;
+            let shape=tokens::shape(&(stamp,&input.query,&input.field,&input.deck_id,&input.study_deck_id,&input.state,input.flagged,limit))?;
             // A changed collection is a stale page, never an exhausted result.
             let page=self.page(input.cursor.as_deref(),a.context(),"browse-cards",&shape).map_err(|e|if e.code=="invalid_input" && input.cursor.is_some(){conflict()}else{e})?;
             let mut after=page.map_or(0,|p|p.after);
             let mut result=CardPage {cards:vec![],next_cursor:None,examined_through:if after==0 {None} else {Some(after.to_string())}};
             let mut work=0;
+            let mut study_membership = BTreeMap::new();
             for _ in 0..MAX_CANDIDATES {
                 // Integer primary-key traversal bounds sparse filters too; no
                 // OFFSET, result-wide join/sort, or query-language expansion.
                 let candidate = c.query_row(
-                    "SELECT id,nid,did,ord,odid FROM cards WHERE id>?1 ORDER BY id LIMIT 1", [after],
-                    |r| Ok((Card { id:r.get(0)?, nid:r.get(1)?, did:r.get(2)?, ord:r.get(3)? }, r.get::<_,i64>(4)?)),
+                    "SELECT id,nid,did,ord,odid,type,queue,flags FROM cards WHERE id>?1 ORDER BY id LIMIT 1", [after],
+                    Candidate::read,
                 ).optional().map_err(sql_error)?;
-                let Some((card,odid))=candidate else {return Ok(result);};
-                let id=card.id;
-                if deck.is_none_or(|d|d==if odid!=0 {odid}else{card.did}) {
+                let Some(candidate)=candidate else {return Ok(result);};
+                let card=candidate.stored.card()?;
+                if deck.is_none_or(|d|d==if candidate.original_deck!=0 {candidate.original_deck}else{card.did})
+                    && input.state.is_none_or(|state|state==card.state) && (!input.flagged || candidate.flags&7!=0)
+                    && (match study_deck {
+                        Some(d) => match study_membership.entry(card.did) {
+                            Entry::Occupied(entry) => *entry.get(),
+                            Entry::Vacant(entry) => *entry.insert(in_study_deck(c,card.did,d)?),
+                        },
+                        None => true,
+                    }) {
                     let projected = match project_candidate(c,&card,&input,query.as_ref(),&mut work) {
                         Err(e) if projection::is_content_error(&e) => CandidateProjection::Matched(unavailable_row(&card,"Its content could not be inspected and was not searched. Open it in a synced app.")),
                         other => other?,
@@ -389,8 +489,8 @@ impl Backend {
                         },
                     }
                 }
-                after=id;
-                result.examined_through=Some(id.to_string());
+                after=card.id;
+                result.examined_through=Some(card.id.to_string());
                 if result.cards.len()==limit {break;}
             }
             let more=c.query_row("SELECT id FROM cards WHERE id>?1 ORDER BY id LIMIT 1",[after],|r|r.get::<_,i64>(0)).optional().map_err(sql_error)?.is_some();
@@ -406,7 +506,7 @@ impl Backend {
                 let (mid,bytes)=projection::note_head(c,card.nid)?;
                 if bytes>MAX_RECORD_BYTES {return Err(too_large());}
                 let labels=projection::notetype(c,mid)?;
-                projection::deck(c,card.did)?;
+                let deck=projection::deck(c,card.did)?;
                 let _=projection::note_fields(c,card.nid)?;
                 let stored=read::stored_note(c,card.nid)?.ok_or_else(projection::unavailable)?;
                 let nt=read::notetype(c,stored.mid)?;
@@ -414,7 +514,9 @@ impl Backend {
                 let sibling_ids=siblings(c,card.nid)?;
                 let confirmation=self.delete_confirmation(a.context(),&note.revision,&sibling_ids)?;
                 let values:Vec<_>=stored.fields.split('\u{1f}').map(visible_text).collect();
-                let result=Detail {card:row(c,&card,&labels,&values,None,None)?,note,field_names:nt.fields.iter().map(|f|f.name.clone()).collect(),sibling_ids,confirmation};
+                let card_revision=self.browse_card_revision(c,a.context(),id)?;
+                let lapses=c.query_row("SELECT lapses FROM cards WHERE id=?1",[id],|r|r.get(0)).map_err(sql_error)?;
+                let result=Detail {card_revision,lapses,card:row(&card,&deck,&labels,&values,None,None)?,note,field_names:nt.fields.iter().map(|f|f.name.clone()).collect(),sibling_ids,confirmation};
                 Self::result_json(&result)?; Ok(result)
             })();
             match detail {
@@ -422,6 +524,47 @@ impl Backend {
                 Err(e) if projection::is_content_error(&e) => Ok(DetailResult::Unavailable {card:unavailable_row(&card,"This content is unavailable for browser editing. Open it in a synced app.")}),
                 Err(e) => Err(e),
             }
+        })
+    }
+    // A card revision binds every stored member, including opaque data. Bound
+    // the single row before hashing; never log or return scheduling payloads.
+    fn browse_card_revision(&self,c:&Connection,context:&Context,id:i64) -> Result<String> {
+        let bytes:i64=c.query_row("SELECT coalesce(octet_length(id),0)+coalesce(octet_length(nid),0)+coalesce(octet_length(did),0)+coalesce(octet_length(ord),0)+coalesce(octet_length(mod),0)+coalesce(octet_length(usn),0)+coalesce(octet_length(type),0)+coalesce(octet_length(queue),0)+coalesce(octet_length(due),0)+coalesce(octet_length(ivl),0)+coalesce(octet_length(factor),0)+coalesce(octet_length(reps),0)+coalesce(octet_length(lapses),0)+coalesce(octet_length(left),0)+coalesce(octet_length(odue),0)+coalesce(octet_length(odid),0)+coalesce(octet_length(flags),0)+coalesce(octet_length(data),0) FROM cards WHERE id=?1",[id],|r|r.get(0)).optional().map_err(sql_error)?.ok_or_else(conflict)?;
+        if bytes>MAX_RECORD_BYTES as i64 {return Err(too_large());}
+        let mut q=c.prepare("SELECT id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data FROM cards WHERE id=?1").map_err(sql_error)?;
+        let mut rows=q.query([id]).map_err(sql_error)?;
+        let row=rows.next().map_err(sql_error)?.ok_or_else(conflict)?;
+        let mut hash=Sha256::new(); hash.update(b"browse-card-v1");
+        for column in 0..18 {tokens::hash_value(&mut hash,row.get_ref(column).map_err(sql_error)?);}
+        self.revision(context,&hash.finalize().into())
+    }
+    pub(crate) fn browse_suspend<A:Authority>(&self,path:&Path,a:&A,input:Suspension,runtime:&impl WriteRuntime) -> Result<Suspended> {
+        let id=input::id(&input.card_id)?;
+        if input.revision.is_empty() || input.revision.len()>128 {return Err(invalid());}
+        self.transaction(path,a,true,|c| {
+            let current=self.browse_card_revision(c,a.context(),id)?;
+            if !crypto::same_digest(current.as_bytes(),input.revision.as_bytes()) {return Err(conflict());}
+            let (kind,queue,due,modified,_usn):(i64,i64,i64,i64,i64)=c.query_row("SELECT type,queue,
+                CASE WHEN typeof(due)='integer' THEN due ELSE 0 END,
+                CASE WHEN typeof(mod) IN ('integer','real') THEN CAST(mod AS INTEGER) END,usn FROM cards WHERE id=?1",
+                [id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).map_err(sql_error)?;
+            let state=CardState::stored(kind,queue)?;
+            let next=if input.suspended { -1 } else if state==CardState::Suspended {
+                let kind=meguri_model::card::CardType::from_stored(kind).ok_or_else(unsupported)?;
+                let due=meguri_model::card::Card::i32_or_zero(due);
+                #[cfg(meguri_native_server)]
+                let restored=meguri_sched::model::card_sched::queue_for_type(kind,due).stored();
+                #[cfg(not(meguri_native_server))]
+                let restored=super::history::restored_queue(kind.stored(),i64::from(due));
+                restored
+            } else { meguri_model::card::CardQueue::from_stored(queue).ok_or_else(unsupported)?.stored() };
+            if next!=meguri_model::card::CardQueue::from_stored(queue).ok_or_else(unsupported)?.stored() {
+                let stamps=write::Stamps::read(c,runtime.now_millis()?)?;
+                let modified=stamps.seconds.max(modified.checked_add(1).ok_or_else(unsupported)?);
+                c.execute("UPDATE cards SET queue=?1,mod=?2,usn=?3 WHERE id=?4",params![next,modified,stamps.usn,id]).map_err(sql_error)?;
+                stamps.save(c)?;
+            }
+            Ok(Suspended {card_id:id.to_string(),revision:self.browse_card_revision(c,a.context(),id)?,state:CardState::stored(kind,next)?})
         })
     }
     fn delete_confirmation(&self,context:&Context,revision:&str,siblings:&[String]) -> Result<String> {

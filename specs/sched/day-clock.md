@@ -203,6 +203,12 @@ Changed 2026-11-21 (implementation review): new section, an exception to D8's se
 
 The day query's writes and its unbury belong to `checkRollover()`'s callers above and to the reads that start study (a queue build, an answer) or read deck counts. A search is none of these, so a search that runs after a day boundary before any of them still finds the cards buried on the earlier day buried. How Anki's search differs is `search/query-model` Q8.
 
+### D8.2 Online study
+
+The Meguri Sync browser session (`servers/meguri-sync-web#W14`) supplies the browser's current offset in whole minutes west. Use D2’s effective rollover without repair and D3 or D4 with that offset, including for queue construction and interval labels. Keep the offset in the session only. Never write the browser's offset to `localOffset`. This exception leaves D5’s compatibility query and D8’s automatic native writes unchanged.
+
+Project D7’s eligible restorations for overview counts without changing the collection. Starting study and committing answers apply D8’s unbury and bury marker rules under the server writer, with server publication stamps for synced changes. Keep the restored cards’ stamps unchanged. Apply D9’s undo and queue rules on a day change.
+
 ## D9. The rollover op
 
 When `checkRollover()` sees the day change, its writes under D8's automatic policy (D5, D7: the unbury of the new day among them) and these effects form one op with source `Rollover`:

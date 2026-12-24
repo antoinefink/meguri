@@ -315,6 +315,7 @@ impl Journal {
 /// marks the file locked even when it is not the last); wait that out.
 const FENCE_BUSY_WAIT:std::time::Duration=std::time::Duration::from_millis(100);
 pub(crate) fn check_account(path:&Path,account:&str)->Result<()> {
+    super::super::study::recovery::check(&path.with_file_name("study.sqlite"),account)?;
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(()),
         Err(e)=>return Err(e.into()),Ok(_)=>{},
@@ -345,6 +346,7 @@ mod tests;
 /// reset/deletion intent. Do not run request expiry here: unrelated accounts'
 /// history and unresolved receipts belong to their own lifecycle.
 pub(crate) fn purge_account(path:&Path,account:&str)->Result<()> {
+    super::super::study::recovery::purge(&path.with_file_name("study.sqlite"),account)?;
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(()),
         Err(e)=>return Err(e.into()),Ok(_)=>{},

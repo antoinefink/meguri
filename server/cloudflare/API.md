@@ -101,6 +101,20 @@ same account authority. Native errors are plain codes. Browser errors use
 status mapping. No public path dispatches
 host ABI commands or operator recovery.
 
+Study remains unavailable on this deployment. Browser identity envelopes include
+`study: false`. All POST `/api/me/study/<name>` calls require the browser cookie,
+exact Origin and `X-Meguri-Expected-Account` before returning HTTP 503
+`study_unavailable`; a missing expected-account header is HTTP 400
+`invalid_request`. Study SPA routes are `/study`, `/study/deck?id=…`,
+`/study/session` and `/study/settings`.
+
+The account-free GET/HEAD `/study/card-frame` serves the fixed document from
+`server/web/card-frame.html` with W14.6's sandbox CSP and no DENY header.
+The build fills its library markers from pinned project runtime/vendor inputs,
+verifies the resulting exact bytes and packages them as `card-frame.html`; that asset filename is
+not a public route. Every other response retains DENY, and the shell policy
+permits only same-origin frames with `frame-src 'self'`.
+
 Only exact browser navigation routes receive the built SPA entry asset. Hashed
 asset paths use the local ASSETS binding. Unknown paths, direct `/index.html`,
 extra segments and queries receive no navigation fallback. Security headers
@@ -116,6 +130,20 @@ safety point when the live state is readable before replacing it. Failure rolls
 back the operation. Full replacement, reset and restore advance data epoch.
 Incremental writes advance revision. Publication rechecks credentials, current
 file and revision. Restore revokes OAuth grants while preserving browser sign-in.
+
+W12 state filtering is shared with the Docker server: `page` accepts optional
+`state` (`new`, `learning`, `review`, `suspended`, `buried`) and `flagged: true`.
+Omit `state` for Any state; Flagged uses `flagged` rather than a sixth state.
+Filters combine with deck, field and literal text before paging. Every card row
+includes `state`; available `detail` replies also include `lapses` and the opaque
+`card_revision`. POST `suspend` with `{card_id, revision: card_revision,
+suspended: boolean}` changes only the selected card after checking its revision
+and original browser authority. It returns `{account_id, card_id, revision,
+state}` and uses ordinary sync stamps. Unsuspension restores the native queue;
+it does not unbury a card. Like other Browse writes, suspension and unsuspension
+return HTTP 409 `busy` while that account has an active native sync round.
+The Browse request body limit is 256 KiB, including for `suspend`.
+Study remains disabled on Workers.
 
 Recovery points preserve whole collection files and referenced media within the
 same Durable Object. They are not independent disaster recovery. Logical usage

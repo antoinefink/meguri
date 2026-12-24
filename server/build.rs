@@ -48,6 +48,7 @@ fn main() {
     let mut bundles = Vec::new();
     files(&prepared, Path::new("embedded"), &mut bundles, false);
     assert!(bundles.iter().any(|p| p == Path::new("embedded/index.html")), "missing browser shell");
+    assert!(bundles.iter().any(|p| p == Path::new("embedded/card-frame.html")), "missing offline card frame");
     assert!(bundles.iter().any(|p| p.extension().is_some_and(|e| e == "js")), "missing compiled JavaScript");
     fs::create_dir_all(out.join("embedded")).unwrap();
     for input in [PathBuf::from("meguri_web_assets.rs"), PathBuf::from("assets.json")].into_iter().chain(bundles) {

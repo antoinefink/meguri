@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Exact embedded browser assets. The caller owns HTTP, HTTPS/origin policy and
-//! security headers. Only GET/HEAD requests without a query may use this lookup.
+//! security headers. Callers admit GET/HEAD only, with the deck ID query exception.
 //! Generate OUT_DIR/meguri_web_assets.rs with server/web/scripts/embed.mjs,
 //! then copy it and its embedded/ sibling into OUT_DIR in the server build script.
 #[derive(Debug)]
@@ -12,13 +12,18 @@ pub struct Asset {
 
 pub const NAVIGATION: &[&str] = &[
     "/", "/setup", "/login", "/invite", "/reset", "/connection", "/collection", "/browse", "/settings", "/accounts", "/backup-storage", "/oauth/consent",
+    "/study", "/study/deck", "/study/session", "/study/settings",
 ];
 
+pub const CARD_FRAME_PATH: &str = "/study/card-frame";
+pub const CARD_FRAME_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; media-src blob: data:; font-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+// Both servers serve the same source-bound, generated offline document.
 include!(concat!(env!("OUT_DIR"), "/meguri_web_assets.rs"));
 
 /// No URL decoding, filesystem access, path normalization or shell fallback.
 /// Pass the original URI path, not a decoded or normalized path.
 pub fn lookup(path: &str) -> Option<&'static Asset> {
+    if path == CARD_FRAME_PATH { return Some(&CARD_FRAME); }
     select(path, &INDEX, ASSETS)
 }
 
@@ -40,6 +45,10 @@ fn hashed_asset_path(path: &str) -> bool {
         return false;
     }
     let Some((stem, extension)) = name.rsplit_once('.') else { return false };
+    if extension == "json" {
+        return stem.strip_prefix("card-math-").is_some_and(|hash| hash.len() == 64
+            && hash.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+    }
     if !matches!(extension, "js" | "css" | "png" | "woff2") {
         return false;
     }
@@ -61,6 +70,7 @@ mod tests {
         Asset { path: "/assets/main-Ab123456.css", content_type: "text/css; charset=utf-8", bytes: b"style" },
         Asset { path: "/assets/favicon-Ab123456.png", content_type: "image/png", bytes: b"icon" },
         Asset { path: "/assets/IBMPlexSans-Variable-Ab123456.woff2", content_type: "font/woff2", bytes: b"font" },
+        Asset { path: "/assets/card-math-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.json", content_type: "application/json; charset=utf-8", bytes: b"{}" },
     ];
     #[test]
     fn every_navigation_path_and_only_those_paths_gets_shell() {
@@ -78,7 +88,7 @@ mod tests {
             assert_eq!(found.bytes, asset.bytes);
             assert_eq!(found.content_type, asset.content_type);
         }
-        for path in ["/assets/missing-Ab123456.js", "/assets/missing-Ab123456.woff2", "/assets/IBMPlexSans-Variable.woff2", "/assets/main.js", "/assets/main-Ab123456.js.map", "/assets/favicon-Ab123456.svg", "/assets/favicon.png", "/assets/../login", "/assets/%2e%2e/login", "/assets/main-Ab123456.css?x", "/assets//main-Ab123456.css", "/assets/evil\\main-Ab123456.js", "/login#token=x", "/login?x", "/assets/main-1234567.js", "//login"] {
+        for path in ["/assets/missing-Ab123456.js", "/assets/missing-Ab123456.woff2", "/assets/IBMPlexSans-Variable.woff2", "/assets/main.js", "/assets/card-math-Ab123456.json", "/assets/other-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.json", "/assets/main-Ab123456.js.map", "/assets/favicon-Ab123456.svg", "/assets/favicon.png", "/assets/../login", "/assets/%2e%2e/login", "/assets/main-Ab123456.css?x", "/assets//main-Ab123456.css", "/assets/evil\\main-Ab123456.js", "/login#token=x", "/login?x", "/assets/main-1234567.js", "//login"] {
             assert!(select(path, &SHELL, FILES).is_none());
         }
     }

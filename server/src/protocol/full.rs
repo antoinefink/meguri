@@ -333,7 +333,9 @@ pub(crate) async fn snapshot(service:Arc<Service>,authority:NativeAuthority,capa
     let metadata_reservation=service.temp.reserve(4096)?;
     let staged_id=id.clone();
     let stage=service.collection_staging(authority.clone(),move |r|r.stage_collection(&staged_id)).await?;
+    let study_sessions=service.study_sessions.clone();
     let (connection,pin)=service.collection_operation(authority,true,move |root| {
+        study_sessions.delivered(&id,None)?;
         let path=root.collection_path(&id)?;
         let mut c=schema::open(&path,true)?;
         let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;

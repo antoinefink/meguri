@@ -1,0 +1,260 @@
+{
+  "license": "MIT; font notices retained with the existing bundle",
+  "inputs": [
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/runtime.js",
+      "bytes": 84950,
+      "sha256": "b764c510b69816389875c849549d41817777fe88c812bf964f131392d02903ee"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/jquery-3.7.1.min.js",
+      "bytes": 87533,
+      "sha256": "fc9a93dd241f6b045cbff0481cf4e1901becd0e12fb45166a8f17f95823f0b1a"
+    },
+    {
+      "path": "specs/licenses/jquery-3.7.1-LICENSE.txt",
+      "bytes": 1097,
+      "sha256": "d4db9ebe6f29f5168eac45ad713f055623ac5d0dcd5ba92da23d650ae012020d"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/GUST-FONT-LICENSE.txt",
+      "bytes": 1377,
+      "sha256": "49ea6cb9257bbee0a3979c48a774cd221550ac1c20c95549efe45fc99cc18050"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/LICENSE",
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/LPPL-1.3c.txt",
+      "bytes": 19036,
+      "sha256": "c1ae6e179a6d28bbd5c483fbacc744acc75e922d598281dc3390aab26126e163"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/NOTICE.txt",
+      "bytes": 924,
+      "sha256": "bba5be600b2f2fd0fb0faeeeecc32a852a2bda8bbf241b1823cc73f6d24d585e"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/a11y/assistive-mml.js",
+      "bytes": 3639,
+      "sha256": "9c1166c7c2ca2e57d5d25cc3bf71dc5369d32b9a4260151f998c0bed77d55dc3"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/PUA.js",
+      "bytes": 358853,
+      "sha256": "3a068af32503b9f9e0338a011cef129d581d8f6d6546ed46e91dd3f01a579875"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/accents-b-i.js",
+      "bytes": 148254,
+      "sha256": "edcf0435504f4facfd7d195538dbe5e018b0758d96ba97f05c830b2d24eaabdf"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/accents.js",
+      "bytes": 68650,
+      "sha256": "bdc6e60916bdcd396fb99410f3f594d069bd85d19c1a6d9cbb27d898851e1c32"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/arabic.js",
+      "bytes": 88760,
+      "sha256": "18d6da0cbf09e113cc584362eeeb4bf7dd9394d41fed775281e173a180ccb6e6"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/arrows.js",
+      "bytes": 224166,
+      "sha256": "fc9b7ab69c0eefafc4cff2a3a1607e512f0387d6b4edeb8b94fdb463286f9415"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/braille-d.js",
+      "bytes": 251204,
+      "sha256": "df2019018cb7c60973a513beeb5c122e50125bfa73a9607baf36a453414eb6d2"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/braille.js",
+      "bytes": 110311,
+      "sha256": "5b921f5a247101cdfa6138edcbc360ba32695300fe28fa9a2a66bbf07638344b"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/calligraphic.js",
+      "bytes": 39877,
+      "sha256": "dda4bbba7fb159e31cef5a819e9a96d839ab0fc3bc358d303fbd7897e4a96497"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/cherokee.js",
+      "bytes": 196349,
+      "sha256": "b23972979159d90934484870116ee91c0890a2dfcefe16e3cb394c4aa3813373"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/cyrillic-ss.js",
+      "bytes": 291883,
+      "sha256": "c7ba0a9b414f759a05216ea7e237c9011cb6f25290abfe05fcbc594309ad047e"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/cyrillic.js",
+      "bytes": 697152,
+      "sha256": "64d94eb15c4cb90986839d401ea00ba41d126710d7c72d81f5f3107ec3b3c946"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/devanagari.js",
+      "bytes": 85049,
+      "sha256": "e41eb2e15b7303f6e1837a24e3bf9dacf63de3c71a7c7f9e75d94ab37023811d"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/double-struck.js",
+      "bytes": 41826,
+      "sha256": "f102fa970da97f3cfa5adb8cd38ec6db24e3fe8571877bb1a89f512c1a3d788b"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/fraktur.js",
+      "bytes": 76776,
+      "sha256": "76e39aa8ca3f362c400c4fea40ed417660043dd0b83b72c7d802450058a759d0"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/greek-ss.js",
+      "bytes": 540878,
+      "sha256": "9b034754209b87d077591d65b4855573dc098046c34514ea7e7c478133b1a7f4"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/greek.js",
+      "bytes": 1065590,
+      "sha256": "9b5ebeb1e8f5aa25f296d39b012a3f4922f465d446756dee9a516637a42c04a1"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/hebrew.js",
+      "bytes": 244894,
+      "sha256": "52f0df947909f8caabd1e4b1b72cdd9f3e37de27360b10ae4d98884e7cf1c80d"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/latin-b.js",
+      "bytes": 299225,
+      "sha256": "22c9de18c2fee74ac6ff0adbad0ecf7c780822dcd2603c6bb218bd5f486e32b9"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/latin-bi.js",
+      "bytes": 454548,
+      "sha256": "4399c3dd787317a667d61fa4c40fe0ee1f702209e4e45ac864c74bbf1d34357b"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/latin-i.js",
+      "bytes": 489725,
+      "sha256": "0dcc81b3e1cd9548ae8bb028d5ba8073eb980b5d8681712c8812a060d5cc17c2"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/latin.js",
+      "bytes": 358681,
+      "sha256": "3fe0a23251c9ca0ad0d49e1de473bca3219d34d6a74e1af99f8dde33ce542d2f"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/marrows.js",
+      "bytes": 41393,
+      "sha256": "e92a11db595202c2bce8f1cd5efc300a5de94c79bf9f7b4e496be9328c686b1b"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/math.js",
+      "bytes": 197074,
+      "sha256": "1168f21b95848ea80db254eb32fbc63481c351f9df238915643506d80a6dd8d9"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/monospace-ex.js",
+      "bytes": 624523,
+      "sha256": "92ec26c77be08704c465a957217687ff2736cf4d8d18a58b2bd010ce649333b7"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/monospace-l.js",
+      "bytes": 388303,
+      "sha256": "3aad85193119ba4d71da7c95df66554e45ead174ed7b25a4b523a854d6359067"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/monospace.js",
+      "bytes": 84041,
+      "sha256": "fc22ed39fafbd7d30f8d3e8b7d350ddeb06434c4db1cb29f0bbe50c46fa9dfa4"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/mshapes.js",
+      "bytes": 44017,
+      "sha256": "f8a11c192f301fbecf92d0c5e3b080ef8cb50b15b15cda2d6eeac96f6a4a69b0"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/phonetics-ss.js",
+      "bytes": 174026,
+      "sha256": "85b1b5288b673d699d07f2e9f846eaa2301fb276523c4ed0aae02b4a32a23872"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/phonetics.js",
+      "bytes": 247975,
+      "sha256": "e7dd538320c346b5d552a8a5a68d5ffc623c0c29114776ef785d4eca9ecca8e4"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/sans-serif-b.js",
+      "bytes": 195224,
+      "sha256": "1bce54cbabef44ca6b1e1bc1dabd11f621fe425a0d975867fd8bf00bd10ba21f"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/sans-serif-bi.js",
+      "bytes": 196878,
+      "sha256": "d6ac40a6caf7f61592d0a45ff03eb375de30062e2b70f95db598185769030ae4"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/sans-serif-ex.js",
+      "bytes": 495167,
+      "sha256": "852ba996c20a36b984018b5641ed5c5895112b77aaa7e0173bb06362077b628f"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/sans-serif-i.js",
+      "bytes": 225083,
+      "sha256": "77c481750a0b273d641f7a642c3d89c74a5b625f0aec36584eddf19cb75f6bf8"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/sans-serif-r.js",
+      "bytes": 204240,
+      "sha256": "fb99cd06b5990b883036e3203f39723c2e50da9762dd4f801169df97d76672e8"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/sans-serif.js",
+      "bytes": 213273,
+      "sha256": "4c325362331ce14feff7332631a2db37df8dd545e7eb62ef337e3a4be691d5be"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/script.js",
+      "bytes": 70613,
+      "sha256": "02c2e421a5309b5200c968d56e8a22053f57a660c0879b54de466ab99316e061"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/shapes.js",
+      "bytes": 106873,
+      "sha256": "be4a606ac2b8321a87411d6c88e78ac2c46cbe06b42a68cc1d43c2d977e0e493"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/symbols-b-i.js",
+      "bytes": 134477,
+      "sha256": "2656e50ad4b2094edce8f1364b75c7a0b7f8c50e49f354ba5f5e04b3769c62c9"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/symbols.js",
+      "bytes": 175877,
+      "sha256": "5021d75911173a5bf60b5709598ab89206baca5e1e7d608b7f5325070dfefc1e"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/font/svg/dynamic/variants.js",
+      "bytes": 16610,
+      "sha256": "6947cf8203f41afea9bf9ceff25189dd0575b34c94110636763570842a713a9c"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/fonts/mathjax-mhchem-font-extension/svg.js",
+      "bytes": 14006,
+      "sha256": "59cbf08305ddd6bac14dbf2e2a6b3c2f3f6870107ad16d381870fdb0486eea73"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/input/tex/extensions/mhchem.js",
+      "bytes": 38920,
+      "sha256": "7447710d9804aea68b4491e8fde752d69a905e0d27a8a39705c535f64cfa7fdc"
+    },
+    {
+      "path": "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/mathjax/tex-svg.js",
+      "bytes": 1849625,
+      "sha256": "23c036deccc0f2374834a47e4032e452419f3ac027bf17e17c104e2746b19f4c"
+    }
+  ]
+}

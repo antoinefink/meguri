@@ -2,8 +2,32 @@
 
 Current policy (2026-11-17): independently authored Meguri material, including the model crate, now uses MIT under `LICENSING.md`. The assessment and receipts below describe the earlier source revisions and retain their original MPL-2.0 statements. This note does not rerun or replace dependency or packaging verification. Third-party terms remain unchanged.
 
-New first-party server code is MIT. The public model dependency remains
-MPL-2.0. No Anki implementation or reference runtime belongs to this graph.
+## Online study boundary (2026-12-24)
+
+The current server uses only `meguri-model` from the MIT core workspace.
+W14 can add the following paths under `core/crates` for online study.
+The server retains ownership of SQLite, publication, sync stamps and recovery.
+Keep device file opening, migrations, undo journals, test hooks and
+`meguri-engine` out of the release. No reference runtime belongs to this graph.
+
+| MIT crate | Shared work | External production inputs in the trial |
+| --- | --- | --- |
+| `meguri-sched` | Day, queue, interval labels and answer rules | fsrs 6.6.2, rand 0.9.4, rusqlite 0.41.1, sha2 0.11.1 |
+| `meguri-storage` | Borrow typed rows inside the server transaction | libc 0.2.190, rusqlite 0.41.1, ryu 1.0.23, serde 1.0.228, serde_json 1.0.157, sha1 0.10.6, sha2 0.11.1, tempfile 3.27.0 |
+| `meguri-search` | SQL functions required by retrievability ordering | fsrs 6.6.2, icu_casemap 2.0.0, icu_casemap_data 2.0.0, regex 1.11.2, rusqlite 0.41.1, serde_json 1.0.157, unicode-normalization 0.1.24 |
+| `meguri-template` | Shared template evaluation and typed differences | blake3 1.8.2, difflib 0.4.0, htmlescape 0.3.1, icu_casemap 2.0.0, icu_casemap_data 2.0.0, regex 1.11.2, unicode-normalization 0.1.24 |
+| `meguri-text` | Card text and markup handling | html5ever 0.39.0, htmlescape 0.3.1, pulldown-cmark 0.13.6, regex 1.11.2, sha1 0.10.6, unicase 2.6.0, unicode-normalization 0.1.24 |
+
+MG `sync-server-deps` run `20261224T140109Z-9369` checked the disposable
+A and B trial manifest together. Its lock SHA-256 was
+`f6b9258f464588ce539ed433d447b5954ed1e836d921376fcad0d1cea3d9eb80`.
+The existing cargo-deny MIT allowance suffices. No new exception is needed.
+The template and text crates entered transitively. The queue probe exercised
+scheduling only. Before shipping, resolve the selected paths in the server
+lock, verify features and notices with `tools/mg sync-server-deps`, include
+the selected sources in the packaging context and rerun `tools/mg sync-server-package`.
+
+## Historical baseline
 
 The accepted account-service baseline used 133 resolved packages, fourteen
 production edges and two development edges. Those historical results do **not**

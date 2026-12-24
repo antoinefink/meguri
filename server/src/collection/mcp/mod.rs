@@ -13,6 +13,8 @@
 //! All methods are
 //! synchronous: run them on the server's bounded blocking collection executor.
 pub(crate) mod browse;
+#[cfg(meguri_native_server)]
+pub(crate) mod study;
 mod input;
 mod read;
 mod read_registry;

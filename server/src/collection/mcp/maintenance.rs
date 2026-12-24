@@ -58,8 +58,9 @@ fn expire_journal(root: &DataRoot) -> Result<()> {
     // retained previews/receipts (64/1024, 64 MiB each). Run outside publication:
     // Journal::open has no externally installable progress handler. Its short
     // SQLite writes serialize with account purge; neither can resurrect rows.
-    drop(journal::Journal::open(&root.state().join("mcp-operations.sqlite"))?);
-    Ok(())
+    let operations=journal::Journal::open(&root.state().join("mcp-operations.sqlite")).map(drop);
+    let study=super::study::recovery::maintain(&root.state().join("study.sqlite"));
+    operations.and(study)
 }
 
 impl Cursor {
@@ -275,6 +276,23 @@ mod tests {
         assert_eq!(c.query_row("SELECT count(*) FROM mcp_plan_claims", [], |r|r.get::<_, i64>(0)).unwrap(), 2);
         assert_eq!(c.query_row("SELECT id FROM mcp_plans", [], |r|r.get::<_, String>(0)).unwrap(), "live-preview");
         assert_eq!(f.points(), 1);
+    }
+
+    #[tokio::test]
+    async fn idle_study_checkpoint_runs_outside_publication_and_keeps_writer_fence() {
+        let f=Fixture::new().await;
+        let path=f.root().state().join("study.sqlite");
+        let journal=super::super::study::recovery::Journal::open(&path).unwrap();
+        journal.prepare(&f.account,"generated-generation","pending",b"digest",1_800_000_000_000,vec![],serde_json::Value::Null).unwrap();
+        let wal=path.with_file_name("study.sqlite-wal");
+        assert!(fs::metadata(&wal).unwrap().len()>0);
+        let gate=f.service.barriers.get(&f.account).unwrap();
+        let publication=gate.enter().await;
+        Cursor::default().sweep(&f.service).await.unwrap();
+        assert_eq!(fs::metadata(&wal).unwrap().len(),0);
+        assert!(super::super::study::recovery::check(&path,&f.account).is_err());
+        assert_eq!(journal.replay(&f.account,"generated-generation","pending",b"digest").unwrap_err().code,"storage_unavailable");
+        drop(publication);
     }
 
     #[tokio::test]

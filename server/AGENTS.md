@@ -1,6 +1,6 @@
 # server/
 
-- New first-party sources are MIT. The sole first-party dependency is `meguri-model` with defaults disabled; its files retain MPL terms. Never read reference/runtime trees to implement this workspace.
+- First-party sources are MIT. Keep `meguri-model` defaults off. Only W14 study may also use `meguri-sched` for scheduling, `meguri-storage` for typed reads on the server connection, `meguri-search` for queue SQL functions, and `meguri-template` and `meguri-text` for rendering. Keep device opens, journals and `meguri-engine` out of the server. Never read reference/runtime trees to implement this workspace.
 - Collections are schema-18 files selected by `current-collection`; account metadata stays outside them. Full transfer preserves whole files and opaque bytes. Never run uploaded triggers/views or rebuild unrelated records.
 - Lock order: MCP collection jobs first take the account barrier's separate MCP queue mutex; all callers then take target publication barrier, then collection state, then a metadata writer if needed. Full collection operations use only an authority read and need no metadata writer. Once publication is held, never hash, stream, await a second barrier, or wait on a client inside these scopes. Retirement is synchronous.
 - `test-hooks` is empty by default and must be absent from release artifacts. Tests use actual loopback HTTP and private temporary SQLite files; integrator runs them through MG.

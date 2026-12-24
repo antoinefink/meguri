@@ -963,3 +963,32 @@ fn anonymous_oauth_exhaustion_cannot_spend_an_owners_consent_or_revocation_budge
         1
     );
 }
+
+#[test]
+fn study_unavailable_still_requires_browser_authority_origin_and_expected_account() {
+    let db = db();
+    assert_eq!(identity(&db, OWNER).unwrap()["study"], false);
+    let mut request = req("POST", "/api/me/study/overview");
+    error(prepare(&db, &request, b"{}", CAP, NOW), "invalid_request");
+    request
+        .headers
+        .insert("x-meguri-expected-account".into(), MEMBER.into());
+    error(prepare(&db, &request, b"{}", CAP, NOW), "stale_authority");
+    request
+        .headers
+        .insert("x-meguri-expected-account".into(), "malformed".into());
+    error(prepare(&db, &request, b"{}", CAP, NOW), "invalid_request");
+    request
+        .headers
+        .insert("x-meguri-expected-account".into(), OWNER.into());
+    error(prepare(&db, &request, b"{}", CAP, NOW), "study_unavailable");
+    assert_eq!(Response::error(Error::new("study_unavailable")).status, 503);
+    request.headers.remove("origin");
+    error(prepare(&db, &request, b"{}", CAP, NOW), "origin_rejected");
+    request.headers.insert("origin".into(), SITE.into());
+    request.headers.remove("cookie");
+    error(
+        prepare(&db, &request, b"{}", CAP, NOW),
+        "authentication_failed",
+    );
+}

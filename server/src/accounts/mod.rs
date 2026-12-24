@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 pub(crate) mod browse;
+pub(crate) mod study;
 mod administration;
 mod barrier;
 mod credentials;
@@ -96,6 +97,7 @@ pub struct Service {
     pub(crate) browser_ingress: Arc<crate::httpapi::ingress::Ingress>,
     pub(crate) native_ingress: Arc<crate::protocol::framing::Ingress>,
     pub(crate) normal_sessions: Arc<crate::collection::session::Sessions>,
+    pub(crate) study_sessions: Arc<crate::collection::mcp::study::session::Sessions>,
     pub(crate) mcp_key: [u8; 32],
     pub(crate) challenges: Arc<passkeys::Challenges>,
     pub(crate) mcp_search_cache: Arc<crate::collection::mcp::SearchCache>,
@@ -146,6 +148,7 @@ impl Service {
             browser_ingress: Arc::new(crate::httpapi::ingress::Ingress::default()),
             native_ingress: Arc::new(crate::protocol::framing::Ingress::default()),
             normal_sessions: crate::collection::session::Sessions::new(),
+            study_sessions: Arc::new(crate::collection::mcp::study::session::Sessions::default()),
             mcp_key: crypto::bearer(&crypto::random_token()?)?,
             challenges: Arc::new(passkeys::Challenges::new()?),
             mcp_search_cache: Arc::new(crate::collection::mcp::SearchCache::default()),
@@ -182,7 +185,8 @@ impl Service {
             progress("mcp");
             let key = service.mcp_key;
             service.metadata.files(move |root| {
-                crate::collection::mcp::management::startup::reconcile(root, key)
+                crate::collection::mcp::management::startup::reconcile(root, key)?;
+                crate::collection::mcp::study::recovery::startup(root)
             }).await?;
         }
         progress("oauth");

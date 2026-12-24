@@ -58,6 +58,8 @@ async function bundle(root, change = () => {}) {
     content.set(`public/assets/${name}.js`, Buffer.concat([pointer, Buffer.from(`\nconsole.log('${name}');`)]));
   }
   content.set('public/assets/style-abcdefgh.css', Buffer.from('body { color: black; }'));
+  const math = Buffer.from(JSON.stringify({ notices: 'synthetic MIT notice', components: { 'tex-svg.js': '/* inert fixture */' } }));
+  content.set(`public/assets/card-math-${sha256(math)}.json`, math);
   const assets = [...content].filter(([name]) => name.startsWith('public/'))
     .map(([name, bytes]) => {
       const served = name.endsWith('.js') ? Buffer.concat([banner, bytes.subarray(pointer.length)]) : bytes;

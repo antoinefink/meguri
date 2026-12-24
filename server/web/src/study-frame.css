@@ -1,0 +1,8 @@
+/* SPDX-License-Identifier: MIT */
+.study-frame-region { display: flex; flex-direction: column; flex: 1; height: 100%; min-height: 0; min-width: 0; overflow: hidden; isolation: isolate; }
+.study-card-frame { display: block; flex: 1 1 0; width: 100%; min-height: 0; border: 0; background: white; }
+/* Override .st-scroller iframe so warnings share the available height. */
+.st-scroller .study-card-frame { height: 0; min-height: 0; }
+.study-frame-region > p { flex: none; margin: .5rem 1rem; }
+.study-frame-text { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; }
+@media (prefers-color-scheme: dark) { .study-card-frame { background: #2c2c2c; } }

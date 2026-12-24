@@ -49,9 +49,16 @@ mg_sync_web__run() {
   fi
   local execution_status=0 count_status=0
   # Node unit tests compile/invoke the actual std-only preparation consumer.
-  local consumer_mount=() audit_mount=() audit_image=""
+  local consumer_mount=() card_mount=() audit_mount=() audit_image=""
   case "$mode" in
     unit|check) consumer_mount=(-v "$MG_ROOT/server/build.rs:/server/build.rs:ro") ;;
+  esac
+  case "$mode" in
+    unit|check|build)
+      card_mount=(-e MEGURI_CARD_ASSET_ROOT=/card-inputs
+        -v "$MG_ROOT/app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime:/card-inputs/app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime:ro"
+        -v "$MG_ROOT/specs/licenses/jquery-3.7.1-LICENSE.txt:/card-inputs/specs/licenses/jquery-3.7.1-LICENSE.txt:ro")
+      ;;
   esac
   case "$mode" in
     resolve|install|audit|browser-install)
@@ -76,6 +83,7 @@ mg_sync_web__run() {
     mg_compose -f "$MG_ROOT/docker/sync-web-compose.yml" run --rm -T --no-deps --label "meguri.mg.run-id=$MG_RUN_ID" \
       ${audit_mount[0]+"${audit_mount[@]}"} \
       ${consumer_mount[0]+"${consumer_mount[@]}"} \
+      ${card_mount[0]+"${card_mount[@]}"} \
       -v "$MG_ROOT/server/web:/source:ro" -v "$MG_RUN_DIR:/out" "$service" "$mode" || execution_status=$?
   if [ -n "$audit_image" ] && [ ! -s "$MG_RUN_DIR/npm-audit-decision.json" ]; then
     mg_failure sync-web-audit-decision "Missing frontend audit applicability evidence"
@@ -127,6 +135,11 @@ mg_sync_web_actualserver_build() {
       -v "$MG_ROOT/server/rust-toolchain.toml:/server/rust-toolchain.toml:ro" \
       -v "$MG_ROOT/server/web:/server/web:ro" \
       -v "$MG_ROOT/core/crates/meguri-model:/core/crates/meguri-model:ro" \
+      -v "$MG_ROOT/core/crates/meguri-sched:/core/crates/meguri-sched:ro" \
+      -v "$MG_ROOT/core/crates/meguri-storage:/core/crates/meguri-storage:ro" \
+      -v "$MG_ROOT/core/crates/meguri-search:/core/crates/meguri-search:ro" \
+      -v "$MG_ROOT/core/crates/meguri-template:/core/crates/meguri-template:ro" \
+      -v "$MG_ROOT/core/crates/meguri-text:/core/crates/meguri-text:ro" \
       -v "$MG_ROOT/core/Cargo.toml:/core/Cargo.toml:ro" \
       -v "$MG_ROOT/core/rust-toolchain.toml:/core/rust-toolchain.toml:ro" \
       -v "$prepared:/prepared:ro" -v "$MG_RUN_DIR:/out" sync-web-actualserver actualserver; then
@@ -343,6 +356,7 @@ mg_sync_web__verify_body() {
   # Identity probe only: require bytes from the running binary, not just the
   # copied inventory. This contributes artifacts, never test credits.
   docker exec "$cid" node --input-type=module -e '
+    import assert from "node:assert/strict";
     import { readFile, writeFile } from "node:fs/promises";
     import { createHash } from "node:crypto";
     import { get } from "node:https";
@@ -350,19 +364,29 @@ mg_sync_web__verify_body() {
     if (!Array.isArray(assets) || !assets.length) throw new Error("Missing asset inventory");
     const observed = [];
     for (const asset of assets) {
-      if (!/^\/(index\.html|assets\/[A-Za-z0-9_.-]+)$/.test(asset.path)) throw new Error("Invalid asset path");
-      const bytes = await new Promise((resolve, reject) => {
-        const request = get("https://localhost:18447" + (asset.path === "/index.html" ? "/" : asset.path),
+      const frame = asset.path === "/card-frame.html";
+      if (!frame && !/^\/(index\.html|assets\/[A-Za-z0-9_.-]+)$/.test(asset.path)) throw new Error("Invalid asset path");
+      const path = frame ? "/study/card-frame" : asset.path === "/index.html" ? "/" : asset.path;
+      const { bytes, headers } = await new Promise((resolve, reject) => {
+        const request = get("https://localhost:18447" + path,
           { rejectUnauthorized: false, headers: { Origin: "https://localhost:18447" } }, response => {
             if (response.statusCode !== 200) { response.resume(); reject(new Error("Asset unavailable")); return; }
             const chunks = [];
             response.on("data", chunk => chunks.push(chunk));
             response.on("error", reject);
-            response.on("end", () => resolve(Buffer.concat(chunks)));
+            response.on("end", () => resolve({ bytes: Buffer.concat(chunks), headers: response.headers }));
           });
         request.on("error", reject);
         request.setTimeout(15000, () => request.destroy(new Error("Asset identity timeout")));
       });
+      assert.equal(headers["cache-control"], "no-store");
+      assert.equal(headers["referrer-policy"], "no-referrer");
+      assert.equal(headers["x-content-type-options"], "nosniff");
+      assert.equal(headers["x-frame-options"], frame ? undefined : "DENY");
+      assert.equal(headers["content-security-policy"], frame
+        ? "sandbox allow-scripts; default-src \u0027none\u0027; script-src \u0027unsafe-inline\u0027 \u0027unsafe-eval\u0027; style-src \u0027unsafe-inline\u0027; img-src blob: data:; media-src blob: data:; font-src blob: data:; connect-src \u0027none\u0027; form-action \u0027none\u0027; base-uri \u0027none\u0027; frame-ancestors \u0027self\u0027"
+        : "default-src \u0027self\u0027; script-src \u0027self\u0027; style-src \u0027self\u0027; object-src \u0027none\u0027; base-uri \u0027none\u0027; frame-ancestors \u0027none\u0027; form-action \u0027self\u0027; frame-src \u0027self\u0027");
+      if (frame) assert.equal(headers["content-type"], "text/html; charset=utf-8");
       const sha256 = createHash("sha256").update(bytes).digest("hex");
       if (bytes.length !== asset.bytes || sha256 !== asset.sha256) throw new Error("Served asset identity differs");
       observed.push({ path: asset.path, bytes: bytes.length, sha256 });

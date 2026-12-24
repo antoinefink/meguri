@@ -14,7 +14,12 @@ mg_sync_package__archive() {
     server/Dockerfile server/Dockerfile.dockerignore server/Cargo.toml server/Cargo.lock \
     server/rust-toolchain.toml server/build.rs server/LICENSE server/NOTICE server/about.toml \
     server/src server/web server/examples/package-native-smoke.rs server/tools/package-smoke.mjs \
-    core/Cargo.toml core/rust-toolchain.toml core/crates/meguri-model
+    app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/runtime.js \
+    app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor \
+    specs/licenses/jquery-3.7.1-LICENSE.txt \
+    core/Cargo.toml core/rust-toolchain.toml core/crates/meguri-model \
+    core/crates/meguri-sched core/crates/meguri-storage core/crates/meguri-search \
+    core/crates/meguri-template core/crates/meguri-text specs/render/unicode-data-LICENSE.txt
 }
 mg_sync_package__assets() {
   local smoke="$1" name="meguri-package-assets-$MG_RUN_ID" owner rc=0

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // sidebar-01 composition adapted from pinned shadcn/ui. See upstream-records.json.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import { consumeInitialToken, takeFragment } from "./bootstrap";
 import { api, asError, errorMessage } from "./api";
@@ -14,6 +14,7 @@ import { BackupStorage } from "./backup-storage";
 import { Accounts } from "./accounts";
 import { Collection } from "./collection";
 import { Browse } from "./browse";
+import { Study } from "./study";
 import { Connection } from "./connection";
 import { Consent } from "./consent";
 import { Security } from "./security";
@@ -21,15 +22,15 @@ import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Outc
 import type { OutcomeValue } from "./ui";
 import pomegranate from "./favicon-64.png";
 
-const accountHomePath = "/collection";
+const homePath = (identity: Me | null) => identity?.study === true ? "/study" : "/collection";
 
-function Brand({ auth = false, onClick }: { auth?: boolean; onClick?: (event: MouseEvent<HTMLAnchorElement>) => void }) {
+function Brand({ auth = false, href = "/collection", onClick }: { auth?: boolean; href?: string; onClick?: (event: MouseEvent<HTMLAnchorElement>) => void }) {
   const content = <>
     <img src={pomegranate} alt="" width={28} height={28} />
     <span>Meguri</span>
   </>;
   return auth ? <p className="brand auth-brand">{content}</p>
-    : <a className="brand" href={accountHomePath} onClick={onClick}>{content}</a>;
+    : <a className="brand" href={href} onClick={onClick}>{content}</a>;
 }
 
 // Original decorative identity and sign-out drawings; no account menu.
@@ -46,7 +47,8 @@ function SignOutIcon() {
 
 // Original, decorative line drawings for the account destinations.
 function NavigationIcon({ path }: { path: string }) {
-  const drawing = path === "/connection" ? <><path d="M3 8h6m6 8h6M7 4v8m10 0v8M9 8h3v8h3" /></>
+  const drawing = path === "/study" ? <><rect x="5" y="3" width="14" height="18" rx="2" /><path d="M8 8h8M8 12h8M8 16h4" /></>
+    : path === "/connection" ? <><path d="M3 8h6m6 8h6M7 4v8m10 0v8M9 8h3v8h3" /></>
     : path === "/collection" ? <><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0" /></>
     : path === "/browse" ? <><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M9 3v18M12 8h6m-6 4h6m-6 4h6" /></>
     : path === "/settings" ? <><circle cx="8" cy="9" r="4" /><path d="m11 12 8 8m-3-3 3-3m-6 0 3-3" /></>
@@ -69,17 +71,27 @@ export function App() {
   const identityRequest = useRef<AbortController | null>(null);
   const main = useRef<HTMLElement>(null), startup = useRef(false), alive = useRef(true);
   const navigationGuard = useRef<(() => boolean) | null>(null);
+  const guardNavigation = useCallback((guard: (() => boolean) | null) => { navigationGuard.current = guard; }, []);
   const go = (path: string, message?: string, replace = false) => {
     if (replace) history.replaceState(null, "", path); else history.pushState(null, "", path);
-    currentUrl.current = path;
-    setPage(previous => ({ path, token: "", visit: previous.visit + 1 }));
+    currentUrl.current = location.pathname + location.search;
+    setPage(previous => ({ path: location.pathname, token: "", visit: previous.visit + 1 }));
     setNotice(message ? { text: message } : null);
   };
   const clearToken = () => setPage(previous => ({ ...previous, token: "" }));
   function clearIdentity() {
     identityRequest.current?.abort(); identityRequest.current = null; setMe(null);
   }
-  const sessionLoss = () => { clearIdentity(); go("/login", "Your session is no longer available. Sign in again.", true); };
+  const sessionLoss = () => {
+    if (location.pathname === "/study/session" && me?.study === true) { window.dispatchEvent(new Event("meguri-study-signout")); return; }
+    clearIdentity(); go("/login", "Your session is no longer available. Sign in again.", true);
+  };
+  const accountHomePath = homePath(me);
+  useEffect(() => {
+    const appearance = matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => { document.documentElement.dataset.theme = appearance.matches ? "dark" : "light"; };
+    apply(); appearance.addEventListener("change", apply); return () => appearance.removeEventListener("change", apply);
+  }, []);
   async function bootstrap() {
     if (startup.current) return;
     startup.current = true; setLoading(true); setBootstrapError(null);
@@ -120,6 +132,7 @@ export function App() {
     if (loading || bootstrapError) return;
     if (page.path === "/setup" && !setup) go("/login", undefined, true);
     else if (page.path === "/") go(setup ? "/setup" : me ? accountHomePath : "/login", undefined, true);
+    else if (page.path.startsWith("/study") && me && me.study !== true) go("/collection", undefined, true);
     else if (protectedPath(page.path) && !me) go("/login", "Sign in to open your account.", true);
   }, [loading, bootstrapError, setup, me, page.path]);
   useEffect(() => {
@@ -162,24 +175,27 @@ export function App() {
     } finally { logoutBusy.current = false; if (alive.current) setSigningOut(false); }
   }
   const capabilityPage = ["/setup", "/invite", "/reset"].includes(page.path);
-  const accountShell = me !== null && !capabilityPage && page.path !== "/login" && page.path !== "/oauth/consent";
+  const reviewPage = me?.study === true && page.path === "/study/session";
+  const accountShell = !reviewPage && me !== null && !capabilityPage && page.path !== "/login" && page.path !== "/oauth/consent";
   let content: ReactNode;
   if (loading) content = <p role="status">Opening Meguri…</p>;
   else if (bootstrapError) content = <Card><CardHeader><CardTitle>Could not open your account</CardTitle></CardHeader><CardContent><Outcome value={bootstrapError} /><Button onClick={() => void bootstrap()}>Try loading again</Button></CardContent></Card>;
-  else if (!navigation.some(path => path === page.path)) content = <Card><CardHeader><CardTitle>Page not found</CardTitle><CardDescription>This address does not match a Meguri account page.</CardDescription></CardHeader><CardContent>{link(me ? accountHomePath : "/login", me ? "Go to Collection" : "Go to sign in")}</CardContent></Card>;
+  else if (!navigation.some(path => path === page.path)) content = <Card><CardHeader><CardTitle>Page not found</CardTitle><CardDescription>This address does not match a Meguri account page.</CardDescription></CardHeader><CardContent>{link(me ? accountHomePath : "/login", me ? `Go to ${me.study ? "Study" : "Collection"}` : "Go to sign in")}</CardContent></Card>;
   else if (page.path === "/oauth/consent") content = <Consent key={page.visit} request={page.token} clearRequest={clearToken} me={me} onLogin={setMe} onSessionLoss={clearIdentity} support={support} link={link} />;
   else if (capabilityPage && me) content = <Card className="auth-card"><CardHeader><CardTitle>Check your account</CardTitle><CardDescription>You are signed in as {me.username} ({me.role === "admin" ? "administrator" : "member"}).</CardDescription></CardHeader><CardContent className="stack"><p>This link may be intended for a different account. Sign out before using it.</p><Button aria-disabled={signingOut} onClick={() => void logout(true)}>{signingOut ? "Signing out…" : `Sign out ${me.username}`}</Button>{link(accountHomePath, "Return to your account")}</CardContent></Card>;
-  else if (["/accounts", "/backup-storage"].includes(page.path) && me?.role !== "admin") content = <Card><CardHeader><CardTitle>Administrator access required</CardTitle><CardDescription>Your member account does not have permission to manage accounts.</CardDescription></CardHeader><CardContent>{link(accountHomePath, "Return to Collection")}</CardContent></Card>;
+  else if (["/accounts", "/backup-storage"].includes(page.path) && me?.role !== "admin") content = <Card><CardHeader><CardTitle>Administrator access required</CardTitle><CardDescription>Your member account does not have permission to manage accounts.</CardDescription></CardHeader><CardContent>{link("/collection", "Return to Collection")}</CardContent></Card>;
   else if (page.path === "/backup-storage" && me) content = <BackupStorage key={`${page.visit}:${me.id}`} sessionLoss={sessionLoss} />;
   else if (page.path === "/accounts" && me) content = <Accounts me={me} sessionLoss={sessionLoss} />;
+  else if (page.path.startsWith("/study") && me?.study === true) content = <Study key={me.id} me={me} path={page.path} visit={page.visit} go={go} guardNavigation={guardNavigation} onIdentity={setMe} support={support} />;
+  else if (page.path.startsWith("/study") && me) content = null;
   else if (page.path === "/collection" && me) content = <Collection key={`${page.visit}:${me.id}`} accountId={me.id} sessionLoss={sessionLoss} />;
   else if (page.path === "/browse" && me) content = <Browse key={`${page.visit}:${me.id}`} accountId={me.id} sessionLoss={sessionLoss} refreshIdentity={() => setIdentityVisit(value => value + 1)} guardNavigation={guard => { navigationGuard.current = guard; }} />;
   else if (page.path === "/connection" && me) content = <Connection key={`${page.visit}:${me.id}`} me={me} support={support} sessionLoss={sessionLoss} refreshIdentity={() => setIdentityVisit(value => value + 1)} />;
   else if (page.path === "/settings" && me) content = <Security key={`${page.visit}:${me.id}`} me={me} support={support} sessionLoss={sessionLoss} onSignedOut={message => { clearIdentity(); go("/login", message, true); }} />;
-  else if (page.path === "/login" && me) content = <Card className="auth-card"><CardHeader><CardTitle>Signed in as {me.username}</CardTitle></CardHeader><CardContent className="stack">{link(accountHomePath, "Open Collection")}<Button variant="outline" aria-disabled={signingOut} onClick={() => void logout()}>Sign out</Button></CardContent></Card>;
-  else if (["/login", "/setup", "/invite", "/reset"].includes(page.path)) content = <CredentialsForm key={page.visit} mode={page.path.slice(1) as FormMode} setupDeployment={page.path === "/setup" ? deployment : undefined} token={page.token} clearToken={clearToken} onLogin={identity => { setMe(identity); go(accountHomePath, "Signed in.", true); }} onSuccess={message => { clearIdentity(); if (page.path === "/setup") setSetup(false); go("/login", message, true); }} support={support} link={link} />;
+  else if (page.path === "/login" && me) content = <Card className="auth-card"><CardHeader><CardTitle>Signed in as {me.username}</CardTitle></CardHeader><CardContent className="stack">{link(accountHomePath, `Open ${me.study ? "Study" : "Collection"}`)}<Button variant="outline" aria-disabled={signingOut} onClick={() => void logout()}>Sign out</Button></CardContent></Card>;
+  else if (["/login", "/setup", "/invite", "/reset"].includes(page.path)) content = <CredentialsForm key={page.visit} mode={page.path.slice(1) as FormMode} setupDeployment={page.path === "/setup" ? deployment : undefined} token={page.token} clearToken={clearToken} onLogin={identity => { setMe(identity); go(homePath(identity), "Signed in.", true); }} onSuccess={message => { clearIdentity(); if (page.path === "/setup") setSetup(false); go("/login", message, true); }} support={support} link={link} />;
   else content = <p role="status">Opening account page…</p>;
-  const links: [string, string][] = [["/collection", "Collection"], ["/browse", "Browse"], ["/connection", "Connection"], ["/settings", "Security"], ...(me?.role === "admin" ? [["/accounts", "Accounts"] as [string, string]] : [])];
+  const links: [string, string][] = [...(me?.study === true ? [["/study", "Study"] as [string, string]] : []), ["/collection", "Collection"], ["/browse", "Browse"], ["/connection", "Connection"], ["/settings", "Security"], ...(me?.role === "admin" ? [["/accounts", "Accounts"] as [string, string]] : [])];
   const accountIdentity = me && <>
     <IdentityIcon />
     <div className="footer-identity">
@@ -191,16 +207,16 @@ export function App() {
       <SignOutIcon />
     </Button>
   </>;
-  return <div className={accountShell ? "account-layout" : "auth-layout"}>
+  return <div className={reviewPage ? "study-layout" : accountShell ? "account-layout" : "auth-layout"}>
     <a className="skip-link" href="#main" onClick={event => { event.preventDefault(); main.current?.focus(); }}>Skip to content</a>
     {accountShell && <Sidebar>
-      <SidebarHeader><Brand onClick={event => intercept(event, accountHomePath)} />
+      <SidebarHeader><Brand href={accountHomePath} onClick={event => intercept(event, accountHomePath)} />
         <div className="sidebar-footer mobile-account" role="group" aria-label="Signed-in account">{accountIdentity}</div>
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup aria-label="Account"><SidebarMenu>
           {links.map(([path, label]) => <SidebarMenuItem key={path}>
-            <SidebarMenuButton href={path} aria-current={page.path === path ? "page" : undefined} onClick={event => intercept(event, path)}>
+            <SidebarMenuButton href={path} aria-current={(page.path === path || path === "/study" && page.path.startsWith("/study/")) ? "page" : undefined} onClick={event => intercept(event, path)}>
               <NavigationIcon path={path} /><span>{label}</span>
             </SidebarMenuButton>
           </SidebarMenuItem>)}
@@ -214,7 +230,7 @@ export function App() {
       <div className="sidebar-footer desktop-account" role="group" aria-label="Signed-in account">{accountIdentity}</div>
     </Sidebar>}
     <SidebarInset id="main" ref={main} tabIndex={-1}>
-      {!accountShell && <Brand auth />}
+      {!accountShell && !reviewPage && <Brand auth />}
       <Outcome value={notice} />{content}
     </SidebarInset>
   </div>;

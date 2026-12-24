@@ -58,6 +58,7 @@ with tarfile.open(archive) as image:
 base = 'usr/share/meguri-sync/'
 for source, runtime in [('server/LICENSE', 'licenses/server-MIT.txt'), ('server/web/LICENSE', 'licenses/web-MIT.txt'),
                         ('server/web/THIRD_PARTY_NOTICES.txt', 'licenses/imported-components.txt'),
+                        ('specs/render/unicode-data-LICENSE.txt', 'licenses/unicode-data-LICENSE.txt'),
                         ('server/web/upstream-records.json', 'upstream-records.json'), ('server/NOTICE', 'NOTICE')]:
     if (out / runtime).read_bytes() != (root / source).read_bytes():
         raise ValueError('Runtime first-party/import notice differs: ' + runtime)
@@ -65,6 +66,7 @@ for name in ['package-inputs.json', 'rust-notices.json', 'covered-source.tar']:
     if (out / name).read_bytes() != (root / name).read_bytes():
         raise ValueError('Runtime license/source evidence differs: ' + name)
 for name in ['NOTICE', 'licenses/server-MIT.txt', 'licenses/web-MIT.txt', 'licenses/imported-components.txt',
+             'licenses/unicode-data-LICENSE.txt',
              'licenses/musl.txt', 'licenses/compiler-runtime.txt', 'licenses/GPL-3', 'licenses/rust/COPYRIGHT.html',
              'licenses/rust/COPYRIGHT-library.html', 'rust-notice-inputs.sha256', 'web/runtime-notices.txt',
              'web/dependency-notices.txt', 'web/dependency-inventory.json', 'assets.json', 'release.jsonl',
@@ -122,6 +124,7 @@ allowed_top = {'NOTICE', 'package-inputs.json', 'rust-notices.json', 'covered-so
                'executable.sha256', 'upstream-records.json'}
 allowed_extra = {'web/runtime-notices.txt', 'web/dependency-notices.txt', 'web/dependency-inventory.json',
                  'licenses/server-MIT.txt', 'licenses/web-MIT.txt', 'licenses/imported-components.txt',
+                 'licenses/unicode-data-LICENSE.txt',
                  'licenses/musl.txt', 'licenses/compiler-runtime.txt', 'licenses/GPL-3',
                  'licenses/rust/COPYRIGHT.html', 'licenses/rust/COPYRIGHT-library.html',
                  'trust/ca-certificates.crt', 'licenses/ca-certificates.txt'}

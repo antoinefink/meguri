@@ -125,6 +125,39 @@ export async function testSurface(fetchOrigin, secret) {
   assert.equal(page.cards[0].note_id, created.note_id);
   const detail = await data(await post('/api/me/browse/detail', { card_id: page.cards[0].card_id }));
   assert.equal(detail.note.fields.Front, 'Generated café');
+  assert.equal(detail.card.state, 'new'); assert.equal(detail.lapses, 0); assert.ok(detail.card_revision);
+  const suspendInput = { card_id: detail.card.card_id, revision: detail.card_revision, suspended: true };
+  const wrongMethod = await get('/api/me/browse/suspend');
+  assert.equal(wrongMethod.status, 405); assert.equal(wrongMethod.headers.get('allow'), 'POST');
+  assert.equal((await fetchOrigin('/api/me/browse/suspend', { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify(suspendInput) })).status, 400);
+  assert.equal((await post('/api/me/browse/suspend', suspendInput, { 'x-meguri-expected-account': '' })).status, 400);
+  assert.equal((await post('/api/me/browse/suspend', suspendInput, { cookie: '' })).status, 401);
+  assert.equal((await post('/api/me/browse/suspend?extra=1', suspendInput)).status, 400);
+  assert.equal((await post('/api/me/browse/suspend', suspendInput, { 'content-type': 'text/plain' })).status, 415);
+  assert.equal((await post('/api/me/browse/suspend', { ...suspendInput, suspended: 'true' })).status, 400);
+  assert.equal((await post('/api/me/browse/suspend', { ...suspendInput, extra: true })).status, 400);
+  assert.equal((await post('/api/me/browse/suspend', { card_id: detail.card.card_id, revision: detail.card_revision, suspended: true }, { origin: 'https://foreign.invalid' })).status, 403);
+  assert.equal((await post('/api/me/browse/suspend', { card_id: detail.card.card_id, revision: detail.card_revision, suspended: true }, { 'x-meguri-expected-account': foreign })).status, 409);
+  assert.equal((await post('/api/me/browse/suspend', '{"card_id":"1","revision":"r","suspended":true,"suspended":false}')).status, 400);
+  const boundedSuspend = JSON.stringify(suspendInput).padEnd(256 * 1024, ' ');
+  const tooLarge = await post('/api/me/browse/suspend', boundedSuspend + ' ');
+  assert.equal(tooLarge.status, 413); assert.equal((await tooLarge.json()).error.code, 'request_too_large');
+  const suspended = await data(await post('/api/me/browse/suspend', boundedSuspend));
+  assert.equal(suspended.account_id, account); assert.equal(suspended.card_id, detail.card.card_id); assert.equal(suspended.state, 'suspended');
+  const statePage = await data(await post('/api/me/browse/page', { deck_id: '1', state: 'suspended', query: 'CAFÉ', field: 'Front' }));
+  assert.equal(statePage.cards.length, 1); assert.equal(statePage.cards[0].card_id, detail.card.card_id); assert.equal(statePage.cards[0].state, 'suspended');
+  const studyPage = await data(await post('/api/me/browse/page', { study_deck_id: '1', state: 'suspended', query: 'CAFÉ', field: 'Front' }));
+  assert.deepEqual(studyPage.cards, statePage.cards); assert.equal(studyPage.account_id, account);
+  assert.equal((await data(await post('/api/me/browse/page', { state: 'new', query: 'CAFÉ' }))).cards.length, 0);
+  assert.equal((await post('/api/me/browse/page', { state: 'flagged' })).status, 400);
+  assert.equal((await post('/api/me/browse/suspend', { card_id: detail.card.card_id, revision: detail.card_revision, suspended: false })).status, 409);
+  const suspendedDetail = await data(await post('/api/me/browse/detail', { card_id: detail.card.card_id }));
+  assert.deepEqual(suspendedDetail.note, detail.note); assert.equal(suspendedDetail.card.state, 'suspended');
+  const restoredCard = await data(await post('/api/me/browse/suspend', { card_id: detail.card.card_id, revision: suspendedDetail.card_revision, suspended: false }));
+  assert.equal(restoredCard.state, 'new');
+  assert.equal((await data(await post('/api/me/browse/page', { state: 'suspended', query: 'CAFÉ' }))).cards.length, 0);
+  assert.equal((await data(await post('/api/me/browse/page', { flagged: true, query: 'CAFÉ' }))).cards.length, 0);
+
   const edited = await data(await post('/api/me/browse/edit', {
     note_id: created.note_id, revision: detail.note.revision, fields: { Front: 'Changed café' },
   }));

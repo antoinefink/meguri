@@ -51,7 +51,7 @@ impl Response {
             ("referrer-policy", "no-referrer"),
             ("x-content-type-options", "nosniff"),
             ("x-frame-options", "DENY"),
-            ("content-security-policy", "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"),
+            ("content-security-policy", "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; frame-src 'self'"),
         ].into_iter().map(|(k,v)| (k.into(),v.into())).collect();
         Self {
             status,
@@ -100,7 +100,8 @@ impl Response {
             "rate_limited" => 429,
             "route_not_found" => 404,
             "invalid_request" | "attachment_invalid" | "attachment_unavailable" => 400,
-            "storage_unavailable"
+            "study_unavailable"
+            | "storage_unavailable"
             | "storage_version"
             | "provision_unavailable"
             | "admission_closed"

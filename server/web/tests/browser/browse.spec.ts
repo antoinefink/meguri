@@ -4,7 +4,7 @@
 import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import type { BrowseCard, BrowseDetail, BrowseScope } from "../../src/api";
+import type { BrowseCard, BrowseDetail, BrowseScope, BrowseState } from "../../src/api";
 function barrier() { let release!: () => void; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; }
 const samples = [
   ["el viaje", "Quiero aprovechar el viaje para visitar a mi hermana."],
@@ -40,7 +40,7 @@ async function fixture(page: Page, origin: string, many = false) {
     };
   });
   const notes = samples.map(([Spanish, Example], i) => ({ note_id: String(101 + i), note_type_id: "10", fields: { Spanish: Spanish!, English: "<b>keep this field</b>", Example: Example! }, tags: ["study"], revision: "r1" }));
-  const state = { signedIn: true, account: "synthetic-a", responseAccount: "synthetic-a", notes, pages: [] as BrowseScope[], writes: [] as { path: string; body: Record<string, unknown> }[],
+  const state = { signedIn: true, account: "synthetic-a", responseAccount: "synthetic-a", notes, cardStates: new Map<string, BrowseState>(), cardRevisions: new Map<string, string>(), flagged: new Set<string>(), pages: [] as BrowseScope[], writes: [] as { path: string; body: Record<string, unknown> }[],
     pageGate: null as Promise<void> | null, detailGate: null as Promise<void> | null, writeGate: null as Promise<void> | null,
     pageGateAt: null as number | null, releasedPages: 0, releasedDetails: 0, conflict: false, catalogError: false, detailError: false, pageError: false, detailUnavailable: false, sparse: false, detailReads: 0, pageReads: 0, writesStarted: 0, create: false, writeError: false, unavailableCard: null as string | null };
   const card = (i: number, scope: BrowseScope): BrowseCard => {
@@ -48,7 +48,7 @@ async function fixture(page: Page, origin: string, many = false) {
     const field = scope.field || (scope.query && note.fields.Spanish.toLowerCase().includes(scope.query.toLowerCase()) ? "Spanish" : "Example");
     const text = note.fields[field as keyof typeof note.fields] ?? "";
     const at = text.toLowerCase().indexOf(scope.query.toLowerCase());
-    return { card_id: String(201 + i), note_id: note.note_id, title: note.fields.Spanish, field, deck: "Spanish", template: "Forward",
+    return { card_id: String(201 + i), note_id: note.note_id, title: note.fields.Spanish, field, deck: "Spanish", template: "Forward", state: state.cardStates.get(String(201 + i)) ?? "new",
       excerpt: !scope.query || at < 0 ? [{ text, matched: false }] : [{ text: text.slice(0, at), matched: false }, { text: text.slice(at, at + scope.query.length), matched: true }, { text: text.slice(at + scope.query.length), matched: false }] };
   };
   await page.context().addCookies([{ name: "__Host-meguri-session", value: "synthetic", url: origin, secure: true, httpOnly: true, sameSite: "Strict" }]);
@@ -75,7 +75,7 @@ async function fixture(page: Page, origin: string, many = false) {
       const indexes = state.sparse ? position === 600 ? [399] : position === 1200 ? [800, 801] : [] : Array.from({ length: many ? 50 : 3 }, (_, i) => i);
       const cards = indexes.map(i => card(i, body as BrowseScope)).map(c => c.card_id === state.unavailableCard ? { ...c, unavailable: `Card ${c.card_id} · Note ${c.note_id}. Unavailable for browser editing.` } : c).filter(c => {
         const note = notes.find(n => n.note_id === c.note_id)!;
-        return body.deck_id !== "2" && (!body.query || Object.entries(note.fields).some(([name, text]) => (!body.field || body.field === name) && text.toLowerCase().includes(String(body.query).toLowerCase())));
+        return body.deck_id !== "2" && (!body.state || c.state === body.state) && (!body.flagged || state.flagged.has(c.card_id)) && (!body.query || Object.entries(note.fields).some(([name, text]) => (!body.field || body.field === name) && text.toLowerCase().includes(String(body.query).toLowerCase())));
       });
       const result = { account_id: state.responseAccount, cards, next_cursor: state.sparse && position < 1200 ? String(position) : null, examined_through: state.sparse ? String(position) : cards.at(-1)?.card_id ?? null };
       const gate = state.pageGateAt === null || state.pageReads === state.pageGateAt ? state.pageGate : null;
@@ -90,7 +90,7 @@ async function fixture(page: Page, origin: string, many = false) {
       const c = card(Number(body.card_id) - 201, { query: "", field: null, deck_id: null });
       const note = notes.find(n => n.note_id === c.note_id)!;
       if (state.detailUnavailable) return reply({ account_id: state.responseAccount, card: { ...c, unavailable: `Card ${c.card_id} · Note ${c.note_id}. Unavailable for browser editing.` } });
-      const result: BrowseDetail = { account_id: state.responseAccount, card: c, note: structuredClone(note), field_names: ["Spanish", "English", "Example"], sibling_ids: [c.card_id, "9007199254740993"], confirmation: "confirm-r1" };
+      const result: BrowseDetail = { account_id: state.responseAccount, card: c, note: structuredClone(note), field_names: ["Spanish", "English", "Example"], sibling_ids: [c.card_id, "9007199254740993"], confirmation: "confirm-r1", card_revision: state.cardRevisions.get(c.card_id) ?? "card-r1", lapses: 3 };
       const gate = state.detailGate;
       await gate;
       await reply(result);
@@ -100,6 +100,13 @@ async function fixture(page: Page, origin: string, many = false) {
     state.writesStarted++; state.writes.push({ path, body }); await state.writeGate;
     if (state.writeError) return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "storage_unavailable" } }) });
     if (state.conflict) return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: { code: "browse_conflict" } }) });
+    if (path.endsWith("/suspend")) {
+      const id = String(body.card_id);
+      if (body.revision !== (state.cardRevisions.get(id) ?? "card-r1")) return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: { code: "browse_conflict" } }) });
+      const next = body.suspended ? "suspended" : "new";
+      state.cardStates.set(id, next); state.cardRevisions.set(id, "card-r2");
+      return reply({ account_id: state.responseAccount, card_id: id, revision: "card-r2", state: next });
+    }
     if (path.endsWith("/delete")) return reply({ account_id: state.responseAccount });
     const note = notes.find(n => n.note_id === body.note_id) ?? notes[0]!;
     if (path.endsWith("/edit")) { Object.assign(note.fields, body.fields); note.revision = "r2"; }
@@ -150,6 +157,35 @@ async function traverseToCredential(page: Page, target: string) {
     history.back();
   }, target);
 }
+for (const deck of ["1", "2"]) test(`study deck ${deck} scope survives other filters and clears on deck selection`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await page.goto(`/browse?study_deck_id=${deck}`);
+  await expect(page.locator("#browse-deck")).toHaveValue(deck);
+  const notice = page.getByText(`Cards currently in ${deck === "1" ? "Spanish" : "Filtered"} and its subdecks.`, { exact: false });
+  await expect(notice).toBeVisible();
+  await search(page, "aprovechar");
+  await page.locator("#browse-field").selectOption("Example");
+  await page.locator("#browse-state").selectOption("flagged");
+  await expect.poll(() => state.pages.at(-1)).toMatchObject({ study_deck_id: deck, deck_id: null, query: "aprovechar", field: "Example", flagged: true });
+  await page.locator("#browse-state").selectOption("new");
+  await expect.poll(() => state.pages.at(-1)).toEqual({ query: "aprovechar", field: "Example", deck_id: null, study_deck_id: deck, state: "new", limit: 50 });
+  await page.getByRole("button", { name: "Clear search", exact: true }).click();
+  await expect.poll(() => state.pages.at(-1)).toMatchObject({ study_deck_id: deck, deck_id: null, query: "", field: "Example", state: "new" });
+  await expect(page.locator("#browse-deck")).toHaveValue(deck); await expect(notice).toBeVisible();
+  await page.locator("#browse-deck").selectOption("");
+  await expect.poll(() => state.pages.at(-1)).toEqual({ query: "", field: "Example", deck_id: null, state: "new", limit: 50 });
+  await expect(notice).toHaveCount(0);
+  await page.locator("#browse-deck").selectOption("1");
+  await expect.poll(() => state.pages.at(-1)).toEqual({ query: "", field: "Example", deck_id: "1", state: "new", limit: 50 });
+});
+
+test("a Study scope still clears Browse on a response account mismatch", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await page.goto("/browse?study_deck_id=1");
+  await expect(rows(page)).toHaveCount(3); state.responseAccount = "synthetic-other";
+  await search(page, "aprovechar");
+  await expect(rows(page)).toHaveCount(0);
+  await expect(page.getByText("The signed-in account changed. Browse has been cleared.", { exact: false })).toBeVisible();
+});
+
 test("field examples, inert highlights, shared editing and unchanged markup", async ({ page, baseURL }) => {
   const state = await fixture(page, baseURL!); await page.goto("/browse"); await expect(rows(page)).toHaveCount(3);
   await search(page, "aprovechar"); await expect(rows(page)).toHaveCount(3); await expect(rows(page).first().locator("mark")).toHaveText("aprovechar");
@@ -496,15 +532,15 @@ test("an individually unavailable detail keeps its identity and the next card us
 test("wide Browse lists at full width, then keeps the results as a rail beside the open card", async ({ page, baseURL }) => {
   await fixture(page, baseURL!, true); await page.goto("/browse"); await expect(rows(page)).toHaveCount(50);
   const columns = page.locator(".browse-columns");
-  await expect(columns).toHaveText("NoteCardDeck"); await page.screenshot({ path: "/out/browse-wide-list.png" });
+  await expect(columns).toHaveText("NoteCardDeckState"); await page.screenshot({ path: "/out/browse-wide-list.png" });
   expect(await page.locator(".browse-list-pane").evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThan(900);
   await search(page, "aprovechar"); await expect(rows(page)).toHaveCount(50);
-  await expect(columns).toHaveText("NoteCardDeckMatch"); await expect(rows(page).first().locator("mark")).toHaveText("aprovechar"); await page.screenshot({ path: "/out/browse-wide-search.png" });
+  await expect(columns).toHaveText("NoteCardDeckStateMatch"); await expect(rows(page).first().locator("mark")).toHaveText("aprovechar"); await page.screenshot({ path: "/out/browse-wide-search.png" });
   const target = rows(page).nth(30); await target.scrollIntoViewIfNeeded();
   const before = await page.locator(".browse-results").evaluate(el => el.scrollTop); expect(before).toBeGreaterThan(0);
   await target.click(); await expect(page.getByLabel("Example", { exact: true })).toBeVisible();
   await expect(target).toHaveAttribute("aria-current", "true"); await expect(target).toBeInViewport();
-  await expect(target.locator(".browse-cell-deck")).toBeHidden(); await expect(columns).toBeHidden(); await expect(target.locator("mark")).toHaveText("aprovechar");
+  await expect(target.locator(".browse-cell-deck")).toBeVisible(); await expect(target.locator(".browse-cell-state")).toHaveText(", New"); await expect(columns).toBeHidden(); await expect(target.locator("mark")).toHaveText("aprovechar");
   await expect(page.getByLabel("Search note fields")).toBeVisible(); await page.screenshot({ path: "/out/browse-wide-card.png" });
   await page.getByRole("button", { name: "All cards" }).click();
   await expect(page.getByLabel("Example", { exact: true })).toHaveCount(0); await expect(target).toBeFocused();
@@ -512,7 +548,7 @@ test("wide Browse lists at full width, then keeps the results as a rail beside t
   await expect(page.getByLabel("Search note fields")).toHaveValue("aprovechar");
   const cleared = page.waitForRequest(request => request.url().endsWith("/browse/page") && request.postDataJSON().query === "");
   await page.getByRole("button", { name: "Clear search" }).click(); await cleared;
-  await expect(page.getByLabel("Search note fields")).toHaveValue(""); await expect(columns).toHaveText("NoteCardDeck");
+  await expect(page.getByLabel("Search note fields")).toHaveValue(""); await expect(columns).toHaveText("NoteCardDeckState");
   await page.getByLabel("Search note fields").fill("oportunidad");
   const submitted = page.waitForRequest(request => request.url().endsWith("/browse/page") && request.postDataJSON().query === "oportunidad");
   await page.getByLabel("Search note fields").press("Enter"); await submitted;
@@ -589,4 +625,55 @@ test("Escape from a note field returns to the list, and a pending delete cannot 
   await dialog.getByRole("button", { name: "Delete note", exact: true }).click(); await expect.poll(() => state.writesStarted).toBe(1);
   await page.keyboard.press("Escape"); await expect(dialog).toBeVisible();
   held.release(); await expect(dialog.getByRole("alert")).toBeVisible(); expect(state.writes).toHaveLength(1);
+});
+
+
+test("deck state links combine with field search and Flagged uses a separate wire filter", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!);
+  state.cardStates.set("201", "suspended"); state.cardStates.set("202", "buried"); state.flagged.add("203");
+  await page.goto("/browse?deck_id=1&state=suspended");
+  await expect(page.getByLabel("Deck", { exact: true })).toHaveValue("1");
+  await expect(page.getByLabel("State", { exact: true })).toHaveValue("suspended"); await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).first().locator(".browse-cell-state")).toContainText("Suspended");
+  await search(page, "aprovechar"); await page.getByLabel("Field", { exact: true }).selectOption("Example");
+  await expect.poll(() => state.pages.at(-1)).toMatchObject({ query: "aprovechar", field: "Example", deck_id: "1", state: "suspended" });
+  await page.getByLabel("State", { exact: true }).selectOption("buried"); await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).first().locator(".browse-cell-state")).toContainText("Buried");
+  await page.getByLabel("State", { exact: true }).selectOption("flagged"); await expect(rows(page)).toHaveCount(1);
+  await expect.poll(() => state.pages.at(-1)?.flagged).toBe(true); expect(state.pages.at(-1)).not.toHaveProperty("state");
+  await page.getByLabel("State", { exact: true }).selectOption(""); await expect(rows(page)).toHaveCount(3);
+  expect(state.pages.at(-1)).not.toHaveProperty("state"); expect(state.pages.at(-1)).not.toHaveProperty("flagged");
+});
+
+test("suspend and unsuspend bind the selected card revision, refresh results and retain a dirty draft", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.cardStates.set("201", "suspended");
+  await page.goto("/browse?deck_id=1&state=suspended"); await rows(page).first().click();
+  await expect(page.locator(".browse-info")).toContainText("StateSuspendedLapses3");
+  await page.getByLabel("Example", { exact: true }).fill("unsaved note draft");
+  await page.getByRole("button", { name: "Unsuspend card", exact: true }).click();
+  await expect(rows(page)).toHaveCount(0); await expect(page.getByRole("button", { name: "Suspend card", exact: true })).toBeEnabled();
+  await expect(page.getByLabel("Example", { exact: true })).toHaveValue("unsaved note draft");
+  expect(state.writes[0]).toEqual({ path: "/api/me/browse/suspend", body: { card_id: "201", revision: "card-r1", suspended: false } });
+  await page.getByRole("button", { name: "Suspend card", exact: true }).click();
+  await expect(rows(page)).toHaveCount(1); await expect(page.getByRole("button", { name: "Unsuspend card", exact: true })).toBeEnabled();
+  expect(state.writes[1]!.body).toEqual({ card_id: "201", revision: "card-r2", suspended: true });
+  await expect(page.getByLabel("Example", { exact: true })).toHaveValue("unsaved note draft");
+  expect(state.notes[0]!.fields.Example).toBe(samples[0]![1]);
+});
+
+test("a changed card refuses suspension without losing the proposed note edit", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await page.goto("/browse"); await rows(page).first().click();
+  await page.getByLabel("Example", { exact: true }).fill("keep this draft"); state.cardRevisions.set("201", "changed-by-device");
+  await page.getByRole("button", { name: "Suspend card", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("card or note changed");
+  await expect(page.getByLabel("Example", { exact: true })).toHaveValue("keep this draft");
+  await expect(page.getByRole("button", { name: "Suspend card", exact: true })).toBeDisabled(); expect(state.cardStates.has("201")).toBe(false);
+});
+
+test("a suspension acknowledgement stays visible if refresh fails and never submits twice", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await page.goto("/browse"); await rows(page).first().click();
+  state.detailError = true; state.pageError = true;
+  await page.getByRole("button", { name: "Suspend card", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Card suspended. Could not refresh");
+  await expect(page.getByRole("button", { name: "Unsuspend card", exact: true })).toBeDisabled(); expect(state.writes).toHaveLength(1);
 });
