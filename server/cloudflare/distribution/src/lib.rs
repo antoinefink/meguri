@@ -111,6 +111,9 @@ fn asset_name(path: &str) -> bool {
     let Some(name) = path.strip_prefix("/assets/") else { return false; };
     if !safe_name(name) || name.contains('@') || name.contains('/') || name.starts_with('.') { return false; }
     let Some((stem, ext)) = name.rsplit_once('.') else { return false; };
+    if ext == "json" {
+        return stem.strip_prefix("card-math-").is_some_and(hex_digest);
+    }
     matches!(ext, "js" | "css" | "png" | "woff2") && stem.match_indices('-').any(|(at, _)| {
         at > 0 && stem.len() - at - 1 >= 8
             && stem[at + 1..].bytes().all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))

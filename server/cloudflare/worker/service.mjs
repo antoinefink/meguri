@@ -28,6 +28,7 @@ function secured(response, head = false) {
 function asset(path) {
   if (!path.startsWith('/assets/')) return false;
   const name = path.slice(8);
+  if (/^card-math-[a-f0-9]{64}\.json$/.test(name)) return true;
   if (!/^[A-Za-z0-9_.-]+\.(js|css|png|woff2)$/.test(name) || name.includes('..')) return false;
   const stem = name.slice(0,name.lastIndexOf('.'));
   return [...stem.matchAll(/-/g)].some(m => /^[A-Za-z0-9_-]{8,}$/.test(stem.slice(m.index+1)));

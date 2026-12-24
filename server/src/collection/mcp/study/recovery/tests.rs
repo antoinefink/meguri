@@ -253,7 +253,7 @@ fn initialize_backfills_legacy_receipts_once_and_open_keeps_existing_files_untou
             .unwrap()
     );
     drop(journal);
-    let journal = Journal::initialize(&path).unwrap();
+    let mut journal = Journal::initialize(&path).unwrap();
     assert_eq!(totals(&journal.0), (3, 3 * 512 + 3 + 7));
     assert_totals(&journal.0);
     // A repeated initialization must not backfill again. Only the bootstrap
@@ -306,7 +306,7 @@ fn initialization_repairs_empty_files_and_rolls_back_an_interrupted_upgrade() {
     prepare(&journal, "a", "first", NOW);
 
     let path = t.path().join("legacy.sqlite");
-    let journal = legacy(&path);
+    let mut journal = legacy(&path);
     journal
         .0
         .authorizer(Some(|ctx: rusqlite::hooks::AuthContext<'_>| match ctx.action {
@@ -331,7 +331,7 @@ fn initialization_repairs_empty_files_and_rolls_back_an_interrupted_upgrade() {
 fn prepare_uses_point_totals_and_exact_request_bytes_at_the_account_limit() {
     let t = tempfile::tempdir().unwrap();
     let path = t.path().join("study.sqlite");
-    let journal = Journal::open(&path).unwrap();
+    let mut journal = Journal::open(&path).unwrap();
     // Enough retained rows that a quota aggregate exceeds the VM instruction
     // budget below. This is a work bound, independent of machine load.
     journal.0.execute_batch(

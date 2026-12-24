@@ -97,10 +97,19 @@ test('the unmodified SPA API client and built assets use the Worker contract',as
   assert.equal(frame.headers.get('content-security-policy'),"sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; media-src blob: data:; font-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'");
   const frameBytes=Buffer.from(await frame.arrayBuffer());
   assert.deepEqual(frameBytes,await readFile(join(assets,'card-frame.html')));
+  assert.ok(frameBytes.length < 256 * 1024);
+  const mathManifest=JSON.parse(frameBytes.toString('utf8').match(/const componentManifest = ([^\n]+);/)[1]);
+  const math=await s.fetch(mathManifest.path);
+  assert.equal(math.status,200);
+  assert.equal(math.headers.get('content-type'),'application/json; charset=utf-8');
+  assert.equal(math.headers.get('cache-control'),'no-store');
+  assert.equal(math.headers.get('x-content-type-options'),'nosniff');
+  assert.equal(math.headers.get('x-frame-options'),'DENY');
+  assert.deepEqual(Buffer.from(await math.arrayBuffer()),await readFile(join(assets,`.${mathManifest.path}`)));
   assert.match(frameBytes.toString('utf8'),/Card libraries: jQuery 3\.7\.1, MathJax 4\.1\.3/);
   assert.doesNotMatch(frameBytes.toString('utf8'),/MEGURI_OFFLINE_/);
   assert.equal((await s.fetch('/study/card-frame',{method:'HEAD'})).headers.get('x-frame-options'),null);
-  for(const path of ['/study/card-frame/','/study/card-frame?x=1','/card-frame.html','/index.html','/accounts/','/unknown','/assets/main.js','/assets/missing-Ab123456.js','/login?x=1']) {
+  for(const path of ['/study/card-frame/','/study/card-frame?x=1','/card-frame.html','/index.html','/accounts/','/unknown','/assets/main.js','/assets/card-math-Ab123456.json','/assets/other-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.json','/assets/missing-Ab123456.js','/login?x=1']) {
     assert.notEqual((await s.fetch(path)).status,200,path);
   }
   const paths=[...html.matchAll(/(?:src|href)="(\/assets\/[^"?#]+)"/g)].map(m=>m[1]);

@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { Script } from "node:vm";
+import { createHash } from "node:crypto";
 
 const web = fileURLToPath(new URL("../../", import.meta.url));
 const root = process.env.MEGURI_CARD_ASSET_ROOT ?? resolve(web, "../..");
@@ -13,7 +14,7 @@ const helpers: typeof import("../scripts/card-libraries.mjs") = await import(new
 const pins: { inputs: { path: string; bytes: number; sha256: string }[] } = JSON.parse(await readFile(join(web, "scripts/card-runtime-inputs.json"), "utf8"));
 const runtimePath = "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/";
 
-test("the fixed document embeds only verified components and complete notices, with safe script-data encoding", async () => {
+test("the bounded fixed document and inert math asset contain only verified inputs and complete notices", async () => {
   const template = await readFile(join(web, "card-frame.html"), "utf8");
   const document = helpers.cardDocument(template, root);
   assert.equal(helpers.cardDocument(template, root), document);
@@ -26,12 +27,27 @@ test("the fixed document embeds only verified components and complete notices, w
   for (const [path, bytes] of inputs) {
     if (path.endsWith(".txt") || path.endsWith("/LICENSE")) assert.ok(document.includes(bytes), path);
   }
-  const encoded = document.match(/const componentSources = new Map\(([^\n]+)\);/)![1]!;
+  assert.ok(Buffer.byteLength(document) < 256 * 1024, "plain cards must not transfer the MathJax inventory");
+  const asset = helpers.cardMathAsset(root);
+  assert.deepEqual(helpers.cardMathAsset(root), asset);
+  const encoded = document.match(/const componentManifest = ([^\n]+);/)![1]!;
   assert.ok(!encoded.includes("<"));
-  const components: [string, string][] = JSON.parse(encoded);
+  assert.deepEqual(JSON.parse(encoded), asset.manifest);
+  assert.equal(asset.manifest.sha256, createHash("sha256").update(asset.source).digest("hex"));
+  assert.equal(asset.manifest.bytes, Buffer.byteLength(asset.source));
+  assert.match(asset.fileName, /^assets\/card-math-[a-f0-9]{64}\.json$/);
+  const data = JSON.parse(asset.source) as { notices: string; components: Record<string, string> };
+  const components = Object.entries(data.components);
   const expected = [...inputs].filter(([path]) => path.startsWith(runtimePath + "vendor/mathjax/") && path.endsWith(".js"))
     .map(([path, bytes]) => [path.slice((runtimePath + "vendor/mathjax/").length), bytes]);
   assert.deepEqual(components, expected); // Every upstream component decodes byte-for-byte.
+  for (const [name, source] of components) {
+    assert.equal(asset.manifest.components[name], Buffer.byteLength(source));
+    assert.ok(!document.includes(JSON.stringify(source)), name);
+  }
+  for (const [path, bytes] of inputs) {
+    if (path.endsWith(".txt") || path.endsWith("/LICENSE")) assert.ok(data.notices.includes(bytes), path);
+  }
   assert.ok(components.some(([name]) => name === "tex-svg.js"));
   assert.ok(components.some(([name]) => name === "a11y/assistive-mml.js"));
   assert.ok(components.some(([name]) => name === "input/tex/extensions/mhchem.js"));

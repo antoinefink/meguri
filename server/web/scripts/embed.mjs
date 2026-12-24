@@ -4,7 +4,7 @@ import { copyFile, lstat, mkdir, readFile, readdir, writeFile } from "node:fs/pr
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { copySource } from "./copy-source.mjs";
-import { cardDocument } from "./card-libraries.mjs";
+import { cardDocument, cardMathAsset } from "./card-libraries.mjs";
 const [inputArg, outputArg] = process.argv.slice(2);
 if (!inputArg || !outputArg) throw new Error("Usage: embed.mjs <vite-dist> <output-directory>");
 const input = resolve(inputArg), output = resolve(outputArg);
@@ -16,13 +16,16 @@ const embedded = resolve(output, "embedded");
 await mkdir(embedded, { recursive: true });
 const names = ["index.html", ...(await readdir(resolve(input, "assets"))).sort().map(name => `assets/${name}`)];
 const inventory = [], rows = [];
+const mathAsset = cardMathAsset();
+if (!names.includes(mathAsset.fileName)) throw new Error("Missing verified math asset");
 let scripts = 0;
 for (const name of names) {
-  if (name !== "index.html" && !/^assets\/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.(js|css|png|woff2)$/.test(name)) throw new Error("Unexpected build artifact; no maps or remote assets allowed");
+  if (name !== "index.html" && name !== mathAsset.fileName && !/^assets\/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.(js|css|png|woff2)$/.test(name)) throw new Error("Unexpected build artifact; no maps or remote assets allowed");
   const source = resolve(input, name), stat = await lstat(source);
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("Expected a regular build file");
   const bytes = await readFile(source);
   if (!bytes.length) throw new Error("Empty asset");
+  if (name === mathAsset.fileName && !bytes.equals(Buffer.from(mathAsset.source))) throw new Error("Math asset differs from its verified offline inputs");
   if (name === "index.html" && (/https?:\/\//i.test(bytes.toString()) || /<script(?![^>]*\bsrc=)/i.test(bytes.toString()))) throw new Error("Unexpected inline or remote entry");
   if (name.endsWith(".js")) {
     scripts++;
@@ -30,7 +33,7 @@ for (const name of names) {
   }
   const targetName = name.replaceAll("/", "_");
   await copyFile(source, resolve(embedded, targetName));
-  const mime = name.endsWith(".html") ? "text/html; charset=utf-8" : name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".png") ? "image/png" : name.endsWith(".woff2") ? "font/woff2" : "text/javascript; charset=utf-8";
+  const mime = name.endsWith(".html") ? "text/html; charset=utf-8" : name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".png") ? "image/png" : name.endsWith(".woff2") ? "font/woff2" : name === mathAsset.fileName ? "application/json; charset=utf-8" : "text/javascript; charset=utf-8";
   const row = `Asset { path: ${JSON.stringify("/" + name)}, content_type: ${JSON.stringify(mime)}, bytes: include_bytes!(concat!(env!("OUT_DIR"), "/embedded/${targetName}")) }`;
   if (name === "index.html") rows.unshift(`static INDEX: Asset = ${row};`); else rows.push(row);
   inventory.push({ path: "/" + name, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length });

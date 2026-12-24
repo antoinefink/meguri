@@ -4,6 +4,7 @@ import type { FromFrame, StudyCard, ToFrame } from "./study-types";
 import { FrameMessageBudget, frameMediaTypes, frameMessage } from "./study-frame-protocol";
 import { sideHTML, textOnly } from "./study-frame-content";
 import { sideMedia } from "./study-frame-media";
+import { studyMathComponents } from "./study-frame-math";
 import "./study-frame.css";
 
 export interface StudyFrameProps {
@@ -48,8 +49,7 @@ export function StudyFrame(props: StudyFrameProps) {
     function fail() {
       if (!current()) return;
       discard(); failures++;
-      latest.current.onFailure();
-      if (fallback) { setUnreadable(true); return; }
+      if (fallback) { setUnreadable(true); latest.current.onFailure(); return; }
       if (failures >= 2) { fallback = true; cache.clear(); setPlain(true); }
       navigate();
     }
@@ -99,8 +99,20 @@ export function StudyFrame(props: StudyFrameProps) {
       const channel = new MessageChannel(), budget = new FrameMessageBudget();
       port?.close(); port = channel.port1;
       const ownPort = port;
+      let mathDeadline = false;
+      const componentMessage = studyMathComponents().channel(ownPort, () => key, () => current() && port === ownPort && ready, () => {
+        // Only the first demand can wait for a cold, verified public asset.
+        // Restore the render watchdog as soon as its first source is delivered.
+        if (mathDeadline || !rendering) return;
+        mathDeadline = true; clearTimer(); timer = setTimeout(fail, 30_000);
+        const version = revision;
+        return () => {
+          if (current() && port === ownPort && revision === version && rendering) { clearTimer(); timer = setTimeout(fail, 250); }
+        };
+      }, fail);
       port.onmessage = event => {
         if (!current() || port !== ownPort) return;
+        if (componentMessage(event.data)) return;
         if (!budget.accept(performance.now())) { fail(); return; }
         const p = latest.current;
         const message = frameMessage(event.data, key, side, p.card, navigator.userActivation?.isActive === true);

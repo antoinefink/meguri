@@ -333,11 +333,12 @@ export function Browse({ accountId, sessionLoss, refreshIdentity, guardNavigatio
         </div>
         <div className="browse-filter"><label htmlFor="browse-field">Field</label><select id="browse-field" value={field} onChange={event => { setField(event.target.value); if (!busy) changeScope(scopeWith({ field: event.target.value || null })); }} disabled={disabled || !catalog}>
           <option value="">All fields</option>{[...new Set(catalog?.note_types.flatMap(nt => nt.field_names) ?? [])].map(name => <option key={name}>{name}</option>)}</select></div>
-        <div className="browse-filter"><label htmlFor="browse-deck">Deck</label><select id="browse-deck" value={deck} onChange={event => { setDeck(event.target.value); if (!busy) changeScope(scopeWith({ deck_id: event.target.value || null, study_deck_id: undefined })); }} disabled={disabled || !catalog}>
+        <div className="browse-filter"><label htmlFor="browse-deck">Deck</label><select id="browse-deck" value={deck} onChange={event => { setDeck(event.target.value); if (!busy) { const next = scopeWith({ deck_id: event.target.value || null }); delete next.study_deck_id; changeScope(next); } }} disabled={disabled || !catalog}>
           <option value="">All decks</option>{catalog?.decks.map(d => <option disabled={!!d.unavailable} value={d.deck_id} key={d.deck_id}>{d.name}</option>)}</select></div>
         <div className="browse-filter"><label htmlFor="browse-state">State</label><select id="browse-state" value={stateFilter} disabled={disabled} onChange={event => {
           const value = event.target.value as typeof stateFilter; setStateFilter(value);
-          changeScope({ ...scopeWith({ state: undefined, flagged: undefined }), ...stateScope(value) });
+          const next = scopeWith({}); delete next.state; delete next.flagged;
+          changeScope({ ...next, ...stateScope(value) });
         }}><option value="">Any state</option>{Object.entries(stateLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}<option value="flagged">Flagged</option></select></div>
       </form>
       {scope.study_deck_id && <p className="muted">Cards currently in {studyDeck?.name ?? "the selected study deck"} and its subdecks. Choose a deck above to filter by its home deck instead.</p>}

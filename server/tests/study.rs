@@ -377,7 +377,7 @@ async fn committed_receipts_survive_a_vanished_deck_and_retire_only_the_live_slo
         let h=Harness::new().await;let account=h.setup().await;let id=account["id"].as_str().unwrap();let cookie=h.login("root.admin",PASSWORD).await;seed(&h,id);
         let started=start(&h,&cookie,id).await;
         let (name,body)=if practice {
-            ("custom",json!({"action_id":"generated-vanished-practice","deck_id":"1","custom":{"kind":"practice"},"minutes_west":-60}))
+            ("custom",json!({"generation":generation(&h,&cookie,id).await,"action_id":"generated-vanished-practice","deck_id":"1","custom":{"kind":"practice"},"minutes_west":-60}))
         } else {
             ("answer",answer(&started,"generated-vanished-deck-answer"))
         };

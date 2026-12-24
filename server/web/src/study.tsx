@@ -17,6 +17,7 @@ const flatten = (decks: DeckNode[]): DeckNode[] => decks.flatMap(deck => [deck, 
 export function Study(props: StudyProps) {
   const { me, path, visit, go } = props;
   const [overview, setOverview] = useState<Overview | null>(null), [session, setSession] = useState<Started | null>(null);
+  const [reviewKey, setReviewKey] = useState(0);
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState(""), [error, setError] = useState(""), [dialog, setDialog] = useState<"busy" | "unsupported" | "prepare" | "signedout" | null>(null);
   const [customDeck, setCustomDeck] = useState<string | null>(null), [customKind, setCustomKind] = useState<CustomStudy["kind"]>("more_new"), [number, setNumber] = useState("10"), [customMessage, setCustomMessage] = useState("");
   const [customRequest, setCustomRequest] = useState<CustomRequest | null>(null), [abandonCustom, setAbandonCustom] = useState(false);
@@ -32,12 +33,15 @@ export function Study(props: StudyProps) {
     const metadata: ResumeMetadata = { session_id: started.session_id, generation: started.generation, recovery: started.recovery ?? null };
     try { sessionStorage.setItem(resumeKey, JSON.stringify(metadata)); } catch { /* Server discovery still permits recovery without browser storage. */ }
   }
+  function beginSession(started: Started) {
+    setReviewKey(value => value + 1); remember(started);
+  }
   function forgetSession() { setSession(null); try { sessionStorage.removeItem(resumeKey); } catch { /* Browser storage is optional. */ } }
   async function recover(metadata: ResumeMetadata | null, signal?: AbortSignal) {
     const body: ResumeRequest = { session_id: metadata?.session_id ?? null, generation: metadata?.generation ?? null, recovery: metadata?.recovery ?? null, minutes_west: minutesWest() };
     const result = await studyApi("resume", body, me.id, signal);
     if (!alive.current || signal?.aborted) return;
-    if (result.result === "resumed") { remember(result.started); go("/study/session", undefined, true); }
+    if (result.result === "resumed") { beginSession(result.started); go("/study/session", undefined, true); }
     else { forgetSession(); go("/study", result.result === "displaced" ? "Another tab took over this study session." : "This study session is no longer available. Choose what to study.", true); }
   }
   function fail(caught: unknown, operation: () => Promise<void> = load) {
@@ -97,7 +101,7 @@ export function Study(props: StudyProps) {
       await studyApi("prepare", { generation }, me.id);
       if (!alive.current) return;
       const started = await studyApi("start", request, me.id);
-      if (alive.current) { setDialog(null); remember(started); go("/study/session"); }
+      if (alive.current) { setDialog(null); beginSession(started); go("/study/session"); }
     });
   }
   function deckAction(deck: DeckNode, kind: DeckActionRequest["action"]["kind"]) {
@@ -124,7 +128,7 @@ export function Study(props: StudyProps) {
       if (result.result === "started") {
         setCustomDeck(null);
         const committed: Started | ReceiptStarted = result.started;
-        if (committed.head) { remember({ ...committed, head: committed.head }); go("/study/session"); }
+        if (committed.head) { beginSession({ ...committed, head: committed.head }); go("/study/session"); }
         else {
           setNotice("Custom study was saved.");
           // Retry recovery alone after this acknowledged receipt, never custom.
@@ -162,7 +166,8 @@ export function Study(props: StudyProps) {
       if (customRequest.custom.kind !== "practice") setNumber(String(customRequest.custom.kind === "more_new" ? customRequest.custom.count : customRequest.custom.days));
     }
   };
-  if (path === "/study/session" && session) return <StudyReview key={session.session_id} {...props} started={session} onSession={remember} onDone={() => { forgetSession(); go("/study"); }} onLost={message => { forgetSession(); go("/study", message, true); }} />;
+  // Recovery may rotate the server ID while the current review stays alive.
+  if (path === "/study/session" && session) return <StudyReview key={reviewKey} {...props} started={session} onSession={remember} onDone={() => { forgetSession(); go("/study"); }} onLost={message => { forgetSession(); go("/study", message, true); }} />;
   if (path === "/study/settings") return <StudySettings key={visit} account={me.id} go={go} fail={caught => {
     const problem = asError(caught);
     if (problem.status === 401 || problem.code === "stale_authority") { props.onIdentity(null); go("/login", "Sign in to continue.", true); }

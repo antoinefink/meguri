@@ -394,7 +394,8 @@ code#typeans { font-variant-ligatures: none; white-space: pre-wrap; }
         event.data?.m !== 'connect' || event.ports.length !== 1) return;
     bound = true; port = event.ports[0]; send = port.postMessage.bind(port);
     port.onmessage = event => {
-      if (isShow(event.data)) show(event.data);
+      if (event.data?.m === 'math_component') bundledMath.receive(event.data);
+      else if (isShow(event.data)) show(event.data);
       else if (event.data?.m === 'audio_state') {
         for (const control of document.querySelectorAll('[data-audio-index]')) control.setAttribute('aria-pressed', String(Number(control.dataset.audioIndex) === event.data.playing));
       }

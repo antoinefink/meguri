@@ -3,18 +3,28 @@
 // This harness is test-only; the shell protocol's admission has focused unit tests.
 import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import type { MathManifest, createMathComponents } from "../../src/study-frame-math";
 import type { Started, StudyCard } from "../../src/study-types";
 import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 
 declare global {
   interface Window {
+    __studyFrameMath: ReturnType<typeof createMathComponents>;
+    __studyFrameMathPath: string;
     __studyFrameTest: { port: MessagePort | null; events: { data: Record<string, unknown>; active: boolean }[]; ready: number; loads: number; key: string };
     __studyFrameNavigation: { shown: { key: string; side: string }[]; violations: { directive: string; uri: string }[] };
   }
 }
 async function open(page: Page) {
   await page.goto("/login");
+  // Use the production parent transport, with the exact generated identifier
+  // from the production document. No pinned runtime mount or test endpoint.
+  const response = await page.request.get("/study/card-frame");
+  expect(response.status()).toBe(200);
+  const manifest: MathManifest = JSON.parse((await response.text()).match(/const componentManifest = ([^\n]+);/)![1]!);
+  const transport = stripTypeScriptTypes(await readFile(new URL("../../src/study-frame-math.ts", import.meta.url), "utf8")).replace(/^export /gm, "");
+  await page.evaluate(transport + "\nwindow.__studyFrameMath = createMathComponents(" + JSON.stringify(manifest) + ");\nwindow.__studyFrameMathPath = " + JSON.stringify(manifest.path) + ";");
   await page.evaluate(() => {
     localStorage.setItem("frame-isolation-sentinel", "synthetic-parent-value");
     document.cookie = "synthetic-frame-cookie=parent-only; Secure; SameSite=Strict; Path=/";
@@ -26,7 +36,11 @@ async function open(page: Page) {
     frame.addEventListener("load", () => {
       state.loads++; state.port?.close();
       const channel = new MessageChannel(); state.port = channel.port1;
+      const ownPort = channel.port1;
+      const componentMessage = window.__studyFrameMath.channel(ownPort, () => state.key, () => state.port === ownPort && frame.isConnected,
+        () => {}, () => { state.events.push({ data: { m: "script_error", key: state.key }, active: false }); });
       channel.port1.onmessage = event => {
+        if (componentMessage(event.data)) return;
         state.events.push({ data: event.data as Record<string, unknown>, active: navigator.userActivation.isActive });
         if (event.data?.m === "ready") state.ready++;
       };
@@ -214,7 +228,7 @@ test("jQuery and the lazy MathJax API exist before the first template, without l
 test("real AMS, chemistry, dynamic SVG glyphs and assistive MathML render offline and clear across reveal", async ({ page }) => {
   await open(page);
   const requests: string[] = [];
-  page.on("request", request => requests.push(request.url()));
+  page.on("request", request => { expect(request.frame()).toBe(page.mainFrame()); requests.push(request.url()); });
   await show(page, String.raw`<div id="math">\(x^2 + \alpha\)</div>
     <div id="ams">\[\begin{align}a&amp;=b\\c&amp;=d\end{align}\]</div>
     <div id="cases">\[f(x)=\begin{cases}x&amp;x&gt;0\\0&amp;x\le0\end{cases}\]</div>
@@ -234,14 +248,14 @@ test("real AMS, chemistry, dynamic SVG glyphs and assistive MathML render offlin
     const engine = (window as unknown as { MathJax: { startup: { document: { math: Iterable<unknown> } } } }).MathJax;
     return [...engine.startup.document.math].length;
   })).toBe(1);
-  expect(requests).toEqual([]);
+  expect(requests).toEqual([new URL(await page.evaluate(() => window.__studyFrameMathPath), page.url()).href]);
   expect(await page.evaluate(() => window.__studyFrameTest.events.filter(event => ["script_error", "blocked_remote"].includes(String(event.data.m))))).toEqual([]);
 });
 
 test("unsupported TeX retains its source and cannot load a remote or unbundled extension", async ({ page }) => {
   await open(page);
   const requests: string[] = [];
-  page.on("request", request => requests.push(request.url()));
+  page.on("request", request => { expect(request.frame()).toBe(page.mainFrame()); requests.push(request.url()); });
   await show(page, String.raw`<div id="good">\(a+b\)</div>
     <div id="bad">\(\require{color}\color{red}{x}\)</div>
     <div id="remote">\(\require{https://outside.invalid/extension}\)</div>`);
@@ -252,12 +266,42 @@ test("unsupported TeX retains its source and cannot load a remote or unbundled e
   }
   await show(page, "<p>Answer remains usable</p>", "answer");
   await expect(card(page).getByText("Answer remains usable")).toBeVisible();
+  expect(requests).toEqual([new URL(await page.evaluate(() => window.__studyFrameMathPath), page.url()).href]);
+});
+
+test("successive fresh math documents reuse one inert parent download and send only demanded components", async ({ page }) => {
+  await open(page);
+  const requests: string[] = [];
+  page.on("request", request => {
+    if (request.url().endsWith("/study/card-frame")) return;
+    expect(request.frame()).toBe(page.mainFrame()); requests.push(request.url());
+  });
+  await show(page, "<p>Plain question</p>");
   expect(requests).toEqual([]);
+  // Unsolicited component sources cannot execute, even for an inventory key.
+  await page.evaluate(() => {
+    const state = window.__studyFrameTest;
+    state.port!.postMessage({ m: "math_component", key: state.key, component: "tex-svg.js", source: "window.syntheticInjected = true" });
+    state.port!.postMessage({ m: "math_component", key: state.key, component: "https://outside.invalid/evil.js", source: "window.syntheticInjected = true" });
+  });
+  await show(page, String.raw`<div id="first-math">\(x^2\)</div>`);
+  await expectMathExpression(page, "first-math");
+  expect(await card(page).locator("#qa").evaluate(() => typeof (window as unknown as { syntheticInjected?: unknown }).syntheticInjected)).toBe("undefined");
+  const expected = [new URL(await page.evaluate(() => window.__studyFrameMathPath), page.url()).href];
+  expect(requests).toEqual(expected);
+  await page.evaluate(() => { (document.getElementById("synthetic-frame") as HTMLIFrameElement).src = "/study/card-frame"; });
+  await expect.poll(() => page.evaluate(() => window.__studyFrameTest.ready)).toBe(2);
+  await show(page, String.raw`<div id="next-math">\(\ce{NaCl} + \mathfrak{ABC}\)</div>`);
+  await expectMathExpression(page, "next-math");
+  expect(requests).toEqual(expected);
+  expect(await page.evaluate(() => typeof (window as unknown as { MathJax?: unknown }).MathJax)).toBe("undefined");
+  expect(await page.evaluate(() => window.__studyFrameTest.events.filter(event => ["script_error", "blocked_remote"].includes(String(event.data.m))))).toEqual([]);
 });
 
 test("only the exact fixed document has the sandbox policy; all study pages keep DENY", async ({ request }) => {
   const response = await request.get("/study/card-frame");
   expect(response.status()).toBe(200);
+  expect((await response.body()).length).toBeLessThan(256 * 1024);
   expect(response.headers()["x-frame-options"]).toBeUndefined();
   expect(response.headers()["cache-control"]).toBe("no-store");
   expect(response.headers()["referrer-policy"]).toBe("no-referrer");
@@ -323,6 +367,11 @@ test("explicit frame navigation is CSP-blocked without traffic and the product r
       constructor() {
         super();
         this.port1.addEventListener("message", event => {
+          // Keep replacement documents broken to exercise terminal fallback
+          // after the normal reload and the text-only frame have both failed.
+          if (event.data?.m === "ready" && state.shown.length) {
+            event.stopImmediatePropagation(); this.port1.dispatchEvent(new MessageEvent("messageerror")); return;
+          }
           if (event.data?.m === "shown") state.shown.push({ key: event.data.key, side: event.data.side });
         });
       }

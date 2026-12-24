@@ -21,6 +21,7 @@ declare global {
     __releaseAnswerShown?: () => void;
     __studyAudio: { played: string[]; players: { paused: boolean; end: () => void }[] };
     __studyShows: Extract<ToFrame, { m: "show" }>[];
+    __studyFrameConnections: number;
   }
 }
 async function holdAnswerShown(page: Page) {
@@ -75,7 +76,7 @@ async function fixture(page: Page, origin: string) {
   const state = {
     account: "synthetic-study-a", enabled: true, signedIn: true, session: "session-one", generation: "generation-one", head: head([card("1"), card("2"), card("3")]),
     studied: { cards: 0, answers: 0, milliseconds: 0 }, settings: { ...settings }, requests: [] as { name: string; body: Record<string, unknown> }[], answers: [] as AnswerRequest[],
-    answerGate: null as Promise<void> | null, prepareGate: null as Promise<void> | null, answerError: false, responseLost: false, changed: false, notCurrent: false, leech: false, limit: false, empty: false, nothing: false,
+    answerGate: null as Promise<void> | null, prepareGate: null as Promise<void> | null, answerError: false, responseLost: false, answerSession: "", dayChanged: false, changed: false, notCurrent: false, leech: false, limit: false, empty: false, nothing: false,
     overviewError: "", startError: "", prepareError: "", refreshError: "", resumeError: "", resumeResult: "resumed" as "resumed" | "expired" | "displaced", customReceiptOnly: false, recovery: { scope: { all: true } } as Recovery,
     settingsError: "", repeat: false, editConflict: false, actionError: false, deckActionError: false, customNone: false, customResponseLost: false, customIncreases: 0, revision: "revision-one", title: "Synthetic front", fields: { Front: "Synthetic front", Back: "Synthetic back" },
     history: [] as Head[], receipts: new Map<string, object>(), customReceipts: new Map<string, object>(), actionReceipts: new Map<string, Head>(), syncedWrites: [] as object[], deckActions: [] as object[],
@@ -140,17 +141,18 @@ async function fixture(page: Page, origin: string) {
       await state.answerGate;
       if (!state.signedIn) return error("authentication_failed", 401);
       if (state.answerError) return route.abort("failed");
+      if (state.answerSession) state.session = state.answerSession;
       const saved = state.receipts.get(answer.answer_id); if (saved) return reply(saved);
       expect(answer.render_key).toBe(`render-${answer.card_id}`); expect(answer.state_token).toBe(`state-${answer.card_id}`); expect(answer.minutes_west).toEqual(expect.any(Number));
       const before = structuredClone(state.head); state.history.push(before);
-      if (state.changed) { state.head.cards[0] = { ...state.head.cards[0]!, state_token: "changed-token", labels: { again: "2m", hard: "7d", good: "20d", easy: "30d" } }; return reply({ result: "changed", head: state.head }); }
+      if (state.changed) { state.head.cards[0] = { ...state.head.cards[0]!, state_token: "changed-token", labels: { again: "2m", hard: "7d", good: "20d", easy: "30d" } }; return reply({ result: "changed", head: state.head, session_id: state.answerSession || undefined }); }
       const remaining = state.head.cards.filter(item => item.card_id !== answer.card_id);
       if (state.repeat) remaining.unshift({ ...before.cards[0]!, state_token: "repeat-state" });
       state.head = head(remaining);
       if (state.notCurrent) return reply({ result: "not_current", head: state.head });
       state.studied = { cards: state.studied.cards + 1, answers: state.studied.answers + 1, milliseconds: state.studied.milliseconds + answer.taken_milliseconds };
       state.head.undo = { step_id: `undo-${state.studied.answers}`, name: `answer (${answer.rating === "good" ? "Good" : answer.rating})` };
-      const result = { result: "accepted", head: structuredClone(state.head), day_changed: false, time_limit_reached: state.limit, leech: state.leech ? { card_id: answer.card_id, question: `Question ${answer.card_id}`, lapses: 8, suspended: true } : null };
+      const result = { result: "accepted", head: structuredClone(state.head), session_id: state.answerSession || undefined, day_changed: state.dayChanged, time_limit_reached: state.limit, leech: state.leech ? { card_id: answer.card_id, question: `Question ${answer.card_id}`, lapses: 8, suspended: true } : null };
       state.receipts.set(answer.answer_id, result);
       if (state.responseLost) { state.responseLost = false; return route.abort("failed"); }
       return reply(result);
@@ -200,6 +202,46 @@ async function practice(page: Page) {
   await page.getByLabel("Practice all cards", { exact: false }).check(); await page.getByRole("dialog").getByRole("button", { name: "Study", exact: true }).click();
   await expect(question(page)).toBeVisible();
 }
+
+test("the first frame load can fail its handshake and recover in the same reviewer", async ({ page, baseURL }) => {
+  await fixture(page, baseURL!);
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    window.__studyFrameConnections = 0;
+    const Channel = window.MessageChannel;
+    window.MessageChannel = class extends Channel {
+      constructor() {
+        super(); const port = this.port1;
+        port.addEventListener("message", event => {
+          if (event.data?.m !== "ready") return;
+          if (++window.__studyFrameConnections === 1) {
+            document.querySelector("iframe")!.dataset.recovery = "first-load";
+            event.stopImmediatePropagation(); port.dispatchEvent(new MessageEvent("messageerror"));
+          }
+        });
+      }
+    };
+  });
+  await start(page);
+  expect(await page.evaluate(() => window.__studyFrameConnections)).toBe(2);
+  await expect(page.locator("iframe")).toHaveAttribute("data-recovery", "first-load");
+  await expect(page.getByText("This card could not be displayed. Its text is shown below.", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled(); await reveal(page);
+  await expect(page.frameLocator("iframe").getByText("Answer 1", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeEnabled();
+});
+
+test("an oversized card keeps the immediate trusted text fallback usable", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!);
+  state.head.cards[0]!.css = "/*" + "x".repeat(1024 * 1024) + "*/";
+  await page.goto("/study"); await page.getByRole("button", { name: "Study", exact: true }).click();
+  await expect(page.getByText("This card could not be displayed. Its text is shown below.", { exact: true })).toBeVisible();
+  await expect(page.locator("iframe")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Question", exact: true })).toContainText("Question 1");
+  await reveal(page);
+  await expect(page.getByRole("region", { name: "Answer", exact: true })).toContainText("Answer 1");
+  await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeEnabled();
+});
 
 for (const code of ["collection_busy", "service_unavailable"]) test(`initial overview retry repeats only the failed read (${code})`, async ({ page, baseURL }) => {
   const state = await fixture(page, baseURL!); state.overviewError = code;
@@ -506,6 +548,68 @@ test("review edit binds the revision and session, keeps a conflict draft and pre
   const state = await fixture(page, baseURL!); await start(page); await reveal(page); await page.getByRole("button", { name: "Edit note", exact: true }).click(); await page.getByRole("textbox", { name: "Front", exact: true }).fill("New synthetic front"); state.editConflict = true;
   await page.getByRole("button", { name: "Save changes", exact: true }).click(); await expect(page.getByRole("alert").filter({ hasText: "Your draft is still here" })).toBeVisible(); await expect(page.getByRole("textbox", { name: "Front", exact: true })).toHaveValue("New synthetic front"); await expect(page.getByRole("button", { name: "Save changes", exact: true })).toBeDisabled();
 });
+test("leech Browse navigation waits for a dirty draft and the entire save", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.leech = true;
+  await start(page); await reveal(page); await page.getByRole("button", { name: "Good, 15d", exact: true }).click();
+  await expect(question(page, "2")).toBeVisible(); await expect(page.getByRole("button", { name: "Edit note", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Edit note", exact: true }).click();
+  const front = page.getByRole("textbox", { name: "Front", exact: true }); await front.fill("Keep this synthetic draft");
+  await page.getByRole("button", { name: "Leech", exact: true }).click();
+  const browse = page.getByRole("button", { name: "Show in Browse", exact: true }); await expect(browse).toBeDisabled();
+  await browse.evaluate(button => (button as HTMLButtonElement).click());
+  await expect(page).toHaveURL(/\/study\/session$/); await expect(front).toHaveValue("Keep this synthetic draft");
+  const held = gate();
+  await page.route("**/api/me/study/refresh", async route => { await held.promise; await route.fallback(); });
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect.poll(() => state.revision).toBe("revision-two"); await expect(front).toBeDisabled();
+  await page.getByRole("button", { name: "Leech", exact: true }).click(); await expect(browse).toBeDisabled();
+  await browse.evaluate(button => (button as HTMLButtonElement).click()); await expect(page).toHaveURL(/\/study\/session$/);
+  held.release(); await expect(page.getByRole("complementary", { name: "Edit note" })).toHaveCount(0);
+  expect(state.fields.Front).toBe("Keep this synthetic draft"); await expect(browse).toBeEnabled(); await browse.click();
+  await expect(page).toHaveURL(/\/browse\?card_id=1$/);
+});
+
+for (const outcome of ["accepted", "changed"] as const) test(`same-account recovery retains the ${outcome} outcome when the session ID rotates`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await start(page); await reveal(page);
+  state.signedIn = false;
+  const submitted = page.waitForRequest("**/api/me/study/answer");
+  await page.getByRole("button", { name: "Good, 15d", exact: true }).click(); const original = (await submitted).postDataJSON();
+  const signIn = page.getByRole("dialog", { name: "Sign in to continue" }); await expect(signIn).toBeVisible();
+  state.answerSession = "session-after-signin"; state.changed = outcome === "changed";
+  state.leech = outcome === "accepted"; state.limit = outcome === "accepted"; state.dayChanged = outcome === "accepted";
+  await signIn.getByLabel("Username", { exact: true }).fill("synthetic.study"); await signIn.getByLabel("Password", { exact: true }).fill("Synthetic password only 2026"); await signIn.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(signIn).toHaveCount(0);
+  await expect.poll(() => page.evaluate(account => JSON.parse(sessionStorage.getItem(`meguri.study.resume.${account}`)!), state.account)).toEqual({ session_id: state.answerSession, generation: state.generation, recovery: state.recovery });
+  expect(state.answers).toEqual([original]);
+  if (outcome === "changed") {
+    await expect(page.getByText("This card changed on another device. Please answer again.", { exact: true })).toBeVisible();
+    await expect(page.frameLocator("iframe").getByText("Answer 1", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Good, 20d", exact: true })).toBeEnabled(); expect(state.studied.answers).toBe(0);
+  } else {
+    const limit = page.getByRole("dialog", { name: "20 minutes", exact: true }); await expect(limit).toBeVisible();
+    await expect(limit).toContainText("You studied 1 cards"); expect(state.studied.answers).toBe(1);
+    await limit.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(question(page, "2")).toBeVisible();
+    await expect(page.getByText("A new study day started. Earlier answers can no longer be undone.", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Leech", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Leech details" })).toContainText("Question 1"); await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: "Previous card info", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Previous card info", exact: true })).toBeVisible();
+    expect(state.requests.filter(item => item.name === "card-info").at(-1)!.body.card_id).toBe("1"); await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Decks", exact: true }).click();
+    const summary = page.getByRole("region", { name: "Session finished" }); await expect(summary.getByRole("heading", { name: "1", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Done", exact: true }).click(); await expect(page).toHaveURL(/\/study$/);
+    // Starting explicitly resets review state even if the server reuses its ID.
+    state.head = head([card("1"), card("2")]); state.studied = { cards: 0, answers: 0, milliseconds: 0 };
+    state.leech = false; state.limit = false; state.dayChanged = false;
+    await page.getByRole("button", { name: "Study", exact: true }).click(); await expect(question(page)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Leech", exact: true })).toHaveCount(0); await expect(summary).toHaveCount(0);
+    await page.getByRole("button", { name: "Decks", exact: true }).click(); await expect(page).toHaveURL(/\/study$/);
+  }
+  for (const request of state.requests.filter(item => item.name === "resume" || item.name === "end")) expect(request.body.session_id).toBe(state.answerSession);
+});
+
 for (const sameAccount of [true, false]) test(`sign-in expiry ${sameAccount ? "retains" : "discards"} the pending grade`, async ({ page, baseURL }, info) => {
   const state = await fixture(page, baseURL!); await start(page); await reveal(page); state.signedIn = false; await page.getByRole("button", { name: "Good, 15d", exact: true }).click();
   const signIn = page.getByRole("dialog", { name: "Sign in to continue" }); await expect(signIn).toBeVisible(); await page.keyboard.press("Escape"); await expect(signIn).toBeVisible(); await capture(page, info, "state-signed-out");

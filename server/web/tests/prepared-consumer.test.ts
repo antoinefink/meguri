@@ -49,6 +49,16 @@ test("actual Rust preparation consumer independently binds the complete copied s
   await run(process.execPath, [join(copied, "scripts/embed.mjs"), dist, prepared], {
     cwd: copied, env: { ...process.env, MEGURI_WEB_NOTICES_FILE: notices, MEGURI_CARD_ASSET_ROOT: cardRoot }, timeout: 30_000,
   });
+  const mathName = (await readdir(join(dist, "assets"))).find(name => /^card-math-[a-f0-9]{64}\.json$/.test(name))!;
+  assert.ok(mathName);
+  const mathPath = join(dist, "assets", mathName), math = await readFile(mathPath);
+  const inventory = JSON.parse(await readFile(join(prepared, "assets.json"), "utf8")) as { path: string; bytes: number }[];
+  assert.ok(inventory.some(asset => asset.path === `/assets/${mathName}` && asset.bytes === math.length));
+  await writeFile(mathPath, Buffer.concat([math, Buffer.from(" ")]));
+  await assert.rejects(run(process.execPath, [join(copied, "scripts/embed.mjs"), dist, join(root, "tampered-math")], {
+    cwd: copied, env: { ...process.env, MEGURI_WEB_NOTICES_FILE: notices, MEGURI_CARD_ASSET_ROOT: cardRoot }, timeout: 30_000,
+  }), /Math asset differs from its verified offline inputs/);
+  await writeFile(mathPath, math);
   const frame = await readFile(join(dist, "card-frame.html"));
   await writeFile(join(dist, "card-frame.html"), Buffer.concat([frame, Buffer.from("<!-- changed -->")]));
   await assert.rejects(run(process.execPath, [join(copied, "scripts/embed.mjs"), dist, join(root, "tampered-prepared")], {
@@ -64,6 +74,7 @@ test("actual Rust preparation consumer independently binds the complete copied s
   await invoke();
   assert.deepEqual(await readFile(join(out, "meguri_web_assets.rs")), await readFile(join(prepared, "meguri_web_assets.rs")));
   assert.deepEqual(await readFile(join(out, "embedded/assets_fixture-12345678.js")), await readFile(join(prepared, "embedded/assets_fixture-12345678.js")));
+  assert.deepEqual(await readFile(join(out, `embedded/assets_${mathName}`)), math);
   assert.deepEqual(await readFile(join(out, "embedded/card-frame.html")), await readFile(join(dist, "card-frame.html")));
   await rm(join(prepared, "embedded/card-frame.html"));
   await assert.rejects(invoke, /missing offline card frame/);

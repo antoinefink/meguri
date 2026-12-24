@@ -31,7 +31,7 @@ export async function server(directory, secret = setup(), options = {}) {
       try {
         if(path!=='/index.html'&&path!=='/card-frame.html'&&!/^\/assets\/[A-Za-z0-9_.-]+$/.test(path))return new Response(null,{status:404});
         const bytes=await readFile(resolve(options.assets,`.${path}`));
-        const type=path.endsWith('.html')?'text/html; charset=utf-8':path.endsWith('.js')?'text/javascript; charset=utf-8':path.endsWith('.css')?'text/css; charset=utf-8':'application/octet-stream';
+        const type=path.endsWith('.html')?'text/html; charset=utf-8':path.endsWith('.js')?'text/javascript; charset=utf-8':path.endsWith('.css')?'text/css; charset=utf-8':path.endsWith('.json')?'application/json; charset=utf-8':'application/octet-stream';
         return new Response(bytes,{headers:{'content-type':type}});
       } catch {return new Response(null,{status:404});}
     }}}:{}),

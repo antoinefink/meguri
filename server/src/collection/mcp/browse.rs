@@ -5,6 +5,7 @@ use regex::{Regex, RegexBuilder};
 use super::browse_projection as projection;
 use rusqlite::{OptionalExtension, params};
 use sha2::{Digest, Sha256};
+use std::collections::btree_map::Entry;
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -452,6 +453,7 @@ impl Backend {
             let mut after=page.map_or(0,|p|p.after);
             let mut result=CardPage {cards:vec![],next_cursor:None,examined_through:if after==0 {None} else {Some(after.to_string())}};
             let mut work=0;
+            let mut study_membership = BTreeMap::new();
             for _ in 0..MAX_CANDIDATES {
                 // Integer primary-key traversal bounds sparse filters too; no
                 // OFFSET, result-wide join/sort, or query-language expansion.
@@ -463,7 +465,13 @@ impl Backend {
                 let card=candidate.stored.card()?;
                 if deck.is_none_or(|d|d==if candidate.original_deck!=0 {candidate.original_deck}else{card.did})
                     && input.state.is_none_or(|state|state==card.state) && (!input.flagged || candidate.flags&7!=0)
-                    && (match study_deck { Some(d)=>in_study_deck(c,card.did,d)?, None=>true }) {
+                    && (match study_deck {
+                        Some(d) => match study_membership.entry(card.did) {
+                            Entry::Occupied(entry) => *entry.get(),
+                            Entry::Vacant(entry) => *entry.insert(in_study_deck(c,card.did,d)?),
+                        },
+                        None => true,
+                    }) {
                     let projected = match project_candidate(c,&card,&input,query.as_ref(),&mut work) {
                         Err(e) if projection::is_content_error(&e) => CandidateProjection::Matched(unavailable_row(&card,"Its content could not be inspected and was not searched. Open it in a synced app.")),
                         other => other?,

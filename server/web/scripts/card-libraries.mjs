@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-// W14.6: build-only reuse of reviewed project inputs, never a runtime fetch.
+// Build-only reuse of reviewed project inputs; runtime sources travel as inert data.
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const runtimePath = "app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/";
@@ -43,15 +43,26 @@ function replaceOnce(source, marker, replacement) {
 // encoding restores every upstream byte before the inline component executes.
 const literal = value => JSON.stringify(value).replaceAll("<", "\\u003c");
 
+function mathAsset(inputs) {
+  const components = Object.fromEntries([...inputs].filter(([path]) => path.startsWith(runtimePath + "vendor/mathjax/") && path.endsWith(".js"))
+    .map(([path, source]) => [path.slice((runtimePath + "vendor/mathjax/").length), source]));
+  const notices = [...inputs].filter(([path]) => path.endsWith(".txt") || path.endsWith("/LICENSE"))
+    .map(([path, source]) => path + "\n" + source).join("\n\n");
+  if (!notices.trim() || notices.includes("*/") || /<\/script|<!--|<script/i.test(notices)) throw new Error("Card license notice needs safe banner encoding review");
+  const source = JSON.stringify({ notices, components });
+  const sha256 = createHash("sha256").update(source).digest("hex");
+  const fileName = `assets/card-math-${sha256}.json`;
+  return { fileName, source, notices, manifest: { path: "/" + fileName, sha256, bytes: Buffer.byteLength(source),
+    components: Object.fromEntries(Object.entries(components).map(([name, text]) => [name, Buffer.byteLength(text)])) } };
+}
+
+export function cardMathAsset(root) { return mathAsset(readCardInputs(root)); }
+
 export function cardDocument(template, root) {
   const inputs = readCardInputs(root);
   const runtime = inputs.get(runtimePath + "runtime.js");
   const jquery = inputs.get(runtimePath + "vendor/jquery-3.7.1.min.js");
-  const components = [...inputs].filter(([path]) => path.startsWith(runtimePath + "vendor/mathjax/") && path.endsWith(".js"))
-    .map(([path, source]) => [path.slice((runtimePath + "vendor/mathjax/").length), source]);
-  const notices = [...inputs].filter(([path]) => path.endsWith(".txt") || path.endsWith("/LICENSE"))
-    .map(([path, source]) => path + "\n" + source).join("\n\n");
-  if (!notices.trim() || notices.includes("*/") || /<\/script|<!--|<script/i.test(notices)) throw new Error("Card license notice needs safe banner encoding review");
+  const { manifest, notices } = mathAsset(inputs);
 
   // Reuse the native captured built-ins, promise helpers, and entire math
   // subsystem (including detection, package limits and readable failures).
@@ -63,16 +74,34 @@ export function cardDocument(template, root) {
   if (!math.includes("  function typesetSide(qa)")) throw new Error("Missing shared math setup");
   math = replaceOnce(math, 'const mathRoot = "meguri-media://media/_anki/mathjax/";', 'const mathRoot = "/__meguri_math__/";');
   const oldLoader = section(math, "  function loadMathScript(path) {", "  function limitMathAlignments(engine) {");
-  math = replaceOnce(math, oldLoader, `  const componentSources = new Map(${literal(components)});
+  math = replaceOnce(math, oldLoader, `  const componentManifest = ${literal(manifest)};
+  const componentHas = Object.hasOwn.bind(Object), componentKeys = Object.keys.bind(Object);
+  const pendingComponents = createObject(null);
+  function receiveComponent(v) {
+    if (!v || typeof v !== "object" || componentKeys(v).length !== 4 ||
+        !componentHas(v, "m") || !componentHas(v, "key") || !componentHas(v, "component") || !componentHas(v, "source") ||
+        v.m !== "math_component" || typeof v.component !== "string" || !componentHas(pendingComponents, v.component)) return;
+    const pending = pendingComponents[v.component];
+    if (v.key !== pending.key || typeof v.source !== "string" || !v.source.length ||
+        v.source.length > componentManifest.components[v.component]) return;
+    delete pendingComponents[v.component];
+    pending.resolve(v.source);
+  }
   function loadMathScript(path) {
     return promise(function (resolve, reject) {
       // Only exact component identities from the pinned inventory exist.
-      // No URL normalization, network fallback, blob script or eval transport.
+      // The parent fetches one fixed JSON asset; the frame never uses network.
       if (typeof path !== "string" || !path.startsWith(mathRoot)) {
         reject(new ErrorCtor("Unbundled MathJax component refused")); return;
       }
-      const source = componentSources.get(path.slice(mathRoot.length));
-      if (source === undefined) { reject(new ErrorCtor("Unbundled MathJax component refused")); return; }
+      const component = path.slice(mathRoot.length);
+      if (!componentHas(componentManifest.components, component) || componentHas(pendingComponents, component)) {
+        reject(new ErrorCtor("Unbundled MathJax component refused")); return;
+      }
+      pendingComponents[component] = { key: key, resolve: resolve };
+      post({ m: "math_component", key: key, component: component });
+    }).then(function (source) {
+      return promise(function (resolve, reject) {
       const script = call(createElement, doc, "script");
       let failed = null;
       const onerror = function (event) {
@@ -92,6 +121,7 @@ export function cardDocument(template, root) {
         const parent = call(parentNodeOf, script);
         if (parent) call(removeChild, parent, script);
       }
+      });
     });
   }
 
@@ -104,6 +134,7 @@ ${prelude}
 ${math}
   win.MathJax = mathFacade;
   return {
+    receive: receiveComponent,
     begin: function () {
       if (mathClear) clearMath();
       latest = { side: side, shown: false, identity: { card: 'frame' }, mathToken: createObject(null) };
@@ -132,8 +163,11 @@ ${notices}
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { writeFileSync } = await import("node:fs");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
   const [template, output] = process.argv.slice(2);
   if (!template || !output || resolve(template) === resolve(output)) throw new Error("Usage: card-libraries.mjs <template> <generated-document>");
+  const asset = cardMathAsset();
+  mkdirSync(join(dirname(output), "assets"), { recursive: true });
+  writeFileSync(join(dirname(output), asset.fileName), asset.source);
   writeFileSync(output, cardDocument(readFileSync(template, "utf8")));
 }
