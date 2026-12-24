@@ -51,6 +51,68 @@ async function show(page: Page, html: string, side: "question" | "answer" = "que
 }
 const card = (page: Page) => page.frameLocator("#synthetic-frame");
 
+test("jQuery and the lazy MathJax API exist before the first template, without loading components for ordinary text", async ({ page }) => {
+  await open(page);
+  const requests: string[] = [];
+  page.on("request", request => requests.push(request.url()));
+  await show(page, `<div id="libraries"></div><script>
+    $('#libraries').text(JSON.stringify({version: $.fn.jquery, alias: $ === jQuery,
+      typeset: typeof MathJax.typeset, promise: typeof MathJax.typesetPromise,
+      clear: typeof MathJax.typesetClear, engine: MathJax.version || null}));
+  </script>`);
+  expect(JSON.parse(await card(page).locator("#libraries").innerText())).toEqual({
+    version: "3.7.1", alias: true, typeset: "function", promise: "function", clear: "function", engine: null,
+  });
+  expect(requests).toEqual([]);
+  expect(await page.evaluate(() => typeof (window as unknown as { MathJax?: unknown }).MathJax)).toBe("undefined");
+});
+
+test("real AMS, chemistry, dynamic SVG glyphs and assistive MathML render offline and clear across reveal", async ({ page }) => {
+  await open(page);
+  const requests: string[] = [];
+  page.on("request", request => requests.push(request.url()));
+  await show(page, String.raw`<div id="math">\(x^2 + \alpha\)</div>
+    <div id="ams">\[\begin{align}a&amp;=b\\c&amp;=d\end{align}\]</div>
+    <div id="cases">\[f(x)=\begin{cases}x&amp;x&gt;0\\0&amp;x\le0\end{cases}\]</div>
+    <div id="chem">\(\ce{H2O + CO2 -> H2CO3}\)</div>
+    <div id="glyph">\(\mathfrak{ABC}\)</div><p id="dollars">$x$</p>`);
+  for (const id of ["math", "ams", "cases", "chem", "glyph"]) {
+    await expect(card(page).locator(`#${id} mjx-container svg`)).toHaveCount(1);
+    await expect(card(page).locator(`#${id} mjx-assistive-mml math`)).toHaveCount(1);
+    await expect(card(page).locator(`#${id} [data-meguri-math-error]`)).toHaveCount(0);
+  }
+  await expect(card(page).locator("#dollars")).toHaveText("$x$");
+  expect(await card(page).locator("#math").evaluate(() => (window as unknown as { MathJax: { version: string } }).MathJax.version)).toBe("4.1.3");
+  await show(page, String.raw`<div id="answer">\(\ce{NaCl}\)</div>
+    <script>MathJax.startup.promise.then(()=>{$('#answer').attr('data-started','yes')});</script>`, "answer");
+  await expect(card(page).locator("#math")).toHaveCount(0);
+  await expect(card(page).locator("#answer svg")).toHaveCount(1);
+  await expect(card(page).locator("#answer")).toHaveAttribute("data-started", "yes");
+  expect(await card(page).locator("#answer").evaluate(() => {
+    const engine = (window as unknown as { MathJax: { startup: { document: { math: Iterable<unknown> } } } }).MathJax;
+    return [...engine.startup.document.math].length;
+  })).toBe(1);
+  expect(requests).toEqual([]);
+  expect(await page.evaluate(() => window.__studyFrameTest.events.filter(event => ["script_error", "blocked_remote"].includes(String(event.data.m))))).toEqual([]);
+});
+
+test("unsupported TeX retains its source and cannot load a remote or unbundled extension", async ({ page }) => {
+  await open(page);
+  const requests: string[] = [];
+  page.on("request", request => requests.push(request.url()));
+  await show(page, String.raw`<div id="good">\(a+b\)</div>
+    <div id="bad">\(\require{color}\color{red}{x}\)</div>
+    <div id="remote">\(\require{https://outside.invalid/extension}\)</div>`);
+  await expect(card(page).locator("#good svg")).toHaveCount(1);
+  for (const id of ["bad", "remote"]) {
+    await expect(card(page).locator(`#${id} [data-meguri-math-error]`)).toHaveAttribute("aria-label", "Formula could not be rendered");
+    await expect(card(page).locator(`#${id} code`)).toContainText(String.raw`\require{`);
+  }
+  await show(page, "<p>Answer remains usable</p>", "answer");
+  await expect(card(page).getByText("Answer remains usable")).toBeVisible();
+  expect(requests).toEqual([]);
+});
+
 test("only the exact fixed document has the sandbox policy; all study pages keep DENY", async ({ request }) => {
   const response = await request.get("/study/card-frame");
   expect(response.status()).toBe(200);

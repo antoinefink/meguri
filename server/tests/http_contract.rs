@@ -633,7 +633,11 @@ async fn study_frame_is_the_only_frameable_document_and_has_no_account_binding()
     assert!(!r.headers().contains_key("x-frame-options"));
     assert!(!r.headers().contains_key("set-cookie"));
     let length = r.headers()["content-length"].clone();
-    assert_eq!(r.bytes().await.unwrap().as_ref(), include_bytes!("../web/card-frame.html"));
+    let bytes = r.bytes().await.unwrap();
+    assert_eq!(bytes.as_ref(), include_bytes!(concat!(env!("OUT_DIR"), "/embedded/card-frame.html")));
+    let document = std::str::from_utf8(&bytes).unwrap();
+    assert!(document.contains("Card libraries: jQuery 3.7.1, MathJax 4.1.3"));
+    assert!(!document.contains("MEGURI_OFFLINE_"));
     let head = h.client.head(format!("{}/study/card-frame", h.base)).send().await.unwrap();
     assert_eq!(head.status(), 200);
     assert_eq!(head.headers()["content-length"], length);

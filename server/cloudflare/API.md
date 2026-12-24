@@ -110,7 +110,8 @@ exact Origin and `X-Meguri-Expected-Account` before returning HTTP 503
 
 The account-free GET/HEAD `/study/card-frame` serves the fixed document from
 `server/web/card-frame.html` with W14.6's sandbox CSP and no DENY header.
-The build packages its exact bytes as `card-frame.html`; that asset filename is
+The build fills its library markers from pinned project runtime/vendor inputs,
+verifies the resulting exact bytes and packages them as `card-frame.html`; that asset filename is
 not a public route. Every other response retains DENY, and the shell policy
 permits only same-origin frames with `frame-src 'self'`.
 

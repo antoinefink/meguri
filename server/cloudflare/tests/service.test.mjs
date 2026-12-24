@@ -95,7 +95,10 @@ test('the unmodified SPA API client and built assets use the Worker contract',as
   assert.equal(frame.headers.get('referrer-policy'),'no-referrer');
   assert.equal(frame.headers.get('x-content-type-options'),'nosniff');
   assert.equal(frame.headers.get('content-security-policy'),"sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; media-src blob: data:; font-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'");
-  assert.deepEqual(Buffer.from(await frame.arrayBuffer()),await readFile(join(assets,'card-frame.html')));
+  const frameBytes=Buffer.from(await frame.arrayBuffer());
+  assert.deepEqual(frameBytes,await readFile(join(assets,'card-frame.html')));
+  assert.match(frameBytes.toString('utf8'),/Card libraries: jQuery 3\.7\.1, MathJax 4\.1\.3/);
+  assert.doesNotMatch(frameBytes.toString('utf8'),/MEGURI_OFFLINE_/);
   assert.equal((await s.fetch('/study/card-frame',{method:'HEAD'})).headers.get('x-frame-options'),null);
   for(const path of ['/study/card-frame/','/study/card-frame?x=1','/card-frame.html','/index.html','/accounts/','/unknown','/assets/main.js','/assets/missing-Ab123456.js','/login?x=1']) {
     assert.notEqual((await s.fetch(path)).status,200,path);

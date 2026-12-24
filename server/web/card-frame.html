@@ -163,6 +163,7 @@ code#typeans { font-variant-ligatures: none; white-space: pre-wrap; }
     if (kind === 'blocked_remote') blocked = true; else scriptFailed = true;
     post({ m: kind, key });
   }
+  /* MEGURI_OFFLINE_MATH */
   function disposeMedia() {
     for (const url of urls.values()) revokeURL(url);
     urls.clear();
@@ -313,6 +314,7 @@ code#typeans { font-variant-ligatures: none; white-space: pre-wrap; }
   async function render(html, bodyClass, onupdate, onshown) {
     const qa = document.getElementById('qa');
     if (!qa) throw new Error('Card container removed');
+    bundledMath.begin();
     updateHooks.length = 0; shownHooks.length = 0;
     updateHooks.push(() => { if (bodyClass) document.body.className = bodyClass; if (onupdate) return onupdate(); });
     shownHooks.push(() => { if (onshown) return onshown(); });
@@ -323,10 +325,7 @@ code#typeans { font-variant-ligatures: none; white-space: pre-wrap; }
     qa.innerHTML = rewrite(html);
     await scripts(qa);
     await hooks(updateHooks);
-    // Use real bundled MathJax when present. Never replace it with a fake API.
-    if (window.MathJax && /\\[([]/.test(qa.textContent)) {
-      try { await window.MathJax.typesetPromise([qa]); } catch { report('script_error'); }
-    }
+    await bundledMath.render(qa);
     const images = [...qa.querySelectorAll('img:not([loading="lazy"])')].map(image =>
       image.complete ? image.decode().catch(() => {}) : new Promise(resolve => {
         add(image, 'load', () => { image.decode().catch(() => {}).then(resolve); }, { once: true });
@@ -336,6 +335,7 @@ code#typeans { font-variant-ligatures: none; white-space: pre-wrap; }
     qa.style.opacity = '1';
     window.scrollTo(0, 0);
     await hooks(shownHooks);
+    bundledMath.shown();
   }
   function show(message) {
     queue = queue.then(async () => {
@@ -343,7 +343,6 @@ code#typeans { font-variant-ligatures: none; white-space: pre-wrap; }
         appearance(message.dark, message.zoom);
         post({ m: 'shown', key, side }); return;
       }
-      if (window.MathJax?.typesetClear) window.MathJax.typesetClear();
       disposeMedia(); key = message.key; side = message.side; blocked = false; scriptFailed = false;
       for (const item of message.media) {
         if (!allowedTypes.has(item.type) || !(item.bytes instanceof ArrayBuffer) || item.bytes.byteLength > 8 * 1024 * 1024 || urls.has(item.name)) continue;
@@ -637,4 +636,4 @@ code#typeans { font-variant-ligatures: none; white-space: pre-wrap; }
   packages.set('anki/reviewer', { onUpdateHook: updateHooks, onShownHook: shownHooks });
   window.require = require;
 })();
-</script><style id="card-style"></style></head><body><div id="_mark" hidden>&#x2605;</div><div id="_flag" hidden>&#x2691;</div><div id="qa" dir="auto"></div></body></html>
+</script><!-- MEGURI_OFFLINE_JQUERY --><style id="card-style"></style></head><body><div id="_mark" hidden>&#x2605;</div><div id="_flag" hidden>&#x2691;</div><div id="qa" dir="auto"></div></body></html>

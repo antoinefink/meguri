@@ -3,6 +3,9 @@
 FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS web
 WORKDIR /source/server/web
 COPY server/web/ ./
+COPY app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/ /source/app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/
+COPY specs/licenses/jquery-3.7.1-LICENSE.txt /source/specs/licenses/jquery-3.7.1-LICENSE.txt
+ENV MEGURI_CARD_ASSET_ROOT=/source
 RUN node -e 'if (process.version !== "v26.13.1" || process.release.lts !== "Lithium") process.exit(1)' \
  && npm ci --ignore-scripts --no-audit --no-fund --engine-strict --fetch-retries=0 \
  && mkdir /web-evidence \

@@ -49,6 +49,7 @@ if [ "$mode" = actualserver ]; then
 fi
 # Shared locked preparation for normal server jobs and frozen candidates.
 web_source="${MEGURI_WEB_SOURCE:-/source}"
+export MEGURI_CARD_ASSET_ROOT="${MEGURI_CARD_ASSET_ROOT:-$(cd "$web_source/../.." && pwd -P)}"
 web_work="${MEGURI_WEB_WORK:-/work}"
 web_output="${MEGURI_WEB_OUTPUT:-/out}"
 web_deps="${MEGURI_WEB_DEPS:-/deps}"

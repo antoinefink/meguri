@@ -3,12 +3,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
 const web = fileURLToPath(new URL("../../", import.meta.url));
+const cardRoot = process.env.MEGURI_CARD_ASSET_ROOT ?? resolve(web, "../..");
 
 test("actual Rust preparation consumer independently binds the complete copied source tree", async t => {
   const root = await mkdtemp(fileURLToPath(new URL("../meguri-web-consumer-", import.meta.url)));
@@ -37,15 +38,23 @@ test("actual Rust preparation consumer independently binds the complete copied s
   const notice = "Synthetic consumer-boundary notice.\n";
   await writeFile(notices, notice);
   await mkdir(join(dist, "assets"), { recursive: true });
-  await writeFile(join(dist, "card-frame.html"), await readFile(join(source, "card-frame.html")));
+  await run(process.execPath, [join(web, "scripts/card-libraries.mjs"), join(source, "card-frame.html"), join(dist, "card-frame.html")], {
+    env: { ...process.env, MEGURI_CARD_ASSET_ROOT: cardRoot }, timeout: 30_000,
+  });
   await writeFile(join(dist, "index.html"), '<script type="module" src="/assets/fixture-12345678.js"></script>\n');
   await writeFile(join(dist, "assets/fixture-12345678.js"), Buffer.concat([
     Buffer.from("/*!\n"), await readFile(join(copied, "THIRD_PARTY_NOTICES.txt")),
     Buffer.from(`\n${notice}*/\nexport {};\n`),
   ]));
   await run(process.execPath, [join(copied, "scripts/embed.mjs"), dist, prepared], {
-    cwd: copied, env: { ...process.env, MEGURI_WEB_NOTICES_FILE: notices }, timeout: 30_000,
+    cwd: copied, env: { ...process.env, MEGURI_WEB_NOTICES_FILE: notices, MEGURI_CARD_ASSET_ROOT: cardRoot }, timeout: 30_000,
   });
+  const frame = await readFile(join(dist, "card-frame.html"));
+  await writeFile(join(dist, "card-frame.html"), Buffer.concat([frame, Buffer.from("<!-- changed -->")]));
+  await assert.rejects(run(process.execPath, [join(copied, "scripts/embed.mjs"), dist, join(root, "tampered-prepared")], {
+    cwd: copied, env: { ...process.env, MEGURI_WEB_NOTICES_FILE: notices, MEGURI_CARD_ASSET_ROOT: cardRoot }, timeout: 30_000,
+  }), /differs from its verified offline inputs/);
+  await writeFile(join(dist, "card-frame.html"), frame);
   // MG mounts this exact production file read-only for unit/check jobs. No
   // Cargo recursion, dependencies, or production test hooks are involved.
   await run("rustc", ["--edition=2024", "/server/build.rs", "-o", consumer], { cwd: root, timeout: 30_000 });
@@ -55,6 +64,10 @@ test("actual Rust preparation consumer independently binds the complete copied s
   await invoke();
   assert.deepEqual(await readFile(join(out, "meguri_web_assets.rs")), await readFile(join(prepared, "meguri_web_assets.rs")));
   assert.deepEqual(await readFile(join(out, "embedded/assets_fixture-12345678.js")), await readFile(join(prepared, "embedded/assets_fixture-12345678.js")));
+  assert.deepEqual(await readFile(join(out, "embedded/card-frame.html")), await readFile(join(dist, "card-frame.html")));
+  await rm(join(prepared, "embedded/card-frame.html"));
+  await assert.rejects(invoke, /missing offline card frame/);
+  await writeFile(join(prepared, "embedded/card-frame.html"), frame);
 
   // A source-only addition must fail even though the producer's declared
   // snapshot has not changed. Exercise both inventory directions and bytes.

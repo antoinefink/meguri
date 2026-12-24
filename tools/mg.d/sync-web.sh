@@ -49,9 +49,16 @@ mg_sync_web__run() {
   fi
   local execution_status=0 count_status=0
   # Node unit tests compile/invoke the actual std-only preparation consumer.
-  local consumer_mount=() audit_mount=() audit_image=""
+  local consumer_mount=() card_mount=() audit_mount=() audit_image=""
   case "$mode" in
     unit|check) consumer_mount=(-v "$MG_ROOT/server/build.rs:/server/build.rs:ro") ;;
+  esac
+  case "$mode" in
+    unit|check|build)
+      card_mount=(-e MEGURI_CARD_ASSET_ROOT=/card-inputs
+        -v "$MG_ROOT/app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime:/card-inputs/app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime:ro"
+        -v "$MG_ROOT/specs/licenses/jquery-3.7.1-LICENSE.txt:/card-inputs/specs/licenses/jquery-3.7.1-LICENSE.txt:ro")
+      ;;
   esac
   case "$mode" in
     resolve|install|audit|browser-install)
@@ -76,6 +83,7 @@ mg_sync_web__run() {
     mg_compose -f "$MG_ROOT/docker/sync-web-compose.yml" run --rm -T --no-deps --label "meguri.mg.run-id=$MG_RUN_ID" \
       ${audit_mount[0]+"${audit_mount[@]}"} \
       ${consumer_mount[0]+"${consumer_mount[@]}"} \
+      ${card_mount[0]+"${card_mount[@]}"} \
       -v "$MG_ROOT/server/web:/source:ro" -v "$MG_RUN_DIR:/out" "$service" "$mode" || execution_status=$?
   if [ -n "$audit_image" ] && [ ! -s "$MG_RUN_DIR/npm-audit-decision.json" ]; then
     mg_failure sync-web-audit-decision "Missing frontend audit applicability evidence"

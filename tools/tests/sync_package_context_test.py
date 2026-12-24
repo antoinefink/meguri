@@ -17,6 +17,9 @@ import unittest
 ASSEMBLER = sys.argv.pop()
 CORE_CRATES = ('meguri-model', 'meguri-sched', 'meguri-storage', 'meguri-search',
                'meguri-template', 'meguri-text')
+CARD_PIN_PATH = 'server/web/scripts/card-runtime-inputs.json'
+CARD_PATHS = [pin['path'] for pin in json.loads(
+    (Path(ASSEMBLER).resolve().parents[2] / CARD_PIN_PATH).read_text())['inputs']]
 FIXED = '''server/Dockerfile server/Dockerfile.dockerignore server/Cargo.toml
 server/Cargo.lock server/rust-toolchain.toml server/build.rs server/LICENSE
 server/NOTICE server/about.toml server/examples/package-native-smoke.rs
@@ -25,6 +28,7 @@ core/Cargo.toml core/rust-toolchain.toml specs/render/unicode-data-LICENSE.txt''
 FIXED += ['core/crates/' + name + '/Cargo.toml' for name in CORE_CRATES]
 UNICODE_NOTICE = 'specs/render/unicode-data-LICENSE.txt'
 UNICODE_BYTES = (Path(ASSEMBLER).resolve().parents[2] / UNICODE_NOTICE).read_bytes()
+FIXED += [CARD_PIN_PATH] + CARD_PATHS
 
 
 class ContextProof(unittest.TestCase):
@@ -37,6 +41,9 @@ class ContextProof(unittest.TestCase):
                            'core/rust-toolchain.toml': b'channel = "1.99.0"\n',
                            'server/rust-toolchain.toml': b'channel = "1.99.0"\n',
                            'server/web/.gitignore': b'node_modules\ndist\n'})
+            inputs[CARD_PIN_PATH] = json.dumps({'inputs': [
+                dict(path=path, bytes=len(inputs[path]), sha256=hashlib.sha256(inputs[path]).hexdigest())
+                for path in CARD_PATHS]}).encode()
             inputs.update(extra)
             if missing:
                 del inputs[missing]
@@ -96,10 +103,20 @@ class ContextProof(unittest.TestCase):
                        'server/web/card-frame.html': b'<!doctype html><title>Synthetic frame</title>\n'})
 
     def test_study_inputs_cannot_be_omitted(self):
-        for path in ['server/web/card-frame.html', UNICODE_NOTICE] + [
+        for path in ['server/web/card-frame.html', UNICODE_NOTICE] + CARD_PATHS + [
                 'core/crates/' + name + '/Cargo.toml' for name in CORE_CRATES]:
             with self.subTest(path=path):
                 self.assemble({}, missing=path)
+
+    def test_unpinned_app_sources_are_not_admitted(self):
+        for path in ['app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor/extra.js',
+                     'app/Packages/MeguriKit/Sources/CardRendering/CardRuntime.swift']:
+            with self.subTest(path=path):
+                self.assemble({path: b'// Synthetic excluded input\n'}, rejected=path)
+
+    def test_changed_card_input_fails_its_pin(self):
+        self.assemble({CARD_PATHS[0]: b'changed synthetic runtime\n'},
+                      license_error='Card input differs from pin')
 
     def test_other_core_crates_are_not_admitted(self):
         for name in ['meguri-engine', 'meguri-host', 'meguri-sync', 'meguri-testkit',

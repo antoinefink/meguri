@@ -1719,9 +1719,9 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/study/queue/effects.rs":
         "46d2f2e7d516f8d3b73c7333cb901a41d1d4b7fa1137656bc3eaa8e64cc232e1",
     "server/cloudflare/API.md":
-        "5053cb677f2064991355bac4d48d8c132472cb23e80700f15330d0685e7c0a06",
+        "20f40aa5b1c98bb82f7ab876eb913f0021fdf39210aac12d2a1c31f1d23e034b",
     "server/cloudflare/tests/service.test.mjs":
-        "0e3992e980f68938df1772a02723b230686a181ac7def5bdea3b2687545d32ff",
+        "1684eb153f20842d19f3161ab219864da9d104f7825732bc235a1434049aed81",
     "server/cloudflare/worker/service.mjs":
         "d8dd6eaa9d11b79c1dc119d696203b191f8a88532482d92430201dccf60e5e6b",
     "server/src/httpapi/mod.rs":
@@ -1731,7 +1731,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/study/operations/tests.rs":
         "cc62dca896fa6e98a134b208aa89c9996b6ac522f4a5d3c9dfb2a33ada70bf21",
     "server/web/tests/browser/study-frame.spec.ts":
-        "3c75c930a5a9bb7cb26db856c6b2b5a4eb258c78c76f008b7e7e1295d8401eca",
+        "49ca6476b14ba56c071edbd57a4f477751acbd8318695337a444e8879a9bf354",
     "server/web/tests/study-frame.test.ts":
         "52e3e7be64e83e2112ff3083f759aa364493881efb07b19982648804cc0f5299",
     "server/web/src/study-activity.tsx":
@@ -1756,6 +1756,8 @@ PUBLIC_ARTIFACTS = {
         "ed1742581ba221714d682ea58bf88d2d7c513c99e9dc0b3acd58167d2689d13d",
     "server/src/collection/mcp/study/tests.rs":
         "167eed5654a51aed9fefff434cedc9894cff9784805b3e82b5dac7b6eeded62c",
+    "server/web/scripts/card-runtime-inputs.json":
+        "f028e2d58a37493ce2662ecbdc7c2d23f8a34c786561c2ab71d36be9b9e96c2c",
     "docs/plans/2026-11-25-1512-feat-online-browse-plan.md":
         "8638a95c2abc4ff06acd5622d7ffdc25f9a5df501e0f801d4f2caa31ca669671",
     "docs/plans/2026-11-26-0903-feat-browse-two-layouts-plan.md":

@@ -17,13 +17,7 @@ pub const NAVIGATION: &[&str] = &[
 
 pub const CARD_FRAME_PATH: &str = "/study/card-frame";
 pub const CARD_FRAME_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; media-src blob: data:; font-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
-static CARD_FRAME: Asset = Asset {
-    path: CARD_FRAME_PATH,
-    content_type: "text/html; charset=utf-8",
-    // Vite emits these exact source bytes as card-frame.html for the Worker.
-    bytes: include_bytes!("../../web/card-frame.html"),
-};
-
+// Both servers serve the same source-bound, generated offline document.
 include!(concat!(env!("OUT_DIR"), "/meguri_web_assets.rs"));
 
 /// No URL decoding, filesystem access, path normalization or shell fallback.
