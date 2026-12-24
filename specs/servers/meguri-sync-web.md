@@ -328,6 +328,8 @@ The signed-in account's `study` flag controls all four pages. Missing means fals
 
 Use exact SPA paths `/study`, `/study/deck?id=…`, `/study/session` and `/study/settings`. The deck ID is a query value. A review without a recoverable session returns to Study. Browser Back in review acts as Decks. Reload resumes on the question side. The frame in W14.6 is a separate document.
 
+Links from Study to all, suspended or buried cards in Browse explicitly select the Study deck scope. Include cards whose current deck is the selected deck or any descendant. Keep the ordinary W12 Browse deck filter unchanged.
+
 Apply W3 and W11 to every study request, including reads and retries. Require the exact Origin, browser cookie and `X-Meguri-Expected-Account`. Unlike W11, missing the expected account header is `invalid_request` (400). Malformed and mismatched values follow W11. Derive the target solely from that session. Recheck authority before release and publication. Never trust a client-supplied card, note or deck ID as evidence of ownership. On account change discard all old work including queued replies, media, frames, drafts and pending answers. Scope local preferences to the account and browser. Keep cards and pending answers only in memory.
 
 ### W14.2 Requests
@@ -338,21 +340,26 @@ All names below are POST under `/api/me/study/`. IDs are opaque strings. Study t
 |---|---|---|
 | `overview` | `minutes_west` | Read generation, deck tree with limited counts, total, suspended and buried cards, waiting counts, estimated seconds, next learning and day instants, studied cards and time today and the last 26 weeks of activity. |
 | `prepare` | `{generation}` from overview | Prepare FSRS for this generation if needed. Return null on success. |
-| `start` | `scope` with either `all:true` or `deck_id`, and `minutes_west` | Start or resume. Return session ID, generation, head, resume flag, distinct cards, answers, elapsed time and time limit. Only day unburying can change collection data. |
+| `start` | `generation`, `scope` with either `all:true` or `deck_id`, and `minutes_west` | Start or resume. Return session ID, generation, head, resume flag, distinct cards, answers, elapsed time and time limit. Only day unburying can change collection data. |
+| `resume` | Nullable `session_id`, nullable `generation`, nullable `recovery` (either `scope` as for start or `practice_deck_id`), and `minutes_west` | Return `resumed` with the start result in `started`, or `displaced` or `expired`. |
 | `refresh` | `session_id`, `minutes_west`, nullable `shown_card_id` | Read head, shown status (unchanged, relabelled, redrawn or gone), day change and last answer ID. |
 | `answer` | `session_id`, `minutes_west`, `answer_id`, `card_id`, `state_token`, `render_key`, `rating`, `answered_at`, `taken_milliseconds` | Record one rating. Return outcome and head. An accepted answer includes day change, time limit and any leech effect. |
 | `action` | `session_id`, `action_id`, typed `action` | Perform one W14.5 action and return the new head. |
 | `undo`, `redo` | `session_id`, `step_id` | Apply that eligible step and return the new head. |
-| `deck-action` | `action_id`, `action` naming a deck and operation, `minutes_west` | Unbury both kinds in the deck tree (`sched/manual-ops#M5`, all), rebuild a filtered deck or return its cards home. |
-| `custom` | `action_id`, `deck_id`, `custom`, `minutes_west` | More new cards by count, review ahead or forgotten cards by days, or practice all. Return a started session or `no_cards`. |
+| `deck-action` | `generation`, `action_id`, `action` naming a deck and operation, `minutes_west` | Unbury both kinds in the deck tree (`sched/manual-ops#M5`, all), rebuild a filtered deck or return its cards home. |
+| `custom` | `generation`, `action_id`, `deck_id`, `custom`, `minutes_west` | More new cards by count, review ahead or forgotten cards by days, or practice all. Return a started session or `no_cards`. |
 | `card-info` | `card_id` | Read deck, note and card types, state, added time, due, interval, reviews, lapses and history. |
-| `settings` | `changes` | Empty object reads settings. Otherwise update only supplied synced settings. |
+| `settings` | `changes`, `generation` and `minutes_west` for writes | To read, send an empty `changes` object and optionally `minutes_west`. Writes update only supplied synced settings and use the browser offset for rollover. |
 | `end` | `session_id` | Forget the named session without a collection write. |
 | `media` | `session_id`, `name` | Read a file under W14.6. |
+
+Use the `generation` from overview for `start`, `custom` and `deck-action`. For these requests and settings writes, compare the expected generation under the publication lock with the current collection generation before receipt replay, session admission or mutation. On mismatch return `generation_changed` without applying the request.
 
 ### W14.3 Session and study day
 
 Hold one in-memory session per account, bound to the exact sign-in, data epoch and collection generation. Starting the same scope on that binding resumes. A different start replaces it. Return `session_gone` to the displaced tab. Forget the live session after 30 minutes idle or on restart. Never retain a transaction or publication lock between requests. A native sync can proceed at any time. A busy collection returns `collection_busy`. A full upload, restore or data reset invalidates the session and pending work with `generation_changed`. Never apply it to the replacement.
+
+Use `resume` on reload. Restore only a session bound to the same sign-in, data epoch and collection generation. Check any supplied session ID, generation and recovery scope against that binding. Never mutate the collection or displace a competing session. Keep pending-answer recovery after reauthentication separate under W14.4.
 
 Study All visits top-level normal decks in `decks/decks#D12` tree order, including their descendants. Advance past waiting decks while another has work. Revisit held learning before finishing and wait at the earliest readiness only when none can present. Keep one summary and undo stack across decks.
 
@@ -399,6 +406,8 @@ Serve the fixed account-free document at `/study/card-frame` on both servers wit
 ```text
 sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; media-src blob: data:; font-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
 ```
+
+Keep `frame-src 'self'` on the W3 parent page to block cross-origin navigation even when the frame navigates itself. Retain the frame document’s sandbox and no-store headers.
 
 Use one iframe element per session with `sandbox="allow-scripts"`, `referrerpolicy="no-referrer"` and empty `allow`. Load a fresh sandboxed document before showing each new card or changed rendering. Destroy the previous script environment and discard its message channel before sending the new content. Require readiness from the fresh document. A reveal stays in the same document. Never insert card markup in the account page. Keep controls and dialogs outside it. Follow `render/card-runtime` inside the frame. Disable WebRTC before running template scripts. Block remote resources, storage, network access, navigation and new windows. Transfer only the shown side and its media bytes by message. The frame creates and revokes its own blob URLs, rewriting allowlisted local references including CSS URLs and fonts. Replace an unexpectedly navigated or broken frame and fall back to text after repeated failure.
 
