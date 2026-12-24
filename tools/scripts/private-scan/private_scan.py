@@ -1387,7 +1387,7 @@ PUBLIC_ARTIFACTS = {
     'server/src/mcp_transport/inputs.rs':
         'ba5284d41f96b3410a614d3023799cfa9d06e9c74174a9070c1bc99a749c9393',
     'server/src/mcp_transport/mod.rs':
-        '019dfb7bf0386e25b7b82e3e8670f3ac82d692c0031394f98f594f908e1380e4',
+        'f05f9e464154abf47b659e831dfb0811363f5139d8f75ef0bdbb0b02629b0b70',
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     'server/src/mcp_transport/tests.rs':
         'a2d62c25125179c20a2fa568c5f49f09bcf2a4eb94e702bd6bc6c008a41d2f5b',
@@ -1525,7 +1525,7 @@ PUBLIC_ARTIFACTS = {
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     # Complete-content PUBLIC review: docs/process/review-log/2026-12/10/backup-storage-20261210.md.
     'server/README.md':
-        'a96a0be356520b206f48509350a65b1f945118c62abab8e513205ebf0e033d7f',
+        'a4417aef820a7112b8c89676280b97f646546ffa17e5ab8e1dbf20305b3edffc',
     'server/compose.yaml':
         '03737d36cd35810513c04e39a193b707e14228ca997e116ca93557c09e7a0d9b',
     'server/tools/package-context.py':

@@ -292,12 +292,15 @@ async fn dispatch<A: Clone + Send + Sync + 'static>(
     let id = context.dispatch.id.clone();
     let diagnostic = request.extensions_mut().remove::<DiagnosticContext>();
     let call = request.extensions_mut().remove::<CallRecord>();
-    let unfinished = call.clone();
     // A disconnected caller drops only its join handle. A possibly committing
     // operation, the backend owner and its admission lease run to completion.
+    // The inner task turns a panic into a response, so that call is logged too.
+    let (reply, lease) = (id.clone(), context._lease.clone());
     match tokio::spawn(async move {
+        let _until_logged = lease;
         let level = state.log_level;
-        let mut response = execute(state, context).await;
+        let mut response = tokio::spawn(execute(state, context)).await
+            .unwrap_or_else(|_| internal_error(reply));
         if let Some(context) = diagnostic {
             if let Some(diagnostic) = response.extensions_mut().get_mut::<Diagnostic>() {
                 diagnostic.operation = context.operation;
@@ -309,11 +312,7 @@ async fn dispatch<A: Clone + Send + Sync + 'static>(
         response
     }).await {
         Ok(response) => response,
-        Err(_) => {
-            let mut response = internal_error(id);
-            if let Some(call) = unfinished { response.extensions_mut().insert(call); }
-            response
-        }
+        Err(_) => internal_error(id),
     }
 }
 

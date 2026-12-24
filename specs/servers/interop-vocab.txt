@@ -696,3 +696,6 @@ store_media
 upload_capacity
 upload_ids
 upload_url
+send_feedback
+mcp_tool_call
+mcp_feedback

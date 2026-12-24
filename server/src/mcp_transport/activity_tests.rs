@@ -134,3 +134,51 @@ async fn verified_calls_log_their_purpose_once_and_strangers_log_none() {
     }
     r.stop().await;
 }
+
+/// The fixture panics on this note ID. The caller leaves before or after that.
+#[tokio::test]
+async fn a_panicking_call_is_logged_once_even_after_its_caller_leaves() {
+    const CHILD: &str = "MEGURI_MCP_PANIC_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "mcp_transport::tests::activity_tests::a_panicking_call_is_logged_once_even_after_its_caller_leaves", "--nocapture"])
+            .env(CHILD, "1").output().unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{stderr}");
+        for (record, purpose) in [("mcp_response_ready ", ""), ("mcp_tool_call ", "purpose=\"stays\""), ("mcp_tool_call ", "purpose=\"leaves\"")] {
+            let lines: Vec<_> = stderr.lines().filter(|l| l.starts_with(record) && l.contains(purpose)).collect();
+            assert_eq!(lines.len(), if purpose.is_empty() { 2 } else { 1 }, "{stderr}");
+            assert!(lines.iter().all(|l| l.contains("outcome=failure reason=internal_error")), "{stderr}");
+        }
+        return;
+    }
+    let r = Running::start_at(crate::config::LogLevel::Info).await;
+    let response = r.message(SUPPORTED_REVISIONS[0], "generated-fixture-a", "tools/call",
+        json!({"name":"search_notes","arguments":{"note_id":"1","purpose":"stays"}})).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    drop(response);
+    let state = Arc::new(State {
+        origin:"https://mcp-fixture.invalid".into(), log_level:crate::config::LogLevel::Info,
+        authorizer:r.fixture.clone(), backend:r.fixture.clone(), admission:r.control.0.clone(),
+    });
+    let value = body("tools/call", json!({"name":"search_notes","arguments":{"note_id":"1","purpose":"leaves"}}));
+    let mut request = Request::new(Body::empty());
+    request.extensions_mut().insert(activity::CallRecord::capture(&value).unwrap()
+        .called_by(state.authorizer.caller(&FixtureAuthority("a"))));
+    request.extensions_mut().insert(DiagnosticContext {
+        started:std::time::Instant::now(), operation:DiagnosticOperation::classify(&value) });
+    let bytes = serde_json::to_vec(&value).unwrap();
+    let dispatched = wire::validate(&axum::http::HeaderMap::new(), value, &bytes).ok().unwrap();
+    let lease = Arc::new(Lease { _permit:r.control.0.slots.clone().try_acquire_owned().unwrap() });
+    request.extensions_mut().insert(RequestAuthority { authority:FixtureAuthority("a"), dispatch:dispatched, _lease:lease });
+    let mut caller = Box::pin(dispatch(AxumState(state.clone()), request));
+    // On this current-thread runtime, poll only far enough to spawn the worker.
+    poll_fn(|cx| {
+        assert!(std::future::Future::poll(caller.as_mut(), cx).is_pending());
+        Poll::Ready(())
+    }).await;
+    drop(caller);
+    tokio::time::timeout(Duration::from_secs(5), r.control.idle()).await.unwrap();
+    drop(state);
+    r.stop().await;
+}

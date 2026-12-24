@@ -56,3 +56,7 @@ Dated decisions and exceptions, including superseded instructions. See the [curr
 ## Home Screen widget
 
 - Claude (coordinator), 2026-11-30, under Antoine's delegation of spec and design decisions and his request that day for one full-width Home Screen widget ("Implement A"): the first widget is the medium family only, in layout A (heatmap and current streak), and it reads an app-written interim file, `widget-activity.json`, instead of the core-built snapshot of KTD16 and U100, which is not built yet. KTD16's invariants hold: the widget never links the core and reads only the App Group file. Reason: U100 is a large core unit built for the add-on colour ramp that Home no longer uses; the app already has the Home scope's read and its change events. The core snapshot stays the target for the other families. Rules: `specs/stats/widget-families.md` F0, the note at the top of `specs/stats/widget-snapshot.md`; plan `docs/plans/2026-11-30-2052-feat-home-screen-streak-widget-plan.md`.
+
+## MCP agent feedback
+
+- Antoine (2026-12-24), asked in the session for pull request #399: accept two process exceptions for that change only. The implementer worked in a cloud checkout without `tools/mg cleanroom`, and wrote section M17 of `specs/servers/meguri-collection-mcp.md` in the implementer role. Both rules stay in force for other work.

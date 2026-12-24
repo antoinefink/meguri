@@ -575,7 +575,10 @@ existing logs. Configure log rotation, since a looping agent can write many line
 Feedback is also kept in `state/mcp-feedback.sqlite` in the data root, the
 newest 500 entries per account, until the account is deleted or its data reset.
 Safety restore keeps it, and copies of the whole data volume include it. An
-image older than this feature does not remove it on deletion or reset. If the
+image older than this feature does not remove it on deletion or reset, and
+upgrading again does not finish that removal. If you delete or reset an account
+on an older image, stop the server and remove the file, which clears all stored
+feedback. If the
 file is damaged, a pending deletion or reset cannot finish and the server does
 not start; stop it and remove the file. It uses no write-ahead log, so any SQLite client running as the
 data owner can read it in place. Do not leave a query open: an open read blocks
