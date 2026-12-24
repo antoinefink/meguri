@@ -264,3 +264,130 @@ fn parent_limits_apply_to_tree_counts_and_the_actual_queue() {
     assert_eq!(p.queues[0].value().counts.new,1);assert!(p.queues[0].value().new_limit_reached);
     assert_eq!(exact(&c),before);
 }
+
+fn rendering(c:&Connection,ids:&[i64]) {
+    use meguri_model::proto::notetype::{NotetypeConfig,FieldConfig,TemplateConfig};
+    c.execute("INSERT INTO notetypes VALUES(1,'Synthetic type',0,0,?1)",[ProtoBlob::new(NotetypeConfig::default()).to_bytes().into_owned()]).unwrap();
+    c.execute("INSERT INTO fields VALUES(1,0,'Prompt',?1)",[ProtoBlob::new(FieldConfig::default()).to_bytes().into_owned()]).unwrap();
+    let mut template=TemplateConfig::default();template.q_format="{{Prompt}}".into();template.a_format="{{FrontSide}}".into();
+    c.execute("INSERT INTO templates VALUES(1,0,'Synthetic card',0,0,?1)",[ProtoBlob::new(template).to_bytes().into_owned()]).unwrap();
+    for id in ids {c.execute("INSERT INTO notes VALUES(?1,?2,1,0,0,'','Synthetic prompt','',0,0,'')",params![id,format!("synthetic-{id}")]).unwrap();}
+}
+
+fn offered(head:&Value)->Value {
+    let card=&head["cards"][0];
+    json!({"card_id":card["card_id"],"state_token":card["state_token"],"render_key":card["render_key"],
+        "rating":"good","answered_at":NOW,"taken_milliseconds":1000})
+}
+
+#[test]
+fn returned_interval_survives_next_answer_refresh_and_failed_publication() {
+    for refresh in [false,true] {
+        let mut exercised=false;
+        // Select a deterministic seed sensitive to the lost W8 contribution.
+        // Keep this witness assertion: equal labels in a nonsensitive fixture
+        // would not detect rebuilding the cache before applying the answer.
+        for next_id in 100..228 {
+            let c=fixture();setting(&c,"loadBalancerEnabled",json!(true));
+            let mut fields=DeckConfigMessage::builtin_defaults();fields.learn_steps.clear();preset(&c,fields);
+            let today=day::read(&c,NOW,0).unwrap().today;
+            for (id,position) in [(10,today+2),(next_id,today+50)] {
+                let mut new=card(&c,id,id,1,CardQueue::New);
+                new.due=position as i32;new.interval=0;new.reps=0;new.remaining_steps=0;
+                effects::update(&c,&new).unwrap();
+            }
+            rendering(&c,&[10,next_id]);
+            let dir=tempfile::tempdir().unwrap();let path=dir.path().join("synthetic.anki2");
+            c.execute("VACUUM INTO ?1",[path.to_str().unwrap()]).unwrap();drop(c);
+            let c=crate::collection::schema::open_mcp(&path,true).unwrap();start(&c,NOW,0).unwrap();
+            let scope=json!({"deck_id":"1"});let mut held=None;
+            let initial=head(&c,NOW,0,&scope,None,&mut held).unwrap();
+            assert_eq!(initial["cards"][0]["card_id"],"10");
+            let build=held.as_ref().unwrap().projection.queues[0].build();
+            let before=exact(&c);let cache=held.as_ref().unwrap().projection.balancer.clone();
+            let mut stale=offered(&initial);stale["state_token"]=json!("stale");
+            assert_eq!(super::answer(&c,NOW,0,&scope,&stale,&mut held).unwrap()["result"],"changed");
+            assert_eq!(exact(&c),before);assert_eq!(held.as_ref().unwrap().projection.balancer,cache);
+            let tx=c.unchecked_transaction().unwrap();let mut staged=held.clone();
+            let first=super::answer(&tx,NOW,0,&scope,&offered(&initial),&mut staged).unwrap();
+            assert_eq!(first["result"],"accepted");tx.commit().unwrap();
+            Retained::published(&mut staged,&c).unwrap();held=staged;drop(c);
+            let c=crate::collection::schema::open_mcp(&path,true).unwrap();register(&c).unwrap();
+            assert_eq!(held.as_ref().unwrap().projection.queues[0].build(),build);
+            let cache=held.as_ref().unwrap().projection.balancer.as_ref().unwrap();
+            assert!(cache.entries(DeckConfigId(1),2).iter().any(|e|e.card==CardId(10)),"W8 retains the original new-position contribution");
+            let next=BorrowedRows(&c).card(CardId(next_id)).unwrap().unwrap();
+            let rebuilt=projection::Projection::read(&c,NOW,0,&scope,None).unwrap();
+            let fresh=states::Prediction::read(&c,&next,NOW,&rebuilt,0).unwrap();
+            let displayed=first["head"]["cards"][0].clone();
+            assert_eq!(displayed["card_id"],next_id.to_string());
+            assert_eq!(displayed["state_token"],fresh.token,"C5 intentionally excludes cache contents");
+            if displayed["labels"]["good"]==fresh.states.good.label.text() {continue;}
+            assert_ne!(displayed["labels"]["good"],fresh.states.good.label.text());
+            let mut next_head=first["head"].clone();
+            if refresh {
+                next_head=head(&c,NOW+1000,0,&scope,Some(&next_id.to_string()),&mut held).unwrap();
+                assert_eq!(next_head["cards"][0]["labels"],displayed["labels"]);
+                assert_eq!(held.as_ref().unwrap().projection.queues[0].build(),build);
+            }
+            drop(c);
+            let c=crate::collection::schema::open_mcp(&path,true).unwrap();register(&c).unwrap();
+            let before=exact(&c);let original_cache=held.as_ref().unwrap().projection.balancer.clone();
+            let request=offered(&next_head);
+            // Mirror the transport: only the tentative session changes until
+            // both the collection and publication checks succeed.
+            let tx=c.unchecked_transaction().unwrap();let mut failed=held.clone();
+            assert_eq!(super::answer(&tx,NOW+1000,0,&scope,&request,&mut failed).unwrap()["result"],"accepted");
+            tx.rollback().unwrap();
+            assert_eq!(exact(&c),before);
+            assert_eq!(held.as_ref().unwrap().projection.balancer,original_cache);
+            let tx=c.unchecked_transaction().unwrap();let mut staged=held.clone();
+            assert_eq!(super::answer(&tx,NOW+1000,0,&scope,&request,&mut staged).unwrap()["result"],"accepted");
+            tx.commit().unwrap();Retained::published(&mut staged,&c).unwrap();held=staged;
+            let written=BorrowedRows(&c).card(next.id).unwrap().unwrap();
+            assert_eq!(displayed["labels"]["good"],meguri_sched::states::labels::format_seconds(written.interval*86400,0).text());
+            assert_eq!(held.as_ref().unwrap().projection.queues[0].build(),build);
+            exercised=true;break;
+        }
+        assert!(exercised,"the fixture must expose differing retained and rebuilt intervals (refresh={refresh})");
+    }
+}
+
+#[test]
+fn retained_queue_reuses_cutoff_and_invalidates_on_external_write_day_and_scope() {
+    let c=fixture();card(&c,10,10,1,CardQueue::New);
+    let scope=json!({"deck_id":"1"});let mut held=None;
+    let state=retained(&c,NOW,0,&scope,None,&mut held).unwrap();
+    let build=state.projection.queues[0].build();let cutoff=state.projection.queues[0].value().learning_cutoff;
+    let state=retained(&c,NOW+1000,0,&scope,None,&mut held).unwrap();
+    assert_eq!(state.projection.queues[0].build(),build);
+    assert_eq!(state.projection.queues[0].value().learning_cutoff,cutoff);
+    c.execute("UPDATE cards SET queue=-1 WHERE id=10",[]).unwrap();
+    let state=retained(&c,NOW+1000,0,&scope,None,&mut held).unwrap();
+    assert_ne!(state.projection.queues[0].build(),build);assert!(state.projection.entries(NOW+1000).is_empty());
+    let build=state.projection.queues[0].build();
+    let state=retained(&c,NOW+86400_000,0,&scope,None,&mut held).unwrap();
+    assert_ne!(state.projection.queues[0].build(),build);
+    let build=state.projection.queues[0].build();
+    let state=retained(&c,NOW+86400_000,0,&json!({"all":true}),None,&mut held).unwrap();
+    assert_ne!(state.projection.queues[0].build(),build);
+}
+
+#[test]
+fn retained_identity_survives_request_connections_but_detects_unstamped_external_writes() {
+    let dir=tempfile::tempdir().unwrap();let path=dir.path().join("synthetic.anki2");
+    let c=fixture();card(&c,10,10,1,CardQueue::New);
+    c.execute("VACUUM INTO ?1",[path.to_str().unwrap()]).unwrap();drop(c);
+    let scope=json!({"deck_id":"1"});let mut held=None;
+    let c=crate::collection::schema::open_mcp(&path,true).unwrap();register(&c).unwrap();
+    let state=retained(&c,NOW,0,&scope,None,&mut held).unwrap();let build=state.projection.queues[0].build();
+    Retained::published(&mut held,&c).unwrap();drop(c);
+    let c=crate::collection::schema::open_mcp(&path,false).unwrap();register(&c).unwrap();
+    let state=retained(&c,NOW+1000,0,&scope,None,&mut held).unwrap();
+    assert_eq!(state.projection.queues[0].build(),build);drop(c);
+    let c=crate::collection::schema::open_mcp(&path,true).unwrap();
+    c.execute("UPDATE cards SET queue=-1 WHERE id=10",[]).unwrap();drop(c);
+    let c=crate::collection::schema::open_mcp(&path,false).unwrap();register(&c).unwrap();
+    let state=retained(&c,NOW+1000,0,&scope,None,&mut held).unwrap();
+    assert_ne!(state.projection.queues[0].build(),build);assert!(state.projection.entries(NOW+1000).is_empty());
+}

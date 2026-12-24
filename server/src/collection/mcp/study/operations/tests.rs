@@ -63,7 +63,7 @@ fn answer_offer(c: &mut Connection, now: i64, scope: &Value, offer: &Value, rati
     let result = super::super::queue::answer(&tx, now, 0, scope, &json!({
         "card_id":offer["card_id"],"state_token":offer["state_token"],"render_key":offer["render_key"],
         "rating":rating,"answered_at":answered_at,"taken_milliseconds":1234,
-    })).unwrap();
+    }), &mut None).unwrap();
     tx.commit().unwrap();
     assert_eq!(result["result"], "accepted");
     result
@@ -360,25 +360,25 @@ fn graded_custom_again_repeats_survive_returned_head_refresh_and_finish_normally
         }
         let scope = custom(&mut c, 1, mode.clone()).unwrap();
         assert_eq!(scope["ids"], json!(["100"]));
-        let initial = super::super::queue::head(&c, NOW, 0, &scope, None).unwrap();
+        let initial = super::super::queue::head(&c, NOW, 0, &scope, None, &mut None).unwrap();
         assert_eq!(initial["cards"][0]["card_id"], "100");
         let again = answer_offer(&mut c, NOW, &scope, &initial["cards"][0], "again", NOW);
         assert_eq!(again["head"]["state"]["kind"], "waiting", "{mode}");
         let ready = scalar(&c, "SELECT due FROM cards WHERE id=100") * 1000;
         assert!(ready > NOW);
         assert_eq!(again["head"]["state"]["ready_at"], ready);
-        let refreshed = super::super::queue::head(&c, NOW, 0, &scope, None).unwrap();
+        let refreshed = super::super::queue::head(&c, NOW, 0, &scope, None, &mut None).unwrap();
         assert_eq!(refreshed["state"]["kind"], "waiting", "{mode}");
         assert_eq!(refreshed["state"]["ready_at"], ready);
         let mut with_done = scope.clone(); with_done["done"] = json!(["100"]);
-        assert_eq!(super::super::queue::head(&c, NOW, 0, &with_done, None).unwrap()["state"], refreshed["state"],
+        assert_eq!(super::super::queue::head(&c, NOW, 0, &with_done, None, &mut None).unwrap()["state"], refreshed["state"],
             "graded scopes ignore consumed IDs: {mode}");
-        let repeat = super::super::queue::head(&c, ready, 0, &scope, None).unwrap();
+        let repeat = super::super::queue::head(&c, ready, 0, &scope, None, &mut None).unwrap();
         assert_eq!(repeat["cards"][0]["card_id"], "100");
         assert_eq!(repeat["counts"]["learning"], 1);
         let finished = answer_offer(&mut c, ready, &scope, &repeat["cards"][0], "easy", ready);
         assert_eq!(finished["head"]["state"]["kind"], "finished", "{mode}");
-        assert_eq!(super::super::queue::head(&c, ready, 0, &scope, None).unwrap()["state"]["kind"], "finished");
+        assert_eq!(super::super::queue::head(&c, ready, 0, &scope, None, &mut None).unwrap()["state"]["kind"], "finished");
         assert_eq!(scalar(&c, "SELECT did FROM cards WHERE id=100"), 1);
         assert_eq!(scalar(&c, "SELECT odid FROM cards WHERE id=100"), 0);
         assert_eq!(scalar(&c, "SELECT queue FROM cards WHERE id=100"), 2);
@@ -403,7 +403,7 @@ fn delayed_answer_history_and_learning_use_effective_time_but_publication_uses_r
             c.execute("INSERT INTO revlog VALUES(?1,999,0,3,1,1,0,0,1)", [effective]).unwrap();
         }
         let scope = json!({"deck_id":"1"});
-        let offer = super::super::queue::head(&c, NOW, 0, &scope, None).unwrap();
+        let offer = super::super::queue::head(&c, NOW, 0, &scope, None, &mut None).unwrap();
         answer_offer(&mut c, receipt, &scope, &offer["cards"][0], "again", effective);
         let log: (i64, i64, i64, i64) = c.query_row("SELECT id,usn,ivl,time FROM revlog WHERE cid=100", [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();

@@ -4,11 +4,15 @@ use meguri_model::{card::{CardQueue,CardType}, proto::deck::DeckKind};
 use meguri_sched::{answer, load_balancer::{LoadBalancer,Entry as LoadEntry},
     queue::{self, Environment, Entry, Kind, Queue}, session::{SessionQueue,Requeue},
     states::engine::State, timing::SchedDay};
-use std::collections::BTreeSet;
+use std::{collections::{BTreeMap,BTreeSet},sync::atomic::{AtomicU64,Ordering}};
 
+static NEXT_BUILD: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone)]
 pub(super) struct Projection {
     pub day: SchedDay,
-    pub env: Environment,
+    homes: BTreeMap<DeckId,meguri_model::ids::DeckConfigId>,
+    balancer_bytes: usize,
     pub queues: Vec<SessionQueue>,
     pub balancer: Option<LoadBalancer>,
     pub practice: bool,
@@ -27,6 +31,7 @@ fn scope_decks(env: &Environment, scope: &Value) -> Result<Vec<DeckId>> {
 
 impl Projection {
     pub(super) fn read(c: &Connection, now: i64, west: i32, scope: &Value, keep: Option<&str>) -> Result<Self> {
+        let build = NEXT_BUILD.fetch_add(1,Ordering::Relaxed);
         let rows = BorrowedRows(c);
         let day = day::read(c,now,west)?;
         let env = Environment::read(&rows,day.today,now.div_euclid(1000),day.next_day_at).map_err(storage)?;
@@ -53,23 +58,32 @@ impl Projection {
             }
             queues.push(SessionQueue::new(Queue {deck:roots[0],main,learning:Vec::new(),learning_cutoff:now.div_euclid(1000),
                 learn_ahead:env.ahead,counts,remaining_limits:Default::default(),today:day.today,next_day_at:day.next_day_at,
-                fsrs:true,review_limit_reached:false,new_limit_reached:false},0));
+                fsrs:true,review_limit_reached:false,new_limit_reached:false},build));
         } else {
             for deck in roots {
-                queues.push(SessionQueue::new(queue::build_overlay(&rows,&env,deck,&restored).map_err(storage)?,0));
+                queues.push(SessionQueue::new(queue::build_overlay(&rows,&env,deck,&restored).map_err(storage)?,build));
             }
         }
-        let balancer = states::balancing(&rows,now,west,day)?;
-        let mut value = Self {day,env,queues,balancer,practice};
+        let (balancer,balancer_bytes) = states::balancing(&rows,now,west,day)?;
+        // Keep only the home-preset lookup needed by W8, not the build's full
+        // deck/preset environment or any storage reader.
+        let homes = env.decks.iter().filter_map(|d|match &d.kind.kind {
+            DeckKind::Normal(n)=>Some((d.id,meguri_model::ids::DeckConfigId(n.config_id))),_=>None,
+        }).collect();
+        let mut value = Self {day,homes,queues,balancer,balancer_bytes,practice};
         // Temporary selections are created/validated by operations. Saved
         // filtered decks ordinarily arrive here as their stored membership.
         value.restrict_selection(scope)?;
+        value.keep(keep);
+        Ok(value)
+    }
+
+    pub(super) fn keep(&mut self, keep: Option<&str>) {
         if let Some(keep) = keep.and_then(|v|v.parse::<i64>().ok()).map(CardId) {
-            for q in &mut value.queues {
-                if q.presented(keep) { q.set_current(Some(keep)); break; }
+            if let Some(owner) = self.queues.iter().position(|q|q.presented(keep)) {
+                for (i,q) in self.queues.iter_mut().enumerate() {q.set_current((i==owner).then_some(keep));}
             }
         }
-        Ok(value)
     }
 
     fn restrict_selection(&mut self, scope: &Value) -> Result<()> {
@@ -93,6 +107,10 @@ impl Projection {
             value.counts.learning += value.learning.iter().filter(|e| e.due <= value.learning_cutoff+i64::from(value.learn_ahead)).count() as u32;
             q.rebuild(value,q.build());
         }
+    }
+
+    pub(super) fn exclude_done(&mut self, scope: &Value) {
+        if scope.get("ids").is_some() { let done = done(scope); self.retain(|id|!done.contains(&id)); }
     }
 
     pub(super) fn entries(&mut self, now: i64) -> Vec<(usize,Entry)> {
@@ -123,11 +141,29 @@ impl Projection {
             q.rebuild(value,q.build());
         }
         if after.queue == CardQueue::Review && let Some(cache) = &mut self.balancer {
-            let preset = self.env.index(if before.original_deck_id.0 != 0 {before.original_deck_id} else {before.deck_id})
-                .and_then(|i|match &self.env.decks[i].kind.kind {DeckKind::Normal(n)=>Some(meguri_model::ids::DeckConfigId(n.config_id)),_=>None});
-            if let Some(preset) = preset {cache.append(preset,after.interval,LoadEntry {card:after.id,note:after.note_id});}
+            let home = if before.original_deck_id.0 != 0 {before.original_deck_id} else {before.deck_id};
+            if let Some(&preset) = self.homes.get(&home) {
+                let before_len = cache.entries(preset,after.interval).len();
+                cache.append(preset,after.interval,LoadEntry {card:after.id,note:after.note_id});
+                if cache.entries(preset,after.interval).len()>before_len {
+                    // Conservative allowance for vector growth and the note index.
+                    self.balancer_bytes = self.balancer_bytes.saturating_add(512);
+                }
+            }
         }
         Ok(())
+    }
+
+    pub(super) fn retained_bytes(&self) -> usize {
+        let mut bytes = std::mem::size_of::<Self>() + self.homes.len()*128
+            + self.queues.capacity()*std::mem::size_of::<SessionQueue>();
+        for q in &self.queues {
+            let q = q.value();
+            bytes = bytes.saturating_add(q.main.capacity()*std::mem::size_of::<Entry>())
+                .saturating_add(q.learning.capacity()*std::mem::size_of::<queue::LearningEntry>())
+                .saturating_add(q.remaining_limits.len()*128);
+        }
+        bytes.saturating_add(self.balancer_bytes)
     }
 
     pub(super) fn head(&mut self, c: &Connection, now: i64, west: i32) -> Result<Value> {

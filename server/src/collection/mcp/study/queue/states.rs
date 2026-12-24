@@ -31,8 +31,8 @@ pub(super) fn validate_homes(rows: &impl ReadRows, decks: &[DeckId]) -> Result<(
     validate_easy_days(rows)
 }
 
-pub(super) fn balancing(rows: &impl ReadRows, now: i64, west: i32, day: meguri_sched::timing::SchedDay) -> Result<Option<LoadBalancer>> {
-    if !SchedConfig::new(rows).load_balancer_enabled().map_err(storage)? { return Ok(None); }
+pub(super) fn balancing(rows: &impl ReadRows, now: i64, west: i32, day: meguri_sched::timing::SchedDay) -> Result<(Option<LoadBalancer>,usize)> {
+    if !SchedConfig::new(rows).load_balancer_enabled().map_err(storage)? { return Ok((None,0)); }
     let homes = rows.deck_rows().map_err(storage)?.into_iter().filter_map(|d| match &d.kind.kind {
         DeckKind::Normal(n) => Some((d.id,DeckConfigId(n.config_id))), _ => None,
     }).collect::<BTreeMap<_,_>>();
@@ -41,8 +41,12 @@ pub(super) fn balancing(rows: &impl ReadRows, now: i64, west: i32, day: meguri_s
     let counted = rows.answer_due_range(day.today).map_err(storage)?.into_iter().filter_map(|r| {
         homes.get(&r.deck).map(|p|(*p,r.day,Entry { card:r.card,note:r.note }))
     }).collect::<Vec<_>>();
-    Ok(Some(LoadBalancer::new(day.today,day.next_day_at,&FixedClock::new(now,day::offset(west)?),presets,counted)
-        .map_err(|_|unsupported())?))
+    // Bound the retained cache conservatively: 99 buckets and Easy Days per
+    // preset, plus vector capacity and BTree note-index allocation per entry.
+    let bytes = (presets.len()+homes.values().collect::<std::collections::BTreeSet<_>>().len()).saturating_mul(16*1024)
+        .saturating_add(counted.len().saturating_mul(512));
+    Ok((Some(LoadBalancer::new(day.today,day.next_day_at,&FixedClock::new(now,day::offset(west)?),presets,counted)
+        .map_err(|_|unsupported())?),bytes))
 }
 
 pub(super) struct Prediction {

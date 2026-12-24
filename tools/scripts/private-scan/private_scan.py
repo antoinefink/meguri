@@ -1729,7 +1729,7 @@ PUBLIC_ARTIFACTS = {
     "server/web/src/browse-state.css":
         "4ba9fd86add558ebd0f9f9b3d834e86d048d56f1792edfaeefdbe35fff371b31",
     "server/src/collection/mcp/study/operations/tests.rs":
-        "8db98556f2144b4b46df726976ef0adbd3326593021d05ef23746b21a0ee17fe",
+        "55ba04f12833913f3839592fd87a3e1077134894825ca2a7ea7505567eeb2bc6",
     "server/web/tests/browser/study-frame.spec.ts":
         "49ca6476b14ba56c071edbd57a4f477751acbd8318695337a444e8879a9bf354",
     "server/web/tests/study-frame.test.ts":
@@ -1747,13 +1747,13 @@ PUBLIC_ARTIFACTS = {
     "server/web/tests/browser/study.spec.ts":
         "1356e784c4081f11cc8bd48d979bf05e44d305fdddcafafb04144cbb0bf30362",
     "server/src/accounts/study.rs":
-        "6d19b317515c4d8f71b3fcea37cbc7d822251f7a3f6aec101d7894e6d0119ee1",
+        "cc7124bd884651ad77f303698f3d330efdecccb93884d9da2bc047514176b15e",
     "server/src/collection/mcp/study.rs":
-        "93d5d278c77f1b3c3ae071ba905de1456f0e2d82e02ff03d2ecd8944fe26c1e2",
+        "e04de7c2070147863ee86ef19d9c23c815cee8219ff00ae65a54a3321f45035c",
     "server/src/collection/mcp/study/history.rs":
         "758119a074439f4abf73f80eca219b99ec1ca6e7496fa69a94c5fae5d24ef959",
     "server/src/collection/mcp/study/session.rs":
-        "ed1742581ba221714d682ea58bf88d2d7c513c99e9dc0b3acd58167d2689d13d",
+        "93b2f88e19f11573988502090597452d670efc04b13f3d80d151f4259cde52af",
     "server/src/collection/mcp/study/tests.rs":
         "167eed5654a51aed9fefff434cedc9894cff9784805b3e82b5dac7b6eeded62c",
     "server/web/scripts/card-runtime-inputs.json":

@@ -113,6 +113,7 @@ impl Service {
             }
             // Publish volatile effects immediately after a proven collection
             // commit, before any fallible journal acknowledgement or phase hook.
+            if let Some(s)=slot.as_mut() {s.published(&c)?;}
             {
                 let mut map=sessions.lock()?;
                 if let Some(s)=slot.clone() {Sessions::insert(&mut map,&id,s);}else{map.remove(&id);}

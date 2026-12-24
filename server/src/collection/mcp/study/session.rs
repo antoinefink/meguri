@@ -16,13 +16,16 @@ pub(crate) struct Session {
     pub head:Value,pub day_boundary:i64,pub issued:i64,pub last_answer_at:i64,pub last_answer_id:Option<String>,pub day:u32,
     pub siblings:BTreeMap<String,Vec<String>>,pub time_limit:Option<u64>,pub timebox_start:u64,pub bytes:usize,
     pub touched:Instant,pub totals:Totals,pub undo:Vec<Step>,pub redo:Vec<Step>,
+    pub queue:Option<super::queue::Retained>,
 }
 impl Session {
     pub fn new(generation:&str,epoch:i64,sign_in:[u8;32],scope:Value,west:i32,day:u32)->Result<Self> {
         Ok(Self {id:crate::crypto::random_token()?,generation:generation.into(),epoch,sign_in,scope,west,
-            head:Value::Null,day_boundary:0,siblings:BTreeMap::new(),time_limit:None,timebox_start:0,bytes:0,issued:0,last_answer_at:0,last_answer_id:None,day,touched:Instant::now(),totals:Totals::default(),undo:vec![],redo:vec![]})
+            head:Value::Null,day_boundary:0,siblings:BTreeMap::new(),time_limit:None,timebox_start:0,bytes:0,issued:0,last_answer_at:0,last_answer_id:None,day,touched:Instant::now(),totals:Totals::default(),undo:vec![],redo:vec![],queue:None})
     }
-    fn measure(&self)->usize {serde_json::to_vec(&json!([self.scope,self.head,self.undo,self.redo,self.totals,self.siblings])).map_or(usize::MAX,|v|v.len())}
+    fn measure(&self)->usize {serde_json::to_vec(&json!([self.scope,self.head,self.undo,self.redo,self.totals,self.siblings])).map_or(usize::MAX,|v|v.len()).saturating_add(self.queue.as_ref().map_or(0,super::queue::Retained::bytes))}
+    /// Finalize the tentative queue's witness only after collection COMMIT.
+    pub fn published(&mut self,c:&Connection)->Result<()> {super::queue::Retained::published(&mut self.queue,c)}
     pub fn trim(&mut self) {
         self.bytes=self.measure();
         while self.bytes.saturating_add(1024)>16*1024*1024 && (!self.undo.is_empty() || !self.redo.is_empty()) {

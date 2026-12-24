@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! W14's scheduler adapter. The caller owns authority, transaction, receipts
-//! and the in-memory session. No connection or card data escapes a request.
+//! and the in-memory session. No borrowed writer or transaction escapes a request.
 mod day;
 mod effects;
 mod overview;
@@ -13,6 +13,80 @@ use meguri_sched::{answer::Rating, model::sched_config::SchedConfig, queue::Coun
 use meguri_storage::{ReadRows, paging::BorrowedRows};
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use std::sync::{Arc,Mutex};
+
+/// The idle observer owns no transaction or publication lock. data_version is
+/// connection-local: keep this small read-only connection so commits by every
+/// request/native writer are visible, including writes preserving col stamps.
+/// Clones share only the observer; each tentative session owns its witness and
+/// scheduler state, so failed publication cannot advance the retained cache.
+#[derive(Clone)]
+struct Observer(Option<Arc<Mutex<Connection>>>);
+impl Observer {
+    fn open(c:&Connection)->Result<Self> {
+        let connection=if let Some(path)=c.path().filter(|p|!p.is_empty()) {
+            let observer=crate::collection::schema::open_mcp(std::path::Path::new(path),false)?;
+            observer.pragma_update(None,"cache_size",-16)?;
+            observer.pragma_update(None,"mmap_size",0)?;
+            Some(Arc::new(Mutex::new(observer)))
+        }else{None};
+        Ok(Self(connection))
+    }
+    fn version(&self,c:&Connection)->Result<u64> {
+        if let Some(observer)=&self.0 {
+            let observer=observer.lock().map_err(storage)?;
+            observer.pragma_query_value(None,"data_version",|r|r.get(0)).map_err(storage)
+        }else{Ok(c.total_changes())}
+    }
+}
+#[derive(Clone,PartialEq,Eq)]
+struct DatabaseState {col:(i64,i64,i64,i64),schema:i64,version:u64}
+impl DatabaseState {
+    fn read(c:&Connection,observer:&Observer)->Result<Self> {
+        let col=c.query_row("SELECT crt,mod,scm,usn FROM col WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+        let schema=c.pragma_query_value(None,"schema_version",|r|r.get(0))?;
+        Ok(Self {col,schema,version:observer.version(c)?})
+    }
+}
+#[derive(Clone)]
+pub(crate) struct Retained {
+    projection:projection::Projection,observer:Observer,database:DatabaseState,scope:Value,west:i32,
+    observed_changes:u64,
+}
+impl Retained {
+    pub(crate) fn bytes(&self)->usize {
+        self.projection.retained_bytes().saturating_add(32*1024)
+            .saturating_add(serde_json::to_vec(&self.scope).map_or(usize::MAX,|v|v.len().saturating_mul(4)))
+    }
+    fn bounded(&self)->Result<()> {
+        if self.bytes()>8*1024*1024 {return Err(storage("retained queue limit"));}Ok(())
+    }
+    /// Called only after collection COMMIT under publication. Do not mask a
+    /// write made after the last projection (settings, for example).
+    pub(crate) fn published(slot:&mut Option<Self>,c:&Connection)->Result<()> {
+        if let Some(state)=slot {
+            let database=DatabaseState::read(c,&state.observer)?;
+            if state.observed_changes!=c.total_changes() || state.database.col!=database.col || state.database.schema!=database.schema {
+                *slot=None;
+            }else{state.database=database;}
+        }Ok(())
+    }
+}
+fn retained<'a>(c:&Connection,now:i64,west:i32,scope:&Value,keep:Option<&str>,slot:&'a mut Option<Retained>)->Result<&'a mut Retained> {
+    let observer=match slot.as_ref() {Some(s)=>s.observer.clone(),None=>Observer::open(c)?};
+    let database=DatabaseState::read(c,&observer)?;
+    let day=day::read(c,now,west)?;
+    let rebuild=slot.as_ref().is_none_or(|s|s.database!=database || s.scope!=*scope || s.west!=west
+        || s.projection.day.today!=day.today || s.projection.day.next_day_at!=day.next_day_at);
+    if rebuild {
+        let state=Retained {projection:projection::Projection::read(c,now,west,scope,keep)?,observer,database,scope:scope.clone(),west,observed_changes:c.total_changes()};
+        state.bounded()?;*slot=Some(state);
+    }
+    let state=slot.as_mut().ok_or_else(||storage("missing retained queue"))?;
+    state.projection.keep(keep);
+    state.observed_changes=c.total_changes();
+    Ok(state)
+}
 
 fn storage(_: impl std::fmt::Display) -> Error { Error::new("storage_unavailable") }
 fn invalid() -> Error { Error::new("invalid_request") }
@@ -52,13 +126,12 @@ pub(super) fn start(c: &Connection, now: i64, west: i32) -> Result<()> {
     day::maintain(c, now, west)
 }
 
-pub(super) fn head(c: &Connection, now: i64, west: i32, scope: &Value, keep: Option<&str>) -> Result<Value> {
+pub(super) fn head(c: &Connection, now: i64, west: i32, scope: &Value, keep: Option<&str>, slot:&mut Option<Retained>) -> Result<Value> {
     register(c)?;
-    let mut projection = projection::Projection::read(c, now, west, scope, keep)?;
-    projection.head(c, now, west)
+    retained(c,now,west,scope,keep,slot)?.projection.head(c, now, west)
 }
 
-pub(super) fn answer(c: &Connection, now: i64, west: i32, scope: &Value, request: &Value) -> Result<Value> {
+pub(super) fn answer(c: &Connection, now: i64, west: i32, scope: &Value, request: &Value, slot:&mut Option<Retained>) -> Result<Value> {
     register(c)?;
     let card_id = CardId(id(&request["card_id"])?);
     let rating = match request["rating"].as_str() {
@@ -68,9 +141,10 @@ pub(super) fn answer(c: &Connection, now: i64, west: i32, scope: &Value, request
     };
     let taken = request["taken_milliseconds"].as_u64().ok_or_else(invalid)?;
     let answered_at = request["answered_at"].as_i64().ok_or_else(invalid)?.min(now);
-    // Transport supplies only its bound shown card. C4 permits keeping it after
-    // a rebuild, but this projection still checks current database eligibility.
-    let mut projection = projection::Projection::read(c, now, west, scope, request["card_id"].as_str())?;
+    // Reuse the exact queue/cache which supplied the labels. Rebuild only when
+    // its database/day/scope witness changed; C4 then retains an eligible head.
+    let state = retained(c,now,west,scope,request["card_id"].as_str(),slot)?;
+    let projection = &mut state.projection;
     let current = projection.entries(now).first().cloned();
     if current.as_ref().is_none_or(|(_, entry)| entry.id != card_id) {
         return Ok(json!({"result":"not_current","head":projection.head(c,now,west)?}));
@@ -91,7 +165,11 @@ pub(super) fn answer(c: &Connection, now: i64, west: i32, scope: &Value, request
         }
         // Practice is the only entirely ephemeral selection: no history, day
         // marker, counters or publication stamp, for any of the four buttons.
-        return Ok(json!({"result":"accepted","head":head(c,now,west,&next_scope,None)?,
+        projection.exclude_done(&next_scope);
+        let head=projection.head(c,now,west)?;
+        state.scope=next_scope;
+        state.bounded()?;
+        return Ok(json!({"result":"accepted","head":head,
             "day_changed":false,"time_limit_reached":false,"leech":null}));
     }
     // Rejecting an offer above writes nothing, including day maintenance.
@@ -109,7 +187,11 @@ pub(super) fn answer(c: &Connection, now: i64, west: i32, scope: &Value, request
     let leech = plan.leech.then(|| json!({"card_id":card.id.0.to_string(),
         "question":meguri_text::html::strip_markup(rendered["question_html"].as_str().unwrap_or_default()),
         "lapses":plan.card.lapses,"suspended":plan.suspended}));
-    Ok(json!({"result":"accepted","head":projection.head(c,now,west)?,
+    let head=projection.head(c,now,west)?;
+    state.database=DatabaseState::read(c,&state.observer)?;
+    state.observed_changes=c.total_changes();
+    state.bounded()?;
+    Ok(json!({"result":"accepted","head":head,
         "day_changed":false,"time_limit_reached":false,"leech":leech}))
 }
 

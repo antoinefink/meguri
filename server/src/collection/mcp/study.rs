@@ -60,7 +60,7 @@ pub(crate) fn project(c:&Connection,s:&mut Session,now:i64,west:i32,keep:Option<
     let changed=d.today!=s.day;
     if changed {s.clear_history();s.day=d.today;}
     s.west=west;
-    let head=queue::head(c,now,west,&s.scope,keep)?;
+    let head=queue::head(c,now,west,&s.scope,keep,&mut s.queue)?;
     issue(c,s,now,west,head)?;Ok(changed)
 }
 fn issue(c:&Connection,s:&mut Session,now:i64,west:i32,mut head:Value)->Result<()> {
@@ -146,7 +146,7 @@ pub(crate) fn run(c:&Connection,now:i64,generation:&str,epoch:i64,sign_in:[u8;32
             let cap=current["max_answer_milliseconds"].as_u64().unwrap_or(60_000);
             let ms=r["taken_milliseconds"].as_u64().unwrap_or(0).min(cap);
             answer["taken_milliseconds"]=json!(ms);
-            let mut value=queue::answer(c,now,west,&s.scope,&answer)?;
+            let mut value=queue::answer(c,now,west,&s.scope,&answer,&mut s.queue)?;
             if value["result"]=="accepted" {
                 s.totals.answer(text(r,"card_id")?,ms);s.last_answer_id=Some(text(r,"answer_id")?.into());s.last_answer_at=answered;
                 let crossed=s.time_limit.is_some_and(|limit|s.totals.milliseconds.saturating_sub(s.timebox_start)>=limit.saturating_mul(1000));
