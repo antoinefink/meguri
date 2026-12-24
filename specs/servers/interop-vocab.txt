@@ -742,6 +742,7 @@ server_now
 session_gone
 session_id
 show_play_buttons
+shown_card_id
 state_token
 step_id
 study_unavailable
