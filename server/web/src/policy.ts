@@ -12,5 +12,5 @@ export function passwordError(value: string): string | undefined {
   if (size > 1024) return "Make your password shorter.";
   return undefined;
 }
-export const navigation = ["/", "/setup", "/login", "/invite", "/reset", "/connection", "/collection", "/browse", "/settings", "/accounts", "/backup-storage", "/oauth/consent"] as const;
-export function protectedPath(path: string): boolean { return ["/connection", "/collection", "/browse", "/settings", "/accounts", "/backup-storage"].includes(path); }
+export const navigation = ["/", "/setup", "/login", "/invite", "/reset", "/connection", "/collection", "/browse", "/settings", "/accounts", "/backup-storage", "/oauth/consent", "/study", "/study/deck", "/study/session", "/study/settings"] as const;
+export function protectedPath(path: string): boolean { return ["/study", "/study/deck", "/study/session", "/study/settings", "/connection", "/collection", "/browse", "/settings", "/accounts", "/backup-storage"].includes(path); }

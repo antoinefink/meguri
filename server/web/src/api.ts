@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 export type Identity = { id: string; username: string; role: "admin" | "member" };
-export type Me = Identity & { server_url: string };
+export type Me = Identity & { server_url: string; study?: boolean };
 export type AccountStorage = { collection_bytes: number; media_bytes: number; total_bytes: number };
 export type CollectionBackup = { id: string; created_at: number; kind: "daily" | "weekly" | "monthly" | "before_restore"; size_bytes: number };
 export type BackupHistory = { account_id: string; backups: CollectionBackup[] };

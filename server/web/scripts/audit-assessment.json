@@ -139,12 +139,12 @@
         "sha256": "45c164d50eb4e334827fa389feaaf23c52af4359e30ef37cd0943bff0e3fb5c6"
       },
       "src/api.ts": {
-        "bytes": 15940,
-        "sha256": "956f640b59c940861c5bb80244d571b9203ac73c1d997041de87755dda3da1c5"
+        "bytes": 15957,
+        "sha256": "306515a55b7f4601d266c40167b2e7b72413ced3d074bac7551b4c47498559ec"
       },
       "src/app.tsx": {
-        "bytes": 16144,
-        "sha256": "24a00c5644a69e0c96e0624231131961446fe9569138760c4d6374c27b96cfd8"
+        "bytes": 17655,
+        "sha256": "192050a0959a5ebb9442bfccffd6edcf95ae1e132f5d9dc3d886d645741717f9"
       },
       "src/apple-touch-icon.png": {
         "bytes": 50588,
@@ -203,8 +203,8 @@
         "sha256": "0ae2c89a41d81364ed733065eb000f8495c901e5315e191a18cf572866610fb6"
       },
       "src/policy.ts": {
-        "bytes": 1168,
-        "sha256": "1710356f4ba544559ca2489c563cfe9c262d09eadb62916a67dd06d8a15b0073"
+        "bytes": 1292,
+        "sha256": "3a74e46b3e3dbf273dc2270df458cb4b9a80b05a8c0c20a0518cc8c606657718"
       },
       "src/security.tsx": {
         "bytes": 26123,
@@ -213,6 +213,14 @@
       "src/storage.ts": {
         "bytes": 346,
         "sha256": "e52593b7fc00da8d8354538999bf35e5c6db886bed06c7422823c446457c1d31"
+      },
+      "src/study-activity.tsx": {
+        "bytes": 3081,
+        "sha256": "5a082bd699acb5ff0c2b09b6fd9110e07e115220ba298949fae2005bd604041e"
+      },
+      "src/study-api.ts": {
+        "bytes": 2023,
+        "sha256": "00316bdbd61455f92cf2325e0fd277295f863e80c847a47c1d730659b6862469"
       },
       "src/study-frame-protocol.ts": {
         "bytes": 3858,
@@ -226,6 +234,18 @@
         "bytes": 9012,
         "sha256": "db703e40c785b5b23f9d544582a80d03f3444a857fcf8ab90bc425a50f7cdfe5"
       },
+      "src/study-preferences.ts": {
+        "bytes": 1125,
+        "sha256": "ace32a53e4012850205de29ce24ddfe23fdf64c2ef77a5d13797071e0c833e33"
+      },
+      "src/study-review.tsx": {
+        "bytes": 58956,
+        "sha256": "5c05e3f0ef0fe05cd6c99a9166832f4a9bcd2db9809aa62df78bde88ec3f2e46"
+      },
+      "src/study-settings.tsx": {
+        "bytes": 5903,
+        "sha256": "3649292b6e7caecc46a10a284d32f54f8a4d66ff38374217f97f57f40882604a"
+      },
       "src/study-typed-marks.ts": {
         "bytes": 5803,
         "sha256": "3d657c0b35e4d2fbf07adcd5d9c704045c5ba8455cb207b00121a57c895efe6b"
@@ -234,9 +254,25 @@
         "bytes": 4238,
         "sha256": "00958bd9e417f7e7d437afaeab2b67632e7657e47b18927ed7fb67a4799af105"
       },
+      "src/study-types.ts": {
+        "bytes": 6028,
+        "sha256": "e003e90009e4b108ff697f6afedec29d9945bbce7beb6c06ad10fc9bc51ec4c4"
+      },
+      "src/study-ui.tsx": {
+        "bytes": 5101,
+        "sha256": "8e497adc86a87e7280635c3079ce752f8bafe611ea93c679e6a8688a0f9ea259"
+      },
+      "src/study.css": {
+        "bytes": 15262,
+        "sha256": "2189be157766a70c5cf1b9d6818c99493b8cfb4db1048e707f81d350f4b56227"
+      },
+      "src/study.tsx": {
+        "bytes": 18857,
+        "sha256": "ffd906b424aeb58aaeb4cd6fb6b7130398c43465cf329d184b335c2bae490edc"
+      },
       "src/style.css": {
-        "bytes": 25033,
-        "sha256": "effd5a0581566f22573ab3b637e397842822d6595ee33aad124932197bb19a0c"
+        "bytes": 25273,
+        "sha256": "be8466dfc91002d24601edf86b833f3dda20316a1244d5502711030064a194d1"
       },
       "src/ui.tsx": {
         "bytes": 4952,
@@ -298,6 +334,10 @@
         "bytes": 25576,
         "sha256": "1036fa71240e739451a012fb025c4301ef82cd0b173704adf9df567a9e59883b"
       },
+      "tests/browser/study.spec.ts": {
+        "bytes": 34418,
+        "sha256": "1356e784c4081f11cc8bd48d979bf05e44d305fdddcafafb04144cbb0bf30362"
+      },
       "tests/passkeys.test.ts": {
         "bytes": 3967,
         "sha256": "b1307eb4fb4a428c2a8199063cf48e1072fbfc478d813297befa8078da46df9b"
@@ -328,7 +368,7 @@
       },
       "upstream-records.json": {
         "bytes": 7382,
-        "sha256": "d8acd14261bd2f33d611e178897cfc795f2cc76bf34eb7df8e521b8e613e9c26"
+        "sha256": "da887629cc87536829edd50afe0e478a9efd8471158e00fa1010341239cfcd2f"
       },
       "vite.config.ts": {
         "bytes": 1729,
@@ -378,8 +418,8 @@
         "sha256": "303972069cba005453abe7939235e27b5622e986968adb0344836cb0475875d9"
       },
       "server/src/httpapi/mod.rs": {
-        "bytes": 36775,
-        "sha256": "c395365cd9668b04dbe7cccfcb686abfff0e971e880f282aefacfe96437281ae"
+        "bytes": 38631,
+        "sha256": "1bea1917134eb6eb467fe8c24ef7080fcc49e24d5a08b7d67c4e8b73e81b6b58"
       },
       "server/src/webassets/mod.rs": {
         "bytes": 5267,
