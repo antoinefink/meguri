@@ -245,7 +245,7 @@ code#typeans { font-variant-ligatures: none; white-space: pre-wrap; }
     if (name === null) report('blocked_remote');
     return '';
   }
-  function cssURLs(css) { return mapCSSURLs(css, resource); }
+  function cssURLs(css) { return mapCSSURLs(css, value => value.trim().startsWith('#') ? value.trim() : resource(value)); }
   function rewrite(html) {
     const fragment = document.createElement('template');
     fragment.innerHTML = html;
@@ -351,7 +351,8 @@ code#typeans { font-variant-ligatures: none; white-space: pre-wrap; }
         if (!allowedTypes.has(item.type) || !(item.bytes instanceof ArrayBuffer) || item.bytes.byteLength > 8 * 1024 * 1024 || urls.has(item.name)) continue;
         urls.set(item.name, makeURL(new Blob([item.bytes], { type: item.type })));
       }
-      if (!extraInstalled) {
+      const firstRender = !extraInstalled;
+      if (firstRender) {
         extraInstalled = true;
         appearance(message.dark, message.zoom);
         // Element innerHTML keeps scripts inert until the explicit walk below.
@@ -364,7 +365,7 @@ code#typeans { font-variant-ligatures: none; white-space: pre-wrap; }
       }
       const css = document.getElementById('card-style');
       css.textContent = cssURLs(message.css);
-      await render(message.html, side === 'question' ? message.body_class : '', null, () => {
+      await render(message.html, side === 'question' || firstRender ? message.body_class : '', null, () => {
         appearance(message.dark, message.zoom);
         if (side === 'question') typedInput = document.querySelector('input#typeans');
         const input = side === 'question' ? typedInput : null;

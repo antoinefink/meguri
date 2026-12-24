@@ -185,6 +185,7 @@ main:focus { outline: none; }
   [data-slot="sidebar-menu-button"] span { flex-shrink: 0; }
   [data-slot="sidebar-menu-button"] .navigation-icon { display: none; }
   [data-slot="sidebar-menu-button"][aria-current="page"] { background: transparent; border-bottom-color: var(--ink); color: var(--ink); font-weight: 650; }
+  :root:not([data-theme="dark"]) [data-slot="sidebar-menu-button"][aria-current="page"] { border-bottom-color: rgb(38, 38, 38); }
   .account-layout [data-slot="sidebar-inset"] { margin-left: 0; padding: 1.5rem 1rem 2.5rem; }
   .auth-layout { padding: 1.5rem 1rem; }
   [data-slot="card-header"], [data-slot="card-content"] { padding-inline: 1.25rem; }

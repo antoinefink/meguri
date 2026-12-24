@@ -417,6 +417,49 @@ test("a reveal keeps script state; a new card destroys it and cannot rebind the 
   await secondChannel.evaluate(state => state.port.close());
   await secondChannel.dispose();
 });
+test("body classes survive a live reveal and initialize an answer in a replacement document after editing", async ({ page }) => {
+  await open(page);
+  const css = "body.card.card1 #styled{color:rgb(7,8,9)}body.authored-question #styled{font-weight:700}";
+  await show(page, `<p id="styled">Question</p><script>
+    onUpdateHook.push(() => document.body.classList.add('authored-question'));
+  </script>`, "question", css);
+  await expect(card(page).locator("body")).toHaveClass("card card1 authored-question");
+  await expect(card(page).locator("#styled")).toHaveCSS("color", "rgb(7, 8, 9)");
+  await show(page, '<p id="styled">Answer</p>', "answer", css);
+  await expect(card(page).locator("body")).toHaveClass("card card1 authored-question");
+  await expect(card(page).locator("#styled")).toHaveCSS("font-weight", "700");
+  // A saved edit replaces the document while keeping the answer side selected.
+  await page.evaluate(() => { (document.getElementById("synthetic-frame") as HTMLIFrameElement).src = "/study/card-frame"; });
+  await expect.poll(() => page.evaluate(() => window.__studyFrameTest.ready)).toBe(2);
+  await show(page, '<p id="styled">Edited answer</p>', "answer", css);
+  await expect(card(page).locator("body")).toHaveClass("card card1");
+  await expect(card(page).locator("#styled")).toHaveText("Edited answer");
+  await expect(card(page).locator("#styled")).toHaveCSS("color", "rgb(7, 8, 9)");
+  expect(await page.evaluate(() => window.__studyFrameTest.events.filter(event => ["script_error", "blocked_remote"].includes(String(event.data.m))))).toEqual([]);
+});
+
+test("CSS fragment references keep inline SVG paint in stylesheets, style tags and inline styles without warnings", async ({ page }) => {
+  await open(page);
+  const requests: string[] = [];
+  page.on("request", request => requests.push(request.url()));
+  await show(page, `<style>#from-style-tag{fill:url('#svg-gradient')}</style>
+    <svg xmlns="http://www.w3.org/2000/svg" width="60" height="20">
+      <defs><linearGradient id="svg-gradient"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs>
+      <rect id="from-stylesheet" width="20" height="20"/>
+      <rect id="from-style-tag" x="20" width="20" height="20"/>
+      <rect id="from-inline-style" x="40" width="20" height="20" style="fill:url(#svg-gradient)"/>
+    </svg>`, "question", String.raw`#from-stylesheet{fill:url(\23 svg-gradient)}`);
+  await expect(card(page).locator("#card-style")).toHaveText('#from-stylesheet{fill:url("#svg-gradient")}');
+  await expect(card(page).locator("#qa style")).toHaveText('#from-style-tag{fill:url("#svg-gradient")}');
+  await expect(card(page).locator("#from-inline-style")).toHaveAttribute("style", 'fill:url("#svg-gradient")');
+  for (const id of ["from-stylesheet", "from-style-tag", "from-inline-style"]) {
+    await expect(card(page).locator("#" + id)).toBeVisible();
+    expect(await card(page).locator("#" + id).evaluate(element => getComputedStyle(element).fill)).toContain('#svg-gradient');
+  }
+  expect(requests).toEqual([]);
+  expect(await page.evaluate(() => window.__studyFrameTest.events.filter(event => ["script_error", "blocked_remote"].includes(String(event.data.m))))).toEqual([]);
+});
+
 test("blob images, CSS URLs and a custom font load without an authenticated frame request", async ({ page }) => {
   await open(page);
   const image = [...Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="red"/></svg>')];

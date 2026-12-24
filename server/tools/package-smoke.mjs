@@ -266,7 +266,11 @@ try {
       await page.getByLabel('Username', { exact: true }).fill(credentials.username);
       await page.getByLabel('Password', { exact: true }).fill(credentials.password);
       await answered('login', '/api/login', () => page.getByRole('button', { name: 'Sign in', exact: true }).click());
+      browserStep = 'study';
+      await expect(page).toHaveURL(/\/study$/);
+      await expect(page.getByRole('heading', { name: 'Study', exact: true })).toBeVisible();
       browserStep = 'collection';
+      await page.getByRole('link', { name: 'Collection', exact: true }).click();
       await expect(page).toHaveURL(/\/collection$/);
       await expect(page.getByRole('heading', { name: 'Collection', exact: true })).toBeVisible();
       await answered('connection', '/api/me/mcp-grants', () => page.getByRole('link', { name: 'Connection', exact: true }).click());

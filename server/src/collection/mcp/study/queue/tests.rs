@@ -950,6 +950,7 @@ fn intervening_reads_do_not_acknowledge_unstamped_external_writes() {
         let scope = json!({"deck_id":"1"});
         let mut held = None;
         let c = crate::collection::schema::open_mcp(&path, false).unwrap();
+        register(&c).unwrap();
         let state = retained(&c, NOW, 0, &scope, None, &mut held).unwrap();
         let build = state.projection.queues[0].build();
         let version = state.database.version;
@@ -992,14 +993,18 @@ fn custom_answers_keep_the_queue_across_refresh_and_only_practice_tracks_done() 
             json!({"kind":kind,"days":7})
         };
         let mut slot = None;
+        let tx = c.unchecked_transaction().unwrap();
+        let before_changes = tx.total_changes();
         let started = run_request(
-            &c,
+            &tx,
             NOW,
             &mut slot,
             "custom",
-            json!({"deck_id":"1","custom":custom}),
+            json!({"generation":"generation","deck_id":"1","custom":custom}),
         );
         assert_eq!(started["result"], "started");
+        tx.commit().unwrap();
+        crate::accounts::study::published(&c, before_changes, &mut slot).unwrap();
         let session = slot.as_ref().unwrap();
         let scope = session.scope.clone();
         let build = session.queue.as_ref().unwrap().projection.queues[0].build();
@@ -1038,10 +1043,14 @@ fn custom_answers_keep_the_queue_across_refresh_and_only_practice_tracks_done() 
         request["session_id"] = json!(slot.as_ref().unwrap().id);
         request["answer_id"] = json!("synthetic-second");
         request["rating"] = json!("again");
+        let tx = c.unchecked_transaction().unwrap();
+        let before_changes = tx.total_changes();
         assert_eq!(
-            run_request(&c, NOW + 1000, &mut slot, "answer", request)["result"],
+            run_request(&tx, NOW + 1000, &mut slot, "answer", request)["result"],
             "accepted"
         );
+        tx.commit().unwrap();
+        crate::accounts::study::published(&c, before_changes, &mut slot).unwrap();
         assert_eq!(slot.as_ref().unwrap().totals.answers, 2);
     }
 }
