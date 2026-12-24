@@ -418,8 +418,8 @@ for (const operation of ["history", "restore"] as const) {
     // Delay JSON consumption rather than the network: the old component's
     // AbortController cannot mask the late error this regression exercises.
     await expect(page.locator("html")).toHaveAttribute("data-backup-json-waiting", path);
-    await page.getByRole("link", { name: "Password", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Change password", exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "Security", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Security", exact: true, level: 1 })).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new Event("release-backup-json")));
     await expect.poll(() => page.evaluate(path => (JSON.parse(document.documentElement.dataset.apiConsumed ?? "{}") as Record<string, number>)[path] ?? 0, path)).toBe(operation === "history" ? 2 : 1);
     await expect(page).toHaveURL(/\/settings$/);

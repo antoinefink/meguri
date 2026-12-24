@@ -6,6 +6,8 @@ import { consumeInitialToken, takeFragment } from "./bootstrap";
 import { api, asError, errorMessage } from "./api";
 import type { Me } from "./api";
 import { navigation, protectedPath } from "./policy";
+import { noPasskeys, passkeySupport } from "./passkeys";
+import type { PasskeySupport } from "./passkeys";
 import { CredentialsForm } from "./forms";
 import type { FormMode } from "./forms";
 import { BackupStorage } from "./backup-storage";
@@ -14,6 +16,7 @@ import { Collection } from "./collection";
 import { Browse } from "./browse";
 import { Connection } from "./connection";
 import { Consent } from "./consent";
+import { Security } from "./security";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Outcome, Sidebar, SidebarContent, SidebarGroup, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./ui";
 import type { OutcomeValue } from "./ui";
 import pomegranate from "./favicon-64.png";
@@ -59,7 +62,7 @@ export function App() {
   });
   const currentUrl = useRef(location.pathname + location.search);
   const [me, setMe] = useState<Me | null>(null), [setup, setSetup] = useState(false), [loading, setLoading] = useState(true);
-  const [deployment, setDeployment] = useState<"cloudflare" | undefined>();
+  const [deployment, setDeployment] = useState<"cloudflare" | undefined>(), [support, setSupport] = useState<PasskeySupport>(noPasskeys);
   const [bootstrapError, setBootstrapError] = useState<OutcomeValue | null>(null), [notice, setNotice] = useState<OutcomeValue | null>(null);
   const [signingOut, setSigningOut] = useState(false), logoutBusy = useRef(false);
   const [identityVisit, setIdentityVisit] = useState(0);
@@ -81,12 +84,13 @@ export function App() {
     if (startup.current) return;
     startup.current = true; setLoading(true); setBootstrapError(null);
     try {
-      const status = await api<{ setup_required: boolean; deployment?: "cloudflare" }>("/api/status");
+      const status = await api<{ setup_required: boolean; deployment?: "cloudflare"; passkeys?: boolean }>("/api/status");
+      const passkeys = await passkeySupport(status.passkeys === true);
       let identity: Me | null = null;
       try { identity = await api<Me>("/api/me"); }
       catch (caught) { if (asError(caught).status !== 401) throw caught; }
       if (!alive.current) return;
-      setSetup(status.setup_required); setDeployment(status.deployment); setMe(identity);
+      setSetup(status.setup_required); setDeployment(status.deployment); setSupport(passkeys); setMe(identity);
     } catch (caught) {
       if (alive.current) setBootstrapError({ error: true, text: errorMessage(asError(caught)) });
     } finally { startup.current = false; if (alive.current) setLoading(false); }
@@ -163,18 +167,19 @@ export function App() {
   if (loading) content = <p role="status">Opening Meguri…</p>;
   else if (bootstrapError) content = <Card><CardHeader><CardTitle>Could not open your account</CardTitle></CardHeader><CardContent><Outcome value={bootstrapError} /><Button onClick={() => void bootstrap()}>Try loading again</Button></CardContent></Card>;
   else if (!navigation.some(path => path === page.path)) content = <Card><CardHeader><CardTitle>Page not found</CardTitle><CardDescription>This address does not match a Meguri account page.</CardDescription></CardHeader><CardContent>{link(me ? accountHomePath : "/login", me ? "Go to Collection" : "Go to sign in")}</CardContent></Card>;
-  else if (page.path === "/oauth/consent") content = <Consent key={page.visit} request={page.token} clearRequest={clearToken} me={me} onLogin={setMe} onSessionLoss={clearIdentity} link={link} />;
+  else if (page.path === "/oauth/consent") content = <Consent key={page.visit} request={page.token} clearRequest={clearToken} me={me} onLogin={setMe} onSessionLoss={clearIdentity} support={support} link={link} />;
   else if (capabilityPage && me) content = <Card className="auth-card"><CardHeader><CardTitle>Check your account</CardTitle><CardDescription>You are signed in as {me.username} ({me.role === "admin" ? "administrator" : "member"}).</CardDescription></CardHeader><CardContent className="stack"><p>This link may be intended for a different account. Sign out before using it.</p><Button aria-disabled={signingOut} onClick={() => void logout(true)}>{signingOut ? "Signing out…" : `Sign out ${me.username}`}</Button>{link(accountHomePath, "Return to your account")}</CardContent></Card>;
   else if (["/accounts", "/backup-storage"].includes(page.path) && me?.role !== "admin") content = <Card><CardHeader><CardTitle>Administrator access required</CardTitle><CardDescription>Your member account does not have permission to manage accounts.</CardDescription></CardHeader><CardContent>{link(accountHomePath, "Return to Collection")}</CardContent></Card>;
   else if (page.path === "/backup-storage" && me) content = <BackupStorage key={`${page.visit}:${me.id}`} sessionLoss={sessionLoss} />;
   else if (page.path === "/accounts" && me) content = <Accounts me={me} sessionLoss={sessionLoss} />;
   else if (page.path === "/collection" && me) content = <Collection key={`${page.visit}:${me.id}`} accountId={me.id} sessionLoss={sessionLoss} />;
   else if (page.path === "/browse" && me) content = <Browse key={`${page.visit}:${me.id}`} accountId={me.id} sessionLoss={sessionLoss} refreshIdentity={() => setIdentityVisit(value => value + 1)} guardNavigation={guard => { navigationGuard.current = guard; }} />;
-  else if (page.path === "/connection" && me) content = <Connection key={`${page.visit}:${me.id}`} me={me} sessionLoss={sessionLoss} refreshIdentity={() => setIdentityVisit(value => value + 1)} />;
+  else if (page.path === "/connection" && me) content = <Connection key={`${page.visit}:${me.id}`} me={me} support={support} sessionLoss={sessionLoss} refreshIdentity={() => setIdentityVisit(value => value + 1)} />;
+  else if (page.path === "/settings" && me) content = <Security key={`${page.visit}:${me.id}`} me={me} support={support} sessionLoss={sessionLoss} onSignedOut={message => { clearIdentity(); go("/login", message, true); }} />;
   else if (page.path === "/login" && me) content = <Card className="auth-card"><CardHeader><CardTitle>Signed in as {me.username}</CardTitle></CardHeader><CardContent className="stack">{link(accountHomePath, "Open Collection")}<Button variant="outline" aria-disabled={signingOut} onClick={() => void logout()}>Sign out</Button></CardContent></Card>;
-  else if (["/login", "/setup", "/invite", "/reset", "/settings"].includes(page.path) && (!protectedPath(page.path) || me)) content = <CredentialsForm key={page.visit} mode={page.path.slice(1) as FormMode} setupDeployment={page.path === "/setup" ? deployment : undefined} token={page.token} clearToken={clearToken} onLogin={identity => { setMe(identity); go(accountHomePath, "Signed in.", true); }} onSuccess={message => { clearIdentity(); if (page.path === "/setup") setSetup(false); go("/login", message, true); }} onSessionLoss={sessionLoss} link={link} />;
+  else if (["/login", "/setup", "/invite", "/reset"].includes(page.path)) content = <CredentialsForm key={page.visit} mode={page.path.slice(1) as FormMode} setupDeployment={page.path === "/setup" ? deployment : undefined} token={page.token} clearToken={clearToken} onLogin={identity => { setMe(identity); go(accountHomePath, "Signed in.", true); }} onSuccess={message => { clearIdentity(); if (page.path === "/setup") setSetup(false); go("/login", message, true); }} support={support} link={link} />;
   else content = <p role="status">Opening account page…</p>;
-  const links: [string, string][] = [["/collection", "Collection"], ["/browse", "Browse"], ["/connection", "Connection"], ["/settings", "Password"], ...(me?.role === "admin" ? [["/accounts", "Accounts"] as [string, string]] : [])];
+  const links: [string, string][] = [["/collection", "Collection"], ["/browse", "Browse"], ["/connection", "Connection"], ["/settings", "Security"], ...(me?.role === "admin" ? [["/accounts", "Accounts"] as [string, string]] : [])];
   const accountIdentity = me && <>
     <IdentityIcon />
     <div className="footer-identity">

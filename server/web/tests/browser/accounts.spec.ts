@@ -86,7 +86,7 @@ async function accountShell(page: Page, username: string, admin: boolean) {
   await brand(page);
   const mobile = page.viewportSize()!.width <= 768;
   const navigation = page.getByRole("navigation", { name: "Account", exact: true });
-  const names = admin ? ["Collection", "Browse", "Connection", "Password", "Accounts"] : ["Collection", "Browse", "Connection", "Password"];
+  const names = admin ? ["Collection", "Browse", "Connection", "Security", "Accounts"] : ["Collection", "Browse", "Connection", "Security"];
   await expect(navigation.getByRole("link")).toHaveCount(names.length);
   await expect(navigation.getByRole("link")).toHaveText(names);
   for (const name of names) {
@@ -386,13 +386,16 @@ async function openCapability(page: Page, url: string) {
   try { await page.goto(url); } catch { throw new Error("Could not open the synthetic capability page"); }
 }
 async function fillPassword(page: Page, value: string) {
+  // Links that open an account offer a passkey first where the browser can keep one.
+  const choice = page.getByRole("radio", { name: "Password", exact: true });
+  if (await choice.count()) await choice.check();
   await page.getByLabel("New password", { exact: true }).fill(value);
   await page.getByLabel("Confirm new password", { exact: true }).fill(value);
 }
 async function signIn(page: Page, username: string, password: string) {
   await page.goto("/login");
   await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
-  await expect(page.getByText("Use your Meguri username and password.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Use a passkey, or your username and password.", { exact: true })).toBeVisible();
   await expect(page.getByRole("main")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByLabel("Username", { exact: true })).toBeFocused();
@@ -506,7 +509,7 @@ test("setup, invitation, member settings, reset and admin actions over private H
   await audit(page, "anonymous-login-wide");
   // Hold the actual authenticated Rust response across same-document Back navigation.
   await page.goto("/reset");
-  await expect(page.getByRole("heading", { name: "Reset your password", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Reset your sign-in", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Go to sign in", exact: true }).click();
   let releaseIdentity!: () => void, identityReady!: () => void, identityFailed!: (error: unknown) => void;
   const release = new Promise<void>(resolve => { releaseIdentity = resolve; });
@@ -527,14 +530,14 @@ test("setup, invitation, member settings, reset and admin actions over private H
   try {
     await held;
     await page.goBack();
-    await expect(page.getByRole("heading", { name: "Reset your password", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Reset your sign-in", exact: true })).toBeVisible();
     const completed = page.waitForResponse(response => new URL(response.url()).pathname === "/api/me", { timeout: 8_000 });
     releaseIdentity();
     expect(await (await completed).finished()).toBeNull();
     // Flush rendering after the real fetch body has completed, with no timer delay.
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await expect(page).toHaveURL(`${baseURL}/reset`);
-    await expect(page.getByRole("heading", { name: "Reset your password", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Reset your sign-in", exact: true })).toBeVisible();
   } finally { releaseIdentity(); await page.unroute("**/api/me"); }
   const logout = await page.context().request.post(`${baseURL}/api/logout`, { data: {}, headers: { Origin: baseURL } });
   expect(logout.ok()).toBe(true);
@@ -624,8 +627,8 @@ test("setup, invitation, member settings, reset and admin actions over private H
   await expect(member.getByRole("heading", { name: "Administrator access required" })).toBeVisible();
   await expect(member.getByRole("button", { name: "Create invitation", exact: true })).toHaveCount(0);
   await expect(member.getByRole("link", { name: "Return to Collection", exact: true })).toHaveAttribute("href", "/collection");
-  await member.getByRole("link", { name: "Password", exact: true }).click();
-  await expect(member.getByRole("heading", { name: "Change password", exact: true })).toBeVisible();
+  await member.getByRole("link", { name: "Security", exact: true }).click();
+  await expect(member.getByRole("heading", { name: "Security", exact: true, level: 1 })).toBeVisible();
   await audit(member, "password-settings-narrow");
   await member.getByLabel("Current password", { exact: true }).fill(initialPassword);
   await fillPassword(member, replacedPassword);
@@ -680,7 +683,7 @@ test("setup, invitation, member settings, reset and admin actions over private H
   await expect(member.getByText(`You are signed in as ${memberUsername} (member).`, { exact: true })).toBeVisible();
   await expect(member.getByRole("link", { name: "Return to your account", exact: true })).toHaveAttribute("href", "/collection");
   await member.getByRole("button", { name: `Sign out ${memberUsername}`, exact: true }).click();
-  await expect(member.getByRole("heading", { name: "Reset your password" })).toBeVisible();
+  await expect(member.getByRole("heading", { name: "Reset your sign-in" })).toBeVisible();
   await expect(member.getByLabel("Username", { exact: true })).toHaveCount(0);
   await member.setViewportSize({ width: 1280, height: 900 });
   await audit(member, "reset-wide");
@@ -706,7 +709,7 @@ test("setup, invitation, member settings, reset and admin actions over private H
   await expect(adminRow.getByRole("button", { name: "Actions for root.admin", exact: true })).toBeFocused();
   await signIn(member, memberUsername, resetPassword);
   await context.request.post(`${baseURL}/api/logout`, { data: {}, headers: { Origin: baseURL! } });
-  await member.getByRole("link", { name: "Password", exact: true }).click();
+  await member.getByRole("link", { name: "Security", exact: true }).click();
   await expect(member.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
   await expect(member.getByLabel("Username", { exact: true })).toHaveValue("");
   await accountAction(memberRow, `Disable ${memberUsername}`);

@@ -4,7 +4,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { createServer, request as httpsRequest } from "node:https";
 import { request as httpRequest } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { once } from "node:events";
 const binary = "/binary/meguri-sync-server", output = "/out";
 const packaged = process.argv[2] === "package";
@@ -40,6 +40,32 @@ function api(origin, path, body, cookie = "") {
     request.on("error", reject);
     request.end(body === undefined ? undefined : JSON.stringify(body));
   });
+}
+// A software passkey holder for previews. Its keys are synthetic, live only as long as the fixture,
+// and load into a browser's virtual authenticator from preview.json.
+function passkeyHolder(origin) {
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const { x, y } = publicKey.export({ format: "jwk" }), id = randomBytes(32), part = value => Buffer.from(value, "base64url");
+  const key = Buffer.concat([Buffer.from("a5010203262001215820", "hex"), part(x), Buffer.from("225820", "hex"), part(y)]);
+  // User present and verified, able to sync and synced.
+  const data = (flags, rest = []) => Buffer.concat([createHash("sha256").update(new URL(origin).hostname).digest(), Buffer.from([0x1d | flags, 0, 0, 0, 0]), ...rest]);
+  const client = (type, challenge) => Buffer.from(JSON.stringify({ type, challenge, origin, crossOrigin: false }));
+  let userHandle = "";
+  return {
+    create({ challenge, user_id }, name) {
+      userHandle = user_id;
+      return { name, client_data: client("webauthn.create", challenge).toString("base64url"), transports: ["internal", "hybrid"],
+        authenticator_data: data(0x40, [Buffer.alloc(16), Buffer.from([0, id.length]), id, key]).toString("base64url") };
+    },
+    get({ challenge }) {
+      const authenticator = data(0), client_data = client("webauthn.get", challenge);
+      const signature = sign("sha256", Buffer.concat([authenticator, createHash("sha256").update(client_data).digest()]), privateKey);
+      return { id: id.toString("base64url"), client_data: client_data.toString("base64url"), authenticator_data: authenticator.toString("base64url"), signature: signature.toString("base64url"), user_handle: userHandle };
+    },
+    // The shape WebAuthn.addCredential takes in the DevTools protocol.
+    credential: () => ({ credentialId: id.toString("base64"), isResidentCredential: true, rpId: new URL(origin).hostname, signCount: 0, backupEligibility: true, backupState: true,
+      userHandle: Buffer.from(userHandle, "base64url").toString("base64"), privateKey: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64") }),
+  };
 }
 async function start(name, port) {
   const origin = `https://localhost:${port}`, root = packaged ? "/data/owner" : `/fixtures/${randomUUID()}`;
@@ -98,6 +124,25 @@ try {
   // Exercise member authentication as well as claim, without changing preview UI state.
   const memberLogin = await api(preview.origin, "/api/login", member);
   await api(preview.origin, "/api/me", undefined, memberLogin.cookie);
+  // Beside the two password accounts: one with only a passkey, one with both.
+  const passkeyAccounts = {};
+  for (const [name, password] of [["preview.passkey", null], ["preview.both", "Synthetic both password 2026"]]) {
+    const invite = await api(preview.origin, "/api/admin/invitations", {}, login.cookie), token = new URL(invite.data.url).hash.slice(7);
+    const holder = passkeyHolder(preview.origin);
+    if (password) {
+      await api(preview.origin, "/api/invitations/claim", { token, username: name, password });
+      const session = await api(preview.origin, "/api/login", { username: name, password });
+      await api(preview.origin, "/api/me/passkeys", holder.create((await api(preview.origin, "/api/me/passkeys/options", {}, session.cookie)).data, "Synthetic keychain"), session.cookie);
+    } else {
+      const { data } = await api(preview.origin, "/api/passkeys/claim/options", { kind: "invite", token, username: name });
+      await api(preview.origin, "/api/invitations/claim", { token, username: name, passkey: { ...holder.create(data, "Synthetic keychain"), account_id: data.user_id } });
+    }
+    // Exercise the passkey, not only its registration.
+    const signedIn = await api(preview.origin, "/api/passkeys/login", holder.get((await api(preview.origin, "/api/passkeys/login/options", {})).data));
+    const security = await api(preview.origin, "/api/me/security", undefined, signedIn.cookie);
+    if (security.data.passkeys.length !== 1 || security.data.password !== Boolean(password)) throw new Error("Unexpected synthetic sign-in methods");
+    passkeyAccounts[password ? "both" : "passkey_only"] = { username: name, ...(password ? { password } : {}), credential: holder.credential() };
+  }
   const unusedInvite = await api(preview.origin, "/api/admin/invitations", {}, login.cookie);
   const accounts = await api(preview.origin, "/api/admin/accounts", undefined, login.cookie);
   const memberId = accounts.data.accounts.find(account => account.username === member.username).id;
@@ -105,7 +150,7 @@ try {
   await api(preview.origin, "/api/logout", {}, login.cookie);
   const identity = { binary_sha256: createHash("sha256").update(await readFile(binary)).digest("hex"),
     assets: JSON.parse(await readFile("/binary/assets.json", "utf8")),
-    preview: { origin: preview.origin, admin, member, member_authenticated: true, invite: unusedInvite.data, reset: reset.data },
+    preview: { origin: preview.origin, admin, member, member_authenticated: true, ...passkeyAccounts, invite: unusedInvite.data, reset: reset.data },
     setup: { origin: setup.origin }, test: { origin: test.origin } };
   await writeFile(`${output}/preview.json`, JSON.stringify(identity, null, 2), { mode: 0o600 });
   }
