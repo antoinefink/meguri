@@ -60,7 +60,9 @@ function collection(): Buffer {
   try {
     db = new DatabaseSync(path);
     db.exec(readFileSync("/collection-schema.sql", "utf8").replaceAll("COLLATE unicase", "COLLATE NOCASE"));
-    db.exec("INSERT INTO col VALUES(1,1704067200,1704067200000,1704067200000,18,0,0,0,'','','','','')");
+    // Prepared full upload: rows start at USN 0, col.usn has advanced to 1,
+    // and mod/scm/ls share the upload preparation timestamp (one-way O6.2).
+    db.exec("INSERT INTO col VALUES(1,1704067200,1704067200000,1704067200000,18,0,1,1704067200000,'','','','','')");
     // Put rollover at least eleven hours away without altering either clock.
     const config: Record<string, number | boolean> = { fsrs: true, schedVer: 2, sched2021: true,
       creationOffset: 0, localOffset: 0, rollover: (new Date().getUTCHours() + 12) % 24,
@@ -134,7 +136,9 @@ async function round(request: APIRequestContext, origin: string, key: string, mi
     const sanity = await native<{ status: string; c: unknown; s: unknown }>(request, origin, key, "sanityCheck2", { client: counts });
     expect(sanity).toEqual({ status: "ok", c: counts, s: counts });
     expect(await native<number>(request, origin, key, "finish", {})).toBeGreaterThan(0);
-    return { min: meta.usn, changes, chunk };
+    // Selection is inclusive; successful finish stores U + 1 as the peer's
+    // next minUsn (normal-sync N9), excluding rows this round already delivered.
+    return { min: meta.usn + 1, changes, chunk };
   } catch (error) {
     // Release a real sync round on assertion failure; never retry the test.
     await native(request, origin, key, "abort", {}).catch(() => undefined);
@@ -268,6 +272,37 @@ test("real Study overview, deck, card, Good, history and incremental persistence
       await expect(page).toHaveURL(/\/study\/session$/);
       await expect(page.getByRole("region", { name: side, exact: true })).toBeVisible();
       await expect(page.locator('iframe[sandbox="allow-scripts"]')).toHaveCount(1);
+      const region = page.locator(".study-frame-region");
+      const verifyFrameBounds = async () => {
+        await expect.poll(() => page.locator(".st-rv").evaluate(review => {
+          const header = review.querySelector(".st-rbar")!.getBoundingClientRect();
+          const ratings = review.querySelector(".st-answer")!.getBoundingClientRect();
+          const container = review.querySelector(".study-frame-region")!;
+          const bounds = container.getBoundingClientRect();
+          const card = container.querySelector("iframe")!.getBoundingClientRect();
+          const warnings = Array.from(container.querySelectorAll(":scope > p")).reduce((height, warning) => {
+            const style = getComputedStyle(warning);
+            return height + warning.getBoundingClientRect().height + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
+          }, 0);
+          return Math.max(Math.abs(bounds.top - header.bottom), Math.abs(bounds.bottom - ratings.top),
+            Math.abs(card.top - bounds.top - warnings), Math.abs(card.bottom - bounds.bottom),
+            Math.abs(card.left - bounds.left), Math.abs(card.right - bounds.right));
+        }), "The card fills the space between the review header and ratings, below any warnings").toBeLessThanOrEqual(1);
+      };
+      await verifyFrameBounds();
+      // Exercise wrapped warning banners without changing the real card or captures.
+      await region.evaluate(container => {
+        for (const text of ["This card could not be displayed normally. Showing its text.",
+          "This card uses content from the internet, which is not loaded here."]) {
+          const warning = document.createElement("p");
+          warning.dataset.layoutWarning = "true";
+          warning.textContent = text;
+          container.insertBefore(warning, container.querySelector("iframe"));
+        }
+      });
+      try { await verifyFrameBounds(); }
+      finally { await region.locator("[data-layout-warning]").evaluateAll(warnings => warnings.forEach(warning => warning.remove())); }
+      await expect(page.locator('iframe[sandbox="allow-scripts"]')).toBeInViewport({ ratio: 1 });
       await expect(frame.locator(".term")).toBeVisible();
       expect(await frame.locator(".term").innerText() === samples[0][0], "The actual first question rendered in the isolated card").toBe(true);
       if (side === "Question") {
@@ -275,6 +310,8 @@ test("real Study overview, deck, card, Good, history and incremental persistence
         await expect(frame.locator(".translation")).toHaveCount(0);
       } else {
         await expect(frame.locator(".translation")).toBeVisible();
+        await expect(frame.locator(".translation")).toBeInViewport({ ratio: 1 });
+        await expect(frame.locator(".example")).toBeInViewport({ ratio: 1 });
         expect(await frame.locator(".translation").innerText() === samples[0][1], "The template rendered its answer").toBe(true);
         expect(await frame.locator(".example").innerText() === samples[0][2], "The example rendered below the answer").toBe(true);
         for (const name of ["Again", "Hard", "Good", "Easy"]) await expect(page.getByRole("button", { name: new RegExp(`^${name}(?:,|\\s)`) })).toBeEnabled();

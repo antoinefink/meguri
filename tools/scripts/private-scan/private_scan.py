@@ -856,7 +856,7 @@ PUBLIC_ARTIFACTS = {
     "server/cloudflare/src/oauth/tests.rs":
         "dbfa1e197f5deabb7be16b382a25a38153022921c0c60018b758f73630b9ce2d",
     "server/cloudflare/src/web/tests.rs":
-        "15a7da926d1832181a441bed26608a48cc2433c62b1ff00b44b2120e23914d77",
+        "25aaf6668a64d266c27aceed4f7cacc0fd7010a98c78a878fdb9a72743ce1009",
     "docs/process/review-log/2026-12/21/mcp-template-warning.md":
         "aa40c05e7e0c386d5c99d6e39c954c6d5e4d6c578cbee01f9770f4c37491a277",
     "server/src/mcp_service/management_tests/append_fields.rs":
@@ -1713,7 +1713,7 @@ PUBLIC_ARTIFACTS = {
     "docs/process/review-log/2026-12/24/web-study-trial.md":
         "f6b6a83150c1e4fdd68a3462f693c61f0a287a3860674a883d6cd0e2ee2e20ed",
     "server/web/tests/browser/study-real.spec.ts":
-        "4114ccb5f4fa722e1a145ffc1e8de6a0f131892c6f55878e9a8f34a697ec9526",
+        "0da70b0d5b6a62762fdc723ba69562b0a294439025e9abf42f5a5c787430a427",
     "server/src/collection/mcp/study/render/media.rs":
         "ac2b4c13fd2af1e7b2f7aee81619606c49a2056c2d88d76d2d106429478b2758",
     "server/src/collection/mcp/study/queue/effects.rs":

@@ -251,8 +251,8 @@
         "sha256": "1b9e6779e00934f1c67403428c130c4326e8ff5eb72371e9c455badd81efdd20"
       },
       "src/study-frame.css": {
-        "bytes": 512,
-        "sha256": "89469c96c55ab5b93e885803f849b88dd30275cd192075fb6157ac6c9c493d80"
+        "bytes": 662,
+        "sha256": "2a83f1b549e33396fea0b54974b75a84f13b3b8145ea6498c1dd4bb74916aec9"
       },
       "src/study-frame.tsx": {
         "bytes": 7347,
@@ -355,8 +355,8 @@
         "sha256": "09117035f196d015dc669ca6522f948861869cefefd9dbdaff18e71082c81a39"
       },
       "tests/browser/study-real.spec.ts": {
-        "bytes": 26101,
-        "sha256": "4114ccb5f4fa722e1a145ffc1e8de6a0f131892c6f55878e9a8f34a697ec9526"
+        "bytes": 28736,
+        "sha256": "0da70b0d5b6a62762fdc723ba69562b0a294439025e9abf42f5a5c787430a427"
       },
       "tests/browser/study.spec.ts": {
         "bytes": 55988,

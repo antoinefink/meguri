@@ -109,7 +109,12 @@ pub(super) fn handle(
                 Backend::parse(body)?,
                 &runtime,
             )?)?,
-            "suspend" => serde_json::to_value(backend.browse_suspend(path, &access, Backend::parse(body)?, &runtime)?)?,
+            "suspend" => serde_json::to_value(backend.browse_suspend(
+                path,
+                &access,
+                Backend::parse(body)?,
+                &runtime,
+            )?)?,
             "delete" => {
                 backend.browse_delete(path, &access, Backend::parse(body)?, &runtime)?;
                 json!({})
