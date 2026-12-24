@@ -93,6 +93,9 @@ export async function testWeb(fetchOrigin, secret) {
   }
   await fail('/api/me/study/overview', { method: 'POST', session: ownerCookie, body: {} }, 400, 'invalid_request');
   await fail('/api/me/study/overview', { method: 'POST', session: ownerCookie, body: {}, headers: { 'x-meguri-expected-account': 'malformed' } }, 400, 'invalid_request');
+  await fail('/api/me/study/overview', { method: 'POST', session: ownerCookie, body: {}, headers: { 'x-meguri-expected-account': Buffer.alloc(32, 1).toString('base64url') } }, 409, 'stale_authority');
+  await fail('/api/me/study/overview', { method: 'POST', session: ownerCookie, body: {}, headers: { 'x-meguri-expected-account': owner.id }, origin: null }, 403, 'origin_rejected');
+  await fail('/api/me/study/overview', { method: 'POST', session: ownerCookie, body: {}, headers: { 'x-meguri-expected-account': owner.id, 'sec-fetch-site': 'cross-site' } }, 403, 'origin_rejected');
   await fail('/api/me/study/overview', { method: 'POST', session: ownerCookie, body: {}, headers: { 'x-meguri-expected-account': owner.id }, origin: 'https://outside.invalid' }, 403, 'origin_rejected');
   await fail('/api/me/study/overview', { method: 'POST', body: {}, headers: { 'x-meguri-expected-account': owner.id } }, 401, 'authentication_failed');
   const secondLogin = await ok("/api/login", { method: "POST", body: { username: "owner", password } });

@@ -139,7 +139,10 @@ includes `state`; available `detail` replies also include `lapses` and the opaqu
 suspended: boolean}` changes only the selected card after checking its revision
 and original browser authority. It returns `{account_id, card_id, revision,
 state}` and uses ordinary sync stamps. Unsuspension restores the native queue;
-it does not unbury a card. Study remains disabled on Workers.
+it does not unbury a card. Like other Browse writes, suspension and unsuspension
+return HTTP 409 `busy` while that account has an active native sync round.
+The Browse request body limit is 256 KiB, including for `suspend`.
+Study remains disabled on Workers.
 
 Recovery points preserve whole collection files and referenced media within the
 same Durable Object. They are not independent disaster recovery. Logical usage

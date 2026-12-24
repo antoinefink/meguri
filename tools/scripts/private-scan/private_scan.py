@@ -848,7 +848,7 @@ PUBLIC_ARTIFACTS = {
     "server/tests/native_limits.rs":
         "191926e1d866429f9c449259d2b043cd4c91b585286a6da0310f2569d4b02d16",
     "server/cloudflare/src/service.rs":
-        "47a8a0bb5d80cf3174c1af482e14fc98582741ee731a2176d41e8e185666352c",
+        "ed205f83d54ccc3fd26c7e3f9094bf2bd145aed262fbe60873e26f9dc0c2ca8b",
     "server/cloudflare/src/web/auth.rs":
         "acd067cb80776afb19f213bc99dc33b659088ea80ce81b37b0ebe9e53cb9a01e",
     "server/cloudflare/src/tests.rs":
@@ -1719,9 +1719,9 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/study/queue/effects.rs":
         "17cb7ca26f984a0b66edb3c0397f99b477e0c4259ee8b59320eeba473e7ee476",
     "server/cloudflare/API.md":
-        "d8be9b863af007fafded4cb00835cb0b99a2b5a9cf57b5c73aab40738e8520ee",
+        "5053cb677f2064991355bac4d48d8c132472cb23e80700f15330d0685e7c0a06",
     "server/cloudflare/tests/service.test.mjs":
-        "4089022e92e62c62e3bebe8e7251f1fb478be3e0e0dda51d886751b1be80fa61",
+        "0e3992e980f68938df1772a02723b230686a181ac7def5bdea3b2687545d32ff",
     "server/cloudflare/worker/service.mjs":
         "d8dd6eaa9d11b79c1dc119d696203b191f8a88532482d92430201dccf60e5e6b",
     "server/src/httpapi/mod.rs":

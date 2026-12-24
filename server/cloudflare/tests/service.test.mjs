@@ -29,6 +29,38 @@ for (const [name,run,mcp] of [['web',testWeb,false],['data',testData,false],['oa
 test('MCP resources run against an isolated real workerd installation',async t=>{
   const {s}=await isolated(t,{mcp:true});await testResources(s.fetch,s.secret);
 });
+test('Browse suspension rejects during its account native round and preserves the card',async t=>{
+  const {s}=await isolated(t,{harness:true}),claimed=await claim(s);assert.equal(claimed.status,201);
+  const account=(await claimed.json()).data.id,a=new Client(s);assert.equal((await a.login()).status,200);
+  assert.equal((await a.call('/sync/upload',await fixture('oauth'))).status,200);
+  const headers={'x-meguri-expected-account':account};
+  async function browse(op,input) {
+    const r=await a.browser(`/api/me/browse/${op}`,input,headers);assert.equal(r.status,200);
+    return (await r.json()).data;
+  }
+  const catalog=await browse('catalog',{});
+  const created=await browse('create',{generation:catalog.generation,deck_id:'1',note_type_id:'10',fields:{Front:'Synthetic suspension guard'}});
+  const page=await browse('page',{query:'Synthetic suspension guard'});assert.equal(page.cards.length,1);
+  assert.equal(page.cards[0].note_id,created.note_id);
+  const card_id=page.cards[0].card_id,control=await s.control();
+  const nativeOnly=await s.fetch('/api/me/browse/suspend',{method:'POST',headers:{origin:s.origin,'content-type':'application/json','anki-sync':a.header(),...headers},body:'{}'});
+  assert.equal(nativeOnly.status,401);assert.equal((await nativeOnly.json()).error.code,'authentication_failed');
+  for(const suspended of [true,false]) {
+    const before=await browse('detail',{card_id});
+    const input={card_id,revision:before.card_revision,suspended};
+    assert.equal((await a.call('/sync/start','{"minUsn":0,"lnewer":true,"graves":null}')).status,200);
+    const refused=await a.browser('/api/me/browse/suspend',input,headers);
+    assert.equal(refused.status,409);assert.equal((await refused.json()).error.code,'busy');
+    const after=await browse('detail',{card_id});
+    assert.deepEqual(after.card,before.card);assert.equal(after.card_revision,before.card_revision);
+    const counters=await control.counters();assert.equal(counters.round,true);assert.equal(counters.owner,account);
+    assert.equal((await a.call('/sync/abort')).status,200);
+    const changed=await browse('suspend',input);
+    assert.equal(changed.account_id,account);assert.equal(changed.card_id,card_id);
+    assert.equal(changed.state,suspended?'suspended':'new');
+    assert.equal((await browse('detail',{card_id})).card.state,changed.state);
+  }
+});
 test('passkeys and app sign-in codes run against an isolated real workerd installation',async t=>{
   const {s}=await isolated(t);await testPasskeys(s);
 });

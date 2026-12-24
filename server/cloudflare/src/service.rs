@@ -144,7 +144,7 @@ fn classify_body(c: &Connection, req: &web::Request, now: i64) -> Result<oauth::
 fn mutates_data(req: &web::Request) -> bool {
     req.method == "POST"
         && (req.path.ends_with("/restore")
-            || ["create", "edit", "delete"]
+            || ["create", "edit", "delete", "suspend"]
                 .iter()
                 .any(|op| req.path == format!("/api/me/browse/{op}")))
 }
