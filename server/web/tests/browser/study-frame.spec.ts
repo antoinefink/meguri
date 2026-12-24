@@ -56,6 +56,24 @@ async function show(page: Page, html: string, side: "question" | "answer" = "que
   return key;
 }
 const card = (page: Page) => page.frameLocator("#synthetic-frame");
+async function expectMathExpression(page: Page, id: string) {
+  const expression = card(page).locator(`#${id}`);
+  // MathJax 4 can split one expression into sibling SVGs at this width.
+  await expect(expression.locator("mjx-container")).toHaveCount(1);
+  const output = expression.locator("mjx-container svg");
+  expect(await output.count()).toBeGreaterThan(0);
+  for (const svg of await output.all()) {
+    await expect(svg).toBeVisible();
+    expect(await svg.evaluate(element => {
+      const bounds = element.getBoundingClientRect();
+      return bounds.width > 0 && bounds.height > 0;
+    })).toBe(true);
+  }
+  await expect(card(page).locator(`#${id} mjx-assistive-mml math`)).toHaveCount(1);
+  await expect(expression.getByRole("math")).toHaveCount(1);
+  await expect(expression.getByRole("img")).toHaveCount(0);
+  await expect(card(page).locator(`#${id} [data-meguri-math-error]`)).toHaveCount(0);
+}
 
 for (const framesBeforePause of [0, 1]) {
   test(`shown waits for hooks but survives rAF paused after ${framesBeforePause} frames`, async ({ page }) => {
@@ -203,22 +221,7 @@ test("real AMS, chemistry, dynamic SVG glyphs and assistive MathML render offlin
     <div id="chem">\(\ce{H2O + CO2 -> H2CO3}\)</div>
     <div id="glyph">\(\mathfrak{ABC}\)</div><p id="dollars">$x$</p>`);
   for (const id of ["math", "ams", "cases", "chem", "glyph"]) {
-    const expression = card(page).locator(`#${id}`);
-    // MathJax 4 can split one expression into sibling SVGs at this width.
-    await expect(expression.locator("mjx-container")).toHaveCount(1);
-    const output = expression.locator("mjx-container svg");
-    expect(await output.count()).toBeGreaterThan(0);
-    for (const svg of await output.all()) {
-      await expect(svg).toBeVisible();
-      expect(await svg.evaluate(element => {
-        const bounds = element.getBoundingClientRect();
-        return bounds.width > 0 && bounds.height > 0;
-      })).toBe(true);
-    }
-    await expect(card(page).locator(`#${id} mjx-assistive-mml math`)).toHaveCount(1);
-    await expect(expression.getByRole("math")).toHaveCount(1);
-    await expect(expression.getByRole("img")).toHaveCount(0);
-    await expect(card(page).locator(`#${id} [data-meguri-math-error]`)).toHaveCount(0);
+    await expectMathExpression(page, id);
   }
   await expect(card(page).locator("#dollars")).toHaveText("$x$");
   expect(await card(page).locator("#math").evaluate(() => (window as unknown as { MathJax: { version: string } }).MathJax.version)).toBe("4.1.3");
@@ -242,7 +245,7 @@ test("unsupported TeX retains its source and cannot load a remote or unbundled e
   await show(page, String.raw`<div id="good">\(a+b\)</div>
     <div id="bad">\(\require{color}\color{red}{x}\)</div>
     <div id="remote">\(\require{https://outside.invalid/extension}\)</div>`);
-  await expect(card(page).locator("#good svg")).toHaveCount(1);
+  await expectMathExpression(page, "good");
   for (const id of ["bad", "remote"]) {
     await expect(card(page).locator(`#${id} [data-meguri-math-error]`)).toHaveAttribute("aria-label", "Formula could not be rendered");
     await expect(card(page).locator(`#${id} code`)).toContainText(String.raw`\require{`);

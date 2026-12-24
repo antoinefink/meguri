@@ -1731,7 +1731,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/study/operations/tests.rs":
         "9506388e03cee035e167c89d201515d92ee8d4b425da9b2890174ae02f6dbbe8",
     "server/web/tests/browser/study-frame.spec.ts":
-        "1ee0df38e0608c8cb099944e337b4d01d151a3fcafcd64e6dbe749a709534bf3",
+        "013d1848dc9a2f9fad89c52e36cc91d3df83f04a4715db1c7f2ece1768b51bbe",
     "server/web/tests/study-frame.test.ts":
         "8ac0a8b75f971a4975dd693f6aa6ee29a3a1c5d57ef169f9f5b0a579137e622e",
     "server/web/src/study-activity.tsx":
@@ -1745,7 +1745,7 @@ PUBLIC_ARTIFACTS = {
     "server/web/src/style.css":
         "e912442f0240840bce58968b06bc0de3e45fb58c6d14c919649e8c44bd19fb67",
     "server/web/tests/browser/study.spec.ts":
-        "f4c17fb31bf6cde2f6d2d38ceff95031af9bbe80717bd0bc44c4974a8b4f1846",
+        "2ec673d9a5da33e93dd6cf920500321289d462bf07349236ef2466a2d4b4ec08",
     "server/src/accounts/study.rs":
         "2fd5fee1d538bcb471aa9fb141055bc4b260c3f7cd0e0f723b4e6f6a91582e14",
     "server/src/collection/mcp/study.rs":

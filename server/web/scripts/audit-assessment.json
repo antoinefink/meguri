@@ -351,16 +351,16 @@
         "sha256": "d34b3523d7f852e69e2bd5568fb96ad9a695d242fc3855407cf0f175b735cf32"
       },
       "tests/browser/study-frame.spec.ts": {
-        "bytes": 38448,
-        "sha256": "1ee0df38e0608c8cb099944e337b4d01d151a3fcafcd64e6dbe749a709534bf3"
+        "bytes": 38502,
+        "sha256": "013d1848dc9a2f9fad89c52e36cc91d3df83f04a4715db1c7f2ece1768b51bbe"
       },
       "tests/browser/study-real.spec.ts": {
         "bytes": 28736,
         "sha256": "0da70b0d5b6a62762fdc723ba69562b0a294439025e9abf42f5a5c787430a427"
       },
       "tests/browser/study.spec.ts": {
-        "bytes": 56943,
-        "sha256": "f4c17fb31bf6cde2f6d2d38ceff95031af9bbe80717bd0bc44c4974a8b4f1846"
+        "bytes": 57215,
+        "sha256": "2ec673d9a5da33e93dd6cf920500321289d462bf07349236ef2466a2d4b4ec08"
       },
       "tests/card-libraries.test.ts": {
         "bytes": 4029,

@@ -527,6 +527,9 @@ test.describe("touch review", () => {
     const state = await fixture(page, baseURL!); await page.clock.install(); await start(page);
     const field = question(page); await field.click(); await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeVisible();
     await field.tap(); await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeVisible();
+    // Let the answer presentation acknowledge before advancing its watchdog.
+    await expect(page.frameLocator("iframe").getByText("Answer 1", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeEnabled();
     // Advance the clock beyond the reveal's deliberate second-tap exclusion.
     await page.clock.runFor(251);
     const frame = page.frameLocator("iframe").locator("body"), bounds = await frame.boundingBox();
