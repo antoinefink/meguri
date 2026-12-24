@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
-import { asError, browseApi, errorMessage } from "./api";
+import { api, asError, browseApi, errorMessage } from "./api";
 import type { BrowseDetail, Me } from "./api";
 import { CredentialsForm } from "./forms";
 import { minutesWest, requestId, studyApi, studyMedia } from "./study-api";
 import { readBrowserSettings } from "./study-preferences";
 import { StudyFrame } from "./study-frame";
 import type { StudyProps } from "./study";
-import type { Action, ActionRequest, Answered, AnswerRequest, CardInfo, FromFrame, Head, Leech, Rating, ResumeRequest, Started, StudyCard, SyncedSettings } from "./study-types";
+import type { Action, ActionRequest, Answered, AnswerRequest, CardInfo, FromFrame, Head, Leech, Rating, RefreshRequest, ResumeRequest, Started, StudyCard, SyncedSettings } from "./study-types";
 import { clockTime, duration, Shortcuts, StudyButton, StudyDialog, StudyIcon, StudyLoading, total } from "./study-ui";
 type Pending = { predicted: boolean; request: AnswerRequest; card: StudyCard; milliseconds: number; before: Started["studied"] };
 type Layer = "due" | "forget" | "delete" | "info" | "keys" | "signedout" | "replaced" | "limit" | "leave" | "discard" | "busy" | "link" | null;
@@ -30,6 +30,9 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
   const [link, setLink] = useState(""), [frameFailed, setFrameFailed] = useState(false), [audioBlocked, setAudioBlocked] = useState(false), [playing, setPlaying] = useState(false);
   const [local] = useState(() => readBrowserSettings(me.id)), [synced, setSynced] = useState<SyncedSettings | null>(null), [dark, setDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
   const [announcementSerial, setAnnouncementSerial] = useState(0);
+  const [identityReady, setIdentityReady] = useState(true), [identityError, setIdentityError] = useState("");
+  const identityAllowed = useRef(true), identityCheck = useRef<AbortController | null>(null), signInRequired = useRef(false);
+  const actionTarget = useRef<StudyCard | null>(null), cancelledAction = useRef(false), infoTarget = useRef<string | null>(null);
   const [showing, setShowing] = useState(0), [presented, setPresented] = useState<{ showing: number; side: "question" | "answer" } | null>(null);
   function announce(text: string) { setAnnouncement(text); setAnnouncementSerial(value => value + 1); }
   const current = useRef({ head, card, side, showing, pending, layer, menu, editor, leechOpen, summary, working, refreshing, sessionId, stats });
@@ -52,6 +55,7 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
   function isShown() { return shown.current?.showing === current.current.showing && shown.current?.side === current.current.side; }
   function clearShown() { shown.current = null; setPresented(null); }
   function markShown() {
+    if (!identityAllowed.current || signInRequired.current) return;
     const value = { showing: current.current.showing, side: current.current.side };
     shown.current = value; setPresented(value); heartbeat.current = performance.now();
     focusCard();
@@ -71,18 +75,32 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     setFrameFailed(false); setAudioBlocked(false); autoplayed.current.clear(); lastFlag.current = false; setAnnouncement("");
   }
   function clearPrivate() {
-    pendingRef.current = null; setPending(null); setCard(null); setEditor(null); setLeech(null); setInfo(null); setHead(value => ({ ...value, cards: [], undo: null, redo: null })); actionRetry.current = null; mediaCache.current.clear(); activeMedia.current.clear();
+    identityAllowed.current = false; setIdentityReady(false); setIdentityError(""); setMessage(""); setAnnouncement(""); setLink(""); setPrevious(null); setInfoId(null); infoTarget.current = null; cancelledAction.current = false;
+    pendingRef.current = null; setPending(null); setCard(null); setEditor(null); setLeech(null); setInfo(null); setHead(value => ({ ...value, cards: [], undo: null, redo: null })); actionRetry.current = null; operationRetry.current = null; settingsRetry.current = null; actionTarget.current = null; mediaCache.current.clear(); activeMedia.current.clear();
     lifetime.current.abort(); stopAudio(); clearShown(); generation.current = "";
   }
   function focusCard() { requestAnimationFrame(() => {
     const state = current.current;
     // Shell commands stay in the trusted page; frame messages cannot gain
     // their authority. Typed questions keep their input inside the sandbox.
-    if (alive.current && !state.layer && !state.menu && !state.editor && !state.leechOpen && !state.summary &&
+    if (identityAllowed.current && !signInRequired.current && alive.current && !state.layer && !state.menu && !state.editor && !state.leechOpen && !state.summary &&
         !(state.side === "question" && state.card?.typed_answer)) region.current?.focus({ preventScroll: true });
   }); }
+  function sameTarget(a: StudyCard, b: StudyCard | null) {
+    return !!b && a.card_id === b.card_id && a.note_id === b.note_id && a.note_revision === b.note_revision && a.note_card_count === b.note_card_count && a.state_token === b.state_token && a.render_key === b.render_key && a.flag === b.flag && a.marked === b.marked;
+  }
+  function captureTarget() { actionTarget.current = current.current.card; }
+  function openMenu() { captureTarget(); setMenu(true); }
+  function openActionLayer(value: "due" | "forget" | "delete", target = current.current.card) { actionTarget.current = target; if (value === "due") setDue(""); setLayer(value); }
   function adopt(next: Head, mode: "keep" | "question" | "prediction" = "keep") {
     const old = current.current.card, candidate = next.cards[0] ?? null;
+    if (actionTarget.current && !sameTarget(actionTarget.current, candidate)) {
+      actionTarget.current = null; lastFlag.current = false; setMenu(false);
+      if (["due", "forget", "delete"].includes(current.current.layer ?? "")) setLayer(null);
+      // An ambiguous action keeps its original receipt ID even if its UI closes.
+      if (!actionRetry.current) operationRetry.current = null;
+      setMessage("This card changed on another device. The action was closed. Open it again to use the current card.");
+    }
     projection.current = { head: next, at: performance.now(), wall: Date.now(), offset: minutesWest() }; needsRefresh.current = false;
     setHead(next); current.current.head = next;
     setCard(candidate); current.current.card = candidate;
@@ -94,13 +112,15 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     if (next.state.kind === "finished" && !pendingRef.current) setSummary(true);
     if (next.state.kind !== "finished" && mode === "question") setSummary(false);
   }
-  async function readSession(signal = lifetime.current.signal) {
-    const body: ResumeRequest = { session_id: current.current.sessionId, generation: generation.current, recovery: started.recovery ?? null, minutes_west: minutesWest() };
-    const result = await studyApi("resume", body, me.id, signal);
+  async function readSession(signal = lifetime.current.signal, body: ResumeRequest = { session_id: current.current.sessionId, generation: generation.current, recovery: started.recovery ?? null, minutes_west: minutesWest() }) {
+    const result = await studyApi("resume", body, me.id, signal).catch(caught => {
+      if (asError(caught).code !== "not_found") throw caught;
+      return null;
+    });
     if (!alive.current || signal.aborted || lifetime.current.signal.aborted) return null;
-    if (result.result !== "resumed") {
+    if (!result || result.result !== "resumed") {
       clearPrivate(); bypassGuard.current = true;
-      props.onLost(result.result === "displaced" ? "Another tab took over this study session." : "This study session is no longer available. Choose what to study."); return null;
+      props.onLost(result?.result === "displaced" ? "Another tab took over this study session." : "This study session is no longer available. Choose what to study."); return null;
     }
     return result.started;
   }
@@ -108,12 +128,15 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     const next = await readSession();
     if (!next) return;
     if (next.generation !== generation.current) { clearPrivate(); setLayer("replaced"); return; }
+    operationRetry.current = null;
     setSessionId(next.session_id); current.current.sessionId = next.session_id;
     setStats(next.studied); current.current.stats = next.studied; props.onSession(next); adopt(next.head, "question");
   }
-  function fail(caught: unknown) {
+  function fail(caught: unknown, retry: (() => Promise<void>) | null = null) {
+    if (!alive.current || lifetime.current.signal.aborted) return;
+    cancelledAction.current = false; operationRetry.current = retry;
     const error = asError(caught);
-    if (error.status === 401) { stopAudio(); setLayer("signedout"); return; }
+    if (error.status === 401) { signInRequired.current = true; stopAudio(); setLayer("signedout"); return; }
     if (error.code === "stale_authority") { clearPrivate(); props.onIdentity(null); bypassGuard.current = true; props.go("/login", "Your account changed. Sign in again.", true); return; }
     if (error.code === "generation_changed") { clearPrivate(); setLayer("replaced"); return; }
     if (error.code === "study_unavailable") { clearPrivate(); bypassGuard.current = true; props.go("/collection", undefined, true); return; }
@@ -130,10 +153,10 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
   async function recoverSession() {
     if (pendingRef.current) { setFailed(true); setMessage("Your last answer was not saved. Check your connection."); return; }
     try { await restart(); }
-    catch (caught) { if (alive.current) fail(caught); }
+    catch (caught) { if (alive.current) fail(caught, recoverSession); }
   }
-  async function refresh(waiting = false) {
-    if (!alive.current || lifetime.current.signal.aborted || layer === "replaced" || layer === "signedout") return;
+  async function refresh(waiting = false, body: RefreshRequest = { session_id: current.current.sessionId, minutes_west: minutesWest(), shown_card_id: pendingRef.current?.card.card_id ?? current.current.card?.card_id ?? null }) {
+    if (!alive.current || lifetime.current.signal.aborted || !identityAllowed.current || signInRequired.current || layer === "replaced") return;
     if (refreshRequest.current) return refreshRequest.current;
     setRefreshing(true); current.current.refreshing = true;
     const job = (async () => {
@@ -141,17 +164,16 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
         const getSettingsRetry = () => settingsRetry.current;
         const retrySettings = getSettingsRetry();
         if (retrySettings) { await retrySettings(); if (getSettingsRetry()) return; }
-        const state = current.current;
-        const next = await studyApi("refresh", { session_id: state.sessionId, minutes_west: minutesWest(), shown_card_id: state.card?.card_id ?? null }, me.id, lifetime.current.signal);
+        const next = await studyApi("refresh", body, me.id, lifetime.current.signal);
         if (!alive.current || lifetime.current.signal.aborted) return;
         // Refreshes never infer that an unconfirmed answer failed. Only its
         // receipt ID can reconcile an ambiguous response.
         if (!pendingRef.current) adopt(next.head);
         else projection.current = { head: next.head, at: performance.now(), wall: Date.now(), offset: minutesWest() };
-        needsRefresh.current = false;
+        needsRefresh.current = false; operationRetry.current = null;
         if (next.day_changed) setMessage("A new study day started. Earlier answers can no longer be undone.");
         if (waiting && next.head.state.kind === "waiting") announce("The next learning card is still waiting.");
-      } catch (caught) { if (alive.current) { needsRefresh.current = true; fail(caught); } }
+      } catch (caught) { if (alive.current) { needsRefresh.current = true; fail(caught, () => refresh(waiting, body)); } }
       finally { if (alive.current) { setRefreshing(false); current.current.refreshing = false; } refreshRequest.current = null; }
     })();
     refreshRequest.current = job; return job;
@@ -162,7 +184,7 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     return drift < 2000 && !needsRefresh.current && minutesWest() === p.offset && performance.now() - p.at < p.head.valid_until - p.head.server_now;
   }
   async function confirmAnswer(waiting: Pending) {
-    if (pendingRef.current !== waiting || retryingAnswer.current) return;
+    if (!identityAllowed.current || signInRequired.current || pendingRef.current !== waiting || retryingAnswer.current) return;
     retryingAnswer.current = true; const attempt = ++sent.current; setFailed(false);
     const timeout = setTimeout(() => { if (alive.current && pendingRef.current === waiting) { setFailed(true); retryingAnswer.current = false; } }, 8000);
     try {
@@ -173,11 +195,12 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
       if (alive.current && pendingRef.current === waiting) {
         if (asError(caught).code === "session_gone") {
           pendingRef.current = null; setPending(null); current.current.pending = null; setFailed(false); void recoverSession();
-        } else { setFailed(true); fail(caught); }
+        } else { setFailed(true); fail(caught, async () => { retryingAnswer.current = false; await confirmAnswer(waiting); }); }
       }
     } finally { clearTimeout(timeout); if (attempt === sent.current) retryingAnswer.current = false; }
   }
   function finishAnswer(waiting: Pending, result: Answered) {
+    operationRetry.current = null;
     pendingRef.current = null; setPending(null); current.current.pending = null; setFailed(false); retryingAnswer.current = false;
     if (result.session_id) {
       setSessionId(result.session_id); current.current.sessionId = result.session_id;
@@ -207,15 +230,15 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     }
     focusCard();
   }
-  async function recoverAfterReceipt() { try { await restart(); } catch (caught) { if (alive.current) fail(caught); } }
+  async function recoverAfterReceipt() { try { await restart(); } catch (caught) { if (alive.current) fail(caught, recoverAfterReceipt); } }
   function reveal() {
     const state = current.current;
-    if (!state.card || state.side !== "question" || state.layer || state.menu || state.editor || state.working || state.summary || !isShown()) return;
+    if (!identityAllowed.current || signInRequired.current || !state.card || state.side !== "question" || state.layer || state.menu || state.editor || state.working || state.summary || !isShown()) return;
     clearShown(); transitionAudio(); setSide("answer"); current.current.side = "answer"; revealedAt.current = performance.now(); announce("Answer shown"); focusCard();
   }
   function rate(rating: Rating) {
     const state = current.current, now = performance.now();
-    if (actionRetry.current) return;
+    if (!identityAllowed.current || signInRequired.current || actionRetry.current) return;
     if (!state.card || state.side !== "answer" || pendingRef.current || mutation.current || state.refreshing || state.layer || state.menu || state.editor || state.leechOpen || state.summary || !synced || !isShown() || now - lastRated.current < 120) return;
     if (!fresh()) { void refresh(); return; }
     lastRated.current = now;
@@ -235,11 +258,12 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     void confirmAnswer(waiting); focusCard();
   }
   async function goBackToPending() {
-    const waiting = pendingRef.current; if (!waiting || mutation.current) return;
+    const waiting = pendingRef.current; if (!identityAllowed.current || signInRequired.current || !waiting || mutation.current) return;
     setRefreshing(true); mutation.current = true;
     try {
       const result = await studyApi("refresh", { session_id: current.current.sessionId, shown_card_id: waiting.card.card_id, minutes_west: minutesWest() }, me.id, lifetime.current.signal);
       if (!alive.current || lifetime.current.signal.aborted || pendingRef.current !== waiting) return;
+      operationRetry.current = null;
       if (result.last_answer_id === waiting.request.answer_id) {
         retryingAnswer.current = false; void confirmAnswer(waiting);
       } else {
@@ -248,31 +272,38 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
         setMessage("Your last answer was not saved. Check your connection."); setFailed(true);
         // Still ambiguous: keep the original request and block competing writes.
       }
-    } catch (caught) { if (alive.current) fail(caught); }
+    } catch (caught) { if (alive.current) fail(caught, goBackToPending); }
     finally { mutation.current = false; if (alive.current) setRefreshing(false); }
   }
   async function mutationJob(job: () => Promise<void>) {
-    if (mutation.current || pendingRef.current) return;
-    mutation.current = true; setWorking(true); current.current.working = true; setMessage(""); operationRetry.current = () => mutationJob(job);
+    if (!identityAllowed.current || signInRequired.current || mutation.current || pendingRef.current) return;
+    mutation.current = true; setWorking(true); current.current.working = true; setMessage(""); operationRetry.current = null; cancelledAction.current = false;
     try { await job(); }
     catch (caught) { if (alive.current) {
       const code = asError(caught).code;
       if (["invalid_request", "not_found", "note_conflict", "generation_changed", "collection_busy"].includes(code)) actionRetry.current = null;
-      needsRefresh.current = true; fail(caught);
+      needsRefresh.current = true; fail(caught, () => mutationJob(job));
     } }
     finally { mutation.current = false; if (alive.current) { setWorking(false); current.current.working = false; } }
   }
   function action(value: Action) {
+    if (!identityAllowed.current || signInRequired.current || mutation.current || pendingRef.current) return;
     setMenu(false);
     const old = actionRetry.current;
+    if (!old && actionTarget.current && !sameTarget(actionTarget.current, current.current.card)) return;
     const request: ActionRequest = old && JSON.stringify(old.action) === JSON.stringify(value) ? old : { session_id: current.current.sessionId, action_id: requestId(), action: value };
     if (old && old !== request) { setMessage("Confirm the previous action before making another change."); return; }
+    const originalTarget = actionTarget.current ?? current.current.card;
     actionRetry.current = request;
     void mutationJob(async () => {
+      if (!actionRetry.current && originalTarget && !sameTarget(originalTarget, current.current.card)) {
+        actionTarget.current = null; setLayer(null); setMessage("This card changed on another device. The action was closed. Open it again to use the current card."); return;
+      }
+      actionRetry.current = request;
       const result = await studyApi("action", request, me.id, lifetime.current.signal); if (!alive.current || lifetime.current.signal.aborted) return;
-      actionRetry.current = null; setLayer(null);
+      actionRetry.current = null; actionTarget.current = null; operationRetry.current = null; setLayer(signInRequired.current ? "signedout" : null);
       if (value.kind !== "flag" && value.kind !== "mark") { setLeech(null); openLeech(false); }
-      if (result.head) adopt(result.head, value.kind === "flag" || value.kind === "mark" ? "keep" : "question"); else await restart();
+      if (result.head) adopt(result.head, value.kind === "flag" || value.kind === "mark" ? "keep" : "question"); else await recoverAfterReceipt();
       announce(value.kind === "flag" ? value.flag === 0 ? "Flag removed" : `Flag ${value.flag}` : value.kind === "mark" && !value.marked ? "Mark removed" : actionNames[value.kind]);
     });
   }
@@ -282,28 +313,28 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     void mutationJob(async () => {
       const result = await studyApi(direction, { session_id: current.current.sessionId, step_id: step.step_id }, me.id, lifetime.current.signal); if (!alive.current || lifetime.current.signal.aborted) return;
       cardSeen.current.clear(); setLeech(null); openLeech(false); if (result.head) adopt(result.head, "question");
-      await restart();
+      await recoverAfterReceipt();
       if (alive.current && !lifetime.current.signal.aborted) announce(`${direction === "undo" ? "Undid" : "Redid"} ${step.name}`);
     });
   }
   async function openInfo(id: string | null) {
-    if (!id || pendingRef.current || mutation.current) return;
-    setMenu(false); setInfo(null); setInfoId(id); setLayer("info");
-    try { const result = await studyApi("card-info", { card_id: id }, me.id, lifetime.current.signal); if (alive.current && !lifetime.current.signal.aborted && current.current.layer === "info") setInfo(result); }
-    catch (caught) { if (alive.current) fail(caught); }
+    if (!identityAllowed.current || signInRequired.current || !id || pendingRef.current || mutation.current) return;
+    operationRetry.current = null; actionTarget.current = null; infoTarget.current = id; setMenu(false); setInfo(null); setInfoId(id); setLayer("info");
+    try { const result = await studyApi("card-info", { card_id: id }, me.id, lifetime.current.signal); if (alive.current && !lifetime.current.signal.aborted && infoTarget.current === id && current.current.layer === "info") { operationRetry.current = null; setInfo(result); } }
+    catch (caught) { if (alive.current) fail(caught, () => openInfo(id)); }
   }
-  async function edit() {
-    const shownCard = current.current.card; if (!shownCard || pendingRef.current || actionRetry.current || mutation.current || editor) return;
-    setMenu(false); setEditorOpening(true);
+  async function edit(shownCard = current.current.card) {
+    if (!identityAllowed.current || signInRequired.current || !shownCard || pendingRef.current || actionRetry.current || mutation.current || editor || !sameTarget(shownCard, current.current.card)) return;
+    operationRetry.current = null; actionTarget.current = null; setMenu(false); setEditorOpening(true);
     try {
       const result = await browseApi("detail", { card_id: shownCard.card_id }, me.id, lifetime.current.signal);
-      if (!alive.current || lifetime.current.signal.aborted || current.current.card?.card_id !== shownCard.card_id) return;
+      if (!alive.current || lifetime.current.signal.aborted || !sameTarget(shownCard, current.current.card)) return;
       if (!("note" in result)) { setMessage(result.card.unavailable); return; }
       setEditor({ detail: result, fields: { ...result.note.fields }, tags: result.note.tags.join(" "), conflict: false });
-    } catch (caught) { if (alive.current) fail(caught); }
+    } catch (caught) { if (alive.current) fail(caught, () => edit(shownCard)); }
     finally { if (alive.current) setEditorOpening(false); }
   }
-  function closeEditor() { if (working) return; if (dirty) setLayer("discard"); else { setEditor(null); focusCard(); } }
+  function closeEditor() { if (working) return; operationRetry.current = null; if (dirty) setLayer("discard"); else { setEditor(null); focusCard(); } }
   async function saveEditor() {
     const draft = current.current.editor; if (!draft || draft.conflict || mutation.current || !dirty) return;
     void mutationJob(async () => {
@@ -314,8 +345,14 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
         const committed = await browseApi("edit", { session_id: current.current.sessionId, note_id: note.note_id, revision: note.revision, fields, add_tags: tags.filter(tag => !has(note.tags, tag)), remove_tags: note.tags.filter(tag => !has(tags, tag)) }, me.id, lifetime.current.signal);
         if (!alive.current || lifetime.current.signal.aborted) return;
         setEditor({ ...draft, fields: { ...draft.fields }, tags: tags.join(" "), detail: { ...draft.detail, note: { ...note, revision: committed.revision, fields: { ...draft.fields }, tags } } });
-        const result = await studyApi("refresh", { session_id: current.current.sessionId, shown_card_id: current.current.card?.card_id ?? null, minutes_west: minutesWest() }, me.id, lifetime.current.signal);
-        if (alive.current && !lifetime.current.signal.aborted) { adopt(result.head); setEditor(null); announce("Note saved"); focusCard(); }
+        const body: RefreshRequest = { session_id: current.current.sessionId, shown_card_id: current.current.card?.card_id ?? null, minutes_west: minutesWest() };
+        const refreshEdited = async () => {
+          try {
+            const result = await studyApi("refresh", body, me.id, lifetime.current.signal);
+            if (alive.current && !lifetime.current.signal.aborted) { operationRetry.current = null; adopt(result.head); setEditor(null); announce("Note saved"); focusCard(); }
+          } catch (caught) { if (alive.current) fail(caught, refreshEdited); }
+        };
+        await refreshEdited();
       } catch (caught) {
         if (asError(caught).code === "note_conflict" || asError(caught).code === "conflict") { if (alive.current) setEditor({ ...draft, conflict: true }); }
         else throw caught;
@@ -323,7 +360,7 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     });
   }
   const media = useCallback((name: string): Promise<Blob> => {
-    if (!activeMedia.current.has(name) || !alive.current || lifetime.current.signal.aborted) return Promise.reject(new Error("Media unavailable"));
+    if (!identityAllowed.current || signInRequired.current || !activeMedia.current.has(name) || !alive.current || lifetime.current.signal.aborted) return Promise.reject(new Error("Media unavailable"));
     let cached = mediaCache.current.get(name);
     if (!cached) {
       cached = studyMedia({ session_id: current.current.sessionId, name }, me.id, lifetime.current.signal).catch(caught => {
@@ -335,7 +372,7 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     return cached;
   }, [me.id]);
   async function playAudio(which: "question" | "answer" = current.current.side, only?: number, automatic = false) {
-    const shownCard = current.current.card; if (!shownCard) return;
+    const shownCard = current.current.card; if (!identityAllowed.current || signInRequired.current || !shownCard) return;
     if (automatic && !synced?.interrupt_audio && audio.current && !audio.current.paused) { audioList.current++; queuedAudio.current = { showing: current.current.showing, side: which }; return; }
     const items = shownCard.audio[which].filter(item => only === undefined || item.index === only);
     stopAudio(); const epoch = audioEpoch.current, list = audioList.current; setAudioBlocked(false);
@@ -343,10 +380,12 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
       if (list !== audioList.current) break;
       if (item.media_name === null) continue;
       try {
-        const blob = await media(item.media_name); if (!alive.current || epoch !== audioEpoch.current || list !== audioList.current) return;
+        const blob = await media(item.media_name); if (!identityAllowed.current || signInRequired.current || !alive.current || epoch !== audioEpoch.current || list !== audioList.current) return;
         const url = URL.createObjectURL(blob); audioUrls.current.add(url); const player = new Audio(url); audio.current = player;
         const ended = new Promise<void>(resolve => { player.onended = () => resolve(); player.onerror = () => resolve(); player.onpause = () => { if (epoch !== audioEpoch.current) resolve(); }; });
-        await player.play(); setPlaying(true); await ended;
+        await player.play();
+        if (!identityAllowed.current || signInRequired.current || epoch !== audioEpoch.current) { player.pause(); return; }
+        setPlaying(true); await ended;
         if (epoch !== audioEpoch.current || !alive.current) return; audio.current = null; URL.revokeObjectURL(url); audioUrls.current.delete(url);
       } catch { if (alive.current && epoch === audioEpoch.current) { setAudioBlocked(true); setPlaying(false); } return; }
     }
@@ -373,18 +412,37 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     endRequested.current = false;
   }
   function reauthenticated(identity: Me) {
+    identityCheck.current?.abort(); identityCheck.current = null;
     if (identity.id !== me.id) { clearPrivate(); bypassGuard.current = true; props.onIdentity(identity); props.go(identity.study ? "/study" : "/collection", undefined, true); return; }
+    signInRequired.current = false; identityAllowed.current = true; setIdentityReady(true); setIdentityError("");
     props.onIdentity(identity); setLayer(null); needsRefresh.current = true;
     if (pendingRef.current) { retryingAnswer.current = false; void confirmAnswer(pendingRef.current); }
     else void refreshAfterSignin();
   }
-  async function refreshAfterSignin() { try { await restart(); } catch (caught) { if (alive.current) fail(caught); } }
+  async function refreshAfterSignin() { try { await restart(); } catch (caught) { if (alive.current) fail(caught, refreshAfterSignin); } }
+  async function revalidateIdentity() {
+    identityCheck.current?.abort();
+    const controller = new AbortController(); identityCheck.current = controller; setIdentityError("");
+    try {
+      const identity = await api<Me>("/api/me", undefined, controller.signal);
+      if (!alive.current || controller.signal.aborted || lifetime.current.signal.aborted) return;
+      if (identity.id !== me.id) { clearPrivate(); bypassGuard.current = true; props.onIdentity(identity); props.go(identity.study ? "/study" : "/collection", undefined, true); return; }
+      identityAllowed.current = true; setIdentityReady(true);
+      // Returning to a tab never reissues an ambiguous write. Its original
+      // request remains available for an explicit retry after identity is known.
+      if (!signInRequired.current && !pendingRef.current) await refresh();
+    } catch (caught) {
+      if (!alive.current || controller.signal.aborted || lifetime.current.signal.aborted) return;
+      if (asError(caught).status === 401) { signInRequired.current = true; setLayer("signedout"); }
+      else setIdentityError("Your account could not be checked. Check your connection and try again.");
+    } finally { if (identityCheck.current === controller) identityCheck.current = null; }
+  }
   function requestLink(href: string) {
     try { const url = new URL(href); if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return; setLink(url.href); setLayer("link"); }
     catch { /* Invalid untrusted destinations have no effect. */ }
   }
   function frameMessage(message: FromFrame, renderKey: string, showingId: number) {
-    if (current.current.showing !== showingId || current.current.card?.render_key !== renderKey || !alive.current) return;
+    if (!identityAllowed.current || signInRequired.current || current.current.showing !== showingId || current.current.card?.render_key !== renderKey || !alive.current) return;
     if (message.m === "shown") {
       if (message.side !== current.current.side) return;
       markShown();
@@ -404,7 +462,7 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
   }
   type KeyInput = Pick<KeyboardEvent, "key" | "code" | "shiftKey" | "altKey" | "ctrlKey" | "metaKey" | "repeat" | "isComposing" | "preventDefault" | "target">;
   function handleKey(event: KeyInput, fromFrame = false) {
-    if (event.repeat || event.isComposing || event.key === "Dead" || event.key === "Process") return;
+    if (!identityAllowed.current || signInRequired.current || event.repeat || event.isComposing || event.key === "Dead" || event.key === "Process") return;
     const target = event.target instanceof HTMLElement ? event.target : null;
     const text = target?.closest("input, textarea, select, [contenteditable=true]");
     const command = (event.metaKey || event.ctrlKey) && !event.altKey;
@@ -422,7 +480,9 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     if (!local.keys) return;
     if (lastFlag.current && !fromFrame) {
       lastFlag.current = false;
-      if (/^[0-7]$/.test(event.key) && card) { event.preventDefault(); const flag = Number(event.key) as StudyCard["flag"]; action({ kind: "flag", card_id: card.card_id, flag: card.flag === flag ? 0 : flag }); return; }
+      const target = actionTarget.current;
+      if (/^[0-7]$/.test(event.key) && target) { event.preventDefault(); const flag = Number(event.key) as StudyCard["flag"]; action({ kind: "flag", card_id: target.card_id, flag: target.flag === flag ? 0 : flag }); return; }
+      actionTarget.current = null;
     }
     // Characters win over physical digit positions, notably '-' on AZERTY.
     const handlers: Record<string, () => void> = {
@@ -430,12 +490,12 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
       "6": () => { if (audio.current) audio.current.currentTime = Math.max(0, audio.current.currentTime - 5); }, "7": () => { if (audio.current) audio.current.currentTime = Math.min(audio.current.duration || Infinity, audio.current.currentTime + 5); },
     };
     if (!fromFrame) Object.assign(handlers, {
-      u: () => history("undo"), U: () => history("redo"), e: () => void edit(), f: () => { lastFlag.current = true; announce("Choose a flag, 0 to 7"); },
+      u: () => history("undo"), U: () => history("redo"), e: () => void edit(), f: () => { captureTarget(); lastFlag.current = true; announce("Choose a flag, 0 to 7"); },
       "*": () => card && action({ kind: "mark", note_id: card.note_id, marked: !card.marked }),
       "-": () => card && action({ kind: "bury_card", card_id: card.card_id }), "=": () => card && card.note_card_count > 1 && action({ kind: "bury_note", note_id: card.note_id }),
       "@": () => card && action({ kind: "suspend_card", card_id: card.card_id }), "!": () => card && card.note_card_count > 1 && action({ kind: "suspend_note", note_id: card.note_id }),
-      d: () => { setDue(""); setLayer("due"); }, g: () => setLayer("forget"), i: () => void openInfo(card?.card_id ?? null), p: () => void openInfo(previous),
-      m: () => setMenu(true), "?": () => setLayer("keys"),
+      d: () => openActionLayer("due"), g: () => openActionLayer("forget"), i: () => void openInfo(card?.card_id ?? null), p: () => void openInfo(previous),
+      m: openMenu, "?": () => setLayer("keys"),
     });
     if (handlers[event.key]) { event.preventDefault(); if (!pendingRef.current || ["r", "5", "6", "7", "?"].includes(event.key)) handlers[event.key]!(); return; }
     const digit = /^[1-4]$/.test(event.key) ? Number(event.key) : /^Digit[1-4]$/.test(event.code) && !event.altKey && !event.ctrlKey && !event.metaKey ? Number(event.code.slice(-1)) : 0;
@@ -443,7 +503,7 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
   }
   activeMedia.current = new Set(head.cards.flatMap(item => [...item.media, ...item.audio.question, ...item.audio.answer].flatMap(value => typeof value === "string" ? [value] : value.media_name === null ? [] : [value.media_name])));
   useEffect(() => {
-    for (const name of mediaCache.current.keys()) if (!activeMedia.current.has(name)) mediaCache.current.delete(name);
+    for (const name of mediaCache.current.keys()) if (!identityAllowed.current || signInRequired.current || !activeMedia.current.has(name)) mediaCache.current.delete(name);
   }, [head]);
   async function loadSettings() {
     if (settingsRequest.current) return settingsRequest.current;
@@ -451,9 +511,9 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
       try {
         const value = await studyApi("settings", { changes: {} }, me.id, lifetime.current.signal);
         if (!alive.current || lifetime.current.signal.aborted) return;
-        const retried = !!settingsRetry.current; settingsRetry.current = null; setSynced(value); if (retried) setMessage("");
+        const retried = !!settingsRetry.current; settingsRetry.current = null; operationRetry.current = null; setSynced(value); if (retried) setMessage("");
       } catch (caught) {
-        if (alive.current && !lifetime.current.signal.aborted) { settingsRetry.current = loadSettings; fail(caught); }
+        if (alive.current && !lifetime.current.signal.aborted) { settingsRetry.current = loadSettings; fail(caught, loadSettings); }
       } finally { settingsRequest.current = null; }
     })();
     settingsRequest.current = job; return job;
@@ -463,9 +523,9 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     void loadSettings();
     const appearance = matchMedia("(prefers-color-scheme: dark)"), changed = () => setDark(appearance.matches);
     appearance.addEventListener("change", changed);
-    const expired = () => { if (alive.current) { stopAudio(); setLayer("signedout"); } };
+    const expired = () => { if (alive.current) { signInRequired.current = true; stopAudio(); setLayer("signedout"); } };
     window.addEventListener("meguri-study-signout", expired);
-    return () => { alive.current = false; controller.abort(); appearance.removeEventListener("change", changed); window.removeEventListener("meguri-study-signout", expired); stopAudio(); mediaCache.current.clear(); activeMedia.current.clear(); pendingRef.current = null; };
+    return () => { alive.current = false; controller.abort(); identityCheck.current?.abort(); appearance.removeEventListener("change", changed); window.removeEventListener("meguri-study-signout", expired); stopAudio(); mediaCache.current.clear(); activeMedia.current.clear(); pendingRef.current = null; };
   }, [me.id]);
   useEffect(() => {
     if (typeof BroadcastChannel === "undefined") return;
@@ -505,7 +565,12 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
       if (isShown() && document.visibilityState === "visible" && !state.layer && !state.editor && !state.leechOpen && !state.summary) elapsed.current += Math.max(0, delta);
       if (minutesWest() !== projection.current.offset) { needsRefresh.current = true; if (!state.layer && !pendingRef.current) void refresh(); }
     }, 250);
-    const visible = () => { heartbeat.current = performance.now(); wallHeartbeat.current = Date.now(); needsRefresh.current = true; if (document.visibilityState === "visible" && !pendingRef.current) void refresh(); };
+    const visible = () => {
+      heartbeat.current = performance.now(); wallHeartbeat.current = Date.now(); needsRefresh.current = true;
+      identityAllowed.current = false; setIdentityReady(false); stopAudio(); clearShown();
+      identityCheck.current?.abort(); identityCheck.current = null;
+      if (document.visibilityState === "visible") void revalidateIdentity();
+    };
     document.addEventListener("visibilitychange", visible);
     return () => { clearInterval(beat); document.removeEventListener("visibilitychange", visible); };
   });
@@ -520,15 +585,18 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
   useEffect(() => {
     if (!summary || pendingRef.current || layer === "replaced" || layer === "signedout") return;
     const controller = new AbortController();
-    void readSession(controller.signal).then(result => {
+    const body: ResumeRequest = { session_id: current.current.sessionId, generation: generation.current, recovery: started.recovery ?? null, minutes_west: minutesWest() };
+    const resume = async () => { await readSession(controller.signal, body).then(result => {
       if (!result) return;
       if (!alive.current || controller.signal.aborted || lifetime.current.signal.aborted) return;
       if (result.generation !== generation.current) return;
       const rebuilt = result.session_id !== current.current.sessionId;
       setSessionId(result.session_id); current.current.sessionId = result.session_id;
       setStats(result.studied); current.current.stats = result.studied; props.onSession(result);
+      operationRetry.current = null;
       if (rebuilt) adopt(result.head, "question");
-    }).catch(caught => { if (alive.current && !controller.signal.aborted && !lifetime.current.signal.aborted) fail(caught); });
+    }).catch(caught => { if (alive.current && !controller.signal.aborted && !lifetime.current.signal.aborted) fail(caught, resume); }); };
+    void resume();
     return () => controller.abort();
   }, [summary, pending]);
   useLayoutEffect(() => {
@@ -539,10 +607,10 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
   useEffect(() => {
     if (!menu && !leechOpen) return;
     const outside = (event: PointerEvent) => {
-      if (menu && !menuRef.current?.contains(event.target as Node) && !menuButton.current?.contains(event.target as Node)) setMenu(false);
+      if (menu && !menuRef.current?.contains(event.target as Node) && !menuButton.current?.contains(event.target as Node)) { actionTarget.current = null; setMenu(false); }
       if (leechOpen && !(event.target as Element).closest?.(".st-leech-pop") && !leechButton.current?.contains(event.target as Node)) openLeech(false);
     };
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); setMenu(false); openLeech(false); (menu ? menuButton : leechButton).current?.focus(); } };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); if (menu) actionTarget.current = null; setMenu(false); openLeech(false); (menu ? menuButton : leechButton).current?.focus(); } };
     document.addEventListener("pointerdown", outside); window.addEventListener("keydown", escape, true);
     return () => { document.removeEventListener("pointerdown", outside); window.removeEventListener("keydown", escape, true); };
   }, [menu, leechOpen]);
@@ -553,21 +621,28 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     if (next >= 0) { event.preventDefault(); buttons[next]?.focus(); }
   }
   const menuItem = (label: string, key: string, run: () => void, off = false, danger = false) => <button role="menuitem" key={label} disabled={off || !!pending || working} className={danger ? "red" : ""} onClick={() => { setMenu(false); menuButton.current?.focus(); run(); }}><span>{label}</span>{key && <kbd className="st-hint">{key}</kbd>}</button>;
-  const closeLayer = () => { if (!working) { setLayer(null); setMessage(""); } };
-  const pendingStrip = pending && (failed ? <><span>Your last answer was not saved. Check your connection.</span><div className="st-row"><StudyButton secondary disabled={refreshing} onClick={() => { if (needsRefresh.current) { void refresh().then(() => { if (pendingRef.current) void confirmAnswer(pendingRef.current); }); } else void confirmAnswer(pending); }}>Try again</StudyButton><StudyButton secondary disabled={refreshing} onClick={() => void goBackToPending()}>Go back to that card</StudyButton></div></> : <span role="status">Saving answer…</span>);
+  const closeLayer = () => { if (!working) {
+    operationRetry.current = null; actionTarget.current = null; infoTarget.current = null; lastFlag.current = false; cancelledAction.current = !!actionRetry.current;
+    setLayer(signInRequired.current ? "signedout" : null);
+    setMessage(actionRetry.current ? "The previous action may already have been saved. Try again to confirm it." : "");
+  } };
+  const failedRetry = operationRetry.current;
+  const retryOperation = failedRetry ?? (cancelledAction.current && actionRetry.current ? async () => { const request = actionRetry.current; if (request) action(request.action); } : null);
+  const target = actionTarget.current;
+  const pendingStrip = pending && (failed ? <><span>Your last answer was not saved. Check your connection.</span><div className="st-row"><StudyButton secondary disabled={refreshing} onClick={() => { if (needsRefresh.current) { void refresh().then(() => { if (!needsRefresh.current && pendingRef.current) void confirmAnswer(pendingRef.current); }); } else void confirmAnswer(pending); }}>Try again</StudyButton><StudyButton secondary disabled={refreshing} onClick={() => void goBackToPending()}>Go back to that card</StudyButton></div></> : <span role="status">Saving answer…</span>);
   const elapsedSummary = duration(stats.milliseconds);
   const progress = stats.answers / Math.max(1, stats.answers + total(head.counts));
   let body: ReactNode;
   if (summary && !pending) body = <section className="st-done" tabIndex={-1} aria-label="Session finished"><div className="st-hero">{stats.cards > 0 ? <><h1>{stats.cards}</h1><p>cards in {elapsedSummary}</p></> : <><h1 className="st-finished-title">Finished for now</h1><p>Nothing is left to study here.</p></>}</div>
     <div className="st-row">{(head.state.kind !== "finished" || head.state.more_ready) && <StudyButton secondary disabled={working || refreshing} onClick={() => { setSummary(false); void refresh(); focusCard(); }}>Keep going</StudyButton>}<StudyButton disabled={working} onClick={() => void done()}>{stats.answers === 0 ? "Back to decks" : "Done"}</StudyButton></div>
     {head.undo && <StudyButton plain disabled={working || refreshing} title={`Undo ${head.undo.name}`} onClick={() => history("undo")}>{/answer/i.test(head.undo.name) ? "Undo last answer" : `Undo ${head.undo.name}`}</StudyButton>}
-    {message && <p className="outcome" role="status">{message} <StudyButton plain onClick={() => void (settingsRetry.current ?? operationRetry.current)?.()}>Try again</StudyButton></p>}
+    {message && <p className="outcome" role="status">{message} {retryOperation && <StudyButton plain onClick={() => void retryOperation()}>Try again</StudyButton>}</p>}
   </section>;
   else body = <div className="st-rv">
     <header className="st-rbar"><StudyButton plain title="Decks" aria-label="Decks" onClick={finish}><StudyIcon name="back" /><span className="st-label">Decks</span></StudyButton><StudyButton plain disabled={!head.undo || !!pending || working || refreshing || !!editor || !!layer} title={head.undo ? `Undo ${head.undo.name}` : "Nothing to undo"} aria-label="Undo" onClick={() => history("undo")}><StudyIcon name="undo" /><span className="st-label">Undo</span></StudyButton><span className="st-spacer" />
       {leech && <StudyButton plain className="st-leech" ref={leechButton} title="Leech" aria-label="Leech" aria-expanded={leechOpen} onClick={() => openLeech(!leechOpen)}><StudyIcon name="leech" /></StudyButton>}
       <StudyButton plain disabled={!card || !!pending || working || !!editor || editorOpening || !!layer} onClick={() => void edit()}>Edit note</StudyButton>
-      <StudyButton plain ref={menuButton} aria-label="More" title="More" disabled={!card || !!pending || working || !!editor || !!layer} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><StudyIcon name="more" /></StudyButton>
+      <StudyButton plain ref={menuButton} aria-label="More" title="More" disabled={!card || !!pending || working || !!editor || !!layer} aria-haspopup="menu" aria-expanded={menu} onClick={() => { if (menu) { actionTarget.current = null; setMenu(false); } else openMenu(); }}><StudyIcon name="more" /></StudyButton>
     </header>
     <div className={`st-rbody ${editor ? "editing" : ""}`}>
       <div className="st-scroller" ref={region} role="region" tabIndex={-1} aria-label={side === "question" ? "Question" : "Answer"}>
@@ -585,32 +660,33 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
         <p className="muted st-small">{editor.detail.sibling_ids.length} cards use this note. Field markup is kept as written.</p>
         {message && <p role="alert">{message}</p>}<div className="st-row"><StudyButton type="submit" disabled={working || !dirty || editor.conflict}>Save changes</StudyButton><StudyButton secondary disabled={working} onClick={closeEditor}>Cancel</StudyButton></div>
       </form>}</aside>}
-      {(pendingStrip || message) && <div className={`st-strip outcome ${failed ? "error" : ""}`} role="status">{pendingStrip || <><span>{message}</span>{(actionRetry.current || settingsRetry.current) && <StudyButton secondary disabled={working || refreshing} onClick={() => void (settingsRetry.current ?? operationRetry.current)?.()}>Try again</StudyButton>}<StudyButton plain onClick={() => setMessage("")}>Dismiss</StudyButton>{(needsRefresh.current || settingsRetry.current) && <StudyButton secondary disabled={refreshing} onClick={() => void refresh()}>Refresh</StudyButton>}</>}</div>}
+      {(pendingStrip || message) && <div className={`st-strip outcome ${failed ? "error" : ""}`} role="status">{pendingStrip || <><span>{message}</span>{retryOperation && <StudyButton secondary disabled={working || refreshing} onClick={() => void retryOperation?.()}>Try again</StudyButton>}<StudyButton plain onClick={() => setMessage("")}>Dismiss</StudyButton>{(needsRefresh.current || settingsRetry.current) && <StudyButton secondary disabled={refreshing} onClick={() => void refresh()}>Refresh</StudyButton>}</>}</div>}
     </div>
     <footer className="st-answer">{card && (side === "question" ? <StudyButton className="st-show" disabled={working || !!layer || menu || !!editor || editorOpening || leechOpen || presented?.showing !== showing || presented?.side !== "question"} onClick={reveal}>Show answer</StudyButton> : <div className="st-rate" role="group" aria-label="Rate your answer">{ratings.map((rating, index) => <button key={rating} className={`a${index + 1}`} disabled={disabled} aria-label={`${ratingNames[rating]}${card.practice ? "" : `, ${card.labels[rating]}`}`} onClick={() => rate(rating)}><span>{ratingNames[rating]}</span>{!card.practice && <small>{card.labels[rating]}</small>}</button>)}</div>)}</footer>
     {local.progress && <div className="st-progress" role="progressbar" aria-label="Session progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}><i style={{ width: `${progress * 100}%` }} /></div>}
   </div>;
-  return <div className="st-review-root">{body}<p key={announcementSerial} className="sr-only" role="status" aria-live="polite">{announcement}</p>
-    {menu && card && <div className="st-menu" ref={menuRef} role="menu" aria-label="More" onKeyDown={menuKeys}>
-      {menuItem("Edit note", "E", () => void edit())}{menuItem(card.marked ? "Unmark note" : "Mark note", "*", () => action({ kind: "mark", note_id: card.note_id, marked: !card.marked }))}<hr />
-      <div className="st-flags" role="group" aria-label="Flag">{Array.from({ length: 8 }, (_, i) => <button key={i} role="menuitemradio" aria-label={i === 0 ? "Remove flag" : `Flag ${i}`} aria-checked={card.flag === i} className={`st-f${i}`} onClick={() => action({ kind: "flag", card_id: card.card_id, flag: card.flag === i ? 0 : i as StudyCard["flag"] })}>{i === 0 ? "×" : <StudyIcon name="flag" />}</button>)}</div><hr />
-      {menuItem("Bury card", "-", () => action({ kind: "bury_card", card_id: card.card_id }))}{card.note_card_count > 1 && menuItem("Bury note", "=", () => action({ kind: "bury_note", note_id: card.note_id }))}
-      {menuItem("Suspend card", "@", () => action({ kind: "suspend_card", card_id: card.card_id }))}{card.note_card_count > 1 && menuItem("Suspend note", "!", () => action({ kind: "suspend_note", note_id: card.note_id }))}<hr />
-      {menuItem("Set due date", "D", () => { setDue(""); setLayer("due"); })}{menuItem("Forget card", "G", () => setLayer("forget"))}{menuItem("Card info", "I", () => void openInfo(card.card_id))}{menuItem("Previous card info", "P", () => void openInfo(previous), !previous)}{menuItem("Replay audio", "R", () => void playAudio(), !card.audio[side].length)}<hr />
-      {menuItem("Keyboard shortcuts", "?", () => setLayer("keys"))}<hr />{menuItem("Delete note", "", () => { if (card.note_card_count > 1) setLayer("delete"); else action({ kind: "delete_note", note_id: card.note_id, note_revision: card.note_revision, note_card_count: card.note_card_count }); }, false, true)}
+  return <div className="st-review-root">{identityReady ? body : <section className="st-stack" aria-label="Checking account"><p>{identityError || "Checking your account…"}</p>{identityError && <StudyButton onClick={() => void revalidateIdentity()}>Try again</StudyButton>}</section>}<p key={announcementSerial} className="sr-only" role="status" aria-live="polite">{identityReady ? announcement : ""}</p>
+    {identityReady && !signInRequired.current && <>{menu && target && <div className="st-menu" ref={menuRef} role="menu" aria-label="More" onKeyDown={menuKeys}>
+      {menuItem("Edit note", "E", () => void edit(target))}{menuItem(target.marked ? "Unmark note" : "Mark note", "*", () => action({ kind: "mark", note_id: target.note_id, marked: !target.marked }))}<hr />
+      <div className="st-flags" role="group" aria-label="Flag">{Array.from({ length: 8 }, (_, i) => <button key={i} role="menuitemradio" aria-label={i === 0 ? "Remove flag" : `Flag ${i}`} aria-checked={target.flag === i} className={`st-f${i}`} onClick={() => action({ kind: "flag", card_id: target.card_id, flag: target.flag === i ? 0 : i as StudyCard["flag"] })}>{i === 0 ? "×" : <StudyIcon name="flag" />}</button>)}</div><hr />
+      {menuItem("Bury card", "-", () => action({ kind: "bury_card", card_id: target.card_id }))}{target.note_card_count > 1 && menuItem("Bury note", "=", () => action({ kind: "bury_note", note_id: target.note_id }))}
+      {menuItem("Suspend card", "@", () => action({ kind: "suspend_card", card_id: target.card_id }))}{target.note_card_count > 1 && menuItem("Suspend note", "!", () => action({ kind: "suspend_note", note_id: target.note_id }))}<hr />
+      {menuItem("Set due date", "D", () => openActionLayer("due", target))}{menuItem("Forget card", "G", () => openActionLayer("forget", target))}{menuItem("Card info", "I", () => void openInfo(target.card_id))}{menuItem("Previous card info", "P", () => void openInfo(previous), !previous)}{menuItem("Replay audio", "R", () => void playAudio(), !target.audio[side].length)}<hr />
+      {menuItem("Keyboard shortcuts", "?", () => setLayer("keys"))}<hr />{menuItem("Delete note", "", () => { if (target.note_card_count > 1) openActionLayer("delete", target); else action({ kind: "delete_note", note_id: target.note_id, note_revision: target.note_revision, note_card_count: target.note_card_count }); }, false, true)}
     </div>}
     {leechOpen && leech && <section className="st-menu st-leech-pop st-stack" aria-label="Leech details"><h2>Leech</h2><p className="st-leech-question">{leech.question}</p><p className="muted st-small">Previous card · forgotten {leech.lapses} times</p><p>{leech.suspended ? "Tagged “leech” and suspended until you unsuspend it." : "Tagged “leech” so you can rework it later."}</p><StudyButton secondary onClick={() => { const path = `/browse?card_id=${encodeURIComponent(leech.card_id)}`; if (pendingRef.current) { setLayer("leave"); return; } bypassGuard.current = true; stopAudio(); props.go(path); }}>Show in Browse</StudyButton></section>}
     {layer === "keys" && <Shortcuts singleKeys={local.keys} close={closeLayer} />}
-    {layer === "due" && card && <StudyDialog title="Set due date" close={closeLayer} locked={working}><form className="st-stack" onSubmit={event => { event.preventDefault(); if (dueValid) action({ kind: "set_due", card_id: card.card_id, days: due }); }}><label className="st-field">Days from today<input value={due} onChange={event => setDue(event.target.value)} disabled={working} aria-describedby="study-due-help" /></label><p className="muted st-small" id="study-due-help">0 is today. 3-7 picks a random day in that range. Add ! to also change the interval.</p>{message && <p role="alert">{message}</p>}<div className="st-actions"><StudyButton secondary disabled={working} onClick={closeLayer}>Cancel</StudyButton><StudyButton type="submit" disabled={!dueValid || working}>Set due date</StudyButton></div></form></StudyDialog>}
-    {layer === "forget" && card && <StudyDialog title="Forget this card?" close={closeLayer} locked={working}><p>The card becomes new again. Its review history is kept.</p><label><input type="checkbox" checked={restorePosition} disabled={working} onChange={event => setRestorePosition(event.target.checked)} /> Restore original position</label><label><input type="checkbox" checked={resetCounts} disabled={working} onChange={event => setResetCounts(event.target.checked)} /> Reset repetition and lapse counts</label>{message && <p role="alert">{message}</p>}<div className="st-actions"><StudyButton secondary disabled={working} onClick={closeLayer}>Cancel</StudyButton><StudyButton disabled={working} onClick={() => action({ kind: "forget", card_id: card.card_id, restore_position: restorePosition, reset_counts: resetCounts })}>Forget card</StudyButton></div></StudyDialog>}
-    {layer === "delete" && card && <StudyDialog title={`Delete “${plainText(card.question_html).slice(0, 100)}”?`} close={closeLayer} locked={working}><p>Its {card.note_card_count} cards will also be deleted. Your other devices remove them when they sync.</p>{message && <p role="alert">{message}</p>}<div className="st-actions"><StudyButton secondary disabled={working} onClick={closeLayer}>Cancel</StudyButton><StudyButton danger disabled={working} onClick={() => action({ kind: "delete_note", note_id: card.note_id, note_revision: card.note_revision, note_card_count: card.note_card_count })}>Delete note</StudyButton></div></StudyDialog>}
-    {layer === "info" && <StudyDialog title={infoId === previous ? "Previous card info" : "Card info"} close={closeLayer} wide>{!info ? <><StudyLoading />{message && <p role="alert">{message}</p>}</> : <><dl className="st-facts">{[["Deck", info.deck], ["Note type", info.note_type], ["Card type", info.card_type], ["State", info.state], ["Added", new Date(info.added_at).toLocaleString()], ["Due", info.due ?? "—"], ["Interval", info.interval ?? "—"], ["Reviews", String(info.reviews)], ["Lapses", String(info.lapses)]].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl><h3>History</h3><div className="st-history"><table><thead><tr><th>Date</th><th>Rating</th><th>Interval</th><th>Time</th></tr></thead><tbody>{info.history.map((row, i) => <tr key={i}><td>{new Date(row.at).toLocaleString()}</td><td>{row.rating ? ratingNames[row.rating] : "—"}</td><td>{row.interval}</td><td>{duration(row.milliseconds)}</td></tr>)}</tbody></table>{info.history.length === 0 && <p className="muted">No reviews yet</p>}</div></>}<div className="st-actions"><StudyButton secondary onClick={closeLayer}>Close</StudyButton></div></StudyDialog>}
-    {layer === "signedout" && <StudyDialog title="Sign in to continue" close={() => {}} locked><p>Your session ended. {pending ? "Your last answer is waiting on this page and is saved after you sign in." : "Sign in to continue studying."}</p><CredentialsForm mode="login" token="" clearToken={() => {}} onLogin={reauthenticated} onSuccess={() => {}} support={props.support} link={(href, label) => <a href={href} onClick={event => { if (pendingRef.current) { event.preventDefault(); setLayer("leave"); } }}>{label}</a>} /><StudyButton secondary onClick={() => setLayer("leave")}>Leave without saving</StudyButton></StudyDialog>}
+    {layer === "due" && target && <StudyDialog title="Set due date" close={closeLayer} locked={working}><form className="st-stack" onSubmit={event => { event.preventDefault(); if (dueValid) action({ kind: "set_due", card_id: target.card_id, days: due }); }}><label className="st-field">Days from today<input value={due} onChange={event => setDue(event.target.value)} disabled={working} aria-describedby="study-due-help" /></label><p className="muted st-small" id="study-due-help">0 is today. 3-7 picks a random day in that range. Add ! to also change the interval.</p>{message && <p role="alert">{message}</p>}<div className="st-actions"><StudyButton secondary disabled={working} onClick={closeLayer}>Cancel</StudyButton><StudyButton type="submit" disabled={!dueValid || working}>Set due date</StudyButton></div></form></StudyDialog>}
+    {layer === "forget" && target && <StudyDialog title="Forget this card?" close={closeLayer} locked={working}><p>The card becomes new again. Its review history is kept.</p><label><input type="checkbox" checked={restorePosition} disabled={working} onChange={event => setRestorePosition(event.target.checked)} /> Restore original position</label><label><input type="checkbox" checked={resetCounts} disabled={working} onChange={event => setResetCounts(event.target.checked)} /> Reset repetition and lapse counts</label>{message && <p role="alert">{message}</p>}<div className="st-actions"><StudyButton secondary disabled={working} onClick={closeLayer}>Cancel</StudyButton><StudyButton disabled={working} onClick={() => action({ kind: "forget", card_id: target.card_id, restore_position: restorePosition, reset_counts: resetCounts })}>Forget card</StudyButton></div></StudyDialog>}
+    {layer === "delete" && target && <StudyDialog title={`Delete “${plainText(target.question_html).slice(0, 100)}”?`} close={closeLayer} locked={working}><p>Its {target.note_card_count} cards will also be deleted. Your other devices remove them when they sync.</p>{message && <p role="alert">{message}</p>}<div className="st-actions"><StudyButton secondary disabled={working} onClick={closeLayer}>Cancel</StudyButton><StudyButton danger disabled={working} onClick={() => action({ kind: "delete_note", note_id: target.note_id, note_revision: target.note_revision, note_card_count: target.note_card_count })}>Delete note</StudyButton></div></StudyDialog>}
+    {layer === "info" && <StudyDialog title={infoId === previous ? "Previous card info" : "Card info"} close={closeLayer} wide>{!info ? <><StudyLoading />{message && <p role="alert">{message} {failedRetry && <StudyButton secondary onClick={() => void failedRetry()}>Try again</StudyButton>}</p>}</> : <><dl className="st-facts">{[["Deck", info.deck], ["Note type", info.note_type], ["Card type", info.card_type], ["State", info.state], ["Added", new Date(info.added_at).toLocaleString()], ["Due", info.due ?? "—"], ["Interval", info.interval ?? "—"], ["Reviews", String(info.reviews)], ["Lapses", String(info.lapses)]].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl><h3>History</h3><div className="st-history"><table><thead><tr><th>Date</th><th>Rating</th><th>Interval</th><th>Time</th></tr></thead><tbody>{info.history.map((row, i) => <tr key={i}><td>{new Date(row.at).toLocaleString()}</td><td>{row.rating ? ratingNames[row.rating] : "—"}</td><td>{row.interval}</td><td>{duration(row.milliseconds)}</td></tr>)}</tbody></table>{info.history.length === 0 && <p className="muted">No reviews yet</p>}</div></>}<div className="st-actions"><StudyButton secondary onClick={closeLayer}>Close</StudyButton></div></StudyDialog>}
+    </>}
+    {(signInRequired.current && layer !== "leave") && <StudyDialog title="Sign in to continue" close={() => {}} locked><p>Your session ended. {pending ? "Your last answer is waiting on this page and is saved after you sign in." : "Sign in to continue studying."}</p><CredentialsForm mode="login" token="" clearToken={() => {}} onLogin={reauthenticated} onSuccess={() => {}} support={props.support} link={(href, label) => <a href={href} onClick={event => { if (pendingRef.current) { event.preventDefault(); setLayer("leave"); } }}>{label}</a>} /><StudyButton secondary onClick={() => setLayer("leave")}>Leave without saving</StudyButton></StudyDialog>}
     {layer === "replaced" && <StudyDialog title="Your collection was replaced" close={() => {}} locked><p>A device uploaded a new copy, or a backup was restored. This answer was not saved. Start again with the current collection.</p><div className="st-actions"><StudyButton onClick={() => { bypassGuard.current = true; props.onDone(); }}>Back to Study</StudyButton></div></StudyDialog>}
-    {layer === "limit" && <StudyDialog title={`${Math.max(1, Math.floor((started.time_limit_seconds ?? stats.milliseconds / 1000) / 60))} minutes`} close={closeLayer}><p>You studied {stats.cards} cards in {Math.max(1, Math.floor(stats.milliseconds / 60000))} minutes.</p><div className="st-actions"><StudyButton secondary onClick={() => { setLayer(null); setSummary(true); stopAudio(); }}>Finish</StudyButton><StudyButton onClick={() => { setLayer(null); focusCard(); }}>Continue</StudyButton></div></StudyDialog>}
-    {layer === "leave" && <StudyDialog title="Leave without confirming your answer?" close={() => setLayer(null)}><p>Your last answer may already have been saved. Leaving discards the waiting answer on this page. You can check the current queue when you return.</p><div className="st-actions"><StudyButton secondary onClick={() => setLayer(null)}>Stay here</StudyButton><StudyButton danger onClick={() => { clearPrivate(); bypassGuard.current = true; props.onDone(); }}>Leave without saving</StudyButton></div></StudyDialog>}
-    {layer === "discard" && <StudyDialog title="Discard your changes?" close={closeLayer}><p>The note keeps its saved text.</p><div className="st-actions"><StudyButton secondary onClick={closeLayer}>Keep editing</StudyButton><StudyButton danger onClick={() => { setEditor(null); setLayer(null); focusCard(); }}>Discard</StudyButton></div></StudyDialog>}
-    {layer === "busy" && <StudyDialog title="The collection is busy" close={closeLayer}><p>A device is syncing. Wait for it to finish, then start again.</p><div className="st-actions"><StudyButton secondary onClick={closeLayer}>Cancel</StudyButton><StudyButton onClick={() => { setLayer(null); if (pendingRef.current) { retryingAnswer.current = false; void confirmAnswer(pendingRef.current); } else void (settingsRetry.current ?? operationRetry.current)?.(); }}>Try again</StudyButton></div></StudyDialog>}
-    {layer === "link" && <StudyDialog title="Open this link?" close={closeLayer}><p>The card asks to open this address in a new tab.</p><p className="st-link-destination">{link}</p><div className="st-actions"><StudyButton secondary onClick={closeLayer}>Cancel</StudyButton><StudyButton onClick={() => { window.open(link, "_blank", "noopener,noreferrer"); setLayer(null); }}>Open link</StudyButton></div></StudyDialog>}
+    {identityReady && !signInRequired.current && layer === "limit" && <StudyDialog title={`${Math.max(1, Math.floor((started.time_limit_seconds ?? stats.milliseconds / 1000) / 60))} minutes`} close={closeLayer}><p>You studied {stats.cards} cards in {Math.max(1, Math.floor(stats.milliseconds / 60000))} minutes.</p><div className="st-actions"><StudyButton secondary onClick={() => { setLayer(null); setSummary(true); stopAudio(); }}>Finish</StudyButton><StudyButton onClick={() => { setLayer(null); focusCard(); }}>Continue</StudyButton></div></StudyDialog>}
+    {layer === "leave" && <StudyDialog title="Leave without confirming your answer?" close={closeLayer}><p>Your last answer may already have been saved. Leaving discards the waiting answer on this page. You can check the current queue when you return.</p><div className="st-actions"><StudyButton secondary onClick={closeLayer}>Stay here</StudyButton><StudyButton danger onClick={() => { clearPrivate(); bypassGuard.current = true; props.onDone(); }}>Leave without saving</StudyButton></div></StudyDialog>}
+    {identityReady && !signInRequired.current && layer === "discard" && <StudyDialog title="Discard your changes?" close={closeLayer}><p>The note keeps its saved text.</p><div className="st-actions"><StudyButton secondary onClick={closeLayer}>Keep editing</StudyButton><StudyButton danger onClick={() => { setEditor(null); setLayer(null); focusCard(); }}>Discard</StudyButton></div></StudyDialog>}
+    {!signInRequired.current && layer === "busy" && <StudyDialog title="The collection is busy" close={closeLayer}><p>A device is syncing. Wait for it to finish, then start again.</p><div className="st-actions"><StudyButton secondary onClick={closeLayer}>Cancel</StudyButton><StudyButton disabled={!failedRetry} onClick={() => { setLayer(null); void failedRetry?.(); }}>Try again</StudyButton></div></StudyDialog>}
+    {identityReady && !signInRequired.current && layer === "link" && <StudyDialog title="Open this link?" close={closeLayer}><p>The card asks to open this address in a new tab.</p><p className="st-link-destination">{link}</p><div className="st-actions"><StudyButton secondary onClick={closeLayer}>Cancel</StudyButton><StudyButton onClick={() => { window.open(link, "_blank", "noopener,noreferrer"); setLayer(null); }}>Open link</StudyButton></div></StudyDialog>}
   </div>;
 }

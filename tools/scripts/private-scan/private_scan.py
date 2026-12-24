@@ -1224,13 +1224,13 @@ PUBLIC_ARTIFACTS = {
         "a15a4b80138f4fc769b16afb9298e0d67aa88e520a2712c0e15d5059edbbd4ec",
     "core/crates/meguri-testkit/fixtures/recipes/review-editor.yaml": "47fca0bec62e69b0a5d8cf51dab5a6c740c8f17923383f130453125ac480195b",
     "server/web/tests/browser/browse.spec.ts":
-        "fa8267ec451e991bd5be2dcd0bd366318b1e7a45a439166a5af634f5fb65b3b9",
+        "b0c756eeafedde692bca8464247e0163c18351aacb796eae54fd015c24735dd7",
     "server/web/tests/browser/browse-real.spec.ts":
         "188ee4e44d8d2947da9e3e829b0343941d71f69db9647013cd46a5638241b555",
     "server/web/src/browse.tsx":
         "5fc7f9d4240624daf80a72aac8ccfd7160140696cb7c391bd5dcb2c02531aa8a",
     "server/tests/browse.rs":
-        "fd3908cf7967edee11793a5f6bdd3cfa788efc282d20ce5e099684b3fb31789a",
+        "e4c8642f789217974e3e0cf039549dfb148ad3980c50f4a826ce3c7138066ada",
     'app/Packages/MeguriCore/Tests/CoreBridgeTests/MutationServiceTests.swift':
         '942a5279b631f540be37d0031fd3e2032911b21a56a822b9551f6d0e11a295b4',
     'app/Packages/MeguriKit/Sources/Features/Editor/FieldPicturePaste.swift':
@@ -1713,7 +1713,7 @@ PUBLIC_ARTIFACTS = {
     "docs/process/review-log/2026-12/24/web-study-trial.md":
         "f6b6a83150c1e4fdd68a3462f693c61f0a287a3860674a883d6cd0e2ee2e20ed",
     "server/web/tests/browser/study-real.spec.ts":
-        "e494612ba8c3d15aa91e4c776f9898778d1f9d9b63fc2577ea5c1ce9b83b30b4",
+        "fcaffae23631773957f4737d46b8baadb8bfcc2f358c651a6ffae07b1ec687a6",
     "server/src/collection/mcp/study/render/media.rs":
         "6729b45c6dd9736f60238d8a26b69dcb17b8f5131d0a106de87dacde3be01633",
     "server/src/collection/mcp/study/queue/effects.rs":
@@ -1729,7 +1729,7 @@ PUBLIC_ARTIFACTS = {
     "server/web/src/browse-state.css":
         "4ba9fd86add558ebd0f9f9b3d834e86d048d56f1792edfaeefdbe35fff371b31",
     "server/src/collection/mcp/study/operations/tests.rs":
-        "7ab599b7fa46d57ad657af726f063e5d254d7111d27e7268af798b0d22ab61c2",
+        "3c1241b298eb755b35a725d1767265529501738f25b8b6451fc9795f9f2d420e",
     "server/web/tests/browser/study-frame.spec.ts":
         "2d0103e08d84928ec6e8dbee91bb12d48fbfdd0410eb590f1d5674aa3876ba7e",
     "server/web/tests/study-frame.test.ts":
@@ -1737,25 +1737,25 @@ PUBLIC_ARTIFACTS = {
     "server/web/src/study-activity.tsx":
         "42d1fdfdaa2a9201b667699f7c9bf8f7109a37fa6261ef1133f286dffa345894",
     "server/web/src/study-review.tsx":
-        "e23e21d2542c561a6b8a753c31d5552d77f89e00fed9b09106c48c545a0920a5",
+        "542b6a6d55488f0fa995bbab5612c643d94b393cd913f2f9f5a733fa78d338e1",
     "server/web/src/study-settings.tsx":
-        "3649292b6e7caecc46a10a284d32f54f8a4d66ff38374217f97f57f40882604a",
+        "39d5da3ced4efe6c61b7435663a42d6856cd21ef600c169d4669bc745e893743",
     "server/web/src/study.css":
         "1fd9c32b405f35e265cf15345195231d025d4c4f28ecf2e665d273c098555e37",
     "server/web/src/style.css":
         "14dfe348e8592dffe5cfcdf478aedf1043297f455d5078d4cc4888583c582584",
     "server/web/tests/browser/study.spec.ts":
-        "6f1e667914f673f209cfeb74decc4d517ab5e945db9cf32bd452b523b469d8eb",
+        "32684ab7f3a4db8a4230946a2645c04c3ccd2ce21debd6a3fb3257287eacc1e9",
     "server/src/accounts/study.rs":
-        "7b69601b1af7012bb102f7151038a69e1196f9ba8be3828515043ea843a2396b",
+        "ebed12d961d6d3d5bc65a18bf26e4de510373f6f1c8ae5076882fac6da519a71",
     "server/src/collection/mcp/study.rs":
-        "efd2e82d73a1c9612e0e833bfccfa32a9095281bbb8c874966ac43c7d32b3016",
+        "e2ff8155ef666d07e4d8e611235cb4bd7090e1189539393c6392330f7164ecb6",
     "server/src/collection/mcp/study/history.rs":
         "bd9a0dd6aa6641a37780449a33a472571b127093af0e7c8fc9e9f9cecf5570fa",
     "server/src/collection/mcp/study/session.rs":
         "a3d4055095af72b70689fe2e61d798bfed4285490995d8994dc3bc6bb6a42be7",
     "server/src/collection/mcp/study/tests.rs":
-        "a09375788b3b817862acd99670a8b22cc3008e38bd5cafb40a685032b0a904ca",
+        "20275727a9ddc61da0c567c6faefa4974bf008cc33a01b26140c1534b243e3ef",
     "server/web/scripts/card-runtime-inputs.json":
         "f028e2d58a37493ce2662ecbdc7c2d23f8a34c786561c2ab71d36be9b9e96c2c",
     "tools/cloudflare-browser/run.mjs":
@@ -1763,11 +1763,15 @@ PUBLIC_ARTIFACTS = {
     "server/web/src/study-frame.tsx":
         "c5e5cd6a00b5b8712f8319a7109a5b5906f757620947b6c03d78da52c1dcebdb",
     "server/src/collection/mcp/study/queue/tests.rs":
-        "ad6a091267b94ffedefb48a065b567b69a9f4f9c4ae46775c6b789e1cfd4cea4",
+        "f6d9149dcd470246b474fdd8a497a5adfa5fdb0dcbaa8bd7fbf991a7fc686b30",
     "server/tools/package-smoke.mjs":
         "a8fd0ca5840d9821207b937cf5807986d30c16460d1132d8de0d02c56d24781a",
     "server/src/collection/mcp/study/queue/states.rs":
         "929a3fd4ecb3dbc2c86827ff8e7e155287bab7447570a02d626770f1f8457951",
+    "server/tests/study.rs":
+        "1b0dca1a0efd9e6793594004b3850e954361a004599711d55fa007abddd8702d",
+    "server/web/src/study.tsx":
+        "2cc52ba9c28ed22ca52aaa028284f13146dfbae9b4862ee9d52547799714f2ea",
     "docs/plans/2026-11-25-1512-feat-online-browse-plan.md":
         "8638a95c2abc4ff06acd5622d7ffdc25f9a5df501e0f801d4f2caa31ca669671",
     "docs/plans/2026-11-26-0903-feat-browse-two-layouts-plan.md":

@@ -24,7 +24,7 @@ export interface UndoStep { step_id: Id; name: string }
 export type SessionState = { kind: "active" } | { kind: "waiting"; ready_at: number } | { kind: "finished"; more_ready: boolean };
 export interface Head { cards: StudyCard[]; server_now: number; counts: Counts; state: SessionState; valid_until: number; undo: UndoStep | null; redo: UndoStep | null }
 export interface PrepareRequest { generation: Id }
-export interface StartRequest { scope: Scope; minutes_west: number }
+export interface StartRequest { generation: Id; scope: Scope; minutes_west: number }
 export type Recovery = { scope: Scope } | { practice_deck_id: Id };
 export interface ResumeMetadata { session_id: Id; generation: Id; recovery: Recovery | null }
 export interface ResumeRequest { session_id: Id | null; generation: Id | null; recovery: Recovery | null; minutes_west: number }
@@ -44,14 +44,14 @@ export interface ActionRequest { session_id: Id; action_id: Id; action: Action }
 export interface HistoryRequest { session_id: Id; step_id: Id }
 export interface HeadReply { head: Head | null }
 export type DeckAction = { kind: "unbury" | "rebuild" | "return_cards"; deck_id: Id };
-export interface DeckActionRequest { action_id: Id; action: DeckAction; minutes_west: number }
+export interface DeckActionRequest { generation: Id; action_id: Id; action: DeckAction; minutes_west: number }
 export type CustomStudy = { kind: "more_new"; count: number } | { kind: "ahead" | "forgotten"; days: number } | { kind: "practice" };
-export interface CustomRequest { action_id: Id; deck_id: Id; custom: CustomStudy; minutes_west: number }
+export interface CustomRequest { generation: Id; action_id: Id; deck_id: Id; custom: CustomStudy; minutes_west: number }
 export type CustomReply = { result: "started"; started: Started | ReceiptStarted } | { result: "no_cards" };
 export interface CardInfoRequest { card_id: Id }
 export interface CardInfo { deck: string; note_type: string; card_type: string; state: "new" | "learning" | "review" | "suspended" | "buried"; added_at: number; due: string | null; interval: string | null; reviews: number; lapses: number; history: { at: number; rating: Rating | null; interval: string; milliseconds: number }[] }
 export interface SyncedSettings { show_play_buttons: boolean; interrupt_audio: boolean; learn_ahead_minutes: number; rollover_hour: number }
-export interface SettingsRequest { changes: Partial<SyncedSettings> }
+export type SettingsRequest = { changes: Record<string, never> } | { changes: Partial<SyncedSettings>; minutes_west: number; generation: Id };
 export interface EndRequest { session_id: Id }
 export interface MediaRequest { session_id: Id; name: string }
 export type ToFrame = { m: "show"; key: string; side: "question" | "answer"; html: string; css: string; review_extra?: string; body_class: string; dark: boolean; zoom: number; media: { name: string; type: string; bytes: ArrayBuffer }[] } | { m: "audio_state"; playing: number | null };

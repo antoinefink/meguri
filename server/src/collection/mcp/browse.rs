@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 pub(crate) struct PageInput {
     #[serde(default)] pub query: String,
     pub field: Option<String>, pub deck_id: Option<String>,
+    pub study_deck_id: Option<String>,
     pub state: Option<CardState>,
     #[serde(default)] pub flagged: bool,
     pub cursor: Option<String>, pub limit: Option<usize>,
@@ -326,6 +327,18 @@ enum CandidateProjection {
     Matched(Row),
 }
 
+fn in_study_deck(c: &Connection, current_deck: i64, study_deck: i64) -> Result<bool> {
+    // Study inventory uses current membership, including cards temporarily in
+    // a filtered deck. Compare native name components, never display labels or
+    // LIKE patterns. Both deck reads are primary-key lookups.
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM decks AS scope JOIN decks AS current ON current.id=?2
+         WHERE scope.id=?1 AND (current.id=scope.id OR
+         substr(current.name,1,length(scope.name)+1)=(scope.name||char(31)) COLLATE unicase))",
+        params![study_deck,current_deck], |r|r.get(0),
+    ).map_err(sql_error)
+}
+
 fn project_candidate(c: &Connection, card: &Card, input: &PageInput, query: Option<&Regex>, work: &mut usize) -> Result<CandidateProjection> {
     // Browse needs only bounded field text, never the MCP edit hash, tags,
     // guid, sfld or data. Large opaque note members do not block card listing.
@@ -429,10 +442,11 @@ impl Backend {
         if input.query.len()>1024 || input.field.as_ref().is_some_and(|f|f.is_empty()||f.len()>1024) {return Err(invalid());}
         let limit=input::limit(input.limit)?;
         let deck=input.deck_id.as_deref().map(input::id).transpose()?;
+        let study_deck=input.study_deck_id.as_deref().map(input::id).transpose()?;
         let query=if input.query.is_empty() {None} else {Some(RegexBuilder::new(&regex::escape(&input.query)).case_insensitive(true).build().map_err(|_|invalid())?)};
         self.transaction(path,a,false,|c| {
             let stamp:(i64,i64)=c.query_row("SELECT mod,usn FROM col WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?))).map_err(sql_error)?;
-            let shape=tokens::shape(&(stamp,&input.query,&input.field,&input.deck_id,&input.state,input.flagged,limit))?;
+            let shape=tokens::shape(&(stamp,&input.query,&input.field,&input.deck_id,&input.study_deck_id,&input.state,input.flagged,limit))?;
             // A changed collection is a stale page, never an exhausted result.
             let page=self.page(input.cursor.as_deref(),a.context(),"browse-cards",&shape).map_err(|e|if e.code=="invalid_input" && input.cursor.is_some(){conflict()}else{e})?;
             let mut after=page.map_or(0,|p|p.after);
@@ -448,7 +462,8 @@ impl Backend {
                 let Some(candidate)=candidate else {return Ok(result);};
                 let card=candidate.stored.card()?;
                 if deck.is_none_or(|d|d==if candidate.original_deck!=0 {candidate.original_deck}else{card.did})
-                    && input.state.is_none_or(|state|state==card.state) && (!input.flagged || candidate.flags&7!=0) {
+                    && input.state.is_none_or(|state|state==card.state) && (!input.flagged || candidate.flags&7!=0)
+                    && (match study_deck { Some(d)=>in_study_deck(c,card.did,d)?, None=>true }) {
                     let projected = match project_candidate(c,&card,&input,query.as_ref(),&mut work) {
                         Err(e) if projection::is_content_error(&e) => CandidateProjection::Matched(unavailable_row(&card,"Its content could not be inspected and was not searched. Open it in a synced app.")),
                         other => other?,

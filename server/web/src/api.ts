@@ -130,7 +130,7 @@ export type BrowseDeck = { deck_id: string; name: string; filtered: boolean; una
 export type BrowseNoteType = { note_type_id: string; name: string; field_names: string[]; unavailable?: string };
 export type BrowseCatalog = { account_id: string; generation: string; decks: BrowseDeck[]; note_types: BrowseNoteType[]; next_cursor: string | null };
 export type BrowseWrite = { account_id: string; note_id: string; revision: string };
-export type BrowseScope = { query: string; field: string | null; deck_id: string | null; state?: BrowseState; flagged?: boolean };
+export type BrowseScope = { query: string; field: string | null; deck_id: string | null; study_deck_id?: string; state?: BrowseState; flagged?: boolean };
 export type BrowseSuspended = { account_id: string; card_id: string; revision: string; state: BrowseState };
 type BrowseResponses = { catalog: BrowseCatalog; page: BrowsePage; detail: BrowseDetail | { account_id: string; card: BrowseCard & { unavailable: string } }; create: BrowseWrite; edit: BrowseWrite; delete: { account_id: string }; suspend: BrowseSuspended };
 function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === "object" && !Array.isArray(value); }

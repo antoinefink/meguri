@@ -9,6 +9,8 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::Path,
 };
+#[cfg(test)]
+mod tests;
 #[derive(Serialize, Deserialize)]
 struct Intent {
     changes: Vec<history::Change>,
@@ -74,7 +76,72 @@ impl Journal {
         Ok(journal)
     }
     fn ensure_schema(&self) -> Result<()> {
-        self.0.execute_batch("CREATE TABLE IF NOT EXISTS study_receipts(account TEXT NOT NULL,generation TEXT NOT NULL,id TEXT NOT NULL,request BLOB NOT NULL,created INTEGER NOT NULL,pending INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(account,generation,id)) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS study_pending ON study_receipts(account,pending); CREATE INDEX IF NOT EXISTS study_expiry ON study_receipts(created) WHERE pending=0;")?;
+        // Startup only: serialize the one-time backfill with every receipt writer.
+        // DDL, totals and their bootstrap marker commit together, so a crash can
+        // leave neither partially installed accounting nor double-counted rows.
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.0,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS study_receipts(account TEXT NOT NULL,generation TEXT NOT NULL,id TEXT NOT NULL,request BLOB NOT NULL,created INTEGER NOT NULL,pending INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(account,generation,id)) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS study_pending ON study_receipts(account,pending);
+             CREATE INDEX IF NOT EXISTS study_expiry ON study_receipts(created) WHERE pending=0;
+             CREATE INDEX IF NOT EXISTS study_account_id ON study_receipts(account,id);
+             CREATE TABLE IF NOT EXISTS study_receipt_totals(
+                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                 count INTEGER NOT NULL CHECK(count>=0),
+                 bytes INTEGER NOT NULL CHECK(bytes>=0));
+             CREATE TABLE IF NOT EXISTS study_receipt_accounts(
+                 account TEXT PRIMARY KEY,
+                 count INTEGER NOT NULL CHECK(count>=0),
+                 bytes INTEGER NOT NULL CHECK(bytes>=0)) WITHOUT ROWID;
+             CREATE TRIGGER IF NOT EXISTS study_receipt_insert AFTER INSERT ON study_receipts BEGIN
+                 UPDATE study_receipt_totals SET count=count+1,
+                     bytes=bytes+octet_length(NEW.body)+octet_length(NEW.request)+512
+                     WHERE singleton=1;
+                 INSERT INTO study_receipt_accounts VALUES(
+                     NEW.account,1,octet_length(NEW.body)+octet_length(NEW.request)+512)
+                     ON CONFLICT(account) DO UPDATE SET count=count+1,bytes=bytes+excluded.bytes;
+             END;
+             CREATE TRIGGER IF NOT EXISTS study_receipt_delete AFTER DELETE ON study_receipts BEGIN
+                 UPDATE study_receipt_totals SET count=count-1,
+                     bytes=bytes-octet_length(OLD.body)-octet_length(OLD.request)-512
+                     WHERE singleton=1;
+                 UPDATE study_receipt_accounts SET count=count-1,
+                     bytes=bytes-octet_length(OLD.body)-octet_length(OLD.request)-512
+                     WHERE account=OLD.account;
+                 DELETE FROM study_receipt_accounts WHERE account=OLD.account AND count=0;
+             END;
+             CREATE TRIGGER IF NOT EXISTS study_receipt_update AFTER UPDATE OF account,body,request ON study_receipts BEGIN
+                 UPDATE study_receipt_totals SET
+                     bytes=bytes+octet_length(NEW.body)+octet_length(NEW.request)
+                         -octet_length(OLD.body)-octet_length(OLD.request)
+                     WHERE singleton=1;
+                 UPDATE study_receipt_accounts SET count=count-1,
+                     bytes=bytes-octet_length(OLD.body)-octet_length(OLD.request)-512
+                     WHERE account=OLD.account;
+                 DELETE FROM study_receipt_accounts WHERE account=OLD.account AND count=0;
+                 INSERT INTO study_receipt_accounts VALUES(
+                     NEW.account,1,octet_length(NEW.body)+octet_length(NEW.request)+512)
+                     ON CONFLICT(account) DO UPDATE SET count=count+1,bytes=bytes+excluded.bytes;
+             END;",
+        )?;
+        if !tx
+            .prepare("SELECT 1 FROM study_receipt_totals WHERE singleton=1")?
+            .exists([])?
+        {
+            tx.execute_batch(
+                "DELETE FROM study_receipt_accounts;
+                 INSERT INTO study_receipt_accounts
+                     SELECT account,count(*),sum(octet_length(body)+octet_length(request)+512)
+                     FROM study_receipts GROUP BY account;
+                 INSERT INTO study_receipt_totals
+                     SELECT 1,coalesce(sum(count),0),coalesce(sum(bytes),0)
+                     FROM study_receipt_accounts;",
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
     pub fn reconcile(&self, c: &Connection, account: &str, generation: &str) -> Result<()> {
@@ -147,12 +214,24 @@ impl Journal {
             "DELETE FROM study_receipts WHERE pending=0 AND created<?1",
             [now - 86_400_000],
         )?;
-        let (count,own,bytes,own_bytes):(i64,i64,i64,i64)=tx.query_row("SELECT count(*),coalesce(sum(account=?1),0),coalesce(sum(octet_length(body)+octet_length(request)+512),0),coalesce(sum(CASE WHEN account=?1 THEN octet_length(body)+octet_length(request)+512 ELSE 0 END),0) FROM study_receipts",[account],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
-        let added = body.len() as i64 + 1024;
+        let (count, own, bytes, own_bytes): (i64, i64, i64, i64) = tx.query_row(
+            "SELECT total.count,coalesce(own.count,0),total.bytes,coalesce(own.bytes,0)
+             FROM study_receipt_totals AS total
+             LEFT JOIN study_receipt_accounts AS own ON own.account=?1
+             WHERE total.singleton=1",
+            [account],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        let added = body
+            .len()
+            .checked_add(request.len())
+            .and_then(|n| n.checked_add(512))
+            .and_then(|n| i64::try_from(n).ok())
+            .ok_or_else(unavailable)?;
         if count >= 100_000
             || own >= 10_000
-            || bytes + added > 128 * 1024 * 1024
-            || own_bytes + added > 16 * 1024 * 1024
+            || added > 128 * 1024 * 1024 - bytes
+            || added > 16 * 1024 * 1024 - own_bytes
         {
             return Err(unavailable());
         }

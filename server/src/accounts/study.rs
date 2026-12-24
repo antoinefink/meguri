@@ -127,6 +127,13 @@ impl Service {
                 let _pin = root.pin_collection(&path)?;
                 let generation = study::recovery::generation(&root, &id, epoch)?;
                 check(&root, &original, epoch, &generation)?;
+                // Bind every attempt to the overview, including receipt retries,
+                // before reconciling or replaying work on this publication.
+                if matches!(request.name.as_str(), "start" | "deck-action" | "custom")
+                    && request.value["generation"] != generation
+                {
+                    return Err(Error::new("generation_changed"));
+                }
                 // Reconcile before the shared fence. A failed/ambiguous COMMIT must
                 // never be classified as a new scheduling attempt.
                 let mut c = crate::collection::schema::open_mcp(&path, write)?;
@@ -189,24 +196,51 @@ impl Service {
                             && s.epoch == epoch
                             && expected_session.as_deref().is_none_or(|id| id == s.id)
                     });
+                    let mut publish_live = None;
+                    let mut retire_live = false;
+                    if outcome.is_object() {
+                        outcome["head"] = Value::Null;
+                    }
                     if let Some(s) = live {
                         let keep = s.head["cards"][0]["card_id"].as_str().map(str::to_owned);
                         let west = s.west;
-                        study::project(&replay_tx, s, now, west, keep.as_deref())?;
-                        study::prune(&replay_tx, s);
-                        if outcome.is_object() {
-                            outcome["head"] = s.head.clone();
-                            outcome["session_id"] = json!(s.id);
+                        match study::project(&replay_tx, s, now, west, keep.as_deref()) {
+                            Ok(_) => {
+                                study::prune(&replay_tx, s);
+                                if outcome.is_object() {
+                                    outcome["head"] = s.head.clone();
+                                    outcome["session_id"] = json!(s.id);
+                                }
+                                if outcome.get("started").is_some() {
+                                    outcome["started"]["head"] = s.head.clone();
+                                }
+                                publish_live = Some(s.clone());
+                            }
+                            Err(error) => {
+                                let missing_deck = if let Some(deck) = s.scope["deck_id"].as_str() {
+                                    replay_tx.query_row(
+                                        "SELECT NOT EXISTS(SELECT 1 FROM decks WHERE id=?1)",
+                                        [deck],
+                                        |row| row.get::<_, bool>(0),
+                                    )?
+                                } else {
+                                    false
+                                };
+                                if error.code != "not_found" || !missing_deck {
+                                    return Err(error);
+                                }
+                                // The outcome is committed even though its scope vanished.
+                                retire_live = true;
+                            }
                         }
-                        if outcome.get("started").is_some() {
-                            outcome["started"]["head"] = s.head.clone();
-                        }
-                        Sessions::insert(&mut *sessions.lock()?, &id, s.clone());
-                    } else if outcome.is_object() {
-                        outcome["head"] = Value::Null;
                     }
                     check(&root, &original, epoch, &generation)?;
                     replay_tx.commit()?;
+                    if let Some(s) = publish_live {
+                        Sessions::insert(&mut *sessions.lock()?, &id, s);
+                    } else if retire_live {
+                        sessions.lock()?.remove(&id);
+                    }
                     return Ok(Work::Json(outcome));
                 }
                 if write && native.has_retained_writer(&id)? {

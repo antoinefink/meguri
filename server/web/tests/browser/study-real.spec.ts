@@ -257,6 +257,7 @@ test("real Study overview, deck, card, Good, history and incremental persistence
     expect(await data<null>(prepared)).toBeNull();
     const startedResponse = await startResponse, started = await data<Started>(startedResponse);
     const startBody = startedResponse.request().postDataJSON();
+    expect(startBody.generation === overview.generation, "Start uses the same displayed generation as prepare").toBe(true);
     expect(startBody.scope.deck_id === deck!.deck_id && startBody.minutes_west === 0, "Deck study uses string scope and UTC offset").toBe(true);
     expect(typeof started.session_id).toBe("string");
     expect(started.generation === overview.generation).toBe(true);
@@ -392,5 +393,38 @@ test("real Study overview, deck, card, Good, history and incremental persistence
     expect(finalOverview.waiting).toEqual({ new: samples.length - 1, learning: 0, review: 0 });
     expect(finalOverview.studied_today.cards).toBe(1);
     expect(testInfo.attachments.filter(item => item.name.startsWith("study-real-")).length).toBe(16);
+
+    // Keep the existing persistence assertions above independent of these
+    // generation fences. All requests below use this synthetic account only.
+    const study = (name: string, body: object) => page.request.post(`${origin}/api/me/study/${name}`, {
+      headers: { Origin: origin, "X-Meguri-Expected-Account": accountId }, data: body,
+    });
+    const operations = [
+      { name: "start", body: { generation: finalOverview.generation, scope: { deck_id: deck!.deck_id }, minutes_west: 0 } },
+      { name: "custom", body: { generation: finalOverview.generation, action_id: "synthetic-generation-custom", deck_id: deck!.deck_id, custom: { kind: "more_new", count: 1 }, minutes_west: 0 } },
+      { name: "deck-action", body: { generation: finalOverview.generation, action_id: "synthetic-generation-unbury", action: { kind: "unbury", deck_id: deck!.deck_id }, minutes_west: 0 } },
+    ];
+    expect((await study("prepare", { generation: finalOverview.generation })).status()).toBe(200);
+    for (const { name, body } of operations) expect((await study(name, body)).status(), `${name} accepts the current generation`).toBe(200);
+    // Replacement retains the same deck IDs. Neither old receipts nor a fresh
+    // action ID may make a request target that new collection implicitly.
+    expect((await wire(admin.request, origin, host.key, "upload", collection())).toString() === "OK").toBe(true);
+    const replacementReply = await study("overview", { minutes_west: 0 });
+    expect(replacementReply.status()).toBe(200);
+    const replacement = (await replacementReply.json() as { data: Overview }).data;
+    expect(replacement.generation === finalOverview.generation, "A full replacement changes generation").toBe(false);
+    const replacementBaseline = await round(admin.request, origin, host.key, 0, 0);
+    for (const { name, body } of operations) {
+      const attempts = "action_id" in body ? [body, { ...body, action_id: `${body.action_id}-unseen` }] : [body];
+      for (const attempt of attempts) {
+        const rejected = await study(name, attempt);
+        expect(rejected.status(), `${name} rejects the stale overview generation`).toBe(409);
+        expect((await rejected.json() as { error: { code: string } }).error.code).toBe("generation_changed");
+      }
+    }
+    const unchanged = await round(admin.request, origin, host.key, replacementBaseline.min, 0);
+    expect(unchanged.chunk.cards.length + unchanged.chunk.notes.length + unchanged.chunk.revlog.length,
+      "Rejected stale requests publish no collection rows").toBe(0);
+    for (const item of unchanged.changes.decks[0]) expect(item.newToday[1], "Rejected custom study does not change daily counts").toBe(0);
   } finally { await admin.close(); }
 });

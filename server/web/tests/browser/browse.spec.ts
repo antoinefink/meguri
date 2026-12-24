@@ -157,6 +157,35 @@ async function traverseToCredential(page: Page, target: string) {
     history.back();
   }, target);
 }
+for (const deck of ["1", "2"]) test(`study deck ${deck} scope survives other filters and clears on deck selection`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await page.goto(`/browse?study_deck_id=${deck}`);
+  await expect(page.locator("#browse-deck")).toHaveValue(deck);
+  const notice = page.getByText(`Cards currently in ${deck === "1" ? "Spanish" : "Filtered"} and its subdecks.`, { exact: false });
+  await expect(notice).toBeVisible();
+  await search(page, "aprovechar");
+  await page.locator("#browse-field").selectOption("Example");
+  await page.locator("#browse-state").selectOption("flagged");
+  await expect.poll(() => state.pages.at(-1)).toMatchObject({ study_deck_id: deck, deck_id: null, query: "aprovechar", field: "Example", flagged: true });
+  await page.locator("#browse-state").selectOption("new");
+  await expect.poll(() => state.pages.at(-1)).toEqual({ query: "aprovechar", field: "Example", deck_id: null, study_deck_id: deck, state: "new", limit: 50 });
+  await page.getByRole("button", { name: "Clear search", exact: true }).click();
+  await expect.poll(() => state.pages.at(-1)).toMatchObject({ study_deck_id: deck, deck_id: null, query: "", field: "Example", state: "new" });
+  await expect(page.locator("#browse-deck")).toHaveValue(deck); await expect(notice).toBeVisible();
+  await page.locator("#browse-deck").selectOption("");
+  await expect.poll(() => state.pages.at(-1)).toEqual({ query: "", field: "Example", deck_id: null, state: "new", limit: 50 });
+  await expect(notice).toHaveCount(0);
+  await page.locator("#browse-deck").selectOption("1");
+  await expect.poll(() => state.pages.at(-1)).toEqual({ query: "", field: "Example", deck_id: "1", state: "new", limit: 50 });
+});
+
+test("a Study scope still clears Browse on a response account mismatch", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await page.goto("/browse?study_deck_id=1");
+  await expect(rows(page)).toHaveCount(3); state.responseAccount = "synthetic-other";
+  await search(page, "aprovechar");
+  await expect(rows(page)).toHaveCount(0);
+  await expect(page.getByText("The signed-in account changed. Browse has been cleared.", { exact: false })).toBeVisible();
+});
+
 test("field examples, inert highlights, shared editing and unchanged markup", async ({ page, baseURL }) => {
   const state = await fixture(page, baseURL!); await page.goto("/browse"); await expect(rows(page)).toHaveCount(3);
   await search(page, "aprovechar"); await expect(rows(page)).toHaveCount(3); await expect(rows(page).first().locator("mark")).toHaveText("aprovechar");

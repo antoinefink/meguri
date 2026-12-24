@@ -93,6 +93,52 @@ async fn field_examples_visible_text_sparse_card_keysets_and_exact_identities() 
     let exact=data(&h,&cookie,id,"detail",json!({"card_id":"9007199254740993"})).await;assert_eq!(exact["card"]["card_id"],"9007199254740993");drop(db);h.stop().await;
 }
 #[tokio::test]
+async fn study_deck_scope_uses_current_deck_tree_and_binds_continuations() {
+    let h=Harness::new().await;let account=h.setup().await;let id=account["id"].as_str().unwrap();let cookie=h.login("root.admin",PASSWORD).await;seed(&h,id);
+    create(&h,&cookie,id,"10","Study inventory","literal scope query").await;
+    let db=schema::open(&current(&h,id),true).unwrap();
+    // Native separators and literal wildcard characters: neither display-name
+    // prefixes nor LIKE patterns describe the study tree.
+    db.execute("UPDATE decks SET name='Spanish_%' WHERE id=1",[]).unwrap();
+    for (did,name) in [(3,"spanish_%\u{1f}Child"),(4,"Spanish_%\u{1f}Child\u{1f}Grandchild"),(6,"Spanish_%extra"),(7,"SpanishAX\u{1f}Child")] {
+        db.execute("INSERT INTO decks SELECT ?1,?2,mtime_secs,usn,common,kind FROM decks WHERE id=1",params![did,name]).unwrap();
+    }
+    let filtered=ProtoBlob::new(DeckKindMessage::new(DeckKind::Filtered(Default::default()))).to_bytes().into_owned();
+    db.execute("INSERT INTO decks SELECT 5,'Temporary',mtime_secs,usn,common,?1 FROM decks WHERE id=1",[filtered]).unwrap();
+    let source:i64=db.query_row("SELECT id FROM cards LIMIT 1",[],|r|r.get(0)).unwrap();
+    for (cid,did,odid,queue,flags) in [(1,1,0,0,0),(2,3,0,-1,3),(3,4,0,-2,0),(4,5,1,-1,3),(5,5,3,-3,0),(6,2,0,-1,0),(7,6,0,0,0),(8,7,0,0,0)] {
+        db.execute("INSERT INTO cards SELECT ?1,nid,?2,ord,mod,usn,type,?4,due,ivl,factor,reps,lapses,left,odue,?3,?5,data FROM cards WHERE id=?6",params![cid,did,odid,queue,flags,source]).unwrap();
+    }
+    db.execute("DELETE FROM cards WHERE id=?1",[source]).unwrap();
+    let ids=|p:&Value|p["cards"].as_array().unwrap().iter().map(|c|c["card_id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(ids(&page(&h,&cookie,id,json!({"study_deck_id":"1"})).await),["1","2","3"]);
+    assert_eq!(ids(&page(&h,&cookie,id,json!({"study_deck_id":"3"})).await),["2","3"]);
+    assert_eq!(ids(&page(&h,&cookie,id,json!({"study_deck_id":"5"})).await),["4","5"]);
+    // Ordinary Browse still selects the exact home deck, including cards
+    // temporarily moved away; the two explicit scopes intersect if combined.
+    assert_eq!(ids(&page(&h,&cookie,id,json!({"deck_id":"1"})).await),["1","4"]);
+    assert_eq!(ids(&page(&h,&cookie,id,json!({"deck_id":"3"})).await),["2","5"]);
+    assert_eq!(ids(&page(&h,&cookie,id,json!({"deck_id":"5"})).await),Vec::<String>::new());
+    assert_eq!(ids(&page(&h,&cookie,id,json!({"deck_id":"1","study_deck_id":"5"})).await),["4"]);
+    for (scope,suspended,buried) in [("1","2","3"),("5","4","5")] {
+        assert_eq!(ids(&page(&h,&cookie,id,json!({"study_deck_id":scope,"state":"suspended","flagged":true,"query":"SCOPE QUERY","field":"Example"})).await),[suspended]);
+        assert_eq!(ids(&page(&h,&cookie,id,json!({"study_deck_id":scope,"state":"buried"})).await),[buried]);
+        assert!(ids(&page(&h,&cookie,id,json!({"study_deck_id":scope,"field":"Absent"})).await).is_empty());
+    }
+    let first=page(&h,&cookie,id,json!({"study_deck_id":"1","limit":1})).await;
+    assert_eq!(ids(&first),["1"]);assert!(first["next_cursor"].is_string());
+    assert_eq!(ids(&page(&h,&cookie,id,json!({"study_deck_id":"1","limit":1,"cursor":first["next_cursor"]})).await),["2"]);
+    for scope in [json!({}),json!({"study_deck_id":"3"}),json!({"study_deck_id":"5"}),json!({"deck_id":"1"})] {
+        let mut changed=scope;changed["limit"]=json!(1);changed["cursor"]=first["next_cursor"].clone();
+        error(request(&h,&cookie,id,"page",changed).await,409,"browse_conflict").await;
+    }
+    for invalid in [json!(1),json!("bad"),json!("0")] {
+        error(request(&h,&cookie,id,"page",json!({"study_deck_id":invalid})).await,400,"invalid_request").await;
+    }
+    drop(db);h.stop().await;
+}
+
+#[tokio::test]
 async fn writes_siblings_stale_delete_and_current_usn_graves_reach_incremental_sync() {
     let h=Harness::new().await;let account=h.setup().await;let id=account["id"].as_str().unwrap();let cookie=h.login("root.admin",PASSWORD).await;seed(&h,id);
     let key=native(&h,"","hostKey",json!({"u":"root.admin","p":PASSWORD})).await["key"].as_str().unwrap().to_owned();
@@ -134,7 +180,7 @@ async fn strict_account_binding_epoch_publication_and_session_revalidation() {
     let member=h.member(&cookie,"browse.member").await;let other=member["id"].as_str().unwrap();let member_cookie=h.login("browse.member",PASSWORD).await;
     let created=create(&h,&cookie,id,"10","Private synthetic","example").await;
     for (action,body) in [
-        ("catalog",json!({})), ("page",json!({})), ("detail",json!({"card_id":"1"})),
+        ("catalog",json!({})), ("page",json!({})), ("page",json!({"study_deck_id":"1"})), ("detail",json!({"card_id":"1"})),
         ("create",json!({"generation":"g","deck_id":"1","note_type_id":"10","fields":{}})),
         ("edit",json!({"note_id":"1","revision":"r","fields":{}})),
         ("delete",json!({"note_id":"1","revision":"r","confirmation":"c"})),

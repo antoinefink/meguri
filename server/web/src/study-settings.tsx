@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { useEffect, useRef, useState } from "react";
-import { asError, errorMessage } from "./api";
-import { studyApi } from "./study-api";
+import { ApiError, asError, errorMessage } from "./api";
+import { minutesWest, studyApi } from "./study-api";
 import { readBrowserSettings, writeBrowserSettings } from "./study-preferences";
 import type { BrowserSettings } from "./study-preferences";
 import type { SyncedSettings } from "./study-types";
@@ -10,20 +10,31 @@ export function StudySettings({ account, go, fail }: { account: string; go: (pat
   const [local, setLocal] = useState(() => readBrowserSettings(account)), [synced, setSynced] = useState<SyncedSettings | null>(null);
   const [error, setError] = useState(""), [busy, setBusy] = useState(false), [keys, showKeys] = useState(false), live = useRef(true), writing = useRef(false);
   const [learn, setLearn] = useState(""), [hour, setHour] = useState("");
+  const generation = useRef<string | null>(null), [readAttempt, retryRead] = useState(0);
   useEffect(() => {
+    live.current = true;
     const controller = new AbortController();
-    void studyApi("settings", { changes: {} }, account, controller.signal).then(value => {
+    setError("");
+    void studyApi("overview", { minutes_west: minutesWest() }, account, controller.signal).then(overview => {
+      if (controller.signal.aborted) return;
+      if (generation.current !== null && generation.current !== overview.generation) throw new ApiError("generation_changed", 409);
+      generation.current = overview.generation;
+      return studyApi("settings", { changes: {} }, account, controller.signal);
+    }).then(value => {
+      if (!value) return;
       if (!controller.signal.aborted) { setSynced(value); setLearn(String(value.learn_ahead_minutes)); setHour(String(value.rollover_hour)); }
     }).catch(caught => { if (!controller.signal.aborted) { setError(errorMessage(asError(caught))); fail(caught); } });
     return () => { live.current = false; controller.abort(); };
-  }, [account]);
+  }, [account, readAttempt]);
   function localChange(change: Partial<BrowserSettings>) {
     const next = { ...local, ...change }; setLocal(next);
     if (!writeBrowserSettings(account, next)) setError("Browser settings could not be saved in this browser."); else setError("");
   }
   async function save(changes: Partial<SyncedSettings>) {
-    if (writing.current) return; writing.current = true; setBusy(true); setError("");
-    try { const value = await studyApi("settings", { changes }, account); if (live.current) { setSynced(value); setLearn(String(value.learn_ahead_minutes)); setHour(String(value.rollover_hour)); } }
+    if (writing.current || !generation.current) return;
+    const request = { changes, generation: generation.current, minutes_west: minutesWest() };
+    writing.current = true; setBusy(true); setError("");
+    try { const value = await studyApi("settings", request, account); if (live.current) { setSynced(value); setLearn(String(value.learn_ahead_minutes)); setHour(String(value.rollover_hour)); } }
     catch (caught) { if (live.current) { setError(errorMessage(asError(caught))); fail(caught); } }
     finally { writing.current = false; if (live.current) setBusy(false); }
   }
@@ -44,7 +55,7 @@ export function StudySettings({ account, go, fail }: { account: string; go: (pat
       {toggle("Show progress bar", "A thin line under the answer buttons.", local.progress, value => localChange({ progress: value }))}
       <label className="st-toggle"><span>Card text size</span><select value={local.zoom} onChange={event => localChange({ zoom: Number(event.target.value) })}>{[80, 100, 125, 150, 200].map(size => <option key={size} value={size}>{size}%</option>)}</select></label>
     </section>
-    <section className="st-card"><h2>Synced with your devices</h2>{!synced ? <><StudyLoading />{error && <StudyButton secondary onClick={() => go("/study/settings")}>Try again</StudyButton>}</> : <>
+    <section className="st-card"><h2>Synced with your devices</h2>{!synced ? <><StudyLoading />{error && <StudyButton secondary onClick={() => retryRead(attempt => attempt + 1)}>Try again</StudyButton>}</> : <>
       {toggle("Show play buttons on cards with audio", "Changes how audio looks on every device.", synced.show_play_buttons, value => void save({ show_play_buttons: value }), busy)}
       {toggle("Stop audio when answering", "Audio from the last card stops when the next one appears.", synced.interrupt_audio, value => void save({ interrupt_audio: value }), busy)}
       <label className="st-toggle"><span>Learn ahead limit, in minutes</span><input type="number" min={0} max={999} step={1} value={learn} disabled={busy} onChange={event => { setLearn(event.target.value); setError(""); }} onBlur={() => {

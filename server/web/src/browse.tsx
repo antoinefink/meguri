@@ -12,6 +12,7 @@ const stateLabels: Record<BrowseState, string> = { new: "New", learning: "Learni
 function initialScope(): BrowseScope {
   const params = new URLSearchParams(location.search), state = params.get("state");
   return { query: params.get("query")?.slice(0, 1024) ?? "", field: params.get("field") || null, deck_id: params.get("deck_id") || null,
+    ...(params.get("study_deck_id") ? { study_deck_id: params.get("study_deck_id")! } : {}),
     ...(state && Object.hasOwn(stateLabels, state) ? { state: state as BrowseState } : {}),
     ...(params.get("flagged") === "true" ? { flagged: true } : {}) };
 }
@@ -20,7 +21,7 @@ export function Browse({ accountId, sessionLoss, refreshIdentity, guardNavigatio
   guardNavigation: (guard: (() => boolean) | null) => void;
 }) {
   const [catalog, setCatalog] = useState<BrowseCatalog | null>(null), [scope, setScope] = useState<BrowseScope>(initialScope);
-  const [query, setQuery] = useState(scope.query), [field, setField] = useState(scope.field ?? ""), [deck, setDeck] = useState(scope.deck_id ?? "");
+  const [query, setQuery] = useState(scope.query), [field, setField] = useState(scope.field ?? ""), [deck, setDeck] = useState(scope.study_deck_id ?? scope.deck_id ?? "");
   const [stateFilter, setStateFilter] = useState<BrowseState | "flagged" | "">(scope.flagged ? "flagged" : scope.state ?? "");
   const [cards, setCards] = useState<BrowseCard[]>([]), [cursor, setCursor] = useState<string | null>(null);
   const [detail, setDetail] = useState<BrowseDetail | null>(null), [adding, setAdding] = useState(false);
@@ -315,7 +316,8 @@ export function Browse({ accountId, sessionLoss, refreshIdentity, guardNavigatio
   // Holding a step key must not restart the request for the card already opening.
   function step(card: BrowseCard, focus: OpenFocus) { if (!(opening && listFocus.current === card.card_id)) void open(card, focus); }
   const stateScope = (value: typeof stateFilter): Pick<BrowseScope, "state" | "flagged"> => value === "flagged" ? { flagged: true } : value ? { state: value } : {};
-  const scopeWith = (change: Partial<BrowseScope>) => ({ query, field: field || null, deck_id: deck || null, ...stateScope(stateFilter), ...change });
+  const scopeWith = (change: Partial<BrowseScope>) => ({ query, field: field || null, deck_id: scope.deck_id, ...(scope.study_deck_id ? { study_deck_id: scope.study_deck_id } : {}), ...stateScope(stateFilter), ...change });
+  const studyDeck = catalog?.decks.find(d => d.deck_id === scope.study_deck_id);
   const saveButton = <Button type="submit" form="browse-note-form" disabled={editorDisabled || conflict || (adding ? !newDeck || !newType : !dirty)}>{busy ? "Saving…" : adding ? "Create note" : "Save changes"}</Button>;
   const loadServerCopy = detail && <Button variant="outline" disabled={disabled} onClick={() => void open(detail.card)}>Load server copy</Button>;
   return <div className={`browse-page ${cardOpen ? "browse-show-detail" : ""}`} onKeyDown={onKeyDown}>
@@ -331,13 +333,14 @@ export function Browse({ accountId, sessionLoss, refreshIdentity, guardNavigatio
         </div>
         <div className="browse-filter"><label htmlFor="browse-field">Field</label><select id="browse-field" value={field} onChange={event => { setField(event.target.value); if (!busy) changeScope(scopeWith({ field: event.target.value || null })); }} disabled={disabled || !catalog}>
           <option value="">All fields</option>{[...new Set(catalog?.note_types.flatMap(nt => nt.field_names) ?? [])].map(name => <option key={name}>{name}</option>)}</select></div>
-        <div className="browse-filter"><label htmlFor="browse-deck">Deck</label><select id="browse-deck" value={deck} onChange={event => { setDeck(event.target.value); if (!busy) changeScope(scopeWith({ deck_id: event.target.value || null })); }} disabled={disabled || !catalog}>
+        <div className="browse-filter"><label htmlFor="browse-deck">Deck</label><select id="browse-deck" value={deck} onChange={event => { setDeck(event.target.value); if (!busy) changeScope(scopeWith({ deck_id: event.target.value || null, study_deck_id: undefined })); }} disabled={disabled || !catalog}>
           <option value="">All decks</option>{catalog?.decks.map(d => <option disabled={!!d.unavailable} value={d.deck_id} key={d.deck_id}>{d.name}</option>)}</select></div>
         <div className="browse-filter"><label htmlFor="browse-state">State</label><select id="browse-state" value={stateFilter} disabled={disabled} onChange={event => {
           const value = event.target.value as typeof stateFilter; setStateFilter(value);
-          changeScope({ query, field: field || null, deck_id: deck || null, ...stateScope(value) });
+          changeScope({ ...scopeWith({ state: undefined, flagged: undefined }), ...stateScope(value) });
         }}><option value="">Any state</option>{Object.entries(stateLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}<option value="flagged">Flagged</option></select></div>
       </form>
+      {scope.study_deck_id && <p className="muted">Cards currently in {studyDeck?.name ?? "the selected study deck"} and its subdecks. Choose a deck above to filter by its home deck instead.</p>}
       <p role="status" className="browse-status">{loading ? `Loading cards… (${pagesChecked} pages checked)` : opening ? "Opening card…" : `${cards.length} cards shown${cursor ? ", more available" : ""}.`}</p>
       <div className="browse-split">
         <div className={`browse-list-pane ${searching ? "browse-searching" : ""}`}>

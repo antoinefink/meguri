@@ -146,6 +146,8 @@ export async function testSurface(fetchOrigin, secret) {
   assert.equal(suspended.account_id, account); assert.equal(suspended.card_id, detail.card.card_id); assert.equal(suspended.state, 'suspended');
   const statePage = await data(await post('/api/me/browse/page', { deck_id: '1', state: 'suspended', query: 'CAFÉ', field: 'Front' }));
   assert.equal(statePage.cards.length, 1); assert.equal(statePage.cards[0].card_id, detail.card.card_id); assert.equal(statePage.cards[0].state, 'suspended');
+  const studyPage = await data(await post('/api/me/browse/page', { study_deck_id: '1', state: 'suspended', query: 'CAFÉ', field: 'Front' }));
+  assert.deepEqual(studyPage.cards, statePage.cards); assert.equal(studyPage.account_id, account);
   assert.equal((await data(await post('/api/me/browse/page', { state: 'new', query: 'CAFÉ' }))).cards.length, 0);
   assert.equal((await post('/api/me/browse/page', { state: 'flagged' })).status, 400);
   assert.equal((await post('/api/me/browse/suspend', { card_id: detail.card.card_id, revision: detail.card_revision, suspended: false })).status, 409);

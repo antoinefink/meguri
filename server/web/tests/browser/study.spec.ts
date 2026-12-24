@@ -75,10 +75,10 @@ async function fixture(page: Page, origin: string) {
   const state = {
     account: "synthetic-study-a", enabled: true, signedIn: true, session: "session-one", generation: "generation-one", head: head([card("1"), card("2"), card("3")]),
     studied: { cards: 0, answers: 0, milliseconds: 0 }, settings: { ...settings }, requests: [] as { name: string; body: Record<string, unknown> }[], answers: [] as AnswerRequest[],
-    answerGate: null as Promise<void> | null, answerError: false, responseLost: false, changed: false, notCurrent: false, leech: false, limit: false, empty: false, nothing: false,
+    answerGate: null as Promise<void> | null, prepareGate: null as Promise<void> | null, answerError: false, responseLost: false, changed: false, notCurrent: false, leech: false, limit: false, empty: false, nothing: false,
     overviewError: "", startError: "", prepareError: "", refreshError: "", resumeError: "", resumeResult: "resumed" as "resumed" | "expired" | "displaced", customReceiptOnly: false, recovery: { scope: { all: true } } as Recovery,
-    settingsError: "", repeat: false, editConflict: false, actionError: false, customNone: false, revision: "revision-one", title: "Synthetic front", fields: { Front: "Synthetic front", Back: "Synthetic back" },
-    history: [] as Head[], receipts: new Map<string, object>(), actionReceipts: new Map<string, Head>(), syncedWrites: [] as object[], deckActions: [] as object[],
+    settingsError: "", repeat: false, editConflict: false, actionError: false, deckActionError: false, customNone: false, customResponseLost: false, customIncreases: 0, revision: "revision-one", title: "Synthetic front", fields: { Front: "Synthetic front", Back: "Synthetic back" },
+    history: [] as Head[], receipts: new Map<string, object>(), customReceipts: new Map<string, object>(), actionReceipts: new Map<string, Head>(), syncedWrites: [] as object[], deckActions: [] as object[],
   };
   const overview = (): Overview => ({ generation: state.generation, server_now: now,
     decks: state.empty ? [] : [{ deck_id: "10", name: "Languages", filtered: false, counts: state.nothing ? { new: 0, learning: 0, review: 0 } : { new: 2, learning: 1, review: 3 }, total_cards: 24, suspended: 2, buried: 3,
@@ -106,13 +106,17 @@ async function fixture(page: Page, origin: string) {
     const name = path.split("/").at(-1)!, body = request.postDataJSON() as Record<string, unknown>;
     state.requests.push({ name, body });
     if (path.includes("/browse/")) {
-      if (name === "catalog") return reply({ account_id: state.account, generation: state.generation, decks: [{ deck_id: "10", name: "Languages", filtered: false }], note_types: [], next_cursor: null });
+      if (name === "catalog") return reply({ account_id: state.account, generation: state.generation, decks: [{ deck_id: "10", name: "Languages", filtered: false }, { deck_id: "11", name: "Languages::Words", filtered: false }, { deck_id: "20", name: "Temporary", filtered: true }], note_types: [], next_cursor: null });
       if (name === "page") return reply({ account_id: state.account, cards: [], next_cursor: null, examined_through: null });
       if (name === "detail") return reply({ account_id: state.account, card: { card_id: "1", note_id: "101", title: state.title, field: null, excerpt: [], deck: "Languages", template: "Forward", state: "review" }, note: { note_id: "101", note_type_id: "1000", fields: state.fields, tags: ["synthetic"], revision: state.revision }, field_names: ["Front", "Back"], sibling_ids: ["1", "4"], confirmation: "delete-one", card_revision: "card-revision-one", lapses: 2 } satisfies BrowseDetail);
       if (name === "edit") { if (state.editConflict) return error("note_conflict"); expect(body.session_id).toBe(state.session); expect(body.revision).toBe(state.revision); Object.assign(state.fields, body.fields); state.revision = "revision-two"; state.head.cards[0] = { ...state.head.cards[0]!, note_revision: state.revision, render_key: "edited-render", question_html: `<p>${state.fields.Front}</p>` }; return reply({ account_id: state.account, note_id: "101", revision: state.revision }); }
     }
     if (name === "overview") return state.overviewError ? error(state.overviewError, 503) : reply(overview());
-    if (name === "prepare") { expect(body).toEqual({ generation: state.generation }); return state.prepareError ? error(state.prepareError, 503) : reply(null); }
+    if (["prepare", "start", "custom", "deck-action"].includes(name)) {
+      expect(body.generation).toEqual(expect.any(String));
+      if (body.generation !== state.generation) return error("generation_changed");
+    }
+    if (name === "prepare") { expect(body).toEqual({ generation: state.generation }); await state.prepareGate; return state.prepareError ? error(state.prepareError, 503) : reply(null); }
     if (name === "start") return state.startError ? error(state.startError) : reply(started());
     if (name === "resume") {
       expect(body.minutes_west).toEqual(expect.any(Number));
@@ -121,7 +125,15 @@ async function fixture(page: Page, origin: string) {
       if (body.session_id !== null && body.session_id !== state.session) return reply({ result: "displaced" });
       return reply({ result: "resumed", started: started() });
     }
-    if (name === "settings") { if (state.settingsError) return error(state.settingsError, 503); Object.assign(state.settings, body.changes); if (Object.keys(body.changes as object).length) state.syncedWrites.push(body); return reply(state.settings); }
+    if (name === "settings") {
+      const writing = Object.keys(body.changes as object).length > 0;
+      if (writing) {
+        expect(body.minutes_west).toEqual(expect.any(Number));
+        if (body.generation !== state.generation) return error("generation_changed");
+      } else expect(body).toEqual({ changes: {} });
+      if (state.settingsError) return error(state.settingsError, 503);
+      Object.assign(state.settings, body.changes); if (writing) state.syncedWrites.push(body); return reply(state.settings);
+    }
     if (name === "refresh") { expect(body.minutes_west).toEqual(expect.any(Number)); return state.refreshError ? error(state.refreshError) : reply({ head: state.head, shown: "unchanged", day_changed: false, last_answer_id: state.answers.at(-1)?.answer_id ?? null }); }
     if (name === "answer") {
       const answer = body as unknown as AnswerRequest; state.answers.push(structuredClone(answer));
@@ -156,13 +168,19 @@ async function fixture(page: Page, origin: string) {
     if (name === "undo") { const previous = state.history.pop(); if (previous) state.head = previous; state.head.redo = { step_id: "redo-one", name: "answer" }; state.studied = { cards: 0, answers: 0, milliseconds: 0 }; return reply({ head: state.head }); }
     if (name === "redo") { state.head = head([card("2"), card("3")].map(item => ({ ...item, practice: "practice_deck_id" in state.recovery }))); state.head.undo = { step_id: "undo-again", name: "answer" }; state.studied = { cards: 1, answers: 1, milliseconds: 3000 }; return reply({ head: state.head }); }
     if (name === "card-info") return reply({ deck: "Languages", note_type: "Basic", card_type: "Forward", state: "review", added_at: now - 86400000, due: "Today", interval: "15d", reviews: 9, lapses: 2, history: [{ at: now - 100000, rating: "good", interval: "15d", milliseconds: 5000 }] });
-    if (name === "deck-action") { state.deckActions.push(body); return reply(null); }
+    if (name === "deck-action") { if (state.deckActionError) return route.abort("failed"); state.deckActions.push(body); return reply(null); }
     if (name === "custom") {
       expect(body.action_id).toEqual(expect.any(String));
+      const saved = state.customReceipts.get(String(body.action_id)); if (saved) return reply(saved);
       if (state.customNone) return reply({ result: "no_cards" });
+      const custom = body.custom as { kind: string; count?: number };
+      if (custom.kind === "more_new") state.customIncreases += custom.count!;
       state.recovery = { practice_deck_id: String(body.deck_id) };
       state.head.cards = state.head.cards.map(item => ({ ...item, practice: true }));
-      return reply({ result: "started", started: { ...started(), head: state.customReceiptOnly ? null : state.head } });
+      const result = { result: "started", started: { ...started(), head: state.customReceiptOnly ? null : structuredClone(state.head) } };
+      state.customReceipts.set(String(body.action_id), result);
+      if (state.customResponseLost) { state.customResponseLost = false; return route.abort("failed"); }
+      return reply(result);
     }
     if (name === "end") return reply(null);
     return error("invalid_request", 400);
@@ -213,13 +231,25 @@ for (const operation of ["start", "deck-action"] as const) test(`overview retry 
 });
 
 test("query-bearing deck and Browse navigation retains the query and matches the pathname", async ({ page, baseURL }) => {
-  await fixture(page, baseURL!); await page.goto("/study");
+  const state = await fixture(page, baseURL!); await page.goto("/study");
   await page.getByRole("button", { name: "Languages", exact: true }).click();
   await expect(page).toHaveURL(/\/study\/deck\?id=10$/); await expect(page.getByRole("heading", { name: "Languages", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Suspended", exact: false }).click();
-  await expect(page).toHaveURL(/\/browse\?deck_id=10&state=suspended$/); await expect(page.getByRole("heading", { name: "Browse", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/browse\?study_deck_id=10&state=suspended$/); await expect(page.getByRole("heading", { name: "Browse", exact: true })).toBeVisible();
+  await expect(page.locator("#browse-deck")).toHaveValue("10");
+  await expect(page.getByText("Cards currently in Languages and its subdecks.", { exact: false })).toBeVisible();
+  await expect.poll(() => state.requests.filter(item => item.name === "page").at(-1)?.body).toMatchObject({ study_deck_id: "10", deck_id: null, state: "suspended" });
   await expect(page.getByText("Page not found", { exact: true })).toHaveCount(0);
   await page.goBack(); await expect(page.getByRole("heading", { name: "Languages", exact: true })).toBeVisible();
+});
+
+for (const deck of ["10", "20"]) for (const [label, filter] of [["All cards", null], ["Suspended", "suspended"], ["Buried until tomorrow", "buried"]] as const) test(`deck ${deck} ${label} opens Browse with current study membership`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await page.goto(`/study/deck?id=${deck}`);
+  await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+  await expect(page).toHaveURL(`/browse?study_deck_id=${deck}${filter ? `&state=${filter}` : ""}`);
+  await expect(page.locator("#browse-deck")).toHaveValue(deck);
+  await expect(page.locator("#browse-state")).toHaveValue(filter ?? "");
+  await expect.poll(() => state.requests.filter(item => item.name === "page").at(-1)?.body).toEqual({ query: "", field: null, deck_id: null, study_deck_id: deck, ...(filter ? { state: filter } : {}), limit: 50 });
 });
 
 test("practice totals after undo, redo and summary are read from the bound session", async ({ page, baseURL }) => {
@@ -496,12 +526,172 @@ for (const special of ["empty", "nothing", "busy", "unsupported", "prepare"] as 
   else { await page.getByRole("button", { name: "Study", exact: true }).click(); await expect(page.getByRole("dialog")).toBeVisible(); expect(state.answers).toHaveLength(0); }
   await capture(page, info, `state-${special}`);
 });
+for (const direct of [true, false]) test(`settings bind overview generation and browser offset (direct=${direct})`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!);
+  await page.addInitScript(() => { Date.prototype.getTimezoneOffset = () => -720; });
+  if (direct) await page.goto("/study/settings");
+  else { await page.goto("/study"); await page.getByRole("button", { name: "Study settings", exact: true }).click(); }
+  const rollover = page.getByLabel("Next day starts at", { exact: false });
+  await expect(rollover).toHaveValue("4"); await rollover.selectOption("0");
+  await expect.poll(() => state.syncedWrites.length).toBe(1);
+  expect(state.syncedWrites[0]).toEqual({ changes: { rollover_hour: 0 }, generation: "generation-one", minutes_west: -720 });
+  expect(state.requests.filter(item => item.name === "overview").every(item => item.body.minutes_west === -720)).toBe(true);
+  expect(state.requests.filter(item => item.name === "prepare" || item.name === "start")).toHaveLength(0);
+});
+
+test("settings save retry retains the original generation and reports replacement", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await page.goto("/study/settings");
+  const interrupt = page.getByRole("switch", { name: "Stop audio when answering" });
+  await expect(interrupt).toBeChecked(); state.settingsError = "storage_unavailable";
+  await interrupt.click(); await expect(page.getByRole("alert")).toBeVisible(); await expect(interrupt).toBeEnabled();
+  state.generation = "generation-replacement"; state.settingsError = "";
+  await interrupt.click(); await expect(page).toHaveURL(/\/study$/);
+  await expect(page.getByText("The collection changed. Choose what to study.", { exact: true })).toBeVisible();
+  const writes = state.requests.filter(item => item.name === "settings" && Object.keys(item.body.changes as object).length);
+  expect(writes).toHaveLength(2); expect(writes[1]!.body).toEqual(writes[0]!.body);
+  expect(writes[1]!.body.generation).toBe("generation-one");
+  expect(state.syncedWrites).toHaveLength(0); expect(state.settings.interrupt_audio).toBe(true);
+});
+
+for (const replaced of [false, true]) test(`settings read retry preserves its generation binding (replaced=${replaced})`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.settingsError = "storage_unavailable";
+  await page.goto("/study/settings"); await expect(page.getByRole("alert")).toBeVisible();
+  state.settingsError = ""; if (replaced) state.generation = "generation-replacement";
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  if (replaced) {
+    await expect(page).toHaveURL(/\/study$/);
+    await expect(page.getByText("The collection changed. Choose what to study.", { exact: true })).toBeVisible();
+    expect(state.requests.filter(item => item.name === "settings")).toHaveLength(1);
+  } else {
+    await expect(page.getByRole("switch", { name: "Stop audio when answering" })).toBeEnabled();
+    expect(state.requests.filter(item => item.name === "settings")).toHaveLength(2);
+  }
+  expect(state.syncedWrites).toHaveLength(0);
+});
+
+test("forgotten custom study admits 30 days and rejects 31 before Prepare", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.customNone = true;
+  await page.goto("/study/deck?id=10"); await page.getByRole("button", { name: "Custom study", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Custom study" });
+  await dialog.getByLabel("Review forgotten cards", { exact: false }).check();
+  const days = dialog.getByRole("spinbutton", { name: "Days", exact: true }), submit = dialog.getByRole("button", { name: "Study", exact: true });
+  await expect(days).toHaveAttribute("min", "1"); await expect(days).toHaveAttribute("max", "30");
+  await days.fill("31"); await expect(submit).toBeDisabled();
+  // Bypass native form validity and the disabled button to exercise the handler.
+  await dialog.locator("form").evaluate(form => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  expect(state.requests.filter(item => item.name === "prepare" || item.name === "custom")).toHaveLength(0);
+  await days.fill("30"); await expect(submit).toBeEnabled(); await submit.click();
+  await expect(dialog.getByRole("status")).toBeVisible();
+  expect(state.requests.filter(item => item.name === "prepare")).toHaveLength(1);
+  const custom = state.requests.filter(item => item.name === "custom");
+  expect(custom).toHaveLength(1); expect(custom[0]!.body.custom).toEqual({ kind: "forgotten", days: 30 });
+  expect(state.requests.findIndex(item => item.name === "prepare")).toBeLessThan(state.requests.findIndex(item => item.name === "custom"));
+});
+
 test("filtered operations, custom retry IDs and synced setting replies", async ({ page, baseURL }, info) => {
   const state = await fixture(page, baseURL!); await page.goto("/study/deck?id=20"); await expect(page.getByRole("button", { name: "Rebuild", exact: true })).toBeVisible(); await capture(page, info, "filtered-deck"); await page.getByRole("button", { name: "Rebuild", exact: true }).click(); await expect.poll(() => state.deckActions.length).toBe(1);
   await page.goto("/study/deck?id=10"); await page.getByRole("button", { name: "Custom study", exact: true }).click(); await capture(page, info, "custom-study"); state.customNone = true;
   await page.getByLabel("Practice all cards", { exact: false }).check(); await page.getByRole("dialog").getByRole("button", { name: "Study", exact: true }).click(); await expect(page.getByText("There are no cards to practice.", { exact: true })).toBeVisible(); await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.goto("/study/settings"); const interrupt = page.getByRole("switch", { name: "Stop audio when answering" });
   await expect(interrupt).toBeChecked(); await interrupt.click(); await expect.poll(() => state.syncedWrites.length).toBe(1); await expect(interrupt).not.toBeChecked(); await expect(interrupt).toBeEnabled(); expect(state.settings.interrupt_audio).toBe(false);
+});
+
+for (const operation of ["start", "custom"] as const) test(`${operation} retains the displayed generation after prepare`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!), held = gate(); state.prepareGate = held.promise;
+  await page.goto("/study/deck?id=10");
+  await expect(page.getByRole("button", { name: "Custom study", exact: true })).toBeVisible();
+  const generation = state.generation;
+  if (operation === "custom") {
+    await page.getByRole("button", { name: "Custom study", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Study", exact: true }).click();
+  } else await page.getByRole("button", { name: "Study", exact: true }).click();
+  await expect.poll(() => state.requests.filter(item => item.name === "prepare").length).toBe(1);
+  state.generation = "replacement-generation"; held.release();
+  await expect.poll(() => state.requests.filter(item => item.name === operation).length).toBe(1);
+  expect(state.requests.find(item => item.name === operation)!.body.generation).toBe(generation);
+  await expect(page).toHaveURL(/\/study$/); await expect(page.locator("iframe")).toHaveCount(0);
+  expect(state.customIncreases).toBe(0);
+});
+
+test("deck-action retries retain their complete request, including generation", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.deckActionError = true;
+  await page.goto("/study/deck?id=20"); await page.getByRole("button", { name: "Rebuild", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
+  state.deckActionError = false; await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(page.getByText("Deck rebuilt", { exact: true })).toBeVisible();
+  const writes = state.requests.filter(item => item.name === "deck-action");
+  expect(writes).toHaveLength(2); expect(writes[0]!.body).toEqual(writes[1]!.body);
+  expect(writes[0]!.body.generation).toBe(state.generation);
+});
+
+test("reopening unresolved custom study retries the same increase once", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.customResponseLost = true;
+  await page.goto("/study/deck?id=10"); await page.getByRole("button", { name: "Custom study", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Custom study" });
+  await dialog.getByLabel("Number of cards", { exact: true }).fill("7"); await dialog.getByRole("button", { name: "Study", exact: true }).click();
+  await expect(dialog.getByText(/This request is unresolved/)).toBeVisible(); expect(state.customIncreases).toBe(7);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  // An overview refresh can clear the generic retry; the operation still belongs
+  // to the custom dialog and must survive its close/reopen cycle.
+  const reads = state.requests.filter(item => item.name === "overview").length;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => state.requests.filter(item => item.name === "overview").length).toBeGreaterThan(reads);
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Custom study", exact: true }).click();
+  await expect(dialog.getByLabel("Number of cards", { exact: true })).toHaveValue("7");
+  await expect(dialog.getByLabel("Number of cards", { exact: true })).toBeDisabled();
+  await expect(dialog.getByLabel("Practice all cards", { exact: false })).toBeDisabled();
+  await expect(dialog.getByRole("combobox", { name: "Deck", exact: true })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Try again", exact: true }).click(); await expect(question(page)).toBeVisible();
+  const writes = state.requests.filter(item => item.name === "custom");
+  expect(writes).toHaveLength(2); expect(writes[0]!.body).toEqual(writes[1]!.body);
+  expect(writes[0]!.body).toMatchObject({ generation: state.generation, deck_id: "10", custom: { kind: "more_new", count: 7 } });
+  expect(state.requests.filter(item => item.name === "prepare")).toHaveLength(1);
+  expect(state.customIncreases).toBe(7);
+});
+
+test("an unresolved custom request needs confirmed abandonment before another increase", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.customResponseLost = true;
+  await page.goto("/study/deck?id=10"); await page.getByRole("button", { name: "Custom study", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Custom study" });
+  await dialog.getByRole("button", { name: "Study", exact: true }).click();
+  await expect(dialog.getByText(/This request is unresolved/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Abandon request", exact: true }).click();
+  await expect(dialog.getByRole("alert").filter({ hasText: "Starting another request may increase today’s limit again." })).toBeVisible();
+  await dialog.getByRole("button", { name: "Keep request", exact: true }).click();
+  await expect(dialog.getByLabel("Number of cards", { exact: true })).toBeDisabled();
+  expect(state.requests.filter(item => item.name === "custom")).toHaveLength(1);
+  await dialog.getByRole("button", { name: "Abandon request", exact: true }).click();
+  await dialog.getByRole("button", { name: "Confirm abandonment", exact: true }).click();
+  await dialog.getByLabel("Number of cards", { exact: true }).fill("3");
+  await dialog.getByRole("button", { name: "Study", exact: true }).click(); await expect(question(page)).toBeVisible();
+  const writes = state.requests.filter(item => item.name === "custom");
+  expect(writes).toHaveLength(2); expect(writes[0]!.body.action_id).not.toBe(writes[1]!.body.action_id);
+  expect(writes[1]!.body.custom).toEqual({ kind: "more_new", count: 3 }); expect(state.customIncreases).toBe(13);
+});
+
+test("an unresolved custom retry keeps its original generation after overview replacement", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.customResponseLost = true;
+  await page.goto("/study/deck?id=10"); await page.getByRole("button", { name: "Custom study", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Custom study" });
+  await dialog.getByRole("button", { name: "Study", exact: true }).click();
+  await expect(dialog.getByText(/This request is unresolved/)).toBeVisible();
+  const original = state.requests.find(item => item.name === "custom")!.body;
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  const reads = state.requests.filter(item => item.name === "overview").length;
+  state.generation = "replacement-generation";
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => state.requests.filter(item => item.name === "overview").length).toBeGreaterThan(reads);
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Custom study", exact: true }).click();
+  await dialog.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(page).toHaveURL(/\/study$/);
+  const writes = state.requests.filter(item => item.name === "custom");
+  expect(writes).toHaveLength(2); expect(writes[1]!.body).toEqual(original);
+  expect(writes[1]!.body.generation).not.toBe(state.generation);
+  expect(state.requests.filter(item => item.name === "prepare")).toHaveLength(1);
+  expect(state.customIncreases).toBe(10);
+  await expect(dialog.getByLabel("Number of cards", { exact: true })).toBeDisabled();
 });
 test("study availability gates navigation and direct routes", async ({ page, baseURL }) => {
   const state = await fixture(page, baseURL!); state.enabled = false; await page.goto("/study"); await expect(page).toHaveURL(/\/collection$/); await expect(page.getByRole("link", { name: "Study", exact: true })).toHaveCount(0); expect(state.requests.filter(item => item.name === "start")).toHaveLength(0);
@@ -617,4 +807,232 @@ test.describe("touch review", () => {
     expect(bounds).not.toBeNull(); await page.touchscreen.tap(bounds!.x + bounds!.width * .75, bounds!.y + Math.min(bounds!.height / 2, 100));
     await expect.poll(() => state.answers.length).toBe(1); expect(state.answers[0]!.rating).toBe("good");
   });
+});
+
+for (const cancel of ["Stay here", "Escape"] as const) test(`leaving expired sign-in then ${cancel} restores its lock and pending answer`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!), attempts: AnswerRequest[] = [];
+  page.on("request", request => { if (new URL(request.url()).pathname === "/api/me/study/answer") attempts.push(request.postDataJSON() as AnswerRequest); });
+  await start(page); await reveal(page); state.signedIn = false;
+  await page.getByRole("button", { name: "Good, 15d", exact: true }).click();
+  const signIn = page.getByRole("dialog", { name: "Sign in to continue" }); await expect(signIn).toBeVisible();
+  await signIn.getByRole("button", { name: "Leave without saving", exact: true }).click();
+  const leave = page.getByRole("dialog", { name: "Leave without confirming your answer?" }); await expect(leave).toBeVisible();
+  if (cancel === "Escape") await page.keyboard.press("Escape"); else await leave.getByRole("button", { name: cancel, exact: true }).click();
+  await expect(signIn).toBeVisible(); await expect(leave).toHaveCount(0);
+  await page.keyboard.press("Escape"); await expect(signIn).toBeVisible(); expect(attempts).toHaveLength(1);
+  await signIn.getByLabel("Username", { exact: true }).fill("synthetic.study");
+  await signIn.getByLabel("Password", { exact: true }).fill("Synthetic password only 2026");
+  await signIn.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeEnabled();
+  expect(attempts).toHaveLength(2); expect(attempts[1]).toEqual(attempts[0]); expect(state.studied.answers).toBe(1);
+});
+
+test("visibility checks identity with a pending answer and hides and stops the prior account before replying", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.head = head([audible("1"), audible("2")]); state.answerError = true;
+  await mockAudio(page); await start(page); await reveal(page); await page.getByRole("button", { name: "Good, 15d", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.__studyAudio.played.includes("q2-first"))).toBe(true);
+  const held = gate(); let checks = 0;
+  await page.route("**/api/me", async route => { checks++; await held.promise; await route.fallback(); });
+  state.account = "synthetic-study-b";
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => checks).toBe(1); await expect(page.locator("iframe")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Checking account" })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.__studyAudio.players.every(player => player.paused))).toBe(true);
+  const played = await page.evaluate(() => [...window.__studyAudio.played]);
+  held.release(); await expect(page).toHaveURL(/\/study$/);
+  await expect(page.locator("iframe")).toHaveCount(0); expect(state.answers).toHaveLength(1);
+  expect(await page.evaluate(() => window.__studyAudio.played)).toEqual(played);
+  await expect(page.getByRole("button", { name: "Go back to that card", exact: true })).toHaveCount(0);
+});
+
+test("offline identity retries keep the same-account pending request without automatically sending it", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.answerError = true;
+  await start(page); await reveal(page); await page.getByRole("button", { name: "Good, 15d", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
+  const original = structuredClone(state.answers[0]!); let online = false, checks = 0;
+  await page.route("**/api/me", route => { checks++; return online ? route.fallback() : route.abort("failed"); });
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const checking = page.getByRole("region", { name: "Checking account" });
+  await expect(checking.getByText("Your account could not be checked. Check your connection and try again.", { exact: true })).toBeVisible();
+  await expect(page.locator("iframe")).toHaveCount(0); expect(state.answers).toEqual([original]);
+  await checking.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect.poll(() => checks).toBe(2); await expect(checking.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
+  expect(state.answers).toEqual([original]); online = true;
+  await checking.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(question(page, "2")).toBeVisible(); expect(state.answers).toEqual([original]);
+  state.answerError = false; await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeEnabled();
+  expect(state.answers).toEqual([original, original]); expect(state.studied.answers).toBe(1);
+});
+
+for (const name of ["card-info", "detail", "refresh"] as const) for (const code of ["collection_busy", "service_unavailable"] as const) test(`cancelled busy deletion cannot be retried by a failed ${name} read (${code})`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await start(page);
+  const actions: object[] = [], reads: object[] = []; let blocked = true;
+  await page.route("**/api/me/study/action", route => {
+    actions.push(route.request().postDataJSON());
+    return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: { code: "collection_busy" } }) });
+  });
+  await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: "Delete note", exact: true }).click();
+  await page.getByRole("dialog", { name: /Delete/ }).getByRole("button", { name: "Delete note", exact: true }).click();
+  const busy = page.getByRole("dialog", { name: "The collection is busy" }); await expect(busy).toBeVisible();
+  await busy.getByRole("button", { name: "Cancel", exact: true }).click(); expect(actions).toHaveLength(1);
+  await page.route(`**/api/me/${name === "detail" ? "browse" : "study"}/${name}`, route => {
+    reads.push(route.request().postDataJSON());
+    return blocked ? route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code } }) }) : route.fallback();
+  });
+  if (name === "card-info") {
+    await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: "Card info", exact: true }).click();
+  } else if (name === "detail") await page.getByRole("button", { name: "Edit note", exact: true }).click();
+  else await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const retry = code === "collection_busy" ? busy.getByRole("button", { name: "Try again", exact: true }) : name === "card-info" ? page.getByRole("dialog", { name: "Card info", exact: true }).getByRole("button", { name: "Try again", exact: true }) : page.getByRole("button", { name: "Try again", exact: true });
+  await expect(retry).toBeVisible(); expect(reads).toHaveLength(1); blocked = false; await retry.click();
+  if (name === "card-info") await expect(page.getByRole("dialog", { name: "Card info", exact: true }).getByText("Basic", { exact: true })).toBeVisible();
+  else if (name === "detail") await expect(page.getByRole("textbox", { name: "Front", exact: true })).toHaveValue("Synthetic front");
+  else await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled();
+  expect(actions).toHaveLength(1); expect(state.requests.filter(item => item.name === "action")).toHaveLength(0);
+  expect(reads).toHaveLength(2); expect(reads[1]).toEqual(reads[0]);
+});
+
+test("cancelling an ambiguous deletion keeps its original action ID and successful retry clears it", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.actionError = true; await start(page);
+  await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: "Delete note", exact: true }).click();
+  const deletion = page.getByRole("dialog", { name: /Delete/ }); await deletion.getByRole("button", { name: "Delete note", exact: true }).click();
+  await expect(deletion.getByRole("alert")).toBeVisible(); await deletion.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByText("The previous action may already have been saved. Try again to confirm it.", { exact: true })).toBeVisible();
+  const original = structuredClone(state.requests.filter(item => item.name === "action")[0]!.body);
+  state.actionError = false; await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(question(page, "2")).toBeVisible();
+  expect(state.requests.filter(item => item.name === "action").map(item => item.body)).toEqual([original, original]);
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toHaveCount(0);
+  let blocked = true;
+  await page.route("**/api/me/study/card-info", route => blocked ? route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: { code: "collection_busy" } }) }) : route.fallback());
+  await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: "Card info", exact: true }).click();
+  const busy = page.getByRole("dialog", { name: "The collection is busy" }); await expect(busy).toBeVisible(); blocked = false;
+  await busy.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Card info", exact: true }).getByText("Basic", { exact: true })).toBeVisible();
+  expect(state.requests.filter(item => item.name === "action").map(item => item.body)).toEqual([original, original]);
+});
+
+for (const kind of ["delete", "due", "forget", "flag", "menu"] as const) for (const change of ["target", "revision"] as const) test(`${kind} captures its target and closes with an explanation after a refresh changes its ${change}`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await start(page);
+  if (kind === "delete" || kind === "menu") {
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    if (kind === "delete") await page.getByRole("menuitem", { name: "Delete note", exact: true }).click();
+  } else {
+    await page.getByRole("region", { name: "Question", exact: true }).focus();
+    await page.keyboard.press(kind === "due" ? "d" : kind === "forget" ? "g" : "f");
+  }
+  if (kind === "flag") await expect(page.getByText("Choose a flag, 0 to 7", { exact: true })).toBeAttached();
+  else if (kind === "menu") await expect(page.getByRole("menu", { name: "More", exact: true })).toBeVisible();
+  else await expect(page.getByRole("dialog")).toBeVisible();
+  state.head = change === "target" ? head([card("2"), card("3")]) : head([{ ...card("1"), note_revision: "revision-two" }, card("2")]);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByText("This card changed on another device. The action was closed. Open it again to use the current card.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0); await expect(page.getByRole("menu", { name: "More", exact: true })).toHaveCount(0);
+  expect(state.requests.filter(item => item.name === "action")).toHaveLength(0);
+  const target = structuredClone(state.head.cards[0]!);
+  await page.getByRole("region", { name: "Question", exact: true }).focus();
+  if (kind === "delete" || kind === "menu") {
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: kind === "delete" ? "Delete note" : "Mark note", exact: true }).click();
+    if (kind === "delete") await page.getByRole("dialog", { name: /Delete/ }).getByRole("button", { name: "Delete note", exact: true }).click();
+  } else if (kind === "due") {
+    await page.keyboard.press("d"); const due = page.getByRole("dialog", { name: "Set due date", exact: true });
+    await due.getByLabel("Days from today").fill("3"); await due.getByRole("button", { name: "Set due date", exact: true }).click();
+  } else if (kind === "forget") {
+    await page.keyboard.press("g"); await page.getByRole("dialog", { name: "Forget this card?", exact: true }).getByRole("button", { name: "Forget card", exact: true }).click();
+  } else {
+    // A digit alone must not finish the stale two-key flag command.
+    await page.keyboard.press("3"); expect(state.requests.filter(item => item.name === "action")).toHaveLength(0);
+    await page.keyboard.press("f"); await page.keyboard.press("3");
+  }
+  await expect.poll(() => state.requests.filter(item => item.name === "action").length).toBe(1);
+  const value = state.requests.find(item => item.name === "action")!.body.action as Action;
+  if (kind === "delete") expect(value).toEqual({ kind: "delete_note", note_id: target.note_id, note_revision: target.note_revision, note_card_count: target.note_card_count });
+  else if (kind === "menu") expect(value).toEqual({ kind: "mark", note_id: target.note_id, marked: true });
+  else expect(value).toMatchObject({ kind: kind === "due" ? "set_due" : kind, card_id: target.card_id });
+});
+
+test("a refresh changing the current card preserves the dirty editor and its original note binding", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await start(page); await page.getByRole("button", { name: "Edit note", exact: true }).click();
+  const front = page.getByRole("textbox", { name: "Front", exact: true }); await front.fill("Unsaved synthetic draft");
+  state.head = head([card("2"), card("3")]);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(front).toHaveValue("Unsaved synthetic draft"); await expect(question(page, "2")).toBeVisible();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  const discard = page.getByRole("dialog", { name: "Discard your changes?" }); await expect(discard).toBeVisible();
+  await discard.getByRole("button", { name: "Keep editing", exact: true }).click(); await expect(front).toHaveValue("Unsaved synthetic draft");
+  expect(state.requests.filter(item => item.name === "edit")).toHaveLength(0);
+  expect(state.requests.filter(item => item.name === "detail").map(item => item.body)).toEqual([{ card_id: "1" }]);
+});
+
+test("a busy refresh after saving a note retries the read without sending the edit again", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await start(page); await page.getByRole("button", { name: "Edit note", exact: true }).click();
+  await page.getByRole("textbox", { name: "Front", exact: true }).fill("Saved synthetic draft");
+  const reads: object[] = []; let blocked = true;
+  await page.route("**/api/me/study/refresh", route => {
+    reads.push(route.request().postDataJSON());
+    return blocked ? route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: { code: "collection_busy" } }) }) : route.fallback();
+  });
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  const busy = page.getByRole("dialog", { name: "The collection is busy" }); await expect(busy).toBeVisible();
+  expect(state.requests.filter(item => item.name === "edit")).toHaveLength(1); blocked = false;
+  await busy.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Front", exact: true })).toHaveCount(0);
+  await expect(page.frameLocator("iframe").getByText("Saved synthetic draft", { exact: true })).toBeVisible();
+  expect(state.requests.filter(item => item.name === "edit")).toHaveLength(1);
+  expect(reads).toHaveLength(2); expect(reads[1]).toEqual(reads[0]);
+});
+
+test("a busy resume after a committed action retries only that resume", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await start(page);
+  const actions: object[] = [], reads: object[] = []; let blocked = true;
+  await page.route("**/api/me/study/action", route => {
+    actions.push(route.request().postDataJSON()); state.head = head([card("2"), card("3")]);
+    return route.fulfill({ contentType: "application/json", body: JSON.stringify({ data: { head: null } }) });
+  });
+  await page.route("**/api/me/study/resume", route => {
+    reads.push(route.request().postDataJSON());
+    return blocked ? route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: { code: "collection_busy" } }) }) : route.fallback();
+  });
+  await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: "Delete note", exact: true }).click();
+  await page.getByRole("dialog", { name: /Delete/ }).getByRole("button", { name: "Delete note", exact: true }).click();
+  const busy = page.getByRole("dialog", { name: "The collection is busy" }); await expect(busy).toBeVisible(); blocked = false;
+  await busy.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(question(page, "2")).toBeVisible(); expect(actions).toHaveLength(1);
+  expect(reads).toHaveLength(2); expect(reads[1]).toEqual(reads[0]);
+});
+
+for (const committed of [false, true]) test(`visibility refresh preserves a pending grade's original offer (committed=${committed})`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await start(page); await reveal(page);
+  state.answerError = !committed; state.responseLost = committed;
+  await page.getByRole("button", { name: "Good, 15d", exact: true }).click();
+  await expect(question(page, "2")).toBeVisible();
+  const retry = page.getByRole("button", { name: "Try again", exact: true }); await expect(retry).toBeVisible();
+  expect(state.answers).toHaveLength(1); const original = structuredClone(state.answers[0]!);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const before = state.requests.length;
+  state.answerError = false; await retry.click(); await expect(retry).toHaveCount(0);
+  expect(state.requests.slice(before).map(item => item.name)).toEqual(["refresh", "answer"]);
+  expect(state.requests[before]!.body.shown_card_id).toBe(original.card_id);
+  expect(state.answers).toEqual([original, original]); expect(state.studied.answers).toBe(1);
+  await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeEnabled();
+});
+
+test("a committed answer with a vanished scope returns to Study after receipt reconciliation", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await start(page); await reveal(page);
+  state.responseLost = true;
+  await page.getByRole("button", { name: "Good, 15d", exact: true }).click();
+  const retry = page.getByRole("button", { name: "Try again", exact: true }); await expect(retry).toBeVisible();
+  const original = structuredClone(state.answers[0]!);
+  state.receipts.set(original.answer_id, { ...state.receipts.get(original.answer_id), head: null });
+  state.resumeError = "not_found";
+  await retry.click(); await expect(page).toHaveURL(/\/study$/);
+  await expect(page.getByText("This study session is no longer available. Choose what to study.", { exact: true })).toBeVisible();
+  await expect(page.locator("iframe")).toHaveCount(0);
+  expect(state.answers).toEqual([original, original]); expect(state.studied.answers).toBe(1);
+  expect(state.requests.filter(item => item.name === "start")).toHaveLength(1);
+  expect(state.requests.filter(item => item.name === "end")).toHaveLength(0);
+  expect(state.requests.filter(item => item.name === "resume")).toHaveLength(1);
 });

@@ -682,6 +682,20 @@ fn small_deck_in_large_collection_keeps_balancing_and_session_after_answer() {
             [],
         )
         .unwrap();
+        // Use the production commit observer: the in-memory total_changes
+        // fallback also advances for rolled-back writes and invalidates reuse.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("synthetic.anki2");
+        std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap();
+        c.execute("VACUUM INTO ?1", [path.to_str().unwrap()])
+            .unwrap();
+        drop(c);
+        let c = crate::collection::schema::open_mcp(&path, true).unwrap();
         let scope = json!({"deck_id":"1"});
         let mut slot = None;
         let started = run_request(

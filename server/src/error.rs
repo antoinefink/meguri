@@ -90,9 +90,9 @@ impl Error {
             "unsupported_content_type" => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "request_too_large" => StatusCode::PAYLOAD_TOO_LARGE,
             "route_not_found" | "not_found" => StatusCode::NOT_FOUND,
-            "study_unavailable" | "fsrs_prepare_failed" => StatusCode::SERVICE_UNAVAILABLE,
+            "study_unavailable" | "fsrs_prepare_failed" | "clock_inconsistent" => StatusCode::SERVICE_UNAVAILABLE,
             "collection_busy" | "session_gone" | "generation_changed" | "undo_unavailable"
-                | "note_conflict" | "clock_inconsistent" | "fsrs_policy_pending" | "preset_unsupported" => StatusCode::CONFLICT,
+                | "note_conflict" | "fsrs_policy_pending" | "preset_unsupported" => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -189,6 +189,13 @@ impl McpDiagnosticDetail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn study_clock_inconsistent_returns_service_unavailable() {
+        let error = Error::new("clock_inconsistent");
+        assert_eq!(error.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(error.into_response().status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
 
     #[test]
     fn upload_capacity_is_distinct_from_collection_busy() {

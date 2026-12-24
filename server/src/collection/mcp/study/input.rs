@@ -36,6 +36,7 @@ struct Deck {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Start {
+    generation: String,
     scope: Scope,
     minutes_west: i32,
 }
@@ -145,6 +146,7 @@ struct History {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DeckRequest {
+    generation: String,
     action_id: String,
     action: DeckAction,
     minutes_west: i32,
@@ -159,6 +161,7 @@ enum DeckAction {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CustomRequest {
+    generation: String,
     action_id: String,
     deck_id: String,
     custom: Custom,
@@ -181,6 +184,8 @@ struct CardInfo {
 #[serde(deny_unknown_fields)]
 struct Settings {
     changes: Changes,
+    minutes_west: Option<i32>,
+    generation: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -289,7 +294,9 @@ pub(super) fn parse(name: &str, bytes: &[u8]) -> Result<Value> {
     }
     if name == "settings" {
         let changes = v["changes"].as_object().ok_or_else(invalid)?;
-        if changes.values().any(Value::is_null)
+        if (!changes.is_empty()
+            && (v.get("minutes_west").is_none() || v["generation"].as_str().is_none()))
+            || changes.values().any(Value::is_null)
             || changes
                 .get("rollover_hour")
                 .is_some_and(|v| v.as_u64().is_none_or(|n| n > 23))

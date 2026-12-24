@@ -370,9 +370,9 @@ fn raw_schemas_refuse_duplicate_nested_members_and_wire_drift() {
     for (name,bytes) in [
         ("answer",br#"{"session_id":"s","minutes_west":0,"answer_id":"a","card_id":"c","state_token":"t","render_key":"r","rating":"good","rating":"easy","answered_at":1,"taken_milliseconds":1}"#.as_slice()),
         ("action",br#"{"session_id":"s","action_id":"a","action":{"kind":"flag","card_id":"c","flag":1,"flag":2}}"#.as_slice()),
-        ("custom",br#"{"deck_id":"1","custom":{"kind":"practice"},"minutes_west":0}"#.as_slice()),
-        ("custom",br#"{"action_id":"a","deck_id":"1","custom":{"kind":"practice","extra":true},"minutes_west":0}"#.as_slice()),
-        ("custom",br#"{"action_id":"a","deck_id":"1","custom":{"kind":"practice","kind":"practice"},"minutes_west":0}"#.as_slice()),
+        ("custom",br#"{"generation":"g","deck_id":"1","custom":{"kind":"practice"},"minutes_west":0}"#.as_slice()),
+        ("custom",br#"{"generation":"g","action_id":"a","deck_id":"1","custom":{"kind":"practice","extra":true},"minutes_west":0}"#.as_slice()),
+        ("custom",br#"{"generation":"g","action_id":"a","deck_id":"1","custom":{"kind":"practice","kind":"practice"},"minutes_west":0}"#.as_slice()),
         ("refresh",br#"{"session_id":"s","shown_card_id":null}"#.as_slice()),
         ("settings",br#"{"changes":{"show_play_buttons":null}}"#.as_slice()),
     ] {assert_eq!(Request::parse(name,bytes).err().unwrap().code,"invalid_request");}
@@ -457,7 +457,8 @@ impl StudyAccount {
         }
     }
     async fn start(&self) -> Value {
-        self.call(&self.actor, "start", json!({"scope":{"deck_id":"1"},"minutes_west":0})).await.unwrap()
+        let overview = self.call(&self.actor, "overview", json!({"minutes_west":0})).await.unwrap();
+        self.call(&self.actor, "start", json!({"generation":overview["generation"],"scope":{"deck_id":"1"},"minutes_west":0})).await.unwrap()
     }
     async fn expire(&self) {
         let hash = self.actor.hash;
@@ -538,7 +539,7 @@ async fn live_competing_sign_in_cannot_recover_or_refresh_another_binding() {
     let old = h.retained();
     let before = h.rows();
     assert_eq!(h.call(&actor, "answer", pending_answer(&started, "competing-grade")).await.unwrap_err().code, "session_gone");
-    assert_eq!(h.call(&actor, "resume", json!({"session_id":old.id,"minutes_west":0})).await.unwrap()["result"], "displaced");
+    assert_eq!(h.call(&actor, "resume", json!({"session_id":old.id,"generation":null,"recovery":null,"minutes_west":0})).await.unwrap()["result"], "displaced");
     assert_eq!(h.retained().id, old.id);
     assert_eq!(h.retained().sign_in, old.sign_in);
     assert_eq!(h.retained().head, old.head);
@@ -553,7 +554,8 @@ async fn live_competing_sign_in_cannot_recover_or_refresh_another_binding() {
     assert_eq!(h.call(&actor, "answer", pending_answer(&started, "revoked-grade")).await.unwrap_err().code, "session_gone");
     assert_eq!(h.retained().id, old.id);
     assert_eq!(h.retained().touched, old.touched);
-    let replacement = h.call(&actor, "start", json!({"scope":{"deck_id":"1"},"minutes_west":0})).await.unwrap();
+    let overview = h.call(&actor, "overview", json!({"minutes_west":0})).await.unwrap();
+    let replacement = h.call(&actor, "start", json!({"generation":overview["generation"],"scope":{"deck_id":"1"},"minutes_west":0})).await.unwrap();
     assert_ne!(replacement["session_id"], old.id);
     assert_eq!(h.call(&actor, "answer", pending_answer(&started, "displaced-grade")).await.unwrap_err().code, "session_gone");
     assert_eq!(h.retained().id, replacement["session_id"].as_str().unwrap());
@@ -657,7 +659,7 @@ async fn unrelated_requests_do_not_extend_idle_but_live_resume_does_and_expiry_r
     }
     assert_eq!(h.call(&h.actor, "refresh", json!({"session_id":"wrong-session","minutes_west":0,"shown_card_id":null})).await.unwrap_err().code, "session_gone");
     assert_eq!(h.retained().touched, idle);
-    let resumed = h.call(&h.actor, "resume", json!({"session_id":started["session_id"],"minutes_west":0})).await.unwrap();
+    let resumed = h.call(&h.actor, "resume", json!({"session_id":started["session_id"],"generation":null,"recovery":null,"minutes_west":0})).await.unwrap();
     assert_eq!(resumed["result"], "resumed");
     assert_eq!(resumed["started"]["session_id"], started["session_id"]);
     assert!(h.retained().touched > idle);
@@ -669,4 +671,76 @@ async fn unrelated_requests_do_not_extend_idle_but_live_resume_does_and_expiry_r
     assert_ne!(resumed["started"]["session_id"], started["session_id"]);
     assert_eq!(resumed["started"]["head"]["cards"][0]["card_id"], started["head"]["cards"][0]["card_id"]);
     assert!(h.retained().undo.is_empty());
+}
+
+#[test]
+fn overview_operations_require_generation_and_bind_it_to_retry_contents() {
+    for (name, mut body) in [
+        ("start", json!({"scope":{"all":true},"minutes_west":0})),
+        ("custom", json!({"action_id":"custom","deck_id":"1","custom":{"kind":"more_new","count":10},"minutes_west":0})),
+        ("deck-action", json!({"action_id":"deck","action":{"kind":"unbury","deck_id":"1"},"minutes_west":0})),
+    ] {
+        assert_eq!(
+            Request::parse(name, &serde_json::to_vec(&body).unwrap())
+                .err().unwrap().code,
+            "invalid_request"
+        );
+        for generation in [Value::Null, json!(1), json!(""), json!("g".repeat(257))] {
+            body["generation"] = generation;
+            assert_eq!(
+                Request::parse(name, &serde_json::to_vec(&body).unwrap())
+                    .err().unwrap().code,
+                "invalid_request"
+            );
+        }
+        body["generation"] = json!("displayed-generation");
+        let bytes = serde_json::to_vec(&body).unwrap();
+        let request = Request::parse(name, &bytes).unwrap();
+        assert_eq!(request.value, body);
+        let mut duplicate = bytes.clone();
+        duplicate.pop();
+        duplicate.extend_from_slice(br#", "generation":"duplicate"}"#);
+        assert_eq!(Request::parse(name, &duplicate).err().unwrap().code, "invalid_request");
+        if request.durable() {
+            let original = request.receipt().unwrap();
+            assert_eq!(original, Request::parse(name, &bytes).unwrap().receipt().unwrap());
+            body["generation"] = json!("replacement-generation");
+            let changed = Request::parse(name, &serde_json::to_vec(&body).unwrap())
+                .unwrap().receipt().unwrap();
+            assert_eq!(original.0, changed.0);
+            assert_ne!(original.1, changed.1);
+        }
+    }
+}
+
+#[test]
+fn settings_writes_require_browser_offset_and_generation_but_reads_keep_their_shape() {
+    let read = Request::parse("settings", br#"{"changes":{}}"#).unwrap();
+    assert_eq!(read.value, json!({"changes":{}}));
+    assert!(!read.writes());
+    for west in [-1439, 0, 1439] {
+        let body = json!({"changes":{"rollover_hour":0},"minutes_west":west,"generation":"original"});
+        assert!(Request::parse("settings", &serde_json::to_vec(&body).unwrap()).unwrap().writes());
+    }
+    for body in [
+        json!({"changes":{"rollover_hour":0}}),
+        json!({"changes":{"rollover_hour":0},"generation":"original"}),
+        json!({"changes":{"rollover_hour":0},"minutes_west":0}),
+        json!({"changes":{"rollover_hour":0},"minutes_west":null,"generation":"original"}),
+        json!({"changes":{"rollover_hour":0},"minutes_west":0,"generation":null}),
+        json!({"changes":{"rollover_hour":0},"minutes_west":0,"generation":""}),
+        json!({"changes":{"rollover_hour":0},"minutes_west":0,"generation":"g".repeat(257)}),
+        json!({"changes":{"rollover_hour":0},"minutes_west":-1440,"generation":"original"}),
+        json!({"changes":{"rollover_hour":0},"minutes_west":1440,"generation":"original"}),
+        json!({"changes":{"rollover_hour":0},"minutes_west":1.5,"generation":"original"}),
+        json!({"changes":{"rollover_hour":null},"minutes_west":0,"generation":"original"}),
+    ] {
+        assert_eq!(Request::parse("settings", &serde_json::to_vec(&body).unwrap()).err().unwrap().code, "invalid_request");
+    }
+    for bytes in [
+        br#"{"changes":{"rollover_hour":0},"minutes_west":0,"minutes_west":60,"generation":"original"}"#.as_slice(),
+        br#"{"changes":{"rollover_hour":0},"minutes_west":0,"generation":"original","generation":"replacement"}"#.as_slice(),
+    ] {
+        assert_eq!(Request::parse("settings", bytes).err().unwrap().code, "invalid_request");
+    }
 }

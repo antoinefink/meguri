@@ -365,7 +365,12 @@ pub(crate) fn run(
             operations::run(c, now, west, name, r)?;
             Ok(Value::Null)
         }
-        "card-info" | "settings" => operations::run(c, now, west, name, r),
+        "card-info" | "settings" => {
+            if name == "settings" && request.writes() && text(r, "generation")? != generation {
+                return Err(Error::new("generation_changed"));
+            }
+            operations::run(c, now, west, name, r)
+        }
         "refresh" => {
             let s = active(slot, generation, epoch, &sign_in, request, false)?;
             let old = s.head["cards"]

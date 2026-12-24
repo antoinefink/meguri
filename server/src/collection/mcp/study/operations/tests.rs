@@ -257,6 +257,41 @@ fn settings_patch_validates_first_and_publishes_only_supplied_changed_keys() {
 }
 
 #[test]
+fn settings_without_session_fence_generation_and_use_browser_day_for_rollover() {
+    let mut c = fixture();
+    add_card(&c, 100, 1000, 1, 2, -2, 20);
+    add_card(&c, 101, 1001, 1, 2, -1, 20);
+    setting(&c, "localOffset", json!(60));
+    let backend = super::super::super::Backend::new([0; 32]);
+    let context = super::super::super::Context {
+        account: "synthetic-account".into(),
+        publication: "synthetic-publication".into(),
+    };
+    let mut slot = None;
+    let tx = c.transaction().unwrap();
+    let before = dump(&tx);
+    let changes = tx.total_changes();
+    let mut body = json!({"changes":{"rollover_hour":0},"minutes_west":-720,"generation":"original"});
+    let stale = super::super::Request::parse("settings", &serde_json::to_vec(&body).unwrap()).unwrap();
+    assert_eq!(super::super::run(&tx, NOW, "replacement", 0, [1; 32], &stale, &mut slot, &backend, &context).unwrap_err().code, "generation_changed");
+    assert_eq!(tx.total_changes(), changes);
+    assert_eq!(dump(&tx), before);
+    body["generation"] = json!("replacement");
+    let request = super::super::Request::parse("settings", &serde_json::to_vec(&body).unwrap()).unwrap();
+    let result = super::super::run(&tx, NOW, "replacement", 0, [1; 32], &request, &mut slot, &backend, &context).unwrap();
+    assert_eq!(result["rollover_hour"], 0);
+    // At local midnight UTC+12 this is day 21; a UTC fallback would stay on 20.
+    assert_eq!(config(&tx, "lastUnburied").unwrap(), Some(json!(21)));
+    assert_eq!(scalar(&tx, "SELECT queue FROM cards WHERE id=100"), 2);
+    assert_eq!(scalar(&tx, "SELECT queue FROM cards WHERE id=101"), -1);
+    assert_eq!(scalar(&tx, "SELECT mod FROM cards WHERE id=100"), 111);
+    assert_eq!(scalar(&tx, "SELECT usn FROM cards WHERE id=100"), 3);
+    assert_eq!(config(&tx, "localOffset").unwrap(), Some(json!(60)));
+    assert!(slot.is_none());
+    tx.commit().unwrap();
+}
+
+#[test]
 fn flag_and_mark_noops_preserve_rows_and_real_changes_publish() {
     let mut c = fixture();
     add_card(&c, 100, 1000, 1, 2, 2, 20);
