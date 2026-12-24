@@ -64,14 +64,15 @@ export function StudyFrame(props: StudyFrameProps) {
       const wanted = `${p.side}:${p.dark}:${p.zoom}`;
       if (appearance === wanted) return;
       const sameSide = appearance.startsWith(p.side + ":"), hadShown = shown;
+      const appearanceOnly = sameSide && hadShown;
       appearance = wanted;
       const version = ++revision;
       side = p.side; shown = false; rendering = true; notifyShown = !sameSide || !hadShown;
       clearTimer();
       if (!key || !sameSide) key = crypto.randomUUID();
-      const html = sideHTML(p.card, side, text, fallback), css = fallback ? "" : p.card.css;
-      const review_extra = fallback ? "" : p.card.review_extra ?? "";
-      const names = fallback ? [] : sideMedia(html, css, p.card.media, review_extra);
+      const html = appearanceOnly ? "" : sideHTML(p.card, side, text, fallback), css = fallback || appearanceOnly ? "" : p.card.css;
+      const review_extra = fallback || appearanceOnly ? "" : p.card.review_extra ?? "";
+      const names = fallback || appearanceOnly ? [] : sideMedia(html, css, p.card.media, review_extra);
       const media: Extract<ToFrame, { m: "show" }>["media"] = [];
       // Keep at most this card's blobs. Revocation/account changes unmount this
       // component; late async completions are fenced before transfer.
@@ -85,7 +86,7 @@ export function StudyFrame(props: StudyFrameProps) {
         if (!current() || version !== revision) return;
       }
       if (!current() || version !== revision || !port) return;
-      const message: ToFrame = { m: "show", key, side, html, css, review_extra, body_class: fallback ? "" : p.card.body_class,
+      const message: ToFrame = { m: "show", key, side, html, css, review_extra, body_class: fallback || appearanceOnly ? "" : p.card.body_class,
         zoom: Number.isFinite(p.zoom) ? Math.min(2, Math.max(0.8, p.zoom)) : 1, dark: p.dark, media };
       timer = setTimeout(fail, 250);
       port.postMessage(message, media.map(item => item.bytes));

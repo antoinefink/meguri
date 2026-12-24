@@ -348,21 +348,15 @@ test("real Study overview, deck, card, Good, history and incremental persistence
     expect(undone.head.cards[0]?.card_id === first.card_id, "Undo restores the question").toBe(true);
     expect(undone.head.counts).toEqual({ new: 3, learning: 0, review: 0 });
     await verifyCard("Question");
-    if (undone.head.redo) {
-      const redoResponse = responseFor("redo");
-      // History shortcuts belong to the trusted shell, outside the card sandbox.
-      await page.getByRole("region", { name: "Question", exact: true }).press("Shift+U");
-      const redoneResponse = await redoResponse, redone = await data<{ head: Head }>(redoneResponse);
-      expect(redoneResponse.request().postDataJSON().step_id === undone.head.redo.step_id, "Redo consumes the advertised inverse step").toBe(true);
-      expect(redone.head.counts).toEqual({ new: 2, learning: 0, review: 0 });
-      expect(redone.head.cards[0]?.card_id !== first.card_id, "Redo advances back to the next question").toBe(true);
-    } else {
-      // Older UI capability: answer the restored question through the same UI.
-      await page.getByRole("button", { name: "Show answer", exact: true }).click();
-      const reanswerResponse = responseFor("answer");
-      await page.getByRole("button", { name: /^Good(?:,|\s)/ }).click();
-      expect((await data<Answered>(await reanswerResponse)).result).toBe("accepted");
-    }
+    expect(undone.head.redo, "Undo advertises the required inverse step (W14.5)").not.toBeNull();
+    expect(undone.head.redo!.step_id, "Undo creates a fresh inverse step").not.toBe(graded.head.undo!.step_id);
+    const redoResponse = responseFor("redo");
+    // History shortcuts belong to the trusted shell, outside the card sandbox.
+    await page.getByRole("region", { name: "Question", exact: true }).press("Shift+U");
+    const redoneResponse = await redoResponse, redone = await data<{ head: Head }>(redoneResponse);
+    expect(redoneResponse.request().postDataJSON().step_id === undone.head.redo!.step_id, "Redo consumes the advertised inverse step").toBe(true);
+    expect(redone.head.counts).toEqual({ new: 2, learning: 0, review: 0 });
+    expect(redone.head.cards[0]?.card_id !== first.card_id, "Redo advances back to the next question").toBe(true);
     await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled();
     expect(await frame.locator(".term").innerText() === samples[1][0], "The next real card appears on its question side").toBe(true);
 

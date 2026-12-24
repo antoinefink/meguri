@@ -2,14 +2,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { Me } from "./api";
-import { api, asError, errorMessage } from "./api";
+import { asError, errorMessage } from "./api";
 import type { PasskeySupport } from "./passkeys";
 import { CredentialsForm } from "./forms";
 import { minutesWest, requestId, studyApi } from "./study-api";
 import { StudyActivity } from "./study-activity";
 import { StudySettings } from "./study-settings";
 import { StudyReview } from "./study-review";
-import type { CustomRequest, CustomStudy, DeckActionRequest, DeckNode, Overview, ReceiptStarted, ResumeMetadata, ResumeReply, ResumeRequest, Scope, Started } from "./study-types";
+import type { CustomRequest, CustomStudy, DeckActionRequest, DeckNode, Overview, ReceiptStarted, ResumeMetadata, ResumeRequest, Scope, Started } from "./study-types";
 import { clockTime, Count, CountSplit, duration, StudyButton, StudyDialog, StudyIcon, StudyLoading, total } from "./study-ui";
 import "./study.css";
 export interface StudyProps { me: Me; path: string; visit: number; go: (path: string, message?: string, replace?: boolean) => void; guardNavigation: (guard: (() => boolean) | null) => void; onIdentity: (me: Me | null) => void; support: PasskeySupport }
@@ -32,12 +32,13 @@ export function Study(props: StudyProps) {
   function forgetSession() { setSession(null); try { sessionStorage.removeItem(resumeKey); } catch { /* Browser storage is optional. */ } }
   async function recover(metadata: ResumeMetadata | null, signal?: AbortSignal) {
     const body: ResumeRequest = { session_id: metadata?.session_id ?? null, generation: metadata?.generation ?? null, recovery: metadata?.recovery ?? null, minutes_west: minutesWest() };
-    const result = await api<ResumeReply>("/api/me/study/resume", body, signal, me.id);
+    const result = await studyApi("resume", body, me.id, signal);
     if (!alive.current || signal?.aborted) return;
     if (result.result === "resumed") { remember(result.started); go("/study/session", undefined, true); }
     else { forgetSession(); go("/study", result.result === "displaced" ? "Another tab took over this study session." : "This study session is no longer available. Choose what to study.", true); }
   }
-  function fail(caught: unknown) {
+  function fail(caught: unknown, operation: () => Promise<void> = load) {
+    retry.current = operation;
     const problem = asError(caught);
     if (problem.status === 401) setDialog("signedout");
     else if (problem.code === "stale_authority") { setSession(null); setOverview(null); props.onIdentity(null); go("/login", "Your account changed. Sign in again.", true); }
@@ -51,8 +52,8 @@ export function Study(props: StudyProps) {
   async function load() {
     read.current?.abort(); const controller = new AbortController(); read.current = controller;
     try { const value = await studyApi("overview", { minutes_west: minutesWest() }, me.id, controller.signal);
-      if (!controller.signal.aborted && alive.current) { setOverview(value); projectedAt.current = performance.now(); setError(""); }
-    } catch (caught) { if (!controller.signal.aborted && alive.current) fail(caught); }
+      if (!controller.signal.aborted && alive.current) { setOverview(value); projectedAt.current = performance.now(); setError(""); retry.current = null; }
+    } catch (caught) { if (!controller.signal.aborted && alive.current) fail(caught, load); }
   }
   useEffect(() => { if (path !== "/study/session" && path !== "/study/settings") void load(); }, [path, visit]);
   useEffect(() => {
@@ -67,8 +68,8 @@ export function Study(props: StudyProps) {
       const stored = JSON.parse(sessionStorage.getItem(resumeKey) ?? "null") as ResumeMetadata | null;
       if (stored && typeof stored.session_id === "string" && typeof stored.generation === "string") metadata = stored;
     } catch { /* Discover the server's current session when metadata is unavailable. */ }
-    const operation = async () => { try { await recover(metadata, controller.signal); } catch (caught) { if (!controller.signal.aborted && alive.current) fail(caught); } };
-    retry.current = operation; void operation();
+    const operation = async () => { retry.current = null; try { await recover(metadata, controller.signal); } catch (caught) { if (!controller.signal.aborted && alive.current) fail(caught, operation); } };
+    void operation();
     return () => controller.abort();
   }, [path, session]);
   useEffect(() => {
@@ -81,8 +82,8 @@ export function Study(props: StudyProps) {
     return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", visible); };
   }, [overview, path]);
   async function transact(operation: () => Promise<void>) {
-    if (writing.current) return; writing.current = true; setBusy(true); setError(""); retry.current = () => transact(operation);
-    try { await operation(); } catch (caught) { if (alive.current) fail(caught); }
+    if (writing.current) return; writing.current = true; setBusy(true); setError(""); retry.current = null;
+    try { await operation(); } catch (caught) { if (alive.current) fail(caught, () => transact(operation)); }
     finally { writing.current = false; if (alive.current) setBusy(false); }
   }
   function start(scope: Scope) {
@@ -119,7 +120,7 @@ export function Study(props: StudyProps) {
           setNotice("Custom study was saved.");
           // Retry recovery alone after this acknowledged receipt, never custom.
           const operation = () => recover({ session_id: committed.session_id, generation: committed.generation, recovery: committed.recovery ?? null });
-          retry.current = () => transact(operation); await operation();
+          try { await operation(); } catch (caught) { if (alive.current) fail(caught, () => transact(operation)); }
         }
       }
       else setCustomMessage(customKind === "ahead" ? "No cards come up in that many days." : customKind === "forgotten" ? "You have not answered Again to any card today." : customKind === "practice" ? "There are no cards to practice." : "There are no more new cards in this deck.");
@@ -133,7 +134,7 @@ export function Study(props: StudyProps) {
   const browse = (id: string, state?: string) => go(`/browse?deck_id=${encodeURIComponent(id)}${state ? `&state=${state}` : ""}`);
   function rows(decks: DeckNode[], level = 0): ReactNode {
     return decks.map(deck => {
-      const open = expanded[deck.deck_id] ?? (flatten(overview?.decks ?? []).length <= 50 || level === 0), n = total(deck.counts);
+      const open = expanded[deck.deck_id] ?? (allDecks.length <= 50 || level === 0), n = total(deck.counts);
       return <div key={deck.deck_id}><div className={`st-deck ${n === 0 ? "idle" : ""}`}>
         <div className="st-dname" style={{ paddingLeft: `${level * 1.25}rem` }}>{deck.children.length ? <button className="st-tri" aria-expanded={open} aria-label={`Subdecks of ${deck.name}`} onClick={() => toggle(deck, !open)}><StudyIcon name="chevron" /></button> : <span className="st-pad" />}
           <button className="st-open" onClick={() => go(deckPath(deck.deck_id))}>{deck.name.split("::").at(-1)}</button></div>
@@ -143,7 +144,7 @@ export function Study(props: StudyProps) {
       </div>{open && rows(deck.children, level + 1)}</div>;
     });
   }
-  const allDecks = flatten(overview?.decks ?? []), deck = allDecks.find(item => item.deck_id === new URLSearchParams(location.search).get("id"));
+  const allDecks = flatten(overview?.decks ?? []), deckId = new URLSearchParams(location.search).get("id"), deck = allDecks.find(item => item.deck_id === deckId);
   const waitingDecks = overview?.decks.filter(item => total(item.counts) > 0).length ?? 0;
   const openCustom = (id: string) => { setCustomDeck(id); setCustomMessage(""); customRequest.current = null; };
   if (path === "/study/session" && session) return <StudyReview key={session.session_id} {...props} started={session} onSession={remember} onDone={() => { forgetSession(); go("/study"); }} onLost={message => { forgetSession(); go("/study", message, true); }} />;
@@ -156,7 +157,7 @@ export function Study(props: StudyProps) {
     {path === "/study/deck" && <StudyButton plain className="st-crumb" onClick={() => go("/study")}><StudyIcon name="back" />Study</StudyButton>}
     <div className="st-head"><h1>{path === "/study/deck" ? deck?.name ?? "Deck" : "Study"}</h1>{path !== "/study/deck" && <StudyButton secondary className="st-iconbtn" aria-label="Study settings" title="Study settings" onClick={() => go("/study/settings")}><svg className="st-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h4m4 0h8M4 12h10m4 0h2M4 18h2m4 0h10" /><circle cx="10" cy="6" r="2" /><circle cx="16" cy="12" r="2" /><circle cx="8" cy="18" r="2" /></svg></StudyButton>}</div>
     {notice && <p role="status" className="outcome">{notice}</p>}
-    {error && <p role="status" className="outcome">{error} <StudyButton plain disabled={busy} onClick={() => void (retry.current?.() ?? load())}>Try again</StudyButton></p>}
+    {error && <p role="status" className="outcome">{error} <StudyButton plain disabled={busy} onClick={() => void (retry.current ?? load)()}>Try again</StudyButton></p>}
     {!overview ? <StudyLoading /> : path === "/study/deck" ? !deck ? <p>This deck is no longer available. <StudyButton plain onClick={() => go("/study")}>Back to Study</StudyButton></p> : <>
       <section className="st-card st-stack"><div className="st-tri3">{(["new", "learning", "review"] as const).map(kind => <div key={kind}><b><Count kind={kind} value={deck.counts[kind]} /></b><span className="muted">{kind === "new" ? "New" : kind === "learning" ? "Learning" : "To review"}</span></div>)}</div>
         {deck.filtered && <p className="muted">A temporary deck. Each card goes back to its own deck after you answer it.</p>}{deck.total_cards === 0 && <p>This deck has no cards.</p>}
@@ -181,7 +182,7 @@ export function Study(props: StudyProps) {
     </StudyDialog>}
     {dialog && <StudyDialog title={dialog === "busy" ? "The collection is busy" : dialog === "unsupported" ? "This deck can’t be studied here yet" : dialog === "prepare" ? "Could not prepare study" : "Sign in to continue"} close={() => setDialog(null)} locked={dialog === "signedout" || busy}>
       <p>{dialog === "busy" ? "A device is syncing. Wait for it to finish, then start again." : dialog === "unsupported" ? "Its preset uses a setting that this server does not support. You can study it in the Meguri app." : dialog === "prepare" ? "Study could not be prepared. Your collection has not changed. Browse is still available." : "Your session ended. Sign in to continue."}</p>
-      {dialog === "signedout" ? <CredentialsForm mode="login" token="" clearToken={() => {}} onLogin={identity => { setSession(null); setOverview(null); props.onIdentity(identity); setDialog(null); if (identity.id === me.id) void load(); }} onSuccess={() => {}} support={props.support} link={(href, label) => <a href={href}>{label}</a>} /> : <div className="st-actions"><StudyButton secondary disabled={busy} onClick={() => setDialog(null)}>{dialog === "unsupported" ? "Close" : "Cancel"}</StudyButton>{dialog !== "unsupported" && <StudyButton disabled={busy} onClick={() => { setDialog(null); void retry.current?.(); }}>Try again</StudyButton>}</div>}
+      {dialog === "signedout" ? <CredentialsForm mode="login" token="" clearToken={() => {}} onLogin={identity => { setSession(null); setOverview(null); props.onIdentity(identity); setDialog(null); if (identity.id === me.id) void load(); }} onSuccess={() => {}} support={props.support} link={(href, label) => <a href={href}>{label}</a>} /> : <div className="st-actions"><StudyButton secondary disabled={busy} onClick={() => setDialog(null)}>{dialog === "unsupported" ? "Close" : "Cancel"}</StudyButton>{dialog !== "unsupported" && <StudyButton disabled={busy} onClick={() => { setDialog(null); void (retry.current ?? load)(); }}>Try again</StudyButton>}</div>}
     </StudyDialog>}
   </div>;
 }

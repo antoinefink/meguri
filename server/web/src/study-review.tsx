@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
-import { api, asError, browseApi, errorMessage } from "./api";
+import { asError, browseApi, errorMessage } from "./api";
 import type { BrowseDetail, Me } from "./api";
 import { CredentialsForm } from "./forms";
 import { minutesWest, requestId, studyApi, studyMedia } from "./study-api";
 import { readBrowserSettings } from "./study-preferences";
 import { StudyFrame } from "./study-frame";
 import type { StudyProps } from "./study";
-import type { Action, ActionRequest, Answered, AnswerRequest, CardInfo, FromFrame, Head, Leech, Rating, ResumeReply, ResumeRequest, Started, StudyCard, SyncedSettings } from "./study-types";
+import type { Action, ActionRequest, Answered, AnswerRequest, CardInfo, FromFrame, Head, Leech, Rating, ResumeRequest, Started, StudyCard, SyncedSettings } from "./study-types";
 import { clockTime, duration, Shortcuts, StudyButton, StudyDialog, StudyIcon, StudyLoading, total } from "./study-ui";
 type Pending = { predicted: boolean; request: AnswerRequest; card: StudyCard; milliseconds: number; before: Started["studied"] };
 type Layer = "due" | "forget" | "delete" | "info" | "keys" | "signedout" | "replaced" | "limit" | "leave" | "discard" | "busy" | "link" | null;
@@ -96,7 +96,7 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
   }
   async function readSession(signal = lifetime.current.signal) {
     const body: ResumeRequest = { session_id: current.current.sessionId, generation: generation.current, recovery: started.recovery ?? null, minutes_west: minutesWest() };
-    const result = await api<ResumeReply>("/api/me/study/resume", body, signal, me.id);
+    const result = await studyApi("resume", body, me.id, signal);
     if (!alive.current || signal.aborted || lifetime.current.signal.aborted) return null;
     if (result.result !== "resumed") {
       clearPrivate(); bypassGuard.current = true;
@@ -172,8 +172,6 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     } catch (caught) {
       if (alive.current && pendingRef.current === waiting) {
         if (asError(caught).code === "session_gone") {
-          // The answer endpoint checks durable receipts first. This refusal
-          // confirms that this offer was not committed, even after a restart.
           pendingRef.current = null; setPending(null); current.current.pending = null; setFailed(false); void recoverSession();
         } else { setFailed(true); fail(caught); }
       }
@@ -243,7 +241,6 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
       const result = await studyApi("refresh", { session_id: current.current.sessionId, shown_card_id: waiting.card.card_id, minutes_west: minutesWest() }, me.id, lifetime.current.signal);
       if (!alive.current || lifetime.current.signal.aborted || pendingRef.current !== waiting) return;
       if (result.last_answer_id === waiting.request.answer_id) {
-        // Re-request the exact receipt to learn all committed effects and totals.
         retryingAnswer.current = false; void confirmAnswer(waiting);
       } else {
         const restored = result.head.cards.find(item => item.card_id === waiting.card.card_id) ?? waiting.card;

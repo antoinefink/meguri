@@ -22,11 +22,23 @@ impl CardState {
     fn stored(kind: i64, queue: i64) -> Result<Self> {
         use meguri_model::card::{CardQueue, CardType};
         let kind=CardType::from_stored(kind).ok_or_else(unsupported)?;
-        Ok(match CardQueue::from_stored(queue).ok_or_else(unsupported)? {
+        let queue = CardQueue::from_stored(queue).ok_or_else(unsupported)?;
+        Ok(Self::from_parts(kind, queue))
+    }
+    pub(crate) fn from_parts(
+        kind: meguri_model::card::CardType,
+        queue: meguri_model::card::CardQueue,
+    ) -> Self {
+        use meguri_model::card::{CardQueue, CardType};
+        match queue {
             CardQueue::Suspended => Self::Suspended,
             CardQueue::BuriedByScheduler | CardQueue::BuriedByUser => Self::Buried,
-            _ => match kind { CardType::New=>Self::New, CardType::Review=>Self::Review, _=>Self::Learning },
-        })
+            _ => match kind {
+                CardType::New => Self::New,
+                CardType::Review => Self::Review,
+                _ => Self::Learning,
+            },
+        }
     }
 }
 #[derive(Deserialize)]

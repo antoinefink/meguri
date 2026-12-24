@@ -34,7 +34,6 @@ export interface RefreshRequest { session_id: Id; minutes_west: number; shown_ca
 export interface Refreshed { head: Head; shown: "unchanged" | "relabelled" | "redrawn" | "gone"; day_changed: boolean; last_answer_id: Id | null }
 export interface AnswerRequest { session_id: Id; minutes_west: number; answer_id: Id; card_id: Id; state_token: Id; render_key: Id; rating: Rating; answered_at: number; taken_milliseconds: number }
 export interface Leech { card_id: Id; question: string; lapses: number; suspended: boolean }
-// A durable receipt can outlive its in-memory session. Reauthenticate may rebind it.
 export type Answered = ({ result: "accepted"; day_changed: boolean; time_limit_reached: boolean; leech: Leech | null } | { result: "changed" | "not_current" }) & { head: Head | null; session_id?: Id };
 export type Action = { kind: "flag"; card_id: Id; flag: StudyCard["flag"] } | { kind: "mark"; note_id: Id; marked: boolean }
   | { kind: "bury_card" | "suspend_card"; card_id: Id } | { kind: "bury_note" | "suspend_note"; note_id: Id }

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 import { api, ApiError } from "./api";
-import type { ActionRequest, Answered, AnswerRequest, CardInfo, CardInfoRequest, CustomReply, CustomRequest, DeckActionRequest, EndRequest, HeadReply, HistoryRequest, MediaRequest, Overview, OverviewRequest, PrepareRequest, Refreshed, RefreshRequest, SettingsRequest, Started, StartRequest, SyncedSettings } from "./study-types";
+import type { ActionRequest, Answered, AnswerRequest, CardInfo, CardInfoRequest, CustomReply, CustomRequest, DeckActionRequest, EndRequest, HeadReply, HistoryRequest, MediaRequest, Overview, OverviewRequest, PrepareRequest, Refreshed, RefreshRequest, ResumeReply, ResumeRequest, SettingsRequest, Started, StartRequest, SyncedSettings } from "./study-types";
 type Calls = {
   overview: [OverviewRequest, Overview]; prepare: [PrepareRequest, null]; start: [StartRequest, Started]; refresh: [RefreshRequest, Refreshed];
+  resume: [ResumeRequest, ResumeReply];
   answer: [AnswerRequest, Answered]; action: [ActionRequest, HeadReply]; undo: [HistoryRequest, HeadReply]; redo: [HistoryRequest, HeadReply];
   "deck-action": [DeckActionRequest, null]; custom: [CustomRequest, CustomReply]; "card-info": [CardInfoRequest, CardInfo]; settings: [SettingsRequest, SyncedSettings]; end: [EndRequest, null];
 };

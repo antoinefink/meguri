@@ -3,7 +3,7 @@
 // scheduler parity and hostile-frame isolation are separate integration checks.
 import { test, expect } from "@playwright/test";
 import type { Page, TestInfo } from "@playwright/test";
-import type { Action, AnswerRequest, Head, Overview, Recovery, Started, StudyCard, SyncedSettings } from "../../src/study-types";
+import type { Action, AnswerRequest, Head, Overview, Recovery, Started, StudyCard, SyncedSettings, ToFrame } from "../../src/study-types";
 import type { BrowseDetail } from "../../src/api";
 const now = Date.UTC(2026, 11, 24, 12);
 const settings: SyncedSettings = { show_play_buttons: true, interrupt_audio: true, learn_ahead_minutes: 20, rollover_hour: 4 };
@@ -20,6 +20,7 @@ declare global {
     __holdAnswerShown: boolean;
     __releaseAnswerShown?: () => void;
     __studyAudio: { played: string[]; players: { paused: boolean; end: () => void }[] };
+    __studyShows: Extract<ToFrame, { m: "show" }>[];
   }
 }
 async function holdAnswerShown(page: Page) {
@@ -75,7 +76,7 @@ async function fixture(page: Page, origin: string) {
     account: "synthetic-study-a", enabled: true, signedIn: true, session: "session-one", generation: "generation-one", head: head([card("1"), card("2"), card("3")]),
     studied: { cards: 0, answers: 0, milliseconds: 0 }, settings: { ...settings }, requests: [] as { name: string; body: Record<string, unknown> }[], answers: [] as AnswerRequest[],
     answerGate: null as Promise<void> | null, answerError: false, responseLost: false, changed: false, notCurrent: false, leech: false, limit: false, empty: false, nothing: false,
-    startError: "", prepareError: "", refreshError: "", resumeResult: "resumed" as "resumed" | "expired" | "displaced", customReceiptOnly: false, recovery: { scope: { all: true } } as Recovery,
+    overviewError: "", startError: "", prepareError: "", refreshError: "", resumeError: "", resumeResult: "resumed" as "resumed" | "expired" | "displaced", customReceiptOnly: false, recovery: { scope: { all: true } } as Recovery,
     settingsError: "", repeat: false, editConflict: false, actionError: false, customNone: false, revision: "revision-one", title: "Synthetic front", fields: { Front: "Synthetic front", Back: "Synthetic back" },
     history: [] as Head[], receipts: new Map<string, object>(), actionReceipts: new Map<string, Head>(), syncedWrites: [] as object[], deckActions: [] as object[],
   };
@@ -110,11 +111,12 @@ async function fixture(page: Page, origin: string) {
       if (name === "detail") return reply({ account_id: state.account, card: { card_id: "1", note_id: "101", title: state.title, field: null, excerpt: [], deck: "Languages", template: "Forward", state: "review" }, note: { note_id: "101", note_type_id: "1000", fields: state.fields, tags: ["synthetic"], revision: state.revision }, field_names: ["Front", "Back"], sibling_ids: ["1", "4"], confirmation: "delete-one", card_revision: "card-revision-one", lapses: 2 } satisfies BrowseDetail);
       if (name === "edit") { if (state.editConflict) return error("note_conflict"); expect(body.session_id).toBe(state.session); expect(body.revision).toBe(state.revision); Object.assign(state.fields, body.fields); state.revision = "revision-two"; state.head.cards[0] = { ...state.head.cards[0]!, note_revision: state.revision, render_key: "edited-render", question_html: `<p>${state.fields.Front}</p>` }; return reply({ account_id: state.account, note_id: "101", revision: state.revision }); }
     }
-    if (name === "overview") return reply(overview());
+    if (name === "overview") return state.overviewError ? error(state.overviewError, 503) : reply(overview());
     if (name === "prepare") { expect(body).toEqual({ generation: state.generation }); return state.prepareError ? error(state.prepareError, 503) : reply(null); }
     if (name === "start") return state.startError ? error(state.startError) : reply(started());
     if (name === "resume") {
       expect(body.minutes_west).toEqual(expect.any(Number));
+      if (state.resumeError) return error(state.resumeError, 503);
       if (state.resumeResult !== "resumed") return reply({ result: state.resumeResult });
       if (body.session_id !== null && body.session_id !== state.session) return reply({ result: "displaced" });
       return reply({ result: "resumed", started: started() });
@@ -181,6 +183,35 @@ async function practice(page: Page) {
   await expect(question(page)).toBeVisible();
 }
 
+for (const code of ["collection_busy", "service_unavailable"]) test(`initial overview retry repeats only the failed read (${code})`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.overviewError = code;
+  await page.goto("/study");
+  const retry = page.getByRole("button", { name: "Try again", exact: true });
+  await expect(retry).toBeVisible(); expect(state.requests.map(item => item.name)).toEqual(["overview"]);
+  state.overviewError = ""; await retry.click();
+  await expect(page.getByText("6 cards", { exact: true })).toBeVisible(); await expect(retry).toHaveCount(0);
+  expect(state.requests.map(item => item.name)).toEqual(["overview", "overview"]);
+});
+
+for (const operation of ["start", "deck-action"] as const) test(`overview retry does not repeat a successful ${operation}`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!);
+  if (operation === "start") {
+    await start(page); await page.getByRole("button", { name: "Decks", exact: true }).click();
+    await expect(page.getByText("6 cards", { exact: true })).toBeVisible();
+  } else {
+    await page.goto("/study/deck?id=20"); await page.getByRole("button", { name: "Rebuild", exact: true }).click();
+    await expect(page.getByText("Deck rebuilt", { exact: true })).toBeVisible();
+  }
+  expect(state.requests.filter(item => item.name === operation)).toHaveLength(1);
+  state.overviewError = "service_unavailable";
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const retry = page.getByRole("button", { name: "Try again", exact: true }); await expect(retry).toBeVisible();
+  const before = state.requests.length;
+  state.overviewError = ""; await retry.click(); await expect(retry).toHaveCount(0);
+  expect(state.requests.slice(before).map(item => item.name)).toEqual(["overview"]);
+  expect(state.requests.filter(item => item.name === operation)).toHaveLength(1);
+});
+
 test("query-bearing deck and Browse navigation retains the query and matches the pathname", async ({ page, baseURL }) => {
   await fixture(page, baseURL!); await page.goto("/study");
   await page.getByRole("button", { name: "Languages", exact: true }).click();
@@ -243,6 +274,21 @@ test("a receipt-only custom result recovers practice before mounting Review", as
   expect(state.requests.filter(item => item.name === "custom")).toHaveLength(1); expect(state.requests.filter(item => item.name === "start")).toHaveLength(0);
   expect(state.requests.find(item => item.name === "resume")?.body).toMatchObject({ session_id: state.session, generation: state.generation, recovery: { practice_deck_id: "10" } });
   await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeVisible();
+});
+
+for (const receipt of [false, true]) test(`failed recovery retries only resume (custom receipt=${receipt})`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.resumeError = "service_unavailable";
+  if (receipt) {
+    state.customReceiptOnly = true;
+    await page.goto("/study/deck?id=10"); await page.getByRole("button", { name: "Custom study", exact: true }).click();
+    await page.getByLabel("Practice all cards", { exact: false }).check(); await page.getByRole("dialog").getByRole("button", { name: "Study", exact: true }).click();
+  } else await page.goto("/study/session");
+  const retry = page.getByRole("button", { name: "Try again", exact: true }); await expect(retry).toBeVisible();
+  const before = state.requests.length;
+  state.resumeError = ""; await retry.click(); await expect(question(page)).toBeVisible();
+  // Mounting Review also reads its settings and refreshes the recovered head.
+  expect(state.requests.slice(before).filter(item => item.name !== "settings" && item.name !== "refresh").map(item => item.name)).toEqual(["resume"]);
+  expect(state.requests.filter(item => item.name === "custom")).toHaveLength(receipt ? 1 : 0);
 });
 
 test("receipt recovery cannot replace a newer session", async ({ page, baseURL }) => {
@@ -460,6 +506,41 @@ test("filtered operations, custom retry IDs and synced setting replies", async (
 test("study availability gates navigation and direct routes", async ({ page, baseURL }) => {
   const state = await fixture(page, baseURL!); state.enabled = false; await page.goto("/study"); await expect(page).toHaveURL(/\/collection$/); await expect(page.getByRole("link", { name: "Study", exact: true })).toHaveCount(0); expect(state.requests.filter(item => item.name === "start")).toHaveLength(0);
 });
+test("acknowledged sides receive appearance changes without card content or media", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!);
+  state.head.cards[0]!.question_html += '<img id="appearance-media" src="synthetic.svg">'; state.head.cards[0]!.media = ["synthetic.svg"];
+  state.head.cards[0]!.review_extra = '<div id="appearance-extra">Synthetic extra</div>';
+  await page.route("**/api/me/study/media", route => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>' }));
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    window.__studyShows = [];
+    const Channel = window.MessageChannel;
+    window.MessageChannel = class extends Channel {
+      constructor() {
+        super(); const port = this.port1, send = port.postMessage.bind(port);
+        port.postMessage = (message: unknown, options?: Transferable[] | StructuredSerializeOptions) => {
+          if ((message as ToFrame)?.m === "show") window.__studyShows.push(structuredClone(message) as Extract<ToFrame, { m: "show" }>);
+          if (Array.isArray(options)) send(message, options); else send(message, options);
+        };
+      }
+    };
+  });
+  await page.emulateMedia({ colorScheme: "light" }); await start(page);
+  await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled();
+  const first = await page.evaluate(() => window.__studyShows.at(-1)!); expect(first.media).toHaveLength(1);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.frameLocator("iframe").locator("html")).toHaveAttribute("data-bs-theme", "dark");
+  expect(await page.evaluate(() => window.__studyShows.at(-1))).toEqual({ m: "show", key: first.key, side: "question", html: "", css: "", review_extra: "", body_class: "", zoom: 1, dark: true, media: [] });
+  await expect(question(page)).toBeVisible(); await expect(page.frameLocator("iframe").locator("#appearance-extra")).toHaveText("Synthetic extra");
+  await expect.poll(() => page.frameLocator("iframe").locator("#appearance-media").evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(10);
+  await reveal(page); await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeEnabled();
+  const answer = await page.evaluate(() => window.__studyShows.at(-1)!); expect(answer.key).not.toBe(first.key); expect(answer.html).toContain("Answer 1");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.frameLocator("iframe").locator("html")).toHaveAttribute("data-bs-theme", "light");
+  expect(await page.evaluate(() => window.__studyShows.at(-1))).toEqual({ m: "show", key: answer.key, side: "answer", html: "", css: "", review_extra: "", body_class: "", zoom: 1, dark: false, media: [] });
+  await expect(page.frameLocator("iframe").getByText("Answer 1", { exact: true })).toBeVisible();
+});
+
 test("system dark appearance applies to the site while the template stays isolated", async ({ page, baseURL }, info) => {
   await fixture(page, baseURL!); await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" }); await page.goto("/study"); await expect(page.locator("html")).toHaveAttribute("data-theme", "dark"); await capture(page, info, "study-dark-desktop"); await start(page); await expect(question(page)).toBeVisible(); await capture(page, info, "review-dark-desktop");
 });

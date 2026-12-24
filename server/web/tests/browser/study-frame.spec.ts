@@ -392,6 +392,30 @@ test("a reveal keeps script state; a new card destroys it and cannot rebind the 
   // Card scripts cannot obtain the private port by sending another connect.
   await card(page).locator("#counter").evaluate(() => window.postMessage({ m: "connect" }, "*", [new MessageChannel().port2]));
   expect(await page.evaluate(() => window.__studyFrameTest.ready)).toBe(2);
+  await card(page).locator("#counter").evaluate(() => {
+    window.addEventListener("message", function delivered(event) {
+      if (event.source !== parent || event.data?.m !== "synthetic-connect-delivered") return;
+      window.removeEventListener("message", delivered);
+      event.ports[0]!.postMessage("delivered");
+    });
+  });
+  const secondChannel = await page.evaluateHandle(async () => {
+    const frame = document.getElementById("synthetic-frame") as HTMLIFrameElement;
+    const channel = new MessageChannel(), delivery = new MessageChannel(), events: unknown[] = [];
+    channel.port1.onmessage = event => events.push(event.data);
+    const delivered = new Promise<void>(resolve => { delivery.port1.onmessage = () => resolve(); });
+    frame.contentWindow!.postMessage({ m: "connect" }, "*", [channel.port2]);
+    // Same-target window messages are delivered in order, before the next show.
+    frame.contentWindow!.postMessage({ m: "synthetic-connect-delivered" }, "*", [delivery.port2]);
+    await delivered; delivery.port1.close();
+    return { port: channel.port1, events };
+  });
+  await show(page, '<p id="original-channel">Original channel remains usable</p>', "answer");
+  await expect(card(page).locator("#original-channel")).toHaveText("Original channel remains usable");
+  expect(await page.evaluate(() => window.__studyFrameTest.ready)).toBe(2);
+  expect(await secondChannel.evaluate(state => state.events)).toEqual([]);
+  await secondChannel.evaluate(state => state.port.close());
+  await secondChannel.dispose();
 });
 test("blob images, CSS URLs and a custom font load without an authenticated frame request", async ({ page }) => {
   await open(page);
