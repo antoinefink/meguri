@@ -100,13 +100,15 @@ pub(super) fn compensate(c:&Connection,step:&Step,now:i64)->Result<()> {
     check(c,&step.changes,true)?;
     if step.changes.is_empty() {return Ok(());}
     let stamps=super::super::write::Stamps::read(c,now)?;
-    let mut restored_cards=vec![];
+    let mut restored=vec![];
     for ch in &step.changes {
         let l=&ch.layout;
         let pred=l.keys.iter().map(|i|format!("{} IS ?",quote(&l.columns[*i]))).collect::<Vec<_>>().join(" AND ");
         c.execute(&format!("DELETE FROM main.{} WHERE {pred}",quote(&l.table)),rusqlite::params_from_iter(ch.key.iter()))?;
         if let Some(mut row)=ch.before.clone() {
-            if l.table=="cards" && ch.after.is_none() {if let [Atom::Integer(id)]=ch.key.as_slice() {restored_cards.push(*id);}}
+            if ch.after.is_none() && matches!(l.table.as_str(),"cards"|"notes") {
+                if let [Atom::Integer(id)]=ch.key.as_slice() {restored.push((*id,if l.table=="cards" {0}else{1}));}
+            }
             for (i,column) in l.columns.iter().enumerate() {
                 if column=="usn" {row[i]=Atom::Integer(i64::from(stamps.usn));}
                 if matches!(column.as_str(),"mod"|"mtime_secs") {
@@ -121,7 +123,9 @@ pub(super) fn compensate(c:&Connection,step:&Step,now:i64)->Result<()> {
             c.execute("INSERT INTO graves(oid,type,usn) VALUES(?1,0,?2) ON CONFLICT(oid,type) DO UPDATE SET usn=excluded.usn",rusqlite::params![id,stamps.usn])?;
         }
     }
-    for id in restored_cards {c.execute("DELETE FROM graves WHERE oid=?1 AND type=0",[id])?;}
+    // A reused identity may already have had a grave before deletion. Clear it
+    // after all preimages are restored; Capture retains these removals for redo.
+    for (id,kind) in restored {c.execute("DELETE FROM graves WHERE oid=?1 AND type=?2",rusqlite::params![id,kind])?;}
     stamps.save(c)
 }
 /// A compensation changes publication columns. Only those columns may update a

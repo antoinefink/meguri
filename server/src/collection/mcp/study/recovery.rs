@@ -15,15 +15,19 @@ impl Journal {
             Ok(f)=>{f.sync_all()?;File::open(path.parent().ok_or_else(unavailable)?)?.sync_all()?;true},
             Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>false,Err(e)=>return Err(e.into()),
         };
+        let journal=Self::connect(path,std::time::Duration::from_millis(100))?;
+        if created {journal.0.execute_batch("CREATE TABLE IF NOT EXISTS study_receipts(account TEXT NOT NULL,generation TEXT NOT NULL,id TEXT NOT NULL,request BLOB NOT NULL,created INTEGER NOT NULL,pending INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(account,generation,id)) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS study_pending ON study_receipts(account,pending); CREATE INDEX IF NOT EXISTS study_expiry ON study_receipts(created) WHERE pending=0;")?;}
+        Ok(journal)
+    }
+    fn connect(path:&Path,wait:std::time::Duration)->Result<Self> {
         crate::storage::private_collection_file(path)?;
         let c=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_WRITE|OpenFlags::SQLITE_OPEN_NOFOLLOW|OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-        c.busy_timeout(std::time::Duration::from_millis(100))?;
+        c.busy_timeout(wait)?;
         c.pragma_update(None,"trusted_schema",false)?;c.pragma_update(None,"secure_delete",true)?;
         c.pragma_update(None,"temp_store",2)?;c.pragma_update(None,"journal_mode","WAL")?;
         c.pragma_update(None,"synchronous","FULL")?;c.pragma_update(None,"wal_autocheckpoint",0)?;
         c.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,true)?;
         if c.pragma_query_value::<String,_>(None,"journal_mode",|r|r.get(0))?!="wal" || c.pragma_query_value::<i64,_>(None,"synchronous",|r|r.get(0))?!=2 {return Err(unavailable());}
-        if created {c.execute_batch("CREATE TABLE IF NOT EXISTS study_receipts(account TEXT NOT NULL,generation TEXT NOT NULL,id TEXT NOT NULL,request BLOB NOT NULL,created INTEGER NOT NULL,pending INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(account,generation,id)) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS study_pending ON study_receipts(account,pending); CREATE INDEX IF NOT EXISTS study_expiry ON study_receipts(created) WHERE pending=0;")?;}
         Ok(Self(c))
     }
     fn initialize(path:&Path)->Result<Self> {
@@ -68,6 +72,15 @@ impl Journal {
     pub fn complete(&self,account:&str,generation:&str,id:&str,outcome:&Value)->Result<()> {
         self.0.execute("UPDATE study_receipts SET pending=0,body=?4 WHERE account=?1 AND generation=?2 AND id=?3",params![account,generation,id,serde_json::to_string(outcome).map_err(|_|unavailable())?])?;Ok(())
     }
+}
+/// One fail-fast checkpoint per background sweep, outside publication and all
+/// request paths. Contending readers/writers defer truncation to a later sweep.
+/// No receipt is expired or reconciled here: unresolved intents remain durable.
+pub(crate) fn maintain(path:&Path)->Result<()> {
+    if !path.try_exists()? {return Ok(());}
+    let journal=Journal::connect(path,std::time::Duration::ZERO)?;
+    let (busy,_,_):(i64,i64,i64)=journal.0.query_row("PRAGMA wal_checkpoint(TRUNCATE)",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+    if busy!=0 {return Err(unavailable());}Ok(())
 }
 /// Shared by the existing MCP/native/Browse writer fence. Missing is an upgrade.
 pub(crate) fn check(path:&Path,account:&str)->Result<()> {

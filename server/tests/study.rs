@@ -121,6 +121,61 @@ async fn actions_undo_redo_and_history_delivery_fence() {
     let refreshed=data(&h,&cookie,id,"refresh",json!({"session_id":started["session_id"],"minutes_west":-60,"shown_card_id":null})).await;assert!(refreshed["head"]["undo"].is_null());h.stop().await;
 }
 #[tokio::test]
+async fn deleted_reused_note_undo_redo_clears_graves_and_reaches_incremental_sync() {
+    async fn native(h:&Harness,key:&str,name:&str,body:Value)->Value {
+        let r=h.client.post(format!("{}/sync/{name}",h.base))
+            .header("anki-sync",json!({"v":11,"k":key,"s":"generated-study-restore","c":"synthetic"}).to_string())
+            .body(zstd::stream::encode_all(serde_json::to_vec(&body).unwrap().as_slice(),0).unwrap()).send().await.unwrap();
+        assert_eq!(r.status(),200,"{name}");
+        serde_json::from_slice(&zstd::stream::decode_all(r.bytes().await.unwrap().as_ref()).unwrap()).unwrap()
+    }
+    async fn round(h:&Harness,key:&str,min:Value,total:u32)->(Value,Value,Value) {
+        let meta=native(h,key,"meta",json!({"v":11,"cv":"synthetic"})).await;
+        let graves=native(h,key,"start",json!({"minUsn":min,"lnewer":false,"graves":null})).await;
+        native(h,key,"applyChanges",json!({"changes":{"models":[],"decks":[[],[]],"tags":[]}})).await;
+        let chunk=native(h,key,"chunk",json!({})).await;
+        assert_eq!(chunk["done"],true);assert_eq!(chunk["revlog"],json!([]));
+        assert_eq!(native(h,key,"applyChunk",json!({"chunk":{"done":true}})).await,Value::Null);
+        let counts=json!([[0,0,0],total,total,0,0,1,1,1]);
+        assert_eq!(native(h,key,"sanityCheck2",json!({"client":counts})).await,json!({"status":"ok","c":counts,"s":counts}));
+        assert!(native(h,key,"finish",json!({})).await.as_i64().unwrap()>0);
+        (meta,graves,chunk)
+    }
+    let h=Harness::new().await;let account=h.setup().await;let id=account["id"].as_str().unwrap();let cookie=h.login("root.admin",PASSWORD).await;seed(&h,id);
+    let started=start(&h,&cookie,id).await;let shown=&started["head"]["cards"][0];
+    let (_,key)=h.service.native_login(IP,"root.admin",PASSWORD.into()).await.unwrap();
+    let (_,graves,chunk)=round(&h,&key,json!(0),2).await;
+    assert_eq!(graves,json!({"cards":[],"notes":[],"decks":[]}));assert_eq!(chunk["notes"].as_array().unwrap().len(),2);
+    let min=native(&h,&key,"meta",json!({"v":11,"cv":"synthetic"})).await["usn"].clone();
+    assert!(min.as_i64().unwrap()>0);
+    let nid=shown["note_id"].as_str().unwrap().parse::<i64>().unwrap();let cid=shown["card_id"].as_str().unwrap().parse::<i64>().unwrap();
+    let c=schema::open(&path(&h,id),true).unwrap();
+    let fields:String=c.query_row("SELECT flds FROM notes WHERE id=?1",[nid],|r|r.get(0)).unwrap();
+    // Both identities were deleted in an earlier generation and then reused.
+    c.execute("INSERT INTO graves VALUES(?1,1,0)",[nid]).unwrap();
+    c.execute("INSERT INTO graves VALUES(?1,0,0)",[cid]).unwrap();
+    let deleted=data(&h,&cookie,id,"action",json!({"session_id":started["session_id"],"action_id":"generated-delete-reused","action":{"kind":"delete_note","note_id":shown["note_id"],"note_revision":shown["note_revision"],"note_card_count":shown["note_card_count"]}})).await;
+    let undone=data(&h,&cookie,id,"undo",json!({"session_id":started["session_id"],"step_id":deleted["head"]["undo"]["step_id"]})).await;
+    assert_eq!(c.query_row("SELECT count(*) FROM graves WHERE (oid=?1 AND type=1) OR (oid=?2 AND type=0)",params![nid,cid],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(c.query_row("SELECT flds FROM notes WHERE id=?1",[nid],|r|r.get::<_,String>(0)).unwrap(),fields);
+    let redone=data(&h,&cookie,id,"redo",json!({"session_id":started["session_id"],"step_id":undone["head"]["redo"]["step_id"]})).await;
+    assert_eq!(c.query_row("SELECT count(*) FROM notes WHERE id=?1",[nid],|r|r.get::<_,i64>(0)).unwrap(),0);
+    let (meta,graves,chunk)=round(&h,&key,min,1).await;
+    assert_eq!(graves,json!({"cards":[cid],"notes":[nid],"decks":[]}));
+    assert_eq!(chunk["notes"],json!([]));assert_eq!(chunk["cards"],json!([]));
+    // Redo must have captured the removed note grave as well as the card grave.
+    // A later undo publishes the restored rows without publishing deletions.
+    let restored=data(&h,&cookie,id,"undo",json!({"session_id":started["session_id"],"step_id":redone["head"]["undo"]["step_id"]})).await;
+    assert_eq!(restored["head"]["cards"][0]["note_id"],shown["note_id"]);
+    let (_,graves,chunk)=round(&h,&key,meta["usn"].clone(),2).await;
+    assert_eq!(graves,json!({"cards":[],"notes":[],"decks":[]}));
+    assert_eq!(chunk["notes"].as_array().unwrap().len(),1);assert_eq!(chunk["notes"][0][0],nid);assert_eq!(chunk["notes"][0][6],fields);
+    assert_eq!(chunk["cards"].as_array().unwrap().len(),1);assert_eq!(chunk["cards"][0][0],cid);
+    assert_eq!(chunk["notes"][0][4],chunk["cards"][0][5]);
+    assert!(chunk["notes"][0][4].as_i64().unwrap()>=meta["usn"].as_i64().unwrap());
+    drop(c);h.stop().await;
+}
+#[tokio::test]
 async fn same_account_reauthentication_and_render_conflict() {
     let h=Harness::new().await;let account=h.setup().await;let id=account["id"].as_str().unwrap();let cookie=h.login("root.admin",PASSWORD).await;seed(&h,id);
     let started=start(&h,&cookie,id).await;let body=answer(&started,"generated-recovered");

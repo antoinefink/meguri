@@ -63,6 +63,58 @@ fn receipt_capacity_does_not_evict_unexpired_outcomes_and_account_purge_is_priva
     assert_eq!(recovery::Journal::open(&p).unwrap().replay("other","generation","kept",b"digest").unwrap(),Some(Value::Null));
 }
 #[test]
+fn idle_checkpoints_reclaim_expired_receipt_wal_and_preserve_pending_intents() {
+    let t=tempfile::tempdir().unwrap();let p=t.path().join("study.sqlite");let wal=p.with_file_name("study.sqlite-wal");
+    let payload="generated receipt bytes ".repeat(4096);
+    let mut stamp=1_800_000_000_000;
+    let journal=recovery::Journal::open(&p).unwrap();
+    journal.prepare("pending","generation","unresolved",b"pending digest",stamp,vec![],json!(payload)).unwrap();
+    let c=Connection::open(&p).unwrap();
+    let pending:String=c.query_row("SELECT body FROM study_receipts WHERE pending=1",[],|r|r.get(0)).unwrap();drop(c);drop(journal);
+    for cycle in 0..3 {
+        let journal=recovery::Journal::open(&p).unwrap();
+        let mut last=String::new();
+        for n in 0..8 {
+            stamp+=86_400_001;
+            last=format!("generated-{cycle}-{n}");
+            journal.prepare("completed","generation",&last,b"digest",stamp,vec![],json!(payload)).unwrap();
+            journal.complete("completed","generation",&last,&json!({"result":"accepted"})).unwrap();
+        }
+        let c=Connection::open(&p).unwrap();
+        assert_eq!(c.query_row("SELECT count(*) FROM study_receipts",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+        drop(c);drop(journal);
+        // Request opens, expiry, and even the last request close leave WAL work
+        // for maintenance; a small logical receipt set alone cannot bound it.
+        assert!(std::fs::metadata(&wal).unwrap().len()>payload.len() as u64);
+        recovery::maintain(&p).unwrap();
+        assert_eq!(std::fs::metadata(&wal).unwrap().len(),0);
+        let journal=recovery::Journal::open(&p).unwrap();
+        assert_eq!(journal.replay("completed","generation",&last,b"digest").unwrap(),Some(json!({"result":"accepted"})));
+        assert_eq!(recovery::check(&p,"pending").unwrap_err().code,"storage_unavailable");
+        let c=Connection::open(&p).unwrap();
+        assert_eq!(c.query_row("SELECT body FROM study_receipts WHERE pending=1",[],|r|r.get::<_,String>(0)).unwrap(),pending);
+        drop(c);drop(journal);
+    }
+}
+#[test]
+fn idle_checkpoint_defers_to_readers_and_writers_without_resolving_receipts() {
+    let t=tempfile::tempdir().unwrap();let p=t.path().join("study.sqlite");
+    recovery::maintain(&p).unwrap();assert!(!p.exists());
+    let journal=recovery::Journal::open(&p).unwrap();
+    let c=Connection::open(&p).unwrap();c.busy_timeout(std::time::Duration::ZERO).unwrap();
+    c.execute_batch("BEGIN").unwrap();
+    assert_eq!(c.query_row("SELECT count(*) FROM study_receipts",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    journal.prepare("pending","generation","unresolved",b"digest",1_800_000_000_000,vec![],Value::Null).unwrap();
+    assert!(recovery::maintain(&p).is_err());
+    c.execute_batch("ROLLBACK; BEGIN IMMEDIATE").unwrap();
+    assert!(recovery::maintain(&p).is_err());
+    c.execute_batch("ROLLBACK").unwrap();
+    recovery::maintain(&p).unwrap();
+    assert_eq!(c.query_row("SELECT count(*) FROM study_receipts WHERE pending=1",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    assert_eq!(journal.replay("pending","generation","unresolved",b"digest").unwrap_err().code,"storage_unavailable");
+    assert_eq!(recovery::check(&p,"pending").unwrap_err().code,"storage_unavailable");
+}
+#[test]
 fn raw_schemas_refuse_duplicate_nested_members_and_wire_drift() {
     for (name,bytes) in [
         ("answer",br#"{"session_id":"s","minutes_west":0,"answer_id":"a","card_id":"c","state_token":"t","render_key":"r","rating":"good","rating":"easy","answered_at":1,"taken_milliseconds":1}"#.as_slice()),

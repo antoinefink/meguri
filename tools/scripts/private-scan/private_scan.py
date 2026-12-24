@@ -1751,11 +1751,11 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/study.rs":
         "e04de7c2070147863ee86ef19d9c23c815cee8219ff00ae65a54a3321f45035c",
     "server/src/collection/mcp/study/history.rs":
-        "758119a074439f4abf73f80eca219b99ec1ca6e7496fa69a94c5fae5d24ef959",
+        "c54a22ea4c77683c6a3cdb38c81ac63bdc5961c1a2b66994d259eb23750dabb5",
     "server/src/collection/mcp/study/session.rs":
         "93b2f88e19f11573988502090597452d670efc04b13f3d80d151f4259cde52af",
     "server/src/collection/mcp/study/tests.rs":
-        "167eed5654a51aed9fefff434cedc9894cff9784805b3e82b5dac7b6eeded62c",
+        "088b5b510148198f0d8507ae9c49f699c70eb14a00196c55cc39cf191e8e628d",
     "server/web/scripts/card-runtime-inputs.json":
         "f028e2d58a37493ce2662ecbdc7c2d23f8a34c786561c2ab71d36be9b9e96c2c",
     "docs/plans/2026-11-25-1512-feat-online-browse-plan.md":
