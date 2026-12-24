@@ -1083,22 +1083,16 @@ PUBLIC_ARTIFACTS = {
         'd3bf796f9a856ee6dc307201c094b3af536b0e70f77fff61853fc85837c5135d',
     'docs/process/review-log/2026-12/17/cloudflare-sync.md':
         '6133726fa227c156d7e8b58d10c6b0a97b33ef760ad225a4ea85bfb932c6279e',
-    'tools/cloudflare-browser/run.mjs':
-        '0cb508da37f58c09e5cac2ce562abef50837699e73a33dd5c15fe789b64a7cd7',
     'tools/cloudflare-browser/flows.mjs':
         '7c614bab0c5af4d6da26df29879535ceb01408e2b5b398f79219a57824a54c03',
     'server/web/src/forms.tsx':
         'd9e1c358891a7ebc05c8e63399b027aade2f48a72077c670bf4c32d5f6c0b21e',
     'server/cloudflare/worker/storage.mjs':
         'eac59d29965647e3ab379f484c16ff580da081c40e5d63434e3fe43d89becbfa',
-    'server/cloudflare/worker/service.mjs':
-        '8c2ffcefa15bb8f4837e27dfca3f72536578a368b85e550a699a323607c9fe2e',
     'server/cloudflare/worker/index.mjs':
         'bd7b56be1039c7547e2b21378cf928f4b88619509fe29f3fb71c90855bb29c4e',
     'server/cloudflare/tests/storage.test.mjs':
         '0b7404cb1a8b30109ce319a6baa132c2e38c0cac1167cda517cde7cee8dceb9d',
-    'server/cloudflare/tests/service.test.mjs':
-        '7c7d6c05130800aaf4ffdad50eb9b86e516c16f453375fd96117092a7a6c668e',
     'server/cloudflare/tests/routes.test.mjs':
         '9b07f7d36de6d86b7918681ceebc5c5ff14f50c6e8831e3f247ec9915cec0548',
     'server/cloudflare/tests/operator.mjs':
@@ -1133,8 +1127,6 @@ PUBLIC_ARTIFACTS = {
         '8e615a45b9f98cdb2d652fc3ca472adb50ee5be5de4637cd0968100629e6c8c3',
     'server/cloudflare/OPERATOR.md':
         '4483976b95b58d974977a4f7071a05079c4749ade9a969923fa9eff557c33761',
-    'server/cloudflare/API.md':
-        '8ab77e529d78a48845a8df9d9243abfa8acbe57c19c548e7c3e224f2041999a9',
     'server/cloudflare/AGENTS.md':
         '1f2ca793a09573b8754b9b194f370bba2132fcef5c6ae406812dc16c4ba8deb4',
     'tools/cloudflare-provider/verification.md':
@@ -1413,8 +1405,6 @@ PUBLIC_ARTIFACTS = {
         'd0f1710720bc5b9d16c22f715f1094909a5978401fd22c65ecefcb07e66c60c6',
     'server/web/scripts/audit-applicability.py':
         '974bea89755ce61df03b7a8139ec7938cdbabd141339f30ae4904c64b1cfd5ad',
-    'server/web/scripts/audit-assessment.json':
-        "8e66faf6af3848c5afda6a9078209ebdcf50da79d48e3ac4fef249b380408173",
     'tools/tests/meguri_sync.bats':
         '28f47c0344b00e5586431b8e2efca2e3f870b650d23ba5f6f268d191c4a9d4b5',
     'tools/tests/sync_web_applicability_test.py':
@@ -1619,8 +1609,6 @@ PUBLIC_ARTIFACTS = {
         'e978248b6b56da9e372975322a98dd9a51135d1b375e32ed6d5ca69f3aab792d',
     'server/web/upstream-records.json':
         "07fc684880272af0551e6ff2b66acd23142807eb9577ad7504e3c75542cb7356",
-    'server/web/src/style.css':
-        "7e2f3d46558346ac0d56be2b2151414f9641e7cf8e0133ee2ccecf0d1ff18b09",
     'server/web/src/app.tsx':
         "8652b65db8423ec8ffcdb4a56a0511483206a6f1b05a3ed5bbb8545d39e230cc",
     'server/web/tests/browser/accounts.spec.ts':
@@ -1907,8 +1895,6 @@ PUBLIC_ARTIFACTS = {
         'dbe717cde0b794b08a2fd368b90d75a4a7c9bc626c87de3dd4b7c1d04d22c89d',
     'server/src/httpapi/ingress.rs':
         'aaee8e568d0a2c915288942b847f45ec262874d13887ce2911bbe0dac4f39ef6',
-    'server/src/httpapi/mod.rs':
-        '352a4c8f2f670e785d497e270a2abde0db60876639d6e334be4b4e3a37a56aa5',
     'server/src/httpapi/tests.rs':
         'f6e193174ee7710b04e5cfc01813506a992cc5e930532e3d42b1aa788385d4d7',
     'server/src/storage/schema.sql':
@@ -1988,7 +1974,6 @@ PUBLIC_ARTIFACTS = {
     'core/crates/meguri-host/src/provider_bootstrap.rs': '038e6199bd9e9d63e307023e182caa3632ace08fee94c21563e61854357553bd',
     'core/crates/meguri-host/Cargo.toml': 'ef2e5f907851eb4d19984c899516e6affe5444516b59d245f4501dde2b744a73',
     'core/crates/meguri-host/examples/real_server_provider.rs': '30c41dac4cce43053fbabf3654565584fe6ebb3a8054c8660b1a8c4695d51ea5',
-    'server/tools/package-smoke.mjs': '8a4ac4d7a54677a9fee3f64c4132de34e088d2f514c74c16083dbe9236ac456b',
     'tools/mg.d/meguri-provider-test.sh': 'bf637fbb25533a5cb354c079f4ee89d1518693e8e3b47c4c6d12b5c5467921f0',
     'tools/mg.d/meguri-native-provider.sh': '054b3eddd84f0d3f58a46075d4b0181a610a13ae728b87cfeda2ed09c779e94d',
     # Independent full-file review in cleanroom/20261125T093743Z-19179.
