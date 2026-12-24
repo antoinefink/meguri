@@ -8,7 +8,8 @@
 //! `Authorizer` parses the supplied headers and validates the complete required
 //! scopes. Backend authority is request-local; protocol metadata is never identity.
 //! The backend rechecks the grant/publication at admission, read release and write
-//! commit, and bounds allocations while reading. Only fixed diagnostic metadata is logged.
+//! commit, and bounds allocations while reading. Only fixed diagnostic metadata and the
+//! agent-written text in `activity` are logged.
 //!
 //! Twelve nonqueued slots cover body reads, dispatch and response ownership. Reads
 //! have a ten-second body-read deadline and 1 MiB cap, with depth 16 / 32768 JSON values.
@@ -30,12 +31,14 @@ mod wire;
 mod portable_wire;
 mod failure;
 mod diagnostics;
+pub(crate) mod activity;
 #[cfg(test)]
 mod tests;
 #[cfg(all(test, meguri_native_server))]
 mod management_tests;
 
 pub use backend::{AuthorizationRequest, Authorizer, Backend, BoxFuture, Deck, DispatchFailure, Note, NoteType, ToolFailure, ToolOutput};
+pub use activity::Caller;
 pub use descriptors::Access;
 pub use inputs::ToolCall;
 
@@ -60,6 +63,7 @@ use std::{
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use diagnostics::{Diagnostic, Operation as DiagnosticOperation, Outcome, Stage, TransportFailure};
 use inputs::ValidationError;
+use activity::CallRecord;
 
 pub const SUPPORTED_REVISIONS: [&str; 2] = ["2026-07-28", "2025-11-25"];
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
@@ -179,7 +183,18 @@ fn emit_diagnostic(level: crate::config::LogLevel, started: std::time::Instant, 
     if response.extensions().get::<DiagnosticEmitted>().is_some() { return; }
     let diagnostic = response.extensions().get::<Diagnostic>().copied()
         .unwrap_or_else(|| Diagnostic::new(Stage::Response, Outcome::Internal));
-    diagnostic.emit(level, response.status(), started.elapsed().as_millis());
+    let elapsed = started.elapsed().as_millis();
+    diagnostic.emit(level, response.status(), elapsed);
+    if let Some(call) = response.extensions().get::<CallRecord>() { call.emit(level, diagnostic, elapsed); }
+}
+/// Calls refused for their arguments or scope say most about a confusing tool.
+/// Every grant can read, so this proves the bearer without the refused access,
+/// and strangers cannot write to the log.
+async fn refused_call<A: Clone + Send + Sync + 'static>(state: &State<A>, headers: &axum::http::HeaderMap, call: Option<CallRecord>) -> Option<CallRecord> {
+    let call = call?;
+    let bearer = AuthorizationRequest { headers, required:Access::Read, rpc_id:None, tool_name:None };
+    let authority = state.authorizer.authorize(bearer).await.ok()?;
+    Some(call.called_by(state.authorizer.caller(&authority)))
 }
 
 async fn admit<A: Clone + Send + Sync + 'static>(
@@ -232,10 +247,12 @@ async fn admit<A: Clone + Send + Sync + 'static>(
         }
     };
     let operation = DiagnosticOperation::classify(&value);
+    let call = if state.log_level == crate::config::LogLevel::Off { None } else { CallRecord::capture(&value) };
     let validated = match wire::validate(&parts.headers, value, &bytes) {
         Ok(validated) => validated,
         Err(mut response) => {
             if let Some(diagnostic) = response.extensions_mut().get_mut::<Diagnostic>() { diagnostic.operation = operation; }
+            if let Some(call) = refused_call(&state, &parts.headers, call).await { response.extensions_mut().insert(call); }
             return retain(response, incoming, Some(permit), state);
         }
     };
@@ -247,12 +264,14 @@ async fn admit<A: Clone + Send + Sync + 'static>(
     let authority = match state.authorizer.authorize(auth_request).await {
         Ok(authority) => authority,
         Err(response) => {
-            let response = authorization_outcome(response, Stage::Authorization, operation);
+            let mut response = authorization_outcome(response, Stage::Authorization, operation);
+            if let Some(call) = refused_call(&state, &parts.headers, call).await { response.extensions_mut().insert(call); }
             return retain(response, incoming, Some(permit), state);
         }
     };
     parts.headers.remove("authorization");
     parts.headers.remove("cookie");
+    if let Some(call) = call { parts.extensions.insert(call.called_by(state.authorizer.caller(&authority))); }
     parts.extensions.insert(RequestAuthority {
         authority, dispatch:validated, _lease:permit.clone(),
     });
@@ -272,15 +291,21 @@ async fn dispatch<A: Clone + Send + Sync + 'static>(
     };
     let id = context.dispatch.id.clone();
     let diagnostic = request.extensions_mut().remove::<DiagnosticContext>();
+    let call = request.extensions_mut().remove::<CallRecord>();
     // A disconnected caller drops only its join handle. A possibly committing
     // operation, the backend owner and its admission lease run to completion.
+    // The inner task turns a panic into a response, so that call is logged too.
+    let (reply, lease) = (id.clone(), context._lease.clone());
     match tokio::spawn(async move {
+        let _until_logged = lease;
         let level = state.log_level;
-        let mut response = execute(state, context).await;
+        let mut response = tokio::spawn(execute(state, context)).await
+            .unwrap_or_else(|_| internal_error(reply));
         if let Some(context) = diagnostic {
             if let Some(diagnostic) = response.extensions_mut().get_mut::<Diagnostic>() {
                 diagnostic.operation = context.operation;
             }
+            if let Some(call) = call { response.extensions_mut().insert(call); }
             emit_diagnostic(level, context.started, &response);
             response.extensions_mut().insert(DiagnosticEmitted);
         }
@@ -371,7 +396,7 @@ async fn execute<A: Clone + Send + Sync + 'static>(
         }
     };
     #[cfg(meguri_native_server)]
-    if initialize {result["instructions"]=json!(crate::collection::mcp::bulk::GUIDANCE);}
+    if initialize {result["instructions"]=json!(format!("{} {}",crate::collection::mcp::bulk::GUIDANCE,activity::INSTRUCTIONS));}
     if modern {
         result["resultType"] = json!("complete");
         result["_meta"][wire::VERSION] = json!(SUPPORTED_REVISIONS[0]);

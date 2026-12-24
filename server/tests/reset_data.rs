@@ -375,9 +375,20 @@ async fn live_reset_and_deletion_purge_private_mcp_history_without_touching_sibl
         let id=target["id"].as_str().unwrap();
         let (_,key)=h.service.native_login(IP,target["username"].as_str().unwrap(),PASSWORD.into()).await.unwrap();
         let journal=mcp_lifecycle::Fixture::seed(&h.path(),id,other["id"].as_str().unwrap());
+        let feedback=h.path().join("state/mcp-feedback.sqlite");
+        std::os::unix::fs::OpenOptionsExt::mode(std::fs::OpenOptions::new().write(true).create_new(true),0o600).open(&feedback).unwrap();
+        let c=rusqlite::Connection::open(&feedback).unwrap();
+        c.execute_batch("CREATE TABLE mcp_feedback(id INTEGER PRIMARY KEY,created INTEGER NOT NULL,account TEXT NOT NULL,client TEXT NOT NULL,category TEXT NOT NULL,tool TEXT,message TEXT NOT NULL) STRICT").unwrap();
+        for account in [id,other["id"].as_str().unwrap()] {
+            c.execute("INSERT INTO mcp_feedback VALUES(NULL,1,?1,'generated','bug',NULL,'generated')",[account]).unwrap();
+        }
+        drop(c);
         assert_eq!(h.service.validate_hostkey(&key).await.unwrap_err().code,"storage_unavailable");
         assert_eq!(h.post(&format!("/api/admin/accounts/{id}/{action}"),json!({}),Some(&admin)).await.status(),200);
         journal.assert_purged();
+        let c=rusqlite::Connection::open(&feedback).unwrap();
+        assert_eq!(c.query_row("SELECT group_concat(account) FROM mcp_feedback",[],|r|r.get::<_,String>(0)).unwrap(),other["id"].as_str().unwrap());
+        drop(c);
         if action=="reset-data" {
             let authority=h.service.validate_hostkey(&key).await.unwrap();
             h.service.publish(authority,|_|Ok(())).await.unwrap();

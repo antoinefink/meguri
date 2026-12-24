@@ -45,7 +45,7 @@ async fn new_read_registry_is_exact_and_dispatches_real_data_on_both_revisions()
         let actual:std::collections::BTreeSet<_>=tools.iter().map(|t|t["name"].as_str().unwrap()).collect();
         let management:std::collections::BTreeSet<_>=EXPECTED_MANAGEMENT_TOOLS.into_iter().collect();
         assert_eq!(management.len(),31);
-        assert_eq!(generated::EXPECTED_TOOLS.len(),if cfg!(meguri_native_server) {32}else{27});
+        assert_eq!(generated::EXPECTED_TOOLS.len(),if cfg!(meguri_native_server) {33}else{27});
         let mut expected:std::collections::BTreeSet<_>=generated::EXPECTED_TOOLS.iter().copied().collect();
         assert!(expected.is_disjoint(&management));
         expected.extend(management.iter().copied());

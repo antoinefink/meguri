@@ -48,7 +48,7 @@ pub fn access(name: &str) -> Option<Access> {
     #[cfg(meguri_native_server)]
     if crate::collection::mcp::management::known(name) { return Some(Access::Manage); }
     #[cfg(meguri_native_server)]
-    if name=="download_notes" {return Some(Access::Read);}
+    if matches!(name,"download_notes"|"send_feedback") {return Some(Access::Read);}
     #[cfg(meguri_native_server)]
     if name=="store_media" {return Some(Access::Manage);}
     match name {
@@ -109,6 +109,25 @@ fn descriptor(name: &str, description: &str, schema: Value, access: Access) -> V
 pub fn descriptors() -> Vec<Value> {
     DESCRIPTORS.clone()
 }
+/// Closed alternatives must accept the argument too, or clients that validate
+/// against the published schema refuse it.
+#[cfg(meguri_native_server)]
+fn add_purpose(schema: &mut Value, root: bool) {
+    if root || schema["additionalProperties"]==false {
+        let previous=schema["properties"].as_object_mut().expect("tool properties")
+            .insert(super::activity::PURPOSE.into(),if root {super::activity::purpose_schema()} else {json!({"type":"string"})});
+        assert!(previous.is_none(),"purpose is reserved for every tool");
+        if let Some(max)=schema["maxProperties"].as_u64() {schema["maxProperties"]=json!(max+1);}
+    }
+    for key in ["oneOf","anyOf","allOf"] {
+        for branch in schema.get_mut(key).and_then(Value::as_array_mut).into_iter().flatten() {add_purpose(branch,false);}
+    }
+}
+/// The catalog's own copy of a published tool name, never the request's.
+#[cfg(meguri_native_server)]
+pub(super) fn published_name(name: &str) -> Option<&'static str> {
+    DESCRIPTORS.iter().find_map(|tool| tool["name"].as_str().filter(|n| *n == name))
+}
 pub(crate) fn simple_note_schema() -> Value {
     let mut search = json!({"query":text(MAX_FILTER_BYTES), "deck_id":id(),
         "tag":text(MAX_FILTER_BYTES), "note_id":id(), "note_type_id":id(),
@@ -168,6 +187,15 @@ fn build_descriptors() -> Vec<Value> {
                 "description":"Exactly one stem per upload ID, in the same order."}
         }),&["upload_ids"]),Access::Manage));
         tools.push(descriptor("download_notes", "Download projected notes as JSONL or CSV using the search_notes expression/deck/type/template/note-ID/numeric/field predicate selector. All supplied filters are ANDed. fields names the returned columns only (omitted fields never export); include_html defaults false, stripping markup and collapsing whitespace while preserving text case; true returns stored HTML. Native read-only; distinct notes, exact frozen revision; 50000 candidate notes, 128 MiB work, 32 MiB file, 60 seconds/300M instructions. Supply format jsonl/csv and fields. No SQLite fallback. CSV quotes all cells and neutralizes spreadsheet formulas. Returns download_url, download_token, expires_at, filename and content_type. GET using exactly one Authorization: Bearer download_token header. Single-use, up to 10 minutes bounded by OAuth expiry; authority/publication rechecked at redemption. Keep credentials out of URLs/chat. No browser or user confirmation required.",crate::collection::mcp::bulk::download_schema(),Access::Read));
+        let mut feedback=descriptor("send_feedback", "Tell this server's maintainer about these tools: something broken, confusing or missing, or an idea that would have made your task easier. Say what you tried, what happened and what you expected. Saved and logged for the maintainer, who does not reply here; never changes the collection. Leave out note content, personal data and secrets.", object(json!({
+            "message":{"type":"string","minLength":1,"maxLength":super::inputs::FEEDBACK_CHARS},
+            "category":{"type":"string","enum":super::inputs::FEEDBACK_CATEGORIES,"default":"other"},
+            "tool":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[a-z_]{1,64}$","description":"The tool this is about, if any."}
+        }),&["message"]),Access::Read);
+        // Any grant may send it, but it saves something on the server.
+        feedback["annotations"]["readOnlyHint"]=json!(false);
+        feedback["annotations"]["idempotentHint"]=json!(false);
+        tools.push(feedback);
         tools.retain(|tool| tool["name"] != "search_notes");
     }
     for tool in &mut tools {
@@ -201,6 +229,8 @@ fn build_descriptors() -> Vec<Value> {
         if super::apps::preview_tool(tool["name"].as_str().expect("tool name")) {
             tool["_meta"]["ui"] = super::apps::tool_meta();
         }
+        #[cfg(meguri_native_server)]
+        add_purpose(&mut tool["inputSchema"],true);
     }
     tools
 }
@@ -288,7 +318,11 @@ mod tests {
         }
         for (name, _, schema) in READ_DESCRIPTORS.iter() {
             assert_eq!(access(name), Some(Access::Read));
-            assert_eq!(expected.iter().find(|d| d["name"] == *name).unwrap()["inputSchema"], *schema);
+            #[allow(unused_mut)]
+            let mut schema = schema.clone();
+            #[cfg(meguri_native_server)]
+            { schema["properties"]["purpose"] = super::super::activity::purpose_schema(); }
+            assert_eq!(expected.iter().find(|d| d["name"] == *name).unwrap()["inputSchema"], schema);
         }
         assert_eq!(access("unsupported"), None);
         #[cfg(not(meguri_native_server))]

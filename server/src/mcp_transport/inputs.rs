@@ -127,6 +127,31 @@ pub struct StoreMedia {
     pub name_stems: Option<Vec<String>>,
 }
 #[cfg(meguri_native_server)]
+pub(crate) const FEEDBACK_CHARS: usize = 4000;
+#[cfg(meguri_native_server)]
+pub(super) const FEEDBACK_CATEGORIES: [&str; 5] = ["bug", "confusing", "missing", "suggestion", "other"];
+#[cfg(meguri_native_server)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SendFeedback {
+    pub message: String,
+    pub category: Option<String>,
+    /// Not checked against the catalog: an agent may name a tool it misses.
+    pub tool: Option<String>,
+}
+#[cfg(meguri_native_server)]
+impl SendFeedback {
+    pub(crate) fn category(&self) -> &'static str {
+        FEEDBACK_CATEGORIES.into_iter().find(|c| self.category.as_deref() == Some(*c)).unwrap_or("other")
+    }
+    fn valid(&self) -> bool {
+        !super::activity::printable(&self.message, false).trim().is_empty() && self.message.chars().count() <= FEEDBACK_CHARS
+            && self.category.as_deref().is_none_or(|c| FEEDBACK_CATEGORIES.contains(&c))
+            && self.tool.as_deref().is_none_or(|t| (1..=64).contains(&t.len())
+                && t.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
+    }
+}
+#[cfg(meguri_native_server)]
 pub(super) fn canonical_upload_id(id:&str)->bool {
     id.len()==43 && id.bytes().all(|b|b.is_ascii_alphanumeric() || b"_-".contains(&b))
         && b"AEIMQUYcgkosw048".contains(&id.as_bytes()[42]) && crate::crypto::bearer(id).is_ok()
@@ -172,6 +197,8 @@ pub enum ToolCall {
     DownloadCollection,
     #[cfg(meguri_native_server)]
     DownloadNotes(Value),
+    #[cfg(meguri_native_server)]
+    SendFeedback(SendFeedback),
 }
 impl ToolCall {
     pub(super) fn busy_access(&self)->Access {
@@ -186,7 +213,7 @@ impl ToolCall {
             #[cfg(meguri_native_server)]
             Self::Management { .. } => Access::Manage,
             #[cfg(meguri_native_server)]
-            Self::DownloadNotes(_) => Access::Read,
+            Self::DownloadNotes(_) | Self::SendFeedback(_) => Access::Read,
             #[cfg(meguri_native_server)]
             Self::PrepareMediaUploads(_) => Access::Write,
             #[cfg(meguri_native_server)]
@@ -297,6 +324,12 @@ pub fn parse(name: &str, arguments: Map<String, Value>) -> Result<ToolCall, Vali
             let v: StoreMedia = serde_json::from_value(value).map_err(|_|V::Arguments)?;
             if !v.valid() { return Err(V::Arguments); }
             ToolCall::StoreMedia(v)
+        }
+        #[cfg(meguri_native_server)]
+        "send_feedback" => {
+            let v: SendFeedback = serde_json::from_value(value).map_err(|_|V::Arguments)?;
+            if !v.valid() { return Err(V::Arguments); }
+            ToolCall::SendFeedback(v)
         }
         #[cfg(not(meguri_native_server))]
         "prepare_media_upload" if value.as_object().is_some_and(|v|v.is_empty()) => ToolCall::PrepareMediaUpload,
