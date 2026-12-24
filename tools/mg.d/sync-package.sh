@@ -16,7 +16,7 @@ mg_sync_package__archive() {
     server/src server/web server/examples/package-native-smoke.rs server/tools/package-smoke.mjs \
     core/Cargo.toml core/rust-toolchain.toml core/crates/meguri-model \
     core/crates/meguri-sched core/crates/meguri-storage core/crates/meguri-search \
-    core/crates/meguri-template core/crates/meguri-text
+    core/crates/meguri-template core/crates/meguri-text specs/render/unicode-data-LICENSE.txt
 }
 mg_sync_package__assets() {
   local smoke="$1" name="meguri-package-assets-$MG_RUN_ID" owner rc=0

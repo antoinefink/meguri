@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Exercise the context assembler with public, wholly synthetic tar inputs."""
+"""Exercise packaging with public inputs and synthetic runtime archives."""
 import hashlib
 import io
 import copy
@@ -21,8 +21,10 @@ FIXED = '''server/Dockerfile server/Dockerfile.dockerignore server/Cargo.toml
 server/Cargo.lock server/rust-toolchain.toml server/build.rs server/LICENSE
 server/NOTICE server/about.toml server/examples/package-native-smoke.rs
 server/tools/package-smoke.mjs server/web/card-frame.html
-core/Cargo.toml core/rust-toolchain.toml'''.split()
+core/Cargo.toml core/rust-toolchain.toml specs/render/unicode-data-LICENSE.txt'''.split()
 FIXED += ['core/crates/' + name + '/Cargo.toml' for name in CORE_CRATES]
+UNICODE_NOTICE = 'specs/render/unicode-data-LICENSE.txt'
+UNICODE_BYTES = (Path(ASSEMBLER).resolve().parents[2] / UNICODE_NOTICE).read_bytes()
 
 
 class ContextProof(unittest.TestCase):
@@ -31,6 +33,7 @@ class ContextProof(unittest.TestCase):
             root = Path(scratch)
             inputs = dict.fromkeys(FIXED, b'synthetic public input\n')
             inputs.update({'server/about.toml': b'accepted = ["MIT"]\n',
+                           UNICODE_NOTICE: UNICODE_BYTES,
                            'core/rust-toolchain.toml': b'channel = "1.99.0"\n',
                            'server/rust-toolchain.toml': b'channel = "1.99.0"\n',
                            'server/web/.gitignore': b'node_modules\ndist\n'})
@@ -67,6 +70,7 @@ class ContextProof(unittest.TestCase):
                 self.assertEqual((root / 'context/server/web/.gitignore').read_bytes(),
                                  inputs['server/web/.gitignore'])
                 self.assertEqual((root / 'context/rust-notices.json').read_bytes(), notice_bytes)
+                self.assertEqual((root / 'context' / UNICODE_NOTICE).read_bytes(), UNICODE_BYTES)
                 manifest = json.loads((root / 'context/package-inputs.json').read_text())
                 for field, path in [('source_archive_sha256', root / 'source.tar'),
                                     ('rust_notices_sha256', root / 'notices.json'),
@@ -78,7 +82,7 @@ class ContextProof(unittest.TestCase):
                 with tarfile.open(root / 'context/covered-source.tar') as source:
                     core_inputs = {name: data for name, data in inputs.items()
                                     if name.startswith(tuple('core/crates/' + crate + '/' for crate in CORE_CRATES))
-                                    or name in {'core/Cargo.toml', 'core/rust-toolchain.toml'}}
+                                    or name in {'core/Cargo.toml', 'core/rust-toolchain.toml', UNICODE_NOTICE}}
                     self.assertEqual(source.getnames(), list(core_inputs))
                     for name, data in core_inputs.items():
                         self.assertEqual(source.extractfile(name).read(), data)
@@ -92,7 +96,7 @@ class ContextProof(unittest.TestCase):
                        'server/web/card-frame.html': b'<!doctype html><title>Synthetic frame</title>\n'})
 
     def test_study_inputs_cannot_be_omitted(self):
-        for path in ['server/web/card-frame.html'] + [
+        for path in ['server/web/card-frame.html', UNICODE_NOTICE] + [
                 'core/crates/' + name + '/Cargo.toml' for name in CORE_CRATES]:
             with self.subTest(path=path):
                 self.assemble({}, missing=path)
@@ -135,6 +139,90 @@ class ContextProof(unittest.TestCase):
     def test_private_key_under_public_looking_name(self):
         path = 'server/web/public-input.txt'
         self.assemble({path: b'-----BEGIN PRIVATE KEY-----\nSYNTHETIC-NOT-A-KEY\n'}, path)
+
+
+class RuntimeUnicodeNoticeProof(unittest.TestCase):
+    def inventory(self, notice=UNICODE_BYTES):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name)
+        context = root / 'context'
+        context.mkdir()
+        sources = {
+            'server/LICENSE': 'licenses/server-MIT.txt',
+            'server/web/LICENSE': 'licenses/web-MIT.txt',
+            'server/web/THIRD_PARTY_NOTICES.txt': 'licenses/imported-components.txt',
+            UNICODE_NOTICE: 'licenses/unicode-data-LICENSE.txt',
+            'server/web/upstream-records.json': 'upstream-records.json',
+            'server/NOTICE': 'NOTICE',
+        }
+        runtime = {}
+        for source, target in sources.items():
+            data = UNICODE_BYTES if source == UNICODE_NOTICE else b'synthetic public notice\n'
+            path = context / source
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            runtime[target] = data
+        for name in ['package-inputs.json', 'rust-notices.json', 'covered-source.tar']:
+            runtime[name] = b'synthetic public evidence\n'
+            (context / name).write_bytes(runtime[name])
+        for name in '''licenses/musl.txt licenses/compiler-runtime.txt licenses/GPL-3
+            licenses/rust/COPYRIGHT.html licenses/rust/COPYRIGHT-library.html
+            web/runtime-notices.txt web/dependency-notices.txt web/dependency-inventory.json
+            assets.json target.txt production-features.txt static-packages.txt
+            static-compiler.txt static-inputs.sha256 trust/ca-certificates.crt
+            licenses/ca-certificates.txt elf.txt'''.split():
+            runtime[name] = b'synthetic public runtime input\n'
+        runtime['rustc.txt'] = (
+            b'release: 1.99.0\ncommit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4\n'
+            b'host: x86_64-unknown-linux-gnu\n')
+        for target, mappings in [
+                ('rust-notice-inputs.sha256', {
+                    '/usr/local/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/share/doc/rust/' + name:
+                    'licenses/rust/' + name for name in ['COPYRIGHT.html', 'COPYRIGHT-library.html']}),
+                ('trust-inputs.sha256', {
+                    '/etc/ssl/certs/ca-certificates.crt': 'trust/ca-certificates.crt',
+                    '/usr/share/doc/ca-certificates/copyright': 'licenses/ca-certificates.txt'})]:
+            runtime[target] = ''.join(hashlib.sha256(runtime[name]).hexdigest() + '  ' + source + '\n'
+                                      for source, name in mappings.items()).encode()
+        executable = b'synthetic executable, never executed\n'
+        runtime['executable.sha256'] = hashlib.sha256(executable).hexdigest().encode()
+        runtime['release.jsonl'] = json.dumps(dict(
+            reason='compiler-artifact', target=dict(name='meguri-sync-server'),
+            executable='synthetic', features=[],
+            profile=dict(test=False, opt_level='3', debug_assertions=False))).encode()
+        if notice is None:
+            del runtime['licenses/unicode-data-LICENSE.txt']
+        else:
+            runtime['licenses/unicode-data-LICENSE.txt'] = notice
+        files = {'usr/share/meguri-sync/' + name: data for name, data in runtime.items()}
+        files['usr/local/bin/meguri-sync-server'] = executable
+        with tarfile.open(root / 'runtime.tar', 'w') as archive:
+            for name, data in files.items():
+                item = tarfile.TarInfo(name)
+                item.size = len(data)
+                archive.addfile(item, io.BytesIO(data))
+        result = subprocess.run([
+            sys.executable, str(Path(ASSEMBLER).with_name('package-inventory.py')),
+            str(root / 'runtime.tar'), str(context), str(root / 'output')],
+            capture_output=True, text=True)
+        return result, root / 'output'
+
+    def test_inventory_requires_the_complete_frozen_unicode_notice(self):
+        result, output = self.inventory()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((output / 'licenses/unicode-data-LICENSE.txt').read_bytes(), UNICODE_BYTES)
+        inventory = json.loads((output / 'runtime-inventory.json').read_text())
+        self.assertEqual(inventory['usr/share/meguri-sync/licenses/unicode-data-LICENSE.txt'],
+                         dict(bytes=len(UNICODE_BYTES), sha256=hashlib.sha256(UNICODE_BYTES).hexdigest()))
+
+    def test_missing_empty_or_changed_unicode_notice_is_rejected(self):
+        for notice in [None, b'', UNICODE_BYTES[:-1], UNICODE_BYTES + b'changed\n']:
+            with self.subTest(notice=notice is None or len(notice)):
+                result, output = self.inventory(notice)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('unicode-data-LICENSE.txt', result.stderr)
+                self.assertFalse((output / 'runtime-inventory.json').exists())
 
 
 class FinalPackageProof(unittest.TestCase):

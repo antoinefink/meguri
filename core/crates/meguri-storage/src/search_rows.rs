@@ -4,6 +4,9 @@
 //! cancel test says so (a superseded request, H3). The handler is installed
 //! and removed on the connection's thread around one statement only, so a
 //! late cancel never interrupts the next statement.
+//! Borrowed connections retain their caller-owned handler; their cancel test
+//! is checked before work and between rows, with in-step budgets owned by
+//! the caller.
 
 use rusqlite::{Connection, params_from_iter};
 
@@ -12,6 +15,41 @@ use crate::rows::Cell;
 
 /// SQLite virtual machine steps between two cancel tests.
 const STEPS: std::ffi::c_int = 1_000;
+
+/// Whether storage owns the progress hook for this read. Borrowed connections
+/// never register or clear hooks: SQLite has no API to retrieve the old one.
+#[derive(Clone, Copy)]
+pub(crate) struct VisitConnection<'a> {
+    connection: &'a Connection,
+    caller_owned: bool,
+}
+
+impl VisitConnection<'_> {
+    pub(crate) fn caller_owned(connection: &Connection) -> VisitConnection<'_> {
+        VisitConnection { connection, caller_owned: true }
+    }
+
+    fn check_between_rows(&self, cancel: &dyn Fn() -> bool) -> Result<(), StorageError> {
+        if self.caller_owned && cancel() {
+            return Err(interrupted());
+        }
+        Ok(())
+    }
+}
+
+impl<'a> From<&'a Connection> for VisitConnection<'a> {
+    fn from(connection: &'a Connection) -> Self {
+        Self { connection, caller_owned: false }
+    }
+}
+
+impl std::ops::Deref for VisitConnection<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        self.connection
+    }
+}
 
 struct Handler<'a>(&'a Connection);
 
@@ -39,7 +77,7 @@ fn interrupted() -> StorageError {
 }
 
 pub(crate) fn visit(
-    conn: &Connection,
+    conn: VisitConnection<'_>,
     sql: &str,
     params: &[Cell],
     cancel: &dyn Fn() -> bool,
@@ -56,7 +94,7 @@ pub const COUNT_COLUMNS: usize = 1000;
 /// T12.4) whose columns, at most [`COUNT_COLUMNS`], are integers: grouped
 /// keys and their counts, or one count per value. Cancelled as [`visit`] is.
 pub(crate) fn visit_counts(
-    conn: &Connection,
+    conn: VisitConnection<'_>,
     sql: &str,
     params: &[Cell],
     cancel: &dyn Fn() -> bool,
@@ -75,7 +113,7 @@ pub type NoteVisit<'v> = dyn FnMut(i64, Option<i64>, Option<&str>) -> bool + 'v;
 /// SQLite's text for them, NULL and BLOB as none, which no tag term matches.
 /// Cancelled as [`visit`] is.
 pub(crate) fn visit_note_tags(
-    conn: &Connection,
+    conn: VisitConnection<'_>,
     cancel: &dyn Fn() -> bool,
     visit: &mut NoteVisit<'_>,
 ) -> Result<(), StorageError> {
@@ -84,7 +122,9 @@ pub(crate) fn visit_note_tags(
             "SELECT id, mid, CASE WHEN typeof(tags) IN ('integer', 'real') THEN CAST(tags AS TEXT) ELSE tags END FROM notes",
         )?;
         let mut rows = statement.query([])?;
-        while let Some(row) = rows.next()? {
+        loop {
+            conn.check_between_rows(cancel)?;
+            let Some(row) = rows.next()? else { break };
             let id = row.get::<_, i64>(0)?;
             let mid = match row.get_ref(1)? {
                 rusqlite::types::ValueRef::Integer(mid) => Some(mid),
@@ -106,7 +146,7 @@ pub(crate) fn visit_note_tags(
 /// read as [`visit_note_tags`] reads them (Remove Tags' suggestions,
 /// `browser/workspace` V8.1). Cancelled as [`visit`] is.
 pub(crate) fn visit_tags_of_notes(
-    conn: &Connection,
+    conn: VisitConnection<'_>,
     notes: &[i64],
     cancel: &dyn Fn() -> bool,
     visit: &mut dyn FnMut(i64, Option<&str>) -> bool,
@@ -120,7 +160,9 @@ pub(crate) fn visit_tags_of_notes(
              WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY id",
         )?;
         let mut rows = statement.query([json_list(notes)])?;
-        while let Some(row) = rows.next()? {
+        loop {
+            conn.check_between_rows(cancel)?;
+            let Some(row) = rows.next()? else { break };
             let id = row.get::<_, i64>(0)?;
             let keep = match row.get_ref(1)? {
                 rusqlite::types::ValueRef::Text(bytes) => visit(id, Some(&String::from_utf8_lossy(bytes))),
@@ -145,7 +187,7 @@ pub type FieldsVisit<'v> = dyn FnMut(i64, i64, Option<&str>) -> bool + 'v;
 /// SQLite's text for them, NULL and BLOB as none. Cancelled as [`visit`]
 /// is.
 pub(crate) fn visit_note_fields(
-    conn: &Connection,
+    conn: VisitConnection<'_>,
     notetypes: &[i64],
     notes: Option<&[i64]>,
     cancel: &dyn Fn() -> bool,
@@ -169,7 +211,9 @@ pub(crate) fn visit_note_fields(
                 statement.query([kinds, json_list(notes)])?
             }
         };
-        while let Some(row) = rows.next()? {
+        loop {
+            conn.check_between_rows(cancel)?;
+            let Some(row) = rows.next()? else { break };
             let (id, mid) = (row.get::<_, i64>(0)?, row.get::<_, i64>(1)?);
             let keep = match row.get_ref(2)? {
                 rusqlite::types::ValueRef::Text(bytes) => visit(id, mid, Some(&String::from_utf8_lossy(bytes))),
@@ -230,7 +274,7 @@ fn names(conn: &Connection, table: &str) -> Result<Vec<(i64, Option<String>)>, S
 /// A read-only statement of storage's own whose rows are handed to `visit`
 /// as cells (one buffer, refilled per row); cancelled as [`visit`] is.
 pub(crate) fn visit_cells(
-    conn: &Connection,
+    conn: VisitConnection<'_>,
     sql: &str,
     params: &[Cell],
     cancel: &dyn Fn() -> bool,
@@ -241,7 +285,9 @@ pub(crate) fn visit_cells(
         let columns = statement.column_count();
         let mut rows = statement.query(params_from_iter(params))?;
         let mut cells: Vec<Cell> = Vec::with_capacity(columns);
-        while let Some(row) = rows.next()? {
+        loop {
+            conn.check_between_rows(cancel)?;
+            let Some(row) = rows.next()? else { break };
             cells.clear();
             for index in 0..columns {
                 cells.push(Cell::from_ref(row.get_ref(index)?));
@@ -255,14 +301,18 @@ pub(crate) fn visit_cells(
 }
 
 /// Runs `work` under the progress handler that stops SQLite once `cancel`
-/// says so; a cancel seen before it starts is the interrupt too.
+/// says so, unless the caller owns the connection's handler. A cancel seen
+/// before work starts is the interrupt in either mode.
 fn with_cancel<T>(
-    conn: &Connection,
+    conn: VisitConnection<'_>,
     cancel: &dyn Fn() -> bool,
     work: impl FnOnce() -> Result<T, StorageError>,
 ) -> Result<T, StorageError> {
     if cancel() {
         return Err(interrupted());
+    }
+    if conn.caller_owned {
+        return work();
     }
     let test = cancel;
     // SAFETY: SQLite calls the handler synchronously on this thread; `test`
@@ -275,12 +325,12 @@ fn with_cancel<T>(
             std::ptr::from_ref(&test).cast_mut().cast(),
         );
     }
-    let _handler = Handler(conn);
+    let _handler = Handler(conn.connection);
     work()
 }
 
 fn visit_integers(
-    conn: &Connection,
+    conn: VisitConnection<'_>,
     sql: &str,
     params: &[Cell],
     most: usize,
@@ -297,7 +347,9 @@ fn visit_integers(
         }
         let mut rows = statement.query(params_from_iter(params))?;
         let mut values = vec![0i64; columns];
-        while let Some(row) = rows.next()? {
+        loop {
+            conn.check_between_rows(cancel)?;
+            let Some(row) = rows.next()? else { break };
             for (index, value) in values.iter_mut().enumerate() {
                 *value = row.get::<_, i64>(index)?;
             }

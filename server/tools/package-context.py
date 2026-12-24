@@ -23,6 +23,7 @@ fixed = {
     'server/web/card-frame.html',
     'server/examples/package-native-smoke.rs', 'server/tools/package-smoke.mjs',
     'core/Cargo.toml', 'core/rust-toolchain.toml',
+    'specs/render/unicode-data-LICENSE.txt',
 }
 fixed.update(prefix + 'Cargo.toml' for prefix in core_prefixes)
 prefixes = ('server/src/', 'server/web/') + core_prefixes
@@ -57,7 +58,8 @@ with tarfile.open(archive) as source, tarfile.open(fileobj=covered, mode='w') as
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(data)
         inputs.append(dict(path=item.name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest()))
-        if item.name.startswith(core_prefixes) or item.name in {'core/Cargo.toml', 'core/rust-toolchain.toml'}:
+        if item.name.startswith(core_prefixes) or item.name in {
+                'core/Cargo.toml', 'core/rust-toolchain.toml', 'specs/render/unicode-data-LICENSE.txt'}:
             mpl.addfile(item, io.BytesIO(data))
 if not fixed.issubset({row['path'] for row in inputs}):
     raise ValueError('Missing fixed build inputs')

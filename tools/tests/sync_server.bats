@@ -453,6 +453,8 @@ candidate_core_fixture() {
     touch "$SB/core/crates/$crate/fixture"
   done
   touch "$SB/core/Cargo.toml" "$SB/core/rust-toolchain.toml" "$SB/LICENSE"
+  mkdir -p "$SB/specs/render"
+  printf 'synthetic public Unicode notice\n' >"$SB/specs/render/unicode-data-LICENSE.txt"
 }
 
 @test "sync-server: candidate and package archives freeze the six study crates and frame without other core sources" {
@@ -465,7 +467,7 @@ candidate_core_fixture() {
   done
   mkdir -p "$SB/core/crates/meguri-engine"
   printf 'synthetic excluded crate\n' >"$SB/core/crates/meguri-engine/fixture"
-  git -C "$SB" add core server LICENSE
+  git -C "$SB" add core server specs/render/unicode-data-LICENSE.txt LICENSE
   git -C "$SB" -c user.name=selftest -c user.email=selftest@localhost commit -qm 'synthetic study package inputs'
   bash -c 'mg_job() { :; }; . "$1/tools/mg.d/meguri-sync.sh"; . "$1/tools/mg.d/sync-package.sh"
     MG_ROOT="$1"
@@ -475,10 +477,11 @@ candidate_core_fixture() {
   for archive in candidate package; do
     tar -tf "$BATS_TEST_TMPDIR/$archive.tar" >"$BATS_TEST_TMPDIR/$archive.files"
     for crate in meguri-model meguri-sched meguri-storage meguri-search meguri-template meguri-text; do
-      rg -qx "core/crates/$crate/fixture" "$BATS_TEST_TMPDIR/$archive.files"
+      grep -Fqx "core/crates/$crate/fixture" "$BATS_TEST_TMPDIR/$archive.files"
     done
-    rg -qx 'server/web/card-frame.html' "$BATS_TEST_TMPDIR/$archive.files"
-    ! rg -q 'core/crates/meguri-engine/' "$BATS_TEST_TMPDIR/$archive.files"
+    grep -Fqx 'server/web/card-frame.html' "$BATS_TEST_TMPDIR/$archive.files"
+    grep -Fqx 'specs/render/unicode-data-LICENSE.txt' "$BATS_TEST_TMPDIR/$archive.files"
+    ! grep -Fq 'core/crates/meguri-engine/' "$BATS_TEST_TMPDIR/$archive.files"
   done
 }
 
@@ -488,7 +491,7 @@ candidate_build_fixture() {
   mkdir -p "$SB/server/tools"
   touch "$SB/server/tools/candidate-setup.py"
   printf 'version = "0.0.0"\n' >"$SB/server/Cargo.toml"
-  git -C "$SB" add core server LICENSE
+  git -C "$SB" add core server specs/render/unicode-data-LICENSE.txt LICENSE
   git -C "$SB" -c user.name=selftest -c user.email=selftest@localhost commit -qm 'synthetic build inputs'
   CANDIDATE_BUILD="$SB/build/mg/sync-server-candidate-build/20261115T000000Z-2"
   mkdir -p "$CANDIDATE_BUILD/source" "$CANDIDATE_BUILD/product"
@@ -862,7 +865,7 @@ PY
   candidate_core_fixture
   mkdir -p "$BATS_TEST_TMPDIR/verify"
   printf 'version = "0.0.0"\n' >"$SB/server/Cargo.toml"
-  git -C "$SB" add core server/Cargo.toml LICENSE
+  git -C "$SB" add core server/Cargo.toml specs/render/unicode-data-LICENSE.txt LICENSE
   git -C "$SB" -c user.name=selftest -c user.email=selftest@localhost commit -qm 'synthetic frozen inputs'
   local dir="$SB/build/mg/sync-server-candidate-build/20261115T000000Z-2"
   mkdir -p "$dir/source/server" "$dir/product"

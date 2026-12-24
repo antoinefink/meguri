@@ -36,3 +36,6 @@
 !package-inputs.json
 !rust-notices.json
 !covered-source.tar
+!specs/
+!specs/render/
+!specs/render/unicode-data-LICENSE.txt

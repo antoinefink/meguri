@@ -362,12 +362,12 @@
         "sha256": "d0f1710720bc5b9d16c22f715f1094909a5978401fd22c65ecefcb07e66c60c6"
       },
       "server/Dockerfile": {
-        "bytes": 7049,
-        "sha256": "1f55462858752be27f688ca8cd6c4424bbde34d724fb56d9429de1f2fb8022d7"
+        "bytes": 7157,
+        "sha256": "4abc8e4095de2e2b98c15deb99b330fd11fc4f88b45b3835c57a8e350c9ccb86"
       },
       "server/Dockerfile.dockerignore": {
-        "bytes": 880,
-        "sha256": "118a1532ea7fc8a260d94806c2820a47aa6cdb77911945ecd58b894c83e86442"
+        "bytes": 942,
+        "sha256": "25dca33b47329ea25b3745cc01a5373df8c2c89416bcf5f5b488f50b21c55b3b"
       },
       "server/build.rs": {
         "bytes": 3321,
@@ -386,20 +386,20 @@
         "sha256": "e7770d38ebb85258e27762aa9a762f048e547f615d350b96ae81eca921290e0a"
       },
       "server/tools/package-context.py": {
-        "bytes": 5054,
-        "sha256": "5c2498e6cedfa96b010144306dc3e637db0d39209d8268e1e01397e2c8bbe56e"
+        "bytes": 5157,
+        "sha256": "ca8bb5bbaf6a44a1a44b97de83a9738d032018b3e4a4fb76fd2205b651e057a6"
       },
       "server/tools/package-inventory.py": {
-        "bytes": 9180,
-        "sha256": "f2a8c4a5d590966540ac3378571c63518b96d11069d40428d632031b05195244"
+        "bytes": 9388,
+        "sha256": "7a2641118f47744cf2c313420da9e991d093875872b614375ceaead022692856"
       },
       "tools/mg.d/meguri-sync.sh": {
-        "bytes": 55637,
-        "sha256": "52d11240f157b342702c19c68bf271f4de4afd2886125ce1d2ff0b5b6f3b6e4e"
+        "bytes": 55681,
+        "sha256": "a23b648ae469a03c07fbcf8976d4fc2ee6c50e31e9210d7518667387f493c971"
       },
       "tools/mg.d/sync-package.sh": {
-        "bytes": 43562,
-        "sha256": "f3496e6f621b851516b35c623b83f5e42da5fdd04dedaef600b18d6c6eeb69b2"
+        "bytes": 43600,
+        "sha256": "48ce381b5cf41956fee88e660dbcf26e3ec9450f22a2fbc765b0e25a74bc034d"
       },
       "tools/mg.d/sync-web.sh": {
         "bytes": 34617,

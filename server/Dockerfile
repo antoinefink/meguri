@@ -79,6 +79,7 @@ RUN set -eu; \
 COPY server/LICENSE /runtime/usr/share/meguri-sync/licenses/server-MIT.txt
 COPY server/web/LICENSE /runtime/usr/share/meguri-sync/licenses/web-MIT.txt
 COPY server/web/THIRD_PARTY_NOTICES.txt /runtime/usr/share/meguri-sync/licenses/imported-components.txt
+COPY specs/render/unicode-data-LICENSE.txt /runtime/usr/share/meguri-sync/licenses/unicode-data-LICENSE.txt
 COPY server/web/upstream-records.json /runtime/usr/share/meguri-sync/upstream-records.json
 COPY server/NOTICE /runtime/usr/share/meguri-sync/NOTICE
 RUN cp -R /evidence/. /runtime/usr/share/meguri-sync/ \
