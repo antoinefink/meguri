@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError, parseBrowse } from "../src/api.js";
-const card = { card_id: "9007199254740993", note_id: "42", title: "<script>literal</script>", field: "Example", excerpt: [{ text: "[a.b]", matched: true }], template: "Forward", deck: "Spanish" };
+const card = { card_id: "9007199254740993", note_id: "42", title: "<script>literal</script>", field: "Example", excerpt: [{ text: "[a.b]", matched: true }], template: "Forward", deck: "Spanish", state: "new" };
 test("Browse preserves exact IDs and typed inert highlight text", () => {
   const page = parseBrowse("page", { account_id: "account", cards: [card], next_cursor: "next", examined_through: card.card_id }, "account");
   assert.equal(page.cards[0]!.card_id, "9007199254740993");
@@ -14,7 +14,7 @@ test("Browse preserves exact IDs and typed inert highlight text", () => {
   assert.equal(parseBrowse("page", { ...page, cards: [unavailable] }, "account").cards[0]!.unavailable, unavailable.unavailable);
 });
 test("Browse rejects mismatched accounts before interpreting collection records", () => {
-  for (const kind of ["catalog", "page", "detail", "create", "edit", "delete"] as const) {
+  for (const kind of ["catalog", "page", "detail", "create", "edit", "delete", "suspend"] as const) {
     assert.throws(() => parseBrowse(kind, { account_id: "other" }, "account"), (e: unknown) => e instanceof ApiError && e.code === "stale_authority");
   }
   for (const broken of [null, {}, { account_id: "account", cards: [{ ...card, card_id: 9007199254740993 }], next_cursor: null, examined_through: "9007199254740993" },
@@ -23,7 +23,7 @@ test("Browse rejects mismatched accounts before interpreting collection records"
   }
 });
 test("Browse detail checks note/card relationship and required field names", () => {
-  const detail = { account_id: "account", card, note: { note_id: "42", note_type_id: "10", fields: { Example: "raw <b>markup</b>" }, tags: [], revision: "r" }, field_names: ["Example"], sibling_ids: [card.card_id], confirmation: "c" };
+  const detail = { account_id: "account", card, note: { note_id: "42", note_type_id: "10", fields: { Example: "raw <b>markup</b>" }, tags: [], revision: "r" }, field_names: ["Example"], sibling_ids: [card.card_id], confirmation: "c", card_revision: "card-r1", lapses: 3 };
   assert.deepEqual(parseBrowse("detail", detail, "account"), detail);
   assert.throws(() => parseBrowse("detail", { ...detail, note: null }, "account"), (e: unknown) => e instanceof ApiError && e.code === "invalid_response");
   for (const unavailable of ["Unavailable", null, undefined]) {
@@ -54,8 +54,24 @@ test("Browse transport binds each operation to the displayed account without ret
     assert.equal(init?.method, "POST"); assert.equal(init?.credentials, "same-origin"); assert.equal(init?.cache, "no-store");
     assert.equal(new Headers(init?.headers).get("X-Meguri-Expected-Account"), "account");
     assert.equal(new Headers(init?.headers).get("Content-Type"), "application/json");
-    return Response.json({ data: { account_id: "account" } });
+    return Response.json({ data: path.endsWith("/suspend") ? { account_id: "account", card_id: card.card_id, revision: "card-r2", state: "suspended" } : { account_id: "account" } });
   });
   await browseApi("delete", { note_id: "42", revision: "r", confirmation: "c" }, "account");
-  assert.deepEqual(seen, ["/api/me/browse/delete"]);
+  const suspended = await browseApi("suspend", { card_id: card.card_id, revision: "card-r1", suspended: true }, "account");
+  assert.equal(suspended.state, "suspended");
+  assert.deepEqual(seen, ["/api/me/browse/delete", "/api/me/browse/suspend"]);
+});
+
+test("Browse requires state, lapses and a selected-card revision and validates suspension replies", () => {
+  const page = { account_id: "account", cards: [card], next_cursor: null, examined_through: card.card_id };
+  for (const state of ["new", "learning", "review", "suspended", "buried"]) {
+    assert.equal(parseBrowse("page", { ...page, cards: [{ ...card, state }] }, "account").cards[0]!.state, state);
+    assert.equal(parseBrowse("suspend", { account_id: "account", card_id: card.card_id, revision: "next", state }, "account").state, state);
+  }
+  for (const state of [undefined, null, "relearning", "flagged", 2]) {
+    assert.throws(() => parseBrowse("page", { ...page, cards: [{ ...card, state }] }, "account"));
+    assert.throws(() => parseBrowse("suspend", { account_id: "account", card_id: card.card_id, revision: "next", state }, "account"));
+  }
+  const detail = { account_id: "account", card, note: { note_id: "42", note_type_id: "10", fields: {}, tags: [], revision: "n" }, field_names: [], sibling_ids: [card.card_id], confirmation: "c", card_revision: "r", lapses: 0 };
+  for (const patch of [{ card_revision: undefined }, { card_revision: "" }, { lapses: -1 }, { lapses: 1.5 }, { lapses: "0" }]) assert.throws(() => parseBrowse("detail", { ...detail, ...patch }, "account"));
 });

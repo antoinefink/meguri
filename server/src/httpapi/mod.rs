@@ -386,7 +386,7 @@ async fn handle(State(service): State<Arc<Service>>, request: Request) -> Respon
     secure(response)
 }
 fn web_asset(parts: &axum::http::request::Parts) -> Option<Response> {
-    if !matches!(parts.method, Method::GET | Method::HEAD) || parts.uri.query().is_some() {
+    if !matches!(parts.method, Method::GET | Method::HEAD) || (parts.uri.query().is_some() && parts.uri.path() != "/browse") {
         return None;
     }
     let asset = crate::webassets::lookup(parts.uri.path())?;
@@ -511,7 +511,7 @@ fn backup_restore_id(path: &str) -> Option<&str> {
         .filter(|id| !id.is_empty() && !id.contains('/'))
 }
 fn browse_route(path: &str) -> Option<&str> {
-    path.strip_prefix("/api/me/browse/").filter(|s| matches!(*s,"catalog"|"page"|"detail"|"create"|"edit"|"delete"))
+    path.strip_prefix("/api/me/browse/").filter(|s| matches!(*s,"catalog"|"page"|"detail"|"create"|"edit"|"delete"|"suspend"))
 }
 fn passkey_action(path: &str) -> Option<(&str, &str)> {
     path.strip_prefix("/api/me/passkeys/").and_then(|s| s.split_once('/'))
@@ -647,6 +647,7 @@ async fn dispatch(
             "create" => Operation::Create(parse::<mcp::browse::Create>(bytes)?),
             "edit" => Operation::Edit(parse(bytes)?),
             "delete" => Operation::Delete(parse(bytes)?),
+            "suspend" => Operation::Suspend(parse(bytes)?),
             _ => return Err(Error::new("route_not_found")),
         };
         let a = authority(service, &parts.headers).await?;

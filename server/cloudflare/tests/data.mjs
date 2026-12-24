@@ -125,6 +125,24 @@ export async function testSurface(fetchOrigin, secret) {
   assert.equal(page.cards[0].note_id, created.note_id);
   const detail = await data(await post('/api/me/browse/detail', { card_id: page.cards[0].card_id }));
   assert.equal(detail.note.fields.Front, 'Generated café');
+  assert.equal(detail.card.state, 'new'); assert.equal(detail.lapses, 0); assert.ok(detail.card_revision);
+  assert.equal((await post('/api/me/browse/suspend', { card_id: detail.card.card_id, revision: detail.card_revision, suspended: true }, { origin: 'https://foreign.invalid' })).status, 403);
+  assert.equal((await post('/api/me/browse/suspend', { card_id: detail.card.card_id, revision: detail.card_revision, suspended: true }, { 'x-meguri-expected-account': foreign })).status, 409);
+  assert.equal((await post('/api/me/browse/suspend', '{"card_id":"1","revision":"r","suspended":true,"suspended":false}')).status, 400);
+  const suspended = await data(await post('/api/me/browse/suspend', { card_id: detail.card.card_id, revision: detail.card_revision, suspended: true }));
+  assert.equal(suspended.account_id, account); assert.equal(suspended.card_id, detail.card.card_id); assert.equal(suspended.state, 'suspended');
+  const statePage = await data(await post('/api/me/browse/page', { deck_id: '1', state: 'suspended', query: 'CAFÉ', field: 'Front' }));
+  assert.equal(statePage.cards.length, 1); assert.equal(statePage.cards[0].card_id, detail.card.card_id); assert.equal(statePage.cards[0].state, 'suspended');
+  assert.equal((await data(await post('/api/me/browse/page', { state: 'new', query: 'CAFÉ' }))).cards.length, 0);
+  assert.equal((await post('/api/me/browse/page', { state: 'flagged' })).status, 400);
+  assert.equal((await post('/api/me/browse/suspend', { card_id: detail.card.card_id, revision: detail.card_revision, suspended: false })).status, 409);
+  const suspendedDetail = await data(await post('/api/me/browse/detail', { card_id: detail.card.card_id }));
+  assert.deepEqual(suspendedDetail.note, detail.note); assert.equal(suspendedDetail.card.state, 'suspended');
+  const restoredCard = await data(await post('/api/me/browse/suspend', { card_id: detail.card.card_id, revision: suspendedDetail.card_revision, suspended: false }));
+  assert.equal(restoredCard.state, 'new');
+  assert.equal((await data(await post('/api/me/browse/page', { state: 'suspended', query: 'CAFÉ' }))).cards.length, 0);
+  assert.equal((await data(await post('/api/me/browse/page', { flagged: true, query: 'CAFÉ' }))).cards.length, 0);
+
   const edited = await data(await post('/api/me/browse/edit', {
     note_id: created.note_id, revision: detail.note.revision, fields: { Front: 'Changed café' },
   }));

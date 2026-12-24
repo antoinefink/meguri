@@ -10,7 +10,7 @@ struct Catalog { generation:String, #[serde(flatten)] catalog:browse::Catalog }
 
 pub(crate) enum Operation {
     Catalog(mcp::CatalogInput), Page(browse::PageInput), Detail(browse::DetailInput),
-    Create(browse::Create), Edit(mcp::EditInput), Delete(browse::Delete),
+    Create(browse::Create), Edit(mcp::EditInput), Delete(browse::Delete), Suspend(browse::Suspension),
 }
 impl Service {
     pub(crate) async fn browse(&self, original:BrowserAuthority, expected:String, op:Operation) -> Result<serde_json::Value> {
@@ -26,7 +26,7 @@ impl Service {
         let id=original.identity().id.clone();
         let gate=self.barriers.get(&id)?;
         let queue=tokio::time::timeout(Duration::from_secs(6),gate.enter_mcp()).await.map_err(|_|mcp::busy())?;
-        let write=matches!(&op,Operation::Create(_)|Operation::Edit(_)|Operation::Delete(_));
+        let write=matches!(&op,Operation::Create(_)|Operation::Edit(_)|Operation::Delete(_)|Operation::Suspend(_));
         let guard=if write {gate.try_enter().ok_or_else(mcp::busy)?} else {
             tokio::time::timeout(Duration::from_millis(500),gate.enter()).await.map_err(|_|mcp::busy())?
         };
@@ -59,6 +59,7 @@ impl Service {
                     serde_json::to_value(backend.create_note(&path,&a,mcp::CreateInput {deck_id:input.deck_id,note_type_id:input.note_type_id,fields:input.fields,tags:input.tags},&crate::mcp_service::Runtime)?)
                 },
                 Operation::Edit(input)=>serde_json::to_value(backend.edit_note(&path,&a,input,&crate::mcp_service::Runtime)?),
+                Operation::Suspend(input)=>serde_json::to_value(backend.browse_suspend(&path,&a,input,&crate::mcp_service::Runtime)?),
                 Operation::Delete(input)=>{backend.browse_delete(&path,&a,input,&crate::mcp_service::Runtime)?;Ok(serde_json::json!({}))},
             }.map_err(|_|Error::new("internal_error"))?;
             let mut value=value;

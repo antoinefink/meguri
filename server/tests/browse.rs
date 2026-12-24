@@ -138,6 +138,7 @@ async fn strict_account_binding_epoch_publication_and_session_revalidation() {
         ("create",json!({"generation":"g","deck_id":"1","note_type_id":"10","fields":{}})),
         ("edit",json!({"note_id":"1","revision":"r","fields":{}})),
         ("delete",json!({"note_id":"1","revision":"r","confirmation":"c"})),
+        ("suspend",json!({"card_id":"1","revision":"r","suspended":true})),
     ] {
         error(h.post(&format!("/api/me/browse/{action}"),body.clone(),None).await,401,"authentication_failed").await;
         error(h.post(&format!("/api/me/browse/{action}"),body.clone(),Some(&cookie)).await,400,"invalid_request").await;
@@ -146,18 +147,23 @@ async fn strict_account_binding_epoch_publication_and_session_revalidation() {
     assert!(page(&h,&member_cookie,other,json!({})).await["cards"].as_array().unwrap().is_empty());
     let card=page(&h,&cookie,id,json!({})).await["cards"][0].clone();
     error(request(&h,&member_cookie,other,"detail",json!({"card_id":card["card_id"]})).await,404,"route_not_found").await;
+    let selected=detail(&h,&cookie,id,&card).await;
+    error(request(&h,&member_cookie,other,"suspend",json!({"card_id":card["card_id"],"revision":selected["card_revision"],"suspended":true})).await,409,"browse_conflict").await;
+    assert_eq!(detail(&h,&cookie,id,&card).await["card"]["state"],"new");
     for header in ["bad".to_owned(),format!("{id},{id}")] {
         let response=h.client.post(format!("{}/api/me/browse/page",h.base)).header("origin",ORIGIN).header("cookie",&cookie).header("X-Meguri-Expected-Account",header).json(&json!({})).send().await.unwrap();error(response,400,"invalid_request").await;
     }
     let duplicate=h.client.post(format!("{}/api/me/browse/page",h.base)).header("origin",ORIGIN).header("cookie",&cookie).header("X-Meguri-Expected-Account",id).header("X-Meguri-Expected-Account",id).json(&json!({})).send().await.unwrap();error(duplicate,400,"invalid_request").await;
     error(h.post("/api/me/browse/page?account=x",json!({}),Some(&cookie)).await,400,"invalid_request").await;
     let raw=h.client.post(format!("{}/api/me/browse/page",h.base)).header("origin",ORIGIN).header("cookie",&cookie).header("content-type","application/json").body("{\"query\":\"a\",\"query\":\"b\"}").send().await.unwrap();error(raw,400,"invalid_request").await;
+    let before_replacement=detail(&h,&cookie,id,&card).await;
     let old_generation=generation(&h,&cookie,id).await;
     let stale_create=json!({"generation":old_generation,"deck_id":"1","note_type_id":"10","fields":{"Spanish":"Must not appear"}});
     let path=current(&h,id);schema::checkpoint(&schema::open(&path,true).unwrap()).unwrap();let bytes=std::fs::read(&path).unwrap();
     let (_,key)=h.service.native_login(IP,"root.admin",PASSWORD.into()).await.unwrap();
     let upload=h.client.post(format!("{}/sync/upload",h.base)).header("anki-sync",json!({"v":11,"k":key,"c":"synthetic","s":"replace"}).to_string()).body(zstd::stream::encode_all(bytes.as_slice(),0).unwrap()).send().await.unwrap();assert_eq!(upload.status(),200);assert_eq!(zstd::stream::decode_all(upload.bytes().await.unwrap().as_ref()).unwrap(),b"OK");
     error(request(&h,&cookie,id,"create",stale_create).await,409,"browse_conflict").await;
+    error(request(&h,&cookie,id,"suspend",json!({"card_id":card["card_id"],"revision":before_replacement["card_revision"],"suspended":true})).await,409,"browse_conflict").await;
     let member_generation=generation(&h,&member_cookie,other).await;
     h.post(&format!("/api/admin/accounts/{other}/reset-data"),json!({}),Some(&cookie)).await.error_for_status().unwrap();
     error(request(&h,&member_cookie,other,"create",json!({"generation":member_generation,"deck_id":"1","note_type_id":"10","fields":{"Spanish":"stale epoch"}})).await,409,"browse_conflict").await;
@@ -192,6 +198,7 @@ async fn continuation_binding_and_active_native_writer_refuse_without_retiring_s
     native(&h,&key,"start",json!({"minUsn":0,"lnewer":false,"graves":null})).await;
     let generation=generation(&h,&cookie,id).await;
     error(request(&h,&cookie,id,"create",json!({"generation":generation,"deck_id":"1","note_type_id":"10","fields":{"Spanish":"busy"}})).await,409,"busy").await;
+    error(request(&h,&cookie,id,"suspend",json!({"card_id":d["card"]["card_id"],"revision":d["card_revision"],"suspended":true})).await,409,"busy").await;
     assert_eq!(page(&h,&cookie,id,json!({})).await["cards"].as_array().unwrap().len(),2);
     // The retained native round is still healthy and explicitly aborts.
     assert_eq!(native(&h,&key,"abort",json!({})).await,Value::Null);
@@ -356,4 +363,109 @@ async fn browse_metadata_projection_skips_large_opaque_blobs_and_advances_past_u
     db.execute("DROP TABLE templates",[]).unwrap();
     error(request(&h,&cookie,id,"page",json!({})).await,503,"storage_unavailable").await;
     drop(db);h.stop().await;
+}
+
+#[tokio::test]
+async fn state_filters_are_disjoint_and_bind_sparse_continuations_before_text_projection() {
+    let h=Harness::new().await;let account=h.setup().await;let id=account["id"].as_str().unwrap();let cookie=h.login("root.admin",PASSWORD).await;seed(&h,id);
+    create(&h,&cookie,id,"10","State fixture","literal state query").await;
+    let db=schema::open(&current(&h,id),true).unwrap();
+    let source:i64=db.query_row("SELECT id FROM cards LIMIT 1",[],|r|r.get(0)).unwrap();
+    // Low-byte decoding, relearning, both burial kinds and flagged inactive
+    // cards must agree with the state returned in the list and detail.
+    for (cid,kind,queue,flags,state) in [(1_i64,0,0,0,"new"),(2,1,1,0,"learning"),(3,3,3,0,"learning"),(4,2,2,0,"review"),(5,2,-1,5,"suspended"),(6,2,-2,0,"buried"),(7,0,-3,0,"buried"),(8,256,256,0,"new")] {
+        db.execute("INSERT INTO cards SELECT ?1,nid,did,ord,mod,usn,?2,?3,due,ivl,factor,reps,lapses,left,odue,odid,?4,data FROM cards WHERE id=?5",params![cid,kind,queue,flags,source]).unwrap();
+        let d=data(&h,&cookie,id,"detail",json!({"card_id":cid.to_string()})).await;
+        assert_eq!(d["card"]["state"],state);assert_eq!(d["lapses"],0);assert!(d["card_revision"].is_string());
+    }
+    db.execute("DELETE FROM cards WHERE id=?1",[source]).unwrap();
+    for (state,count) in [("new",2),("learning",2),("review",1),("suspended",1),("buried",2)] {
+        let p=page(&h,&cookie,id,json!({"state":state,"deck_id":"1","query":"STATE QUERY","field":"Example"})).await;
+        let rows=p["cards"].as_array().unwrap();assert_eq!(rows.len(),count);
+        assert!(rows.iter().all(|row|row["state"]==state));
+    }
+    assert_eq!(page(&h,&cookie,id,json!({"flagged":true})).await["cards"][0]["card_id"],"5");
+    assert!(page(&h,&cookie,id,json!({"flagged":true,"state":"new"})).await["cards"].as_array().unwrap().is_empty());
+    for state in [json!("all"),json!("flagged"),json!("relearning"),json!(1)] {
+        error(request(&h,&cookie,id,"page",json!({"state":state})).await,400,"invalid_request").await;
+    }
+    let p=page(&h,&cookie,id,json!({"state":"new","limit":1})).await;
+    error(request(&h,&cookie,id,"page",json!({"state":"review","limit":1,"cursor":p["next_cursor"]})).await,409,"browse_conflict").await;
+    error(request(&h,&cookie,id,"page",json!({"state":"new","flagged":true,"limit":1,"cursor":p["next_cursor"]})).await,409,"browse_conflict").await;
+    // A sparse state filter advances even when no text has been inspected.
+    for cid in 9..=405 {db.execute("INSERT INTO cards SELECT ?1,nid,did,ord,mod,usn,0,0,due,ivl,factor,reps,lapses,left,odue,odid,0,data FROM cards WHERE id=1",[cid]).unwrap();}
+    db.execute("UPDATE cards SET queue=-1 WHERE id=405",[]).unwrap();
+    let p=page(&h,&cookie,id,json!({"state":"suspended","limit":1})).await;
+    assert_eq!(p["cards"][0]["card_id"],"5");
+    let p=page(&h,&cookie,id,json!({"state":"suspended","limit":1,"cursor":p["next_cursor"]})).await;
+    assert_eq!(p["cards"],json!([]));assert_eq!(p["examined_through"],"205");
+    let p=page(&h,&cookie,id,json!({"state":"suspended","limit":1,"cursor":p["next_cursor"]})).await;
+    assert_eq!(p["cards"][0]["card_id"],"405");
+    assert_eq!(h.client.get(format!("{}/browse?deck_id=1&state=suspended",h.base)).send().await.unwrap().status(),200);
+    drop(db);h.stop().await;
+}
+
+#[tokio::test]
+async fn suspension_uses_selected_card_revision_and_sync_stamps_and_preserves_every_other_member() {
+    let h=Harness::new().await;let account=h.setup().await;let id=account["id"].as_str().unwrap();let cookie=h.login("root.admin",PASSWORD).await;seed(&h,id);
+    create(&h,&cookie,id,"20","Suspend fixture","preserved note").await;
+    let cards=page(&h,&cookie,id,json!({})).await["cards"].as_array().unwrap().clone();let card=&cards[0];
+    let cid=card["card_id"].as_str().unwrap().parse::<i64>().unwrap();
+    let db=schema::open(&current(&h,id),true).unwrap();
+    db.execute("UPDATE cards SET type=3,queue=3,due=1000000000,ivl=12,factor=2300,reps=9,lapses=4,left=2002,odue=42,odid=2,flags=197,data=?1 WHERE id=?2",params!["{\"future\":true}",cid]).unwrap();
+    let untouched=||->Vec<String> {
+        ["SELECT group_concat(quote(id)||':'||quote(mod)||':'||quote(usn)||':'||quote(flds)||':'||quote(tags)) FROM notes",
+         "SELECT group_concat(quote(id)||':'||quote(mod)||':'||quote(usn)||':'||quote(queue)) FROM cards WHERE id!=?1",
+         "SELECT group_concat(quote(nid)||':'||quote(did)||':'||quote(ord)||':'||quote(type)||':'||quote(due)||':'||quote(ivl)||':'||quote(factor)||':'||quote(reps)||':'||quote(lapses)||':'||quote(left)||':'||quote(odue)||':'||quote(odid)||':'||quote(flags)||':'||quote(data)) FROM cards WHERE id=?1"]
+            .iter().enumerate().map(|(i,sql)| if i==0 {db.query_row(sql,[],|r|r.get(0)).unwrap()} else {db.query_row(sql,[cid],|r|r.get(0)).unwrap()}).collect()
+    };
+    let original=untouched();
+    let before=detail(&h,&cookie,id,card).await;assert_eq!(before["lapses"],4);
+    let old_usn:i64=db.query_row("SELECT usn FROM col",[],|r|r.get(0)).unwrap();
+    let old_mod:i64=db.query_row("SELECT mod FROM cards WHERE id=?1",[cid],|r|r.get(0)).unwrap();
+    for origin in [None,Some("https://foreign.invalid")] {
+        let request=h.client.post(format!("{}/api/me/browse/suspend",h.base)).header("cookie",&cookie).header("X-Meguri-Expected-Account",id).json(&json!({"card_id":card["card_id"],"revision":before["card_revision"],"suspended":true}));
+        let request=if let Some(origin)=origin {request.header("origin",origin)}else{request};
+        error(request.send().await.unwrap(),403,"origin_rejected").await;
+    }
+    let reply=data(&h,&cookie,id,"suspend",json!({"card_id":card["card_id"],"revision":before["card_revision"],"suspended":true})).await;
+    assert_eq!(reply["state"],"suspended");assert_ne!(reply["revision"],before["card_revision"]);assert_eq!(untouched(),original);
+    let stamps:(i64,i64,i64)=db.query_row("SELECT c.queue,c.mod,c.usn FROM cards c WHERE id=?1",[cid],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+    assert_eq!(stamps.0,-1);assert!(stamps.1>old_mod);assert_eq!(stamps.2,old_usn);
+    assert_eq!(db.query_row("SELECT usn FROM col",[],|r|r.get::<_,i64>(0)).unwrap(),old_usn+1);
+    error(request(&h,&cookie,id,"suspend",json!({"card_id":card["card_id"],"revision":before["card_revision"],"suspended":false})).await,409,"browse_conflict").await;
+    // An identical desired state with the fresh revision is a validated no-op.
+    data(&h,&cookie,id,"suspend",json!({"card_id":card["card_id"],"revision":reply["revision"],"suspended":true})).await;
+    assert_eq!(db.query_row("SELECT usn FROM col",[],|r|r.get::<_,i64>(0)).unwrap(),old_usn+1);
+    let key=native(&h,"","hostKey",json!({"u":"root.admin","p":PASSWORD})).await["key"].as_str().unwrap().to_owned();
+    let (_,_,chunk)=round(&h,&key,&json!(old_usn),1,2,None).await;
+    assert_eq!(chunk["cards"][0][0].to_string(),card["card_id"].as_str().unwrap());assert_eq!(chunk["cards"][0][7],-1);
+    let fresh=detail(&h,&cookie,id,card).await;
+    data(&h,&cookie,id,"suspend",json!({"card_id":card["card_id"],"revision":fresh["card_revision"],"suspended":false})).await;
+    assert_eq!(db.query_row("SELECT queue FROM cards WHERE id=?1",[cid],|r|r.get::<_,i64>(0)).unwrap(),3);assert_eq!(untouched(),original);
+    // Schedule changes without a note change invalidate the selected-card token.
+    let stale=detail(&h,&cookie,id,card).await;db.execute("UPDATE cards SET reps=reps+1 WHERE id=?1",[cid]).unwrap();
+    error(request(&h,&cookie,id,"suspend",json!({"card_id":card["card_id"],"revision":stale["card_revision"],"suspended":true})).await,409,"browse_conflict").await;
+    // A non-text opaque card payload is also preserved by the point write.
+    db.execute("UPDATE cards SET data=?1 WHERE id=?2",params![b"opaque bytes".as_slice(),cid]).unwrap();
+    for (kind,due,queue) in [(0,1,0),(2,20,2),(1,1000000000,3),(3,1000000001,1)] {
+        db.execute("UPDATE cards SET type=?1,queue=-1,due=?2 WHERE id=?3",params![kind,due,cid]).unwrap();
+        let fresh=detail(&h,&cookie,id,card).await;
+        data(&h,&cookie,id,"suspend",json!({"card_id":card["card_id"],"revision":fresh["card_revision"],"suspended":false})).await;
+        assert_eq!(db.query_row("SELECT queue FROM cards WHERE id=?1",[cid],|r|r.get::<_,i64>(0)).unwrap(),queue);
+        assert_eq!(db.query_row("SELECT data FROM cards WHERE id=?1",[cid],|r|r.get::<_,Vec<u8>>(0)).unwrap(),b"opaque bytes");
+    }
+    drop(db);h.stop().await;
+}
+
+#[tokio::test]
+async fn suspension_rechecks_browser_authority_before_commit() {
+    let h=Harness::new().await;let account=h.setup().await;let id=account["id"].as_str().unwrap();let cookie=h.login("root.admin",PASSWORD).await;seed(&h,id);
+    create(&h,&cookie,id,"10","Authority fixture","before").await;
+    let card=page(&h,&cookie,id,json!({})).await["cards"][0].clone();let d=detail(&h,&cookie,id,&card).await;
+    let pause=h.service.hooks.arm("browse_before_completion");
+    let action=request(&h,&cookie,id,"suspend",json!({"card_id":card["card_id"],"revision":d["card_revision"],"suspended":true}));
+    let expire=async {pause.arrived().await;let c=rusqlite::Connection::open(h.database()).unwrap();c.execute("UPDATE credentials SET expires_at=0 WHERE account_id=?1 AND kind='session'",[id]).unwrap();pause.resume();};
+    let (response,())=tokio::join!(action,expire);error(response,401,"authentication_failed").await;
+    let cookie=h.login("root.admin",PASSWORD).await;assert_eq!(detail(&h,&cookie,id,&card).await["card"]["state"],"new");h.stop().await;
 }

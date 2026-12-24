@@ -896,7 +896,7 @@ PUBLIC_ARTIFACTS = {
     "docs/plans/2026-12-20-1950-feat-mcp-deck-audits-plan.md":
         "ca76eb85233e647a60cadc75a0a2bfee010a14718822f5a456bf76d36f0a7903",
     "server/src/collection/mcp/history.rs":
-        "316bdda5cadd37ee27d801f27ad7737eb8720757c9b4fd467b3b93afcaa226ca",
+        "0c40206ee921d92e34598bb37cd574c08c81709e9d74b02eaad838617b67a2d9",
     "server/src/collection/mcp/inspect/notes.rs":
         "5b32e672ff7d726bce5bebe298b992fdc50085e9d74267f404c407f7dd5366de",
     "docs/process/review-log/2026-12/19/batch-mcp.md":
@@ -1224,13 +1224,13 @@ PUBLIC_ARTIFACTS = {
         "a15a4b80138f4fc769b16afb9298e0d67aa88e520a2712c0e15d5059edbbd4ec",
     "core/crates/meguri-testkit/fixtures/recipes/review-editor.yaml": "47fca0bec62e69b0a5d8cf51dab5a6c740c8f17923383f130453125ac480195b",
     "server/web/tests/browser/browse.spec.ts":
-        "5b91ea83795f61e2ec88871e699c908d623d91cb808e325d29cdb566e7ec1da2",
+        "fa8267ec451e991bd5be2dcd0bd366318b1e7a45a439166a5af634f5fb65b3b9",
     "server/web/tests/browser/browse-real.spec.ts":
         "3ff13664df064adc095a2558404f0a7113a0a98725481dfe31033ccc68cc44ad",
     "server/web/src/browse.tsx":
         "5fc7f9d4240624daf80a72aac8ccfd7160140696cb7c391bd5dcb2c02531aa8a",
     "server/tests/browse.rs":
-        "d83caabe7cb86e4b6ac9befa5e4e5d4c469af11fa0dd4ea0142f2fd6e0cc198a",
+        "e32b078f058ac1f30cf617ce9ace6e6b7133ec4e725a217ee66c5fdbec6ad70b",
     'app/Packages/MeguriCore/Tests/CoreBridgeTests/MutationServiceTests.swift':
         '942a5279b631f540be37d0031fd3e2032911b21a56a822b9551f6d0e11a295b4',
     'app/Packages/MeguriKit/Sources/Features/Editor/FieldPicturePaste.swift':
@@ -1718,6 +1718,16 @@ PUBLIC_ARTIFACTS = {
         "b68aa59ff56af2052f71dced45896a057839f95a8980d8d300b522598ba3a54c",
     "server/src/collection/mcp/study/queue/effects.rs":
         "17cb7ca26f984a0b66edb3c0397f99b477e0c4259ee8b59320eeba473e7ee476",
+    "server/cloudflare/API.md":
+        "98dba5ddc7bb89e02f8670f5088a1ee09b53876e99a7323830d5cddcaea09f72",
+    "server/cloudflare/tests/service.test.mjs":
+        "1771b42208642b1b22b26b9901bcb76a847b3e2484c232f83ce93ca5efe4fc50",
+    "server/cloudflare/worker/service.mjs":
+        "e31ae22a147c820766782696906d03d0ce543da4ca4f4979ec9a1635c7ba84ee",
+    "server/src/httpapi/mod.rs":
+        "89badb827e8cd95d8e5a807c92c374176d4ae141aa9e5473981380d551eba2ec",
+    "server/web/src/browse-state.css":
+        "4ba9fd86add558ebd0f9f9b3d834e86d048d56f1792edfaeefdbe35fff371b31",
     "docs/plans/2026-11-25-1512-feat-online-browse-plan.md":
         "8638a95c2abc4ff06acd5622d7ffdc25f9a5df501e0f801d4f2caa31ca669671",
     "docs/plans/2026-11-26-0903-feat-browse-two-layouts-plan.md":

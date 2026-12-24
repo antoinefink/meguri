@@ -2,18 +2,26 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { asError, browseApi, errorMessage } from "./api";
-import type { BrowseCard, BrowseCatalog, BrowseDetail, BrowseScope, BrowseWrite } from "./api";
+import type { BrowseCard, BrowseCatalog, BrowseDetail, BrowseScope, BrowseState, BrowseWrite } from "./api";
 import { Button, Field, FieldLabel, Input, Outcome } from "./ui";
 import type { OutcomeValue } from "./ui";
+import "./browse-state.css";
 
 type OpenFocus = "field" | "heading" | "keep";
-const initialScope: BrowseScope = { query: "", field: null, deck_id: null };
+const stateLabels: Record<BrowseState, string> = { new: "New", learning: "Learning", review: "Review", suspended: "Suspended", buried: "Buried" };
+function initialScope(): BrowseScope {
+  const params = new URLSearchParams(location.search), state = params.get("state");
+  return { query: params.get("query")?.slice(0, 1024) ?? "", field: params.get("field") || null, deck_id: params.get("deck_id") || null,
+    ...(state && Object.hasOwn(stateLabels, state) ? { state: state as BrowseState } : {}),
+    ...(params.get("flagged") === "true" ? { flagged: true } : {}) };
+}
 export function Browse({ accountId, sessionLoss, refreshIdentity, guardNavigation }: {
   accountId: string; sessionLoss: () => void; refreshIdentity: () => void;
   guardNavigation: (guard: (() => boolean) | null) => void;
 }) {
-  const [catalog, setCatalog] = useState<BrowseCatalog | null>(null), [scope, setScope] = useState(initialScope);
-  const [query, setQuery] = useState(""), [field, setField] = useState(""), [deck, setDeck] = useState("");
+  const [catalog, setCatalog] = useState<BrowseCatalog | null>(null), [scope, setScope] = useState<BrowseScope>(initialScope);
+  const [query, setQuery] = useState(scope.query), [field, setField] = useState(scope.field ?? ""), [deck, setDeck] = useState(scope.deck_id ?? "");
+  const [stateFilter, setStateFilter] = useState<BrowseState | "flagged" | "">(scope.flagged ? "flagged" : scope.state ?? "");
   const [cards, setCards] = useState<BrowseCard[]>([]), [cursor, setCursor] = useState<string | null>(null);
   const [detail, setDetail] = useState<BrowseDetail | null>(null), [adding, setAdding] = useState(false);
   const [fields, setFields] = useState<Record<string, string>>({}), [tags, setTags] = useState("");
@@ -245,6 +253,32 @@ export function Browse({ accountId, sessionLoss, refreshIdentity, guardNavigatio
     } catch (caught) { fail(caught, text => deleteDialog.current?.open ? setDeleteError(text) : setOutcome({ error: true, text })); }
     finally { writing.current = false; if (alive.current) setBusy(false); }
   }
+  async function suspendCard() {
+    if (!detail || !detailFresh || opening || conflict || writing.current || locked.current) return;
+    writing.current = true; setBusy(true); setOutcome(null); setConfirmDelete(false);
+    listRequest.current?.abort(); detailRequest.current?.abort(); setLoading(false);
+    const original = detail, suspended = detail.card.state !== "suspended", restoreThrough = examinedThrough.current;
+    let committedMessage: string | null = null;
+    try {
+      const committed = await browseApi("suspend", { card_id: original.card.card_id, revision: original.card_revision, suspended }, accountId);
+      if (!alive.current || locked.current) return;
+      if (committed.card_id !== original.card.card_id || (committed.state === "suspended") !== suspended) throw new Error("Unexpected card response");
+      committedMessage = suspended ? "Card suspended." : "Card unsuspended.";
+      setDetail({ ...original, card: { ...original.card, state: committed.state }, card_revision: committed.revision });
+      setDetailFresh(false); setOutcome({ text: committedMessage });
+      void readPage(currentScope.current, null, true, restoreThrough, committedMessage);
+      const refreshed = await browseApi("detail", { card_id: original.card.card_id }, accountId);
+      if (!alive.current || locked.current) return;
+      if (!("note" in refreshed)) throw new Error(refreshed.card.unavailable);
+      // Card actions never replace an unsaved note draft. A changed server note
+      // requires an explicit reload before the retained draft can be saved.
+      if (refreshed.note.revision !== original.note.revision) setConflict(true);
+      else { setDetail(refreshed); setDetailFresh(true); }
+    } catch (caught) {
+      if (committedMessage) refreshFailed(caught, committedMessage);
+      else fail(caught);
+    } finally { writing.current = false; if (alive.current) setBusy(false); }
+  }
   const disabled = busy || blocked;
   const editorDisabled = disabled || opening;
   const cardOpen = !!detail || adding;
@@ -280,7 +314,8 @@ export function Browse({ accountId, sessionLoss, refreshIdentity, guardNavigatio
   }
   // Holding a step key must not restart the request for the card already opening.
   function step(card: BrowseCard, focus: OpenFocus) { if (!(opening && listFocus.current === card.card_id)) void open(card, focus); }
-  const scopeWith = (change: Partial<BrowseScope>) => ({ query, field: field || null, deck_id: deck || null, ...change });
+  const stateScope = (value: typeof stateFilter): Pick<BrowseScope, "state" | "flagged"> => value === "flagged" ? { flagged: true } : value ? { state: value } : {};
+  const scopeWith = (change: Partial<BrowseScope>) => ({ query, field: field || null, deck_id: deck || null, ...stateScope(stateFilter), ...change });
   const saveButton = <Button type="submit" form="browse-note-form" disabled={editorDisabled || conflict || (adding ? !newDeck || !newType : !dirty)}>{busy ? "Saving…" : adding ? "Create note" : "Save changes"}</Button>;
   const loadServerCopy = detail && <Button variant="outline" disabled={disabled} onClick={() => void open(detail.card)}>Load server copy</Button>;
   return <div className={`browse-page ${cardOpen ? "browse-show-detail" : ""}`} onKeyDown={onKeyDown}>
@@ -298,16 +333,21 @@ export function Browse({ accountId, sessionLoss, refreshIdentity, guardNavigatio
           <option value="">All fields</option>{[...new Set(catalog?.note_types.flatMap(nt => nt.field_names) ?? [])].map(name => <option key={name}>{name}</option>)}</select></div>
         <div className="browse-filter"><label htmlFor="browse-deck">Deck</label><select id="browse-deck" value={deck} onChange={event => { setDeck(event.target.value); if (!busy) changeScope(scopeWith({ deck_id: event.target.value || null })); }} disabled={disabled || !catalog}>
           <option value="">All decks</option>{catalog?.decks.map(d => <option disabled={!!d.unavailable} value={d.deck_id} key={d.deck_id}>{d.name}</option>)}</select></div>
+        <div className="browse-filter"><label htmlFor="browse-state">State</label><select id="browse-state" value={stateFilter} disabled={disabled} onChange={event => {
+          const value = event.target.value as typeof stateFilter; setStateFilter(value);
+          changeScope({ query, field: field || null, deck_id: deck || null, ...stateScope(value) });
+        }}><option value="">Any state</option>{Object.entries(stateLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}<option value="flagged">Flagged</option></select></div>
       </form>
       <p role="status" className="browse-status">{loading ? `Loading cards… (${pagesChecked} pages checked)` : opening ? "Opening card…" : `${cards.length} cards shown${cursor ? ", more available" : ""}.`}</p>
       <div className="browse-split">
         <div className={`browse-list-pane ${searching ? "browse-searching" : ""}`}>
-          <div className="browse-columns" aria-hidden="true"><span>Note</span><span>Card</span><span>Deck</span>{searching && <span>Match</span>}</div>
+          <div className="browse-columns" aria-hidden="true"><span>Note</span><span>Card</span><span>Deck</span><span>State</span>{searching && <span>Match</span>}</div>
           <div className="browse-results" ref={list} onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) restoreRowFocus.current = false; }} onScroll={event => { if (!cardOpen && event.currentTarget.offsetParent !== null) scroll.current = event.currentTarget.scrollTop; }}>
             <ul aria-label="Cards">{cards.map(card => <li key={card.card_id}><button type="button" data-card={card.card_id} className="browse-result" aria-current={detail?.card.card_id === card.card_id ? "true" : undefined} disabled={disabled} onClick={() => { if (card.unavailable) setOutcome({ error: true, text: card.unavailable }); else void open(card); }}>
               <span className="browse-cell-title">{card.title || "Untitled note"}</span>
               <span className="browse-cell-template"><span className="sr-only">, </span>{card.template}</span>
               <span className="browse-cell-deck"><span className="sr-only">, </span>{card.deck}</span>
+              <span className="browse-cell-state"><span className="sr-only">, </span>{stateLabels[card.state]}</span>
               {card.unavailable ? <span className="browse-cell-match browse-cell-unavailable"><span className="sr-only">, </span>Card {card.card_id} · Note {card.note_id}. {card.unavailable}</span>
                 : searching && card.field && <span className="browse-cell-match"><span className="sr-only">, </span><span className="browse-match-field">{card.field}<span className="sr-only">:</span></span> {card.excerpt.map((part, i) => part.matched ? <mark key={i}>{part.text}</mark> : <span key={i}>{part.text}</span>)}</span>}
             </button></li>)}</ul>
@@ -334,7 +374,7 @@ export function Browse({ accountId, sessionLoss, refreshIdentity, guardNavigatio
           </div>
           {conflict && <div ref={banner} tabIndex={-1} role="alert" className="outcome error browse-banner">
             {adding ? <><p>The collection changed. Your draft is still here. Copy any values you need, then reload Browse to get the current collection choices.</p><Button variant="outline" onClick={() => { if (mayLeave()) location.reload(); }}>Reload Browse</Button></>
-              : <><p>This note changed after you opened it. Your draft is still here, but it can’t be saved over the newer copy. Copy anything you want to keep, then load the server copy.</p>{loadServerCopy}</>}
+              : <><p>This card or note changed after you opened it. Your draft is still here, but it can’t be saved over the newer copy. Copy anything you want to keep, then load the server copy.</p>{loadServerCopy}</>}
           </div>}
           <div className="browse-card-body">
             <form id="browse-note-form" className="stack browse-note-form" onSubmit={event => void save(event)}>
@@ -343,7 +383,9 @@ export function Browse({ accountId, sessionLoss, refreshIdentity, guardNavigatio
               {names.map((name, i) => <Field key={name}><FieldLabel htmlFor={`note-field-${i}`}>{name}</FieldLabel><textarea id={`note-field-${i}`} data-field={name} className={codeLike(detail?.note.fields[name]) ? "browse-code" : undefined} value={fields[name] ?? ""} disabled={editorDisabled} rows={2} onChange={event => { setConfirmDelete(false); setFields(current => ({ ...current, [name]: event.target.value })); }} /></Field>)}
               <Field><FieldLabel htmlFor="note-tags">Tags</FieldLabel><Input id="note-tags" value={tags} disabled={editorDisabled} onChange={event => { setConfirmDelete(false); setTags(event.target.value); }} /><p className="muted">Separate tags with spaces. Field markup is preserved as written.</p></Field>
             </form>
-            {detail && <aside className="browse-info-pane" aria-labelledby="browse-info-title"><h3 id="browse-info-title">Card info</h3><dl className="browse-info"><dt>Card ID</dt><dd>{detail.card.card_id}</dd><dt>Note ID</dt><dd>{detail.note.note_id}</dd><dt>Template</dt><dd>{detail.card.template}</dd><dt>Deck</dt><dd>{detail.card.deck}</dd></dl></aside>}
+            {detail && <aside className="browse-info-pane" aria-labelledby="browse-info-title"><h3 id="browse-info-title">Card info</h3><dl className="browse-info"><dt>Card ID</dt><dd>{detail.card.card_id}</dd><dt>Note ID</dt><dd>{detail.note.note_id}</dd><dt>Template</dt><dd>{detail.card.template}</dd><dt>Deck</dt><dd>{detail.card.deck}</dd><dt>State</dt><dd>{stateLabels[detail.card.state]}</dd><dt>Lapses</dt><dd>{detail.lapses}</dd></dl>
+              <Button variant="outline" disabled={editorDisabled || conflict || !detailFresh} onClick={() => void suspendCard()}>{detail.card.state === "suspended" ? "Unsuspend card" : "Suspend card"}</Button>
+            </aside>}
           </div>
           <div className="browse-bottom-bar">{!conflict && loadServerCopy}{saveButton}</div>
           {detail && <dialog ref={deleteDialog} className="browse-dialog" aria-labelledby="browse-delete-title" onCancel={event => { if (busy) event.preventDefault(); }} onClose={() => { setConfirmDelete(false); if (conflict) banner.current?.focus(); else deleteTrigger.current?.focus(); }}>

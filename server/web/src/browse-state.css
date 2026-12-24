@@ -1,0 +1,19 @@
+/* SPDX-License-Identifier: MIT */
+/* W12: keep the deck and state visible beside every result, including the rail. */
+.browse-page .browse-columns, .browse-page .browse-result {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 1.4fr) minmax(0, 2.4fr) minmax(5.5rem, 1fr);
+}
+.browse-page .browse-searching .browse-columns, .browse-page .browse-searching .browse-result {
+  grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, 1.8fr) minmax(5.5rem, 1fr) minmax(0, 4fr);
+}
+.browse-page .browse-cell-state { color: var(--muted); font-size: .85rem; }
+@media (min-width: 64.001rem) {
+  .browse-page.browse-show-detail .browse-result { grid-template-columns: minmax(0, 1fr) auto; }
+  .browse-page.browse-show-detail .browse-cell-deck { display: block; grid-column: 1 / -1; font-size: .8rem; color: var(--muted); }
+  .browse-page.browse-show-detail .browse-cell-state { grid-column: 1 / -1; font-size: .8rem; }
+}
+@media (max-width: 48rem) {
+  .browse-page .browse-filter { flex: 1 1 9rem; }
+  .browse-page .browse-result, .browse-page .browse-searching .browse-result { grid-template-columns: minmax(0, 1fr) auto; }
+  .browse-page .browse-cell-state { grid-column: 1 / -1; }
+}

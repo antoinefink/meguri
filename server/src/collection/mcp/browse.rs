@@ -11,8 +11,29 @@ use sha2::{Digest, Sha256};
 pub(crate) struct PageInput {
     #[serde(default)] pub query: String,
     pub field: Option<String>, pub deck_id: Option<String>,
+    pub state: Option<CardState>,
+    #[serde(default)] pub flagged: bool,
     pub cursor: Option<String>, pub limit: Option<usize>,
 }
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all="snake_case")]
+pub(crate) enum CardState { New, Learning, Review, Suspended, Buried }
+impl CardState {
+    fn stored(kind: i64, queue: i64) -> Result<Self> {
+        use meguri_model::card::{CardQueue, CardType};
+        let kind=CardType::from_stored(kind).ok_or_else(unsupported)?;
+        Ok(match CardQueue::from_stored(queue).ok_or_else(unsupported)? {
+            CardQueue::Suspended => Self::Suspended,
+            CardQueue::BuriedByScheduler | CardQueue::BuriedByUser => Self::Buried,
+            _ => match kind { CardType::New=>Self::New, CardType::Review=>Self::Review, _=>Self::Learning },
+        })
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Suspension { pub card_id: String, pub revision: String, pub suspended: bool }
+#[derive(Serialize)]
+pub(crate) struct Suspended { pub card_id: String, pub revision: String, pub state: CardState }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DetailInput { pub card_id: String }
@@ -31,7 +52,7 @@ pub(crate) struct Fragment { pub text: String, pub matched: bool }
 pub(crate) struct Row {
     pub card_id: String, pub note_id: String, pub title: String,
     pub field: Option<String>, pub excerpt: Vec<Fragment>,
-    pub deck: String, pub template: String,
+    pub deck: String, pub template: String, pub state: CardState,
     #[serde(skip_serializing_if="Option::is_none")]
     pub unavailable: Option<String>,
 }
@@ -44,6 +65,7 @@ pub(crate) struct CardPage {
 pub(crate) struct Detail {
     pub card: Row, pub note: NoteResult, pub field_names: Vec<String>,
     pub sibling_ids: Vec<String>, pub confirmation: String,
+    pub card_revision: String, pub lapses: u32,
 }
 
 fn hidden_attribute(tag: &str, name: &str) -> bool {
@@ -217,10 +239,11 @@ fn excerpt(text: &str, query: Option<&Regex>) -> Vec<Fragment> {
     if at<slice.len() {out.push(Fragment {text:slice[at..].into(), matched:false});}
     if end<boundaries.len()-1 {out.push(Fragment {text:"…".into(),matched:false});} out
 }
-struct Card { id:i64, nid:i64, did:i64, ord:i64 }
+struct Card { id:i64, nid:i64, did:i64, ord:i64, state:CardState }
 fn card(c:&Connection, id:i64) -> Result<Card> {
-    c.query_row("SELECT id,nid,did,ord FROM cards WHERE id=?1",[id],|r|Ok(Card {id:r.get(0)?,nid:r.get(1)?,did:r.get(2)?,ord:r.get(3)?}))
-        .optional().map_err(sql_error)?.ok_or_else(||Error::new("not_found"))
+    let stored=c.query_row("SELECT id,nid,did,ord,type,queue FROM cards WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?)))
+        .optional().map_err(sql_error)?.ok_or_else(||Error::new("not_found"))?;
+    Ok(Card {id:stored.0,nid:stored.1,did:stored.2,ord:stored.3,state:CardState::stored(stored.4,stored.5)?})
 }
 pub(super) fn siblings(c:&Connection, id:i64) -> Result<Vec<String>> {
     // Qualify the index before using it, as in the shared note transactions.
@@ -233,7 +256,7 @@ pub(super) fn siblings(c:&Connection, id:i64) -> Result<Vec<String>> {
 fn unavailable_row(card: &Card, message: &str) -> Row {
     Row { card_id:card.id.to_string(), note_id:card.nid.to_string(), title:"Content unavailable".into(),
         field:None, excerpt:vec![], deck:format!("Deck {}",card.did), template:format!("Template {}",card.ord),
-        unavailable:Some(format!("Card {} · Note {}. {message}",card.id,card.nid)) }
+        state:card.state, unavailable:Some(format!("Card {} · Note {}. {message}",card.id,card.nid)) }
 }
 fn row(c:&Connection, card:&Card, nt:&projection::NoteType, values:&[String], query:Option<&Regex>, field:Option<&str>) -> Result<Row> {
     if values.len()!=nt.fields.len() {return Err(projection::unavailable());}
@@ -244,7 +267,7 @@ fn row(c:&Connection, card:&Card, nt:&projection::NoteType, values:&[String], qu
     Ok(Row {card_id:card.id.to_string(), note_id:card.nid.to_string(),
         title:short(values.get(nt.sort).ok_or_else(projection::unavailable)?,120),
         field:selected.map(|(f,_)|f.clone()), excerpt:selected.map_or_else(Vec::new,|(_,v)|excerpt(v,query)),
-        deck:deck.name,template:projection::short(&template.1),unavailable:None})
+        deck:deck.name,template:projection::short(&template.1),state:card.state,unavailable:None})
 }
 enum CandidateProjection {
     BudgetReached,
@@ -356,7 +379,7 @@ impl Backend {
         let query=if input.query.is_empty() {None} else {Some(RegexBuilder::new(&regex::escape(&input.query)).case_insensitive(true).build().map_err(|_|invalid())?)};
         self.transaction(path,a,false,|c| {
             let stamp:(i64,i64)=c.query_row("SELECT mod,usn FROM col WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?))).map_err(sql_error)?;
-            let shape=tokens::shape(&(stamp,&input.query,&input.field,&input.deck_id,limit))?;
+            let shape=tokens::shape(&(stamp,&input.query,&input.field,&input.deck_id,&input.state,input.flagged,limit))?;
             // A changed collection is a stale page, never an exhausted result.
             let page=self.page(input.cursor.as_deref(),a.context(),"browse-cards",&shape).map_err(|e|if e.code=="invalid_input" && input.cursor.is_some(){conflict()}else{e})?;
             let mut after=page.map_or(0,|p|p.after);
@@ -366,12 +389,13 @@ impl Backend {
                 // Integer primary-key traversal bounds sparse filters too; no
                 // OFFSET, result-wide join/sort, or query-language expansion.
                 let candidate = c.query_row(
-                    "SELECT id,nid,did,ord,odid FROM cards WHERE id>?1 ORDER BY id LIMIT 1", [after],
-                    |r| Ok((Card { id:r.get(0)?, nid:r.get(1)?, did:r.get(2)?, ord:r.get(3)? }, r.get::<_,i64>(4)?)),
+                    "SELECT id,nid,did,ord,odid,type,queue,flags FROM cards WHERE id>?1 ORDER BY id LIMIT 1", [after],
+                    |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?,r.get::<_,i64>(6)?,r.get::<_,i64>(7)?)),
                 ).optional().map_err(sql_error)?;
-                let Some((card,odid))=candidate else {return Ok(result);};
-                let id=card.id;
-                if deck.is_none_or(|d|d==if odid!=0 {odid}else{card.did}) {
+                let Some((id,nid,did,ord,odid,kind,queue,flags))=candidate else {return Ok(result);};
+                let card=Card {id,nid,did,ord,state:CardState::stored(kind,queue)?};
+                if deck.is_none_or(|d|d==if odid!=0 {odid}else{card.did})
+                    && input.state.is_none_or(|state|state==card.state) && (!input.flagged || flags&7!=0) {
                     let projected = match project_candidate(c,&card,&input,query.as_ref(),&mut work) {
                         Err(e) if projection::is_content_error(&e) => CandidateProjection::Matched(unavailable_row(&card,"Its content could not be inspected and was not searched. Open it in a synced app.")),
                         other => other?,
@@ -414,7 +438,9 @@ impl Backend {
                 let sibling_ids=siblings(c,card.nid)?;
                 let confirmation=self.delete_confirmation(a.context(),&note.revision,&sibling_ids)?;
                 let values:Vec<_>=stored.fields.split('\u{1f}').map(visible_text).collect();
-                let result=Detail {card:row(c,&card,&labels,&values,None,None)?,note,field_names:nt.fields.iter().map(|f|f.name.clone()).collect(),sibling_ids,confirmation};
+                let card_revision=self.browse_card_revision(c,a.context(),id)?;
+                let lapses=c.query_row("SELECT lapses FROM cards WHERE id=?1",[id],|r|r.get(0)).map_err(sql_error)?;
+                let result=Detail {card_revision,lapses,card:row(c,&card,&labels,&values,None,None)?,note,field_names:nt.fields.iter().map(|f|f.name.clone()).collect(),sibling_ids,confirmation};
                 Self::result_json(&result)?; Ok(result)
             })();
             match detail {
@@ -422,6 +448,47 @@ impl Backend {
                 Err(e) if projection::is_content_error(&e) => Ok(DetailResult::Unavailable {card:unavailable_row(&card,"This content is unavailable for browser editing. Open it in a synced app.")}),
                 Err(e) => Err(e),
             }
+        })
+    }
+    // A card revision binds every stored member, including opaque data. Bound
+    // the single row before hashing; never log or return scheduling payloads.
+    fn browse_card_revision(&self,c:&Connection,context:&Context,id:i64) -> Result<String> {
+        let bytes:i64=c.query_row("SELECT coalesce(octet_length(id),0)+coalesce(octet_length(nid),0)+coalesce(octet_length(did),0)+coalesce(octet_length(ord),0)+coalesce(octet_length(mod),0)+coalesce(octet_length(usn),0)+coalesce(octet_length(type),0)+coalesce(octet_length(queue),0)+coalesce(octet_length(due),0)+coalesce(octet_length(ivl),0)+coalesce(octet_length(factor),0)+coalesce(octet_length(reps),0)+coalesce(octet_length(lapses),0)+coalesce(octet_length(left),0)+coalesce(octet_length(odue),0)+coalesce(octet_length(odid),0)+coalesce(octet_length(flags),0)+coalesce(octet_length(data),0) FROM cards WHERE id=?1",[id],|r|r.get(0)).optional().map_err(sql_error)?.ok_or_else(conflict)?;
+        if bytes>MAX_RECORD_BYTES as i64 {return Err(too_large());}
+        let mut q=c.prepare("SELECT id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data FROM cards WHERE id=?1").map_err(sql_error)?;
+        let mut rows=q.query([id]).map_err(sql_error)?;
+        let row=rows.next().map_err(sql_error)?.ok_or_else(conflict)?;
+        let mut hash=Sha256::new(); hash.update(b"browse-card-v1");
+        for column in 0..18 {tokens::hash_value(&mut hash,row.get_ref(column).map_err(sql_error)?);}
+        self.revision(context,&hash.finalize().into())
+    }
+    pub(crate) fn browse_suspend<A:Authority>(&self,path:&Path,a:&A,input:Suspension,runtime:&impl WriteRuntime) -> Result<Suspended> {
+        let id=input::id(&input.card_id)?;
+        if input.revision.is_empty() || input.revision.len()>128 {return Err(invalid());}
+        self.transaction(path,a,true,|c| {
+            let current=self.browse_card_revision(c,a.context(),id)?;
+            if !crypto::same_digest(current.as_bytes(),input.revision.as_bytes()) {return Err(conflict());}
+            let (kind,queue,due,modified,_usn):(i64,i64,i64,i64,i64)=c.query_row("SELECT type,queue,
+                CASE WHEN typeof(due)='integer' THEN due ELSE 0 END,
+                CASE WHEN typeof(mod) IN ('integer','real') THEN CAST(mod AS INTEGER) END,usn FROM cards WHERE id=?1",
+                [id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).map_err(sql_error)?;
+            let state=CardState::stored(kind,queue)?;
+            let next=if input.suspended { -1 } else if state==CardState::Suspended {
+                let kind=meguri_model::card::CardType::from_stored(kind).ok_or_else(unsupported)?;
+                let due=meguri_model::card::Card::i32_or_zero(due);
+                #[cfg(meguri_native_server)]
+                let restored=meguri_sched::model::card_sched::queue_for_type(kind,due).stored();
+                #[cfg(not(meguri_native_server))]
+                let restored=super::history::restored_queue(kind.stored(),i64::from(due));
+                restored
+            } else { meguri_model::card::CardQueue::from_stored(queue).ok_or_else(unsupported)?.stored() };
+            if next!=meguri_model::card::CardQueue::from_stored(queue).ok_or_else(unsupported)?.stored() {
+                let stamps=write::Stamps::read(c,runtime.now_millis()?)?;
+                let modified=stamps.seconds.max(modified.checked_add(1).ok_or_else(unsupported)?);
+                c.execute("UPDATE cards SET queue=?1,mod=?2,usn=?3 WHERE id=?4",params![next,modified,stamps.usn,id]).map_err(sql_error)?;
+                stamps.save(c)?;
+            }
+            Ok(Suspended {card_id:id.to_string(),revision:self.browse_card_revision(c,a.context(),id)?,state:CardState::stored(kind,next)?})
         })
     }
     fn delete_confirmation(&self,context:&Context,revision:&str,siblings:&[String]) -> Result<String> {

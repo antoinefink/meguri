@@ -463,7 +463,7 @@ impl Timing {
         // Existing MCP manual bury does not establish D8's marker. Its mtime
         // protects current-day/future burials; unknown mtimes stay conservative.
         if queue==-3 && !modified.is_some_and(|m|m<self.start) {return queue;}
-        match kind {0=>0,2=>2,_ if due>1_000_000_000=>1,_=>3}
+        restored_queue(kind,due)
     }
     #[cfg(meguri_native_server)]
     pub(super) fn effective_queue_sql(&self) -> String {
@@ -1342,4 +1342,9 @@ mod tests {
         assert_eq!(run(&c,"get_sync_status",json!({}))["collection_modified_at_ms"],"13000");
         c.execute("UPDATE col SET usn=-1",[]).unwrap();error(&c,"get_sync_status",json!({}),"unsupported_collection");
     }
+}
+
+// Shared portable restoration used by browser unsuspension on Workers.
+pub(super) fn restored_queue(kind: i64, due: i64) -> i64 {
+    match kind {0=>0,2=>2,_ if due>1_000_000_000=>1,_=>3}
 }

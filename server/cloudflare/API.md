@@ -117,6 +117,17 @@ back the operation. Full replacement, reset and restore advance data epoch.
 Incremental writes advance revision. Publication rechecks credentials, current
 file and revision. Restore revokes OAuth grants while preserving browser sign-in.
 
+W12 state filtering is shared with the Docker server: `page` accepts optional
+`state` (`new`, `learning`, `review`, `suspended`, `buried`) and `flagged: true`.
+Omit `state` for Any state; Flagged uses `flagged` rather than a sixth state.
+Filters combine with deck, field and literal text before paging. Every card row
+includes `state`; available `detail` replies also include `lapses` and the opaque
+`card_revision`. POST `suspend` with `{card_id, revision: card_revision,
+suspended: boolean}` changes only the selected card after checking its revision
+and original browser authority. It returns `{account_id, card_id, revision,
+state}` and uses ordinary sync stamps. Unsuspension restores the native queue;
+it does not unbury a card. Study remains disabled on Workers.
+
 Recovery points preserve whole collection files and referenced media within the
 same Durable Object. They are not independent disaster recovery. Logical usage
 excludes some metadata, staging, retained copies and physical storage overhead.

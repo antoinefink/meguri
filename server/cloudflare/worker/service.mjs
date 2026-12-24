@@ -80,7 +80,7 @@ export async function edgeFetch(request, env) {
   if ([...request.headers.keys()].some(k => k.startsWith('meguri-') || k.startsWith('x-meguri-internal-'))) return failure(400,'invalid_request',json);
   if (!ingress(request)) return failure(400,'invalid_request',json);
   if (NAVIGATION.has(url.pathname) || asset(url.pathname)) {
-    if (url.search) return failure(400,'invalid_request');
+    if (url.search && url.pathname !== '/browse') return failure(400,'invalid_request');
     if (!['GET','HEAD'].includes(request.method)) return failure(404,'route_not_found');
     if (!env.ASSETS) return failure(503,'storage_unavailable');
     const target = new URL(NAVIGATION.has(url.pathname) ? '/index.html' : url.pathname,url.origin);

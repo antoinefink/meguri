@@ -52,7 +52,7 @@ test('the unmodified SPA API client and built assets use the Worker contract',as
   const assets=resolve(process.env.MEGURI_CLOUDFLARE_WEB_ASSETS);
   const {s}=await isolated(t,{assets});
   const html=await readFile(join(assets,'index.html'),'utf8');
-  for(const path of ['/','/setup','/login','/collection','/browse','/accounts','/oauth/consent']) {
+  for(const path of ['/','/setup','/login','/collection','/browse','/browse?deck_id=1&state=suspended','/browse?deck_id=1&state=buried','/accounts','/oauth/consent']) {
     const response=await s.fetch(path);assert.equal(response.status,200);assert.equal(await response.text(),html);
     assert.match(response.headers.get('content-security-policy'),/frame-ancestors 'none'/);
   }
