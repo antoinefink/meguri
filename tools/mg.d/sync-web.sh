@@ -127,6 +127,11 @@ mg_sync_web_actualserver_build() {
       -v "$MG_ROOT/server/rust-toolchain.toml:/server/rust-toolchain.toml:ro" \
       -v "$MG_ROOT/server/web:/server/web:ro" \
       -v "$MG_ROOT/core/crates/meguri-model:/core/crates/meguri-model:ro" \
+      -v "$MG_ROOT/core/crates/meguri-sched:/core/crates/meguri-sched:ro" \
+      -v "$MG_ROOT/core/crates/meguri-storage:/core/crates/meguri-storage:ro" \
+      -v "$MG_ROOT/core/crates/meguri-search:/core/crates/meguri-search:ro" \
+      -v "$MG_ROOT/core/crates/meguri-template:/core/crates/meguri-template:ro" \
+      -v "$MG_ROOT/core/crates/meguri-text:/core/crates/meguri-text:ro" \
       -v "$MG_ROOT/core/Cargo.toml:/core/Cargo.toml:ro" \
       -v "$MG_ROOT/core/rust-toolchain.toml:/core/rust-toolchain.toml:ro" \
       -v "$prepared:/prepared:ro" -v "$MG_RUN_DIR:/out" sync-web-actualserver actualserver; then

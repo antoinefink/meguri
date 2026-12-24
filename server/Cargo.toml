@@ -29,6 +29,12 @@ axum = { version = "=0.8.8", default-features = false, features = ["http1", "tok
 http-body = { version = "=1.1.0", default-features = false }
 rusqlite = { version = "=0.41.1", default-features = false, features = ["bundled", "backup", "blob", "collation", "functions", "hooks"] }
 meguri-model = { path = "../core/crates/meguri-model", default-features = false }
+# W14 shared rules and typed reads; the server owns connection/publication lifecycle.
+meguri-sched = { path = "../core/crates/meguri-sched", default-features = false }
+meguri-storage = { path = "../core/crates/meguri-storage", default-features = false }
+meguri-search = { path = "../core/crates/meguri-search", default-features = false }
+meguri-template = { path = "../core/crates/meguri-template", default-features = false }
+meguri-text = { path = "../core/crates/meguri-text", default-features = false }
 fsrs = "=6.6.2"
 unicase = { version = "=2.6.0", default-features = false }
 zstd = { version = "=0.14.4", default-features = false }

@@ -12,6 +12,8 @@
 pub mod activity;
 #[path = "atomic_file.rs"]
 pub mod atomic_file;
+#[path = "borrowed_rows.rs"]
+pub mod borrowed_rows;
 #[path = "card_note_id_projection.rs"]
 pub mod card_note_id_projection;
 #[path = "card_ordinals.rs"]

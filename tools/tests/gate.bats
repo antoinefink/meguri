@@ -2120,6 +2120,19 @@ PY
     --oracle-tree same --main-capable yes --var base=b --var tip=t --out "$BATS_TEST_TMPDIR/plan.json"
   [ "$(jq -r '[.runs[] | select(.action == "run" and (.id | test("^sync-server-(test|lint|deps)$"))) | .id] | join(" ")' "$BATS_TEST_TMPDIR/plan.json")" = "sync-server-test sync-server-lint sync-server-deps" ]
 
+  # W14 shares these production crates. A change to any one still selects
+  # the server checks, audit, frozen package and actual browser/server build.
+  local study_crate
+  for study_crate in meguri-model meguri-sched meguri-storage meguri-search meguri-template meguri-text; do
+    printf 'core/crates/%s/src/lib.rs\0' "$study_crate" >"$BATS_TEST_TMPDIR/changed"
+    python3 -B -I "$REPO_ROOT/tools/gate/gate.py" plan --config "$out" --changed "$BATS_TEST_TMPDIR/changed" --mode full \
+      --oracle-tree same --main-capable yes --var base=b --var tip=t --out "$BATS_TEST_TMPDIR/plan.json"
+    jq -e '[.runs[] | select(.action=="run") | .id] as $ran |
+      all(["sync-server-test", "sync-server-lint", "sync-server-deps", "sync-server-package-test",
+           "sync-web-verify", "sync-server-candidate-build", "meguri-provider-real-server"][];
+          . as $id | $ran | index($id)!=null)' "$BATS_TEST_TMPDIR/plan.json" >/dev/null
+  done
+
   # A reference driver change selects its selftest and both reference suites.
   printf 'oracle/meguri-sync-server/driver.py\0' >"$BATS_TEST_TMPDIR/changed"
   python3 -B -I "$REPO_ROOT/tools/gate/gate.py" plan --config "$out" --changed "$BATS_TEST_TMPDIR/changed" --mode full \

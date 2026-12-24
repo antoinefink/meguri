@@ -37,6 +37,11 @@ ENV RUSTUP_TOOLCHAIN=1.99.0 MEGURI_WEB_PREPARED_DIR=/prepared CARGO_NET_RETRY=0
 WORKDIR /source
 COPY core/Cargo.toml core/rust-toolchain.toml core/
 COPY core/crates/meguri-model/ core/crates/meguri-model/
+COPY core/crates/meguri-sched/ core/crates/meguri-sched/
+COPY core/crates/meguri-storage/ core/crates/meguri-storage/
+COPY core/crates/meguri-search/ core/crates/meguri-search/
+COPY core/crates/meguri-template/ core/crates/meguri-template/
+COPY core/crates/meguri-text/ core/crates/meguri-text/
 COPY server/Cargo.toml server/Cargo.lock server/rust-toolchain.toml server/build.rs server/
 COPY server/src/ server/src/
 COPY server/web/ server/web/

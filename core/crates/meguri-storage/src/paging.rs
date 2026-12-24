@@ -33,6 +33,28 @@ pub(crate) mod sealed {
     }
 }
 
+/// Typed reads on an already validated, caller-owned collection connection.
+///
+/// The server uses this adapter inside its own request or transaction scope
+/// (`servers/meguri-sync-web` W14). The caller must validate the collection
+/// schema, harden SQLite against untrusted schema objects, and register the
+/// collations and SQL functions needed by the selected reads before borrowing.
+/// This adapter does not perform those checks or grant account authority.
+///
+/// It borrows only: it opens no file, changes no connection settings, starts
+/// or ends no transaction, and runs no device lifecycle or journal operations.
+/// Each read releases its statements before returning. Transaction, connection
+/// and publication lifetimes remain entirely with the caller.
+pub struct BorrowedRows<'a>(pub &'a Connection);
+
+impl sealed::Connected for BorrowedRows<'_> {
+    fn connection(&self) -> &Connection {
+        self.0
+    }
+}
+
+impl ReadRows for BorrowedRows<'_> {}
+
 impl sealed::Connected for Reader {
     fn connection(&self) -> &Connection {
         &self.conn

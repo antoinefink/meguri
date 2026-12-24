@@ -15,14 +15,18 @@ import tempfile
 import unittest
 
 ASSEMBLER = sys.argv.pop()
+CORE_CRATES = ('meguri-model', 'meguri-sched', 'meguri-storage', 'meguri-search',
+               'meguri-template', 'meguri-text')
 FIXED = '''server/Dockerfile server/Dockerfile.dockerignore server/Cargo.toml
 server/Cargo.lock server/rust-toolchain.toml server/build.rs server/LICENSE
 server/NOTICE server/about.toml server/examples/package-native-smoke.rs
-server/tools/package-smoke.mjs core/Cargo.toml core/rust-toolchain.toml'''.split()
+server/tools/package-smoke.mjs server/web/card-frame.html
+core/Cargo.toml core/rust-toolchain.toml'''.split()
+FIXED += ['core/crates/' + name + '/Cargo.toml' for name in CORE_CRATES]
 
 
 class ContextProof(unittest.TestCase):
-    def assemble(self, extra, rejected=None, licenses=None, license_error=None):
+    def assemble(self, extra, rejected=None, licenses=None, license_error=None, missing=None):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
             inputs = dict.fromkeys(FIXED, b'synthetic public input\n')
@@ -31,6 +35,8 @@ class ContextProof(unittest.TestCase):
                            'server/rust-toolchain.toml': b'channel = "1.99.0"\n',
                            'server/web/.gitignore': b'node_modules\ndist\n'})
             inputs.update(extra)
+            if missing:
+                del inputs[missing]
             with tarfile.open(root / 'source.tar', 'w') as archive:
                 for name, data in inputs.items():
                     item = tarfile.TarInfo(name)
@@ -52,6 +58,10 @@ class ContextProof(unittest.TestCase):
                 self.assertIn(license_error, result.stderr)
                 for output in ('rust-notices.json', 'covered-source.tar', 'package-inputs.json'):
                     self.assertFalse((root / 'context' / output).exists())
+            elif missing:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Missing fixed build inputs', result.stderr)
+                self.assertFalse((root / 'context/package-inputs.json').exists())
             else:
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual((root / 'context/server/web/.gitignore').read_bytes(),
@@ -66,18 +76,33 @@ class ContextProof(unittest.TestCase):
                     dict(path=name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
                     for name, data in sorted(inputs.items())])
                 with tarfile.open(root / 'context/covered-source.tar') as source:
-                    model_inputs = {name: data for name, data in inputs.items()
-                                    if name.startswith('core/crates/meguri-model/')
+                    core_inputs = {name: data for name, data in inputs.items()
+                                    if name.startswith(tuple('core/crates/' + crate + '/' for crate in CORE_CRATES))
                                     or name in {'core/Cargo.toml', 'core/rust-toolchain.toml'}}
-                    self.assertEqual(source.getnames(), list(model_inputs))
-                    for name, data in model_inputs.items():
+                    self.assertEqual(source.getnames(), list(core_inputs))
+                    for name, data in core_inputs.items():
                         self.assertEqual(source.extractfile(name).read(), data)
 
     def test_public_gitignore(self):
         self.assemble({})
 
-    def test_mit_only_context(self):
-        self.assemble({'core/crates/meguri-model/src/synthetic.rs': b'// Synthetic public model input\n'})
+    def test_study_core_sources_and_frame_are_frozen_in_the_context(self):
+        self.assemble({**{'core/crates/' + name + '/src/synthetic.rs':
+                         b'// Synthetic public core input\n' for name in CORE_CRATES},
+                       'server/web/card-frame.html': b'<!doctype html><title>Synthetic frame</title>\n'})
+
+    def test_study_inputs_cannot_be_omitted(self):
+        for path in ['server/web/card-frame.html'] + [
+                'core/crates/' + name + '/Cargo.toml' for name in CORE_CRATES]:
+            with self.subTest(path=path):
+                self.assemble({}, missing=path)
+
+    def test_other_core_crates_are_not_admitted(self):
+        for name in ['meguri-engine', 'meguri-host', 'meguri-sync', 'meguri-testkit',
+                     'meguri-storage-extra']:
+            with self.subTest(name=name):
+                path = 'core/crates/' + name + '/src/synthetic.rs'
+                self.assemble({path: b'// Synthetic excluded crate\n'}, rejected=path)
 
     def test_empty_license_inventory(self):
         self.assemble({}, licenses=[], license_error='Missing Cargo license inventory')

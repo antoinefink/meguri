@@ -23,6 +23,16 @@
 !core/crates/
 !core/crates/meguri-model/
 !core/crates/meguri-model/**
+!core/crates/meguri-sched/
+!core/crates/meguri-sched/**
+!core/crates/meguri-storage/
+!core/crates/meguri-storage/**
+!core/crates/meguri-search/
+!core/crates/meguri-search/**
+!core/crates/meguri-template/
+!core/crates/meguri-template/**
+!core/crates/meguri-text/
+!core/crates/meguri-text/**
 !package-inputs.json
 !rust-notices.json
 !covered-source.tar

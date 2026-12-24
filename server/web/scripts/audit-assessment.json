@@ -322,12 +322,12 @@
         "sha256": "d0f1710720bc5b9d16c22f715f1094909a5978401fd22c65ecefcb07e66c60c6"
       },
       "server/Dockerfile": {
-        "bytes": 6754,
-        "sha256": "83385092dbdcb33faaa23cb593cdba9009062bfc2baea46f6ce05fa81f1c30e5"
+        "bytes": 7049,
+        "sha256": "1f55462858752be27f688ca8cd6c4424bbde34d724fb56d9429de1f2fb8022d7"
       },
       "server/Dockerfile.dockerignore": {
-        "bytes": 590,
-        "sha256": "0c76b1726f2886f1580c302ddefb3aa989864e0b9f8b7b4e0e7e8887982faee1"
+        "bytes": 880,
+        "sha256": "118a1532ea7fc8a260d94806c2820a47aa6cdb77911945ecd58b894c83e86442"
       },
       "server/build.rs": {
         "bytes": 3321,
@@ -346,24 +346,24 @@
         "sha256": "03f45412d9cdf319757f1a857ce9a9cb9dfef657024dc5de36e6d3a4fcabac86"
       },
       "server/tools/package-context.py": {
-        "bytes": 4733,
-        "sha256": "614f4c490ee8a1dfcb0eed2c4eaa9399e0b594570c9c31c5e4e23fd194723ddf"
+        "bytes": 5054,
+        "sha256": "5c2498e6cedfa96b010144306dc3e637db0d39209d8268e1e01397e2c8bbe56e"
       },
       "server/tools/package-inventory.py": {
         "bytes": 9180,
         "sha256": "f2a8c4a5d590966540ac3378571c63518b96d11069d40428d632031b05195244"
       },
       "tools/mg.d/meguri-sync.sh": {
-        "bytes": 55489,
-        "sha256": "d736e66aa22ce67713304193e4c1fc72865f80aab1ff087ac98e8fbb97b28210"
+        "bytes": 55637,
+        "sha256": "52d11240f157b342702c19c68bf271f4de4afd2886125ce1d2ff0b5b6f3b6e4e"
       },
       "tools/mg.d/sync-package.sh": {
-        "bytes": 43420,
-        "sha256": "8ae4752a6c3951f74a376ab363517fbd18a788c6fd2d098423d19fca6a177a22"
+        "bytes": 43562,
+        "sha256": "f3496e6f621b851516b35c623b83f5e42da5fdd04dedaef600b18d6c6eeb69b2"
       },
       "tools/mg.d/sync-web.sh": {
-        "bytes": 34227,
-        "sha256": "4d5b78e965e356d65ed0ef67ae60b5b01f7171d2a130f6aeffae13b3cf5ff255"
+        "bytes": 34617,
+        "sha256": "0fe06aab28170e6556a6d6e210100cf0e1a61c7564ea768ac85d37c3cc68124c"
       }
     }
   },

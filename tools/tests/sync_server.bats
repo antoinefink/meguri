@@ -446,10 +446,47 @@ producer_ledger() {
 }
 
 # Public synthetic build measurements, with no compiler or container execution.
+candidate_core_fixture() {
+  local crate
+  for crate in meguri-model meguri-sched meguri-storage meguri-search meguri-template meguri-text; do
+    mkdir -p "$SB/core/crates/$crate"
+    touch "$SB/core/crates/$crate/fixture"
+  done
+  touch "$SB/core/Cargo.toml" "$SB/core/rust-toolchain.toml" "$SB/LICENSE"
+}
+
+@test "sync-server: candidate and package archives freeze the six study crates and frame without other core sources" {
+  candidate_core_fixture
+  local file crate archive
+  for file in Dockerfile Dockerfile.dockerignore build.rs LICENSE NOTICE about.toml \
+      src/fixture web/card-frame.html examples/package-native-smoke.rs tools/package-smoke.mjs; do
+    mkdir -p "$(dirname "$SB/server/$file")"
+    printf 'synthetic public package input\n' >"$SB/server/$file"
+  done
+  mkdir -p "$SB/core/crates/meguri-engine"
+  printf 'synthetic excluded crate\n' >"$SB/core/crates/meguri-engine/fixture"
+  git -C "$SB" add core server LICENSE
+  git -C "$SB" -c user.name=selftest -c user.email=selftest@localhost commit -qm 'synthetic study package inputs'
+  bash -c 'mg_job() { :; }; . "$1/tools/mg.d/meguri-sync.sh"; . "$1/tools/mg.d/sync-package.sh"
+    MG_ROOT="$1"
+    mg_sync_server__archive HEAD >"$2/candidate.tar"
+    mg_sync_package__archive >"$2/package.tar"
+  ' fixture "$SB" "$BATS_TEST_TMPDIR"
+  for archive in candidate package; do
+    tar -tf "$BATS_TEST_TMPDIR/$archive.tar" >"$BATS_TEST_TMPDIR/$archive.files"
+    for crate in meguri-model meguri-sched meguri-storage meguri-search meguri-template meguri-text; do
+      rg -qx "core/crates/$crate/fixture" "$BATS_TEST_TMPDIR/$archive.files"
+    done
+    rg -qx 'server/web/card-frame.html' "$BATS_TEST_TMPDIR/$archive.files"
+    ! rg -q 'core/crates/meguri-engine/' "$BATS_TEST_TMPDIR/$archive.files"
+  done
+}
+
 candidate_build_fixture() {
   producer_ledger
-  mkdir -p "$SB/core/crates/meguri-model" "$SB/server/tools"
-  touch "$SB/core/crates/meguri-model/fixture" "$SB/core/Cargo.toml" "$SB/core/rust-toolchain.toml" "$SB/LICENSE" "$SB/server/tools/candidate-setup.py"
+  candidate_core_fixture
+  mkdir -p "$SB/server/tools"
+  touch "$SB/server/tools/candidate-setup.py"
   printf 'version = "0.0.0"\n' >"$SB/server/Cargo.toml"
   git -C "$SB" add core server LICENSE
   git -C "$SB" -c user.name=selftest -c user.email=selftest@localhost commit -qm 'synthetic build inputs'
@@ -822,8 +859,8 @@ PY
 
 @test "sync-server: candidate receipt cannot self-assert unrelated source while naming current HEAD" {
   producer_ledger
-  mkdir -p "$SB/core/crates/meguri-model" "$BATS_TEST_TMPDIR/verify"
-  touch "$SB/core/crates/meguri-model/fixture" "$SB/core/Cargo.toml" "$SB/core/rust-toolchain.toml" "$SB/LICENSE"
+  candidate_core_fixture
+  mkdir -p "$BATS_TEST_TMPDIR/verify"
   printf 'version = "0.0.0"\n' >"$SB/server/Cargo.toml"
   git -C "$SB" add core server/Cargo.toml LICENSE
   git -C "$SB" -c user.name=selftest -c user.email=selftest@localhost commit -qm 'synthetic frozen inputs'
