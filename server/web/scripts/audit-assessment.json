@@ -163,8 +163,8 @@
         "sha256": "6f2783e0b015cd92e63a8b5e30a444aa1d9d54651d54b586179fc5b5314f4dc3"
       },
       "src/connection.tsx": {
-        "bytes": 12392,
-        "sha256": "28295713bd1e5298763e07bf79525f51180ff574a84e025b9ff37a2abac5ef3d"
+        "bytes": 12517,
+        "sha256": "a56db56b0c4525b2f0aa1265e3c9f917263d4cb0457d5f28c3ec2847db2a521a"
       },
       "src/consent.tsx": {
         "bytes": 9476,
@@ -259,8 +259,8 @@
         "sha256": "1acf0d507135c89bd952f3b94dad2d31f80190b7f5449fdccafbc90d9c0fd75b"
       },
       "tests/browser/passkeys.spec.ts": {
-        "bytes": 49736,
-        "sha256": "5e6d366d4c1420a7b16f332ddbb5fbcb59b62c4443ff3cc59da663ef8546ffd1"
+        "bytes": 49836,
+        "sha256": "d34b3523d7f852e69e2bd5568fb96ad9a695d242fc3855407cf0f175b735cf32"
       },
       "tests/passkeys.test.ts": {
         "bytes": 3967,

@@ -63,7 +63,9 @@ again. The hosted Worker check failed on the same IP address expectation in
 `verify.mjs`. A seventh independent review of these fixes
 (6e8c75cc) found two outdated examples of the status reply in the Worker's
 deployment documents, now corrected, and no code defect; it classified the content
-PUBLIC.
+PUBLIC. CodeRabbit then noted that a code arriving already expired still flashed
+before it was removed; it no longer appears, and the test for it fails without the
+fix. That last change has had no separate review.
 
 Left as they were, for the owner: administrator links and MCP consent do not ask
 for a recent verification. W13.4 says so.
@@ -82,8 +84,8 @@ for a recent verification. W13.4 says so.
   suite against the real web build (20261224T120145Z-10642) passed. The package
   assembly and its browser flow cannot build their image behind the sandbox's
   proxy; the hosted Worker check runs them.
-- Web, final code: 24 unit tests (20261224T115858Z-2896) and 171 browser tests
-  (20261224T115918Z-5908) passed.
+- Web, final code: 24 unit tests (20261224T121610Z-23710) and 171 browser tests
+  (20261224T121633Z-26699) passed.
   Chromium with a virtual authenticator only: Safari, Firefox and real devices
   were not tested.
 - Static checks pass before each push. Similarity runs on the hosted

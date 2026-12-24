@@ -37,6 +37,7 @@ function GrantRow({ grant, pending, revoke }: { grant: MCPGrant; pending: boolea
 }
 
 const codeLifetime = 10 * 60_000;
+const codeExpired: OutcomeValue = { text: "The code has expired. Create a new one if you still need it." };
 // W13.6: a one-time code stands in for the password in clients that only know passwords.
 function ConnectionDetails({ me, support, sessionLoss }: { me: Me; support: PasskeySupport; sessionLoss: () => void }) {
   const [methods, setMethods] = useState<Security | null>(null), [code, setCode] = useState<(AppCode & { at: number }) | null>(null);
@@ -55,7 +56,7 @@ function ConnectionDetails({ me, support, sessionLoss }: { me: Me; support: Pass
   useEffect(() => {
     if (!code) return;
     // Counted here from the request, because this device's clock may be wrong.
-    const { at } = code, expire = () => { setCode(null); setOutcome({ text: "The code has expired. Create a new one if you still need it." }); }, timer = setTimeout(expire, at + codeLifetime - Date.now());
+    const { at } = code, expire = () => { setCode(null); setOutcome(codeExpired); }, timer = setTimeout(expire, at + codeLifetime - Date.now());
     // Timers pause while the computer sleeps, so check the age again when the person comes back.
     const back = () => { if (document.visibilityState === "visible" && Date.now() - at >= codeLifetime) expire(); };
     addEventListener("focus", back); document.addEventListener("visibilitychange", back);
@@ -68,6 +69,7 @@ function ConnectionDetails({ me, support, sessionLoss }: { me: Me; support: Pass
     const at = Date.now(), result = await api<AppCode>("/api/me/app-code", {}, undefined, me.id);
     if (!alive.current) return;
     if (typeof result?.code !== "string" || !result.code || !Number.isFinite(Date.parse(result.expires_at))) throw new ApiError("invalid_response");
+    if (Date.now() - at >= codeLifetime) { setOutcome(codeExpired); return; }
     setCode({ ...result, at });
   } });
   return <Card><CardHeader><CardTitle level={2}>Connection details</CardTitle><CardDescription>{methods?.password === false ? "Sign in to a compatible client with your username and a one-time sign-in code." : "Sign in to a compatible client with your username and account password."}</CardDescription></CardHeader>

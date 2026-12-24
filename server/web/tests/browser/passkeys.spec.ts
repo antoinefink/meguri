@@ -620,11 +620,12 @@ test("a sign-in code is shown once, expires and never outlives the page", async 
   await button(page, "Create sign-in code").click(); await expect(code).toHaveValue("7K3QM-9TZXA-4H2PC-00003");
   await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 11 * 60_000; dispatchEvent(new Event("focus")); });
   await expect(code).toHaveCount(0);
-  // A code whose answer took ten minutes to arrive is not offered.
+  // A code whose answer took ten minutes to arrive never appears, so the focus stays on the button.
   await page.reload(); await expect(button(page, "Create sign-in code")).toBeVisible();
   await page.evaluate(() => { const now = Date.now, send = window.fetch; window.fetch = async (...request) => { const answer = await send(...request); if (String(request[0]).endsWith("/app-code")) Date.now = () => now() + 11 * 60_000; return answer; }; });
   await button(page, "Create sign-in code").click();
   await expect(page.getByText("The code has expired.", { exact: false })).toBeVisible(); await expect(code).toHaveCount(0);
+  await expect(button(page, "Create sign-in code")).toBeFocused();
   backend.password = accountPassword; await page.reload();
   await expect(page.getByText("To avoid typing your password in an app, use a one-time code instead.", { exact: true })).toBeVisible();
 });
