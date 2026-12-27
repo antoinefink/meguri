@@ -20,10 +20,10 @@
     "chroma_full": 0.06
   },
   "files": {
-    "AppIcon-Dev.icon/Assets/Pomegranate-original.png": "93470548e6268f772c1e28f77f2d80cc3b781893b4edca1f67ee6559dc2bfb55",
-    "AppIcon-Dev.icon/icon.json": "ea8382b8687ed46da88fd86017e8e120358df75b6da4ca79b982a87066dde59f",
-    "AppIcon.icon/Assets/Pomegranate-original.png": "194b6b332938255458281a64670803ea86c09e056ffe71bd515c7d056c69a883",
-    "AppIcon.icon/icon.json": "ea8382b8687ed46da88fd86017e8e120358df75b6da4ca79b982a87066dde59f",
+    "AppIcon-Dev.icon/Assets/Pomegranate-framed.png": "58c2d4d593bbc7d9bfc39b23014faa337dee7eb63af185d64e27d509a35bc677",
+    "AppIcon-Dev.icon/icon.json": "cfcc5fd0994e18ae1d473822123e496adc157209722604a595d843f091509e02",
+    "AppIcon.icon/Assets/Pomegranate-framed.png": "16b8032876f13e1f1eb9b2a7c24c64f4cb18af3bd7864cfe95a9d9ae98a80aca",
+    "AppIcon.icon/icon.json": "cfcc5fd0994e18ae1d473822123e496adc157209722604a595d843f091509e02",
     "generator:dev_icon.py": "2ae5feec919e7dcfb98216fc83e812102adad019ffefbed49790e9d3ff34eff9"
   }
 }
