@@ -17,6 +17,7 @@ Antoine compared five zoom levels of the photograph and three redrawn icons in H
 ## Privacy review
 
 The same agent read the complete content of each file, PNG chunks included, and classified it as PUBLIC. It also read the session record and found only operational metadata. This checkout has no private token set.
+The scanner pins the icon README by whole-file digest. Its pin (key `757fd5fb…`) moves from `0ff0200e…` to the reviewed digest below, under the standing routine admission. The hosted selftest shard 5/6 failed on `27e9ecbe` until then.
 
 ```
 1c95509c5712883aaeea6c81514e919d5ed5443f4e0841dd58034c5b6a8c9d44  app/Artwork/AppIcon/README.md
