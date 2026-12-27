@@ -4,11 +4,14 @@ Antoine supplied this pomegranate image on 2026-11-18 after generating it with C
 
 - `Pomegranate-original.png` preserves the supplied 1254 × 1254 image without changes.
 - `../../Meguri/AppIcon.icon` is the editable Icon Composer document used by the app.
-- `Preview-default.png` is the 1024 × 1024 default appearance exported from Icon Composer for review.
+- `Preview-default.png` shows the closer framing. It is the 1024 × 1024 iOS Default appearance exported with Icon Composer on 2026-12-27.
 
 Original SHA-256: `194b6b332938255458281a64670803ea86c09e056ffe71bd515c7d056c69a883`.
 
-The document fits the full image to the icon canvas. It keeps the original background and photographic shadow.
+The document's layer, `Pomegranate-framed.png`, is a lossless crop of the original: the 1067 × 1067 square whose top-left pixel is (92, 55), without metadata.
+At scale 0.96 it covers the 1024-point canvas, so the fruit is about 76% of the icon's width (65% before) and centred with its crown, with no layer offset.
+Antoine chose this framing on 2026-12-27 from HTML mockups. A larger zoom brings the crown to the edge.
+It keeps the original background and photographic shadow.
 Additional layer glass effects, group shadows, specular highlights and translucency are disabled.
 The system supplies the icon shape and appearance treatments.
 
@@ -20,7 +23,7 @@ SHA-256: `740fbc128ec58d78a7d0046c017987ca397469957248fd00a772c9df91b91255`.
 
 Meguri Sync web icons in `server/web/src/` are scaled with `sips`: `favicon-64.png` and `favicon-512.png` from `Pomegranate-transparent.png`, and the opaque `apple-touch-icon.png` (180 × 180, masked by iOS) from `Pomegranate-original.png`.
 
-Antoine approved the default icon preview on 2026-11-18.
+Antoine approved the default icon preview on 2026-11-18, before the closer framing.
 
 ## Development icon
 
