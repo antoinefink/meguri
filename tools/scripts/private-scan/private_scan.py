@@ -2020,7 +2020,10 @@ PUBLIC_VENDOR_ARTIFACTS = {
     # Complete-content PUBLIC review: independent non-author reviewer, 2026-12-27
     # (docs/process/review-log/2026-12/27/app-icon-framing.md).
     "757fd5fb3da8ccfca681ebdc23701b14eb3a62c18056c970122d156377c7099e":
-        "1c95509c5712883aaeea6c81514e919d5ed5443f4e0841dd58034c5b6a8c9d44",
+        "f2f24bb0586b207f9613bde2e7756118976802ae8cf61ee8fcf840b929738302",
+    # app-icon-framing.md above, complete-content PUBLIC review by Antigravity, 2026-12-27.
+    "add9bda174a290ed4c8d848d80ffb429571c0000e5fd3d0d69c26496019b1769":
+        "5e9b57d91dcce62ca49906e9e442103e3e43596eae51af010a2214605e5d3443",
     '7f3eddd9b055b1b5220d7e096440db86572a8f0074cc61166de2a6609b308e78':
         '3e2b6410255d6c7d07c209a11d02c793e6b0a1e1156ac8fc0509f2f375051e0d',
     '6a9d04ca41587836af459446bdc65bf4d7255154cbe98aabcce66a19b4c66043':
