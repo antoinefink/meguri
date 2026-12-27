@@ -2018,10 +2018,13 @@ PUBLIC_VENDOR_ARTIFACTS = {
     "d0a4f38d07f503a98f2bcbf2277cef2b23ed0f16bcd24f9014ce505e452ff502": "23c036deccc0f2374834a47e4032e452419f3ac027bf17e17c104e2746b19f4c",
     "341a7ca1ad82c4ebb05584f97e284f857a3170be943dd0996a2d0ba353780522": "bba5be600b2f2fd0fb0faeeeecc32a852a2bda8bbf241b1823cc73f6d24d585e",
     # Complete-content PUBLIC review: independent non-author reviewer, 2026-12-27
-    # (docs/process/review-log/2026-12/27/app-icon-framing.md).
+    # (docs/process/review-log/2026-12/27/app-icon-seventy.md).
     "757fd5fb3da8ccfca681ebdc23701b14eb3a62c18056c970122d156377c7099e":
-        "f2f24bb0586b207f9613bde2e7756118976802ae8cf61ee8fcf840b929738302",
-    # app-icon-framing.md above, complete-content PUBLIC review by Antigravity, 2026-12-27.
+        "377fd7a6724951d499abea5c7a07efdb209da47eed93bae801369feabbf9db23",
+    # app-icon-seventy.md, complete-content PUBLIC review by Antigravity, 2026-12-27.
+    "24f58ddefbc34266bf8a24c5c9042a071c7ab898ad3bc5e6e11ea4d3dfcf4cca":
+        "ea4833bb40d6dc915bcdfd9440a61c553b7c5c017af5fc964e0d2b751dab8b49",
+    # app-icon-framing.md, complete-content PUBLIC review by Antigravity, 2026-12-27.
     "add9bda174a290ed4c8d848d80ffb429571c0000e5fd3d0d69c26496019b1769":
         "5e9b57d91dcce62ca49906e9e442103e3e43596eae51af010a2214605e5d3443",
     '7f3eddd9b055b1b5220d7e096440db86572a8f0074cc61166de2a6609b308e78':

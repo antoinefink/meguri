@@ -7,13 +7,13 @@
       "layers" : [
         {
           "glass" : false,
-          "image-name" : "Pomegranate-framed.png",
-          "name" : "Pomegranate-framed",
+          "image-name" : "Pomegranate-original.png",
+          "name" : "Pomegranate-original",
           "position" : {
-            "scale" : 0.96,
+            "scale" : 0.882,
             "translation-in-points" : [
-              0,
-              0
+              1,
+              34
             ]
           }
         }

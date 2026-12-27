@@ -4,13 +4,12 @@ Antoine supplied this pomegranate image on 2026-11-18 after generating it with C
 
 - `Pomegranate-original.png` preserves the supplied 1254 × 1254 image without changes.
 - `../../Meguri/AppIcon.icon` is the editable Icon Composer document used by the app.
-- `Preview-default.png` shows the closer framing. It is the 1024 × 1024 iOS Default appearance exported with Icon Composer on 2026-12-27.
+- `Preview-default.png` shows the 70% framing. It is the 1024 × 1024 iOS Default appearance exported with Icon Composer on 2026-12-27.
 
 Original SHA-256: `194b6b332938255458281a64670803ea86c09e056ffe71bd515c7d056c69a883`.
 
-The document's layer, `Pomegranate-framed.png`, is a lossless crop of the original: the 1067 × 1067 square whose top-left pixel is (92, 55), without metadata.
-At scale 0.96 it covers the 1024-point canvas, so the fruit is about 76% of the icon's width (65% before) and centred with its crown, with no layer offset.
-Antoine chose this framing on 2026-12-27 from HTML mockups. A larger zoom brings the crown to the edge.
+Antoine chose a fruit width of about 70% on 2026-12-27 to leave more room around the crown and shadow.
+The layer uses the original photograph at scale 0.882. Moving it 1 point right and 34 points down centres the fruit with its crown on the 1024-point canvas.
 It keeps the original background and photographic shadow.
 Additional layer glass effects, group shadows, specular highlights and translucency are disabled.
 The system supplies the icon shape and appearance treatments.
