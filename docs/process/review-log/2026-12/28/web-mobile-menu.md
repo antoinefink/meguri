@@ -53,5 +53,8 @@ authority; the repository files are unchanged.
   with its own synthetic fixture. All 341 tests passed on the first version and
   all 342 after the review fixes. They include axe checks at 390 and 320 px with
   the menu closed and open, and 200% text at 320 px.
+- A later run failed once in the real-server Study test, which this change does
+  not touch. The test could catch the overview response of the page that sign-in
+  opens while leaving it. It now waits for that response first.
 - The built pages were compared with the approved option at 390 and 320 px.
 - Not run: Safari on a device, and printed or forced-colors output.
