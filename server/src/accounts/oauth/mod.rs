@@ -339,8 +339,9 @@ pub(crate) fn check_authority(c: &Connection, original: &Authority, write: bool)
         Credential::Grant => resolve_authority(c,original.hash)?,
         Credential::Key => keys::resolve(c,original.hash)?,
     };
-    // A key outlives a password change, but work begun before it does not.
-    if original.credential == Credential::Key && a.generation != original.generation { return Err(Error::new("conflict")); }
+    // A key outlives a password change and a data reset, but work begun
+    // before them does not.
+    if original.credential == Credential::Key && (a.generation != original.generation || a.data_epoch != original.data_epoch) { return Err(Error::new("conflict")); }
     if a.data_epoch != original.data_epoch || a.id != original.id || a.generation != original.generation || a.grant != original.grant
         || a.client != original.client || a.resource != original.resource || a.write != original.write || a.manage != original.manage || a.allow_media != original.allow_media || a.permissions_v2 != original.permissions_v2 || a.expires != original.expires
     { return Err(Error::new("invalid_token")); }

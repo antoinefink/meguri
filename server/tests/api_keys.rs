@@ -97,7 +97,7 @@ async fn a_key_reads_or_writes_the_collection_of_its_own_account_only() {
 }
 
 #[tokio::test]
-async fn a_key_outlives_password_changes_sign_outs_and_restarts() {
+async fn a_key_outlives_password_changes_sign_outs_restarts_and_data_resets() {
     let h = Harness::new().await;
     h.setup().await;
     let cookie = h.login("root.admin", PASSWORD).await;
@@ -117,7 +117,13 @@ async fn a_key_outlives_password_changes_sign_outs_and_restarts() {
     let h = Harness::reopen(h.stop().await).await;
     create_deck(&h, &key, "After restart").await;
     let cookie = h.login("root.admin", NEW_PASSWORD).await;
-    assert_eq!(list(&h, &cookie).await[0]["id"], id.as_str());
+    let keys = data(h.get(KEYS, Some(&cookie)).await, 200).await;
+    assert_eq!(keys["keys"][0]["id"], id.as_str());
+    // A reset empties the collection; the key then acts on the new one.
+    let account = keys["account_id"].as_str().unwrap();
+    data(h.post(&format!("/api/admin/accounts/{account}/reset-data"), json!({}), Some(&cookie)).await, 200).await;
+    assert!(!has_deck(&h, &key, "After restart").await);
+    create_deck(&h, &key, "After reset").await;
     h.stop().await;
 }
 

@@ -135,8 +135,8 @@
         "sha256": "45c164d50eb4e334827fa389feaaf23c52af4359e30ef37cd0943bff0e3fb5c6"
       },
       "src/api-keys.tsx": {
-        "bytes": 10380,
-        "sha256": "0d419c2075e01d75cd97cb506d537cd784c9348a945590193babc00e21333fc4"
+        "bytes": 10487,
+        "sha256": "e4102d681a7e9683a0724b1f9cf02afae3f1f1a8c2d9931a967cb7f7cdd9b040"
       },
       "src/api.ts": {
         "bytes": 16490,
@@ -231,12 +231,12 @@
         "sha256": "3845ec64412198ca04dee9cd87e9887a5c0669a294ecb1c76e10974f579f4abd"
       },
       "tests/browser/accounts.spec.ts": {
-        "bytes": 50152,
-        "sha256": "8c14d462ae4a467fb13d13b475ce48239ebd1bf8646c593ce4b8717126fbe4b1"
+        "bytes": 50256,
+        "sha256": "2fa8c6ba36befda67d59ee19df336227eb4273d9a2e06048e09bb391b4c81945"
       },
       "tests/browser/api-keys.spec.ts": {
-        "bytes": 7454,
-        "sha256": "82181b82e0583d8ea61fb4b350deb10008e01812f4fb66358b294b13b04ce865"
+        "bytes": 7652,
+        "sha256": "8b9a0c49532eb25d9fe40fab650d569de8158098c1151a2e92ffb9cdcf1a2a7d"
       },
       "tests/browser/backup-storage.spec.ts": {
         "bytes": 5210,

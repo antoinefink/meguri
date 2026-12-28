@@ -15,7 +15,7 @@ function KeyDate({ value }: { value: string }) {
   return <time dateTime={value}>{new Date(value).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}</time>;
 }
 
-function KeyRow({ item, busy, revoke }: { item: ApiKey; busy: boolean; revoke: () => void }) {
+function KeyRow({ item, busy, revoking, revoke }: { item: ApiKey; busy: boolean; revoking: boolean; revoke: () => void }) {
   const [confirm, setConfirm] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null), cancel = useRef<HTMLButtonElement>(null), restoreFocus = useRef(false);
   useLayoutEffect(() => {
@@ -31,7 +31,7 @@ function KeyRow({ item, busy, revoke }: { item: ApiKey; busy: boolean; revoke: (
     {confirm && <section className="confirmation" aria-label={`Confirm revoking ${item.name}`} onKeyDown={event => { if (event.key === "Escape") close(); }}>
       <h3>Revoke {item.name}?</h3><p>Applications that use this key lose access at once. You cannot undo this.</p>
       <div className="actions"><Button ref={cancel} variant="outline" aria-disabled={busy} onClick={close}>Cancel</Button>
-        <Button variant="destructive" aria-disabled={busy} onClick={revoke}>{busy ? "Revoking…" : `Confirm revoke ${item.name}`}</Button></div>
+        <Button variant="destructive" aria-disabled={busy} onClick={() => { if (!busy) revoke(); }}>{revoking ? "Revoking…" : `Confirm revoke ${item.name}`}</Button></div>
     </section>}
   </li>;
 }
@@ -103,7 +103,7 @@ export function ApiKeys({ me, support, sessionLoss }: { me: Me; support: Passkey
         <p className="muted">Copy it now and keep it safe. Meguri cannot show it again.</p></CopyValue></div>}
       {!open && <Outcome value={outcome} />}
       {!keys && (outcome?.error ? <div><Button variant="outline" onClick={() => void load()}>Try again</Button></div> : <p role="status">Loading API keys…</p>)}
-      {keys && keys.length > 0 && <ul className="grant-list">{keys.map(item => <KeyRow key={item.id} item={item} busy={busy} revoke={() => void revoke(item)} />)}</ul>}
+      {keys && keys.length > 0 && <ul className="grant-list">{keys.map(item => <KeyRow key={item.id} item={item} busy={busy || asking !== null} revoking={pending === item.id} revoke={() => void revoke(item)} />)}</ul>}
       {keys && methods && (!open ? <div className="card-action">
         <Button data-new-key="" variant="outline" disabled={full} aria-disabled={full || busy} aria-describedby={full ? `${prefix}-full` : undefined}
           onClick={() => { if (!busy) { setOutcome(null); setCreated(null); setOpen(true); focusNext.current = "form input"; } }}>Create an API key</Button>

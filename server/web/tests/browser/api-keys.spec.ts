@@ -64,6 +64,8 @@ test("a key is created, shown once, used, kept through a password change and rev
     await open.click(); await expect(shown).toHaveCount(0);
     await name.fill("Import script"); await card.getByRole("radio", { name: "Read + Write", exact: true }).check();
     await card.getByRole("button", { name: "Create key", exact: true }).click();
+    // Revoking would drop the key that waits for this proof.
+    await expect(card.getByRole("button", { name: "Revoke Reading dashboard", exact: true })).toHaveAttribute("aria-disabled", "true");
     await card.getByLabel("Your password", { exact: true }).fill(password); await card.getByRole("button", { name: "Continue", exact: true }).click();
     const written = card.getByLabel("New key: Import script", { exact: true });
     const write = await written.inputValue();

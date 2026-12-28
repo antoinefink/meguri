@@ -82,10 +82,10 @@ impl Service {
             let authority = {
                 let tx = c.transaction()?;
                 admission(&tx)?;
-                resolve(&tx, hash)?.require(access)?
+                resolve(&tx, hash)?
             };
             let _ = record_use(c, &authority.grant);
-            Ok(authority)
+            authority.require(access)
         }).await
     }
     pub(crate) async fn api_keys(&self, authority: BrowserAuthority) -> Result<KeyList> {

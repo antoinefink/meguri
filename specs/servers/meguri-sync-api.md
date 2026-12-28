@@ -13,7 +13,7 @@ A key belongs to one account and has a name and one access, `read` or `read_writ
 
 A key is `meguri_` followed by 43 base64url characters that carry 256 random bits. The server returns it once, when it is created, and stores only a digest. An account has at most 20 keys. Names are trimmed, 1 to 64 characters without control characters, and need not be unique.
 
-The server records when a key last authorized a request, at most once an hour. Failing to record it never fails the request.
+The server records when a valid key was last presented, also for a write it may not make, at most once an hour. Failing to record it never fails the request.
 
 A key works until one of these ends it:
 
@@ -21,15 +21,15 @@ A key works until one of these ends it:
 - an administrator disables the account, which ends its keys for good, or deletes it;
 - an operator restores a safety point offline (M12), which ends every credential of that account.
 
-It has no expiry. **A key is separate from sign-in.** Changing, setting, removing or resetting the password, adding or removing a passkey, signing out, signing out everywhere and restarting the server all keep it. So do a collection reset, a backup restore from the browser and a full collection replacement; the key then acts on the new collection. These changes still end what was in progress: cursors, revisions, previews, download tickets and prepared uploads made before them answer `conflict`, `invalid_input` or an unavailable credential, as in M3, and the application starts that step again.
+It has no expiry. **A key is separate from sign-in.** Changing, setting, removing or resetting the password, adding or removing a passkey, signing out, signing out everywhere, local administrator recovery and restarting the server all keep it. So do a collection reset, a backup restore from the browser and a full collection replacement; the key then acts on the new collection. These changes still end what was in progress: cursors, revisions, previews, download tickets and prepared uploads made before them answer `conflict`, `invalid_input` or an unavailable credential, as in M3, and the application starts that step again.
 
 Revocation takes the account's publication barrier like a grant's (M3). When it returns, no write of that key can still commit.
 
 ## P2. Requests
 
-`POST /api/v1/{tool}` calls the tool of that name. The body is the tool's arguments as a JSON object, with the schema, limits and rules of the MCP tool, including the optional `purpose` (M17). An empty body means no arguments. Send `Content-Type: application/json` with a body, and the key as `Authorization: Bearer <key>`. Every published native tool is available under its own name, and a new tool appears here without further work.
+`POST /api/v1/{tool}` calls the tool of that name. The body is the tool's arguments as a JSON object, with the schema, limits and rules of the MCP tool, including the optional `purpose` (M17). An empty body means no arguments. Refuse a query string with `invalid_input`, so arguments never enter a URL. Send `Content-Type: application/json` with a body, and the key as `Authorization: Bearer <key>`. Every published native tool is available under its own name, and a new tool appears here without further work.
 
-Management tools keep their two steps: a preview returns `plan_id`, and `apply_changes` commits it (M12). File bytes use the existing `/api/mcp/media-upload` and `/api/mcp/collection-download` with the temporary credentials the tools return.
+`create_note`, `edit_note` and `store_media` save at once. Management tools keep their two steps: a preview returns `plan_id`, and `apply_changes` commits it (M12). File bytes use the existing `/api/mcp/media-upload` and `/api/mcp/collection-download` with the temporary credentials the tools return.
 
 The key also works as the bearer of `/mcp`, for MCP clients that accept a fixed token. OAuth access tokens belong to `/mcp` and are refused here. A key authorizes neither sync, nor the browser API, nor the management of keys.
 
