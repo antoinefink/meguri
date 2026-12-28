@@ -35,3 +35,16 @@ Fixed, each with a check where a browser test can show it:
   sign-out or crossing the 48rem width.
 
 Privacy: the reviewer found nothing private in the changed files.
+
+## Verification
+
+On this cloud machine the tool image also carries the machine's own certificate
+authority; the repository files are unchanged.
+
+- `sync-web-check` passed: types, unit tests and the production build.
+- The browser suite ran against the compiled server in three parallel parts, each
+  with its own synthetic fixture. All 341 tests passed on the first version and
+  all 342 after the review fixes. They include axe checks at 390 and 320 px with
+  the menu closed and open, and 200% text at 320 px.
+- The built pages were compared with the approved option at 390 and 320 px.
+- Not run: Safari on a device, and printed or forced-colors output.
