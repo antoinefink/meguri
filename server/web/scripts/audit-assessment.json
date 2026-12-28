@@ -123,8 +123,8 @@
         "sha256": "c67de083ac4277f71b096a0e3f975d24165e8969018d80df97af880712bc4f7b"
       },
       "scripts/fixture.mjs": {
-        "bytes": 11328,
-        "sha256": "62d5339e16cddcfefa02ba8b9d2893798063e7f66a48e75af171b9eb34b6fa1d"
+        "bytes": 11647,
+        "sha256": "9dc8e316acc7ac5feeb5e674bc97f26c221e29e08b8eb5f76f4d55b0bde8ab2e"
       },
       "scripts/metadata.mjs": {
         "bytes": 733,
@@ -327,8 +327,8 @@
         "sha256": "218330782810c2157a8e2c485a0f638dd19c63532f957f14409855aead58c71d"
       },
       "tests/browser/api-keys.spec.ts": {
-        "bytes": 7726,
-        "sha256": "bebeedcf24fe77133fc86ae702b1b6e29504a69ff9a012469c85a5fc389bddd1"
+        "bytes": 7861,
+        "sha256": "069de38c014e5094c3add1b248c25688b5cd322a6bea6a66c4693819cc6f9297"
       },
       "tests/browser/backup-storage.spec.ts": {
         "bytes": 5210,

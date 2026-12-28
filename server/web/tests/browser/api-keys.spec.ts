@@ -7,6 +7,10 @@ import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 const rootPassword = " Synthetic initial password ", password = "Synthetic API password 2026", changed = "Synthetic changed password 2026";
 
+// Its own client address: see the fixture's attempt budget.
+const client = { ignoreHTTPSErrors: true, extraHTTPHeaders: { "X-Synthetic-Client": "192.0.2.10" } };
+test.use(client);
+
 async function accessible(page: Page) {
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
@@ -14,12 +18,12 @@ async function accessible(page: Page) {
 async function signIn(page: Page, username: string, secret: string) {
   await page.goto("/login");
   await page.getByLabel("Username", { exact: true }).fill(username); await page.getByLabel("Password", { exact: true }).fill(secret);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click(); await expect(page).toHaveURL(/\/collection$/);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click(); await expect(page).toHaveURL(/\/study$/);
 }
 
 test("a key is created, shown once, used, kept through a password change and revoked", async ({ page, browser, baseURL }) => {
   const origin = baseURL!, headers = { Origin: origin }, username = `keys.${randomUUID().slice(0, 12)}`;
-  const admin = await browser.newContext({ ignoreHTTPSErrors: true }), application = await browser.newContext({ ignoreHTTPSErrors: true });
+  const admin = await browser.newContext(client), application = await browser.newContext(client);
   try {
     const status = await (await admin.request.get(`${origin}/api/status`)).json() as { data: { setup_required: boolean; api_keys: boolean } };
     expect(status.data.api_keys).toBe(true);
