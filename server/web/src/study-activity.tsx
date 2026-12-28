@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import type { KeyboardEvent } from "react";
 import type { DayActivity } from "./study-types";
+import { activityLevels } from "./study-levels";
 import { total } from "./study-ui";
 export function StudyActivity({ days, serverNow }: { days: DayActivity[]; serverNow: number }) {
   const [selected, select] = useState<number | null>(null);
@@ -12,6 +13,7 @@ export function StudyActivity({ days, serverNow }: { days: DayActivity[]; server
       return { day, counts: days.find(item => item.day === day) ?? { day, new: 0, learning: 0, review: 0 } };
     });
   }, [days, serverNow]);
+  const levelOf = useMemo(() => activityLevels(cells.map(cell => total(cell.counts))), [cells]);
   const reviews = cells.reduce((sum, cell) => sum + total(cell.counts), 0);
   if (!reviews) return null;
   const chosen = cells.find(cell => cell.day === selected), count = chosen ? total(chosen.counts) : 0;
@@ -23,7 +25,7 @@ export function StudyActivity({ days, serverNow }: { days: DayActivity[]; server
   }
   return <section className="st-card st-activity st-stack" aria-label="Activity"><h2>Activity</h2>
     <div className="st-heat" role="grid" aria-label="Reviews in the last 26 weeks. Use arrow keys for daily details." tabIndex={0} onKeyDown={key} onBlur={() => select(null)} aria-activedescendant={chosen ? `st-day-${chosen.day}` : undefined}>
-      {cells.map(({ day, counts }) => { const n = total(counts), level = n === 0 ? 0 : n < 5 ? 1 : n < 15 ? 2 : n < 30 ? 3 : 4;
+      {cells.map(({ day, counts }) => { const n = total(counts), level = levelOf(n);
         return day > 0 ? <span key={day} className="future" aria-hidden="true" /> : <span role="gridcell" id={`st-day-${day}`} key={day} aria-label={`${date(day)}, ${n} ${n === 1 ? "review" : "reviews"}`} aria-selected={selected === day} className={`l${level} ${day === 0 ? "now" : ""}`}
           onMouseEnter={() => select(day)} onMouseLeave={() => select(null)} onPointerDown={event => { if (event.pointerType !== "mouse") select(selected === day ? null : day); }} />;
       })}
